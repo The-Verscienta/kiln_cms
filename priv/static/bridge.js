@@ -310,7 +310,8 @@
       // here (#2870); the credential itself is never printed.
       warn(
         "KilnBridge: the live preview connection kept being refused or failing; giving up. " +
-          "Check the API key or preview token, then call connect() or setPreviewToken()."
+          "Check the API key or preview token (or whether the CMS was briefly unavailable), " +
+          "then call connect() or setPreviewToken()."
       );
       return;
     }

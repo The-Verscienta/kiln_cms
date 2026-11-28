@@ -43,7 +43,7 @@ defmodule KilnCMSWeb.Plugs.ApiKeyAuth do
   Every request that presents such a bearer emits
   `[:kiln_cms, :api, :invalid_bearer]`, whether or not it was refused:
   measurement `count: 1`, metadata `enforced: boolean()`,
-  `surface: :json_api | :graphql | :media | :other`, `read?: boolean()` (a
+  `surface: :json_api | :graphql | :media | :bridge | :other`, `read?: boolean()` (a
   `GET`/`HEAD`, or anything on `/gql`: the nearest cheap proxy for "a public
   route that never needed the token") and `reason: :expired | :malformed |
   :invalid` (read from the unverified payload, never sent to the client;
