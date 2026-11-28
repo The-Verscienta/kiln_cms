@@ -25,9 +25,14 @@ defmodule KilnCMS.Backups.ChainRaceTest do
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Repo, fun)
 
-  # The jobs a committed write leaves: the chain's steps, and the report a
-  # run's outcome enqueues in its own transaction (#2229).
-  @committed_workers ["KilnCMS.Backups.StepWorker", "KilnCMS.Backups.ReportWorker"]
+  # The jobs a committed write leaves: the chain's steps, and the report and
+  # the schedules' pings a run's outcome enqueues in its own transaction
+  # (#2229).
+  @committed_workers [
+    "KilnCMS.Backups.StepWorker",
+    "KilnCMS.Backups.ReportWorker",
+    "KilnCMS.Backups.PingWorker"
+  ]
 
   setup do
     dir = Path.join(System.tmp_dir!(), "kiln_bkx_#{System.unique_integer([:positive])}")

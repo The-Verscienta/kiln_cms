@@ -561,3 +561,7 @@ config :kiln_cms, KilnCMS.Backups, interrupts: :inline
 # cursors as JSON, which the untyped key of a reference or media field sort
 # (`CustomFieldQuery.Relations.sort_key/2`) cannot be. Production derives its own from SECRET_KEY_BASE (runtime/prod/web.exs).
 config :ash, keyset_signing_secret: "06muyXbZ82dU1MsRnKdDa4cI6pIq4YZFSyG2etImfJY"
+
+# A backup schedule's dead-man's-switch ping (#2229) answers from a stub too.
+config :kiln_cms, KilnCMS.Backups.PingWorker,
+  req_options: [plug: {Req.Test, KilnCMS.Backups.PingWorker}]

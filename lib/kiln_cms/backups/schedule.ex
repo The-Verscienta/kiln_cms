@@ -76,6 +76,29 @@ defmodule KilnCMS.Backups.Schedule do
   `keep_days` (see "Intervals"). Changing them never rebaselines the
   schedule; every create, update and destroy queues a marker sync
   (`Changes.SyncHolds`) so `scripts/backup.sh prune` learns the new holds.
+
+  ## Ping URL
+
+  `ping_url` (#2229) is a dead-man's-switch check (healthchecks.io and the
+  like) that this schedule's runs ping, so an outside service notices when
+  its backups stop. A platform admin sets it; it is checked as a webhook URL
+  is (`Validations.PingUrl`, `KilnCMS.Webhooks.SafeUrl`), with no user info,
+  and `KilnCMS.Backups.PingWorker` checks and pins it again on every request
+  (ADR 0069), through `KilnCMS.SafeFetch`.
+
+  A scheduled run that succeeds, fully off-site or with no destinations,
+  pings the URL; one that fails, or succeeds only partly off-site, pings
+  `<url>/fail`. Manual, skipped and canceled runs ping nothing
+  (`KilnCMS.Backups.Run.Changes.EnqueuePings` has the rules). The env
+  `BACKUP_PING_URL` is cron's (`scripts/backup.sh`); the app never pings it.
+
+  The URL is a credential (ADR 0028): `sensitive?`, never in job args, logs,
+  audit metadata (a change records the field's name only) or a form value
+  sent back to the browser, and shown through `KilnCMS.Webhooks.display_url/1`.
+  Changing or clearing it clears the last ping (`Changes.ResetPing`).
+  `:record_ping` is the `:backups` system actor's alone: `PingWorker` claims
+  the check with it before each request and records the outcome after, both
+  guarded by the run's `finished_at` (`last_ping_run_finished_at`).
   """
   use Ash.Resource,
     domain: KilnCMS.Backups,
@@ -107,8 +130,11 @@ defmodule KilnCMS.Backups.Schedule do
     :time_zone,
     :enabled,
     :keep_count,
-    :keep_days
+    :keep_days,
+    :ping_url
   ]
+
+  @ping_kinds [:success, :fail]
 
   postgres do
     table "backup_schedules"
@@ -128,6 +154,7 @@ defmodule KilnCMS.Backups.Schedule do
       validate Validations.SubDailyKeepsDays
       validate Validations.MediaAvailable
       validate Validations.KeepCoversInterval
+      validate Validations.PingUrl
       change Changes.SyncHolds
 
       change {KilnCMS.Security.Changes.Record,
@@ -151,6 +178,8 @@ defmodule KilnCMS.Backups.Schedule do
       validate Validations.SubDailyKeepsDays
       validate Validations.MediaAvailable
       validate Validations.KeepCoversInterval
+      validate Validations.PingUrl
+      change Changes.ResetPing
       change Changes.SyncHolds
 
       change {KilnCMS.Security.Changes.Record,
@@ -251,6 +280,30 @@ defmodule KilnCMS.Backups.Schedule do
       change set_attribute(:last_outcome_at, &DateTime.utc_now/0)
       change Changes.SetLastError
     end
+
+    # What `KilnCMS.Backups.PingWorker` made of a ping (#2229): on a 2xx,
+    # `last_ping_at` and `last_ping_kind` with the error cleared; otherwise
+    # `last_ping_error` alone, Kiln's own sentence. Only for the outcome of a
+    # run that finished no earlier than the one recorded last
+    # (`last_ping_run_finished_at`), and only while a URL is set: a job that
+    # runs late, or after the URL was cleared, matches zero rows (a
+    # `StaleRecord` error the worker takes as done).
+    update :record_ping do
+      accept [:last_ping_at, :last_ping_kind, :last_ping_error]
+      require_atomic? false
+
+      argument :run_finished_at, :utc_datetime_usec, allow_nil?: false
+
+      change filter(
+               expr(
+                 not is_nil(ping_url) and
+                   (is_nil(last_ping_run_finished_at) or
+                      last_ping_run_finished_at <= ^arg(:run_finished_at))
+               )
+             )
+
+      change set_attribute(:last_ping_run_finished_at, arg(:run_finished_at))
+    end
   end
 
   policies do
@@ -269,6 +322,12 @@ defmodule KilnCMS.Backups.Schedule do
     # The window writes: the `:backups` system actor alone, so no person (a
     # platform admin included) can mark a window claimed, refused or waiting.
     policy action([:claim_window, :refuse_window, :note_deferred]) do
+      authorize_if {KilnCMS.Checks.SystemActor, subsystem: :backups}
+    end
+
+    # A ping's outcome (#2229): the `:backups` system actor alone, so no
+    # person can mark a check as pinged.
+    policy action(:record_ping) do
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :backups}
     end
   end
@@ -353,6 +412,36 @@ defmodule KilnCMS.Backups.Schedule do
 
     attribute :last_deferred_window_at, :utc_datetime_usec, public?: true
 
+    # The dead-man's-switch check this schedule's runs ping (#2229, see
+    # "Ping URL"). A credential, like a webhook URL (ADR 0028): sensitive, so
+    # it stays out of `inspect`, changeset logs and errors, and shown only
+    # through `KilnCMS.Webhooks.display_url/1`.
+    attribute :ping_url, :string do
+      sensitive? true
+      constraints max_length: KilnCMS.Limits.url()
+      public? true
+    end
+
+    # The last ping that got a 2xx, and which (`:success` or `:fail`). Both
+    # cleared when the URL changes (`Changes.ResetPing`).
+    attribute :last_ping_at, :utc_datetime_usec, public?: true
+
+    attribute :last_ping_kind, KilnCMS.Types.KnownAtom do
+      constraints one_of: @ping_kinds
+      public? true
+    end
+
+    # Why the last ping didn't get a 2xx: Kiln's own sentence, never the
+    # check's answer. Cleared by the next ping that does.
+    attribute :last_ping_error, :string do
+      constraints max_length: KilnCMS.Limits.line()
+      public? true
+    end
+
+    # The `finished_at` of the run whose ping was recorded last, so a job
+    # that runs late never records over a newer run's (`:record_ping`).
+    attribute :last_ping_run_finished_at, :utc_datetime_usec, public?: true
+
     timestamps()
   end
 
@@ -367,4 +456,8 @@ defmodule KilnCMS.Backups.Schedule do
   @doc "Every `last_outcome`."
   @spec outcomes() :: [atom()]
   def outcomes, do: @outcomes
+
+  @doc "Every `last_ping_kind`."
+  @spec ping_kinds() :: [atom()]
+  def ping_kinds, do: @ping_kinds
 end

@@ -69,6 +69,21 @@ defmodule KilnCMSWeb.BackupScheduleLive do
   has a media directory) is shown read-only with a note: it can be paused, resumed or deleted, never
   re-submitted through a form that would have to change what it can't show.
 
+  ## Ping URL (#2229)
+
+  A schedule may have a dead-man's-switch ping URL
+  (`KilnCMS.Backups.Schedule`'s "Ping URL"). It is a credential, handled as
+  `KilnCMSWeb.WebhookLive` handles a webhook URL (ADR 0028): the input is
+  never pre-filled and shows only what was typed into it; a blank input keeps
+  the stored URL (the key is dropped from the params), shown masked beside
+  it as "Current URL" (`KilnCMS.Webhooks.display_url/1`); **Remove the ping
+  URL** clears it, whatever was typed. The card shows the URL masked and the
+  last ping: its kind and time, or why it failed.
+
+  The URL is not one of the values a save is compared with (`@compared`),
+  nor shown in the refused-save table: two admins editing it at once is
+  last-write-wins.
+
   ## What the list shows
 
   The list and the warnings come from `Backups.status/0`, the source the
@@ -131,6 +146,7 @@ defmodule KilnCMSWeb.BackupScheduleLive do
   alias KilnCMS.Backups.Schedule.Window
   alias KilnCMS.Backups.Scheduler
   alias KilnCMS.Types.UnknownAtom
+  alias KilnCMS.Webhooks
 
   @refresh_ms 60_000
   @status_timeout_ms 5_000
@@ -564,8 +580,46 @@ defmodule KilnCMSWeb.BackupScheduleLive do
           params
       end
 
-    Enum.reduce(["keep_count", "keep_days"], params, &blank_to_nil/2)
+    params = Enum.reduce(["keep_count", "keep_days"], params, &blank_to_nil/2)
+    ping_url(params)
   end
+
+  # The ping URL input starts blank, and blank means "keep the URL" (#2229,
+  # as `WebhookLive`): the key is dropped. **Remove the ping URL** clears it,
+  # whatever was typed.
+  defp ping_url(params) do
+    {remove, params} = Map.pop(params, "remove_ping_url")
+
+    cond do
+      remove == "true" -> Map.put(params, "ping_url", nil)
+      blank?(params["ping_url"]) -> Map.delete(params, "ping_url")
+      true -> params
+    end
+  end
+
+  defp blank?(value), do: not is_binary(value) or String.trim(value) == ""
+
+  # What the ping URL input shows: what was typed into it, never the stored
+  # URL (#2229).
+  defp typed_ping_url(form) do
+    case form.source |> AshPhoenix.Form.params() |> Map.get("ping_url") do
+      typed when is_binary(typed) -> typed
+      _none -> ""
+    end
+  end
+
+  # Whether the form holds **Remove the ping URL**: a `ping_url` of nil in
+  # what it was given.
+  defp removing_ping_url?(form) do
+    params = AshPhoenix.Form.params(form.source)
+    Map.has_key?(params, "ping_url") and is_nil(params["ping_url"])
+  end
+
+  # The stored URL of the schedule an edit form is on, or nil.
+  defp stored_ping_url(%{source: %AshPhoenix.Form{source: %Ash.Changeset{data: data}}}),
+    do: Map.get(data, :ping_url)
+
+  defp stored_ping_url(_form), do: nil
 
   defp blank_to_nil(key, params) do
     case Map.fetch(params, key) do
@@ -1125,6 +1179,20 @@ defmodule KilnCMSWeb.BackupScheduleLive do
   defp field_label(:enabled), do: gettext("Enabled")
   defp field_label(:keep_count), do: gettext("Keep the newest")
   defp field_label(:keep_days), do: gettext("Keep for (days)")
+  defp field_label(:ping_url), do: gettext("Dead-man's switch ping URL")
+
+  # The card's ping line (#2229): the last ping that got through, and why
+  # the last one didn't, if it didn't.
+  defp ping_line(%Schedule{last_ping_kind: :success, last_ping_at: %DateTime{} = at}),
+    do: gettext("Last ping: success at %{when}", when: stamp(at))
+
+  defp ping_line(%Schedule{last_ping_kind: :fail, last_ping_at: %DateTime{} = at}),
+    do: gettext("Last ping: fail at %{when}", when: stamp(at))
+
+  defp ping_line(%Schedule{last_ping_kind: nil, last_ping_error: error}) when is_binary(error),
+    do: gettext("No ping has got through yet")
+
+  defp ping_line(_schedule), do: gettext("No ping sent yet")
 
   @impl true
   def render(assigns) do
@@ -1387,6 +1455,19 @@ defmodule KilnCMSWeb.BackupScheduleLive do
 
       <p data-role="keep" class="text-xs text-base-content/70">{keep_line(@schedule)}</p>
 
+      <div :if={@schedule.ping_url} data-role="ping" class="text-xs text-base-content/70">
+        <p>
+          {gettext("Ping URL:")}
+          <span class="break-all font-mono" data-role="ping-url">
+            {Webhooks.display_url(@schedule.ping_url)}
+          </span>
+        </p>
+        <p data-role="last-ping">{ping_line(@schedule)}</p>
+        <p :if={@schedule.last_ping_error} data-role="ping-error" class="text-warning-ink">
+          {gettext("Last ping didn't get through: %{error}", error: @schedule.last_ping_error)}
+        </p>
+      </div>
+
       <p
         :if={not editable?(@schedule)}
         data-role="locked"
@@ -1465,6 +1546,8 @@ defmodule KilnCMSWeb.BackupScheduleLive do
       assigns
       |> assign(:checked, checked_components(assigns.form))
       |> assign(:sub_daily_hours, sub_daily_hours(assigns.form[:interval].value))
+      |> assign(:stored_ping_url, stored_ping_url(assigns.form))
+      |> assign(:removing_ping_url?, removing_ping_url?(assigns.form))
       |> assign(
         :component_errors,
         if(Phoenix.Component.used_input?(field),
@@ -1670,6 +1753,51 @@ defmodule KilnCMSWeb.BackupScheduleLive do
               {gettext("About the hold markers")}
               <.icon name="hero-arrow-top-right-on-square" class="size-3" />
             </a>
+          </p>
+        </fieldset>
+
+        <fieldset id="schedule-ping" class="space-y-2">
+          <legend class="mb-1 text-sm font-medium">{gettext("Dead-man's switch ping URL")}</legend>
+          <p class="text-xs text-base-content/70">
+            {gettext(
+              "Optional. A check URL from a service such as healthchecks.io: after each backup this schedule runs, the app requests it when the backup succeeded and reached every off-site destination, or the URL with /fail added when it failed or reached only some of them. Only services that support the /fail path alert at once; others alert when a ping is late. Manual backups don't ping."
+            )}
+          </p>
+          <%!-- Never pre-filled (#2229, as the webhook form): the input shows
+                only what was typed into it, so the stored URL does not go
+                back to the browser. Blank keeps it. --%>
+          <.input
+            field={@form[:ping_url]}
+            type="url"
+            label={gettext("Ping URL")}
+            value={typed_ping_url(@form)}
+            autocomplete="off"
+            hint={@stored_ping_url && gettext("Leave blank to keep the current URL.")}
+          />
+          <div :if={@stored_ping_url} class="space-y-1">
+            <p
+              id="schedule-ping-current"
+              class="flex flex-wrap items-center gap-2 text-xs text-base-content/70"
+            >
+              <span>{gettext("Current URL:")}</span>
+              <span class="break-all font-mono">{Webhooks.display_url(@stored_ping_url)}</span>
+            </p>
+            <label class="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                id="schedule-ping-remove"
+                name="schedule[remove_ping_url]"
+                value="true"
+                checked={@removing_ping_url?}
+                class="size-4 rounded border border-base-content/30 accent-primary"
+              />
+              {gettext("Remove the ping URL")}
+            </label>
+          </div>
+          <p id="schedule-ping-cron-hint" class="text-xs text-base-content/70">
+            {gettext(
+              "If cron has BACKUP_PING_URL set, cron pings it after its own backups; the app never does."
+            )}
           </p>
         </fieldset>
 
