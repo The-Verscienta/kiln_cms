@@ -134,6 +134,9 @@ else.
 - **Security alerts: a drain delivers the pending platform notices now, before a rollback to v1.13.0 (`KilnCMS.Release.drain_platform_notices/1`, `mix kiln.security.drain_platform_notices`, `--dry-run` to list) (#3509).**
   Each notice once, through the trigger's own delivery, as the `:operator` system actor; failed and day-old ones are skipped and reported. No migration.
   ([long form](docs/changelog/unreleased.md#platform-notice-drain))
+- **Backups: each in-app schedule can ping a dead-man's-switch check (healthchecks.io and the like) after its scheduled backups, the URL on success and `<url>/fail` on a failed or partly off-site one, with the last ping on its card; `BACKUP_PING_URL` stays cron's (part B, completes #2229).**
+  Platform admins only; the URL is SSRF-checked on save and on every request, and masked as a credential. Expand-only migration; before rolling back, drain `KilnCMS.Backups.PingWorker` jobs.
+  ([#3517](https://github.com/The-Verscienta/kiln_cms/pull/3517) · [long form](docs/changelog/unreleased.md#backup-schedule-ping-url))
 
 ### Changed
 
@@ -254,6 +257,10 @@ else.
 - **Signing out one session now also closes that session's collaborative-editing rooms (`/ws/collab`) and a `/ws/gql` socket opened with its token, which before stayed open after idle expiry, "Sign out everyone", the browser's own Sign out or a sign-out from Active sessions (#2490).**
   A `/ws/gql` document sent after a sign-out the socket missed is refused with `extensions.code: "unauthenticated"`. No migration, no setting.
   ([#3460](https://github.com/The-Verscienta/kiln_cms/pull/3460) · [long form](docs/changelog/unreleased.md#session-bound-sockets))
+
+- **A GraphQL subscription socket (`/ws/gql`) now closes when its token expires or is revoked, within 30 seconds, even if it sends no documents and the sign-out's close never reached it (#3463).**
+  One primary-key token read per signed-in socket every 30 seconds. No migration, no setting.
+  ([long form](docs/changelog/unreleased.md#gql-subscription-recheck))
 
 - **Rate-limit counters and crawler sightings now store each client address or account key as an HMAC under a key derived from `SECRET_KEY_BASE`, not a plain SHA-256 that a database dump, backup or staging clone could be reversed from by trying every IPv4 address (#3501).**
   Rotating `SECRET_KEY_BASE` now also restarts every budget, sign-in pause and crawler sighting. No migration.

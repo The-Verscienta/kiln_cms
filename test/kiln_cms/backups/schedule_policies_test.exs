@@ -353,7 +353,11 @@ defmodule KilnCMS.Backups.SchedulePoliciesTest do
       last_deferred_window_at: ~U[2030-01-01 00:00:00.000000Z],
       last_outcome: :started,
       last_outcome_at: ~U[2030-01-01 00:00:00.000000Z],
-      last_error: "forged"
+      last_error: "forged",
+      last_ping_at: ~U[2030-01-01 00:00:00.000000Z],
+      last_ping_kind: :success,
+      last_ping_error: "forged",
+      last_ping_run_finished_at: ~U[2030-01-01 00:00:00.000000Z]
     }
 
     test "create refuses each of them as input" do

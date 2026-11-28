@@ -401,7 +401,7 @@ unless this URL sets `sslmode`
 ([backups.md](backups.md#how-the-backup-tools-choose-tls-2830)).
 
 **Read only by the scripts.** `scripts/backup.sh` also reads `BACKUP_PING_URL`
-(a URL it `curl`s after a successful run), `BACKUP_TRIGGER` (the label in the
+(a URL it `curl`s after a successful run; the app never requests it, and an in-app schedule has a [ping URL](backups.md#ping-an-outside-check-after-each-scheduled-backup) of its own), `BACKUP_TRIGGER` (the label in the
 manifest, default `cron`) and `TMPDIR` (where it builds the media file lists
 and records the program it is running, default `/tmp`). `scripts/restore.sh` reads `RESTORE_DATABASE_URL`,
 `RESTORE_MEDIA_DIR`, `RESTORE_CONFIRM`, `RESTORE_REQUIRE_CHECKSUM` and

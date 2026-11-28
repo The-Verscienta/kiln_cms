@@ -167,6 +167,8 @@ defmodule KilnCMS.Backups do
       define :claim_backup_schedule_window, action: :claim_window
       define :refuse_backup_schedule_window, action: :refuse_window
       define :note_backup_schedule_deferred, action: :note_deferred
+      # What a ping did (#2229), as `system/0`, by `KilnCMS.Backups.PingWorker`.
+      define :record_backup_schedule_ping, action: :record_ping
     end
 
     resource KilnCMS.Backups.DestinationConfig do

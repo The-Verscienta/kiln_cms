@@ -349,9 +349,15 @@ defmodule KilnCMS.Accounts.IdleTimeout do
   @doc """
   Read one token row by jti, with its idle time measured from no earlier than
   the policy's `changed_at`. `{:ok, nil}` when there is none.
+
+  A row that cannot be read is logged as a warning and answers `:error`.
+  `warn?: false` leaves the warning out, for a caller that reads the same row
+  on a timer and has already said so once (`KilnCMSWeb.GraphqlSocket`).
   """
-  @spec read(String.t(), Policy.t()) :: {:ok, Token.t() | nil} | :error
-  def read(jti, %Policy{changed_at: floor}) do
+  @spec read(String.t(), Policy.t(), keyword()) :: {:ok, Token.t() | nil} | :error
+  def read(jti, %Policy{changed_at: floor}, opts \\ []) do
+    warn? = Keyword.get(opts, :warn?, true)
+
     # authorize?: false — system bookkeeping keyed by a jti read from the signed
     # session; `:session_activity` forbids every caller by name.
     case Accounts.get_session_activity(jti,
@@ -363,14 +369,18 @@ defmodule KilnCMS.Accounts.IdleTimeout do
         {:ok, row}
 
       {:error, error} ->
-        Logger.warning("Session activity could not be read: #{inspect(error)}")
-        :error
+        unreadable(warn?, inspect(error))
     end
   rescue
-    error ->
-      Logger.warning("Session activity could not be read: #{Exception.message(error)}")
-      :error
+    error -> unreadable(Keyword.get(opts, :warn?, true), Exception.message(error))
   end
+
+  defp unreadable(true, reason) do
+    Logger.warning("Session activity could not be read: #{reason}")
+    :error
+  end
+
+  defp unreadable(false, _reason), do: :error
 
   # --- acting on a verdict -----------------------------------------------------
 

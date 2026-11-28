@@ -1843,15 +1843,26 @@ Configured at `/editor/sessions`.
   `/ws/gql` applies no site rule to its bearer, as `/gql` applies none; each
   document re-reads the bearer's row and is refused with
   `extensions.code: "unauthenticated"` once it is revoked, expired or gone
-  (`GraphqlLimits.SocketSession`). A headless JWT, bound to no site, is
-  untouched by idle expiry and sign out everyone, as before. Why:
+  (`GraphqlLimits.SocketSession`). A signed-in `/ws/gql` socket also re-reads
+  that row on a timer in its own process, every 30 seconds
+  (`SocketReauth.interval_ms/0`, `config :kiln_cms, :socket_reauth_interval_ms`),
+  and closes as the sign-out broadcast closes it once the row is gone, no
+  longer a `"user"` row or past its `expires_at` (#3463), so a socket that
+  only holds subscriptions ends within one interval of a revocation no
+  broadcast reached, or of its JWT expiring. A headless JWT, bound to no site,
+  is untouched by idle expiry and sign out everyone, as before. Why:
   [ADR 0087](decisions/0087-a-socket-opened-from-a-sign-in-lives-no-longer-than-that-sign-in.md).
 - **Cost.** Every signed-in browser request and LiveView mount reads the
   session's token row by primary key, whether or not the site has a timeout,
   because the cross-site rule needs it. Each collab re-check (every 30
-  seconds, and every 200th update) and each `/ws/gql` document from a signed-in
-  socket adds one more such read; the collab check also reads the site's
-  cached policy.
+  seconds, and every 200th update), each `/ws/gql` document from a signed-in
+  socket, and each signed-in `/ws/gql` socket's own re-check (every 30
+  seconds, about 33 reads a second per 1,000 open sockets, whether or not
+  they are busy) adds one more such read; the collab check also reads the
+  site's cached policy. The `/ws/gql` re-check runs in the socket's process,
+  so under database pressure its pushes wait behind the read. Anonymous
+  sockets, refused connects, and a bad bearer let through as anonymous by
+  `KILN_API_REJECT_INVALID_BEARER=false` read nothing.
 - **Residual risks.** (1) Not covered by a site's idle timeout or *Sign out
   everyone*: API keys and headless bearer tokens, including a token minted
   with a phished password. A breach response needs a password reset or *Sign
@@ -1859,13 +1870,18 @@ Configured at `/editor/sessions`.
   bearer tokens but not API keys. (2) Sockets, after #2490:
   (a) a collab token minted by a node on the release before #2490 names no
   session; it is still accepted, per account as before, for this release only,
-  and lives at most 24 hours after the last such node stops; (b) a `/ws/gql`
-  socket that only holds subscriptions sends no documents, so after a
-  revocation whose broadcast never arrived it keeps receiving pushes until it
-  sends one or reconnects; (c) during a rolling deploy, a node still on the
-  older release revokes a session without the socket broadcast, which leaves
-  collab to its 30-second re-check and `/ws/gql` to (b); (d) a token row that
-  cannot be read fails open on both sockets, as on every other door; (e) a
+  and lives at most 24 hours after the last such node stops; (b) closed by
+  #3463: a `/ws/gql` socket that only holds subscriptions used to keep
+  receiving pushes after a revocation whose broadcast never arrived, until it
+  sent a document or reconnected, and now closes within one 30-second
+  re-check; (c) during a rolling deploy, a node still on the older release
+  revokes a session without the socket broadcast, which leaves collab to its
+  30-second re-check and `/ws/gql` to its own, and a `/ws/gql` socket held by
+  a node on the older release has no re-check at all until that node drains
+  and the client reconnects to a newer one; (d) a token row that cannot be
+  read fails open on both sockets, as on every other door (the `/ws/gql`
+  re-check keeps the socket, re-arms, and logs one warning per socket per
+  outage); (e) a
   collab connect refused by the admin allowlist has already run the session
   check, so it can expire an idle session, as a page load from the same
   address would. (3) A LiveView that rejoins after a network drop or a deploy
@@ -2812,6 +2828,71 @@ Residual risks:
   `.kiln-dir-id`, the `409` can't fire, and the answering node serves its own
   file of that name: the same name, checked against the same row, possibly
   another node's copy.
+
+### Backup ping URL (part of #2229)
+
+`KilnCMS.Backups.Schedule`'s `ping_url`,
+`KilnCMS.Backups.Schedule.Validations.PingUrl`,
+`KilnCMS.Backups.Run.Changes.EnqueuePings` and
+`KilnCMS.Backups.PingWorker`. A platform admin gives an in-app backup
+schedule a dead-man's-switch check URL, and the app requests it (or
+`<url>/fail`) after each scheduled backup; the guide is
+[Ping an outside check after each scheduled backup](backups.md#ping-an-outside-check-after-each-scheduled-backup).
+
+It is an admin-entered URL the server dials from inside the deployment: an
+SSRF surface of the same shape as an admin-entered backup endpoint, and
+mitigated as
+[ADR 0069](decisions/0069-an-admin-entered-backup-endpoint-is-pinned-per-call-and-only-the-operator-opens-private-hosts.md)
+decides for those.
+
+- **Who.** Setting it is a schedule `create` or `update`, the platform
+  admin's alone. Recording a ping (`:record_ping`) is the `:backups` system
+  actor's alone, so no person can mark a check as pinged.
+- **Checked on save.** `Validations.PingUrl` runs `KilnCMS.Webhooks.SafeUrl`
+  when the URL is set or changed: `http(s)` only, and `https` only in
+  production; no `localhost`, `.local`, `.internal` or metadata name; no
+  host that is or resolves to a private, loopback, link-local or otherwise
+  reserved address. A URL with user info (`user:pass@`) is refused too,
+  since the mask would drop that credential without saying so. Ports are
+  not restricted.
+- **Checked and pinned on every request.** The worker dials only through
+  `KilnCMS.SafeFetch`, which checks the URL again, resolves it once and
+  connects to that address, so a name that resolves to a private address
+  by the time of the ping is refused, not dialed. The `/fail` URL is
+  derived from the stored one (same host) and goes through the same check.
+- **What the answer can do.** Nothing beyond its status. No redirect is
+  followed. The body is cut off at 1 KiB and never read, stored or logged.
+  `last_ping_error` holds one of Kiln's own sentences ("answered HTTP 404",
+  "timed out", "refused: the URL …"), and a job's error is a fixed atom
+  (`:timeout`, `:transport`, `:dns`, `:http_5xx`), never SafeFetch's text.
+- **Bounded.** One `GET` per schedule per scheduled backup, on the
+  `webhooks` queue (the outbound HTTP to hosts an admin chose), with 5 s to
+  connect and 5 s to answer, and five attempts.
+- **No private-host allowlist.** Unlike `BACKUP_S3_PRIVATE_HOSTS` and
+  `BACKUP_SFTP_PRIVATE_HOSTS`, nothing opens a private host to a ping URL.
+  An operator whose check is on the internal network keeps it on cron's
+  `BACKUP_PING_URL`, which only `scripts/backup.sh` requests.
+- **The URL is a credential**
+  ([ADR 0028](decisions/0028-webhook-urls-are-credentials-masked-wherever-they-are-shown-exported-or-logged.md)):
+  whoever holds it can ping the check, and so hide a backup that stopped.
+  The attribute is `sensitive?`. The edit form is never pre-filled with
+  it, and the card and form show it through `KilnCMS.Webhooks.display_url/1`.
+  Job args carry ids only. Logs carry the masked URL, telemetry none, and
+  the security log names the field that changed, never its value. The
+  staging scrub clears it, so a clone never pings production's check.
+
+Residual risks:
+
+- **It is stored in the clear.** A database dump or backup holds it, and a
+  database restored elsewhere pings the original's check until the URL is
+  changed.
+- **A platform admin can still make the server request any public
+  `https://` URL** once per scheduled backup. That is the feature; the
+  request carries no credential of Kiln's and its answer is not read.
+- **An older release's staging scrub doesn't clear it**, so a clone made
+  with one keeps production's ping URL. That release has no ping worker and
+  sends nothing, but the clone pings production's check once rolled
+  forward, unless it is scrubbed again first.
 
 ### Other outbound calls
 `Kiln.Updates` (the kilncms.dev release feed, then GitHub releases;

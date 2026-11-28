@@ -206,6 +206,11 @@ msgstr "debe ser menor que %{number}"
 msgid "must be less than or equal to %{number}"
 msgstr "debe ser menor o igual que %{number}"
 
+#: lib/kiln_cms/backups/schedule/validations/ping_url.ex
+#, elixir-autogen, elixir-format
+msgid "must not include a user name or password"
+msgstr "no debe incluir un nombre de usuario ni una contraseña"
+
 #: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
 #, elixir-autogen, elixir-format
 msgid "no installed backup destination has this kind (was its plugin removed?)"

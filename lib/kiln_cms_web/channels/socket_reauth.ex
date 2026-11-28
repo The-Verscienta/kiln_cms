@@ -10,11 +10,13 @@ defmodule KilnCMSWeb.SocketReauth do
   *document* rather than to the user are both caught anyway, within a bounded
   time and with no cooperation from the code that made the change.
 
-  Two callers, `KilnCMSWeb.CollabChannel` and `KilnCMSWeb.BridgeSocket`, and one
-  module so the exposure window `docs/threat-model.md` promises an operator is a
-  single number rather than two that can drift apart. Each caller keeps its own
-  check — what "still authorized" means differs (the collab room authorizes the
-  `:autosave` **write**, the bridge the read) and that difference is deliberate.
+  Three callers, `KilnCMSWeb.CollabChannel`, `KilnCMSWeb.BridgeSocket` and
+  `KilnCMSWeb.GraphqlSocket`, and one module so the exposure window
+  `docs/threat-model.md` promises an operator is a single number rather than
+  several that can drift apart. Each caller keeps its own check — what "still
+  authorized" means differs (the collab room authorizes the `:autosave`
+  **write**, the bridge the read, `/ws/gql` only that its bearer's sign-in is
+  still live, #3463) and that difference is deliberate.
 
   The window and the reload are both here because both are easy to get subtly
   wrong: see `interval_ms/0` for where the number comes from, and
