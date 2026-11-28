@@ -281,10 +281,12 @@ defmodule KilnCMSWeb.Telemetry do
         tags: [:enforced, :surface, :read, :reason],
         tag_values: &Map.put(&1, :read, &1[:read?]),
         description:
-          "Requests and GraphQL socket connects presenting a bearer token that does " <>
-            "not verify (#2635), by enforced (refused 401/403, or served as anonymous " <>
+          "Requests, GraphQL socket connects and visual-editing bridge connects " <>
+            "presenting a bearer token (or non-kiln_ api_key) that does not verify " <>
+            "(#2635, #2870), by enforced (refused 401/403, or served as anonymous " <>
             "under KILN_API_REJECT_INVALID_BEARER=false), surface (json_api / graphql / " <>
-            "media / other), read (a GET/HEAD, or anything GraphQL) and reason " <>
+            "media / bridge / other), read (a GET/HEAD, anything GraphQL, every bridge " <>
+            "connect) and reason " <>
             "(expired / malformed / invalid). No token, user or address is a tag."
       ),
       counter("kiln_cms.admin_allowlist.refused.count",

@@ -2093,8 +2093,9 @@ cmd_verify() {
 #   - an in-app schedule holds it: `kiln-<stamp>.hold` (any kind of entry) in
 #     ITS OWN directory, like `.good`. The app writes one on every unit a
 #     schedule's keep count or keep days keep (which may be longer than
-#     KEEP_DAYS), and removes it once they no longer do; prune never removes
-#     one.
+#     KEEP_DAYS), and on every unit of a set whose run origin it doesn't know
+#     (a foreign set, #2225), and removes it once they no longer do; prune
+#     never removes one.
 #   - it is in flight: `.work/<stamp>` exists, or one of its `.partial` files is
 #     younger than PARTIAL_GRACE_MIN (60 minutes, the app's partial grace).
 #   - it is the newest COMPLETE unit of its kind (see unit_complete) that is

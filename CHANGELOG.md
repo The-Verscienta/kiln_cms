@@ -88,6 +88,9 @@ else.
 - **Breached passwords: an account that administers several sites is held to the strictest policy among them whenever its password is set, on any site's host, so a site's Off no longer stops the lookup (or a Block refusal) for someone who also administers a site that checks (#2408).**
   A platform admin answers to every site, the operator default standing in for a site with no saved policy. No migration.
   ([#3434](https://github.com/The-Verscienta/kiln_cms/pull/3434) · [long form](docs/changelog/unreleased.md#breached-password-strictest-admin-sites))
+- **The visual-editing bridge socket `/ws/bridge` refuses an `api_key` that does not authenticate instead of connecting it as anonymous (#2870): a dead `kiln_` key always, any other value unless `KILN_API_REJECT_INVALID_BEARER=false`.**
+  A page whose `data-kiln-api-key` is revoked or expired loses live push even on published documents; `bridge.js` logs one console warning when it gives up. No migration.
+  ([long form](docs/changelog/unreleased.md#bridge-socket-refuses-bad-api-key))
 
 ### Added
 
@@ -162,6 +165,9 @@ else.
 - **Security alerts: a notice that kinds were turned off names each as its checkbox does ("Turned off: Account locked out."), in email and Slack, and the Platform alerts section links its guide (#3495).**
   Webhook JSON `kinds` is unchanged. No migration; rolling the pin back is safe.
   ([long form](docs/changelog/unreleased.md#notice-names-setting-labels))
+- **Backups: a run's `origin` now loads a value this release doesn't know as a foreign set, kept and never pruned or acted on, so the next release's rescanned sets don't break this one's backup history (part of #2225).**
+  No migration; rolling the pin back is safe.
+  ([#3523](https://github.com/The-Verscienta/kiln_cms/pull/3523) · [long form](docs/changelog/unreleased.md#backup-run-origin-known-atom))
 
 - **Human verification: when the provider's script cannot load, the widget also says "If you use a content blocker, allow …" with the provider's hosts; a widget's own error does not (#2499).**
   Not in the form schema or the API's widget metadata. No migration.

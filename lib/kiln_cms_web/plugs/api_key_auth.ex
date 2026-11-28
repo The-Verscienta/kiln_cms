@@ -43,7 +43,7 @@ defmodule KilnCMSWeb.Plugs.ApiKeyAuth do
   Every request that presents such a bearer emits
   `[:kiln_cms, :api, :invalid_bearer]`, whether or not it was refused:
   measurement `count: 1`, metadata `enforced: boolean()`,
-  `surface: :json_api | :graphql | :media | :other`, `read?: boolean()` (a
+  `surface: :json_api | :graphql | :media | :bridge | :other`, `read?: boolean()` (a
   `GET`/`HEAD`, or anything on `/gql`: the nearest cheap proxy for "a public
   route that never needed the token") and `reason: :expired | :malformed |
   :invalid` (read from the unverified payload, never sent to the client;
@@ -159,13 +159,17 @@ defmodule KilnCMSWeb.Plugs.ApiKeyAuth do
   defp classify_claims(_error), do: :malformed
 
   @doc """
-  For a transport with no conn (`KilnCMSWeb.GraphqlSocket`, #2634): emits the
-  same `[:kiln_cms, :api, :invalid_bearer]` event for `token`, a bearer that
-  did not verify, and answers whether it is refused
+  For a transport with no conn (`KilnCMSWeb.GraphqlSocket`, #2634, as
+  `:graphql`; `KilnCMSWeb.BridgeSocket`'s non-`kiln_` `api_key`, #2870, as
+  `:bridge`): emits the same `[:kiln_cms, :api, :invalid_bearer]` event for
+  `token`, a bearer that did not verify, and answers whether it is refused
   (`reject_invalid_bearer?/0`).
   """
-  @spec note_invalid_bearer(String.t(), :json_api | :graphql | :media | :other, boolean()) ::
+  @spec note_invalid_bearer(
+          String.t(),
+          :json_api | :graphql | :media | :bridge | :other,
           boolean()
+        ) :: boolean()
   def note_invalid_bearer(token, surface, read?) do
     enforced? = reject_invalid_bearer?()
 
