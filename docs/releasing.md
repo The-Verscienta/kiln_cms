@@ -465,7 +465,9 @@ skips pre-releases, and each one has an explicit way in.
    Two things do not go back with the image: rows a migration rewrote (the
    candidate's Upgrade notes name them), and Oban jobs queued for a worker
    only the candidate has, which fail on the previous release until their
-   attempts run out.
+   attempts run out. Some releases need a step before the rollback, such as
+   [draining platform notices](#rolling-back-past-platform-notices); the
+   candidate's Upgrade notes say so.
 
    `demo.kilncms.dev` does not take candidates. It resets to a golden
    snapshot ([`demo-mode.md`](demo-mode.md)) that would need recapturing for
@@ -1376,6 +1378,37 @@ migration adds five nullable columns to `backup_schedules`: `ping_url`,
   production's checks once it runs this release, so scrub it again after
   rolling forward, or remove the URLs on the clone's **Schedule** tab.
 
+### Rolling back past platform notices
+
+From the release after v1.13.0 (#2811, #3487), turning off a platform alert
+kind and signing out everyone on every site each write a platform notice: a
+`security_alert_dispatches` row on the channel `platform_notice`, which the
+alert trigger delivers within a minute. v1.13.0 cannot load that row. Its
+trigger schedules it anyway and fails every attempt, re-queued for as long
+as the row is under a day old, and never sends it. No migration is
+involved.
+
+- **During a rolling deploy**, a node on the new release delivers a pending
+  notice; a v1.13.0 node's job fails until it does. Late, never lost.
+- **Before rolling back**, on a node still on the new release, drain them
+  (#3509):
+
+  ```bash
+  bin/kiln_cms rpc 'KilnCMS.Release.drain_platform_notices(dry_run: true)'
+  bin/kiln_cms rpc 'KilnCMS.Release.drain_platform_notices()'
+  ```
+
+  and run the second command again as the last step before the last new
+  node stops. It exits `1` when a notice could not be delivered, so
+  `... && deploy` stops there, and `1` under `eval` too. The steps, the
+  report's lines and the errors are in
+  [Drain platform notices before rolling back](security-alerts.md#drain-platform-notices-before-rolling-back).
+- **After rolling back**, delivered notices' bell rows render through
+  v1.13.0's fallbacks, and a notice the drain could not deliver is lost.
+  To stop v1.13.0's retries of those, mark them failed with the SQL in
+  [For operators](security-alerts.md#for-operators). Marking one failed
+  before the rollback also stops the drain sending it.
+
 ### Account mail that names its account
 
 From v1.11.0 (#3035), account mail
@@ -1459,7 +1492,11 @@ It does **not** cover:
   the old release's nodes fail to read a row the new ones wrote with a value
   they do not know, unless the column was already `KilnCMS.Types.KnownAtom`
   in the old release. See
-  [New values in an atom column](#new-values-in-an-atom-column).
+  [New values in an atom column](#new-values-in-an-atom-column). A row
+  only the new release can deliver is lost if it is still pending when the
+  last new node stops: platform notices need draining before a rollback to
+  v1.13.0
+  ([Rolling back past platform notices](#rolling-back-past-platform-notices)).
 - **Single-instance deployments.** One container on one host (the Compose
   reference deployment, or a platform with a disk attached) has no second
   node to serve while the new one boots, so it drops traffic for the length

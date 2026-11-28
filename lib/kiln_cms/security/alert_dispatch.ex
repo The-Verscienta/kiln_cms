@@ -52,6 +52,30 @@ defmodule KilnCMS.Security.AlertDispatch do
   no create action at all: the gate inserts in raw SQL. The triggers run under
   `AshOban.Checks.AshObanInteraction`; `:prune` also admits the `:operator`
   system actor, so it can be run by hand.
+
+  The `:operator` system actor has one more grant, for the pre-rollback drain
+  (#3509, `KilnCMS.Security.PlatformNoticeDrain`): v1.13.0 cannot load a
+  `:platform_notice` row, so a notice still pending when the last node on
+  this release stops is never delivered. The operator may read
+  `:undelivered_platform_notices` (no other read) and run `:deliver_alert`
+  on a row that is a platform notice, not marked failed and less than a day
+  old (the alert trigger's own window). It may not run `:deliver_summary` or
+  `:mark_failed`, nor deliver any other channel. The drain delivers through
+  the same action as the trigger, so `get_and_lock_for_update/0` and
+  `KilnCMS.Security.Changes.DeliverAlert`'s stamp check keep a notice from
+  being sent twice, whichever of the drain, a second drain, the trigger or a
+  v1.13.0 job reaches it first.
+
+  The policy reads the record as passed in, before the lock, and the
+  delivery re-checks only `alert_sent_at` under it: a row marked failed
+  between the drain's read and the lock may still be delivered once, which
+  is what the row was for.
+
+  Rejected: a read-only pending check that asks `AshOban.schedule/2` to run
+  `:deliver_alert` and polls until the rows are stamped, which would need no
+  policy change and keep delivery under the AshOban interaction. A
+  synchronous delivery reports each notice it could not send, and is not
+  stuck behind a congested `:default` queue in the middle of a deploy.
   """
   use Ash.Resource,
     domain: KilnCMS.Security,
@@ -128,6 +152,15 @@ defmodule KilnCMS.Security.AlertDispatch do
   actions do
     defaults [:read]
 
+    # The platform notices not yet delivered, oldest first: what the
+    # pre-rollback drain (#3509) delivers or reports. Too old and failed
+    # rows included, so the drain can say so; the `:deliver_alert` policy
+    # refuses them.
+    read :undelivered_platform_notices do
+      filter expr(channel == :platform_notice and is_nil(alert_sent_at))
+      prepare build(sort: [inserted_at: :asc, id: :asc])
+    end
+
     # Delivery of the alert: bell, email and webhooks, then `alert_sent_at`.
     update :deliver_alert do
       accept []
@@ -171,12 +204,26 @@ defmodule KilnCMS.Security.AlertDispatch do
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :operator}
     end
 
-    # Nobody reads a row: delivery is the triggers' alone.
+    # Nobody reads a row but the operator's pre-rollback drain (#3509), and
+    # that only through its own read.
     policy action_type(:read) do
-      forbid_if always()
+      forbid_unless action(:undelivered_platform_notices)
+      authorize_if {KilnCMS.Checks.SystemActor, subsystem: :operator}
     end
 
-    policy action([:deliver_alert, :deliver_summary, :mark_failed]) do
+    # The drain delivers a pending platform notice within the alert
+    # trigger's window, and nothing else. Every other delivery is the
+    # triggers' alone.
+    policy action(:deliver_alert) do
+      forbid_unless {KilnCMS.Checks.SystemActor, subsystem: :operator}
+
+      authorize_if expr(
+                     channel == :platform_notice and is_nil(failed_at) and
+                       inserted_at > ago(1, :day)
+                   )
+    end
+
+    policy action([:deliver_summary, :mark_failed]) do
       forbid_if always()
     end
   end

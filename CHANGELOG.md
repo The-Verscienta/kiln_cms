@@ -67,8 +67,8 @@ else.
 - **Forms: add a field condition only once every node runs this release, and before rolling back untick Required on conditional fields that not every visitor should be asked (#2262).**
   An older node ignores conditions, so it shows every field and refuses a submission that left a required hidden field blank. Expand-only migration.
   ([#3480](https://github.com/The-Verscienta/kiln_cms/pull/3480) · [long form](docs/changelog/unreleased.md#form-field-conditions-upgrade))
-- **Security alerts: before rolling back past this release, let every pending platform notice be delivered; v1.13.0 cannot load one, so it fails ten logged attempts, re-queued for a day, and never sends it (#2811, #3496).**
-  To stop the retries, mark the waiting ones failed with the SQL in the long form. No migration.
+- **Security alerts: before rolling back past this release, run `bin/kiln_cms rpc 'KilnCMS.Release.drain_platform_notices()'` on a node still on it, and again just before the last such node stops; v1.13.0 cannot load a pending platform notice, so it fails ten logged attempts, re-queued for a day, and never sends it (#2811, #3496, #3509).**
+  It exits 1 when a notice could not be delivered; for those, the SQL in the long form stops v1.13.0's retries. No migration.
   ([long form](docs/changelog/unreleased.md#platform-notice-rollback))
 - **Backups: every platform admin is now emailed about failed and partly off-site backups by default, cron's included once History imports them (within 48 hours of finishing, up to one import interval late); each can choose Every run or Off under Your settings (#2229).**
   Before rolling back, drain the `mail` queue of `KilnCMS.Backups.Report*` jobs. Expand-only migration.
@@ -128,6 +128,9 @@ else.
 - **Sessions: signing out everyone on every site now sends every platform admin, the one who ran it included, a notice by bell and email, and leaves an entry naming no one in each site's own security log; a notice that cannot be written signs nobody out (#3487).**
   The Accounts page points platform admins at it. No migration; see the platform-notice upgrade note before rolling back.
   ([long form](docs/changelog/unreleased.md#sign-out-everyone-every-site-trace))
+- **Security alerts: a drain delivers the pending platform notices now, before a rollback to v1.13.0 (`KilnCMS.Release.drain_platform_notices/1`, `mix kiln.security.drain_platform_notices`, `--dry-run` to list) (#3509).**
+  Each notice once, through the trigger's own delivery, as the `:operator` system actor; failed and day-old ones are skipped and reported. No migration.
+  ([long form](docs/changelog/unreleased.md#platform-notice-drain))
 - **Backups: each in-app schedule can ping a dead-man's-switch check (healthchecks.io and the like) after its scheduled backups, the URL on success and `<url>/fail` on a failed or partly off-site one, with the last ping on its card; `BACKUP_PING_URL` stays cron's (part B, completes #2229).**
   Platform admins only; the URL is SSRF-checked on save and on every request, and masked as a credential. Expand-only migration; before rolling back, drain `KilnCMS.Backups.PingWorker` jobs.
   ([long form](docs/changelog/unreleased.md#backup-schedule-ping-url))

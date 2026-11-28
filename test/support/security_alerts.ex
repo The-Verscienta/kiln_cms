@@ -73,6 +73,113 @@ defmodule KilnCMS.Test.SecurityAlerts do
     :ok
   end
 
+  # v1.13.0's `:deliver_alert` and `:deliver_summary` `where`s, as SQL,
+  # copied from `git show v1.13.0:lib/kiln_cms/security/alert_dispatch.ex`.
+  # Not derived from this release's code: they are what an old node runs.
+  @v1_13_deliver_alert """
+  alert_sent_at IS NULL AND failed_at IS NULL
+    AND inserted_at > (now() AT TIME ZONE 'UTC') - interval '1 day'
+  """
+
+  @v1_13_deliver_summary """
+  channel != 'notice' AND alert_sent_at IS NOT NULL AND summary_sent_at IS NULL
+    AND failed_at IS NULL
+    AND window_ends_at < (now() AT TIME ZONE 'UTC') - interval '1 minute'
+    AND window_ends_at > (now() AT TIME ZONE 'UTC') - interval '1 day'
+  """
+
+  @doc "v1.13.0's `:deliver_alert` trigger predicate, as SQL."
+  @spec v1_13_deliver_alert() :: String.t()
+  def v1_13_deliver_alert, do: @v1_13_deliver_alert
+
+  @doc "v1.13.0's `:deliver_summary` trigger predicate, as SQL."
+  @spec v1_13_deliver_summary() :: String.t()
+  def v1_13_deliver_summary, do: @v1_13_deliver_summary
+
+  @doc "Whether the dispatch `id` matches the SQL `predicate`."
+  @spec matches?(String.t(), String.t()) :: boolean()
+  def matches?(predicate, id) do
+    %{rows: [[count]]} =
+      Repo.query!(
+        "SELECT count(*) FROM security_alert_dispatches " <>
+          "WHERE id = $1::text::uuid AND (#{predicate})",
+        [id]
+      )
+
+    count == 1
+  end
+
+  @doc """
+  A pending platform notice, written by the gate as a save or a sign-out
+  writes one: `change` is `"platform_kind_disabled"` (#2811) or
+  `"all_sessions_revoked_everywhere"` (#3487). Returns its id.
+  """
+  @spec platform_notice!(String.t(), String.t() | nil) :: String.t()
+  def platform_notice!(change \\ "platform_kind_disabled", actor_id \\ nil) do
+    notice =
+      case change do
+        "platform_kind_disabled" -> %{kinds: ["api_key_rate_limited"]}
+        "all_sessions_revoked_everywhere" -> %{count: 3}
+      end
+
+    {:ok, id} =
+      Repo.transaction(fn ->
+        KilnCMS.Security.AlertGate.insert_platform_notice!(
+          Map.merge(notice, %{change: change, actor_id: actor_id})
+        )
+      end)
+
+    id
+  end
+
+  @doc """
+  A pending dispatch row on `channel` (a string, so one this release does
+  not know can be written), shaped as the notice gate writes one, in the
+  default org. Returns its id.
+  """
+  @spec insert_dispatch!(String.t()) :: String.t()
+  def insert_dispatch!(channel) do
+    %{rows: [[id]]} =
+      Repo.query!(
+        """
+        INSERT INTO security_alert_dispatches
+          (id, scope, kind, channel, org_id, window_index, window_started_at, window_ends_at,
+           notice, expires_at, inserted_at)
+        SELECT w.id, 'zz:' || w.id::text, 'alerts_silenced', $1::text, $2::text::uuid, 0,
+               w.now, w.now, '{"change": "kind_disabled", "kinds": ["lockout"]}'::jsonb,
+               w.now + interval '1 day', w.now
+        FROM (SELECT gen_random_uuid() AS id, clock_timestamp() AT TIME ZONE 'UTC' AS now) AS w
+        RETURNING id::text
+        """,
+        [channel, KilnCMS.Accounts.default_org_id()]
+      )
+
+    id
+  end
+
+  @doc "Move a dispatch's `inserted_at` back by `interval` (an SQL interval, say `'25 hours'`)."
+  @spec backdate!(String.t(), String.t()) :: :ok
+  def backdate!(id, interval) do
+    Repo.query!(
+      "UPDATE security_alert_dispatches SET inserted_at = inserted_at - $2::text::interval " <>
+        "WHERE id = $1::text::uuid",
+      [id, interval]
+    )
+
+    :ok
+  end
+
+  @doc "Mark a dispatch failed, as `:mark_failed` would."
+  @spec mark_failed!(String.t()) :: :ok
+  def mark_failed!(id) do
+    Repo.query!(
+      "UPDATE security_alert_dispatches SET failed_at = now() WHERE id = $1::text::uuid",
+      [id]
+    )
+
+    :ok
+  end
+
   @doc "Move every audit event 10 minutes back: inside a `close_window/1` window."
   @spec backdate_events() :: :ok
   def backdate_events do
