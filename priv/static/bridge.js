@@ -280,6 +280,10 @@
     return url;
   }
 
+  function warn(message) {
+    if (typeof console !== "undefined" && console.warn) console.warn(message);
+  }
+
   function clearRetry() {
     if (retryTimer) clearTimeout(retryTimer);
     retryTimer = null;
@@ -298,7 +302,18 @@
   }
 
   function scheduleReconnect() {
-    if (!watching || retryTimer || failures >= MAX_FAILURES) return;
+    if (!watching || retryTimer) return;
+    if (failures >= MAX_FAILURES) {
+      // Reached once per give-up: nothing reopens the socket until the next
+      // connect() or setPreviewToken(), which start the count over. A refused
+      // handshake is what a dead API key or preview token looks like from
+      // here (#2870); the credential itself is never printed.
+      warn(
+        "KilnBridge: the live preview connection kept being refused or failing; giving up. " +
+          "Check the API key or preview token, then call connect() or setPreviewToken()."
+      );
+      return;
+    }
     var delay = Math.min(30000, 1000 * Math.pow(2, failures));
     failures += 1;
     retryTimer = setTimeout(function () {

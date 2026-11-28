@@ -159,13 +159,17 @@ defmodule KilnCMSWeb.Plugs.ApiKeyAuth do
   defp classify_claims(_error), do: :malformed
 
   @doc """
-  For a transport with no conn (`KilnCMSWeb.GraphqlSocket`, #2634): emits the
-  same `[:kiln_cms, :api, :invalid_bearer]` event for `token`, a bearer that
-  did not verify, and answers whether it is refused
+  For a transport with no conn (`KilnCMSWeb.GraphqlSocket`, #2634, as
+  `:graphql`; `KilnCMSWeb.BridgeSocket`'s non-`kiln_` `api_key`, #2870, as
+  `:bridge`): emits the same `[:kiln_cms, :api, :invalid_bearer]` event for
+  `token`, a bearer that did not verify, and answers whether it is refused
   (`reject_invalid_bearer?/0`).
   """
-  @spec note_invalid_bearer(String.t(), :json_api | :graphql | :media | :other, boolean()) ::
+  @spec note_invalid_bearer(
+          String.t(),
+          :json_api | :graphql | :media | :bridge | :other,
           boolean()
+        ) :: boolean()
   def note_invalid_bearer(token, surface, read?) do
     enforced? = reject_invalid_bearer?()
 

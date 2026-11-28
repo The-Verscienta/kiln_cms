@@ -561,4 +561,241 @@ defmodule KilnCMSWeb.BridgeSocketTest do
                })
     end
   end
+
+  # An `api_key` that does not authenticate refuses the connect (#2870) — the
+  # answer HTTP gives the same key — instead of falling back to an anonymous
+  # read. Every case watches a PUBLISHED document, so an anonymous fallback
+  # would connect and the refusal has to be the key's doing.
+  describe "an api_key that does not authenticate (#2870)" do
+    @event [:kiln_cms, :api, :invalid_bearer]
+
+    setup do
+      previous = Application.get_env(:kiln_cms, KilnCMSWeb.Plugs.ApiKeyAuth)
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:kiln_cms, KilnCMSWeb.Plugs.ApiKeyAuth, previous),
+          else: Application.delete_env(:kiln_cms, KilnCMSWeb.Plugs.ApiKeyAuth)
+      end)
+
+      # Only this process's events: connect/1 runs here, and telemetry calls a
+      # handler in the emitting process, so another module's requests never
+      # reach the mailbox.
+      test = self()
+      id = "bridge-invalid-bearer-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        id,
+        @event,
+        fn e, m, meta, _ -> if self() == test, do: send(test, {e, m, meta}) end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(id) end)
+
+      admin = user(:admin)
+      post = draft(admin) |> then(&KilnCMS.CMS.publish_post!(&1, %{}, actor: admin))
+      %{admin: admin, post: post}
+    end
+
+    defp flag(on?),
+      do: Application.put_env(:kiln_cms, KilnCMSWeb.Plugs.ApiKeyAuth, reject_invalid_bearer: on?)
+
+    defp connect_with_key(id, key),
+      do: BridgeSocket.connect(%{params: %{"type" => "post", "id" => id, "api_key" => key}})
+
+    defp minted(owner, expires_at) do
+      Accounts.mint_api_key!(owner.id, "bs", expires_at, %{access: :read}, actor: user(:admin))
+    end
+
+    defp plaintext(k), do: Ash.Resource.get_metadata(k, :plaintext_api_key)
+
+    defp revoked_key do
+      k = minted(user(:admin), DateTime.add(DateTime.utc_now(), 30, :day))
+      Accounts.revoke_api_key!(k, actor: user(:admin))
+      plaintext(k)
+    end
+
+    defp expired_key,
+      do: user(:admin) |> minted(DateTime.add(DateTime.utc_now(), -1, :minute)) |> plaintext()
+
+    # Tombstoned as erasure does, with the key left live (an account erased
+    # before erasure revoked keys) — `KilnCMSWeb.ErasedOwnerApiKeyTest`'s shape.
+    defp erased_owner_key do
+      owner = user(:admin)
+      k = minted(owner, DateTime.add(DateTime.utc_now(), 30, :day))
+
+      Ash.Seed.update!(owner, %{
+        email: "anonymized-#{owner.id}@deleted.invalid",
+        name: nil,
+        anonymized_at: DateTime.utc_now()
+      })
+
+      plaintext(k)
+    end
+
+    # A scope a newer release minted (#2604).
+    defp unknown_scope_key do
+      k = minted(user(:admin), DateTime.add(DateTime.utc_now(), 30, :day))
+      KilnCMS.NewerReleaseRows.api_key_scope!(k.id)
+      plaintext(k)
+    end
+
+    defp kiln_failures do
+      [
+        revoked: revoked_key(),
+        expired: expired_key(),
+        bogus: "kiln_bogus",
+        erased_owner: erased_owner_key(),
+        unknown_scope: unknown_scope_key()
+      ]
+    end
+
+    defp jwt(lifetime) do
+      {:ok, token, _} =
+        AshAuthentication.Jwt.token_for_user(user(:editor), %{}, token_lifetime: lifetime)
+
+      token
+    end
+
+    # Present but not a `kiln_` key: the stale-bearer case.
+    defp other_values do
+      [
+        garbage: "not-a-key",
+        jwt: jwt({1, :hours}),
+        expired_jwt: jwt({-1, :minutes}),
+        empty: "",
+        list: ["x"],
+        map: %{"a" => "b"}
+      ]
+    end
+
+    test "a kiln_ key that fails is refused with the flag on and off, and counts nothing",
+         %{post: post} do
+      failures = kiln_failures()
+
+      for on? <- [true, false], {label, key} <- failures do
+        flag(on?)
+
+        assert connect_with_key(post.id, key) == :error,
+               "#{label} key connected with reject_invalid_bearer: #{on?}"
+      end
+
+      refute_received {@event, _, _}
+    end
+
+    test "any other value is refused, counted as enforced, with the flag on", %{post: post} do
+      flag(true)
+
+      for {label, value} <- other_values() do
+        assert connect_with_key(post.id, value) == :error, "#{label} connected"
+
+        assert_received {@event, %{count: 1}, %{surface: :bridge, read?: true, enforced: true}}
+      end
+    end
+
+    test "with the flag off any other value connects as anonymous, counted as not enforced",
+         %{admin: admin, post: post} do
+      flag(false)
+      unpublished = draft(admin)
+
+      for {label, value} <- other_values() do
+        assert {:ok, %{actor: nil, drafts?: false}} = connect_with_key(post.id, value),
+               "#{label} did not fall back to anonymous"
+
+        assert_received {@event, _, %{surface: :bridge, read?: true, enforced: false}}
+
+        # Anonymous, so a draft is still out of reach.
+        assert connect_with_key(unpublished.id, value) == :error
+        assert_received {@event, _, %{surface: :bridge, enforced: false}}
+      end
+    end
+
+    test "a valid key and no key count nothing", %{admin: admin, post: post} do
+      unpublished = draft(admin)
+
+      for on? <- [true, false] do
+        flag(on?)
+
+        # An editor's :read key sees the draft, with its unsaved fields.
+        assert {:ok, %{actor: %{id: actor_id}, drafts?: true}} =
+                 connect_with_key(unpublished.id, key(admin))
+
+        assert actor_id == admin.id
+
+        # No key: anonymous, published only.
+        assert {:ok, %{actor: nil, drafts?: false}} =
+                 BridgeSocket.connect(%{params: %{"type" => "post", "id" => post.id}})
+
+        assert :error =
+                 BridgeSocket.connect(%{params: %{"type" => "post", "id" => unpublished.id}})
+      end
+
+      refute_received {@event, _, _}
+    end
+
+    test "a valid key that cannot read the draft is refused there and reads what is public",
+         %{admin: admin, post: post} do
+      unpublished = draft(admin)
+      viewer_key = key(user(:viewer))
+
+      for on? <- [true, false] do
+        flag(on?)
+        assert connect_with_key(unpublished.id, viewer_key) == :error
+        assert {:ok, %{actor: %{}, drafts?: false}} = connect_with_key(post.id, viewer_key)
+      end
+
+      refute_received {@event, _, _}
+    end
+
+    test "a preview_token keeps its precedence: a bad api_key beside it is never consulted",
+         %{admin: admin} do
+      flag(true)
+      unpublished = draft(admin)
+
+      {:ok, %{token: token}} =
+        PreviewToken.mint(:post, unpublished.id, actor: admin, tenant: unpublished.org_id)
+
+      for bad <- ["kiln_bogus", revoked_key(), "not-a-key", ["x"]] do
+        assert {:ok, %{actor: nil, preview_token: reveal}} =
+                 BridgeSocket.connect(%{
+                   params: %{
+                     "type" => "post",
+                     "id" => unpublished.id,
+                     "preview_token" => token,
+                     "api_key" => bad
+                   }
+                 })
+
+        assert is_function(reveal, 0)
+      end
+
+      refute_received {@event, _, _}
+    end
+
+    test "a preview_token that is not a string is refused, not skipped",
+         %{admin: admin, post: post} do
+      good_key = key(admin)
+
+      for on? <- [true, false], token <- [["x"], %{"a" => "b"}] do
+        flag(on?)
+
+        assert :error =
+                 BridgeSocket.connect(%{
+                   params: %{"type" => "post", "id" => post.id, "preview_token" => token}
+                 })
+
+        # Nor does it fall through to a key that would have connected.
+        assert :error =
+                 BridgeSocket.connect(%{
+                   params: %{
+                     "type" => "post",
+                     "id" => post.id,
+                     "preview_token" => token,
+                     "api_key" => good_key
+                   }
+                 })
+      end
+    end
+  end
 end
