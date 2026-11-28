@@ -9,7 +9,11 @@
   [#2634](https://github.com/The-Verscienta/kiln_cms/issues/2634) (the GraphQL
   socket refuses too) and 2026-11-13 by
   [#2635](https://github.com/The-Verscienta/kiln_cms/issues/2635) (the count is
-  exported); see the "Amendment" sections.
+  exported), 2026-11-20 by
+  [#2632](https://github.com/The-Verscienta/kiln_cms/issues/2632) (any case of
+  the scheme) and 2026-11-28 by
+  [#2870](https://github.com/The-Verscienta/kiln_cms/issues/2870) (the bridge
+  socket refuses too); see the "Amendment" sections.
 - **References** — [#2161](https://github.com/The-Verscienta/kiln_cms/issues/2161),
   [#2273](https://github.com/The-Verscienta/kiln_cms/issues/2273).
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md).
@@ -156,9 +160,10 @@ and now gets no socket:
 > an API key. `KILN_API_REJECT_INVALID_BEARER=false` restores the old
 > behavior for now.
 
-`/ws/bridge` was outside #2634 and is unchanged: it takes no JWT, refuses a
-bad `preview_token`, and still connects an `api_key` that does not verify as
-anonymous (published-only), as its moduledoc says.
+`/ws/bridge` was outside #2634 and was left unchanged then: it takes no JWT,
+refuses a bad `preview_token`, and connected an `api_key` that did not verify
+as anonymous (published-only). The 2026-11-28 amendment below supersedes this
+paragraph.
 
 ## Amendment (2026-11-13): the count is exported (#2635)
 
@@ -210,3 +215,56 @@ Two surfaces outside `KilnCMSWeb.Plugs.ApiKeyAuth` follow:
   key-only, and a JWT, garbage or a bare `Bearer` is still a `401`; a `kiln_`
   key under a lowercase scheme or in a later `Authorization` value now
   authenticates, as on `/api`.
+
+## Amendment (2026-11-28): the bridge socket refuses a key that does not authenticate (#2870)
+
+[#2870](https://github.com/The-Verscienta/kiln_cms/issues/2870). This
+supersedes the 2026-11-13 amendment's paragraph that `/ws/bridge` still
+connects an `api_key` that does not verify as anonymous. The visual-editing
+bridge socket now refuses such a connect (`:error`, a `403` handshake), for
+the reason this record gives: a front end holding a dead credential should
+learn it, not quietly watch only what is public. The same key was already a
+`401` on HTTP, including the bridge's own annotated read
+(`GET /api/visual-editing/:type/:slug`), so the socket's leniency served no
+client that otherwise worked.
+
+The rule splits on what the `api_key` is, to match HTTP rather than this
+record's flag alone:
+
+- **A `kiln_` key that does not authenticate is refused always,** whatever
+  `KILN_API_REJECT_INVALID_BEARER` says, and emits no `invalid_bearer` event.
+  That covers an unknown, revoked or expired key, an erased owner's key, a key
+  whose scope this release does not know, and a key the CMS could not check
+  (`KilnCMS.Accounts.actor_from_api_key/1` answers `:error` for all of them,
+  including on a database error). `KilnCMSWeb.Plugs.ApiKeyAuth` refuses the
+  same key on `/api/*` without consulting the flag and without counting it;
+  the flag is the escape hatch for stale user JWTs, not for keys, and a socket
+  that honored it for keys would be more lenient than HTTP.
+- **Any other value is the stale-bearer case** this record governs: a JWT
+  (which the bridge has never accepted, so a valid one counts too), garbage,
+  an empty string, a non-string such as `api_key[]=…`. It is counted on
+  `[:kiln_cms, :api, :invalid_bearer]` with `surface: :bridge` and
+  `read?: true` (every bridge connect is a read), and refused unless
+  `KILN_API_REJECT_INVALID_BEARER=false`, under which it connects as
+  anonymous.
+
+As with `/ws/gql` under #2634, the non-`kiln_` path is enforced in the same
+release that starts counting it, not counted for a release first. The
+precedent's reasoning holds: the HTTP default had already flipped and been
+counted, the socket only stopped being the exception, and the same flag is
+its escape hatch, on the same terms. The bridge series joins the count
+that gates the flag's removal; a `kiln_` key is outside that count and has no
+escape hatch, because HTTP never gave it one.
+
+A string `preview_token` is still the only credential consulted when it is
+present; a non-string one (`preview_token[]=…`) is now refused rather than
+skipped. No `api_key` still connects as anonymous. `bridge.js` logs one
+console warning when it gives up reconnecting, since a refused `kiln_` key
+leaves nothing in the server's metrics. This goes under **Breaking**:
+
+> **Breaking: `/ws/bridge` refuses an `api_key` that does not authenticate.**
+> A visual-editing bridge connect whose `api_key` is revoked, expired or
+> otherwise dead used to connect as anonymous and receive published-document
+> updates. A dead `kiln_` key is now refused always; any other value is
+> refused unless `KILN_API_REJECT_INVALID_BEARER=false`. Replace or remove the
+> key, or give the bridge a preview token.

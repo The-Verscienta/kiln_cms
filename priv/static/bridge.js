@@ -268,7 +268,7 @@
   var watching = null; // {type, id} while live push is wanted
   var retryTimer = null;
   var failures = 0;
-  var MAX_FAILURES = 8; // 1+2+4+…+30s ≈ 2.5 minutes of refusals
+  var MAX_FAILURES = 8; // 1+2+4+8+16+30+30+30s ≈ 2 minutes of refusals
 
   function socketUrl(type, id) {
     var base = config.host.replace(/^http/, "ws").replace(/\/$/, "");
