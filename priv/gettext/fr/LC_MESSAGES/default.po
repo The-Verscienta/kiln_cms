@@ -12541,6 +12541,11 @@ msgstr "Si un compte avec cette adresse est en pause après trop de tentatives d
 msgid "If host cron prunes this backup directory, its scripts/backup.sh must be from this release: an older copy deletes the backups these settings keep."
 msgstr "Si le cron de l’hôte élague ce répertoire de sauvegarde, son scripts/backup.sh doit provenir de cette version : une copie plus ancienne supprime les sauvegardes que ces réglages conservent."
 
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "If more than this account may be compromised, you can sign out everyone on every site from the Sessions page."
+msgstr "Si d’autres comptes que celui-ci risquent d’être compromis, vous pouvez déconnecter tout le monde sur tous les sites depuis la page Sessions."
+
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "If no administrator of this site can sign in with a second factor (say the last one lost their only passkey), whoever runs the server can turn the requirement off with the release command KilnCMS.Release.second_factor_requirement_off. It is recorded in this site's security log."
@@ -17366,6 +17371,11 @@ msgstr "Ouverte (dépliée)"
 #, elixir-autogen, elixir-format
 msgid "Open Backups"
 msgstr "Ouvrir Sauvegardes"
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Open Sessions"
+msgstr "Ouvrir Sessions"
 
 #: lib/kiln_cms_web/controllers/page_html/developers.html.heex
 #, elixir-autogen, elixir-format
