@@ -920,7 +920,8 @@ for the same reason a contract step waits a release. `Security.Event.type`,
 `Notification.event`, `ApiKey.access`, `FormField.field_type`,
 `FormFieldCondition.action` (#2262), `User.notify_on_backup` (#2229, new
 as `KnownAtom`; an unknown value reads as `:failures`),
-`Security.AlertDispatch.channel` (#3496) and `Backups.Lock.step` (#2225,
+`Security.AlertDispatch.channel` (#3496), `Backups.RunDestination.status`
+(#2220), `Backups.Run.origin` (#2225) and `Backups.Lock.step` (#2225,
 below) are already `KnownAtom`.
 
 **A column an AshOban trigger reads** needs its trigger to name the values it
@@ -935,6 +936,32 @@ load, re-queued for as long as the row is under a day old
 delivery trigger leaves out. Name the values a trigger handles rather than
 the ones it skips (`in`, not `not in`), so a value a later release adds is
 never picked up.
+
+**A column that decides what may be deleted** needs every reader to treat an
+`UnknownAtom` as "not mine, leave it". `Backups.Run.origin` is the example
+(#2225): it became a `KnownAtom` one release before Rescan adds `:found` for
+a set it finds on a destination, which is restore-only and never pruned
+(ADR 0064). On the release that knows only `:app` and `:imported`, a run with
+any other origin is a foreign set:
+
+- **Kept.** Local retention keeps its files outright, before the in-flight
+  and newest-backup rules (`KilnCMS.Backups.Retention` reason `:foreign`), and
+  names each unit that still has a data file in a `kiln-<stamp>.hold`, so
+  cron's `backup.sh prune` keeps it too, after a rollback and during a
+  rolling deploy alike. It holds no newest-verified or newest-complete slot
+  and counts toward no schedule's keep count. Destination retention never
+  deletes it, since it deletes only `origin: :app` runs' units.
+- **Ignored by status and freshness.** Backup status, the last good backup,
+  the last attempt and each destination's freshness count only
+  `origin in [:app, :imported]`, so a newer foreign set never makes a stale
+  backup look fresh.
+- **Never acted on.** It is never reported, resumed, canceled, re-sent or
+  downloaded: each of those names the origins it acts on.
+- **Partials left alone.** The partial sweep at the start of an in-app
+  backup leaves that stamp's `.partial` files where they are.
+
+History, `bin/backup list` and the run log show its stored text.
+
 
 **A column a queued job also names** needs every path that meets an
 unknown value to leave it to the release it belongs to. `Backups.Lock.step`

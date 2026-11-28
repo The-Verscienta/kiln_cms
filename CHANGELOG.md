@@ -161,6 +161,9 @@ else.
 - **Security alerts: a notice that kinds were turned off names each as its checkbox does ("Turned off: Account locked out."), in email and Slack, and the Platform alerts section links its guide (#3495).**
   Webhook JSON `kinds` is unchanged. No migration; rolling the pin back is safe.
   ([long form](docs/changelog/unreleased.md#notice-names-setting-labels))
+- **Backups: a run's `origin` now loads a value this release doesn't know as a foreign set, kept and never pruned or acted on, so the next release's rescanned sets don't break this one's backup history (part of #2225).**
+  No migration; rolling the pin back is safe.
+  ([#3523](https://github.com/The-Verscienta/kiln_cms/pull/3523) · [long form](docs/changelog/unreleased.md#backup-run-origin-known-atom))
 - **Backups: the lock's step is a `KnownAtom`, so a step a later release adds no longer breaks reads of the lock after a rollback; this release's step job waits for a node that knows it, then cancels, and the strip shows "Working" (prep for #2225).**
   No migration; rolling the pin back is safe.
   ([long form](docs/changelog/unreleased.md#backup-lock-step-known-atom))
