@@ -1843,15 +1843,26 @@ Configured at `/editor/sessions`.
   `/ws/gql` applies no site rule to its bearer, as `/gql` applies none; each
   document re-reads the bearer's row and is refused with
   `extensions.code: "unauthenticated"` once it is revoked, expired or gone
-  (`GraphqlLimits.SocketSession`). A headless JWT, bound to no site, is
-  untouched by idle expiry and sign out everyone, as before. Why:
+  (`GraphqlLimits.SocketSession`). A signed-in `/ws/gql` socket also re-reads
+  that row on a timer in its own process, every 30 seconds
+  (`SocketReauth.interval_ms/0`, `config :kiln_cms, :socket_reauth_interval_ms`),
+  and closes as the sign-out broadcast closes it once the row is gone, no
+  longer a `"user"` row or past its `expires_at` (#3463), so a socket that
+  only holds subscriptions ends within one interval of a revocation no
+  broadcast reached, or of its JWT expiring. A headless JWT, bound to no site,
+  is untouched by idle expiry and sign out everyone, as before. Why:
   [ADR 0087](decisions/0087-a-socket-opened-from-a-sign-in-lives-no-longer-than-that-sign-in.md).
 - **Cost.** Every signed-in browser request and LiveView mount reads the
   session's token row by primary key, whether or not the site has a timeout,
   because the cross-site rule needs it. Each collab re-check (every 30
-  seconds, and every 200th update) and each `/ws/gql` document from a signed-in
-  socket adds one more such read; the collab check also reads the site's
-  cached policy.
+  seconds, and every 200th update), each `/ws/gql` document from a signed-in
+  socket, and each signed-in `/ws/gql` socket's own re-check (every 30
+  seconds, about 33 reads a second per 1,000 open sockets, whether or not
+  they are busy) adds one more such read; the collab check also reads the
+  site's cached policy. The `/ws/gql` re-check runs in the socket's process,
+  so under database pressure its pushes wait behind the read. Anonymous
+  sockets, refused connects, and a bad bearer let through as anonymous by
+  `KILN_API_REJECT_INVALID_BEARER=false` read nothing.
 - **Residual risks.** (1) Not covered by a site's idle timeout or *Sign out
   everyone*: API keys and headless bearer tokens, including a token minted
   with a phished password. A breach response needs a password reset or *Sign
@@ -1859,13 +1870,18 @@ Configured at `/editor/sessions`.
   bearer tokens but not API keys. (2) Sockets, after #2490:
   (a) a collab token minted by a node on the release before #2490 names no
   session; it is still accepted, per account as before, for this release only,
-  and lives at most 24 hours after the last such node stops; (b) a `/ws/gql`
-  socket that only holds subscriptions sends no documents, so after a
-  revocation whose broadcast never arrived it keeps receiving pushes until it
-  sends one or reconnects; (c) during a rolling deploy, a node still on the
-  older release revokes a session without the socket broadcast, which leaves
-  collab to its 30-second re-check and `/ws/gql` to (b); (d) a token row that
-  cannot be read fails open on both sockets, as on every other door; (e) a
+  and lives at most 24 hours after the last such node stops; (b) closed by
+  #3463: a `/ws/gql` socket that only holds subscriptions used to keep
+  receiving pushes after a revocation whose broadcast never arrived, until it
+  sent a document or reconnected, and now closes within one 30-second
+  re-check; (c) during a rolling deploy, a node still on the older release
+  revokes a session without the socket broadcast, which leaves collab to its
+  30-second re-check and `/ws/gql` to its own, and a `/ws/gql` socket held by
+  a node on the older release has no re-check at all until that node drains
+  and the client reconnects to a newer one; (d) a token row that cannot be
+  read fails open on both sockets, as on every other door (the `/ws/gql`
+  re-check keeps the socket, re-arms, and logs one warning per socket per
+  outage); (e) a
   collab connect refused by the admin allowlist has already run the session
   check, so it can expire an idle session, as a page load from the same
   address would. (3) A LiveView that rejoins after a network drop or a deploy

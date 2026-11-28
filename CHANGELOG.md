@@ -255,6 +255,10 @@ else.
   A `/ws/gql` document sent after a sign-out the socket missed is refused with `extensions.code: "unauthenticated"`. No migration, no setting.
   ([#3460](https://github.com/The-Verscienta/kiln_cms/pull/3460) · [long form](docs/changelog/unreleased.md#session-bound-sockets))
 
+- **A GraphQL subscription socket (`/ws/gql`) now closes when its token expires or is revoked, within 30 seconds, even if it sends no documents and the sign-out's close never reached it (#3463).**
+  One primary-key token read per signed-in socket every 30 seconds. No migration, no setting.
+  ([long form](docs/changelog/unreleased.md#gql-subscription-recheck))
+
 - **Rate-limit counters and crawler sightings now store each client address or account key as an HMAC under a key derived from `SECRET_KEY_BASE`, not a plain SHA-256 that a database dump, backup or staging clone could be reversed from by trying every IPv4 address (#3501).**
   Rotating `SECRET_KEY_BASE` now also restarts every budget, sign-in pause and crawler sighting. No migration.
   ([long form](docs/changelog/unreleased.md#client-key-hmac))

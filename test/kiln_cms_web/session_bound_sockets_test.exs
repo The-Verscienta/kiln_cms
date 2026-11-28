@@ -661,4 +661,297 @@ defmodule KilnCMSWeb.SessionBoundSocketsTest do
       assert_unauthenticated(socket)
     end
   end
+
+  # --- /ws/gql: the periodic re-check (#3463) ---------------------------------
+
+  # A socket that only holds subscriptions sends no documents, so the
+  # per-document phase never runs for it. Each test drives the transport
+  # callbacks in this process, as `transport_connect/3` does above: the timer
+  # `connect/3` arms lands in this mailbox, and handing it to `handle_info/2`
+  # is what the transport does with it.
+  describe "/ws/gql: the periodic re-check closes a socket no broadcast reached (#3463)" do
+    defp open_transport!(site, jwt) do
+      assert {:ok, state} =
+               transport_connect(GraphqlSocket, %{"token" => jwt}, uri(site, "/ws/gql"))
+
+      assert {:ok, state} = GraphqlSocket.init(state)
+      state
+    end
+
+    # The interval is 50 ms here, so a tick that has not come in 500 ms is one
+    # that was never armed, or armed at the 30 s default.
+    defmacrop assert_tick(jti) do
+      quote do
+        jti = unquote(jti)
+        assert_receive {:kiln_session_recheck, ^jti, _warned?} = tick, 500
+        tick
+      end
+    end
+
+    defmacrop refute_tick do
+      quote do
+        refute_receive {:kiln_session_recheck, _jti, _warned?}, 200
+      end
+    end
+
+    # Telemetry runs in the querying process, which for these tests is this
+    # one; any other process's queries are not this socket's.
+    defp watch_token_reads do
+      test_pid = self()
+      handler = "sbs-token-reads-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler,
+        [:kiln_cms, :repo, :query],
+        fn _event, _measurements, metadata, _config ->
+          if self() == test_pid and metadata[:source] == "tokens",
+            do: send(test_pid, :tokens_read)
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+    end
+
+    test "a token revoked silently closes the socket at the next tick" do
+      site = org("sbs-recheck-revoked")
+      jwt = Fixtures.jwt(editor(site))
+      jti = jti_of(jwt)
+      state = open_transport!(site, jwt)
+
+      revoke_silently!(jti)
+      refute_received %Broadcast{event: "disconnect"}
+
+      tick = assert_tick(jti)
+
+      assert {:stop, {:shutdown, :disconnected}, _state} =
+               GraphqlSocket.handle_info(tick, state)
+    end
+
+    test "a token past its expires_at closes the socket" do
+      site = org("sbs-recheck-expired")
+      jwt = Fixtures.jwt(editor(site))
+      jti = jti_of(jwt)
+      state = open_transport!(site, jwt)
+
+      Repo.query!(
+        "UPDATE tokens SET expires_at = (now() AT TIME ZONE 'utc') - interval '1 minute' WHERE jti = $1",
+        [jti]
+      )
+
+      assert {:stop, {:shutdown, :disconnected}, _state} =
+               GraphqlSocket.handle_info(assert_tick(jti), state)
+    end
+
+    test "a deleted token row closes the socket" do
+      site = org("sbs-recheck-deleted")
+      jwt = Fixtures.jwt(editor(site))
+      jti = jti_of(jwt)
+      state = open_transport!(site, jwt)
+
+      Repo.query!("DELETE FROM tokens WHERE jti = $1", [jti])
+
+      assert {:stop, {:shutdown, :disconnected}, _state} =
+               GraphqlSocket.handle_info(assert_tick(jti), state)
+    end
+
+    test "a live token keeps the socket open and re-arms, past the site's own rules" do
+      site = org("sbs-recheck-live")
+      aged_policy!(site, %{idle_timeout_minutes: 15})
+      user = editor(site)
+      jwt = Fixtures.jwt(user)
+      jti = jti_of(jwt)
+      state = open_transport!(site, jwt)
+
+      # The first tick lands in the second half of the interval, never sooner.
+      refute_receive {:kiln_session_recheck, ^jti, _warned?}, 20
+      assert {:ok, state} = GraphqlSocket.handle_info(assert_tick(jti), state)
+
+      # A headless JWT is bound to no site: idle by the site's clock and older
+      # than its "sign out everyone", it is still a live sign-in.
+      idle_for!(jti, 16 * 60)
+      sign_out_all!(site_admin(site), site)
+      refute_disconnected(jti)
+
+      assert {:ok, _state} = GraphqlSocket.handle_info(assert_tick(jti), state)
+      assert row(jti).purpose == "user"
+    end
+
+    test "an anonymous socket, and a bad bearer the flag lets through, arm no re-check" do
+      site = org("sbs-recheck-anonymous")
+      watch_token_reads()
+
+      assert {:ok, state} = transport_connect(GraphqlSocket, %{}, uri(site, "/ws/gql"))
+      assert {:ok, _state} = GraphqlSocket.init(state)
+
+      put_env(KilnCMSWeb.Plugs.ApiKeyAuth, reject_invalid_bearer: false)
+      assert {:ok, _socket} = gql_connect(site, "not-a-jwt")
+      flush_token_reads()
+
+      refute_tick()
+      refute_received :tokens_read
+    end
+
+    test "a refused connect arms no re-check" do
+      site = org("sbs-recheck-refused")
+
+      # Held for a second factor: refused after the bearer verified.
+      held = org("sbs-recheck-held")
+      Fixtures.policy_row!(held, :editors)
+      assert :error = gql_connect(held, Fixtures.jwt(editor(held)))
+
+      # A bearer that does not verify, with the flag on.
+      assert :error = gql_connect(site, "not-a-jwt")
+
+      # A host no site serves, under strict host resolution.
+      put_env(:tenant_strict_host, true)
+      jwt = Fixtures.jwt(editor(site))
+
+      assert :error =
+               Phoenix.ChannelTest.connect(GraphqlSocket, %{"token" => jwt},
+                 connect_info: %{uri: URI.parse("wss://nobody.invalid/ws/gql")}
+               )
+
+      refute_tick()
+    end
+
+    test "every other message still reaches Phoenix.Socket" do
+      site = org("sbs-recheck-fallthrough")
+      state = open_transport!(site, Fixtures.jwt(editor(site)))
+
+      assert {:ok, ^state} = GraphqlSocket.handle_info(:not_a_socket_message, state)
+
+      assert {:stop, {:shutdown, :restart}, _state} =
+               GraphqlSocket.handle_info(:socket_drain, state)
+
+      assert {:push, {:text, "frame"}, _state} =
+               GraphqlSocket.handle_info({:socket_push, :text, "frame"}, state)
+
+      assert {:stop, {:shutdown, :disconnected}, _state} =
+               GraphqlSocket.handle_info(%Broadcast{event: "disconnect"}, state)
+    end
+  end
+
+  defp flush_token_reads do
+    receive do
+      :tokens_read -> flush_token_reads()
+    after
+      0 -> :ok
+    end
+  end
+
+  # --- /ws/gql end to end, over the long-poll transport ------------------------
+
+  # `Phoenix.Transports.LongPoll.Server` runs the socket in a process of its
+  # own and hands it every message it does not know, honoring a `{:stop, …}`,
+  # so this is the timer, the override and the close exactly as a deployed
+  # socket runs them — with a real subscription on it.
+  describe "/ws/gql end to end: a subscription-only socket closes within one interval (#3463)" do
+    @longpoll "/ws/gql/longpoll"
+    @lp_supervisor Phoenix.Transports.LongPoll.Supervisor
+
+    defp lp_conn(site, lp_token) do
+      conn = %{build_conn() | host: host(site)}
+
+      if lp_token,
+        do: put_req_header(conn, "x-phoenix-longpoll-token", lp_token),
+        else: conn
+    end
+
+    defp lp_open!(site, jwt) do
+      before = lp_servers()
+      conn = get(lp_conn(site, nil), @longpoll, %{"vsn" => "2.0.0", "token" => jwt})
+      assert %{"status" => 410, "token" => lp_token} = json_response(conn, 200)
+      assert [server] = lp_servers() -- before
+      {lp_token, server}
+    end
+
+    defp lp_servers do
+      for {_, pid, _, _} <- DynamicSupervisor.which_children(@lp_supervisor), do: pid
+    end
+
+    defp lp_send!(site, lp_token, message) do
+      conn =
+        site
+        |> lp_conn(lp_token)
+        |> put_req_header("content-type", "application/x-ndjson")
+        |> post(@longpoll <> "?vsn=2.0.0", Jason.encode!(message))
+
+      json_response(conn, 200)
+    end
+
+    defp lp_poll!(site, lp_token) do
+      conn = get(lp_conn(site, lp_token), @longpoll, %{"vsn" => "2.0.0"})
+      %{"messages" => messages} = json_response(conn, 200)
+      Enum.map(messages, &Jason.decode!/1)
+    end
+
+    # The channel answers a document asynchronously, so a poll can come back
+    # before the reply is buffered: poll again (a poll waits for the next
+    # message) until it is there.
+    defp lp_reply!(site, lp_token, ref, polls \\ 5) do
+      assert polls > 0, "no reply to #{ref}"
+
+      site
+      |> lp_poll!(lp_token)
+      |> Enum.find_value(fn
+        [_join_ref, ^ref, _topic, "phx_reply", %{"status" => "ok", "response" => response}] ->
+          response
+
+        _other ->
+          nil
+      end)
+      |> case do
+        nil -> lp_reply!(site, lp_token, ref, polls - 1)
+        response -> response
+      end
+    end
+
+    defp channels_of(server) do
+      ref = make_ref()
+      send(server, {:debug_channels, ref, self()})
+      assert_receive {:debug_channels, ^ref, channels}, 1_000
+      Enum.map(channels, & &1.pid)
+    end
+
+    test "a silent revocation closes the socket and its subscription" do
+      site = org("sbs-recheck-e2e")
+      jwt = Fixtures.jwt(platform_admin())
+      jti = jti_of(jwt)
+      {lp_token, server} = lp_open!(site, jwt)
+      server_ref = Process.monitor(server)
+
+      control = "__absinthe__:control"
+      assert %{"status" => 200} = lp_send!(site, lp_token, ["1", "1", control, "phx_join", %{}])
+
+      subscription = "subscription { entryChanged { updated { id } } }"
+
+      assert %{"status" => 200} =
+               lp_send!(site, lp_token, ["1", "2", control, "doc", %{"query" => subscription}])
+
+      assert %{"subscriptionId" => _} = lp_reply!(site, lp_token, "2")
+
+      assert [channel] = channels_of(server)
+      channel_ref = Process.monitor(channel)
+
+      revoke_silently!(jti)
+
+      assert_receive {:DOWN, ^server_ref, :process, ^server, {:shutdown, :disconnected}}, 1_000
+      assert_receive {:DOWN, ^channel_ref, :process, ^channel, _reason}, 1_000
+
+      # The client's reconnect, with the same bearer, is refused at connect.
+      conn = get(lp_conn(site, nil), @longpoll, %{"vsn" => "2.0.0", "token" => jwt})
+      assert %{"status" => 403} = json_response(conn, 200)
+    end
+
+    test "a live sign-in keeps the socket open across ticks" do
+      site = org("sbs-recheck-e2e-live")
+      jwt = Fixtures.jwt(platform_admin())
+      {_lp_token, server} = lp_open!(site, jwt)
+      server_ref = Process.monitor(server)
+
+      refute_receive {:DOWN, ^server_ref, :process, ^server, _reason}, 300
+      GenServer.stop(server, {:shutdown, :test_over})
+    end
+  end
 end
