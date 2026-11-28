@@ -518,7 +518,8 @@ defmodule KilnCMSWeb.IdleTimeoutTest do
         )
         |> render_submit()
 
-      assert html =~ "Signed out 2 sessions on every site."
+      assert html =~
+               "Signed out 2 sessions on every site. Every platform admin will be sent a notice."
 
       for open <- [here_lv, there_lv] do
         flash = assert_redirect(open, ~p"/sign-in", 1_000)

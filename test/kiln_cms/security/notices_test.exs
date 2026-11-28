@@ -269,73 +269,77 @@ defmodule KilnCMS.Security.NoticesTest do
     end
   end
 
-  describe "platform alert settings (#2811)" do
-    setup ctx do
-      default_org_id = Accounts.default_org_id()
+  # Platform admins of every kind, and everyone a platform notice must not
+  # reach, for the two platform notices' describes.
+  defp platform_audience(ctx) do
+    default_org_id = Accounts.default_org_id()
 
-      platform = user(%{role: :admin})
-      muted_platform = user(%{role: :admin, notify_on_security_alert: false})
+    platform = user(%{role: :admin})
+    muted_platform = user(%{role: :admin, notify_on_security_alert: false})
 
-      temporary_platform =
-        user(%{
-          role: :editor,
-          granted_role: :admin,
-          granted_role_expires_at: DateTime.add(DateTime.utc_now(), 3600, :second)
-        })
-
-      expired_platform =
-        user(%{
-          role: :editor,
-          granted_role: :admin,
-          granted_role_expires_at: DateTime.add(DateTime.utc_now(), -60, :second)
-        })
-
-      erased_platform = user(%{role: :admin, anonymized_at: DateTime.utc_now()})
-      default_admin = member!(user(), default_org_id, :admin)
-      default_editor = member!(user(), default_org_id, :editor)
-
-      # A default-org endpoint subscribed to notices: a platform notice is
-      # not a webhook event, so it must hear nothing.
-      CMS.create_webhook_endpoint!(
-        %{url: "https://hooks.example.com/#{uniq()}", events: ["security.alerts_silenced"]},
-        actor: default_admin,
-        tenant: default_org_id
-      )
-
-      Repo.query!("DELETE FROM security_alert_dispatches")
-
-      Map.merge(ctx, %{
-        default_org_id: default_org_id,
-        platform: platform,
-        muted_platform: muted_platform,
-        temporary_platform: temporary_platform,
-        refused: [
-          expired_platform,
-          erased_platform,
-          default_admin,
-          default_editor,
-          ctx.admin,
-          ctx.muted,
-          ctx.editor,
-          ctx.other_admin
-        ],
-        default_admin: default_admin
+    temporary_platform =
+      user(%{
+        role: :editor,
+        granted_role: :admin,
+        granted_role_expires_at: DateTime.add(DateTime.utc_now(), 3600, :second)
       })
+
+    expired_platform =
+      user(%{
+        role: :editor,
+        granted_role: :admin,
+        granted_role_expires_at: DateTime.add(DateTime.utc_now(), -60, :second)
+      })
+
+    erased_platform = user(%{role: :admin, anonymized_at: DateTime.utc_now()})
+    default_admin = member!(user(), default_org_id, :admin)
+    default_editor = member!(user(), default_org_id, :editor)
+
+    # A default-org endpoint subscribed to notices: a platform notice is
+    # not a webhook event, so it must hear nothing.
+    CMS.create_webhook_endpoint!(
+      %{url: "https://hooks.example.com/#{uniq()}", events: ["security.alerts_silenced"]},
+      actor: default_admin,
+      tenant: default_org_id
+    )
+
+    Repo.query!("DELETE FROM security_alert_dispatches")
+
+    Map.merge(ctx, %{
+      default_org_id: default_org_id,
+      platform: platform,
+      muted_platform: muted_platform,
+      temporary_platform: temporary_platform,
+      refused: [
+        expired_platform,
+        erased_platform,
+        default_admin,
+        default_editor,
+        ctx.admin,
+        ctx.muted,
+        ctx.editor,
+        ctx.other_admin
+      ],
+      default_admin: default_admin
+    })
+  end
+
+  defp platform_notices,
+    do: Enum.filter(SecurityAlerts.dispatches(), &(&1["channel"] == "platform_notice"))
+
+  defp mails_sent(acc \\ []) do
+    receive do
+      {:email, mail} -> mails_sent([mail | acc])
+    after
+      0 -> Enum.reverse(acc)
     end
+  end
+
+  describe "platform alert settings (#2811)" do
+    setup :platform_audience
 
     defp save_platform(actor, kinds),
       do: Security.save_platform_alert_settings(%{disabled_kinds: kinds}, actor: actor)
-
-    defp platform_notices,
-      do: Enum.filter(SecurityAlerts.dispatches(), &(&1["channel"] == "platform_notice"))
-
-    defp mails_sent(acc \\ []) do
-      receive do
-        {:email, mail} -> mails_sent([mail | acc])
-      after
-        0 -> Enum.reverse(acc)
-      end
-    end
 
     defp platform_alerts_changed do
       # authorize?: false — reading the instance log back in a test.
@@ -461,6 +465,155 @@ defmodule KilnCMS.Security.NoticesTest do
       {:ok, _row} = save_platform(ctx.platform, ["future_kind", "api_key_rate_limited"])
 
       assert [%{"notice" => %{"kinds" => ["api_key_rate_limited"]}}] = platform_notices()
+    end
+  end
+
+  describe "signing out everyone on every site (#3487)" do
+    setup :platform_audience
+
+    defp sign_out_everyone(actor) do
+      Accounts.sign_out_everyone_on_every_site(
+        %{confirmation: Accounts.SignOutEveryone.phrase(), except_session_jti: nil},
+        actor: actor
+      )
+    end
+
+    defp session!(user, org_id) do
+      Ash.Seed.seed!(Accounts.Token, %{
+        jti: "notice-jti-#{uniq()}",
+        subject: "user?id=#{user.id}",
+        purpose: "user",
+        org_id: org_id,
+        expires_at: DateTime.add(DateTime.utc_now(), 3600, :second)
+      })
+    end
+
+    test "tells every platform admin, the one who ran it and the muted included", ctx do
+      # The caller's own session ends with everyone's: they are told anyway.
+      session!(ctx.platform, ctx.org.id)
+      session!(ctx.admin, ctx.org.id)
+
+      assert {:ok, 2} = sign_out_everyone(ctx.platform)
+      # The notice is the only dispatch: no site or platform alert is raised.
+      assert [notice] = SecurityAlerts.dispatches()
+      assert notice["channel"] == "platform_notice"
+
+      assert notice["notice"] == %{
+               "change" => "all_sessions_revoked_everywhere",
+               "actor_id" => ctx.platform.id,
+               "count" => 2
+             }
+
+      SecurityAlerts.deliver()
+
+      told = [ctx.platform, ctx.muted_platform, ctx.temporary_platform]
+      bells = Notification |> Repo.all() |> Enum.filter(&(&1.event == :security_notice))
+
+      assert MapSet.new(bells, & &1.user_id) == MapSet.new(told, & &1.id)
+      assert Enum.all?(bells, &(&1.org_id == ctx.default_org_id))
+
+      assert Enum.all?(
+               bells,
+               &(&1.content_type == Notifications.platform_alert_content_type())
+             )
+
+      bell = hd(bells)
+      assert bell.excerpt == "Everyone on every site was signed out"
+
+      assert bell.details == %{
+               "phase" => "notice",
+               "kind" => "alerts_silenced",
+               "channel" => "platform_notice",
+               "change" => "all_sessions_revoked_everywhere",
+               "kinds" => [],
+               "count" => 2
+             }
+
+      assert KilnCMSWeb.NotificationText.headline(bell) == "Everyone was signed out on every site"
+      assert KilnCMSWeb.NotificationText.excerpt(bell) == "Everyone on every site was signed out"
+      assert Notifications.Link.editor_path(bell) == "/editor/instance-security-log"
+
+      Gettext.with_locale(KilnCMSWeb.Gettext, "es", fn ->
+        assert KilnCMSWeb.NotificationText.headline(bell) ==
+                 "Se cerró la sesión de todos en todos los sitios"
+      end)
+
+      Gettext.with_locale(KilnCMSWeb.Gettext, "fr", fn ->
+        assert KilnCMSWeb.NotificationText.excerpt(bell) ==
+                 "Tout le monde a été déconnecté sur tous les sites"
+      end)
+
+      Oban.drain_queue(queue: :mail, with_recursion: true)
+      mails = mails_sent()
+
+      assert mails |> Enum.flat_map(& &1.to) |> Enum.map(&elem(&1, 1)) |> Enum.sort() ==
+               told |> Enum.map(&to_string(&1.email)) |> Enum.sort()
+
+      mail = hd(mails)
+      assert mail.subject == "Everyone was signed out on every site"
+      assert mail.html_body =~ "<p>Everyone on every site was signed out</p>"
+      assert mail.html_body =~ "Signed out 2 sessions on every site."
+      assert mail.html_body =~ "/editor/instance-security-log"
+      assert mail.html_body =~ "Open the instance security log"
+      refute mail.html_body =~ "/editor/security-alerts"
+      refute mail.html_body =~ "Turned off"
+
+      assert mail.html_body =~
+               "You get this because you are a platform administrator. Notices like this cannot be muted."
+
+      # No webhook, though the default org has an endpoint for notices.
+      assert CMS.WebhookDelivery |> Repo.all() == []
+
+      assert Notifications.unread_platform_alert_count(ctx.platform, ctx.org) == 1
+      assert Notifications.unread_platform_alert_count(ctx.default_admin, ctx.org) == 0
+    end
+
+    test "says one session in the singular", ctx do
+      assert {:ok, 0} = sign_out_everyone(ctx.platform)
+      SecurityAlerts.deliver()
+      Oban.drain_queue(queue: :mail, with_recursion: true)
+      assert mails_sent() |> hd() |> Map.fetch!(:html_body) =~ "Signed out 0 sessions"
+
+      Repo.query!("DELETE FROM security_alert_dispatches")
+      session!(ctx.admin, ctx.org.id)
+      assert {:ok, 1} = sign_out_everyone(ctx.platform)
+      SecurityAlerts.deliver()
+      Oban.drain_queue(queue: :mail, with_recursion: true)
+      assert mails_sent() |> hd() |> Map.fetch!(:html_body) =~ "Signed out 1 session on every"
+    end
+
+    test "nobody else hears it", ctx do
+      session!(ctx.admin, ctx.org.id)
+      assert {:ok, 1} = sign_out_everyone(ctx.platform)
+      SecurityAlerts.deliver()
+      Oban.drain_queue(queue: :mail, with_recursion: true)
+
+      heard = Notification |> Repo.all() |> MapSet.new(& &1.user_id)
+      sent = mails_sent() |> Enum.flat_map(& &1.to) |> MapSet.new(&elem(&1, 1))
+
+      for user <- ctx.refused do
+        refute user.id in heard
+        refute to_string(user.email) in sent
+      end
+    end
+
+    test "is sent once, never again as a summary", ctx do
+      assert {:ok, 0} = sign_out_everyone(ctx.platform)
+      SecurityAlerts.deliver()
+      [notice] = platform_notices()
+      SecurityAlerts.close_window(notice["id"])
+      SecurityAlerts.deliver()
+
+      bells = Notification |> Repo.all() |> Enum.filter(&(&1.event == :security_notice))
+      assert length(bells) == 3
+    end
+
+    test "a refused caller tells nobody", ctx do
+      for actor <- [ctx.admin, ctx.default_admin, ctx.editor, nil] do
+        assert {:error, %Ash.Error.Forbidden{}} = sign_out_everyone(actor)
+      end
+
+      assert SecurityAlerts.dispatches() == []
     end
   end
 end

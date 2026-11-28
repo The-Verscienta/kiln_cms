@@ -166,6 +166,49 @@ defmodule KilnCMSWeb.NotificationTextTest do
       end)
     end
 
+    test "an instance-wide sign-out's notice says everyone was signed out, not turned down (#3487)" do
+      notice = %{
+        event: :security_notice,
+        excerpt: "stored",
+        details: %{
+          "phase" => "notice",
+          "channel" => "platform_notice",
+          "change" => "all_sessions_revoked_everywhere",
+          "count" => 4
+        }
+      }
+
+      assert NotificationText.headline(notice) == "Everyone was signed out on every site"
+      assert NotificationText.excerpt(notice) == "Everyone on every site was signed out"
+      assert KilnCMS.Notifications.Link.editor_path(notice) == "/editor/instance-security-log"
+
+      assert KilnCMS.Notifications.Link.editor_url(notice) ==
+               KilnCMSWeb.Endpoint.url() <> "/editor/instance-security-log"
+
+      # Another notice, or one with no details (written before them), still
+      # says alerts were turned down and links to the settings.
+      for other <- [
+            put_in(notice.details["change"], "platform_kind_disabled"),
+            %{event: :security_notice}
+          ] do
+        assert NotificationText.headline(other) == "Security alerts were turned down"
+        assert KilnCMS.Notifications.Link.editor_path(other) == "/editor/security-alerts"
+      end
+
+      Gettext.with_locale(KilnCMSWeb.Gettext, "es", fn ->
+        assert NotificationText.headline(notice) ==
+                 "Se cerró la sesión de todos en todos los sitios"
+
+        assert NotificationText.excerpt(notice) ==
+                 "Se cerró la sesión de todos en todos los sitios"
+      end)
+
+      Gettext.with_locale(KilnCMSWeb.Gettext, "fr", fn ->
+        assert NotificationText.headline(notice) ==
+                 "Tout le monde a été déconnecté sur tous les sites"
+      end)
+    end
+
     test "a blocked address names the rule, never an address; a key over a limit its kind" do
       blocked = %{
         event: :security_alert,

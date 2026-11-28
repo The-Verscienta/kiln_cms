@@ -92,6 +92,14 @@ defmodule KilnCMSWeb.NotificationText do
   # site is its title. Neither names who caused it.
   def headline(%{event: :security_alert}), do: gettext("Security alert")
 
+  # A platform admin signed out everyone on every site (#3487): a platform
+  # notice, but nothing was turned down.
+  def headline(%{
+        event: :security_notice,
+        details: %{"change" => "all_sessions_revoked_everywhere"}
+      }),
+      do: gettext("Everyone was signed out on every site")
+
   # The un-mutable notice that a site's alerts were made quieter (#2245).
   def headline(%{event: :security_notice}), do: gettext("Security alerts were turned down")
 

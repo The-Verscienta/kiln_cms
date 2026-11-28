@@ -16,6 +16,11 @@ defmodule KilnCMSWeb.SessionPolicyLive do
   the typed phrase matches. Neither is the control — the action is
   platform-admin-only by policy and compares the phrase itself.
 
+  Both "Keep me signed in" boxes keep this browser's session
+  (`:current_session_jti`). A page with no session to name (signed in some
+  other way) shows them cleared and disabled, and says the caller is signed
+  out too, rather than offer a choice the action cannot honor.
+
   "Off" saves no timeout rather than deleting the row: the row also holds the
   watermark of the last "sign out everyone", which must outlive a change of
   mind about the timeout.
@@ -23,6 +28,7 @@ defmodule KilnCMSWeb.SessionPolicyLive do
   use KilnCMSWeb, :live_view
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.Errors.SignOutNotAnnounced
   alias KilnCMS.Accounts.Errors.SignOutNotRecorded
   alias KilnCMS.Accounts.SignOutEveryone
   alias KilnCMS.CMS
@@ -37,7 +43,10 @@ defmodule KilnCMSWeb.SessionPolicyLive do
     {:ok,
      socket
      |> assign(:page_title, gettext("Sessions"))
-     |> assign(:sign_out_form, to_form(%{"keep_me" => "true"}, as: :sign_out_all))
+     |> assign(
+       :sign_out_form,
+       to_form(%{"keep_me" => keep_me_default(socket)}, as: :sign_out_all)
+     )
      |> reset_everyone_form()
      |> load_settings()}
   end
@@ -69,6 +78,8 @@ defmodule KilnCMSWeb.SessionPolicyLive do
   def handle_event("sign_out_all", params, socket) when is_map(params) do
     # Matched, not `get_in/2`: a malformed payload must not raise (#764).
     keep_me? = match?(%{"sign_out_all" => %{"keep_me" => "true"}}, params)
+    # With no session to name, there is nothing to keep: the box is disabled
+    # and this caller is signed out with everyone.
     except = if keep_me?, do: socket.assigns[:current_session_jti]
 
     # The action re-checks that the caller is an admin of this site, and that
@@ -127,6 +138,7 @@ defmodule KilnCMSWeb.SessionPolicyLive do
           {nil, false}
       end
 
+    # As for "sign_out_all": no session, nothing kept.
     except = if keep_me?, do: socket.assigns[:current_session_jti]
 
     # The action re-checks that the caller is a platform admin, the phrase,
@@ -142,8 +154,8 @@ defmodule KilnCMSWeb.SessionPolicyLive do
          |> put_flash(
            :info,
            ngettext(
-             "Signed out %{count} session on every site.",
-             "Signed out %{count} sessions on every site.",
+             "Signed out %{count} session on every site. Every platform admin will be sent a notice.",
+             "Signed out %{count} sessions on every site. Every platform admin will be sent a notice.",
              count
            )
          )
@@ -164,11 +176,16 @@ defmodule KilnCMSWeb.SessionPolicyLive do
     }
   end
 
+  defp keep_me_default(socket),
+    do: if(socket.assigns[:current_session_jti], do: "true", else: "false")
+
   defp reset_everyone_form(socket) do
     socket
     |> assign(
       :everyone_form,
-      to_form(%{"confirmation" => "", "keep_me" => "true"}, as: :sign_out_everyone)
+      to_form(%{"confirmation" => "", "keep_me" => keep_me_default(socket)},
+        as: :sign_out_everyone
+      )
     )
     |> assign(:phrase_matches?, false)
   end
@@ -218,6 +235,11 @@ defmodule KilnCMSWeb.SessionPolicyLive do
       Enum.any?(errors, &match?(%SignOutNotRecorded{}, &1)) ->
         gettext(
           "Nobody was signed out: the instance security log could not record it. Try again."
+        )
+
+      Enum.any?(errors, &match?(%SignOutNotAnnounced{}, &1)) ->
+        gettext(
+          "Nobody was signed out: the platform admins could not be sent a notice. Try again."
         )
 
       Enum.any?(errors, &match?(%Ash.Error.Invalid.Timeout{}, &1)) ->
@@ -331,6 +353,7 @@ defmodule KilnCMSWeb.SessionPolicyLive do
       )
       |> assign(:min_minutes, SiteSessionPolicy.min_minutes())
       |> assign(:everyone_phrase, SignOutEveryone.phrase())
+      |> assign(:no_session?, is_nil(assigns[:current_session_jti]))
 
     ~H"""
     <Layouts.console
@@ -421,8 +444,10 @@ defmodule KilnCMSWeb.SessionPolicyLive do
           <.input
             field={@sign_out_form[:keep_me]}
             type="checkbox"
+            disabled={@no_session?}
             label={gettext("Keep me signed in on this browser")}
           />
+          <.no_session_hint :if={@no_session?} id="sign-out-all-no-session" />
           <button
             :if={@can_sign_out_all?}
             id="sign-out-all"
@@ -452,7 +477,7 @@ defmodule KilnCMSWeb.SessionPolicyLive do
         </p>
         <p class="mt-2 text-sm text-base-content/70">
           {gettext(
-            "API keys keep working, and password-reset, confirmation and sign-in links already sent still work. It is recorded in the instance security log."
+            "API keys keep working, and password-reset, confirmation and sign-in links already sent still work. It is recorded in the instance security log, every platform admin is sent a notice, you included, and each site's own security log notes that everyone was signed out, without naming you."
           )}
         </p>
 
@@ -473,7 +498,12 @@ defmodule KilnCMSWeb.SessionPolicyLive do
           <.input
             field={@everyone_form[:keep_me]}
             type="checkbox"
+            disabled={@no_session?}
             label={gettext("Keep this session signed in")}
+          />
+          <.no_session_hint
+            :if={@no_session?}
+            id="sign-out-everyone-no-session"
           />
           <button
             id="sign-out-everyone"
@@ -487,6 +517,18 @@ defmodule KilnCMSWeb.SessionPolicyLive do
         </.form>
       </section>
     </Layouts.console>
+    """
+  end
+
+  attr :id, :string, required: true
+
+  defp no_session_hint(assigns) do
+    ~H"""
+    <p id={@id} class="-mt-2 text-xs text-base-content/70">
+      {gettext(
+        "This page can't tell which session is yours, so it can't keep you signed in: you are signed out too."
+      )}
+    </p>
     """
   end
 end

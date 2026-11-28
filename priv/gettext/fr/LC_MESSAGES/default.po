@@ -2752,8 +2752,8 @@ msgstr "Les clés d’API et les jetons d’application continuent de fonctionne
 
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
-msgid "API keys keep working, and password-reset, confirmation and sign-in links already sent still work. It is recorded in the instance security log."
-msgstr "Les clés d’API continuent de fonctionner, et les liens de réinitialisation de mot de passe, de confirmation et de connexion déjà envoyés restent valables. L’action est consignée dans le journal de sécurité de l’instance."
+msgid "API keys keep working, and password-reset, confirmation and sign-in links already sent still work. It is recorded in the instance security log, every platform admin is sent a notice, you included, and each site's own security log notes that everyone was signed out, without naming you."
+msgstr "Les clés d’API continuent de fonctionner, et les liens de réinitialisation du mot de passe, de confirmation et de connexion déjà envoyés restent valables. C’est consigné dans le journal de sécurité de l’instance, chaque administrateur de la plateforme reçoit un avis, vous compris, et le journal de sécurité de chaque site indique que tout le monde a été déconnecté, sans vous nommer."
 
 #: lib/kiln_cms/security/alert_text.ex
 #, elixir-autogen, elixir-format
@@ -10554,6 +10554,11 @@ msgstr "Chaque écriture est vérifiée selon ce schéma (JSON Schema draft 2020
 msgid "Everyone"
 msgstr "Tout le monde"
 
+#: lib/kiln_cms/security/alert_text.ex
+#, elixir-autogen, elixir-format
+msgid "Everyone on every site was signed out"
+msgstr "Tout le monde a été déconnecté sur tous les sites"
+
 #: lib/kiln_cms_web/console_nav.ex
 #, elixir-autogen, elixir-format
 msgid "Everyone registered on this instance, and their access."
@@ -10573,6 +10578,11 @@ msgstr "Tout le monde déconnecté"
 #, elixir-autogen, elixir-format
 msgid "Everyone signed out on every site"
 msgstr "Tout le monde déconnecté sur tous les sites"
+
+#: lib/kiln_cms_web/notification_text.ex
+#, elixir-autogen, elixir-format
+msgid "Everyone was signed out on every site"
+msgstr "Tout le monde a été déconnecté sur tous les sites"
 
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
 #, elixir-autogen, elixir-format
@@ -16247,6 +16257,11 @@ msgstr "Personne n’a été déconnecté : l’opération a pris trop de temps 
 #, elixir-autogen, elixir-format
 msgid "Nobody was signed out: the instance security log could not record it. Try again."
 msgstr "Personne n’a été déconnecté : le journal de sécurité de l’instance n’a pas pu l’enregistrer. Réessayez."
+
+#: lib/kiln_cms_web/live/session_policy_live.ex
+#, elixir-autogen, elixir-format
+msgid "Nobody was signed out: the platform admins could not be sent a notice. Try again."
+msgstr "Personne n’a été déconnecté : aucun avis n’a pu être envoyé aux administrateurs de la plateforme. Réessayez."
 
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
@@ -22630,10 +22645,10 @@ msgstr "Connecté avec une clé d'accès."
 
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
-msgid "Signed out %{count} session on every site."
-msgid_plural "Signed out %{count} sessions on every site."
-msgstr[0] "%{count} session déconnectée sur tous les sites."
-msgstr[1] "%{count} sessions déconnectées sur tous les sites."
+msgid "Signed out %{count} session on every site. Every platform admin will be sent a notice."
+msgid_plural "Signed out %{count} sessions on every site. Every platform admin will be sent a notice."
+msgstr[0] "%{count} session fermée sur tous les sites. Chaque administrateur de la plateforme recevra un avis."
+msgstr[1] "%{count} sessions fermées sur tous les sites. Chaque administrateur de la plateforme recevra un avis."
 
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
@@ -26470,6 +26485,11 @@ msgstr "Cet article est réservé aux membres"
 #, elixir-autogen, elixir-format
 msgid "This opens on %{host}, where you sign in again."
 msgstr "Cela s'ouvre sur %{host}, où vous vous reconnectez."
+
+#: lib/kiln_cms_web/live/session_policy_live.ex
+#, elixir-autogen, elixir-format
+msgid "This page can't tell which session is yours, so it can't keep you signed in: you are signed out too."
+msgstr "Cette page ne peut pas savoir quelle session est la vôtre, elle ne peut donc pas vous garder connecté : vous êtes déconnecté vous aussi."
 
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #, elixir-autogen, elixir-format

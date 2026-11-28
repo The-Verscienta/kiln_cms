@@ -173,5 +173,8 @@ defmodule KilnCMS.Security.AlertText do
   def change_label("platform_kind_disabled"),
     do: gettext("Some platform security alerts were turned off")
 
+  def change_label("all_sessions_revoked_everywhere"),
+    do: gettext("Everyone on every site was signed out")
+
   def change_label(_unknown), do: gettext("Security alerts were made quieter")
 end

@@ -24,6 +24,7 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
   alias KilnCMS.Repo
   alias KilnCMS.Security
   alias KilnCMS.Security.Recorder
+  alias KilnCMS.Test.SecurityAlerts
 
   @moduletag :capture_log
 
@@ -85,6 +86,12 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
     )
   end
 
+  defp platform_notices,
+    do: Enum.filter(SecurityAlerts.dispatches(), &(&1["channel"] == "platform_notice"))
+
+  # No platform notice, and nothing in the setup site's log.
+  defp nothing_told?(ctx), do: platform_notices() == [] and by_platform(ctx.site) == []
+
   defp list_site_events(site, actor) do
     Security.list_events(actor: actor, tenant: site.id, page: [limit: 100])
   end
@@ -142,6 +149,7 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
 
       assert live?(ctx.victim_session.jti)
       assert events() == []
+      assert nothing_told?(ctx)
     end
 
     test "a system actor", ctx do
@@ -152,6 +160,7 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
 
       assert live?(ctx.victim_session.jti)
       assert events() == []
+      assert nothing_told?(ctx)
     end
 
     test "a platform admin whose temporary grant has just expired", ctx do
@@ -164,6 +173,7 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
       assert {:error, %Ash.Error.Forbidden{}} = sign_out_everyone(lapsed)
       assert live?(ctx.victim_session.jti)
       assert events() == []
+      assert nothing_told?(ctx)
     end
 
     test "a platform admin signed in with an API key", ctx do
@@ -174,6 +184,7 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
       assert {:error, %Ash.Error.Forbidden{}} = sign_out_everyone(key_actor)
       assert live?(ctx.victim_session.jti)
       assert events() == []
+      assert nothing_told?(ctx)
     end
 
     test "a refused caller is refused whatever phrase they type", ctx do
@@ -183,6 +194,7 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
                sign_out_everyone(site_admin, confirmation: "not the phrase")
 
       assert live?(ctx.victim_session.jti)
+      assert nothing_told?(ctx)
     end
 
     test "the token write itself, by a platform admin or anyone", ctx do
@@ -205,6 +217,7 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
 
       assert live?(ctx.victim_session.jti)
       assert events() == []
+      assert nothing_told?(ctx)
     end
 
     test "keeping a session that is not the caller's own", ctx do
@@ -217,6 +230,7 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
       assert live?(ctx.victim_session.jti)
       assert live?(remember.jti)
       assert events() == []
+      assert nothing_told?(ctx)
     end
   end
 
@@ -335,6 +349,7 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
 
       assert live?(ctx.victim_session.jti)
       assert events() == []
+      assert nothing_told?(ctx)
       refute_receive {:session_revoked, _}
     end
 
@@ -352,6 +367,8 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
 
       assert live?(ctx.victim_session.jti)
       assert events() == []
+      # The notice is written after the event, so a skipped event leaves none.
+      assert nothing_told?(ctx)
       refute_receive {:session_revoked, _}
     end
 
@@ -377,6 +394,40 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
 
       user_topic = SessionEviction.topic(ctx.victim.id)
       refute_receive %Phoenix.Socket.Broadcast{topic: ^user_topic}
+    end
+  end
+
+  describe "the platform notice (#3487)" do
+    test "is written with the sign-out, naming who ran it and how many", ctx do
+      mine = token!(ctx.platform, %{org_id: ctx.site.id})
+      assert {:ok, 1} = sign_out_everyone(ctx.platform, except: mine.jti)
+
+      assert [notice] = platform_notices()
+      assert notice["kind"] == "alerts_silenced"
+      assert notice["org_id"] == Accounts.default_org_id()
+      assert notice["scope"] == "platform_notice:" <> notice["id"]
+
+      assert notice["notice"] == %{
+               "change" => "all_sessions_revoked_everywhere",
+               "actor_id" => ctx.platform.id,
+               "count" => 1
+             }
+
+      # Never picked up by a summary trigger, this release's or v1.13.0's (#3496).
+      assert %DateTime{} = notice["summary_sent_at"] |> DateTime.from_naive!("Etc/UTC")
+      assert notice["alert_sent_at"] == nil
+    end
+
+    test "is written when nobody else was signed in", ctx do
+      Repo.delete!(ctx.victim_session)
+
+      assert {:ok, 0} = sign_out_everyone(ctx.platform)
+      assert [%{"notice" => %{"count" => 0}}] = platform_notices()
+    end
+
+    test "is the only dispatch the sign-out writes", ctx do
+      assert {:ok, 1} = sign_out_everyone(ctx.platform)
+      assert [%{"channel" => "platform_notice"}] = SecurityAlerts.dispatches()
     end
   end
 

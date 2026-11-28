@@ -179,6 +179,12 @@ defmodule KilnCMS.Accounts.SignOutEveryoneLockTest do
     subjects = Enum.map([ctx.platform.id, ctx.victim.id], &"user?id=#{&1}")
 
     Repo.query!("DELETE FROM instance_security_events WHERE actor_id = ANY($1)", [users])
+    # The platform notice and the site's own entry (#3487).
+    Repo.query!(
+      "DELETE FROM security_alert_dispatches WHERE channel = 'platform_notice' AND notice->>'actor_id' = $1",
+      [ctx.platform.id]
+    )
+
     # The site's own entry (#3487), written after the sign-out committed.
     Repo.query!("DELETE FROM security_events WHERE org_id = $1", [Ecto.UUID.dump!(ctx.org.id)])
     Repo.query!("DELETE FROM tokens WHERE subject = ANY($1)", [subjects])

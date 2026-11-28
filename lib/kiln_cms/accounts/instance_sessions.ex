@@ -18,6 +18,13 @@ defmodule KilnCMS.Accounts.InstanceSessions do
   a system actor and an anonymous caller. The policy runs before the typed
   phrase is compared, so a refused caller is refused whatever they typed.
 
+  ## Who hears of it
+
+  The instance security log records it, every platform admin is sent a
+  platform notice (the one who ran it included), and each site it reached
+  gets an entry in its own log naming no one (#3487). See
+  `KilnCMS.Accounts.SignOutEveryone`.
+
   Not an API surface: absent from JSON:API, GraphQL and MCP.
   """
   use Ash.Resource,

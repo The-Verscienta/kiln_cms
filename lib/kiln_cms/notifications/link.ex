@@ -55,7 +55,9 @@ defmodule KilnCMS.Notifications.Link do
   their `content_id` is the alert's dispatch row, which nobody can open. An
   alert links to `/editor/security-log`, where its event is; a notice that the
   site's alerts were turned down links to `/editor/security-alerts`, where the
-  change can be seen and undone.
+  change can be seen and undone. A notice that everyone was signed out on
+  every site (#3487) links to `/editor/instance-security-log`, where it is
+  recorded.
 
   ## A backup notice links to the Backups page
 
@@ -119,6 +121,13 @@ defmodule KilnCMS.Notifications.Link do
     do: ~p"/editor/backups"
 
   def editor_path(%{event: :security_alert}), do: ~p"/editor/security-log"
+
+  def editor_path(%{
+        event: :security_notice,
+        details: %{"change" => "all_sessions_revoked_everywhere"}
+      }),
+      do: ~p"/editor/instance-security-log"
+
   def editor_path(%{event: :security_notice}), do: ~p"/editor/security-alerts"
 
   def editor_path(%{event: :retraction_lost, content_type: content_type, content_id: content_id}),

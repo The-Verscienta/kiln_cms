@@ -20,7 +20,14 @@ defmodule KilnCMS.Accounts.SignOutEveryone do
        log (`KilnCMS.Security.InstanceEvent`), which only platform admins
        read. A write that fails, or is skipped
        (`KilnCMS.Accounts.Errors.SignOutNotRecorded`), rolls the revocation
-       back.
+       back;
+    4. writes a platform notice, `all_sessions_revoked_everywhere` with the
+       `count`, which every platform admin is sent by email and in the bell,
+       the one who ran it included (#3487): a session taken over can run this
+       too, and the real admins then hear of it. It fails closed like the
+       event: a notice that cannot be written rolls everything back
+       (`KilnCMS.Accounts.Errors.SignOutNotAnnounced`), so nothing is
+       revoked, recorded or evicted without it.
 
   The rows are locked before they are written, in the order a session in use
   locks them, so a session used meanwhile waits rather than deadlocking the
@@ -63,12 +70,14 @@ defmodule KilnCMS.Accounts.SignOutEveryone do
   require Logger
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.Errors.SignOutNotAnnounced
   alias KilnCMS.Accounts.Errors.SignOutNotRecorded
   alias KilnCMS.Accounts.SessionEviction
   alias KilnCMS.Accounts.Sessions
   alias KilnCMS.Accounts.Token
   alias KilnCMS.AfterCommit
   alias KilnCMS.Repo
+  alias KilnCMS.Security.AlertGate
   alias KilnCMS.Security.Recorder
 
   @doc """
@@ -141,13 +150,36 @@ defmodule KilnCMS.Accounts.SignOutEveryone do
 
   defp in_transaction(keep, except, context) do
     with {:ok, %{jtis: jtis, by_site: by_site}} <- Sessions.revoke_everywhere(keep),
-         {:ok, _event} <- record(length(jtis), except, context) do
+         {:ok, _event} <- record(length(jtis), except, context),
+         :ok <- announce(length(jtis), context.actor) do
       AfterCommit.run(fn -> after_commit(jtis, by_site) end)
       length(jtis)
     else
       {:error, error} -> Repo.rollback(error)
       :skipped -> Repo.rollback(SignOutNotRecorded.exception([]))
     end
+  end
+
+  # In the transaction, after the event: a sign-out the platform admins are
+  # not told of does not happen. A database error is turned into a refusal of
+  # its own; the failed statement has aborted the transaction, which then
+  # rolls back. Anything else (a change this release does not know) raises.
+  defp announce(count, actor) do
+    AlertGate.insert_platform_notice!(%{
+      change: "all_sessions_revoked_everywhere",
+      actor_id: actor.id,
+      count: count
+    })
+
+    :ok
+  rescue
+    error in [Postgrex.Error, DBConnection.ConnectionError] ->
+      Logger.error(
+        "Sign out everyone on every site rolled back: the platform notice could not be " <>
+          "written: " <> Exception.message(error)
+      )
+
+      {:error, SignOutNotAnnounced.exception([])}
   end
 
   defp record(count, except, context) do

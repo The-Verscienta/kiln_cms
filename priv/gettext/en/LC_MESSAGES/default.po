@@ -2752,7 +2752,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
-msgid "API keys keep working, and password-reset, confirmation and sign-in links already sent still work. It is recorded in the instance security log."
+msgid "API keys keep working, and password-reset, confirmation and sign-in links already sent still work. It is recorded in the instance security log, every platform admin is sent a notice, you included, and each site's own security log notes that everyone was signed out, without naming you."
 msgstr ""
 
 #: lib/kiln_cms/security/alert_text.ex
@@ -10554,6 +10554,11 @@ msgstr ""
 msgid "Everyone"
 msgstr ""
 
+#: lib/kiln_cms/security/alert_text.ex
+#, elixir-autogen, elixir-format
+msgid "Everyone on every site was signed out"
+msgstr ""
+
 #: lib/kiln_cms_web/console_nav.ex
 #, elixir-autogen, elixir-format
 msgid "Everyone registered on this instance, and their access."
@@ -10572,6 +10577,11 @@ msgstr ""
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Everyone signed out on every site"
+msgstr ""
+
+#: lib/kiln_cms_web/notification_text.ex
+#, elixir-autogen, elixir-format
+msgid "Everyone was signed out on every site"
 msgstr ""
 
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
@@ -16246,6 +16256,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "Nobody was signed out: the instance security log could not record it. Try again."
+msgstr ""
+
+#: lib/kiln_cms_web/live/session_policy_live.ex
+#, elixir-autogen, elixir-format
+msgid "Nobody was signed out: the platform admins could not be sent a notice. Try again."
 msgstr ""
 
 #: lib/kiln_cms_web/live/session_policy_live.ex
@@ -22630,8 +22645,8 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
-msgid "Signed out %{count} session on every site."
-msgid_plural "Signed out %{count} sessions on every site."
+msgid "Signed out %{count} session on every site. Every platform admin will be sent a notice."
+msgid_plural "Signed out %{count} sessions on every site. Every platform admin will be sent a notice."
 msgstr[0] ""
 msgstr[1] ""
 
@@ -26469,6 +26484,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "This opens on %{host}, where you sign in again."
+msgstr ""
+
+#: lib/kiln_cms_web/live/session_policy_live.ex
+#, elixir-autogen, elixir-format
+msgid "This page can't tell which session is yours, so it can't keep you signed in: you are signed out too."
 msgstr ""
 
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
