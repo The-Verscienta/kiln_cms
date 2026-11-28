@@ -50,6 +50,11 @@ defmodule KilnCMS.Security.Event do
     :ip_auto_blocked,
     :session_idle_expired,
     :all_sessions_revoked,
+    # A platform admin's "Sign out everyone on every site" reached this site
+    # (#3487): written after it commits, one per site it reached. It names
+    # nobody: who ran it is in the instance log, which only platform admins
+    # read.
+    :all_sessions_revoked_by_platform,
     :admin_access_refused,
     :admin_allowlist_changed,
     :admin_allowlist_overridden,
@@ -113,6 +118,8 @@ defmodule KilnCMS.Security.Event do
     ip_auto_blocked: ~w(reason count window_minutes block_minutes),
     session_idle_expired: ~w(timeout_minutes tier surface),
     all_sessions_revoked: ~w(count except_self),
+    # `count`: this site's browser sessions and app tokens signed out.
+    all_sessions_revoked_by_platform: ~w(count),
     admin_access_refused: ~w(surface),
     admin_allowlist_changed: ~w(state count added removed sign_in),
     admin_allowlist_overridden: ~w(change count),

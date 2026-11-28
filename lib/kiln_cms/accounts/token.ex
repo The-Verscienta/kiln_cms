@@ -592,7 +592,8 @@ defmodule KilnCMS.Accounts.Token do
     end
 
     # The rows `:revoke_all_sessions` will revoke, locked likewise
-    # (`KilnCMS.Accounts.Sessions.revoke_everywhere/1`). Same filter.
+    # (`KilnCMS.Accounts.Sessions.revoke_everywhere/1`). Same filter. It also
+    # reads each row's site, which says whose log hears of it (#3487).
     read :lock_all_sessions do
       description "Lock, in jti order, every row `:revoke_all_sessions` will revoke."
       argument :keep, {:array, :string}, default: [], sensitive?: true
@@ -602,7 +603,7 @@ defmodule KilnCMS.Accounts.Token do
                  expires_at > now() and jti not in ^arg(:keep)
              )
 
-      prepare build(lock: :for_update, sort: [jti: :asc], select: [:jti, :purpose])
+      prepare build(lock: :for_update, sort: [jti: :asc], select: [:jti, :purpose, :org_id])
     end
 
     # "Sign out everyone on every site" (#2491): every unexpired session

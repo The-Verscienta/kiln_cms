@@ -229,10 +229,13 @@ defmodule KilnCMS.Accounts.Sessions do
     # authorize?: false — "sign out everyone" has already been authorized as an
     # org admin by `SiteSessionPolicy.sign_out_all`; both actions are scoped to
     # the tenant's own rows by their filter and forbid every other caller.
-    lock_and_revoke(
-      fn opts -> Accounts.lock_org_sessions(args, opts) end,
-      fn opts -> Accounts.revoke_org_sessions(Ash.Query.new(Token), args, opts) end
-    )
+    with {:ok, rows} <-
+           lock_and_revoke(
+             fn opts -> Accounts.lock_org_sessions(args, opts) end,
+             fn opts -> Accounts.revoke_org_sessions(Ash.Query.new(Token), args, opts) end
+           ) do
+      {:ok, session_jtis(rows)}
+    end
   end
 
   @doc """
@@ -241,19 +244,46 @@ defmodule KilnCMS.Accounts.Sessions do
   rows in `keep` (#2491). Run by `KilnCMS.Accounts.SignOutEveryone`, inside
   its transaction and after its authorization; drops nothing live itself.
 
-  Returns `{:ok, jtis}` like `revoke_org/2`. Run it in `revoke_transaction/1`.
+  Returns `{:ok, %{jtis: jtis, by_site: by_site}}`: `jtis` like
+  `revoke_org/2`'s, and `by_site` the sites the sign-out reached (#3487),
+  each org id mapped to how many of its sessions (purpose `"user"`) were
+  revoked. A site is reached when any revoked row is bound to it, so a site
+  whose only row was a remember-me cookie maps to `0`. Rows bound to no site
+  are in `jtis` and in no site's count. Run it in `revoke_transaction/1`.
   """
-  @spec revoke_everywhere([String.t()]) :: {:ok, [String.t()]} | {:error, term()}
+  @spec revoke_everywhere([String.t()]) ::
+          {:ok, %{jtis: [String.t()], by_site: %{Ash.UUID.t() => non_neg_integer()}}}
+          | {:error, term()}
   def revoke_everywhere(keep) when is_list(keep) do
     args = %{keep: keep}
 
     # authorize?: false — "sign out everyone on every site" has already been
     # authorized as a platform admin by `InstanceSessions.sign_out_everyone`;
     # both actions forbid every other caller by name.
-    lock_and_revoke(
-      fn opts -> Accounts.lock_all_sessions(args, opts) end,
-      fn opts -> Accounts.revoke_all_sessions(Ash.Query.new(Token), args, opts) end
-    )
+    with {:ok, rows} <-
+           lock_and_revoke(
+             fn opts -> Accounts.lock_all_sessions(args, opts) end,
+             fn opts -> Accounts.revoke_all_sessions(Ash.Query.new(Token), args, opts) end
+           ) do
+      {:ok, %{jtis: session_jtis(rows), by_site: sessions_by_site(rows)}}
+    end
+  end
+
+  # Read from the locked rows, as the jtis are: the revoked rows no longer say
+  # which were sessions.
+  defp session_jtis(rows) do
+    user_purpose = Token.user_purpose()
+    for %Token{purpose: ^user_purpose, jti: jti} <- rows, do: jti
+  end
+
+  defp sessions_by_site(rows) do
+    user_purpose = Token.user_purpose()
+
+    Enum.reduce(rows, %{}, fn
+      %Token{org_id: nil}, acc -> acc
+      %Token{org_id: org_id, purpose: ^user_purpose}, acc -> Map.update(acc, org_id, 1, &(&1 + 1))
+      %Token{org_id: org_id}, acc -> Map.put_new(acc, org_id, 0)
+    end)
   end
 
   @doc """
@@ -293,7 +323,7 @@ defmodule KilnCMS.Accounts.Sessions do
   # for each other rather than each holding a row the other wants: a deadlock
   # would roll the whole sign-out back. The lock also says which rows were
   # sessions, which the revoked rows no longer do ("revocation"), so the write
-  # returns nothing.
+  # returns nothing, and the locked rows are returned.
   #
   # Both statements run under `revoke_timeout/0` (see `revoke_transaction/1`).
   # The client's own wait is set with `KilnCMS.Repo.with_timeout/2`: the
@@ -313,8 +343,7 @@ defmodule KilnCMS.Accounts.Sessions do
                authorize?: false,
                bulk_options: [strategy: :atomic, return_records?: false, return_errors?: true]
              ) do
-        user_purpose = Token.user_purpose()
-        {:ok, for(%Token{purpose: ^user_purpose, jti: jti} <- rows, do: jti)}
+        {:ok, rows}
       else
         {:error, error} -> {:error, error}
         %Ash.BulkResult{errors: errors} -> {:error, errors}
