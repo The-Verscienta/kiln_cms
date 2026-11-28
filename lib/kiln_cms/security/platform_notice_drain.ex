@@ -37,14 +37,17 @@ defmodule KilnCMS.Security.PlatformNoticeDrain do
     * A notice marked failed (`failed_at`): its delivery exhausted its
       attempts earlier. Reported, not sent.
     * A notice raised more than a day ago: the trigger no longer sends it
-      either. Reported, not sent.
+      either. Reported, not sent. Its age is checked as its turn comes, and
+      one the delivery's policy refuses because it crossed a day meanwhile
+      is reported so too, not as a failure.
 
-  A notice that cannot be delivered (the action returns an error, or one of
-  the delivery's reads raises, as it does to make the trigger retry) is
-  reported with the error's kind and left pending, and the drain goes on to
-  the next; a delivery is one transaction, so nothing of it is left behind. The report names notices
-  by id and the time they were raised only, never a recipient, an address
-  or a name, and an error by its module only, never its message.
+  A notice that cannot be delivered (the action returns an error, one of the
+  delivery's reads raises, as it does to make the trigger retry, or a call it
+  makes exits) is reported with the error's kind and left pending, and the
+  drain goes on to the next; a delivery is one transaction, so nothing of it
+  is left behind. The report names notices by id and the time they were
+  raised only, never a recipient, an address or a name, and an error by its
+  module (an exit by its reason's tag) only, never its message.
   """
 
   require Logger
@@ -101,54 +104,81 @@ defmodule KilnCMS.Security.PlatformNoticeDrain do
       dry_run?: dry_run?
     }
 
-    cutoff = DateTime.add(DateTime.utc_now(), -@max_age_seconds, :second)
-
     notices
-    |> Enum.reduce(empty, &drain(&1, &2, cutoff, around))
+    |> Enum.reduce(empty, &drain(&1, &2, around))
     |> Map.new(fn
       {key, list} when is_list(list) -> {key, Enum.reverse(list)}
       pair -> pair
     end)
   end
 
-  defp drain(%{failed_at: %DateTime{}} = notice, acc, _cutoff, _around),
+  defp drain(%{failed_at: %DateTime{}} = notice, acc, _around),
     do: add(acc, :marked_failed, notice.id)
 
-  defp drain(notice, acc, cutoff, around) do
+  # The age is checked against the clock as each notice's turn comes, not
+  # once for the run: the policy checks it again as the delivery runs, and a
+  # notice that crosses a day while the ones before it are delivered is too
+  # old, not a failure.
+  defp drain(notice, acc, around) do
     cond do
-      DateTime.compare(notice.inserted_at, cutoff) != :gt -> add(acc, :too_old, notice.id)
+      too_old?(notice) -> add(acc, :too_old, notice.id)
       acc.dry_run? -> add(acc, :delivered, notice.id)
       true -> deliver(notice, acc, around)
     end
   end
 
   defp deliver(notice, acc, around) do
-    case around.(notice, fn -> deliver_one(notice) end) do
+    case attempt(notice, around) do
       {:ok, dispatch} ->
         if Ash.Resource.get_metadata(dispatch, :already_delivered?),
           do: add(acc, :already_delivered, notice.id),
           else: add(acc, :delivered, notice.id)
 
       {:error, error} ->
-        kind = error_kind(error)
-        Logger.warning("platform notice drain could not deliver notice #{notice.id}: #{kind}")
-        add(acc, :failed, {notice.id, kind})
+        if forbidden?(error) and too_old?(notice),
+          do: add(acc, :too_old, notice.id),
+          else: failed(notice, acc, error)
     end
   end
 
+  # Refused because it crossed a day between the check above and the
+  # policy's own: too old, like one found so at its turn.
+  defp forbidden?({:exit, _reason}), do: false
+  defp forbidden?(error), do: match?(%Ash.Error.Forbidden{}, Ash.Error.to_error_class(error))
+
+  defp too_old?(notice) do
+    cutoff = DateTime.add(DateTime.utc_now(), -@max_age_seconds, :second)
+    DateTime.compare(notice.inserted_at, cutoff) != :gt
+  end
+
+  defp failed(notice, acc, error) do
+    kind = error_kind(error)
+    Logger.warning("platform notice drain could not deliver notice #{notice.id}: #{kind}")
+    add(acc, :failed, {notice.id, kind})
+  end
+
   # The delivery raises on a failed read (it is the trigger's, which retries
-  # the job). Here one notice that cannot be delivered must not stop the
+  # the job), and exits when a call it makes does (a GenServer call timing
+  # out, say). Here one notice that cannot be delivered must not stop the
   # drain before the others, and the operator must be told which it was, so
-  # the raise is turned into that notice's error.
-  defp deliver_one(notice) do
-    Security.deliver_alert_dispatch(notice, actor: SystemActor.resolve(:operator))
+  # the raise or exit is turned into that notice's error.
+  defp attempt(notice, around) do
+    around.(notice, fn ->
+      Security.deliver_alert_dispatch(notice, actor: SystemActor.resolve(:operator))
+    end)
   rescue
     exception -> {:error, exception}
+  catch
+    :exit, reason -> {:error, {:exit, reason}}
   end
 
   defp add(acc, key, value), do: Map.update!(acc, key, &[value | &1])
 
   # The module, never the message: a delivery error can quote a recipient.
+  # An exit by its reason's tag alone (`timeout`, `noproc`), for the same
+  # reason: the rest of the reason can carry the call's arguments.
+  defp error_kind({:exit, reason}), do: "exit" <> exit_tag(reason)
+
   defp error_kind(error) do
     case Ash.Error.to_error_class(error) do
       %{errors: [_ | _] = errors} = class ->
@@ -159,6 +189,10 @@ defmodule KilnCMS.Security.PlatformNoticeDrain do
         inspect(class.__struct__)
     end
   end
+
+  defp exit_tag(reason) when is_atom(reason), do: " (#{reason})"
+  defp exit_tag({tag, _detail}) when is_atom(tag), do: " (#{tag})"
+  defp exit_tag(_reason), do: ""
 
   @doc "A one-line summary of a run's result."
   @spec summary(result()) :: String.t()

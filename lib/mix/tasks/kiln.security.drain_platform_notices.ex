@@ -11,11 +11,14 @@ defmodule Mix.Tasks.Kiln.Security.DrainPlatformNotices do
 
   `--dry-run` lists what it would deliver and sends nothing. Prints one line
   per notice (its id and when it was raised), a summary, and whether rolling
-  back now loses one. Exits non-zero when a notice could not be delivered.
-  See `KilnCMS.Security.PlatformNoticeDrain`.
+  back now loses one. See `KilnCMS.Security.PlatformNoticeDrain`.
+
+  Exits 1, after printing the report, when a notice could not be delivered,
+  so a scripted rollback stops there; exits 0 otherwise, a dry run included.
 
   In a release (no Mix), on a node still on this release:
-  `bin/kiln_cms rpc 'KilnCMS.Release.drain_platform_notices()'`.
+  `bin/kiln_cms rpc 'KilnCMS.Release.drain_platform_notices()'`, which exits
+  the same way.
   """
   use Mix.Task
 

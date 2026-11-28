@@ -319,6 +319,13 @@ defmodule KilnCMS.Release do
   rolling back now loses one, and returns the drain's result; see
   `KilnCMS.Security.PlatformNoticeDrain`.
 
+  When a notice could not be delivered it prints the report first and then
+  exits with `exit({:shutdown, 1})`, so `rpc` exits 1 and a scripted
+  rollback (`bin/kiln_cms rpc '...drain_platform_notices()' && deploy`)
+  stops there. The exit stays in the call's own process: the serving node is
+  untouched. Otherwise (everything delivered, or a dry run, which delivers
+  nothing) `rpc` exits 0.
+
   Through `rpc`, not `eval`: delivery queues mail and announces bell rows,
   which needs the running application. Under `eval` it prints why and
   returns `{:error, message}`.
@@ -333,7 +340,8 @@ defmodule KilnCMS.Release do
     if serving? do
       result = KilnCMS.Security.PlatformNoticeDrain.run(opts)
       Enum.each(KilnCMS.Security.PlatformNoticeDrain.report(result), &IO.puts/1)
-      result
+      # `rpc` exits 0 whatever the call returns; this is what fails a script.
+      if result.failed != [], do: exit({:shutdown, 1}), else: result
     else
       IO.puts(@needs_running_node)
       {:error, @needs_running_node}

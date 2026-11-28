@@ -187,6 +187,29 @@ defmodule KilnCMS.Security.PlatformNoticeDrainTest do
       assert Enum.all?(bells(), &(&1.content_id == good))
     end
 
+    test "a delivery that exits is reported by the exit's tag, and the drain goes on" do
+      exits = SecurityAlerts.platform_notice!()
+      good = SecurityAlerts.platform_notice!()
+
+      result =
+        PlatformNoticeDrain.run(
+          around_deliver: fn notice, deliver ->
+            if notice.id == exits,
+              do: exit({:timeout, {GenServer, :call, [:mailer, "admin@example.com"]}}),
+              else: deliver.()
+          end
+        )
+
+      assert result.failed == [{exits, "exit (timeout)"}]
+      assert result.delivered == [good]
+      assert dispatch(exits)["alert_sent_at"] == nil
+
+      output = report(result)
+      assert output =~ "#{exits} (raised "
+      assert output =~ "could not be delivered (exit (timeout)); left pending"
+      refute output =~ "@"
+    end
+
     test "a dry run lists what it would deliver and sends nothing" do
       id = SecurityAlerts.platform_notice!()
 
@@ -228,6 +251,69 @@ defmodule KilnCMS.Security.PlatformNoticeDrainTest do
       assert_raise Ash.Error.Forbidden, fn ->
         SystemActor.with_override(:operator, nil, fn -> PlatformNoticeDrain.run() end)
       end
+    end
+  end
+
+  # A notice a moment short of a day old when the run starts, which crosses
+  # the day while the run is under way.
+  describe "a notice that crosses a day during the run" do
+    @margin_ms 2_000
+
+    defp nearly_a_day_old!(id) do
+      SecurityAlerts.backdate!(id, "#{86_400_000 - @margin_ms} milliseconds")
+    end
+
+    test "is too old when the policy refuses it for its age" do
+      id = SecurityAlerts.platform_notice!()
+      nearly_a_day_old!(id)
+
+      result =
+        PlatformNoticeDrain.run(
+          around_deliver: fn _notice, deliver ->
+            Process.sleep(@margin_ms + 200)
+            deliver.()
+          end
+        )
+
+      assert result.too_old == [id]
+      assert result.failed == [] and result.delivered == []
+      assert dispatch(id)["alert_sent_at"] == nil
+      refute report(result) =~ "still waiting"
+    end
+
+    test "is too old when its turn comes after it crossed, and is not tried" do
+      first = SecurityAlerts.platform_notice!()
+      second = SecurityAlerts.platform_notice!()
+      nearly_a_day_old!(first)
+      nearly_a_day_old!(second)
+
+      # Both raised at the same moment, so either may come first.
+      Repo.query!(
+        "UPDATE security_alert_dispatches SET inserted_at = " <>
+          "(SELECT inserted_at FROM security_alert_dispatches WHERE id = $1::text::uuid) " <>
+          "WHERE id = $2::text::uuid",
+        [first, second]
+      )
+
+      parent = self()
+
+      result =
+        PlatformNoticeDrain.run(
+          around_deliver: fn notice, deliver ->
+            send(parent, {:tried, notice.id})
+            delivered = deliver.()
+            Process.sleep(@margin_ms + 200)
+            delivered
+          end
+        )
+
+      assert_received {:tried, tried}
+      refute_received {:tried, _}
+      [other] = [first, second] -- [tried]
+
+      assert result.delivered == [tried]
+      assert result.too_old == [other]
+      assert result.failed == []
     end
   end
 
