@@ -293,6 +293,14 @@ carries the reasoning.
   - **What an unknown origin means here.** The run is a foreign set, restore-only and never pruned (ADR 0064). Local retention keeps its files (reason `:foreign`) and names them in a `.hold` so `backup.sh prune` keeps them too; destination retention never deletes it. Backup status, the last good backup and destination freshness ignore it. It is never reported, resumed, canceled, re-sent or downloaded, and the partial sweep leaves its `.partial` files alone. History, `bin/backup list` and the run log show its stored text.
   - **No migration and nothing to do; rolling the pin back is safe.** No release writes another origin yet.
 
+<a id="backup-lock-step-known-atom"></a>
+
+- **The backup lock's step is a `KnownAtom`, one release ahead of a new backup step (prep for #2225).** `KilnCMS.Backups.Lock.step` was a plain `:atom`, so a step added by a later release would have failed every read of the lock on this one, after a rollback or on an older node mid-deploy, and stopped backups until the row was fixed by hand. It now loads such a step as a `KilnCMS.Types.UnknownAtom`, and each path that meets one leaves the step to the release that knows it ([New values in an atom column](../releasing.md#new-values-in-an-atom-column)).
+  - **The step job.** `KilnCMS.Backups.StepWorker` checks the job's `step` against `KilnCMS.Backups.Lock.steps/0` before anything else. An unknown one snoozes 30 s at a time, up to 20 times (about 10 minutes per attempt, no attempt spent), so a node that knows it can take it; then the attempt fails with `:unknown_step` and retries. Only the last of its four attempts cancels it, and the next heartbeat's `Chain.reap/0` releases the lock.
+  - **No Run write, no files.** A reap or a reclaim with no attempts left releases the lock and nothing else: the run reads `Running` until the stale-run check fails it (2 h 15 min after its last update), and no failure manifest is written over a good set. A reclaim with attempts left requeues the job without writing the step back.
+  - **The Backups strip** shows "Working" for such a step, with no progress bar (`KilnCMS.Backups.Progress.percent/3` returns `nil`).
+  - **Upgrade.** No migration: the column stays text. Rolling the pin back is safe. After a later rollback from the release that adds a step, a backup on that step can hold the lock for about an hour, so backups pause that long ([Rolling back past a new backup step](../releasing.md#rolling-back-past-a-new-backup-step)).
+
 ## Fixed
 
 <a id="idle-component-activity"></a>

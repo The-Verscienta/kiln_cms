@@ -29311,6 +29311,11 @@ msgstr "Se calcula con una fórmula en cada guardado, así que los editores no p
 msgid "Worked out from the document on every save and every publish. Editors see the result but can't type into it."
 msgstr "Se calcula a partir del documento en cada guardado y cada publicación. Los editores ven el resultado pero no pueden escribir en él."
 
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Working"
+msgstr "Trabajando"
+
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #, elixir-autogen, elixir-format
 msgid "Working title"

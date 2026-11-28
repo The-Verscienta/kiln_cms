@@ -921,7 +921,8 @@ for the same reason a contract step waits a release. `Security.Event.type`,
 `FormFieldCondition.action` (#2262), `User.notify_on_backup` (#2229, new
 as `KnownAtom`; an unknown value reads as `:failures`),
 `Security.AlertDispatch.channel` (#3496), `Backups.RunDestination.status`
-(#2220) and `Backups.Run.origin` (#2225) are already `KnownAtom`.
+(#2220), `Backups.Run.origin` (#2225) and `Backups.Lock.step` (#2225,
+below) are already `KnownAtom`.
 
 **A column an AshOban trigger reads** needs its trigger to name the values it
 handles, too. `KnownAtom` lets the worker load the row, but a trigger whose
@@ -960,6 +961,44 @@ any other origin is a foreign set:
   backup leaves that stamp's `.partial` files where they are.
 
 History, `bin/backup list` and the run log show its stored text.
+
+
+**A column a queued job also names** needs every path that meets an
+unknown value to leave it to the release it belongs to. `Backups.Lock.step`
+became a `KnownAtom` one release before the first new backup step (#2225),
+so the lock row still loads when it names a step this release doesn't have:
+after a rollback from the release that adds one, or on an older node during
+that release's rolling deploy. The step job in Oban names the same step.
+
+- **The step job waits, then cancels itself.** Before it does anything else
+  (registers, checks which node should run it, or claims the lock),
+  `KilnCMS.Backups.StepWorker` checks the job's `step` against
+  `KilnCMS.Backups.Lock.steps/0`. An unknown one snoozes 30 s at a time,
+  without spending an attempt, up to 20 times: about 10 minutes per attempt,
+  so a node that knows the step can pick it up meanwhile. Then the attempt
+  fails (`:unknown_step`) and the job retries after its backoff. Only the
+  last of its four attempts cancels it, and logs "names a step this release
+  doesn't know".
+- **The next heartbeat's reap frees the lock.** `Chain.reap/0` runs on every
+  beat (30 s) and releases a lock whose step job was canceled, so the
+  waiting request is promoted. With no node left that knows the step (a full
+  rollback), the four attempts and the 1, 5 and 15 minute backoffs between
+  them hold the lock for about an hour, and backups pause that long.
+- **No Run is failed and no failure manifest is written.** What the run and
+  its work directory should say is the newer release's call, and a failure
+  manifest written by this one could replace a good set's. The run reads
+  `Running` until the stale-run check fails it, 2 h 15 min after its last
+  update.
+- **A reclaim requeues the job without writing the step back.** When the
+  node running the step stops, `Chain.reclaim_stale/0` moves the lock to a
+  replacement job that carries the old job's args, and leaves the stored
+  step text as it is (`KnownAtom` refuses an `UnknownAtom` as input). With
+  no attempts left it releases the lock as the reap does.
+- **The Backups strip shows "Working", with no progress bar**
+  (`Progress.percent/3` is `nil` for an unknown step).
+
+See
+[Rolling back past a new backup step](#rolling-back-past-a-new-backup-step).
 
 **A column that grants authority** needs one more thing: at authentication,
 an `UnknownAtom` must grant nothing. A value the older release doesn't know
@@ -1434,6 +1473,24 @@ involved.
   To stop v1.13.0's retries of those, mark them failed with the SQL in
   [For operators](security-alerts.md#for-operators). Marking one failed
   before the rollback also stops the drain sending it.
+
+### Rolling back past a new backup step
+
+This release adds no backup step; it reads one a later release adds
+(#2225). Rolling back from that release to this one is safe for backups,
+with one pause to expect: a backup that was on a new step when the last new
+node stopped holds the backup lock for about an hour, while its step job
+waits on each attempt for a node that knows the step and then cancels
+itself ([above](#new-values-in-an-atom-column)). Backups requested or
+scheduled meanwhile queue behind it, and the next one starts once the reap
+releases the lock.
+
+- **To avoid the pause,** let a running backup finish, or cancel it on the
+  Backups page, before the last new node stops.
+- **After rolling back**, that backup's History row reads `Running` until
+  the stale-run check fails it, 2 h 15 min after its last update, and its
+  work directory is left as the newer release wrote it. The strip shows
+  "Working" while the lock is held.
 
 ### Account mail that names its account
 

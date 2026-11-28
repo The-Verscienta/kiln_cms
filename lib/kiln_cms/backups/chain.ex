@@ -153,6 +153,7 @@ defmodule KilnCMS.Backups.Chain do
 
   alias KilnCMS.Backups.Run.Changes.Normalize
   alias KilnCMS.Repo
+  alias KilnCMS.Types.UnknownAtom
 
   require Logger
 
@@ -1293,13 +1294,17 @@ defmodule KilnCMS.Backups.Chain do
   # point of no return (#3012): until its replacement runs `mark_finishing/1`
   # again, a Cancel would otherwise be accepted for a backup whose manifest
   # may already say ok.
+  #
+  # A step this release doesn't know (#2225) is left out of the write, so the
+  # row keeps the stored text: `KnownAtom` refuses an `UnknownAtom` as input,
+  # and the reclaim would fail on every beat. The replacement carries the old
+  # job's args, so a node that knows the step runs it, and one that doesn't
+  # snoozes it and then cancels it (`StepWorker`), after which `reap/0`
+  # releases the lock.
   defp move_to_replacement(row, replacement) do
-    moved =
-      write!(&Backups.move_backup_lock!/3, row, %{
-        step: row.step,
-        part: row.part,
-        step_job_id: replacement.id
-      })
+    fields = %{part: row.part, step_job_id: replacement.id}
+    fields = if row.step in Lock.steps(), do: Map.put(fields, :step, row.step), else: fields
+    moved = write!(&Backups.move_backup_lock!/3, row, fields)
 
     if row.phase == :finishing,
       do: write!(&Backups.mark_backup_lock_finishing!/3, moved, %{})
@@ -1611,6 +1616,21 @@ defmodule KilnCMS.Backups.Chain do
   # its run succeeded and stays so (`Steps.resend_interrupted/5`, which logs
   # it). One that was already finishing had written its outcome to the run,
   # so only its tail is left (`Steps.resend_finished_from_outside/3`).
+  #
+  # A step this release doesn't know (#2225; a later release's, met after a
+  # rollback or on an older node mid-deploy) gets the release and nothing
+  # else: no Run write and no files. What its run and its work directory
+  # should say is the step's own release's call, and a failure manifest
+  # written here could replace a good set's. Its run reads Running until
+  # the stale-run check fails it.
+  defp interrupted(%{step: %UnknownAtom{}} = info, message, _failed) do
+    Logger.warning(
+      "Backup step #{info.step} of #{subject(info)} is not one this release knows, " <>
+        "so the lock was released and its run and files were left as they are " <>
+        "(#{message})"
+    )
+  end
+
   defp interrupted(%{step: :finish, stamp: stamp} = info, message, failed)
        when is_binary(stamp) do
     Interrupts.run(

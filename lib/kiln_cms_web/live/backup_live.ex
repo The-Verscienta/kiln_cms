@@ -213,6 +213,7 @@ defmodule KilnCMSWeb.BackupLive do
   }
 
   alias KilnCMS.Backups.Run.Changes.{Cancel, CancelResend, CancelResume}
+  alias KilnCMS.Types.UnknownAtom
   alias KilnCMSWeb.BackupDownloadToken
   alias KilnCMSWeb.Params
 
@@ -1976,6 +1977,9 @@ defmodule KilnCMSWeb.BackupLive do
          )
 
   defp step_label(%{step: :resend}), do: gettext("Re-sending off-site")
+
+  # A step a later release added (#2225), on its lock row.
+  defp step_label(%{step: %UnknownAtom{}}), do: gettext("Working")
 
   defp step_label(%{step: step}) do
     case step do

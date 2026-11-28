@@ -1105,6 +1105,20 @@ defmodule KilnCMSWeb.BackupLiveTest do
       refute has_element?(lv, ~s|#{row} [data-role="cancel"]|)
     end
 
+    # #2225: a later release's step, on the lock row after a rollback.
+    @tag :pg_tools
+    test "a step this release doesn't know reads Working on the strip, with no percent" do
+      %{stamp: stamp} = started!()
+      KilnCMS.Repo.query!("UPDATE backup_locks SET step = 'delete'")
+      assert %{step: %KilnCMS.Types.UnknownAtom{value: "delete"}} = lock_row()
+
+      {:ok, lv, _html} = build_conn() |> admin_conn() |> live_ready(~p"/editor/backups")
+
+      assert has_element?(lv, ~s|#backup-in-flight [data-role="step"]|, "Working")
+      assert has_element?(lv, "#backup-in-flight", stamp)
+      refute has_element?(lv, ~s|#backup-in-flight [data-role="progress"]|)
+    end
+
     @tag :pg_tools
     test "the strip names the step; a platform admin cancels; the row reads Canceled and " <>
            "offers Resume" do
