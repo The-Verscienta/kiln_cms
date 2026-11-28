@@ -1,7 +1,7 @@
 # Minimum system requirements
 
 What a machine needs to run Kiln, to build the release image, and to develop
-on it. Written against v1.11.0. The versions here restate
+on it. Written against v1.13.0. The versions here restate
 [`.tool-versions`](https://github.com/The-Verscienta/kiln_cms/blob/main/.tool-versions)
 and the [`Dockerfile`](https://github.com/The-Verscienta/kiln_cms/blob/main/Dockerfile);
 when they disagree, those files win and this page needs editing
@@ -15,11 +15,11 @@ Postgres, a reverse proxy, and somewhere for media to live.
 
 | | Minimum | Recommended | Notes |
 |---|---|---|---|
-| CPU | 1 shared vCPU | 2 vCPU | The BEAM uses every core it is given; one is enough for a small site. The Fly and Render specs use one |
-| RAM | 512 MB | 1 GB | 512 MB runs a small site (the Render blueprint's `0.5c-512mb` plan); the Fly, Render and DigitalOcean specs use 1 GB. Image processing (libvips) and in-app backups are the spikes |
+| CPU | 1 shared vCPU | 2 vCPU | The BEAM uses every core it is given; one is enough for a small site. The Fly and DigitalOcean specs use one; the Render blueprint's `0.5c-512mb` plan gives it half of one |
+| RAM | 512 MB | 1 GB | 512 MB runs a small site (the Render blueprint's `0.5c-512mb` plan); the Fly and DigitalOcean specs use 1 GB. Image processing (libvips) and in-app backups are the spikes |
 | Disk | Image plus media | A volume or object storage for media | Uploads live on the container's local disk unless `KILN_MEDIA_ROOT` points at a mounted volume or `S3_BUCKET` is set; a redeploy discards the local disk. The Render blueprint mounts 1 GB at `/app/media` |
 | Postgres | 17 with the `vector` extension | 17, `pgvector/pgvector:pg17` | The only required service. Older majors are not tested. Extensions created on migrate: `citext`, `pg_trgm`, `unaccent`, `vector`; a server without `vector` available fails at `mix ash.setup` with "extension vector is not available" |
-| Postgres pool | `POOL_SIZE=10` | Sized per [performance.md](performance.md) | The pool is shared by web requests and Oban workers, so a busy instance wants more |
+| Postgres pool | `POOL_SIZE=10` (the default) | `POOL_SIZE=25` to start, then tune by "Oban queues & pool sizing" in [performance.md](performance.md) | The pool is shared by web requests and Oban workers, whose queues add up to 53 concurrent jobs, so a busy instance wants more than the default. Each node opens its own pool: the Postgres server's `max_connections` must cover `POOL_SIZE` × nodes, plus backups and anything else connecting |
 | Reverse proxy | TLS termination, WebSocket pass-through | | LiveView and the API sockets need WebSockets forwarded; the proxy must set `x-forwarded-for` and `x-forwarded-proto`. See [deploy.md](deploy.md) |
 | Main host reachable | The `PHX_HOST` address answers everyone who signs in | | Passkeys and the authenticator app are added and removed only on the main host or a console host (`KILN_CONSOLE_HOST`). A site that requires two-step sign-in sends a person who has no second factor yet to `/account/two-factor` there, so on a multi-site install the main host must be reachable by every site's members, readers included when a site requires it of everyone. See [Requiring two-step sign-in on a site](two-factor-auth.md#requiring-two-step-sign-in-on-a-site) |
 | Outbound network | 443, and DNS | | Webhooks, oEmbed, the update feed, the search engines' published crawler IP lists, image imports and the CDN purge all go out over HTTPS through `KilnCMS.SafeFetch`. Some calls are on by default; see [Outbound calls made by default](#outbound-calls-made-by-default) below for each, and the switch that stops it. Port 25 outbound only for `MAIL_MODE=direct` (the built-in MTA); most clouds block it, see [direct-email-delivery.md](direct-email-delivery.md) |
@@ -42,7 +42,7 @@ keep each behind a profile:
 
 | Service | Profile | What it adds |
 |---|---|---|
-| S3-compatible object storage (MinIO in compose) | `s3` | Media that survives redeploys and serves from a CDN. Any S3 API works |
+| S3-compatible object storage (MinIO in compose) | `storage` | Media that survives redeploys and serves from a CDN. Any S3 API works. A large upload's default pace, `S3_UPLOAD_MIN_BYTES_PER_SECOND`, suits an uplink of about 1 Mbit/s or more; lower it on a slower one ([environment-variables.md](environment-variables.md)) |
 | Meilisearch v1.11 | `search` | An alternative search backend; Postgres full-text is the default and is what search is tuned on |
 | Dragonfly / Redis | `cache` | Nothing today: Kiln's caches are in-process by decision (D2) and cross-node busts travel over native PubSub. Kept for parity only |
 
@@ -77,7 +77,7 @@ Opt-in calls, made only once you configure the feature: human verification
 from the server and from visitors' browsers), the `BACKUP_RCLONE_REMOTE`
 remote and every [backup destination](backups.md#send-backups-to-several-destinations)
 (Kiln calls an S3-compatible store itself, not through rclone, and an SFTP
-server over SSH, on port 22 unless the destination names another),
+server over SSH, on port 22 unless the destination names another; a destination on a private or LAN address must be listed in `BACKUP_S3_PRIVATE_HOSTS` or `BACKUP_SFTP_PRIVATE_HOSTS`, see [Reach a store on your own network](backups.md#reach-a-store-on-your-own-network) and [Reach an SFTP server on your own network](backups.md#reach-an-sftp-server-on-your-own-network)),
 `KILN_CDN_PURGE_URL`, webhooks (a Slack-format endpoint posts to the chat
 tool's incoming-webhook URL, such as `hooks.slack.com`), mail, S3,
 Meilisearch, Sentry, OpenTelemetry, and the AI providers.
