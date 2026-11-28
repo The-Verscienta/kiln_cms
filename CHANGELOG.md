@@ -163,7 +163,7 @@ else.
   ([long form](docs/changelog/unreleased.md#notice-names-setting-labels))
 - **Backups: a run's `origin` now loads a value this release doesn't know as a foreign set, kept and never pruned or acted on, so the next release's rescanned sets don't break this one's backup history (part of #2225).**
   No migration; rolling the pin back is safe.
-  ([long form](docs/changelog/unreleased.md#backup-run-origin-known-atom))
+  ([#3523](https://github.com/The-Verscienta/kiln_cms/pull/3523) · [long form](docs/changelog/unreleased.md#backup-run-origin-known-atom))
 
 ### Fixed
 
