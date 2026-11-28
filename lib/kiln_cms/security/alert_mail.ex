@@ -51,6 +51,13 @@ defmodule KilnCMS.Security.AlertMail do
   @doc "The email's subject."
   @spec subject(map()) :: String.t()
   # A platform notice (#2811) is about the installation, not one site.
+  def subject(%{
+        phase: "notice",
+        channel: "platform_notice",
+        change: "all_sessions_revoked_everywhere"
+      }),
+      do: "Everyone was signed out on every site"
+
   def subject(%{phase: "notice", channel: "platform_notice"}),
     do: "Platform security alerts were changed"
 
@@ -76,6 +83,9 @@ defmodule KilnCMS.Security.AlertMail do
     |> Mail.enqueue!(user_id: recipient.id)
   end
 
+  defp link_text(%{phase: "notice", change: "all_sessions_revoked_everywhere"}),
+    do: "Open the instance security log"
+
   defp link_text(%{phase: "notice"}), do: "Open the security alerts settings"
   defp link_text(_data), do: "Open the security log"
 
@@ -86,6 +96,14 @@ defmodule KilnCMS.Security.AlertMail do
     <p><a href="#{escape(data.console_url)}">#{link_text(data)}</a></p>
     <p>#{footer(data, mutable?)}</p>
     """
+  end
+
+  defp details(%{phase: "notice", change: "all_sessions_revoked_everywhere"} = data) do
+    case data[:count] do
+      1 -> "<p>Signed out 1 session on every site.</p>"
+      count when is_integer(count) -> "<p>Signed out #{count} sessions on every site.</p>"
+      _unknown -> "<p>Every session on every site was signed out.</p>"
+    end
   end
 
   defp details(%{phase: "notice"} = data) do

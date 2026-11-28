@@ -438,6 +438,71 @@ defmodule KilnCMSWeb.AccountsLiveTest do
                "also closes the collaborative-editing rooms this account has open"
              )
     end
+
+    test "points a platform admin at signing out everyone on every site (#3487)",
+         %{conn: conn, subject: subject} do
+      {:ok, view, _html} = live(conn, ~p"/editor/accounts/#{subject.id}")
+
+      assert has_element?(
+               view,
+               "#sign-out-everyone-on-every-site-hint",
+               "sign out everyone on every site from the Sessions page"
+             )
+
+      assert has_element?(
+               view,
+               ~s{#sign-out-everyone-on-every-site-link[href="/editor/sessions#session-sign-out-everyone"]},
+               "Open Sessions"
+             )
+    end
+
+    test "a live temporary platform admin is pointed there too", %{subject: subject} do
+      user =
+        seeded(:editor, %{granted_role: :admin, granted_role_expires_at: in_hours(1)})
+
+      {:ok, signed_in} =
+        AshAuthentication.Strategy.action(
+          AshAuthentication.Info.strategy!(User, :password),
+          :sign_in,
+          %{"email" => to_string(user.email), "password" => @password},
+          []
+        )
+
+      conn = log_in(Phoenix.ConnTest.build_conn(), signed_in)
+      {:ok, view, _html} = live(conn, ~p"/editor/accounts/#{subject.id}")
+
+      assert has_element?(view, "#sign-out-everyone-on-every-site-link")
+    end
+
+    test "no hint for an actor the sign-out would refuse", %{conn: conn, subject: subject} do
+      {:ok, view, _html} = live(conn, ~p"/editor/accounts/#{subject.id}")
+
+      # The same platform admin, as an API-key sign-in: the action refuses
+      # it by name, so the page must not offer it.
+      :sys.replace_state(view.pid, fn state ->
+        update_in(state.socket, fn socket ->
+          Phoenix.Component.assign(
+            socket,
+            :actor,
+            Ash.Resource.set_metadata(socket.assigns.actor, %{using_api_key?: true})
+          )
+        end)
+      end)
+
+      render_patch(view, ~p"/editor/accounts/#{subject.id}")
+
+      assert has_element?(view, "#sign-out-everywhere-hint")
+      refute has_element?(view, "#sign-out-everyone-on-every-site-hint")
+    end
+
+    test "a site's admin who is not a platform admin never reaches it", %{subject: subject} do
+      site_admin = authed_user(:viewer)
+      member_of(site_admin, Accounts.default_org_id(), :admin)
+      conn = log_in(Phoenix.ConnTest.build_conn(), site_admin)
+
+      assert {:error, {_redirect, %{to: to}}} = live(conn, ~p"/editor/accounts/#{subject.id}")
+      assert to =~ "/access-denied"
+    end
   end
 
   # The audience checkboxes write the account's membership on the site the page

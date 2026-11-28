@@ -2752,8 +2752,8 @@ msgstr "Las claves de API y los tokens de aplicaciones siguen funcionando. Si un
 
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
-msgid "API keys keep working, and password-reset, confirmation and sign-in links already sent still work. It is recorded in the instance security log."
-msgstr "Las claves de API siguen funcionando, y los enlaces de restablecimiento de contraseña, confirmación e inicio de sesión ya enviados siguen siendo válidos. Queda registrado en el registro de seguridad de la instancia."
+msgid "API keys keep working, and password-reset, confirmation and sign-in links already sent still work. It is recorded in the instance security log, every platform admin is sent a notice, you included, and each site's own security log notes that everyone was signed out, without naming you."
+msgstr "Las claves de API siguen funcionando, y los enlaces de restablecimiento de contraseña, confirmación e inicio de sesión ya enviados siguen siendo válidos. Queda registrado en el registro de seguridad de la instancia, cada administrador de la plataforma recibe un aviso, tú incluido, y el registro de seguridad de cada sitio anota que se cerró la sesión de todos, sin nombrarte."
 
 #: lib/kiln_cms/security/alert_text.ex
 #, elixir-autogen, elixir-format
@@ -10554,6 +10554,11 @@ msgstr "Cada escritura se valida con él (JSON Schema draft 2020-12, hasta 16 KB
 msgid "Everyone"
 msgstr "Todos"
 
+#: lib/kiln_cms/security/alert_text.ex
+#, elixir-autogen, elixir-format
+msgid "Everyone on every site was signed out"
+msgstr "Se cerró la sesión de todos en todos los sitios"
+
 #: lib/kiln_cms_web/console_nav.ex
 #, elixir-autogen, elixir-format
 msgid "Everyone registered on this instance, and their access."
@@ -10573,6 +10578,11 @@ msgstr "Sesión cerrada para todos"
 #, elixir-autogen, elixir-format
 msgid "Everyone signed out on every site"
 msgstr "Sesión cerrada para todos en todos los sitios"
+
+#: lib/kiln_cms_web/notification_text.ex
+#, elixir-autogen, elixir-format
+msgid "Everyone was signed out on every site"
+msgstr "Se cerró la sesión de todos en todos los sitios"
 
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
 #, elixir-autogen, elixir-format
@@ -12530,6 +12540,11 @@ msgstr "Si una cuenta con esa dirección está en pausa tras demasiados intentos
 #, elixir-autogen, elixir-format
 msgid "If host cron prunes this backup directory, its scripts/backup.sh must be from this release: an older copy deletes the backups these settings keep."
 msgstr "Si el cron del host poda este directorio de copias, su scripts/backup.sh debe ser de esta versión: una copia anterior borra las copias que estos ajustes conservan."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "If more than this account may be compromised, you can sign out everyone on every site from the Sessions page."
+msgstr "Si puede haber más cuentas comprometidas que esta, puedes cerrar la sesión de todos en todos los sitios desde la página Sesiones."
 
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
 #, elixir-autogen, elixir-format
@@ -16250,6 +16265,11 @@ msgstr "No se cerró la sesión de nadie: el registro de seguridad de la instanc
 
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
+msgid "Nobody was signed out: the platform admins could not be sent a notice. Try again."
+msgstr "No se cerró la sesión de nadie: no se pudo enviar un aviso a los administradores de la plataforma. Inténtalo de nuevo."
+
+#: lib/kiln_cms_web/live/session_policy_live.ex
+#, elixir-autogen, elixir-format
 msgid "Nobody was signed out: this browser's session has already ended. Reload the page and try again."
 msgstr "No se cerró la sesión de nadie: la sesión de este navegador ya terminó. Vuelve a cargar la página e inténtalo de nuevo."
 
@@ -17351,6 +17371,11 @@ msgstr "Abierta (desplegada)"
 #, elixir-autogen, elixir-format
 msgid "Open Backups"
 msgstr "Abrir Copias de seguridad"
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Open Sessions"
+msgstr "Abrir Sesiones"
 
 #: lib/kiln_cms_web/controllers/page_html/developers.html.heex
 #, elixir-autogen, elixir-format
@@ -22630,10 +22655,10 @@ msgstr "Sesión iniciada con una clave de acceso."
 
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
-msgid "Signed out %{count} session on every site."
-msgid_plural "Signed out %{count} sessions on every site."
-msgstr[0] "Se cerró %{count} sesión en todos los sitios."
-msgstr[1] "Se cerraron %{count} sesiones en todos los sitios."
+msgid "Signed out %{count} session on every site. Every platform admin will be sent a notice."
+msgid_plural "Signed out %{count} sessions on every site. Every platform admin will be sent a notice."
+msgstr[0] "Se cerró %{count} sesión en todos los sitios. Cada administrador de la plataforma recibirá un aviso."
+msgstr[1] "Se cerraron %{count} sesiones en todos los sitios. Cada administrador de la plataforma recibirá un aviso."
 
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
@@ -26470,6 +26495,11 @@ msgstr "Este texto es solo para miembros"
 #, elixir-autogen, elixir-format
 msgid "This opens on %{host}, where you sign in again."
 msgstr "Se abre en %{host}, donde vuelves a iniciar sesión."
+
+#: lib/kiln_cms_web/live/session_policy_live.ex
+#, elixir-autogen, elixir-format
+msgid "This page can't tell which session is yours, so it can't keep you signed in: you are signed out too."
+msgstr "Esta página no puede saber cuál es tu sesión, así que no puede mantenerte conectado: también se cerrará tu sesión."
 
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #, elixir-autogen, elixir-format

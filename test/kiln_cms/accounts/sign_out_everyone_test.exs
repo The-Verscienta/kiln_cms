@@ -12,6 +12,7 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
   """
   use KilnCMS.DataCase, async: true
 
+  import ExUnit.CaptureLog
   import KilnCMS.OrgFixtures, only: [org: 1]
 
   alias KilnCMS.Accounts
@@ -22,6 +23,8 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
   alias KilnCMS.Accounts.Token
   alias KilnCMS.Repo
   alias KilnCMS.Security
+  alias KilnCMS.Security.Recorder
+  alias KilnCMS.Test.SecurityAlerts
 
   @moduletag :capture_log
 
@@ -78,8 +81,42 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
         confirmation: Keyword.get(opts, :confirmation, SignOutEveryone.phrase()),
         except_session_jti: Keyword.get(opts, :except)
       },
-      actor: actor
+      actor: actor,
+      context: Keyword.get(opts, :context, %{})
     )
+  end
+
+  defp platform_notices,
+    do: Enum.filter(SecurityAlerts.dispatches(), &(&1["channel"] == "platform_notice"))
+
+  # No platform notice, and nothing in the setup site's log.
+  defp nothing_told?(ctx), do: platform_notices() == [] and by_platform(ctx.site) == []
+
+  defp list_site_events(site, actor) do
+    Security.list_events(actor: actor, tenant: site.id, page: [limit: 100])
+  end
+
+  # authorize?: false — reading a site's log back in a test.
+  defp site_events(site) do
+    Security.list_events!(authorize?: false, tenant: site.id, page: [limit: 100]).results
+  end
+
+  defp by_platform(site, actor) do
+    {:ok, page} = list_site_events(site, actor)
+    Enum.filter(page.results, &(&1.type == :all_sessions_revoked_by_platform))
+  end
+
+  defp by_platform(site),
+    do: site |> site_events() |> Enum.filter(&(&1.type == :all_sessions_revoked_by_platform))
+
+  # Each site's entries' metadata counts, in the order the sites are given.
+  defp counts(sites) do
+    for site <- sites do
+      for entry <- by_platform(site) do
+        assert entry.metadata == %{"count" => entry.metadata["count"]}
+        entry.metadata["count"]
+      end
+    end
   end
 
   defp events do
@@ -112,6 +149,7 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
 
       assert live?(ctx.victim_session.jti)
       assert events() == []
+      assert nothing_told?(ctx)
     end
 
     test "a system actor", ctx do
@@ -122,6 +160,7 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
 
       assert live?(ctx.victim_session.jti)
       assert events() == []
+      assert nothing_told?(ctx)
     end
 
     test "a platform admin whose temporary grant has just expired", ctx do
@@ -134,6 +173,7 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
       assert {:error, %Ash.Error.Forbidden{}} = sign_out_everyone(lapsed)
       assert live?(ctx.victim_session.jti)
       assert events() == []
+      assert nothing_told?(ctx)
     end
 
     test "a platform admin signed in with an API key", ctx do
@@ -144,6 +184,7 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
       assert {:error, %Ash.Error.Forbidden{}} = sign_out_everyone(key_actor)
       assert live?(ctx.victim_session.jti)
       assert events() == []
+      assert nothing_told?(ctx)
     end
 
     test "a refused caller is refused whatever phrase they type", ctx do
@@ -153,6 +194,7 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
                sign_out_everyone(site_admin, confirmation: "not the phrase")
 
       assert live?(ctx.victim_session.jti)
+      assert nothing_told?(ctx)
     end
 
     test "the token write itself, by a platform admin or anyone", ctx do
@@ -175,6 +217,7 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
 
       assert live?(ctx.victim_session.jti)
       assert events() == []
+      assert nothing_told?(ctx)
     end
 
     test "keeping a session that is not the caller's own", ctx do
@@ -187,6 +230,7 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
       assert live?(ctx.victim_session.jti)
       assert live?(remember.jti)
       assert events() == []
+      assert nothing_told?(ctx)
     end
   end
 
@@ -288,11 +332,9 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
       assert event.target_id == nil
       assert event.metadata == %{"count" => "1", "except_self" => "true"}
 
-      # Not in any site's log.
-      site_events =
-        Security.list_events!(actor: ctx.platform, tenant: ctx.site.id, page: [limit: 50])
-
-      refute Enum.any?(site_events.results, &(&1.type == :all_sessions_revoked))
+      # The site's own "Sign out everyone" event is not written for it: the
+      # site's log gets an entry of its own type (below).
+      refute Enum.any?(site_events(ctx.site), &(&1.type == :all_sessions_revoked))
     end
 
     test "rolls everything back when the event cannot be written", ctx do
@@ -307,6 +349,7 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
 
       assert live?(ctx.victim_session.jti)
       assert events() == []
+      assert nothing_told?(ctx)
       refute_receive {:session_revoked, _}
     end
 
@@ -324,6 +367,8 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
 
       assert live?(ctx.victim_session.jti)
       assert events() == []
+      # The notice is written after the event, so a skipped event leaves none.
+      assert nothing_told?(ctx)
       refute_receive {:session_revoked, _}
     end
 
@@ -352,24 +397,192 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
     end
   end
 
+  describe "the platform notice (#3487)" do
+    test "is written with the sign-out, naming who ran it and how many", ctx do
+      mine = token!(ctx.platform, %{org_id: ctx.site.id})
+      assert {:ok, 1} = sign_out_everyone(ctx.platform, except: mine.jti)
+
+      assert [notice] = platform_notices()
+      assert notice["kind"] == "alerts_silenced"
+      assert notice["org_id"] == Accounts.default_org_id()
+      assert notice["scope"] == "platform_notice:" <> notice["id"]
+
+      assert notice["notice"] == %{
+               "change" => "all_sessions_revoked_everywhere",
+               "actor_id" => ctx.platform.id,
+               "count" => 1
+             }
+
+      # Never picked up by a summary trigger, this release's or v1.13.0's (#3496).
+      assert %DateTime{} = notice["summary_sent_at"] |> DateTime.from_naive!("Etc/UTC")
+      assert notice["alert_sent_at"] == nil
+    end
+
+    test "is written when nobody else was signed in", ctx do
+      Repo.delete!(ctx.victim_session)
+
+      assert {:ok, 0} = sign_out_everyone(ctx.platform)
+      assert [%{"notice" => %{"count" => 0}}] = platform_notices()
+    end
+
+    test "is the only dispatch the sign-out writes", ctx do
+      assert {:ok, 1} = sign_out_everyone(ctx.platform)
+      assert [%{"channel" => "platform_notice"}] = SecurityAlerts.dispatches()
+    end
+  end
+
+  describe "each site's own log (#3487)" do
+    test "gets one entry per site reached, with that site's count and nothing else", ctx do
+      b = org("soe-site-b")
+      cookie_only = org("soe-site-c")
+      untouched = org("soe-site-d")
+
+      token!(ctx.victim, %{org_id: ctx.site.id})
+      token!(user(), %{org_id: b.id})
+      # Not sessions: counted nowhere, but the cookie's site was still reached.
+      token!(ctx.victim, %{purpose: "remember_me", org_id: ctx.site.id})
+      token!(user(), %{purpose: "remember_me", org_id: cookie_only.id})
+      # Bound to no site: in the instance count only.
+      token!(user())
+      headless_sign_in!(user())
+
+      # 2 on the setup site, 1 on b, 2 on none.
+      assert {:ok, 5} =
+               sign_out_everyone(ctx.platform,
+                 context: %{
+                   Recorder.context_key() => %{ip: "203.0.113.9", user_agent: "Incident/1.0"}
+                 }
+               )
+
+      assert [instance] = events()
+      assert instance.metadata["count"] == "5"
+      assert instance.ip == "203.0.113.9"
+
+      assert counts([ctx.site, b, cookie_only, untouched]) == [["2"], ["1"], ["0"], []]
+
+      for site <- [ctx.site, b, cookie_only] do
+        assert [entry] = by_platform(site)
+        assert entry.actor_id == nil
+        assert entry.actor_label == nil
+        assert entry.ip == nil
+        assert entry.user_agent == nil
+        assert entry.target_type == "organization"
+        assert entry.target_id == site.id
+      end
+    end
+
+    test "is read by that site's admins and no other site's", ctx do
+      b = org("soe-site-reader")
+      token!(user(), %{org_id: b.id})
+      assert {:ok, 2} = sign_out_everyone(ctx.platform)
+
+      site_admin = member!(user(:viewer), ctx.site, :admin)
+      b_admin = member!(user(:viewer), b, :admin)
+      editor = member!(user(:viewer), ctx.site, :editor)
+
+      assert [_entry] = by_platform(ctx.site, site_admin)
+      assert by_platform(ctx.site, b_admin) == []
+      assert by_platform(ctx.site, editor) == []
+    end
+
+    test "nothing in any site's log when no row was bound to one", ctx do
+      Repo.delete!(ctx.victim_session)
+      token!(user())
+
+      assert {:ok, 1} = sign_out_everyone(ctx.platform)
+      assert by_platform(ctx.site) == []
+    end
+
+    test "every site reached gets its own count", ctx do
+      sites =
+        for n <- 1..25 do
+          site = org("soe-many-#{n}")
+          for _ <- 1..rem(n, 4)//1, do: token!(user(), %{org_id: site.id})
+          # Every site is reached, those with no session too.
+          token!(user(), %{purpose: "remember_me", org_id: site.id})
+          site
+        end
+
+      expected = Enum.sum(for n <- 1..25, do: rem(n, 4))
+      assert {:ok, count} = sign_out_everyone(ctx.platform)
+      assert count == expected + 1
+
+      for {site, n} <- Enum.with_index(sites, 1) do
+        assert counts([site]) == [[Integer.to_string(rem(n, 4))]]
+      end
+    end
+
+    test "an eviction that raises still leaves every site its entry", ctx do
+      b = org("soe-raise")
+
+      # Not a list: `SessionEviction.evict_sessions/2` has no clause for it.
+      bad = Process.get(:no_such_key)
+
+      log =
+        capture_log(fn ->
+          assert :ok =
+                   SignOutEveryone.after_commit(bad, %{ctx.site.id => 1, b.id => 0},
+                     async?: false
+                   )
+        end)
+
+      assert log =~ "Instance sign-out eviction failed"
+      assert counts([ctx.site, b]) == [["1"], ["0"]]
+    end
+
+    test "a task that cannot be started writes the entries inline", ctx do
+      Phoenix.PubSub.subscribe(
+        KilnCMS.PubSub,
+        SessionEviction.session_topic(ctx.victim_session.jti)
+      )
+
+      log =
+        capture_log(fn ->
+          assert :ok =
+                   SignOutEveryone.after_commit([ctx.victim_session.jti], %{ctx.site.id => 1},
+                     async?: true,
+                     supervisor: :"soe_no_such_supervisor_#{uniq()}"
+                   )
+        end)
+
+      assert log =~ "Instance sign-out eviction not started"
+      assert counts([ctx.site]) == [["1"]]
+      # Only the entries: the pages follow the revoked rows on their own.
+      refute_receive {:session_revoked, _}
+    end
+  end
+
   describe "Sessions.revoke_everywhere/1" do
     test "returns the revoked sessions' jtis and nothing of the other rows it revokes", ctx do
       cookie = token!(ctx.victim, %{purpose: "remember_me", org_id: ctx.site.id})
       held = token!(ctx.victim, %{purpose: "pending_second_factor"})
       other = token!(user())
 
-      assert {:ok, jtis} = Sessions.revoke_everywhere([])
+      assert {:ok, %{jtis: jtis, by_site: by_site}} = Sessions.revoke_everywhere([])
 
       assert Enum.sort(jtis) == Enum.sort([ctx.victim_session.jti, other.jti])
+      # The unbound row is in `jtis` and in no site's count.
+      assert by_site == %{ctx.site.id => 1}
       refute live?(cookie.jti)
       refute live?(held.jti)
+    end
+
+    test "counts only sessions per site, and a site reached only by a cookie as 0", ctx do
+      b = org("soe-by-site")
+      token!(ctx.victim, %{purpose: "remember_me", org_id: ctx.site.id})
+      token!(ctx.victim, %{purpose: "pending_second_factor", org_id: ctx.site.id})
+      token!(user(), %{purpose: "remember_me", org_id: b.id})
+
+      assert {:ok, %{by_site: by_site}} = Sessions.revoke_everywhere([])
+      assert by_site == %{ctx.site.id => 1, b.id => 0}
     end
 
     test "keeps the rows it is told to, and returns none of them", ctx do
       kept = token!(ctx.platform, %{org_id: ctx.site.id})
 
-      assert {:ok, [jti]} = Sessions.revoke_everywhere([kept.jti])
+      assert {:ok, %{jtis: [jti], by_site: by_site}} = Sessions.revoke_everywhere([kept.jti])
       assert jti == ctx.victim_session.jti
+      assert by_site == %{ctx.site.id => 1}
       assert live?(kept.jti)
     end
   end

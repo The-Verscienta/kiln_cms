@@ -5,7 +5,10 @@
   off a platform kind sends a platform notice, see "Amendment"); amended
   2026-11-28 by [#3496](https://github.com/The-Verscienta/kiln_cms/issues/3496)
   (how a platform notice survives an older release, see "Amendment
-  (2026-11-28)").
+  (2026-11-28)"); amended 2026-11-28 by
+  [#3487](https://github.com/The-Verscienta/kiln_cms/issues/3487) (a platform
+  notice also covers a platform act every platform admin must hear of, see
+  "Amendment (2026-11-28, #3487)").
 - **References** — [#2245](https://github.com/The-Verscienta/kiln_cms/issues/2245)
   (owner decisions D1–D7 of 2026-11-08, the 2026-11-09 answers, OC-1 to OC-3
   of 2026-11-10 and the two 2026-11-12 decisions, all in its comments; PRs
@@ -287,3 +290,31 @@ From this release:
 
 This release is the switch step for the column, so the next channel can ship
 in the release after it. No migration.
+
+## Amendment (2026-11-28, #3487): a platform act every platform admin must hear of
+
+A platform notice was, until now, only about alerts being turned down. "Sign
+out everyone on every site" (#2491, `KilnCMS.Accounts.SignOutEveryone`)
+turns nothing down, but it has the same threat: a platform admin session
+taken over can run it, sign every real admin out, keep its own session, and
+leave a record only in the instance security log, which nobody is told of.
+So a platform notice now also covers **a platform act every platform admin
+must hear of**, and `Alerts.platform_notice_changes/0` gains
+`all_sessions_revoked_everywhere`, with the `count` of sessions signed out.
+
+This stretches `alerts_silenced`: the dispatch keeps that kind, and the
+`:platform_notice` channel, although nothing was silenced. A kind or channel of
+its own would have needed its own recipients, delivery and fail rule, for a
+row that needs exactly what a platform notice already guarantees, and a new
+channel cannot ship in the release that adds it (the #3496 amendment above). Everything that tells the two apart reads the
+notice's `change`: the bell's headline (`KilnCMSWeb.NotificationText`), the
+link (`KilnCMS.Notifications.Link`, to `/editor/instance-security-log`), and
+the email's subject, body and link (`KilnCMS.Security.AlertMail`).
+
+The rules above hold unchanged: written in the act's transaction, so a
+notice that cannot be written undoes the act
+(`KilnCMS.Accounts.Errors.SignOutNotAnnounced`); every platform admin at
+delivery, the actor included; no setting, mute, summary or webhook. A
+future platform act joins the list only if it needs all of these; what the
+sign-out also writes to each site's log, and why, is
+[ADR 0097](0097-an-instance-wide-sign-out-tells-every-platform-admin-or-does-not-happen-and-tells-each-site-afterwards-naming-no-one.md).

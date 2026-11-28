@@ -174,6 +174,15 @@ defmodule KilnCMSWeb.SessionPolicyLiveTest do
 
       assert has_element?(
                lv,
+               "#session-sign-out-everyone",
+               "every platform admin is sent a notice, you included"
+             )
+
+      refute has_element?(lv, "#sign-out-everyone-no-session")
+      refute has_element?(lv, "#sign-out-all-no-session")
+
+      assert has_element?(
+               lv,
                "#sign-out-everyone-form input[type=checkbox][name='sign_out_everyone[keep_me]'][checked]"
              )
     end
@@ -272,6 +281,37 @@ defmodule KilnCMSWeb.SessionPolicyLiveTest do
       assert html =~ "the instance security log could not record it"
       refute html =~ "unknown error"
       assert live?(victim)
+    end
+
+    test "with no session to name, both keep boxes are cleared and disabled, and say so", %{
+      conn: conn,
+      org: org
+    } do
+      victim = victim_session(org)
+      {:ok, lv, _html} = admin_live(conn, org)
+      own = :sys.get_state(lv.pid).socket.assigns.current_session_jti
+
+      :sys.replace_state(lv.pid, fn state ->
+        update_in(state.socket, &Phoenix.Component.assign(&1, :current_session_jti, nil))
+      end)
+
+      # Any event re-renders the page with the new assign.
+      render_change(lv, "check_everyone_phrase", %{"sign_out_everyone" => %{}})
+
+      for {form, name, hint} <- [
+            {"#sign-out-all-form", "sign_out_all", "#sign-out-all-no-session"},
+            {"#sign-out-everyone-form", "sign_out_everyone", "#sign-out-everyone-no-session"}
+          ] do
+        assert has_element?(lv, "#{form} input[type=checkbox][name='#{name}[keep_me]'][disabled]")
+        assert has_element?(lv, hint, "you are signed out too")
+      end
+
+      # A box ticked by hand anyway keeps nothing: this browser goes too.
+      html = submit_everyone(lv, "true")
+
+      assert html =~ ~r/Signed out \d+ sessions on every site\./
+      refute live?(own)
+      refute live?(victim)
     end
 
     test "malformed payloads sign nobody out and do not crash the page", %{conn: conn, org: org} do

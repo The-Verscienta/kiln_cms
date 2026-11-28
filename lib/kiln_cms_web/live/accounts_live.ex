@@ -51,6 +51,7 @@ defmodule KilnCMSWeb.AccountsLive do
   alias KilnCMS.Accounts.AccountRemoval
   alias KilnCMS.Accounts.RoleGrant
   alias KilnCMS.Accounts.SessionEviction
+  alias KilnCMS.Accounts.SignOutEveryone
   alias KilnCMS.Accounts.SiteAudiences
   alias KilnCMSWeb.Params
   alias KilnCMSWeb.PromotionWarning
@@ -116,6 +117,12 @@ defmodule KilnCMSWeb.AccountsLive do
         |> assign(:page_title, to_string(user.email))
         |> assign(:account, user)
         |> assign(:removing, nil)
+        |> assign(
+          :can_sign_out_everyone?,
+          Accounts.can_sign_out_everyone_on_every_site?(socket.assigns.actor, %{
+            confirmation: SignOutEveryone.phrase()
+          })
+        )
         |> load_detail(user)
 
       :error ->
@@ -1003,6 +1010,22 @@ defmodule KilnCMSWeb.AccountsLive do
         {gettext(
           "“Sign out everywhere” also closes the collaborative-editing rooms this account has open on any device."
         )}
+      </p>
+      <p
+        :if={@can_sign_out_everyone?}
+        id="sign-out-everyone-on-every-site-hint"
+        class="text-xs text-base-content/70"
+      >
+        {gettext(
+          "If more than this account may be compromised, you can sign out everyone on every site from the Sessions page."
+        )}
+        <.link
+          id="sign-out-everyone-on-every-site-link"
+          navigate={~p"/editor/sessions#session-sign-out-everyone"}
+          class="link"
+        >
+          {gettext("Open Sessions")}
+        </.link>
       </p>
 
       <p :if={@account.anonymized_at} class="text-sm text-base-content/60">

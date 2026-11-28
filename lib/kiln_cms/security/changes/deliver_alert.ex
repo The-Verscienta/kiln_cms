@@ -43,11 +43,13 @@ defmodule KilnCMS.Security.Changes.DeliverAlert do
       admins, else the platform admins), muted or not, and the site's webhooks
       subscribed to `security.alerts_silenced`.
     * **platform notice** (#2811, a platform admin turned a platform kind
-      off) — a bell row (in the default org, anchored as a platform alert)
-      and an email for every platform admin
-      (`KilnCMS.Security.Alerts.platform_recipients/0`, as they are at
-      delivery), the one who turned it off included. No mute applies, no
-      setting turns it off, and no webhook goes. It has no summary.
+      off, or #3487, signed out everyone on every site) — a bell row (in the
+      default org, anchored as a platform alert) and an email for every
+      platform admin (`KilnCMS.Security.Alerts.platform_recipients/0`, as
+      they are at delivery), the one who made the change included. No mute
+      applies, no setting turns it off, and no webhook goes. It has no
+      summary. An instance-wide sign-out's notice carries its `count` and
+      links to the instance security log, where it is recorded.
 
   ## Summaries
 
@@ -231,6 +233,7 @@ defmodule KilnCMS.Security.Changes.DeliverAlert do
       endpoint_id: notice["endpoint_id"],
       actor_id: notice["actor_id"]
     })
+    |> put_notice_count(channel, notice)
   end
 
   defp payload(dispatch, :alert, kind, org, settings) do
@@ -275,15 +278,30 @@ defmodule KilnCMS.Security.Changes.DeliverAlert do
       channel: Atom.to_string(dispatch.channel),
       site_id: org.id,
       site_name: KilnCMS.Branding.for_org(org).site_name,
-      console_url: ConsoleHost.org_url(console_path(phase, dispatch.kind), org)
+      console_url: ConsoleHost.org_url(console_path(phase, dispatch), org)
     }
   end
 
+  # How many sessions an instance-wide sign-out ended (#3487). Only on a
+  # platform notice, which no webhook carries: a site notice's payload is a
+  # webhook's, and keeps its shape.
+  defp put_notice_count(data, :platform_notice, %{"count" => count}) when is_integer(count),
+    do: Map.put(data, :count, count)
+
+  defp put_notice_count(data, _channel, _notice), do: data
+
   # A notice is about the alert settings or a webhook, not an event in the
-  # log. A changed SFTP host key is in the instance log (#2222).
-  defp console_path("notice", _kind), do: "/editor/security-alerts"
-  defp console_path(_phase, "backup_host_key_changed"), do: "/editor/instance-security-log"
-  defp console_path(_phase, _kind), do: "/editor/security-log"
+  # log — except an instance-wide sign-out's (#3487), which is in the
+  # instance log. A changed SFTP host key is in the instance log too (#2222).
+  defp console_path("notice", %{notice: %{"change" => "all_sessions_revoked_everywhere"}}),
+    do: "/editor/instance-security-log"
+
+  defp console_path("notice", _dispatch), do: "/editor/security-alerts"
+
+  defp console_path(_phase, %{kind: "backup_host_key_changed"}),
+    do: "/editor/instance-security-log"
+
+  defp console_path(_phase, _dispatch), do: "/editor/security-log"
 
   # The SFTP destination a `backup_host_key_changed` alert is about, which
   # the claim kept on the row (its event is in the instance log).

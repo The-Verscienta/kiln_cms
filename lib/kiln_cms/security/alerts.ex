@@ -101,7 +101,9 @@ defmodule KilnCMS.Security.Alerts do
 
   # The changes a platform notice can name (#2811): its own list, so a site
   # notice can never name one and the other way round.
-  @platform_notice_changes ~w(platform_kind_disabled)
+  # `all_sessions_revoked_everywhere` (#3487): a platform admin signed out
+  # everyone on every site.
+  @platform_notice_changes ~w(platform_kind_disabled all_sessions_revoked_everywhere)
 
   @default_disabled ["failed_sign_ins"]
 
@@ -179,9 +181,11 @@ defmodule KilnCMS.Security.Alerts do
   def notice_changes, do: @notice_changes
 
   @doc """
-  The changes a platform notice can name (#2811): today only
-  `platform_kind_disabled`, a platform admin turning off a kind in
-  `platform_optional_kinds/0`. Not in `notice_changes/0`.
+  The changes a platform notice can name: `platform_kind_disabled` (#2811),
+  a platform admin turning off a kind in `platform_optional_kinds/0`, and
+  `all_sessions_revoked_everywhere` (#3487), a platform admin signing out
+  everyone on every site (`KilnCMS.Accounts.SignOutEveryone`). Not in
+  `notice_changes/0`.
   """
   @spec platform_notice_changes() :: [String.t()]
   def platform_notice_changes, do: @platform_notice_changes

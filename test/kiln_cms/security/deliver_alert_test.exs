@@ -237,6 +237,59 @@ defmodule KilnCMS.Security.DeliverAlertTest do
     end
   end
 
+  describe "an instance-wide sign-out's platform notice (#3487)" do
+    defp sign_out_notice_struct(count) do
+      %{
+        platform_notice_struct(Ecto.UUID.generate())
+        | notice: %{
+            "change" => "all_sessions_revoked_everywhere",
+            "actor_id" => Ecto.UUID.generate(),
+            "count" => count
+          }
+      }
+    end
+
+    test "carries the count and links to the instance security log", ctx do
+      muted_platform = user(:admin, %{notify_on_security_alert: false})
+      endpoint!(Accounts.default_org_id(), ["security.alerts_silenced"], ctx.platform)
+
+      plan =
+        KilnCMS.Security.Changes.DeliverAlert.build_plan(sign_out_notice_struct(3), :alert)
+
+      assert ids(plan.bell) == ids([ctx.platform, muted_platform])
+      assert ids(plan.mail) == ids([ctx.platform, muted_platform])
+      assert plan.endpoints == []
+      assert plan.mutable? == false
+      assert plan.data.change == "all_sessions_revoked_everywhere"
+      assert plan.data.count == 3
+      assert plan.data.console_url =~ ~r{/editor/instance-security-log$}
+    end
+
+    test "has no summary", _ctx do
+      plan =
+        KilnCMS.Security.Changes.DeliverAlert.build_plan(sign_out_notice_struct(3), :summary)
+
+      assert plan.data == nil
+    end
+
+    test "a site notice's payload, which its webhooks carry, gains no count", ctx do
+      id = Ecto.UUID.generate()
+
+      dispatch = %{
+        platform_notice_struct(id)
+        | scope: "notice:" <> id,
+          channel: :notice,
+          org_id: ctx.org.id,
+          notice: %{"change" => "kind_disabled", "count" => 3}
+      }
+
+      plan = KilnCMS.Security.Changes.DeliverAlert.build_plan(dispatch, :alert)
+
+      refute Map.has_key?(plan.data, :count)
+      assert plan.data.console_url =~ ~r{/editor/security-alerts$}
+    end
+  end
+
   describe "a site alert" do
     test "reaches the site's member admins: bell for each, email for the unmuted", ctx do
       lockout(ctx.org.id)

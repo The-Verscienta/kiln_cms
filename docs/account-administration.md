@@ -1616,7 +1616,10 @@ session is listed: "Signing other sessions out, one at a time or all at once,
 also closes the collaborative-editing rooms open on those devices." On an
 account's page in `/editor/accounts`, under **Credentials and removal**:
 "“Sign out everywhere” also closes the collaborative-editing rooms this
-account has open on any device."
+account has open on any device." A platform admin also reads there "If more
+than this account may be compromised, you can sign out everyone on every site
+from the Sessions page.", with an **Open Sessions** link to
+[that section](#sign-everyone-out-on-every-site).
 
 That is one account, on every site. A site admin can also act on one site:
 sign browsers out after a stretch of inactivity
@@ -1723,7 +1726,10 @@ For a suspected breach on one site. Requires the admin role on the site.
 1. Open **Sessions** under **Configure → Sign-in & access** (`/editor/sessions`)
    and scroll to **Sign out everyone**.
 2. Leave **Keep me signed in on this browser** ticked to stay signed in here,
-   or untick it to sign yourself out too.
+   or untick it to sign yourself out too. If the box is cleared and greyed out,
+   with "This page can't tell which session is yours, so it can't keep you
+   signed in: you are signed out too.", the page has no browser session of
+   yours to keep, and you are signed out with everyone.
 3. Click **Sign out everyone** and confirm "Sign out everyone on this site
    now?". You see "Signed out 12 sessions on this site."
 
@@ -1812,10 +1818,15 @@ the section, and the action refuses them.
    spaces around it don't matter. The **Sign out everyone on every site**
    button stays disabled until what you typed matches.
 3. Leave **Keep this session signed in** ticked to stay signed in in this
-   browser, or untick it to be signed out too.
+   browser, or untick it to be signed out too. As in
+   [Sign everyone out](#sign-everyone-out), the box is cleared and disabled,
+   and says you are signed out too, when the page can't tell which session is
+   yours.
 4. Click **Sign out everyone on every site**. There is no second prompt: the
    typed name is the confirmation. You see "Signed out 240 sessions on every
-   site."
+   site. Every platform admin will be sent a notice."
+5. Within about a minute, every platform admin, you included, gets a notice
+   (see [Who is told](#who-is-told)).
 
 The phrase is the host name, not a fixed word, so that typing it on a staging
 server cannot sign out production. It is not translated. Two installations that
@@ -1852,12 +1863,45 @@ sign-out has finished, so your own page answers without waiting for them.
 this host, and its "remember me" cookie. Cookies belong to one host, so your
 sessions on other sites' hosts end too, as do your other devices.
 
-The [instance security log](security-events.md#the-instance-log) records
-**Everyone signed out on every site** (`all_sessions_revoked_everywhere`) with
-the number of sessions and whether you kept your own. If that entry cannot be
-written, nothing is signed out. No site's own security log records anything, so
-a site admin reading their log sees no sign of it, and no security alert is
-sent.
+### Who is told
+
+The section's description, above the form, ends: "It is recorded in the instance security
+log, every platform admin is sent a notice, you included, and each site's own
+security log notes that everyone was signed out, without naming you."
+
+- **The instance security log.** The
+  [instance security log](security-events.md#the-instance-log) records
+  **Everyone signed out on every site** (`all_sessions_revoked_everywhere`)
+  with the number of sessions and whether you kept your own. If that entry
+  cannot be written, nothing is signed out. It is the full record: who, from
+  which address, and when.
+- **Every platform admin, by bell and email.** Every platform admin as they
+  are when the notice is delivered gets a
+  [platform notice](security-alerts.md#platform-notices): the one who ran
+  it, those holding a live temporary platform grant, and those who muted the
+  **Security alerts** email all included. You are told too because a session
+  taken over can run this, and the real owner of the account then gets the
+  email; on an installation with one platform admin it would otherwise reach
+  nobody. The bell row is in the default site's console, headed "Everyone was
+  signed out on every site", and links to the instance security log; another
+  site's console counts it in its "unread platform alerts" entry. The email's
+  subject is "Everyone was signed out on every site", and it says "Signed out
+  240 sessions on every site." No setting or mute turns it off. It is written
+  with the sign-out: if it cannot be written, nobody is signed out.
+- **Each site's own security log.** Each site the sign-out reached gets
+  **Everyone signed out on every site** (`all_sessions_revoked_by_platform`)
+  with that site's count of sessions and app tokens, and nothing else: no
+  person, no IP address, no user agent, so a site admin who is not a platform
+  admin learns that it happened, not who did it. A site is reached when
+  anything signed out was bound to it, so a site where only a "remember me"
+  cookie or a two-factor hold ended reads `0`; sessions bound to no site are
+  counted only in the instance log. These entries are written once the
+  sign-out has finished, in the background, and are best effort: one that
+  can't be written is logged, and a server that stops at that moment loses
+  them. The instance log entry is the one to trust.
+
+Nothing raises a security alert or goes to a webhook. Why it is recorded
+this way: [ADR 0097](decisions/0097-an-instance-wide-sign-out-tells-every-platform-admin-or-does-not-happen-and-tells-each-site-afterwards-naming-no-one.md).
 
 ### When nobody is signed out
 
@@ -1870,6 +1914,11 @@ The page says why, and in each case nothing has changed:
   session it names is no longer one of yours.
 - "Nobody was signed out: the instance security log could not record it. Try
   again." The audit entry was not written, so the sign-out was rolled back.
+- "Nobody was signed out: the platform admins could not be sent a notice. Try
+  again." The notice to every platform admin was not written, so the sign-out
+  was rolled back and nothing was recorded. The application log says "Sign out
+  everyone on every site rolled back: the platform notice could not be
+  written: …" with the cause.
 - "Nobody was signed out: it took too long and was undone. Try again." The
   sign-out locks every live session row and then rewrites them. It waits for
   sessions being used at that moment rather than failing, and each of those
@@ -1901,7 +1950,12 @@ name"). Pass `except_session_jti:` to keep one browser session and its
 "remember me" cookie. It must be one of the actor's own live sessions, on any
 site; anything else is refused with "is not one of your sessions" and nothing
 is signed out. A run past the time limit returns `{:error, %Ash.Error.Invalid{}}`
-holding an `Ash.Error.Invalid.Timeout`. It is not on JSON:API, GraphQL or MCP.
+holding an `Ash.Error.Invalid.Timeout`. A notice that could not be written
+returns an error holding `KilnCMS.Accounts.Errors.SignOutNotAnnounced`, and an
+instance event that could not be written one holding
+`KilnCMS.Accounts.Errors.SignOutNotRecorded`; in both cases nothing was signed
+out. The call writes the platform notice and the site entries as the page does.
+It is not on JSON:API, GraphQL or MCP.
 
 ## Restrict sign-in to your networks
 

@@ -101,6 +101,10 @@ defmodule KilnCMS.Security.AlertGate do
 
   @notice_keys ~w(change kinds endpoint_id actor_id)
 
+  # A platform notice's own keys: no webhook endpoint, and the `count` of
+  # sessions an instance-wide sign-out ended (#3487).
+  @platform_notice_keys ~w(change kinds actor_id count)
+
   @typedoc """
   A dispatch's channel: `:site` or `:platform` for a claim, `:notice` or
   `:platform_notice` for a notice.
@@ -244,14 +248,16 @@ defmodule KilnCMS.Security.AlertGate do
   transaction, and return its dispatch id: one for every platform admin,
   whoever they are when it is delivered. `notice` holds the `change` (one of
   `KilnCMS.Security.Alerts.platform_notice_changes/0`, which no site notice
-  may name), the `kinds` turned off and the `actor_id`; any other key is
-  dropped. The row's org is the default org, where its bell rows go.
+  may name), the `kinds` turned off or the `count` of sessions signed out,
+  and the `actor_id`; any other key is dropped. The row's org is the default
+  org, where its bell rows go.
 
   **Fails closed**, like `insert_notice!/2`: raises on any failure.
   """
   @spec insert_platform_notice!(map()) :: Ash.UUID.t()
   def insert_platform_notice!(%{} = notice) do
-    notice = notice |> Map.new(fn {k, v} -> {to_string(k), v} end) |> Map.take(@notice_keys)
+    notice =
+      notice |> Map.new(fn {k, v} -> {to_string(k), v} end) |> Map.take(@platform_notice_keys)
 
     unless notice["change"] in Alerts.platform_notice_changes() do
       raise ArgumentError, "unknown platform alerts_silenced change: #{inspect(notice["change"])}"

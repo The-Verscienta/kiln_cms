@@ -313,6 +313,37 @@ defmodule KilnCMS.Security.AlertGateTest do
              }
     end
 
+    test "an instance-wide sign-out's notice keeps its count (#3487)" do
+      actor_id = Ecto.UUID.generate()
+
+      id =
+        in_txn(fn ->
+          AlertGate.insert_platform_notice!(%{
+            change: "all_sessions_revoked_everywhere",
+            actor_id: actor_id,
+            count: 12,
+            endpoint_id: Ecto.UUID.generate()
+          })
+        end)
+
+      assert row(id)["notice"] == %{
+               "change" => "all_sessions_revoked_everywhere",
+               "actor_id" => actor_id,
+               "count" => 12
+             }
+    end
+
+    test "a site notice keeps no count, and cannot name the sign-out" do
+      id =
+        in_txn(fn -> AlertGate.insert_notice!(org_id(), %{change: "admin_removed", count: 3}) end)
+
+      assert row(id)["notice"] == %{"change" => "admin_removed"}
+
+      assert_raise ArgumentError, ~r/unknown alerts_silenced change/, fn ->
+        AlertGate.insert_notice!(org_id(), %{change: "all_sessions_revoked_everywhere"})
+      end
+    end
+
     test "a change it does not know, or a site notice's, is refused" do
       for change <- ["made_up", "kind_disabled"] do
         assert_raise ArgumentError, ~r/unknown platform alerts_silenced change/, fn ->

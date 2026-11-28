@@ -1784,7 +1784,13 @@ Configured at `/editor/sessions`.
   two-factor hold of every account, bound to a site or not, minus the caller's
   own session and its remember-me row when asked (`except_session_jti` must be
   the caller's own live session), and records `all_sessions_revoked_everywhere`
-  in the instance security log; a failed or skipped write rolls it back. No
+  in the instance security log; a failed or skipped write rolls it back. In
+  the same transaction it writes a platform notice
+  (`all_sessions_revoked_everywhere`, `AlertGate.insert_platform_notice!/1`,
+  #3487) that every platform admin gets by bell and email, the caller
+  included, with no mute; a notice that cannot be written rolls everything
+  back (`SignOutNotAnnounced`). So a hijacked platform session that signs the
+  real admins out while keeping its own still reaches their inboxes. No
   watermark is needed: every row is named. API keys and reset, confirmation
   and magic-link tokens are not reached. The rows are first locked `FOR UPDATE`
   in jti order (`Token` `:lock_all_sessions`), the order `Sessions.record_use/3`
@@ -1797,11 +1803,20 @@ Configured at `/editor/sessions`.
   (`SessionEviction.evict_sessions/2`, `:instance_sign_out_all`) runs in a task
   under `KilnCMS.TaskSupervisor`; a task that cannot be started is logged, and
   the revoked rows still refuse each page and socket on its next request,
-  rejoin or re-check. Residual: (a) two installations with the same `PHX_HOST`
+  rejoin or re-check. The same task then writes
+  `all_sessions_revoked_by_platform` to each site the sign-out reached (any
+  revoked row bound to it), with that site's `count` and no actor, IP
+  address or user agent, so a site's admins learn that it happened without
+  learning which platform admin did it or from where; a raising eviction does
+  not skip these writes, and a task that cannot be started writes them
+  inline. Residual: (a) two installations with the same `PHX_HOST`
   (both left at `example.com`, say) share the phrase, so the phrase does not
-  tell them apart; (b) no site's own security log records it and no security
-  alert is raised, so a site admin sees their people signed out with no entry
-  in their log; (c) a session row committed between the lock pass and the
+  tell them apart; (b) the site entries are best effort and written after commit: one
+  that fails is logged and counted on `[:kiln_cms, :security, :event_failed]`,
+  and a node that stops between the commit and the task loses them all, so a
+  site admin can see their people signed out with no entry in their log. The
+  instance event and the platform notice, both in the transaction, are the
+  record; (c) a session row committed between the lock pass and the
   update is revoked by the update but is not counted and gets no eviction
   broadcast: its open pages and sockets close on their next request or
   re-check instead.

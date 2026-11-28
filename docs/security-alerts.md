@@ -86,7 +86,7 @@ Platform alerts:
 | Site alert | Each **member admin** of the site (the platform admins when it has none), unless the site switched admin notifications off | The same people, except those who muted the email | The site's endpoints subscribed to `security.<kind>` |
 | Platform alert | Every platform admin, in the **default site's** bell; other sites' consoles show only how many are unread | Every platform admin; no mute applies | None in this release |
 | Silencing notice | Each member admin of the site (the platform admins when it has none) | The same people; no setting or mute applies | The site's endpoints subscribed to `security.alerts_silenced` |
-| Platform notice | Every platform admin, the one who made the change included, in the **default site's** bell, counted like a platform alert in other sites' consoles | Every platform admin; no setting or mute applies | None |
+| [Platform notice](#platform-notices) | Every platform admin, the one who acted included, in the **default site's** bell, counted like a platform alert in other sites' consoles | Every platform admin; no setting or mute applies | None |
 
 A **member admin** is an account with an active membership on the site whose
 role there is admin, standing or by a live temporary grant, that is not a
@@ -133,15 +133,19 @@ are not counted: they are only in the default site's bell.
 - **The bell.** Headline "Security alert" (or "Security alerts were turned
   down" for a notice), titled with the site's name. It
   links to **Security log** (`/editor/security-log`); a notice links to
-  **Security alerts** (`/editor/security-alerts`).
+  **Security alerts** (`/editor/security-alerts`). The platform notice that
+  everyone was signed out on every site is headed "Everyone was signed out
+  on every site" and links to the instance security log
+  (`/editor/instance-security-log`) instead.
 - **The inbox** (`/editor/inbox`) shows the same row with a one-line
   description such as "An account was locked out (from 203.0.113.0/24)", in
   the language of the console you read it in. A row written before this
   wording was translated shows its English line.
 - **The email.** Subject "Security alert on (site): (what happened)", or
   "Security alert summary for (site)" for a summary, "Security alerts on
-  (site) were changed" for a notice and "Platform security alerts were
-  changed" for a [platform notice](#turn-off-rate-limit-alerts-for-api-keys).
+  (site) were changed" for a notice, and "Platform security alerts were
+  changed" or "Everyone was signed out on every site" for a
+  [platform notice](#platform-notices).
   It says
   when (UTC), links to the security log on the site's own console host (a
   notice links to the Security alerts page), and says why you got it. Emails
@@ -508,12 +512,44 @@ cannot be written, the change is refused and rolls back: alerts are never
 turned down without a word
 ([ADR 0027](decisions/0027-security-alerts-derive-from-the-audit-log-and-turning-a-sites-alerts-down-is-never-silent.md)).
 
-The platform's own switch for `api_key_rate_limited` is not a site's
-setting, so it sends no site notice. Since #2811 it sends a **platform
-notice** instead, `change` `platform_kind_disabled`, to every platform admin
-by bell and email, under the same rules: written with the save, no setting
-or mute, no webhook (see
-[Turn off rate-limit alerts for API keys](#turn-off-rate-limit-alerts-for-api-keys)).
+### Platform notices
+
+Some acts are the whole installation's, not one site's, and only a platform
+admin can take them. A site notice goes to one site's admins, so these send a
+**platform notice** instead: an `alerts_silenced` dispatch on the
+`platform_notice` channel, to every platform admin by bell and email.
+
+| Change | `change` in the notice | What triggers it | What it says |
+|---|---|---|---|
+| A platform alert turned off | `platform_kind_disabled` | A save of **Platform alerts** on **Security alerts** that turns off **API keys over a rate limit** (#2811). See [Turn off rate-limit alerts for API keys](#turn-off-rate-limit-alerts-for-api-keys) | Bell "Security alerts were turned down", inbox line "Some platform security alerts were turned off"; email "Platform security alerts were changed", "Turned off: API keys over a rate limit.", linking to **Security alerts** |
+| Everyone signed out on every site | `all_sessions_revoked_everywhere` | A platform admin used [Sign everyone out on every site](account-administration.md#sign-everyone-out-on-every-site) on **Sessions** (#3487). Sent even when nobody else was signed in | Bell "Everyone was signed out on every site", inbox line "Everyone on every site was signed out"; email "Everyone was signed out on every site", "Signed out 240 sessions on every site.", linking to the instance security log |
+
+The second is not a change to the alerts, but it uses the same kind,
+`alerts_silenced`, because it needs the same guarantees: an intruder holding
+a platform admin's session could sign every real admin out while keeping
+their own session, and nobody would hear of it. Both follow the same rules:
+
+- **Who gets it.** Every platform admin as they are when it is delivered, a
+  live temporary platform grant included and erased accounts excluded. The
+  one who acted is included too: a session taken over is the case it is for,
+  the real owner of the account then gets the email, and a single-admin
+  installation still hears about a change it did not make. Site admins who
+  are not platform admins never get it.
+- **No way to quiet it.** No setting turns it off and no mute applies,
+  including the **Security alerts** mute under **Your settings**. Each act
+  sends its own; none is grouped or summarized, and no webhook carries it.
+- **Written with the act, or the act does not happen.** The notice is
+  written in the same transaction as the instance security log event. If it
+  cannot be written, the save fails ("The platform alert settings could not
+  be saved."), or nobody is signed out ("Nobody was signed out: the platform
+  admins could not be sent a notice. Try again.").
+- **Where it lives.** Its bell row is in the default site's console, like a
+  platform alert's, and other sites' consoles count it in their "unread
+  platform alerts" entry.
+
+Why a platform notice also covers a platform act every platform admin must
+hear of: [ADR 0027](decisions/0027-security-alerts-derive-from-the-audit-log-and-turning-a-sites-alerts-down-is-never-silent.md),
+"Amendment (2026-11-28, #3487)".
 
 ## IP addresses in alerts
 
@@ -854,10 +890,17 @@ What can go wrong:
     a day. On v1.13.0 its bell row renders through that release's fallbacks:
     headed "Security alerts were turned down", with the inbox line "Security
     alerts were made quieter", linking to `/editor/security-alerts`.
+  - **The sign-out's notice is one too (#3487).** "Sign out everyone on
+    every site" writes a platform notice, so everything here applies to it.
+    A node on a build of `main` that has platform notices but not #3487
+    delivers it in the alert-settings wording: bell "Security alerts were
+    turned down", inbox "Security alerts were made quieter", email "Platform
+    security alerts were changed" saying "Fewer people may hear about
+    security events on this site from now on.", linking to Security alerts.
   - **Before rolling back.** Wait until every platform notice written on
     the new release has been delivered, or accept that one still waiting is
-    lost. The instance log's `platform_alerts_changed` event is kept either
-    way. This query returns `0` when none is waiting:
+    lost. The instance log's event (`platform_alerts_changed` or
+    `all_sessions_revoked_everywhere`) is kept either way. This query returns `0` when none is waiting:
 
     ```sql
     SELECT count(*) FROM security_alert_dispatches
@@ -1067,8 +1110,10 @@ ways.
   transaction. The saved record's `__metadata__.platform_notice?` says
   whether this save wrote one. Its dispatch row has channel
   `:platform_notice`, scope `platform_notice:<id>` and the default org; its
-  changes are `KilnCMS.Security.Alerts.platform_notice_changes/0`, kept apart
-  from `notice_changes/0` so neither `insert_notice!/2` nor
+  changes are `KilnCMS.Security.Alerts.platform_notice_changes/0`
+  (`platform_kind_disabled`, and `all_sessions_revoked_everywhere`, written
+  with a `count` by `KilnCMS.Accounts.SignOutEveryone` in the sign-out's
+  transaction, #3487), kept apart from `notice_changes/0` so neither `insert_notice!/2` nor
   `insert_platform_notice!/1` accepts the other's (both raise
   `ArgumentError`).
 - `KilnCMS.Security.AlertText`: the kind and change labels and the
