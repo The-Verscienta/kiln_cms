@@ -462,4 +462,72 @@ defmodule KilnCMSWeb.SignInRateLimitTest do
       end
     end
   end
+
+  # #2499 asked to move `ThrottleSignIn`'s charge onto the security context so
+  # the no-JS POST "feeds the bucket from its own address". It already does,
+  # through `Plugs.AuthRateLimit`; the API door through `Plugs.RateLimit,
+  # :auth`. Moving the charge would bill both of them twice. These hold each
+  # door to one charge per attempt, with human verification off and on.
+  describe "every sign-in door charges :auth exactly once per attempt (#2499)" do
+    defp doors_under(challenge, conn) do
+      if challenge == :on, do: KilnCMS.ChallengeFixtures.enable!()
+
+      for door <- [:live_view, :form_post, :api] do
+        address = email()
+        user!(address)
+        on_exit(fn -> AccountThrottle.reset(address) end)
+        {door_conn, ip} = client_conn(conn)
+
+        {before, attempt} = door(door, door_conn, ip, address)
+        attempt.()
+
+        assert spent(ip) == before + 1,
+               "#{door} with challenges #{challenge}: charged #{spent(ip) - before}"
+      end
+    end
+
+    # The baseline and the one attempt. The LiveView's own page load is a GET
+    # on `:browser_auth`, charged before the baseline is read.
+    defp door(:live_view, conn, ip, address) do
+      {:ok, view, _html} = live(conn, ~p"/sign-in")
+
+      {spent(ip),
+       fn ->
+         view
+         |> form("#user-password-sign-in-with-password",
+           user: %{email: address, password: "wrong"}
+         )
+         |> render_submit()
+       end}
+    end
+
+    defp door(:form_post, conn, ip, address) do
+      {spent(ip),
+       fn ->
+         conn =
+           conn
+           |> Plug.Test.init_test_session(%{})
+           |> post(~p"/auth/user/password/sign_in", %{
+             "user" => %{"email" => address, "password" => "wrong"}
+           })
+
+         assert redirected_to(conn) =~ "/sign-in"
+       end}
+    end
+
+    defp door(:api, conn, ip, address) do
+      {spent(ip),
+       fn ->
+         conn =
+           conn
+           |> put_req_header("content-type", "application/json")
+           |> post(~p"/api/auth/sign_in", %{"email" => address, "password" => "wrong"})
+
+         assert conn.status == 401
+       end}
+    end
+
+    test("with human verification off", %{conn: conn}, do: doors_under(:off, conn))
+    test("with human verification on", %{conn: conn}, do: doors_under(:on, conn))
+  end
 end
