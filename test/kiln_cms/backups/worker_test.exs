@@ -649,6 +649,43 @@ defmodule KilnCMS.Backups.WorkerTest do
       refute File.exists?(marker)
     end
 
+    # #2225: a stamp whose row has an origin this release doesn't know (a
+    # later release's Rescan, written by raw SQL) is a foreign set: its
+    # partials are no run of this installation's to reclaim, and its files
+    # are never pruned.
+    @tag :pg_tools
+    test "a foreign set's partials and files are left alone", %{dir: dir} do
+      stamp = "20200101-000000"
+      dump = Path.join([dir, "db", "kiln-db-#{stamp}.dump"])
+      partial = Path.join([dir, "db", "kiln-db-#{stamp}.dump.48211-2.partial"])
+      File.mkdir_p!(Path.dirname(dump))
+      File.write!(dump, "PGDMP found")
+      File.write!(partial, "left behind")
+      for f <- [dump, partial], do: File.touch!(f, System.os_time(:second) - 4 * 3600)
+
+      run =
+        Backups.import_run!(
+          %{
+            stamp: stamp,
+            trigger: "rescan",
+            status: :succeeded,
+            components: [:db],
+            started_at: ~U[2020-01-01 00:00:00Z],
+            finished_at: ~U[2020-01-01 00:00:00Z],
+            artifacts: [%{kind: :db, name: "kiln-db-#{stamp}.dump", bytes: 11, verified: true}]
+          },
+          actor: Backups.system()
+        )
+
+      KilnCMS.Repo.query!("UPDATE backup_runs SET origin = 'found' WHERE id = $1::text::uuid", [
+        run.id
+      ])
+
+      assert :ok = BackupChain.run()
+      assert File.exists?(partial)
+      assert File.exists?(dump)
+    end
+
     # The bug this replaces: the start step swept a cron run's marker (an hour
     # old) before anything had read the stamp, and the leftover dump then
     # imported as a succeeded database-only backup.

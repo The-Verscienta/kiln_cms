@@ -1296,10 +1296,9 @@ defmodule KilnCMS.Backups.StatusTest do
     test "an unreadable run history lists nothing, counted every time and warned once" do
       stored!("NAS")
 
-      # A row no release could load (an origin no release knows): every read
-      # that loads it fails, and only the freshness read loads it (no
-      # component, not an app run).
-      insert_run!("kiln_no_such_origin_zz", [])
+      # The freshness read of the run history fails, in this process only
+      # (`Backups.fail_freshness_runs/0`, compiled in for tests alone).
+      Backups.fail_freshness_runs()
 
       ref =
         :telemetry_test.attach_event_handlers(self(), [
@@ -1319,6 +1318,30 @@ defmodule KilnCMS.Backups.StatusTest do
         assert_received {[:kiln_cms, :backups, :status, :destination_freshness_unreadable], ^ref,
                          %{count: 1}, _}
       end
+    end
+
+    # #2225: an origin this release doesn't know (a later release's Rescan)
+    # loads as an `UnknownAtom`, so the row fails no read; it is a foreign
+    # set, which freshness ignores.
+    test "a run of an origin this release doesn't know makes nothing unreadable" do
+      nas = stored!("NAS")
+
+      insert_run!("kiln_no_such_origin_zz", [
+        %{
+          "kind" => "db",
+          "name" => "kiln-db-20260101-000000.dump",
+          "verified" => true,
+          "destinations" => %{key(nas) => %{"status" => "ok"}}
+        }
+      ])
+
+      ref =
+        :telemetry_test.attach_event_handlers(self(), [
+          [:kiln_cms, :backups, :status, :destination_freshness_unreadable]
+        ])
+
+      assert [%{label: "NAS", last_at: nil}] = Backups.status().destinations_stale
+      refute_received {_, ^ref, _, _}
     end
 
     # Review 7: a newer release's file kind, or a file that isn't one at

@@ -20,7 +20,13 @@ defmodule KilnCMS.Backups.Retention do
     1. **Recovery point.** A `kiln-<stamp>.keep` entry in `db/` or `media/`
        (`Artifact.keep_name/1`) pins every component of that stamp. Only its
        presence counts; nothing here reads, writes or deletes a `.keep`, and a
-       marker never ages as a stray.
+       marker never ages as a stray. A unit whose Run has an origin this
+       release doesn't know (`KilnCMS.Types.UnknownAtom`: a foreign set a
+       later release recorded, #2225) is pinned the same way (`:foreign`):
+       such sets are restore-only and never pruned (ADR 0064). It never
+       holds the newest-verified or newest-complete slot of rules 3 and 4
+       and counts toward no keep count, but the app writes a `.hold` for it
+       while it has a data file, so `backup.sh prune` keeps it too.
     2. **In flight.** The stamp's Run is `running`, `.work/<stamp>` exists, or
        a `.partial` of that unit is younger than `partial_grace_s/0`.
     3. **Newest verified.** The newest unit of its kind that is complete on
@@ -100,7 +106,7 @@ defmodule KilnCMS.Backups.Retention do
   unit the schedules' keep rules hold: every unit a keep count holds (rule 5)
   and every unit kept by rules 6 to 8 on a `keep_days` other than
   `BACKUP_KEEP_DAYS`, whatever rules 1 to 4 say of it today (a recovery
-  point included). `backup.sh prune` keeps a unit with a `.hold` in its own
+  point included), and every unit of a foreign set (rule 1, #2225). `backup.sh prune` keeps a unit with a `.hold` in its own
   directory, as it does one with a `.good`; it has no schedules to work them
   out from. The holds are synced wherever the `.good` markers are, in the
   same order: every hold the plan names is written first, and only then is a
@@ -267,6 +273,7 @@ defmodule KilnCMS.Backups.Retention do
   alias KilnCMS.Backups.Destination.Sftp
   alias KilnCMS.Backups.Destination.Sftp.HostKey
   alias KilnCMS.Backups.Retention.Policy
+  alias KilnCMS.Types.UnknownAtom
 
   require Logger
 
@@ -1260,7 +1267,7 @@ defmodule KilnCMS.Backups.Retention do
 
     candidates =
       Enum.filter(units, fn unit ->
-        plausible_stamp?(unit.stamp, now) and
+        plausible_stamp?(unit.stamp, now) and not foreign?(runs[unit.stamp]) and
           not in_flight?(unit, runs[unit.stamp], inventory, now)
       end)
 
@@ -1360,7 +1367,8 @@ defmodule KilnCMS.Backups.Retention do
   # manifest, if any, so it is not consulted). The unit must be complete.
   defp good?(_unit, nil), do: false
 
-  defp good?(%{kind: kind}, %{status: :succeeded, origin: origin, artifacts: artifacts}) do
+  defp good?(%{kind: kind}, %{status: :succeeded, origin: origin, artifacts: artifacts})
+       when origin in [:app, :imported] do
     Enum.any?(artifacts, fn artifact ->
       artifact.kind == kind and (origin == :imported or artifact.verified == true)
     end)
@@ -1375,6 +1383,9 @@ defmodule KilnCMS.Backups.Retention do
     cond do
       MapSet.member?(inventory.markers, stamp) ->
         {:keep, entry(unit, :recovery_point)}
+
+      foreign?(run) ->
+        {:keep, entry(unit, :foreign)}
 
       in_flight?(unit, run, inventory, now) ->
         {:keep, entry(unit, :in_flight)}
@@ -1411,6 +1422,9 @@ defmodule KilnCMS.Backups.Retention do
   #     never counted, aged at no less than `keep_days`.
   #   * `:plain` - anything else (manual, console, a kind no schedule asked
   #     for): `keep_days`, never counted.
+  #
+  # A foreign run's unit (`foreign?/1`) never gets here: `decide/7` keeps it
+  # outright and `held?/5` holds nothing for it.
   defp category(run, kind, policy) do
     cond do
       unrecorded?(run, kind) -> :unrecorded
@@ -1528,6 +1542,12 @@ defmodule KilnCMS.Backups.Retention do
     end)
   end
 
+  # A foreign unit (#2225) is always held: `backup.sh prune` can't see its
+  # Run, and the `.hold` is what keeps cron from ageing it out, after a
+  # rollback and during a rolling deploy alike. It is still in no keep count
+  # (`keep_count_holds/5` takes good units only).
+  defp held?(_unit, %{origin: %UnknownAtom{}}, _policy, _counted, _now), do: true
+
   defp held?(unit, run, policy, counted, now) do
     Map.has_key?(counted, {unit.stamp, unit.kind}) or
       case age_rule(unit, run, policy) do
@@ -1548,6 +1568,11 @@ defmodule KilnCMS.Backups.Retention do
     match?(%{status: :running}, run) or MapSet.member?(inventory.work, unit.stamp) or
       Enum.any?(unit.partials, &(&1 >= now - @partial_grace_s))
   end
+
+  # A run of an origin this release doesn't know (#2225): a foreign set a
+  # later release recorded, which is never pruned.
+  defp foreign?(%{origin: %UnknownAtom{}}), do: true
+  defp foreign?(_run_or_nil), do: false
 
   defp unrecorded?(nil, _kind), do: true
   defp unrecorded?(%{status: :skipped}, _kind), do: true
@@ -2302,8 +2327,9 @@ defmodule KilnCMS.Backups.Retention do
 
   @doc false
   # The last look before a unit goes: `:ok`, or `{:skip, why}` when the stamp
-  # gained a work directory or a marker, its Run is running, or its Run can't
-  # be read (or anything about the stamp can't be seen: keep).
+  # gained a work directory or a marker, its Run is running or of an origin
+  # this release doesn't know (#2225), or its Run can't be read (or anything
+  # about the stamp can't be seen: keep).
   @spec recheck(Path.t(), String.t()) :: :ok | {:skip, atom()}
   def recheck(dir, stamp) do
     cond do
@@ -2316,6 +2342,7 @@ defmodule KilnCMS.Backups.Retention do
       true ->
         case Backups.get_run_by_stamp(stamp, actor: Backups.system(), authorize_with: :error) do
           {:ok, %{status: :running}} -> {:skip, :in_flight}
+          {:ok, %{origin: %UnknownAtom{}}} -> {:skip, :foreign}
           {:ok, _run_or_nil} -> :ok
           {:error, _} -> {:skip, :unreadable_run}
         end
