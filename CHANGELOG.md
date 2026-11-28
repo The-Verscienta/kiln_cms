@@ -122,6 +122,9 @@ else.
 - **Backups: the alarm names a configured destination no succeeded backup has reached within each component's threshold, on the Backups panel, the Overview strip and the Schedule tab, for platform admins (part of #2229).**
   `status/0` gains `destinations_stale`. A stored destination whose media goes only through cron alarms until an in-app schedule covers media. No migration; rolling the pin back is safe.
   ([#3500](https://github.com/The-Verscienta/kiln_cms/pull/3500) · [long form](docs/changelog/unreleased.md#backup-destination-freshness))
+- **Sessions: signing out everyone on every site now sends every platform admin, the one who ran it included, a notice by bell and email, and leaves an entry naming no one in each site's own security log; a notice that cannot be written signs nobody out (#3487).**
+  The Accounts page points platform admins at it. No migration; see the platform-notice upgrade note before rolling back.
+  ([long form](docs/changelog/unreleased.md#sign-out-everyone-every-site-trace))
 
 ### Changed
 
