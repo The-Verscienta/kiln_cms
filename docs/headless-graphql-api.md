@@ -680,9 +680,17 @@ on the socket is refused instead, and nothing else runs:
 
 The same answer comes when the token has expired since the connect. Treat it
 as you treat a `401` on `/gql`: sign in again and reconnect with the new token.
-A socket that only holds subscriptions and sends no documents keeps receiving
-pushes in that case until it reconnects, so a long-lived subscriber should
-reconnect when its token expires rather than rely on the server to close it.
+
+A socket that only holds subscriptions sends no documents, so the server
+checks it on a timer instead: every 30 seconds a socket opened with a token
+looks the token up again, and closes, as a sign-out closes it, once the token
+has been revoked or deleted or has expired (#3463). A subscriber therefore
+stops receiving pushes within about 30 seconds of its token ending, whether
+or not the sign-out's close reached it. phoenix.js then reconnects with the
+same token, and that connect is refused (`403`) because the token no longer
+verifies. A token from `POST /api/auth/sign_in` lasts 30 days: sign in again
+before it expires and reconnect with the new token, rather than wait for the
+close. A socket opened without a token is never closed this way.
 
 ## Mutations (writing)
 
