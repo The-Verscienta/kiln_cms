@@ -589,7 +589,37 @@ defmodule KilnCMSWeb.ChallengeAuthTest do
         })
 
       assert redirected_to(conn) == "/sign-in?challenge=1"
+
+      # The only request is the outage probe (#2499), which a healthy provider
+      # answers; no token was ever sent to be verified.
+      assert_received {:siteverify, "www.recaptcha.net", "kiln-outage-probe"}
       refute_received {:siteverify, _, _}
+    end
+
+    test "a sign-in with no token while the provider is down is admitted to the password check" do
+      test = self()
+
+      Req.Test.stub(Challenge, fn conn ->
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        send(test, {:siteverify, conn.host, URI.decode_query(body)["response"]})
+        Plug.Conn.send_resp(conn, 503, "")
+      end)
+
+      address = email()
+      user!(address)
+      attempts(address, Challenge.threshold(:account))
+      {conn, _ip} = client_conn(build_conn())
+      {:ok, view, _html} = live(conn, ~p"/sign-in")
+
+      view
+      |> form(@sign_in_form, user: %{email: address, password: @password})
+      |> render_submit()
+
+      # The widget could not load, so nothing was submitted: the probe found
+      # the provider down, and the password was checked (and was right).
+      assert_received {:siteverify, "www.recaptcha.net", "kiln-outage-probe"}
+      assert Challenge.outage?()
+      assert AccountThrottle.sign_in_attempts(address) == 0
     end
   end
 

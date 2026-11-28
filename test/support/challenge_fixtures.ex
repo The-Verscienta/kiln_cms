@@ -42,9 +42,10 @@ defmodule KilnCMS.ChallengeFixtures do
 
     System.put_env(@secret_var, "test-secret")
 
-    # The outage flag is node-wide too: start each test without one. So is
-    # the memoised provider.
+    # The outage flag is node-wide too: start each test without one. So are
+    # the memoised provider and the outage probe's clocks (#2499).
     KilnCMS.Challenge.clear_outage()
+    KilnCMS.Challenge.OutageProbe.reset()
     KilnCMS.Challenge.reset_cache()
 
     Application.put_env(
@@ -66,6 +67,7 @@ defmodule KilnCMS.ChallengeFixtures do
 
     ExUnit.Callbacks.on_exit(fn ->
       KilnCMS.Challenge.clear_outage()
+      KilnCMS.Challenge.OutageProbe.reset()
       KilnCMS.Challenge.reset_cache()
       Application.put_env(:kiln_cms, KilnCMS.Challenge, original)
       Application.put_env(:kiln_cms, KilnCMS.ChallengeFake, original_fake)

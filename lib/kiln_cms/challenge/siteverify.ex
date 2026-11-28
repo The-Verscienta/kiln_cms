@@ -48,6 +48,24 @@ defmodule KilnCMS.Challenge.Siteverify do
     answered(post.(url, fields), rules)
   end
 
+  @probe_token "kiln-outage-probe"
+
+  @doc """
+  The outage probe (`KilnCMS.Challenge.probe_outage/1`): `url` asked about a
+  token that cannot be genuine, with `secret` and nothing else — no client
+  address, no action. The answer is read as any other's, so a healthy
+  provider refuses it (`:invalid`) and a down one is unavailable.
+  """
+  @spec probe(String.t(), String.t(), (String.t(), list() -> term())) ::
+          Kiln.Challenge.Provider.result()
+  def probe(url, secret, post) do
+    answered(post.(url, [{"secret", secret}, {"response", @probe_token}]), [])
+  end
+
+  @doc false
+  @spec probe_token() :: String.t()
+  def probe_token, do: @probe_token
+
   defp answered({:ok, %{status: 200, body: body}}, rules), do: judge(body, rules)
 
   defp answered({:ok, %{status: status}}, _rules) when status == 429 or status >= 500,

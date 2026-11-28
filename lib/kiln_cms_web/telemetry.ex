@@ -315,6 +315,20 @@ defmodule KilnCMSWeb.Telemetry do
         tags: [:provider],
         description: "Time to verify a human-verification token, deadline included"
       ),
+      # The outage probe (#2499): `result` is healthy, or the unavailable class
+      # (timeout, transport, http_status, malformed_response, not_configured,
+      # which arm the outage window; crashed, busy, which do not).
+      counter("kiln_cms.challenge.probe.stop.count",
+        tags: [:provider, :result],
+        description:
+          "Outage probes sent for tokenless required sign-ins and registrations, " <>
+            "by provider and result; anything but healthy means challenges are being waived"
+      ),
+      distribution("kiln_cms.challenge.probe.stop.duration",
+        unit: {:native, :millisecond},
+        tags: [:provider],
+        description: "Time an outage probe took, deadline included"
+      ),
       counter("kiln_cms.scanner_guard.blocked.count",
         tags: [:reason],
         description:
