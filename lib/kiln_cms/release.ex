@@ -307,6 +307,49 @@ defmodule KilnCMS.Release do
   end
 
   @doc """
+  Deliver the platform notices still pending (#3509), before rolling back to
+  v1.13.0, which cannot load them: run it on a node still on this release,
+  and again as the last step before the last such node stops.
+
+      bin/kiln_cms rpc 'KilnCMS.Release.drain_platform_notices(dry_run: true)'
+      bin/kiln_cms rpc 'KilnCMS.Release.drain_platform_notices()'
+
+  `dry_run: true` lists what it would deliver and sends nothing. Prints one
+  line per notice (its id and when it was raised), a summary, and whether
+  rolling back now loses one, and returns the drain's result; see
+  `KilnCMS.Security.PlatformNoticeDrain`.
+
+  When a notice could not be delivered it prints the report first and then
+  exits with `exit({:shutdown, 1})`, so `rpc` exits 1 and a scripted
+  rollback (`bin/kiln_cms rpc '...drain_platform_notices()' && deploy`)
+  stops there. The exit stays in the call's own process: the serving node is
+  untouched. Otherwise (everything delivered, or a dry run, which delivers
+  nothing) `rpc` exits 0.
+
+  Through `rpc`, not `eval`: delivery queues mail and announces bell rows,
+  which needs the running application. Under `eval` it prints why and exits
+  the same way, so a rollback run through `eval` by mistake stops too.
+  """
+  @spec drain_platform_notices(keyword()) :: KilnCMS.Security.PlatformNoticeDrain.result()
+  def drain_platform_notices(opts \\ []), do: run_platform_notice_drain(opts, serving?())
+
+  # `serving?` is an argument only so the test can take the `eval` branch.
+  @doc false
+  def run_platform_notice_drain(opts, serving?) do
+    if serving? do
+      result = KilnCMS.Security.PlatformNoticeDrain.run(opts)
+      Enum.each(KilnCMS.Security.PlatformNoticeDrain.report(result), &IO.puts/1)
+      # `rpc` exits 0 whatever the call returns; this is what fails a script.
+      if result.failed != [], do: exit({:shutdown, 1}), else: result
+    else
+      # Under `eval` nothing was delivered: fail the script too, so a rollback
+      # run through `eval` by mistake stops here rather than going on.
+      IO.puts(@needs_running_node)
+      exit({:shutdown, 1})
+    end
+  end
+
+  @doc """
   `mix kiln.deprecations` for a release (#1538, #1543): report the accounts and
   queued jobs still holding data only a removed surface read, and optionally
   move the accounts onto a membership first.

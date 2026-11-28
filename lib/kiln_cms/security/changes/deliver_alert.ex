@@ -412,8 +412,11 @@ defmodule KilnCMS.Security.Changes.DeliverAlert do
     stamp = if phase == :alert, do: :alert_sent_at, else: :summary_sent_at
 
     if Map.get(changeset.data, stamp) do
-      # Delivered by another run while this one was reading.
-      changeset
+      # Delivered by another run while this one was reading. Said in the
+      # result's metadata, so the pre-rollback drain (#3509) can report it.
+      Ash.Changeset.after_action(changeset, fn _changeset, dispatch ->
+        {:ok, Ash.Resource.put_metadata(dispatch, :already_delivered?, true)}
+      end)
     else
       changeset.context
       |> Map.fetch!(@plan_key)
