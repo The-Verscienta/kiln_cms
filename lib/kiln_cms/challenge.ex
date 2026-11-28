@@ -84,6 +84,18 @@ defmodule KilnCMS.Challenge do
   (`:missing` and `:malformed` included, which only the core's own precheck
   may give) is `:invalid`, never "no token".
 
+  ## Cloudflare's test keys, on a development machine
+
+  `config :kiln_cms, KilnCMS.Challenge, test_keys: true` (set in
+  `config/dev.exs` only) lets Turnstile's published test keys work locally.
+  A pass with a test secret is reported solved on `example.com` with no
+  action, which the checks above refuse. With the flag, and only when the
+  build is `:dev` or `:test`, the provider is the built-in Turnstile, and
+  both the site key and the secret are Cloudflare's test keys, the hostname
+  must be `example.com` instead of this deployment's and an answer without an
+  action is accepted; one naming another action is still refused. A release
+  ignores the flag, and says so at boot (`test_keys_boot_warning/0`).
+
   ## Thresholds
 
   Operator config only, with these defaults:
@@ -104,12 +116,15 @@ defmodule KilnCMS.Challenge do
 
   require Logger
 
+  alias KilnCMS.Challenge.Providers.Turnstile
   alias KilnCMS.Challenge.Registry
   alias KilnCMS.Challenge.Transport
 
   @context_key :kiln_challenge
   @outage_key {__MODULE__, :outage_until}
   @descriptor_key {__MODULE__, :descriptor}
+  @test_keys_logged_key {__MODULE__, :test_keys_logged}
+  @test_keys_hostname "example.com"
 
   @provider_id ~r/\A[a-z][a-z0-9_]{0,31}\z/
 
@@ -537,19 +552,78 @@ defmodule KilnCMS.Challenge do
   defp ask(config, token, action, opts) do
     case secret() do
       {:ok, secret} ->
-        provider_opts = [
-          secret: secret,
-          action: action_name(action),
-          remote_ip: if(settings()[:send_remote_ip] == true, do: Keyword.get(opts, :remote_ip)),
-          post: fn url, fields -> Transport.post_form(url, fields, settings()) end
-        ]
+        test_keys? = test_keys_active?(config, secret)
+
+        provider_opts =
+          [
+            secret: secret,
+            action: action_name(action),
+            remote_ip: if(settings()[:send_remote_ip] == true, do: Keyword.get(opts, :remote_ip)),
+            post: fn url, fields -> Transport.post_form(url, fields, settings()) end
+          ] ++ if(test_keys?, do: [test_keys: true], else: [])
+
+        hostname? =
+          if test_keys? do
+            log_test_keys()
+            &(&1 == @test_keys_hostname)
+          else
+            Keyword.get(opts, :hostname?)
+          end
 
         fn -> config.provider.verify(token, provider_opts) end
         |> run_bounded()
-        |> enforce_claims(action_name(action), Keyword.get(opts, :hostname?))
+        |> enforce_claims(action_name(action), hostname?)
 
       {:error, _reason} ->
         {{:error, {:unavailable, :not_configured}}, nil}
+    end
+  end
+
+  # Cloudflare's test keys (`KilnCMS.Challenge.Providers.Turnstile`) on a
+  # development machine: every clause must hold, and any one failing leaves
+  # verification exactly as strict as in production. `:compile_env` is a
+  # positive allowlist, so a release (`:prod`) or a build that never set it
+  # ignores the flag; `=== true` takes only the boolean the dev config writes.
+  # Only the built-in Turnstile module is told, and only when both the site
+  # key the page draws and the secret are Cloudflare's published test keys.
+  defp test_keys_active?(%Config{descriptor: %Descriptor{module: module}} = config, secret) do
+    settings()[:test_keys] === true and
+      Application.get_env(:kiln_cms, :compile_env) in [:dev, :test] and
+      module == Turnstile and
+      Turnstile.test_site_key?(config.site_key) and
+      Turnstile.test_secret?(secret)
+  end
+
+  defp test_keys_active?(%Config{}, _secret), do: false
+
+  # Said once per node, at the first verification that uses the test keys —
+  # not at boot, where it would mean reading the secret (see the moduledoc).
+  defp log_test_keys do
+    unless :persistent_term.get(@test_keys_logged_key, false) do
+      :persistent_term.put(@test_keys_logged_key, true)
+
+      Logger.warning(
+        "Human verification is using Cloudflare's test keys; hostnames and actions are " <>
+          "not checked against this deployment."
+      )
+    end
+
+    :ok
+  end
+
+  @doc """
+  The boot warning for `test_keys` set on a build that ignores it (anything
+  but `:dev` or `:test`), or `nil`. Read from the setting alone, never the
+  secret: such a build never relaxes a check, so this only tells the operator
+  the line does nothing.
+  """
+  @spec test_keys_boot_warning() :: String.t() | nil
+  def test_keys_boot_warning do
+    if settings()[:test_keys] not in [nil, false] and
+         Application.get_env(:kiln_cms, :compile_env) not in [:dev, :test] do
+      "`test_keys` is set for KilnCMS.Challenge, but this is not a development build, so " <>
+        "it is ignored: Cloudflare's test keys are refused like any other token that was " <>
+        "not solved on this deployment. Remove the setting."
     end
   end
 
@@ -835,10 +909,12 @@ defmodule KilnCMS.Challenge do
 
   @doc false
   # Test seam: forget the memoised provider (and the registry's response
-  # fields), so a test that redefines what a provider answers sees it.
+  # fields), so a test that redefines what a provider answers sees it — and
+  # that the test-key line was logged.
   @spec reset_cache() :: :ok
   def reset_cache do
     :persistent_term.erase(@descriptor_key)
+    :persistent_term.erase(@test_keys_logged_key)
     Registry.reset()
   end
 
