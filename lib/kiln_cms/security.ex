@@ -63,9 +63,12 @@ defmodule KilnCMS.Security do
     end
 
     # Security alerts (#2245): claimed in raw SQL by `AlertGate`, delivered by
-    # its own AshOban triggers. Nothing here is a person's to call.
+    # its own AshOban triggers. Nothing here is a person's to call; the
+    # `:operator` system actor's pre-rollback drain (#3509) reads and
+    # delivers pending platform notices.
     resource KilnCMS.Security.AlertDispatch do
       define :list_alert_dispatches, action: :read
+      define :list_undelivered_platform_notices, action: :undelivered_platform_notices
       define :deliver_alert_dispatch, action: :deliver_alert
       define :deliver_alert_summary, action: :deliver_summary
       define :mark_alert_dispatch_failed, action: :mark_failed

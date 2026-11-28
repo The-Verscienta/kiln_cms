@@ -13,8 +13,8 @@ defmodule KilnCMS.Security.AlertDispatchUnknownChannelTest do
 
   It also pins what this release writes against v1.13.0's two trigger
   predicates, copied from `git show v1.13.0:lib/kiln_cms/security/alert_dispatch.ex`
-  as SQL: a delivered platform notice must never match v1.13.0's summary
-  trigger.
+  as SQL into `KilnCMS.Test.SecurityAlerts`: a delivered platform notice
+  must never match v1.13.0's summary trigger.
 
   `async: false`: the triggers are drained in this process, and alerts are
   turned on (`KilnCMS.Test.SecurityAlerts.enable/0`, an
@@ -40,19 +40,9 @@ defmodule KilnCMS.Security.AlertDispatchUnknownChannelTest do
   @summary_worker KilnCMS.Security.AlertDispatch.AshOban.Worker.DeliverSummary
   @summary_scheduler KilnCMS.Security.AlertDispatch.AshOban.Scheduler.DeliverSummary
 
-  # v1.13.0's `:deliver_alert` and `:deliver_summary` `where`s, as SQL. Not
-  # derived from this release's code: they are what an old node runs.
-  @v1_13_deliver_alert """
-  alert_sent_at IS NULL AND failed_at IS NULL
-    AND inserted_at > (now() AT TIME ZONE 'UTC') - interval '1 day'
-  """
-
-  @v1_13_deliver_summary """
-  channel != 'notice' AND alert_sent_at IS NOT NULL AND summary_sent_at IS NULL
-    AND failed_at IS NULL
-    AND window_ends_at < (now() AT TIME ZONE 'UTC') - interval '1 minute'
-    AND window_ends_at > (now() AT TIME ZONE 'UTC') - interval '1 day'
-  """
+  # v1.13.0's trigger predicates, as SQL (`KilnCMS.Test.SecurityAlerts`).
+  @v1_13_deliver_alert SecurityAlerts.v1_13_deliver_alert()
+  @v1_13_deliver_summary SecurityAlerts.v1_13_deliver_summary()
 
   setup do
     SecurityAlerts.enable()
@@ -111,16 +101,7 @@ defmodule KilnCMS.Security.AlertDispatchUnknownChannelTest do
     on_exit(fn -> :telemetry.detach(id) end)
   end
 
-  defp matches?(predicate, id) do
-    %{rows: [[count]]} =
-      Repo.query!(
-        "SELECT count(*) FROM security_alert_dispatches " <>
-          "WHERE id = $1::text::uuid AND (#{predicate})",
-        [id]
-      )
-
-    count == 1
-  end
+  defp matches?(predicate, id), do: SecurityAlerts.matches?(predicate, id)
 
   defp channels, do: Ash.Resource.Info.attribute(AlertDispatch, :channel).constraints[:one_of]
 

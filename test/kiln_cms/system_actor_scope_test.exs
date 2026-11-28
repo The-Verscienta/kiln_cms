@@ -21,7 +21,9 @@ defmodule KilnCMS.SystemActorScopeTest do
       refuses one it does. Either fails here.
 
   Actions the policy cannot decide without rows (the `access_type :runtime`
-  reads of `Firing.PublishedArtifact`) are asked of a seeded artifact whose
+  reads of `Firing.PublishedArtifact`; `Security.AlertDispatch`'s
+  `deliver_alert`, whose grant is an expression on the row, is asked of a
+  pending platform notice) are asked of a seeded artifact whose
   document is a draft, so no branch written for people admits it: an admitted
   subsystem must get that row back, and a refused one must not. (A runtime
   check drops the row after fetching it, so the refusal is an empty answer
@@ -46,7 +48,8 @@ defmodule KilnCMS.SystemActorScopeTest do
   @data_probed %{
     Firing.PublishedArtifact => [:read, :for_document, :get_surface],
     KilnCMS.CMS.ContentLink => [:read, :backlinks, :references_from, :references_to],
-    KilnCMS.CMS.RelatedLink => [:read]
+    KilnCMS.CMS.RelatedLink => [:read],
+    KilnCMS.Security.AlertDispatch => [:deliver_alert]
   }
 
   defp expected(resource, action),
@@ -297,6 +300,40 @@ defmodule KilnCMS.SystemActorScopeTest do
 
         assert admitted? == MapSet.member?(expected(KilnCMS.CMS.RelatedLink, :read), subsystem),
                "RelatedLink :read as #{inspect(subsystem)}: " <>
+                 "admitted? #{admitted?}, but the matrix row says the opposite"
+      end
+    end
+  end
+
+  describe "Security.AlertDispatch deliver_alert, against a row" do
+    setup do
+      {:ok, _id} =
+        KilnCMS.Repo.transaction(fn ->
+          KilnCMS.Security.AlertGate.insert_platform_notice!(%{
+            change: "all_sessions_revoked_everywhere",
+            count: 1
+          })
+        end)
+
+      [notice] =
+        KilnCMS.Security.list_undelivered_platform_notices!(actor: SystemActor.new(:operator))
+
+      %{notice: notice}
+    end
+
+    test "the delivery admits the subsystems its row names, and refuses every other", ctx do
+      assert @data_probed[KilnCMS.Security.AlertDispatch] == [:deliver_alert]
+
+      for subsystem <- Grants.all_subsystems() do
+        admitted? =
+          KilnCMS.Security.can_deliver_alert_dispatch?(SystemActor.new(subsystem), ctx.notice)
+
+        assert admitted? ==
+                 MapSet.member?(
+                   expected(KilnCMS.Security.AlertDispatch, :deliver_alert),
+                   subsystem
+                 ),
+               "AlertDispatch :deliver_alert as #{inspect(subsystem)}: " <>
                  "admitted? #{admitted?}, but the matrix row says the opposite"
       end
     end
