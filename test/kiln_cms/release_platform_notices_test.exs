@@ -74,14 +74,14 @@ defmodule KilnCMS.ReleasePlatformNoticesTest do
     assert Repo.all(Notification) == []
   end
 
-  test "under eval it refuses, and sends nothing", %{id: id} do
+  test "under eval it refuses, fails the script, and sends nothing", %{id: id} do
     output =
       capture_io(fn ->
-        assert {:error, message} = Release.run_platform_notice_drain([], false)
-        assert message =~ "bin/kiln_cms rpc"
+        assert {:shutdown, 1} = catch_exit(Release.run_platform_notice_drain([], false))
       end)
 
     assert output =~ "has not started it"
+    assert output =~ "bin/kiln_cms rpc"
     assert Repo.all(Notification) == []
     assert [%{"id" => ^id, "alert_sent_at" => nil}] = SecurityAlerts.dispatches()
   end

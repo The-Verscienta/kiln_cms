@@ -327,11 +327,10 @@ defmodule KilnCMS.Release do
   nothing) `rpc` exits 0.
 
   Through `rpc`, not `eval`: delivery queues mail and announces bell rows,
-  which needs the running application. Under `eval` it prints why and
-  returns `{:error, message}`.
+  which needs the running application. Under `eval` it prints why and exits
+  the same way, so a rollback run through `eval` by mistake stops too.
   """
-  @spec drain_platform_notices(keyword()) ::
-          KilnCMS.Security.PlatformNoticeDrain.result() | {:error, String.t()}
+  @spec drain_platform_notices(keyword()) :: KilnCMS.Security.PlatformNoticeDrain.result()
   def drain_platform_notices(opts \\ []), do: run_platform_notice_drain(opts, serving?())
 
   # `serving?` is an argument only so the test can take the `eval` branch.
@@ -343,8 +342,10 @@ defmodule KilnCMS.Release do
       # `rpc` exits 0 whatever the call returns; this is what fails a script.
       if result.failed != [], do: exit({:shutdown, 1}), else: result
     else
+      # Under `eval` nothing was delivered: fail the script too, so a rollback
+      # run through `eval` by mistake stops here rather than going on.
       IO.puts(@needs_running_node)
-      {:error, @needs_running_node}
+      exit({:shutdown, 1})
     end
   end
 
