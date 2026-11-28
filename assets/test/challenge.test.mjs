@@ -129,6 +129,27 @@ test("a widget error clears the token and shows the fallback", async () => {
   assert.equal(parts["challenge-blocker-hint"].hidden, true, "the provider's error is not a blocker")
 })
 
+test("a widget that throws while drawing shows the fallback, not the blocker hint", async () => {
+  // reCAPTCHA throws from render() for a placeholder that is not empty: the
+  // script loaded, so this is the provider's error, not a blocker's.
+  const win = {
+    g3a: {
+      render() {
+        throw new Error("reCAPTCHA placeholder element must be empty")
+      },
+    },
+  }
+  const {el, parts} = fakeWidget({global: "g3a"})
+
+  mountChallenge(el, {win, doc: fakeDocument()})
+  await tick()
+
+  assert.equal(parts["challenge-fallback"].hidden, false)
+  assert.equal(parts["challenge-blocker-hint"].hidden, true, "a widget's own error is not a blocker")
+  assert.equal(parts["challenge-status"].textContent, "Could not load")
+  assert.equal(parts["challenge-token"].value, "")
+})
+
 test("a script that loads without its global names the hosts too", async () => {
   const win = {}
   const doc = fakeDocument()

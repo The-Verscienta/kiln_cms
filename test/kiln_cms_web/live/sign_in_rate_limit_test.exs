@@ -47,6 +47,8 @@ defmodule KilnCMSWeb.SignInRateLimitTest do
   alias KilnCMS.Accounts.AccountThrottle
   alias KilnCMS.Accounts.Preparations.ThrottleSignIn
   alias KilnCMS.Accounts.User
+  alias KilnCMS.Challenge
+  alias KilnCMS.ChallengeFixtures
   alias KilnCMSWeb.RateLimit
 
   @password "password123456"
@@ -468,9 +470,18 @@ defmodule KilnCMSWeb.SignInRateLimitTest do
   # through `Plugs.AuthRateLimit`; the API door through `Plugs.RateLimit,
   # :auth`. Moving the charge would bill both of them twice. These hold each
   # door to one charge per attempt, with human verification off and on.
+  #
+  # "On" really goes through the gate: every address has spent its free
+  # attempts, so each door is asked for a token, the attempt carries one
+  # (`KilnCMS.ChallengeFake` passes `"pass"`), and the gate verifies it before
+  # the password check. Sign-in has no `:always` mode, so this is how a
+  # challenge is asked there; `api_sign_in: true` puts the API door behind it.
   describe "every sign-in door charges :auth exactly once per attempt (#2499)" do
     defp doors_under(challenge, conn) do
-      if challenge == :on, do: KilnCMS.ChallengeFixtures.enable!()
+      if challenge == :on do
+        ChallengeFixtures.pin_windows!([:account])
+        ChallengeFixtures.enable!(api_sign_in: true)
+      end
 
       for door <- [:live_view, :form_post, :api] do
         address = email()
@@ -478,17 +489,43 @@ defmodule KilnCMSWeb.SignInRateLimitTest do
         on_exit(fn -> AccountThrottle.reset(address) end)
         {door_conn, ip} = client_conn(conn)
 
-        {before, attempt} = door(door, door_conn, ip, address)
+        token =
+          if challenge == :on do
+            spend_free_attempts(address)
+            %{"challenge_token" => "pass"}
+          else
+            %{}
+          end
+
+        {before, attempt} = door(door, door_conn, ip, address, token)
         attempt.()
 
         assert spent(ip) == before + 1,
                "#{door} with challenges #{challenge}: charged #{spent(ip) - before}"
+
+        if challenge == :on do
+          assert_received {:challenge_verify, "pass", _opts},
+                          "#{door} with challenges on never reached the gate"
+        else
+          refute_received {:challenge_verify, _token, _opts}
+        end
       end
+    end
+
+    # Earlier admitted sign-ins on `address`, so the next one is asked for a
+    # token. The account axis only: nothing here touches the `:auth` bucket.
+    defp spend_free_attempts(address) do
+      threshold = Challenge.threshold(:account)
+
+      Enum.each(1..threshold//1, fn _ ->
+        AccountThrottle.consume(address)
+        AccountThrottle.spend_free_attempt(address, threshold)
+      end)
     end
 
     # The baseline and the one attempt. The LiveView's own page load is a GET
     # on `:browser_auth`, charged before the baseline is read.
-    defp door(:live_view, conn, ip, address) do
+    defp door(:live_view, conn, ip, address, token) do
       {:ok, view, _html} = live(conn, ~p"/sign-in")
 
       {spent(ip),
@@ -497,31 +534,34 @@ defmodule KilnCMSWeb.SignInRateLimitTest do
          |> form("#user-password-sign-in-with-password",
            user: %{email: address, password: "wrong"}
          )
-         |> render_submit()
+         |> render_submit(%{"user" => token})
        end}
     end
 
-    defp door(:form_post, conn, ip, address) do
+    defp door(:form_post, conn, ip, address, token) do
       {spent(ip),
        fn ->
          conn =
            conn
            |> Plug.Test.init_test_session(%{})
            |> post(~p"/auth/user/password/sign_in", %{
-             "user" => %{"email" => address, "password" => "wrong"}
+             "user" => Map.merge(%{"email" => address, "password" => "wrong"}, token)
            })
 
          assert redirected_to(conn) =~ "/sign-in"
        end}
     end
 
-    defp door(:api, conn, ip, address) do
+    defp door(:api, conn, ip, address, token) do
       {spent(ip),
        fn ->
          conn =
            conn
            |> put_req_header("content-type", "application/json")
-           |> post(~p"/api/auth/sign_in", %{"email" => address, "password" => "wrong"})
+           |> post(
+             ~p"/api/auth/sign_in",
+             Map.merge(%{"email" => address, "password" => "wrong"}, token)
+           )
 
          assert conn.status == 401
        end}

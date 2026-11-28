@@ -222,8 +222,11 @@ export function mountChallenge(el, {win = window, doc = document} = {}) {
     loadScript(data.scriptUrl, data.global, win, doc, {
       onloadParam: settings.onloadParam,
     })
-      .then(render)
-      .catch((error) => {
+      // The rejection handler sits beside `render`, not after it, so it sees
+      // only a script that did not load or never became ready. A widget that
+      // throws while drawing (reCAPTCHA refuses a placeholder that is not
+      // empty) fails inside `render`, with the fallback alone.
+      .then(render, (error) => {
         if (state.gone) return
         fail({blocked: true})
         if (error instanceof ReadinessTimeout) {
@@ -247,7 +250,18 @@ export function mountChallenge(el, {win = window, doc = document} = {}) {
     const options = {...settings.renderOptions}
     if (settings.actionOption) options[settings.actionOption] = data.action
     // A widget id can be 0 (reCAPTCHA's first), so it is compared to null.
-    state.widgetId = api.render(box, {
+    try {
+      state.widgetId = drawWidget(api, options)
+    } catch (_error) {
+      // The provider's own refusal, not a blocker's: the fallback alone.
+      fail()
+      return
+    }
+    say("")
+  }
+
+  const drawWidget = (api, options) =>
+    api.render(box, {
       ...options,
       sitekey: data.sitekey,
       callback: (token) => {
@@ -264,8 +278,6 @@ export function mountChallenge(el, {win = window, doc = document} = {}) {
         return true
       },
     })
-    say("")
-  }
 
   const stopWatching = whenVisible(el, draw, win)
 
