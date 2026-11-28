@@ -133,7 +133,7 @@ else.
   ([long form](docs/changelog/unreleased.md#platform-notice-drain))
 - **Backups: each in-app schedule can ping a dead-man's-switch check (healthchecks.io and the like) after its scheduled backups, the URL on success and `<url>/fail` on a failed or partly off-site one, with the last ping on its card; `BACKUP_PING_URL` stays cron's (part B, completes #2229).**
   Platform admins only; the URL is SSRF-checked on save and on every request, and masked as a credential. Expand-only migration; before rolling back, drain `KilnCMS.Backups.PingWorker` jobs.
-  ([long form](docs/changelog/unreleased.md#backup-schedule-ping-url))
+  ([#3517](https://github.com/The-Verscienta/kiln_cms/pull/3517) · [long form](docs/changelog/unreleased.md#backup-schedule-ping-url))
 
 ### Changed
 
