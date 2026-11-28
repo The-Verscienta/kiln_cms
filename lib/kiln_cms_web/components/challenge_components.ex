@@ -24,7 +24,8 @@ defmodule KilnCMSWeb.ChallengeComponents do
   draws the widget when the element is actually visible (the three auth forms
   share a page and two are hidden), writes the token into the hidden input,
   clears it when it expires, and shows the fallback line when the script cannot
-  load. The policy allows the provider's origin only while this can be drawn
+  load — with a line naming the hosts a content blocker would have to allow.
+  The policy allows the provider's origin only while this can be drawn
   (`KilnCMSWeb.Plugs.ChallengeCsp`).
 
   ## A spent token is a new widget
@@ -146,6 +147,7 @@ defmodule KilnCMSWeb.ChallengeComponents do
         <p class="auth-muted mt-1 text-xs" data-role="challenge-fallback" hidden>
           {fallback_text(@action, @state.fallback)}
         </p>
+        <.blocker_hint class="auth-muted mt-1 text-xs" widget={@state.widget} />
       </div>
       <noscript>
         <p class="auth-muted mt-1 text-xs">
@@ -223,6 +225,7 @@ defmodule KilnCMSWeb.ChallengeComponents do
         <p class="mt-1 text-xs text-base-content/70" data-role="challenge-fallback" hidden>
           {form_fallback_text()}
         </p>
+        <.blocker_hint class="mt-1 text-xs text-base-content/70" widget={@widget} />
       </div>
       <noscript>
         <p class="mt-1 text-xs text-base-content/70">
@@ -232,6 +235,28 @@ defmodule KilnCMSWeb.ChallengeComponents do
       <script :if={@embedded} type="module" src={~p"/assets/js/challenge_static.js"}>
       </script>
     </div>
+    """
+  end
+
+  attr :widget, :map, required: true
+  attr :class, :string, required: true
+
+  # The hosts a content blocker must allow, revealed by the hook only when the
+  # provider's script never loaded or never became ready (#2499) — not when the
+  # widget itself reports an error, which a blocker does not cause. Not in the
+  # `<noscript>` line: without JavaScript there is no script to block.
+  defp blocker_hint(assigns) do
+    ~H"""
+    <p
+      :if={@widget[:blocker_hosts] not in [nil, []]}
+      class={@class}
+      data-role="challenge-blocker-hint"
+      hidden
+    >
+      {gettext("If you use a content blocker, allow %{hosts}.",
+        hosts: Enum.join(@widget.blocker_hosts, ", ")
+      )}
+    </p>
     """
   end
 

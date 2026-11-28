@@ -151,7 +151,9 @@ defmodule KilnCMS.Challenge do
     A provider as the core uses it: `Kiln.Challenge.Provider.describe/1`'s
     answer, checked once and memoised (see `KilnCMS.Challenge`). `fingerprint`
     is a short digest of what the browser is told (the widget data), part of a
-    delivered page's ETag.
+    delivered page's ETag. `blocker_hosts` are the hosts the widget loads from
+    (its `script_src` and `frame_src` origins, downcased, once each), which the
+    page names for a visitor whose content blocker stopped the script.
     """
     @enforce_keys [
       :id,
@@ -166,6 +168,7 @@ defmodule KilnCMS.Challenge do
       :response_field,
       :interactive,
       :csp,
+      :blocker_hosts,
       :fingerprint
     ]
     defstruct @enforce_keys
@@ -183,6 +186,7 @@ defmodule KilnCMS.Challenge do
             response_field: String.t() | nil,
             interactive: boolean(),
             csp: Kiln.Challenge.Provider.csp_sources(),
+            blocker_hosts: [String.t()],
             fingerprint: String.t()
           }
   end
@@ -278,7 +282,8 @@ defmodule KilnCMS.Challenge do
       action_option: descriptor.action_option,
       onload_param: descriptor.onload_param,
       response_field: descriptor.response_field,
-      interactive: descriptor.interactive
+      interactive: descriptor.interactive,
+      blocker_hosts: descriptor.blocker_hosts
     }
   end
 
@@ -293,6 +298,8 @@ defmodule KilnCMS.Challenge do
   """
   @spec headless_widget(map()) :: map()
   def headless_widget(widget) do
+    # `blocker_hosts` stays out: it is a sentence for people on Kiln's own
+    # page, not part of the form schema or the API's contract.
     widget
     |> Map.take([
       :provider,
@@ -894,6 +901,7 @@ defmodule KilnCMS.Challenge do
         :onload_param,
         :interactive
       ])
+      |> Map.put(:blocker_hosts, blocker_hosts(csp))
 
     fingerprint =
       :crypto.hash(:sha256, :erlang.term_to_binary(browser, [:deterministic]))
@@ -903,8 +911,26 @@ defmodule KilnCMS.Challenge do
     struct!(
       Descriptor,
       widget
-      |> Map.merge(%{id: id, label: label, module: module, csp: csp, fingerprint: fingerprint})
+      |> Map.merge(%{
+        id: id,
+        label: label,
+        module: module,
+        csp: csp,
+        blocker_hosts: browser.blocker_hosts,
+        fingerprint: fingerprint
+      })
     )
+  end
+
+  # The hosts a content blocker would have to allow for the widget to load:
+  # where its script comes from and where its frame does. `describe/1` has
+  # already held every source to `https://host[:port][/path]`.
+  defp blocker_hosts(csp) do
+    (csp.script_src ++ csp.frame_src)
+    |> Enum.map(&(URI.parse(&1).host || ""))
+    |> Enum.map(&String.downcase/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
   end
 
   @doc false

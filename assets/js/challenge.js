@@ -11,7 +11,10 @@
 //  * draws the widget and writes its token into the hidden input the form
 //    submits (`user[challenge_token]`);
 //  * clears the token when it expires, and shows the fallback line (another
-//    way in) when the script cannot load or the widget errors.
+//    way in) when the script cannot load or the widget errors — and, when it
+//    was the script that never loaded, the line naming the hosts a content
+//    blocker would have to allow (#2499). A widget's own error is the
+//    provider's, not a blocker's, so it gets the fallback alone.
 //
 // A spent token is a new widget: the server bumps the element's id after every
 // submit, so LiveView replaces it — `destroyed()` removes the old widget and
@@ -193,6 +196,7 @@ export function mountChallenge(el, {win = window, doc = document} = {}) {
   const box = el.querySelector("[data-role='challenge-widget']")
   const status = el.querySelector("[data-role='challenge-status']")
   const fallback = el.querySelector("[data-role='challenge-fallback']")
+  const blockerHint = el.querySelector("[data-role='challenge-blocker-hint']")
 
   const state = {api: null, widgetId: null, gone: false}
   const settings = widgetSettings(data)
@@ -203,10 +207,13 @@ export function mountChallenge(el, {win = window, doc = document} = {}) {
   const setToken = (token) => {
     if (input) input.value = token || ""
   }
-  const fail = () => {
+  // `blocked`: the script itself never loaded or never became ready, which
+  // is what a content blocker looks like from here.
+  const fail = ({blocked = false} = {}) => {
     setToken("")
     say(data.errorText)
     if (fallback) fallback.hidden = false
+    if (blocked && blockerHint) blockerHint.hidden = false
   }
 
   const draw = () => {
@@ -218,11 +225,12 @@ export function mountChallenge(el, {win = window, doc = document} = {}) {
       .then(render)
       .catch((error) => {
         if (state.gone) return
-        fail()
+        fail({blocked: true})
         if (error instanceof ReadinessTimeout) {
           state.stopLate = onLateReady(data.scriptUrl, (api) => {
             if (state.gone) return
             if (fallback) fallback.hidden = true
+            if (blockerHint) blockerHint.hidden = true
             render(api)
           })
         }
