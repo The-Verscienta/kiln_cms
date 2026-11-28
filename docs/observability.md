@@ -521,13 +521,22 @@ carries a token, user or address.
   `reason`. This is the count that gates removing
   `KILN_API_REJECT_INVALID_BEARER`
   ([ADR 0017](decisions/0017-an-unverifiable-bearer-flips-on-a-minor-with-a-breaking-note-and-is-counted-first.md));
-  the query is under [Useful panels](#useful-panels).
+  the query is under [Useful panels](#useful-panels). `surface="bridge"` is the
+  visual-editing bridge socket's `api_key` param when it is not a `kiln_` key
+  (#2870). The bridge never accepts a JWT, so a valid user JWT sent there is
+  counted too.
+- A `kiln_` API key that does not authenticate is counted nowhere, on HTTP
+  (its `401`) or on `/ws/bridge` (its refused connect): it is refused whatever
+  the flag says, so it is not part of the removal gate. A front end whose
+  bridge holds such a key shows it in the browser console instead, as the
+  warning `KilnBridge: the live preview connection kept being refused or
+  failing; giving up.` ([visual-editing-bridge.md](visual-editing-bridge.md#preview-tokens-and-long-edit-sessions)).
 - `[:kiln_cms, :api, :second_factor_required]` is not in the metrics list:
   attach a `:telemetry` handler to count it.
 
 | Event | Emitted when | Measurements | Metadata |
 |-------|--------------|--------------|----------|
-| `[:kiln_cms, :api, :invalid_bearer]` | A `Bearer` token that does not verify reached `/api/*` or `/gql`, or a `token` or bearer `authorization` connect param that does not verify reached `/ws/gql` (#2161, #2634, #2632). Emitted whether or not it is refused (`KILN_API_REJECT_INVALID_BEARER`) | `count` (always `1`) | `enforced` (refused or not), `surface` (`:json_api`, `:graphql`, `:media`, `:other`; `/ws/gql` is `:graphql`), `read?`, `reason` (`:expired`, `:malformed`, `:invalid`) |
+| `[:kiln_cms, :api, :invalid_bearer]` | A `Bearer` token that does not verify reached `/api/*` or `/gql`, or a `token` or bearer `authorization` connect param that does not verify reached `/ws/gql`, or an `api_key` connect param that is not a `kiln_` key reached `/ws/bridge` (#2161, #2634, #2632, #2870). Emitted whether or not it is refused (`KILN_API_REJECT_INVALID_BEARER`) | `count` (always `1`) | `enforced` (refused or not), `surface` (`:json_api`, `:graphql`, `:media`, `:bridge`, `:other`; `/ws/gql` is `:graphql`), `read?` (always `true` for `/ws/gql` and `/ws/bridge`), `reason` (`:expired`, `:malformed`, `:invalid`) |
 | `[:kiln_cms, :api, :second_factor_required]` | A verified user JWT on `/api/*`, `/gql` or `/api/feed` was refused `403` because the site requires a second factor of its account and the deadline has passed (#2247). Not emitted for `/ws/gql` or `/ws/collab` refusals | `count` (always `1`) | `surface` (`:json_api`, `:graphql`, `:feed`, `:other`) |
 
 A steady `second_factor_required` rate after a site turns on a requirement is
@@ -766,7 +775,10 @@ scrape as is, and one invalid name makes Prometheus reject the whole scrape.
   for sizing. Gate on whether a series exists, not on `increase()`: a series is
   created by its first event and the first scrape already reads `1`, so
   `increase()` misses the first event of every label set after each restart.
-  `enforced="true"` counts the `401`s (and `/ws/gql` refusals) actually served.
+  `enforced="true"` counts the `401`s (and `/ws/gql` and `/ws/bridge` refusals)
+  actually served. A `surface="bridge"` series can include a valid user JWT
+  pasted into a bridge `api_key`, which that socket never accepts: the fix is
+  to give the bridge a preview token or an API key, not to keep the flag.
   `enforced="false"` comes only from an instance that set the variable to
   `false`, so it is zero by construction everywhere else. The counter lives in
   the node's memory and starts again from zero on every deploy or restart.

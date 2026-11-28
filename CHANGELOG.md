@@ -88,6 +88,9 @@ else.
 - **Breached passwords: an account that administers several sites is held to the strictest policy among them whenever its password is set, on any site's host, so a site's Off no longer stops the lookup (or a Block refusal) for someone who also administers a site that checks (#2408).**
   A platform admin answers to every site, the operator default standing in for a site with no saved policy. No migration.
   ([#3434](https://github.com/The-Verscienta/kiln_cms/pull/3434) · [long form](docs/changelog/unreleased.md#breached-password-strictest-admin-sites))
+- **The visual-editing bridge socket `/ws/bridge` refuses an `api_key` that does not authenticate instead of connecting it as anonymous (#2870): a dead `kiln_` key always, any other value unless `KILN_API_REJECT_INVALID_BEARER=false`.**
+  A page whose `data-kiln-api-key` is revoked or expired loses live push even on published documents; `bridge.js` logs one console warning when it gives up. No migration.
+  ([long form](docs/changelog/unreleased.md#bridge-socket-refuses-bad-api-key))
 
 ### Added
 
