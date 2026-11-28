@@ -138,6 +138,10 @@ else.
   Platform admins only; the URL is SSRF-checked on save and on every request, and masked as a credential. Expand-only migration; before rolling back, drain `KilnCMS.Backups.PingWorker` jobs.
   ([#3517](https://github.com/The-Verscienta/kiln_cms/pull/3517) · [long form](docs/changelog/unreleased.md#backup-schedule-ping-url))
 
+- **Human verification: Cloudflare's Turnstile test keys now pass on a development machine (`test_keys: true` in `config/dev.exs`, honored only by a `:dev` or `:test` build with the built-in Turnstile and both test keys) (#2499).**
+  A release ignores the setting and warns at boot. No migration.
+  ([long form](docs/changelog/unreleased.md#challenge-dev-test-keys))
+
 ### Changed
 
 - **Bot budgets: SeznamBot, MojeekBot and Storebot-Google count as search engines, checked by DNS; GoogleOther, AdsBot-Google, Naver's Yeti, Qwantbot, Sogou and a browser-shaped `(compatible; …bot)` crawler count as other bots, and Google-CloudVertexBot as an AI crawler (#2468).**
@@ -167,6 +171,10 @@ else.
 - **Backups: the lock's step is a `KnownAtom`, so a step a later release adds no longer breaks reads of the lock after a rollback; this release's step job waits for a node that knows it, then cancels, and the strip shows "Working" (prep for #2225).**
   No migration; rolling the pin back is safe.
   ([#3524](https://github.com/The-Verscienta/kiln_cms/pull/3524) · [long form](docs/changelog/unreleased.md#backup-lock-step-known-atom))
+
+- **Human verification: when the provider's script cannot load, the widget also says "If you use a content blocker, allow …" with the provider's hosts; a widget's own error does not (#2499).**
+  Not in the form schema or the API's widget metadata. No migration.
+  ([long form](docs/changelog/unreleased.md#challenge-blocker-hint))
 
 ### Fixed
 

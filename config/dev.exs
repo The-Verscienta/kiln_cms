@@ -161,3 +161,10 @@ config :kiln_cms, KilnCMS.CrawlerVerification.Ranges, enabled: false
 # cursors as JSON, which the untyped key of a reference or media field sort
 # (`CustomFieldQuery.Relations.sort_key/2`) cannot be. Production derives its own from SECRET_KEY_BASE (runtime/prod/web.exs).
 config :ash, keyset_signing_secret: "CYLlq6SFnnSlwx0b1/bgkUf+VFp/lhVFjx1QJsghCXU"
+
+# Cloudflare's published Turnstile test keys work on a development machine
+# (#2499): with CHALLENGE_PROVIDER=turnstile, CHALLENGE_SITE_KEY and
+# CHALLENGE_SECRET_KEY set to the test keys, a pass solved on `example.com`
+# with no action is accepted. Honored only by a :dev or :test build and only
+# with both test keys (`KilnCMS.Challenge`); a release ignores it and warns.
+config :kiln_cms, KilnCMS.Challenge, test_keys: true

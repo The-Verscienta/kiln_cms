@@ -296,6 +296,11 @@ config :kiln_cms, KilnCMS.Challenge,
 The window for `account_threshold` is the account sign-in budget's window (15
 minutes), not `ip_window`.
 
+One more key belongs in `config/dev.exs` only, where Kiln already sets it:
+`test_keys: true` lets Cloudflare's test keys pass on a development machine
+(see [Trying it on a development machine](#trying-it-on-a-development-machine)).
+A release ignores it and warns at boot.
+
 ## When the provider is down
 
 A token the provider **refused** never gets through. A token the provider
@@ -495,9 +500,12 @@ visitor clicks submit before the check has finished depends on the widget:
 If the widget cannot load (a script blocker, a network that blocks the
 provider), the line reads "The human-verification check
 could not load." and under it: "If the check doesn't load, you can still
-send this form — it will be reviewed before it's acted on." Without
-JavaScript the form shows "This check needs JavaScript." and the same
-sentence.
+send this form — it will be reviewed before it's acted on." When it was the
+provider's script that never loaded, a third line names the hosts to allow:
+"If you use a content blocker, allow challenges.cloudflare.com." (reCAPTCHA
+names its two hosts). An error from the widget itself shows the first two
+lines only. Without JavaScript the form shows "This check needs JavaScript."
+and the same sentence.
 
 The provider's script loads only when the widget scrolls into view, so a
 visitor who never reaches the form never contacts the provider.
@@ -661,7 +669,8 @@ is not fully configured, has the same effect on forms.
 | No widget ever appears, and the boot log says "Human verification is configured (CHALLENGE_PROVIDER="hcaptcha") but names no installed provider (installed: turnstile, recaptcha); no challenge will be required until it is fixed." | No installed provider has that id: a typo, or a plugin that is not installed or not registered in `:plugins`. The line lists the ids that are installed. `mix kiln.plugins.doctor` says the same before you deploy. |
 | No widget ever appears, and the boot log says "... but names a provider that does not meet the provider contract: ..." | A plugin's provider failed Kiln's check, for example a script URL its own policy sources do not cover. The rest of the line names each problem. Fix or update the plugin; `mix kiln.plugins.doctor` lists the same problems. |
 | The boot log says "A human-verification provider posts its token as ..., which the request log does not filter: add it to config :phoenix, :filter_parameters." | An installed plugin's provider posts its token under its own field name. Error reports already scrub it; add it to the request log's filter as [Privacy](#privacy) shows. |
-| The widget says "The human-verification check could not load." | The browser could not load the provider's script: an ad or script blocker, a network that blocks the provider (`challenges.cloudflare.com`, or `www.recaptcha.net` and `www.gstatic.com`), or this host missing from the provider's key. With reCAPTCHA, also a site key Google does not accept; its own widget says so (see the next row). |
+| The widget says "The human-verification check could not load." and, under it, "If you use a content blocker, allow challenges.cloudflare.com." (with reCAPTCHA, "allow www.recaptcha.net, www.gstatic.com.") | The provider's script did not load or never became ready: an ad or script blocker, or a network that blocks the provider. A blocker that swaps in an empty stand-in script gets the same line. Allowing the named hosts in the blocker, or on the network, fixes it. |
+| The widget says "The human-verification check could not load." with no line about a content blocker | The script loaded, but the widget itself reported an error or refused to draw: this host missing from the provider's key, or a blocker that stops only the provider's frame, not its script. With reCAPTCHA, also a site key Google does not accept; its own widget says so (see the next row). |
 | reCAPTCHA's widget shows "ERROR for site owner:" and a reason, such as "Invalid site key" | Google refused the site key on this host: a wrong `CHALLENGE_SITE_KEY`, a key that is not a v2 checkbox key, a host missing from the key's domains, or Google's published test site key, which no longer renders (see [Trying it on a development machine](#trying-it-on-a-development-machine)). |
 | Every solved check is refused with "didn't pass" | Kiln refused the hostname the provider reported. Sign-in pages served on a host Kiln does not know as one of its own (behind a proxy that rewrites the host) need it in `CHALLENGE_HOSTNAMES`. A plugin's provider that reports no hostname at all has every token refused. |
 | With reCAPTCHA, every solved check is refused with "didn't pass", and no log line mentions the secret | First check `CHALLENGE_SECRET_KEY`. Google answers a wrong secret with the same code as a bad token (`invalid-input-response`), so Kiln refuses every token instead of logging "could not use its secret key"; nobody is let through. The other causes: a token from a v3 key (its answer carries a score, which Kiln refuses), or the hostname as in the row above. `kiln_cms.challenge.verify.stop.count` shows `result="invalid"` for the first two and `hostname_mismatch` for the third. |
@@ -672,19 +681,58 @@ is not fully configured, has the same effect on forms.
 ### Trying it on a development machine
 
 Cloudflare publishes test keys that work on any host, including `localhost`.
-They are useful for the refusal paths but **cannot produce a passing check in
-Kiln**: Cloudflare's test answers report the hostname `example.com` and no
-action, and Kiln refuses a token whose action is not the one the widget was
-drawn for. To see a check pass end to end, use a real widget on a staging host.
+A development build accepts their passes, so you can watch a check pass end
+to end without a Cloudflare account:
+
+1. Set the test keys in your shell, then start the server:
+
+   ```sh
+   export CHALLENGE_PROVIDER=turnstile
+   export CHALLENGE_SITE_KEY=1x00000000000000000000AA
+   export CHALLENGE_SECRET_KEY=1x0000000000000000000000000000000AA
+   mix phx.server
+   ```
+
+   The variables are read in development (and skipped by the test suite).
+2. Open `/sign-in` and sign in with a wrong password four times with the
+   same email address. The fourth attempt asks for the check, and the widget
+   appears.
+3. Sign in with the right password. The sign-in goes through, and the log
+   says once: "Human verification is using Cloudflare's test keys; hostnames
+   and actions are not checked against this deployment."
 
 | Site key | Secret key | What you see |
 |---|---|---|
-| `1x00000000000000000000AA` (passes) | `2x0000000000000000000000000000000AA` | "The human-verification check didn't pass." (Cloudflare refuses the token) |
+| `1x00000000000000000000AA` (passes) | `1x0000000000000000000000000000000AA` (passes) | The check passes, on sign-in, registration and forms alike. |
+| `1x00000000000000000000AA` | `2x0000000000000000000000000000000AA` | "The human-verification check didn't pass." (Cloudflare refuses the token) |
 | `1x00000000000000000000AA` | `3x0000000000000000000000000000000AA` | "didn't pass" (Cloudflare reports the token already spent) |
 | `2x00000000000000000000AB` (always blocks) | any | The widget fails and produces no token. Submitting gives "Complete the human-verification check below, then sign in again." |
 
-Set them in your shell before `mix phx.server`; the variables are read in
-development (and skipped by the test suite).
+Cloudflare's test answers report the hostname `example.com` and no action,
+which a real deployment refuses: the host is not one it serves, and
+Turnstile's answers must name the action the widget was drawn for. The line
+`config :kiln_cms, KilnCMS.Challenge, test_keys: true` in `config/dev.exs`
+relaxes those two checks, and only when all five of these hold:
+
+- `test_keys` is exactly `true`;
+- the build is a `:dev` or `:test` one;
+- the provider is the built-in Turnstile (not reCAPTCHA, not a plugin's);
+- the site key is one of Cloudflare's test site keys;
+- the secret is one of Cloudflare's test secrets.
+
+Then the hostname must be `example.com` instead of one of this deployment's
+hosts, and an answer without an action is accepted. An answer that names a
+different action is still refused, and the always-fails and already-spent
+test secrets still refuse. Because those two checks are relaxed, a pass with
+the test keys says nothing about your hostnames: to test those, use a real
+widget on a staging host.
+
+A release (`MIX_ENV=prod`) ignores `test_keys` and treats the test keys like
+any other token not solved on this deployment. If the setting reaches one, for
+example through a copied config or an overlay's, the boot log says
+"`test_keys` is set for KilnCMS.Challenge, but this is not a development
+build, so it is ignored: Cloudflare's test keys are refused like any other
+token that was not solved on this deployment. Remove the setting."
 
 Google publishes reCAPTCHA test keys too, but only the secret is still
 useful. As of November 2026, the test **site key**

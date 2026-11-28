@@ -90,6 +90,13 @@ carries the reasoning.
 
 ## Added
 
+<a id="challenge-dev-test-keys"></a>
+
+- **Cloudflare's Turnstile test keys pass on a development machine (#2499).** Cloudflare's test answers report the hostname `example.com` and no action, so Kiln refused every one of them and a check could not be seen passing without a real widget on a staging host. `config/dev.exs` now sets `config :kiln_cms, KilnCMS.Challenge, test_keys: true`, and with `CHALLENGE_PROVIDER=turnstile`, `CHALLENGE_SITE_KEY=1x00000000000000000000AA` and `CHALLENGE_SECRET_KEY=1x0000000000000000000000000000000AA` a check passes on sign-in, registration and forms. The guide is [Trying it on a development machine](../human-verification.md#trying-it-on-a-development-machine).
+  - **Only when all five hold.** `test_keys` is exactly `true`; the build is `:dev` or `:test` (`config :kiln_cms, :compile_env`, an allowlist, so a build that never recorded it is strict); the provider is the built-in Turnstile; the site key is one of Cloudflare's test site keys (`KilnCMS.Challenge.Providers.Turnstile.test_site_key?/1`); and the secret is one of its test secrets (`test_secret?/1`). Any one failing leaves verification as strict as in production.
+  - **What is relaxed.** The hostname must be `example.com` instead of one of this deployment's hosts, and Turnstile accepts an answer without an action. An answer naming a different action is still refused, and the always-fails and already-spent test secrets still refuse. The first such verification on a node logs "Human verification is using Cloudflare's test keys; hostnames and actions are not checked against this deployment."
+  - **For operators.** A release ignores the setting. If it is present on a build that is not `:dev` or `:test` (a copied config, an overlay), the boot log warns: "`test_keys` is set for KilnCMS.Challenge, but this is not a development build, so it is ignored: Cloudflare's test keys are refused like any other token that was not solved on this deployment. Remove the setting." No migration; rolling the pin back is safe.
+
 <a id="breached-password-sign-in-check"></a>
 
 - **A site can check its administrators' passwords against known breaches when they sign in (#2407).** The breached-password check used to run only when a password was set, so a breached password set before the check shipped was never noticed. **Sign-in & access → Password policy** (`/editor/password-policy`) now has a checkbox, **Also check administrators' passwords when they sign in**, off by default. Saving it requires the site's admin role.
@@ -208,6 +215,12 @@ carries the reasoning.
   - **Upgrade.** The `add_backup_schedule_ping` migration adds five nullable columns, which an older release ignores. Before rolling back, let the `webhooks` queue drain of `KilnCMS.Backups.PingWorker` jobs; after rolling back no pings are sent, so the checks alert. An older release's staging scrub doesn't clear `ping_url`. See [Rolling back past backup schedule pings](../releasing.md#rolling-back-past-backup-schedule-pings).
 
 ## Changed
+
+<a id="challenge-blocker-hint"></a>
+
+- **When a content blocker stops the human-verification script, the widget names the hosts to allow (#2499).** Under "The human-verification check could not load." and the fallback line, sign-in, registration and form widgets now add "If you use a content blocker, allow challenges.cloudflare.com." (reCAPTCHA: "www.recaptcha.net, www.gstatic.com"; a plugin's provider: the hosts of its `script_src` and `frame_src`). Translated into Spanish and French.
+  - **When it shows.** Only when the provider's script failed to load, never became ready, or loaded without its global, which is what a blocker's stand-in script looks like. A widget's own error (its error callback, or a throw while drawing) shows the fallback without it, so a blocker that stops only the provider's frame gets no hint. A script that turns up after the readiness timeout hides the hint with the fallback. The `<noscript>` line has no hint: without JavaScript there is no script to block.
+  - **For developers.** `KilnCMS.Challenge.Descriptor` and the map `KilnCMS.Challenge.widget/2` returns gain `blocker_hosts` (downcased, each once). `headless_widget/1` leaves it out, so the form schema and the API's widget metadata are unchanged. The hosts are part of the descriptor's fingerprint, so a delivered page with a form widget gets a new ETag once after the upgrade. No migration; rolling the pin back is safe.
 
 <a id="bot-classes-regional-engines"></a>
 

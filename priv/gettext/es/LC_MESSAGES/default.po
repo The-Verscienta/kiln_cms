@@ -12592,6 +12592,11 @@ msgstr "Si copias tú mismo las copias de seguridad fuera de este servidor, copi
 msgid "If you didn't ask for this, ignore this email. The address is not subscribed and won't receive anything unless the link above is clicked."
 msgstr "Si no lo has pedido, ignora este correo. La dirección no está suscrita y no recibirá nada a menos que alguien haga clic en el enlace de arriba."
 
+#: lib/kiln_cms_web/components/challenge_components.ex
+#, elixir-autogen, elixir-format
+msgid "If you use a content blocker, allow %{hosts}."
+msgstr "Si usas un bloqueador de contenido, permite %{hosts}."
+
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
 msgid "If … then …"

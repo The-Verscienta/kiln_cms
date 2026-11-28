@@ -18,6 +18,7 @@ function fakeWidget(data) {
     "challenge-widget": {},
     "challenge-status": {textContent: ""},
     "challenge-fallback": {hidden: true},
+    "challenge-blocker-hint": {hidden: true},
   }
   return {
     parts,
@@ -103,6 +104,7 @@ test("a script that cannot load shows the fallback and no token", async () => {
   await tick()
 
   assert.equal(parts["challenge-fallback"].hidden, false)
+  assert.equal(parts["challenge-blocker-hint"].hidden, false, "a blocked script names its hosts")
   assert.equal(parts["challenge-status"].textContent, "Could not load")
   assert.equal(parts["challenge-token"].value, "")
 
@@ -123,6 +125,54 @@ test("a widget error clears the token and shows the fallback", async () => {
   options.callback("t")
   assert.equal(options["error-callback"](), true)
   assert.equal(parts["challenge-token"].value, "")
+  assert.equal(parts["challenge-fallback"].hidden, false)
+  assert.equal(parts["challenge-blocker-hint"].hidden, true, "the provider's error is not a blocker")
+})
+
+test("a widget that throws while drawing shows the fallback, not the blocker hint", async () => {
+  // reCAPTCHA throws from render() for a placeholder that is not empty: the
+  // script loaded, so this is the provider's error, not a blocker's.
+  const win = {
+    g3a: {
+      render() {
+        throw new Error("reCAPTCHA placeholder element must be empty")
+      },
+    },
+  }
+  const {el, parts} = fakeWidget({global: "g3a"})
+
+  mountChallenge(el, {win, doc: fakeDocument()})
+  await tick()
+
+  assert.equal(parts["challenge-fallback"].hidden, false)
+  assert.equal(parts["challenge-blocker-hint"].hidden, true, "a widget's own error is not a blocker")
+  assert.equal(parts["challenge-status"].textContent, "Could not load")
+  assert.equal(parts["challenge-token"].value, "")
+})
+
+test("a script that loads without its global names the hosts too", async () => {
+  const win = {}
+  const doc = fakeDocument()
+  const {el, parts} = fakeWidget({scriptUrl: "https://challenge.test/no-global.js", global: "gx"})
+
+  mountChallenge(el, {win, doc})
+  doc.scripts[0].onload()
+  await tick()
+
+  assert.equal(parts["challenge-fallback"].hidden, false)
+  assert.equal(parts["challenge-blocker-hint"].hidden, false)
+})
+
+test("markup without the hint line still fails cleanly", async () => {
+  const win = {}
+  const doc = fakeDocument()
+  const {el, parts} = fakeWidget({scriptUrl: "https://challenge.test/no-hint.js", global: "gy"})
+  delete parts["challenge-blocker-hint"]
+
+  mountChallenge(el, {win, doc})
+  doc.scripts[0].onerror()
+  await tick()
+
   assert.equal(parts["challenge-fallback"].hidden, false)
 })
 
@@ -537,6 +587,7 @@ test("reCAPTCHA: a readiness timeout shows the fallback and never loads the scri
   await tick()
 
   assert.equal(parts["challenge-fallback"].hidden, false)
+  assert.equal(parts["challenge-blocker-hint"].hidden, false, "a script never ready names its hosts")
   assert.equal(parts["challenge-status"].textContent, "Could not load")
 
   const later = fakeWidget(recaptchaData(url))
@@ -604,6 +655,7 @@ test("reCAPTCHA: ready after the timeout after all, the failed widgets draw and 
 
   assert.equal(api.calls.render.length, 1, "the widget that gave up draws")
   assert.equal(first.parts["challenge-fallback"].hidden, true)
+  assert.equal(first.parts["challenge-blocker-hint"].hidden, true, "the hint gives way too")
   assert.equal(first.parts["challenge-status"].textContent, "", "the error is cleared")
 
   const later = fakeWidget(recaptchaData(url))
