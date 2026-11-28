@@ -81,7 +81,10 @@ Give it a **preview token**. Don't give it an API key.
   But it is a standing credential that sees **every** draft until someone
   revokes it, and in the browser anyone can read it from the page source. Use
   it only where no server can mint tokens, such as a static edit-mode build,
-  and never in the public site.
+  and never in the public site. Once the key is revoked or expires, the bridge
+  stops working altogether, published documents included: its next live-socket
+  connect is refused and `fetchPreview` gets `401` (#2870). Replace the key, or remove
+  `data-kiln-api-key` to read published content only.
 
 When both are configured, the bridge sends only the token.
 
@@ -137,9 +140,21 @@ Two refresh patterns, and most front ends use both:
 `setPreviewToken` does not interrupt an open socket. The socket keeps its old
 token until the server closes it at that token's expiry, then reconnects with
 the new one. A socket that is already down (refused, or backing off after
-refusals) reconnects immediately. If refusals continue for about two and a
-half minutes, the bridge stops retrying until it is given a new token or
-`connect` is called again, so an abandoned tab does not retry forever.
+refusals) reconnects immediately. If refusals continue through eight retries
+(about two minutes of backoff, from 1 second doubling up to 30), the bridge
+stops retrying until it is given a new token or `connect` is called again, so
+an abandoned tab does not retry forever. When it stops it logs one warning to
+the browser console:
+
+```text
+KilnBridge: the live preview connection kept being refused or failing; giving up. Check the API key or preview token (or whether the CMS was briefly unavailable), then call connect() or setPreviewToken().
+```
+
+It means the socket's credential was refused every time (an expired token, a
+revoked or expired API key), or the CMS could not be reached or could not check
+the credential for that whole time. The credential itself is never printed.
+A refused `kiln_` API key leaves nothing in the CMS's metrics, so this warning
+is the place to look when live updates stop.
 
 ### 2. Render the annotated preview in edit mode
 
@@ -223,11 +238,27 @@ elements, where there's no text to encode), annotate elements yourself from the
   `404` with code `invalid_preview`. A presented token is the only credential
   consulted. (The public fired artifact still omits `custom_fields`.)
 - **Live push:** `WS /ws/bridge?type=&id=&preview_token=` (or `&api_key=`) →
-  JSON frames `{event: "update", type, id, title, excerpt}`. Connect is refused
-  when a token does not name this `type`/`id` on this host's site, or has
-  expired, and when a key's actor (or an anonymous caller) can't read the
-  document. The server closes the connection when its periodic re-check
-  refuses, including when a token expires.
+  JSON frames `{event: "update", type, id, title, excerpt}`. A refused connect
+  is a `403` at the handshake. The connect is refused:
+  - when a `preview_token` does not name this `type`/`id` on this host's site,
+    has expired, or is not a string (`preview_token[]=…`). A present
+    `preview_token` is the only credential consulted; the server never falls
+    back to `api_key` or to anonymous;
+  - when an `api_key` beginning `kiln_` does not authenticate: unknown,
+    revoked, expired, owned by an erased account, scoped beyond what this
+    release knows, or not checkable at that moment (a brief database error).
+    This is always refused, as the same key is a `401` over HTTP (#2870);
+  - when an `api_key` is anything else (a JWT, which this socket never
+    accepts, garbage, an empty string, `api_key[]=…`), unless the operator set
+    `KILN_API_REJECT_INVALID_BEARER=false`, under which it connects as
+    anonymous. Each such connect is counted on
+    `[:kiln_cms, :api, :invalid_bearer]` with `surface: :bridge`, refused or
+    not ([observability.md](observability.md#refused-api-credentials));
+  - when the key's owner (or, with no `api_key` at all, the anonymous caller)
+    can't read the document. Anonymous sees published documents only.
+
+  The server closes the connection when its periodic re-check refuses,
+  including when a token expires.
 - **Deep-link:** `/editor/site/:type/:slug?focus=<block_id>` (in-context editor,
   block-level). Locale variants share a slug, so the bridge also passes
   `locale=` from the stega payload (#1104), and so do the content editor's own

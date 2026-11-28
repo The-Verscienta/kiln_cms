@@ -29,6 +29,14 @@ defmodule KilnCMS.Backups.Run.Changes.AfterOutcome do
   terminal write. What makes the reports themselves idempotent is the mail
   job's own uniqueness and the collapsing bell row (`ReportWorker`).
 
+  The same outbox carries a scheduled run's dead-man's-switch pings
+  (#2229, part B): `Run.Changes.EnqueuePings`, after this change on
+  `:finish`, `:fail`, `:note_resume_refused` and `:cancel_resume`, inserts
+  one `KilnCMS.Backups.PingWorker` job per schedule the run served, in one
+  `Oban.insert_all/1` inside the same transaction, plain and not `unique`
+  for the same reason. A ping is not delayed as a failed run's report is:
+  a check alerts on `/fail` at once.
+
   A failed run's job is scheduled #{60} seconds out: the record that adds an
   interrupted run's log and destinations (`:record_interrupted`) usually
   lands in that time, and the report reads the run when it runs.

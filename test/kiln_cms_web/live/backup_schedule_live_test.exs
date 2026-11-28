@@ -2170,4 +2170,185 @@ defmodule KilnCMSWeb.BackupScheduleLiveTest do
       refute has_element?(lv, "#schedule-status-pending")
     end
   end
+
+  describe "the ping URL (#2229)" do
+    @ping "https://hc-ping.example.com/0b8e5c4a-secret-token"
+
+    defp ping!(schedule, attrs) do
+      Backups.record_backup_schedule_ping!(
+        schedule,
+        Map.merge(%{run_finished_at: DateTime.utc_now()}, attrs),
+        actor: Backups.system()
+      )
+    end
+
+    test "a new schedule saves one; the page shows it masked only", %{conn: conn} do
+      lv = mount(conn, platform_admin())
+      lv |> element("#schedule-new") |> render_click()
+
+      assert has_element?(lv, "#schedule-ping", "healthchecks.io")
+      assert has_element?(lv, "#schedule-ping", "Manual backups don't ping")
+      assert has_element?(lv, "#schedule-ping-cron-hint", "BACKUP_PING_URL")
+      refute has_element?(lv, "#schedule-ping-current")
+
+      lv
+      |> form("#schedule-form", schedule: form_params(%{"ping_url" => @ping}))
+      |> render_submit()
+
+      settle(lv)
+      assert [s] = all_schedules()
+      assert s.ping_url == @ping
+
+      html = render(lv)
+      refute html =~ "secret-token"
+
+      assert has_element?(
+               lv,
+               "#backup-schedule-#{s.id} [data-role=ping-url]",
+               "https://hc-ping.example.com/…/oken"
+             )
+
+      assert has_element?(
+               lv,
+               "#backup-schedule-#{s.id} [data-role=last-ping]",
+               "No ping sent yet"
+             )
+    end
+
+    test "the edit form never holds the stored URL, and a blank input keeps it", %{conn: conn} do
+      admin = platform_admin()
+      s = schedule!(%{ping_url: @ping}, admin)
+      lv = mount(conn, admin)
+
+      html = lv |> element("#backup-schedule-#{s.id} [data-role=edit]") |> render_click()
+
+      refute html =~ "secret-token"
+      assert has_element?(lv, "#schedule-form input[name='schedule[ping_url]'][value='']")
+      assert has_element?(lv, "#schedule-ping-current", "https://hc-ping.example.com/…/oken")
+
+      lv
+      |> form("#schedule-form",
+        schedule: form_params(%{"interval" => "weekly", "ping_url" => ""})
+      )
+      |> render_change()
+
+      refute render(lv) =~ "secret-token"
+
+      lv
+      |> form("#schedule-form",
+        schedule: form_params(%{"interval" => "weekly", "ping_url" => ""})
+      )
+      |> render_submit()
+
+      settle(lv)
+      assert %{interval: :weekly, ping_url: @ping} = stored(s)
+    end
+
+    test "a typed URL replaces it, and Remove clears it", %{conn: conn} do
+      admin = platform_admin()
+      s = schedule!(%{ping_url: @ping}, admin)
+      lv = mount(conn, admin)
+
+      lv |> element("#backup-schedule-#{s.id} [data-role=edit]") |> render_click()
+
+      lv
+      |> form("#schedule-form", schedule: form_params(%{"ping_url" => @ping <> "-new"}))
+      |> render_submit()
+
+      settle(lv)
+      assert stored(s).ping_url == @ping <> "-new"
+
+      lv |> element("#backup-schedule-#{s.id} [data-role=edit]") |> render_click()
+
+      lv
+      |> form("#schedule-form", schedule: form_params(%{"remove_ping_url" => "true"}))
+      |> render_submit()
+
+      settle(lv)
+      assert stored(s).ping_url == nil
+      refute has_element?(lv, "#backup-schedule-#{s.id} [data-role=ping]")
+    end
+
+    test "a refused URL is an error under the field, echoing only what was typed",
+         %{conn: conn} do
+      admin = platform_admin()
+      s = schedule!(%{ping_url: @ping}, admin)
+      lv = mount(conn, admin)
+
+      lv |> element("#backup-schedule-#{s.id} [data-role=edit]") |> render_click()
+
+      html =
+        lv
+        |> form("#schedule-form", schedule: form_params(%{"ping_url" => "http://10.0.0.5/x"}))
+        |> render_submit()
+
+      assert html =~ "must not target private or link-local addresses"
+      refute html =~ "secret-token"
+      assert stored(s).ping_url == @ping
+    end
+
+    test "a save refused because the schedule changed shows no URL", %{conn: conn} do
+      admin = platform_admin()
+      s = schedule!(%{ping_url: @ping}, admin)
+      lv = mount(conn, admin)
+
+      lv |> element("#backup-schedule-#{s.id} [data-role=edit]") |> render_click()
+      Backups.update_backup_schedule!(s, %{keep_count: 4}, actor: platform_admin())
+
+      html =
+        lv
+        |> form("#schedule-form",
+          schedule: form_params(%{"ping_url" => "https://typed.example.com/typed-token"})
+        )
+        |> render_submit()
+
+      assert html =~ "This schedule changed since you opened it"
+      assert has_element?(lv, "#schedule-refused-values")
+      refute has_element?(lv, "#schedule-refused-values", "typed-token")
+      refute has_element?(lv, "#schedule-refused-values", "hc-ping")
+      refute has_element?(lv, "#schedule-refused-values tr[data-field=ping_url]")
+      refute html =~ "secret-token"
+      assert stored(s).ping_url == @ping
+    end
+
+    test "the card says how the last ping went", %{conn: conn} do
+      admin = platform_admin()
+      ok = schedule!(%{ping_url: @ping}, admin)
+      failing = schedule!(%{ping_url: @ping, interval: :weekly}, admin)
+      fail_kind = schedule!(%{ping_url: @ping, interval: :monthly}, admin)
+
+      ping!(ok, %{last_ping_at: ~U[2026-11-28 03:05:00.000000Z], last_ping_kind: :success})
+      ping!(failing, %{last_ping_error: "answered HTTP 404"})
+      ping!(fail_kind, %{last_ping_at: ~U[2026-11-28 03:05:00.000000Z], last_ping_kind: :fail})
+
+      lv = mount(conn, admin)
+
+      assert has_element?(
+               lv,
+               "#backup-schedule-#{ok.id} [data-role=last-ping]",
+               "Last ping: success at 2026-11-28 03:05 UTC"
+             )
+
+      assert has_element?(
+               lv,
+               "#backup-schedule-#{fail_kind.id} [data-role=last-ping]",
+               "Last ping: fail at 2026-11-28 03:05 UTC"
+             )
+
+      assert has_element?(
+               lv,
+               "#backup-schedule-#{failing.id} [data-role=ping-error]",
+               "answered HTTP 404"
+             )
+
+      assert has_element?(
+               lv,
+               "#backup-schedule-#{failing.id} [data-role=last-ping]",
+               "No ping has got through yet"
+             )
+
+      refute has_element?(lv, "#backup-schedule-#{ok.id} [data-role=ping-error]")
+      refute render(lv) =~ "secret-token"
+    end
+  end
 end

@@ -429,11 +429,22 @@ defmodule KilnCMS.Staging.Scrub do
   # In-app backup schedules (part of #2219) are paused, not deleted: a clone
   # must not run production's schedule against the staging host's backup
   # directory, but whoever runs staging can see them and resume one.
+  #
+  # Every schedule's ping URL (#2229) is cleared too, paused or not, with
+  # what it last did: a clone resumed on staging must not ping production's
+  # dead-man's-switch check, which would say production backed up when it
+  # didn't. The count is the paused schedules', as before.
   defp rewrite(:backup_schedules_disabled) do
     {count, _} =
       Repo.update_all(
         from(s in KilnCMS.Backups.Schedule, where: s.enabled == true),
         set: [enabled: false]
+      )
+
+    {_cleared, _} =
+      Repo.update_all(
+        from(s in KilnCMS.Backups.Schedule, where: not is_nil(s.ping_url)),
+        set: [ping_url: nil, last_ping_at: nil, last_ping_kind: nil, last_ping_error: nil]
       )
 
     count

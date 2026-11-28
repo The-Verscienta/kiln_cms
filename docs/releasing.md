@@ -1371,6 +1371,39 @@ mail job `user_id`. One expand-only migration adds `users.notify_on_backup`
   writes either column, and the default fills `notify_on_backup` for
   accounts it creates.
 
+### Rolling back past backup schedule pings
+
+From the release after v1.13.0 (part B of #2229), a backup schedule can
+have a ping URL, and the write that gives a scheduled run its outcome also
+queues one `KilnCMS.Backups.PingWorker` job per schedule, in the same
+transaction
+([Ping an outside check after each scheduled backup](backups.md#ping-an-outside-check-after-each-scheduled-backup)).
+The jobs run on the `webhooks` queue and carry ids, the ping's kind and the
+run's `finished_at`, never the URL. The `add_backup_schedule_ping`
+migration adds five nullable columns to `backup_schedules`: `ping_url`,
+`last_ping_at`, `last_ping_kind`, `last_ping_error` and
+`last_ping_run_finished_at`.
+
+- **During a rolling deploy**, a ping job an old node picks up fails there
+  (it has no such worker) and retries. The worker has five attempts, so a
+  newer node usually takes it: the ping is late, not lost. A scheduled run
+  an old node finishes queues no ping, and the check alerts if the next
+  one is late.
+- **Before rolling back**, let the `webhooks` queue drain of
+  `KilnCMS.Backups.PingWorker` jobs (none in `available`, `scheduled` or
+  `retryable`). The older release fails every one still queued until its
+  fifth attempt discards it, and those pings are never sent, so their
+  checks alert.
+- **After rolling back**, the older release ignores the five columns and
+  sends no pings at all, so every check with a schedule's URL alerts once
+  its period passes. Pause or delete those checks at the service, or point
+  `BACKUP_PING_URL` at one for cron. The URLs stay in the database and
+  apply again after the next upgrade.
+- **The older release's staging scrub doesn't clear `ping_url`.** A
+  staging clone made with it keeps production's ping URLs, and pings
+  production's checks once it runs this release, so scrub it again after
+  rolling forward, or remove the URLs on the clone's **Schedule** tab.
+
 ### Rolling back past platform notices
 
 From the release after v1.13.0 (#2811, #3487), turning off a platform alert

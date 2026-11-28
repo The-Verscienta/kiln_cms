@@ -1,6 +1,7 @@
 # 0087. A socket opened from a sign-in lives no longer than that sign-in
 
-- **Status** — accepted (2026-11-26).
+- **Status** — accepted (2026-11-26); amended 2026-11-28 (a signed-in
+  `/ws/gql` socket re-checks its token row on a timer, #3463).
 - **References** — [#2490](https://github.com/The-Verscienta/kiln_cms/issues/2490)
   (collab and GraphQL sockets survived a per-session sign-out);
   [#2489](https://github.com/The-Verscienta/kiln_cms/issues/2489) and
@@ -8,7 +9,9 @@
   idle timeout and "sign out everyone", which end sessions one at a time);
   [#1823](https://github.com/The-Verscienta/kiln_cms/issues/1823) (an
   account's own *Active sessions*); [#775](https://github.com/The-Verscienta/kiln_cms/issues/775)
-  (the collab channel's periodic re-check).
+  (the collab channel's periodic re-check);
+  [#3463](https://github.com/The-Verscienta/kiln_cms/issues/3463) (amendment:
+  the `/ws/gql` re-check).
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md),
   under Upgrade notes ([long form](../changelog/unreleased.md#session-bound-sockets-upgrade))
   and Security ([long form](../changelog/unreleased.md#session-bound-sockets)).
@@ -61,7 +64,9 @@ it.**
   that the site's `IdleTimeout` would let a page through on
   (`CollabSocket.session_refused?/3`). Every `/ws/gql` document reads the
   bearer's row and is refused with `extensions.code: "unauthenticated"` once
-  it is revoked, expired or gone (`GraphqlLimits.SocketSession`).
+  it is revoked, expired or gone (`GraphqlLimits.SocketSession`), and a
+  signed-in `/ws/gql` socket re-reads the same row on a timer (see the
+  amendment below).
 - **The site's rules follow the credential, not the socket.** A collab token
   is always minted from a browser session on the site, so the connect applies
   the site's idle, binding and watermark rules, and the re-check can expire an
@@ -99,19 +104,53 @@ it.**
   accepted for the one release that has to tolerate old nodes, and removed in
   the next.
 
+## Amendment: `/ws/gql` re-checks its row on a timer (#3463)
+
+As first decided, a `/ws/gql` socket read its row only when it was sent a
+document. A socket that only holds subscriptions sends none, so after a
+revocation whose broadcast never arrived it kept receiving pushes until it
+reconnected, and nothing closed it when its JWT expired.
+
+**A signed-in `/ws/gql` socket now re-reads its bearer's token row by
+primary key every `KilnCMSWeb.SocketReauth.interval_ms/0` (30 seconds, the
+collab room's interval), in its own process, and closes with
+`{:shutdown, :disconnected}`, as the broadcast closes it, once the row is
+gone, is no longer a `"user"` row, or is past its `expires_at`.** The rule is
+`GraphqlLimits.SocketSession.verdict/2`, the one every document already
+applies. The first tick lands at a random point in the second half of the
+interval, so a deploy's reconnect wave does not read all at once and the
+bound stays one interval. Anonymous sockets and refused connects arm no
+timer.
+
+- **Not a check on each push.** AshGraphql resolves a subscription document
+  once for every socket that shares its `context_id` (a hash of arguments,
+  actor and tenant, with no jti), so two sockets of one user share one
+  resolution and a per-push check cannot tell them apart. And it resolves on
+  the node that published the change, so the check would need the cross-node
+  message whose loss it is meant to cover. A timer runs where the socket is,
+  against the Postgres every node shares.
+- **Cost.** One primary-key read of `tokens` per signed-in socket per
+  interval, however busy the site is: about 33 reads a second per 1,000 open
+  sockets at the default.
+- **The read blocks the socket's process.** Under database pressure the
+  socket's pushes queue behind it, as a collab room's do behind its re-check.
+- **Fail-open.** A row that cannot be read keeps the socket and re-arms the
+  timer, as every other session check does on a database blip, with one
+  warning per socket per outage rather than one per tick.
+
 ## What it leaves open
 
 - A collab token minted before the upgrade names no session; it is accepted,
   per account, until it expires (24 hours after the last old node stops).
-- A `/ws/gql` socket that only holds subscriptions sends no documents, so
-  after a revocation whose broadcast never arrived it keeps receiving pushes
-  until it sends one or reconnects.
 - During a rolling deploy, a node on the older release revokes sessions
-  without the socket broadcast.
+  without the socket broadcast, which leaves both sockets to their re-checks;
+  and a `/ws/gql` socket held by a node on the release before #3463 has no
+  re-check until that node drains and the client reconnects to a newer one.
 - A token row that cannot be read fails open on both sockets, as on every
   other door.
 - The collab check costs one primary-key read and a cached policy lookup per
-  re-check (every 30 seconds and every 200th update).
+  re-check (every 30 seconds and every 200th update); the `/ws/gql` re-check
+  one primary-key read per signed-in socket every 30 seconds.
 
 ## When to revisit
 

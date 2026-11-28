@@ -19,6 +19,13 @@
   (`BACKUP_S3_PRIVATE_HOSTS`, `BACKUP_SFTP_PRIVATE_HOSTS`); S3's refusals
   read as before. See
   [ADR 0079](0079-an-sftp-destinations-host-key-is-trusted-once-by-a-platform-admin-and-a-changed-key-fails-the-destination.md).
+  Applied 2026-11-28 to a backup schedule's ping URL (part B of
+  [#2229](https://github.com/The-Verscienta/kiln_cms/issues/2229)): checked
+  on save and checked and pinned on every request through
+  `KilnCMS.SafeFetch`, with no private-host list at all, so an internal
+  check stays on cron's `BACKUP_PING_URL`. See
+  [Backup ping URL](../threat-model.md#backup-ping-url-part-of-2229) in the
+  threat model.
 - **Changelog** — the Unreleased section of
   [CHANGELOG.md](../../CHANGELOG.md): Added
   ([long form](../changelog/v1.11.0.md#s3-backup-destination)).

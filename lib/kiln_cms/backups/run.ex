@@ -87,6 +87,11 @@ defmodule KilnCMS.Backups.Run do
   transaction (`Changes.AfterOutcome`, ADR 0094). A re-send's writes don't:
   a re-send is not a run.
 
+  A scheduled run's `:finish`, `:fail`, and the `:note_resume_refused` or
+  `:cancel_resume` that fails a stale one, also enqueue a ping of each of
+  its schedules' dead-man's-switch URL in the same transaction
+  (`Changes.EnqueuePings`, `KilnCMS.Backups.PingWorker`).
+
   ## A re-send (#2949)
 
   A succeeded run that is partly off-site (or not off-site at all) may be
@@ -116,6 +121,7 @@ defmodule KilnCMS.Backups.Run do
     Cancel,
     CancelResend,
     CancelResume,
+    EnqueuePings,
     MarkFiles,
     Normalize,
     OwnChain,
@@ -297,6 +303,7 @@ defmodule KilnCMS.Backups.Run do
       change set_attribute(:finished_at, &DateTime.utc_now/0)
       change Normalize
       change AfterOutcome
+      change EnqueuePings
     end
 
     update :fail do
@@ -308,6 +315,7 @@ defmodule KilnCMS.Backups.Run do
       change set_attribute(:finished_at, &DateTime.utc_now/0)
       change Normalize
       change AfterOutcome
+      change EnqueuePings
     end
 
     # A backup interrupted from outside its step (#3078) is failed from its
@@ -359,6 +367,7 @@ defmodule KilnCMS.Backups.Run do
       change ResumeRefused
       change Normalize
       change AfterOutcome
+      change EnqueuePings
     end
 
     # Retention marking another run's deleted files `pruned`. Separate from
@@ -431,6 +440,7 @@ defmodule KilnCMS.Backups.Run do
       change CancelResume
       change Normalize
       change AfterOutcome
+      change EnqueuePings
 
       change {KilnCMS.Security.Changes.Record,
               type: :backup_canceled,

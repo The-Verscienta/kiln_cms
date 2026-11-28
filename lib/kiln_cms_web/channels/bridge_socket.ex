@@ -34,9 +34,18 @@ defmodule KilnCMSWeb.BridgeSocket do
       confirms the document exists is a system read (`authorize?: false`),
       the grant being the signature. When `preview_token` is present it is the
       only credential consulted: a bad one refuses the connect rather than
-      falling back to `api_key` or to an anonymous read.
+      falling back to `api_key` or to an anonymous read, and so does one that
+      is not a string (`preview_token[]=…`).
     * **`api_key`** — authenticated to its owning user, whose read policy
-      decides. An invalid key falls back to anonymous.
+      decides. A key that does not authenticate refuses the connect rather
+      than falling back to an anonymous read (#2870), the answer HTTP gives
+      the same key: a `kiln_…` key that is unknown, revoked, expired, owned by
+      an erased account or scoped beyond this release is refused always, as
+      `KilnCMSWeb.Plugs.ApiKeyAuth` refuses it on `/api/*`. Any other value
+      (a JWT, garbage, an empty string, a list) is the stale-bearer case: it
+      emits `[:kiln_cms, :api, :invalid_bearer]` with `surface: :bridge` and is
+      refused unless `KILN_API_REJECT_INVALID_BEARER=false`, under which it
+      connects as anonymous. The key is never logged or kept.
     * **none** — anonymous: published documents only.
 
   ## The connect check runs again, periodically (#775)
@@ -87,6 +96,7 @@ defmodule KilnCMSWeb.BridgeSocket do
   alias KilnCMS.Accounts.SessionEviction
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.PreviewGrant
+  alias KilnCMSWeb.Plugs.ApiKeyAuth
   alias KilnCMSWeb.PreviewLive
   alias KilnCMSWeb.SocketReauth
 
@@ -216,9 +226,20 @@ defmodule KilnCMSWeb.BridgeSocket do
     end
   end
 
-  defp authorize_connect(ct, id, org, params) do
-    actor = authenticate(params["api_key"])
+  # Nor is a `preview_token` that is not a string (`preview_token[]=x` decodes
+  # to a list): it was presented, so it is refused rather than skipped in
+  # favor of the key or an anonymous read.
+  defp authorize_connect(_ct, _id, _org, %{"preview_token" => _not_a_token}), do: :error
 
+  defp authorize_connect(ct, id, org, params) do
+    case authenticate(params) do
+      {:ok, actor} -> read_as(ct, id, actor, org)
+      :anonymous -> read_as(ct, id, nil, org)
+      :refused -> :error
+    end
+  end
+
+  defp read_as(ct, id, actor, org) do
     with :ok <- authorize_read(ct, id, actor, org) do
       {:ok, %{actor: actor, preview_token: nil}}
     end
@@ -233,17 +254,37 @@ defmodule KilnCMSWeb.BridgeSocket do
 
   defp fetch_target(_params, _org), do: :error
 
-  # `nil` actor = anonymous (published-only visibility); a `kiln_…` key resolves
-  # to its owning user. An invalid key falls back to anonymous rather than
-  # erroring — authorize_read then decides based on visibility.
-  defp authenticate("kiln_" <> _ = key) do
+  # `:anonymous` reads with no actor (published-only visibility); a `kiln_…` key
+  # resolves to its owning user. A presented key that does not authenticate is
+  # refused (#2870), not downgraded to anonymous, so a front end holding a dead
+  # key learns it instead of quietly watching only what is public:
+  #
+  #   * a `kiln_…` key that fails is refused always, with no telemetry — the
+  #     HTTP key path (`ApiKeyAuth`'s `authenticate_key/3`) is never flag-gated
+  #     either, and `KILN_API_REJECT_INVALID_BEARER` is the escape hatch for
+  #     stale user JWTs (ADR 0017), not for keys;
+  #   * any other value is that stale-bearer case: counted on the shared event
+  #     and refused unless the flag is off, as `/ws/gql` does (#2634).
+  #
+  # The key itself is never logged, and never leaves this function.
+  defp authenticate(%{"api_key" => "kiln_" <> _ = key}) do
     case Accounts.actor_from_api_key(key) do
-      {:ok, actor} -> actor
-      :error -> nil
+      {:ok, actor} -> {:ok, actor}
+      :error -> :refused
     end
   end
 
-  defp authenticate(_), do: nil
+  defp authenticate(%{"api_key" => value}) do
+    if ApiKeyAuth.note_invalid_bearer(bearer_value(value), :bridge, true),
+      do: :refused,
+      else: :anonymous
+  end
+
+  defp authenticate(_no_key), do: :anonymous
+
+  # `api_key[]=x` decodes to a list: classified as a malformed bearer.
+  defp bearer_value(value) when is_binary(value), do: value
+  defp bearer_value(_not_a_string), do: ""
 
   defp actor_id(%{id: id}), do: id
   defp actor_id(_anonymous), do: nil

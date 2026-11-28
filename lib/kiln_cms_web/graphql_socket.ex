@@ -1,4 +1,28 @@
 defmodule KilnCMSWeb.GraphqlSocket do
+  @moduledoc """
+  The `/ws/gql` transport: GraphQL subscriptions, queries and mutations over
+  a socket, under the same cost limits and the same bearer rules as `/gql`.
+
+  A signed-in socket lives no longer than the bearer JWT it was opened with
+  (#2490). Signing that token out closes it at once through
+  `KilnCMS.Accounts.SessionEviction.session_socket_topic/1`;
+  `KilnCMSWeb.GraphqlLimits.SocketSession` refuses every later document in
+  case that broadcast never arrives; and, because a socket that only holds
+  subscriptions sends no documents, the socket re-reads its token row every
+  `KilnCMSWeb.SocketReauth.interval_ms/0` and closes once the sign-in has
+  ended — revoked, deleted or expired — broadcast or not (#3463).
+
+  The re-check is a timer in the socket's own process rather than a check on
+  each push: AshGraphql resolves a subscription once for every socket sharing
+  its `context_id` (arguments, actor and tenant, no jti), on the node that
+  published the change, so a per-push check could neither tell two sockets
+  of one user apart nor run without the cross-node message whose loss it
+  covers. The read blocks the socket's process, so under database pressure
+  its pushes queue behind it, as a collab room's do behind its re-check. A
+  row that cannot be read keeps the socket open. Anonymous and refused
+  connects arm no timer.
+  """
+
   use Phoenix.Socket
 
   # The pipeline carries the cost limits `/gql` has: complexity, depth, token
@@ -11,6 +35,15 @@ defmodule KilnCMSWeb.GraphqlSocket do
   use Absinthe.Phoenix.Socket,
     schema: KilnCMSWeb.GraphqlSchema,
     pipeline: {KilnCMSWeb.GraphqlLimits, :socket_pipeline}
+
+  # `Phoenix.Socket` injects the transport's `handle_info/2` without marking it
+  # overridable, and its catch-all drops what it does not know. The session
+  # re-check below is handled here; every other message — the "disconnect"
+  # broadcast, drain, channel pushes and exits — must reach `super/2`, or the
+  # socket stops closing, draining and pushing.
+  defoverridable handle_info: 2
+
+  require Logger
 
   alias KilnCMS.Accounts.SessionEviction
   alias KilnCMS.Accounts.TwoFactorRequirement
@@ -99,7 +132,7 @@ defmodule KilnCMSWeb.GraphqlSocket do
   # anonymous (#2634): the same answer `/api/*` and `/gql` give it over HTTP
   # (`KilnCMSWeb.Plugs.ApiKeyAuth`, #2161, #2318), so a client with a broken
   # credential learns it instead of reading public content as if signed in.
-  # It honours the same escape hatch (`KILN_API_REJECT_INVALID_BEARER`) and
+  # It honors the same escape hatch (`KILN_API_REJECT_INVALID_BEARER`) and
   # counts on the same telemetry event.
   #
   # A verified account its site holds for a second factor (#2247) is refused
@@ -145,11 +178,17 @@ defmodule KilnCMSWeb.GraphqlSocket do
   # binding, "sign out everyone" watermark) is applied: `/gql` applies none
   # to a bearer either, and a headless sign-in is bound to no site.
   #
+  # A socket that only holds subscriptions sends no documents, so the
+  # re-check armed here covers it (#3463): see `handle_info/2`.
+  #
   # Reached only once every refusal is behind us — see `close_at/1` on why
   # subscribing here makes the subscription the socket's own, and
-  # `KilnCMSWeb.CollabSocket` on why a refused connect must leave none.
+  # `KilnCMSWeb.CollabSocket` on why a refused connect must leave none. The
+  # re-check timer is armed in the same process for the same reason, so a
+  # refused or anonymous connect arms none and costs no reads.
   defp session_context(user, jti) do
     KilnCMSWeb.Endpoint.subscribe(SessionEviction.session_socket_topic(jti))
+    schedule_recheck(jti, first_recheck_ms(), false)
 
     user
     |> BearerAuth.graphql_context()
@@ -182,6 +221,64 @@ defmodule KilnCMSWeb.GraphqlSocket do
       %Phoenix.Socket.Broadcast{event: "disconnect", topic: nil, payload: %{}},
       min(wait, @max_timer_ms)
     )
+  end
+
+  # --- the periodic session re-check (#3463) ---------------------------------
+  #
+  # Every `KilnCMSWeb.SocketReauth.interval_ms/0` the socket reads its
+  # bearer's token row by primary key and closes, as the "disconnect"
+  # broadcast closes it, once `SocketSession`'s rule says the sign-in has
+  # ended: revoked, deleted or past its `expires_at`. So a revocation no
+  # broadcast reached — lost between nodes, sent by a node on an older
+  # release, or made by a path that broadcasts nothing — and a JWT simply
+  # expiring both end a subscription-only socket within one interval.
+  #
+  # Not per push: AshGraphql resolves a subscription document once for every
+  # socket sharing its `context_id` (a hash of arguments, actor and tenant,
+  # with no jti), so two sockets of one user share a resolution, and it runs
+  # on the node that published the change, which would need the very
+  # cross-node message whose loss this covers. A timer runs where the socket
+  # is, against the Postgres every node shares, and costs one read per
+  # signed-in socket per interval however busy the site is.
+  #
+  # The read blocks this process, so under database pressure the socket's
+  # pushes queue behind it, as a collab room's do behind its re-check. A row
+  # that cannot be read keeps the socket (every session check fails open on a
+  # database blip) and is logged once per outage, not every tick.
+  #
+  # The jti rides in the message because the socket's own state is
+  # `Phoenix.Socket`'s private tuple; a jti authenticates nothing on its own.
+  @recheck :kiln_session_recheck
+
+  @impl true
+  def handle_info({@recheck, jti, warned?}, state) when is_binary(jti) and is_boolean(warned?) do
+    case SocketSession.verdict(jti, warn?: not warned?) do
+      :signed_out ->
+        Logger.info("Closing a /ws/gql socket: its bearer's sign-in has ended")
+        {:stop, {:shutdown, :disconnected}, state}
+
+      :live ->
+        schedule_recheck(jti, KilnCMSWeb.SocketReauth.interval_ms(), false)
+        {:ok, state}
+
+      :unreadable ->
+        schedule_recheck(jti, KilnCMSWeb.SocketReauth.interval_ms(), true)
+        {:ok, state}
+    end
+  end
+
+  def handle_info(message, state), do: super(message, state)
+
+  defp schedule_recheck(jti, wait, warned?),
+    do: Process.send_after(self(), {@recheck, jti, warned?}, wait)
+
+  # The first tick lands somewhere in the second half of the interval, so
+  # sockets opened together (a deploy's reconnect wave) do not all read at
+  # once, and the bound stays one interval.
+  defp first_recheck_ms do
+    interval = KilnCMSWeb.SocketReauth.interval_ms()
+    half = div(interval, 2)
+    half + :rand.uniform(interval - half)
   end
 
   # `nil` is Phoenix's way of saying a socket can never be disconnected, which

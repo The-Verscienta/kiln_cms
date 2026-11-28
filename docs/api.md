@@ -640,8 +640,9 @@ curl -s 'http://localhost:4000/api/json/posts' \
   revoked key is: on JSON:API, GraphQL, `/mcp`, the change feed
   (`GET /api/feed`), `GET /api/graphql/schema.graphql` and
   `POST /api/keys/rotate`. It never falls back to read
-  access, because the new scope may grant less than read. On the bridge
-  socket it connects as anonymous, as any invalid key does. `/editor/api-keys`
+  access, because the new scope may grant less than read. The visual-editing
+  bridge socket (`/ws/bridge`) refuses it at the handshake too, as it refuses
+  any `kiln_` key that does not authenticate (#2870). `/editor/api-keys`
   lists it as *Unrecognized scope (name)*, with the stored name, and status
   *Not accepted*; hovering the status explains that a release that knows the
   scope accepts the key again, so revoke it if that isn't wanted. An erased
@@ -656,6 +657,9 @@ curl -s 'http://localhost:4000/api/json/posts' \
   The GraphQL subscription WebSocket (`/ws/gql`) takes a user JWT only and
   refuses a `kiln_` key
   ([headless-graphql-api.md](headless-graphql-api.md#connecting-with-a-token)).
+  The visual-editing bridge socket (`/ws/bridge`) takes a key as its `api_key`
+  connect param and refuses one that does not authenticate
+  ([visual-editing-bridge.md](visual-editing-bridge.md#the-protocol-for-other-clients)).
 
 ### Reading drafts
 

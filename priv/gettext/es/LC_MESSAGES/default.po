@@ -8129,6 +8129,7 @@ msgstr "Ctrl+Z"
 msgid "Current"
 msgstr "Actual"
 
+#: lib/kiln_cms_web/live/backup_schedule_live.ex
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
 msgid "Current URL:"
@@ -8329,6 +8330,11 @@ msgstr "Días desde la fecha de inicio hasta la fecha de fin."
 #, elixir-autogen, elixir-format
 msgid "Days until a date"
 msgstr "Días hasta una fecha"
+
+#: lib/kiln_cms_web/live/backup_schedule_live.ex
+#, elixir-autogen, elixir-format
+msgid "Dead-man's switch ping URL"
+msgstr "URL de ping de supervisión (dead-man's switch)"
 
 #: lib/kiln_cms_web/controllers/content_html.ex
 #, elixir-autogen, elixir-format
@@ -12538,6 +12544,11 @@ msgstr "Si una cuenta con esa dirección está en pausa tras demasiados intentos
 
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
+msgid "If cron has BACKUP_PING_URL set, cron pings it after its own backups; the app never does."
+msgstr "Si cron tiene BACKUP_PING_URL configurada, cron la llama tras sus propias copias de seguridad; la aplicación nunca lo hace."
+
+#: lib/kiln_cms_web/live/backup_schedule_live.ex
+#, elixir-autogen, elixir-format
 msgid "If host cron prunes this backup directory, its scripts/backup.sh must be from this release: an older copy deletes the backups these settings keep."
 msgstr "Si el cron del host poda este directorio de copias, su scripts/backup.sh debe ser de esta versión: una copia anterior borra las copias que estos ajustes conservan."
 
@@ -13608,6 +13619,21 @@ msgstr "Última buena: %{component}"
 msgid "Last in-app backup off-site"
 msgstr "Última copia de la aplicación fuera del servidor"
 
+#: lib/kiln_cms_web/live/backup_schedule_live.ex
+#, elixir-autogen, elixir-format
+msgid "Last ping didn't get through: %{error}"
+msgstr "El último ping no llegó: %{error}"
+
+#: lib/kiln_cms_web/live/backup_schedule_live.ex
+#, elixir-autogen, elixir-format
+msgid "Last ping: fail at %{when}"
+msgstr "Último ping: fallo a las %{when}"
+
+#: lib/kiln_cms_web/live/backup_schedule_live.ex
+#, elixir-autogen, elixir-format
+msgid "Last ping: success at %{when}"
+msgstr "Último ping: éxito a las %{when}"
+
 #: lib/kiln_cms_web/live/social_live.ex
 #, elixir-autogen, elixir-format
 msgid "Last posted %{when}"
@@ -13779,6 +13805,7 @@ msgstr "Déjalo vacío para usar el valor predeterminado"
 msgid "Leave blank for the default message"
 msgstr "Déjalo vacío para usar el mensaje predeterminado"
 
+#: lib/kiln_cms_web/live/backup_schedule_live.ex
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
 msgid "Leave blank to keep the current URL."
@@ -15914,6 +15941,16 @@ msgstr "Todavía no tiene claves de acceso. Inicie sesión con su contraseña."
 msgid "No photos match “%{query}”."
 msgstr "Ninguna foto coincide con «%{query}»."
 
+#: lib/kiln_cms_web/live/backup_schedule_live.ex
+#, elixir-autogen, elixir-format
+msgid "No ping has got through yet"
+msgstr "Ningún ping ha llegado todavía"
+
+#: lib/kiln_cms_web/live/backup_schedule_live.ex
+#, elixir-autogen, elixir-format
+msgid "No ping sent yet"
+msgstr "Aún no se ha enviado ningún ping"
+
 #: lib/kiln_cms_web/live/membership_live.ex
 #, elixir-autogen, elixir-format
 msgid "No plans available yet"
@@ -17519,6 +17556,11 @@ msgstr "Opción 2"
 msgid "Optional"
 msgstr "Opcional"
 
+#: lib/kiln_cms_web/live/backup_schedule_live.ex
+#, elixir-autogen, elixir-format
+msgid "Optional. A check URL from a service such as healthchecks.io: after each backup this schedule runs, the app requests it when the backup succeeded and reached every off-site destination, or the URL with /fail added when it failed or reached only some of them. Only services that support the /fail path alert at once; others alert when a ping is late. Manual backups don't ping."
+msgstr "Opcional. Una URL de comprobación de un servicio como healthchecks.io: tras cada copia de seguridad que ejecuta esta programación, la aplicación la solicita cuando la copia se completó y llegó a todos los destinos externos, o la URL con /fail añadido cuando falló o llegó solo a algunos. Solo los servicios que admiten la ruta /fail avisan de inmediato; los demás avisan cuando un ping se retrasa. Las copias manuales no envían ping."
+
 #: lib/kiln_cms_web/live/site_storage_live.ex
 #, elixir-autogen, elixir-format
 msgid "Optional. For members-only documents and direct uploads."
@@ -18237,6 +18279,16 @@ msgstr "Imagen con texto alternativo y leyenda"
 #, elixir-autogen, elixir-format
 msgid "Ping"
 msgstr "Probar"
+
+#: lib/kiln_cms_web/live/backup_schedule_live.ex
+#, elixir-autogen, elixir-format
+msgid "Ping URL"
+msgstr "URL de ping"
+
+#: lib/kiln_cms_web/live/backup_schedule_live.ex
+#, elixir-autogen, elixir-format
+msgid "Ping URL:"
+msgstr "URL de ping:"
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -19800,6 +19852,11 @@ msgstr "Quitar la fecha"
 #, elixir-autogen, elixir-format
 msgid "Remove the passphrase"
 msgstr "Quitar la frase de contraseña"
+
+#: lib/kiln_cms_web/live/backup_schedule_live.ex
+#, elixir-autogen, elixir-format
+msgid "Remove the ping URL"
+msgstr "Quitar la URL de ping"
 
 #: lib/kiln_cms_web/live/social_live.ex
 #, elixir-autogen, elixir-format

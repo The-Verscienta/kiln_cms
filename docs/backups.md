@@ -109,7 +109,10 @@ Rules that make this a strategy rather than a script:
   the bell, but a backup that never starts sends nothing. The overview's red
   strip catches that once the last good backup is older than
   `BACKUP_STALE_AFTER_HOURS`, and only while someone looks at it; the ping is
-  what alerts you from outside. In the app, a destination no backup has
+  what alerts you from outside. `BACKUP_PING_URL` is cron's alone; an in-app
+  schedule pings a check of its own
+  ([Ping an outside check after each scheduled backup](#ping-an-outside-check-after-each-scheduled-backup)).
+  In the app, a destination no backup has
   reached within its threshold raises the backup alarm too
   ([Check that each destination is still reached](#check-that-each-destination-is-still-reached)).
 - If Postgres runs as a **Coolify-managed database resource**, also enable
@@ -1801,6 +1804,8 @@ as before.
 | `[:kiln_cms, :backups, :resend, :requested]` | `stamp`, `chain`; measurements also `targets` and `skipped` (how many destinations) | A re-send of a partly off-site backup took the lock ([Re-send a partly off-site backup](#re-send-a-partly-off-site-backup)). |
 | `[:kiln_cms, :backups, :resend, :destination]` | `stamp`, `chain`, `destination` (its key), `status` (`:ok`, `:failed`, `:skipped`, `:refused`, `:missing` or `:unreadable`); measurements also `files_ok` and `files_total` | One destination of a re-send settled. |
 | `[:kiln_cms, :backups, :resend, :stop]` | `stamp`, `chain`, `outcome` (`:done`, `:refused`, `:local_files_missing`, `:unreadable_file`, `:stopped`, `:interrupted` or `:canceled`), `offsite_status` (what the run's destinations now add up to, nil when unknown); measurements also `reached` and `total` | A re-send ended. |
+| `[:kiln_cms, :backups, :ping, :sent]` | `schedule_id`, `kind` (`"success"` or `"fail"`), `reason` (`nil`) | A schedule's ping URL answered `2xx` ([Ping an outside check after each scheduled backup](#ping-an-outside-check-after-each-scheduled-backup)). |
+| `[:kiln_cms, :backups, :ping, :failed]` | `schedule_id`, `kind`, `reason` (`:http_4xx`, `:http_5xx`, `:redirect`, `:refused`, `:timeout`, `:dns` or `:transport`) | A ping didn't get a `2xx`, on each attempt. `:http_5xx`, `:timeout`, `:dns` and `:transport` are retried. Neither event carries the URL. |
 
 The in-app schedules emit their own events,
 `[:kiln_cms, :backups, :schedule, …]` and
@@ -2942,6 +2947,9 @@ account.
    The two keep fields are under **How long to keep its backups**, and are
    explained in
    [Set how long a schedule keeps its backups](#set-how-long-a-schedule-keeps-its-backups).
+   Under them, **Dead-man's switch ping URL** takes an optional check URL
+   that the schedule's backups ping
+   ([Ping an outside check after each scheduled backup](#ping-an-outside-check-after-each-scheduled-backup)).
 
    As you change it, a preview under the fields shows the cadence in words
    ("Every week on Tuesday at 04:15 (Europe/Paris)") and when it would first
@@ -3088,6 +3096,7 @@ is admin.
    | `enabled` | `true` or `false` | `true` |
    | `keep_count` | 1 to 1000: keep this schedule's newest N backups of each component, however old ([below](#set-how-long-a-schedule-keeps-its-backups)) | `nil` (none) |
    | `keep_days` | 1 to 3650: how long this schedule's own backups are kept; at least one interval long unless `keep_count` is set; required for the four sub-daily intervals ([below](#back-up-more-often-than-daily)) | `nil` (`BACKUP_KEEP_DAYS`) |
+   | `ping_url` | a check URL the schedule's backups ping, checked as a webhook URL is; `nil` clears it ([below](#ping-an-outside-check-after-each-scheduled-backup)) | `nil` (none) |
 
 2. Open the **Schedule** tab (`/editor/backups/schedules`): the schedule is
    a card there, as in the steps above.
@@ -3098,9 +3107,9 @@ is admin.
 - **Fetch one:** `KilnCMS.Backups.get_backup_schedule(id, actor: admin)`
   (`{:ok, nil}` when there is none).
 - **Change one:** `KilnCMS.Backups.update_backup_schedule(s, %{time_of_day: ~T[02:00:00]}, actor: admin)`.
-  It accepts the same eight fields; anything else is refused. `nil` clears a
-  keep field, and changing only the keep fields never rebaselines the
-  schedule. A console change
+  It accepts the same nine fields; anything else is refused. `nil` clears a
+  keep field or the ping URL, and changing only the keep fields or the ping
+  URL never rebaselines the schedule. A console change
   to a schedule someone has open in the tab makes their save refused, as
   above.
 - **Pause and resume:** `update_backup_schedule(s, %{enabled: false}, actor: admin)`,
@@ -3156,6 +3165,9 @@ run" shown there is one the scheduler will act on. Each schedule's card shows:
   30 days" with **Keep the newest** set, otherwise "Keeps its backups for 30
   days", or "Keeps its backups for 14 days (BACKUP_KEEP_DAYS)" with neither
   set.
+- **Its ping URL**, only when one is set: "Ping URL:" and the URL masked, then
+  how the last ping went
+  ([Ping an outside check after each scheduled backup](#ping-an-outside-check-after-each-scheduled-backup)).
 - **"This schedule runs more often than daily without Keep for (days), …"**
   on a sub-daily schedule stored without keep days
   ([Back up more often than daily](#back-up-more-often-than-daily)).
@@ -3574,9 +3586,18 @@ anything ticks: start the restored release with `KILN_BACKUP_SCHEDULER_CRON=fals
 pause or delete them on the **Schedule** tab (it works with the scheduler
 off) or from a console, then unset the variable and restart.
 
+A restored schedule also keeps its
+[ping URL](#ping-an-outside-check-after-each-scheduled-backup), so the
+restored deployment's scheduled backups ping the original deployment's
+check until you change or remove the URL. While the original still runs,
+that check hears from both and stops proving either is backing up: give
+the restored one a check of its own before its first window.
+
 A staging clone made with the [staging scrub](staging-environments.md#the-scrub)
 pauses every schedule (`backup_schedules_disabled` in the scrub's summary), so
 a clone never runs production's schedules against its own backup directory.
+The scrub also clears every schedule's ping URL and last ping, paused or not,
+so a schedule resumed on the clone never pings production's check.
 
 ### The scheduler job
 
@@ -6523,8 +6544,10 @@ backups and cron's: a cron backup is reported once History imports it
 (see "Cron's backups appear in History" below). The
 reasoning is in
 [ADR 0094](decisions/0094-a-backup-report-is-enqueued-in-the-runs-terminal-write.md).
-A ping URL per schedule, and when each destination was last reached, are
-still to come (#2229).
+A schedule can also ping an outside check after each backup it takes
+([Ping an outside check after each scheduled backup](#ping-an-outside-check-after-each-scheduled-backup)),
+and the alarm names a destination no backup has reached in time
+([Check that each destination is still reached](#check-that-each-destination-is-still-reached)).
 
 Only platform admins are told, because a backup covers every site. Site
 admins, editors and viewers get nothing, whatever their settings say.
@@ -6681,7 +6704,9 @@ Two rules stop an import from mailing a report per backup ever taken:
   "A backup reached only some destinations" notice as it is. Open Backups to
   read it.
 - **A backup that never starts.** No run, no report. Keep `BACKUP_PING_URL`
-  set (see "Silence must be an alarm" at the top of this guide).
+  set for cron (see "Silence must be an alarm" at the top of this guide), and
+  give each in-app schedule a
+  [ping URL](#ping-an-outside-check-after-each-scheduled-backup).
 - **A backup an older node finishes during a rolling deploy.** See
   [Rolling back past backup reports](releasing.md#rolling-back-past-backup-reports).
 
@@ -6695,6 +6720,169 @@ Two rules stop an import from mailing a report per backup ever taken:
 | A failure report arrives about a minute after the backup ended | By design: a failed backup's report waits a minute, so the log and destinations that are recorded just after an interrupted backup fails are in it. |
 | A failure report says "It has been resumed since; a later report says how that ended." | The backup was resumed before its failure report went out. The resume's own outcome is reported separately. |
 | The server log says `Backup report of <stamp> not enqueued: …` | The report job could not be queued, so the write that would have recorded the backup's outcome failed with it: a report and its outcome commit together or not at all. The same failure emits the `[:kiln_cms, :backups, :report, :not_enqueued]` telemetry event, with the run's `status` in its metadata. |
+
+### Ping an outside check after each scheduled backup
+
+A schedule can have a **ping URL**: a check at a dead-man's-switch service
+such as [healthchecks.io](https://healthchecks.io), which alerts you when
+the pings stop (#2229). The reports above come from inside Kiln, so they say
+nothing when the whole server, its database or its job queue is down. A check
+outside does: when a scheduled backup doesn't ping on time, the service
+alerts you, whatever stopped it.
+
+Each schedule has its own URL, because a check expects pings at its own
+period, and the schedule's interval is that period. `BACKUP_PING_URL` stays
+cron's: `scripts/backup.sh` requests it after its own successful run, and
+the app never requests it. If the app pinged it too, a cron job that had
+stopped running would still look alive.
+
+**Before you start:** a platform admin account, an in-app schedule (or the
+**Add a schedule** form open), and a check created at the service, with its
+period set to the schedule's interval and a grace period at least as long
+as a backup takes. In production the URL must be `https://`, and its host
+must resolve to public addresses only.
+
+1. Open **Backups** (`/editor/backups`) and click the **Schedule** tab.
+2. Click **Edit** on the schedule's card (or **Add a schedule**). Under
+   **Dead-man's switch ping URL**, the form explains what is pinged, and
+   says "If cron has BACKUP_PING_URL set, cron pings it after its own
+   backups; the app never does."
+3. Paste the check's URL into **Ping URL**, for example
+   `https://hc-ping.com/1f9e0c2a-6b7d-4e1c-9a55-3c2d8e4f7b10`.
+4. Click **Save schedule**. The page flashes "Schedule saved." The card now
+   reads "Ping URL: https://hc-ping.com/…/7b10" and "No ping sent yet".
+5. After the schedule's next backup, the card reads "Last ping: success at
+   2026-11-28 03:05 UTC", or "Last ping: fail at …" when that backup failed.
+   The check at the service shows the ping too.
+
+From a release console, the same change is one call, with `admin` and `s`
+as in
+[Manage schedules from a release console](#manage-schedules-from-a-release-console):
+
+```elixir
+{:ok, s} =
+  KilnCMS.Backups.update_backup_schedule(
+    s,
+    %{ping_url: "https://hc-ping.com/1f9e0c2a-6b7d-4e1c-9a55-3c2d8e4f7b10"},
+    actor: admin
+  )
+```
+
+`%{ping_url: nil}` removes it.
+
+#### Which backups ping
+
+| The backup | What it requests |
+|---|---|
+| A scheduled backup that succeeded, reaching every off-site destination or with none configured | The URL |
+| A scheduled backup that failed, including one failed by the stale-run sweep, or by a refused or canceled resume of a run that had stopped | The URL with `/fail` added to its path |
+| A scheduled backup that succeeded but is **Partly off-site**, or was not copied off-site at all | The URL with `/fail` added |
+| A failed scheduled backup that you resumed and that then succeeded | Nothing |
+| A scheduled backup narrowed to fewer components than the schedule backs up (a database and media schedule run on a node with no media directory) | Nothing |
+| **Back up now**, a console backup, cron's backups, a skipped or canceled backup, a re-send | Nothing |
+
+- **The `/fail` URL** is the URL with `/fail` appended to its path, any
+  trailing `/` dropped first and the query kept: `https://hc-ping.com/<uuid>`
+  becomes `https://hc-ping.com/<uuid>/fail`. That is healthchecks.io's
+  convention. Only a service that supports it alerts at once on a failure.
+  Another service gets a request for a path it doesn't know, which it may
+  answer with an error (the card then shows it), and alerts when the next
+  success ping is late.
+- **A resumed failure doesn't ping success.** Its failure already pinged
+  `/fail`, so the check stays down until the schedule's next backup
+  succeeds. The "Backup recovered" email still says it recovered.
+- **A narrowed backup pings neither way.** It didn't back up everything the
+  schedule covers, so a success would be untrue, and nothing failed. The
+  check alerts when the next ping is late. What counts is the schedule's
+  components when the ping is sent.
+- **One backup for several schedules** (windows that fell together) pings
+  each schedule's own URL.
+- **A late ping never overrides a newer one.** Just before each request,
+  the ping claims the check for its backup, which works only if no ping of
+  a later-finishing backup has claimed it. A `/fail` still retrying when
+  the next backup has succeeded and pinged is dropped, unsent, so the check
+  isn't marked down after it came back up. Two requests can still overlap
+  when the newer ping claims while the older one's request is in flight;
+  the older one's outcome is then not recorded on the card.
+
+The ping is queued in the same transaction that records the backup's
+outcome, as the report is
+([ADR 0094](decisions/0094-a-backup-report-is-enqueued-in-the-runs-terminal-write.md)),
+so an outcome that commits always has its ping, and one that rolls back has
+none. A ping that fails never changes the backup.
+
+#### Change or remove the URL
+
+The URL is a credential: whoever has it can ping the check. It is handled
+as a webhook URL is
+([ADR 0028](decisions/0028-webhook-urls-are-credentials-masked-wherever-they-are-shown-exported-or-logged.md)):
+
+- **The form never holds it.** On **Edit**, **Ping URL** is empty, with
+  "Leave blank to keep the current URL." under it and "Current URL:" with
+  the URL masked beside it. Leave it blank to keep the URL, type a new one
+  to replace it, or tick **Remove the ping URL** and save to clear it,
+  whatever the box holds.
+- **It is masked everywhere it shows**: the scheme and host, then `/…/` and
+  the last four characters of the rest, on the card and in the form. The
+  job that sends a ping carries the schedule's id, never the URL; the log
+  and telemetry carry the masked URL or none.
+- **The security log names it, never its value.** A change records
+  **Backup schedule changed** with `ping_url` among the changed fields. A
+  URL set when the schedule is created is not in **Backup schedule
+  created**; its next change is.
+- **Changing or removing it clears the last ping**, so the card's last-ping
+  line is always about the URL it shows.
+- **Two admins editing it at once: the last save wins.** Unlike the
+  schedule's other values, a change to the ping URL alone doesn't make an
+  open form's save refused, and the refused-save table never shows it.
+
+#### When a ping doesn't get through
+
+The card keeps the last ping that got through, "Last ping: success at …"
+(or "No ping has got through yet"), and adds "Last ping didn't get through:"
+with what went wrong. The next ping that gets a `2xx` clears it. The server
+log has a warning, `Backup ping (fail) of schedule <id> to <masked URL>
+failed (attempt 2): answered HTTP 503`. The answer's body is never read,
+stored or logged: the status alone decides.
+
+A timeout, a connection failure, a name that didn't resolve and a `5xx` are
+retried, up to five attempts in all. A redirect, any other status and a
+refused address are recorded once and not retried.
+
+| The card says | What it means |
+|---|---|
+| "answered HTTP 404" (or another `4xx`) | The service doesn't know that URL: the check was deleted, the URL was mistyped, or, after a failure, the service doesn't support the `/fail` path. |
+| "answered HTTP 503" (or another `5xx`) | The service had a problem. Retried. |
+| "answered with a redirect (HTTP 301), which isn't followed" | The URL has moved, often from `http://` to `https://` or to another host. Save the URL it redirects to. |
+| "refused: the URL must not resolve to a private or link-local address" | The host resolved to a private address when the ping was sent, although it didn't when the URL was saved. Every ping checks the address again and connects only to the one it checked. |
+| "timed out", "timed out resolving the host name", "the host name could not be resolved", "couldn't connect" | The service, or DNS, couldn't be reached within 5 seconds to connect and 5 to answer. Retried. |
+
+Saving a URL can be refused under the field:
+
+| Message | Meaning |
+|---|---|
+| "must use HTTPS" | Production accepts only `https://` URLs. |
+| "must not target private or link-local addresses", "must not resolve to a private or link-local address", "must not target loopback or internal hostnames", "must not target .local hostnames", "must not target .internal hostnames" | The check is on your own network, which a ping URL may not reach. There is no list of private hosts to open, as `BACKUP_S3_PRIVATE_HOSTS` does for S3: keep an internal check on cron's `BACKUP_PING_URL`. |
+| "must not include a user name or password" | The URL has `user:password@` before the host. The mask would drop it without saying so; use a check URL that carries its token in the path. |
+| "hostname could not be resolved", "hostname resolution timed out" | The host didn't resolve when you saved. Check the spelling. |
+| "must be a valid URL with a host" | It isn't a URL. |
+| "Only a platform admin can change backup schedules." | Only platform admins set a ping URL. |
+
+#### What it does on the network
+
+Each ping is a `GET` from a `KilnCMS.Backups.PingWorker` job on the
+`webhooks` queue, the queue of the other outbound requests to hosts an admin
+chose. It goes through `KilnCMS.SafeFetch`: the address is checked again
+and pinned, no redirect is followed, and the answer is cut off at 1 KiB.
+The job has five attempts, so during a rolling deploy a node of the
+previous release, which has no such worker, fails it and a newer node runs
+it. Rolling back is in
+[Rolling back past backup schedule pings](releasing.md#rolling-back-past-backup-schedule-pings).
+The events are `[:kiln_cms, :backups, :ping, :sent]` and
+`[:kiln_cms, :backups, :ping, :failed]`
+([How an in-app backup runs](#how-an-in-app-backup-runs-2218)). The threat
+model's entry is
+[Backup ping URL](threat-model.md#backup-ping-url-part-of-2229).
 
 ### It needs the client tools in the image
 
@@ -7034,7 +7222,7 @@ The app reads them in production only.
 | `BACKUP_S3_PRIVATE_HOSTS` | app | comma-separated exact host names or IP addresses an **S3-compatible storage** destination may reach on a private or loopback address, or over `http://` (default unset) ([details](#reach-a-store-on-your-own-network)). Read in every environment |
 | `BACKUP_SFTP_PRIVATE_HOSTS` | app | the same for an **SFTP server** destination, its own list: a host in `BACKUP_S3_PRIVATE_HOSTS` is not open to SFTP (default unset) ([details](#reach-an-sftp-server-on-your-own-network)). Read in every environment |
 | `BACKUP_S3_PRIVATE_HOSTS` | app | comma-separated host names (or IP addresses) an **S3-compatible storage** destination may reach over `http://` or at a private or loopback address (default unset: public `https://` only). Read in every environment ([details](#reach-a-store-on-your-own-network)) |
-| `BACKUP_PING_URL` | backup | dead-man's-switch ping on success |
+| `BACKUP_PING_URL` | backup | dead-man's-switch ping, requested by `scripts/backup.sh` after a successful run. Cron's alone: the app never requests it, and an in-app schedule pings a URL of its own ([ping URL](#ping-an-outside-check-after-each-scheduled-backup)) |
 | `BACKUP_DATABASE_URL` | app | connection string the in-app backup dumps, for a connection the app cannot derive from `DATABASE_URL` or the Repo config (a unix-socket repo). Unset, it uses `DATABASE_URL` when that names the connected database, else a URL rebuilt from the Repo. Any of them may be `ecto://`; `ssl=false` becomes `sslmode=disable` and Ecto's pool options are dropped ([connection URLs](#which-database-url-the-backup-tools-accept-2719)). The tools' TLS follows the app's unless this URL sets `sslmode` ([TLS](#how-the-backup-tools-choose-tls-2830)) |
 | `RCLONE_CONFIG`, `RCLONE_CONFIG_<NAME>_*`, `RCLONE_RETRIES` | rclone | read by `rclone` itself, which inherits the environment of whichever path runs it: the named remote's configuration file or settings, and rclone's retry count (default 3). Kiln does not read them. `kiln_offsite` is reserved ([above](#off-site-credentials-stay-out-of-the-rclone-command-line-2690)) |
 | `RESTORE_DATABASE_URL` | restore | target DB for `db`/`drill`: `postgres://`, `postgresql://` or `ecto://`; the password reaches `pg_restore`/`psql` as `PGPASSWORD` only, and a `key=value` string with a password, or a URL with `sslpassword`, is refused. Put `sslmode=` in it to require TLS |
