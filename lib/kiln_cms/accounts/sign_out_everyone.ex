@@ -173,7 +173,15 @@ defmodule KilnCMS.Accounts.SignOutEveryone do
 
     :ok
   rescue
-    error in [Postgrex.Error, DBConnection.ConnectionError] ->
+    # An unknown change name is a bug in this module, not a failed write: let
+    # it raise. Anything else that stops the notice being written (the
+    # database refusing it, a statement returning an unexpected shape) undoes
+    # the sign-out the same way and says so on the page, rather than
+    # crashing it (#3487).
+    error in ArgumentError ->
+      reraise error, __STACKTRACE__
+
+    error ->
       Logger.error(
         "Sign out everyone on every site rolled back: the platform notice could not be " <>
           "written: " <> Exception.message(error)
