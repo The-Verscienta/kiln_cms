@@ -897,10 +897,33 @@ What can go wrong:
     turned down", inbox "Security alerts were made quieter", email "Platform
     security alerts were changed" saying "Fewer people may hear about
     security events on this site from now on.", linking to Security alerts.
-  - **Before rolling back.** Wait until every platform notice written on
-    the new release has been delivered, or accept that one still waiting is
-    lost. The instance log's event (`platform_alerts_changed` or
-    `all_sessions_revoked_everywhere`) is kept either way. This query returns `0` when none is waiting:
+  - **Before rolling back.** Drain the pending platform notices on a node
+    still on this release, and again as the last step before the last such
+    node stops: see
+    [Drain platform notices before rolling back](#drain-platform-notices-before-rolling-back).
+    A notice still waiting when the last new node stops is lost. The
+    instance log's event (`platform_alerts_changed` or
+    `all_sessions_revoked_everywhere`) is kept either way.
+  - **After rolling back.** v1.13.0 renders a delivered notice's bell row
+    through its fallbacks, as above, so a sign-out's row links to
+    `/editor/security-alerts` rather than the instance security log. That
+    page still loads. The event is still on `/editor/instance-security-log`,
+    where v1.13.0 lists it as "Unrecognized event
+    (all_sessions_revoked_everywhere)".
+  - **Stop the failures on v1.13.0 (fallback).** Only for a rollback done
+    without the drain, or for the notices the drain reported as not
+    delivered: mark the notices still waiting as failed. v1.13.0 would never
+    deliver them, and this stops its retries and their error logs:
+
+    ```sql
+    UPDATE security_alert_dispatches SET failed_at = now() AT TIME ZONE 'UTC'
+    WHERE channel = 'platform_notice' AND alert_sent_at IS NULL;
+    ```
+
+    Run before the rollback, it also stops this release from delivering
+    them, the drain included: the drain skips a notice marked failed. So run
+    it only once you have decided to lose them. This query returns `0` when
+    none is waiting to be delivered:
 
     ```sql
     SELECT count(*) FROM security_alert_dispatches
@@ -908,17 +931,6 @@ What can go wrong:
       AND alert_sent_at IS NULL AND failed_at IS NULL;
     ```
 
-  - **Stop the failures on v1.13.0.** Before or after a rollback, mark the
-    notices still waiting as failed. v1.13.0 would never deliver them, and
-    this stops its retries and their error logs:
-
-    ```sql
-    UPDATE security_alert_dispatches SET failed_at = now() AT TIME ZONE 'UTC'
-    WHERE channel = 'platform_notice' AND alert_sent_at IS NULL;
-    ```
-
-    Run before the rollback, it also stops a node on this release from
-    delivering them, so do it once you have decided to lose them.
     If the installation ran a build of `main` from before #3496, its
     delivered platform notices have no `summary_sent_at`, and v1.13.0's
     summary trigger fails them for a day. Stamp them:
@@ -943,6 +955,10 @@ What can go wrong:
   stamps nothing; it logs "Security alert (id) has a channel this release
   does not know (…); its alert is not sent here." and fails with "channel …
   is not one this release delivers; left for the release that wrote it".
+  The [pre-rollback drain](#drain-platform-notices-before-rolling-back) is
+  not a job: it delivers in the process that runs it, through the same
+  action, so a job queued for a notice it has delivered finds the row
+  stamped and sends nothing.
 - **Watch** `[:kiln_cms, :security, :alert_failed]`. It is emitted in two
   cases, each with an `error` log line:
   - an alert could not be claimed (metadata `scope`, `kind`, `reason`), with
@@ -974,6 +990,100 @@ What can go wrong:
   `security_alert_dispatches` (`security_alert_dispatches_purged`), so a clone
   never mails production's admins about production's events.
 - **Data.** [data-flows.md](data-flows.md) lists what each part stores.
+
+### Drain platform notices before rolling back
+
+A rollback to v1.13.0 loses every platform notice still pending when the
+last node on this release stops: v1.13.0 cannot load the row, so it never
+sends it (see the platform-notice upgrade note above). A platform notice is
+written when a platform admin turns a platform alert kind off, or signs out
+everyone on every site. The drain sends each pending one now, through the
+alert trigger's own delivery, so you can roll back without losing any. You
+need shell access to a node still running this release; it takes no account
+and no role. It runs as Kiln's operator system actor, which may read pending
+platform notices and deliver them, and nothing else
+([policy matrix](policy-matrix.md)).
+
+1. **See what is waiting.** On a node still on this release, run a dry run:
+
+   ```bash
+   bin/kiln_cms rpc 'KilnCMS.Release.drain_platform_notices(dry_run: true)'
+   ```
+
+   From a source checkout, `mix kiln.security.drain_platform_notices --dry-run`
+   does the same. It sends nothing, and prints one line per pending notice,
+   a summary, and a verdict:
+
+   ```text
+   Platform notice 0b6f1c2e-… (raised 2026-11-28T09:14:03Z): would be delivered
+   Platform notices: would deliver 1, 0 already delivered, 0 failed, 0 too old, 0 marked failed
+   1 waiting: run this again without the dry run, on a node on this release, before rolling back.
+   ```
+
+   With nothing pending it prints the summary and "None is waiting: rolling
+   back now loses no platform notice."
+
+2. **Deliver them.** Run it again without the dry run:
+
+   ```bash
+   bin/kiln_cms rpc 'KilnCMS.Release.drain_platform_notices()'
+   ```
+
+   (or `mix kiln.security.drain_platform_notices`). Each notice is delivered
+   the way the trigger delivers it: a bell row for every platform admin and
+   an email each, queued on the `mail` queue. The bell rows and the queued
+   mail are rows v1.13.0 reads, so they survive the rollback. The verdict
+   should read "None is waiting: rolling back now loses no platform notice."
+
+3. **Roll back, draining once more at the end.** Start the rollback. As the
+   last step before the last node on this release stops, run step 2 again:
+   a notice raised after the first run, by a platform admin still working,
+   is pending again. While any node on this release runs, its trigger also
+   delivers such a notice within a minute.
+
+The drain is safe to run beside the scheduler and beside another drain.
+Each delivery locks the row and re-checks that it is unsent, so a notice is
+never delivered twice; one that another run delivered between the drain's
+read and its lock is reported as already delivered. It never prints a
+recipient, an address or a name: a notice is named by its id and when it
+was raised.
+
+**Exit status.** It exits `0` when nothing is left waiting, and on a dry run,
+which delivers nothing. It exits `1`, after printing the report, when any
+notice could not be delivered, so a scripted rollback stops there:
+
+```bash
+bin/kiln_cms rpc 'KilnCMS.Release.drain_platform_notices()' && ./deploy-previous-release
+```
+
+The exit ends only the call: the serving node keeps running.
+
+**What each line means.**
+
+| Line ends with | Meaning | What to do |
+|---|---|---|
+| `delivered` | Sent now. | Nothing. |
+| `would be delivered` | Dry run: pending, and would be sent. | Run without the dry run. |
+| `already delivered by another run` | The trigger, a v1.13.0 job or another drain sent it first. | Nothing. |
+| `could not be delivered (…); left pending` | The delivery failed. The parentheses name the error's kind only (an Ash error class and the errors inside it, or `exit (timeout)` and the like), never its message. The notice is left as it was, and the application log has "platform notice drain could not deliver notice (id): (kind)". | Fix what the error points at and run the drain again. The verdict says "N still waiting: rolling back now loses them." |
+| `raised over a day ago; not sent` | The trigger no longer sends a notice that old, and neither does the drain. | Nothing; it expires. v1.13.0 does not retry it either. |
+| `marked failed earlier; not sent` | Its delivery used up its attempts earlier, or someone ran the fallback SQL. The drain refuses it. | Nothing to deliver; the instance log keeps the event. |
+
+**What can go wrong.**
+
+- **"This needs the running application (its job queue, media fetching and
+  caches), and this node has not started it."** You ran it through
+  `bin/kiln_cms eval`. Delivery queues mail and writes bell rows, which
+  needs the running node. Nothing was sent, and the command exits `1`. Use
+  `bin/kiln_cms rpc`.
+- **An `Ash.Error.Forbidden` raised before any line prints.** The
+  operator system actor was refused the read of pending notices. The drain
+  raises rather than reading that as "nothing waiting".
+- **You run it on a node already on v1.13.0.** That release has no
+  `KilnCMS.Release.drain_platform_notices/1`, and the `rpc` call fails with
+  an undefined-function error. Run it on a node still on this release; once
+  the last such node has stopped, only the
+  [fallback SQL](#for-operators) is left.
 
 ### Running more than one server
 
