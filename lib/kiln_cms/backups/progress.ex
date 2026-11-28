@@ -141,11 +141,15 @@ defmodule KilnCMS.Backups.Progress do
   An approximate percent by steps: each of a fresh backup's steps after
   `start` an equal share, and the archive step's share split by `part` of
   `total` when both are known. A re-send (`:resend`) goes by `part` of
-  `total` destinations. `start` is 0; a step outside both (nil, unknown) is
+  `total` destinations. `start` is 0; a step outside both (nil, unknown,
+  or a `KilnCMS.Types.UnknownAtom` a later release's lock row loads as) is
   nil. Never 100: a backup that holds the lock hasn't finished.
   """
-  @spec percent(atom() | String.t() | nil, pos_integer() | nil, pos_integer() | nil) ::
-          0..99 | nil
+  @spec percent(
+          atom() | String.t() | KilnCMS.Types.UnknownAtom.t() | nil,
+          pos_integer() | nil,
+          pos_integer() | nil
+        ) :: 0..99 | nil
   def percent(step, part, total)
 
   def percent(:start, _part, _total), do: 0
@@ -169,6 +173,7 @@ defmodule KilnCMS.Backups.Progress do
   end
 
   def percent(step, part, total) when is_binary(step), do: percent(step(step), part, total)
+  def percent(_step, _part, _total), do: nil
 
   # Done parts of `total` before `part` runs, while both make sense.
   defp fraction(part, total)

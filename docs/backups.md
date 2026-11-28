@@ -1885,6 +1885,13 @@ so filter by the chain or run you care about.
 - **The bar sits still.** One step is taking a long time; the strip's step
   label says which. The server log and the **Log** tab say what happened
   once that step ends.
+- **The strip reads "Working", with no bar.** The backup is on a step this
+  release doesn't know, one a later release added: you rolled back from
+  that release, or a rolling deploy to it is under way. This node leaves
+  the step to a node that knows it. After a full rollback the backup holds
+  the lock for about an hour and then gives it up, and its row reads
+  `Running` until the stale-run check fails it
+  ([Rolling back past a new backup step](releasing.md#rolling-back-past-a-new-backup-step)).
 
 ### Back up while another backup runs
 
