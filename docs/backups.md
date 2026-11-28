@@ -159,7 +159,12 @@ attempt, while the parts the resume rebuilt are newer. With a very small
 
 1. **Recovery point.** A `kiln-<stamp>.keep` marker in `db/` or `media/` keeps
    both components of that stamp, however old
-   ([below](#keep-a-backup-as-a-recovery-point)).
+   ([below](#keep-a-backup-as-a-recovery-point)). A unit whose History row
+   has an origin this release doesn't know is kept the same way (app only,
+   #2225): a set a later release recorded, such as one its Rescan found on
+   a destination, which is restore-only and never pruned. It holds no place
+   under rules 3 to 5, and the app names it in a
+   [hold marker](#the-hold-markers) so cron keeps it too.
 2. **In flight.** The stamp has a `.work/<stamp>/` directory, or a `.partial`
    file of that unit younger than an hour, or (app only) its History row is
    still `Running`. This is what keeps the backup doing the pruning, and one
@@ -340,7 +345,8 @@ media/ kiln-media-20261025-031700.tar.gz                               (14 days 
 The `20261025-031700` dump goes while that stamp's media stays: it is the
 newest complete media unit, and the newer `20261107-031700` stamp has no media.
 `backup.sh prune` on the same directory removes the same two files. A kept
-unit's `reason` is one of `:recovery_point`, `:in_flight`, `:newest_verified`,
+unit's `reason` is one of `:recovery_point`, `:foreign` (an origin this
+release doesn't know, rule 1), `:in_flight`, `:newest_verified`,
 `:newest_complete`, `{:keep_count, schedule_ids}` (rule 5, with the ids of
 the schedules whose count holds it), `:unrecorded`, `:schedule` (rule 7),
 `:schedule_floor` (rule 8 when the floor is above `BACKUP_KEEP_DAYS`) or
@@ -568,7 +574,8 @@ emit `[:kiln_cms, :backups, :last_good, :failed]` with measurements
 ### The hold markers
 
 `kiln-<stamp>.hold` tells `backup.sh prune` which backups the in-app
-schedules' keep settings hold (rules 5 to 8 above), so cron keeps them too.
+schedules' keep settings hold (rules 5 to 8 above), and which belong to a set
+whose origin this release doesn't know (rule 1), so cron keeps them too.
 Cron has no schedules to work that out from; the app writes the answer to
 disk, as it does for the [last-good marker](#the-last-good-marker). You don't
 create these markers. A deployment with no schedule that sets **Keep the
@@ -590,6 +597,12 @@ What it is:
   schedules and the backups on disk, not from whether a backup has already
   passed `BACKUP_KEEP_DAYS`, so a hold is in place before cron would delete
   the backup, not 15 minutes after.
+- **One per unit of a foreign set**, whatever the schedules say: a unit
+  whose History row has an origin this release doesn't know (#2225), which a
+  later release recorded and this one never prunes. Cron can't read History,
+  so the hold is what keeps it there after a rollback and during a rolling
+  deploy. History badges such a unit **Kept by a schedule** like any other
+  held one, though no schedule chose it.
 - **Only for a backup that still has its data.** A unit with nothing left
   but its `.sha256` sidecar gets no hold, and a hold it had is removed.
 
@@ -768,7 +781,8 @@ off-site destination that still has it, with its `.sha256` file.
   newest complete set alone, and deleting the verified one once it is past
   `BACKUP_KEEP_DAYS` ([The last-good marker](#the-last-good-marker)).
 - **It knows what the schedules keep only through the hold markers.** It
-  keeps every unit with a `kiln-<stamp>.hold` in its own directory, and
+  keeps every unit with a `kiln-<stamp>.hold` in its own directory (a unit
+  of a set whose origin this release doesn't know has one too), and
   otherwise ages by `BACKUP_KEEP_DAYS`. Where a schedule keeps its own
   backups for fewer days than `BACKUP_KEEP_DAYS`, cron keeps them longer than
   the app does, never shorter. A host whose copy of `backup.sh` predates the

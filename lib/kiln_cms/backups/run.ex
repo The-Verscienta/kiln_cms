@@ -28,6 +28,32 @@ defmodule KilnCMS.Backups.Run do
   is handed over (`Actions.Download`). Nobody else may, the system actor
   included.
 
+  ## Origins this release doesn't know (#2225)
+
+  `origin` is a `KilnCMS.Types.KnownAtom`, one release ahead of the first
+  new value (`docs/releasing.md`, "New values in an atom column"): a row a
+  later release writes with an origin outside `[:app, :imported]` (a set
+  Rescan found) loads as `%KilnCMS.Types.UnknownAtom{}`. Such a run is a
+  foreign set, restore-only and never pruned (ADR 0064, and the owner's
+  decision on #2225), so every reader treats it as not this application's
+  run and does nothing destructive with it:
+
+    * local retention keeps its files outright (`:foreign`,
+      `KilnCMS.Backups.Retention`) and names them in a `.hold` marker, so
+      `backup.sh prune` keeps them too; the start step's partial sweep
+      leaves its `.partial` files alone; destination retention deletes only
+      `origin: :app` runs' units already;
+    * backup status, freshness and the newest-good-run read count only
+      `origin in [:app, :imported]` (`KilnCMS.Backups.status/0`);
+    * it is never resumed, canceled, re-sent or downloaded (each of those
+      names the origins it acts on) and never reported;
+    * the History, the CLI list and the log show its stored text.
+
+  Deleting a run's files (#2225) marks them as retention does, through
+  `:mark_pruned` with the status `"pruned"`, never with a new destination
+  status string: an older release reads the artifacts' per-destination
+  statuses as retention's own, and `"pruned"` is one it knows.
+
   ## Idempotency
 
   `stamp` (`YYYYMMDD-HHMMSS`, the stamp in the artifacts' file names) is the
@@ -622,8 +648,11 @@ defmodule KilnCMS.Backups.Run do
       public? true
     end
 
-    # `:app` — this application's worker; `:imported` — found on disk.
-    attribute :origin, :atom do
+    # `:app` — this application's worker; `:imported` — found on disk. A
+    # `KnownAtom` (#2225) so a value a later release adds (a rescanned set)
+    # loads as an `UnknownAtom` here rather than failing the read; see
+    # "Origins this release doesn't know" above.
+    attribute :origin, KilnCMS.Types.KnownAtom do
       allow_nil? false
       default :app
       constraints one_of: [:app, :imported]

@@ -70,7 +70,7 @@ defmodule KilnCMS.Backups.Report do
           recovered?: boolean(),
           resumed_since?: boolean(),
           stamp: String.t(),
-          origin: atom(),
+          origin: atom() | UnknownAtom.t(),
           trigger: String.t(),
           schedules: [String.t()],
           started_at: DateTime.t() | nil,

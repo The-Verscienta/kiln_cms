@@ -18,6 +18,10 @@ config :kiln_cms, KilnCMS.Backups,
   dir_queues?: true,
   dir_queue_control: KilnCMS.Test.DirQueueControl
 
+# `KilnCMS.Backups.fail_freshness_runs/0` (#2225): a test can make the
+# freshness read of the run history fail. Compiled in only here.
+config :kiln_cms, :backup_freshness_test_seam, true
+
 # No boot-time occurrence backfill (#766). Every test runs inside a rolled-back
 # sandbox, but application boot is OUTSIDE them — so an enqueue there commits a
 # real `oban_jobs` row, which `DataCase.drain_oban/0` then re-executes inside

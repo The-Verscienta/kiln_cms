@@ -44,6 +44,13 @@ defmodule KilnCMS.Backups.Run.Changes.AfterOutcome do
   an existing directory, a restored database) would otherwise mail one
   report per backup ever taken.
 
+  ## Origins this release doesn't know (#2225)
+
+  A run of an origin outside `[:app, :imported]` (a foreign set a later
+  release recorded, loaded as `KilnCMS.Types.UnknownAtom`) is never reported:
+  it is not a backup this installation or its cron made. No action of this
+  release gives such a row an outcome; this only keeps it that way.
+
   ## Remembering a failure
 
   The same change sets `last_failed_at` on a write that leaves the run
@@ -111,7 +118,8 @@ defmodule KilnCMS.Backups.Run.Changes.AfterOutcome do
   end
 
   defp reportable?(changeset, run) do
-    run.status in @terminal and new_outcome?(changeset, run) and recent?(run)
+    run.origin in [:app, :imported] and run.status in @terminal and
+      new_outcome?(changeset, run) and recent?(run)
   end
 
   # A create is new when it inserted the row it built: an `:import` upsert on

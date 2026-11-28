@@ -271,6 +271,30 @@ defmodule KilnCMS.Backups do
     end
   end
 
+  # Test seam (#2225): `config/test.exs` sets `:backup_freshness_test_seam`,
+  # and only then is this compiled in, so a release build carries no seam. A
+  # test calls `fail_freshness_runs/0` and the freshness read of the run
+  # history answers `{:error, _}` in that process alone (async-safe), which
+  # an unloadable row used to do before `Run.origin` became a `KnownAtom`.
+  if Application.compile_env(:kiln_cms, :backup_freshness_test_seam, false) do
+    @freshness_fault {__MODULE__, :freshness_fault}
+
+    @doc false
+    @spec fail_freshness_runs() :: :ok
+    def fail_freshness_runs do
+      Process.put(@freshness_fault, true)
+      :ok
+    end
+
+    defp freshness_fault do
+      if Process.get(@freshness_fault),
+        do: {:error, %RuntimeError{message: "freshness read failed (test seam)"}},
+        else: :ok
+    end
+  else
+    defp freshness_fault, do: :ok
+  end
+
   # A Test waits this long for the destination at most.
   @destination_test_timeout :timer.seconds(30)
 
@@ -1739,11 +1763,14 @@ defmodule KilnCMS.Backups do
   # over every destination here. Only what freshness judges by is read, and
   # the files and entries come back as plain maps narrowed in SQL rather
   # than cast as `Artifact`s: one row of a newer release's file kind doesn't
-  # fail the whole read (it just never matches a component).
+  # fail the whole read (it just never matches a component). Only the
+  # origins this release knows, as `status/0` reads them (#2225): a foreign
+  # set a later release recorded never counts as a backup reaching a
+  # destination, and takes no place under the row cap.
   defp freshness_runs(since) do
     query =
       Run
-      |> Ash.Query.filter(started_at > ^since)
+      |> Ash.Query.filter(started_at > ^since and origin in [:app, :imported])
       |> Ash.Query.sort(started_at: :desc)
       |> Ash.Query.limit(@freshness_max_runs)
       |> Ash.Query.select([:origin, :status, :started_at])
@@ -1768,7 +1795,8 @@ defmodule KilnCMS.Backups do
         )
       )
 
-    with {:ok, runs} <- list_runs(query: query, actor: system(), authorize_with: :error) do
+    with :ok <- freshness_fault(),
+         {:ok, runs} <- list_runs(query: query, actor: system(), authorize_with: :error) do
       {:ok, Enum.map(runs, &freshness_facts/1)}
     end
   end
@@ -1873,9 +1901,11 @@ defmodule KilnCMS.Backups do
       Enum.any?(run.files, &is_map_key(&1["destinations"] || %{}, key))
   end
 
+  # The origins this release knows only, as `freshness_runs/1` reads them.
   defp ever_attempted(key) do
     query =
       Run
+      |> Ash.Query.filter(origin in [:app, :imported])
       |> Ash.Query.filter(
         fragment(
           "EXISTS (SELECT 1 FROM unnest(?) AS d WHERE d->>'key' = ? AND d->>'status' <> 'skipped')",
@@ -2219,9 +2249,15 @@ defmodule KilnCMS.Backups do
     |> read_status_runs(limit)
   end
 
+  # Only the origins this release knows (#2225): a run a later release
+  # recorded with another (a foreign set Rescan found) is not a backup this
+  # installation made or cron made here, so it is neither the last good
+  # backup nor the last attempt. The values are named, not excluded, so an
+  # origin added later is left out until a release knows it.
   defp read_status_runs(query, limit) do
     query =
       query
+      |> Ash.Query.filter(origin in [:app, :imported])
       |> Ash.Query.sort(started_at: :desc)
       |> Ash.Query.limit(limit)
       |> Ash.Query.select([
@@ -2237,12 +2273,14 @@ defmodule KilnCMS.Backups do
     list_runs(query: query, actor: system(), authorize_with: :error)
   end
 
-  defp good_artifact?(run, component) do
+  defp good_artifact?(%{origin: origin} = run, component) when origin in [:app, :imported] do
     Enum.any?(run.artifacts, fn artifact ->
       artifact.kind == component and artifact.verified and
         get_in(artifact.destinations, ["local", "status"]) != "pruned"
     end)
   end
+
+  defp good_artifact?(_foreign, _component), do: false
 
   defp component_status(component, runs, manifest, rule, now) do
     name = Atom.to_string(component)

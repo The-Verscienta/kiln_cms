@@ -187,6 +187,27 @@ defmodule KilnCMSWeb.BackupLiveDownloadTest do
       refute render(lv) =~ "/editor/backups/download"
     end
 
+    # #2225: a set a later release recorded with an origin this one doesn't
+    # know (a Rescan's `found`), written by raw SQL. Its row is listed with
+    # its files; nothing is offered for it.
+    test "a run of an origin this release doesn't know is listed, with no Download", %{
+      conn: conn,
+      dir: dir
+    } do
+      run = seeded_run!(dir)
+
+      KilnCMS.Repo.query!("UPDATE backup_runs SET origin = 'found' WHERE id = $1::text::uuid", [
+        run.id
+      ])
+
+      lv = conn |> log_in(authed_user(:admin)) |> live_ready()
+
+      assert has_element?(lv, "#backup-run-#{run.id}", "Verified")
+      refute has_element?(lv, "#download-#{run.id}")
+      refute has_element?(lv, ~s|#backup-run-#{run.id} [phx-click="resume_run"]|)
+      refute has_element?(lv, ~s|#backup-run-#{run.id} [phx-click="resend_run"]|)
+    end
+
     test "a run pinned to another server's backup directory says so instead", %{
       conn: conn,
       dir: dir

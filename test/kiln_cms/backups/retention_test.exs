@@ -8,6 +8,7 @@ defmodule KilnCMS.Backups.RetentionTest do
 
   alias KilnCMS.Backups.{Artifact, Retention}
   alias KilnCMS.Backups.Retention.Policy
+  alias KilnCMS.Types.UnknownAtom
 
   @now 2_000_000_000
   @day 86_400
@@ -93,6 +94,8 @@ defmodule KilnCMS.Backups.RetentionTest do
 
   defp plan(units, runs \\ %{}, opts \\ []),
     do: Retention.plan(inventory(units, opts), runs, Keyword.get(opts, :policy, @policy), @now)
+
+  defp with_reasons(plan), do: Map.merge(plan, reasons(plan))
 
   # `%{{stamp, kind} => reason}` for the kept and the deleted.
   defp reasons(%{delete: delete, keep: keep}) do
@@ -311,6 +314,114 @@ defmodule KilnCMS.Backups.RetentionTest do
 
       assert %{delete: %{{@a, :db} => _}, keep: %{{@b, :db} => :newest_verified}} =
                reasons(plan([db(@a, 400), db(@b, 400)], runs, markers: [@c]))
+    end
+  end
+
+  # A run a later release recorded with an origin this one doesn't know
+  # (#2225: a set Rescan found), as `KnownAtom` loads it.
+  defp foreign_run(kinds), do: ok_run(kinds, %UnknownAtom{value: "found"})
+
+  describe "a foreign set (an origin this release doesn't know, #2225)" do
+    test "its units are pinned: never deleted, however old" do
+      runs = %{@a => foreign_run([:db, :media]), @b => ok_run([:db, :media])}
+      units = [db(@a, 400), media(@a, 400), db(@b, 0), media(@b, 0)]
+
+      assert %{keep: keep, delete: delete} = reasons(plan(units, runs))
+      assert keep[{@a, :db}] == :foreign
+      assert keep[{@a, :media}] == :foreign
+      assert delete == %{}
+    end
+
+    test "a newer foreign set takes neither newest slot from this installation's backups" do
+      # @c is the newest, verified and complete, but foreign: @b stays the
+      # newest verified and @a, older still, ages out as usual.
+      runs = %{@a => ok_run([:db]), @b => ok_run([:db]), @c => foreign_run([:db])}
+
+      assert %{
+               keep: %{{@b, :db} => :newest_verified, {@c, :db} => :foreign},
+               delete: %{{@a, :db} => {:expired, :keep_days, @k}},
+               last_good: %{db: @b}
+             } = plan([db(@a, 400), db(@b, 400), db(@c, 400)], runs) |> with_reasons()
+    end
+
+    test "it counts toward no keep count, and is named in a .hold" do
+      policy = %Policy{
+        keep_days: @k,
+        schedules: [%{id: "s", kinds: [:db], keep_count: 1, keep_days: @k}]
+      }
+
+      own = %{trigger: "schedule", scheduled_components: [:db], schedule_ids: ["s"]}
+
+      runs = %{
+        @a => Map.merge(ok_run([:db]), own),
+        @b => Map.merge(ok_run([:db]), own),
+        # The newest by stamp, so neither of the schedule's own is "newest".
+        @d => Map.merge(foreign_run([:db]), own),
+        @c => Map.put(ok_run([:db]), :trigger, "manual")
+      }
+
+      plan = plan([db(@a, 30), db(@b, 30), db(@c, 0), db(@d, 30)], runs, policy: policy)
+
+      # The schedule's one kept backup is its own newest, @b: the newer
+      # foreign @d doesn't take the place.
+      assert %{
+               keep: %{{@b, :db} => {:keep_count, ["s"]}, {@d, :db} => :foreign},
+               delete: %{{@a, :db} => _}
+             } = reasons(plan)
+
+      assert plan.holds.db == [@b, @d]
+    end
+
+    test "a unit with no data file left gets no .hold" do
+      runs = %{@a => foreign_run([:db]), @b => ok_run([:db])}
+
+      sidecar_only =
+        db(@a, 400) |> Map.update!(:files, &Enum.filter(&1, fn f -> f.role == :sidecar end))
+
+      plan = plan([sidecar_only, db(@b, 0)], runs)
+      assert plan.holds.db == []
+    end
+
+    test "a newer foreign set leaves the newest complete slot to this installation's unit" do
+      # @a: old and verified. @b: complete but from a failed run, so not
+      # verified. @c: the newest, complete, foreign.
+      runs = %{
+        @a => ok_run([:db]),
+        @b => %{run_with(:failed) | artifacts: [%{kind: :db, verified: false}]},
+        @c => foreign_run([:db])
+      }
+
+      assert %{
+               keep: %{
+                 {@a, :db} => :newest_verified,
+                 {@b, :db} => :newest_complete,
+                 {@c, :db} => :foreign
+               },
+               delete: delete
+             } = reasons(plan([db(@a, 400), db(@b, 400), db(@c, 400)], runs))
+
+      assert delete == %{}
+    end
+
+    test "on a destination: the plan deletes none of it, whatever its record says" do
+      key = "dest:nas"
+      sent = %{key => %{"status" => "ok"}}
+
+      runs = %{
+        @a =>
+          foreign_run([:db])
+          |> Map.merge(%{
+            dir_id: "dir",
+            artifacts: [%{kind: :db, verified: true, destinations: sent, parts: []}]
+          }),
+        @b => ok_run([:db])
+      }
+
+      inventory = Map.put(inventory([db(@a, 400), db(@b, 0)], []), :key, key)
+      plan = Retention.destination_plan(inventory, runs, @policy, @now, owners: ["dir"])
+
+      assert plan.delete == []
+      assert [%{stamp: @a, reason: :foreign}] = Enum.filter(plan.keep, &(&1.stamp == @a))
     end
   end
 

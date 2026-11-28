@@ -4447,9 +4447,10 @@ defmodule KilnCMS.Backups.Steps do
   # Each of these is potentially a full-database-sized file, so leaving them
   # is how a backup directory fills a disk. But a cron run's marker is also the
   # only evidence that its stamp was killed, so a stamp is read before its
-  # partials go: they are removed only when the stamp has a Run row (of any
-  # origin: the application's own, or one the Importer wrote, which it does
-  # for a stamp with partials only once it is recorded as interrupted) and
+  # partials go: they are removed only when the stamp has a Run row (the
+  # application's own, or one the Importer wrote, which it does for a stamp
+  # with partials only once it is recorded as interrupted; never a row of an
+  # origin this release doesn't know, #2225) and
   # every file of the stamp, partial or finished, in `db/` and `media/`, is
   # older than the grace. A stamp with no row is a live cron run, or a killed
   # one the Importer hasn't settled yet; `backup.sh prune` reclaims those once
@@ -4583,20 +4584,32 @@ defmodule KilnCMS.Backups.Steps do
   defp real_stamp?(stamp), do: match?({:ok, _}, Artifact.parse_stamp(stamp))
 
   # Fails closed: when the rows can't be read, no stamped partial is swept.
+  # A row of an origin this release doesn't know (a foreign set a later
+  # release recorded, #2225) is left out, so that stamp's partials are left
+  # alone: they are no run of this installation's to reclaim.
   defp row_stamps do
     case Backups.list_runs(
-           query: [select: [:stamp]],
+           query: [select: [:stamp, :origin]],
            actor: Backups.system(),
            authorize_with: :error
          ) do
       {:ok, runs} ->
-        {:ok, MapSet.new(runs, & &1.stamp)}
+        {:ok,
+         for(
+           %{origin: origin} = run <- runs,
+           not unknown_origin?(origin),
+           into: MapSet.new(),
+           do: run.stamp
+         )}
 
       {:error, error} ->
         Logger.warning("Partial sweep kept every stamped partial: #{inspect(error.__struct__)}")
         :error
     end
   end
+
+  defp unknown_origin?(%KilnCMS.Types.UnknownAtom{}), do: true
+  defp unknown_origin?(_known), do: false
 
   # Every file of one stamp, as `Importer.classify/1` grouped them.
   defp stamp_paths(dir, files, partials, sidecars) do
