@@ -7,10 +7,17 @@ defmodule KilnCMS.Backups.Schedule.Audit do
   Values are scalars: components joined (`"db,media"`), atoms and dates as
   text, `time_of_day` as `HH:MM`. The keep fields (#2219) are recorded on
   every event, before and after on a change; `nil` is "not set".
+
+  The ping URL (#2229) is a credential (ADR 0028): a change names it in
+  `"changed"` and never records its value. The created event already has
+  its eight keys, so a URL set when the schedule is created is not in it;
+  the next change of it is.
   """
 
   @compared [:components, :interval, :time_of_day, :starts_on, :time_zone, :enabled]
   @keep [:keep_count, :keep_days]
+  # Compared, and named in `"changed"`, never recorded.
+  @secret [:ping_url]
 
   @doc false
   def target(record, _changeset), do: {"backup_schedule", record.id}
@@ -60,7 +67,7 @@ defmodule KilnCMS.Backups.Schedule.Audit do
   end
 
   defp changed_fields(record, before) do
-    for field <- @compared ++ @keep,
+    for field <- @compared ++ @keep ++ @secret,
         not KilnCMS.Backups.Schedule.Changes.Rebaseline.same?(
           Map.get(record, field),
           Map.get(before, field)

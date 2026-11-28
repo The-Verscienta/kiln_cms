@@ -65,6 +65,13 @@ transactional outbox.
   it runs, so that record has usually landed.
 - **Re-sends are not reported.** `:record_resend` changes a succeeded run's
   off-site outcome but is not a run; a partly off-site row stays as it was.
+- **The same write queues the run's pings** (part B of #2229, added
+  2026-11-28). `Run.Changes.EnqueuePings`, after `AfterOutcome` on
+  `:finish`, `:fail`, `:note_resume_refused` and `:cancel_resume`, inserts
+  one `KilnCMS.Backups.PingWorker` job per schedule the run served, in one
+  `Oban.insert_all/1` in the same transaction and, for the same reason, not
+  `unique`. Unlike a failed run's report, a ping is not delayed: a check
+  alerts on `/fail` at once.
 
 ### Ids only, read back when the job runs
 

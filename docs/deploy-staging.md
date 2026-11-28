@@ -114,7 +114,8 @@ Full flow, recipe, and the serve step live in
       restore can pick it up by mistake. Set
       `BACKUP_ENABLED=false` if the clone needs no backups at all. The scrub
       pauses every in-app backup schedule the clone carried over
-      (`backup_schedules_disabled`); resume one on the clone's **Schedule** tab
+      (`backup_schedules_disabled`) and clears every schedule's ping URL, so
+      the clone never pings production's check; resume one on the clone's **Schedule** tab
       of **Backups** only after these settings are the clone's own
       ([backups.md](backups.md#restoring-the-database-brings-back-the-schedules)).
 
@@ -124,7 +125,7 @@ Full flow, recipe, and the serve step live in
       purges API keys/tokens/search queries, de-activates webhooks, drops the
       mail settings (incl. the DKIM private key), deletes the backup history
       and both security logs (the sites' and the instance's), pauses every
-      in-app backup schedule, and deletes every queued job, newsletter
+      in-app backup schedule and clears its ping URL, and deletes every queued job, newsletter
       subscriber, form submission, suppression list entry, federation
       follower and per-site integration (mail relay, SSO, AI, Meilisearch),
       removes every site's storage credentials and deletes the generated

@@ -128,6 +128,9 @@ else.
 - **Sessions: signing out everyone on every site now sends every platform admin, the one who ran it included, a notice by bell and email, and leaves an entry naming no one in each site's own security log; a notice that cannot be written signs nobody out (#3487).**
   The Accounts page points platform admins at it. No migration; see the platform-notice upgrade note before rolling back.
   ([long form](docs/changelog/unreleased.md#sign-out-everyone-every-site-trace))
+- **Backups: each in-app schedule can ping a dead-man's-switch check (healthchecks.io and the like) after its scheduled backups, the URL on success and `<url>/fail` on a failed or partly off-site one, with the last ping on its card; `BACKUP_PING_URL` stays cron's (part B, completes #2229).**
+  Platform admins only; the URL is SSRF-checked on save and on every request, and masked as a credential. Expand-only migration; before rolling back, drain `KilnCMS.Backups.PingWorker` jobs.
+  ([long form](docs/changelog/unreleased.md#backup-schedule-ping-url))
 
 ### Changed
 

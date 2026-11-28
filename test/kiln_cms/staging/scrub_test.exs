@@ -145,6 +145,39 @@ defmodule KilnCMS.Staging.ScrubTest do
       end
     end
 
+    # #2229: a clone must not ping production's dead-man's-switch check,
+    # including from a schedule that was already paused (and would be resumed
+    # on staging).
+    test "clears every schedule's ping URL and last ping, paused or not" do
+      live = KilnCMS.Test.BackupSchedules.schedule!(%{ping_url: "https://hc.example.com/live"})
+
+      paused =
+        KilnCMS.Test.BackupSchedules.schedule!(%{
+          ping_url: "https://hc.example.com/paused",
+          enabled: false
+        })
+
+      KilnCMS.Backups.record_backup_schedule_ping!(
+        paused,
+        %{
+          last_ping_at: DateTime.utc_now(),
+          last_ping_kind: :success,
+          run_finished_at: DateTime.utc_now()
+        },
+        actor: KilnCMS.Backups.system()
+      )
+
+      summary = Scrub.run([])
+
+      # Only the live one was paused by the scrub.
+      assert summary.backup_schedules_disabled == 1
+
+      for s <- [live, paused] do
+        assert %{ping_url: nil, last_ping_at: nil, last_ping_kind: nil, last_ping_error: nil} =
+                 KilnCMS.Backups.get_backup_schedule!(s.id, actor: KilnCMS.Backups.system())
+      end
+    end
+
     # #2220: a clone must not hold production's destination credentials, nor
     # back up to (and prune) production's off-site places.
     test "deletes every backup destination and reports backup_destinations_purged" do

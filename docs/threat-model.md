@@ -2813,6 +2813,71 @@ Residual risks:
   file of that name: the same name, checked against the same row, possibly
   another node's copy.
 
+### Backup ping URL (part of #2229)
+
+`KilnCMS.Backups.Schedule`'s `ping_url`,
+`KilnCMS.Backups.Schedule.Validations.PingUrl`,
+`KilnCMS.Backups.Run.Changes.EnqueuePings` and
+`KilnCMS.Backups.PingWorker`. A platform admin gives an in-app backup
+schedule a dead-man's-switch check URL, and the app requests it (or
+`<url>/fail`) after each scheduled backup; the guide is
+[Ping an outside check after each scheduled backup](backups.md#ping-an-outside-check-after-each-scheduled-backup).
+
+It is an admin-entered URL the server dials from inside the deployment: an
+SSRF surface of the same shape as an admin-entered backup endpoint, and
+mitigated as
+[ADR 0069](decisions/0069-an-admin-entered-backup-endpoint-is-pinned-per-call-and-only-the-operator-opens-private-hosts.md)
+decides for those.
+
+- **Who.** Setting it is a schedule `create` or `update`, the platform
+  admin's alone. Recording a ping (`:record_ping`) is the `:backups` system
+  actor's alone, so no person can mark a check as pinged.
+- **Checked on save.** `Validations.PingUrl` runs `KilnCMS.Webhooks.SafeUrl`
+  when the URL is set or changed: `http(s)` only, and `https` only in
+  production; no `localhost`, `.local`, `.internal` or metadata name; no
+  host that is or resolves to a private, loopback, link-local or otherwise
+  reserved address. A URL with user info (`user:pass@`) is refused too,
+  since the mask would drop that credential without saying so. Ports are
+  not restricted.
+- **Checked and pinned on every request.** The worker dials only through
+  `KilnCMS.SafeFetch`, which checks the URL again, resolves it once and
+  connects to that address, so a name that resolves to a private address
+  by the time of the ping is refused, not dialed. The `/fail` URL is
+  derived from the stored one (same host) and goes through the same check.
+- **What the answer can do.** Nothing beyond its status. No redirect is
+  followed. The body is cut off at 1 KiB and never read, stored or logged.
+  `last_ping_error` holds one of Kiln's own sentences ("answered HTTP 404",
+  "timed out", "refused: the URL …"), and a job's error is a fixed atom
+  (`:timeout`, `:transport`, `:dns`, `:http_5xx`), never SafeFetch's text.
+- **Bounded.** One `GET` per schedule per scheduled backup, on the
+  `webhooks` queue (the outbound HTTP to hosts an admin chose), with 5 s to
+  connect and 5 s to answer, and five attempts.
+- **No private-host allowlist.** Unlike `BACKUP_S3_PRIVATE_HOSTS` and
+  `BACKUP_SFTP_PRIVATE_HOSTS`, nothing opens a private host to a ping URL.
+  An operator whose check is on the internal network keeps it on cron's
+  `BACKUP_PING_URL`, which only `scripts/backup.sh` requests.
+- **The URL is a credential**
+  ([ADR 0028](decisions/0028-webhook-urls-are-credentials-masked-wherever-they-are-shown-exported-or-logged.md)):
+  whoever holds it can ping the check, and so hide a backup that stopped.
+  The attribute is `sensitive?`. The edit form is never pre-filled with
+  it, and the card and form show it through `KilnCMS.Webhooks.display_url/1`.
+  Job args carry ids only. Logs carry the masked URL, telemetry none, and
+  the security log names the field that changed, never its value. The
+  staging scrub clears it, so a clone never pings production's check.
+
+Residual risks:
+
+- **It is stored in the clear.** A database dump or backup holds it, and a
+  database restored elsewhere pings the original's check until the URL is
+  changed.
+- **A platform admin can still make the server request any public
+  `https://` URL** once per scheduled backup. That is the feature; the
+  request carries no credential of Kiln's and its answer is not read.
+- **An older release's staging scrub doesn't clear it**, so a clone made
+  with one keeps production's ping URL. That release has no ping worker and
+  sends nothing, but the clone pings production's check once rolled
+  forward, unless it is scrubbed again first.
+
 ### Other outbound calls
 `Kiln.Updates` (the kilncms.dev release feed, then GitHub releases;
 admin-triggered from System, or from Security posture when no answer is
