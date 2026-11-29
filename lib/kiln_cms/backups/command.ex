@@ -39,9 +39,16 @@ defmodule KilnCMS.Backups.Command do
   Runs `executable` with `args` and the `[{var, value}]` environment `env`.
   `:ok` on exit status 0, else `{:error, reason}` with the output redacted
   (see `t:error/0`).
+
+  `opts`: `:timeout`, a wall-clock bound in milliseconds (default
+  `:infinity`, which leaves the bound to the caller's job). A command still
+  running at the deadline is killed and reported with status `:timeout`. The
+  pre-migrate backup (`KilnCMS.Backups.Before.Migrate`) runs outside any job,
+  so it passes its own.
   """
-  @spec cmd(String.t(), [String.t()], [{String.t(), String.t()}]) :: :ok | {:error, error()}
-  def cmd(executable, args, env \\ []) do
+  @spec cmd(String.t(), [String.t()], [{String.t(), String.t()}], keyword()) ::
+          :ok | {:error, error()}
+  def cmd(executable, args, env \\ [], opts \\ []) do
     # `rclone` arrives as an absolute path, `pg_dump`/`pg_restore` by name;
     # `System.find_executable/1` resolves both (`:spawn_executable` searches
     # no `PATH`).
@@ -50,7 +57,7 @@ defmodule KilnCMS.Backups.Command do
         {:error, {executable, :enoent}}
 
       exe ->
-        case ExternalCommand.run(exe, args, :infinity, env: env) do
+        case ExternalCommand.run(exe, args, Keyword.get(opts, :timeout, :infinity), env: env) do
           {_output, 0} -> :ok
           {output, status} -> {:error, {:exit_status, executable, status, redact(output, env)}}
         end
@@ -62,16 +69,17 @@ defmodule KilnCMS.Backups.Command do
   cat`): `{:ok, output}` on exit status 0. The output is returned as the
   command wrote it, stderr included, and is not redacted: it is data for the
   caller to parse, never text to show. A failure is redacted as in `cmd/3`.
+  `opts` takes `cmd/4`'s `:timeout`.
   """
-  @spec output(String.t(), [String.t()], [{String.t(), String.t()}]) ::
+  @spec output(String.t(), [String.t()], [{String.t(), String.t()}], keyword()) ::
           {:ok, binary()} | {:error, error()}
-  def output(executable, args, env \\ []) do
+  def output(executable, args, env \\ [], opts \\ []) do
     case System.find_executable(executable) do
       nil ->
         {:error, {executable, :enoent}}
 
       exe ->
-        case ExternalCommand.run(exe, args, :infinity, env: env) do
+        case ExternalCommand.run(exe, args, Keyword.get(opts, :timeout, :infinity), env: env) do
           {output, 0} -> {:ok, output}
           {output, status} -> {:error, {:exit_status, executable, status, redact(output, env)}}
         end

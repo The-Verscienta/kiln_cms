@@ -11,13 +11,33 @@ defmodule KilnCMS.Release do
   with `bin/kiln_cms rpc '...'`, not `bin/kiln_cms eval`.
   """
 
-  def migrate do
+  @doc """
+  Run every pending migration (`bin/migrate`, at each boot), after a database
+  backup pinned by a `.keep` (#2228, `KilnCMS.Backups.Before.Migrate`). A
+  backup that fails stops the boot with `exit({:shutdown, 1})` before any
+  migration runs, unless `BACKUP_BEFORE_ALLOW_FAILURE` names `migrate`.
+
+  `opts` are test seams only (`:with_repo`, `:migrations`, `:runner`, `:now`,
+  `backup: false`); `bin/migrate` passes none. A release older than this one
+  has only `migrate/0`, so a script that must work with both turns the
+  backup off with `BACKUP_BEFORE_MIGRATE=false` rather than an option.
+  """
+  def migrate(opts \\ []) do
     load_app()
+    with_repo = Keyword.get(opts, :with_repo, &Ecto.Migrator.with_repo/2)
 
     for repo <- repos() do
-      {:ok, _, _} = Ecto.Migrator.with_repo(repo, &Ecto.Migrator.run(&1, :up, all: true))
+      {:ok, result, _} = with_repo.(repo, &migrate_repo(&1, opts))
+      result
     end
   end
+
+  # Only the application's own database is backed up; any other repo migrates
+  # as before.
+  defp migrate_repo(KilnCMS.Repo = repo, opts), do: KilnCMS.Backups.Before.Migrate.run(repo, opts)
+
+  defp migrate_repo(repo, opts),
+    do: Keyword.get(opts, :runner, &Ecto.Migrator.run(&1, :up, all: true)).(repo)
 
   def rollback(repo, version) do
     load_app()

@@ -22,10 +22,12 @@ The app's `DATABASE_SSL` doesn't reach this line: when the database is on
 another host, add `?sslmode=require` (or `verify-full`) to its
 `DATABASE_URL` ([How the backup tools choose TLS](#how-the-backup-tools-choose-tls-2830)).
 
-> **Client tools must match the server's major version** — a `pg_dump` older
-> than the server refuses to run ("server version mismatch"). On the VPS use
-> the distro's `postgresql-client-17`; on macOS/Homebrew, put
-> `/opt/homebrew/opt/postgresql@17/bin` first on `PATH`.
+> **Client tools must be at least the server's major version** — a `pg_dump`
+> older than the server refuses to run ("server version mismatch"), while a
+> newer one dumps any server back to 9.2. On the VPS use
+> `postgresql-client-18` (pgdg) or the server's own version; on
+> macOS/Homebrew, put `/opt/homebrew/opt/postgresql@18/bin` (or your server's
+> version) first on `PATH`.
 
 ---
 
@@ -250,8 +252,9 @@ reads `Database: pruned (retention)` beside `Media: on disk`
 
 ### Keep a backup as a recovery point
 
-Pin one backup, say the last one before a migration, so retention never deletes
-it. You need a shell on the host, as the user that runs the backups. The Backups
+Pin one backup, say one you want to keep past `BACKUP_KEEP_DAYS`, so retention
+never deletes it. (The boot pins the backup it takes before migrations by
+itself; see [Backups before risky operations](#backups-before-risky-operations-2228).) You need a shell on the host, as the user that runs the backups. The Backups
 page shows recovery points but cannot set or release one.
 
 1. Find the backup's stamp: the `YYYYMMDD-HHMMSS` (UTC) in its file names.
@@ -288,7 +291,13 @@ Things to know:
 - The name must be exactly `kiln-<stamp>.keep` with a full stamp.
   `kiln-20261020.keep` pins nothing, and is left alone too.
 - Retention never creates or deletes a `.keep`. A marker whose backup is gone
-  is harmless.
+  is harmless. The one exception is the
+  [backup before release migrations](#backups-before-risky-operations-2228):
+  each boot that migrates creates a marker for its backup, and removes it once
+  the migrations succeed. It never removes a marker it did not create, so one
+  you made for the same stamp stays, and after a failed migration its own
+  stays too until a later boot reuses that backup and succeeds, or you
+  delete it ([the marker and the status file](#the-recovery-point-marker-and-the-status-file)).
 - Markers live on this host's disk, not in the database, so they survive a
   database restore. `rclone sync` of `BACKUP_DIR` copies them like any file.
 - Rolling back to a release before markers existed: its in-app prune does not
@@ -6894,9 +6903,12 @@ model's entry is
 ### It needs the client tools in the image
 
 An in-app backup calls `pg_dump`/`pg_restore`, so the runtime image installs
-`postgresql-client-17`. **Its major version must match the server** — `pg_dump`
-refuses to run against a newer one — so bump the pin in the `Dockerfile`
-alongside your Postgres upgrade.
+`postgresql-client-18` (#3529). **Its major version must be at least the
+server's** — `pg_dump` refuses to run against a newer server but dumps any
+older one — so it covers Postgres 18 (Railway's pgvector template) and every
+older server. When a deployment moves to a Postgres newer than 18, bump the pin
+in the `Dockerfile` first: since #2228 a failed dump stops the boot before
+migrations.
 
 Where they are absent, the page says so and the button is disabled rather than
 failing at the point of use. Cron backups on the host are unaffected either
@@ -6966,6 +6978,392 @@ will be — see the table above. Rotating them is
 [`secrets-rotation.md`](secrets-rotation.md), which is the companion to this
 document: this one keeps the data, that one keeps the keys that make some of
 the data readable.
+
+## Backups before risky operations (#2228)
+
+A release's migrations change the production database, and the only way back
+from one that goes wrong is a backup taken just before it. The schedule's
+newest backup can be a day old, and everything written since would be lost on
+a restore. So `bin/migrate`, which every boot runs before `bin/server`
+([deploy.md](deploy.md#what-happens-at-boot)), takes a database backup first
+whenever a migration is pending, and **a backup that fails stops the boot
+before any migration runs**.
+
+It is on by default and needs no setting. It does need two things from the
+deployment:
+
+- **A `BACKUP_DIR` that survives a restart.** The backup is written there and
+  nowhere else (no off-site copy at boot). On a container's own file system it
+  is lost at the next restart or deploy
+  ([below](#when-backup_dir-does-not-survive-a-restart)).
+- **A `pg_dump` that can dump the server**: at least the server's major
+  version. The image's `postgresql-client-18` (#3530) dumps every server up to
+  Postgres 18, Railway's included; a newer server needs a newer client
+  ([client tools](#it-needs-the-client-tools-in-the-image)), and without one
+  the boot stops.
+
+The migrations are the only operation covered in this release. The names
+`empty_trash` and `delete_form` are already accepted by
+`BACKUP_BEFORE_ALLOW_FAILURE`, for the editor operations that come later, but
+they cover nothing yet. The design is in
+[ADR 0098](decisions/0098-a-pre-migrate-backup-runs-beside-the-node-from-disk-only-and-is-pinned-by-keep.md).
+
+### What a boot does before it migrates
+
+`bin/migrate` runs `KilnCMS.Release.migrate/0` under `bin/kiln_cms eval`,
+where only the Repo is started: no job queue, no backup heartbeat, and the new
+release's code against the old schema. So the backup is written from disk the
+way `scripts/backup.sh db` writes one, and touches no backup table. For the
+application's own database, in order:
+
+1. **Not configured: skip.** With `BACKUP_ENABLED=false` or
+   `BACKUP_BEFORE_MIGRATE=false` it prints one line and migrates:
+
+   ```text
+   Pre-migrate backup: skipped. BACKUP_BEFORE_MIGRATE=false, so no backup was taken before the migrations.
+   ```
+
+2. **Take the lock.** A Postgres advisory lock (key `7739836656150734706`) on
+   a connection of its own, so servers that boot together take one backup. A
+   server that finds it taken prints "Pre-migrate backup: waiting for another
+   server's to finish." and tries again every second, for at most
+   `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES`. The lock is held only while the
+   backup is taken and pinned, and released before the migrations run (Ecto's
+   own migration lock serializes those), so a waiting server never waits out
+   a long migration.
+3. **Nothing to back up: skip.** With no pending migration it prints
+   "Pre-migrate backup: no pending migrations, none taken." A database with
+   no migration applied yet (a fresh install) prints "Pre-migrate backup: a
+   new database (no migration applied yet), none taken." Both migrate. The
+   first boot of a new installation is never blocked.
+4. **Check `BACKUP_DATABASE_URL`**, when it is set
+   ([below](#which-database-the-pre-migrate-backup-dumps)).
+5. **Reuse a backup that fits**, from a restart of this deploy or one you took
+   just before it ([below](#reuse-instead-of-a-second-dump)).
+6. **Otherwise dump.** After the [free-space check](#media-backups-in-parts-2218),
+   `pg_dump --format=custom --no-owner --no-privileges` writes
+   `db/kiln-db-<stamp>.dump`, `pg_restore --list` checks it, and a
+   `db/kiln-db-<stamp>.sha256` sidecar and `manifest.json` (trigger
+   `pre-migrate`) are written beside it. The dump is `0600`, and a directory
+   this step creates is `0700`.
+7. **Pin it** with `db/kiln-<stamp>.keep`, so no prune deletes it while the
+   migrations run, and record the outcome `running` in the status file:
+
+   ```text
+   Pre-migrate backup: took 20261128-091500 in BACKUP_DIR, pinned by db/kiln-20261128-091500.keep.
+   ```
+
+8. **Release the lock and migrate.** On success the marker is removed:
+
+   ```text
+   Pre-migrate backup 20261128-091500: migrations applied; its .keep is released.
+   ```
+
+   If a migration raises, the marker stays, the status file records `failed`,
+   the line below names the backup, and the boot fails as it always has:
+
+   ```text
+   Migrations FAILED. The database as it was before them is backup 20261128-091500: BACKUP_DIR/db/kiln-db-20261128-091500.dump, kept by BACKUP_DIR/db/kiln-20261128-091500.keep. Restore it with scripts/restore.sh db (docs/backups.md, "Restore runbook"); delete the .keep to release it once it is no longer needed.
+   ```
+
+The lines go to the deploy log (standard output). The backup reaches
+**History** on the Backups page the next time the app imports from
+`BACKUP_DIR`, like a cron backup (see "Cron's backups appear in History"
+above), with the trigger `pre-migrate`. Once
+its marker is gone it ages like any other dump.
+
+**Boot takes longer**, by as long as the dump takes, which grows with the
+database. The image's healthcheck start period and Fly's grace period are
+unchanged, so a large database needs one of the ways in
+[deploy.md](deploy.md#what-happens-at-boot).
+
+### The settings
+
+Environment only, read by `bin/migrate` at each boot from
+`config/runtime/prod/backups.exs` (so set them where the boot command runs,
+not on a console):
+
+| Variable | Default | What it does |
+|---|---|---|
+| `BACKUP_BEFORE_MIGRATE` | `true` | `false` (also `0`, `no`, `off`) takes no backup before the migrations. An unrecognized value keeps it on and warns. |
+| `BACKUP_BEFORE_MIGRATE_REUSE_MINUTES` | `10` | A verified dump that finished at most this many minutes ago is used instead of a new one. `0` to `1440`; `0` always takes a new one. |
+| `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES` | `60` | How long the dump and its `pg_restore --list` check may take together, and, separately, how long a boot waits for another server's backup. `1` to `1440`. A dump still running at the limit is stopped, and that is a failure. |
+| `BACKUP_BEFORE_ALLOW_FAILURE` | unset | Comma-separated operations whose failed backup does not stop them: `migrate`, `empty_trash`, `delete_form`, or `all`. |
+
+A count outside its range, or not a whole number, keeps the default and
+warns at boot; it is never clamped. `BACKUP_BEFORE_ALLOW_FAILURE` is read the
+same strict way: one name it doesn't know (`migrat`, `migrations`) refuses the
+whole value, with a boot warning that begins
+`BACKUP_BEFORE_ALLOW_FAILURE is set to an unrecognized value`, so nothing is
+overridden. A typo never reads as `all`. Names are case-insensitive.
+
+`BACKUP_ENABLED=false` turns this backup off too, along with the rest of the
+in-app path. `BACKUP_FREE_SPACE_CHECK` and `BACKUP_LOCK_WAIT_SECONDS` apply
+to its dump as to any other.
+
+### Skipped, failed, or let through
+
+**Only two settings skip it**: `BACKUP_ENABLED=false` and
+`BACKUP_BEFORE_MIGRATE=false`. Every other reason there is no backup is a
+**failure**: no `pg_dump`, `pg_restore` or (with `BACKUP_DATABASE_URL`)
+`psql` in the image, no database URL to dump, a `BACKUP_DIR` it can't write,
+too little free space, `pg_dump` or `pg_restore --list` failing, the time
+limit or the lock wait passed, or `BACKUP_DATABASE_URL` reaching another
+database. A failure prints one line naming the cause, and the tool's own
+output on the next line when there is any, then exits with status 1:
+
+```text
+Pre-migrate backup FAILED: pg_dump failed (exit status 1). No migration has run. Fix the cause and deploy again; to migrate without a backup, set BACKUP_BEFORE_ALLOW_FAILURE=migrate (or BACKUP_BEFORE_MIGRATE=false).
+  pg_dump said: pg_dump: error: aborting because of server version mismatch …
+```
+
+No migration has run, and because the image runs
+`bin/migrate && bin/server`, the server does not start. The messages name
+variables, never their values: no URL or password is printed.
+
+**`BACKUP_BEFORE_ALLOW_FAILURE=migrate`** (or `all`) lets the migrations run
+after a failed backup. The backup is still tried first; only its failure is
+let through. While the variable names any operation, every boot says so, and
+the [security posture check](security-posture.md#pre-operation-backups)
+`core.pre_operation_backups` shows **Review**:
+
+```text
+WARNING: BACKUP_BEFORE_ALLOW_FAILURE is set (migrate): a failed backup before these operations does not stop them.
+WARNING: Pre-migrate backup FAILED: pg_dump failed (exit status 1). BACKUP_BEFORE_ALLOW_FAILURE covers migrate, so the migrations run with no backup.
+```
+
+### Let one deploy through after a failed backup
+
+The override is for one deploy, when you can't fix the cause right away and
+have a backup some other way. You need access to the deployment's
+environment variables.
+
+1. Read the `Pre-migrate backup FAILED:` line in the deploy log. If the cause
+   is quick to fix (a full disk, a missing volume), fix it and deploy again
+   instead.
+2. Make sure a backup of the database exists that you could restore from: your
+   platform's snapshot, or a cron dump from just now.
+3. Set `BACKUP_BEFORE_ALLOW_FAILURE=migrate` and deploy. The log shows the
+   two `WARNING:` lines above, then the migrations.
+4. Unset the variable and redeploy (or restart) once the deploy is done.
+   **Security posture** shows the check as **OK** again.
+
+Setting `BACKUP_BEFORE_MIGRATE=false` instead skips the attempt as well, and
+the posture check becomes **Not applicable**. That is the setting for an
+installation that backs its database up another way, not for one deploy.
+
+### Take the backup yourself right before a deploy
+
+On a large database the boot's dump can outlast the platform's health check.
+Take the backup on the running release instead, and the boot reuses it. You
+need a shell on the running container and a `BACKUP_DIR` that the new
+container will see (the same volume or host directory).
+
+1. On the node that is serving (the old release):
+
+   ```bash
+   bin/backup run --components db --wait
+   ```
+
+   It exits `0` once the backup has succeeded
+   ([Start a backup and wait for it](backup-cli.md#start-a-backup-and-wait-for-it)).
+2. Deploy the new release within `BACKUP_BEFORE_MIGRATE_REUSE_MINUTES` (10 by
+   default) of the backup **finishing**. The clock starts at its finish time,
+   not at the time in its stamp, so a dump that ran for an hour is still
+   fresh. Raise the setting in the new release's environment if the deploy
+   takes longer to start.
+3. The deploy log reads:
+
+   ```text
+   Pre-migrate backup: reusing (finished within BACKUP_BEFORE_MIGRATE_REUSE_MINUTES) 20261128-084000 in BACKUP_DIR, pinned by db/kiln-20261128-084000.keep.
+   ```
+
+   and no second dump is taken.
+
+It is reused only when `BACKUP_DIR/manifest.json`, which names the newest
+backup, says that backup succeeded and holds one verified dump, and that
+dump and its `.sha256` sidecar are on disk at the size recorded. So a backup
+written after yours (a media-only one, a cron run) means a new dump at boot.
+Nothing is re-hashed at boot.
+
+### Reuse instead of a second dump
+
+A boot reuses an existing backup in two cases, checked in this order:
+
+- **(a) A restart of the same deploy.** The status file names a backup
+  pinned by an earlier boot whose outcome is `running` or `failed`, written
+  within `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES`, of the same database, and
+  its dump and sidecar are still on disk. The migrations pending now must be
+  some of those it recorded, and nothing may have been applied that it
+  didn't expect. So a restart loop, or a boot after a migration that failed
+  partway, makes one backup, and the status file keeps naming the backup from
+  before the first migration. A status file older than the timeout (a
+  release rolled back for a week, then deployed again) is ignored, and a
+  fresh dump taken. The log says `reusing (from an earlier boot of this
+  deploy)`.
+- **(b) A recent backup.** The one `manifest.json` names, as
+  [above](#take-the-backup-yourself-right-before-a-deploy), finished within
+  `BACKUP_BEFORE_MIGRATE_REUSE_MINUTES`. When the manifest records which
+  database it dumped (a pre-migrate backup does), that must be this one. A
+  manifest without it (an in-app or cron backup) is accepted: it dumped
+  `BACKUP_DATABASE_URL` or the Repo's database, and
+  [the check below](#which-database-the-pre-migrate-backup-dumps) has
+  already held the first to this database. An earlier pre-migrate backup is
+  reused only for exactly the pending migrations it was taken for.
+
+### Which database the pre-migrate backup dumps
+
+The backup must be of the database the migrations are about to change.
+Without `BACKUP_DATABASE_URL` it dumps `DATABASE_URL` when that names the
+Repo's database, else a URL rebuilt from the Repo's config, as an in-app
+backup does ([connection URLs](#which-database-url-the-backup-tools-accept-2719)).
+A Unix-socket Repo has no URL to rebuild, so it needs `BACKUP_DATABASE_URL`;
+without it the backup fails with "There is no database URL to back up".
+
+With `BACKUP_DATABASE_URL` set, the dump goes through it, but only after a
+check that it reaches the same database. The boot reads
+`current_database()`, `pg_postmaster_start_time()` and, when the role may call
+it, `system_identifier` from `pg_control_system()`, once on its own
+connection and once through `psql` with `BACKUP_DATABASE_URL`:
+
+- With `system_identifier` readable on both, the name and the identifier
+  decide. A streaming replica shares its primary's identifier, so a
+  `BACKUP_DATABASE_URL` that points at a replica to spare the primary is
+  accepted.
+- Without it on either side, the name and the server's start time decide.
+  A replica started at its own time, so it is blocked, with a message that
+  names the fix: `GRANT pg_monitor` to the database role (both
+  `BACKUP_DATABASE_URL`'s and the Repo's) so `pg_control_system()` is
+  readable, or `BACKUP_BEFORE_ALLOW_FAILURE=migrate` for that deploy.
+- Any other difference blocks: "BACKUP_DATABASE_URL reaches a different
+  database from the one being migrated …".
+
+So **a deployment with `BACKUP_DATABASE_URL` set needs `psql` in the image**.
+The official image has it (`postgresql-client-18`). The check runs `psql`
+with the same password handling and TLS as `pg_dump`
+([password](#the-database-password-stays-out-of-the-pg_dump-command-line-2726),
+[TLS](#how-the-backup-tools-choose-tls-2830)) and gives it a minute to answer.
+
+A pre-migrate `manifest.json` records the database it dumped, which is what
+reuse compares:
+
+```json
+"database": {"name": "kiln_prod", "postmaster_start": "1764316800.123456", "system_identifier": "7441234567890123456"}
+```
+
+`system_identifier` is `null` when the role may not read it. Other writers
+(the in-app backup, `backup.sh`) leave the key out, and a release before this
+one ignores it.
+
+### The recovery-point marker and the status file
+
+The `.keep` is the [recovery point](#keep-a-backup-as-a-recovery-point) you
+can set by hand, made by the boot:
+
+- **It is created exclusively.** A `db/kiln-<stamp>.keep` that is already
+  there is yours, and is never deleted. The status file records it as not
+  this mechanism's (`pinned_by_us: false`) and the log says it "stays".
+- **It is released only when it is the boot's own.** After the migrations
+  succeed, the marker the boot created is deleted, but only while it is still
+  the same regular file: the same inode, still holding the random token it
+  wrote into it. One you replaced in the meantime
+  (another file, a directory) stays, and the log says how to release it.
+- **After a failed migration it stays.** The backup is a recovery point until
+  a later boot reuses it ([case (a)](#reuse-instead-of-a-second-dump), within
+  the timeout) and its migrations succeed, which releases the marker. A boot
+  that takes a fresh dump instead leaves the old marker in place, and only
+  you remove it.
+
+`BACKUP_DIR/.kiln-pre-migrate.json` (`0600`, written atomically) records the
+last pre-migrate backup:
+
+| Field | Holds |
+|---|---|
+| `version` | `1` |
+| `stamp` | the backup's stamp |
+| `pending` | the migration versions pending when it was taken |
+| `applied` | the versions already applied then |
+| `outcome` | `running` while the migrations run, then `succeeded` or `failed` |
+| `pinned_by_us` | whether the boot created the `.keep` |
+| `keep` | that marker's inode, device and random token, or `null` |
+| `database` | the database it was taken of, as in the manifest |
+| `at` | when the file was written (UTC) |
+
+Don't edit it. Deleting it only costs reuse case (a): the next boot takes a
+new dump. A status file that can't be written while the backup is being
+pinned is a failure; one that can't be updated after the migrations is a
+warning.
+
+**Stale claims.** The boot claims its stamp as `backup.sh` does, with a
+directory `.claims/<stamp>`, and marks the claim with a `pre-migrate` file
+inside. While `pg_dump` runs, the dump's `.partial` and that file are touched
+every five minutes. A marked claim older than the timeout (at least 15
+minutes) belongs to a boot that was killed mid-dump: the next boot removes it
+and its `.partial`. A claim without the mark may be a running `backup.sh`'s,
+and is never touched.
+
+### When BACKUP_DIR does not survive a restart
+
+When `BACKUP_DIR` is on the same file system as `/`, the backup is still
+taken and pinned, with a warning:
+
+```text
+WARNING: BACKUP_DIR is on the same file system as /. In a container (Fly, Render, a plain docker run) that is the image's own layer, and this backup is lost at the next restart or deploy. Mount a volume at BACKUP_DIR, or set BACKUP_BEFORE_MIGRATE=false.
+```
+
+The default `/var/backups/kiln` is in the image, so this is every deployment
+that hasn't mounted a volume there, the one-click templates included
+([deploy-platforms.md](deploy-platforms.md#backups)). A backup lost at the
+next restart is no recovery point.
+
+**The free-space estimate** for the dump is the newest earlier dump's size.
+With none (the first backup into an empty `BACKUP_DIR`) it is the size of the
+tables' data, heap and TOAST (`pg_table_size()` over every table and
+materialized view), which leaves out the indexes a dump doesn't contain. That
+still overstates a compressed dump, so a first backup that would fit can be
+refused; `BACKUP_FREE_SPACE_CHECK=false` is the way past it.
+
+### Restore after a failed migration
+
+You start from a boot whose log ends in `Migrations FAILED.` and names the
+backup. You need a shell on the host (or a volume) that holds `BACKUP_DIR`.
+
+1. **Stop the app.** Each restart runs the migrations again. Within the
+   timeout it reuses the same backup rather than dumping the half-migrated
+   database, but it applies whatever it can on top.
+2. **Choose a direction.** A release that fixes the migration rolls forward
+   from where the database is, and its boot reuses the backup (case (a)) if
+   it comes within the timeout. To go back instead, restore the dump into
+   the database and deploy the previous image:
+
+   ```bash
+   RESTORE_DATABASE_URL="postgres://kiln@db/kiln_prod" \
+     ./scripts/restore.sh db /var/backups/kiln/db/kiln-db-20261128-091500.dump
+   ```
+
+   The restore runbook below covers the checksum check and what
+   `restore.sh` asks before it overwrites.
+3. **Release the marker** once you no longer need the backup:
+
+   ```bash
+   rm /var/backups/kiln/db/kiln-20261128-091500.keep
+   ```
+
+### When the pre-migrate backup goes wrong
+
+| The deploy log says | What it means |
+|---|---|
+| `pg_dump failed (exit status 1).`, with `pg_dump said: … server version mismatch` | The server's major version is newer than the image's `pg_dump` (for example a Postgres 19 server against the image's `postgresql-client-18`). Build an image with a client at least as new as the server ([client tools](#it-needs-the-client-tools-in-the-image)), or set `BACKUP_BEFORE_MIGRATE=false` and back up another way. |
+| `Could not write db/ in BACKUP_DIR (read-only file system).` | `BACKUP_DIR` can't be written: a read-only root file system (Kubernetes `readOnlyRootFilesystem: true`) with no volume at `BACKUP_DIR`. Mount a writable volume there, or set `BACKUP_BEFORE_MIGRATE=false`. `permission denied` instead: the directory isn't writable by `nobody`. |
+| `Not enough free space in BACKUP_DIR for the database dump: … free, about … needed.` | Free space, point `BACKUP_DIR` at a larger disk, or set `BACKUP_FREE_SPACE_CHECK=false` (the estimate overstates a first dump, [above](#when-backup_dir-does-not-survive-a-restart)). |
+| `pg_dump did not finish within BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES (60 min) and was stopped.` | Raise the limit, or [take the backup before the deploy](#take-the-backup-yourself-right-before-a-deploy). |
+| `Another server's pre-migrate backup held the lock for longer than BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES (60 min).` | Another booting server is still taking its backup. Once it has finished, restart or deploy again: this boot then finds the migrations applied, or reuses that backup. |
+| `pg_dump waited longer than BACKUP_LOCK_WAIT_SECONDS for a table lock and gave up: another session held a conflicting lock.` | A long transaction or `VACUUM FULL` held a table ([lock waits](#when-pg_dump-waits-for-a-table-lock-2844)). |
+| `pg_dump is not installed here (or not on PATH).` (or `pg_restore`, `psql`) | A custom image without the client tools. The `psql` line appears only with `BACKUP_DATABASE_URL` set. |
+| `BACKUP_DATABASE_URL reaches a different database from the one being migrated …` | Point it at the Repo's database, or unset it. |
+| `BACKUP_DATABASE_URL names the database being migrated, but on a server that started at another time (a replica, most likely) …` | `GRANT pg_monitor` to the role of both connections, or set `BACKUP_BEFORE_ALLOW_FAILURE=migrate` for this deploy. |
+| `psql could not check which database BACKUP_DATABASE_URL reaches (exit status …), so the backup was not taken through it.` | `psql` could not connect with `BACKUP_DATABASE_URL`: check the host, credentials and TLS. |
+| The pod is killed during the dump, with no `FAILED` line | The startup or liveness probe ran out while `pg_dump` ran. Each restart starts the dump again, so it never converges. Raise the probe's budget, or [take the backup before the deploy](#take-the-backup-yourself-right-before-a-deploy), or set `BACKUP_BEFORE_MIGRATE=false`. `BACKUP_BEFORE_ALLOW_FAILURE=migrate` alone does not help, since the dump is still tried; it helps only with `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES` set below the probe's budget, so the dump is stopped and its failure let through. |
 
 ## Restore runbook (full loss → serving)
 
@@ -7230,7 +7628,11 @@ The app reads them in production only.
 | `BACKUP_SFTP_PRIVATE_HOSTS` | app | the same for an **SFTP server** destination, its own list: a host in `BACKUP_S3_PRIVATE_HOSTS` is not open to SFTP (default unset) ([details](#reach-an-sftp-server-on-your-own-network)). Read in every environment |
 | `BACKUP_S3_PRIVATE_HOSTS` | app | comma-separated host names (or IP addresses) an **S3-compatible storage** destination may reach over `http://` or at a private or loopback address (default unset: public `https://` only). Read in every environment ([details](#reach-a-store-on-your-own-network)) |
 | `BACKUP_PING_URL` | backup | dead-man's-switch ping, requested by `scripts/backup.sh` after a successful run. Cron's alone: the app never requests it, and an in-app schedule pings a URL of its own ([ping URL](#ping-an-outside-check-after-each-scheduled-backup)) |
-| `BACKUP_DATABASE_URL` | app | connection string the in-app backup dumps, for a connection the app cannot derive from `DATABASE_URL` or the Repo config (a unix-socket repo). Unset, it uses `DATABASE_URL` when that names the connected database, else a URL rebuilt from the Repo. Any of them may be `ecto://`; `ssl=false` becomes `sslmode=disable` and Ecto's pool options are dropped ([connection URLs](#which-database-url-the-backup-tools-accept-2719)). The tools' TLS follows the app's unless this URL sets `sslmode` ([TLS](#how-the-backup-tools-choose-tls-2830)) |
+| `BACKUP_DATABASE_URL` | app | connection string the in-app backup dumps, for a connection the app cannot derive from `DATABASE_URL` or the Repo config (a unix-socket repo). Unset, it uses `DATABASE_URL` when that names the connected database, else a URL rebuilt from the Repo. Any of them may be `ecto://`; `ssl=false` becomes `sslmode=disable` and Ecto's pool options are dropped ([connection URLs](#which-database-url-the-backup-tools-accept-2719)). The tools' TLS follows the app's unless this URL sets `sslmode` ([TLS](#how-the-backup-tools-choose-tls-2830)). The [pre-migrate backup](#which-database-the-pre-migrate-backup-dumps) dumps through it only after checking, with `psql`, that it reaches the database being migrated |
+| `BACKUP_BEFORE_MIGRATE` | app | `false` takes no database backup before the release migrations at boot (default true) ([details](#backups-before-risky-operations-2228)) |
+| `BACKUP_BEFORE_MIGRATE_REUSE_MINUTES` | app | a verified dump that finished at most this many minutes ago is reused instead of a new pre-migrate dump, 0 to 1440 (default 10; 0 never reuses) ([details](#take-the-backup-yourself-right-before-a-deploy)) |
+| `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES` | app | how long the pre-migrate dump and its check may take, and how long a boot waits for another server's, 1 to 1440 (default 60) |
+| `BACKUP_BEFORE_ALLOW_FAILURE` | app | comma-separated operations whose failed backup does not stop them: `migrate`, `empty_trash`, `delete_form` or `all` (default unset: a failed backup blocks). One unknown name refuses the whole value ([details](#skipped-failed-or-let-through)) |
 | `RCLONE_CONFIG`, `RCLONE_CONFIG_<NAME>_*`, `RCLONE_RETRIES` | rclone | read by `rclone` itself, which inherits the environment of whichever path runs it: the named remote's configuration file or settings, and rclone's retry count (default 3). Kiln does not read them. `kiln_offsite` is reserved ([above](#off-site-credentials-stay-out-of-the-rclone-command-line-2690)) |
 | `RESTORE_DATABASE_URL` | restore | target DB for `db`/`drill`: `postgres://`, `postgresql://` or `ecto://`; the password reaches `pg_restore`/`psql` as `PGPASSWORD` only, and a `key=value` string with a password, or a URL with `sslpassword`, is refused. Put `sslmode=` in it to require TLS |
 | `RESTORE_MEDIA_DIR` | restore | target uploads root for `media` |

@@ -526,11 +526,16 @@ EOF
 }
 
 # Run migrate / scrub either via mix (checkout) or a release bin path.
+# BACKUP_BEFORE_MIGRATE=false: a staging clone is a copy already, and its
+# release would otherwise dump it into BACKUP_DIR first (#2228). An
+# environment variable, not an option to migrate/0, so a release from before
+# #2228 (which ignores the variable) runs the same line.
 run_migrate() {
   if [ "$KILN_BIN" = "mix" ]; then
     DATABASE_URL="$STAGING_DATABASE_URL" mix ecto.migrate
   else
-    DATABASE_URL="$STAGING_DATABASE_URL" "$KILN_BIN" eval 'KilnCMS.Release.migrate()'
+    DATABASE_URL="$STAGING_DATABASE_URL" BACKUP_BEFORE_MIGRATE=false \
+      "$KILN_BIN" eval 'KilnCMS.Release.migrate()'
   fi
 }
 

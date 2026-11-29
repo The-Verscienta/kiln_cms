@@ -336,12 +336,16 @@ FROM ${RUNNER_IMAGE} AS runner
 # `KilnCMS.Backups.availability/0` reports `:no_pg_dump` — the console says so
 # rather than failing at the point of use.
 #
-# The MAJOR VERSION MUST MATCH THE SERVER. `pg_dump` refuses to run against a
-# newer server ("aborting because of server version mismatch"), so this pin
-# tracks the Postgres this deployment targets — bump both together. Debian's
-# own `postgresql-client` metapackage would float to whatever the base image's
-# suite carries, which is precisely how this breaks silently on a base-image
-# bump; `postgresql-client-17` is explicit. See docs/backups.md.
+# The client's MAJOR VERSION MUST BE AT LEAST THE SERVER'S. `pg_dump` refuses
+# to run against a newer server ("aborting because of server version
+# mismatch") but dumps any older one back to 9.2, so this pin tracks the
+# NEWEST Postgres a supported deployment runs: 18, which Railway's pgvector
+# template ships (#3529). Since #2228 a failed dump stops the deploy's boot,
+# so a client older than the server is a deploy blocker, not just a disabled
+# Backup button. Debian's own `postgresql-client` metapackage would float to
+# whatever the base image's suite carries, which is precisely how this breaks
+# silently on a base-image bump; `postgresql-client-18` is explicit. See
+# docs/backups.md.
 # Base packages FIRST, including curl/ca-certificates/gnupg — the pgdg step
 # below needs all three, and a `-slim` Debian ships none of them. (An earlier
 # revision fetched the signing key with curl three lines before installing
@@ -375,7 +379,7 @@ RUN curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
   && echo "deb [signed-by=/usr/share/keyrings/postgresql.gpg] https://apt.postgresql.org/pub/repos/apt trixie-pgdg main" \
      > /etc/apt/sources.list.d/pgdg.list \
   && apt-get update -y \
-  && apt-get install -y --no-install-recommends postgresql-client-17 \
+  && apt-get install -y --no-install-recommends postgresql-client-18 \
   && apt-get purge -y gnupg && apt-get autoremove -y \
   && apt-get clean && rm -f /var/lib/apt/lists/*_*
 SHELL ["/bin/sh", "-c"]

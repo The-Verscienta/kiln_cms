@@ -284,7 +284,8 @@ Each template pins an image tag. To upgrade:
    (then `fly deploy`), or `tag` in `.do/app.yaml` (then
    `doctl apps update <app-id> --spec .do/app.yaml`).
 
-Migrations run on boot, as on any deployment.
+Migrations run on boot, as on any deployment, after a database backup that
+these templates keep on the container's own disk ([below](#backups)).
 
 ### Which tag to pin
 
@@ -307,6 +308,27 @@ image they first pulled until you redeploy, so a floating tag saves you the
 edit, not the redeploy.
 
 ## Backups
+
+**The backup each boot takes before migrating needs a volume.** When a
+migration is pending, the boot dumps the database into `BACKUP_DIR`
+(default `/var/backups/kiln`) before it migrates
+([deploy.md](deploy.md#the-backup-before-migrations)). None of these templates
+mounts a volume there: Fly and Render mount theirs at `/app/media`, Railway's
+recipe does the same, and DigitalOcean has none. So the dump is written to
+the container's own disk, the boot log says "WARNING: BACKUP_DIR is on the
+same file system as /…", and the backup is lost at the next restart or
+deploy. Either mount a volume at `BACKUP_DIR`, or set
+`BACKUP_BEFORE_MIGRATE=false` and rely on the platform's database backups.
+On Fly and Render the one volume a machine or service can have is the media
+one, so a volume for `BACKUP_DIR` means moving media to object storage first
+([Media storage](#media-storage)). Don't point `BACKUP_DIR` inside
+`/app/media`: the media backup would archive the backups. The dump also adds
+its own time to the boot, before the health check can pass.
+
+**Railway's pgvector template runs Postgres 18**, which the image's
+`pg_dump` 18 dumps (#3530); before that image, its `pg_dump` 17 refused it, so
+an image older than #3530 on Railway stops the boot before migrating. Set
+`BACKUP_BEFORE_MIGRATE=false` there if you pin such an image.
 
 The platform's database backups cover the database. Two things they don't
 cover:

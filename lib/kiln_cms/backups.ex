@@ -2852,6 +2852,28 @@ defmodule KilnCMS.Backups do
     PgUrl.normalize(presence(config(:database_url)) || matching_env_url() || repo_url())
   end
 
+  @doc """
+  `database_url/0` without its `BACKUP_DATABASE_URL` override: `DATABASE_URL`
+  when it names the database the Repo connects to, else the URL rebuilt from
+  the Repo's config, normalized for libpq. `nil` for a Unix-socket Repo,
+  which has no URL to rebuild.
+
+  The pre-migrate backup (#2228, `KilnCMS.Backups.Before.Migrate`) dumps
+  this when `BACKUP_DATABASE_URL` is unset. With it set, the backup goes
+  through `backup_database_url/0` instead, once a check has shown that it
+  reaches the database the migrator is about to change.
+  """
+  @spec repo_database_url() :: String.t() | nil
+  def repo_database_url, do: PgUrl.normalize(matching_env_url() || repo_url())
+
+  @doc """
+  `BACKUP_DATABASE_URL` alone, normalized for libpq, or `nil` when it is not
+  set. The pre-migrate backup dumps through it when it is set, after
+  checking that it reaches the database the Repo connects to.
+  """
+  @spec backup_database_url() :: String.t() | nil
+  def backup_database_url, do: PgUrl.normalize(presence(config(:database_url)))
+
   # `DATABASE_URL` is preferred over a rebuild — but ONLY when it describes the
   # database this application is actually connected to.
   #
