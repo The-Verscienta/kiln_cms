@@ -2,8 +2,9 @@ defmodule KilnCMS.Challenge.OutageProbe do
   @moduledoc """
   The node's two clocks for the outage probe (#2499,
   `KilnCMS.Challenge.probe_outage/1`): when this node last sent a probe, and
-  when the provider last gave a real answer (a pass or a refusal, never
-  "unavailable").
+  when the provider last gave a real answer to a sign-in or registration (a
+  pass or a refusal, never "unavailable"; a public form's answers do not
+  count).
 
   One `:atomics` array, created at boot by `setup/0` before any child starts
   (`KilnCMS.Application`) and found through `:persistent_term`. It is never

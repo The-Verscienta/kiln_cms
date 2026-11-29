@@ -20,6 +20,7 @@ defmodule KilnCMS.Challenge.OutageProbeTest do
   import ExUnit.CaptureLog
   import KilnCMS.ChallengeFixtures
   import KilnCMS.RateLimitHelpers, only: [client_ip: 0]
+  import KilnCMS.Test.Eventually, only: [eventually: 2]
 
   alias KilnCMS.Accounts.AccountThrottle
   alias KilnCMS.Challenge
@@ -76,6 +77,14 @@ defmodule KilnCMS.Challenge.OutageProbeTest do
       {:siteverify, _host, _path, _fields} -> 1 + hits()
     after
       0 -> 0
+    end
+  end
+
+  defp forward_traces(test) do
+    receive do
+      message ->
+        send(test, message)
+        forward_traces(test)
     end
   end
 
@@ -183,14 +192,18 @@ defmodule KilnCMS.Challenge.OutageProbeTest do
     end
 
     test "the window lapses on its own, and a healthy probe does not re-arm it" do
-      enable!(provider: "turnstile", providers: [], deadline: 2_000, outage_window: 50)
+      # Wide enough that a scheduler pause between the sign-in and the first
+      # check cannot lapse it early; the lapse itself is polled for.
+      enable!(provider: "turnstile", providers: [], deadline: 2_000, outage_window: 500)
       down()
 
       assert tokenless_sign_in() == :ok
       assert Challenge.outage?()
 
-      Process.sleep(60)
-      refute Challenge.outage?()
+      eventually(fn -> not Challenge.outage?() end,
+        timeout_ms: 5_000,
+        message: "the outage window never lapsed"
+      )
 
       stub(@healthy)
       OutageProbe.rewind(:timer.seconds(30))
@@ -275,6 +288,17 @@ defmodule KilnCMS.Challenge.OutageProbeTest do
       OutageProbe.rewind(:timer.seconds(30))
       assert tokenless_sign_in() == :ok
       assert hits() == 1
+    end
+
+    test "a public form's answer does not hold the probe off" do
+      stub(@healthy)
+      assert Challenge.verify(Challenge.config(), "a-real-token", :form) == {:error, :invalid}
+      assert hits() == 1
+
+      down()
+      assert tokenless_sign_in() == :ok
+      assert hits() == 1
+      assert Challenge.outage?()
     end
   end
 
@@ -441,22 +465,31 @@ defmodule KilnCMS.Challenge.OutageProbeTest do
     end
   end
 
-  test "the secret is read inside the bounded task, never by the request itself" do
+  test "the secret is read by the request, outside the bounded task, as for a token" do
+    # The deadline bounds the network call alone: a slow key store delays the
+    # attempt, and is never mistaken for the provider timing out.
     stub(@healthy)
 
     # A trace session of its own, so nothing else tracing is disturbed: every
     # read of the secret by this test or a process started after this point.
-    session = :trace.session_create(:outage_probe_secret_read, self(), [])
+    # The tracer is a forwarder, not this process: a process that is its own
+    # tracer receives no trace messages for its own calls.
+    test = self()
+    forwarder = spawn_link(fn -> forward_traces(test) end)
+    session = :trace.session_create(:outage_probe_secret_read, forwarder, [])
     on_exit(fn -> :trace.session_destroy(session) end)
-    :trace.function(session, {KilnCMS.Keys, :fetch, 1}, true, [:local])
+    # A trace pattern matches only loaded code: load it, and check it matched.
+    Code.ensure_loaded!(KilnCMS.Keys)
+    assert :trace.function(session, {KilnCMS.Keys, :fetch, 1}, true, [:local]) == 1
     :trace.process(session, self(), true, [:call])
     :trace.process(session, :new_processes, true, [:call])
 
     assert tokenless_sign_in() == {:refuse, :required}
     assert hits() == 1
+    refute Challenge.outage?()
 
     assert_receive {:trace, reader, :call, {KilnCMS.Keys, :fetch, [:challenge_secret]}}, 1_000
-    refute reader == self()
+    assert reader == self()
     refute_received {:trace, _, :call, {KilnCMS.Keys, :fetch, [:challenge_secret]}}
   end
 

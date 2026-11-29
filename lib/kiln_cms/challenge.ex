@@ -135,17 +135,21 @@ defmodule KilnCMS.Challenge do
   request, sent by Kiln. Whatever makes the provider look unavailable to a
   probe makes it look so to a token, including what is local to this node —
   an outbound connection pool saturated by other traffic can time a probe
-  out exactly as it can time a token's check out (a known residual). A fault
-  in Kiln's own task (`:crashed`, or no room under `KilnCMS.TaskSupervisor`)
-  never arms it.
+  out exactly as it can time a token's check out (a known residual). The
+  deadline bounds the network call alone: the secret is read before it, as
+  for a token, so a slow key store delays the attempt but never arms the
+  window as a timeout. A secret that cannot be read at all arms it as
+  `:not_configured`, as it does for a token. A fault in Kiln's own task
+  (`:crashed`, or no room under `KilnCMS.TaskSupervisor`) never arms it.
 
   Bounded on purpose: only the built-in Turnstile and reCAPTCHA (a plugin's
   provider is never called for it); never for a public form, which holds a
   tokenless submission whatever the provider says; at most one probe per node
   per `outage_probe_interval`, with every other request in the meantime
   answered at once rather than waiting; and not at all while the provider gave
-  a real answer within the interval, or for a client address past
-  `ip_closed_after`, which an outage would refuse anyway.
+  a real answer to a sign-in or registration within the interval (an answer
+  to a public form, which anyone can post, does not count), or for a client
+  address past `ip_closed_after`, which an outage would refuse anyway.
   """
 
   require Logger
@@ -554,7 +558,11 @@ defmodule KilnCMS.Challenge do
         refused -> {refused, nil}
       end
 
-    if provider_answered?(token, result), do: OutageProbe.note_answer()
+    # Only sign-in and registration answers hold the probe off: a public form
+    # is anonymous, so junk tokens posted to one could otherwise keep the
+    # last-answer time fresh and suppress the probe indefinitely.
+    if action in [:sign_in, :register] and provider_answered?(token, result),
+      do: OutageProbe.note_answer()
 
     with {:error, {:unavailable, reason}} <- result do
       # A form check never opens the outage window: that window is what lets a
@@ -592,7 +600,8 @@ defmodule KilnCMS.Challenge do
   cannot load" above). `:armed` when it answered unavailable, which turns
   `outage?/0` on; `:healthy` when it gave any real answer; `:skipped` when
   no probe was sent — turned off (`outage_probe: false`), not a built-in
-  provider, the window already armed, a real answer within the interval,
+  provider, the window already armed, a real answer to a sign-in or
+  registration within the interval,
   another probe within it, or Kiln's own task failing.
 
   Synchronous, under the same `deadline` as a token's check, and sent by at
@@ -615,9 +624,19 @@ defmodule KilnCMS.Challenge do
   defp send_probe(config, url) do
     started = System.monotonic_time()
 
-    # The secret is read inside the bounded task, so a slow key store is the
-    # deadline passing rather than a sign-in waiting on it.
-    result = run_probe(fn -> probe_request(url) end)
+    # The secret is read here, before the bounded task, as for a token
+    # (`ask/4`): a slow key store delays the request, and never counts as the
+    # provider timing out, which would arm the window while it is up.
+    result =
+      case secret() do
+        {:ok, secret} ->
+          run_probe(fn ->
+            Siteverify.probe(url, secret, &Transport.post_form(&1, &2, settings()))
+          end)
+
+        {:error, _reason} ->
+          {:error, {:unavailable, :not_configured}}
+      end
 
     {outcome, class} =
       case result do
@@ -640,17 +659,6 @@ defmodule KilnCMS.Challenge do
     )
 
     outcome
-  end
-
-  # Runs in the probe's task.
-  defp probe_request(url) do
-    case secret() do
-      {:ok, secret} ->
-        Siteverify.probe(url, secret, &Transport.post_form(&1, &2, settings()))
-
-      {:error, _reason} ->
-        {:error, {:unavailable, :not_configured}}
-    end
   end
 
   # `async_nolink/2` raises when `KilnCMS.TaskSupervisor` is at its
