@@ -316,6 +316,13 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="postgres-client-18"></a>
+
+- **The image's `pg_dump` is now 18, so in-app backups work on Postgres 18 servers (#3529).** The runtime image installed `postgresql-client-17`, and `pg_dump` refuses to dump a server newer than itself ("aborting because of server version mismatch"). The documented Railway recipe runs Railway's pgvector template, which is Postgres 18, so **Backup now**, schedules and downloads failed there.
+  - **What changes.** The image installs `postgresql-client-18` from the PostgreSQL apt repository. `pg_dump` 18 dumps any server back to 9.2, and the in-app path only lists a dump with `pg_restore --list`, which reads any version's custom format, so Postgres 16 and 17 deployments are unaffected. The rule in the docs is now "at least the server's major version", not "the same".
+  - **Restoring by hand.** A dump `pg_dump` 18 writes is restored with `pg_restore` 18 or newer; the image's own `pg_restore` is 18, and `scripts/backup.sh restore` on a host uses the host's tools, which must then be 18 too for a dump the app took.
+  - **No migration, no setting; rolling the pin back is safe.** An older image goes back to client 17, whose `pg_restore` may refuse a dump written by `pg_dump` 18 (a newer archive version), so restore such a dump with tools 18 or newer.
+
 <a id="idle-component-activity"></a>
 
 - **Clicks inside a component now keep a session awake under a site's idle timeout, and the sign-out buttons say they close open editing rooms (#3464, part of #2491).** A site's idle timeout (#2246) counted a page's own events as activity but not events a LiveComponent handles itself (`phx-target={@myself}`): the notification bell, the content editor's reference pickers and reference fields. A person working only inside one of those could be signed out while using the page.
