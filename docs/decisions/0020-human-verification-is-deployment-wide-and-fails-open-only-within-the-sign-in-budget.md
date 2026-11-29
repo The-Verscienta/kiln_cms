@@ -3,6 +3,9 @@
 - **Status** — accepted (2026-11-08). Partly superseded by
   [ADR 0022](0022-a-challenge-provider-is-a-plugin-contract-and-the-core-enforces-its-claims.md):
   the provider is now a plugin contract, and reCAPTCHA v2 is built in.
+  Amended 2026-11-28 by
+  [#2499](https://github.com/The-Verscienta/kiln_cms/issues/2499) (a
+  tokenless attempt may probe the provider when no outage has been seen).
 - **References** — [#2249](https://github.com/The-Verscienta/kiln_cms/issues/2249)
   (the first of three parts), following
   [ADR 0018](0018-a-site-may-only-lower-a-deployment-ceiling-refused-on-write-clamped-on-read.md)
@@ -135,3 +138,67 @@ The work is split so each part ships on its own:
 
 Also: a deployment-wide trigger on the overall sign-in failure rate, for
 credential stuffing spread thinly across many accounts and addresses.
+
+## Amendment (2026-11-28, #2499): a tokenless attempt may ask whether the provider is up
+
+[#2499](https://github.com/The-Verscienta/kiln_cms/issues/2499), item 2. The
+decision above lets a missing token fail open only during an *observed*
+outage, and the only thing that observed one was a submitted token coming
+back unavailable. In a total outage the widget's script fails with the
+provider, nobody submits a token, nothing is observed, and every attempt that
+needed a check is refused: the lockout the fail rules were written to avoid.
+
+**Decision.** A required sign-in or registration with no token, on a node
+whose window is not armed, may send one probe
+(`KilnCMS.Challenge.probe_outage/1`): a siteverify request for the fixed token
+`kiln-outage-probe`, carrying only the secret. An unavailable answer arms
+`outage_window` exactly as a token's would, and that attempt is decided as
+during any outage; a real answer leaves everything as it was.
+
+- **On demand and synchronous.** The probe runs in the request that needs it,
+  under the existing `deadline`, so the attempt that found the outage is the
+  one let through. A periodic probe would spend a request every interval on
+  every deployment with the feature on, healthy or not, to serve a rare case.
+- **One unavailable answer arms it,** the same bar as a token. A second
+  strike would delay arming without making it harder to provoke: whoever can
+  make one probe look unavailable can make two.
+- **Rate-limited and single-flight per node.** One compare-and-swap on an
+  `:atomics` slot created at boot (`KilnCMS.Challenge.OutageProbe`) allows one
+  probe per node per `outage_probe_interval` (30 s, never under twice the
+  deadline, so probes never overlap). Every other request is answered at once;
+  none waits on the probe in flight. No probe while the window is armed (so a
+  healthy answer can never extend it), within the interval of a real answer to
+  a sign-in or registration, or for a client address past `ip_closed_after`,
+  which an outage refuses anyway.
+- **Never for public forms.** A form already holds a tokenless submission for
+  review (ADR 0021), so a probe would decide nothing. Answers to forms also do
+  not hold the probe off, since anyone can post one.
+- **Built-in providers only.** Kiln writes Turnstile's and reCAPTCHA's request
+  itself and can fix its contents. A plugin's `verify/2` is never called for a
+  token nobody sent; with a plugin's provider, a total outage still refuses
+  tokenless attempts. An SDK callback for an opt-in probe is a follow-up.
+- **Only provider-side failures arm it.** `:timeout`, `:transport`,
+  `:http_status`, `:malformed_response` and `:not_configured` do; `:crashed`
+  and `:busy` (this node's own task failing, or its task supervisor full) do
+  not, because a caller can provoke them.
+- **Operator off switch.** `outage_probe: false` in code config restores the
+  previous behavior. There is no environment variable.
+
+**What it does not change.** The probe is the request an attacker already
+gets by submitting a junk token, sent by Kiln instead. It arms only when that
+junk token would itself be admitted fail-open at that moment, within the same
+bounds (the account budget, `ip_closed_after`, the `:register` limit). One
+residual is shared with the token path rather than added: saturating the
+node's own outbound connection slots (`KilnCMS.SafeFetch`) can time a probe
+out exactly as it times a token's check out. Bounding that wait under the
+deadline on both paths is a follow-up. A widget blocked only in the visitor's
+browser, with the provider reachable from the server, is not helped: the
+probe is healthy and the attempt is refused.
+
+**Rejected.** A periodic probe (cost on every healthy deployment); a signal
+from the browser that the script failed to load, for now (it is the
+client's to send, so it cannot arm anything on its own; a client signal the
+server confirms is a follow-up); reusing `KilnCMS.Challenge.verify/4` (it would send `remoteip` and the
+action, count as a token check, and run a plugin's code); waiting on a probe
+in flight; arming on Kiln's own task failures; a lazily created slot (two first
+requests could each create one and both probe); a new environment variable.

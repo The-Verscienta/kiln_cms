@@ -289,12 +289,16 @@ config :kiln_cms, KilnCMS.Challenge,
   connect_timeout: 1_000,
   receive_timeout: 2_000,
   outage_window: :timer.seconds(60),
+  outage_probe: true,                    # see "When the provider is down"; false turns it off
+  outage_probe_interval: :timer.seconds(30),  # at most one probe per node in this many ms
   send_remote_ip: false,                 # send the visitor's IP to the provider
   verify_hostname: true
 ```
 
 The window for `account_threshold` is the account sign-in budget's window (15
-minutes), not `ip_window`.
+minutes), not `ip_window`. `outage_probe_interval` is never shorter than twice
+`deadline` (6 seconds with the default), so one probe has always finished
+before the next may start; a smaller value is raised to that.
 
 One more key belongs in `config/dev.exs` only, where Kiln already sets it:
 `test_keys: true` lets Cloudflare's test keys pass on a development machine
@@ -328,6 +332,54 @@ widget would not load would be refused, while an attacker sending a junk token
 (which also comes back "unavailable") would get through. Each node keeps its
 own memory of the outage.
 
+### When nothing has seen the provider fail yet
+
+In a total outage the widget's script usually fails along with the provider,
+so nobody sends a token, nothing reaches the provider, and no node would ever
+see it fail. Every sign-in that needed a check would be refused for want of
+one. So when a sign-in or registration that needs a check arrives with no
+token, and the node has not seen the provider fail, Kiln asks the provider
+itself whether it is up:
+
+- **The probe** is a verification request for a token that cannot be genuine
+  (`kiln-outage-probe`), sent from the server to the provider's usual
+  verification URL. A provider that is up refuses it, and the attempt is
+  refused as before: "Complete the human-verification check below, then sign
+  in again." A provider that times out (the 3-second `deadline`), cannot be
+  reached, answers `5xx` or `429`, answers something that is not the expected
+  JSON, or reports the secret as wrong, or a secret that cannot be read
+  (no request is sent then), starts the 60-second `outage_window`
+  above. That attempt then goes on to the password check (a registration is
+  let through), with the same limits as any other attempt during an outage.
+- **At most one probe per node every 30 seconds** (`outage_probe_interval`).
+  Only one request sends it; every other request in the meantime gets its
+  answer at once, without waiting. The one that sends it waits for the answer,
+  up to the 3-second `deadline`.
+- **No probe while the provider is clearly answering.** If the provider gave a
+  real answer (a pass or a refusal) to a sign-in or registration on this node
+  within the interval, no probe is sent. An answer to a public form does not
+  count, because anyone can post one.
+- **No probe for an IP address past `ip_closed_after`.** An outage would
+  refuse its sign-in anyway.
+- **No probe for public forms.** A form holds a tokenless submission for
+  review whatever the provider says (see
+  [What happens to each submission](#what-happens-to-each-submission)).
+- **Built-in providers only.** Turnstile and reCAPTCHA are probed. A plugin's
+  provider is never called for a token nobody sent, so with one a total
+  outage still refuses tokenless attempts until a submitted token comes back
+  unavailable.
+
+The probe adds no new way past the check. It is the same request an attacker
+could send by submitting a junk token, and it starts the outage window only
+when that junk token would itself have been let through at that moment.
+
+The cost is a short delay before a node notices an outage: up to 30 seconds
+after its last probe or its last real answer, tokenless attempts are refused as
+usual. Each node probes on its own, and a restarted node may probe at once.
+
+To turn the probe off and go back to waiting for a submitted token to fail,
+set `outage_probe: false` (see [Thresholds and timeouts](#thresholds-and-timeouts)).
+
 Google reports a wrong reCAPTCHA secret with the same code as a bad token, so
 with reCAPTCHA a wrong secret is a refusal, not an outage: nobody gets
 through, and nothing is let through within these limits either.
@@ -344,6 +396,12 @@ every visitor who opens the registration form does.
 
 Kiln's server sends the provider the secret key and the token, and the
 visitor's IP address only if you set `send_remote_ip: true`.
+
+The outage probe (see
+[When nothing has seen the provider fail yet](#when-nothing-has-seen-the-provider-fail-yet))
+sends only the secret key and the fixed token `kiln-outage-probe`: never the
+visitor's IP address, even with `send_remote_ip: true`, and nothing else about
+the visitor or the attempt.
 
 Name the provider (Cloudflare or Google) as a processor in your privacy
 policy, and check whether your cookie or consent notice needs to mention it.
@@ -675,6 +733,8 @@ is not fully configured, has the same effect on forms.
 | Every solved check is refused with "didn't pass" | Kiln refused the hostname the provider reported. Sign-in pages served on a host Kiln does not know as one of its own (behind a proxy that rewrites the host) need it in `CHALLENGE_HOSTNAMES`. A plugin's provider that reports no hostname at all has every token refused. |
 | With reCAPTCHA, every solved check is refused with "didn't pass", and no log line mentions the secret | First check `CHALLENGE_SECRET_KEY`. Google answers a wrong secret with the same code as a bad token (`invalid-input-response`), so Kiln refuses every token instead of logging "could not use its secret key"; nobody is let through. The other causes: a token from a v3 key (its answer carries a score, which Kiln refuses), or the hostname as in the row above. `kiln_cms.challenge.verify.stop.count` shows `result="invalid"` for the first two and `hostname_mismatch` for the third. |
 | The widget appears, but sign-ins go through whether or not it was solved, and the `fail_open` decision count climbs | Kiln cannot verify tokens, so it is treating the provider as down (see [When the provider is down](#when-the-provider-is-down)). Either the server cannot reach the provider (egress firewall, DNS), or the Turnstile secret is wrong or unreadable: a wrong secret is not caught at boot. Check `kiln_cms.challenge.verify.stop.count` by `result`: `not_configured` is the secret, `timeout` or `transport` the network. |
+| During a provider outage, sign-ins without a solved widget are refused with "Complete the human-verification check below, then sign in again." for up to half a minute, then let through | The node had not yet seen the provider fail. It probes at most once every 30 seconds (`outage_probe_interval`), and not within 30 seconds of a real answer to a sign-in or registration; see [When nothing has seen the provider fail yet](#when-nothing-has-seen-the-provider-fail-yet). With a plugin's provider there is no probe, so the refusals last until a submitted token comes back unavailable. |
+| The widget never loads (a blocker, say), but sign-in goes through, and `kiln_cms.challenge.probe.stop.count` shows a `result` other than `healthy`, `crashed` or `busy` | The probe found the provider unreachable from the server, so the attempt was let through as during any outage. If the provider is up for everyone else, look at the server's path to it: `timeout` or `transport` is the network (egress firewall, DNS, or this node's outgoing connections all busy), `not_configured` the secret. |
 | "The human-verification check is unavailable right now." on sign-in | The provider is down and this IP address has 20 or more failed sign-ins in 15 minutes. A passkey or a sign-in link still works. The log says "Human verification is unavailable (...); refusing password sign-ins from client addresses past the failure threshold until the provider answers." at most once a minute per node. |
 | An office or school gets the check on every sign-in | Everyone behind one shared IP address (NAT) shares the address count: more than 5 failed sign-ins among them in 15 minutes and everyone there gets the check. See [Things to know](#things-to-know). |
 
@@ -780,13 +840,14 @@ deployment.
   provider was down is reason `challenge_unavailable`. Both are sampled like
   wrong passwords. A check merely being asked for records nothing. See
   [The security log](security-events.md).
-- **Metrics.** `kiln_cms.challenge.decision.count` and
-  `kiln_cms.challenge.verify.stop.*`; see
+- **Metrics.** `kiln_cms.challenge.decision.count`,
+  `kiln_cms.challenge.verify.stop.*` and `kiln_cms.challenge.probe.stop.*`; see
   [Observability](observability.md#human-verification).
 - **Upgrading and rolling back.** Sign-in and registration need no
   migration. The form setting adds a `challenge` column to `forms` and to
   `form_submissions` (`mix ash.migrate`). Nothing changes until a provider is
   configured, and rolling the pin back simply stops asking, on forms too:
-  a form that asked for a check acts on every submission again.
+  a form that asked for a check acts on every submission again. The outage
+  probe needs nothing either; an older release simply does not send it.
 
 See also the [threat model](threat-model.md#human-verification-2249).
