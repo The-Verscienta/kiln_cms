@@ -84,7 +84,7 @@ else.
   ([long form](docs/changelog/unreleased.md#client-key-hmac-upgrade))
 - **The first boot of this release, and every later boot with a migration pending, dumps the database into `BACKUP_DIR` before migrating; boot takes longer with database size, and the backup is lost at the next restart where `BACKUP_DIR` is on the container's disk, as on Fly and Render (#2228).**
   Mount a volume at `BACKUP_DIR` or set `BACKUP_BEFORE_MIGRATE=false`; with `BACKUP_DATABASE_URL`, the image needs `psql`, and a replica needs `GRANT pg_monitor`. No migration; rolling the pin back is safe.
-  ([long form](docs/changelog/unreleased.md#pre-migrate-backup-upgrade))
+  ([#3528](https://github.com/The-Verscienta/kiln_cms/pull/3528) · [long form](docs/changelog/unreleased.md#pre-migrate-backup-upgrade))
 
 ### Breaking
 
@@ -96,7 +96,7 @@ else.
   ([long form](docs/changelog/unreleased.md#bridge-socket-refuses-bad-api-key))
 - **A deploy whose pre-migrate backup fails no longer boots: `bin/migrate` exits 1 before any migration, unless `BACKUP_BEFORE_ALLOW_FAILURE=migrate` (#2228).**
   Blocks on Postgres 18 with the image's client 17, a read-only root file system without a volume at `BACKUP_DIR`, or a full disk, among others. No migration.
-  ([long form](docs/changelog/unreleased.md#pre-migrate-backup-blocks))
+  ([#3528](https://github.com/The-Verscienta/kiln_cms/pull/3528) · [long form](docs/changelog/unreleased.md#pre-migrate-backup-blocks))
 
 ### Added
 
@@ -145,7 +145,7 @@ else.
   ([#3517](https://github.com/The-Verscienta/kiln_cms/pull/3517) · [long form](docs/changelog/unreleased.md#backup-schedule-ping-url))
 - **A database backup before release migrations at boot, pinned by a `.keep` until they succeed and reused on a restart or when one just finished; Security posture gains Backups before risky operations, Review while `BACKUP_BEFORE_ALLOW_FAILURE` is set (#2228).**
   Four `BACKUP_BEFORE_*` settings. No migration; rolling the pin back is safe.
-  ([long form](docs/changelog/unreleased.md#pre-migrate-backup))
+  ([#3528](https://github.com/The-Verscienta/kiln_cms/pull/3528) · [long form](docs/changelog/unreleased.md#pre-migrate-backup))
 
 - **Human verification: Cloudflare's Turnstile test keys now pass on a development machine (`test_keys: true` in `config/dev.exs`, honored only by a `:dev` or `:test` build with the built-in Turnstile and both test keys) (#2499).**
   A release ignores the setting and warns at boot. No migration.
