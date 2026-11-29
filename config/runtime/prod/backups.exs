@@ -170,3 +170,37 @@ backup_opts =
   Keyword.put(backup_opts, :free_space_check, Env.flag("BACKUP_FREE_SPACE_CHECK", true))
 
 config :kiln_cms, KilnCMS.Backups, backup_opts
+
+# Backups before risky operations (#2228, KilnCMS.Backups.Before). Env only.
+# A failed backup blocks the operation unless BACKUP_BEFORE_ALLOW_FAILURE
+# names it; an unknown name there refuses the whole value (so nothing is
+# overridden), never reads as `all`. Out-of-range counts keep the default
+# and warn, never clamp. The timeout is stored in milliseconds so a test can
+# use a fraction of a second.
+before_opts = [migrate: Env.flag("BACKUP_BEFORE_MIGRATE", true)]
+
+before_opts =
+  case Env.integer_in("BACKUP_BEFORE_MIGRATE_REUSE_MINUTES", 0, 1440) do
+    {:ok, minutes} -> Keyword.put(before_opts, :migrate_reuse_minutes, minutes)
+    _unset_or_unrecognized -> before_opts
+  end
+
+before_opts =
+  case Env.integer_in("BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES", 1, 1440) do
+    {:ok, minutes} -> Keyword.put(before_opts, :migrate_timeout_ms, minutes * 60_000)
+    _unset_or_unrecognized -> before_opts
+  end
+
+before_opts =
+  case Env.list_of(
+         "BACKUP_BEFORE_ALLOW_FAILURE",
+         KilnCMS.Backups.Before.allow_failure_names()
+       ) do
+    {:ok, names} ->
+      Keyword.put(before_opts, :allow_failure, KilnCMS.Backups.Before.parse_allow_failure(names))
+
+    _unset_or_unrecognized ->
+      before_opts
+  end
+
+config :kiln_cms, KilnCMS.Backups.Before, before_opts

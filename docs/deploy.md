@@ -199,7 +199,8 @@ The image's `CMD` is:
 /app/bin/migrate && /app/bin/server
 ```
 
-1. **`bin/migrate`** runs `KilnCMS.Release.migrate/0` — every pending Ecto
+1. **`bin/migrate`** runs `KilnCMS.Release.migrate/0`: a database backup
+   first, when a migration is pending (below), then every pending Ecto
    migration, up. It runs **unconditionally on every boot**, so there is no
    separate "run migrations" step to forget on a fresh target or after a failed
    build (a platform's pre-deploy hook typically only runs inside an
@@ -251,9 +252,62 @@ every boot re-runs `bin/migrate`, the order matters:
    not the one you want to return to.
 3. **Then** switch the image tag back and start.
 
+If a migration failed partway and undoing it isn't enough, the boot's own
+backup holds the database as it was just before: the deploy log names it
+(`Migrations FAILED. The database as it was before them is backup <stamp>`),
+and [Restore after a failed migration](backups.md#restore-after-a-failed-migration)
+restores it.
+
 Read the release's `### Upgrade notes` and `### Breaking` sections in
 [`CHANGELOG.md`](../CHANGELOG.md) before an upgrade — those sections say whether a migration rewrites or drops
 data, which is what decides whether rolling the image back is enough.
+
+### The backup before migrations
+
+When a migration is pending, `bin/migrate` first dumps the database into
+`BACKUP_DIR` and pins the dump with a `.keep` marker until the migrations
+succeed (#2228). The full behavior, its settings and its log lines are in
+[Backups before risky operations](backups.md#backups-before-risky-operations-2228).
+What it means for a deploy:
+
+- **A failed backup stops the boot.** `bin/migrate` prints
+  `Pre-migrate backup FAILED:` with the cause, exits 1, and **no migration
+  runs**; because of the `&&`, `bin/server` never starts. Fix the cause and
+  deploy again. To let one deploy through anyway, set
+  `BACKUP_BEFORE_ALLOW_FAILURE=migrate` (the backup is still tried); to turn
+  the backup off, `BACKUP_BEFORE_MIGRATE=false`. Only `BACKUP_ENABLED=false`
+  and `BACKUP_BEFORE_MIGRATE=false` skip it, a boot with nothing pending takes
+  none, and neither does the first boot of a fresh database.
+- **Boot time grows with the database.** The dump runs before HTTP is up, so
+  the health check's start period has to cover it as well as the
+  migrations. The image's `HEALTHCHECK --start-period=60s` and the
+  `grace_period = "120s"` in `fly.toml` are unchanged. With a large database,
+  either raise them (and a Kubernetes `startupProbe`'s
+  `failureThreshold × periodSeconds`), or run
+  `bin/backup run --components db --wait` on the running node right before
+  you deploy: a boot within `BACKUP_BEFORE_MIGRATE_REUSE_MINUTES` (10) of its
+  finish reuses it instead of dumping again
+  ([how](backups.md#take-the-backup-yourself-right-before-a-deploy)). That
+  needs the new container to see the same `BACKUP_DIR`.
+- **`BACKUP_DIR` must be persistent.** The backup is written there only. On
+  the container's own file system the boot warns
+  ("WARNING: BACKUP_DIR is on the same file system as /…") and the backup is
+  lost at the next restart or deploy. Mount a volume at `BACKUP_DIR`, or set
+  `BACKUP_BEFORE_MIGRATE=false`.
+
+Deployments that booted before and now stop at this step:
+
+| Deployment | What the log says | Fix |
+|---|---|---|
+| A Postgres server newer than the image's `pg_dump` (18 since #3530) | `pg_dump failed (exit status 1).` then `pg_dump said: … server version mismatch` | An image with a client at least as new as the server, or `BACKUP_BEFORE_MIGRATE=false` (and back up another way), or `BACKUP_BEFORE_ALLOW_FAILURE=migrate` for one deploy |
+| A Kubernetes pod with `readOnlyRootFilesystem: true` and no volume at `BACKUP_DIR` | `Could not write db/ in BACKUP_DIR (read-only file system).` | Mount a writable volume at `BACKUP_DIR`, or `BACKUP_BEFORE_MIGRATE=false`, or `BACKUP_BEFORE_ALLOW_FAILURE=migrate` for one deploy |
+| A dump that takes longer than the startup probe allows | Nothing: the pod is killed mid-dump, and each restart starts the dump again | Raise the probe's budget, take the backup before the deploy (above), or `BACKUP_BEFORE_MIGRATE=false`. `BACKUP_BEFORE_ALLOW_FAILURE=migrate` helps only together with a `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES` below the probe's budget |
+| `BACKUP_DATABASE_URL` set, on an image without `psql`, or pointing at a replica the role can't identify | `psql is not installed here …`, or `… on a server that started at another time (a replica, most likely) …` | Install `psql`; for a replica, `GRANT pg_monitor` to the role ([details](backups.md#which-database-the-pre-migrate-backup-dumps)), or `BACKUP_BEFORE_ALLOW_FAILURE=migrate` for one deploy |
+
+A script that runs `bin/migrate` (or `KilnCMS.Release.migrate()`) against a
+copy of the database, such as a staging clone, sets
+`BACKUP_BEFORE_MIGRATE=false` in its environment: a release from before
+this change ignores the variable, so the same line works with both.
 
 ## Health endpoints — `/live` vs `/up`
 
@@ -643,8 +697,11 @@ Redeploy — nothing there changes how to deploy.
 `/up`, and a **`startupProbe`** on `/live` with a generous
 `failureThreshold × periodSeconds` (minutes, not seconds) rather than a fixed
 `initialDelaySeconds`: `/live` only answers once `bin/migrate` has finished,
-so a long data-rewriting migration under a 60-second liveness window gets the
-pod killed mid-migration and never converges. Several replicas may start
+so a long data-rewriting migration, or the
+[database backup taken before it](#the-backup-before-migrations), under a
+60-second liveness window gets the pod killed mid-migration and never
+converges. With `readOnlyRootFilesystem: true`, mount a writable volume at
+`BACKUP_DIR`, or that backup fails and the pod does not start. Several replicas may start
 together; the migration lock handles it. Use object storage for media, and
 long node names for clustering (above).
 
@@ -771,7 +828,8 @@ of work:
 For a running instance an upgrade is: read the release's `### Upgrade notes`,
 `### Breaking` and `### Known issues` sections in [`CHANGELOG.md`](../CHANGELOG.md), rebuild or pull the new image,
 restart (on the reference stack, `docker compose -f docker-compose.prod.yml
---env-file .env.prod up -d`). Migrations run on boot; nothing else is automatic, and the changelog
+--env-file .env.prod up -d`). Migrations run on boot, after a database backup
+([above](#the-backup-before-migrations)); nothing else is automatic, and the changelog
 sections are where a release says if it needs more (a new required variable, a
 reindex, a backfill). Downstream projects that pin Kiln as a submodule move
 the pin with `mix kiln.update`, which prints those sections before it does —

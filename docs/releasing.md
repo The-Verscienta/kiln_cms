@@ -641,7 +641,14 @@ mix kiln.update             # move the pin to the newest release
 
 Then commit the moved pin, rebuild the image, and redeploy. Migrations run on
 boot (see the `CMD` in the [`Dockerfile`](https://github.com/The-Verscienta/kiln_cms/blob/main/Dockerfile)), so deploying applies
-them — **take a backup first** (`scripts/backup.sh`) if the report listed any.
+them. When the report listed any, the boot takes a database backup into
+`BACKUP_DIR` first and pins it until they succeed, and a backup that fails
+stops the boot before any migration runs
+([The backup before migrations](deploy.md#the-backup-before-migrations)).
+That backup is only as safe as `BACKUP_DIR`: on a container's own disk it is
+lost at the next restart. If yours isn't on a volume, or you set
+`BACKUP_BEFORE_MIGRATE=false`, **take a backup first** (`scripts/backup.sh`,
+or your platform's database snapshot).
 
 Useful flags: `--to vX.Y.Z` to land on a specific release rather than the
 newest, `--pre` to let a release candidate count as the newest, `--ref main`

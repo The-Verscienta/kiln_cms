@@ -67,6 +67,15 @@ defmodule KilnCMS.Backups.Manifest do
   remote, and only when that destination was reached. `scripts/backup.sh`
   never writes the key, and a backup without destinations omits it.
 
+  ## Database (#2228)
+
+  The pre-migrate backup records which database it dumped as `"database"`:
+  `{"name", "postmaster_start", "system_identifier"}`, the name, the server's
+  start time (seconds since the epoch, as text) and, when the role may read
+  it, the cluster's system identifier (`null` otherwise). A boot reuses a
+  recent dump only when this matches the database it is about to migrate.
+  Other writers omit the key.
+
   ## Stamp
 
   The run's stamp (`"20260805-031700"`, the name its files and its Run carry)
@@ -114,7 +123,12 @@ defmodule KilnCMS.Backups.Manifest do
           offsite: String.t() | nil,
           destinations: [destination()] | nil,
           keep_days: pos_integer() | nil,
+          database: database() | nil,
           error: String.t() | nil
+        }
+
+  @type database :: %{
+          required(String.t()) => String.t() | nil
         }
 
   defstruct version: 1,
@@ -128,6 +142,7 @@ defmodule KilnCMS.Backups.Manifest do
             offsite: nil,
             destinations: nil,
             keep_days: nil,
+            database: nil,
             error: nil
 
   @filename "manifest.json"
@@ -299,6 +314,7 @@ defmodule KilnCMS.Backups.Manifest do
     |> put_present("components", m.components)
     |> put_present("stamp", m.stamp)
     |> put_present("destinations", destinations_out(m.destinations))
+    |> put_present("database", m.database)
   end
 
   defp from_map(map) do
@@ -314,6 +330,7 @@ defmodule KilnCMS.Backups.Manifest do
       offsite: string(map["offsite"]),
       destinations: destinations_in(map["destinations"]),
       keep_days: positive(map["keep_days"]),
+      database: database(map["database"]),
       error: string(map["error"])
     }
   end
@@ -364,6 +381,18 @@ defmodule KilnCMS.Backups.Manifest do
   end
 
   defp components_list(_other), do: nil
+
+  # The three keys, as text; anything else reads as absent.
+  defp database(%{"name" => name, "postmaster_start" => start} = map)
+       when is_binary(name) and is_binary(start) do
+    %{
+      "name" => name,
+      "postmaster_start" => start,
+      "system_identifier" => string(map["system_identifier"])
+    }
+  end
+
+  defp database(_other), do: nil
 
   defp put_present(map, _key, nil), do: map
   defp put_present(map, key, value), do: Map.put(map, key, value)
