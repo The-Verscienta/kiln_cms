@@ -129,7 +129,7 @@ The [`Dockerfile`](https://github.com/The-Verscienta/kiln_cms/blob/main/Dockerfi
 builder compiles the release (with `mix assets.deploy` — there is no separate
 front-end build to deploy; the app *is* the site), and a slim Debian runner
 carries only the release plus the native libraries it shells out to — libvips
-for image processing, `qpdf` for PDF metadata stripping, `postgresql-client-17`
+for image processing, `qpdf` for PDF metadata stripping, `postgresql-client-18`
 so in-app backups can run `pg_dump`, and a pinned `rclone` for their off-site
 copy (downloaded in its own build stage and checked against a SHA-256 in the
 `Dockerfile`; `rclone version` in the container names it). Nothing in the runner is optional to the
@@ -462,7 +462,7 @@ are worth repeating here:
   (`KilnCMS.Keys.Vault` — the DKIM private key among them) is unrecoverable,
   and every session and token is invalidated.
 - **The client tools must match the server's major version.** The image ships
-  `postgresql-client-17`; the in-app Backups page (`/editor/backups`) uses the
+  `postgresql-client-18`; the in-app Backups page (`/editor/backups`) uses the
   same tools and the same variables (`BACKUP_DIR`, `MEDIA_DIR`, …) as the cron
   script — two front doors to one backup directory. Bump the client pin in the
   Dockerfile alongside any Postgres major upgrade.

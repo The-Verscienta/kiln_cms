@@ -303,7 +303,7 @@ defmodule KilnCMS.Demo do
 
   def explain({:missing_tool, tool}),
     do:
-      "Refusing to reset: #{tool} is not installed (the release image ships postgresql-client-17)."
+      "Refusing to reset: #{tool} is not installed (the release image ships postgresql-client-18)."
 
   def explain({:golden_missing, path}),
     do:
