@@ -326,8 +326,9 @@ one, so a volume for `BACKUP_DIR` means moving media to object storage first
 its own time to the boot, before the health check can pass.
 
 **Railway's pgvector template runs Postgres 18**, which the image's
-`pg_dump` 17 refuses, so on Railway that backup fails and **the boot stops
-before migrating**. Set `BACKUP_BEFORE_MIGRATE=false` on the app service.
+`pg_dump` 18 dumps (#3530); before that image, its `pg_dump` 17 refused it, so
+an image older than #3530 on Railway stops the boot before migrating. Set
+`BACKUP_BEFORE_MIGRATE=false` there if you pin such an image.
 
 The platform's database backups cover the database. Two things they don't
 cover:

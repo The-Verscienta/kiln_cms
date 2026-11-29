@@ -6996,10 +6996,11 @@ deployment:
   nowhere else (no off-site copy at boot). On a container's own file system it
   is lost at the next restart or deploy
   ([below](#when-backup_dir-does-not-survive-a-restart)).
-- **A `pg_dump` that can dump the server**: the image's
-  `postgresql-client-17` refuses a Postgres 18 server
-  ([client tools](#it-needs-the-client-tools-in-the-image)), and that now
-  blocks the boot.
+- **A `pg_dump` that can dump the server**: at least the server's major
+  version. The image's `postgresql-client-18` (#3530) dumps every server up to
+  Postgres 18, Railway's included; a newer server needs a newer client
+  ([client tools](#it-needs-the-client-tools-in-the-image)), and without one
+  the boot stops.
 
 The migrations are the only operation covered in this release. The names
 `empty_trash` and `delete_form` are already accepted by
@@ -7238,7 +7239,7 @@ connection and once through `psql` with `BACKUP_DATABASE_URL`:
   database from the one being migrated …".
 
 So **a deployment with `BACKUP_DATABASE_URL` set needs `psql` in the image**.
-The official image has it (`postgresql-client-17`). The check runs `psql`
+The official image has it (`postgresql-client-18`). The check runs `psql`
 with the same password handling and TLS as `pg_dump`
 ([password](#the-database-password-stays-out-of-the-pg_dump-command-line-2726),
 [TLS](#how-the-backup-tools-choose-tls-2830)) and gives it a minute to answer.
@@ -7352,7 +7353,7 @@ backup. You need a shell on the host (or a volume) that holds `BACKUP_DIR`.
 
 | The deploy log says | What it means |
 |---|---|
-| `pg_dump failed (exit status 1).`, with `pg_dump said: … server version mismatch` | The server's major version is newer than the image's `pg_dump` (Postgres 18 against `postgresql-client-17`). Build an image with the matching client ([client tools](#it-needs-the-client-tools-in-the-image)), or set `BACKUP_BEFORE_MIGRATE=false` and back up another way. |
+| `pg_dump failed (exit status 1).`, with `pg_dump said: … server version mismatch` | The server's major version is newer than the image's `pg_dump` (for example a Postgres 19 server against the image's `postgresql-client-18`). Build an image with a client at least as new as the server ([client tools](#it-needs-the-client-tools-in-the-image)), or set `BACKUP_BEFORE_MIGRATE=false` and back up another way. |
 | `Could not write db/ in BACKUP_DIR (read-only file system).` | `BACKUP_DIR` can't be written: a read-only root file system (Kubernetes `readOnlyRootFilesystem: true`) with no volume at `BACKUP_DIR`. Mount a writable volume there, or set `BACKUP_BEFORE_MIGRATE=false`. `permission denied` instead: the directory isn't writable by `nobody`. |
 | `Not enough free space in BACKUP_DIR for the database dump: … free, about … needed.` | Free space, point `BACKUP_DIR` at a larger disk, or set `BACKUP_FREE_SPACE_CHECK=false` (the estimate overstates a first dump, [above](#when-backup_dir-does-not-survive-a-restart)). |
 | `pg_dump did not finish within BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES (60 min) and was stopped.` | Raise the limit, or [take the backup before the deploy](#take-the-backup-yourself-right-before-a-deploy). |

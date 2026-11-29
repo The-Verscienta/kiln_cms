@@ -95,7 +95,7 @@ else.
   A page whose `data-kiln-api-key` is revoked or expired loses live push even on published documents; `bridge.js` logs one console warning when it gives up. No migration.
   ([long form](docs/changelog/unreleased.md#bridge-socket-refuses-bad-api-key))
 - **A deploy whose pre-migrate backup fails no longer boots: `bin/migrate` exits 1 before any migration, unless `BACKUP_BEFORE_ALLOW_FAILURE=migrate` (#2228).**
-  Blocks on Postgres 18 with the image's client 17, a read-only root file system without a volume at `BACKUP_DIR`, or a full disk, among others. No migration.
+  Blocks on a server newer than the image's `pg_dump` (18 since #3530), a read-only root file system without a volume at `BACKUP_DIR`, or a full disk, among others. No migration.
   ([#3528](https://github.com/The-Verscienta/kiln_cms/pull/3528) · [long form](docs/changelog/unreleased.md#pre-migrate-backup-blocks))
 
 ### Added
