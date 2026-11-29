@@ -76,6 +76,19 @@ defmodule KilnCMS.Backups.StepWorker do
   when it gives up (Oban's error ack leaves `meta` alone, its snooze ack
   rewrites it from the fetched job, so nothing is written on a snooze).
 
+  ## A step this release doesn't know
+
+  A job whose `step` is none of `KilnCMS.Backups.Lock.steps/0` (#2225: a
+  later release's, met after a rollback or on an older node mid-deploy) is
+  checked before anything else: before it registers, before the affinity
+  check and before it claims the lock. It waits as a step on the wrong node
+  does, on the same per-attempt budget, so that a node that knows the step
+  can fetch it: it snoozes (30 s, no attempt spent) up to 20 times, then
+  fails the attempt (`{:error, :unknown_step}`) so the backoff and the
+  attempt budget take over. On the last attempt it cancels itself
+  (`{:cancel, :unknown_step}`) instead, and the lock it held is left to
+  `Chain.reap/0`, so a rollback never holds the lock for good.
+
   Args hold ids only: `chain`, `step`, `part`, `stamp`, `dir`, `trigger`,
   `resume` (and on a promoted start, `folded` and `requested_at`). Everything
   else is in `.work/<stamp>/state.json`.
@@ -102,7 +115,7 @@ defmodule KilnCMS.Backups.StepWorker do
   import Ecto.Query
 
   alias KilnCMS.Backups
-  alias KilnCMS.Backups.{Chain, DirId, DirQueues, Steps}
+  alias KilnCMS.Backups.{Chain, DirId, DirQueues, Lock, Steps}
 
   require Logger
 
@@ -132,7 +145,8 @@ defmodule KilnCMS.Backups.StepWorker do
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: args} = job) do
-    with :ok <- affinity(job) do
+    with :ok <- known_step(job),
+         :ok <- affinity(job) do
       # `:duplicate` keys: a test drains every step in one process. The
       # heartbeat kills what is registered here: every step on its self-fence,
       # and a step whose job is canceled or otherwise over, by the job id
@@ -165,6 +179,31 @@ defmodule KilnCMS.Backups.StepWorker do
       )
 
       Steps.crashed(lease, job, {:crashed, Exception.message(error)})
+  end
+
+  # First, so a step no clause below handles reaches none of them. Only the
+  # step is checked; whatever else a later release put in the args is its
+  # own. The wait is `wait/3`'s, on the same per-attempt budget: a knowing
+  # node's affinity snoozes count in it too, so an attempt that spent them
+  # fails and the next one starts afresh rather than canceling a step that
+  # node was rightly waiting on. Only the last attempt cancels.
+  defp known_step(%Oban.Job{args: args} = job) do
+    step = args["step"]
+
+    if is_binary(step) and step in Enum.map(Lock.steps(), &Atom.to_string/1) do
+      :ok
+    else
+      wait(job, :unknown_step, fn ->
+        Logger.warning(
+          "Backup step job #{job.id} names a step this release doesn't know " <>
+            "(#{inspect(step, limit: 5, printable_limit: 64)}), and no server that " <>
+            "knows it took it on any attempt: canceled. The backup lock is left to " <>
+            "the heartbeat's reap"
+        )
+
+        {:cancel, :unknown_step}
+      end)
+    end
   end
 
   # A resume's start (#2539, #2817): the node whose directory the run records,

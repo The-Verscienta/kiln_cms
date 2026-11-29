@@ -30,6 +30,7 @@ defmodule KilnCMS.Application do
     filter_credential_parameters()
     warn_if_trace_redaction_missing()
     warn_if_challenge_provider_unusable()
+    warn_if_challenge_test_keys_ignored()
 
     # Ensure custom AshPhoenix form error impls (e.g. for StaleRecord) are
     # loaded so they register with the protocol and prevent unhandled errors.
@@ -1023,6 +1024,17 @@ defmodule KilnCMS.Application do
   defp warn_if_challenge_provider_unusable do
     if message = KilnCMS.Challenge.provider_problem() do
       KilnCMS.Config.Report.warn("CHALLENGE_PROVIDER", message)
+    end
+
+    :ok
+  end
+
+  # `test_keys` (Cloudflare's test keys, #2499) belongs in config/dev.exs only.
+  # A release ignores it — the relaxation is off outside :dev and :test — but
+  # an overlay or a copied config that sets it is worth a line.
+  defp warn_if_challenge_test_keys_ignored do
+    if message = KilnCMS.Challenge.test_keys_boot_warning() do
+      KilnCMS.Config.Report.warn("challenge_test_keys", message)
     end
 
     :ok

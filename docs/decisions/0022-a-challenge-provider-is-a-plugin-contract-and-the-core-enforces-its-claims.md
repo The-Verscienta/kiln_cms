@@ -60,6 +60,11 @@ things made the core-internal shape wrong for that:
   missing or foreign hostname whenever hostnames are checked, and an action
   that is present and differs. A provider that always reports the action
   (Turnstile) refuses an answer without one itself.
+  One exception, added later (#2499): on a `:dev` or `:test` build with
+  `test_keys: true`, the built-in Turnstile with Cloudflare's test site key
+  and test secret has the hostname held to `example.com` and stops requiring
+  an action; a present, different action is still refused. A plugin's
+  provider never gets it.
 - **A provider's answer is read conservatively.** `:missing` and `:malformed`
   belong to the core's precheck. A provider returning either, or any refusal
   the contract does not name, is read as `:invalid`. That matters because a

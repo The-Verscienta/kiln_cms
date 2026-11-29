@@ -12612,6 +12612,11 @@ msgstr "Si vous copiez vous-même les sauvegardes hors de ce serveur, copiez ave
 msgid "If you didn't ask for this, ignore this email. The address is not subscribed and won't receive anything unless the link above is clicked."
 msgstr "Si vous n'avez rien demandé, ignorez cet e-mail. L'adresse n'est pas abonnée et ne recevra rien tant que personne ne clique sur le lien ci-dessus."
 
+#: lib/kiln_cms_web/components/challenge_components.ex
+#, elixir-autogen, elixir-format
+msgid "If you use a content blocker, allow %{hosts}."
+msgstr "Si vous utilisez un bloqueur de contenu, autorisez %{hosts}."
+
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
 msgid "If … then …"
@@ -29340,6 +29345,11 @@ msgstr "Calculé par une formule à chaque enregistrement : les éditeurs ne peu
 #, elixir-autogen, elixir-format
 msgid "Worked out from the document on every save and every publish. Editors see the result but can't type into it."
 msgstr "Calculé à partir du document à chaque enregistrement et à chaque publication. Les éditeurs voient le résultat mais ne peuvent pas y saisir de texte."
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Working"
+msgstr "En cours"
 
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #, elixir-autogen, elixir-format

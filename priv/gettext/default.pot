@@ -12612,6 +12612,11 @@ msgstr ""
 msgid "If you didn't ask for this, ignore this email. The address is not subscribed and won't receive anything unless the link above is clicked."
 msgstr ""
 
+#: lib/kiln_cms_web/components/challenge_components.ex
+#, elixir-autogen, elixir-format
+msgid "If you use a content blocker, allow %{hosts}."
+msgstr ""
+
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
 msgid "If … then …"
@@ -29339,6 +29344,11 @@ msgstr ""
 #: lib/kiln_cms_web/components/computed_builder_components.ex
 #, elixir-autogen, elixir-format
 msgid "Worked out from the document on every save and every publish. Editors see the result but can't type into it."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Working"
 msgstr ""
 
 #: lib/kiln_cms_web/components/version_diff_components.ex

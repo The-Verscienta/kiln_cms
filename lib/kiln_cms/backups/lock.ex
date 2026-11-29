@@ -350,7 +350,14 @@ defmodule KilnCMS.Backups.Lock do
     # Which BACKUP_DIR (`<dir>/.kiln-dir-id`) the chain's files live in.
     attribute :dir_id, :uuid, public?: true
 
-    attribute :step, :atom do
+    # `KnownAtom`, not `:atom` (docs/releasing.md, "New values in an atom
+    # column"): a step a later release adds (#2225) loads here as an
+    # `UnknownAtom` after a rollback, or on an older node mid-deploy, instead
+    # of failing every read of the lock. Every reader handles one: a step job
+    # naming it snoozes, then cancels itself (`StepWorker`); a reclaim never
+    # writes it back; an interrupt releases the lock and leaves its run and
+    # files alone (`Chain`); the Backups page shows it as working.
+    attribute :step, KilnCMS.Types.KnownAtom do
       constraints one_of: @steps
       public? true
     end

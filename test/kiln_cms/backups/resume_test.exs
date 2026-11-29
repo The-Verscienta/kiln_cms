@@ -1670,13 +1670,31 @@ defmodule KilnCMS.Backups.ResumeTest do
       stamp = "20200106-000000"
       path = work_dir!(dir, stamp, 9)
 
-      # The lock holds this stamp, but the row doesn't load.
+      # The lock holds this stamp, but the row doesn't load: `phase` is a
+      # plain `:atom`, so a name with no atom fails the read. (Not `step`: a
+      # `KnownAtom` since #2225, it loads an unknown name; see below.)
+      KilnCMS.Repo.query!(
+        "INSERT INTO backup_locks (name, chain_id, stamp, step, phase) " <>
+          "VALUES ('backups', $1, $2, 'dump', $3)",
+        [Ecto.UUID.dump!(Ash.UUID.generate()), stamp, "not_a_phase_#{System.unique_integer()}"]
+      )
+
+      assert {:error, _} = KilnCMS.Backups.Chain.fetch_held_stamp()
+      assert Worker.sweep_work_dirs(dir) == []
+      assert File.exists?(path)
+    end
+
+    test "a lock row whose step this release doesn't know still reads: its stamp is kept (#2225)",
+         %{dir: dir} do
+      stamp = "20200106-000000"
+      path = work_dir!(dir, stamp, 9)
+
       KilnCMS.Repo.query!(
         "INSERT INTO backup_locks (name, chain_id, stamp, step) VALUES ('backups', $1, $2, $3)",
         [Ecto.UUID.dump!(Ash.UUID.generate()), stamp, "not_a_step_#{System.unique_integer()}"]
       )
 
-      assert {:error, _} = KilnCMS.Backups.Chain.fetch_held_stamp()
+      assert {:ok, ^stamp} = KilnCMS.Backups.Chain.fetch_held_stamp()
       assert Worker.sweep_work_dirs(dir) == []
       assert File.exists?(path)
     end

@@ -1538,6 +1538,22 @@ for providers.
   `Host` and a LiveView join URL never vouch for a hostname (tested with a
   forged `Host`). Tokens are single-use at the provider and never cached by
   Kiln.
+- **Cloudflare's test keys, development builds only (#2499).** Cloudflare's
+  published test keys pass anywhere and report `example.com` and no action,
+  so the two rules above refuse them. `test_keys: true` (set in
+  `config/dev.exs` only) relaxes them, and only when all five clauses hold:
+  the setting is exactly `true`; the build's `:compile_env` is in the
+  allowlist `[:dev, :test]`, so a release, or a build that never recorded
+  its env, is strict; the provider is the built-in Turnstile module, never a
+  plugin's or reCAPTCHA; the site key is one of Cloudflare's test site keys;
+  and the secret is one of its test secrets. A real secret therefore always
+  gets the full checks, whatever the config says. Under the relaxation the
+  hostname must be `example.com` rather than unchecked, Turnstile stops
+  requiring an action, and the core still refuses a present action that
+  differs. The first such verification on a node logs a warning. A non-dev
+  build with the setting present warns at boot that it is ignored; the
+  warning reads the setting only, never the secret. Tested: each clause
+  failing alone leaves verification strict.
 - **A provider's answer is read conservatively.** `:missing` and `:malformed`
   come only from the core's own precheck (absent; not a short printable
   string). A provider that returns either, or any refusal the contract does

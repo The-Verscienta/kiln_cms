@@ -49,6 +49,7 @@ defmodule KilnCMS.Config.ReportUsageTest do
       warn_if_media_unwritable
       warn_if_admin_allowlist_disabled
       warn_if_challenge_provider_unusable
+      warn_if_challenge_test_keys_ignored
       warn_if_trace_redaction_missing
     )
 
