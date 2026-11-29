@@ -49,7 +49,11 @@ is PII-free using the same code path production erasure uses. Nothing new decide
    the schema, the required extensions (`vector`, `pg_trgm`, `citext`), and the data.
 2. **Migrate** — run pending migrations against the clone so it matches the image you're
    about to run (`bin/migrate`, i.e. `KilnCMS.Release.migrate` — same step prod runs at
-   boot). Harmless if the clone is already current.
+   boot). Harmless if the clone is already current. Run it with
+   `BACKUP_BEFORE_MIGRATE=false`: the clone is a copy already, and otherwise the
+   release dumps it into `BACKUP_DIR` before migrating
+   ([backups.md](backups.md#backups-before-risky-operations-2228)).
+   `scripts/staging.sh` sets it for you.
 3. **Scrub** — remove personal data and outbound secrets (below). **Do this before you
    expose the environment.**
 4. **Serve** — start a Kiln instance with `DATABASE_URL` pointing at the clone. Keep
@@ -510,6 +514,7 @@ scrubbed database — no new build, no new service definition:
    docker run --rm \
      -e DATABASE_URL="$STAGING_DATABASE_URL" \
      -e SECRET_KEY_BASE="$(openssl rand -base64 48)" \
+     -e BACKUP_BEFORE_MIGRATE=false \
      your-kiln-image /app/bin/migrate
 
    docker run --rm \

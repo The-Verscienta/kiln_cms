@@ -25,7 +25,8 @@ defmodule KilnCMSWeb.SecurityPostureControllerTest do
   @moduletag :capture_log
 
   @path "/api/security/posture"
-  @deployment_ids ~w(core.transport core.api_keys core.plugin_health core.security_notices)
+  @deployment_ids ~w(core.transport core.api_keys core.plugin_health core.security_notices
+                     core.pre_operation_backups)
 
   # Config checks (the registry's `checks:` seam). Each tells the listener
   # (the test, registered under `listener/0`) that it ran, and for which site.

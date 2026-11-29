@@ -2073,6 +2073,11 @@ msgstr "Un brouillon vous attend — remplacez le texte de départ par le vôtre
 msgid "A draft target starts redirecting once it's published."
 msgstr "Une cible à l'état de brouillon commence à rediriger dès sa publication."
 
+#: lib/kiln_cms/security/posture/checks/pre_operation_backups.ex
+#, elixir-autogen, elixir-format
+msgid "A failed backup stops the operation it was taken for."
+msgstr "Une sauvegarde échouée arrête l'opération pour laquelle elle a été faite."
+
 #: lib/kiln_cms_web/live/feed_settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "A feed is fetched by anonymous readers, aggregators and scrapers. With full content on, each of them receives the complete rendered body of every published entry of that type, not a summary. Turn it on for a type you are happy to have republished elsewhere — a newsletter built from the feed body is the usual reason."
@@ -2221,6 +2226,11 @@ msgstr "Une médiathèque"
 #, elixir-autogen, elixir-format
 msgid "A menu that opens on click — compact for any number of options."
 msgstr "Un menu qui s'ouvre au clic — compact quel que soit le nombre d'options."
+
+#: lib/kiln_cms/security/posture/checks/pre_operation_backups.ex
+#, elixir-autogen, elixir-format
+msgid "A migration that goes wrong without a backup taken just before it can only be undone from an older backup."
+msgstr "Une migration qui tourne mal sans sauvegarde faite juste avant ne peut être annulée qu'à partir d'une sauvegarde plus ancienne."
 
 #: lib/kiln_cms/security/alert_text.ex
 #, elixir-autogen, elixir-format
@@ -4866,6 +4876,11 @@ msgstr "Jetons disponibles : %{tokens}"
 msgid "Awaiting admin approval"
 msgstr "En attente d'approbation"
 
+#: lib/kiln_cms/security/posture/checks/pre_operation_backups.ex
+#, elixir-autogen, elixir-format
+msgid "BACKUP_BEFORE_ALLOW_FAILURE lets these run after a failed backup: %{operations}."
+msgstr "BACKUP_BEFORE_ALLOW_FAILURE laisse celles-ci s'exécuter après une sauvegarde échouée : %{operations}."
+
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
 msgid "BACKUP_RCLONE_REMOTE is no longer set on this server."
@@ -5070,6 +5085,11 @@ msgstr[1] "Les sauvegardes sont conservées BACKUP_KEEP_DAYS (%{count} jours), s
 #, elixir-autogen, elixir-format
 msgid "Backups aren't set up yet — turn them on before you go live."
 msgstr "Les sauvegardes ne sont pas encore configurées — activez-les avant la mise en ligne."
+
+#: lib/kiln_cms/security/posture/checks/pre_operation_backups.ex
+#, elixir-autogen, elixir-format
+msgid "Backups before risky operations"
+msgstr "Sauvegardes avant les opérations à risque"
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
@@ -12765,6 +12785,11 @@ msgstr "Dans l’éditeur de contenu"
 msgid "In use (CHALLENGE_PROVIDER=%{id})"
 msgstr "Utilisé (CHALLENGE_PROVIDER=%{id})"
 
+#: lib/kiln_cms/security/posture/checks/pre_operation_backups.ex
+#, elixir-autogen, elixir-format
+msgid "In-app backups are off (BACKUP_ENABLED=false), so none is taken before migrations."
+msgstr "Les sauvegardes de l'application sont désactivées (BACKUP_ENABLED=false) : aucune n'est faite avant les migrations."
+
 #: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
 msgid "In-app backups are turned off (BACKUP_ENABLED)."
@@ -15496,6 +15521,11 @@ msgid "No backup has reached %{destination} in the last %{count} day."
 msgid_plural "No backup has reached %{destination} in the last %{count} days."
 msgstr[0] "Aucune sauvegarde n'a atteint %{destination} au cours du dernier %{count} jour."
 msgstr[1] "Aucune sauvegarde n'a atteint %{destination} au cours des %{count} derniers jours."
+
+#: lib/kiln_cms/security/posture/checks/pre_operation_backups.ex
+#, elixir-autogen, elixir-format
+msgid "No backup is taken before migrations (BACKUP_BEFORE_MIGRATE=false)."
+msgstr "Aucune sauvegarde n'est faite avant les migrations (BACKUP_BEFORE_MIGRATE=false)."
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format

@@ -82,6 +82,9 @@ else.
 - **Sign-in and rate-limit budgets: during a rolling deploy old and new nodes count each client on separate rows, so a budget can admit up to twice its limit for the windows the mixed period covers; a single-node restart instead resets every active budget and sign-in pause once (#3501).**
   No migration, nothing to do; rolling the pin back splits the same way once.
   ([long form](docs/changelog/unreleased.md#client-key-hmac-upgrade))
+- **The first boot of this release, and every later boot with a migration pending, dumps the database into `BACKUP_DIR` before migrating; boot takes longer with database size, and the backup is lost at the next restart where `BACKUP_DIR` is on the container's disk, as on Fly and Render (#2228).**
+  Mount a volume at `BACKUP_DIR` or set `BACKUP_BEFORE_MIGRATE=false`; with `BACKUP_DATABASE_URL`, the image needs `psql`, and a replica needs `GRANT pg_monitor`. No migration; rolling the pin back is safe.
+  ([long form](docs/changelog/unreleased.md#pre-migrate-backup-upgrade))
 
 ### Breaking
 
@@ -91,6 +94,9 @@ else.
 - **The visual-editing bridge socket `/ws/bridge` refuses an `api_key` that does not authenticate instead of connecting it as anonymous (#2870): a dead `kiln_` key always, any other value unless `KILN_API_REJECT_INVALID_BEARER=false`.**
   A page whose `data-kiln-api-key` is revoked or expired loses live push even on published documents; `bridge.js` logs one console warning when it gives up. No migration.
   ([long form](docs/changelog/unreleased.md#bridge-socket-refuses-bad-api-key))
+- **A deploy whose pre-migrate backup fails no longer boots: `bin/migrate` exits 1 before any migration, unless `BACKUP_BEFORE_ALLOW_FAILURE=migrate` (#2228).**
+  Blocks on Postgres 18 with the image's client 17, a read-only root file system without a volume at `BACKUP_DIR`, or a full disk, among others. No migration.
+  ([long form](docs/changelog/unreleased.md#pre-migrate-backup-blocks))
 
 ### Added
 
@@ -137,6 +143,9 @@ else.
 - **Backups: each in-app schedule can ping a dead-man's-switch check (healthchecks.io and the like) after its scheduled backups, the URL on success and `<url>/fail` on a failed or partly off-site one, with the last ping on its card; `BACKUP_PING_URL` stays cron's (part B, completes #2229).**
   Platform admins only; the URL is SSRF-checked on save and on every request, and masked as a credential. Expand-only migration; before rolling back, drain `KilnCMS.Backups.PingWorker` jobs.
   ([#3517](https://github.com/The-Verscienta/kiln_cms/pull/3517) · [long form](docs/changelog/unreleased.md#backup-schedule-ping-url))
+- **A database backup before release migrations at boot, pinned by a `.keep` until they succeed and reused on a restart or when one just finished; Security posture gains Backups before risky operations, Review while `BACKUP_BEFORE_ALLOW_FAILURE` is set (#2228).**
+  Four `BACKUP_BEFORE_*` settings. No migration; rolling the pin back is safe.
+  ([long form](docs/changelog/unreleased.md#pre-migrate-backup))
 
 ### Changed
 

@@ -272,6 +272,7 @@ Each check has an id, used in logs, telemetry and by plugins. A check with no
 | Human verification (`core.human_verification`) | This installation | The human-verification settings | | No usable provider, both checks off, or `KILN_CHALLENGE_DISABLED` | | Environment |
 | Kiln version (`core.release`) | This installation | The cached answer of the update check | | A newer release exists | Unknown: no answer yet, or the update check failed. N/A: `KILN_UPDATE_CHECK=false` | **Operations → System** (`/editor/system`) |
 | Security notices for Kiln (`core.security_notices`) | This installation | The cached security notices feed, against the running Kiln's version | A notice of any severity covers this version | | Unknown: no answer yet, the feed didn't answer or its URL is invalid, a notice names Kiln but can't be matched, or this build's version can't be read. N/A: `KILN_UPDATE_CHECK=false`, or the notices feed is off | **Operations → System** (`/editor/system`) |
+| Backups before risky operations (`core.pre_operation_backups`) | This installation | `BACKUP_ENABLED`, `BACKUP_BEFORE_MIGRATE` and `BACKUP_BEFORE_ALLOW_FAILURE` | | `BACKUP_BEFORE_ALLOW_FAILURE` names any operation | N/A: `BACKUP_ENABLED=false` or `BACKUP_BEFORE_MIGRATE=false` | Environment |
 | Installed plugins (`core.plugin_health`) | This installation | The cached answer of the plugin health check: each plugin against hex.pm and the security notices feed | A plugin's package changed on Hex since this build, a high, critical or unrated security notice covers it, or Hex retired it for security | A low or medium notice, not on Hex, retired for another reason, no release on Hex for 24 months, or a `kiln_plugin` requirement this Kiln doesn't meet | Unknown: no answer yet, or Hex or the notices feed didn't answer. N/A: no plugin from Hex, git or a path, or plugin checks are off | **Operations → System** (`/editor/system`) |
 
 Every check is **OK** when none of its other conditions hold. A check that
@@ -616,6 +617,33 @@ You need to be a platform administrator.
 | "KILN_SECURITY_NOTICES_URL is not an absolute http(s) URL, so no notice was checked." | Fix the value: it must be `http://` or `https://` with a host. |
 | "The security notices feed is turned off (KILN_SECURITY_NOTICES_URL=false, or a fork or mirror of the update feed)." | Nothing is asked. A fork that publishes its own notices sets `KILN_SECURITY_NOTICES_URL` to its site. |
 | "You need admin access to do that." | You selected **Check now** after losing platform administrator rights. Nothing was asked. |
+
+<a id="pre-operation-backups"></a>
+
+### Backups before risky operations
+
+Whether a failed backup before a risky operation still stops it (#2228).
+Each boot that has a migration pending takes a database backup first, and a
+backup that fails stops the boot before any migration runs
+([Backups before risky operations](backups.md#backups-before-risky-operations-2228)).
+`BACKUP_BEFORE_ALLOW_FAILURE` lets an operation go ahead after its backup
+failed. It is meant for one deploy, and left set it lets the next migration
+run with no backup behind it.
+
+| Line | When |
+| --- | --- |
+| **OK**: "A failed backup stops the operation it was taken for." | The backup is on and `BACKUP_BEFORE_ALLOW_FAILURE` is unset. |
+| **Review**: "BACKUP_BEFORE_ALLOW_FAILURE lets these run after a failed backup: *operations*." | `BACKUP_BEFORE_ALLOW_FAILURE` names any operation (`all` lists every one). Unset it once the deploy that needed it is done. |
+| **Not applicable**: "In-app backups are off (BACKUP_ENABLED=false), so none is taken before migrations." | `BACKUP_ENABLED=false`. |
+| **Not applicable**: "No backup is taken before migrations (BACKUP_BEFORE_MIGRATE=false)." | `BACKUP_BEFORE_MIGRATE=false`. |
+
+Turning the backup off is **Not applicable** rather than **Review**: there is
+then no backup for a failure to stop on, and an installation that backs its
+database up another way chose that. It is **Not applicable** even with
+`BACKUP_BEFORE_ALLOW_FAILURE` set. The check reads the settings of the
+node serving the page. A value of
+`BACKUP_BEFORE_ALLOW_FAILURE` with an unknown name is refused at boot, so it
+reads as unset here.
 
 ### Installed plugins
 
