@@ -322,7 +322,8 @@ defmodule KilnCMSWeb.Telemetry do
         tags: [:provider, :result],
         description:
           "Outage probes sent for tokenless required sign-ins and registrations, " <>
-            "by provider and result; anything but healthy means challenges are being waived"
+            "by provider and result; a result other than healthy, crashed or busy means " <>
+            "challenges are being waived"
       ),
       distribution("kiln_cms.challenge.probe.stop.duration",
         unit: {:native, :millisecond},

@@ -346,13 +346,15 @@ the `result="error"` share.
 ## Human verification
 
 The adaptive sign-in and registration check and the check on public forms
-([human-verification.md](human-verification.md), #2249) emit two events. No
-address, account, token or anything the provider echoed is ever in either.
+([human-verification.md](human-verification.md), #2249) emit three events.
+No address, account, token, secret or anything the provider echoed is ever in
+any of them.
 
 | Event | Fired by | Measurements | Metadata |
 |-------|----------|--------------|----------|
 | `[:kiln_cms, :challenge, :decision]` | `KilnCMS.Challenge.Gate`, once per password sign-in or registration that the check applies to, and once per submission to a form that asks for a check | `count` (always `1`) | `action`, `decision` |
 | `[:kiln_cms, :challenge, :verify, :stop]` | `KilnCMS.Challenge.verify/4`, once per token check (only when a check is required) | `duration` (native units) | `provider`, `action`, `result` |
+| `[:kiln_cms, :challenge, :probe, :stop]` | `KilnCMS.Challenge.probe_outage/1`, once per outage probe actually sent: a required sign-in or registration with no token, at most once per node per `outage_probe_interval` (#2499). Never for a form, and never counted as a token check | `duration` (native units) | `provider`, `result`, `armed` |
 
 - `:action` -- `:sign_in`, `:register` or `:form`.
 - `:decision` -- `:not_required` (under both thresholds), `:passed`,
@@ -381,6 +383,12 @@ address, account, token or anything the provider echoed is ever in either.
   unexpected answer is `:crashed`. With reCAPTCHA a wrong secret shows as
   `:invalid`, not `:not_configured`: Google answers it with the code for a
   bad token.
+- For the probe, `:result` is `:healthy` (the provider gave a real answer,
+  normally refusing the probe's fixed token) or the class it could not be
+  asked under: `:timeout`, `:transport`, `:http_status`,
+  `:malformed_response` and `:not_configured` start the outage window
+  (`armed: true`); `:crashed` and `:busy` (Kiln's own task failed, or
+  `KilnCMS.TaskSupervisor` was full) do not (`armed: false`).
 
 Metrics, in [`KilnCMSWeb.Telemetry.metrics/0`](../lib/kiln_cms_web/telemetry.ex):
 
@@ -388,6 +396,9 @@ Metrics, in [`KilnCMSWeb.Telemetry.metrics/0`](../lib/kiln_cms_web/telemetry.ex)
 - `kiln_cms.challenge.verify.stop.count`, tagged `provider`, `action` and
   `result`;
 - `kiln_cms.challenge.verify.stop.duration`, a distribution in milliseconds,
+  tagged `provider`.
+- `kiln_cms.challenge.probe.stop.count`, tagged `provider` and `result`;
+- `kiln_cms.challenge.probe.stop.duration`, a distribution in milliseconds,
   tagged `provider`.
 
 Useful Grafana panel:
@@ -412,6 +423,16 @@ no `passed`, points at a wrong secret first. Any `fail_closed` means password si
 refused for some addresses, and the log says "Human verification is
 unavailable (...); refusing password sign-ins from client addresses past the
 failure threshold until the provider answers." at most once a minute per node.
+
+The probe counter is quiet on a healthy deployment: at most one `healthy`
+per node every 30 seconds, and only while tokenless sign-ins or
+registrations that need a check keep arriving with no real answer from the
+provider in between. Any other `result` means a node found the provider
+unreachable and started waiving checks within their bounds, so read it next
+to `decision="fail_open"`. `timeout` or `transport` while the provider is up
+for everyone else points at this server's path to it (egress, DNS, or its
+own outgoing connections all in use); `busy` or `crashed` is this node, and
+waives nothing.
 
 Configuration problems are reported at boot through `KilnCMS.Config.Report`
 (a log warning and a Sentry message, grouped by source), so a misnamed
