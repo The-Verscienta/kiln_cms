@@ -178,6 +178,9 @@ else.
 
 ### Fixed
 
+- **Backups: the image's `pg_dump` is now 18, so in-app backups work on Postgres 18 servers such as Railway's pgvector template (#3529).**
+  `postgresql-client-18` dumps every server back to 9.2; only "older than the server" ever refused. No migration; rolling the pin back is safe.
+  ([#3530](https://github.com/The-Verscienta/kiln_cms/pull/3530) · [long form](docs/changelog/unreleased.md#postgres-client-18))
 - **Sessions: clicks inside a component (the notification bell, reference pickers) now count as activity for a site's idle timeout, and the sign-out buttons say they also close open collaborative-editing rooms (#3464, part of #2491).**
   The "sign out everyone" watermark now lasts the longest sign-in lifetime (30 days today). No migration.
   ([#3476](https://github.com/The-Verscienta/kiln_cms/pull/3476) · [long form](docs/changelog/unreleased.md#idle-component-activity))

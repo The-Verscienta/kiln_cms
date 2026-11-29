@@ -22,10 +22,12 @@ The app's `DATABASE_SSL` doesn't reach this line: when the database is on
 another host, add `?sslmode=require` (or `verify-full`) to its
 `DATABASE_URL` ([How the backup tools choose TLS](#how-the-backup-tools-choose-tls-2830)).
 
-> **Client tools must match the server's major version** — a `pg_dump` older
-> than the server refuses to run ("server version mismatch"). On the VPS use
-> the distro's `postgresql-client-17`; on macOS/Homebrew, put
-> `/opt/homebrew/opt/postgresql@17/bin` first on `PATH`.
+> **Client tools must be at least the server's major version** — a `pg_dump`
+> older than the server refuses to run ("server version mismatch"), while a
+> newer one dumps any server back to 9.2. On the VPS use
+> `postgresql-client-18` (pgdg) or the server's own version; on
+> macOS/Homebrew, put `/opt/homebrew/opt/postgresql@18/bin` (or your server's
+> version) first on `PATH`.
 
 ---
 
@@ -6894,9 +6896,12 @@ model's entry is
 ### It needs the client tools in the image
 
 An in-app backup calls `pg_dump`/`pg_restore`, so the runtime image installs
-`postgresql-client-17`. **Its major version must match the server** — `pg_dump`
-refuses to run against a newer one — so bump the pin in the `Dockerfile`
-alongside your Postgres upgrade.
+`postgresql-client-18` (#3529). **Its major version must be at least the
+server's** — `pg_dump` refuses to run against a newer server but dumps any
+older one — so it covers Postgres 18 (Railway's pgvector template) and every
+older server. When a deployment moves to a Postgres newer than 18, bump the pin
+in the `Dockerfile` first: since #2228 a failed dump stops the boot before
+migrations.
 
 Where they are absent, the page says so and the button is disabled rather than
 failing at the point of use. Cron backups on the host are unaffected either

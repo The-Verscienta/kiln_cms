@@ -181,7 +181,7 @@ same residue production has.
   production backup here would publish production's accounts, password hashes
   included.
 - **The tools exist:** `pg_dump`, `pg_restore`, `psql` (the image ships
-  `postgresql-client-17`).
+  `postgresql-client-18`).
 
 A refusal cancels the scheduled job with the reason. A reset that tried and
 failed errors the job, so alert on that.

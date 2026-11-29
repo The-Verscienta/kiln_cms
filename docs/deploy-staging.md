@@ -43,7 +43,7 @@ reach to both databases. Before the first `scripts/staging.sh up`:
 - [ ] `pg_dump`, `psql`, `createdb`, `dropdb` are on `PATH` wherever you run the
       script (the VPS host, or a container with `postgresql-client`), at the
       **same major version as the servers**. The release runtime image ships
-      `postgresql-client-17` (for in-app backups), but `scripts/staging.sh` is
+      `postgresql-client-18` (for in-app backups), but `scripts/staging.sh` is
       not in the image: run it from a checkout on the host, or from a
       `postgres:17` / `pgvector/pgvector:pg17` container.
 - [ ] The box running the script can reach **both** `PROD_DATABASE_URL` (read) and
