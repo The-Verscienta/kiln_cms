@@ -82,14 +82,17 @@ posture check `core.pre_operation_backups` warns.
 **The `.keep` lifecycle.** The marker is created exclusively, so one that was
 there already is an operator's and is never deleted, unless the status file
 a boot reuses records that this mechanism created it and it is still that
-inode. After the migrations succeed, a marker this mechanism created is
+file: the same inode and device, and still holding the random token written
+into it at creation (Linux reuses a freed inode number at once, so the inode
+alone can't tell an operator's rewritten marker from ours; every other reader
+of a `.keep` only tests that it exists). After the migrations succeed, a marker this mechanism created is
 deleted, but only while it is still the same regular file. After a migration
 raises, the marker stays: the backup is a recovery point until a later boot
 of the same deploy migrates successfully, or an operator deletes the marker.
 The status file `BACKUP_DIR/.kiln-pre-migrate.json` records the stamp, the
 pending and applied versions, the database, the outcome (`running`,
 `failed`, `succeeded`), when it was written, and whether the marker is this
-mechanism's (with its inode).
+mechanism's (with its inode, device and token).
 
 **Reuse instead of a second dump.** In order: (a) the stamp the status file
 names, when its outcome is `running` or `failed`, it was written within the

@@ -7259,7 +7259,8 @@ can set by hand, made by the boot:
   this mechanism's (`pinned_by_us: false`) and the log says it "stays".
 - **It is released only when it is the boot's own.** After the migrations
   succeed, the marker the boot created is deleted, but only while it is still
-  the same regular file (the same inode). One you replaced in the meantime
+  the same regular file: the same inode, still holding the random token it
+  wrote into it. One you replaced in the meantime
   (another file, a directory) stays, and the log says how to release it.
 - **After a failed migration it stays.** The backup is a recovery point until
   a later boot reuses it ([case (a)](#reuse-instead-of-a-second-dump), within
@@ -7278,7 +7279,7 @@ last pre-migrate backup:
 | `applied` | the versions already applied then |
 | `outcome` | `running` while the migrations run, then `succeeded` or `failed` |
 | `pinned_by_us` | whether the boot created the `.keep` |
-| `keep` | that marker's inode and device, or `null` |
+| `keep` | that marker's inode, device and random token, or `null` |
 | `database` | the database it was taken of, as in the manifest |
 | `at` | when the file was written (UTC) |
 

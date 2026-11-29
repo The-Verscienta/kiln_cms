@@ -860,7 +860,10 @@ defmodule KilnCMS.Backups.Before.MigrateTest do
           fn keep ->
             File.rm!(keep)
             File.write!(keep, "operator")
-          end
+          end,
+          # Rewritten in place: the same inode, as Linux often hands a
+          # deleted-then-recreated file. Only the token tells it apart.
+          fn keep -> File.write!(keep, "operator") end
         ] do
       File.rm_rf!(dir)
 

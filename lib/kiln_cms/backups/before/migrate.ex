@@ -54,7 +54,8 @@ defmodule KilnCMS.Backups.Before.Migrate do
     7. Pin it: create `db/kiln-<stamp>.keep` exclusively. One that was
        already there is the operator's, and is never deleted, unless the
        status file reused in (a) records that this mechanism created it and
-       it is still that inode. Record the outcome `running`.
+       it is still that file (inode, device and the random token
+       written into it). Record the outcome `running`.
     8. Release the lock and migrate. On success the outcome is `succeeded`
        and a `.keep` this mechanism created is deleted, if it is still the
        same regular file. On a raise it is `failed`, the `.keep` stays (a
@@ -270,23 +271,42 @@ defmodule KilnCMS.Backups.Before.Migrate do
     end
   end
 
-  # Only a `.keep` this boot created, and only while it is still the same
-  # regular file: one an operator swapped in (a directory, another file) stays.
+  # Only a `.keep` this mechanism created, and only while it is still that
+  # file: one an operator swapped in (a directory, another file) stays.
   # sobelow_skip ["Traversal.FileModule"]
   defp release_keep(%{pinned_by_us: true, keep: keep, identity: identity}) do
-    with {:ok, %File.Stat{type: :regular} = stat} <- File.lstat(keep),
-         true <- identity(stat) == identity,
-         :ok <- File.rm(keep) do
-      :released
-    else
-      {:error, :enoent} -> :gone
-      _other -> :kept
+    case File.lstat(keep) do
+      {:error, :enoent} ->
+        :gone
+
+      _present ->
+        if ours?(keep, identity) and File.rm(keep) == :ok, do: :released, else: :kept
     end
   end
 
   defp release_keep(_taken), do: :kept
 
-  defp identity(%File.Stat{inode: inode, major_device: major, minor_device: minor}),
+  # "Still that file" is the same regular file (inode and device) AND the
+  # random token written into it at creation. The inode alone is not enough:
+  # Linux hands a freed inode number straight to the next file created, so a
+  # `.keep` deleted and written again by an operator often has the old inode,
+  # and `File.lstat/1` times have one-second resolution. Every other reader of
+  # a `.keep` (retention, `backup.sh prune`) only tests that it exists, so its
+  # content is ours to use.
+  # sobelow_skip ["Traversal.FileModule"]
+  defp ours?(keep, [inode, major, minor, token]) when is_binary(token) do
+    case File.lstat(keep) do
+      {:ok, %File.Stat{type: :regular} = stat} ->
+        file_identity(stat) == [inode, major, minor] and File.read(keep) == {:ok, token}
+
+      _other ->
+        false
+    end
+  end
+
+  defp ours?(_keep, _identity), do: false
+
+  defp file_identity(%File.Stat{inode: inode, major_device: major, minor_device: minor}),
     do: [inode, major, minor]
 
   ## The advisory lock
@@ -481,7 +501,10 @@ defmodule KilnCMS.Backups.Before.Migrate do
 
   defp expected_applied?(_before, _pending, _applied), do: false
 
-  defp recorded_keep(%{"pinned_by_us" => true, "keep" => [_, _, _] = identity}), do: identity
+  defp recorded_keep(%{"pinned_by_us" => true, "keep" => [_, _, _, token] = identity})
+       when is_binary(token),
+       do: identity
+
   defp recorded_keep(_status), do: nil
 
   # (b) A verified dump finished within the reuse window (`bin/backup run
@@ -910,18 +933,22 @@ defmodule KilnCMS.Backups.Before.Migrate do
 
   # Exclusive create: a `.keep` already there is the operator's, unless the
   # status file reused in (a) records this mechanism made it and it is still
-  # that inode.
+  # that file (`ours?/2`).
   # sobelow_skip ["Traversal.FileModule"]
   defp pin(dir, set) do
     keep = Path.join([dir, "db", Artifact.keep_name(set.stamp)])
 
-    case File.open(keep, [:write, :exclusive]) do
+    token = Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
+
+    case File.open(keep, [:write, :exclusive, :binary]) do
       {:ok, io} ->
+        written = IO.binwrite(io, token)
         File.close(io)
 
-        with :ok <- File.chmod(keep, 0o600),
+        with :ok <- written,
+             :ok <- File.chmod(keep, 0o600),
              {:ok, stat} <- File.lstat(keep) do
-          {:ok, %{keep: keep, pinned_by_us: true, identity: identity(stat)}}
+          {:ok, %{keep: keep, pinned_by_us: true, identity: file_identity(stat) ++ [token]}}
         else
           {:error, posix} ->
             File.rm(keep)
@@ -938,15 +965,9 @@ defmodule KilnCMS.Backups.Before.Migrate do
 
   # sobelow_skip ["Traversal.FileModule"]
   defp existing_keep(keep, recorded) when is_list(recorded) do
-    case File.lstat(keep) do
-      {:ok, %File.Stat{type: :regular} = stat} ->
-        if identity(stat) == recorded,
-          do: %{keep: keep, pinned_by_us: true, identity: recorded},
-          else: %{keep: keep, pinned_by_us: false, identity: nil}
-
-      _other ->
-        %{keep: keep, pinned_by_us: false, identity: nil}
-    end
+    if ours?(keep, recorded),
+      do: %{keep: keep, pinned_by_us: true, identity: recorded},
+      else: %{keep: keep, pinned_by_us: false, identity: nil}
   end
 
   defp existing_keep(keep, _recorded), do: %{keep: keep, pinned_by_us: false, identity: nil}
