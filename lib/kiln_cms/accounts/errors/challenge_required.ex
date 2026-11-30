@@ -12,8 +12,9 @@ defmodule KilnCMS.Accounts.Errors.ChallengeRequired do
       already used, for another host or action). The form resets the widget;
       the API answers `challenge_failed`.
     * `:unavailable` — the provider could not be asked, and this attempt is
-      past the point where an outage still admits it (see
-      `KilnCMS.Challenge.Gate`). The API answers `503 challenge_unavailable`.
+      past the point where an outage still admits it, or this node could not
+      run the check (see `KilnCMS.Challenge.Gate`). The API answers
+      `503 challenge_unavailable`.
 
   An `:invalid`-class error on the `:challenge_token` field, not the
   `AuthenticationFailed` a wrong password produces. The refusal says nothing
