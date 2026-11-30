@@ -85,8 +85,12 @@ function resolve(d) {
 function withinBlock(block, d) {
   const pm = block.querySelector(".ProseMirror")
   switch (d.jumpCode) {
-    case "images_missing_alt":
-      return all(block, 'input[name$="[alt]"]')
+    case "images_missing_alt": {
+      // A gallery or columns block holds several; the described ones are fine.
+      const alts = all(block, 'input[name$="[alt]"]')
+      const empty = alts.filter(input => !input.value.trim())
+      return empty.length ? empty : alts
+    }
     case "videos_missing_captions":
       return captionsButtons(block)
     case "headings_empty":

@@ -25,6 +25,12 @@ defmodule Kiln.Advisory.Context do
   A check reading a fact must handle its absence: `facts` is empty for a caller
   that did not do that work, and the honest outcome there is `:n_a` rather than
   a finding invented from nothing.
+
+  A fact that only *excuses* something is the other way round. The content
+  editor passes `:decorative_media_ids`, a `MapSet` of the media ids known to
+  be decorative, and leaves it out when the lookup failed. A check reading it
+  treats an absent fact as "nothing is known to be decorative" and still
+  reports the blank alt, which it can see for itself.
   """
 
   alias Kiln.Advisory.Body

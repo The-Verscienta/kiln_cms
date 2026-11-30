@@ -51,7 +51,25 @@ defmodule Kiln.Advisory.Body do
   @type link :: %{text: String.t(), href: String.t(), index: non_neg_integer()}
 
   @typedoc """
+  One image with blank alt text.
+
+  `index` is its top-level block, as everywhere else here. `media_id` is the
+  library item the image points at, as stored, or `nil` when it has none. A
+  blank alt is correct on a decorative image, and only the library item says
+  which those are, so `media_id` is what a check compares with the
+  `:decorative_media_ids` fact (see `Kiln.Advisory.Context`).
+  """
+  @type undescribed_image :: %{index: non_neg_integer(), media_id: String.t() | nil}
+
+  @typedoc """
   The facts themselves.
+
+  `image_count` counts every image: an image block, each item of a gallery, and
+  any other block with an `alt` field. `images_missing_alt` has the top-level
+  block index of each image whose alt text is blank, in document order, so a
+  block with several undescribed images appears several times. It includes
+  decorative images. `undescribed_images` is the same list with each image's
+  `media_id`, entry for entry.
 
   `video_count` counts the video blocks that have a source to play, and
   `videos_missing_captions` holds the top-level block index of each one with
@@ -73,6 +91,7 @@ defmodule Kiln.Advisory.Body do
           paragraph_word_counts: [non_neg_integer()],
           image_count: non_neg_integer(),
           images_missing_alt: [non_neg_integer()],
+          undescribed_images: [undescribed_image()],
           video_count: non_neg_integer(),
           videos_missing_captions: [non_neg_integer()],
           internal_link_paths: [String.t()],
@@ -94,6 +113,7 @@ defmodule Kiln.Advisory.Body do
             paragraph_word_counts: [],
             image_count: 0,
             images_missing_alt: [],
+            undescribed_images: [],
             video_count: 0,
             videos_missing_captions: [],
             internal_link_paths: [],
