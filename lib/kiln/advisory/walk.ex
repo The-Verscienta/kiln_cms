@@ -76,6 +76,8 @@ defmodule Kiln.Advisory.Walk do
       paragraph_word_counts: Enum.map(paragraphs, &Body.count_words/1),
       image_count: walked.image_count,
       images_missing_alt: Enum.reverse(walked.images_missing_alt),
+      video_count: walked.video_count,
+      videos_missing_captions: Enum.reverse(walked.videos_missing_captions),
       links: links,
       # Per block, never over the joined `text`: `BlockText.to_text/1` joins
       # blocks with a single SPACE, and a heading carries no terminal
@@ -171,6 +173,8 @@ defmodule Kiln.Advisory.Walk do
       links: [],
       image_count: 0,
       images_missing_alt: [],
+      video_count: 0,
+      videos_missing_captions: [],
       empty_headings: []
     }
 
@@ -209,6 +213,25 @@ defmodule Kiln.Advisory.Walk do
     case List.wrap(block.body) do
       [] -> collect_html_headings(block.legacy_html, index, acc)
       body -> Enum.reduce(body, acc, &collect_pt(&1, index, &2))
+    end
+  end
+
+  # A video with nothing to play is a placeholder the author hasn't filled in
+  # yet, so it isn't counted. `Video` decides, so this matches what renders.
+  defp collect(%KilnCMS.Blocks.Video{} = block, index, acc) do
+    cond do
+      not KilnCMS.Blocks.Video.source?(block) ->
+        acc
+
+      KilnCMS.Blocks.Video.captions?(block) ->
+        %{acc | video_count: acc.video_count + 1}
+
+      true ->
+        %{
+          acc
+          | video_count: acc.video_count + 1,
+            videos_missing_captions: [index | acc.videos_missing_captions]
+        }
     end
   end
 
