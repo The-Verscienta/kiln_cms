@@ -5,6 +5,9 @@
 # The overlay-drift build root, likewise — reproducing that CI job locally
 # needs its own, since the overlay's project.exs registers different domains.
 /_build_overlay/
+# The RankScore overlay's two (rankscore-overlay.yml): tests, and strict drift.
+/_build_rankscore/
+/_build_rankscore_strict/
 
 # If you run "mix test --cover", coverage assets end up here.
 /cover/

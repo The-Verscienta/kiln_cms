@@ -118,15 +118,28 @@ images) and the code interfaces on `KilnCMS.CMS` and `KilnCMS.Accounts`.
 ## Run the tests
 
 `test/rankscore/` needs no activation and runs with the core's suite. The
-tests in `projects/rankscore/test/` need the plugin's tables, and CI doesn't
-run them. Run them in a checkout with no `config/project.exs` of its own, with
-a separate build directory and test database:
+tests in `projects/rankscore/test/` need the plugin's tables, so CI runs them
+in a job of their own, with the overlay active
+([`rankscore-overlay.yml`](../../.github/workflows/rankscore-overlay.yml)). It
+runs when the overlay or the core code behind it changes, also checks for
+migration drift, and isn't a required check.
+
+To run both sets of tests yourself, use a checkout with no
+`config/project.exs` of its own, and a separate build directory and test
+database:
 
 ```bash
 cp projects/rankscore/project.exs config/project.exs
 cp -R projects/rankscore/priv/. priv/
-MIX_ENV=test MIX_BUILD_ROOT=_build_overlay MIX_TEST_PARTITION=rankscore \
-  mix test projects/rankscore/test/*_test.exs
+MIX_ENV=test MIX_BUILD_ROOT=_build_rankscore MIX_TEST_PARTITION=rankscore \
+  mix test projects/rankscore/test test/rankscore
+```
+
+The drift check needs a strict build, so it has a build directory of its own:
+
+```bash
+MIX_ENV=test KILN_STRICT_TEST=1 MIX_BUILD_ROOT=_build_rankscore_strict \
+  MIX_TEST_PARTITION=rankscore mix ash.codegen --check
 ```
 
 Afterwards, remove `config/project.exs` and the files copied into `priv/`
