@@ -55,6 +55,7 @@ defmodule KilnCMS.SafeFetch do
 
   @behaviour Kiln.SafeFetch
 
+  alias KilnCMS.SafeFetch.PinnedTCP
   alias KilnCMS.Webhooks.SafeUrl
 
   @default_max_bytes 256 * 1024
@@ -82,7 +83,8 @@ defmodule KilnCMS.SafeFetch do
 
   @typedoc """
   How a pinned HTTPS request waits for an outbound slot, for a core caller
-  with a deadline of its own:
+  with a deadline of its own. Such a request connects to a pinned IPv4 address
+  with no further lookup. The options:
 
     * `:wait_until` — the `System.monotonic_time(:millisecond)` to stop
       waiting at (default: 5s after the slot is asked for). Absolute, so it
@@ -287,11 +289,7 @@ defmodule KilnCMS.SafeFetch do
         body_option(opts) ++
         plug_option(opts) ++
         collector_option(max_bytes, Keyword.get(opts, :truncate_body, false)) ++
-        connect_target(
-          url,
-          pinned_ip,
-          Keyword.get(opts, :connect_timeout, @default_connect_timeout)
-        ) ++
+        pinned_target(url, pinned_ip, opts) ++
         Keyword.get(opts, :req_options, [])
 
     case request(options, Keyword.get(opts, :pool, [])) do
@@ -568,6 +566,42 @@ defmodule KilnCMS.SafeFetch do
 
     [url: URI.to_string(%{uri | host: url_host}), connect_options: connect_options]
   end
+
+  defp pinned_target(url, pinned_ip, opts) do
+    target =
+      connect_target(
+        url,
+        pinned_ip,
+        Keyword.get(opts, :connect_timeout, @default_connect_timeout)
+      )
+
+    if Keyword.has_key?(opts, :pool), do: connect_by_address(target, pinned_ip), else: target
+  end
+
+  # `connect_target/3`'s options for a request with `:pool`, whose deadline is
+  # its own: an HTTPS connection pinned to an IPv4 address then goes straight
+  # to it. As a string, which is all an HTTP client takes, that address would
+  # be looked up again (`KilnCMS.SafeFetch.PinnedTCP`). Nothing about TLS
+  # changes.
+  #
+  # Not over HTTP, where `:transport_opts` would move the request to a private
+  # pool (`request/2`), and only on `gen_tcp`'s default backend: the other one
+  # (`kernel`'s `inet_backend`) crashes on any `:tcp_module` but OTP's own.
+  #
+  # Public for the test, as `connect_target/3` is.
+  @doc false
+  @spec connect_by_address(keyword(), :inet.ip_address() | nil, atom()) :: keyword()
+  def connect_by_address(target, pinned_ip, backend \\ inet_backend())
+
+  def connect_by_address(target, {_, _, _, _}, :inet) do
+    if Keyword.has_key?(target[:connect_options], :transport_opts),
+      do: put_in(target, [:connect_options, :transport_opts, :tcp_module], PinnedTCP),
+      else: target
+  end
+
+  def connect_by_address(target, _pinned_ip, _backend), do: target
+
+  defp inet_backend, do: Application.get_env(:kernel, :inet_backend, :inet)
 
   # The `Host` header to restore when the URL host has been replaced by a pinned
   # literal. Empty when not pinning — Req derives `Host` from the URL then.
