@@ -153,7 +153,7 @@ else.
 
 - **Editor: the Accessibility panel warns about a Video block that has a source but no captions track, in columns too; clicking the warning goes to the block, and to its Add captions button outside columns.**
   A warning, because a video with no sound, or with a transcript on the page, needs none. `kiln_plugin`'s `Kiln.Advisory.Body` gains two fields. No migration.
-  ([long form](docs/changelog/unreleased.md#video-captions-advisory))
+  ([#3537](https://github.com/The-Verscienta/kiln_cms/pull/3537) · [long form](docs/changelog/unreleased.md#video-captions-advisory))
 
 ### Changed
 
