@@ -14,7 +14,7 @@ defmodule KilnCMS.Challenge.LocalOverloadTest do
   """
   use KilnCMS.DataCase, async: false
 
-  @moduletag timeout: 30_000
+  @moduletag timeout: 60_000
   @moduletag :capture_log
 
   import ExUnit.CaptureLog
@@ -118,12 +118,7 @@ defmodule KilnCMS.Challenge.LocalOverloadTest do
         post.()
       end)
 
-      receive do
-        :second_pass -> :ok
-      after
-        1_000 -> :ok
-      end
-
+      await_second_pass()
       {:error, {:unavailable, :http_status}}
     end
 
@@ -148,11 +143,17 @@ defmodule KilnCMS.Challenge.LocalOverloadTest do
     # request was counted as waiting.
     defp waiting_request(post) do
       task = Task.async(post)
+      await_second_pass()
+      task
+    end
 
+    # And tells the test that it was: if not, what it does next is too soon.
+    defp await_second_pass do
       receive do
-        :second_pass -> task
+        :second_pass ->
+          send(Application.fetch_env!(:kiln_cms, __MODULE__)[:test], :second_pass_seen)
       after
-        1_000 -> task
+        1_000 -> :ok
       end
     end
 
@@ -325,22 +326,34 @@ defmodule KilnCMS.Challenge.LocalOverloadTest do
   # Runs `check` with every slot taken on its first pass and `next.()` after
   # that. A check may wait for half a second at most, and on a loaded machine
   # the first pass alone can take it: the scenario never happened then, so it
-  # is set up again.
-  defp after_a_wait(next, check, tries \\ 20)
+  # is set up again. So it is when `reached?`, which is given what the check
+  # came to once there was a second pass, says it didn't get further.
+  defp after_a_wait(next, check, reached? \\ fn _result -> true end) do
+    PinnedFetch.reach!("a second pass over the slots, and what follows it", &reset/0, fn ->
+      passes = counter()
+      configure(pool_slots: fn -> if count(passes) == 1, do: [], else: next.() end)
+      result = check.()
 
-  defp after_a_wait(_next, _check, 0), do: flunk("a check never got to a second pass")
+      if :counters.get(passes, 1) > 1 and reached?.(result),
+        do: {:reached, result},
+        else: :not_reached
+    end)
+  end
 
-  defp after_a_wait(next, check, tries) do
-    passes = counter()
-    configure(pool_slots: fn -> if count(passes) == 1, do: [], else: next.() end)
-    result = check.()
+  # Each attempt has an address and a client address of its own, so there is
+  # no count of them to put back.
+  defp reset do
+    Challenge.clear_outage()
+    flush()
+  end
 
-    if :counters.get(passes, 1) > 1 do
-      result
-    else
-      Challenge.clear_outage()
-      flush()
-      after_a_wait(next, check, tries - 1)
+  # For a check stopped at its deadline after a second pass, which comes to
+  # this however far it got after that. It got there if the test was sent a
+  # `{tag, _}`.
+  defp stopped_after?(tag) do
+    fn result ->
+      assert result == @pool_full
+      PinnedFetch.sent?(&match?({^tag, _}, &1))
     end
   end
 
@@ -458,7 +471,9 @@ defmodule KilnCMS.Challenge.LocalOverloadTest do
         end
       end
 
-      assert after_a_wait(blocked, fn -> verify("junk-token") end) == @pool_full
+      assert after_a_wait(blocked, fn -> verify("junk-token") end, stopped_after?(:blocked)) ==
+               @pool_full
+
       assert_received {:blocked, pid}
       refute Process.alive?(pid)
       assert_checked(:too_many_outbound_requests)
@@ -475,7 +490,12 @@ defmodule KilnCMS.Challenge.LocalOverloadTest do
       slot = PinnedFetch.slot()
       turnstile!(deadline: 2_000, pool_slots: fn -> [] end)
 
-      assert after_a_wait(fn -> [slot] end, fn -> verify("junk-token") end) == @pool_full
+      assert after_a_wait(
+               fn -> [slot] end,
+               fn -> verify("junk-token") end,
+               stopped_after?(:pinned_request)
+             ) == @pool_full
+
       assert_received {:pinned_request, ^slot}
       assert_checked(:too_many_outbound_requests)
       refute Challenge.outage?()
@@ -502,7 +522,18 @@ defmodule KilnCMS.Challenge.LocalOverloadTest do
       slot = PinnedFetch.slot()
       turnstile!(deadline: 1_500, pool_slots: fn -> [slot] end)
 
-      assert verify("junk-token") == {:error, {:unavailable, :timeout}}
+      # A lookup slowed by the machine would count against this.
+      result =
+        PinnedFetch.reach!("a request, after a quick lookup", &reset/0, fn ->
+          started = System.monotonic_time(:millisecond)
+          result = verify("junk-token")
+
+          if PinnedFetch.requested_within?(started, Challenge.slot_wait(1_500)),
+            do: {:reached, result},
+            else: :not_reached
+        end)
+
+      assert result == {:error, {:unavailable, :timeout}}
       assert_received {:pinned_request, ^slot}
       assert Challenge.outage?()
     end
@@ -570,7 +601,9 @@ defmodule KilnCMS.Challenge.LocalOverloadTest do
           {"answers while it still waits", "leaves-waiting"}
         ] do
       test "and leaves a waiting request unfinished: it #{what}" do
-        assert after_a_wait(&tell_caller/0, fn -> sign_in(unquote(token)) end) ==
+        seen? = fn _result -> PinnedFetch.sent?(&(&1 == :second_pass_seen)) end
+
+        assert after_a_wait(&tell_caller/0, fn -> sign_in(unquote(token)) end, seen?) ==
                  {:refuse, :unavailable}
 
         assert_checked(:too_many_outbound_requests)

@@ -246,6 +246,13 @@ defmodule KilnCMS.Challenge.NoSocketTest do
     assert_received {:event, @decision_event, %{decision: ^decision}}
   end
 
+  # Each attempt has an address and a client address of its own, so there is
+  # no count of them to put back.
+  defp reset do
+    Challenge.clear_outage()
+    flush()
+  end
+
   defp flush do
     receive do
       _message -> flush()
@@ -379,9 +386,20 @@ defmodule KilnCMS.Challenge.NoSocketTest do
         ],
         action <- [:sign_in, :register] do
       test "and #{what}: a #{action} is refused" do
-        assert attempt(unquote(action), unquote(token)) == {:refuse, :unavailable}
-        refute Challenge.outage?()
-        assert_received {:post, {:error, :transport}}
+        # A slow lookup comes before the crash of some of these.
+        PinnedFetch.reach!("a request, after a quick lookup", &reset/0, fn ->
+          started = System.monotonic_time(:millisecond)
+          result = attempt(unquote(action), unquote(token))
+
+          assert result == {:refuse, :unavailable}
+          refute Challenge.outage?()
+          assert_received {:post, {:error, :transport}}
+
+          if PinnedFetch.requested_within?(started, Challenge.slot_wait(@long)),
+            do: {:reached, result},
+            else: :not_reached
+        end)
+
         assert_decided(:no_socket, :overloaded)
       end
     end
@@ -401,48 +419,20 @@ defmodule KilnCMS.Challenge.NoSocketTest do
     defp stopped_after(reason) do
       deadline = 2_000
       configure(deadline: deadline)
-      test = self()
+      failing(reason)
 
-      answering(fn ->
-        send(test, {:requested_at, now()})
-        %Req.TransportError{reason: reason}
-      end)
-
-      reset = fn ->
-        Challenge.clear_outage()
-        flush()
-      end
-
-      PinnedFetch.reach!("the error, soon after the check started", reset, fn ->
-        started = now()
+      PinnedFetch.reach!("the error, after a quick lookup", &reset/0, fn ->
+        started = System.monotonic_time(:millisecond)
         result = verify("waits")
+        failed? = PinnedFetch.sent?(&match?({:post, {:error, _class}}, &1))
 
-        with {:requested_at, requested} <- requested_at(),
-             true <- requested - started <= Challenge.slot_wait(deadline),
-             true <- received?({:post, {:error, :transport}}) do
-          {:reached, result}
-        else
-          _too_late -> :not_reached
-        end
+        # Even after a slow lookup.
+        if failed? and reason == :emfile, do: assert({:error, {:overloaded, _reason}} = result)
+
+        if PinnedFetch.requested_within?(started, Challenge.slot_wait(deadline)) and failed?,
+          do: {:reached, result},
+          else: :not_reached
       end)
-    end
-
-    defp now, do: System.monotonic_time(:millisecond)
-
-    defp received?(message) do
-      receive do
-        ^message -> true
-      after
-        0 -> false
-      end
-    end
-
-    defp requested_at do
-      receive do
-        {:requested_at, _at} = requested -> requested
-      after
-        0 -> nil
-      end
     end
 
     test "and refuses the token: the refusal stands" do

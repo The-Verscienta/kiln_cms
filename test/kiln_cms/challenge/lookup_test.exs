@@ -9,15 +9,18 @@ defmodule KilnCMS.Challenge.LookupTest do
   (`KilnCMS.Test.PinnedFetch`). As in `KilnCMS.Challenge.LocalOverloadTest`,
   the outbound slots are the test's own.
 
-  Limits and counts are tested as numbers. The checks that run only rely on a
-  lookup taking *at least* some time, or on there being a lot of it.
+  Limits and counts are tested as numbers. Some of the checks that run have a
+  short deadline, or need a lookup to be quick or to start within a short
+  limit, which a loaded machine may not manage. Those go by what the test was
+  sent on the way (a lookup, a request, and when), and run again if they never
+  got there (`PinnedFetch.reach!/3`), whatever they came to.
 
   `async: false`: `KilnCMS.ChallengeFixtures.enable!/1` and `PinnedFetch` write
   node-wide config, and the outage window is node-wide too.
   """
   use KilnCMS.DataCase, async: false
 
-  @moduletag timeout: 60_000
+  @moduletag timeout: 120_000
   @moduletag :capture_log
 
   import ExUnit.CaptureLog
@@ -250,6 +253,13 @@ defmodule KilnCMS.Challenge.LookupTest do
     assert_received {:event, @decision_event, %{decision: ^decision}}
   end
 
+  # Each attempt has an address and a client address of its own, so there is
+  # no count of them to put back.
+  defp reset do
+    Challenge.clear_outage()
+    flush()
+  end
+
   defp flush do
     receive do
       _message -> flush()
@@ -292,7 +302,30 @@ defmodule KilnCMS.Challenge.LookupTest do
 
   defp no_address!(error), do: stub!(fn _host -> error end)
 
+  # Runs `check` and asserts that it looked the host up, came to `expected`,
+  # and sent nothing. With a short limit, its lookup may never have started.
+  # Only a check stopped at its deadline can then come to anything else.
+  defp assert_looked_up(how, expected, check) do
+    PinnedFetch.reach!("a lookup that started", &reset/0, fn ->
+      result = check.()
+      started? = PinnedFetch.sent?(&(&1 == {:lookup, "challenges.cloudflare.com"}))
+
+      if started? or not match?([{:deadline, _}], how), do: assert(result == expected)
+      refute_received {:pinned_request, _slot}
+
+      cond do
+        started? -> {:reached, result}
+        match?([{limit, _}] when limit in [:deadline, :dns_timeout_ms], how) -> :not_reached
+        true -> flunk("the host was never looked up")
+      end
+    end)
+
+    assert_received {:lookup, "challenges.cloudflare.com"}
+  end
+
   for {what, how} <- @no_address do
+    @how how
+
     describe "#{what}, with no outage window open" do
       setup do
         no_address!(unquote(Macro.escape(how)))
@@ -302,28 +335,27 @@ defmodule KilnCMS.Challenge.LookupTest do
         closed_after = Challenge.threshold(:ip_closed_after)
 
         for failures <- [0, closed_after - 1, closed_after] do
-          assert attempt(:sign_in, "junk-token", failures) == {:refuse, :unavailable}
-          assert_received {:lookup, "challenges.cloudflare.com"}
+          assert_looked_up(@how, {:refuse, :unavailable}, fn ->
+            attempt(:sign_in, "junk-token", failures)
+          end)
+
           assert_decided(:lookup_unavailable, :overloaded)
           refute Challenge.outage?()
         end
-
-        refute_received {:pinned_request, _slot}
       end
 
       test "refuses a registration, and opens nothing" do
-        assert attempt(:register) == {:refuse, :unavailable}
-        assert_received {:lookup, "challenges.cloudflare.com"}
+        assert_looked_up(@how, {:refuse, :unavailable}, fn -> attempt(:register) end)
         assert_decided(:lookup_unavailable, :overloaded)
-        refute_received {:pinned_request, _slot}
         refute Challenge.outage?()
       end
 
       test "holds a form submission" do
-        assert Gate.form(%{challenge: :always}, "junk-token") == {:accept, :unavailable}
-        assert_received {:lookup, "challenges.cloudflare.com"}
+        assert_looked_up(@how, {:accept, :unavailable}, fn ->
+          Gate.form(%{challenge: :always}, "junk-token")
+        end)
+
         assert_decided(:lookup_unavailable, :unavailable)
-        refute_received {:pinned_request, _slot}
         refute Challenge.outage?()
       end
     end
@@ -337,21 +369,25 @@ defmodule KilnCMS.Challenge.LookupTest do
             {:sign_in, closed_after, {:refuse, :unavailable}, :fail_closed},
             {:register, 0, :ok, :fail_open}
           ] do
-        until = open_window()
+        # With whether the end of the window stayed where it was.
+        assert_looked_up(@how, {verdict, true}, fn ->
+          until = open_window()
 
-        assert attempt(action, nil, failures) == verdict
-        assert_decided(:missing, decision)
+          assert attempt(action, nil, failures) == verdict
+          assert_decided(:missing, decision)
 
-        assert attempt(action, "junk-token", failures) == verdict
-        assert window_end() == until
+          {attempt(action, "junk-token", failures), window_end() == until}
+        end)
+
         assert_decided(:lookup_unavailable, decision)
       end
 
-      until = open_window()
-      assert Gate.form(%{challenge: :always}, "junk-token") == {:accept, :unavailable}
+      assert_looked_up(@how, {{:accept, :unavailable}, true}, fn ->
+        until = open_window()
+        {Gate.form(%{challenge: :always}, "junk-token"), window_end() == until}
+      end)
+
       assert_decided(:lookup_unavailable, :unavailable)
-      assert window_end() == until
-      refute_received {:pinned_request, _slot}
     end
   end
 
@@ -389,8 +425,18 @@ defmodule KilnCMS.Challenge.LookupTest do
         stub!(&slow_lookup/1, answer: &stalled/1)
         configure(deadline: 3_000)
 
-        assert attempt(unquote(action)) == {:refuse, :unavailable}
-        assert_received {:pinned_request, _slot}
+        PinnedFetch.reach!("a request, after the lookup", &reset/0, fn ->
+          result = attempt(unquote(action))
+
+          # Once its lookup has started, however far it got.
+          if PinnedFetch.sent?(&match?({:lookup, _host}, &1)),
+            do: assert(result == {:refuse, :unavailable})
+
+          if PinnedFetch.sent?(&match?({:pinned_request, _slot}, &1)),
+            do: {:reached, result},
+            else: :not_reached
+        end)
+
         assert_decided(:lookup_unavailable, :overloaded)
         refute Challenge.outage?()
       end
@@ -454,8 +500,20 @@ defmodule KilnCMS.Challenge.LookupTest do
           ] do
         turnstile!(opts)
         stub!(&PinnedFetch.found/1, answer: answer)
+        limit = Challenge.slot_wait(Keyword.get(opts, :deadline, @long))
 
-        assert attempt(:sign_in) == :ok
+        # A lookup slowed by the machine would count against these.
+        result =
+          PinnedFetch.reach!("a request, after a quick lookup", &reset/0, fn ->
+            started = System.monotonic_time(:millisecond)
+            result = attempt(:sign_in)
+
+            if PinnedFetch.requested_within?(started, limit),
+              do: {:reached, result},
+              else: :not_reached
+          end)
+
+        assert result == :ok
         assert_received {:pinned_request, _slot}
         assert_decided(reason, :fail_open)
         assert Challenge.outage?()
