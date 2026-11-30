@@ -136,11 +136,9 @@ defmodule KilnCMS.Challenge do
   It covers those cases and no others, so a fault on this node can still count
   as the provider failing. A connection to an IPv6 address, or one made with
   OTP's `socket` backend, may look its address up again, and that lookup isn't
-  counted. That backend can also give an error that would be `:no_socket` in
-  another form, which isn't read as one. A token's check that crashes, with
-  none of the above, still counts as unavailable (`:crashed`), and so does a
-  crash in checking the hostname after a pass. So does a secret that cannot be
-  read (`:not_configured`).
+  counted. A token's check that crashes, with none of the above, still counts
+  as unavailable (`:crashed`), and so does a crash in checking the hostname
+  after a pass. So does a secret that cannot be read (`:not_configured`).
 
   A check waits for a slot for at most a third of its deadline and never over
   half a second, counted from when the check starts and shared by every
