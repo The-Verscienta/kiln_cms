@@ -107,6 +107,8 @@ defmodule KilnCMS.Challenge do
     * `:no_socket` — a request of the check's failed because this node had no
       file descriptor, port, address or memory left for it
       (`t:KilnCMS.SafeFetch.pool_event/0`), whatever the check made of that.
+      Also when a token's check had no file descriptor or memory left to read
+      a secret kept in a file, and so never started.
 
   When more than one applies, a wait for a slot is the one reported, then the
   task being stopped, then a lookup, then `:no_socket`.
@@ -126,7 +128,8 @@ defmodule KilnCMS.Challenge do
   OTP's `socket` backend, may look its address up again, and that lookup isn't
   counted. A token's check that crashes, with none of the above, still counts
   as unavailable (`:crashed`), and so does a crash in checking the hostname
-  after a pass. So does a secret that cannot be read (`:not_configured`).
+  after a pass. So does a secret that cannot be read (`:not_configured`),
+  except as above: a missing file, say, or one Kiln may not read.
 
   A check waits for a slot for at most a third of its deadline and never over
   half a second, counted from when the check starts and shared by every
@@ -172,6 +175,10 @@ defmodule KilnCMS.Challenge do
     :not_configured,
     :crashed
   ]
+
+  # Why a secret file could not be read, when this node had no descriptor or
+  # memory left to read it with. Any other reason is about the file.
+  @nothing_left [:emfile, :enfile, :enomem]
 
   # How a task ends when it was stopped, rather than failing by itself.
   @stopped [:shutdown, :killed, :noproc]
@@ -630,10 +637,19 @@ defmodule KilnCMS.Challenge do
         |> run_check()
         |> enforce_claims(action_name(action), Keyword.get(opts, :hostname?))
 
-      {:error, _reason} ->
-        {{:error, {:unavailable, :not_configured}}, nil}
+      {:error, reason} ->
+        {secret_error(reason), nil}
     end
   end
+
+  @doc false
+  # What a check comes to when its secret could not be read (`reason` is
+  # `KilnCMS.Keys.fetch/1`'s): this node having nothing left to read the file
+  # with says nothing about the secret, or about the provider.
+  @spec secret_error(term()) ::
+          {:error, {:unavailable, :not_configured}} | {:error, {:overloaded, :no_socket}}
+  def secret_error({:unreadable, _path, posix}) when posix in @nothing_left, do: no_socket()
+  def secret_error(_reason), do: {:error, {:unavailable, :not_configured}}
 
   # One bounded check. `fun` gets the `post` a provider sends its requests
   # with and answers what the provider contract says. `post` is the only way
@@ -1041,8 +1057,8 @@ defmodule KilnCMS.Challenge do
   defp overload(:no_socket),
     do:
       "there was no file descriptor, port, address or memory left to connect to the " <>
-        "provider with. Check this server's open-file limit, the VM's port limit, and " <>
-        "its free memory and network ports"
+        "provider, or to read the secret key's file. Check this server's open-file " <>
+        "limit, the VM's port limit, and its free memory and network ports"
 
   defp log_allowed? do
     match?(
