@@ -1,0 +1,338 @@
+defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
+  @moduledoc """
+  The outage probe (`KilnCMS.Challenge.probe_outage/1`) when this node could
+  not run it: reported as that, separately from a provider failure, and the
+  attempt that sent it is refused as `:required`.
+
+  As in `KilnCMS.Challenge.LocalOverloadTest`, the outbound slots and the task
+  supervisor are the test's own, and a probe goes down the real pinned path
+  with no connection (`KilnCMS.Test.PinnedFetch`).
+
+  `async: false`: the configuration, the outage window and the probe's clocks
+  are node-wide.
+  """
+  use KilnCMS.DataCase, async: false
+
+  @moduletag timeout: 30_000
+  @moduletag :capture_log
+
+  import ExUnit.CaptureLog
+  import KilnCMS.ChallengeFixtures
+  import KilnCMS.RateLimitHelpers, only: [client_ip: 0]
+
+  alias KilnCMS.Accounts.AccountThrottle
+  alias KilnCMS.Accounts.ThrottleStore
+  alias KilnCMS.Challenge
+  alias KilnCMS.Challenge.Gate
+  alias KilnCMS.Challenge.OutageProbe
+  alias KilnCMS.Test.PinnedFetch
+
+  @probe_event [:kiln_cms, :challenge, :probe, :stop]
+  @decision_event [:kiln_cms, :challenge, :decision]
+
+  # Never started: a task supervisor that is not running.
+  @not_running __MODULE__.NotRunning
+
+  # Long enough for a probe to finish by itself on a loaded machine.
+  @long 14_000
+
+  @interval :timer.seconds(30)
+
+  setup do
+    pin_windows!([:account, :ip, :registration])
+    attach([@probe_event, @decision_event])
+    answering(200)
+    turnstile!([])
+  end
+
+  defp attach(events) do
+    test = self()
+    id = "probe-overload-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach_many(
+      id,
+      events,
+      fn event, _measurements, metadata, _ -> send(test, {:event, event, metadata}) end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(id) end)
+  end
+
+  defp answering(status) do
+    body = Jason.encode!(%{"success" => false, "error-codes" => ["invalid-input-response"]})
+    answer_with(fn _request -> Req.Response.new(status: status, body: body) end)
+  end
+
+  defp answer_with(answer), do: PinnedFetch.enable!(["challenges.cloudflare.com"], answer)
+
+  # Nothing short unless `opts` says so: a slot of the test's own, and the
+  # node's task supervisor.
+  defp turnstile!(opts) do
+    [
+      provider: "turnstile",
+      providers: [],
+      deadline: @long,
+      registration: :always,
+      req_options: PinnedFetch.req_options(),
+      pool_slots: fn -> [PinnedFetch.slot()] end,
+      task_supervisor: KilnCMS.TaskSupervisor
+    ]
+    |> Keyword.merge(opts)
+    |> enable!()
+  end
+
+  # Adds to that, without resetting the window or the probe's clocks.
+  defp configure(opts) do
+    config = Application.get_env(:kiln_cms, Challenge)
+    Application.put_env(:kiln_cms, Challenge, Keyword.merge(config, opts))
+  end
+
+  defp context,
+    do:
+      Map.merge(
+        %{security_request: %{ip: client_ip(), user_agent: nil}},
+        Challenge.context(:browser)
+      )
+
+  # An attempt that needs a challenge.
+  defp attempt(action, token \\ nil)
+
+  defp attempt(:sign_in, token) do
+    address = "probe-overload-#{System.unique_integer([:positive])}@example.com"
+
+    for _ <- 1..Challenge.threshold(:account),
+        do: AccountThrottle.spend_free_attempt(address, Challenge.threshold(:account))
+
+    Gate.sign_in(context(), address, token)
+  end
+
+  defp attempt(:register, token), do: Gate.registration(context(), token)
+
+  defp assert_probed(result, armed) do
+    assert_received {:event, @probe_event, %{result: ^result, armed: ^armed}}
+    refute_received {:event, @probe_event, _metadata}
+  end
+
+  # Runs `check` with every slot taken on the probe's first pass and `next.()`
+  # after that (see `KilnCMS.Challenge.LocalOverloadTest`): set up again when
+  # the first pass took all the time a probe may wait.
+  defp after_a_wait(next, check, tries \\ 20)
+
+  defp after_a_wait(_next, _check, 0), do: flunk("a probe never got to a second pass")
+
+  defp after_a_wait(next, check, tries) do
+    passes = :counters.new(1, [:atomics])
+
+    configure(
+      pool_slots: fn ->
+        :counters.add(passes, 1, 1)
+        if :counters.get(passes, 1) == 1, do: [], else: next.()
+      end
+    )
+
+    result = check.()
+
+    if :counters.get(passes, 1) > 1 do
+      result
+    else
+      Challenge.clear_outage()
+      OutageProbe.reset()
+      flush()
+      after_a_wait(next, check, tries - 1)
+    end
+  end
+
+  defp flush do
+    receive do
+      _message -> flush()
+    after
+      0 -> :ok
+    end
+  end
+
+  for action <- [:sign_in, :register] do
+    describe "a #{action} with no token" do
+      test "and every outbound slot taken is refused, and its probe opens nothing" do
+        slot = PinnedFetch.slot()
+        start_supervised!({Finch, name: slot}, id: :holder)
+
+        for slots <- [fn -> [] end, fn -> [slot] end] do
+          turnstile!(pool_slots: slots)
+
+          assert attempt(unquote(action)) == {:refuse, :required}
+          assert_probed(:too_many_outbound_requests, false)
+          assert_received {:event, @decision_event, %{decision: :missing}}
+          refute_received {:pinned_request, _slot}
+          refute Challenge.outage?()
+
+          # The probe was used: no other is sent within the interval.
+          assert attempt(unquote(action)) == {:refuse, :required}
+          refute_received {:event, @probe_event, _metadata}
+        end
+      end
+
+      test "and a free slot reaches the provider, which is up" do
+        slot = PinnedFetch.slot()
+        configure(pool_slots: fn -> [slot] end)
+
+        assert attempt(unquote(action)) == {:refuse, :required}
+        assert_received {:pinned_request, ^slot}
+        assert_probed(:healthy, false)
+        refute Challenge.outage?()
+      end
+
+      test "and a task supervisor that is full or not running is refused" do
+        full = start_supervised!({Task.Supervisor, max_children: 0})
+
+        for supervisor <- [full, @not_running] do
+          turnstile!(task_supervisor: supervisor)
+
+          assert attempt(unquote(action)) == {:refuse, :required}
+          assert_probed(:busy, false)
+          refute_received {:pinned_request, _slot}
+          refute Challenge.outage?()
+        end
+      end
+    end
+  end
+
+  describe "a probe that waits for a slot" do
+    test "and is stopped at its deadline while it waits opens nothing" do
+      test = self()
+      turnstile!(deadline: 2_000)
+
+      blocked = fn ->
+        send(test, {:blocked, self()})
+
+        receive do
+          :release -> []
+        after
+          10_000 -> []
+        end
+      end
+
+      assert after_a_wait(blocked, fn -> attempt(:sign_in) end) == {:refuse, :required}
+      assert_received {:blocked, pid}
+      refute Process.alive?(pid)
+      assert_probed(:too_many_outbound_requests, false)
+      refute Challenge.outage?()
+    end
+
+    test "gets one, and is stopped at its deadline opens nothing" do
+      answer_with(fn _request ->
+        Process.sleep(10_000)
+        Req.Response.new(status: 503)
+      end)
+
+      turnstile!(deadline: 2_000)
+      slot = PinnedFetch.slot()
+
+      assert after_a_wait(fn -> [slot] end, fn -> attempt(:register) end) ==
+               {:refuse, :required}
+
+      assert_received {:pinned_request, ^slot}
+      assert_probed(:too_many_outbound_requests, false)
+      refute Challenge.outage?()
+    end
+
+    test "gets one, and an error answer, opens the window" do
+      answering(503)
+      slot = PinnedFetch.slot()
+
+      assert after_a_wait(fn -> [slot] end, fn -> attempt(:sign_in) end) == :ok
+      assert_received {:pinned_request, ^slot}
+      assert_probed(:http_status, true)
+      assert Challenge.outage?()
+    end
+  end
+
+  for {how, action} <- [{"shut down", :shutdown}, {"killed", :kill}] do
+    test "a task supervisor #{how} while a probe runs" do
+      supervisor =
+        start_supervised!(
+          Supervisor.child_spec(Task.Supervisor, id: :probes, restart: :temporary)
+        )
+
+      turnstile!(task_supervisor: supervisor)
+      test = self()
+
+      answer_with(fn _request ->
+        send(test, {:started, self()})
+
+        receive do
+          :release -> Req.Response.new(status: 503)
+        after
+          10_000 -> Req.Response.new(status: 503)
+        end
+      end)
+
+      caller = Task.async(fn -> attempt(:register) end)
+      assert_receive {:started, probe}, 10_000
+      ref = Process.monitor(probe)
+      stop(unquote(action), supervisor)
+      assert_receive {:DOWN, ^ref, :process, ^probe, _reason}, 5_000
+
+      assert {:ok, {:refuse, :required}} =
+               Task.yield(caller, 5_000) || Task.shutdown(caller, :brutal_kill)
+
+      assert_probed(:busy, false)
+      refute Challenge.outage?()
+    end
+  end
+
+  defp stop(:shutdown, _supervisor), do: stop_supervised!(:probes)
+
+  defp stop(:kill, supervisor) do
+    ref = Process.monitor(supervisor)
+    Process.exit(supervisor, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^supervisor, :killed}, 5_000
+  end
+
+  test "a real outage after an overloaded probe is seen at the next one" do
+    configure(pool_slots: fn -> [] end)
+    assert attempt(:sign_in) == {:refuse, :required}
+    assert_probed(:too_many_outbound_requests, false)
+
+    answering(503)
+    configure(pool_slots: fn -> [PinnedFetch.slot()] end)
+    OutageProbe.rewind(@interval)
+
+    assert attempt(:sign_in) == :ok
+    assert_probed(:http_status, true)
+    assert Challenge.outage?()
+  end
+
+  test "a token check this node could not run is no answer, and holds no probe off" do
+    for overload <- [[pool_slots: fn -> [] end], [task_supervisor: @not_running]],
+        action <- [:sign_in, :register] do
+      answering(503)
+      turnstile!(overload)
+
+      assert attempt(action, "junk-token") == {:refuse, :unavailable}
+      refute OutageProbe.answered_within?(@interval)
+      refute Challenge.outage?()
+      refute_received {:event, @probe_event, _metadata}
+
+      # The provider really is down: the next attempt's probe is sent.
+      configure(
+        pool_slots: fn -> [PinnedFetch.slot()] end,
+        task_supervisor: KilnCMS.TaskSupervisor
+      )
+
+      assert attempt(action) == :ok
+      assert_probed(:http_status, true)
+    end
+  end
+
+  test "an overloaded probe is logged by its reason, without the secret" do
+    configure(pool_slots: fn -> [] end)
+    ThrottleStore.Local.set(:challenge_overloaded_logged, :timer.minutes(1), 0)
+
+    log = capture_log(fn -> assert attempt(:sign_in) == {:refuse, :required} end)
+
+    assert log =~ "could not run on this node (too_many_outbound_requests)"
+    refute log =~ "test-secret"
+    refute log =~ "kiln-outage-probe"
+  end
+end

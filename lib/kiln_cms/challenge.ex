@@ -159,15 +159,14 @@ defmodule KilnCMS.Challenge do
 
   The probe adds no way past the check: it arms only when a junk-token attempt
   would itself be admitted fail-open at that moment, because it is that
-  request, sent by Kiln. Whatever makes the provider look unavailable to a
-  probe makes it look so to a token, including what is local to this node —
-  an outbound connection pool saturated by other traffic can time a probe
-  out exactly as it can time a token's check out (a known residual). The
-  deadline bounds the network call alone: the secret is read before it, as
-  for a token, so a slow key store delays the attempt but never arms the
+  request, sent by Kiln and run the same way. What makes the provider look
+  unavailable to a probe makes it look so to a token. A probe this node could
+  not run (see "When this node cannot run the check") never arms it, and the
+  attempt is refused for want of a token. The deadline bounds the network
+  call alone: the secret is read before it, as for a token, so a slow key store delays the attempt but never arms the
   window as a timeout. A secret that cannot be read at all arms it as
-  `:not_configured`, as it does for a token. A fault in Kiln's own task
-  (`:crashed`, or no room under `KilnCMS.TaskSupervisor`) never arms it.
+  `:not_configured`, as it does for a token. A crash in Kiln's own task
+  (`:crashed`) never arms it.
 
   Bounded on purpose: only the built-in Turnstile and reCAPTCHA (a plugin's
   provider is never called for it); never for a public form, which holds a
@@ -206,9 +205,9 @@ defmodule KilnCMS.Challenge do
     :crashed
   ]
 
-  # What a probe answering this arms the outage window on. Never `:crashed`
-  # or `:busy`: those are this node's own task failing, which a caller can
-  # provoke, and say nothing about the provider.
+  # What a probe answering this arms the outage window on. Never `:crashed`,
+  # which is this node's own task failing and says nothing about the provider.
+  # A probe this node could not run is not `:unavailable` at all.
   @probe_arms [:timeout, :transport, :http_status, :malformed_response, :not_configured]
 
   # How a task ends when it was stopped, rather than failing by itself.
@@ -649,7 +648,8 @@ defmodule KilnCMS.Challenge do
   no probe was sent — turned off (`outage_probe: false`), not a built-in
   provider, the window already armed, a real answer to a sign-in or
   registration within the interval,
-  another probe within it, or Kiln's own task failing.
+  another probe within it — or the one sent crashed, or this node could not
+  run it.
 
   Synchronous, under the same `deadline` as a token's check, and sent by at
   most one caller per node per interval: every other caller is answered
@@ -677,9 +677,7 @@ defmodule KilnCMS.Challenge do
     result =
       case secret() do
         {:ok, secret} ->
-          run_probe(fn ->
-            Siteverify.probe(url, secret, &Transport.post_form(&1, &2, settings()))
-          end)
+          run_check(fn post -> Siteverify.probe(url, secret, post) end)
 
         {:error, _reason} ->
           {:error, {:unavailable, :not_configured}}
@@ -695,6 +693,12 @@ defmodule KilnCMS.Challenge do
         {:error, {:unavailable, reason}} ->
           {:skipped, reason}
 
+        # Not an answer either. The probe stays used, so it is not sent again
+        # by every attempt while this node is short.
+        {:error, {:overloaded, reason}} ->
+          log_overloaded(reason)
+          {:skipped, reason}
+
         _answered ->
           {:healthy, :healthy}
       end
@@ -706,17 +710,6 @@ defmodule KilnCMS.Challenge do
     )
 
     outcome
-  end
-
-  # `async_nolink/2` raises when `KilnCMS.TaskSupervisor` is at its
-  # `max_children` (and exits when it is not running): no room right now,
-  # which is this node's state, not the provider's.
-  defp run_probe(fun) do
-    run_bounded(fun)
-  rescue
-    RuntimeError -> {:error, {:unavailable, :busy}}
-  catch
-    :exit, _reason -> {:error, {:unavailable, :busy}}
   end
 
   # Only the built-in providers, whose request Kiln writes itself: a plugin's
@@ -920,16 +913,6 @@ defmodule KilnCMS.Challenge do
     case settings()[:pool_slots] do
       nil -> []
       slots -> [slots: slots]
-    end
-  end
-
-  defp run_bounded(fun) do
-    task = Task.Supervisor.async_nolink(KilnCMS.TaskSupervisor, fun)
-
-    case Task.yield(task, deadline()) || Task.shutdown(task, :brutal_kill) do
-      {:ok, result} -> normalize(result)
-      {:exit, _reason} -> {:error, {:unavailable, :crashed}}
-      nil -> {:error, {:unavailable, :timeout}}
     end
   end
 
