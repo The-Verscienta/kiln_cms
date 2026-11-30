@@ -1,0 +1,80 @@
+defmodule KilnCMS.Test.PinnedFetch do
+  @moduledoc """
+  Sends a test's `KilnCMS.SafeFetch` requests down the pinned HTTPS path, with
+  a private connection pool, and answers them without opening a connection.
+
+  A `Req.Test` plug can't do this: a request that has one is never given a
+  pool. `enable!/2` pins the host names a test expects to one public address,
+  and this module is a Req adapter (`req_options/0`, with no plug), so the address
+  check, the outbound slot and the request are the real ones and only the
+  socket is missing.
+
+  The stub is seen by the whole node, so only those hosts get the address. Any
+  other host, which some unrelated code may ask about meanwhile, is unknown
+  (`{:error, :nxdomain}`, never a real lookup) and is reported as
+  `{:unexpected_host, host}`.
+
+  Each request that gets that far is reported to the process that called
+  `enable!/2`, as `{:pinned_request, slot}`, with the name of the slot it ran
+  on (`nil` if it had none). It is then answered by the function given to
+  `enable!/2`. Pass slots of the test's own (`slot/0`); never the node's.
+
+  Writes application env, so a test that uses it is `async: false`. Restored
+  on exit.
+  """
+
+  alias KilnCMS.Webhooks.SafeUrl
+
+  @public_address {93, 184, 216, 34}
+
+  @doc """
+  Turns it on for this test, for `hosts`. `answer` gets the `Req.Request` and returns the
+  response or the exception.
+  """
+  @spec enable!([String.t()], (Req.Request.t() -> Req.Response.t() | Exception.t())) :: :ok
+  def enable!(hosts, answer) when is_list(hosts) and is_function(answer, 1) do
+    test = self()
+    safe_url = Application.get_env(:kiln_cms, SafeUrl, [])
+
+    Application.put_env(
+      :kiln_cms,
+      SafeUrl,
+      Keyword.merge(safe_url,
+        resolve_dns: true,
+        resolver: &resolve(&1, hosts, test)
+      )
+    )
+
+    Application.put_env(:kiln_cms, __MODULE__, test: test, answer: answer)
+
+    ExUnit.Callbacks.on_exit(fn ->
+      Application.put_env(:kiln_cms, SafeUrl, safe_url)
+      Application.delete_env(:kiln_cms, __MODULE__)
+    end)
+  end
+
+  defp resolve(host, hosts, test) do
+    if to_string(host) in hosts do
+      {:ok, {:hostent, host, [], :inet, 4, [@public_address]}}
+    else
+      send(test, {:unexpected_host, to_string(host)})
+      {:error, :nxdomain}
+    end
+  end
+
+  @doc "The Req options that route a request here. Replace the caller's with these."
+  @spec req_options() :: keyword()
+  def req_options, do: [adapter: __MODULE__]
+
+  @doc "A slot name nothing else uses."
+  @spec slot() :: atom()
+  def slot, do: Module.concat(__MODULE__, "Slot#{System.unique_integer([:positive])}")
+
+  @doc "The Req adapter."
+  @spec run(Req.Request.t()) :: {Req.Request.t(), Req.Response.t() | Exception.t()}
+  def run(request) do
+    config = Application.fetch_env!(:kiln_cms, __MODULE__)
+    send(config[:test], {:pinned_request, request.options[:finch][:name]})
+    {request, config[:answer].(request)}
+  end
+end

@@ -78,6 +78,27 @@ defmodule KilnCMS.SafeFetch do
           | {:truncate_body, boolean()}
           | {:plug, term()}
           | {:req_options, keyword()}
+          | {:pool, [pool_option()]}
+
+  @typedoc """
+  How a pinned HTTPS request waits for an outbound slot, for a core caller
+  with a deadline of its own:
+
+    * `:wait_until` — the `System.monotonic_time(:millisecond)` to stop
+      waiting at (default: 5s after the slot is asked for). Absolute, so it
+      holds across redirects. Every slot is still tried once when it has
+      already passed.
+    * `:on_event` — called with `:waiting` once per request that finds every
+      slot taken, and with `:acquired` when such a request then gets one. A
+      request that gets a slot at once calls it for neither. Runs in the
+      process making the request.
+    * `:slots` — returns the names to try, read on every pass (default: the
+      node's own). A test seam.
+  """
+  @type pool_option ::
+          {:wait_until, integer()}
+          | {:on_event, (:waiting | :acquired -> term())}
+          | {:slots, (-> [atom()])}
 
   @type response :: %{status: integer(), headers: map(), body: binary()}
 
@@ -94,11 +115,13 @@ defmodule KilnCMS.SafeFetch do
   is cut at the cap and returned as an ordinary response instead of an error,
   for callers that only want the status), `:plug` (a `Req.Test` stub to answer
   the request instead of the network), and `:req_options` (merged last, so a
-  test env can point the request at a `Req.Test` stub).
+  test env can point the request at a `Req.Test` stub). A core caller may also
+  pass `:pool` (`t:pool_option/0`).
 
   Plugins call this through `Kiln.SafeFetch` (#2047), the covered facade in
-  `kiln_plugin`, which passes every option above except `:req_options`: merged
-  last, it could replace the pinned `url:` and `connect_options:`.
+  `kiln_plugin`, which passes every option above except `:pool` and
+  `:req_options`: merged last, the second could replace the pinned `url:` and
+  `connect_options:`.
   """
   @spec get(String.t(), [option()]) :: {:ok, response()} | {:error, String.t()}
   def get(url, opts \\ []), do: request(:get, url, opts)
@@ -271,7 +294,7 @@ defmodule KilnCMS.SafeFetch do
         ) ++
         Keyword.get(opts, :req_options, [])
 
-    case request(options) do
+    case request(options, Keyword.get(opts, :pool, [])) do
       {:ok, %{status: status, headers: headers, body: body}} when is_binary(body) ->
         {:ok, %{status: status, headers: headers, body: body}}
 
@@ -305,29 +328,31 @@ defmodule KilnCMS.SafeFetch do
   @pool_slots Enum.map(1..32, &Module.concat(__MODULE__, "Pool#{&1}"))
   @slot_wait_ms 5_000
 
-  defp request(options) do
+  defp request(options, pool_options) do
     pinned_tls? =
       options |> Keyword.get(:connect_options, []) |> Keyword.has_key?(:transport_opts)
 
     if pinned_tls? and not Keyword.has_key?(options, :plug),
-      do: request_on_private_pool(options),
+      do: request_on_private_pool(options, pool_options),
       else: Req.request(Req.new(options))
   end
 
   @doc false
   # Public for the test, which cannot reach a pinned TLS request any other way.
-  @spec request_on_private_pool(keyword()) :: {:ok, Req.Response.t()} | {:error, term()}
-  def request_on_private_pool(options) do
+  @spec request_on_private_pool(keyword(), [pool_option()]) ::
+          {:ok, Req.Response.t()} | {:error, term()}
+  def request_on_private_pool(options, pool_options \\ []) do
     {connect_options, options} = Keyword.pop(options, :connect_options, [])
     pool = Req.Finch.pool_options(connect_options: connect_options)
     # Watching before the pool exists, so there is no moment when the pool is
-    # running, unlinked and unwatched (see `start_pool/3`).
+    # running, unlinked and unwatched (see `start_pool/4`).
     watcher = watch()
 
     try do
-      case start_pool(pool, watcher, System.monotonic_time(:millisecond) + @slot_wait_ms) do
-        {:ok, name, pid} ->
+      case start_pool(pool, watcher, slot_wait(pool_options), false) do
+        {:ok, name, pid, waited?} ->
           try do
+            if waited?, do: slot_event(pool_options, :acquired)
             Req.request(Req.new(Keyword.put(options, :finch, name: name)))
           after
             stop_pool(pid)
@@ -341,36 +366,59 @@ defmodule KilnCMS.SafeFetch do
     end
   end
 
+  # When to stop waiting (`t:pool_option/0`), fixed once per request.
+  defp slot_wait(pool_options) do
+    Keyword.put_new_lazy(pool_options, :wait_until, fn ->
+      System.monotonic_time(:millisecond) + @slot_wait_ms
+    end)
+  end
+
+  defp slot_event(pool_options, event) do
+    case Keyword.fetch(pool_options, :on_event) do
+      {:ok, on_event} -> on_event.(event)
+      :error -> :ok
+    end
+  end
+
+  defp slot_names(pool_options) do
+    case Keyword.fetch(pool_options, :slots) do
+      {:ok, slots} -> slots.()
+      :error -> @pool_slots
+    end
+  end
+
   # The name is the lock: a slot whose Finch is running is taken. Unlinked so
   # a caller that traps exits never sees the pool's `:EXIT`, but only once the
   # watcher has the pid: until then the link stops the pool if the caller dies
   # (a supervisor exits with its parent), and from then on the watcher does.
   # Signals between two processes arrive in order, so the watcher always has
   # the `{:pool, pid}` before the caller's `:DOWN`.
-  defp start_pool(pool, watcher, deadline) do
+  defp start_pool(pool, watcher, pool_options, waited?) do
     started =
-      Enum.find_value(Enum.shuffle(@pool_slots), fn name ->
+      Enum.find_value(Enum.shuffle(slot_names(pool_options)), fn name ->
         case Finch.start_link(name: name, pools: %{default: pool}) do
           {:ok, pid} ->
             send(watcher, {:pool, pid})
             Process.unlink(pid)
-            {:ok, name, pid}
+            {:ok, name, pid, waited?}
 
           {:error, _taken} ->
             nil
         end
       end)
 
+    if started == nil and not waited?, do: slot_event(pool_options, :waiting)
+
     cond do
       started ->
         started
 
-      System.monotonic_time(:millisecond) >= deadline ->
+      System.monotonic_time(:millisecond) >= Keyword.fetch!(pool_options, :wait_until) ->
         :busy
 
       true ->
         Process.sleep(25)
-        start_pool(pool, watcher, deadline)
+        start_pool(pool, watcher, pool_options, true)
     end
   end
 
