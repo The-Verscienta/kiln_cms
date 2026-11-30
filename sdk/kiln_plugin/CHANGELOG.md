@@ -15,6 +15,13 @@ Releases are tagged `kiln_plugin-vX.Y.Z` in the
 
 ## Unreleased
 
+### Added
+
+- **`Kiln.Advisory.Body` has an `outline` field.** It holds the headings plus
+  the block titles the page renders as `<h2>`, in document order, in the same
+  shape as `headings`. It defaults to `[]`, and `headings` is unchanged. A
+  check about heading levels should read `outline`.
+
 ### Changed
 
 - **`c:Kiln.FieldType.graphql_kind/1`'s doc says the kind also decides how a

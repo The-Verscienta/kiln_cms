@@ -187,6 +187,9 @@ else.
 
 ### Fixed
 
+- **Accessibility and SEO panels: the heading checks now judge the outline the page renders, including the titles of gallery, accordion, FAQ, how-to and newsletter signup blocks.**
+  New warnings: a first heading at H3 or deeper, and an H1 in the body, under the page title's H1. Plugin checks can read it as `Kiln.Advisory.Body.outline`. No migration.
+  ([long form](docs/changelog/unreleased.md#heading-outline))
 - **Accessibility and SEO panels: a long page whose headings are inside a rich text block stored as HTML is no longer reported as having no headings.**
   Skipped levels, empty headings, renamed anchors and the keyphrase check now see them too. No migration.
   ([#3535](https://github.com/The-Verscienta/kiln_cms/pull/3535) · [long form](docs/changelog/unreleased.md#legacy-html-headings))

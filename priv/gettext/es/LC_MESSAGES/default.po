@@ -1737,6 +1737,20 @@ msgid_plural "%{count} headings have no text — they structure the page while s
 msgstr[0] "1 encabezado no tiene texto: estructura la página sin decir nada."
 msgstr[1] "%{count} encabezados no tienen texto: estructuran la página sin decir nada."
 
+#: lib/kiln_cms_web/components/accessibility_components.ex
+#, elixir-autogen, elixir-format
+msgid "1 heading is H1, like the page title — screen-reader users look for one H1 to find the main topic. Use H2 or lower."
+msgid_plural "%{count} headings are H1, like the page title — screen-reader users look for one H1 to find the main topic. Use H2 or lower."
+msgstr[0] "1 encabezado es H1, como el título de la página: quienes usan lector de pantalla buscan un único H1 para encontrar el tema principal. Use H2 o un nivel inferior."
+msgstr[1] "%{count} encabezados son H1, como el título de la página: quienes usan lector de pantalla buscan un único H1 para encontrar el tema principal. Use H2 o un nivel inferior."
+
+#: lib/kiln_cms_web/components/seo_components.ex
+#, elixir-autogen, elixir-format
+msgid "1 heading is H1, the same level as the page title — use H2 or lower."
+msgid_plural "%{count} headings are H1, the same level as the page title — use H2 or lower."
+msgstr[0] "1 encabezado es H1, el mismo nivel que el título de la página — use H2 o un nivel inferior."
+msgstr[1] "%{count} encabezados son H1, el mismo nivel que el título de la página — use H2 o un nivel inferior."
+
 #: lib/kiln_cms_web/components/seo_components.ex
 #, elixir-autogen, elixir-format
 msgid "1 heading is empty — it adds a level to the outline without a topic."
@@ -25133,6 +25147,11 @@ msgstr "El filtro cambió durante la ejecución, así que sus propuestas se deja
 
 #: lib/kiln_cms_web/components/seo_components.ex
 #, elixir-autogen, elixir-format
+msgid "The first heading is H%{level}, but the page title is the H1 — start the content at H2."
+msgstr "El primer encabezado es H%{level}, pero el título de la página es el H1 — empiece el contenido en H2."
+
+#: lib/kiln_cms_web/components/seo_components.ex
+#, elixir-autogen, elixir-format
 msgid "The focus keyphrase doesn't appear in any subheading."
 msgstr "La frase clave principal no aparece en ningún subtítulo."
 
@@ -25389,6 +25408,11 @@ msgstr "El operador de este despliegue ha limitado qué sitios pueden incrustar 
 #, elixir-autogen, elixir-format
 msgid "The opposite of the condition."
 msgstr "Lo contrario de la condición."
+
+#: lib/kiln_cms_web/components/accessibility_components.ex
+#, elixir-autogen, elixir-format
+msgid "The page title is the H1, but the first heading is H%{level} — to a screen-reader user, the gap reads as a missing section. Start at H2."
+msgstr "El título de la página es el H1, pero el primer encabezado es H%{level}: para quienes usan lector de pantalla, el salto se percibe como una sección que falta. Empiece en H2."
 
 #: lib/kiln_cms_web/live/password_policy_live.ex
 #, elixir-autogen, elixir-format

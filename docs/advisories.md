@@ -80,7 +80,7 @@ to put the right things in `args`:
 | `indexes`  | `data-jump-blocks` | the block(s) to scroll to and pulse                |
 | `example`  | `data-jump-text`   | a phrase to find and highlight inside the prose    |
 | `max`      | `data-jump-max`    | a word limit, to pick out the paragraphs over it   |
-| `to`       | `data-jump-level`  | the heading level that skipped                     |
+| `to`       | `data-jump-level`  | the level of the heading to change                 |
 | `paths`    | `data-jump-hrefs`  | link hrefs that don't resolve                      |
 
 `code` and `field` always ride along. With no `indexes`, a `field` other than
@@ -287,7 +287,7 @@ anything is published.
 | Check | Finding | Severity |
 |---|---|---|
 | `Checks.ImageAlt` | image with no alt text | error |
-| `Checks.Headings` | no headings / skipped level / empty heading | warning |
+| `Checks.Headings` | no headings / skipped level / first heading at H3 or deeper / H1 in the body / empty heading | warning |
 | `Checks.LinkText` | empty link text | error |
 | `Checks.LinkText` | uninformative ("click here") / bare URL as label | warning |
 | `Checks.AllCaps` | a run of capitalised words | warning |
@@ -295,6 +295,19 @@ anything is published.
 | `Seo.Checks.Keyphrase` | focus keyphrase missing from title / slug / description / opening / subheadings | warning |
 | `Seo.Checks.PixelWidth` | title or description likely truncated by rendered width | info |
 | `Seo.Checks.PassiveVoice` | high proportion of passive sentences | info |
+
+The level checks judge the outline the page renders. The page title is its
+`<h1>`, so content starts at H2: a first heading at H3 or deeper is
+`heading_starts_too_deep`, and an H1 in the body is `heading_level_one`. Gallery,
+accordion, FAQ, how-to and newsletter signup blocks render their title as an
+`<h2>`, so those titles count as headings here. They are in `body.outline` but
+not in `body.headings`. Anchor numbering, the keyphrase check and the AI
+prompts read `headings`, and these titles have no anchor. A plugin check that
+asks about levels should read `outline`.
+
+These findings apply whichever way the content is delivered. The fired `:web`
+HTML is a fragment with no title, and the site that places it in a page supplies
+the `<h1>`. Headings that a plugin block's own HTML renders are not seen.
 
 Only `link_text_empty` and `images_missing_alt` are errors. The rest are
 judgement calls with real exceptions — "read more" under a card heading that
@@ -348,7 +361,7 @@ The hard enforcement of alt text at publish time is separate and opt-in —
 |---|---|
 | `Kiln.Advisory` | the behaviour, `finding/4`, `lensed/2` |
 | `Kiln.Advisory.Context` | fields + body facts, feature-neutral |
-| `Kiln.Advisory.Body` | the block-tree walk (headings, images, sentences, link text) |
+| `Kiln.Advisory.Body` | the block-tree walk (headings, outline, images, sentences, link text) |
 | `Kiln.Advisory.Registry` | discovery, execution, containment, tally, `by_lens/2` |
 | `Kiln.Advisory.Report` | findings + tally + grade, shared by every panel |
 | `Kiln.Advisory.Checks.*` | feature-neutral checks (headings, image alt, internal links, link text, all caps) |

@@ -347,6 +347,16 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="heading-outline"></a>
+
+- **The heading checks judge the outline the page renders.** They read only headings an author wrote as headings, and compared each one only with the heading before it. So a page sectioned by block titles could be told it had no headings, and nothing compared the body with the page title above it.
+  - **Block titles count.** Gallery, accordion, FAQ, how-to and newsletter signup blocks render their title as an `<h2>`. Those titles now count for "No headings" and for skipped levels, in document order, including in columns and inlined fragments. A block title can close a gap (H1, FAQ, H3) or open one (H3, FAQ, H4).
+  - **Two new warnings, in both panels.** `heading_starts_too_deep`: the first heading is H3 or deeper, though the page title is the H1. `heading_level_one`: the body has an H1 of its own, as a Markdown import that starts with `#` does. Each links to the headings to change. Existing pages can show new warnings and a lower grade; nothing blocks a save.
+  - **On every delivery surface.** The content templates, previews, newsletter email and `:llm` Markdown all put a title above the body. The fired `:web` HTML has no title, because the site that places it in a page supplies one.
+  - **For plugins.** `Kiln.Advisory.Body` has a new `outline` field, `[]` by default. `headings` is unchanged, so anchor numbering, the keyphrase check and the AI prompts are too: a block title has no anchor. The checks use `headings` when `outline` is empty.
+  - **Unchanged.** Blocks render as before. Headings inside a plugin block's own HTML are not seen.
+  - **No migration; rolling the pin back is safe.**
+
 <a id="legacy-html-headings"></a>
 
 - **The advisory panels see headings inside a rich text block stored as HTML.** A rich text block normally keeps its prose as Portable Text in `body`; one whose markup Portable Text cannot hold, or that has not been converted, keeps it in `legacy_html` and renders from there. `Kiln.Advisory.Walk` took its word count from both but its headings only from `body`, so a page of 300 words or more with all its headings in such a block was told "No headings — there's no outline to navigate by".
