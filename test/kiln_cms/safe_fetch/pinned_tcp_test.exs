@@ -208,7 +208,7 @@ defmodule KilnCMS.SafeFetch.PinnedTCPTest do
   describe "the option" do
     test "is all that is added, for HTTPS to an IPv4 address" do
       target = SafeFetch.connect_target("https://acme.test/x", {93, 184, 216, 34})
-      added = SafeFetch.connect_by_address(target, {93, 184, 216, 34})
+      added = SafeFetch.connect_by_address(target, {93, 184, 216, 34}, :inet)
 
       assert {PinnedTCP, ^target} =
                pop_in(added, [:connect_options, :transport_opts, :tcp_module])
@@ -229,6 +229,33 @@ defmodule KilnCMS.SafeFetch.PinnedTCPTest do
       # `gen_tcp`'s other backend takes no module but OTP's own.
       target = SafeFetch.connect_target("https://acme.test/x", {93, 184, 216, 34})
       assert SafeFetch.connect_by_address(target, {93, 184, 216, 34}, :socket) == target
+    end
+
+    # OTP reads the setting once, at boot. This changes the setting only, never
+    # the backend in use, so whichever one this node runs on, one of the two
+    # differs from it.
+    test "depends on the backend in use, not on its setting since" do
+      address = {93, 184, 216, 34}
+      target = SafeFetch.connect_target("https://acme.test/x", address)
+      backend = :inet.inet_backend()
+      expected = SafeFetch.connect_by_address(target, address, backend)
+      assert expected == target == (backend == :socket)
+
+      setting = Application.fetch_env(:kernel, :inet_backend)
+
+      on_exit(fn ->
+        case setting do
+          {:ok, value} -> Application.put_env(:kernel, :inet_backend, value)
+          :error -> Application.delete_env(:kernel, :inet_backend)
+        end
+      end)
+
+      for changed <- [:inet, :socket] do
+        Application.put_env(:kernel, :inet_backend, changed)
+
+        assert {changed, SafeFetch.connect_by_address(target, address)} == {changed, expected}
+        assert :inet.inet_backend() == backend
+      end
     end
   end
 
