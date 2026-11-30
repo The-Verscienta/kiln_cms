@@ -209,7 +209,9 @@ it. None carries an address, a hostname, a user agent or an org.
   last lookup got no DNS answer), `:forward_error` (the PTR named a host under
   the engine's domain and that host's A/AAAA query got no answer, though it
   had a full per-query budget, #2588; a forward query cut short by a slow PTR
-  answer is `:error`), `:skipped` (no lookup could start),
+  answer is `:error`; the reason covers every such host, whether or not it is
+  one of the documented crawl hosts the 404 guard exempts, #3451), `:skipped`
+  (no lookup could start),
   `:unverifiable` (DuckDuckBot while its list is missing or stale, or over
   IPv6) or `:not_public` (a private or
   `TRUSTED_PROXIES` address, or a forwarding header nothing trusts). Every
@@ -305,7 +307,8 @@ question; it names no address.
 The resolver-health canary (#2588) emits no event and is not counted in
 `lookup`: with the smart 404 guard on, a node whose lookups have had no answer
 for a minute sends one PTR query a minute for `8.8.8.8` to tell a failing
-resolver from a silent reverse zone (see
+resolver from a silent reverse zone, or from a silent name that is not one of
+the engine's documented crawl hosts (#3451; see
 [Block scanners automatically](ip-blocking.md#block-scanners-automatically)).
 
 ## Breached-password checks

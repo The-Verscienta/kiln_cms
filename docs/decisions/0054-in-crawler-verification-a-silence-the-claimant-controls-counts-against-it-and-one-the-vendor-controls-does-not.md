@@ -9,7 +9,13 @@
   exemption when it comes from an IPv6 `/64` where another address recently
   failed its lookup or went silent while the resolver answered, and a PTR
   silence while the resolver fails no longer keeps it in a `/64` where
-  another address failed.
+  another address failed. Amended 2026-11-30 by
+  [#3451](https://github.com/The-Verscienta/kiln_cms/issues/3451): an
+  unanswered forward query keeps the exemption only for one of the engine's
+  documented crawl hosts (see "Amendment (2026-11-30, #3451)"). An
+  unverifiable claim no longer keeps it without limit either
+  ([ADR 0095](0095-a-search-engine-claim-nothing-can-prove-counts-toward-the-404-guard-only-on-evidence-a-real-crawler-cannot-produce.md),
+  #3450, #3503).
 - **References** — [#2588](https://github.com/The-Verscienta/kiln_cms/issues/2588)
   and [#2837](https://github.com/The-Verscienta/kiln_cms/pull/2837), which
   built it; [#2841](https://github.com/The-Verscienta/kiln_cms/issues/2841),
@@ -154,3 +160,60 @@ way. Here the guard fails toward exempting, which is toward not blocking.
   is always judged before its lookup has finished, or with none started, so
   the silence rule above never reaches it.
   [#2838](https://github.com/The-Verscienta/kiln_cms/issues/2838) decides it.
+
+## Amendment (2026-11-30, #3451): the forward-error exemption needs a documented crawl host
+
+The decision took any name under the claimed engine's domain to be one only
+the engine can silence. That holds for `googlebot.com`, `search.msn.com` and
+`applebot.apple.com`, which name crawlers. It does not hold for `yandex.ru`,
+`yandex.net`, `yandex.com`, `baidu.com`, `baidu.jp` or `seznam.cz`, which
+hold far more: someone delegated a name there can leave it lame, point a PTR
+record at it, and so cause the silence. The owner chose to narrow the
+exemption, and nothing else (#3451, 2026-11-29).
+
+- **A forward query with no answer, given its full budget, keeps the
+  exemption only when the silent name is one of the engine's documented crawl
+  hosts:** names under `spider.yandex.com`; names under `crawl.baidu.com` or
+  `crawl.baidu.jp`; and `fulltextrobot-<label>.seznam.cz`, one label
+  (`KilnCMS.CrawlerVerification.Engines.crawl_host?/2`). Google, Bing, Apple
+  and Mojeek have no narrower entry, so any name under their verification
+  domain counts as one. When several names went unanswered, one budgeted
+  crawl host is enough. It still holds whatever the resolver's health or the
+  `/64`'s mark. `crawl.baidu.jp` is not in the decision's list. It was added
+  because `baidu.jp` is a verification domain and Baidu's crawlers have names
+  under `crawl.baidu.jp`.
+- **For any other name, the claim is read as `:error`:** exempt only while
+  the resolver is failing and the `/64` is not marked, and it marks the `/64`
+  as [ADR 0086](0086-an-ipv6-64-that-produced-claimant-controlled-negative-evidence-loses-the-404-exemption-for-unproven-claims.md)'s
+  amendment says.
+- **Verification and the rate limiter are unchanged.** `check/3` still
+  answers `{:unverified, :forward_error}` for any host under the broad
+  domains, and a name there that resolves back to the address still verifies
+  it. The guard then asks `CrawlerVerification.crawl_host_silence/3`, which
+  reads only this node's cache.
+- **A cache that cannot answer is not a verdict.** `crawl_host_silence/3`
+  answers `:unknown`, and the guard reads that like `:skipped`, the answer
+  `check/3` gives in the same state: exempt unless the `/64` is marked. An
+  address with no cached result is `:not_silent`.
+- **No new kind of DNS query.** The crawl-host check reads names the lookup
+  already has. The resolver canary above, unchanged and still at most one
+  query a window, now also runs when the guard or a network mark asks about
+  one of these other names. So `resolver_failing?/1` is no longer asked only
+  by `ScannerGuard`, and no longer only for an `:error` claim. The
+  verifier also asks it before it writes or reads a `:silent` mark
+  (ADR 0086). It is still never asked with the 404 guard off.
+
+**Rejected:** tallying repeated forward errors behind a new mark and a dated
+check of the vendor's own zone (option 2). It needs a new outbound query for
+each domain. The owner would revisit it if lame-delegation scanners are seen.
+Narrowing the verification domains themselves was rejected too: a vendor
+that renamed its crawl hosts would then have its real crawlers proven false.
+
+**What is left.** A lame delegation under a documented crawl host still buys
+the exemption, and so does one anywhere under `mojeek.com`
+([#3478](https://github.com/The-Verscienta/kiln_cms/issues/3478) tracks
+Mojeek's IP list). A vendor that renames its crawl hosts loses the exemption,
+but not verification, until the table is updated. So while that vendor's zone
+does not answer, and this node's resolver does, its real crawlers' misses
+count. A real crawler whose name is already outside the table is in the same
+position.

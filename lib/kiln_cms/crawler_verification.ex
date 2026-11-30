@@ -49,6 +49,9 @@ defmodule KilnCMS.CrawlerVerification do
       deadline. Cached and read like `:error`, but the silence is in the
       engine's own zone, which the address's owner does not control. A
       forward query left less time by a slow PTR answer is plain `:error`.
+      The reason covers any host under the engine's suffixes, unchanged;
+      `crawl_host_silence/3` says whether the host is one the vendor
+      documents for its crawlers (#3451), which is all the 404 guard exempts.
     * `{:unverified, :skipped}`: no lookup was started, because the node is
       at its concurrent-lookup limit or the address's network has used its
       lookup budget.
@@ -109,14 +112,19 @@ defmodule KilnCMS.CrawlerVerification do
   whether it is marked:
 
     * `:failed`: the lookup proved the claim false (`{:unverified, :failed}`).
-    * `:silent`: the address's PTR query got no answer (`{:unverified, :error}`).
-      Written only while `resolver_failing?/1` is false, and read only while
-      it is false: while this node's resolver is itself failing, the silence
-      says nothing about the network.
+    * `:silent`: the address's PTR query got no answer (`{:unverified, :error}`),
+      or its forward query for a host under the engine's suffix that is not
+      one of the engine's documented crawl hosts got none (a
+      `{:unverified, :forward_error}` that `crawl_host_silence/3` does not
+      vouch for, #3451): anyone can be delegated such a name and leave it
+      lame. Written only while `resolver_failing?/1` is false, and read only
+      while it is false: while this node's resolver is itself failing, the
+      silence says nothing about the network.
 
   Nothing else marks: not a lookup turned away by a cap or a busy slot (an
-  attacker can spend those from other networks), not a forward error in the
-  engine's own zone, not a verified result, not an answer from a range list.
+  attacker can spend those from other networks), not a forward error for
+  one of the engine's documented crawl hosts, not a verified result, not an
+  answer from a range list.
   A lookup that verifies an address clears a `:silent` mark on its `/64`, so
   one timed-out PTR query for a real crawler does not outlive the crawler's
   next verified address; only the engine's own DNS produces that result.
@@ -591,6 +599,43 @@ defmodule KilnCMS.CrawlerVerification do
   end
 
   @doc """
+  Did `ip`'s cached lookup end in a forward query that went unanswered, with
+  its full time budget, for one of `engine`'s documented crawl hosts
+  (`KilnCMS.CrawlerVerification.Engines.crawl_host?/2`, #3451)?
+
+  `check/3` answers `{:unverified, :forward_error}` for any host under the
+  engine's broad suffixes, and that answer is unchanged; this says whether
+  the silent host is one the vendor documents for its crawlers, which is
+  what `KilnCMS.Security.ScannerGuard` exempts. Reads only this node's cache:
+  never waits on DNS and asks nothing new.
+
+  `:silent` when it is, `:not_silent` when it is not. Also `:not_silent`
+  with verification off, for anything that is not an address, for an address
+  with no cached result, and for a cached result that is not a PTR answer.
+
+  `:unknown` when the cache itself cannot answer (`{:error, _}`, a raise or
+  an exit while the verifier's processes restart). The guard reads that as
+  `check/3`'s answer in the same state, `{:unverified, :skipped}`: exempt
+  unless the address's `/64` is marked.
+  """
+  @spec crawl_host_silence(atom(), :inet.ip_address() | nil, keyword()) ::
+          :silent | :not_silent | :unknown
+  def crawl_host_silence(engine, ip, opts \\ []) do
+    with true <- config(opts)[:enabled] == true,
+         ip when not is_nil(ip) <- normalize_ip(ip),
+         {:ok, {:ptr, result}} <- cached(ip) do
+      if crawl_host_error?(engine, result), do: :silent, else: :not_silent
+    else
+      {:error, _cache_fault} -> :unknown
+      _no_ptr_result -> :not_silent
+    end
+  rescue
+    _exception -> :unknown
+  catch
+    :exit, _reason -> :unknown
+  end
+
+  @doc """
   Has `engine`'s published list had long enough to name `ip`, and still does
   not? See "List-only evidence" in the moduledoc.
 
@@ -811,6 +856,16 @@ defmodule KilnCMS.CrawlerVerification do
     end
   end
 
+  # Like `engine_silent?/2`, but only for the engine's documented crawl
+  # hosts (#3451): some budgeted forward error names one.
+  defp crawl_host_error?(engine, result) do
+    budgeted = Map.get(result, :budgeted, [])
+
+    Enum.any?(result.errors, fn {host, _reason} ->
+      host in budgeted and Engines.crawl_host?(engine, host)
+    end)
+  end
+
   defp request_lookup(engine, ip, config) do
     case InFlight.claim(ip, claim_ttl(config)) do
       :in_flight ->
@@ -950,7 +1005,7 @@ defmodule KilnCMS.CrawlerVerification do
     put_stored(ip, stored, config)
     note_outcome(stored, config)
     verdict = judge(engine, stored)
-    mark_network(ip, status(verdict, engine, stored), config)
+    mark_network(ip, mark_status(engine, stored, status(verdict, engine, stored)), config)
     emit_lookup(engine, verdict, System.monotonic_time() - started)
   after
     InFlight.release(claim)
@@ -1144,9 +1199,21 @@ defmodule KilnCMS.CrawlerVerification do
 
   # ---- network marks (#2838) ------------------------------------------------
 
+  # What a finished lookup marks by (#3451): a forward error for a host that
+  # is not one of the engine's documented crawl hosts is a silence the
+  # claimant can arrange (a lame delegation under the broad suffix), so it
+  # marks like an unanswered PTR query. One for a crawl host marks nothing.
+  defp mark_status(engine, {:ptr, result}, {:unverified, :forward_error} = status) do
+    if crawl_host_error?(engine, result), do: status, else: {:unverified, :error}
+  end
+
+  defp mark_status(_engine, _stored, status), do: status
+
   # Only a finished lookup's own evidence marks, and only while the 404 guard,
-  # the one reader, is on. A `:forward_error` is the engine's zone, not the
-  # address's (#2588), and marks nothing. Silence while this node's resolver
+  # the one reader, is on. A `:forward_error` for a documented crawl host is
+  # the engine's zone, not the address's (#2588), and marks nothing; one for
+  # any other host under the engine's suffix arrives here as `:error`
+  # (`mark_status/3`, #3451). Silence while this node's resolver
   # is failing says nothing about the network, so it marks nothing either:
   # otherwise an outage would leave every crawler `/64` it touched marked for
   # the hour after recovery. A verified result is the engine's own DNS

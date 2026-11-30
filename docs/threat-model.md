@@ -886,21 +886,29 @@ probes bait paths. Off unless `KILN_SCANNER_BLOCKING` is on; see
   which its owner chooses, and its misses count. The guard goes by the last
   canary's answer and assumes the resolver works until one has found
   otherwise ([ADR 0054](decisions/0054-in-crawler-verification-a-silence-the-claimant-controls-counts-against-it-and-one-the-vendor-controls-does-not.md) argues whose silence counts, and why a fixed
-  canary decides). A claim whose PTR names a host under
-  the engine's domain, and whose forward query for that host got no answer
-  with its full one-second budget, keeps the exemption: that silence is in
-  the engine's zone, not the address owner's. A DuckDuckBot claim has no DNS
+  canary decides). A claim whose PTR names one of the
+  engine's documented crawl hosts (`*.spider.yandex.com`,
+  `*.crawl.baidu.com`, `*.crawl.baidu.jp`, `fulltextrobot-*.seznam.cz`; for
+  Google, Bing, Apple and Mojeek, any name under the verification domain),
+  and whose forward query for that host got no answer with its full
+  one-second budget, keeps the exemption: that silence is in the engine's
+  zone, not the address owner's (`CrawlerVerification.crawl_host_silence/3`).
+  A forward query left unanswered for any other name under the engine's
+  domain is read like an unanswered PTR query, because anyone can be
+  delegated such a name and leave it lame (#3451). Verification and the rate
+  limiter still accept the broad domains. A DuckDuckBot claim has no DNS
   check, and DuckDuckGo's list is evidence, not proof, since it lags the
   vendor (#2852). One from an IPv4 address outside the fresh list keeps the
   exemption until the address is still outside a list fetched at least 24
   hours after the instance first saw it miss
   (`CrawlerVerification.listing_overdue?/3`; the first sighting is a
   `crawler_sightings` row, so it survives deploys and is shared by every
-  node). Over IPv6 the list has no range, so the `/64`'s own misses are the
-  evidence (#3450): its first `threshold` DuckDuckBot misses a window go to
-  a claim tally (`scanner_404_claim`) and are exempt, and each one after
-  that also counts toward the miss threshold. While the list is missing or
-  stale, an IPv4 DuckDuckBot claim is exempt. [ADR 0095](decisions/0095-a-search-engine-claim-nothing-can-prove-counts-toward-the-404-guard-only-on-evidence-a-real-crawler-cannot-produce.md) records the
+  node). When no list can answer (over IPv6, where it has no range, #3450; over
+  IPv4 while it is missing, stale, off or holds no IPv4 range, #3503), the
+  client's own misses are the evidence: the first `threshold` DuckDuckBot
+  misses a window from an IPv4 address or an IPv6 `/64` go to a claim tally
+  (`scanner_404_claim`) and are exempt, and each one after that also counts
+  toward the miss threshold. [ADR 0095](decisions/0095-a-search-engine-claim-nothing-can-prove-counts-toward-the-404-guard-only-on-evidence-a-real-crawler-cannot-produce.md) records the
   rule. With `KILN_CRAWLER_VERIFICATION=false` the six search-engine
   names in the user agent are enough, as before. Link-preview fetchers
   (`facebookexternalhit`, `Twitterbot`, `LinkedInBot`) and `Slurp` are not
@@ -993,10 +1001,13 @@ see [bot-budgets.md](bot-budgets.md).
   `/64`, but a claim is checked per address, so a spoofer sending each request
   from a fresh address was always judged pending or skipped, and exempt. Now a
   finished lookup of the request's own address marks its `/64`: `:failed`
-  when it proved the claim false, `:silent` when its PTR query got no answer
-  while the resolver answered (`CrawlerVerification.network_flagged?/2`). In
+  when it proved the claim false, `:silent` when, while the resolver
+  answered, its PTR query got no answer or its forward query got none for a
+  name that is not a documented crawl host (#3451)
+  (`CrawlerVerification.network_flagged?/2`). In
   a marked `/64` a pending, skipped or unverifiable claim is counted, and so
-  is a PTR silence during a resolver outage when the mark is `:failed`; a
+  is either of those silences during a resolver outage when the mark is
+  `:failed`; a
   `:silent` mark is not read while the resolver fails. A verified claim is
   exempt in any `/64`, and a verified lookup clears a `:silent` mark, never a
   `:failed` one. Marks are IPv6 only, keyed by the `/64` alone (never engine,
@@ -1026,33 +1037,46 @@ see [bot-budgets.md](bot-budgets.md).
   not read while the resolver fails, and the `/64`'s next verified lookup
   clears it.
 - **Claims that never run a DNS lookup never mark, so they are tallied
-  (#3450).** DuckDuckBot has no DNS check, so over IPv6 (`:unverifiable`) its
-  claims could never mark a `/64`, and a spoofer rotating as DuckDuckBot
-  through an unmarked one was never counted. Now its misses go to a claim
-  tally of their own (`scanner_404_claim`, same key, `threshold` and window
-  as the miss counter): the first `threshold` a window are exempt, and each
-  one after that also charges the miss counter. A `/64` sending only such
-  claims trips on miss `2 × threshold + 1`; the trip is `miss_threshold`,
-  as for any client. In a marked `/64` they count from the first.
+  (#3450, #3503).** DuckDuckBot has no DNS check, so a claim its list cannot
+  answer (`:unverifiable`: always over IPv6; over IPv4 while the list is
+  missing, stale, off or holds no IPv4 range) never marks a `/64`, and a
+  spoofer typing "DuckDuckBot" was never counted. Now its misses go to a
+  claim tally of their own (`scanner_404_claim`, with the miss counter's key,
+  `threshold` and window, so per IPv4 address and per IPv6 `/64`): the first
+  `threshold` a window are exempt, and each one after that also charges the
+  miss counter. A client sending only such claims trips on miss
+  `2 × threshold + 1`; the trip is `miss_threshold`, as for any client. In a
+  marked `/64` they count from the first. A real DuckDuckBot over IPv4 is
+  tallied too while no list can answer, so a long fetch failure can get a
+  busy one blocked until the rule expires.
   [ADR 0095](decisions/0095-a-search-engine-claim-nothing-can-prove-counts-toward-the-404-guard-only-on-evidence-a-real-crawler-cannot-produce.md).
-- **Residual: mixing tallied and counted misses.** A `/64` that sends
+- **Residual: mixing tallied and counted misses.** A client (an IPv4
+  address or an IPv6 `/64`) that sends
   `threshold` DuckDuckBot claims and `threshold` other misses in one window
   trips nothing, so it gets up to `2 × threshold` misses a window, against
   `threshold` for a client that claims nothing. Bait paths count for it as
   for everyone.
-- **Residual: IPv4 DuckDuckBot with no fresh list keeps the exemption.**
-  While DuckDuckGo's list is missing or stale, or with
-  `KILN_CRAWLER_RANGES=false`, an IPv4 DuckDuckBot claim is `:unverifiable`
-  and exempt from the miss threshold without limit, at the browser rate. It
-  is counted per address, so it has no rotation inside one counted client.
-- **Residual: a forward error keeps the exemption in any `/64`.** A claim
-  whose PTR names a host under the engine's domain and whose forward query got
-  no answer, with its full budget, is `{:unverified, :forward_error}`; it
-  writes no mark and a mark never overrides it. A PTR pointing at a lame
-  sub-delegation under a broad engine suffix (`yandex.net`, `baidu.com`)
-  therefore stays exempt
-  ([#3451](https://github.com/The-Verscienta/kiln_cms/issues/3451), awaiting
-  a decision).
+- **Residual: a forward error for a documented crawl host keeps the
+  exemption in any `/64`.** It writes no mark, and a mark never overrides it
+  (#3451). What is left of that:
+  - **A lame delegation under a documented crawl-host name**, such as a name
+    under `spider.yandex.com`, still buys the exemption to whoever can point
+    a PTR record at it. That takes the vendor delegating away a name of
+    the form it documents for its crawlers.
+  - **Mojeek's crawl hosts are all of `mojeek.com`**, its verification
+    domain, so a lame delegation anywhere under it still buys the exemption.
+    [#3478](https://github.com/The-Verscienta/kiln_cms/issues/3478) tracks
+    fetching Mojeek's IP list. Google, Bing and Apple use their verification
+    domains too, but those name only crawlers.
+- **Residual: a vendor outage can count a real crawler whose name is not a
+  documented crawl host (#3451).** While Yandex's, Baidu's or Seznam's zone
+  does not answer and this node's resolver answers others, the crawler's
+  misses count, and over IPv6 its lookup marks the `/64`. A vendor that
+  renames its crawl hosts puts all of its crawlers in this case until
+  `KilnCMS.CrawlerVerification.Engines` is updated. Verification still
+  accepts the new names, so this costs only the exemption and only during an
+  outage. The block expires, an admin can remove it, and the next verified
+  lookup clears the `:silent` mark.
 - **Out of scope: rotation across `/64`s.** The guard counts per `/64`, so a
   holder of a `/48` or wider gets a fresh counter, a fresh mark and a fresh
   claim tally in each.

@@ -280,6 +280,10 @@ else.
   Only with `KILN_SCANNER_BLOCKING` on; the rate limiter's charges are unchanged. One additive migration.
   ([long form](docs/changelog/unreleased.md#crawler-claim-evidence))
 
+- **Smart 404 blocking: an IPv4 address sending DuckDuckBot claims no list can answer counts each one past the first `threshold` of a window (#3503), and an unanswered forward DNS query keeps the exemption only for the engine's documented crawl hosts, else counting and marking an IPv6 `/64` like an unanswered reverse query (#3451).**
+  Only with `KILN_SCANNER_BLOCKING` on; verification and the rate limiter are unchanged. No migration; rolling the pin back is safe.
+  ([#3534](https://github.com/The-Verscienta/kiln_cms/pull/3534) · [long form](docs/changelog/unreleased.md#crawler-forward-error-crawl-hosts))
+
 - **Signing out one session now also closes that session's collaborative-editing rooms (`/ws/collab`) and a `/ws/gql` socket opened with its token, which before stayed open after idle expiry, "Sign out everyone", the browser's own Sign out or a sign-out from Active sessions (#2490).**
   A `/ws/gql` document sent after a sign-out the socket missed is refused with `extensions.code: "unauthenticated"`. No migration, no setting.
   ([#3460](https://github.com/The-Verscienta/kiln_cms/pull/3460) · [long form](docs/changelog/unreleased.md#session-bound-sockets))
