@@ -17,6 +17,7 @@ defmodule KilnCMS.SafeFetchTest do
   use ExUnit.Case, async: false
 
   alias KilnCMS.SafeFetch
+  alias KilnCMS.Test.PinnedFetch
 
   @url "https://example.test/start"
 
@@ -337,6 +338,142 @@ defmodule KilnCMS.SafeFetchTest do
       Process.sleep(200)
 
       assert Enum.all?(pool_slots(), &(Process.whereis(&1) == nil))
+    end
+  end
+
+  # The pinned path itself, on slots of the test's own: the node's are never
+  # taken, and `PinnedFetch` answers in place of a connection.
+  describe "the wait for an outbound slot" do
+    @refused {:error, "request failed: :too_many_outbound_requests"}
+
+    setup do
+      PinnedFetch.enable!(["example.test"], fn _request ->
+        Req.Response.new(status: 200, body: "answered")
+      end)
+    end
+
+    defp now, do: System.monotonic_time(:millisecond)
+
+    defp pinned(pool, extra \\ []) do
+      test = self()
+      on_event = fn event -> send(test, {:slot, event}) end
+
+      SafeFetch.get(
+        @url,
+        [
+          req_options: PinnedFetch.req_options(),
+          pool: Keyword.put_new(pool, :on_event, on_event)
+        ] ++ extra
+      )
+    end
+
+    # No slot for `passes` passes, then `slot`.
+    defp free_after(passes, slot) do
+      count = :counters.new(1, [:atomics])
+
+      fn ->
+        :counters.add(count, 1, 1)
+        if :counters.get(count, 1) > passes, do: [slot], else: []
+      end
+    end
+
+    test "a host the stub was not given is unknown, and reported" do
+      slot = PinnedFetch.slot()
+
+      assert {:error, "blocked URL: " <> _reason} =
+               SafeFetch.get("https://other.test/",
+                 req_options: PinnedFetch.req_options(),
+                 pool: [slots: fn -> [slot] end]
+               )
+
+      assert_received {:unexpected_host, "other.test"}
+      refute_received {:pinned_request, _slot}
+    end
+
+    test "no free slot by `wait_until` is refused, and says it waited" do
+      assert pinned(slots: fn -> [] end, wait_until: now() - 1) == @refused
+
+      assert_received {:slot, :waiting}
+      refute_received {:slot, _event}
+      refute_received {:pinned_request, _slot}
+    end
+
+    test "a `wait_until` that has passed still tries every slot once" do
+      slot = PinnedFetch.slot()
+
+      assert {:ok, %{body: "answered"}} = pinned(slots: fn -> [slot] end, wait_until: now() - 1)
+      assert_received {:pinned_request, ^slot}
+      refute_received {:slot, _event}
+    end
+
+    test "a request that waits reports it once, and that it then got a slot" do
+      slot = PinnedFetch.slot()
+
+      assert {:ok, %{body: "answered"}} =
+               pinned(slots: free_after(3, slot), wait_until: now() + 20_000)
+
+      assert_received {:pinned_request, ^slot}
+
+      {:messages, messages} = Process.info(self(), :messages)
+      assert Enum.filter(messages, &match?({:slot, _}, &1)) == [slot: :waiting, slot: :acquired]
+    end
+
+    test "without `wait_until` a request still waits for a slot" do
+      slot = PinnedFetch.slot()
+
+      assert {:ok, %{body: "answered"}} = pinned(slots: free_after(1, slot))
+      assert_received {:pinned_request, ^slot}
+    end
+
+    test "a redirect keeps the first request's `wait_until`" do
+      wait_until = now() + 200
+      passes = :counters.new(1, [:atomics])
+      slot = PinnedFetch.slot()
+
+      # The first hop gets a slot at once, and answers after the limit.
+      PinnedFetch.enable!(["example.test"], fn _request ->
+        Process.sleep(max(wait_until - now() + 1, 0))
+        Req.Response.new(status: 302, headers: [{"location", "/next"}], body: "")
+      end)
+
+      slots = fn ->
+        :counters.add(passes, 1, 1)
+        if :counters.get(passes, 1) == 1, do: [slot], else: []
+      end
+
+      assert pinned([slots: slots, wait_until: wait_until], max_redirects: 1) == @refused
+      assert_received {:pinned_request, ^slot}
+      refute_received {:pinned_request, _slot}
+      assert :counters.get(passes, 1) == 2
+    end
+
+    test "a slot held by another pool is taken until that pool stops, and freed after use" do
+      slot = PinnedFetch.slot()
+      start_supervised!({Finch, name: slot}, id: :holder)
+
+      assert pinned(slots: fn -> [slot] end, wait_until: now() - 1) == @refused
+      refute_received {:pinned_request, _slot}
+
+      stop_supervised!(:holder)
+
+      assert {:ok, %{body: "answered"}} = pinned(slots: fn -> [slot] end, wait_until: now() - 1)
+      assert Process.whereis(slot) == nil
+    end
+
+    test "a slot is freed when `on_event` raises" do
+      slot = PinnedFetch.slot()
+
+      on_event = fn
+        :waiting -> :ok
+        :acquired -> raise "on_event failed"
+      end
+
+      assert_raise RuntimeError, "on_event failed", fn ->
+        pinned(slots: free_after(1, slot), wait_until: now() + 20_000, on_event: on_event)
+      end
+
+      refute_received {:pinned_request, _slot}
+      assert Process.whereis(slot) == nil
     end
   end
 
