@@ -20,8 +20,10 @@ defmodule KilnCMS.Test.PinnedFetch do
 
   Each request that gets that far is reported to the process that called
   `enable!/3`, as `{:pinned_request, slot}`, with the name of the slot it ran
-  on (`nil` if it had none). It is then answered by the function given to
-  `enable!/3`. Pass slots of the test's own (`slot/0`); never the node's.
+  on (`nil` if it had none), and as `{:requested_at, ms}`, by
+  `System.monotonic_time(:millisecond)`. It is then answered by the function
+  given to `enable!/3`. Pass slots of the test's own (`slot/0`); never the
+  node's.
 
   Writes application env, so a test that uses it is `async: false`. Restored
   on exit.
@@ -92,12 +94,13 @@ defmodule KilnCMS.Test.PinnedFetch do
   `attempt` gives `:not_reached` only when that happened. It must go by what
   the test was sent on the way (a lookup, a request), never by what the check
   came to: a wrong result is for the test to fail on, not to try again.
-  `reset` is called before each new try, to put back what the last one
-  changed. After eight, the test fails with `what` it never reached.
+  Where one can be told without having got that far, `attempt` asserts it on
+  every try. `reset` is called before each new try, to put back what the last
+  one changed. After twelve, the test fails with `what` it never reached.
   """
   @spec reach!(String.t(), (-> term()), (-> {:reached, result} | :not_reached)) :: result
         when result: term()
-  def reach!(what, reset, attempt) when is_binary(what), do: reach!(what, reset, attempt, 8)
+  def reach!(what, reset, attempt) when is_binary(what), do: reach!(what, reset, attempt, 12)
 
   defp reach!(what, reset, attempt, tries) do
     case attempt.() do
@@ -109,8 +112,28 @@ defmodule KilnCMS.Test.PinnedFetch do
         reach!(what, reset, attempt, tries - 1)
 
       :not_reached ->
-        ExUnit.Assertions.flunk("in eight tries, never reached the setup: #{what}")
+        ExUnit.Assertions.flunk("in twelve tries, never reached the setup: #{what}")
     end
+  end
+
+  @doc """
+  Whether the first request sent since `started` was sent within `limit` ms of
+  it. If so its lookup, which came in between, took no longer.
+  """
+  @spec requested_within?(integer(), non_neg_integer()) :: boolean()
+  def requested_within?(started, limit) do
+    receive do
+      {:requested_at, at} when at >= started -> at - started <= limit
+    after
+      0 -> false
+    end
+  end
+
+  @doc "Whether this process was sent a message `matches?` is true of. Takes none."
+  @spec sent?((term() -> boolean())) :: boolean()
+  def sent?(matches?) do
+    {:messages, messages} = Process.info(self(), :messages)
+    Enum.any?(messages, matches?)
   end
 
   @doc "A slot name nothing else uses."
@@ -122,6 +145,7 @@ defmodule KilnCMS.Test.PinnedFetch do
   def run(request) do
     config = Application.fetch_env!(:kiln_cms, __MODULE__)
     send(config[:test], {:pinned_request, request.options[:finch][:name]})
+    send(config[:test], {:requested_at, System.monotonic_time(:millisecond)})
     {request, config[:answer].(request)}
   end
 end
