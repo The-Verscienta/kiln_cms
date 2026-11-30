@@ -84,6 +84,33 @@ defmodule KilnCMS.Challenge do
   (`:missing` and `:malformed` included, which only the core's own precheck
   may give) is `:invalid`, never "no token".
 
+  ## When this node cannot run the check
+
+  A check that could not run on this node says nothing about the provider, so
+  it has a result of its own, `{:error, {:overloaded, reason}}`, outside
+  `:unavailable`:
+
+    * `:busy` — the check's task could not start under
+      `KilnCMS.TaskSupervisor` (no room, or not running), or was stopped with
+      it;
+    * `:too_many_outbound_requests` — the check waited for one of the node's
+      outbound slots (`KilnCMS.SafeFetch`) and did not finish for want of it:
+      it never got one, or it was stopped at its deadline, or crashed, having
+      waited.
+
+  It never opens the outage window (`outage?/0`) or extends it, and is never
+  an answer from the provider. What it does to an attempt is
+  `KilnCMS.Challenge.Gate`'s to decide. A pass or a refusal stands even when
+  the check had to wait, and so does a provider failure once it has its slot:
+  an error answer, or its request timing out on its own. Only Kiln gives this
+  result; a provider that returns it, or either reason, is read as any other
+  answer outside its contract.
+
+  A check waits for a slot for at most a third of its deadline and never over
+  half a second, counted from when the check starts and shared by every
+  request it makes, so one that gets its slot still has time to use it. The
+  reason is logged at most once a minute per node.
+
   ## Thresholds
 
   Operator config only, with these defaults:
@@ -122,6 +149,17 @@ defmodule KilnCMS.Challenge do
     :not_configured,
     :crashed
   ]
+
+  # How a task ends when it was stopped, rather than failing by itself.
+  @stopped [:shutdown, :killed, :noproc]
+
+  # The most of a check's deadline that may go on waiting for an outbound slot.
+  @max_slot_wait 500
+
+  # A check's counts of its requests (`:atomics`): those that found every
+  # outbound slot taken, and those of them that then got one.
+  @waiting 1
+  @acquired 2
 
   @token_max_bytes 2048
 
@@ -456,8 +494,10 @@ defmodule KilnCMS.Challenge do
   provider is asked, in an unlinked task bounded by `deadline` — a crash or an
   exit is `{:unavailable, :crashed}` and the deadline passing is
   `{:unavailable, :timeout}`, so nothing a provider does can take the sign-in
-  down with it. Its answer is read conservatively and its claims enforced
-  (see "What the core checks" above).
+  down with it. When this node could not run the check it is
+  `{:overloaded, reason}` instead (see "When this node cannot run the check"
+  above). The provider's answer is read conservatively and its claims
+  enforced (see "What the core checks" above).
 
   `opts`: `:hostname?` (a predicate the reported hostname must satisfy, or
   `nil` to skip the check) and `:remote_ip` (sent only when the operator
@@ -473,6 +513,7 @@ defmodule KilnCMS.Challenge do
           :ok
           | {:error, Kiln.Challenge.Provider.refusal() | :missing | :malformed}
           | {:error, {:unavailable, Kiln.Challenge.Provider.unavailable() | :outage}}
+          | {:error, {:overloaded, :busy | :too_many_outbound_requests}}
 
   @doc """
   `verify/4`, and the hostname the provider reported the token was solved on
@@ -501,6 +542,10 @@ defmodule KilnCMS.Challenge do
       if reason == :not_configured, do: log_secret_refused(config)
     end
 
+    # Nothing to note: this node could not run the check, so the provider
+    # neither failed nor answered.
+    with {:error, {:overloaded, reason}} <- result, do: log_overloaded(reason)
+
     :telemetry.execute(
       [:kiln_cms, :challenge, :verify, :stop],
       %{duration: System.monotonic_time() - started},
@@ -520,6 +565,7 @@ defmodule KilnCMS.Challenge do
   @spec result_class(result()) :: atom()
   def result_class(:ok), do: :passed
   def result_class({:error, {:unavailable, reason}}) when is_atom(reason), do: reason
+  def result_class({:error, {:overloaded, reason}}) when is_atom(reason), do: reason
   def result_class({:error, reason}) when is_atom(reason), do: reason
   def result_class(_other), do: :unknown
 
@@ -540,12 +586,11 @@ defmodule KilnCMS.Challenge do
         provider_opts = [
           secret: secret,
           action: action_name(action),
-          remote_ip: if(settings()[:send_remote_ip] == true, do: Keyword.get(opts, :remote_ip)),
-          post: fn url, fields -> Transport.post_form(url, fields, settings()) end
+          remote_ip: if(settings()[:send_remote_ip] == true, do: Keyword.get(opts, :remote_ip))
         ]
 
-        fn -> config.provider.verify(token, provider_opts) end
-        |> run_bounded()
+        fn post -> config.provider.verify(token, provider_opts ++ [post: post]) end
+        |> run_check()
         |> enforce_claims(action_name(action), Keyword.get(opts, :hostname?))
 
       {:error, _reason} ->
@@ -553,13 +598,98 @@ defmodule KilnCMS.Challenge do
     end
   end
 
-  defp run_bounded(fun) do
-    task = Task.Supervisor.async_nolink(KilnCMS.TaskSupervisor, fun)
+  # One bounded check. `fun` gets the `post` a provider sends its requests
+  # with and answers what the provider contract says. `post` is the only way
+  # out, so it is where the waits for an outbound slot are counted.
+  defp run_check(fun) do
+    deadline = deadline()
+    counts = :atomics.new(2, signed: false)
 
-    case Task.yield(task, deadline()) || Task.shutdown(task, :brutal_kill) do
-      {:ok, result} -> normalize(result)
-      {:exit, _reason} -> {:error, {:unavailable, :crashed}}
-      nil -> {:error, {:unavailable, :timeout}}
+    # Absolute and read before the task starts: whatever else the check does
+    # comes out of the same time, and a second request gets no new wait.
+    pool = [
+      wait_until: System.monotonic_time(:millisecond) + slot_wait(deadline),
+      on_event: fn
+        :waiting -> :atomics.add(counts, @waiting, 1)
+        :acquired -> :atomics.add(counts, @acquired, 1)
+      end
+    ]
+
+    post = fn url, fields ->
+      Transport.post_form(url, fields, settings(), pool ++ pool_slots())
+    end
+
+    case start_check(fn -> fun.(post) end) do
+      {:ok, task} ->
+        outcome(Task.yield(task, deadline) || Task.shutdown(task, :brutal_kill), counts)
+
+      :busy ->
+        {:error, {:overloaded, :busy}}
+    end
+  end
+
+  # `async_nolink/2` raises when the supervisor is at its `max_children` and
+  # exits when it is not running. Only the start is caught here: what the
+  # check itself does is `outcome/2`'s to read.
+  defp start_check(fun) do
+    {:ok, Task.Supervisor.async_nolink(task_supervisor(), fun)}
+  rescue
+    _no_room -> :busy
+  catch
+    :exit, _not_running -> :busy
+  end
+
+  # An answer stands, but a check that came back unavailable while one of its
+  # requests still had no slot was not failed by the provider: the provider
+  # may have relabeled the error, or given up on the request itself.
+  defp outcome({:ok, reply}, counts) do
+    with {:error, {:unavailable, _reason}} = unavailable <- normalize(reply) do
+      if starved?(counts), do: out_of_slots(), else: unavailable
+    end
+  end
+
+  # Out of time after a wait, even one that ended with a slot: what the wait
+  # took is this node's doing.
+  defp outcome(nil, counts),
+    do: if(waited?(counts), do: out_of_slots(), else: {:error, {:unavailable, :timeout}})
+
+  defp outcome({:exit, reason}, counts) do
+    cond do
+      waited?(counts) -> out_of_slots()
+      stopped?(reason) -> {:error, {:overloaded, :busy}}
+      true -> {:error, {:unavailable, :crashed}}
+    end
+  end
+
+  defp out_of_slots, do: {:error, {:overloaded, :too_many_outbound_requests}}
+
+  defp stopped?({:shutdown, _reason}), do: true
+  defp stopped?(reason), do: reason in @stopped
+
+  defp waited?(counts), do: :atomics.get(counts, @waiting) > 0
+
+  # A request counts as waiting before it can count as having got its slot,
+  # and a process the provider started can outlive the task and still be
+  # moving both. `acquired` must be read first: a change between the two reads
+  # can then only look like one more request without a slot, never one fewer.
+  defp starved?(counts) do
+    acquired = :atomics.get(counts, @acquired)
+    :atomics.get(counts, @waiting) > acquired
+  end
+
+  @doc false
+  # How long a check with this deadline may wait for an outbound slot, in ms.
+  @spec slot_wait(pos_integer()) :: non_neg_integer()
+  def slot_wait(deadline), do: min(@max_slot_wait, div(deadline, 3))
+
+  # Test seams, not operator settings (as `providers` and `req_options` are):
+  # another task supervisor, and the outbound slots to use.
+  defp task_supervisor, do: Keyword.get(settings(), :task_supervisor, KilnCMS.TaskSupervisor)
+
+  defp pool_slots do
+    case settings()[:pool_slots] do
+      nil -> []
+      slots -> [slots: slots]
     end
   end
 
@@ -765,6 +895,41 @@ defmodule KilnCMS.Challenge do
 
     :ok
   end
+
+  # Says this node was short of something, and never that the provider
+  # failed. At most once a minute per node; nothing of the attempt is logged.
+  defp log_overloaded(reason) do
+    allowed? =
+      try do
+        match?(
+          {:allow, _count},
+          KilnCMS.Accounts.ThrottleStore.Local.hit(
+            :challenge_overloaded_logged,
+            :timer.minutes(1),
+            1
+          )
+        )
+      rescue
+        ArgumentError -> true
+      end
+
+    if allowed? do
+      Logger.error(
+        "Human verification could not run on this node (#{reason}): #{overload(reason)}. " <>
+          "This says nothing about the provider. A sign-in or registration that needs " <>
+          "the check is refused, unless the provider was already failing, and a form " <>
+          "submission is held."
+      )
+    end
+
+    :ok
+  end
+
+  defp overload(:busy),
+    do: "KilnCMS.TaskSupervisor had no room for the check, or was not running"
+
+  defp overload(:too_many_outbound_requests),
+    do: "every outbound request slot (KilnCMS.SafeFetch) was taken"
 
   defp log_allowed? do
     match?(

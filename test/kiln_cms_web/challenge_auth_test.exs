@@ -28,6 +28,7 @@ defmodule KilnCMSWeb.ChallengeAuthTest do
   alias KilnCMS.Accounts.User
   alias KilnCMS.Challenge
   alias KilnCMS.Challenge.Gate
+  alias KilnCMS.Test.PinnedFetch
 
   @password "password123456"
   @sign_in_form "form[action='/auth/user/password/sign_in']"
@@ -527,6 +528,176 @@ defmodule KilnCMSWeb.ChallengeAuthTest do
 
       assert [%{"code" => "challenge_unavailable"}] = json_response(conn, 503)["errors"]
       assert get_resp_header(conn, "retry-after") == ["30"]
+    end
+  end
+
+  # A check this node could not run, at each door. The task supervisor is a
+  # name nothing is started under; the node's own is left alone.
+  describe "when this node cannot run the check" do
+    @not_running __MODULE__.NotRunning
+    @unavailable "The human-verification check is unavailable right now. Try again in a moment."
+
+    setup do
+      enable!(task_supervisor: @not_running, registration: :always, api_sign_in: true)
+      :ok
+    end
+
+    defp no_such_user?(address) do
+      {:ok, nil} ==
+        KilnCMS.Accounts.get_user_by_email(address, authorize?: false, not_found_error?: false)
+    end
+
+    test "POST /api/auth/sign_in answers 503, and charges nothing" do
+      address = email()
+      user!(address)
+      attempts(address, Challenge.threshold(:account))
+      {conn, ip} = client_conn(build_conn())
+
+      conn = api_sign_in(conn, address, @password, %{"challenge_token" => "pass"})
+
+      assert [%{"code" => "challenge_unavailable"}] = json_response(conn, 503)["errors"]
+      assert get_resp_header(conn, "retry-after") == ["30"]
+
+      # Refused before the account's budget is charged and the password read.
+      assert AccountThrottle.sign_in_attempts(address) == Challenge.threshold(:account)
+
+      assert KilnCMS.Accounts.ThrottleStore.peek(
+               "challenge:signin_ip",
+               ip,
+               Challenge.threshold(:ip_window)
+             ) == 0
+    end
+
+    test "POST /api/auth/sign_in answers 503 with every outbound slot taken" do
+      PinnedFetch.enable!(["challenges.cloudflare.com"], fn _request ->
+        Req.Response.new(status: 200, body: ~s({"success": false}))
+      end)
+
+      enable!(
+        provider: "turnstile",
+        providers: [],
+        deadline: 15_000,
+        api_sign_in: true,
+        req_options: PinnedFetch.req_options(),
+        pool_slots: fn -> [] end,
+        # `enable!/1` keeps what `setup` configured: this check does start.
+        task_supervisor: KilnCMS.TaskSupervisor
+      )
+
+      test = self()
+      handler = "full-pool-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler,
+        [:kiln_cms, :challenge, :verify, :stop],
+        fn _event, _measurements, metadata, _config ->
+          send(test, {:checked, metadata.result})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      address = email()
+      user!(address)
+      attempts(address, Challenge.threshold(:account))
+      {conn, _ip} = client_conn(build_conn())
+
+      conn = api_sign_in(conn, address, @password, %{"challenge_token" => "junk"})
+
+      assert [%{"code" => "challenge_unavailable"}] = json_response(conn, 503)["errors"]
+      assert get_resp_header(conn, "retry-after") == ["30"]
+      assert_received {:checked, :too_many_outbound_requests}
+      refute_received {:pinned_request, _slot}
+      refute Challenge.outage?()
+    end
+
+    test "a known and an unknown address get the same 503" do
+      known = email()
+      unknown = email()
+      user!(known)
+      attempts(known, Challenge.threshold(:account))
+      attempts(unknown, Challenge.threshold(:account))
+
+      submit = fn address ->
+        {conn, _ip} = client_conn(build_conn())
+        api_sign_in(conn, address, "not-the-password", %{"challenge_token" => "pass"})
+      end
+
+      assert_indistinguishable(fn -> submit.(known) end, fn -> submit.(unknown) end, [
+        known,
+        unknown
+      ])
+
+      assert json_response(submit.(known), 503)
+    end
+
+    test "the LiveView sign-in says so, and the page still answers" do
+      address = email()
+      user!(address)
+      attempts(address, Challenge.threshold(:account))
+      {conn, _ip} = client_conn(build_conn())
+      {:ok, view, _html} = live(conn, ~p"/sign-in")
+
+      for _ <- 1..2 do
+        html =
+          view
+          |> form(@sign_in_form, user: %{email: address, password: @password})
+          |> render_submit(%{user: %{challenge_token: "pass"}})
+
+        assert html =~ @unavailable
+        assert widget?(html)
+      end
+
+      assert render(view) =~ @unavailable
+    end
+
+    test "the LiveView registration says so, and creates nothing" do
+      {conn, _ip} = client_conn(build_conn())
+      {:ok, view, _html} = live(conn, ~p"/register")
+      address = email()
+
+      html =
+        view
+        |> form(@register_form,
+          user: %{email: address, password: @password, password_confirmation: @password}
+        )
+        |> render_submit(%{user: %{challenge_token: "pass"}})
+
+      assert html =~ @unavailable
+      assert render(view) =~ @unavailable
+      assert no_such_user?(address)
+    end
+
+    test "the form POST redirects back and says so, for a sign-in and a registration" do
+      address = email()
+      user!(address)
+      attempts(address, Challenge.threshold(:account))
+      {conn, _ip} = client_conn(build_conn())
+
+      conn = post_sign_in(conn, address, @password, %{"challenge_token" => "pass"})
+
+      assert redirected_to(conn) == "/sign-in?challenge=1"
+      assert Phoenix.Flash.get(conn.assigns.flash, :error) == @unavailable
+
+      address = email()
+      {conn, _ip} = client_conn(build_conn())
+
+      conn =
+        conn
+        |> Plug.Test.init_test_session(%{})
+        |> post(~p"/auth/user/password/register", %{
+          "user" => %{
+            "email" => address,
+            "password" => @password,
+            "password_confirmation" => @password,
+            "challenge_token" => "pass"
+          }
+        })
+
+      assert redirected_to(conn) == "/register?challenge=1"
+      assert Phoenix.Flash.get(conn.assigns.flash, :error) == @unavailable
+      assert no_such_user?(address)
     end
   end
 
