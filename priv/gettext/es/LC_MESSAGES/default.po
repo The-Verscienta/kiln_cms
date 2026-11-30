@@ -1833,6 +1833,13 @@ msgid_plural "%{count} stored items are removed from your content permanently. T
 msgstr[0] "Se elimina permanentemente 1 elemento almacenado de tu contenido. No se puede deshacer."
 msgstr[1] "Se eliminan permanentemente %{count} elementos almacenados de tu contenido. No se puede deshacer."
 
+#: lib/kiln_cms_web/components/accessibility_components.ex
+#, elixir-autogen, elixir-format
+msgid "1 video has no captions — deaf and hard-of-hearing readers may miss what it says. It needs none if it has no sound, or if the page has a transcript."
+msgid_plural "%{count} videos have no captions — deaf and hard-of-hearing readers may miss what they say. A video needs none if it has no sound, or if the page has its transcript."
+msgstr[0] "1 vídeo no tiene subtítulos: los lectores sordos o con dificultades auditivas pueden perderse lo que dice. No los necesita si no tiene sonido o si la página incluye una transcripción."
+msgstr[1] "%{count} vídeos no tienen subtítulos: los lectores sordos o con dificultades auditivas pueden perderse lo que dicen. Un vídeo no los necesita si no tiene sonido o si la página incluye su transcripción."
+
 #: lib/kiln_cms_web/live/api_key_live.ex
 #, elixir-autogen, elixir-format
 msgid "1 year"

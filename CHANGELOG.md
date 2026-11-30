@@ -151,6 +151,10 @@ else.
   A release ignores the setting and warns at boot. No migration.
   ([long form](docs/changelog/unreleased.md#challenge-dev-test-keys))
 
+- **Editor: the Accessibility panel warns about a Video block that has a source but no captions track, in columns too; clicking the warning goes to the block, and to its Add captions button outside columns.**
+  A warning, because a video with no sound, or with a transcript on the page, needs none. `kiln_plugin`'s `Kiln.Advisory.Body` gains two fields. No migration.
+  ([long form](docs/changelog/unreleased.md#video-captions-advisory))
+
 ### Changed
 
 - **Bot budgets: SeznamBot, MojeekBot and Storebot-Google count as search engines, checked by DNS; GoogleOther, AdsBot-Google, Naver's Yeti, Qwantbot, Sogou and a browser-shaped `(compatible; …bot)` crawler count as other bots, and Google-CloudVertexBot as an AI crawler (#2468).**

@@ -91,6 +91,7 @@ defmodule Kiln.Advisory.RegistryTest do
       # accessibility panel can register them without depending on SEO.
       assert Kiln.Advisory.Checks.Headings in checks
       assert Kiln.Advisory.Checks.ImageAlt in checks
+      assert Kiln.Advisory.Checks.VideoCaptions in checks
     end
 
     test "a plugin contributes checks through the Kiln.Plugin callback" do

@@ -1,8 +1,8 @@
 defmodule Kiln.Advisory.Body do
   @moduledoc """
   The facts an advisory check judges a body by: word count, headings, first
-  paragraph, images missing alt text, links. A check reads them from
-  `context.body` (`Kiln.Advisory.Context`).
+  paragraph, images missing alt text, videos missing captions, links. A check
+  reads them from `context.body` (`Kiln.Advisory.Context`).
 
   Advisory checks are cheap — they compare a handful of short strings — but
   these facts mean touching every block. Keeping them apart from the checks
@@ -38,6 +38,15 @@ defmodule Kiln.Advisory.Body do
   """
   @type link :: %{text: String.t(), href: String.t(), index: non_neg_integer()}
 
+  @typedoc """
+  The facts themselves.
+
+  `video_count` counts the video blocks that have a source to play, and
+  `videos_missing_captions` holds the top-level block index of each one with
+  no captions track, one entry per video, so an index repeats when a columns
+  block holds several. Both were added in `kiln_plugin` 1.7
+  (`{:kiln_plugin, "~> 1.7"}`).
+  """
   @type t :: %__MODULE__{
           text: String.t(),
           folded_text: String.t(),
@@ -51,6 +60,8 @@ defmodule Kiln.Advisory.Body do
           paragraph_word_counts: [non_neg_integer()],
           image_count: non_neg_integer(),
           images_missing_alt: [non_neg_integer()],
+          video_count: non_neg_integer(),
+          videos_missing_captions: [non_neg_integer()],
           internal_link_paths: [String.t()],
           links: [link()],
           empty_headings: [non_neg_integer()],
@@ -69,6 +80,8 @@ defmodule Kiln.Advisory.Body do
             paragraph_word_counts: [],
             image_count: 0,
             images_missing_alt: [],
+            video_count: 0,
+            videos_missing_captions: [],
             internal_link_paths: [],
             links: [],
             empty_headings: [],

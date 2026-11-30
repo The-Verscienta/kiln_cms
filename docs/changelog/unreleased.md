@@ -245,6 +245,15 @@ carries the reasoning.
   - **For developers.** New `KilnCMS.Backups.Before` (the operations, their settings and `before/2`'s skipped, overridden and failed answers) and `KilnCMS.Backups.Before.Migrate`. `KilnCMS.Release.migrate/1` takes test seams only; `bin/migrate` still calls it with none. `KilnCMS.Backups.Command.cmd/4` and `output/4` take a `:timeout`, and `KilnCMS.Backups.Manifest` an optional `database` (`name`, `postmaster_start`, `system_identifier`), which other writers omit. New `KilnCMS.Backups.repo_database_url/0` and `backup_database_url/0`. Not exposed over JSON:API, GraphQL or MCP.
   - **Upgrade.** See the [upgrade note](#pre-migrate-backup-upgrade).
 
+<a id="video-captions-advisory"></a>
+
+- **The Accessibility panel warns about videos with no captions.** The Video block renders a `<track>` when a captions file is chosen, but no advisory said when one was missing. The block's own hint covers only library videos, not ones added by URL. The new `Kiln.Advisory.Checks.VideoCaptions` reports both, columns and inlined fragments included, against the top-level block. The guide is [What `VideoCaptions` can and cannot see](../advisories.md#what-videocaptions-can-and-cannot-see).
+  - **A warning, never an error.** A video with no sound needs no captions, and the page may have a transcript. Kiln can see neither, so the message names both. Like every advisory, it never blocks a save. It counts toward the Accessibility panel's grade like any other warning: a page that was **Good** becomes **Needs work**, and a third warning makes it **Poor**. The SEO panel is unaffected.
+  - **What counts.** A video is judged only when it has a source it would render, so an empty placeholder or a refused URL is skipped. Only a chosen captions file counts as a track. Audio blocks and third-party embeds are not checked, because no field says whether either has a transcript or captions.
+  - **Click to locate** focuses **Add captions** on each video it names. In a columns block, whose nested editor has no captions picker, the columns block is highlighted.
+  - **For plugin authors.** `Kiln.Advisory.Body` gains `video_count` and `videos_missing_captions`, both with defaults. A plugin reading them needs the next `kiln_plugin` minor, 1.7.
+  - **For developers.** New `KilnCMS.Blocks.Video.source?/1` and `captions?/1`, the same rules the block renders by. No migration and no setting.
+
 ## Changed
 
 <a id="challenge-blocker-hint"></a>
