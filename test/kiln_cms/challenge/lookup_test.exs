@@ -36,6 +36,7 @@ defmodule KilnCMS.Challenge.LookupTest do
   @lookup {:error, {:overloaded, :lookup_unavailable}}
   @pool_full {:error, {:overloaded, :too_many_outbound_requests}}
   @busy {:error, {:overloaded, :busy}}
+  @no_socket {:error, {:overloaded, :no_socket}}
 
   # Where the built-in provider and this file's own send their requests.
   @hosts ["challenges.cloudflare.com", "lookup.example.com"]
@@ -642,12 +643,12 @@ defmodule KilnCMS.Challenge.LookupTest do
     end
 
     # The counts with `made` changes made and no more.
-    defp read_after(changes, made), do: read(changes, List.duplicate(made, 5))
+    defp read_after(changes, made), do: read(changes, List.duplicate(made, 6))
 
     # Every way the rest of `changes`, after the first `made`, can fall between
-    # the five reads.
+    # the six reads.
     defp reads_while(changes, made),
-      do: for(applied <- schedules(made, length(changes), 5), do: read(changes, applied))
+      do: for(applied <- schedules(made, length(changes), 6), do: read(changes, applied))
 
     defp schedules(_made, _all, 0), do: [[]]
 
@@ -657,14 +658,15 @@ defmodule KilnCMS.Challenge.LookupTest do
 
     test "are what the events say" do
       events = [:resolving, {:resolved, 300}, :waiting, :acquired, :resolving, {:resolved, 40}]
-      changes = changes(events ++ [:resolving])
+      changes = changes(events ++ [:no_socket, :no_socket, :resolving])
 
       assert read_after(changes, length(changes)) == %{
                waiting: 1,
                acquired: 1,
                resolving: 3,
                resolved: 2,
-               resolved_ms: 340
+               resolved_ms: 340,
+               no_socket: 2
              }
     end
 
@@ -709,10 +711,25 @@ defmodule KilnCMS.Challenge.LookupTest do
         assert Challenge.outcome(@unavailable, counts, @limit) == @pool_full
       end
     end
+
+    test "a request with no slot or address, and by the last read no socket, is never neither" do
+      for {events, before} <- [
+            {[:waiting, :acquired, :no_socket], @pool_full},
+            {[:resolving, {:resolved, 1}, :no_socket], @lookup}
+          ] do
+        changes = changes(events)
+        all = length(changes)
+
+        for applied <- schedules(1, all, 6), List.last(applied) == all do
+          counts = read(changes, applied)
+          assert Challenge.outcome(@unavailable, counts, @limit) in [before, @no_socket]
+        end
+      end
+    end
   end
 
   describe "what a check comes to" do
-    @none %{waiting: 0, acquired: 0, resolving: 0, resolved: 0, resolved_ms: 0}
+    @none %{waiting: 0, acquired: 0, resolving: 0, resolved: 0, resolved_ms: 0, no_socket: 0}
 
     defp counts(counts), do: Map.merge(@none, Map.new(counts))
 
@@ -743,12 +760,45 @@ defmodule KilnCMS.Challenge.LookupTest do
       for counts <- [
             [resolving: 1],
             [resolving: 1, resolved: 1, resolved_ms: 5_000],
-            [resolving: 1, waiting: 1]
+            [resolving: 1, waiting: 1],
+            [no_socket: 1]
           ] do
         assert outcome({:ok, :ok}, counts) == {:passed, %{}}
         assert outcome({:ok, {:ok, %{action: "a"}}}, counts) == {:passed, %{action: "a"}}
         assert outcome({:ok, {:error, :invalid}}, counts) == {:error, :invalid}
         assert outcome({:ok, {:error, :expired}}, counts) == {:error, :expired}
+      end
+    end
+
+    test "a request with no socket: every other way a check can end" do
+      at = [resolving: 1, resolved: 1, resolved_ms: @limit, no_socket: 1]
+
+      assert outcome(nil, at) == @no_socket
+      assert outcome({:exit, :other}, at) == @no_socket
+
+      for reason <- [:timeout, :transport, :http_status, :malformed_response, :crashed] do
+        assert outcome({:ok, {:error, {:unavailable, reason}}}, at) == @no_socket
+      end
+
+      # Only then: with none, each is what it was.
+      assert outcome(nil, Keyword.delete(at, :no_socket)) == {:error, {:unavailable, :timeout}}
+    end
+
+    test "a wait for a slot comes first, then a stopped task, a lookup, and no socket" do
+      failed = [no_socket: 1]
+
+      assert outcome(@unavailable, [waiting: 1] ++ failed) == @pool_full
+      assert outcome(@unavailable, [resolving: 1] ++ failed) == @lookup
+      assert outcome(@unavailable, [waiting: 1, acquired: 1] ++ failed) == @no_socket
+
+      for ended <- [nil, {:exit, :other}] do
+        assert outcome(ended, [waiting: 1, acquired: 1] ++ failed) == @pool_full
+        assert outcome(ended, [resolving: 1] ++ failed) == @lookup
+        assert outcome(ended, [resolved_ms: @limit + 1] ++ failed) == @lookup
+      end
+
+      for reason <- [:shutdown, {:shutdown, :stopped}, :killed, :noproc] do
+        assert outcome({:exit, reason}, failed) == @busy
       end
     end
 

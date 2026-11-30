@@ -605,6 +605,95 @@ defmodule KilnCMS.SafeFetchTest do
     end
   end
 
+  # The error is the test's, in place of a connection's.
+  describe "what is reported about a request with no socket" do
+    defp failing(error, opts \\ []), do: lookups(@url, fn _request -> error end, opts)
+
+    defp request_failed(error), do: {:error, "request failed: #{inspect(error)}"}
+
+    for reason <- [:emfile, :enfile, :system_limit, :enobufs, :enomem, :eaddrnotavail] do
+      test "#{inspect(reason)}: reported, and the same error as ever" do
+        error = %Req.TransportError{reason: unquote(reason)}
+
+        assert failing(error) == request_failed(error)
+        assert [:resolving, {:resolved, _ms}, :no_socket] = events()
+
+        # Nor does the error depend on `:pool`.
+        assert SafeFetch.get(@url, req_options: PinnedFetch.req_options()) ==
+                 request_failed(error)
+
+        assert [:resolving, {:resolved, _ms}, :no_socket] = events()
+      end
+    end
+
+    test "any other error: not reported, and the same error as ever" do
+      reasons = [
+        :econnrefused,
+        :closed,
+        :econnreset,
+        :timeout,
+        :etimedout,
+        :enetunreach,
+        :ehostunreach,
+        :eacces,
+        :eperm,
+        {:tls_alert, {:handshake_failure, ~c"emfile"}},
+        {:error, :emfile},
+        "emfile"
+      ]
+
+      others = [
+        %Req.HTTPError{protocol: :http1, reason: :emfile},
+        %RuntimeError{message: "%Req.TransportError{reason: :emfile}"}
+      ]
+
+      for error <- Enum.map(reasons, &%Req.TransportError{reason: &1}) ++ others do
+        assert failing(error) == request_failed(error)
+        assert [:resolving, {:resolved, _ms}] = events()
+        flush()
+      end
+    end
+
+    test "by the process making the request, before it has the error" do
+      test = self()
+      slot = PinnedFetch.slot()
+
+      PinnedFetch.enable!(["example.test"], fn _request ->
+        %Req.TransportError{reason: :emfile}
+      end)
+
+      on_event = fn event ->
+        # Anything left to run after the request would come after this.
+        Process.sleep(50)
+        send(test, {:slot, {event, self()}})
+      end
+
+      assert {:error, "request failed: " <> _} =
+               SafeFetch.get(@url,
+                 req_options: PinnedFetch.req_options(),
+                 pool: [slots: fn -> [slot] end, on_event: on_event]
+               )
+
+      assert {:no_socket, ^test} = List.last(events())
+    end
+
+    test "after a wait for a slot, and after a redirect" do
+      error = %Req.TransportError{reason: :emfile}
+      slot = PinnedFetch.slot()
+      PinnedFetch.enable!(["example.test"], fn _request -> error end)
+
+      assert pinned(slots: free_after(1, slot), wait_until: now() + 20_000) ==
+               request_failed(error)
+
+      assert [:resolving, {:resolved, _}, :waiting, :acquired, :no_socket] = events()
+      flush()
+
+      answer = fn request -> if count_request() == 1, do: to_next(request), else: error end
+      assert lookups(@url, answer, max_redirects: 1) == request_failed(error)
+      assert [:resolving, {:resolved, _}, :resolving, {:resolved, _}, :no_socket] = events()
+    end
+  end
+
   describe "the byte cap" do
     test "an over-length body is an error, and the default cap applies unasked" do
       stub(fn conn -> Plug.Conn.send_resp(conn, 200, String.duplicate("x", 300 * 1024)) end)

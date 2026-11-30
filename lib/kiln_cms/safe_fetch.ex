@@ -113,9 +113,13 @@ defmodule KilnCMS.SafeFetch do
     * `:waiting` — every outbound slot is taken. Once for each URL requested.
     * `:acquired` — a request that was waiting got a slot. One that gets a
       slot at once reports neither.
+    * `:no_socket` — the request failed because this node's operating system
+      or VM had no descriptor, port, address or memory left for it. Read from
+      the error's own reason, and reported before the error is returned. Not
+      any failure the other end can cause, or a network that can't be reached.
   """
   @type pool_event ::
-          :resolving | {:resolved, non_neg_integer()} | :waiting | :acquired
+          :resolving | {:resolved, non_neg_integer()} | :waiting | :acquired | :no_socket
 
   @type response :: %{status: integer(), headers: map(), body: binary()}
 
@@ -322,7 +326,9 @@ defmodule KilnCMS.SafeFetch do
         pinned_target(url, pinned_ip, opts) ++
         Keyword.get(opts, :req_options, [])
 
-    case request(options, Keyword.get(opts, :pool, [])) do
+    pool_options = Keyword.get(opts, :pool, [])
+
+    case request(options, pool_options) do
       {:ok, %{status: status, headers: headers, body: body}} when is_binary(body) ->
         {:ok, %{status: status, headers: headers, body: body}}
 
@@ -342,9 +348,20 @@ defmodule KilnCMS.SafeFetch do
         {:error, "unexpected response body: #{inspect(body, limit: 5)}"}
 
       {:error, reason} ->
+        if no_socket?(reason), do: pool_event(pool_options, :no_socket)
         {:error, "request failed: #{inspect(reason)}"}
     end
   end
+
+  # What this node's own operating system (or, for `:system_limit`, its VM)
+  # answers when it has no descriptor, port, address or memory left. An error
+  # in opening a connection reaches here in this one struct, with the reason as
+  # `gen_tcp` gave it: Mint, Finch and Req each put it in their own, unchanged.
+  # OTP's `socket` backend can put one in a tuple, which isn't read here.
+  @no_socket [:emfile, :enfile, :system_limit, :enobufs, :enomem, :eaddrnotavail]
+
+  defp no_socket?(%Req.TransportError{reason: reason}), do: reason in @no_socket
+  defp no_socket?(_error), do: false
 
   # A pinned HTTPS request carries the target's hostname in its TLS options
   # (`connect_target/3`), and Req starts one Finch per distinct set of connect

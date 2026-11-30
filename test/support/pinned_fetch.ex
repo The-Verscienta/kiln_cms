@@ -84,6 +84,35 @@ defmodule KilnCMS.Test.PinnedFetch do
   @spec req_options() :: keyword()
   def req_options, do: [adapter: __MODULE__]
 
+  @doc """
+  Runs `attempt` until it gives `{:reached, result}`, and returns `result`.
+  For a check with a short deadline, which can pass on a loaded machine before
+  the check gets as far as the test needs.
+
+  `attempt` gives `:not_reached` only when that happened. It must go by what
+  the test was sent on the way (a lookup, a request), never by what the check
+  came to: a wrong result is for the test to fail on, not to try again.
+  `reset` is called before each new try, to put back what the last one
+  changed. After eight, the test fails with `what` it never reached.
+  """
+  @spec reach!(String.t(), (-> term()), (-> {:reached, result} | :not_reached)) :: result
+        when result: term()
+  def reach!(what, reset, attempt) when is_binary(what), do: reach!(what, reset, attempt, 8)
+
+  defp reach!(what, reset, attempt, tries) do
+    case attempt.() do
+      {:reached, result} ->
+        result
+
+      :not_reached when tries > 1 ->
+        reset.()
+        reach!(what, reset, attempt, tries - 1)
+
+      :not_reached ->
+        ExUnit.Assertions.flunk("in eight tries, never reached the setup: #{what}")
+    end
+  end
+
   @doc "A slot name nothing else uses."
   @spec slot() :: atom()
   def slot, do: Module.concat(__MODULE__, "Slot#{System.unique_integer([:positive])}")
