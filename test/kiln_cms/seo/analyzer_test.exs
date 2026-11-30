@@ -444,6 +444,14 @@ defmodule KilnCMS.Seo.AnalyzerTest do
       report = analyze(%{}, blocks)
       assert :no_headings in codes(report)
     end
+
+    test "a long body whose headings are in a legacy_html rich text block is not flagged" do
+      html = "<p>#{String.duplicate("kiln firing prose ", 150)}</p>"
+      block = fn html -> [%{"_type" => "rich_text", "legacy_html" => html}] end
+
+      assert :no_headings in codes(analyze(%{}, block.(html)))
+      refute :no_headings in codes(analyze(%{}, block.("<h2>Firing</h2>" <> html)))
+    end
   end
 
   describe "images" do

@@ -8,14 +8,20 @@
   supersedes
   [ADR 0086](0086-an-ipv6-64-that-produced-claimant-controlled-negative-evidence-loses-the-404-exemption-for-unproven-claims.md):
   DuckDuckBot over IPv6 in an unmarked `/64` is no longer exempt from the miss
-  threshold without limit. Its other rules (marks, what writes and reads
-  them, `:forward_error`) are unchanged.
+  threshold without limit. This record left its other rules (marks, what
+  writes and reads them, `:forward_error`) unchanged; #3451 has since amended
+  the marks and `:forward_error`, in ADR 0086 and
+  [ADR 0054](0054-in-crawler-verification-a-silence-the-claimant-controls-counts-against-it-and-one-the-vendor-controls-does-not.md).
+  Amended 2026-11-30 by
+  [#3503](https://github.com/The-Verscienta/kiln_cms/issues/3503): the claim
+  tally covers IPv4 too (see "Amendment (2026-11-30, #3503)").
 - **References** — [#2852](https://github.com/The-Verscienta/kiln_cms/issues/2852)
   (DuckDuckBot outside its published list) and
   [#3450](https://github.com/The-Verscienta/kiln_cms/issues/3450) (DuckDuckBot
   rotating through an IPv6 `/64`), which this closes;
   [#3451](https://github.com/The-Verscienta/kiln_cms/issues/3451) (an
-  unanswered forward query under a broad engine suffix), which it does not;
+  unanswered forward query under a broad engine suffix), which it does not
+  (decided in ADR 0054's amendment);
   [#3501](https://github.com/The-Verscienta/kiln_cms/issues/3501), which keys
   the stored sighting by an HMAC
   ([ADR 0096](0096-client-keys-are-hmacd-under-a-key-derived-from-secret-key-base.md));
@@ -113,10 +119,10 @@ made `threshold` of them in the window.**
   therefore trips on miss `2 × threshold + 1` of a window (121 with the
   defaults); one that mixes them with counted misses trips once its counted
   misses plus its claims beyond the first `threshold` pass `threshold`.
-- **Unchanged.** A marked `/64` counts the claim at once (ADR 0086). Over
-  IPv4 an unverifiable DuckDuckBot claim (no fresh list, or ranges off) keeps
-  the exemption, since it is counted per address and has no rotation to
-  close. The trip's reason, event and metadata are what they were.
+- **Unchanged.** A marked `/64` counts the claim at once (ADR 0086).
+  *Amended 2026-11-30 by #3503:* over IPv4 an unverifiable DuckDuckBot claim
+  no longer keeps the exemption; it is tallied per address. The trip's reason,
+  event and metadata are what they were.
 
 ## Rejected
 
@@ -182,12 +188,40 @@ made `threshold` of them in the window.**
 - **Residual: mixing claims with counted misses.** A `/64` that sends
   `threshold` unverifiable claims and `threshold` counted misses in one window
   trips nothing, so it makes up to `2 × threshold` misses a window unblocked.
-- **Residual: IPv4 `:unverifiable` DuckDuckBot stays exempt**, while the list
-  is missing or stale, or ranges are off.
-- **Residual: `:forward_error` stays exempt in any `/64`**, including a PTR
-  name under a lame sub-delegation of a broad engine suffix; that is
-  [#3451](https://github.com/The-Verscienta/kiln_cms/issues/3451), held for an
-  owner decision.
+- *Removed 2026-11-30 by #3503:* IPv4 `:unverifiable` DuckDuckBot no longer
+  stays exempt while the list is missing or stale, or ranges are off.
+- **Residual: a `:forward_error` for a documented crawl host stays exempt in
+  any `/64`.** *Narrowed 2026-11-30 by
+  [#3451](https://github.com/The-Verscienta/kiln_cms/issues/3451):* one for
+  any other name under a broad engine suffix no longer does (ADR 0054's
+  amendment, which lists what is left).
 - One additive migration and an hourly prune. Rolling the pin back is safe:
   the previous release ignores the table and goes back to counting list-only
   claims at once and exempting IPv6 DuckDuckBot.
+
+## Amendment (2026-11-30, #3503): the claim tally covers IPv4, per address
+
+As first decided, an IPv4 `{:unverified, :unverifiable}` claim kept the
+exemption, because the guard counts IPv4 per address and there was no
+rotation to close. But a spoofer needs no rotation. While no list could
+answer, one address typing "DuckDuckBot" was exempt from the miss threshold
+without limit. The owner chose to tally it as IPv6 is (#3503, 2026-11-29),
+and kept the tally's reading as built.
+
+- **Every `:unverifiable` claim is tallied,** unless it comes from a marked
+  IPv6 `/64`, where it counts at once. Over IPv4 that means DuckDuckBot while
+  its list was never fetched, is stale, is turned off
+  (`KILN_CRAWLER_RANGES=false`) or holds no IPv4 range. The bucket
+  (`scanner_404_claim`), `threshold`, window and trip are the same.
+- **The key is the one the guard counts by:** an IPv6 `/64`, or one IPv4
+  address. An IPv4-mapped address is its IPv4 address and shares its tally. An
+  IPv4 address making only these claims trips on miss `2 × threshold + 1`
+  of a window, so the mixing residual above now applies per address too.
+- **A fresh list that covers the address's family still decides first:** an
+  address inside it is verified, and one outside it is `:not_listed` and
+  gets the day's grace. Only a list that cannot answer sends the claim to the
+  tally, and the grace is not read for it.
+- **The cost.** While no list can answer, a real DuckDuckBot that makes more
+  than `2 × threshold` misses in one window from one IPv4 address is blocked,
+  sooner if it also makes misses that count. The block expires, and an admin
+  can remove it.

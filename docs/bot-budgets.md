@@ -337,7 +337,9 @@ What a list decides:
 - **A missing or stale list decides nothing.** A list is fresh for 24 hours
   after it was fetched. A stale or missing list never verifies an address and
   never proves a claim false: Google, Bing and Apple fall back to DNS, and
-  DuckDuckBot stays "not proven", as before #2586.
+  DuckDuckBot stays "not proven", as before #2586. With the smart 404 guard
+  on, a "not proven" DuckDuckBot claim is then tallied per IPv4 address, as
+  it always is per IPv6 `/64`, and can be blocked (#3450, #3503).
 
 Why a list decides this much and no more: [ADR 0055](decisions/0055-a-fresh-published-list-proves-a-duckduckbot-claim-false-on-its-own-and-a-stale-one-decides-nothing.md),
 amended by [ADR 0095](decisions/0095-a-search-engine-claim-nothing-can-prove-counts-toward-the-404-guard-only-on-evidence-a-real-crawler-cannot-produce.md) for the 404 guard.
@@ -405,16 +407,23 @@ search-engine percentage. A site's lower value applies in every row.
 
 The smart 404 guard reads a claim DNS could not answer differently: a silent
 reverse zone counts against the claim while the resolver works, and a silent
-engine zone, given its full lookup budget, does not (see
+engine zone, given its full lookup budget, does not, if the silent name is
+one of the engine's documented crawl hosts (see
 [What counts, and what never does](ip-blocking.md#what-counts-and-what-never-does)
 and [ADR 0054](decisions/0054-in-crawler-verification-a-silence-the-claimant-controls-counts-against-it-and-one-the-vendor-controls-does-not.md)).
+Silence for any other name under the engine's domain is read like a silent
+reverse zone (#3451). The table of domains above still decides who is
+verified.
 It also counts a claim not proven either way from an IPv6 `/64` where
-another address recently failed its lookup (#2838,
+another address recently failed its lookup, or got one of those silences
+while the resolver worked (#2838,
 [ADR 0086](decisions/0086-an-ipv6-64-that-produced-claimant-controlled-negative-evidence-loses-the-404-exemption-for-unproven-claims.md)).
 A "not listed" claim it counts only once the address is still outside a list
-fetched at least 24 hours after the installation first saw it miss, and an
-IPv6 DuckDuckBot claim only past the first `threshold` from its `/64` in a
-window (#2852, #3450, [ADR 0095](decisions/0095-a-search-engine-claim-nothing-can-prove-counts-toward-the-404-guard-only-on-evidence-a-real-crawler-cannot-produce.md)).
+fetched at least 24 hours after the installation first saw it miss. A
+DuckDuckBot claim no list can answer (every IPv6 one, and an IPv4 one while
+the list is missing, stale, off or holds no IPv4 range) it counts only past
+the first `threshold` from its IPv6 `/64` or IPv4 address in a window, and at
+once in a marked `/64` (#2852, #3450, #3503, [ADR 0095](decisions/0095-a-search-engine-claim-nothing-can-prove-counts-toward-the-404-guard-only-on-evidence-a-real-crawler-cannot-produce.md)).
 The rate limiter ignores all of that: the table above is unchanged.
 
 **A request never waits for DNS.** The first request from a new address is
@@ -526,10 +535,10 @@ these steps confirm it can work where you deploy.
 | Log warning "Crawler verification: 20 DNS lookups in a row timed out or failed; check that this node can reach its DNS resolver, or set KILN_CRAWLER_VERIFICATION=false to turn verification off" | Logged once per node. Every claim is being judged "not proven", which keeps the search-engine ceiling up to the browser limit, so crawlers are not refused because of it. |
 | Log warning "Crawler verification is at its concurrent-lookup limit; new search-engine claims go unchecked until a lookup finishes" | Logged once per node, the first time 16 lookups were already running. Unchecked claims are "not proven". Occasional is normal; a steady `kiln_cms_crawler_verification_skipped_count{reason="busy"}` means slow DNS. |
 | `kiln_cms_delivery_unverified_crawler_count{reason="not_public"}` for most claims | The node sees a proxy's address, not the client's. Set `TRUSTED_PROXIES` (step 2). |
-| Log warning "Crawler verification: google's published crawler IP ranges are missing or stale, so its claims fall back to DNS (DuckDuckBot's go unverified). Check that this node can reach the vendor over HTTPS, or set KILN_CRAWLER_RANGES=false to stop fetching them" | Logged once per engine per node by the 10-minute check, until that list is fresh again. Nothing is refused because of it: Google, Bing and Apple claims go to DNS, DuckDuckBot claims stay "not proven". Open HTTPS egress to the vendor (step 5), or turn the lists off. |
+| Log warning "Crawler verification: google's published crawler IP ranges are missing or stale, so its claims fall back to DNS (DuckDuckBot's go unverified). Check that this node can reach the vendor over HTTPS, or set KILN_CRAWLER_RANGES=false to stop fetching them" | Logged once per engine per node by the 10-minute check, until that list is fresh again. Nothing is refused because of it: Google, Bing and Apple claims go to DNS, DuckDuckBot claims stay "not proven". With the smart 404 guard on, though, a DuckDuckBot IPv4 address can then be blocked for its misses (#3503). Open HTTPS egress to the vendor (step 5). Turning the lists off stops the warning but not those blocks. |
 | Log warning "Crawler verification: could not refresh the published crawler IP ranges of duckduckgo; each keeps the list held before until it goes stale" | A fetch failed. `kiln_cms_crawler_verification_ranges_fetch_count{result}` says why: `http_error` (not a 200, including a redirect: the vendor may have moved its list), `transport_error` (no connection), `blocked` (the host resolved to an address `SafeFetch` refuses), `too_large`, or one of the reasons Kiln refused the list (`invalid`, `no_prefixes`, `too_many`, `too_broad`, `not_public`). The old list keeps working until it is 24 hours old. A moved URL can be pointed elsewhere in code config; see [For developers](#for-developers-the-range-list-configuration). |
 | A real DuckDuckBot address is charged as no user agent | DuckDuckGo started crawling from an address that was not in its list when this node last fetched it. The next successful fetch, normally within 6 hours, fixes it; with fetches failing, the list goes stale within 24 hours and DuckDuckBot claims go back to "not proven". The 404 guard does not count it for that lag (#2852). |
-| A DuckDuckBot address is blocked by the 404 guard | Over IPv4, a list fetched at least a day after its first miss still did not name it, or it asked for a bait path; over IPv6, its `/64` sent more than the threshold of DuckDuckBot misses in a window on top of the threshold it gets free (#3450). Check it against [duckduckbot.json](https://duckduckgo.com/duckduckbot.json); if it is DuckDuckGo's, remove the block on `/editor/ip-blocks`. |
+| A DuckDuckBot address is blocked by the 404 guard | It asked for bait paths; or, over IPv4 with a fresh list, a list fetched at least a day after its first miss still did not name it (#2852); or no list could answer and its IPv4 address (#3503) or IPv6 `/64` (#3450) sent more than the threshold of DuckDuckBot misses in a window on top of the threshold it gets free (fewer if it also sent other misses). Over IPv6, an address in its `/64` may also have failed a lookup (#2838). With the lists off, missing or stale, fix that first (step 5). Check it against [duckduckbot.json](https://duckduckgo.com/duckduckbot.json); if it is DuckDuckGo's, remove the block on `/editor/ip-blocks`. |
 
 ### Turn verification off
 
@@ -561,7 +570,11 @@ KILN_CRAWLER_RANGES=false
 and restart. No list is read or fetched. Google, Bing and Apple claims are
 checked by DNS alone, and DuckDuckBot claims are never verified nor proven
 false: they keep the search-engine class, held to the browser limit, as before
-#2586. Set it on every node.
+#2586. With the smart 404 guard on, a real DuckDuckBot's misses then go to the
+guard's claim tally over IPv4 too, so its address is blocked once it makes
+more than twice the miss threshold in a window (#3503; see
+[What counts, and what never does](ip-blocking.md#what-counts-and-what-never-does)).
+Set it on every node.
 
 The switch holds for every way a fetch can start. A fetch job already queued
 (by the cron, or by hand as below) does nothing on a node with the lists off,
