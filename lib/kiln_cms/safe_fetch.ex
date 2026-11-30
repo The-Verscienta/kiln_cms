@@ -581,12 +581,15 @@ defmodule KilnCMS.SafeFetch do
   #
   # Not over HTTP, where `:transport_opts` would move the request to a private
   # pool (`request/2`), and only on `gen_tcp`'s default backend: the other one
-  # (`kernel`'s `inet_backend`) crashes on any `:tcp_module` but OTP's own.
+  # (`kernel`'s `inet_backend`) crashes on any `:tcp_module` but OTP's own. OTP
+  # reads that setting once, at boot, so this asks for the backend `gen_tcp`
+  # uses, not for the setting. `:inet.inet_backend/0` is exported but not
+  # documented; it was checked in OTP's source.
   #
   # Public for the test, as `connect_target/3` is.
   @doc false
   @spec connect_by_address(keyword(), :inet.ip_address() | nil, atom()) :: keyword()
-  def connect_by_address(target, pinned_ip, backend \\ inet_backend())
+  def connect_by_address(target, pinned_ip, backend \\ :inet.inet_backend())
 
   def connect_by_address(target, {_, _, _, _}, :inet) do
     if Keyword.has_key?(target[:connect_options], :transport_opts),
@@ -595,8 +598,6 @@ defmodule KilnCMS.SafeFetch do
   end
 
   def connect_by_address(target, _pinned_ip, _backend), do: target
-
-  defp inet_backend, do: Application.get_env(:kernel, :inet_backend, :inet)
 
   # The `Host` header to restore when the URL host has been replaced by a pinned
   # literal. Empty when not pinning — Req derives `Host` from the URL then.
