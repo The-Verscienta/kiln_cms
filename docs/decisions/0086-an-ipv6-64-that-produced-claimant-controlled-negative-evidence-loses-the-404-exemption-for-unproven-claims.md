@@ -10,6 +10,11 @@
   DuckDuckBot over IPv6 in an unmarked `/64` is no longer exempt without
   limit (a claim tally counts it past `threshold` claims a window), and its
   "Not decided here" on DuckDuckBot outside its list is decided there.
+  Amended 2026-11-30 by
+  [#3451](https://github.com/The-Verscienta/kiln_cms/issues/3451): a
+  `:forward_error` for a name outside the engine's documented crawl hosts
+  now writes a `:silent` mark and is counted in a marked `/64` (see
+  "Amendment (2026-11-30, #3451)").
 - **References** — [#2838](https://github.com/The-Verscienta/kiln_cms/issues/2838),
   which this closes; ADR 0054's "Not decided here", which handed it on;
   #2588 and [#2837](https://github.com/The-Verscienta/kiln_cms/pull/2837) for
@@ -142,3 +147,40 @@ verified claim stays exempt, always.
   whether that changes.
 - **Rotation across `/64`s.** The guard counts per `/64`, so a holder of a
   `/48` or wider gets a fresh counter, and a fresh mark, per `/64`.
+
+## Amendment (2026-11-30, #3451): a forward error outside the documented crawl hosts marks, and a mark counts it
+
+[ADR 0054](0054-in-crawler-verification-a-silence-the-claimant-controls-counts-against-it-and-one-the-vendor-controls-does-not.md)'s
+amendment of the same date keeps the forward-error exemption only for the
+engine's documented crawl hosts. For any other name under the engine's
+domain, the claimant can cause the silence with a lame delegation, so this
+record's rules treat it as an unanswered PTR query. Two lines of the Decision
+no longer hold for those names:
+
+- **"What never writes a mark … A `:forward_error`."** A finished lookup
+  whose `:forward_error` names no budgeted crawl host now marks as `:error`
+  does (`mark_status/3` in `CrawlerVerification`). The mark is `:silent`,
+  IPv6 only, and written only while the 404 guard is on and the resolver is
+  not failing. A `:forward_error` for a documented crawl host still writes
+  nothing.
+- **"What a mark never overrides … `:forward_error`."** A `:failed` mark now
+  counts those claims even while the resolver is failing. While the resolver
+  answers, they count with or without a mark. A `:forward_error` for a
+  documented crawl host stays exempt whatever the mark.
+
+The rest of the mark rules are unchanged: a verified lookup clears a
+`:silent` mark, never a `:failed` one, and a `:silent` mark never replaces a
+`:failed` one. The `:forward_error` residual in "Consequences" now covers
+only documented crawl hosts.
+
+**Why it marks.** The owner's decision on #3451 is about the exemption and
+does not mention a mark. This follows from the issue's requirement that a
+repeated lame-delegation PTR not keep the exemption indefinitely. A scanner
+that uses each address of its `/64` once is always judged pending or
+skipped, before its own forward error is known. Without a mark, narrowing
+the exemption would never reach it.
+
+**The cost.** During a vendor's own DNS outage, a real crawler whose name is
+outside the documented hosts can mark its `/64`. Unproven claims from the
+other addresses there then count until a verified lookup clears the mark, or
+it expires an hour after its last write. Its verified addresses stay exempt.

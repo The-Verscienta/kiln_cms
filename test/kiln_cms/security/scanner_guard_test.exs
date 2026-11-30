@@ -609,8 +609,8 @@ defmodule KilnCMS.Security.ScannerGuardTest do
 
     @yandexbot "Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)"
 
-    # A vendor's zone outage looks the same from here as a resolver outage:
-    # the `:error` reading keeps real crawlers exempt through it.
+    # Read as `:error`: exempt only while this node's own resolver fails. In
+    # an outage of the vendor's zone alone the canary is answered, and it counts.
     test "a forward error for a name that is not a crawl host is exempt while the resolver fails",
          %{ip: ip} do
       forward_error(:yandex, ip, "lame-N.yandex.net")
