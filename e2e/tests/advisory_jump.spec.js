@@ -39,6 +39,27 @@ test.describe("advisory click-to-locate", () => {
     await expect(alt).not.toHaveClass(/kiln-issue-mark/, { timeout: 10_000 });
   });
 
+  test("clicking a missing-captions finding focuses that video's captions button", async ({ page }) => {
+    await newDraftPage(page);
+    await addBlock(page, "video");
+    const block = page.locator('[data-block-type="video"]').first();
+    await expect(block).toBeVisible();
+
+    await page.click('button[phx-click="switch_inspector_tab"][phx-value-tab="settings"]');
+    const finding = page.locator(
+      '#inspector-accessibility button[data-advisory-jump][data-jump-code="videos_missing_captions"]',
+    );
+    await block.locator('input[name$="[url]"]').fill("https://example.com/firing.mp4");
+    await expect(finding).toBeVisible();
+
+    await finding.click();
+
+    const captions = block.locator('button[phx-value-field="captions"]');
+    await expect(captions).toBeFocused();
+    await expect(captions).toHaveClass(/kiln-issue-mark/);
+    await expect(block).toHaveClass(/kiln-focus-pulse/);
+  });
+
   test("clicking a field-level finding lands on the sidebar input", async ({ page }) => {
     await newDraftPage(page);
     await page.click('button[phx-click="switch_inspector_tab"][phx-value-tab="settings"]');
