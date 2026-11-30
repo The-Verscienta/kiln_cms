@@ -114,7 +114,7 @@ carries the reasoning.
   - **Each article is imported once.** The post and the record of it are saved in one transaction with the record locked, and the record doesn't depend on the post, so renaming, trashing or purging a post doesn't import its article again.
   - **Articles that existed before the first sync are skipped** unless `RANKSCORE_IMPORT_EXISTING=true`.
   - **An overlay, not a Mix dependency,** because it owns two tables, `rankscore_feeds` and `rankscore_articles`. Their migration is in `projects/rankscore/priv/`; a core build gets neither table. The staging scrub empties both.
-  - CI runs the tests in `test/rankscore/`. Those that need the tables are in `projects/rankscore/test/`, and CI doesn't run them.
+  - CI runs the tests in `test/rankscore/`. Those that need the tables are in `projects/rankscore/test/`; a separate CI job, `rankscore-overlay.yml`, activates the overlay and runs both sets. It also checks for migration drift. It runs when the overlay or the core code behind it changes, and isn't a required check.
   - Setup is in `projects/rankscore/README.md`.
 
 <a id="challenge-dev-test-keys"></a>
