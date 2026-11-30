@@ -82,25 +82,40 @@ defmodule KilnCMS.SafeFetch do
           | {:pool, [pool_option()]}
 
   @typedoc """
-  How a pinned HTTPS request waits for an outbound slot, for a core caller
-  with a deadline of its own. Such a request connects to a pinned IPv4 address
-  with no further lookup. The options:
+  How a pinned HTTPS request waits for an outbound slot, and what it reports,
+  for a core caller with a deadline of its own. Such a request connects to a
+  pinned IPv4 address with no further lookup. The options:
 
     * `:wait_until` — the `System.monotonic_time(:millisecond)` to stop
       waiting at (default: 5s after the slot is asked for). Absolute, so it
       holds across redirects. Every slot is still tried once when it has
       already passed.
-    * `:on_event` — called with `:waiting` once per request that finds every
-      slot taken, and with `:acquired` when such a request then gets one. A
-      request that gets a slot at once calls it for neither. Runs in the
-      process making the request.
+    * `:on_event` — called with each `t:pool_event/0`, in the process making
+      the request.
     * `:slots` — returns the names to try, read on every pass (default: the
       node's own). A test seam.
   """
   @type pool_option ::
           {:wait_until, integer()}
-          | {:on_event, (:waiting | :acquired -> term())}
+          | {:on_event, (pool_event() -> term())}
           | {:slots, (-> [atom()])}
+
+  @typedoc """
+  What a request with `:pool` reports as it goes:
+
+    * `:resolving` — before the host of a URL is looked up, so once for the
+      request and once more for each redirect followed.
+    * `{:resolved, ms}` — the lookup took this long, and gave an address that
+      may be connected to. Nothing follows `:resolving` otherwise: not when
+      the lookup failed or ran out of time, and not when the URL or an address
+      it gave is refused. With lookups turned off (`resolve_dns: false`, the
+      test environment) there is nothing to look up, and it still follows.
+    * `:waiting` — every outbound slot is taken. Once for each URL requested.
+    * `:acquired` — a request that was waiting got a slot. One that gets a
+      slot at once reports neither.
+  """
+  @type pool_event ::
+          :resolving | {:resolved, non_neg_integer()} | :waiting | :acquired
 
   @type response :: %{status: integer(), headers: map(), body: binary()}
 
@@ -178,7 +193,7 @@ defmodule KilnCMS.SafeFetch do
   # One hop. `visited` is a plain list because it is bounded by
   # `@max_redirect_hops` — a set would buy nothing and costs an opaque type.
   defp follow(method, url, opts, hops_left, visited) do
-    case SafeUrl.resolve_pinned(url) do
+    case resolve_pinned(url, Keyword.fetch(opts, :pool)) do
       {:ok, pinned_ip} ->
         method
         |> dispatch(url, pinned_ip, opts)
@@ -186,6 +201,21 @@ defmodule KilnCMS.SafeFetch do
 
       {:error, reason} ->
         {:error, blocked_message(reason, visited)}
+    end
+  end
+
+  # Timed and reported only for a request with `:pool`. Only an address that
+  # may be connected to is reported: whatever else came back, there is still
+  # nothing to send the request to.
+  defp resolve_pinned(url, :error), do: SafeUrl.resolve_pinned(url)
+
+  defp resolve_pinned(url, {:ok, pool_options}) do
+    pool_event(pool_options, :resolving)
+    started = System.monotonic_time(:millisecond)
+
+    with {:ok, _pinned_ip} = resolved <- SafeUrl.resolve_pinned(url) do
+      pool_event(pool_options, {:resolved, System.monotonic_time(:millisecond) - started})
+      resolved
     end
   end
 
@@ -350,7 +380,7 @@ defmodule KilnCMS.SafeFetch do
       case start_pool(pool, watcher, slot_wait(pool_options), false) do
         {:ok, name, pid, waited?} ->
           try do
-            if waited?, do: slot_event(pool_options, :acquired)
+            if waited?, do: pool_event(pool_options, :acquired)
             Req.request(Req.new(Keyword.put(options, :finch, name: name)))
           after
             stop_pool(pid)
@@ -371,7 +401,7 @@ defmodule KilnCMS.SafeFetch do
     end)
   end
 
-  defp slot_event(pool_options, event) do
+  defp pool_event(pool_options, event) do
     case Keyword.fetch(pool_options, :on_event) do
       {:ok, on_event} -> on_event.(event)
       :error -> :ok
@@ -405,7 +435,7 @@ defmodule KilnCMS.SafeFetch do
         end
       end)
 
-    if started == nil and not waited?, do: slot_event(pool_options, :waiting)
+    if started == nil and not waited?, do: pool_event(pool_options, :waiting)
 
     cond do
       started ->

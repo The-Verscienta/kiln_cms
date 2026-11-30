@@ -30,7 +30,8 @@ defmodule KilnCMS.Challenge.Transport do
 
   `config` is `KilnCMS.Challenge`'s configuration (`:connect_timeout`,
   `:receive_timeout`, `:req_options` — the last a `Req.Test` seam). `pool` is
-  how the request waits for an outbound slot (`t:KilnCMS.SafeFetch.pool_option/0`).
+  how the request waits for an outbound slot, and is told what the request
+  does (`t:KilnCMS.SafeFetch.pool_option/0`).
   """
   @spec post_form(String.t(), [{String.t(), String.t()}], keyword(), [SafeFetch.pool_option()]) ::
           {:ok, %{status: integer(), body: binary()}} | {:error, error_class()}
