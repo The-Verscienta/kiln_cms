@@ -69,7 +69,7 @@ defmodule KilnCMS.Security.ScannerGuard do
       `fulltextrobot-*.seznam.cz`, see `CrawlerVerification.Engines`) and
       whose forward query for that host got no answer, with its full time
       budget, keeps it: that silence is the engine's own zone
-      (`CrawlerVerification.crawl_host_silent?/3`).
+      (`CrawlerVerification.crawl_host_silence/3`).
       A forward query left unanswered for any other name under the engine's
       domain is read like an unanswered PTR query (#3451): anyone can be
       delegated such a name and leave it lame. A claim not proven
@@ -313,9 +313,11 @@ defmodule KilnCMS.Security.ScannerGuard do
   defp policy({:unverified, :failed}, _ip, _engine), do: :counted
 
   defp policy({:unverified, :forward_error}, ip, engine) do
-    if CrawlerVerification.crawl_host_silent?(engine, ip),
-      do: :exempt,
-      else: policy({:unverified, :error}, ip, engine)
+    case CrawlerVerification.crawl_host_silence(engine, ip) do
+      :silent -> :exempt
+      :not_silent -> policy({:unverified, :error}, ip, engine)
+      :unknown -> policy({:unverified, :skipped}, ip, engine)
+    end
   end
 
   defp policy({:unverified, :not_public}, _ip, _engine), do: :exempt

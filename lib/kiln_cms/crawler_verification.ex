@@ -50,7 +50,7 @@ defmodule KilnCMS.CrawlerVerification do
       engine's own zone, which the address's owner does not control. A
       forward query left less time by a slow PTR answer is plain `:error`.
       The reason covers any host under the engine's suffixes, unchanged;
-      `crawl_host_silent?/3` says whether the host is one the vendor
+      `crawl_host_silence/3` says whether the host is one the vendor
       documents for its crawlers (#3451), which is all the 404 guard exempts.
     * `{:unverified, :skipped}`: no lookup was started, because the node is
       at its concurrent-lookup limit or the address's network has used its
@@ -115,7 +115,7 @@ defmodule KilnCMS.CrawlerVerification do
     * `:silent`: the address's PTR query got no answer (`{:unverified, :error}`),
       or its forward query for a host under the engine's suffix that is not
       one of the engine's documented crawl hosts got none (a
-      `{:unverified, :forward_error}` that `crawl_host_silent?/3` does not
+      `{:unverified, :forward_error}` that `crawl_host_silence/3` does not
       vouch for, #3451): anyone can be delegated such a name and leave it
       lame. Written only while `resolver_failing?/1` is false, and read only
       while it is false: while this node's resolver is itself failing, the
@@ -609,27 +609,30 @@ defmodule KilnCMS.CrawlerVerification do
   what `KilnCMS.Security.ScannerGuard` exempts. Reads only this node's cache:
   never waits on DNS and asks nothing new.
 
-  `false` with verification off, for anything that is not an address, for an
-  address with no cached result, and for a cached result that is not a PTR
-  answer. When the cache itself cannot answer (`{:error, _}`, a raise or an
-  exit while the verifier's processes restart) it answers `true`: the claim
-  keeps its exemption, the direction `check/3` takes when it answers
-  `{:unverified, :skipped}` in the same state.
+  `:silent` when it is, `:not_silent` when it is not. Also `:not_silent`
+  with verification off, for anything that is not an address, for an address
+  with no cached result, and for a cached result that is not a PTR answer.
+
+  `:unknown` when the cache itself cannot answer (`{:error, _}`, a raise or
+  an exit while the verifier's processes restart). The guard reads that as
+  `check/3`'s answer in the same state, `{:unverified, :skipped}`: exempt
+  unless the address's `/64` is marked.
   """
-  @spec crawl_host_silent?(atom(), :inet.ip_address() | nil, keyword()) :: boolean()
-  def crawl_host_silent?(engine, ip, opts \\ []) do
+  @spec crawl_host_silence(atom(), :inet.ip_address() | nil, keyword()) ::
+          :silent | :not_silent | :unknown
+  def crawl_host_silence(engine, ip, opts \\ []) do
     with true <- config(opts)[:enabled] == true,
          ip when not is_nil(ip) <- normalize_ip(ip),
          {:ok, {:ptr, result}} <- cached(ip) do
-      crawl_host_error?(engine, result)
+      if crawl_host_error?(engine, result), do: :silent, else: :not_silent
     else
-      {:error, _cache_fault} -> true
-      _no_ptr_result -> false
+      {:error, _cache_fault} -> :unknown
+      _no_ptr_result -> :not_silent
     end
   rescue
-    _exception -> true
+    _exception -> :unknown
   catch
-    :exit, _reason -> true
+    :exit, _reason -> :unknown
   end
 
   @doc """

@@ -2021,8 +2021,8 @@ defmodule KilnCMS.CrawlerVerificationTest do
   end
 
   # #3451: `check/3` still answers `:forward_error` for any host under the
-  # broad suffixes; `crawl_host_silent?/3` says whether it is a crawl host.
-  describe "crawl_host_silent?/3 (#3451)" do
+  # broad suffixes; `crawl_host_silence/3` says whether it is a crawl host.
+  describe "crawl_host_silence/3 (#3451)" do
     test "a lame name under the broad suffix is still a forward error", %{opts: opts} do
       ip = v4()
       host = unique_host("lame.yandex.net")
@@ -2030,7 +2030,7 @@ defmodule KilnCMS.CrawlerVerificationTest do
       Stub.put_addresses(host, {:error, :timeout})
 
       assert settle(:yandex, ip, opts) == {:unverified, :forward_error}
-      refute CrawlerVerification.crawl_host_silent?(:yandex, ip, opts)
+      assert CrawlerVerification.crawl_host_silence(:yandex, ip, opts) == :not_silent
     end
 
     test "a budgeted forward error for a documented crawl host is silent", %{opts: opts} do
@@ -2040,7 +2040,7 @@ defmodule KilnCMS.CrawlerVerificationTest do
       Stub.put_addresses(host, {:error, :timeout})
 
       assert settle(:yandex, ip, opts) == {:unverified, :forward_error}
-      assert CrawlerVerification.crawl_host_silent?(:yandex, ip, opts)
+      assert CrawlerVerification.crawl_host_silence(:yandex, ip, opts) == :silent
     end
 
     test "names confirmed under the broad suffixes are still verified", %{opts: opts} do
@@ -2067,27 +2067,29 @@ defmodule KilnCMS.CrawlerVerificationTest do
       Stub.release(resolver)
 
       assert settle(:yandex, ip, opts) == {:unverified, :error}
-      refute CrawlerVerification.crawl_host_silent?(:yandex, ip, opts)
+      assert CrawlerVerification.crawl_host_silence(:yandex, ip, opts) == :not_silent
     end
 
     test "is false for no PTR, a PTR error, verification off and an uncached address",
          %{opts: opts} do
       no_ptr = v4()
       CrawlerVerification.put_result(:yandex, no_ptr, {:rejected, :no_ptr})
-      refute CrawlerVerification.crawl_host_silent?(:yandex, no_ptr, opts)
+      assert CrawlerVerification.crawl_host_silence(:yandex, no_ptr, opts) == :not_silent
 
       ptr_error = v4()
       CrawlerVerification.put_result(:yandex, ptr_error, {:error, :timeout})
-      refute CrawlerVerification.crawl_host_silent?(:yandex, ptr_error, opts)
+      assert CrawlerVerification.crawl_host_silence(:yandex, ptr_error, opts) == :not_silent
 
       silent = v4()
       host = unique_host("x.spider.yandex.com")
       Cachex.put(CrawlerVerification.cache_name(), silent, silent_result([host], [host]))
-      assert CrawlerVerification.crawl_host_silent?(:yandex, silent, opts)
-      refute CrawlerVerification.crawl_host_silent?(:yandex, silent, enabled: false)
+      assert CrawlerVerification.crawl_host_silence(:yandex, silent, opts) == :silent
 
-      refute CrawlerVerification.crawl_host_silent?(:yandex, v4(), opts)
-      refute CrawlerVerification.crawl_host_silent?(:yandex, nil, opts)
+      assert CrawlerVerification.crawl_host_silence(:yandex, silent, enabled: false) ==
+               :not_silent
+
+      assert CrawlerVerification.crawl_host_silence(:yandex, v4(), opts) == :not_silent
+      assert CrawlerVerification.crawl_host_silence(:yandex, nil, opts) == :not_silent
     end
 
     test "an IPv4-mapped address reads its IPv4 address's result", %{opts: opts} do
@@ -2096,7 +2098,7 @@ defmodule KilnCMS.CrawlerVerificationTest do
       host = unique_host("x.spider.yandex.com")
       Cachex.put(CrawlerVerification.cache_name(), ip, silent_result([host], [host]))
 
-      assert CrawlerVerification.crawl_host_silent?(:yandex, mapped, opts)
+      assert CrawlerVerification.crawl_host_silence(:yandex, mapped, opts) == :silent
     end
 
     test "with two names, only a budgeted crawl host counts", %{opts: opts} do
@@ -2112,17 +2114,17 @@ defmodule KilnCMS.CrawlerVerificationTest do
       )
 
       assert CrawlerVerification.check(:yandex, both, opts) == {:unverified, :forward_error}
-      assert CrawlerVerification.crawl_host_silent?(:yandex, both, opts)
+      assert CrawlerVerification.crawl_host_silence(:yandex, both, opts) == :silent
 
       starved = v4()
       Cachex.put(CrawlerVerification.cache_name(), starved, silent_result([lame, spider], [lame]))
       assert CrawlerVerification.check(:yandex, starved, opts) == {:unverified, :forward_error}
-      refute CrawlerVerification.crawl_host_silent?(:yandex, starved, opts)
+      assert CrawlerVerification.crawl_host_silence(:yandex, starved, opts) == :not_silent
     end
 
-    # The guard keeps the exemption while the verifier restarts, as `check/3`
-    # answers `:skipped` then; an address with no entry is still `false`.
-    test "a cache that cannot answer keeps the exemption", %{opts: opts} do
+    # The guard reads `:unknown` as `check/3`'s `:skipped`, its answer while
+    # the verifier restarts; an address with no entry is `:not_silent`.
+    test "a cache that cannot answer is :unknown", %{opts: opts} do
       supervisor = KilnCMS.CrawlerVerification.Supervisor
       cache = CrawlerVerification.verified_cache_name()
       ip = v4()
@@ -2131,10 +2133,10 @@ defmodule KilnCMS.CrawlerVerificationTest do
       on_exit(fn -> Supervisor.restart_child(supervisor, cache) end)
 
       assert {:error, _} = Cachex.get(cache, ip)
-      assert CrawlerVerification.crawl_host_silent?(:yandex, ip, opts)
+      assert CrawlerVerification.crawl_host_silence(:yandex, ip, opts) == :unknown
 
       {:ok, _pid} = Supervisor.restart_child(supervisor, cache)
-      refute CrawlerVerification.crawl_host_silent?(:yandex, ip, opts)
+      assert CrawlerVerification.crawl_host_silence(:yandex, ip, opts) == :not_silent
     end
   end
 

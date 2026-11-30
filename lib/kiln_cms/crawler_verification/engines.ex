@@ -68,11 +68,14 @@ defmodule KilnCMS.CrawlerVerification.Engines do
 
   `crawl_host?/2` reads this table, and only one thing reads it: whether a
   forward query that went unanswered keeps the 404 guard's exemption
-  (`KilnCMS.CrawlerVerification.crawl_host_silent?/3`). Verification and the
+  (`KilnCMS.CrawlerVerification.crawl_host_silence/3`). Verification and the
   rate limiter still use the broad suffixes above. It is matched against
   host names a lookup has already fetched, so it adds no DNS query. A vendor
-  that renames its crawl hosts costs its crawlers only that exemption until
-  the table follows.
+  that renames its crawl hosts loses that exemption for them until the table
+  follows. While its zone does not answer, such a claim is then read like an
+  unanswered PTR query: it counts, and over IPv6 it marks the `/64`, so the
+  unproven claims of the other addresses there count too, until a verified
+  lookup clears the mark or it expires.
   """
 
   alias KilnCMS.BotClass
