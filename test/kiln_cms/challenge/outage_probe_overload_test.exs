@@ -6,14 +6,16 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
 
   As in `KilnCMS.Challenge.LocalOverloadTest`, the outbound slots and the task
   supervisor are the test's own, and a probe goes down the real pinned path
-  with no connection (`KilnCMS.Test.PinnedFetch`).
+  with no connection (`KilnCMS.Test.PinnedFetch`). A probe that may not get as
+  far as its test needs on a loaded machine is sent again if it didn't
+  (`PinnedFetch.reach!/3`), whatever it came to.
 
   `async: false`: the configuration, the outage window and the probe's clocks
   are node-wide.
   """
   use KilnCMS.DataCase, async: false
 
-  @moduletag timeout: 30_000
+  @moduletag timeout: 60_000
   @moduletag :capture_log
 
   import ExUnit.CaptureLog
@@ -117,31 +119,44 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
 
   # Runs `check` with every slot taken on the probe's first pass and `next.()`
   # after that (see `KilnCMS.Challenge.LocalOverloadTest`): set up again when
-  # the first pass took all the time a probe may wait.
-  defp after_a_wait(next, check, tries \\ 20)
+  # the first pass took all the time a probe may wait, or when `reached?`,
+  # which is given what the check came to once there was a second pass, says
+  # it didn't get further.
+  defp after_a_wait(next, check, reached? \\ fn _result -> true end) do
+    PinnedFetch.reach!("a second pass over the slots, and what follows it", &reset/0, fn ->
+      passes = :counters.new(1, [:atomics])
 
-  defp after_a_wait(_next, _check, 0), do: flunk("a probe never got to a second pass")
+      configure(
+        pool_slots: fn ->
+          :counters.add(passes, 1, 1)
+          if :counters.get(passes, 1) == 1, do: [], else: next.()
+        end
+      )
 
-  defp after_a_wait(next, check, tries) do
-    passes = :counters.new(1, [:atomics])
+      result = check.()
 
-    configure(
-      pool_slots: fn ->
-        :counters.add(passes, 1, 1)
-        if :counters.get(passes, 1) == 1, do: [], else: next.()
-      end
-    )
+      if :counters.get(passes, 1) > 1 and reached?.(result),
+        do: {:reached, result},
+        else: :not_reached
+    end)
+  end
 
-    result = check.()
-
-    if :counters.get(passes, 1) > 1 do
-      result
-    else
-      Challenge.clear_outage()
-      OutageProbe.reset()
-      flush()
-      after_a_wait(next, check, tries - 1)
+  # For a probe stopped at its deadline after a second pass, whose attempt is
+  # refused however far it got after that. It got there if the test was sent a
+  # `{tag, _}`.
+  defp stopped_after?(tag) do
+    fn result ->
+      assert result == {:refuse, :required}
+      PinnedFetch.sent?(&match?({^tag, _}, &1))
     end
+  end
+
+  # Each attempt has an address and a client address of its own, so there is
+  # no count of them to put back.
+  defp reset do
+    Challenge.clear_outage()
+    OutageProbe.reset()
+    flush()
   end
 
   defp flush do
@@ -213,7 +228,9 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
         end
       end
 
-      assert after_a_wait(blocked, fn -> attempt(:sign_in) end) == {:refuse, :required}
+      assert after_a_wait(blocked, fn -> attempt(:sign_in) end, stopped_after?(:blocked)) ==
+               {:refuse, :required}
+
       assert_received {:blocked, pid}
       refute Process.alive?(pid)
       assert_probed(:too_many_outbound_requests, false)
@@ -229,8 +246,11 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
       turnstile!(deadline: 2_000)
       slot = PinnedFetch.slot()
 
-      assert after_a_wait(fn -> [slot] end, fn -> attempt(:register) end) ==
-               {:refuse, :required}
+      assert after_a_wait(
+               fn -> [slot] end,
+               fn -> attempt(:register) end,
+               stopped_after?(:pinned_request)
+             ) == {:refuse, :required}
 
       assert_received {:pinned_request, ^slot}
       assert_probed(:too_many_outbound_requests, false)
@@ -315,6 +335,26 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
   # Looked up once, refused for want of a token, and no second probe.
   defp assert_skipped(action, reason) do
     assert attempt(action) == {:refuse, :required}
+    assert_used(action, reason)
+  end
+
+  # The same, for a probe with a short limit on its lookup or on all of it: it
+  # may be stopped before the lookup starts, or before it gets as far as
+  # `reached?` asks. `stopped: :lookup` is for one only its lookup's own limit
+  # can stop, which is refused even then.
+  defp assert_skipped_in_time(action, reason, reached?, opts \\ []) do
+    PinnedFetch.reach!("a lookup that started, and what follows it", &reset/0, fn ->
+      result = attempt(action)
+      started? = PinnedFetch.sent?(&match?({:lookup, _host}, &1))
+      if started? or opts[:stopped] == :lookup, do: assert(result == {:refuse, :required})
+
+      if started? and reached?.(), do: {:reached, result}, else: :not_reached
+    end)
+
+    assert_used(action, reason)
+  end
+
+  defp assert_used(action, reason) do
     assert_received {:lookup, "challenges.cloudflare.com"}
     assert_probed(reason, false)
     assert_received {:event, @decision_event, %{decision: :missing}}
@@ -345,21 +385,29 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
 
       test "whose lookup runs out of time: skipped, and used" do
         lookup(&stalled_lookup/1, dns_timeout_ms: 100)
-        assert_skipped(unquote(action), :lookup_unavailable)
+
+        assert_skipped_in_time(unquote(action), :lookup_unavailable, fn -> true end,
+          stopped: :lookup
+        )
+
         refute_received {:pinned_request, _slot}
       end
 
       test "stopped at its deadline during its lookup: skipped, and used" do
         turnstile!(deadline: 1_000)
         lookup(&stalled_lookup/1)
-        assert_skipped(unquote(action), :lookup_unavailable)
+        assert_skipped_in_time(unquote(action), :lookup_unavailable, fn -> true end)
         refute_received {:pinned_request, _slot}
       end
 
       test "stopped at its deadline after a slow lookup: skipped, and used" do
         turnstile!(deadline: 3_000)
         answer_with(&stalled/1, resolve: &slow_lookup/1)
-        assert_skipped(unquote(action), :lookup_unavailable)
+
+        assert_skipped_in_time(unquote(action), :lookup_unavailable, fn ->
+          PinnedFetch.sent?(&match?({:pinned_request, _slot}, &1))
+        end)
+
         assert_received {:pinned_request, _slot}
       end
 
@@ -367,7 +415,18 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
         turnstile!(deadline: 2_000)
         answer_with(&stalled/1)
 
-        assert attempt(unquote(action)) == :ok
+        # A lookup slowed by the machine would count against this.
+        result =
+          PinnedFetch.reach!("a request, after a quick lookup", &reset/0, fn ->
+            started = System.monotonic_time(:millisecond)
+            result = attempt(unquote(action))
+
+            if PinnedFetch.requested_within?(started, Challenge.slot_wait(2_000)),
+              do: {:reached, result},
+              else: :not_reached
+          end)
+
+        assert result == :ok
         assert_received {:pinned_request, _slot}
         assert_probed(:timeout, true)
         assert Challenge.outage?()
@@ -381,6 +440,80 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
         assert_probed(:http_status, true)
         assert Challenge.outage?()
       end
+    end
+  end
+
+  for action <- [:sign_in, :register] do
+    describe "a #{action} with no token, and a probe this node had no socket for" do
+      for reason <- [:emfile, :enfile, :system_limit, :enobufs, :enomem, :eaddrnotavail] do
+        test "#{inspect(reason)}: skipped, and used" do
+          failing(unquote(reason))
+          assert_skipped(unquote(action), :no_socket)
+          assert_received {:pinned_request, _slot}
+          refute_received {:pinned_request, _slot}
+          refute OutageProbe.answered_within?(@interval)
+        end
+      end
+    end
+
+    describe "a #{action} with no token, and a probe that fails any other way" do
+      for {reason, result} <- [
+            {:econnrefused, :transport},
+            {:closed, :transport},
+            {:timeout, :timeout},
+            {:enetunreach, :transport},
+            {:ehostunreach, :transport},
+            {:eacces, :transport},
+            {:eperm, :transport},
+            {{:tls_alert, {:unknown_ca, ~c"emfile"}}, :transport}
+          ] do
+        test "#{inspect(reason)}: opens the window" do
+          failing(unquote(Macro.escape(reason)))
+
+          assert attempt(unquote(action)) == :ok
+          assert_received {:pinned_request, _slot}
+          assert_probed(unquote(result), true)
+          assert Challenge.outage?()
+        end
+      end
+    end
+  end
+
+  defp failing(reason), do: answer_with(fn _request -> %Req.TransportError{reason: reason} end)
+
+  test "a probe with no socket is no answer of the provider's" do
+    failing(:emfile)
+    assert Challenge.probe_outage(Challenge.config()) == :skipped
+    assert_probed(:no_socket, false)
+    refute Challenge.outage?()
+  end
+
+  test "a real outage after a probe with no socket is seen at the next one" do
+    failing(:emfile)
+    assert_skipped(:sign_in, :no_socket)
+
+    failing(:econnrefused)
+    OutageProbe.rewind(@interval)
+
+    assert attempt(:sign_in) == :ok
+    assert_probed(:transport, true)
+    assert Challenge.outage?()
+  end
+
+  test "a token check with no socket is no answer, and holds no probe off" do
+    for action <- [:sign_in, :register] do
+      turnstile!([])
+      failing(:emfile)
+
+      assert attempt(action, "junk-token") == {:refuse, :unavailable}
+      refute OutageProbe.answered_within?(@interval)
+      refute Challenge.outage?()
+
+      # The provider really is down: the next attempt's probe is sent.
+      failing(:econnrefused)
+
+      assert attempt(action) == :ok
+      assert_probed(:transport, true)
     end
   end
 
