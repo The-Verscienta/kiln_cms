@@ -17,11 +17,19 @@ defmodule Kiln.Advisory.Walk do
   `KilnCMS.Blocks.Columns.child_blocks_flat/1`. Findings from a nested block are
   attributed to the index of its **top-level** ancestor, because that is the
   block the editor can actually scroll to.
+
+  Images are whatever `KilnCMS.CMS.ImageAltText.images/1` finds, so this walk
+  and the publish gate (`KilnCMS.CMS.Validations.MediaAltText`) judge the same
+  ones: an image block, each item of a gallery, and any plugin block with an
+  `alt` field. The walk does not know which are decorative, which is a library
+  lookup. It records each undescribed image's `media_id`, and
+  `Kiln.Advisory.Checks.ImageAlt` excuses the ones its caller looked up.
   """
 
   alias Kiln.Advisory.Body
   alias KilnCMS.Blocks.Columns
   alias KilnCMS.CMS.BlockText
+  alias KilnCMS.CMS.ImageAltText
   alias KilnCMS.CMS.TypedBlocks
 
   @doc """
@@ -59,6 +67,7 @@ defmodule Kiln.Advisory.Walk do
     # here to restore document order.
     paragraphs = Enum.reverse(walked.paragraphs)
     links = Enum.reverse(walked.links)
+    undescribed = Enum.reverse(walked.undescribed_images)
     words = String.split(text, ~r/\s+/u, trim: true)
     sentences = Body.sentences(text)
     folded = Body.fold(text)
@@ -75,7 +84,9 @@ defmodule Kiln.Advisory.Walk do
       sentence_word_counts: Enum.map(sentences, &Body.count_words/1),
       paragraph_word_counts: Enum.map(paragraphs, &Body.count_words/1),
       image_count: walked.image_count,
-      images_missing_alt: Enum.reverse(walked.images_missing_alt),
+      # One walk, so the two lists match entry for entry.
+      images_missing_alt: Enum.map(undescribed, & &1.index),
+      undescribed_images: undescribed,
       links: links,
       # Per block, never over the joined `text`: `BlockText.to_text/1` joins
       # blocks with a single SPACE, and a heading carries no terminal
@@ -170,7 +181,7 @@ defmodule Kiln.Advisory.Walk do
       paragraphs: [],
       links: [],
       image_count: 0,
-      images_missing_alt: [],
+      undescribed_images: [],
       empty_headings: []
     }
 
@@ -179,7 +190,11 @@ defmodule Kiln.Advisory.Walk do
   defp walk_top_level({block, index}, acc) do
     block
     |> flatten()
-    |> Enum.reduce(acc, &collect(&1, index, &2))
+    |> Enum.reduce(acc, fn block, acc ->
+      block
+      |> ImageAltText.images()
+      |> Enum.reduce(collect(block, index, acc), &add_image(&2, &1, index))
+    end)
   end
 
   defp flatten(%Columns{} = block) do
@@ -190,14 +205,6 @@ defmodule Kiln.Advisory.Walk do
 
   defp collect(%KilnCMS.Blocks.Heading{} = block, index, acc) do
     add_heading(acc, clamp_level(block.level), to_string(block.text || ""), index)
-  end
-
-  defp collect(%KilnCMS.Blocks.Image{} = block, index, acc) do
-    acc = %{acc | image_count: acc.image_count + 1}
-
-    if blank?(block.alt),
-      do: %{acc | images_missing_alt: [index | acc.images_missing_alt]},
-      else: acc
   end
 
   # `body` first, `legacy_html` only when it is empty — the precedence the
@@ -297,6 +304,19 @@ defmodule Kiln.Advisory.Walk do
     if blank?(text),
       do: acc,
       else: %{acc | paragraphs: [String.trim(text) | acc.paragraphs]}
+  end
+
+  defp add_image(acc, image, index) do
+    acc = %{acc | image_count: acc.image_count + 1}
+
+    if ImageAltText.missing?(image),
+      do: %{
+        acc
+        | undescribed_images: [
+            %{index: index, media_id: image.media_id} | acc.undescribed_images
+          ]
+      },
+      else: acc
   end
 
   defp add_link(acc, link), do: %{acc | links: [link | acc.links]}

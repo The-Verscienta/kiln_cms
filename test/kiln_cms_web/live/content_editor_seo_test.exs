@@ -742,4 +742,150 @@ defmodule KilnCMSWeb.ContentEditorSeoTest do
       assert Ash.get!(KilnCMS.CMS.Page, page.id, actor: editor).seo_title == "x"
     end
   end
+
+  # The panel and the opt-in publish gate (`Validations.MediaAltText`) judge
+  # the same images: gallery items count, and one marked decorative in the
+  # media library is excused.
+  describe "missing alt text, as the publish gate judges it" do
+    alias KilnCMSWeb.ContentEditor.Preview
+
+    defp picture(media, alt \\ ""),
+      do: %{"_type" => "image", "url" => media.url, "media_id" => media.id, "alt" => alt}
+
+    defp photos(media),
+      do: %{
+        "_type" => "gallery",
+        "images" => Enum.map(media, &%{"url" => &1.url, "media_id" => &1.id, "alt" => ""})
+      }
+
+    defp in_column(block), do: %{"_type" => "columns", "columns" => [%{"blocks" => [block]}]}
+
+    defp open_with(conn, blocks) do
+      editor = authed_user(:editor)
+      slug = "alt-panel-#{System.unique_integer([:positive])}"
+      page = CMS.create_page!(%{title: "Alt", slug: slug, blocks: blocks}, actor: editor)
+      {lv, _html} = open_editor(conn, editor, page)
+      lv
+    end
+
+    defp socket(lv), do: :sys.get_state(lv.pid).socket
+
+    # `{count, indexes}` from the missing-alt finding, the same in both panels.
+    defp missing_alt(%Phoenix.LiveView.Socket{assigns: assigns}) do
+      [a11y, seo] =
+        for report <- [assigns.a11y_report, assigns.seo_report] do
+          case Enum.find(report.findings, &(&1.code == :images_missing_alt)) do
+            nil -> nil
+            finding -> {finding.args.count, finding.args.indexes}
+          end
+        end
+
+      assert a11y == seo
+      a11y
+    end
+
+    test "reports gallery images, in columns too", %{conn: conn} do
+      gallery = photos([media(), media()])
+      lv = open_with(conn, [gallery, in_column(gallery)])
+
+      assert missing_alt(socket(lv)) == {4, [0, 1]}
+      assert render(lv) =~ "4 images have no alt text"
+    end
+
+    test "excuses a decorative image wherever it sits", %{conn: conn} do
+      divider = media(%{decorative: true})
+
+      lv =
+        open_with(conn, [
+          picture(divider),
+          photos([divider]),
+          in_column(picture(divider)),
+          in_column(photos([divider]))
+        ])
+
+      assert missing_alt(socket(lv)) == nil
+      refute render(lv) =~ "no alt text"
+    end
+
+    test "still reports the images beside a decorative one", %{conn: conn} do
+      divider = media(%{decorative: true})
+
+      pasted = %{"_type" => "image", "url" => "/pasted.png", "alt" => ""}
+      junk = Map.put(pasted, "media_id", "not-a-uuid")
+      lv = open_with(conn, [photos([divider, media()]), picture(media()), pasted, junk])
+
+      assert missing_alt(socket(lv)) == {4, [0, 1, 2, 3]}
+    end
+
+    test "another site's decorative item excuses nothing", %{conn: conn} do
+      other_org =
+        Ash.Seed.seed!(KilnCMS.Accounts.Organization, %{
+          name: "Other",
+          slug: "alt-other-#{System.unique_integer([:positive])}",
+          status: :active
+        })
+
+      foreign = media(%{decorative: true, org_id: other_org.id})
+      lv = open_with(conn, [picture(foreign), photos([foreign])])
+
+      assert missing_alt(socket(lv)) == {2, [0, 1]}
+    end
+
+    test "reads the library only when the set of undescribed media changes", %{conn: conn} do
+      divider = media(%{decorative: true})
+      heading = %{"_type" => "heading", "level" => 2, "text" => "Before"}
+      socket = conn |> open_with([heading, picture(divider)]) |> socket()
+      assert missing_alt(socket) == nil
+
+      test = self()
+      handler = "alt-panel-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler,
+        [:kiln_cms, :repo, :query],
+        fn _event, _measurements, %{source: source}, _config ->
+          if self() == test and source == "media_items", do: send(test, :media_read)
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      # The body digest is cleared so the walk runs again, as it does when the
+      # author edits a paragraph.
+      socket =
+        socket |> Phoenix.Component.assign(:seo_body_digest, nil) |> Preview.refresh_preview()
+
+      assert missing_alt(socket) == nil
+      refute_received :media_read
+
+      socket
+      |> Phoenix.Component.assign(seo_body_digest: nil, decorative_media: nil)
+      |> Preview.refresh_preview()
+
+      assert_received :media_read
+    end
+
+    # A gated item is hidden from an anonymous reader, so the read is refused
+    # rather than answered with a shorter list.
+    test "a refused read excuses nothing, and is tried again", %{conn: conn} do
+      divider = media(%{decorative: true, audience: :member})
+      socket = conn |> open_with([picture(divider)]) |> socket()
+      assert missing_alt(socket) == nil
+
+      again = fn socket, actor ->
+        socket
+        |> Phoenix.Component.assign(seo_body_digest: nil, current_user: actor)
+        |> Preview.refresh_preview()
+      end
+
+      refused =
+        socket |> Phoenix.Component.assign(:decorative_media, nil) |> again.(nil)
+
+      assert missing_alt(refused) == {1, [0]}
+
+      # Not memoized: the next body change reads again.
+      assert refused |> again.(socket.assigns.current_user) |> missing_alt() == nil
+    end
+  end
 end

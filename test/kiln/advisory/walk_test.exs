@@ -168,6 +168,41 @@ defmodule Kiln.Advisory.WalkTest do
       assert stats.image_count == 3
       assert stats.images_missing_alt == [2, 3]
     end
+
+    test "gallery images count one by one, by the gallery's own index" do
+      blocks = [
+        %{"_type" => "heading", "text" => "Photos", "level" => 2},
+        %{
+          "_type" => "gallery",
+          "images" => [
+            %{"url" => "/a.jpg", "alt" => "Described"},
+            %{"url" => "/b.jpg", "alt" => "  ", "media_id" => "b-id"},
+            %{"url" => "/c.jpg"}
+          ]
+        }
+      ]
+
+      stats = Walk.compute(blocks)
+
+      assert stats.image_count == 3
+      assert stats.images_missing_alt == [1, 1]
+    end
+
+    test "each undescribed image carries its media id, nil when it has none" do
+      blocks = [
+        %{"_type" => "image", "url" => "/a.jpg", "alt" => "Described", "media_id" => "a-id"},
+        %{"_type" => "image", "url" => "/b.jpg", "media_id" => "b-id"},
+        %{"_type" => "image", "url" => "/c.jpg", "media_id" => ""},
+        %{"_type" => "gallery", "images" => [%{"media_id" => "d-id"}, %{"url" => "/e.jpg"}]}
+      ]
+
+      assert Walk.compute(blocks).undescribed_images == [
+               %{index: 1, media_id: "b-id"},
+               %{index: 2, media_id: nil},
+               %{index: 3, media_id: "d-id"},
+               %{index: 3, media_id: nil}
+             ]
+    end
   end
 
   describe "nested columns" do
@@ -191,6 +226,21 @@ defmodule Kiln.Advisory.WalkTest do
       # Attributed to the columns block's own slot, which is what the editor
       # can actually scroll to.
       assert stats.images_missing_alt == [1]
+    end
+
+    test "a gallery in a column, at any depth, reports against the top-level index" do
+      gallery = %{"_type" => "gallery", "images" => [%{"url" => "/g.jpg", "media_id" => "g"}]}
+      columns = &%{"_type" => "columns", "columns" => [%{"blocks" => &1}]}
+
+      stats = Walk.compute([para("filler"), columns.([gallery]), columns.([columns.([gallery])])])
+
+      assert stats.image_count == 2
+      assert stats.images_missing_alt == [1, 2]
+
+      assert stats.undescribed_images == [
+               %{index: 1, media_id: "g"},
+               %{index: 2, media_id: "g"}
+             ]
     end
   end
 

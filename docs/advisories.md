@@ -212,8 +212,8 @@ def check(context) do
 end
 ```
 
-**A check reading a fact must handle its absence, and `:n_a` is the honest
-answer.** Reporting a pass would claim a verdict nobody computed — a document
+**A check reading a fact must handle its absence, and `:n_a` is almost always
+the honest answer** ([the exception](#decorative-images-the-fact-that-only-excuses)). Reporting a pass would claim a verdict nobody computed — a document
 whose links were never checked is not a document whose links are fine.
 
 The content editor recomputes `:link_targets` only when the *set of linked
@@ -228,6 +228,49 @@ with **Hide from search engines** on that a menu links to gets a `:warning`,
 `noindex_nav_linked`, because hiding a page the menu advertises is usually a
 flag left on by mistake. A draft, or a caller that passed no `:nav_linked?`,
 is `:n_a`, and `nofollow` alone never fires.
+
+### Decorative images: the fact that only excuses
+
+`Kiln.Advisory.Checks.ImageAlt` reports every image with blank alt text: an
+image block, each item of a gallery, and any plugin block with an `alt` field,
+in columns and inlined fragments too. Each counts as one image. The finding
+names each top-level block once, however many of its images need a
+description.
+
+A blank alt is correct on a **decorative** image. That is set on the item in
+the media library, so finding out is a query, and the editor passes the answer
+as `:decorative_media_ids`: a `MapSet` of the ids of this site's library items
+marked decorative. An image whose `media_id` is in it is not reported. Another
+site's item, a trashed one, an image with no `media_id` and one whose
+`media_id` names nothing are all reported when their alt is blank.
+
+```elixir
+{:ok, decorative} =
+  body.undescribed_images
+  |> Enum.map(& &1.media_id)
+  |> KilnCMS.CMS.ImageAltText.decorative_media_ids(org_id, actor)
+
+Analyzer.analyze(fields, body, facts: %{decorative_media_ids: decorative})
+```
+
+**Without the fact, nothing is excused and every blank alt is reported.** This
+is the one fact whose absence is not `:n_a`. The blank alt is in the body,
+where the check sees it for itself, and the fact can only excuse it. `:n_a`
+would also hide images with no library item behind them, which no lookup could
+excuse.
+
+A lookup that fails or is refused returns `{:error, error}`, never a shorter
+set. The editor then leaves the fact out, so a failed read is never taken as
+proof that an image is decorative, and tries again at the next body change. A
+successful answer is kept until the set of media ids on undescribed images
+changes, so a keystroke never costs a query. An item marked decorative while
+the editor is open is picked up then, or when the editor is next opened.
+
+The opt-in publish gate, `KilnCMS.CMS.Validations.MediaAltText`, uses the same
+`KilnCMS.CMS.ImageAltText` functions, so the two agree about a document's own
+images and which are decorative. They differ in three ways: the gate reads as
+the system actor, it refuses the publish when the lookup is refused, and it
+does not look inside fragments, whose images belong to another document.
 
 ## Broken internal links (#474)
 
@@ -286,7 +329,7 @@ anything is published.
 
 | Check | Finding | Severity |
 |---|---|---|
-| `Checks.ImageAlt` | image with no alt text | error |
+| `Checks.ImageAlt` | image with no alt text, gallery images included, unless marked decorative | error |
 | `Checks.Headings` | no headings / skipped level / empty heading | warning |
 | `Checks.LinkText` | empty link text | error |
 | `Checks.LinkText` | uninformative ("click here") / bare URL as label | warning |
@@ -340,7 +383,10 @@ Two design notes worth knowing before changing them:
   it pass.
 
 The hard enforcement of alt text at publish time is separate and opt-in —
-`KilnCMS.CMS.Validations.MediaAltText` (#403). This layer never blocks a save.
+`KilnCMS.CMS.Validations.MediaAltText` (#403). It judges the same images by
+the same rules
+([how they compare](#decorative-images-the-fact-that-only-excuses)). This
+layer never blocks a save.
 
 ## Where things live
 
@@ -353,6 +399,7 @@ The hard enforcement of alt text at publish time is separate and opt-in —
 | `Kiln.Advisory.Report` | findings + tally + grade, shared by every panel |
 | `Kiln.Advisory.Checks.*` | feature-neutral checks (headings, image alt, internal links, link text, all caps) |
 | `KilnCMS.Compliance.Checks.*` | claim and disclaimer checks ([compliance.md](compliance.md)) |
+| `KilnCMS.CMS.ImageAltText` | the images a block shows and which are decorative, shared with the publish gate |
 | `KilnCMS.Links.Internal` | resolves a same-origin path the way delivery would |
 | `KilnCMS.Seo.Checks.*` | search-specific checks (meta, keyphrase, readability) |
 | `KilnCMS.Seo.Analyzer` | builds the context and runs the registry |
