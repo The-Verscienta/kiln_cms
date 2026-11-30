@@ -88,6 +88,19 @@ defmodule KilnCMSWeb.AccessibilityComponents do
     )
   end
 
+  # ── Video ─────────────────────────────────────────────────────────────────
+
+  # Names the two cases Kiln can't see, so an author whose video is fine
+  # knows the warning doesn't apply.
+  def finding_message(%{code: :videos_missing_captions, args: a}, _pinned?) do
+    ngettext(
+      "1 video has no captions — deaf and hard-of-hearing readers may miss what it says. It needs none if it has no sound, or if the page has a transcript.",
+      "%{count} videos have no captions — deaf and hard-of-hearing readers may miss what they say. A video needs none if it has no sound, or if the page has its transcript.",
+      a.count,
+      count: a.count
+    )
+  end
+
   # ── Links ─────────────────────────────────────────────────────────────────
 
   def finding_message(%{code: :link_text_empty, args: a}, _pinned?) do

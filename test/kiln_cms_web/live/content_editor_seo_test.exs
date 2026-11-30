@@ -545,6 +545,43 @@ defmodule KilnCMSWeb.ContentEditorSeoTest do
       assert html =~ ~s(data-block-type="image")
     end
 
+    # Accessibility only, so one row. The inputs and the button asserted here
+    # are what `captionsButtons` in assets/js/advisory_jump.js looks for.
+    test "a missing-captions finding locates the video's captions button", %{conn: conn} do
+      editor = authed_user(:editor)
+
+      page =
+        CMS.create_page!(
+          %{
+            title: "Film",
+            slug: "jump-captions",
+            blocks:
+              prose_blocks() ++
+                [%{"_type" => "video", "url" => "https://example.com/firing.mp4"}]
+          },
+          actor: editor
+        )
+
+      {_lv, html} = open_editor(conn, editor, page)
+      document = Floki.parse_document!(html)
+
+      assert [row] =
+               Floki.find(
+                 document,
+                 ~s(button[data-advisory-jump][data-jump-code="videos_missing_captions"])
+               )
+
+      assert Floki.attribute(row, "data-jump-blocks") == ["2"]
+      assert Floki.text(row) =~ "1 video has no captions"
+
+      assert [_button] =
+               Floki.find(
+                 document,
+                 ~s(input[type="hidden"][name$="[captions_media_id]"] ~ div ) <>
+                   ~s(button[phx-click="open_av_picker"][phx-value-field="captions"])
+               )
+    end
+
     # A fragment expands to 0..N blocks for the analysis, but the editor shows
     # it as ONE card — so findings must carry the form index, not the position
     # in the expanded list, or everything below a fragment jumps to the wrong

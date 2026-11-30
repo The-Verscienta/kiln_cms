@@ -107,6 +107,16 @@ carries the reasoning.
 
 ## Added
 
+<a id="rankscore-import"></a>
+
+- **RankScore articles can be imported as posts.** `projects/rankscore` is a second in-tree overlay, dormant like `projects/example`. RankScore's API is read-only and documents no webhooks, so an activated site polls it (every 15 minutes by default) and creates a post for each new article, with its slug, SEO description, keywords and hero image.
+  - **Drafts by default.** `RANKSCORE_PUBLISH=true` publishes through the normal `:publish` action as a service account, so its permissions and the site's publish checks apply. A refused publish leaves a draft, with the reason recorded.
+  - **Each article is imported once.** The post and the record of it are saved in one transaction with the record locked, and the record doesn't depend on the post, so renaming, trashing or purging a post doesn't import its article again.
+  - **Articles that existed before the first sync are skipped** unless `RANKSCORE_IMPORT_EXISTING=true`.
+  - **An overlay, not a Mix dependency,** because it owns two tables, `rankscore_feeds` and `rankscore_articles`. Their migration is in `projects/rankscore/priv/`; a core build gets neither table. The staging scrub empties both.
+  - CI runs the tests in `test/rankscore/`. Those that need the tables are in `projects/rankscore/test/`, and CI doesn't run them.
+  - Setup is in `projects/rankscore/README.md`.
+
 <a id="challenge-dev-test-keys"></a>
 
 - **Cloudflare's Turnstile test keys pass on a development machine (#2499).** Cloudflare's test answers report the hostname `example.com` and no action, so Kiln refused every one of them and a check could not be seen passing without a real widget on a staging host. `config/dev.exs` now sets `config :kiln_cms, KilnCMS.Challenge, test_keys: true`, and with `CHALLENGE_PROVIDER=turnstile`, `CHALLENGE_SITE_KEY=1x00000000000000000000AA` and `CHALLENGE_SECRET_KEY=1x0000000000000000000000000000000AA` a check passes on sign-in, registration and forms. The guide is [Trying it on a development machine](../human-verification.md#trying-it-on-a-development-machine).
@@ -244,6 +254,15 @@ carries the reasoning.
   - **Security posture: Backups before risky operations** (`core.pre_operation_backups`, installation-wide). OK while the backup is on and no override is set, Review while `BACKUP_BEFORE_ALLOW_FAILURE` names any operation, Not applicable when `BACKUP_ENABLED=false` or `BACKUP_BEFORE_MIGRATE=false` ([details](../security-posture.md#pre-operation-backups)). It is in the posture JSON (`/api/security/posture`) with the other installation checks.
   - **For developers.** New `KilnCMS.Backups.Before` (the operations, their settings and `before/2`'s skipped, overridden and failed answers) and `KilnCMS.Backups.Before.Migrate`. `KilnCMS.Release.migrate/1` takes test seams only; `bin/migrate` still calls it with none. `KilnCMS.Backups.Command.cmd/4` and `output/4` take a `:timeout`, and `KilnCMS.Backups.Manifest` an optional `database` (`name`, `postmaster_start`, `system_identifier`), which other writers omit. New `KilnCMS.Backups.repo_database_url/0` and `backup_database_url/0`. Not exposed over JSON:API, GraphQL or MCP.
   - **Upgrade.** See the [upgrade note](#pre-migrate-backup-upgrade).
+
+<a id="video-captions-advisory"></a>
+
+- **The Accessibility panel warns about videos with no captions.** The Video block renders a `<track>` when a captions file is chosen, but no advisory said when one was missing. The block's own hint covers only library videos, not ones added by URL. The new `Kiln.Advisory.Checks.VideoCaptions` reports both, columns and inlined fragments included, against the top-level block. The guide is [What `VideoCaptions` can and cannot see](../advisories.md#what-videocaptions-can-and-cannot-see).
+  - **A warning, never an error.** A video with no sound needs no captions, and the page may have a transcript. Kiln can see neither, so the message names both. Like every advisory, it never blocks a save. It counts toward the Accessibility panel's grade like any other warning: a page that was **Good** becomes **Needs work**, and a third warning makes it **Poor**. The SEO panel is unaffected.
+  - **What counts.** A video is judged only when it has a source it would render, so an empty placeholder or a refused URL is skipped. Only a chosen captions file counts as a track. Audio blocks and third-party embeds are not checked, because no field says whether either has a transcript or captions.
+  - **Click to locate** focuses **Add captions** on each video it names. In a columns block, whose nested editor has no captions picker, the columns block is highlighted.
+  - **For plugin authors.** `Kiln.Advisory.Body` gains `video_count` and `videos_missing_captions`, both with defaults. A plugin reading them needs the next `kiln_plugin` minor, 1.7.
+  - **For developers.** New `KilnCMS.Blocks.Video.source?/1` and `captions?/1`, the same rules the block renders by. No migration and no setting.
 
 ## Changed
 

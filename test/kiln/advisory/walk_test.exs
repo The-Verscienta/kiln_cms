@@ -205,6 +205,39 @@ defmodule Kiln.Advisory.WalkTest do
     end
   end
 
+  describe "videos" do
+    test "counts those with a source, and names those with no captions track" do
+      blocks = [
+        %{"_type" => "video"},
+        %{"_type" => "video", "media_id" => "a"},
+        %{"_type" => "video", "media_id" => "b", "captions_media_id" => "vtt"},
+        %{
+          "_type" => "columns",
+          "columns" => [
+            %{"blocks" => [%{"_type" => "video", "url" => "https://example.com/a.mp4"}]},
+            %{"blocks" => [%{"_type" => "video", "media_id" => "c"}]}
+          ]
+        }
+      ]
+
+      stats = Walk.compute(blocks)
+
+      assert stats.video_count == 4
+      # One entry per video, each against its top-level block.
+      assert stats.videos_missing_captions == [1, 3, 3]
+    end
+
+    test "from_indexed/1 reports against the index the block carries" do
+      [inlined, own] =
+        TypedBlocks.to_typed([
+          %{"_type" => "video", "media_id" => "a"},
+          %{"_type" => "video", "media_id" => "b"}
+        ])
+
+      assert Walk.from_indexed([{inlined, 2}, {own, 5}]).videos_missing_captions == [2, 5]
+    end
+  end
+
   describe "nested columns" do
     test "children contribute headings and images, attributed to the top-level index" do
       blocks = [

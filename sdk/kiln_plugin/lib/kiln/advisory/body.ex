@@ -1,8 +1,8 @@
 defmodule Kiln.Advisory.Body do
   @moduledoc """
   The facts an advisory check judges a body by: word count, headings, first
-  paragraph, images missing alt text, links. A check reads them from
-  `context.body` (`Kiln.Advisory.Context`).
+  paragraph, images missing alt text, videos missing captions, links. A check
+  reads them from `context.body` (`Kiln.Advisory.Context`).
 
   Advisory checks are cheap — they compare a handful of short strings — but
   these facts mean touching every block. Keeping them apart from the checks
@@ -58,6 +58,12 @@ defmodule Kiln.Advisory.Body do
   block with several undescribed images appears several times. It includes
   decorative images. `undescribed_images` is the same list with each image's
   `media_id`, entry for entry.
+
+  `video_count` counts the video blocks that have a source to play, and
+  `videos_missing_captions` holds the top-level block index of each one with
+  no captions track, one entry per video, so an index repeats when a columns
+  block holds several. Both were added in `kiln_plugin` 1.7
+  (`{:kiln_plugin, "~> 1.7"}`).
   """
   @type t :: %__MODULE__{
           text: String.t(),
@@ -73,6 +79,8 @@ defmodule Kiln.Advisory.Body do
           image_count: non_neg_integer(),
           images_missing_alt: [non_neg_integer()],
           undescribed_images: [undescribed_image()],
+          video_count: non_neg_integer(),
+          videos_missing_captions: [non_neg_integer()],
           internal_link_paths: [String.t()],
           links: [link()],
           empty_headings: [non_neg_integer()],
@@ -92,6 +100,8 @@ defmodule Kiln.Advisory.Body do
             image_count: 0,
             images_missing_alt: [],
             undescribed_images: [],
+            video_count: 0,
+            videos_missing_captions: [],
             internal_link_paths: [],
             links: [],
             empty_headings: [],

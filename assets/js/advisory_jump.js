@@ -91,6 +91,8 @@ function withinBlock(block, d) {
       const empty = alts.filter(input => !input.value.trim())
       return empty.length ? empty : alts
     }
+    case "videos_missing_captions":
+      return captionsButtons(block)
     case "headings_empty":
       return pm ? all(pm, HEADINGS).filter(blank) : headingInputs(block)
     case "heading_levels_skipped":
@@ -282,6 +284,18 @@ function fieldInput(field) {
 
 function headingInputs(root) {
   return all(root, '[data-block-type="heading"] :is(input,textarea)[name$="[text]"]')
+}
+
+// "Add captions" on each video with a source and no track. The editor keeps
+// the picked ids in hidden inputs beside its buttons. A video nested in a
+// columns block has no captions picker, so there the block alone pulses.
+function captionsButtons(block) {
+  return all(block, 'input[name$="[captions_media_id]"]').flatMap(input => {
+    const editor = input.parentElement
+    const filled = field => all(editor, `input[name$="[${field}]"]`).some(el => el.value.trim() !== "")
+    if (filled("captions_media_id") || !(filled("media_id") || filled("url"))) return []
+    return all(editor, 'button[phx-click="open_av_picker"][phx-value-field="captions"]')
+  })
 }
 
 function paragraphs(canvas) {

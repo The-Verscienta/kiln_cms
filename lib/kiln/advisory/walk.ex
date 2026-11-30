@@ -87,6 +87,8 @@ defmodule Kiln.Advisory.Walk do
       # One walk, so the two lists match entry for entry.
       images_missing_alt: Enum.map(undescribed, & &1.index),
       undescribed_images: undescribed,
+      video_count: walked.video_count,
+      videos_missing_captions: Enum.reverse(walked.videos_missing_captions),
       links: links,
       # Per block, never over the joined `text`: `BlockText.to_text/1` joins
       # blocks with a single SPACE, and a heading carries no terminal
@@ -182,6 +184,8 @@ defmodule Kiln.Advisory.Walk do
       links: [],
       image_count: 0,
       undescribed_images: [],
+      video_count: 0,
+      videos_missing_captions: [],
       empty_headings: []
     }
 
@@ -216,6 +220,25 @@ defmodule Kiln.Advisory.Walk do
     case List.wrap(block.body) do
       [] -> collect_html_headings(block.legacy_html, index, acc)
       body -> Enum.reduce(body, acc, &collect_pt(&1, index, &2))
+    end
+  end
+
+  # A video with nothing to play is a placeholder the author hasn't filled in
+  # yet, so it isn't counted. `Video` decides, so this matches what renders.
+  defp collect(%KilnCMS.Blocks.Video{} = block, index, acc) do
+    cond do
+      not KilnCMS.Blocks.Video.source?(block) ->
+        acc
+
+      KilnCMS.Blocks.Video.captions?(block) ->
+        %{acc | video_count: acc.video_count + 1}
+
+      true ->
+        %{
+          acc
+          | video_count: acc.video_count + 1,
+            videos_missing_captions: [index | acc.videos_missing_captions]
+        }
     end
   end
 
@@ -324,6 +347,5 @@ defmodule Kiln.Advisory.Walk do
   defp clamp_level(level) when level in 1..6, do: level
   defp clamp_level(_level), do: 2
 
-  defp blank?(nil), do: true
-  defp blank?(value), do: String.trim(to_string(value)) == ""
+  defp blank?(text), do: String.trim(text) == ""
 end

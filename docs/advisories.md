@@ -330,6 +330,7 @@ anything is published.
 | Check | Finding | Severity |
 |---|---|---|
 | `Checks.ImageAlt` | image with no alt text, gallery images included, unless marked decorative | error |
+| `Checks.VideoCaptions` | video with a source and no captions track (accessibility panel only) | warning |
 | `Checks.Headings` | no headings / skipped level / empty heading | warning |
 | `Checks.LinkText` | empty link text | error |
 | `Checks.LinkText` | uninformative ("click here") / bare URL as label | warning |
@@ -370,6 +371,21 @@ Passive voice is also not categorically bad writing — "the vaccine was approve
 in March" has no useful active form — which is the other reason it never rises
 above `:info`.
 
+### What `VideoCaptions` can and cannot see
+
+It looks at the **Video** block only, columns included, and skips one with no
+source: an empty placeholder, or a URL the block refuses to render. A video
+passes when a captions track is chosen for it. The **Caption** line under the
+player is not a track, and neither is a captions label or language on its own.
+
+It is a warning because Kiln can't hear the video or tell whether the page has
+a transcript. A silent video needs no captions, and the message says so. Audio
+blocks and third-party embeds are not checked: no field says whether either
+has a transcript or captions.
+
+Clicking the finding goes to the video's **Add captions** button. In a columns
+block it goes to the columns block, whose nested editor has no captions picker.
+
 Two design notes worth knowing before changing them:
 
 * **`LinkText` matches whole text, never substrings.** "learn more" is a bad
@@ -394,10 +410,10 @@ layer never blocks a save.
 |---|---|
 | `Kiln.Advisory` | the behaviour, `finding/4`, `lensed/2` |
 | `Kiln.Advisory.Context` | fields + body facts, feature-neutral |
-| `Kiln.Advisory.Body` | the block-tree walk (headings, images, sentences, link text) |
+| `Kiln.Advisory.Body` | the block-tree walk (headings, images, videos, sentences, link text) |
 | `Kiln.Advisory.Registry` | discovery, execution, containment, tally, `by_lens/2` |
 | `Kiln.Advisory.Report` | findings + tally + grade, shared by every panel |
-| `Kiln.Advisory.Checks.*` | feature-neutral checks (headings, image alt, internal links, link text, all caps) |
+| `Kiln.Advisory.Checks.*` | feature-neutral checks (headings, image alt, video captions, internal links, link text, all caps) |
 | `KilnCMS.Compliance.Checks.*` | claim and disclaimer checks ([compliance.md](compliance.md)) |
 | `KilnCMS.CMS.ImageAltText` | the images a block shows and which are decorative, shared with the publish gate |
 | `KilnCMS.Links.Internal` | resolves a same-origin path the way delivery would |
