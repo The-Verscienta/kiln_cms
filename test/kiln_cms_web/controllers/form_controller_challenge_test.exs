@@ -8,6 +8,7 @@ defmodule KilnCMSWeb.FormControllerChallengeTest do
   and an OS variable, both node-wide.
   """
   use KilnCMSWeb.ConnCase, async: false
+  use Oban.Testing, repo: KilnCMS.Repo
 
   @moduletag :capture_log
 
@@ -148,6 +149,36 @@ defmodule KilnCMSWeb.FormControllerChallengeTest do
       assert html_response(conn, 200) =~ "Merci!"
       refute_received {:challenge_verify, _, _}
       assert submissions(form) == []
+    end
+  end
+
+  # The task supervisor is a name nothing is started under; the node's own is
+  # left alone.
+  describe "a submission whose check this node cannot run" do
+    setup do
+      enable!(task_supervisor: __MODULE__.NotRunning)
+      :ok
+    end
+
+    test "from a browser is thanked, and held without a notification",
+         %{conn: conn} do
+      form = FormFixtures.form!(%{challenge: :always, notify_email: "owner@example.com"})
+      conn = post_form(conn, form, %{"email" => "a@b.co", "_kiln_challenge" => "pass"})
+
+      assert html_response(conn, 200) =~ "Merci!"
+      assert [%{challenge: :unavailable, status: :spam}] = submissions(form)
+      refute_received {:challenge_verify, _, _}
+      refute_enqueued(worker: KilnCMS.Forms.NotificationWorker)
+    end
+
+    test "as JSON is held", %{conn: conn, form: form} do
+      body =
+        conn
+        |> post_json(form, %{"email" => "a@b.co", "_kiln_challenge" => "pass"})
+        |> json_response(200)
+
+      assert body == %{"ok" => true, "message" => "Merci!", "challenge" => "held"}
+      assert [%{challenge: :unavailable, status: :spam}] = submissions(form)
     end
   end
 
