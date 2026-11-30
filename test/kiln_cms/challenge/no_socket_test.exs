@@ -35,7 +35,9 @@ defmodule KilnCMS.Challenge.NoSocketTest do
   @no_socket {:error, {:overloaded, :no_socket}}
 
   # What this node answers when it has nothing left, and what it doesn't.
+  # `gen_tcp`'s `socket` backend can give each one as `{:shutdown, reason}`.
   @local [:emfile, :enfile, :system_limit, :enobufs, :enomem, :eaddrnotavail]
+  @local_shutdown Enum.map(@local, &{:shutdown, &1})
   @not_local [
     :econnrefused,
     :closed,
@@ -46,6 +48,9 @@ defmodule KilnCMS.Challenge.NoSocketTest do
     :ehostunreach,
     :eacces,
     :eperm,
+    {:shutdown, :econnrefused},
+    {:shutdown, :closed},
+    {:shutdown, {:shutdown, :emfile}},
     {:tls_alert, {:handshake_failure, ~c"emfile"}}
   ]
 
@@ -270,7 +275,7 @@ defmodule KilnCMS.Challenge.NoSocketTest do
 
   defp window_end, do: :persistent_term.get({Challenge, :outage_until})
 
-  for reason <- @local do
+  for reason <- @local ++ @local_shutdown do
     describe "a request that fails with #{inspect(reason)}" do
       setup do
         failing(unquote(reason))

@@ -357,9 +357,11 @@ defmodule KilnCMS.SafeFetch do
   # answers when it has no descriptor, port, address or memory left. An error
   # in opening a connection reaches here in this one struct, with the reason as
   # `gen_tcp` gave it: Mint, Finch and Req each put it in their own, unchanged.
-  # OTP's `socket` backend can put one in a tuple, which isn't read here.
+  # OTP's `socket` backend gives `{:shutdown, reason}` when it can't open a
+  # socket (`gen_tcp_socket`, checked in OTP's source).
   @no_socket [:emfile, :enfile, :system_limit, :enobufs, :enomem, :eaddrnotavail]
 
+  defp no_socket?(%Req.TransportError{reason: {:shutdown, reason}}), do: reason in @no_socket
   defp no_socket?(%Req.TransportError{reason: reason}), do: reason in @no_socket
   defp no_socket?(_error), do: false
 
