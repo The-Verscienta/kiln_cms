@@ -357,6 +357,14 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="legacy-html-headings"></a>
+
+- **The advisory panels see headings inside a rich text block stored as HTML.** A rich text block normally keeps its prose as Portable Text in `body`; one whose markup Portable Text cannot hold, or that has not been converted, keeps it in `legacy_html` and renders from there. `Kiln.Advisory.Walk` took its word count from both but its headings only from `body`, so a page of 300 words or more with all its headings in such a block was told "No headings — there's no outline to navigate by".
+  - **What happens now.** When `body` is empty, the walk collects every `h1`–`h6` in `legacy_html`, in document order, against the block's own card, including in columns and inlined fragments. They are read from the HTML itself, not from a conversion to Portable Text, which would lose a heading inside a list item or quote. Headings in `body` were already counted.
+  - **New findings are possible.** The other heading checks read the same list, so such a page can now report a skipped level, an empty heading or a renamed anchor. The keyphrase check looks in these headings, and AI SEO suggestions, where switched on, are given them in the headings list; their text was already part of the body text sent.
+  - **Unchanged.** When `body` holds the prose, a leftover `legacy_html` is ignored, as it is when the block renders. Paragraph and link checks still read only `body`.
+  - **No migration; rolling the pin back is safe.**
+
 <a id="postgres-client-18"></a>
 
 - **The image's `pg_dump` is now 18, so in-app backups work on Postgres 18 servers (#3529).** The runtime image installed `postgresql-client-17`, and `pg_dump` refuses to dump a server newer than itself ("aborting because of server version mismatch"). The documented Railway recipe runs Railway's pgvector template, which is Postgres 18, so **Backup now**, schedules and downloads failed there.
