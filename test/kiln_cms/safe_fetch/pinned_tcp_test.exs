@@ -155,7 +155,15 @@ defmodule KilnCMS.SafeFetch.PinnedTCPTest do
 
       assert {:ok, %Req.Response{status: 200, body: "answered"}} = result
       assert [{_pid, {:gen_tcp, :connect, [~c"127.0.0.1" | _]}}] = connects(calls)
-      assert [~c"127.0.0.1" | _] = List.first(native(calls))
+
+      # It can only see a lookup by the native resolver, which is OTP's default.
+      assert match?([[~c"127.0.0.1" | _] | _], native(calls)), """
+      The trace saw no native lookup of 127.0.0.1, so it can't show that the
+      pinned connection makes none. It needs OTP's native resolver (`:native`).
+      OTP's `lookup` setting here is #{inspect(:inet_db.res_option(:lookup))}: see ERL_INETRC
+      and kernel's `inetrc`.
+      Native lookups seen: #{inspect(native(calls))}
+      """
     end
 
     defp connects(calls), do: Enum.filter(calls, &match?({_pid, {:gen_tcp, _name, _args}}, &1))
