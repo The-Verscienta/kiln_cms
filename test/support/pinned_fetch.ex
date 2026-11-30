@@ -4,7 +4,7 @@ defmodule KilnCMS.Test.PinnedFetch do
   a private connection pool, and answers them without opening a connection.
 
   A `Req.Test` plug can't do this: a request that has one is never given a
-  pool. `enable!/2` pins the host names a test expects to one public address,
+  pool. `enable!/3` pins the host names a test expects to one public address,
   and this module is a Req adapter (`req_options/0`, with no plug), so the address
   check, the outbound slot and the request are the real ones and only the
   socket is missing.
@@ -14,10 +14,14 @@ defmodule KilnCMS.Test.PinnedFetch do
   (`{:error, :nxdomain}`, never a real lookup) and is reported as
   `{:unexpected_host, host}`.
 
+  Each lookup of one of those hosts is reported to the process that called
+  `enable!/3`, as `{:lookup, host}`, before it is answered: with the address,
+  or by `:resolve`.
+
   Each request that gets that far is reported to the process that called
-  `enable!/2`, as `{:pinned_request, slot}`, with the name of the slot it ran
+  `enable!/3`, as `{:pinned_request, slot}`, with the name of the slot it ran
   on (`nil` if it had none). It is then answered by the function given to
-  `enable!/2`. Pass slots of the test's own (`slot/0`); never the node's.
+  `enable!/3`. Pass slots of the test's own (`slot/0`); never the node's.
 
   Writes application env, so a test that uses it is `async: false`. Restored
   on exit.
@@ -28,11 +32,18 @@ defmodule KilnCMS.Test.PinnedFetch do
   @public_address {93, 184, 216, 34}
 
   @doc """
-  Turns it on for this test, for `hosts`. `answer` gets the `Req.Request` and returns the
-  response or the exception.
+  Turns it on for this test, for `hosts`. `answer` gets the `Req.Request` and
+  returns the response or the exception.
+
+  `:resolve` answers a lookup of one of `hosts` in place of the address
+  (`found/2` gives it). It gets the host as the resolver does, a charlist, and
+  runs in the lookup's own process. Anything it waits for must have a limit.
+  `:dns_timeout_ms` is how long a lookup may take (3 s).
   """
-  @spec enable!([String.t()], (Req.Request.t() -> Req.Response.t() | Exception.t())) :: :ok
-  def enable!(hosts, answer) when is_list(hosts) and is_function(answer, 1) do
+  @spec enable!([String.t()], (Req.Request.t() -> Req.Response.t() | Exception.t()), keyword()) ::
+          :ok
+  def enable!(hosts, answer, opts \\ []) when is_list(hosts) and is_function(answer, 1) do
+    resolve = Keyword.get(opts, :resolve, &found/1)
     test = self()
     safe_url = Application.get_env(:kiln_cms, SafeUrl, [])
 
@@ -41,7 +52,8 @@ defmodule KilnCMS.Test.PinnedFetch do
       SafeUrl,
       Keyword.merge(safe_url,
         resolve_dns: true,
-        resolver: &resolve(&1, hosts, test)
+        dns_timeout_ms: Keyword.get(opts, :dns_timeout_ms, 3_000),
+        resolver: &resolve(&1, hosts, test, resolve)
       )
     )
 
@@ -53,9 +65,15 @@ defmodule KilnCMS.Test.PinnedFetch do
     end)
   end
 
-  defp resolve(host, hosts, test) do
+  @doc "A resolver's answer: `addresses`, or the one public address."
+  @spec found(charlist(), [:inet.ip_address()]) :: {:ok, tuple()}
+  def found(host, addresses \\ [@public_address]),
+    do: {:ok, {:hostent, host, [], :inet, 4, addresses}}
+
+  defp resolve(host, hosts, test, resolve) do
     if to_string(host) in hosts do
-      {:ok, {:hostent, host, [], :inet, 4, [@public_address]}}
+      send(test, {:lookup, to_string(host)})
+      resolve.(host)
     else
       send(test, {:unexpected_host, to_string(host)})
       {:error, :nxdomain}

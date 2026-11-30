@@ -86,9 +86,9 @@ defmodule KilnCMS.Challenge do
 
   ## When this node cannot run the check
 
-  A check that could not run on this node says nothing about the provider, so
-  it has a result of its own, `{:error, {:overloaded, reason}}`, outside
-  `:unavailable`:
+  A check that could not run on this node does not show that the provider is
+  failing, so it has a result of its own, `{:error, {:overloaded, reason}}`,
+  outside `:unavailable`:
 
     * `:busy` — the check's task could not start under
       `KilnCMS.TaskSupervisor` (no room, or not running), or was stopped with
@@ -96,20 +96,32 @@ defmodule KilnCMS.Challenge do
     * `:too_many_outbound_requests` — the check waited for one of the node's
       outbound slots (`KilnCMS.SafeFetch`) and did not finish for want of it:
       it never got one, or it was stopped at its deadline, or crashed, having
-      waited.
+      waited;
+    * `:lookup_unavailable` — the check had no address to send a request to: a
+      lookup failed or did not finish, or what it gave is refused
+      (`KilnCMS.Webhooks.SafeUrl`), as is a URL Kiln may not request. Also when
+      its lookups worked but took too long, and it was then stopped at its
+      deadline, or crashed. A lookup can't tell a problem with this node's DNS
+      from one with the provider's, so it is never read as the provider
+      failing.
+
+  When more than one applies, a wait for a slot is the one reported, then the
+  task being stopped, then a lookup.
 
   It never opens the outage window (`outage?/0`) or extends it, and is never
   an answer from the provider. What it does to an attempt is
   `KilnCMS.Challenge.Gate`'s to decide. A pass or a refusal stands even when
-  the check had to wait, and so does a provider failure once it has its slot:
-  an error answer, or its request timing out on its own. Only Kiln gives this
-  result; a provider that returns it, or either reason, is read as any other
-  answer outside its contract.
+  the check had to wait or a lookup failed. So does a provider failure once
+  every request has its address and its slot: an error answer, or a request
+  timing out on its own, even after a slow lookup. Only Kiln gives this
+  result; a provider that returns it, or any of its reasons, is read as any
+  other answer outside its contract.
 
   A check waits for a slot for at most a third of its deadline and never over
   half a second, counted from when the check starts and shared by every
-  request it makes, so one that gets its slot still has time to use it. The
-  reason is logged at most once a minute per node.
+  request it makes, so one that gets its slot still has time to use it. Its
+  lookups took too long when the ones that worked took more than that in
+  total. The reason is logged at most once a minute per node.
 
   ## Thresholds
 
@@ -153,13 +165,18 @@ defmodule KilnCMS.Challenge do
   # How a task ends when it was stopped, rather than failing by itself.
   @stopped [:shutdown, :killed, :noproc]
 
-  # The most of a check's deadline that may go on waiting for an outbound slot.
+  # The most of a check's deadline that may go on waiting for an outbound slot,
+  # and on lookups that work before they count as slow.
   @max_slot_wait 500
 
-  # A check's counts of its requests (`:atomics`): those that found every
-  # outbound slot taken, and those of them that then got one.
+  # A check's counts (`:atomics`): the requests that found every outbound slot
+  # taken, and those of them that then got one; the lookups started, those
+  # that gave an address to connect to, and the time those took, in ms.
   @waiting 1
   @acquired 2
+  @resolving 3
+  @resolved 4
+  @resolved_ms 5
 
   @token_max_bytes 2048
 
@@ -513,7 +530,13 @@ defmodule KilnCMS.Challenge do
           :ok
           | {:error, Kiln.Challenge.Provider.refusal() | :missing | :malformed}
           | {:error, {:unavailable, Kiln.Challenge.Provider.unavailable() | :outage}}
-          | {:error, {:overloaded, :busy | :too_many_outbound_requests}}
+          | {:error, {:overloaded, overload()}}
+
+  @typedoc """
+  Why this node could not run a check (see "When this node cannot run the
+  check" above).
+  """
+  @type overload :: :busy | :too_many_outbound_requests | :lookup_unavailable
 
   @doc """
   `verify/4`, and the hostname the provider reported the token was solved on
@@ -600,19 +623,17 @@ defmodule KilnCMS.Challenge do
 
   # One bounded check. `fun` gets the `post` a provider sends its requests
   # with and answers what the provider contract says. `post` is the only way
-  # out, so it is where the waits for an outbound slot are counted.
+  # out, so it is where lookups and waits for an outbound slot are counted.
   defp run_check(fun) do
     deadline = deadline()
-    counts = :atomics.new(2, signed: false)
+    limit = slot_wait(deadline)
+    counts = :atomics.new(5, signed: false)
 
     # Absolute and read before the task starts: whatever else the check does
     # comes out of the same time, and a second request gets no new wait.
     pool = [
-      wait_until: System.monotonic_time(:millisecond) + slot_wait(deadline),
-      on_event: fn
-        :waiting -> :atomics.add(counts, @waiting, 1)
-        :acquired -> :atomics.add(counts, @acquired, 1)
-      end
+      wait_until: System.monotonic_time(:millisecond) + limit,
+      on_event: fn event -> count_event(event, &:atomics.add(counts, &1, &2)) end
     ]
 
     post = fn url, fields ->
@@ -621,7 +642,8 @@ defmodule KilnCMS.Challenge do
 
     case start_check(fn -> fun.(post) end) do
       {:ok, task} ->
-        outcome(Task.yield(task, deadline) || Task.shutdown(task, :brutal_kill), counts)
+        ended = Task.yield(task, deadline) || Task.shutdown(task, :brutal_kill)
+        outcome(ended, read_counts(&:atomics.get(counts, &1)), limit)
 
       :busy ->
         {:error, {:overloaded, :busy}}
@@ -639,46 +661,102 @@ defmodule KilnCMS.Challenge do
     :exit, _not_running -> :busy
   end
 
+  @doc false
+  # Adds an event to a check's counts with `add.(count, amount)`. The check can
+  # be stopped between any two of these, and a lookup must never look finished
+  # before the time it took is known: the start first, then the time, then the
+  # address.
+  @spec count_event(KilnCMS.SafeFetch.pool_event(), (pos_integer(), non_neg_integer() -> term())) ::
+          term()
+  def count_event(:waiting, add), do: add.(@waiting, 1)
+  def count_event(:acquired, add), do: add.(@acquired, 1)
+  def count_event(:resolving, add), do: add.(@resolving, 1)
+
+  def count_event({:resolved, ms}, add) do
+    add.(@resolved_ms, ms)
+    add.(@resolved, 1)
+  end
+
+  @doc false
+  # A check's counts, read with `read.(count)`. A process the provider started
+  # can outlive the task and still be changing them, so what finished
+  # (`acquired`, `resolved`) is read first, and what started and the time it
+  # took only then. A change between two reads can then only look like one
+  # more request or lookup still unfinished, or a slower lookup. It never
+  # hides one.
+  @spec read_counts((pos_integer() -> non_neg_integer())) :: map()
+  def read_counts(read) do
+    acquired = read.(@acquired)
+    resolved = read.(@resolved)
+    waiting = read.(@waiting)
+    resolving = read.(@resolving)
+    resolved_ms = read.(@resolved_ms)
+
+    %{
+      waiting: waiting,
+      acquired: acquired,
+      resolving: resolving,
+      resolved: resolved,
+      resolved_ms: resolved_ms
+    }
+  end
+
+  @doc false
+  # What a check that `ended` this way (its reply, `nil` at its deadline, or
+  # its exit) comes to, given its counts and how long its lookups may take
+  # between them.
+  #
   # An answer stands, but a check that came back unavailable while one of its
-  # requests still had no slot was not failed by the provider: the provider
-  # may have relabeled the error, or given up on the request itself.
-  defp outcome({:ok, reply}, counts) do
+  # requests still had no slot, or no address, was not failed by the provider:
+  # the provider may have relabeled the error, or given up on the request
+  # itself. The time a lookup took is no reason to doubt that answer.
+  @spec outcome(term(), map(), non_neg_integer()) ::
+          {:passed, map()}
+          | {:error, Kiln.Challenge.Provider.refusal()}
+          | {:error, {:unavailable, Kiln.Challenge.Provider.unavailable()}}
+          | {:error, {:overloaded, overload()}}
+  def outcome({:ok, reply}, counts, _limit) do
     with {:error, {:unavailable, _reason}} = unavailable <- normalize(reply) do
-      if starved?(counts), do: out_of_slots(), else: unavailable
+      cond do
+        counts.waiting > counts.acquired -> out_of_slots()
+        unresolved?(counts) -> lookup_unavailable()
+        true -> unavailable
+      end
     end
   end
 
-  # Out of time after a wait, even one that ended with a slot: what the wait
-  # took is this node's doing.
-  defp outcome(nil, counts),
-    do: if(waited?(counts), do: out_of_slots(), else: {:error, {:unavailable, :timeout}})
+  # Out of time after a wait, even one that ended with a slot, or after slow
+  # lookups, even ones that worked: the provider did not have that time.
+  def outcome(nil, counts, limit) do
+    cond do
+      waited?(counts) -> out_of_slots()
+      unresolved?(counts) or slow?(counts, limit) -> lookup_unavailable()
+      true -> {:error, {:unavailable, :timeout}}
+    end
+  end
 
-  defp outcome({:exit, reason}, counts) do
+  def outcome({:exit, reason}, counts, limit) do
     cond do
       waited?(counts) -> out_of_slots()
       stopped?(reason) -> {:error, {:overloaded, :busy}}
+      unresolved?(counts) or slow?(counts, limit) -> lookup_unavailable()
       true -> {:error, {:unavailable, :crashed}}
     end
   end
 
   defp out_of_slots, do: {:error, {:overloaded, :too_many_outbound_requests}}
+  defp lookup_unavailable, do: {:error, {:overloaded, :lookup_unavailable}}
 
   defp stopped?({:shutdown, _reason}), do: true
   defp stopped?(reason), do: reason in @stopped
 
-  defp waited?(counts), do: :atomics.get(counts, @waiting) > 0
-
-  # A request counts as waiting before it can count as having got its slot,
-  # and a process the provider started can outlive the task and still be
-  # moving both. `acquired` must be read first: a change between the two reads
-  # can then only look like one more request without a slot, never one fewer.
-  defp starved?(counts) do
-    acquired = :atomics.get(counts, @acquired)
-    :atomics.get(counts, @waiting) > acquired
-  end
+  defp waited?(counts), do: counts.waiting > 0
+  defp unresolved?(counts), do: counts.resolving > counts.resolved
+  defp slow?(counts, limit), do: counts.resolved_ms > limit
 
   @doc false
-  # How long a check with this deadline may wait for an outbound slot, in ms.
+  # How long a check with this deadline may wait for an outbound slot, in ms,
+  # and how long its lookups may take between them before they count as slow.
   @spec slot_wait(pos_integer()) :: non_neg_integer()
   def slot_wait(deadline), do: min(@max_slot_wait, div(deadline, 3))
 
@@ -896,8 +974,8 @@ defmodule KilnCMS.Challenge do
     :ok
   end
 
-  # Says this node was short of something, and never that the provider
-  # failed. At most once a minute per node; nothing of the attempt is logged.
+  # Says what this node was short of, and never that the provider failed. At
+  # most once a minute per node; nothing of the attempt is logged.
   defp log_overloaded(reason) do
     allowed? =
       try do
@@ -916,9 +994,9 @@ defmodule KilnCMS.Challenge do
     if allowed? do
       Logger.error(
         "Human verification could not run on this node (#{reason}): #{overload(reason)}. " <>
-          "This says nothing about the provider. A sign-in or registration that needs " <>
-          "the check is refused, unless the provider was already failing, and a form " <>
-          "submission is held."
+          "This is not counted as the provider failing. A sign-in or registration that " <>
+          "needs the check is refused, unless the provider was already failing, and a " <>
+          "form submission is held."
       )
     end
 
@@ -930,6 +1008,11 @@ defmodule KilnCMS.Challenge do
 
   defp overload(:too_many_outbound_requests),
     do: "every outbound request slot (KilnCMS.SafeFetch) was taken"
+
+  defp overload(:lookup_unavailable),
+    do:
+      "the lookup for the provider's host failed, took too long, or gave no address " <>
+        "Kiln may connect to. Check that this server can resolve it"
 
   defp log_allowed? do
     match?(

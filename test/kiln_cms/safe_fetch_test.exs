@@ -367,6 +367,12 @@ defmodule KilnCMS.SafeFetchTest do
       )
     end
 
+    # What was reported so far, in order.
+    defp events do
+      {:messages, messages} = Process.info(self(), :messages)
+      for {:slot, event} <- messages, do: event
+    end
+
     # No slot for `passes` passes, then `slot`.
     defp free_after(passes, slot) do
       count = :counters.new(1, [:atomics])
@@ -393,8 +399,7 @@ defmodule KilnCMS.SafeFetchTest do
     test "no free slot by `wait_until` is refused, and says it waited" do
       assert pinned(slots: fn -> [] end, wait_until: now() - 1) == @refused
 
-      assert_received {:slot, :waiting}
-      refute_received {:slot, _event}
+      assert Enum.filter(events(), &is_atom/1) == [:resolving, :waiting]
       refute_received {:pinned_request, _slot}
     end
 
@@ -403,7 +408,8 @@ defmodule KilnCMS.SafeFetchTest do
 
       assert {:ok, %{body: "answered"}} = pinned(slots: fn -> [slot] end, wait_until: now() - 1)
       assert_received {:pinned_request, ^slot}
-      refute_received {:slot, _event}
+      refute_received {:slot, :waiting}
+      refute_received {:slot, :acquired}
     end
 
     test "a request that waits reports it once, and that it then got a slot" do
@@ -414,8 +420,7 @@ defmodule KilnCMS.SafeFetchTest do
 
       assert_received {:pinned_request, ^slot}
 
-      {:messages, messages} = Process.info(self(), :messages)
-      assert Enum.filter(messages, &match?({:slot, _}, &1)) == [slot: :waiting, slot: :acquired]
+      assert [:resolving, {:resolved, _ms}, :waiting, :acquired] = events()
     end
 
     test "without `wait_until` a request still waits for a slot" do
@@ -466,6 +471,7 @@ defmodule KilnCMS.SafeFetchTest do
       on_event = fn
         :waiting -> :ok
         :acquired -> raise "on_event failed"
+        _lookup -> :ok
       end
 
       assert_raise RuntimeError, "on_event failed", fn ->
@@ -474,6 +480,128 @@ defmodule KilnCMS.SafeFetchTest do
 
       refute_received {:pinned_request, _slot}
       assert Process.whereis(slot) == nil
+    end
+  end
+
+  # On slots of the test's own, as above. What each lookup gives is the test's.
+  describe "what is reported about lookups" do
+    @private {10, 0, 0, 1}
+
+    defp lookups(url, answer, opts \\ []) do
+      {stub, opts} = Keyword.split(opts, [:resolve, :dns_timeout_ms])
+      PinnedFetch.enable!(["example.test", "next.test"], answer, stub)
+      slot = PinnedFetch.slot()
+      test = self()
+
+      pool = [slots: fn -> [slot] end, on_event: &send(test, {:slot, &1})]
+      SafeFetch.get(url, [req_options: PinnedFetch.req_options(), pool: pool] ++ opts)
+    end
+
+    defp ok(_request), do: Req.Response.new(status: 200, body: "answered")
+
+    defp to_next(_request) do
+      Req.Response.new(status: 302, headers: [{"location", "https://next.test/"}], body: "")
+    end
+
+    test "one that gives an address: before it, and how long it took after it" do
+      slow = fn host ->
+        Process.sleep(50)
+        PinnedFetch.found(host)
+      end
+
+      assert {:ok, %{status: 200}} = lookups(@url, &ok/1, resolve: slow)
+      assert [:resolving, {:resolved, ms}] = events()
+      assert ms >= 50
+    end
+
+    for {what, resolve, error} <- [
+          {"fails", quote(do: fn _host -> {:error, :nxdomain} end),
+           "hostname could not be resolved"},
+          {"gives no address", quote(do: &PinnedFetch.found(&1, [])),
+           "hostname could not be resolved"},
+          {"says it timed out", quote(do: fn _host -> {:error, :timeout} end),
+           "hostname resolution timed out"},
+          {"gives a refused address", quote(do: &PinnedFetch.found(&1, [@private])),
+           "must not resolve to a private or link-local address"},
+          {"gives a refused address after another",
+           quote(do: &PinnedFetch.found(&1, [{93, 184, 216, 34}, @private])),
+           "must not resolve to a private or link-local address"}
+        ] do
+      test "one that #{what}: nothing after it, and the same error as ever" do
+        error = {:error, "blocked URL: " <> unquote(error)}
+
+        assert lookups(@url, &ok/1, resolve: unquote(resolve)) == error
+        assert events() == [:resolving]
+        refute_received {:pinned_request, _slot}
+
+        # Nor does the error depend on `:pool`.
+        assert SafeFetch.get(@url, req_options: PinnedFetch.req_options()) == error
+        assert events() == [:resolving]
+      end
+    end
+
+    test "one that runs out of time: nothing after it, and the same error as ever" do
+      slow = fn host ->
+        Process.sleep(5_000)
+        PinnedFetch.found(host)
+      end
+
+      assert lookups(@url, &ok/1, resolve: slow, dns_timeout_ms: 50) ==
+               {:error, "blocked URL: hostname resolution timed out"}
+
+      assert events() == [:resolving]
+    end
+
+    test "a URL that is refused: nothing after it" do
+      assert {:error, "blocked URL: " <> _} = lookups("https://host.internal/", &ok/1)
+      assert events() == [:resolving]
+      refute_received {:lookup, _host}
+    end
+
+    test "each redirect that is followed, whichever way its lookup goes" do
+      answer = fn request ->
+        if count_request() == 1, do: to_next(request), else: ok(request)
+      end
+
+      assert {:ok, %{status: 200}} = lookups(@url, answer, max_redirects: 1)
+      assert [:resolving, {:resolved, _}, :resolving, {:resolved, _}] = events()
+      assert_received {:lookup, "next.test"}
+      flush()
+
+      resolve = fn host ->
+        if host == ~c"next.test", do: {:error, :nxdomain}, else: PinnedFetch.found(host)
+      end
+
+      assert {:error, "blocked redirect from " <> _} =
+               lookups(@url, &to_next/1, resolve: resolve, max_redirects: 1)
+
+      assert [:resolving, {:resolved, _}, :resolving] = events()
+    end
+
+    # A request runs in the process that asked for it.
+    defp count_request do
+      count = Process.get(:requests, 0) + 1
+      Process.put(:requests, count)
+      count
+    end
+
+    defp flush do
+      receive do
+        _message -> flush()
+      after
+        0 -> :ok
+      end
+    end
+
+    # The test environment, where a stubbed host has no address.
+    test "with lookups turned off" do
+      stub(fn conn -> Plug.Conn.send_resp(conn, 200, "") end)
+      test = self()
+
+      assert {:ok, %{status: 200}} =
+               SafeFetch.get(@url, opts(pool: [on_event: &send(test, {:slot, &1})]))
+
+      assert [:resolving, {:resolved, _ms}] = events()
     end
   end
 
