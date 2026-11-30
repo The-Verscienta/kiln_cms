@@ -180,6 +180,21 @@ defmodule KilnCMS.SafeFetch.PinnedTCPTest do
     end
   end
 
+  # `KilnCMS.SafeFetch` reads the reason from this struct (`:no_socket`). An
+  # address this host doesn't have (TEST-NET-1) is what makes the second one
+  # fail, so nothing is used up: the operating system refuses to connect from
+  # it, with one of the reasons it has for having nothing left.
+  describe "an error in opening a connection" do
+    test "has the reason the operating system gave" do
+      # Nothing listens on port 1.
+      target = @name |> target(1) |> SafeFetch.connect_by_address(@loopback)
+      assert request(target) == {:error, %Req.TransportError{reason: :econnrefused}}
+
+      from = put_in(target, [:connect_options, :transport_opts, :ip], {192, 0, 2, 1})
+      assert request(from) == {:error, %Req.TransportError{reason: :eaddrnotavail}}
+    end
+  end
+
   describe "an address" do
     test "is read as it is" do
       assert PinnedTCP.getaddrs(~c"127.0.0.1", :timer) == {:ok, [@loopback]}
