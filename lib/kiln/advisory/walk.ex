@@ -200,11 +200,39 @@ defmodule Kiln.Advisory.Walk do
       else: acc
   end
 
+  # `body` first, `legacy_html` only when it is empty — the precedence the
+  # block's own `render/2` and `search_text/1` use. `search_text/1` is where
+  # the word count comes from, so a walk that skipped `legacy_html` counted a
+  # long document's words but none of its headings, and reported it as having
+  # no outline.
   defp collect(%KilnCMS.Blocks.RichText{} = block, index, acc) do
-    block.body |> List.wrap() |> Enum.reduce(acc, &collect_pt(&1, index, &2))
+    case List.wrap(block.body) do
+      [] -> collect_html_headings(block.legacy_html, index, acc)
+      body -> Enum.reduce(body, acc, &collect_pt(&1, index, &2))
+    end
   end
 
   defp collect(_block, _index, acc), do: acc
+
+  # Read off the HTML rather than through `PortableText.from_html/1`: that
+  # conversion drops a heading inside a list item and flattens one inside a
+  # quote, and `legacy_html` is kept for exactly the markup Portable Text
+  # cannot hold. The page still renders those as headings.
+  defp collect_html_headings(html, index, acc) when is_binary(html) and html != "" do
+    case Floki.parse_fragment(html) do
+      {:ok, nodes} ->
+        nodes
+        |> Floki.find("h1, h2, h3, h4, h5, h6")
+        |> Enum.reduce(acc, fn {tag, _attrs, _children} = node, acc ->
+          add_heading(acc, heading_level(tag), Floki.text(node), index)
+        end)
+
+      {:error, _reason} ->
+        acc
+    end
+  end
+
+  defp collect_html_headings(_html, _index, acc), do: acc
 
   # A Portable Text node: headings by `style`, paragraphs otherwise, plus any
   # link annotations hanging off `markDefs`.

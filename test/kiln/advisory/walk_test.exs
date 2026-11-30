@@ -93,6 +93,67 @@ defmodule Kiln.Advisory.WalkTest do
     end
   end
 
+  describe "headings in a rich text block stored as legacy_html" do
+    defp legacy(html), do: %{"_type" => "rich_text", "legacy_html" => html}
+
+    test "are collected in document order, with their levels and block index" do
+      blocks = [
+        %{"_type" => "heading", "text" => "Top", "level" => 1},
+        legacy("<h2>Setup &amp; <em>use</em></h2><p>Prose.</p><h3>Detail</h3><h2>After</h2>")
+      ]
+
+      assert Walk.compute(blocks).headings == [
+               %{level: 1, text: "Top", index: 0},
+               %{level: 2, text: "Setup & use", index: 1},
+               %{level: 3, text: "Detail", index: 1},
+               %{level: 2, text: "After", index: 1}
+             ]
+    end
+
+    # What `PortableText.from_html/1` would lose, and the reason it isn't used.
+    test "include ones inside a list item or a quote" do
+      html =
+        "<ul><li><h3>In a list</h3></li></ul><blockquote><h4>In a quote</h4></blockquote>"
+
+      assert [%{level: 3, text: "In a list"}, %{level: 4, text: "In a quote"}] =
+               Walk.compute([legacy(html)]).headings
+    end
+
+    test "inside a column report against the columns block" do
+      blocks = [
+        rich([para("First.")]),
+        %{
+          "_type" => "columns",
+          "layout" => "1-1",
+          "columns" => [%{"blocks" => [legacy("<h2>Nested</h2>")]}]
+        }
+      ]
+
+      assert Walk.compute(blocks).headings == [%{level: 2, text: "Nested", index: 1}]
+    end
+
+    test "count as empty when they have no text, and markup shown as code is not one" do
+      body = Walk.compute([legacy("<h2><br></h2><pre><code>&lt;h2&gt;x&lt;/h2&gt;</code></pre>")])
+
+      assert body.headings == []
+      assert body.empty_headings == [0]
+    end
+
+    test "are ignored when the block has a body, as they are when it renders" do
+      block = Map.put(rich([para("Current.")]), "legacy_html", "<h2>Stale</h2>")
+
+      assert Walk.compute([block]).headings == []
+    end
+
+    test "blank, plain or malformed HTML contributes nothing rather than raising" do
+      assert [%{text: "Unclosed"}] = Walk.compute([legacy("<h2>Unclosed")]).headings
+
+      for value <- [nil, "", "plain", "<"] do
+        assert Walk.compute([legacy(value)]).headings == []
+      end
+    end
+  end
+
   describe "images" do
     test "blank and whitespace-only alt both count as missing, by top-level index" do
       blocks = [
