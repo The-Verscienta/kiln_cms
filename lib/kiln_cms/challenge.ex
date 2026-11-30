@@ -115,19 +115,32 @@ defmodule KilnCMS.Challenge do
       its lookups worked but took too long, and it was then stopped at its
       deadline, or crashed. A lookup can't tell a problem with this node's DNS
       from one with the provider's, so it is never read as the provider
-      failing.
+      failing;
+    * `:no_socket` — a request of the check's failed because this node had no
+      file descriptor, port, address or memory left for it
+      (`t:KilnCMS.SafeFetch.pool_event/0`), whatever the check made of that.
 
   When more than one applies, a wait for a slot is the one reported, then the
-  task being stopped, then a lookup.
+  task being stopped, then a lookup, then `:no_socket`.
 
   It never opens the outage window (`outage?/0`) or extends it, and is never
   an answer from the provider. What it does to an attempt is
   `KilnCMS.Challenge.Gate`'s to decide. A pass or a refusal stands even when
-  the check had to wait or a lookup failed. So does a provider failure once
-  every request has its address and its slot: an error answer, or a request
+  the check had to wait, a lookup failed, or a request had no socket. So does
+  a provider failure once every request has its address and its slot and none
+  failed as `:no_socket`: an error answer, a refused connection, or a request
   timing out on its own, even after a slow lookup. Only Kiln gives this
   result; a provider that returns it, or any of its reasons, is read as any
   other answer outside its contract.
+
+  It covers those cases and no others, so a fault on this node can still count
+  as the provider failing. A connection to an IPv6 address, or one made with
+  OTP's `socket` backend, may look its address up again, and that lookup isn't
+  counted. That backend can also give an error that would be `:no_socket` in
+  another form, which isn't read as one. A token's check that crashes, with
+  none of the above, still counts as unavailable (`:crashed`), and so does a
+  crash in checking the hostname after a pass. So does a secret that cannot be
+  read (`:not_configured`).
 
   A check waits for a slot for at most a third of its deadline and never over
   half a second, counted from when the check starts and shared by every
@@ -231,12 +244,14 @@ defmodule KilnCMS.Challenge do
 
   # A check's counts (`:atomics`): the requests that found every outbound slot
   # taken, and those of them that then got one; the lookups started, those
-  # that gave an address to connect to, and the time those took, in ms.
+  # that gave an address to connect to, and the time those took, in ms; and the
+  # requests this node had no socket for.
   @waiting 1
   @acquired 2
   @resolving 3
   @resolved 4
   @resolved_ms 5
+  @no_socket 6
 
   @token_max_bytes 2048
 
@@ -603,7 +618,8 @@ defmodule KilnCMS.Challenge do
   Why this node could not run a check (see "When this node cannot run the
   check" above).
   """
-  @type overload :: :busy | :too_many_outbound_requests | :lookup_unavailable
+  @type overload ::
+          :busy | :too_many_outbound_requests | :lookup_unavailable | :no_socket
 
   @doc """
   `verify/4`, and the hostname the provider reported the token was solved on
@@ -846,11 +862,12 @@ defmodule KilnCMS.Challenge do
 
   # One bounded check. `fun` gets the `post` a provider sends its requests
   # with and answers what the provider contract says. `post` is the only way
-  # out, so it is where lookups and waits for an outbound slot are counted.
+  # out, so it is where lookups, waits for an outbound slot and requests with
+  # no socket are counted.
   defp run_check(fun) do
     deadline = deadline()
     limit = slot_wait(deadline)
-    counts = :atomics.new(5, signed: false)
+    counts = :atomics.new(6, signed: false)
 
     # Absolute and read before the task starts: whatever else the check does
     # comes out of the same time, and a second request gets no new wait.
@@ -894,6 +911,7 @@ defmodule KilnCMS.Challenge do
   def count_event(:waiting, add), do: add.(@waiting, 1)
   def count_event(:acquired, add), do: add.(@acquired, 1)
   def count_event(:resolving, add), do: add.(@resolving, 1)
+  def count_event(:no_socket, add), do: add.(@no_socket, 1)
 
   def count_event({:resolved, ms}, add) do
     add.(@resolved_ms, ms)
@@ -903,10 +921,10 @@ defmodule KilnCMS.Challenge do
   @doc false
   # A check's counts, read with `read.(count)`. A process the provider started
   # can outlive the task and still be changing them, so what finished
-  # (`acquired`, `resolved`) is read first, and what started and the time it
-  # took only then. A change between two reads can then only look like one
-  # more request or lookup still unfinished, or a slower lookup. It never
-  # hides one.
+  # (`acquired`, `resolved`) is read first, and what started, the time it took
+  # and how it failed only then. A change between two reads can then only look
+  # like one more request or lookup still unfinished, a slower lookup, or one
+  # more request with no socket. It never hides one.
   @spec read_counts((pos_integer() -> non_neg_integer())) :: map()
   def read_counts(read) do
     acquired = read.(@acquired)
@@ -914,13 +932,15 @@ defmodule KilnCMS.Challenge do
     waiting = read.(@waiting)
     resolving = read.(@resolving)
     resolved_ms = read.(@resolved_ms)
+    no_socket = read.(@no_socket)
 
     %{
       waiting: waiting,
       acquired: acquired,
       resolving: resolving,
       resolved: resolved,
-      resolved_ms: resolved_ms
+      resolved_ms: resolved_ms,
+      no_socket: no_socket
     }
   end
 
@@ -930,9 +950,9 @@ defmodule KilnCMS.Challenge do
   # between them.
   #
   # An answer stands, but a check that came back unavailable while one of its
-  # requests still had no slot, or no address, was not failed by the provider:
-  # the provider may have relabeled the error, or given up on the request
-  # itself. The time a lookup took is no reason to doubt that answer.
+  # requests still had no slot, no address or no socket was not failed by the
+  # provider: the provider may have relabeled the error, or given up on the
+  # request itself. The time a lookup took is no reason to doubt that answer.
   @spec outcome(term(), map(), non_neg_integer()) ::
           {:passed, map()}
           | {:error, Kiln.Challenge.Provider.refusal()}
@@ -943,17 +963,20 @@ defmodule KilnCMS.Challenge do
       cond do
         counts.waiting > counts.acquired -> out_of_slots()
         unresolved?(counts) -> lookup_unavailable()
+        no_socket?(counts) -> no_socket()
         true -> unavailable
       end
     end
   end
 
   # Out of time after a wait, even one that ended with a slot, or after slow
-  # lookups, even ones that worked: the provider did not have that time.
+  # lookups, even ones that worked: the provider did not have that time. Nor
+  # did it fail a request this node had no socket for.
   def outcome(nil, counts, limit) do
     cond do
       waited?(counts) -> out_of_slots()
       unresolved?(counts) or slow?(counts, limit) -> lookup_unavailable()
+      no_socket?(counts) -> no_socket()
       true -> {:error, {:unavailable, :timeout}}
     end
   end
@@ -963,12 +986,14 @@ defmodule KilnCMS.Challenge do
       waited?(counts) -> out_of_slots()
       stopped?(reason) -> {:error, {:overloaded, :busy}}
       unresolved?(counts) or slow?(counts, limit) -> lookup_unavailable()
+      no_socket?(counts) -> no_socket()
       true -> {:error, {:unavailable, :crashed}}
     end
   end
 
   defp out_of_slots, do: {:error, {:overloaded, :too_many_outbound_requests}}
   defp lookup_unavailable, do: {:error, {:overloaded, :lookup_unavailable}}
+  defp no_socket, do: {:error, {:overloaded, :no_socket}}
 
   defp stopped?({:shutdown, _reason}), do: true
   defp stopped?(reason), do: reason in @stopped
@@ -976,6 +1001,7 @@ defmodule KilnCMS.Challenge do
   defp waited?(counts), do: counts.waiting > 0
   defp unresolved?(counts), do: counts.resolving > counts.resolved
   defp slow?(counts, limit), do: counts.resolved_ms > limit
+  defp no_socket?(counts), do: counts.no_socket > 0
 
   @doc false
   # How long a check with this deadline may wait for an outbound slot, in ms,
@@ -1236,6 +1262,12 @@ defmodule KilnCMS.Challenge do
     do:
       "the lookup for the provider's host failed, took too long, or gave no address " <>
         "Kiln may connect to. Check that this server can resolve it"
+
+  defp overload(:no_socket),
+    do:
+      "there was no file descriptor, port, address or memory left to connect to the " <>
+        "provider with. Check this server's open-file limit, the VM's port limit, and " <>
+        "its free memory and network ports"
 
   defp log_allowed? do
     match?(
