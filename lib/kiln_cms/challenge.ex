@@ -175,10 +175,10 @@ defmodule KilnCMS.Challenge do
   unavailable to a probe makes it look so to a token. A probe this node could
   not run (see "When this node cannot run the check") never arms it, and the
   attempt is refused for want of a token. The deadline bounds the network
-  call alone: the secret is read before it, as for a token, so a slow key store delays the attempt but never arms the
-  window as a timeout. A secret that cannot be read at all arms it as
-  `:not_configured`, as it does for a token. A crash in Kiln's own task
-  (`:crashed`) never arms it.
+  call alone: the secret is read before it, as for a token, so a slow key
+  store delays the attempt but never arms the window as a timeout. A secret
+  that cannot be read at all arms it as `:not_configured`, as it does for a
+  token. A crash in Kiln's own task (`:crashed`) never arms it.
 
   Bounded on purpose: only the built-in Turnstile and reCAPTCHA (a plugin's
   provider is never called for it); never for a public form, which holds a

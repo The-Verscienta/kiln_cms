@@ -64,7 +64,8 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
     answer_with(fn _request -> Req.Response.new(status: status, body: body) end)
   end
 
-  defp answer_with(answer), do: PinnedFetch.enable!(["challenges.cloudflare.com"], answer)
+  defp answer_with(answer, opts \\ []),
+    do: PinnedFetch.enable!(["challenges.cloudflare.com"], answer, opts)
 
   # Nothing short unless `opts` says so: a slot of the test's own, and the
   # node's task supervisor.
@@ -287,6 +288,134 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
     ref = Process.monitor(supervisor)
     Process.exit(supervisor, :kill)
     assert_receive {:DOWN, ^ref, :process, ^supervisor, :killed}, 5_000
+  end
+
+  # The provider would be seen to be down, if a request ever reached it.
+  defp lookup(resolve, opts \\ []),
+    do: answer_with(&down/1, [resolve: resolve] ++ opts)
+
+  defp down(_request), do: Req.Response.new(status: 503, body: "")
+
+  defp stalled(_request) do
+    Process.sleep(10_000)
+    Req.Response.new(status: 503)
+  end
+
+  defp stalled_lookup(host) do
+    Process.sleep(10_000)
+    PinnedFetch.found(host)
+  end
+
+  # Over the half second after which lookups that work are slow.
+  defp slow_lookup(host) do
+    Process.sleep(700)
+    PinnedFetch.found(host)
+  end
+
+  # Looked up once, refused for want of a token, and no second probe.
+  defp assert_skipped(action, reason) do
+    assert attempt(action) == {:refuse, :required}
+    assert_received {:lookup, "challenges.cloudflare.com"}
+    assert_probed(reason, false)
+    assert_received {:event, @decision_event, %{decision: :missing}}
+    refute Challenge.outage?()
+
+    assert attempt(action) == {:refuse, :required}
+    refute_received {:lookup, _host}
+    refute_received {:event, @probe_event, _metadata}
+    refute Challenge.outage?()
+  end
+
+  for action <- [:sign_in, :register] do
+    describe "a #{action} with no token, and a probe" do
+      for {what, resolve} <- [
+            {"that finds no such name", quote(do: fn _host -> {:error, :nxdomain} end)},
+            {"whose lookup fails", quote(do: fn _host -> {:error, :servfail} end)},
+            {"whose lookup gives no address", quote(do: &PinnedFetch.found(&1, []))},
+            {"whose lookup gives a refused address",
+             quote(do: &PinnedFetch.found(&1, [{10, 0, 0, 1}]))},
+            {"whose lookup crashes", quote(do: fn _host -> raise "the resolver failed" end)}
+          ] do
+        test "#{what}: skipped, and used" do
+          lookup(unquote(resolve))
+          assert_skipped(unquote(action), :lookup_unavailable)
+          refute_received {:pinned_request, _slot}
+        end
+      end
+
+      test "whose lookup runs out of time: skipped, and used" do
+        lookup(&stalled_lookup/1, dns_timeout_ms: 100)
+        assert_skipped(unquote(action), :lookup_unavailable)
+        refute_received {:pinned_request, _slot}
+      end
+
+      test "stopped at its deadline during its lookup: skipped, and used" do
+        turnstile!(deadline: 1_000)
+        lookup(&stalled_lookup/1)
+        assert_skipped(unquote(action), :lookup_unavailable)
+        refute_received {:pinned_request, _slot}
+      end
+
+      test "stopped at its deadline after a slow lookup: skipped, and used" do
+        turnstile!(deadline: 3_000)
+        answer_with(&stalled/1, resolve: &slow_lookup/1)
+        assert_skipped(unquote(action), :lookup_unavailable)
+        assert_received {:pinned_request, _slot}
+      end
+
+      test "stopped at its deadline after a quick lookup opens the window" do
+        turnstile!(deadline: 2_000)
+        answer_with(&stalled/1)
+
+        assert attempt(unquote(action)) == :ok
+        assert_received {:pinned_request, _slot}
+        assert_probed(:timeout, true)
+        assert Challenge.outage?()
+      end
+
+      test "given an error answer after a slow lookup opens the window" do
+        lookup(&slow_lookup/1)
+
+        assert attempt(unquote(action)) == :ok
+        assert_received {:pinned_request, _slot}
+        assert_probed(:http_status, true)
+        assert Challenge.outage?()
+      end
+    end
+  end
+
+  test "a probe whose lookup is stopped is skipped as any stopped task is" do
+    lookup(fn _host -> exit(:shutdown) end)
+    assert_skipped(:sign_in, :busy)
+  end
+
+  test "a real outage after a probe whose lookup failed is seen at the next one" do
+    lookup(fn _host -> {:error, :nxdomain} end)
+    assert_skipped(:sign_in, :lookup_unavailable)
+
+    lookup(&PinnedFetch.found/1)
+    OutageProbe.rewind(@interval)
+
+    assert attempt(:sign_in) == :ok
+    assert_probed(:http_status, true)
+    assert Challenge.outage?()
+  end
+
+  test "a token check whose lookup failed is no answer, and holds no probe off" do
+    for action <- [:sign_in, :register] do
+      turnstile!([])
+      lookup(fn _host -> {:error, :nxdomain} end)
+
+      assert attempt(action, "junk-token") == {:refuse, :unavailable}
+      refute OutageProbe.answered_within?(@interval)
+      refute Challenge.outage?()
+
+      # The provider really is down: the next attempt's probe is sent.
+      lookup(&PinnedFetch.found/1)
+
+      assert attempt(action) == :ok
+      assert_probed(:http_status, true)
+    end
   end
 
   test "a real outage after an overloaded probe is seen at the next one" do
