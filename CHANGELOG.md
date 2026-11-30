@@ -189,7 +189,7 @@ else.
 
 - **Accessibility and SEO panels: a long page whose headings are inside a rich text block stored as HTML is no longer reported as having no headings.**
   Skipped levels, empty headings, renamed anchors and the keyphrase check now see them too. No migration.
-  ([long form](docs/changelog/unreleased.md#legacy-html-headings))
+  ([#3535](https://github.com/The-Verscienta/kiln_cms/pull/3535) · [long form](docs/changelog/unreleased.md#legacy-html-headings))
 - **Backups: the image's `pg_dump` is now 18, so in-app backups work on Postgres 18 servers such as Railway's pgvector template (#3529).**
   `postgresql-client-18` dumps every server back to 9.2; only "older than the server" ever refused. No migration; rolling the pin back is safe.
   ([#3530](https://github.com/The-Verscienta/kiln_cms/pull/3530) · [long form](docs/changelog/unreleased.md#postgres-client-18))
