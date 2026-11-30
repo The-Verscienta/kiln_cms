@@ -180,6 +180,40 @@ defmodule KilnCMS.Links.ExternalTest do
       end)
     end
 
+    # What each lookup comes to, word for word: the reasons are matched on
+    # (`classify_error/1`), on the first URL and on a redirect's.
+    test "a lookup's outcome and reason, on the link and on a redirect from it" do
+      stub(fn conn ->
+        conn
+        |> Plug.Conn.put_resp_header("location", "https://next.test/")
+        |> Plug.Conn.send_resp(302, "")
+      end)
+
+      found = fn host, address -> {:ok, {:hostent, host, [], :inet, 4, [address]}} end
+
+      for {answer, outcome, reason} <- [
+            {{:error, :nxdomain}, :transient, "hostname could not be resolved"},
+            {{:error, :timeout}, :transient, "hostname resolution timed out"},
+            {{10, 0, 0, 1}, :undetermined, "must not resolve to a private or link-local address"}
+          ],
+          failing <- ["example.test", "next.test"] do
+        resolver = fn host ->
+          cond do
+            to_string(host) == failing and match?({:error, _}, answer) -> answer
+            to_string(host) == failing -> found.(host, answer)
+            to_string(host) == "example.test" -> found.(host, {93, 184, 216, 34})
+            true -> {:error, :nxdomain}
+          end
+        end
+
+        with_safe_url([resolve_dns: true, resolver: resolver], fn ->
+          assert %{outcome: ^outcome, status: nil, reason: actual} = External.check(@url)
+          assert String.ends_with?(actual, reason)
+          if outcome == :transient, do: assert(actual == reason)
+        end)
+      end
+    end
+
     test "an address the SSRF guard refuses is undetermined and never escalates" do
       # A decision about this deployment, not about the author's link. Letting
       # it climb to `:broken` after three nights would report our own egress
