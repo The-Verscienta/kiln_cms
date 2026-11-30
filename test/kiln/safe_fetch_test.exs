@@ -113,9 +113,47 @@ defmodule Kiln.SafeFetchTest do
                )
     end
 
+    # How long a request waits for an outbound slot, and on which, is the
+    # core's. A stubbed request never reaches a slot, so this looks at the call
+    # the facade makes.
+    test ":pool is dropped, so the outbound slots stay the core's" do
+      stub(fn conn -> Plug.Conn.send_resp(conn, 200, "facade") end)
+
+      test = self()
+      forwarder = spawn_link(fn -> forward_trace(test) end)
+      session = :trace.session_create(:safe_fetch_pool_option, forwarder, [])
+      on_exit(fn -> :trace.session_destroy(session) end)
+      # A trace pattern matches only loaded code: load it, and check it matched.
+      Code.ensure_loaded!(KilnCMS.SafeFetch)
+      assert :trace.function(session, {KilnCMS.SafeFetch, :request, 3}, true, [:local]) == 1
+      :trace.process(session, self(), true, [:call])
+
+      assert {:ok, %{body: "facade"}} =
+               Kiln.SafeFetch.get(@url,
+                 plug: plug(),
+                 max_bytes: 100,
+                 pool: [slots: fn -> [] end]
+               )
+
+      assert_receive {:trace, _pid, :call, {KilnCMS.SafeFetch, :request, [:get, @url, opts]}},
+                     5_000
+
+      assert Enum.sort(Keyword.keys(opts)) == [:max_bytes, :plug]
+    end
+
     test "an unknown method or a non-string URL is an error, not a raise" do
       assert {:error, _reason} = Kiln.SafeFetch.request(:connect, @url, [])
       assert {:error, _reason} = Kiln.SafeFetch.get(nil)
+    end
+  end
+
+  # A process that is its own tracer gets no trace messages for its own calls.
+  # It is linked to the test, and stops after the one call it is there for.
+  defp forward_trace(test) do
+    receive do
+      message -> send(test, message)
+    after
+      10_000 -> :ok
     end
   end
 end
