@@ -107,6 +107,16 @@ carries the reasoning.
 
 ## Added
 
+<a id="rankscore-import"></a>
+
+- **RankScore articles can be imported as posts.** `projects/rankscore` is a second in-tree overlay, dormant like `projects/example`. RankScore's API is read-only and documents no webhooks, so an activated site polls it (every 15 minutes by default) and creates a post for each new article, with its slug, SEO description, keywords and hero image.
+  - **Drafts by default.** `RANKSCORE_PUBLISH=true` publishes through the normal `:publish` action as a service account, so its permissions and the site's publish checks apply. A refused publish leaves a draft, with the reason recorded.
+  - **Each article is imported once.** The post and the record of it are saved in one transaction with the record locked, and the record doesn't depend on the post, so renaming, trashing or purging a post doesn't import its article again.
+  - **Articles that existed before the first sync are skipped** unless `RANKSCORE_IMPORT_EXISTING=true`.
+  - **An overlay, not a Mix dependency,** because it owns two tables, `rankscore_feeds` and `rankscore_articles`. Their migration is in `projects/rankscore/priv/`; a core build gets neither table. The staging scrub empties both.
+  - CI runs the tests in `test/rankscore/`. Those that need the tables are in `projects/rankscore/test/`, and CI doesn't run them.
+  - Setup is in `projects/rankscore/README.md`.
+
 <a id="challenge-dev-test-keys"></a>
 
 - **Cloudflare's Turnstile test keys pass on a development machine (#2499).** Cloudflare's test answers report the hostname `example.com` and no action, so Kiln refused every one of them and a check could not be seen passing without a real widget on a staging host. `config/dev.exs` now sets `config :kiln_cms, KilnCMS.Challenge, test_keys: true`, and with `CHALLENGE_PROVIDER=turnstile`, `CHALLENGE_SITE_KEY=1x00000000000000000000AA` and `CHALLENGE_SECRET_KEY=1x0000000000000000000000000000000AA` a check passes on sign-in, registration and forms. The guide is [Trying it on a development machine](../human-verification.md#trying-it-on-a-development-machine).
