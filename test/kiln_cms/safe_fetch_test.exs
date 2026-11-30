@@ -611,7 +611,9 @@ defmodule KilnCMS.SafeFetchTest do
 
     defp request_failed(error), do: {:error, "request failed: #{inspect(error)}"}
 
-    for reason <- [:emfile, :enfile, :system_limit, :enobufs, :enomem, :eaddrnotavail] do
+    # As `gen_tcp` gives each, and as its `socket` backend can.
+    for local <- [:emfile, :enfile, :system_limit, :enobufs, :enomem, :eaddrnotavail],
+        reason <- [local, {:shutdown, local}] do
       test "#{inspect(reason)}: reported, and the same error as ever" do
         error = %Req.TransportError{reason: unquote(reason)}
 
@@ -639,6 +641,10 @@ defmodule KilnCMS.SafeFetchTest do
         :eperm,
         {:tls_alert, {:handshake_failure, ~c"emfile"}},
         {:error, :emfile},
+        {:shutdown, :econnrefused},
+        {:shutdown, :closed},
+        {:shutdown, {:shutdown, :emfile}},
+        {:shutdown, "emfile"},
         "emfile"
       ]
 
