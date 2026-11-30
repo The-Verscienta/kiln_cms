@@ -1677,6 +1677,55 @@ defmodule KilnCMS.CrawlerVerificationTest do
       refute CrawlerVerification.network_flagged?(ip, opts)
     end
 
+    # #3451: anyone can be delegated a name under `yandex.net` and leave it
+    # lame, so that silence marks like an unanswered PTR query.
+    test "a forward error for a name that is not a crawl host marks the /64 silent",
+         %{opts: opts} do
+      ip = marked_v6()
+      host = unique_host("lame.yandex.net")
+      Stub.put_ptr(ip, [host])
+      Stub.put_addresses(host, {:error, :timeout})
+
+      assert finish(:yandex, ip, opts) == {:unverified, :forward_error}
+      assert network_mark(ip) == :silent
+      assert CrawlerVerification.network_flagged?(neighbor(ip), opts)
+    end
+
+    test "a forward error for a name that is not a crawl host marks nothing " <>
+           "while the resolver fails",
+         %{opts: opts, canary: canary} do
+      failing = failing_resolver(opts, canary)
+      ip = marked_v6()
+      host = unique_host("lame.yandex.net")
+      Stub.put_ptr(ip, [host])
+      Stub.put_addresses(host, {:error, :timeout})
+
+      assert finish(:yandex, ip, failing) == {:unverified, :forward_error}
+      assert network_mark(ip) == nil
+    end
+
+    test "a forward error for a name that is not a crawl host marks nothing with the guard off",
+         %{opts: opts} do
+      Application.delete_env(:kiln_cms, :scanner_blocking)
+      ip = marked_v6()
+      host = unique_host("lame.yandex.net")
+      Stub.put_ptr(ip, [host])
+      Stub.put_addresses(host, {:error, :timeout})
+
+      assert finish(:yandex, ip, opts) == {:unverified, :forward_error}
+      assert network_mark(ip) == nil
+    end
+
+    test "a forward error for a documented crawl host marks nothing", %{opts: opts} do
+      ip = marked_v6()
+      host = unique_host("x.spider.yandex.com")
+      Stub.put_ptr(ip, [host])
+      Stub.put_addresses(host, {:error, :timeout})
+
+      assert finish(:yandex, ip, opts) == {:unverified, :forward_error}
+      assert network_mark(ip) == nil
+    end
+
     test "a verified lookup marks nothing, clears a silent mark, and keeps a failed one",
          %{opts: opts} do
       ip = marked_v6()
@@ -1903,6 +1952,190 @@ defmodule KilnCMS.CrawlerVerificationTest do
         assert Engines.normalize_host(bad) == nil, inspect(bad)
       end
     end
+
+    # #3451: the host names each vendor documents for its crawlers, narrower
+    # than the suffixes verification reads.
+    test "crawl_host?/2 accepts only the documented crawl hosts" do
+      for {engine, host} <- [
+            yandex: "5-255-253-1.spider.yandex.com",
+            baidu: "baiduspider-1-2-3-4.crawl.baidu.com",
+            baidu: "x.crawl.baidu.jp",
+            seznam: "fulltextrobot-77-75-77-1.seznam.cz"
+          ] do
+        assert Engines.crawl_host?(engine, host), host
+      end
+
+      for {engine, host} <- [
+            yandex: "spider.yandex.com",
+            yandex: "x.yandex.net",
+            yandex: "x.yandex.ru",
+            yandex: "x.yandex.com",
+            yandex: "x.evilspider.yandex.com",
+            yandex: "x.spider.yandex.com.evil.net",
+            baidu: "crawl.baidu.com",
+            baidu: "x.baidu.com",
+            baidu: "x.baidu.jp",
+            seznam: "mail.seznam.cz",
+            seznam: "fulltextrobot-.seznam.cz",
+            seznam: "fulltextrobot1.seznam.cz",
+            seznam: "a.fulltextrobot-1.seznam.cz",
+            seznam: "fulltextrobot-1.x.seznam.cz"
+          ] do
+        refute Engines.crawl_host?(engine, host), host
+      end
+    end
+
+    test "crawl_host?/2 is matches?/2 for an engine whose suffix is its crawl domain" do
+      hosts = [
+        "crawl-1.googlebot.com",
+        "googlebot.com",
+        "msnbot-1.search.msn.com",
+        "17-58-1-1.applebot.apple.com",
+        "crawl-5-102-173-71.mojeek.com",
+        "x.evilgooglebot.com",
+        "crawl-1.example.net"
+      ]
+
+      for engine <- [:google, :bing, :apple, :mojeek], host <- hosts do
+        assert Engines.crawl_host?(engine, host) == Engines.matches?(engine, host),
+               "#{engine} #{host}"
+      end
+
+      for host <- hosts ++ ["5-255-253-1.spider.yandex.com"] do
+        refute Engines.crawl_host?(:duckduckgo, host)
+        refute Engines.crawl_host?(:not_an_engine, host)
+      end
+    end
+
+    test "every documented crawl host is under one of its engine's suffixes" do
+      for {engine, host} <- [
+            yandex: "5-255-253-1.spider.yandex.com",
+            baidu: "baiduspider-1.crawl.baidu.com",
+            baidu: "baiduspider-1.crawl.baidu.jp",
+            seznam: "fulltextrobot-1.seznam.cz"
+          ] do
+        assert Engines.crawl_host?(engine, host)
+        assert Engines.matches?(engine, host), "#{host} is outside #{engine}'s suffixes"
+      end
+    end
+  end
+
+  # #3451: `check/3` still answers `:forward_error` for any host under the
+  # broad suffixes; `crawl_host_silent?/3` says whether it is a crawl host.
+  describe "crawl_host_silent?/3 (#3451)" do
+    test "a lame name under the broad suffix is still a forward error", %{opts: opts} do
+      ip = v4()
+      host = unique_host("lame.yandex.net")
+      Stub.put_ptr(ip, [host])
+      Stub.put_addresses(host, {:error, :timeout})
+
+      assert settle(:yandex, ip, opts) == {:unverified, :forward_error}
+      refute CrawlerVerification.crawl_host_silent?(:yandex, ip, opts)
+    end
+
+    test "a budgeted forward error for a documented crawl host is silent", %{opts: opts} do
+      ip = v4()
+      host = unique_host("x.spider.yandex.com")
+      Stub.put_ptr(ip, [host])
+      Stub.put_addresses(host, {:error, :timeout})
+
+      assert settle(:yandex, ip, opts) == {:unverified, :forward_error}
+      assert CrawlerVerification.crawl_host_silent?(:yandex, ip, opts)
+    end
+
+    test "names confirmed under the broad suffixes are still verified", %{opts: opts} do
+      for template <- ["x.yandex.net", "x.yandex.ru"] do
+        ip = v4()
+        host = unique_host(template)
+        Stub.put_ptr(ip, [host])
+        Stub.put_addresses(host, [ip])
+
+        assert settle(:yandex, ip, opts) == :verified
+      end
+    end
+
+    test "a forward error a slow PTR answer starved is not silent", %{opts: opts} do
+      opts = Keyword.merge(opts, deadline_ms: 1_200, query_timeout_ms: 1_000)
+      ip = v4()
+      host = unique_host("x.spider.yandex.com")
+      Stub.put_ptr(ip, {:block, self(), [host]})
+      Stub.put_addresses(host, {:error, :timeout})
+
+      assert CrawlerVerification.check(:yandex, ip, opts) == {:unverified, :pending}
+      assert_receive {Stub, :blocked, resolver, _callers, :ptr, ^ip}, 2_000
+      Process.sleep(300)
+      Stub.release(resolver)
+
+      assert settle(:yandex, ip, opts) == {:unverified, :error}
+      refute CrawlerVerification.crawl_host_silent?(:yandex, ip, opts)
+    end
+
+    test "is false for no PTR, a PTR error, verification off and an uncached address",
+         %{opts: opts} do
+      no_ptr = v4()
+      CrawlerVerification.put_result(:yandex, no_ptr, {:rejected, :no_ptr})
+      refute CrawlerVerification.crawl_host_silent?(:yandex, no_ptr, opts)
+
+      ptr_error = v4()
+      CrawlerVerification.put_result(:yandex, ptr_error, {:error, :timeout})
+      refute CrawlerVerification.crawl_host_silent?(:yandex, ptr_error, opts)
+
+      silent = v4()
+      host = unique_host("x.spider.yandex.com")
+      Cachex.put(CrawlerVerification.cache_name(), silent, silent_result([host], [host]))
+      assert CrawlerVerification.crawl_host_silent?(:yandex, silent, opts)
+      refute CrawlerVerification.crawl_host_silent?(:yandex, silent, enabled: false)
+
+      refute CrawlerVerification.crawl_host_silent?(:yandex, v4(), opts)
+      refute CrawlerVerification.crawl_host_silent?(:yandex, nil, opts)
+    end
+
+    test "an IPv4-mapped address reads its IPv4 address's result", %{opts: opts} do
+      {a, b, c, d} = ip = v4()
+      mapped = {0, 0, 0, 0, 0, 0xFFFF, a * 256 + b, c * 256 + d}
+      host = unique_host("x.spider.yandex.com")
+      Cachex.put(CrawlerVerification.cache_name(), ip, silent_result([host], [host]))
+
+      assert CrawlerVerification.crawl_host_silent?(:yandex, mapped, opts)
+    end
+
+    test "with two names, only a budgeted crawl host counts", %{opts: opts} do
+      lame = unique_host("lame.yandex.net")
+      spider = unique_host("x.spider.yandex.com")
+
+      both = v4()
+
+      Cachex.put(
+        CrawlerVerification.cache_name(),
+        both,
+        silent_result([lame, spider], [lame, spider])
+      )
+
+      assert CrawlerVerification.check(:yandex, both, opts) == {:unverified, :forward_error}
+      assert CrawlerVerification.crawl_host_silent?(:yandex, both, opts)
+
+      starved = v4()
+      Cachex.put(CrawlerVerification.cache_name(), starved, silent_result([lame, spider], [lame]))
+      assert CrawlerVerification.check(:yandex, starved, opts) == {:unverified, :forward_error}
+      refute CrawlerVerification.crawl_host_silent?(:yandex, starved, opts)
+    end
+
+    # The guard keeps the exemption while the verifier restarts, as `check/3`
+    # answers `:skipped` then; an address with no entry is still `false`.
+    test "a cache that cannot answer keeps the exemption", %{opts: opts} do
+      supervisor = KilnCMS.CrawlerVerification.Supervisor
+      cache = CrawlerVerification.verified_cache_name()
+      ip = v4()
+
+      :ok = Supervisor.terminate_child(supervisor, cache)
+      on_exit(fn -> Supervisor.restart_child(supervisor, cache) end)
+
+      assert {:error, _} = Cachex.get(cache, ip)
+      assert CrawlerVerification.crawl_host_silent?(:yandex, ip, opts)
+
+      {:ok, _pid} = Supervisor.restart_child(supervisor, cache)
+      refute CrawlerVerification.crawl_host_silent?(:yandex, ip, opts)
+    end
   end
 
   # ---- helpers ---------------------------------------------------------------
@@ -1954,6 +2187,18 @@ defmodule KilnCMS.CrawlerVerificationTest do
     spawn(fn -> send(parent, {ref, fun.()}) end)
     assert_receive {^ref, result}, 5_000
     result
+  end
+
+  # A cached PTR result whose forward queries for `hosts` got no answer,
+  # `budgeted` among them with their full budget.
+  defp silent_result(hosts, budgeted) do
+    {:ptr,
+     %{
+       names: hosts,
+       confirmed: [],
+       errors: Enum.map(hosts, &{&1, :timeout}),
+       budgeted: budgeted
+     }}
   end
 
   defp unique_host(template) do

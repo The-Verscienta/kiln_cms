@@ -50,6 +50,29 @@ defmodule KilnCMS.CrawlerVerification.Engines do
   in dot-separated labels of 1 to 63 bytes, 253 in all. A PTR answer whose
   label holds an escaped dot (`crawl\\.googlebot\\.com`, one label) is not a
   hostname and matches nothing.
+
+  ## Documented crawl hosts (#3451)
+
+  Three engines' suffixes cover far more than their crawlers: anyone can be
+  delegated a name under `yandex.net` or `baidu.com` and leave it lame. The
+  host names each vendor documents for its crawlers are narrower:
+
+  | Engine     | Documented crawl host                                   | Source |
+  | ---------- | ------------------------------------------------------- | ------ |
+  | `:yandex`  | a name under `spider.yandex.com`                        | <https://yandex.com/support/webmaster/en/robot-workings/check-yandex-robots.html> |
+  | `:baidu`   | a name under `crawl.baidu.com` or `crawl.baidu.jp`      | <https://help.baidu.com/question?prod_id=99&class=0&id=3001> |
+  | `:seznam`  | `fulltextrobot-<label>.seznam.cz`, one label            | <https://o-seznam.cz/napoveda/vyhledavani/en/seznambot-crawler/> |
+
+  The other engines' suffixes already name their crawl domain, so for them
+  a crawl host is any name `matches?/2` accepts. DuckDuckBot has none.
+
+  `crawl_host?/2` reads this table, and only one thing reads it: whether a
+  forward query that went unanswered keeps the 404 guard's exemption
+  (`KilnCMS.CrawlerVerification.crawl_host_silent?/3`). Verification and the
+  rate limiter still use the broad suffixes above. It is matched against
+  host names a lookup has already fetched, so it adds no DNS query. A vendor
+  that renames its crawl hosts costs its crawlers only that exemption until
+  the table follows.
   """
 
   alias KilnCMS.BotClass
@@ -63,6 +86,15 @@ defmodule KilnCMS.CrawlerVerification.Engines do
     duckduckgo: :none,
     seznam: ["seznam.cz"],
     mojeek: ["mojeek.com"]
+  }
+
+  # Data, not regexes: `{:under, zone}` is any name strictly under `zone`;
+  # `{:label_prefix, prefix, zone}` is exactly one label, longer than
+  # `prefix` and starting with it, directly under `zone`.
+  @crawl_hosts %{
+    yandex: [{:under, "spider.yandex.com"}],
+    baidu: [{:under, "crawl.baidu.com"}, {:under, "crawl.baidu.jp"}],
+    seznam: [{:label_prefix, "fulltextrobot-", "seznam.cz"}]
   }
 
   @range_sources %{
@@ -159,6 +191,38 @@ defmodule KilnCMS.CrawlerVerification.Engines do
     case suffixes(engine) do
       :none -> false
       suffixes -> Enum.any?(suffixes, &under?(host, &1))
+    end
+  end
+
+  @doc """
+  Is the normalized `host` one of `engine`'s documented crawl hosts (see
+  "Documented crawl hosts" in the moduledoc)? An engine with no entry there
+  falls back to `matches?/2`; DuckDuckBot and anything that is not an engine
+  are never one.
+
+      iex> KilnCMS.CrawlerVerification.Engines.crawl_host?(:yandex, "5-255-253-1.spider.yandex.com")
+      true
+
+      iex> KilnCMS.CrawlerVerification.Engines.crawl_host?(:yandex, "lame.yandex.net")
+      false
+  """
+  @spec crawl_host?(atom(), String.t()) :: boolean()
+  def crawl_host?(engine, host) when is_binary(host) do
+    case Map.fetch(@crawl_hosts, engine) do
+      {:ok, patterns} -> Enum.any?(patterns, &crawl_pattern?(&1, host))
+      :error -> matches?(engine, host)
+    end
+  end
+
+  defp crawl_pattern?({:under, zone}, host), do: String.ends_with?(host, "." <> zone)
+
+  defp crawl_pattern?({:label_prefix, prefix, zone}, host) do
+    case String.split(host, ".", parts: 2) do
+      [label, ^zone] ->
+        String.starts_with?(label, prefix) and byte_size(label) > byte_size(prefix)
+
+      _other ->
+        false
     end
   end
 

@@ -64,37 +64,47 @@ defmodule KilnCMS.Security.ScannerGuard do
       resolver is itself failing (`CrawlerVerification.resolver_failing?/1`,
       #2588): while other lookups get answers, the silence is the address's
       own reverse zone, which a scanner can choose, and its misses count. A
-      claim whose PTR named a host under the engine's domain and whose
-      forward query for that host got no answer, with its full time budget,
-      keeps it: that silence is the engine's own zone. A claim not proven
+      claim whose PTR named one of the engine's documented crawl hosts
+      (`*.spider.yandex.com`, `*.crawl.baidu.com`, `*.crawl.baidu.jp`,
+      `fulltextrobot-*.seznam.cz`, see `CrawlerVerification.Engines`) and
+      whose forward query for that host got no answer, with its full time
+      budget, keeps it: that silence is the engine's own zone
+      (`CrawlerVerification.crawl_host_silent?/3`).
+      A forward query left unanswered for any other name under the engine's
+      domain is read like an unanswered PTR query (#3451): anyone can be
+      delegated such a name and leave it lame. A claim not proven
       either way (a lookup pending or skipped, a resolver error while the
-      resolver is failing, an engine with nothing to check it against) keeps
-      it unless the address's IPv6 `/64` is marked
+      resolver is failing) keeps it unless the address's IPv6 `/64` is marked
       (`CrawlerVerification.network_flagged?/2`, #2838): another address in
       it recently failed its own lookup, or went silent while the resolver
       answered. The guard counts a `/64` as one client, so a scanner rotating
       through it would otherwise never meet its own failures. IPv4 has no
       mark: it is counted per address, which its own verdict covers. A claim
-      nothing can check over IPv6 (DuckDuckBot, whose list holds no IPv6
-      range) from an unmarked `/64` goes to the claim tally below (#3450);
-      over IPv4 it keeps the exemption. With verification off
-      (`KILN_CRAWLER_VERIFICATION=false`) the engine's name in the user agent
-      is enough. Link-preview fetchers (facebookexternalhit,
+      nothing can check (DuckDuckBot with no fresh list, ranges turned off, or
+      a list holding no range for the address's family, which is every IPv6
+      claim) goes to the claim tally below: from an unmarked IPv6 `/64`
+      (#3450), and from an IPv4 address, tallied per address (#3503). With
+      verification off (`KILN_CRAWLER_VERIFICATION=false`) the engine's name
+      in the user agent is enough. Link-preview fetchers (facebookexternalhit,
       Twitterbot, LinkedInBot) and Slurp are not exempt. **Bait paths count
       for everyone**: no crawler has a reason to ask for one.
 
   ## The claim tally (#3450)
 
-  An IPv6 DuckDuckBot claim can be checked against nothing: DNS has no domain
-  for it, its list no IPv6 range, and no lookup ever marks its `/64`. So the
-  guard's own observations are the evidence. Each such miss from an unmarked
-  `/64` is first charged to a claim tally of its own (bucket
-  `scanner_404_claim`, the same client key, `threshold` and `window_ms` as
-  the miss counter). While the tally allows, the miss is exempt. Once the
+  A DuckDuckBot claim can be checked against nothing when DNS has no domain
+  for it and its published list cannot answer: the list was never fetched,
+  is stale, is turned off (`KILN_CRAWLER_RANGES=false`), or holds no range
+  for the address's family (no IPv6 range at all). So the guard's own
+  observations are the evidence. Each such miss is first charged to a claim
+  tally of its own (bucket `scanner_404_claim`, the same client key,
+  `threshold` and `window_ms` as the miss counter), so an IPv6 client is
+  tallied as its `/64` (#3450) and an IPv4 client per address, a mapped
+  IPv4 address with it (#3503). A claim from a marked IPv6 `/64` skips the
+  tally and counts. While the tally allows, the miss is exempt. Once the
   tally is past `threshold` in the window, the miss **also** charges the
   ordinary miss counter, and trips it like any other miss, with the reason
-  `miss_threshold`. So the claims a `/64` makes count toward the miss
-  threshold once the `/64` has made `threshold` of them in the window: a
+  `miss_threshold`. So the claims a client makes count toward the miss
+  threshold once the client has made `threshold` of them in the window: a
   client making only such claims trips on miss `2 × threshold + 1` of a
   window. One that mixes them with counted misses trips once its counted
   misses pass `threshold`: the first `threshold` claims of a window are
@@ -289,17 +299,25 @@ defmodule KilnCMS.Security.ScannerGuard do
   end
 
   # A verified claim is exempt, always; a mark is never read against it. DNS
-  # proving the claim false counts. A forward query that got no answer for a
-  # name under the engine's own domain, with its full time budget, is
+  # proving the claim false counts. A forward query that got no answer, with
+  # its full time budget, for one of the engine's documented crawl hosts is
   # silence in the engine's zone, which a scanner cannot cause from its own
   # reverse zone, so it keeps the exemption and no mark takes it away (one a
-  # slow PTR answer starved is `:error`). An unanswered PTR query keeps it
-  # only while the resolver itself is failing (#2588). A claim nothing has
+  # slow PTR answer starved is `:error`). Any other name under the engine's
+  # suffix can be delegated to anyone and left lame (#3451), so its silence
+  # is read like an unanswered PTR query: exempt only while the resolver
+  # itself is failing (#2588) and the /64 is not marked. A claim nothing has
   # proven either way loses it in a marked /64 (#2838).
   defp policy(:verified, _ip, _engine), do: :exempt
   defp policy(:disabled, _ip, _engine), do: :exempt
   defp policy({:unverified, :failed}, _ip, _engine), do: :counted
-  defp policy({:unverified, :forward_error}, _ip, _engine), do: :exempt
+
+  defp policy({:unverified, :forward_error}, ip, engine) do
+    if CrawlerVerification.crawl_host_silent?(engine, ip),
+      do: :exempt,
+      else: policy({:unverified, :error}, ip, engine)
+  end
+
   defp policy({:unverified, :not_public}, _ip, _engine), do: :exempt
 
   defp policy({:unverified, :error}, ip, _engine) do
@@ -322,19 +340,12 @@ defmodule KilnCMS.Security.ScannerGuard do
        else: :exempt
   end
 
-  # Nothing to check it against (#3450). Over IPv6 the /64's own misses are
-  # the evidence; over IPv4 the claim keeps the exemption, as before.
+  # Nothing to check it against (#3450, #3503): the client's own misses are
+  # the evidence, tallied per /64 over IPv6 and per address over IPv4 (an
+  # IPv4-mapped address is the IPv4 client it carries: `block_cidr/1`).
   defp policy({:unverified, :unverifiable}, ip, _engine) do
-    cond do
-      CrawlerVerification.network_flagged?(ip) -> :counted
-      ipv6_client?(ip) -> :tallied
-      true -> :exempt
-    end
+    if CrawlerVerification.network_flagged?(ip), do: :counted, else: :tallied
   end
-
-  # An IPv4-mapped IPv6 address is the IPv4 client it carries.
-  defp ipv6_client?({0, 0, 0, 0, 0, 0xFFFF, _hi, _lo}), do: false
-  defp ipv6_client?(ip), do: tuple_size(ip) == 8
 
   defp bait?(path) do
     normalized = path |> String.downcase() |> String.trim_trailing("/")
