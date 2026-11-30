@@ -111,13 +111,54 @@ defmodule KilnCMS.Challenge do
       `registration_window` (1 h);
     * `deadline: 3_000` — the whole verification, DNS included, in ms;
     * `outage_window: 60_000` — how long an "unavailable" answer makes a
-      missing token count as the provider being down (`outage?/0`).
+      missing token count as the provider being down (`outage?/0`);
+    * `outage_probe: true` — whether a required sign-in or registration with
+      no token may ask the provider whether it is up (`probe_outage/1`);
+      `false` turns the probe off;
+    * `outage_probe_interval: 30_000` — at most one probe per node in this
+      many ms; never less than twice `deadline`.
+
+  ## When the widget cannot load
+
+  A total outage at the provider usually takes the widget's script with it,
+  so nobody submits a token, nothing reaches the provider, and `outage?/0`
+  would never turn on: every attempt that needed a challenge would be refused
+  for want of one. `probe_outage/1` closes that gap. A required sign-in or
+  registration with no token, while nothing has armed the window, may ask the
+  provider about a token that cannot be genuine (`"kiln-outage-probe"`, with
+  the secret and nothing else). An answer that it is unavailable arms the
+  window and that attempt is decided as during any outage; any real answer
+  leaves everything as it was.
+
+  The probe adds no way past the check: it arms only when a junk-token attempt
+  would itself be admitted fail-open at that moment, because it is that
+  request, sent by Kiln. Whatever makes the provider look unavailable to a
+  probe makes it look so to a token, including what is local to this node —
+  an outbound connection pool saturated by other traffic can time a probe
+  out exactly as it can time a token's check out (a known residual). The
+  deadline bounds the network call alone: the secret is read before it, as
+  for a token, so a slow key store delays the attempt but never arms the
+  window as a timeout. A secret that cannot be read at all arms it as
+  `:not_configured`, as it does for a token. A fault in Kiln's own task
+  (`:crashed`, or no room under `KilnCMS.TaskSupervisor`) never arms it.
+
+  Bounded on purpose: only the built-in Turnstile and reCAPTCHA (a plugin's
+  provider is never called for it); never for a public form, which holds a
+  tokenless submission whatever the provider says; at most one probe per node
+  per `outage_probe_interval`, with every other request in the meantime
+  answered at once rather than waiting; and not at all while the provider gave
+  a real answer to a sign-in or registration within the interval (an answer
+  to a public form, which anyone can post, does not count), or for a client
+  address past `ip_closed_after`, which an outage would refuse anyway.
   """
 
   require Logger
 
+  alias KilnCMS.Challenge.OutageProbe
+  alias KilnCMS.Challenge.Providers.Recaptcha
   alias KilnCMS.Challenge.Providers.Turnstile
   alias KilnCMS.Challenge.Registry
+  alias KilnCMS.Challenge.Siteverify
   alias KilnCMS.Challenge.Transport
 
   @context_key :kiln_challenge
@@ -137,6 +178,11 @@ defmodule KilnCMS.Challenge do
     :not_configured,
     :crashed
   ]
+
+  # What a probe answering this arms the outage window on. Never `:crashed`
+  # or `:busy`: those are this node's own task failing, which a caller can
+  # provoke, and say nothing about the provider.
+  @probe_arms [:timeout, :transport, :http_status, :malformed_response, :not_configured]
 
   @token_max_bytes 2048
 
@@ -512,6 +558,12 @@ defmodule KilnCMS.Challenge do
         refused -> {refused, nil}
       end
 
+    # Only sign-in and registration answers hold the probe off: a public form
+    # is anonymous, so junk tokens posted to one could otherwise keep the
+    # last-answer time fresh and suppress the probe indefinitely.
+    if action in [:sign_in, :register] and provider_answered?(token, result),
+      do: OutageProbe.note_answer()
+
     with {:error, {:unavailable, reason}} <- result do
       # A form check never opens the outage window: that window is what lets a
       # tokenless *sign-in* through within its budget, and form posts are
@@ -535,6 +587,101 @@ defmodule KilnCMS.Challenge do
 
     {result, hostname}
   end
+
+  # The provider itself answered — a pass or a refusal — rather than the
+  # precheck refusing the token or the provider being unavailable.
+  defp provider_answered?(token, result) do
+    precheck(token) == :ok and not match?({:error, {:unavailable, _}}, result)
+  end
+
+  @doc """
+  Asks the provider whether it is up, for a required sign-in or registration
+  that carried no token (`KilnCMS.Challenge.Gate`; see "When the widget
+  cannot load" above). `:armed` when it answered unavailable, which turns
+  `outage?/0` on; `:healthy` when it gave any real answer; `:skipped` when
+  no probe was sent — turned off (`outage_probe: false`), not a built-in
+  provider, the window already armed, a real answer to a sign-in or
+  registration within the interval,
+  another probe within it, or Kiln's own task failing.
+
+  Synchronous, under the same `deadline` as a token's check, and sent by at
+  most one caller per node per interval: every other caller is answered
+  `:skipped` at once. Emits `[:kiln_cms, :challenge, :probe, :stop]` for a
+  probe it sent (`%{duration}`, `%{provider, result, armed}`), never the
+  secret or the token.
+  """
+  @spec probe_outage(Config.t()) :: :armed | :healthy | :skipped
+  def probe_outage(%Config{} = config) do
+    interval = probe_interval()
+    url = probe_target(config)
+
+    if settings()[:outage_probe] != false and url != nil and not outage?() and
+         not OutageProbe.answered_within?(interval) and OutageProbe.claim(interval),
+       do: send_probe(config, url),
+       else: :skipped
+  end
+
+  defp send_probe(config, url) do
+    started = System.monotonic_time()
+
+    # The secret is read here, before the bounded task, as for a token
+    # (`ask/4`): a slow key store delays the request, and never counts as the
+    # provider timing out, which would arm the window while it is up.
+    result =
+      case secret() do
+        {:ok, secret} ->
+          run_probe(fn ->
+            Siteverify.probe(url, secret, &Transport.post_form(&1, &2, settings()))
+          end)
+
+        {:error, _reason} ->
+          {:error, {:unavailable, :not_configured}}
+      end
+
+    {outcome, class} =
+      case result do
+        {:error, {:unavailable, reason}} when reason in @probe_arms ->
+          note_outage()
+          if reason == :not_configured, do: log_secret_refused(config)
+          {:armed, reason}
+
+        {:error, {:unavailable, reason}} ->
+          {:skipped, reason}
+
+        _answered ->
+          {:healthy, :healthy}
+      end
+
+    :telemetry.execute(
+      [:kiln_cms, :challenge, :probe, :stop],
+      %{duration: System.monotonic_time() - started},
+      %{provider: provider_id(config), result: class, armed: outcome == :armed}
+    )
+
+    outcome
+  end
+
+  # `async_nolink/2` raises when `KilnCMS.TaskSupervisor` is at its
+  # `max_children` (and exits when it is not running): no room right now,
+  # which is this node's state, not the provider's.
+  defp run_probe(fun) do
+    run_bounded(fun)
+  rescue
+    RuntimeError -> {:error, {:unavailable, :busy}}
+  catch
+    :exit, _reason -> {:error, {:unavailable, :busy}}
+  end
+
+  # Only the built-in providers, whose request Kiln writes itself: a plugin's
+  # `verify/2` is never called for a token nobody submitted.
+  defp probe_target(%Config{provider: Turnstile}), do: Turnstile.verify_url()
+  defp probe_target(%Config{provider: Recaptcha}), do: Recaptcha.verify_url()
+  defp probe_target(%Config{}), do: nil
+
+  # Above the probe's own deadline with room to spare, so a probe that runs
+  # to it has finished before the next may start.
+  defp probe_interval,
+    do: max(positive(:outage_probe_interval, :timer.seconds(30)), 2 * deadline())
 
   @doc false
   # The class a result is counted and logged under: never the token, never

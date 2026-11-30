@@ -1605,6 +1605,33 @@ for providers.
   registration is admitted within the `:register` rate limit. A missing token
   is a refusal, except within `outage_window` (60 s) of this node seeing an
   unavailable answer, when it gets the unavailable treatment.
+- **Outage probe (#2499).** A total outage takes the widget's script with it,
+  so no token is sent and nothing would arm the window. A required sign-in or
+  registration with no token, on a node whose window is not armed, may
+  therefore send one probe (`KilnCMS.Challenge.probe_outage/1`, called only
+  from `Gate`'s tokenless path for sign-in and registration, never for a
+  form): a siteverify request with the secret and the fixed token
+  `kiln-outage-probe`, nothing else (no `remoteip`, whatever
+  `send_remote_ip` says). Its answer is classed like a token's. `:timeout`,
+  `:transport`, `:http_status`, `:malformed_response` or `:not_configured`
+  arms the window and that attempt is decided as during any outage; any
+  real answer arms nothing; `:crashed` and `:busy` (this node's own task
+  failing, or `KilnCMS.TaskSupervisor` full) never arm it, because a caller
+  can provoke them. One CAS on a boot-created `:atomics` slot
+  (`KilnCMS.Challenge.OutageProbe.claim/1`) is both the rate limit and the
+  single flight: at most one probe per node per `outage_probe_interval`
+  (30 s, floored at twice `deadline`), the winner waits under the same
+  3-second deadline, every other request is answered at once. No probe while
+  the window is armed, within the interval of a real provider answer to a
+  sign-in or registration (form answers do not count, so anonymous form posts
+  cannot hold the probe off), for a client address past `ip_closed_after`, or
+  for a plugin's provider (its `verify/2` is never called for a token nobody
+  sent). `outage_probe: false` turns it off. The claim: the probe arms only
+  when a junk-token attempt would itself be admitted fail-open at that
+  moment, because it is that request, sent by Kiln; it adds no bypass.
+  Tested: a healthy provider and 100 concurrent tokenless sign-ins give one
+  probe and 100 refusals; the request's fields are exactly the secret and the
+  probe token.
 - **Outbound call.** Through `KilnCMS.SafeFetch` (`KilnCMS.Challenge.Transport`),
   which a provider receives as the `:post` function: to
   `challenges.cloudflare.com` for Turnstile and
@@ -1612,8 +1639,9 @@ for providers.
   `www.google.com`, so an egress allowlist needs one host per provider). No
   redirects, no retries, a 16 KB cap, 1 s connect and 2 s receive timeouts,
   the whole call bounded at 3 s in an unlinked task. The secret is read from
-  `KilnCMS.Keys` only at verification and never logged; the client address
-  is sent only with `send_remote_ip`.
+  `KilnCMS.Keys` only at verification (a token's, or an outage probe's,
+  before the bounded call in both) and never logged; the client address is
+  sent only with `send_remote_ip`, and never in a probe.
 - **Content-Security-Policy.** `script-src`, `frame-src` and `connect-src`
   on the `:browser_auth` pipeline gain the provider's declared sources only
   while a challenge can be shown; the header is byte-identical otherwise,
@@ -1677,7 +1705,11 @@ for providers.
      for the whole address. Passkeys and magic links still work.
   4. **The outage memory is node-local.** Each node decides for itself whether
      a missing token means "down"; on a cluster, a node that has not yet seen
-     the outage refuses missing tokens.
+     the outage refuses missing tokens until its own probe arms it: up to
+     `outage_probe_interval` (30 s) after its last probe, or after its last
+     real answer to a sign-in or registration. With a plugin's provider there
+     is no probe, and missing tokens are refused until a submitted token comes
+     back unavailable.
   5. **The API failure count is shared.** Failed `POST /api/auth/sign_in`
      attempts count toward the address's failure count even with
      `CHALLENGE_API_SIGN_IN` off, so API traffic from an address can bring the
@@ -1701,6 +1733,21 @@ for providers.
   10. **No `remove` in reCAPTCHA.** reCAPTCHA has no `remove`: a widget LiveView
      replaces stays in the script's own bookkeeping until the page unloads.
      Harmless (its element is gone).
+  11. **Local egress saturation times a probe out as it would a token.** The
+     probe goes through `KilnCMS.SafeFetch`, whose 32 slots for pinned HTTPS
+     requests are shared with other server-side fetches (for example inbox
+     actor lookups an anonymous caller can cause), and a request waits up to
+     5 seconds for one. Filling them can make a probe, like a token's check,
+     wait past the deadline and read as `:timeout`, which arms
+     the window while the provider is up. This is no wider than before: the
+     same saturation already timed out a junk token and admitted it within
+     the bounds. Bounding the pool wait under the deadline, and classing a
+     full pool as a non-arming fault on both paths, is a follow-up.
+  12. **A blocked widget with a healthy provider.** A visitor whose widget is
+     blocked locally (a content blocker, a network that blocks the provider
+     for browsers only) gets no help from the probe: the server reaches the
+     provider, the probe is `:healthy`, and the attempt is refused. The
+     fallback line offers the other ways in.
 
 #### Human verification on public forms
 

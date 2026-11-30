@@ -296,6 +296,10 @@ else.
   Rotating `SECRET_KEY_BASE` now also restarts every budget, sign-in pause and crawler sighting. No migration.
   ([long form](docs/changelog/unreleased.md#client-key-hmac))
 
+- **Human verification: during a provider outage that also stops the widget loading, a sign-in or registration that needs a check and arrives with no token now asks the provider whether it is up, and is let through within the outage bounds when it is not, instead of being refused until a submitted token fails (#2499).**
+  At most one probe per node every 30 seconds, carrying only the secret and a fixed junk token; never for forms or a plugin's provider. `outage_probe: false` turns it off. No migration; rolling the pin back is safe.
+  ([#3533](https://github.com/The-Verscienta/kiln_cms/pull/3533) · [long form](docs/changelog/unreleased.md#challenge-outage-probe))
+
 ## [1.13.0] - 2026-11-25
 
 Long form: [docs/changelog/v1.13.0.md](docs/changelog/v1.13.0.md) —
