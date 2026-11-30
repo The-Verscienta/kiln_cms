@@ -154,6 +154,72 @@ defmodule Kiln.Advisory.WalkTest do
     end
   end
 
+  describe "outline" do
+    @titled [
+      {"gallery", "title"},
+      {"accordion", "title"},
+      {"faq", "title"},
+      {"how_to", "name"},
+      {"newsletter_signup", "heading"}
+    ]
+
+    test "adds block titles to the headings, in document order" do
+      blocks = [
+        %{"_type" => "heading", "text" => "Intro", "level" => 2},
+        %{"_type" => "faq", "title" => " Questions "},
+        rich([%{"_type" => "block", "style" => "h3", "children" => [%{"text" => "Detail"}]}]),
+        legacy("<h4>Deeper</h4>")
+      ]
+
+      assert Walk.compute(blocks).outline == [
+               %{level: 2, text: "Intro", index: 0},
+               %{level: 2, text: "Questions", index: 1},
+               %{level: 3, text: "Detail", index: 2},
+               %{level: 4, text: "Deeper", index: 3}
+             ]
+    end
+
+    # `headings` feeds anchor numbering, the keyphrase check and the AI
+    # prompts. A block title has no anchor, so it must stay out of that list.
+    for {type, field} <- @titled do
+      test "a #{type} #{field} is in the outline at H2 but not in headings" do
+        body = Walk.compute([%{"_type" => unquote(type), unquote(field) => "Section"}])
+
+        assert body.outline == [%{level: 2, text: "Section", index: 0}]
+        assert body.headings == []
+      end
+
+      test "a blank #{type} #{field} is neither an outline entry nor an empty heading" do
+        for value <- [nil, "", "   "] do
+          body = Walk.compute([%{"_type" => unquote(type), unquote(field) => value}])
+
+          assert body.outline == []
+          assert body.empty_headings == []
+        end
+      end
+
+      # The outline is only right while the block really renders that `<h2>`.
+      test "a #{type} #{field} renders as an h2" do
+        [block] =
+          TypedBlocks.to_typed([%{"_type" => unquote(type), unquote(field) => "Section"}])
+
+        html = block |> KilnCMS.Blocks.render(:web) |> IO.iodata_to_binary()
+        assert html =~ "<h2>Section</h2>"
+      end
+    end
+
+    test "a title inside a column reports against the columns block" do
+      columns = %{
+        "_type" => "columns",
+        "layout" => "1-1",
+        "columns" => [%{"blocks" => [%{"_type" => "gallery", "title" => "Photos"}]}]
+      }
+
+      assert Walk.compute([rich([para("First.")]), columns]).outline ==
+               [%{level: 2, text: "Photos", index: 1}]
+    end
+  end
+
   describe "images" do
     test "blank and whitespace-only alt both count as missing, by top-level index" do
       blocks = [

@@ -188,6 +188,22 @@ defmodule KilnCMSWeb.SeoComponents do
         to: a.to
       )
 
+  def finding_message(%{code: :heading_starts_too_deep, args: a}, _pinned?),
+    do:
+      gettext(
+        "The first heading is H%{level}, but the page title is the H1 — start the content at H2.",
+        level: a.to
+      )
+
+  def finding_message(%{code: :heading_level_one, args: a}, _pinned?) do
+    ngettext(
+      "1 heading is H1, the same level as the page title — use H2 or lower.",
+      "%{count} headings are H1, the same level as the page title — use H2 or lower.",
+      a.count,
+      count: a.count
+    )
+  end
+
   # Says what the link IS rather than that something is wrong: the numbered
   # id is correct, and the author only needs it when sharing a section link.
   def finding_message(%{code: :heading_anchor_renamed, args: a}, _pinned?) do

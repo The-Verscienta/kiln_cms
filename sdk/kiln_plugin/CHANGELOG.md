@@ -23,6 +23,12 @@ Releases are tagged `kiln_plugin-vX.Y.Z` in the
   defaults, so existing checks and hand-built `%Body{}` structs are
   unaffected. A plugin reading them should require `{:kiln_plugin, "~> 1.7"}`.
 
+- **`Kiln.Advisory.Body` has an `outline` field.** It holds the headings plus
+  the block titles the page renders as `<h2>`, in document order, in the same
+  shape as `headings`. It defaults to `[]`, and `headings` is unchanged. A
+  check about heading levels should read `outline`, and its plugin should
+  require `{:kiln_plugin, "~> 1.7"}`.
+
 ### Changed
 
 - **`c:Kiln.FieldType.graphql_kind/1`'s doc says the kind also decides how a

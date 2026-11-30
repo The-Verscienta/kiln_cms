@@ -73,6 +73,22 @@ defmodule KilnCMSWeb.AccessibilityComponents do
         to: a.to
       )
 
+  def finding_message(%{code: :heading_starts_too_deep, args: a}, _pinned?),
+    do:
+      gettext(
+        "The page title is the H1, but the first heading is H%{level} — to a screen-reader user, the gap reads as a missing section. Start at H2.",
+        level: a.to
+      )
+
+  def finding_message(%{code: :heading_level_one, args: a}, _pinned?) do
+    ngettext(
+      "1 heading is H1, like the page title — screen-reader users look for one H1 to find the main topic. Use H2 or lower.",
+      "%{count} headings are H1, like the page title — screen-reader users look for one H1 to find the main topic. Use H2 or lower.",
+      a.count,
+      count: a.count
+    )
+  end
+
   def finding_message(%{code: :no_headings}, _pinned?),
     do:
       gettext(

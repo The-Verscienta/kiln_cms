@@ -29,6 +29,18 @@ defmodule Kiln.Advisory.Body do
   @type heading :: %{level: pos_integer(), text: String.t(), index: non_neg_integer()}
 
   @typedoc """
+  One entry in the outline the page renders: a heading, or the title of a
+  block that renders one above its content (gallery, accordion, FAQ, how-to,
+  newsletter signup).
+
+  `headings` holds only what an author wrote as a heading, and is what anchors
+  are numbered from: a block title has no `#link` of its own. `outline` is the
+  one to read for questions about levels, because a reader meets both kinds in
+  one document order. Empty headings are in neither.
+  """
+  @type outline_entry :: heading()
+
+  @typedoc """
   One link, with the text a reader actually sees.
 
   `href` alone was enough while the only question was "does this resolve"
@@ -55,6 +67,7 @@ defmodule Kiln.Advisory.Body do
           syllable_count: non_neg_integer(),
           first_paragraph: String.t(),
           headings: [heading()],
+          outline: [outline_entry()],
           sentence_count: non_neg_integer(),
           sentence_word_counts: [non_neg_integer()],
           paragraph_word_counts: [non_neg_integer()],
@@ -75,6 +88,7 @@ defmodule Kiln.Advisory.Body do
             syllable_count: 0,
             first_paragraph: "",
             headings: [],
+            outline: [],
             sentence_count: 0,
             sentence_word_counts: [],
             paragraph_word_counts: [],

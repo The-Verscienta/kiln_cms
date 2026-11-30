@@ -71,6 +71,7 @@ defmodule Kiln.Advisory.Walk do
       syllable_count: Body.syllable_count(folded),
       first_paragraph: List.first(paragraphs) || "",
       headings: Enum.reverse(walked.headings),
+      outline: Enum.reverse(walked.outline),
       sentence_count: length(sentences),
       sentence_word_counts: Enum.map(sentences, &Body.count_words/1),
       paragraph_word_counts: Enum.map(paragraphs, &Body.count_words/1),
@@ -169,6 +170,7 @@ defmodule Kiln.Advisory.Walk do
   defp empty_walk,
     do: %{
       headings: [],
+      outline: [],
       paragraphs: [],
       links: [],
       image_count: 0,
@@ -215,6 +217,22 @@ defmodule Kiln.Advisory.Walk do
       body -> Enum.reduce(body, acc, &collect_pt(&1, index, &2))
     end
   end
+
+  # Blocks that render their title as an `<h2>` (#3290 item 2).
+  defp collect(%KilnCMS.Blocks.Gallery{title: title}, index, acc),
+    do: add_block_title(acc, title, index)
+
+  defp collect(%KilnCMS.Blocks.Accordion{title: title}, index, acc),
+    do: add_block_title(acc, title, index)
+
+  defp collect(%KilnCMS.Blocks.Faq{title: title}, index, acc),
+    do: add_block_title(acc, title, index)
+
+  defp collect(%KilnCMS.Blocks.HowTo{name: name}, index, acc),
+    do: add_block_title(acc, name, index)
+
+  defp collect(%KilnCMS.Blocks.NewsletterSignup{heading: heading}, index, acc),
+    do: add_block_title(acc, heading, index)
 
   # A video with nothing to play is a placeholder the author hasn't filled in
   # yet, so it isn't counted. `Video` decides, so this matches what renders.
@@ -308,11 +326,28 @@ defmodule Kiln.Advisory.Walk do
   # whatever is stored, including rows a migration or a direct write left
   # behind.
   defp add_heading(acc, level, text, index) do
-    if blank?(text),
-      do: %{acc | empty_headings: [index | acc.empty_headings]},
+    if blank?(text) do
+      %{acc | empty_headings: [index | acc.empty_headings]}
+    else
+      heading = %{level: level, text: String.trim(text), index: index}
+      %{acc | headings: [heading | acc.headings], outline: [heading | acc.outline]}
+    end
+  end
+
+  # The level every block title renders at.
+  @block_title_level 2
+
+  # Into `outline` only. `headings` is what anchors are numbered from, and
+  # `HeadingAnchors.anchor_tree/1` gives these titles no id; it also feeds the
+  # keyphrase check and the AI prompts. A blank title is optional, not empty.
+  defp add_block_title(acc, title, index) do
+    if blank?(title),
+      do: acc,
       else: %{
         acc
-        | headings: [%{level: level, text: String.trim(text), index: index} | acc.headings]
+        | outline: [
+            %{level: @block_title_level, text: String.trim(title), index: index} | acc.outline
+          ]
       }
   end
 
