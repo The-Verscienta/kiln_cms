@@ -119,8 +119,8 @@ defmodule KilnCMS.Challenge do
     * `:no_socket` — a request of the check's failed because this node had no
       file descriptor, port, address or memory left for it
       (`t:KilnCMS.SafeFetch.pool_event/0`), whatever the check made of that.
-      Also when a token's check had no file descriptor or memory left to read
-      a secret kept in a file, and so never started.
+      Also when there was no file descriptor or memory left to read a secret
+      kept in a file, and so the check never started.
 
   When more than one applies, a wait for a slot is the one reported, then the
   task being stopped, then a lookup, then `:no_socket`.
@@ -191,8 +191,9 @@ defmodule KilnCMS.Challenge do
   attempt is refused for want of a token. The deadline bounds the network
   call alone: the secret is read before it, as for a token, so a slow key
   store delays the attempt but never arms the window as a timeout. A secret
-  that cannot be read at all arms it as `:not_configured`, as it does for a
-  token. A crash in Kiln's own task (`:crashed`) never arms it.
+  that cannot be read arms it as `:not_configured`, as it does for a token,
+  unless that is for want of a descriptor or memory on this node
+  (`:no_socket`). A crash in Kiln's own task (`:crashed`) never arms it.
 
   Bounded on purpose: only the built-in Turnstile and reCAPTCHA (a plugin's
   provider is never called for it); never for a public form, which holds a
@@ -723,8 +724,8 @@ defmodule KilnCMS.Challenge do
         {:ok, secret} ->
           run_check(fn post -> Siteverify.probe(url, secret, post) end)
 
-        {:error, _reason} ->
-          {:error, {:unavailable, :not_configured}}
+        {:error, reason} ->
+          secret_error(reason)
       end
 
     {outcome, class} =

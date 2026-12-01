@@ -10,6 +10,9 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
   far as its test needs on a loaded machine is sent again if it didn't
   (`PinnedFetch.reach!/3`), whatever it came to.
 
+  A probe that can't read its secret's file for want of a descriptor is sent
+  in a VM of its own that really has none left (`KilnCMS.Test.NoDescriptors`).
+
   `async: false`: the configuration, the outage window and the probe's clocks
   are node-wide.
   """
@@ -27,6 +30,8 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
   alias KilnCMS.Challenge
   alias KilnCMS.Challenge.Gate
   alias KilnCMS.Challenge.OutageProbe
+  alias KilnCMS.Keys
+  alias KilnCMS.Test.NoDescriptors
   alias KilnCMS.Test.PinnedFetch
 
   @probe_event [:kiln_cms, :challenge, :probe, :stop]
@@ -445,7 +450,8 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
 
   for action <- [:sign_in, :register] do
     describe "a #{action} with no token, and a probe this node had no socket for" do
-      for reason <- [:emfile, :enfile, :system_limit, :enobufs, :enomem, :eaddrnotavail] do
+      for local <- [:emfile, :enfile, :system_limit, :enobufs, :enomem, :eaddrnotavail],
+          reason <- [local, {:shutdown, local}] do
         test "#{inspect(reason)}: skipped, and used" do
           failing(unquote(reason))
           assert_skipped(unquote(action), :no_socket)
@@ -465,6 +471,9 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
             {:ehostunreach, :transport},
             {:eacces, :transport},
             {:eperm, :transport},
+            {{:shutdown, :econnrefused}, :transport},
+            {{:shutdown, :closed}, :transport},
+            {{:shutdown, {:shutdown, :emfile}}, :transport},
             {{:tls_alert, {:unknown_ca, ~c"emfile"}}, :transport}
           ] do
         test "#{inspect(reason)}: opens the window" do
@@ -480,6 +489,122 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
   end
 
   defp failing(reason), do: answer_with(fn _request -> %Req.TransportError{reason: reason} end)
+
+  describe "a probe whose secret file this node has no descriptor left to read" do
+    setup do
+      path =
+        Path.join(System.tmp_dir!(), "kiln-probe-secret-#{System.unique_integer([:positive])}")
+
+      File.write!(path, "file-secret\n")
+      on_exit(fn -> File.rm(path) end)
+
+      # The secret is never read, so nothing should be sent. If something were,
+      # it could go nowhere: a resolver that gives no answer finds no host.
+      peer =
+        NoDescriptors.start!(
+          provider: "turnstile",
+          site_key: "test-site-key",
+          secret_key: {:file, %{"path" => path}},
+          registration: :always,
+          verify_hostname: false
+        )
+
+      # Not a test of anything if nothing is asked for. This also resolves the
+      # provider, which is done once, while there are descriptors.
+      no_hosts = [resolve_dns: true, resolver: &Function.identity/1]
+
+      [{:ok, []}, {{:error, _unknown}, []}, {:ok, []}, {config, []}] =
+        NoDescriptors.run(peer, :free, [
+          {Application, :put_env, [:kiln_cms, KilnCMS.Webhooks.SafeUrl, no_hosts]},
+          {KilnCMS.Webhooks.SafeUrl, :resolve_pinned, ["https://challenges.cloudflare.com/"]},
+          {OutageProbe, :setup, []},
+          {Challenge, :config, []}
+        ])
+
+      assert config.provider == Challenge.Providers.Turnstile
+      %{peer: peer, path: path, config: config}
+    end
+
+    test "is skipped, and used, and its attempt is refused", %{peer: peer, path: path} do
+      read = {Keys, :fetch, [:challenge_secret]}
+      unread = {{:error, {:unreadable, path, :emfile}}, []}
+      outage? = {Challenge, :outage?, []}
+      spent = spent_sign_in(peer)
+
+      for attempt <- [{Gate, :registration, [context(), nil]}, {Gate, :sign_in, spent ++ [nil]}] do
+        NoDescriptors.run(peer, :free, [
+          {OutageProbe, :reset, []},
+          {ThrottleStore.Local, :set, [:challenge_overloaded_logged, :timer.minutes(1), 0]},
+          {ThrottleStore.Local, :set, [:challenge_secret_refused_logged, :timer.minutes(1), 0]}
+        ])
+
+        # The reads show that there were none left throughout.
+        assert [^unread, first, {false, []}, second, {false, []}, ^unread] =
+                 NoDescriptors.run(peer, :full, [read, attempt, outage?, attempt, outage?, read])
+
+        assert {{:refuse, :required}, reports} = first
+
+        assert Enum.reject(reports, &match?({:logged, _text}, &1)) == [
+                 {:checked, :missing},
+                 {:probed, :no_socket, false},
+                 {:decided, :missing}
+               ]
+
+        logged = for {:logged, "Human verification" <> text} <- reports, do: text
+        assert [text] = logged
+        assert text =~ "could not run on this node (no_socket)"
+
+        for private <- [path, Path.basename(path), "file-secret", "could not use its secret"],
+            do: refute(text =~ private)
+
+        # No other probe within the interval.
+        assert {{:refuse, :required}, reports} = second
+
+        assert Enum.reject(reports, &match?({:logged, _text}, &1)) == [
+                 {:checked, :missing},
+                 {:decided, :missing}
+               ]
+      end
+
+      # Nor is it an answer, or anything to clear: once the interval is over,
+      # a probe whose secret is missing opens the window as ever.
+      [{configured, []}] =
+        NoDescriptors.run(peer, :free, [{Application, :get_env, [:kiln_cms, Challenge]}])
+
+      missing = Keyword.put(configured, :secret_key, {:file, %{"path" => path <> "-missing"}})
+
+      assert [{:ok, []}, {false, []}, {:ok, []}, {:ok, reports}, {true, []}] =
+               NoDescriptors.run(peer, :free, [
+                 {Application, :put_env, [:kiln_cms, Challenge, missing]},
+                 {OutageProbe, :answered_within?, [@interval]},
+                 {OutageProbe, :rewind, [@interval]},
+                 {Gate, :registration, [context(), nil]},
+                 outage?
+               ])
+
+      assert {:probed, :not_configured, true} in reports
+      assert {:decided, :fail_open} in reports
+    end
+
+    test "gives no answer of the provider's", %{peer: peer, config: resolved} do
+      assert [{:skipped, reports}, {false, []}] =
+               NoDescriptors.run(peer, :full, [
+                 {Challenge, :probe_outage, [resolved]},
+                 {Challenge, :outage?, []}
+               ])
+
+      assert {:probed, :no_socket, false} in reports
+    end
+
+    # A sign-in's arguments but for its token, once it needs a challenge.
+    defp spent_sign_in(peer) do
+      address = "probe-secret-#{System.unique_integer([:positive])}@example.com"
+      threshold = Challenge.threshold(:account)
+      spend = {AccountThrottle, :spend_free_attempt, [address, threshold]}
+      NoDescriptors.run(peer, :free, List.duplicate(spend, threshold))
+      [context(), address]
+    end
+  end
 
   test "a probe with no socket is no answer of the provider's" do
     failing(:emfile)
