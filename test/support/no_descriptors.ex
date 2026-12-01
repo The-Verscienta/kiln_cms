@@ -35,8 +35,10 @@ defmodule KilnCMS.Test.NoDescriptors do
 
   # Loaded before anything is used up, as a release loads all it has at boot.
   @applications [:kernel, :stdlib, :elixir, :logger, :crypto, :telemetry, :hammer] ++
-                  [:plug_crypto, :decimal, :db_connection, :postgrex, :ecto, :ecto_sql]
-  @modules ~r/\AElixir\.(Kiln\.Challenge|KilnCMS\.(Challenge|Keys|Repo|SafeFetch|Test\.NoD|Accounts\.(Account)?Throttle|Security\.Recorder))/
+                  [:plug_crypto, :decimal, :db_connection, :postgrex, :ecto, :ecto_sql] ++
+                  [:asn1, :public_key, :ssl, :req, :finch, :mint, :nimble_pool] ++
+                  [:nimble_options, :hpax, :mime, :jason]
+  @modules ~r/\AElixir\.(Kiln\.Challenge|KilnCMS\.(Challenge|Keys|Repo|SafeFetch|Webhooks\.SafeUrl|Test\.(NoD|PinnedFetch)|Accounts\.(Account)?Throttle|Security\.Recorder))/
 
   @doc "Starts the VM, for the rest of the test, or of the module from `setup_all`."
   @spec start!(keyword()) :: pid()
@@ -83,7 +85,9 @@ defmodule KilnCMS.Test.NoDescriptors do
   @doc false
   def prepare(challenge, endpoint) do
     {:ok, _started} =
-      Application.ensure_all_started([:logger, :telemetry, :plug_crypto, :postgrex, :ecto_sql])
+      Application.ensure_all_started(
+        [:logger, :telemetry, :plug_crypto, :postgrex, :ecto_sql] ++ [:ssl, :req]
+      )
 
     for application <- @applications do
       _loaded = Application.load(application)
