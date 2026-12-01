@@ -136,6 +136,12 @@ invocation`, so every request failed as a `KilnNetworkError` unless a
 
 ### Added
 
+- **`FormField.limits` and the `FormFieldLimits` type.** They hold the limits
+  of a `date`, `time` or `datetime` field: no past dates, the earliest and
+  latest date and time, the slot length, and the time zone `no_past` uses.
+  `null` when the field has none, and absent from older servers. `min`,
+  `max` and `step` are unchanged.
+
 - **`FormField.type` includes `"time"` and `"datetime"`.** Their values are
   `"14:30"` and `"2026-12-01T14:30"`: no seconds and no time zone. The server
   refuses a value with a UTC offset, so don't send `toISOString()`.

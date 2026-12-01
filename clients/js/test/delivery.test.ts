@@ -6,6 +6,7 @@ import {
   KilnServerError,
   KilnUnexpectedBodyError,
   KilnValidationError,
+  type FormFieldLimits,
   type Site,
 } from "../src/index.js";
 import { stubFetch, type FetchStub } from "./helpers.js";
@@ -209,6 +210,21 @@ describe("form and submitForm", () => {
     const got = await client(stubFetch({ body })).form("contact");
     expect(got.fields.map((f) => f.type)).toEqual(["checkboxes", "number", "rating"]);
     expect(got.fields[1]).toMatchObject({ min: 0, max: 10, step: 0.5 });
+  });
+
+  it("form passes a date field's limits through, typed", async () => {
+    const limits: FormFieldLimits = {
+      no_past: true,
+      earliest_date: null,
+      latest_date: "2026-12-31",
+      earliest_time: "09:00",
+      latest_time: "17:00",
+      slot_minutes: 30,
+      time_zone: "Europe/London",
+    };
+    const body = { slug: "booking", fields: [{ name: "slot", type: "datetime", limits }] };
+    const got = await client(stubFetch({ body })).form("booking");
+    expect(got.fields[0]!.limits).toEqual(limits);
   });
 
   it("form passes each field's condition through, typed", async () => {

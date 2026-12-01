@@ -110,7 +110,11 @@ config :bcrypt_elixir, log_rounds: 1
 # red is then down to where the fixed window happens to fall — a flake, not a
 # signal. Raised here for the same reason `config/test.exs` raises it, and
 # production is unaffected (unset).
-config :kiln_cms, KilnCMSWeb.RateLimit, limits: %{auth: {1_000, :timer.minutes(1)}}
+#
+# `:form` for the same reason: the booking spec alone posts over ten times, so
+# a retry of it in the same window would be answered 429.
+config :kiln_cms, KilnCMSWeb.RateLimit,
+  limits: %{auth: {1_000, :timer.minutes(1)}, form: {1_000, :timer.minutes(1)}}
 
 # Emails are stored locally (Swoosh.Adapters.Local from config.exs); disable the
 # external API client so the app boots without hackney.

@@ -9,6 +9,10 @@ defmodule KilnCMS.CMS.Validations.FormFieldConfig do
       `:rating` (`max_value` only) and are `nil` on every other type; for a
       number `min_value <= max_value` and `step > 0`; a rating's `max_value`
       is a whole number from 1 to 10;
+    * the date and time limits belong to `:date`, `:time` and `:datetime`
+      (`KilnCMS.Forms.DateLimits` says which to which). The earliest is never
+      after the latest, so daily hours can't cross midnight; times are whole
+      minutes, and `slot_minutes` divides a day;
     * a `:hidden` field is never `required` (the visitor never sees it, and
       its value is whatever the client sends).
 
@@ -22,6 +26,7 @@ defmodule KilnCMS.CMS.Validations.FormFieldConfig do
   use Gettext, backend: KilnCMSWeb.Gettext
 
   alias Ash.Error.Changes.InvalidAttribute
+  alias KilnCMS.Forms.DateLimits
 
   @choice_types [:select, :radio, :checkboxes]
   @max_checkbox_options 50
@@ -45,11 +50,13 @@ defmodule KilnCMS.CMS.Validations.FormFieldConfig do
       required: Ash.Changeset.get_attribute(changeset, :required),
       min: Ash.Changeset.get_attribute(changeset, :min_value),
       max: Ash.Changeset.get_attribute(changeset, :max_value),
-      step: Ash.Changeset.get_attribute(changeset, :step)
+      step: Ash.Changeset.get_attribute(changeset, :step),
+      limits: Map.new(DateLimits.attributes(), &{&1, Ash.Changeset.get_attribute(changeset, &1)}),
+      changing: Enum.filter([:field_type | DateLimits.attributes()], &changing?(changeset, &1))
     }
 
     Enum.find_value(
-      [&options/1, &range/1, &hidden/1],
+      [&options/1, &range/1, &date_limits/1, &hidden/1],
       :ok,
       fn check ->
         case check.(attrs) do
@@ -59,6 +66,8 @@ defmodule KilnCMS.CMS.Validations.FormFieldConfig do
       end
     )
   end
+
+  defp changing?(changeset, name), do: Ash.Changeset.changing_attribute?(changeset, name)
 
   defp error(field, message),
     do: {:error, InvalidAttribute.exception(field: field, message: message)}
@@ -134,6 +143,83 @@ defmodule KilnCMS.CMS.Validations.FormFieldConfig do
 
   defp range(_attrs) do
     error(:min_value, gettext("only a number or rating field takes a range"))
+  end
+
+  # --- date and time limits -----------------------------------------------------
+
+  # A limit the type doesn't take is refused when it or the type changes. One
+  # that is already stored (the type was changed by a release without these
+  # columns, during a deploy or after a rollback) has no effect, so it doesn't
+  # block other edits or a reorder.
+  defp date_limits(%{type: type, limits: stored, changing: changing} = attrs) do
+    taken = DateLimits.attributes(type)
+    limits = Map.new(stored, fn {name, value} -> {name, if(name in taken, do: value)} end)
+    attrs = %{attrs | limits: limits}
+
+    misplaced =
+      Enum.find(DateLimits.attributes() -- taken, fn name ->
+        stored[name] not in [nil, false] and (name in changing or :field_type in changing)
+      end)
+
+    cond do
+      misplaced -> error(misplaced, misplaced_message(misplaced))
+      error = order_error(attrs, :earliest_date, :latest_date, Date) -> error
+      error = whole_minute_error(limits) -> error
+      error = order_error(attrs, :earliest_time, :latest_time, Time) -> error
+      true -> slot(limits.slot_minutes)
+    end
+  end
+
+  defp misplaced_message(name) when name in [:no_past, :earliest_date, :latest_date],
+    do: gettext("only a date or a date and time field takes a date limit")
+
+  defp misplaced_message(_name),
+    do: gettext("only a time or a date and time field takes a time limit")
+
+  # On the end being changed, so the builder shows it beside that input.
+  defp order_error(%{limits: limits, changing: changing}, earliest, latest, module) do
+    {from, to} = {limits[earliest], limits[latest]}
+
+    cond do
+      is_nil(from) or is_nil(to) or module.compare(from, to) != :gt ->
+        nil
+
+      latest in changing and earliest not in changing ->
+        error(latest, gettext("can't be before the earliest (%{earliest})", earliest: text(from)))
+
+      true ->
+        error(earliest, gettext("can't be after the latest (%{latest})", latest: text(to)))
+    end
+  end
+
+  defp text(value), do: DateLimits.text(value)
+
+  # A submitted time has no seconds, so a limit with some could not be met or
+  # shown exactly.
+  defp whole_minute_error(limits) do
+    Enum.find_value([:earliest_time, :latest_time], fn name ->
+      case limits[name] do
+        %Time{second: second, microsecond: {micro, _precision}} when second > 0 or micro > 0 ->
+          error(name, gettext("must be a time to the minute, like 09:00"))
+
+        _whole_or_unset ->
+          nil
+      end
+    end)
+  end
+
+  defp slot(nil), do: :ok
+
+  defp slot(minutes) do
+    if DateLimits.valid_slot?(minutes),
+      do: :ok,
+      else:
+        error(
+          :slot_minutes,
+          gettext(
+            "must be a number of minutes that divides evenly into 24 hours, like 15, 30, 45 or 60"
+          )
+        )
   end
 
   # --- hidden -------------------------------------------------------------------

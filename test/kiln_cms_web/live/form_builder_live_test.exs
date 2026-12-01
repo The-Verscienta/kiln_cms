@@ -10,6 +10,7 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
 
   alias KilnCMS.Accounts.User
   alias KilnCMS.CMS
+  alias KilnCMS.Forms.DateLimits
 
   @password "password123456"
 
@@ -369,6 +370,217 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
 
       copy = form.id |> CMS.form_fields_for!(authorize?: false) |> Enum.find(&(&1.name == "n_2"))
       assert {copy.min_value, copy.max_value, copy.step} == {1.0, 9.0, 2.0}
+    end
+  end
+
+  describe "date and time limits" do
+    defp open_field(lv, field) do
+      lv
+      |> element(~s(button[phx-click="select_field"][phx-value-id="#{field.id}"]))
+      |> render_click()
+    end
+
+    defp limits(form) do
+      [field | _] = CMS.form_fields_for!(form.id, authorize?: false)
+      Map.take(field, DateLimits.attributes())
+    end
+
+    test "each type shows only the limits it takes", %{conn: conn} do
+      {_form, fields, lv, _html} =
+        builder(conn, authed_user(:admin), %{time_zone: "Europe/London"}, [
+          %{name: "d", label: "D", field_type: :date, position: 0},
+          %{name: "t", label: "T", field_type: :time, position: 1},
+          %{name: "dt", label: "DT", field_type: :datetime, position: 2},
+          %{name: "s", label: "S", field_type: :string, position: 3}
+        ])
+
+      for field <- fields do
+        open_field(lv, field)
+
+        for name <- DateLimits.attributes() do
+          assert has_element?(lv, "#fs-#{name}") ==
+                   name in DateLimits.attributes(field.field_type),
+                 "#{field.field_type} #{name}"
+        end
+
+        assert has_element?(lv, "#fs-no_past-hint", "Europe/London") ==
+                 field.field_type in [:date, :datetime]
+      end
+    end
+
+    test "they save, show on the preview, and can be cleared", %{conn: conn} do
+      {form, [field], lv, _html} =
+        builder(conn, authed_user(:admin), %{}, [
+          %{name: "dt", label: "DT", field_type: :datetime}
+        ])
+
+      open_field(lv, field)
+
+      set = %{
+        no_past: "true",
+        earliest_date: "2099-01-01",
+        latest_date: "2099-12-31",
+        earliest_time: "09:00",
+        latest_time: "17:00",
+        slot_minutes: "30"
+      }
+
+      lv |> form("#field-settings-#{field.id}", %{field: set}) |> render_change()
+
+      assert limits(form) == %{
+               no_past: true,
+               earliest_date: ~D[2099-01-01],
+               latest_date: ~D[2099-12-31],
+               earliest_time: ~T[09:00:00],
+               latest_time: ~T[17:00:00],
+               slot_minutes: 30
+             }
+
+      assert has_element?(lv, ~s(#fs-earliest_time[value="09:00"]))
+
+      assert has_element?(
+               lv,
+               ~s(input[type="datetime-local"][min="2099-01-01T09:00"][max="2099-12-31T17:00"][step="1800"])
+             )
+
+      cleared = Map.new(set, fn {key, _value} -> {key, ""} end)
+
+      lv
+      |> form("#field-settings-#{field.id}", %{field: %{cleared | no_past: "false"}})
+      |> render_change()
+
+      assert limits(form) == %{
+               no_past: false,
+               earliest_date: nil,
+               latest_date: nil,
+               earliest_time: nil,
+               latest_time: nil,
+               slot_minutes: nil
+             }
+    end
+
+    test "a refused limit is explained beside its input and not saved", %{conn: conn} do
+      {form, [field], lv, _html} =
+        builder(conn, authed_user(:admin), %{}, [
+          %{name: "t", label: "T", field_type: :time, earliest_time: ~T[09:00:00]}
+        ])
+
+      open_field(lv, field)
+
+      for {name, value} <- [{"slot_minutes", "50"}, {"latest_time", "08:00"}] do
+        render_change(lv, "update_field", %{
+          "_target" => ["field", name],
+          "field" => %{"id" => field.id, name => value}
+        })
+
+        assert has_element?(lv, "#fs-#{name}-error")
+        assert has_element?(lv, ~s(#fs-#{name}[value="#{value}"][aria-invalid="true"]))
+      end
+
+      assert %{slot_minutes: nil, latest_time: nil} = limits(form)
+    end
+
+    # The first end is refused against the stored other end, and stays on
+    # screen; the second must not save without it.
+    test "a range moved past its old end is saved as shown", %{conn: conn} do
+      for {type, stored, first, second} <- [
+            {:time, %{earliest_time: ~T[09:00:00], latest_time: ~T[17:00:00]},
+             {"earliest_time", "18:00"}, {"latest_time", "20:00"}},
+            {:date, %{earliest_date: ~D[2099-06-01], latest_date: ~D[2099-06-30]},
+             {"latest_date", "2099-01-31"}, {"earliest_date", "2099-01-01"}}
+          ] do
+        {form, [field], lv, _html} =
+          builder(conn, authed_user(:admin), %{}, [
+            Map.merge(%{name: "f", label: "F", field_type: type}, stored)
+          ])
+
+        open_field(lv, field)
+
+        for {name, value} <- [first, second] do
+          render_change(lv, "update_field", %{
+            "_target" => ["field", name],
+            "field" => %{"id" => field.id, name => value}
+          })
+        end
+
+        for {name, value} <- [first, second] do
+          assert DateLimits.text(limits(form)[String.to_existing_atom(name)]) == value
+          assert has_element?(lv, ~s(#fs-#{name}[value="#{value}"]))
+          refute has_element?(lv, "#fs-#{name}-error")
+        end
+      end
+    end
+
+    test "limits save on leaving the input, not while it is typed", %{conn: conn} do
+      {_form, [field], lv, _html} =
+        builder(conn, authed_user(:admin), %{}, [
+          %{name: "dt", label: "DT", field_type: :datetime}
+        ])
+
+      open_field(lv, field)
+
+      for name <- DateLimits.attributes() -- [:no_past],
+          do: assert(has_element?(lv, ~s(#fs-#{name}[phx-debounce="blur"])))
+    end
+
+    test "changing the type clears them", %{conn: conn} do
+      {form, [field], lv, _html} =
+        builder(conn, authed_user(:admin), %{}, [
+          %{
+            name: "dt",
+            label: "DT",
+            field_type: :datetime,
+            no_past: true,
+            earliest_date: ~D[2099-01-01],
+            earliest_time: ~T[09:00:00],
+            slot_minutes: 30
+          }
+        ])
+
+      open_field(lv, field)
+
+      lv
+      |> form("#field-settings-#{field.id}", %{field: %{field_type: "time"}})
+      |> render_change()
+
+      assert [%{field_type: :time}] = CMS.form_fields_for!(form.id, authorize?: false)
+      assert Enum.all?(Map.values(limits(form)), &(&1 in [nil, false]))
+    end
+
+    test "duplicating a field keeps them", %{conn: conn} do
+      attrs = %{no_past: true, earliest_time: ~T[09:00:00], slot_minutes: 30}
+
+      {form, [field], lv, _html} =
+        builder(conn, authed_user(:admin), %{}, [
+          Map.merge(%{name: "dt", label: "DT", field_type: :datetime}, attrs)
+        ])
+
+      lv
+      |> element(~s(button[phx-click="duplicate_field"][phx-value-id="#{field.id}"]))
+      |> render_click()
+
+      copy = form.id |> CMS.form_fields_for!(authorize?: false) |> Enum.find(&(&1.name == "dt_2"))
+      assert Map.take(copy, Map.keys(attrs)) == attrs
+    end
+
+    test "the general tab sets the form's time zone and refuses an unknown one", %{conn: conn} do
+      {form, [], lv, _html} = builder(conn, authed_user(:admin))
+      lv |> element(~s(#form-builder-tabs button[phx-value-tab="general"])) |> render_click()
+
+      save = fn zone ->
+        lv
+        |> form("section form[phx-submit=save_form]", %{form: %{time_zone: zone}})
+        |> render_submit()
+      end
+
+      assert save.("Europe/London") =~ "Saved."
+      assert CMS.get_form!(form.id, authorize?: false).time_zone == "Europe/London"
+
+      assert save.("London") =~ "is not a known time zone"
+      assert CMS.get_form!(form.id, authorize?: false).time_zone == "Europe/London"
+
+      save.("")
+      assert CMS.get_form!(form.id, authorize?: false).time_zone == nil
     end
   end
 

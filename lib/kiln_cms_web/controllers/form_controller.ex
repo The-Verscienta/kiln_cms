@@ -50,6 +50,7 @@ defmodule KilnCMSWeb.FormController do
 
   alias KilnCMS.Challenge
   alias KilnCMS.Forms
+  alias KilnCMS.Forms.DateLimits
   alias KilnCMS.Forms.EmbedPolicy
   alias KilnCMS.Forms.Logic
   alias KilnCMS.I18n
@@ -222,6 +223,8 @@ defmodule KilnCMSWeb.FormController do
                 min: schema_min(field),
                 max: schema_max(field),
                 step: schema_step(field),
+                # Additive, like the rest: null unless the field has a limit.
+                limits: DateLimits.schema(field, form),
                 condition: schema_condition(condition)
               }
             end)

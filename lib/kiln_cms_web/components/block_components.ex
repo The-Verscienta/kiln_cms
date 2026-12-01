@@ -13,6 +13,7 @@ defmodule KilnCMSWeb.BlockComponents do
 
   alias KilnCMS.Blocks
   alias KilnCMS.CMS.TypedBlocks
+  alias KilnCMS.Forms.DateLimits
   alias KilnCMS.Forms.Logic
   alias KilnCMS.HTMLSanitizer
   alias KilnCMS.I18n
@@ -377,6 +378,7 @@ defmodule KilnCMSWeb.BlockComponents do
       |> assign(:action, assigns.action || "/forms/" <> assigns.form.slug)
       |> assign(:error_items, error_items(assigns.form, assigns.errors))
       |> assign(:fields, fields)
+      |> assign(:now, DateLimits.local_now(assigns.form))
       |> assign(:conditional, Enum.any?(fields, &(elem(&1, 1) != nil)))
       |> assign(:script_field, Enum.find_value(fields, fn {f, c} -> c && f.name end))
 
@@ -469,6 +471,7 @@ defmodule KilnCMSWeb.BlockComponents do
             value={Map.get(@values, field.name, field.default_value)}
             error={Map.get(@errors, field.name)}
             native_required={is_nil(condition)}
+            now={@now}
           /><.condition_extras :if={condition} script?={field.name == @script_field} />
         </div>
       </div>
@@ -590,6 +593,11 @@ defmodule KilnCMSWeb.BlockComponents do
   # back into `required` while the field is shown, and the server decides.
   attr :native_required, :boolean, default: true
 
+  # The current time in the form's time zone
+  # (`KilnCMS.Forms.DateLimits.local_now/2`), which a `no_past` date input's
+  # `min` comes from. `nil` uses the deployment's zone.
+  attr :now, :any, default: nil
+
   def public_form_field(assigns) do
     field_id = "#{assigns.id_prefix}-#{assigns.field.name}"
     error_id = assigns.error && field_id <> "-error"
@@ -617,6 +625,7 @@ defmodule KilnCMSWeb.BlockComponents do
         help_id: help_id,
         current: current,
         described_by: described_by,
+        limits: input_limits(assigns.field, assigns.now),
         kiln_required: assigns.field.required == true and not assigns.native_required
       )
       |> assign(:native_required, assigns.field.required == true and assigns.native_required)
@@ -794,6 +803,9 @@ defmodule KilnCMSWeb.BlockComponents do
           data-kiln-required={@kiln_required}
           placeholder={@field.placeholder}
           value={@current}
+          min={@limits.min}
+          max={@limits.max}
+          step={@limits.step}
           aria-invalid={@error && "true"}
           aria-describedby={@described_by}
           class="field-input w-full"
@@ -844,6 +856,9 @@ defmodule KilnCMSWeb.BlockComponents do
 
   defp rating_max(%{max_value: max}) when is_number(max), do: max(trunc(max), 1)
   defp rating_max(_field), do: 5
+
+  defp input_limits(field, nil), do: input_limits(field, DateLimits.local_now(nil))
+  defp input_limits(field, now), do: DateLimits.input_attrs(field, now)
 
   defp range_attr(nil), do: nil
   defp range_attr(number), do: KilnCMS.Forms.display_value(number)
@@ -953,10 +968,34 @@ defmodule KilnCMSWeb.BlockComponents do
       {:step, step} -> gettext("Enter a number in steps of %{step}.", step: step)
       {:rating_max, max} -> gettext("Choose a rating from 1 to %{max}.", max: max)
       {:message, message} -> message
+      date_limit -> date_limit_message(date_limit)
     end
   end
 
   defp form_error_message(message), do: to_string(message)
+
+  # A refusal from `KilnCMS.Forms.DateLimits`.
+  defp date_limit_message(:in_past), do: gettext("Choose a date or time that hasn't passed.")
+
+  defp date_limit_message({:date_min, date}),
+    do: gettext("Choose a date on or after %{date}.", date: date)
+
+  defp date_limit_message({:date_max, date}),
+    do: gettext("Choose a date on or before %{date}.", date: date)
+
+  defp date_limit_message({:time_min, time}),
+    do: gettext("Choose a time no earlier than %{time}.", time: time)
+
+  defp date_limit_message({:time_max, time}),
+    do: gettext("Choose a time no later than %{time}.", time: time)
+
+  # "min" rather than "minutes", so a 1-minute slot needs no plural form.
+  defp date_limit_message({:slot, minutes, from}) do
+    gettext("Choose a time in steps of %{minutes} min, counting from %{time}.",
+      minutes: minutes,
+      time: from
+    )
+  end
 
   @doc """
   Every form the enriched `blocks` render (`columns` children included), in

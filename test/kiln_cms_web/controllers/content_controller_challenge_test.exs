@@ -182,6 +182,44 @@ defmodule KilnCMSWeb.ContentControllerChallengeTest do
       refute etag(conn) == tag
     end
 
+    # A "no past dates" input has today as its `min`. The day is moved by the
+    # deployment's zone (these two are 26 hours apart, so never on the same
+    # day), because the form's own is in the payload the ETag already covers.
+    # The cache is left alone: a cached page changes with the day too.
+    test "changes with the day only for a form that refuses past dates", %{
+      plain: plain,
+      admin: admin
+    } do
+      previous = Application.get_env(:kiln_cms, KilnCMS.Events)
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:kiln_cms, KilnCMS.Events, previous),
+          else: Application.delete_env(:kiln_cms, KilnCMS.Events)
+      end)
+
+      page = page!([form_block(plain)])
+
+      tag_in = fn zone ->
+        Application.put_env(
+          :kiln_cms,
+          KilnCMS.Events,
+          Keyword.put(previous || [], :time_zone, zone)
+        )
+
+        etag(fetch(page.slug))
+      end
+
+      assert tag_in.("Pacific/Kiritimati") == tag_in.("Etc/GMT+12")
+
+      CMS.create_form_field!(
+        %{form_id: plain.id, name: "day", label: "Day", field_type: :date, no_past: true},
+        actor: admin
+      )
+
+      refute tag_in.("Pacific/Kiritimati") == tag_in.("Etc/GMT+12")
+    end
+
     test "200 after the form's check is switched", %{plain: plain, admin: admin} do
       page = page!([form_block(plain)])
       tag = etag(fetch(page.slug))

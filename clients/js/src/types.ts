@@ -470,6 +470,12 @@ export interface FormField {
   /** A `number`'s step; `null` otherwise. */
   step?: number | null;
   /**
+   * The limits of a `date`, `time` or `datetime` field; `null` when it has
+   * none, and for every other type (absent from older servers). The server
+   * checks them on submit.
+   */
+  limits?: FormFieldLimits | null;
+  /**
    * When the field is shown: `null` for always (absent from older servers).
    * Evaluate the fields in order; a field hidden by its condition has no
    * value for the rules after it. The server applies the same rules on
@@ -477,6 +483,38 @@ export interface FormField {
    * dropped (`FormSubmitResult.discarded`).
    */
   condition?: FormCondition | null;
+}
+
+/**
+ * The limits of a `date`, `time` or `datetime` field. One that isn't set, or
+ * that the field's type doesn't take, is `null` (`false` for `no_past`).
+ */
+export interface FormFieldLimits {
+  /**
+   * A date must be today or later, and a datetime this minute or later, on
+   * the clock in `time_zone`.
+   */
+  no_past: boolean;
+  /** The first date accepted, `"2026-12-01"`. */
+  earliest_date: string | null;
+  /** The last date accepted, `"2026-12-31"`. */
+  latest_date: string | null;
+  /** The first time accepted on any day, `"09:00"`. */
+  earliest_time: string | null;
+  /** The last time accepted on any day, `"17:00"`. */
+  latest_time: string | null;
+  /**
+   * Accept only every this many minutes from `earliest_time` (`"00:00"` when
+   * `null`), starting again each day. For a native input, set `step` to this
+   * times 60 and always set `min`: without a valid one, a browser counts the
+   * steps from the input's `value` attribute. A `time`'s `min` is
+   * `earliest_time` or `"00:00"`. A `datetime`'s needs a date in front
+   * (`"2026-12-01T09:00"`): the later of `earliest_date` and (with
+   * `no_past`) today, or `"0001-01-01"` with neither.
+   */
+  slot_minutes: number | null;
+  /** The IANA time zone `no_past` uses. The other limits have no time zone. */
+  time_zone: string;
 }
 
 /**

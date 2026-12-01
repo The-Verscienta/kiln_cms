@@ -6103,6 +6103,21 @@ msgstr "Elige un tipo de contenido para filtrar por sus campos."
 msgid "Choose a content type to show its fields as columns."
 msgstr "Elige un tipo de contenido para mostrar sus campos como columnas."
 
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "Choose a date on or after %{date}."
+msgstr "Elija una fecha a partir del %{date}."
+
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "Choose a date on or before %{date}."
+msgstr "Elija una fecha hasta el %{date}."
+
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "Choose a date or time that hasn't passed."
+msgstr "Elija una fecha u hora que no haya pasado."
+
 #: lib/kiln_cms_web/live/branding_live.ex
 #, elixir-autogen, elixir-format
 msgid "Choose a favicon"
@@ -6188,6 +6203,21 @@ msgstr "Elige una tarea…"
 #, elixir-autogen, elixir-format
 msgid "Choose a term…"
 msgstr "Elegir un término…"
+
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "Choose a time in steps of %{minutes} min, counting from %{time}."
+msgstr "Elija una hora en intervalos de %{minutes} min, contados desde las %{time}."
+
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "Choose a time no earlier than %{time}."
+msgstr "Elija una hora a partir de las %{time}."
+
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "Choose a time no later than %{time}."
+msgstr "Elija una hora no posterior a las %{time}."
 
 #: lib/kiln_cms_web/live/api_key_live.ex
 #, elixir-autogen, elixir-format
@@ -7907,6 +7937,11 @@ msgstr "No se pudo verificar esa clave de acceso: inténtelo de nuevo."
 msgid "Count"
 msgstr "Recuento"
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Counted from the earliest time, or from midnight, each day. Must divide evenly into 24 hours."
+msgstr "Se cuenta cada día desde la primera hora, o desde la medianoche. Debe dividir 24 horas en partes exactas."
+
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "Counted from when an account was created, joined this site, or became covered, whichever is latest. Promotions don't restart it. After it, the account must set up a second factor before it can do anything else here."
@@ -8421,6 +8456,11 @@ msgstr "URL de ping de supervisión (dead-man's switch)"
 #, elixir-autogen, elixir-format
 msgid "December"
 msgstr "diciembre"
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Decides when a date has passed, for fields set to “No past dates”. Submitted dates and times are never converted. Leave blank for this deployment's time zone, %{zone}."
+msgstr "Determina cuándo ha pasado una fecha en los campos con «Sin fechas pasadas». Las fechas y horas enviadas nunca se convierten. Déjelo en blanco para usar la zona horaria de esta instalación, %{zone}."
 
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
@@ -9607,6 +9647,16 @@ msgstr "Cada nivel concede una audiencia. Configure el precio en el panel de su 
 #, elixir-autogen, elixir-format
 msgid "Each value used once."
 msgstr "Cada valor se usa una sola vez."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Earliest date"
+msgstr "Primera fecha"
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Earliest time"
+msgstr "Primera hora"
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #: lib/kiln_cms_web/live/automation_live.ex
@@ -13851,6 +13901,11 @@ msgstr "Marca de última copia buena (conservada por backup.sh prune)"
 msgid "Later →"
 msgstr "Más adelante →"
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Latest date"
+msgstr "Última fecha"
+
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
 msgid "Latest on Hex: %{version}"
@@ -13860,6 +13915,11 @@ msgstr "Última en Hex: %{version}"
 #, elixir-autogen, elixir-format
 msgid "Latest posts."
 msgstr "Últimas entradas."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Latest time"
+msgstr "Última hora"
 
 #: lib/kiln_cms_web/components/content_editor/block_canvas_components.ex
 #, elixir-autogen, elixir-format
@@ -14090,6 +14150,11 @@ msgid "Limited to %{count} color."
 msgid_plural "Limited to %{count} colors."
 msgstr[0] "Limitado a %{count} color."
 msgstr[1] "Limitado a %{count} colores."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Limits"
+msgstr "Límites"
 
 #: lib/kiln_cms_web/live/content_editor/markdown_mode.ex
 #, elixir-autogen, elixir-format
@@ -16061,6 +16126,11 @@ msgstr "No hay ningún servidor de correo saliente configurado, así que no se p
 #, elixir-autogen, elixir-format
 msgid "No passkeys yet. You sign in with your password."
 msgstr "Todavía no tiene claves de acceso. Inicie sesión con su contraseña."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "No past dates"
+msgstr "Sin fechas pasadas"
 
 #: lib/kiln_cms_web/components/content_editor/media_picker_components.ex
 #: lib/kiln_cms_web/live/media_live.ex
@@ -23096,6 +23166,11 @@ msgstr "Webhook de Slack añadido."
 msgid "Slider"
 msgstr "Control deslizante"
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Slot length (minutes)"
+msgstr "Duración de cada intervalo (minutos)"
+
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #: lib/kiln_cms_web/live/automation_live/config_fields.ex
 #: lib/kiln_cms_web/live/billing_live.ex
@@ -27303,6 +27378,7 @@ msgid "Time"
 msgstr "Hora"
 
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
+#: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Time zone"
 msgstr "Zona horaria"
@@ -28473,6 +28549,11 @@ msgstr "Usuario"
 #, elixir-autogen, elixir-format
 msgid "Username"
 msgstr "Nombre de usuario"
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Uses the time in %{zone}. Change it in the General tab."
+msgstr "Usa la hora de %{zone}. Cámbiela en la pestaña General."
 
 #: lib/kiln_cms_web/components/computed_builder_components.ex
 #, elixir-autogen, elixir-format
@@ -30670,6 +30751,16 @@ msgstr "puede leer: %{grants}"
 
 #: lib/kiln_cms/cms/validations/form_field_config.ex
 #, elixir-autogen, elixir-format
+msgid "can't be after the latest (%{latest})"
+msgstr "no puede ser posterior al límite final (%{latest})"
+
+#: lib/kiln_cms/cms/validations/form_field_config.ex
+#, elixir-autogen, elixir-format
+msgid "can't be before the earliest (%{earliest})"
+msgstr "no puede ser anterior al límite inicial (%{earliest})"
+
+#: lib/kiln_cms/cms/validations/form_field_config.ex
+#, elixir-autogen, elixir-format
 msgid "can't be more than the maximum (%{max})"
 msgstr "no puede superar el máximo (%{max})"
 
@@ -31505,6 +31596,11 @@ msgstr "no es %{value}"
 msgid "is not a backup directory id"
 msgstr "no es un identificador de directorio de copias"
 
+#: lib/kiln_cms/cms/validations/form_time_zone.ex
+#, elixir-autogen, elixir-format
+msgid "is not a known time zone, such as Europe/London"
+msgstr "no es una zona horaria conocida, como Europe/London"
+
 #: lib/kiln_cms/cms/validations/section_carried.ex
 #, elixir-autogen, elixir-format
 msgid "is not a section any top-level field of this type is in"
@@ -31854,6 +31950,16 @@ msgstr "debe ser un objeto JSON"
 
 #: lib/kiln_cms/cms/validations/form_field_config.ex
 #, elixir-autogen, elixir-format
+msgid "must be a number of minutes that divides evenly into 24 hours, like 15, 30, 45 or 60"
+msgstr "debe ser un número de minutos que divida 24 horas en partes exactas, como 15, 30, 45 o 60"
+
+#: lib/kiln_cms/cms/validations/form_field_config.ex
+#, elixir-autogen, elixir-format
+msgid "must be a time to the minute, like 09:00"
+msgstr "debe ser una hora sin segundos, como 09:00"
+
+#: lib/kiln_cms/cms/validations/form_field_config.ex
+#, elixir-autogen, elixir-format
 msgid "must be a whole number from 1 to %{max}"
 msgstr "debe ser un número entero de 1 a %{max}"
 
@@ -32120,8 +32226,18 @@ msgstr "en un sentido"
 
 #: lib/kiln_cms/cms/validations/form_field_config.ex
 #, elixir-autogen, elixir-format
+msgid "only a date or a date and time field takes a date limit"
+msgstr "solo un campo de fecha o de fecha y hora admite un límite de fecha"
+
+#: lib/kiln_cms/cms/validations/form_field_config.ex
+#, elixir-autogen, elixir-format
 msgid "only a number or rating field takes a range"
 msgstr "solo un campo de número o valoración admite un rango"
+
+#: lib/kiln_cms/cms/validations/form_field_config.ex
+#, elixir-autogen, elixir-format
+msgid "only a time or a date and time field takes a time limit"
+msgstr "solo un campo de hora o de fecha y hora admite un límite de hora"
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
