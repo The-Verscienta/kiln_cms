@@ -116,8 +116,11 @@ defmodule KilnCMS.SafeFetch do
     * `:no_socket` — the request failed because this node's operating system
       or VM had no descriptor, port, address or memory left for it. Read from
       the error's own reason, and reported once, before the request's
-      connection pool is stopped and the error is returned. Not
-      any failure the other end can cause, or a network that can't be reached.
+      connection pool is stopped and the error is returned. Not any failure
+      the other end can cause, nor, for an IPv4 address, a network that can't
+      be reached. For an IPv6 address, an operating system can answer that this
+      node has no address to connect from (`:eaddrnotavail`) when it has no
+      usable IPv6 network, so that is reported as this too.
   """
   @type pool_event ::
           :resolving | {:resolved, non_neg_integer()} | :waiting | :acquired | :no_socket

@@ -145,14 +145,21 @@ defmodule KilnCMS.Challenge do
   after a pass. So does a secret that cannot be read (`:not_configured`),
   except as above: a missing file, say, or one Kiln may not read.
 
-  A plugin's provider may do something else before its first request, or make
-  none, so a check by one that was stopped at its deadline before it looked up
-  a host still counts as unavailable (`:timeout`).
+  A network this node can't reach (`:enetunreach` or `:ehostunreach`), or a
+  connection it isn't allowed to make (`:eacces` or `:eperm`), still counts as
+  the provider failing. With an IPv6 address, a node that has no usable IPv6
+  network can fail with `:eaddrnotavail` instead, which is `:no_socket`.
 
-  A check that can't load this server's CA certificates crashes in that way.
-  They are loaded at boot when a provider is configured, and kept, so a check
-  loads them only if that load failed, found none, or hadn't finished. Why one
-  fails isn't known: a server with no CA bundle looks the same as one with no
+  A check stopped at its deadline can have spent its time on this node alone,
+  after a quick lookup and before it waited for a slot or sent its request. It
+  still counts as unavailable (`:timeout`). A plugin's provider may also do
+  something else before its first request, or make none, so a check by one
+  that was stopped before it looked up a host counts as that too.
+
+  A check that can't load this server's CA certificates crashes. They are
+  loaded at boot when a provider is configured, and kept, so a check loads
+  them only if that load failed, found none, or hadn't finished. Why one fails
+  isn't known: a server with no CA bundle looks the same as one with no
   descriptor left to read it, so it is never `:no_socket`.
 
   A check waits for a slot for at most a third of its deadline and never over
