@@ -56,6 +56,17 @@ defmodule KilnCMS.Test.LatchTest do
     assert_receive {:done, 1}, 500
   end
 
+  test "fallback_ms replaces the default fallback, and survives a reset" do
+    latch = :latch_own_fallback
+    {:ok, _} = Latch.start_link(name: latch, listener: self(), fallback_ms: 20)
+    Latch.reset(latch, self())
+
+    spawn(fn -> Latch.enter(latch) end)
+
+    # Well under the 1.5 s default, so only the 20 ms one can have announced it.
+    assert_receive {:latch_timeout, ^latch, _pid}, 1_000
+  end
+
   test "reset frees held runs, re-arms the hold, and re-points the listener" do
     latch = start_latch(:latch_reset)
     test_pid = self()
