@@ -25,7 +25,8 @@ defmodule KilnCMS.CMS.FormField do
   # failing every read of the form; every reader skips such a row
   # (`KilnCMS.Forms.known_fields/1`). A new value still ships at least one
   # release after this switch (docs/releasing.md, "New values in an atom
-  # column").
+  # column"). `:time` and `:datetime` are the first such values: they must not
+  # be released together with the switch.
   @field_types [
     :string,
     :text,
@@ -33,6 +34,8 @@ defmodule KilnCMS.CMS.FormField do
     :integer,
     :boolean,
     :date,
+    :time,
+    :datetime,
     :select,
     :radio,
     :checkboxes,

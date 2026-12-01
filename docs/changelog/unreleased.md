@@ -88,6 +88,13 @@ carries the reasoning.
   - **With no status file naming it, a pre-migrate backup isn't reused**, and a fresh dump is taken.
   - **Migration and rollback.** The expand-only `add_backup_operation_holds` migration adds one table. Rolling the pin back is safe: older releases ignore the table and keep every `.keep`, and nothing starts a hold. Before rolling back from a later release that does, see [Rolling back past backup holds](../releasing.md#rolling-back-past-backup-holds). v1.13.0's staging scrub doesn't purge the new table, which is empty in this release.
 
+<a id="form-time-fields-upgrade"></a>
+
+- **Add a Time or Date and time form field only once every node runs this release.** `time` and `datetime` are new values of `FormField.field_type`. No migration. They ship at least one release after that column became a `KilnCMS.Types.KnownAtom` (#2262), so the previous release loads the row and skips the field ([New values in an atom column](../releasing.md#new-values-in-an-atom-column)).
+  - **During a rolling deploy.** An older node leaves the field off the form and out of the schema, and drops any value posted for it, with no error even when the field is **Required**: a booking can arrive without its time. Wait until the deploy has finished before adding one.
+  - **Before rolling back.** The same applies to every form with such a field. Switch those forms off first. The fields and the stored entries are kept; the older builder doesn't show the fields, and they work again after the next upgrade.
+  - **Two releases back.** A release from before the switch (v1.13.0 and earlier) has no such skip: it answers 500 to a submission that fills in one of these fields. Delete the fields before rolling back that far.
+
 ## Breaking
 
 <a id="breached-password-strictest-admin-sites"></a>
@@ -116,6 +123,16 @@ carries the reasoning.
   - See [Skipped, failed, or let through](../backups.md#skipped-failed-or-let-through) and the [upgrade note](#pre-migrate-backup-upgrade).
 
 ## Added
+
+<a id="form-time-fields"></a>
+
+- **Forms can ask for a time, or a date and a time.** Forms had a Date field but no way to ask for a time, so a booking form had to take it as free text. The builder's palette now has **Time** (`time`) and **Date and time** (`datetime`) after **Date**. See [Build a booking request form](../forms.md#build-a-booking-request-form).
+  - **On the page.** They render as `<input type="time">` and `<input type="datetime-local">`: the browser's own picker, in the visitor's date format and 12- or 24-hour clock, with no script.
+  - **What is accepted.** `14:30` and `2026-12-01T14:30` (or with a space), which is also how they are stored, emailed, exported and sent to webhooks. `:00` seconds are accepted and dropped; other seconds are refused. The two new refusals are `must be a time (HH:MM)` and `must be a date and time (YYYY-MM-DDTHH:MM)` in JSON, and a translated sentence on the page.
+  - **No time zone.** The value is the time the visitor picked, and nothing converts it. Elixir's ISO 8601 parsers read a UTC offset and drop it, which would store `14:30+02:00` as 14:30, so the value is matched against a strict pattern first and an offset is refused.
+  - **Conditional logic.** Both can be tested with **is**, **is not**, **is empty** and **is not empty**, and the builder offers the matching picker for the value. **is greater than** and **is less than** are not offered: the rule engine and its browser twin order neither a time of day nor a datetime without seconds, and both are shared with custom fields.
+  - **Not included.** Kiln does not check that a time is free, in the future or within opening hours.
+  - **Clients.** The `type` union of `FormField` in `@kiln-cms/client` and the `kiln_client` docs list both. Clients were already told to show an unknown `type` as a text input; a visitor then has to type the stored format.
 
 <a id="rankscore-import"></a>
 

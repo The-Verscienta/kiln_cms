@@ -729,6 +729,37 @@ defmodule KilnCMS.Forms do
     end
   end
 
+  # A wall-clock time, and a date with one, stored exactly as the browser's
+  # own picker sends them (`14:30`, `2026-12-01T14:30`). The server's value
+  # and the browser's are then the same text, which is what a condition on
+  # the field compares (`KilnCMS.Forms.Logic`).
+  #
+  # Matched before parsing: Elixir's ISO 8601 parsers read a UTC offset and
+  # drop it, so `14:30Z` would be stored as a different time from the one
+  # sent. No field or form has a time zone, so an offset is refused. Seconds
+  # are accepted only as `:00`, rather than rounded away.
+  @time_pattern ~r/\A([0-9]{2}:[0-9]{2})(?::00)?\z/
+  @datetime_pattern ~r/\A([0-9]{4}-[0-9]{2}-[0-9]{2})[T ]([0-9]{2}:[0-9]{2})(?::00)?\z/
+
+  defp cast(%{field_type: :time}, value) do
+    with [_all, time] <- Regex.run(@time_pattern, value |> to_string() |> String.trim()),
+         {:ok, _time} <- Time.from_iso8601(time <> ":00") do
+      {:ok, time}
+    else
+      _ -> {:error, "must be a time (HH:MM)"}
+    end
+  end
+
+  defp cast(%{field_type: :datetime}, value) do
+    with [_all, date, time] <-
+           Regex.run(@datetime_pattern, value |> to_string() |> String.trim()),
+         {:ok, _datetime} <- NaiveDateTime.from_iso8601(date <> "T" <> time <> ":00") do
+      {:ok, date <> "T" <> time}
+    else
+      _ -> {:error, "must be a date and time (YYYY-MM-DDTHH:MM)"}
+    end
+  end
+
   defp cast(%{field_type: type, options: options}, value) when type in [:select, :radio] do
     str = value |> to_string() |> String.trim()
     if str in options, do: {:ok, str}, else: {:error, "is not one of the allowed options"}

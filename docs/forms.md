@@ -52,6 +52,8 @@ refused as "is not valid".
 | `rating` | a whole number from 1 to `max_value` (1 to 10, default 5); `"3"` or `3`, never `3.5`. Changing `max_value` later does not re-check stored answers | integer |
 | `boolean` | a checkbox | boolean |
 | `date` | an ISO 8601 date | string |
+| `time` | a 24-hour time, `14:30`. `14:30:00` passes; other seconds, AM/PM and a UTC offset (`14:30Z`) do not | string, `"14:30"` |
+| `datetime` | a date and a 24-hour time, `2026-12-01T14:30`, with a space instead of the `T` if you like. The same rule for seconds and offsets as `time` | string, `"2026-12-01T14:30"` |
 | `select`, `radio` | exactly one of the field's `options` | string |
 | `checkboxes` | any of the field's `options`: a JSON array, repeated `name[]` pairs, or one string. Duplicates collapse and the order follows `options`. Required means at least one; `[]` and `[""]` count as blank | list of strings |
 | `phone` | digits with `+ ( ) - .` and spaces; 6 to 15 digits, at most 32 characters. Stored as typed, not normalised | string |
@@ -60,7 +62,8 @@ refused as "is not valid".
 
 In the builder's **Add a field** palette the types are labeled **Single line
 text** (`string`), **Paragraph text** (`text`), **Email**, **Number**
-(`integer`), **Checkbox** (`boolean`), **Date**, **Dropdown** (`select`),
+(`integer`), **Checkbox** (`boolean`), **Date**, **Time**, **Date and
+time** (`datetime`), **Dropdown** (`select`),
 **Radio buttons** (`radio`), **Checkbox group** (`checkboxes`), **Phone**,
 **Web address** (`url`), **Number (range)** (`number`), **Rating** and
 **Hidden field** (`hidden`).
@@ -82,9 +85,21 @@ Things to know:
 - **Unknown future types.** The set of types grows additively. A client that
   renders the schema should fall back to a plain text input for a `type` it
   does not know.
-- **Upgrade: do not use the new types until every node runs this release.**
-  A node on the previous release cannot load a form field whose type it does
-  not know, so the public form fails to load there. Rolling back to the
+- **A `time` or `datetime` has no time zone.** It is the time the visitor
+  read and picked, stored as they picked it, and Kiln never converts it. A
+  value with a UTC offset is refused rather than stored as a different time,
+  so a front end must not send the output of `toISOString()`. See
+  [Build a booking request form](#build-a-booking-request-form).
+- **Upgrade: do not add a `time` or `datetime` field until every node runs
+  this release.** A node on the previous release skips such a field: it
+  leaves it off the form and drops any value sent for it, even when the
+  field is **Required**, so a booking arrives without its time. The same
+  happens after a rollback, so switch off or hide those forms before one.
+  The fields are kept, and work again once you upgrade.
+- **Upgrade (the types added in #2261): do not use them until every node
+  runs the release that added them.** A node on the release before it
+  cannot load a form field whose type it does not know, so the public form
+  fails to load there. Rolling back to the
   previous release likewise breaks every form that uses a new type (remove
   those fields first). Existing forms are unaffected: the new columns are
   nullable and nothing is backfilled.
@@ -146,6 +161,38 @@ The `:form` content block references a form by slug:
   field is shown. See
   [Without JavaScript, and in previews](#without-javascript-and-in-previews).
 
+## Build a booking request form
+
+A form can ask visitors when they want to come. You need the **admin** role.
+
+1. Open **Forms** (`/editor/forms`), create a form and open it.
+2. Under **Add a field**, click **Date and time**. Visitors pick both in
+   one input. To ask for them side by side instead, add a **Date** and a
+   **Time** and set each one's **Width** to **Half**.
+3. In **Field settings**, give the field a **Label** (such as *When would
+   you like to come?*) and tick **Required**. Say which time zone and
+   opening hours apply in **Help text**: *Monday to Friday, 9:00 to 17:00,
+   London time.*
+4. Add **Single line text** and **Email** fields for the visitor's name and
+   address.
+5. To hear about each booking, fill in **Notify email** in the
+   **Notifications** tab. To confirm the request to the visitor, turn on the autoresponder in the
+   **Confirmations** tab, and use the field's token (`[field:datetime]`,
+   unless you renamed the field) to repeat the time they asked for. See
+   [Autoresponder](#autoresponder-468).
+6. Place the form on a page with the form block, or share its own address.
+
+The visitor's browser shows its own picker, in their own date format and
+12- or 24-hour clock. The stored value, emails, entries, CSV export and
+webhook always use `2026-12-01T14:30`.
+
+**This takes requests; it does not manage a calendar.** Kiln checks that
+the date and time are real, not that they are free, in the future or within
+opening hours, and two visitors can ask for the same time. Word the success
+message and the confirmation as a request you will confirm. If you offer
+only a few fixed times, use a **Dropdown** or **Radio buttons** listing
+them instead of **Time**: the server then accepts nothing else.
+
 ## Edit and rename form fields
 
 Each field has a **label**, which visitors see, and a **machine name**, the
@@ -169,7 +216,7 @@ You need the **admin** role: the Forms pages are admin-only.
    line** for a dropdown, radio buttons or a checkbox group; **Min**,
    **Max** and **Step** for a **Number (range)**; **Stars** for a rating; and
    **Placeholder** for every type but a checkbox, a dropdown, radio buttons,
-   a checkbox group, a rating and a hidden field.
+   a checkbox group, a rating, a hidden field, a time and a date and time.
 3. Edit a value. Most inputs save as you type or choose; **Machine name**
    saves when you leave the input. To save straight away, press Enter in any
    input or click **Save** at the bottom of the panel. After a save that
@@ -308,6 +355,8 @@ under the input what the public form does with it:
 | Dropdown, radio buttons | one option, spelled exactly as in **Options**; that option starts selected | *Must match one of the options exactly to pre-select it.* |
 | Checkbox group | one option, spelled exactly as in **Options**; that one box starts checked | *Must match one of the options exactly; that one box starts checked.* |
 | Rating | a whole number of stars, from 1 to **Stars**; that rating starts selected | *A whole number of stars, from 1 to the maximum, to pre-select that rating.* |
+| Time | a 24-hour time, such as `14:30` | *A 24-hour time, like 14:30, to fill it in.* |
+| Date and time | a date and a 24-hour time, such as `2026-12-01T14:30` | *A date and a 24-hour time, like 2026-12-01T14:30, to fill them in.* |
 
 A default that matches nothing (`Red` for an option `red`, `3.5` stars) is
 saved but pre-selects nothing.
@@ -481,8 +530,9 @@ You need the **admin** role: the Forms pages are admin-only.
 
    The value is a menu of the options for a dropdown, radio buttons or a
    checkbox group tested with **is** or **is not**, **Checked** or
-   **Unchecked** for a checkbox, a date picker for a date, and free text
-   otherwise. **is empty** and **is not empty** take no value. A checkbox
+   **Unchecked** for a checkbox, the matching picker for a date, a time or
+   a date and time, and free text otherwise. A time or a date and time can't
+   be tested with **is greater than** or **is less than**. **is empty** and **is not empty** take no value. A checkbox
    group **is** an option when that box is among the ones ticked. Every
    change saves as you make it, and the section says **Saved.**
 5. For more than one test, click **Add another** and set the new row, then
@@ -1035,6 +1085,8 @@ language. The JSON endpoint keeps returning the short English fragments as its
 | Enter a number in steps of 0.25. | `must be a multiple of 0.25` |
 | Choose a rating from 1 to 5. | `must be a rating from 1 to 5` |
 | This value is too long. | `is too long` |
+| Enter a time in 24-hour format, like 14:30. | `must be a time (HH:MM)` |
+| Enter a date and a 24-hour time, like 2026-12-01 14:30. | `must be a date and time (YYYY-MM-DDTHH:MM)` |
 
 The number keeps the server's form (`0.5`, never `0,5`) in every language,
 because it is the value the visitor has to type and a number input takes a

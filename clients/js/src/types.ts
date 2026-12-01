@@ -444,6 +444,10 @@ export interface FormField {
     | "integer"
     | "boolean"
     | "date"
+    /** A time of day, `"14:30"`. No seconds, no time zone. */
+    | "time"
+    /** A date and time, `"2026-12-01T14:30"`. No seconds, no time zone. */
+    | "datetime"
     | "select"
     | "radio"
     | "checkboxes"

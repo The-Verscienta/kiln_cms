@@ -104,6 +104,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
       %{type: :integer, label: gettext("Number"), icon: "hero-hashtag"},
       %{type: :boolean, label: gettext("Checkbox"), icon: "hero-check-circle"},
       %{type: :date, label: gettext("Date"), icon: "hero-calendar"},
+      %{type: :time, label: gettext("Time"), icon: "hero-clock"},
+      %{type: :datetime, label: gettext("Date and time"), icon: "hero-calendar-days"},
       %{type: :select, label: gettext("Dropdown"), icon: "hero-chevron-up-down"},
       %{type: :radio, label: gettext("Radio buttons"), icon: "hero-stop-circle"},
       %{type: :checkboxes, label: gettext("Checkbox group"), icon: "hero-list-bullet"},
@@ -118,9 +120,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
   # Types whose value is picked from `options`.
   @choice_types [:select, :radio, :checkboxes]
 
-  # Types with no free-text input to put a placeholder in.
+  # Types with no free-text input to put a placeholder in. A browser's time
+  # and date-and-time pickers never show one.
   defp no_placeholder?(type),
-    do: type in [:boolean, :select, :radio, :checkboxes, :rating, :hidden]
+    do: type in [:boolean, :select, :radio, :checkboxes, :rating, :hidden, :time, :datetime]
 
   defp starter_options, do: [gettext("Option 1"), gettext("Option 2")]
 
@@ -960,6 +963,12 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp default_value_hint(:rating),
     do: gettext("A whole number of stars, from 1 to the maximum, to pre-select that rating.")
 
+  defp default_value_hint(:time),
+    do: gettext("A 24-hour time, like 14:30, to fill it in.")
+
+  defp default_value_hint(:datetime),
+    do: gettext("A date and a 24-hour time, like 2026-12-01T14:30, to fill them in.")
+
   defp default_value_hint(_type), do: nil
 
   # `hint_ids`: one id or a list of them (a `nil` in it is skipped).
@@ -1268,13 +1277,19 @@ defmodule KilnCMSWeb.FormBuilderLive do
           id={"fs-condition-value-#{@index}"}
           name={"condition[rows][#{@index}][value]"}
           value={@row["value"]}
-          type={if @target && @target.field_type == :date, do: "date", else: "text"}
+          type={condition_input_type(@target)}
           phx-debounce="300"
           class="field-input w-full"
         />
     <% end %>
     """
   end
+
+  # The picker the visitor gets, so the rule's value has the stored shape.
+  defp condition_input_type(%{field_type: :date}), do: "date"
+  defp condition_input_type(%{field_type: :time}), do: "time"
+  defp condition_input_type(%{field_type: :datetime}), do: "datetime-local"
+  defp condition_input_type(_target), do: "text"
 
   defp op_label("eq"), do: gettext("is")
   defp op_label("neq"), do: gettext("is not")

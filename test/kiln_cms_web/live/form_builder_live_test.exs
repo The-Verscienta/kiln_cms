@@ -182,14 +182,16 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
     test "every new type can be added from the palette, valid on arrival", %{conn: conn} do
       {form, [], lv, _html} = builder(conn, authed_user(:admin))
 
-      for type <- ~w(radio checkboxes phone url number rating hidden) do
+      for type <- ~w(radio checkboxes phone url number rating hidden time datetime) do
         lv
         |> element(~s(button[phx-click="add_field"][phx-value-type="#{type}"]))
         |> render_click()
       end
 
       fields = CMS.form_fields_for!(form.id, authorize?: false)
-      assert Enum.map(fields, & &1.name) == ~w(radio checkboxes phone url number rating hidden)
+
+      assert Enum.map(fields, & &1.name) ==
+               ~w(radio checkboxes phone url number rating hidden time datetime)
 
       for f <- fields, f.field_type in [:radio, :checkboxes] do
         assert length(f.options) == 2
@@ -1267,17 +1269,21 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
           %{name: "box", label: "Box", field_type: :checkboxes, options: ["a"], position: 2},
           %{name: "stars", label: "Stars", field_type: :rating, position: 3},
           %{name: "yes", label: "Yes", field_type: :boolean, position: 4},
-          %{name: "str", label: "Str", field_type: :string, position: 5}
+          %{name: "at", label: "At", field_type: :time, position: 5},
+          %{name: "slot", label: "Slot", field_type: :datetime, position: 6},
+          %{name: "str", label: "Str", field_type: :string, position: 7}
         ])
 
-      [sel, rad, box, stars, yes, str] = fields
+      [sel, rad, box, stars, yes, at, slot, str] = fields
 
       for {field, hint} <- [
             {sel, "Must match one of the options exactly to pre-select it."},
             {rad, "Must match one of the options exactly to pre-select it."},
             {box, "Must match one of the options exactly; that one box starts checked."},
             {stars, "A whole number of stars, from 1 to the maximum, to pre-select that rating."},
-            {yes, "Use &quot;true&quot; to pre-check the box."}
+            {yes, "Use &quot;true&quot; to pre-check the box."},
+            {at, "A 24-hour time, like 14:30"},
+            {slot, "like 2026-12-01T14:30"}
           ] do
         lv
         |> element(~s(button[phx-click="select_field"][phx-value-id="#{field.id}"]))

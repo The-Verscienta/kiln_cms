@@ -136,6 +136,10 @@ invocation`, so every request failed as a `KilnNetworkError` unless a
 
 ### Added
 
+- **`FormField.type` includes `"time"` and `"datetime"`.** Their values are
+  `"14:30"` and `"2026-12-01T14:30"`: no seconds and no time zone. The server
+  refuses a value with a UTC offset, so don't send `toISOString()`.
+
 - **`site()` and the `Site` type, for `GET /api/site` (kiln_cms#3168).** It
   resolves the site's link-preview defaults, for the Open Graph and X card
   tags a front end renders when a document's own `social` object leaves them

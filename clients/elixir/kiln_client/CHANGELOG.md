@@ -115,6 +115,10 @@ tagged `kiln_client-vX.Y.Z` in the
 
 ### Added
 
+- **The docs list the form field types `"time"` and `"datetime"`.** Their
+  values are `"14:30"` and `"2026-12-01T14:30"`: no seconds and no time zone.
+  The server refuses a value with a UTC offset. No code change.
+
 - **`site/1` reads `GET /api/site` (kiln_cms#3168).** It returns the site's
   link-preview defaults, for the Open Graph and X card tags a front end
   renders when a document has none of its own:

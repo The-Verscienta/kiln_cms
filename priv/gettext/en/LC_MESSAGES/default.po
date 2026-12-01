@@ -1904,6 +1904,11 @@ msgstr ""
 msgid "90 days"
 msgstr ""
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "A 24-hour time, like 14:30, to fill it in."
+msgstr ""
+
 #: lib/kiln_cms_web/controllers/page_html/home.html.heex
 #, elixir-autogen, elixir-format
 msgid "A CMS for content that has to be right"
@@ -2077,6 +2082,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/team_live.ex
 #, elixir-autogen, elixir-format
 msgid "A custom role bundles granular scope — define \"Blog editor\" once, assign it to any member. A member's own scope overrides their role per axis."
+msgstr ""
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "A date and a 24-hour time, like 2026-12-01T14:30, to fill them in."
 msgstr ""
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
@@ -8372,6 +8382,11 @@ msgstr ""
 msgid "Date"
 msgstr ""
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Date and time"
+msgstr ""
+
 #: lib/kiln_cms_web/components/computed_builder_components.ex
 #, elixir-autogen, elixir-format
 msgid "Dates"
@@ -10171,6 +10186,11 @@ msgstr ""
 
 #: lib/kiln_cms_web/components/block_components.ex
 #, elixir-autogen, elixir-format
+msgid "Enter a date and a 24-hour time, like 2026-12-01 14:30."
+msgstr ""
+
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
 msgid "Enter a date in the format YYYY-MM-DD."
 msgstr ""
 
@@ -10202,6 +10222,11 @@ msgstr ""
 #: lib/kiln_cms_web/components/block_components.ex
 #, elixir-autogen, elixir-format
 msgid "Enter a phone number, like +1 555 010 0199."
+msgstr ""
+
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "Enter a time in 24-hour format, like 14:30."
 msgstr ""
 
 #: lib/kiln_cms_web/live/release_live.ex
@@ -27270,6 +27295,7 @@ msgstr ""
 msgid "Tier saved."
 msgstr ""
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
 #: lib/kiln_cms_web/live/instance_security_log_live.ex
 #: lib/kiln_cms_web/live/security_log_live.ex
 #, elixir-autogen, elixir-format
