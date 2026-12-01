@@ -1737,6 +1737,20 @@ msgid_plural "%{count} headings have no text — they structure the page while s
 msgstr[0] "1 titre n'a pas de texte — il structure la page sans rien dire."
 msgstr[1] "%{count} titres n'ont pas de texte — ils structurent la page sans rien dire."
 
+#: lib/kiln_cms_web/components/accessibility_components.ex
+#, elixir-autogen, elixir-format
+msgid "1 heading is H1, like the page title — screen-reader users look for one H1 to find the main topic. Use H2 or lower."
+msgid_plural "%{count} headings are H1, like the page title — screen-reader users look for one H1 to find the main topic. Use H2 or lower."
+msgstr[0] "1 titre est un H1, comme le titre de la page — les utilisateurs de lecteurs d'écran cherchent un seul H1 pour trouver le sujet principal. Utilisez H2 ou un niveau inférieur."
+msgstr[1] "%{count} titres sont des H1, comme le titre de la page — les utilisateurs de lecteurs d'écran cherchent un seul H1 pour trouver le sujet principal. Utilisez H2 ou un niveau inférieur."
+
+#: lib/kiln_cms_web/components/seo_components.ex
+#, elixir-autogen, elixir-format
+msgid "1 heading is H1, the same level as the page title — use H2 or lower."
+msgid_plural "%{count} headings are H1, the same level as the page title — use H2 or lower."
+msgstr[0] "1 titre est un H1, le même niveau que le titre de la page — utilisez H2 ou un niveau inférieur."
+msgstr[1] "%{count} titres sont des H1, le même niveau que le titre de la page — utilisez H2 ou un niveau inférieur."
+
 #: lib/kiln_cms_web/components/seo_components.ex
 #, elixir-autogen, elixir-format
 msgid "1 heading is empty — it adds a level to the outline without a topic."
@@ -1832,6 +1846,13 @@ msgid "1 stored item is removed from your content permanently. This can't be und
 msgid_plural "%{count} stored items are removed from your content permanently. This can't be undone."
 msgstr[0] "1 élément enregistré est supprimé définitivement de votre contenu. Cette action est irréversible."
 msgstr[1] "%{count} éléments enregistrés sont supprimés définitivement de votre contenu. Cette action est irréversible."
+
+#: lib/kiln_cms_web/components/accessibility_components.ex
+#, elixir-autogen, elixir-format
+msgid "1 video has no captions — deaf and hard-of-hearing readers may miss what it says. It needs none if it has no sound, or if the page has a transcript."
+msgid_plural "%{count} videos have no captions — deaf and hard-of-hearing readers may miss what they say. A video needs none if it has no sound, or if the page has its transcript."
+msgstr[0] "1 vidéo n'a pas de sous-titres : les lecteurs sourds ou malentendants risquent de ne pas suivre ce qui est dit. Elle n'en a pas besoin si elle est sans son ou si la page contient une transcription."
+msgstr[1] "%{count} vidéos n'ont pas de sous-titres : les lecteurs sourds ou malentendants risquent de ne pas suivre ce qui est dit. Une vidéo n'en a pas besoin si elle est sans son ou si la page contient sa transcription."
 
 #: lib/kiln_cms_web/live/api_key_live.ex
 #, elixir-autogen, elixir-format
@@ -25133,6 +25154,11 @@ msgstr "Le filtre a changé pendant l'exécution : ses propositions ont été mi
 
 #: lib/kiln_cms_web/components/seo_components.ex
 #, elixir-autogen, elixir-format
+msgid "The first heading is H%{level}, but the page title is the H1 — start the content at H2."
+msgstr "Le premier titre est un H%{level}, mais le titre de la page est le H1 — commencez le contenu au niveau H2."
+
+#: lib/kiln_cms_web/components/seo_components.ex
+#, elixir-autogen, elixir-format
 msgid "The focus keyphrase doesn't appear in any subheading."
 msgstr "La phrase clé principale n'apparaît dans aucun sous-titre."
 
@@ -25389,6 +25415,11 @@ msgstr "L'opérateur de ce déploiement a plafonné les sites autorisés à int�
 #, elixir-autogen, elixir-format
 msgid "The opposite of the condition."
 msgstr "L’inverse de la condition."
+
+#: lib/kiln_cms_web/components/accessibility_components.ex
+#, elixir-autogen, elixir-format
+msgid "The page title is the H1, but the first heading is H%{level} — to a screen-reader user, the gap reads as a missing section. Start at H2."
+msgstr "Le titre de la page est le H1, mais le premier titre est un H%{level} — pour les utilisateurs de lecteurs d'écran, le saut se lit comme une section manquante. Commencez au niveau H2."
 
 #: lib/kiln_cms_web/live/password_policy_live.ex
 #, elixir-autogen, elixir-format

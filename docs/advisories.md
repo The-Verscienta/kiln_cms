@@ -80,7 +80,7 @@ to put the right things in `args`:
 | `indexes`  | `data-jump-blocks` | the block(s) to scroll to and pulse                |
 | `example`  | `data-jump-text`   | a phrase to find and highlight inside the prose    |
 | `max`      | `data-jump-max`    | a word limit, to pick out the paragraphs over it   |
-| `to`       | `data-jump-level`  | the heading level that skipped                     |
+| `to`       | `data-jump-level`  | the level of the heading to change                 |
 | `paths`    | `data-jump-hrefs`  | link hrefs that don't resolve                      |
 
 `code` and `field` always ride along. With no `indexes`, a `field` other than
@@ -212,8 +212,8 @@ def check(context) do
 end
 ```
 
-**A check reading a fact must handle its absence, and `:n_a` is the honest
-answer.** Reporting a pass would claim a verdict nobody computed — a document
+**A check reading a fact must handle its absence, and `:n_a` is almost always
+the honest answer** ([the exception](#decorative-images-the-fact-that-only-excuses)). Reporting a pass would claim a verdict nobody computed — a document
 whose links were never checked is not a document whose links are fine.
 
 The content editor recomputes `:link_targets` only when the *set of linked
@@ -228,6 +228,49 @@ with **Hide from search engines** on that a menu links to gets a `:warning`,
 `noindex_nav_linked`, because hiding a page the menu advertises is usually a
 flag left on by mistake. A draft, or a caller that passed no `:nav_linked?`,
 is `:n_a`, and `nofollow` alone never fires.
+
+### Decorative images: the fact that only excuses
+
+`Kiln.Advisory.Checks.ImageAlt` reports every image with blank alt text: an
+image block, each item of a gallery, and any plugin block with an `alt` field,
+in columns and inlined fragments too. Each counts as one image. The finding
+names each top-level block once, however many of its images need a
+description.
+
+A blank alt is correct on a **decorative** image. That is set on the item in
+the media library, so finding out is a query, and the editor passes the answer
+as `:decorative_media_ids`: a `MapSet` of the ids of this site's library items
+marked decorative. An image whose `media_id` is in it is not reported. Another
+site's item, a trashed one, an image with no `media_id` and one whose
+`media_id` names nothing are all reported when their alt is blank.
+
+```elixir
+{:ok, decorative} =
+  body.undescribed_images
+  |> Enum.map(& &1.media_id)
+  |> KilnCMS.CMS.ImageAltText.decorative_media_ids(org_id, actor)
+
+Analyzer.analyze(fields, body, facts: %{decorative_media_ids: decorative})
+```
+
+**Without the fact, nothing is excused and every blank alt is reported.** This
+is the one fact whose absence is not `:n_a`. The blank alt is in the body,
+where the check sees it for itself, and the fact can only excuse it. `:n_a`
+would also hide images with no library item behind them, which no lookup could
+excuse.
+
+A lookup that fails or is refused returns `{:error, error}`, never a shorter
+set. The editor then leaves the fact out, so a failed read is never taken as
+proof that an image is decorative, and tries again at the next body change. A
+successful answer is kept until the set of media ids on undescribed images
+changes, so a keystroke never costs a query. An item marked decorative while
+the editor is open is picked up then, or when the editor is next opened.
+
+The opt-in publish gate, `KilnCMS.CMS.Validations.MediaAltText`, uses the same
+`KilnCMS.CMS.ImageAltText` functions, so the two agree about a document's own
+images and which are decorative. They differ in three ways: the gate reads as
+the system actor, it refuses the publish when the lookup is refused, and it
+does not look inside fragments, whose images belong to another document.
 
 ## Broken internal links (#474)
 
@@ -286,8 +329,9 @@ anything is published.
 
 | Check | Finding | Severity |
 |---|---|---|
-| `Checks.ImageAlt` | image with no alt text | error |
-| `Checks.Headings` | no headings / skipped level / empty heading | warning |
+| `Checks.ImageAlt` | image with no alt text, gallery images included, unless marked decorative | error |
+| `Checks.VideoCaptions` | video with a source and no captions track (accessibility panel only) | warning |
+| `Checks.Headings` | no headings / skipped level / first heading at H3 or deeper / H1 in the body / empty heading | warning |
 | `Checks.LinkText` | empty link text | error |
 | `Checks.LinkText` | uninformative ("click here") / bare URL as label | warning |
 | `Checks.AllCaps` | a run of capitalised words | warning |
@@ -295,6 +339,19 @@ anything is published.
 | `Seo.Checks.Keyphrase` | focus keyphrase missing from title / slug / description / opening / subheadings | warning |
 | `Seo.Checks.PixelWidth` | title or description likely truncated by rendered width | info |
 | `Seo.Checks.PassiveVoice` | high proportion of passive sentences | info |
+
+The level checks judge the outline the page renders. The page title is its
+`<h1>`, so content starts at H2: a first heading at H3 or deeper is
+`heading_starts_too_deep`, and an H1 in the body is `heading_level_one`. Gallery,
+accordion, FAQ, how-to and newsletter signup blocks render their title as an
+`<h2>`, so those titles count as headings here. They are in `body.outline` but
+not in `body.headings`. Anchor numbering, the keyphrase check and the AI
+prompts read `headings`, and these titles have no anchor. A plugin check that
+asks about levels should read `outline`.
+
+These findings apply whichever way the content is delivered. The fired `:web`
+HTML is a fragment with no title, and the site that places it in a page supplies
+the `<h1>`. Headings that a plugin block's own HTML renders are not seen.
 
 Only `link_text_empty` and `images_missing_alt` are errors. The rest are
 judgement calls with real exceptions — "read more" under a card heading that
@@ -327,6 +384,21 @@ Passive voice is also not categorically bad writing — "the vaccine was approve
 in March" has no useful active form — which is the other reason it never rises
 above `:info`.
 
+### What `VideoCaptions` can and cannot see
+
+It looks at the **Video** block only, columns included, and skips one with no
+source: an empty placeholder, or a URL the block refuses to render. A video
+passes when a captions track is chosen for it. The **Caption** line under the
+player is not a track, and neither is a captions label or language on its own.
+
+It is a warning because Kiln can't hear the video or tell whether the page has
+a transcript. A silent video needs no captions, and the message says so. Audio
+blocks and third-party embeds are not checked: no field says whether either
+has a transcript or captions.
+
+Clicking the finding goes to the video's **Add captions** button. In a columns
+block it goes to the columns block, whose nested editor has no captions picker.
+
 Two design notes worth knowing before changing them:
 
 * **`LinkText` matches whole text, never substrings.** "learn more" is a bad
@@ -340,7 +412,10 @@ Two design notes worth knowing before changing them:
   it pass.
 
 The hard enforcement of alt text at publish time is separate and opt-in —
-`KilnCMS.CMS.Validations.MediaAltText` (#403). This layer never blocks a save.
+`KilnCMS.CMS.Validations.MediaAltText` (#403). It judges the same images by
+the same rules
+([how they compare](#decorative-images-the-fact-that-only-excuses)). This
+layer never blocks a save.
 
 ## Where things live
 
@@ -348,11 +423,12 @@ The hard enforcement of alt text at publish time is separate and opt-in —
 |---|---|
 | `Kiln.Advisory` | the behaviour, `finding/4`, `lensed/2` |
 | `Kiln.Advisory.Context` | fields + body facts, feature-neutral |
-| `Kiln.Advisory.Body` | the block-tree walk (headings, images, sentences, link text) |
+| `Kiln.Advisory.Body` | the block-tree walk (headings, outline, images, videos, sentences, link text) |
 | `Kiln.Advisory.Registry` | discovery, execution, containment, tally, `by_lens/2` |
 | `Kiln.Advisory.Report` | findings + tally + grade, shared by every panel |
-| `Kiln.Advisory.Checks.*` | feature-neutral checks (headings, image alt, internal links, link text, all caps) |
+| `Kiln.Advisory.Checks.*` | feature-neutral checks (headings, image alt, video captions, internal links, link text, all caps) |
 | `KilnCMS.Compliance.Checks.*` | claim and disclaimer checks ([compliance.md](compliance.md)) |
+| `KilnCMS.CMS.ImageAltText` | the images a block shows and which are decorative, shared with the publish gate |
 | `KilnCMS.Links.Internal` | resolves a same-origin path the way delivery would |
 | `KilnCMS.Seo.Checks.*` | search-specific checks (meta, keyphrase, readability) |
 | `KilnCMS.Seo.Analyzer` | builds the context and runs the registry |

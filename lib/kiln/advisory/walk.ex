@@ -17,11 +17,19 @@ defmodule Kiln.Advisory.Walk do
   `KilnCMS.Blocks.Columns.child_blocks_flat/1`. Findings from a nested block are
   attributed to the index of its **top-level** ancestor, because that is the
   block the editor can actually scroll to.
+
+  Images are whatever `KilnCMS.CMS.ImageAltText.images/1` finds, so this walk
+  and the publish gate (`KilnCMS.CMS.Validations.MediaAltText`) judge the same
+  ones: an image block, each item of a gallery, and any plugin block with an
+  `alt` field. The walk does not know which are decorative, which is a library
+  lookup. It records each undescribed image's `media_id`, and
+  `Kiln.Advisory.Checks.ImageAlt` excuses the ones its caller looked up.
   """
 
   alias Kiln.Advisory.Body
   alias KilnCMS.Blocks.Columns
   alias KilnCMS.CMS.BlockText
+  alias KilnCMS.CMS.ImageAltText
   alias KilnCMS.CMS.TypedBlocks
 
   @doc """
@@ -59,6 +67,7 @@ defmodule Kiln.Advisory.Walk do
     # here to restore document order.
     paragraphs = Enum.reverse(walked.paragraphs)
     links = Enum.reverse(walked.links)
+    undescribed = Enum.reverse(walked.undescribed_images)
     words = String.split(text, ~r/\s+/u, trim: true)
     sentences = Body.sentences(text)
     folded = Body.fold(text)
@@ -71,11 +80,16 @@ defmodule Kiln.Advisory.Walk do
       syllable_count: Body.syllable_count(folded),
       first_paragraph: List.first(paragraphs) || "",
       headings: Enum.reverse(walked.headings),
+      outline: Enum.reverse(walked.outline),
       sentence_count: length(sentences),
       sentence_word_counts: Enum.map(sentences, &Body.count_words/1),
       paragraph_word_counts: Enum.map(paragraphs, &Body.count_words/1),
       image_count: walked.image_count,
-      images_missing_alt: Enum.reverse(walked.images_missing_alt),
+      # One walk, so the two lists match entry for entry.
+      images_missing_alt: Enum.map(undescribed, & &1.index),
+      undescribed_images: undescribed,
+      video_count: walked.video_count,
+      videos_missing_captions: Enum.reverse(walked.videos_missing_captions),
       links: links,
       # Per block, never over the joined `text`: `BlockText.to_text/1` joins
       # blocks with a single SPACE, and a heading carries no terminal
@@ -167,10 +181,13 @@ defmodule Kiln.Advisory.Walk do
   defp empty_walk,
     do: %{
       headings: [],
+      outline: [],
       paragraphs: [],
       links: [],
       image_count: 0,
-      images_missing_alt: [],
+      undescribed_images: [],
+      video_count: 0,
+      videos_missing_captions: [],
       empty_headings: []
     }
 
@@ -179,7 +196,11 @@ defmodule Kiln.Advisory.Walk do
   defp walk_top_level({block, index}, acc) do
     block
     |> flatten()
-    |> Enum.reduce(acc, &collect(&1, index, &2))
+    |> Enum.reduce(acc, fn block, acc ->
+      block
+      |> ImageAltText.images()
+      |> Enum.reduce(collect(block, index, acc), &add_image(&2, &1, index))
+    end)
   end
 
   defp flatten(%Columns{} = block) do
@@ -192,14 +213,6 @@ defmodule Kiln.Advisory.Walk do
     add_heading(acc, clamp_level(block.level), to_string(block.text || ""), index)
   end
 
-  defp collect(%KilnCMS.Blocks.Image{} = block, index, acc) do
-    acc = %{acc | image_count: acc.image_count + 1}
-
-    if blank?(block.alt),
-      do: %{acc | images_missing_alt: [index | acc.images_missing_alt]},
-      else: acc
-  end
-
   # `body` first, `legacy_html` only when it is empty — the precedence the
   # block's own `render/2` and `search_text/1` use. `search_text/1` is where
   # the word count comes from, so a walk that skipped `legacy_html` counted a
@@ -209,6 +222,41 @@ defmodule Kiln.Advisory.Walk do
     case List.wrap(block.body) do
       [] -> collect_html_headings(block.legacy_html, index, acc)
       body -> Enum.reduce(body, acc, &collect_pt(&1, index, &2))
+    end
+  end
+
+  # Blocks that render their title as an `<h2>` (#3290 item 2).
+  defp collect(%KilnCMS.Blocks.Gallery{title: title}, index, acc),
+    do: add_block_title(acc, title, index)
+
+  defp collect(%KilnCMS.Blocks.Accordion{title: title}, index, acc),
+    do: add_block_title(acc, title, index)
+
+  defp collect(%KilnCMS.Blocks.Faq{title: title}, index, acc),
+    do: add_block_title(acc, title, index)
+
+  defp collect(%KilnCMS.Blocks.HowTo{name: name}, index, acc),
+    do: add_block_title(acc, name, index)
+
+  defp collect(%KilnCMS.Blocks.NewsletterSignup{heading: heading}, index, acc),
+    do: add_block_title(acc, heading, index)
+
+  # A video with nothing to play is a placeholder the author hasn't filled in
+  # yet, so it isn't counted. `Video` decides, so this matches what renders.
+  defp collect(%KilnCMS.Blocks.Video{} = block, index, acc) do
+    cond do
+      not KilnCMS.Blocks.Video.source?(block) ->
+        acc
+
+      KilnCMS.Blocks.Video.captions?(block) ->
+        %{acc | video_count: acc.video_count + 1}
+
+      true ->
+        %{
+          acc
+          | video_count: acc.video_count + 1,
+            videos_missing_captions: [index | acc.videos_missing_captions]
+        }
     end
   end
 
@@ -285,11 +333,28 @@ defmodule Kiln.Advisory.Walk do
   # whatever is stored, including rows a migration or a direct write left
   # behind.
   defp add_heading(acc, level, text, index) do
-    if blank?(text),
-      do: %{acc | empty_headings: [index | acc.empty_headings]},
+    if blank?(text) do
+      %{acc | empty_headings: [index | acc.empty_headings]}
+    else
+      heading = %{level: level, text: String.trim(text), index: index}
+      %{acc | headings: [heading | acc.headings], outline: [heading | acc.outline]}
+    end
+  end
+
+  # The level every block title renders at.
+  @block_title_level 2
+
+  # Into `outline` only. `headings` is what anchors are numbered from, and
+  # `HeadingAnchors.anchor_tree/1` gives these titles no id; it also feeds the
+  # keyphrase check and the AI prompts. A blank title is optional, not empty.
+  defp add_block_title(acc, title, index) do
+    if blank?(title),
+      do: acc,
       else: %{
         acc
-        | headings: [%{level: level, text: String.trim(text), index: index} | acc.headings]
+        | outline: [
+            %{level: @block_title_level, text: String.trim(title), index: index} | acc.outline
+          ]
       }
   end
 
@@ -299,11 +364,23 @@ defmodule Kiln.Advisory.Walk do
       else: %{acc | paragraphs: [String.trim(text) | acc.paragraphs]}
   end
 
+  defp add_image(acc, image, index) do
+    acc = %{acc | image_count: acc.image_count + 1}
+
+    if ImageAltText.missing?(image),
+      do: %{
+        acc
+        | undescribed_images: [
+            %{index: index, media_id: image.media_id} | acc.undescribed_images
+          ]
+      },
+      else: acc
+  end
+
   defp add_link(acc, link), do: %{acc | links: [link | acc.links]}
 
   defp clamp_level(level) when level in 1..6, do: level
   defp clamp_level(_level), do: 2
 
-  defp blank?(nil), do: true
-  defp blank?(value), do: String.trim(to_string(value)) == ""
+  defp blank?(text), do: String.trim(text) == ""
 end

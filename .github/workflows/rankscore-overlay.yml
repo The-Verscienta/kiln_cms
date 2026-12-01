@@ -1,0 +1,162 @@
+name: RankScore overlay
+
+# Activates projects/rankscore the way the Dockerfile's PROJECT=rankscore does
+# and runs the tests that need its two tables (projects/rankscore/test/). The
+# core's suite never sees those tables; it runs test/rankscore/ only, and this
+# runs that again with the overlay active. Every RankScore answer is stubbed:
+# no API key, and no request to the live API.
+#
+# On its own so it runs only when what it checks can have changed. The filter
+# is broad because creating and publishing a post reaches most of
+# lib/kiln_cms, and the migration check reads every resource. It leaves out
+# lib/kiln_cms_web/live, which the overlay never calls (ci.yml compiles it);
+# the rest of lib/kiln_cms_web stays in, because the doctor reads the router
+# and a test reads both API specs. Run it by hand from the Actions tab
+# (workflow_dispatch) for anything the filter misses.
+on:
+  push:
+    branches: [main]
+    # Keep the two lists the same. The `!` line must come after `lib/**`.
+    paths:
+      - "lib/**"
+      - "!lib/kiln_cms_web/live/**"
+      - "config/**"
+      - "priv/repo/**"
+      - "priv/resource_snapshots/**"
+      - "projects/**"
+      - "sdk/kiln_plugin/**"
+      - "sdk/fixtures/**"
+      - "test/rankscore/**"
+      - "test/support/**"
+      - "test/test_helper.exs"
+      - "mix.exs"
+      - "mix.lock"
+      - ".tool-versions"
+      - ".github/workflows/rankscore-overlay.yml"
+  pull_request:
+    paths:
+      - "lib/**"
+      - "!lib/kiln_cms_web/live/**"
+      - "config/**"
+      - "priv/repo/**"
+      - "priv/resource_snapshots/**"
+      - "projects/**"
+      - "sdk/kiln_plugin/**"
+      - "sdk/fixtures/**"
+      - "test/rankscore/**"
+      - "test/support/**"
+      - "test/test_helper.exs"
+      - "mix.exs"
+      - "mix.lock"
+      - ".tool-versions"
+      - ".github/workflows/rankscore-overlay.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  MIX_ENV: test
+
+jobs:
+  # Never make this a required check: a path-filtered workflow that does not
+  # run never reports, and a required check that never reports blocks the
+  # merge of every PR outside these paths. To require it, move it into ci.yml
+  # without the filter and add it to `ci.needs` (CONTRIBUTING.md, "Required
+  # checks").
+  rankscore_overlay:
+    name: RankScore overlay (tests & drift)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    services:
+      postgres:
+        # pgvector rather than plain postgres — see `build` in ci.yml.
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    # Two builds, because strict tenancy is compiled in: the tests need the
+    # fail-open build (under KILN_STRICT_TEST, test_helper.exs runs only the
+    # :strict_tenancy tests), and snapshots are generated from the strict one,
+    # so `ash.codegen --check` reports drift in the core on any other. Neither
+    # shares a build root with the core's jobs or the example's: the overlay's
+    # project.exs is compile-time config.
+    env:
+      MIX_BUILD_ROOT: _build_rankscore
+      MIX_TEST_PARTITION: rankscore
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Elixir/OTP
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          # .tool-versions is the only place the versions live (#600).
+          version-file: .tool-versions
+          version-type: strict
+
+      # See `overlay_drift` in ci.yml.
+      - name: Lift httpc's header limit (OTP 29.1.1)
+        run: |
+          script="$GITHUB_WORKSPACE/rel/docker/httpc_header_limit.escript"
+          if [ -f "$script" ]; then escript "$script"; else echo "::notice::no $script in this checkout; httpc left stock"; fi
+
+      - name: Cache deps and both overlay builds
+        uses: actions/cache@v6
+        with:
+          path: |
+            deps
+            _build_rankscore
+            _build_rankscore_strict
+          key: rankscore-overlay-v1-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-${{ hashFiles('mix.lock') }}
+
+      - name: Install dependencies
+        run: |
+          mix local.hex --force
+          mix local.rebar --force
+          mix deps.get
+
+      - name: Activate the RankScore overlay
+        # Mirrors the Dockerfile. These copies exist only in this checkout and
+        # must never be committed to the core's config/ or priv/.
+        run: |
+          cp projects/rankscore/project.exs config/project.exs
+          cp -R projects/rankscore/priv/. priv/
+
+      - name: Compile (warnings as errors)
+        run: mix compile --warnings-as-errors
+
+      - name: Create and migrate the database
+        run: mix ash.setup
+
+      - name: Check the plugin's registration
+        run: mix kiln.plugins.doctor
+
+      - name: Run the overlay's tests
+        run: mix test projects/rankscore/test test/rankscore
+
+      - name: Compile as production does (strict, warnings as errors)
+        env:
+          KILN_STRICT_TEST: "1"
+          MIX_BUILD_ROOT: _build_rankscore_strict
+        run: mix compile --warnings-as-errors
+
+      - name: Check for migration/snapshot drift (strict build)
+        env:
+          KILN_STRICT_TEST: "1"
+          MIX_BUILD_ROOT: _build_rankscore_strict
+        run: mix ash.codegen --check

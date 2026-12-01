@@ -514,6 +514,9 @@ can go red on a PR that touched no dependency), `Release image (build only)`
 (it downloads release assets from GitHub), and the qpdf and ImageMagick script
 jobs. The comment above the `ci` job records each reason.
 
+Path-filtered workflows, such as `rankscore-overlay.yml`, run only when the
+paths they list change, so they can't be required either.
+
 To make a job required, add it to `ci.needs`, not to the ruleset. Give it a
 job-level `timeout-minutes` as well, as every required job has: without one, a
 hung step holds the required check for GitHub's six-hour default.

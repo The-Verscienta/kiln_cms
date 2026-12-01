@@ -107,6 +107,16 @@ carries the reasoning.
 
 ## Added
 
+<a id="rankscore-import"></a>
+
+- **RankScore articles can be imported as posts.** `projects/rankscore` is a second in-tree overlay, dormant like `projects/example`. RankScore's API is read-only and documents no webhooks, so an activated site polls it (every 15 minutes by default) and creates a post for each new article, with its slug, SEO description, keywords and hero image.
+  - **Drafts by default.** `RANKSCORE_PUBLISH=true` publishes through the normal `:publish` action as a service account, so its permissions and the site's publish checks apply. A refused publish leaves a draft, with the reason recorded.
+  - **Each article is imported once.** The post and the record of it are saved in one transaction with the record locked, and the record doesn't depend on the post, so renaming, trashing or purging a post doesn't import its article again.
+  - **Articles that existed before the first sync are skipped** unless `RANKSCORE_IMPORT_EXISTING=true`.
+  - **An overlay, not a Mix dependency,** because it owns two tables, `rankscore_feeds` and `rankscore_articles`. Their migration is in `projects/rankscore/priv/`; a core build gets neither table. The staging scrub empties both.
+  - CI runs the tests in `test/rankscore/`. Those that need the tables are in `projects/rankscore/test/`; a separate CI job, `rankscore-overlay.yml`, activates the overlay and runs both sets. It also checks for migration drift. It runs when the overlay or the core code behind it changes, and isn't a required check.
+  - Setup is in `projects/rankscore/README.md`.
+
 <a id="challenge-dev-test-keys"></a>
 
 - **Cloudflare's Turnstile test keys pass on a development machine (#2499).** Cloudflare's test answers report the hostname `example.com` and no action, so Kiln refused every one of them and a check could not be seen passing without a real widget on a staging host. `config/dev.exs` now sets `config :kiln_cms, KilnCMS.Challenge, test_keys: true`, and with `CHALLENGE_PROVIDER=turnstile`, `CHALLENGE_SITE_KEY=1x00000000000000000000AA` and `CHALLENGE_SECRET_KEY=1x0000000000000000000000000000000AA` a check passes on sign-in, registration and forms. The guide is [Trying it on a development machine](../human-verification.md#trying-it-on-a-development-machine).
@@ -245,6 +255,15 @@ carries the reasoning.
   - **For developers.** New `KilnCMS.Backups.Before` (the operations, their settings and `before/2`'s skipped, overridden and failed answers) and `KilnCMS.Backups.Before.Migrate`. `KilnCMS.Release.migrate/1` takes test seams only; `bin/migrate` still calls it with none. `KilnCMS.Backups.Command.cmd/4` and `output/4` take a `:timeout`, and `KilnCMS.Backups.Manifest` an optional `database` (`name`, `postmaster_start`, `system_identifier`), which other writers omit. New `KilnCMS.Backups.repo_database_url/0` and `backup_database_url/0`. Not exposed over JSON:API, GraphQL or MCP.
   - **Upgrade.** See the [upgrade note](#pre-migrate-backup-upgrade).
 
+<a id="video-captions-advisory"></a>
+
+- **The Accessibility panel warns about videos with no captions.** The Video block renders a `<track>` when a captions file is chosen, but no advisory said when one was missing. The block's own hint covers only library videos, not ones added by URL. The new `Kiln.Advisory.Checks.VideoCaptions` reports both, columns and inlined fragments included, against the top-level block. The guide is [What `VideoCaptions` can and cannot see](../advisories.md#what-videocaptions-can-and-cannot-see).
+  - **A warning, never an error.** A video with no sound needs no captions, and the page may have a transcript. Kiln can see neither, so the message names both. Like every advisory, it never blocks a save. It counts toward the Accessibility panel's grade like any other warning: a page that was **Good** becomes **Needs work**, and a third warning makes it **Poor**. The SEO panel is unaffected.
+  - **What counts.** A video is judged only when it has a source it would render, so an empty placeholder or a refused URL is skipped. Only a chosen captions file counts as a track. Audio blocks and third-party embeds are not checked, because no field says whether either has a transcript or captions.
+  - **Click to locate** focuses **Add captions** on each video it names. In a columns block, whose nested editor has no captions picker, the columns block is highlighted.
+  - **For plugin authors.** `Kiln.Advisory.Body` gains `video_count` and `videos_missing_captions`, both with defaults. A plugin reading them needs the next `kiln_plugin` minor, 1.7.
+  - **For developers.** New `KilnCMS.Blocks.Video.source?/1` and `captions?/1`, the same rules the block renders by. No migration and no setting.
+
 ## Changed
 
 <a id="challenge-blocker-hint"></a>
@@ -347,6 +366,16 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="heading-outline"></a>
+
+- **The heading checks judge the outline the page renders.** They read only headings an author wrote as headings, and compared each one only with the heading before it. So a page sectioned by block titles could be told it had no headings, and nothing compared the body with the page title above it.
+  - **Block titles count.** Gallery, accordion, FAQ, how-to and newsletter signup blocks render their title as an `<h2>`. Those titles now count for "No headings" and for skipped levels, in document order, including in columns and inlined fragments. A block title can close a gap (H1, FAQ, H3) or open one (H3, FAQ, H4).
+  - **Two new warnings, in both panels.** `heading_starts_too_deep`: the first heading is H3 or deeper, though the page title is the H1. `heading_level_one`: the body has an H1 of its own, as a Markdown import that starts with `#` does. Each links to the headings to change. Existing pages can show new warnings and a lower grade; nothing blocks a save.
+  - **On every delivery surface.** The content templates, previews, newsletter email and `:llm` Markdown all put a title above the body. The fired `:web` HTML has no title, because the site that places it in a page supplies one.
+  - **For plugins.** `Kiln.Advisory.Body` has a new `outline` field, `[]` by default. `headings` is unchanged, so anchor numbering, the keyphrase check and the AI prompts are too: a block title has no anchor. The checks use `headings` when `outline` is empty.
+  - **Unchanged.** Blocks render as before. Headings inside a plugin block's own HTML are not seen.
+  - **No migration; rolling the pin back is safe.**
+
 <a id="legacy-html-headings"></a>
 
 - **The advisory panels see headings inside a rich text block stored as HTML.** A rich text block normally keeps its prose as Portable Text in `body`; one whose markup Portable Text cannot hold, or that has not been converted, keeps it in `legacy_html` and renders from there. `Kiln.Advisory.Walk` took its word count from both but its headings only from `body`, so a page of 300 words or more with all its headings in such a block was told "No headings — there's no outline to navigate by".
@@ -361,6 +390,16 @@ carries the reasoning.
   - **What changes.** The image installs `postgresql-client-18` from the PostgreSQL apt repository. `pg_dump` 18 dumps any server back to 9.2, and the in-app path only lists a dump with `pg_restore --list`, which reads any version's custom format, so Postgres 16 and 17 deployments are unaffected. The rule in the docs is now "at least the server's major version", not "the same".
   - **Restoring by hand.** A dump `pg_dump` 18 writes is restored with `pg_restore` 18 or newer; the image's own `pg_restore` is 18, and `scripts/backup.sh restore` on a host uses the host's tools, which must then be 18 too for a dump the app took.
   - **No migration, no setting; rolling the pin back is safe.** An older image goes back to client 17, whose `pg_restore` may refuse a dump written by `pg_dump` 18 (a newer archive version), so restore such a dump with tools 18 or newer.
+
+<a id="advisory-alt-text-matches-gate"></a>
+
+- **The editor's missing-alt-text check agrees with the publish gate.** The Accessibility and SEO panels and the opt-in publish gate (`config :kiln_cms, :media, require_alt_text: true`) each decided for themselves which images need alt text, and disagreed twice. The panels looked only at image blocks, so a gallery with nothing described passed them and was then refused at publish. They also reported a blank alt as an error on an image marked **decorative** in the media library, which the gate accepts, so a correct page was graded Poor.
+  - **What happens now.** Each gallery image is checked, in columns and inlined fragments too. The finding counts images and links to each block once. An image whose library item on this site is marked decorative is not reported. Another site's item, a trashed one, an image pasted by URL and a `media_id` that names nothing excuse nothing. A plugin block with an `alt` field is checked too, as the gate already did.
+  - **New findings are possible.** A page with undescribed gallery images is now graded Poor. Nothing is blocked: the panels are advice, and the gate's rules are unchanged.
+  - **When the lookup fails.** The editor looks the decorative items up in the document's site, as the person editing, and passes them to the check as the fact `:decorative_media_ids`. A failed or refused lookup passes nothing, and then every blank alt is reported: a failed read is never proof that an image is decorative. It is tried again at the next body change. A successful answer is kept until the set of media on undescribed images changes, so an item marked decorative while the editor is open is picked up then, or when the editor is next opened.
+  - **Clicking the finding** highlights only the empty alt inputs in the block, and goes to the first, rather than to the block's first alt input whether or not it was filled in. It cannot tell which empty ones are decorative.
+  - **For developers.** New `KilnCMS.CMS.ImageAltText`, shared by the gate and `Kiln.Advisory.Walk`. `Kiln.Advisory.Body` (`kiln_plugin`) gains `undescribed_images`, each undescribed image's block index and `media_id`. `image_count` and `images_missing_alt` keep their types and now include gallery images, so an index can repeat. Both include decorative images. See [Decorative images](../advisories.md#decorative-images-the-fact-that-only-excuses).
+  - **No migration; rolling the pin back is safe.**
 
 <a id="idle-component-activity"></a>
 

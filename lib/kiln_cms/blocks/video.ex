@@ -34,7 +34,8 @@ defmodule KilnCMS.Blocks.Video do
   `<track kind="captions" default>`. This is the block's accessibility story
   and the reason a `.vtt` is a first-class upload rather than something an
   editor has to host elsewhere: a video with no captions and no transcript is
-  simply not available to a deaf reader.
+  simply not available to a deaf reader. `Kiln.Advisory.Checks.VideoCaptions`
+  warns in the editor about a video with a source and no track.
   """
   use Kiln.Block
 
@@ -160,6 +161,14 @@ defmodule KilnCMS.Blocks.Video do
   defp with_caption(markdown, caption) do
     if blank?(caption), do: markdown, else: markdown <> "\n\n" <> caption
   end
+
+  @doc "Whether the block has a source it would render; `false` for a placeholder or a refused URL."
+  @spec source?(struct()) :: boolean()
+  def source?(block), do: src(block) != nil
+
+  @doc "Whether the block renders a captions track."
+  @spec captions?(struct()) :: boolean()
+  def captions?(block), do: captions_src(block) != nil
 
   # A library item always streams through the app route; a pasted URL is only
   # consulted when there is no item, and is scheme-filtered so `javascript:`

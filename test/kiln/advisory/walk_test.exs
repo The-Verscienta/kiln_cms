@@ -154,6 +154,72 @@ defmodule Kiln.Advisory.WalkTest do
     end
   end
 
+  describe "outline" do
+    @titled [
+      {"gallery", "title"},
+      {"accordion", "title"},
+      {"faq", "title"},
+      {"how_to", "name"},
+      {"newsletter_signup", "heading"}
+    ]
+
+    test "adds block titles to the headings, in document order" do
+      blocks = [
+        %{"_type" => "heading", "text" => "Intro", "level" => 2},
+        %{"_type" => "faq", "title" => " Questions "},
+        rich([%{"_type" => "block", "style" => "h3", "children" => [%{"text" => "Detail"}]}]),
+        legacy("<h4>Deeper</h4>")
+      ]
+
+      assert Walk.compute(blocks).outline == [
+               %{level: 2, text: "Intro", index: 0},
+               %{level: 2, text: "Questions", index: 1},
+               %{level: 3, text: "Detail", index: 2},
+               %{level: 4, text: "Deeper", index: 3}
+             ]
+    end
+
+    # `headings` feeds anchor numbering, the keyphrase check and the AI
+    # prompts. A block title has no anchor, so it must stay out of that list.
+    for {type, field} <- @titled do
+      test "a #{type} #{field} is in the outline at H2 but not in headings" do
+        body = Walk.compute([%{"_type" => unquote(type), unquote(field) => "Section"}])
+
+        assert body.outline == [%{level: 2, text: "Section", index: 0}]
+        assert body.headings == []
+      end
+
+      test "a blank #{type} #{field} is neither an outline entry nor an empty heading" do
+        for value <- [nil, "", "   "] do
+          body = Walk.compute([%{"_type" => unquote(type), unquote(field) => value}])
+
+          assert body.outline == []
+          assert body.empty_headings == []
+        end
+      end
+
+      # The outline is only right while the block really renders that `<h2>`.
+      test "a #{type} #{field} renders as an h2" do
+        [block] =
+          TypedBlocks.to_typed([%{"_type" => unquote(type), unquote(field) => "Section"}])
+
+        html = block |> KilnCMS.Blocks.render(:web) |> IO.iodata_to_binary()
+        assert html =~ "<h2>Section</h2>"
+      end
+    end
+
+    test "a title inside a column reports against the columns block" do
+      columns = %{
+        "_type" => "columns",
+        "layout" => "1-1",
+        "columns" => [%{"blocks" => [%{"_type" => "gallery", "title" => "Photos"}]}]
+      }
+
+      assert Walk.compute([rich([para("First.")]), columns]).outline ==
+               [%{level: 2, text: "Photos", index: 1}]
+    end
+  end
+
   describe "images" do
     test "blank and whitespace-only alt both count as missing, by top-level index" do
       blocks = [
@@ -167,6 +233,74 @@ defmodule Kiln.Advisory.WalkTest do
 
       assert stats.image_count == 3
       assert stats.images_missing_alt == [2, 3]
+    end
+
+    test "gallery images count one by one, by the gallery's own index" do
+      blocks = [
+        %{"_type" => "heading", "text" => "Photos", "level" => 2},
+        %{
+          "_type" => "gallery",
+          "images" => [
+            %{"url" => "/a.jpg", "alt" => "Described"},
+            %{"url" => "/b.jpg", "alt" => "  ", "media_id" => "b-id"},
+            %{"url" => "/c.jpg"}
+          ]
+        }
+      ]
+
+      stats = Walk.compute(blocks)
+
+      assert stats.image_count == 3
+      assert stats.images_missing_alt == [1, 1]
+    end
+
+    test "each undescribed image carries its media id, nil when it has none" do
+      blocks = [
+        %{"_type" => "image", "url" => "/a.jpg", "alt" => "Described", "media_id" => "a-id"},
+        %{"_type" => "image", "url" => "/b.jpg", "media_id" => "b-id"},
+        %{"_type" => "image", "url" => "/c.jpg", "media_id" => ""},
+        %{"_type" => "gallery", "images" => [%{"media_id" => "d-id"}, %{"url" => "/e.jpg"}]}
+      ]
+
+      assert Walk.compute(blocks).undescribed_images == [
+               %{index: 1, media_id: "b-id"},
+               %{index: 2, media_id: nil},
+               %{index: 3, media_id: "d-id"},
+               %{index: 3, media_id: nil}
+             ]
+    end
+  end
+
+  describe "videos" do
+    test "counts those with a source, and names those with no captions track" do
+      blocks = [
+        %{"_type" => "video"},
+        %{"_type" => "video", "media_id" => "a"},
+        %{"_type" => "video", "media_id" => "b", "captions_media_id" => "vtt"},
+        %{
+          "_type" => "columns",
+          "columns" => [
+            %{"blocks" => [%{"_type" => "video", "url" => "https://example.com/a.mp4"}]},
+            %{"blocks" => [%{"_type" => "video", "media_id" => "c"}]}
+          ]
+        }
+      ]
+
+      stats = Walk.compute(blocks)
+
+      assert stats.video_count == 4
+      # One entry per video, each against its top-level block.
+      assert stats.videos_missing_captions == [1, 3, 3]
+    end
+
+    test "from_indexed/1 reports against the index the block carries" do
+      [inlined, own] =
+        TypedBlocks.to_typed([
+          %{"_type" => "video", "media_id" => "a"},
+          %{"_type" => "video", "media_id" => "b"}
+        ])
+
+      assert Walk.from_indexed([{inlined, 2}, {own, 5}]).videos_missing_captions == [2, 5]
     end
   end
 
@@ -191,6 +325,21 @@ defmodule Kiln.Advisory.WalkTest do
       # Attributed to the columns block's own slot, which is what the editor
       # can actually scroll to.
       assert stats.images_missing_alt == [1]
+    end
+
+    test "a gallery in a column, at any depth, reports against the top-level index" do
+      gallery = %{"_type" => "gallery", "images" => [%{"url" => "/g.jpg", "media_id" => "g"}]}
+      columns = &%{"_type" => "columns", "columns" => [%{"blocks" => &1}]}
+
+      stats = Walk.compute([para("filler"), columns.([gallery]), columns.([columns.([gallery])])])
+
+      assert stats.image_count == 2
+      assert stats.images_missing_alt == [1, 2]
+
+      assert stats.undescribed_images == [
+               %{index: 1, media_id: "g"},
+               %{index: 2, media_id: "g"}
+             ]
     end
   end
 

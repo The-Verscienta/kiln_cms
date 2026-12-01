@@ -15,8 +15,34 @@ Releases are tagged `kiln_plugin-vX.Y.Z` in the
 
 ## Unreleased
 
+### Added
+
+- **`undescribed_images` on `Kiln.Advisory.Body`.** One
+  `%{index: index, media_id: media_id}` per image with blank alt text, entry
+  for entry with `images_missing_alt`. A check can leave out the decorative
+  ones by comparing `media_id` with the `:decorative_media_ids` context fact
+  the content editor now passes, a `MapSet`. When the fact is absent, treat no
+  image as decorative. A plugin using the field should require
+  `{:kiln_plugin, "~> 1.7"}`.
+- **`Kiln.Advisory.Body` gains `video_count` and `videos_missing_captions`.**
+  The number of video blocks with a source to play, and the top-level block
+  index of each one with no captions track, one entry per video. Both have
+  defaults, so existing checks and hand-built `%Body{}` structs are
+  unaffected. A plugin reading them should require `{:kiln_plugin, "~> 1.7"}`.
+
+- **`Kiln.Advisory.Body` has an `outline` field.** It holds the headings plus
+  the block titles the page renders as `<h2>`, in document order, in the same
+  shape as `headings`. It defaults to `[]`, and `headings` is unchanged. A
+  check about heading levels should read `outline`, and its plugin should
+  require `{:kiln_plugin, "~> 1.7"}`.
+
 ### Changed
 
+- **`image_count` and `images_missing_alt` on `Kiln.Advisory.Body` now include
+  each item of a gallery, and any other block with an `alt` field.** The core
+  fills them, and used to count image blocks only. Their types are unchanged.
+  `images_missing_alt` has one entry per image, so a gallery's index can
+  repeat, as a columns block's already could.
 - **`c:Kiln.FieldType.graphql_kind/1`'s doc says the kind also decides how a
   filter operand on the field compares (kiln_cms#2855).** Documentation only:
   no callback or return shape changed.
