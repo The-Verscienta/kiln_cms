@@ -40,7 +40,7 @@ defmodule KilnCMSWeb.FormRedirectMessages do
   @spec redirect(Redirect.reason()) :: String.t()
   def redirect(:invalid) do
     gettext(
-      "Enter a path on this site that starts with one / (like /thanks), or a full address that starts with https://. Encode spaces and accented letters, and leave out quotes, backslashes and dot segments like /../."
+      "Enter a path on this site that starts with one / (like /thanks), or a full address that starts with https://. Encode spaces and accented letters, and leave out quotes, backslashes, encoded slashes (%2F) and dot segments like /../."
     )
   end
 

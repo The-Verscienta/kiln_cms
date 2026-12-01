@@ -22,6 +22,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
   alias KilnCMS.Forms.EmbedPolicy
   alias KilnCMS.Forms.FieldOrder
   alias KilnCMS.Forms.Logic
+  alias KilnCMS.Forms.Redirect
   alias KilnCMSWeb.FormConditionsBuilder
   alias KilnCMSWeb.FormRedirectMessages
 
@@ -430,12 +431,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp redirect_described_by(nil), do: "cf-redirect-help"
   defp redirect_described_by(_error), do: "cf-redirect-help cf-redirect-error"
 
-  # A stored full address is on another site: one on this site is saved as a
-  # path.
-  defp leaves_site?(%{redirect_url: url}) when is_binary(url),
-    do: not String.starts_with?(url, "/")
+  defp leaves_site?(%{redirect_url: url}, org) when is_binary(url),
+    do: not Redirect.own_site?(url, org)
 
-  defp leaves_site?(_form), do: false
+  defp leaves_site?(_form, _org), do: false
 
   # Only the Embed tab submits `embed_mode`, and only then is `embed_origins`
   # translated — every other tab posts its own subset and must leave the framing
@@ -1989,7 +1988,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   <.icon name="hero-exclamation-circle" class="mt-px size-4 shrink-0" />{@redirect_error}
                 </p>
                 <p
-                  :if={leaves_site?(@form)}
+                  :if={leaves_site?(@form, @current_org)}
                   id="cf-redirect-away"
                   class="mt-1 flex items-start gap-1 text-xs text-warning-ink"
                 >
@@ -2001,7 +2000,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 <div id="cf-redirect-help" class="mt-1 space-y-1 text-xs text-base-content/70">
                   <p>
                     {gettext(
-                      "A path on this site, like /thanks, or a full https:// address on a site listed in Form settings. Leave blank to show only the success message."
+                      "A path on this site, like /thanks, or a full https:// address on this site or one listed in Form settings. Leave blank to show only the success message."
                     )}
                     <.link navigate={~p"/editor/forms/settings"} class="underline">
                       {gettext("Form settings")}
@@ -2010,6 +2009,16 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   <p>
                     {gettext(
                       "A path is used exactly as you write it. Without a language at the start, it opens in the visitor's saved language."
+                    )}
+                  </p>
+                  <p>
+                    {gettext(
+                      "A path opens on the address the visitor is using. If this site has more than one, enter a full address to choose which one opens."
+                    )}
+                  </p>
+                  <p>
+                    {gettext(
+                      "Don't use a path that leads to another site. Some browsers block that after the entry is saved, and the visitor may send the form again. Enter the other site's full address instead, and list its site in Form settings."
                     )}
                   </p>
                   <p>

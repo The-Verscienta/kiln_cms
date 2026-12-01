@@ -2325,7 +2325,12 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
-msgid "A path on this site, like /thanks, or a full https:// address on a site listed in Form settings. Leave blank to show only the success message."
+msgid "A path on this site, like /thanks, or a full https:// address on this site or one listed in Form settings. Leave blank to show only the success message."
+msgstr ""
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "A path opens on the address the visitor is using. If this site has more than one, enter a full address to choose which one opens."
 msgstr ""
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
@@ -9243,6 +9248,11 @@ msgstr ""
 msgid "Don't allow it"
 msgstr ""
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Don't use a path that leads to another site. Some browsers block that after the entry is saved, and the visitor may send the form again. Enter the other site's full address instead, and list its site in Form settings."
+msgstr ""
+
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format, fuzzy
 msgid "Done selecting"
@@ -10233,7 +10243,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/form_redirect_messages.ex
 #, elixir-autogen, elixir-format
-msgid "Enter a path on this site that starts with one / (like /thanks), or a full address that starts with https://. Encode spaces and accented letters, and leave out quotes, backslashes and dot segments like /../."
+msgid "Enter a path on this site that starts with one / (like /thanks), or a full address that starts with https://. Encode spaces and accented letters, and leave out quotes, backslashes, encoded slashes (%2F) and dot segments like /../."
 msgstr ""
 
 #: lib/kiln_cms_web/live/redirect_live.ex

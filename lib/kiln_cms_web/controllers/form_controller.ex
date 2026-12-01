@@ -49,12 +49,15 @@ defmodule KilnCMSWeb.FormController do
   ## Redirects (#2264)
 
   A form can send the visitor somewhere after a successful submission.
-  `KilnCMS.Forms.Redirect.after_submission/2` decides where, from what is
+  `KilnCMS.Forms.Redirect.after_submission/3` decides where, from what is
   stored and nothing that was submitted, once `KilnCMS.Forms.submit/3` is done.
   Whatever goes wrong there, the answer is the normal success message. Here it
   becomes:
 
-    * on Kiln's own page, a path: a 303;
+    * on Kiln's own page, a path, or a full address on the host that served
+      the form: a 303. If that page then redirects to another origin, Chromium
+      blocks it as below, and the visitor stays on the form. The form builder
+      warns about that;
     * on Kiln's own page, another site: a 200 page with a `Refresh` header, a
       link and the address (`KilnCMSWeb.FormHTML.continue/1`), and not a
       redirect. The pages' CSP has `form-action 'self'`, and Chromium applies
@@ -352,7 +355,8 @@ defmodule KilnCMSWeb.FormController do
 
   # After `run/3`, so the entry is already stored. Never raises, and takes
   # nothing from the submission (#2264).
-  defp redirect_after(conn, form), do: Redirect.after_submission(form, conn.assigns[:current_org])
+  defp redirect_after(conn, form),
+    do: Redirect.after_submission(form, conn.assigns[:current_org], {conn.host, conn.port})
 
   # A path: a 303, so the browser fetches it with a GET. The target passed
   # every rule `redirect/2` raises on.
@@ -364,7 +368,7 @@ defmodule KilnCMSWeb.FormController do
     |> redirect(to: path)
   end
 
-  # Another site. See "Redirects" in the moduledoc for why it isn't a 303.
+  # Another site, or another of this site's hosts. See "Redirects" in the moduledoc for why it isn't a 303.
   #
   # The cache header is Plug's default, set here because this page depends on
   # it. With `no-store`, Back from the other site is an error page in Chromium

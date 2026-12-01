@@ -1,8 +1,8 @@
 defmodule KilnCMS.CMS.Changes.NormalizeFormRedirect do
   @moduledoc """
   Decides whether a form's new redirect may be saved, and stores it in one form
-  (#2264): an address on the form's own site becomes its path, and an allowed
-  site's address is spelled the way its origin is listed. Everything is decided
+  (#2264): a full address, on the form's own site or an allowed one, spells its
+  origin the way `KilnCMS.Forms.Redirect.origin/1` does. Everything is decided
   by `KilnCMS.Forms.Redirect.for_save/2`.
 
   In a `before_action`, because it reads the site's list as the system. Ash

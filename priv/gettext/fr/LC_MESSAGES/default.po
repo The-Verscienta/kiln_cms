@@ -2325,8 +2325,13 @@ msgstr "Le chemin est utilisé tel que vous l'écrivez. S'il ne commence pas par
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
-msgid "A path on this site, like /thanks, or a full https:// address on a site listed in Form settings. Leave blank to show only the success message."
-msgstr "Un chemin de ce site, comme /thanks, ou une adresse https:// complète d'un site de la liste des Paramètres des formulaires. Laissez vide pour afficher uniquement le message de réussite."
+msgid "A path on this site, like /thanks, or a full https:// address on this site or one listed in Form settings. Leave blank to show only the success message."
+msgstr "Un chemin de ce site, comme /thanks, ou une adresse https:// complète de ce site ou d'un site de la liste des Paramètres des formulaires. Laissez vide pour afficher uniquement le message de réussite."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "A path opens on the address the visitor is using. If this site has more than one, enter a full address to choose which one opens."
+msgstr "Un chemin s'ouvre à l'adresse que le visiteur utilise. Si ce site en a plusieurs, saisissez une adresse complète pour choisir celle qui s'ouvre."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -9243,6 +9248,11 @@ msgstr "Domaines"
 msgid "Don't allow it"
 msgstr "Ne pas l’autoriser"
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Don't use a path that leads to another site. Some browsers block that after the entry is saved, and the visitor may send the form again. Enter the other site's full address instead, and list its site in Form settings."
+msgstr "N'utilisez pas un chemin qui mène à un autre site. Certains navigateurs le bloquent après l'enregistrement de la réponse, et le visiteur risque de renvoyer le formulaire. Saisissez plutôt l'adresse complète de l'autre site et ajoutez ce site à la liste des Paramètres des formulaires."
+
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
 msgid "Done selecting"
@@ -10233,8 +10243,8 @@ msgstr "Saisissez un nombre."
 
 #: lib/kiln_cms_web/form_redirect_messages.ex
 #, elixir-autogen, elixir-format
-msgid "Enter a path on this site that starts with one / (like /thanks), or a full address that starts with https://. Encode spaces and accented letters, and leave out quotes, backslashes and dot segments like /../."
-msgstr "Saisissez un chemin de ce site qui commence par un seul / (comme /thanks) ou une adresse complète qui commence par https://. Encodez les espaces et les lettres accentuées, et n'utilisez ni guillemets, ni barres obliques inverses, ni segments de points comme /../."
+msgid "Enter a path on this site that starts with one / (like /thanks), or a full address that starts with https://. Encode spaces and accented letters, and leave out quotes, backslashes, encoded slashes (%2F) and dot segments like /../."
+msgstr "Saisissez un chemin de ce site qui commence par un seul / (comme /thanks) ou une adresse complète qui commence par https://. Encodez les espaces et les lettres accentuées, et n'utilisez ni guillemets, ni barres obliques inverses, ni barres obliques encodées (%2F), ni segments de points comme /../."
 
 #: lib/kiln_cms_web/live/redirect_live.ex
 #, elixir-autogen, elixir-format

@@ -227,14 +227,16 @@ defmodule KilnCMS.Forms.RedirectSaveTest do
   end
 
   describe "the form's own site" do
-    test "becomes a path, and needs no listing or list", %{org: org, admin: admin, own: own} do
+    test "keeps its host, and needs no listing or list", %{org: org, admin: admin, own: own} do
       Forms.with_actor(nil, fn ->
-        assert {:ok, %{redirect_url: "/thanks?x=1#y"}} =
-                 create(own <> "/thanks?x=1#y", admin, org)
-
-        assert {:ok, %{redirect_url: "/"}} = create(own, admin, org)
-        assert {:ok, %{redirect_url: "/?x=1"}} = create(own <> ":443?x=1", admin, org)
-        assert {:ok, %{redirect_url: "/x"}} = create(String.upcase(own) <> "/x", admin, org)
+        for {typed, stored} <- [
+              {own <> "/thanks?x=1#y", own <> "/thanks?x=1#y"},
+              {own, own},
+              {own <> ":443?x=1", own <> "?x=1"},
+              {String.upcase(own) <> "/x", own <> "/x"}
+            ] do
+          assert {:ok, %{redirect_url: ^stored}} = create(typed, admin, org)
+        end
       end)
     end
 
@@ -266,8 +268,9 @@ defmodule KilnCMS.Forms.RedirectSaveTest do
       admin: admin,
       own: own
     } do
-      assert {:ok, %{redirect_url: "/x"}} = create(own <> "/x", admin, org.id)
-      assert {:ok, %{redirect_url: "/x"}} = create(own <> "/x", user(:admin), org.id)
+      url = own <> "/x"
+      assert {:ok, %{redirect_url: ^url}} = create(url, admin, org.id)
+      assert {:ok, %{redirect_url: ^url}} = create(url, user(:admin), org.id)
     end
 
     # `base_url/1` answers the main site's address for an id it can't look up.

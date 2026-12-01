@@ -132,16 +132,31 @@ defmodule KilnCMSWeb.FormRedirectTest do
       assert redirected_to(submit(org, form!(org, "/thanks"), %{}, "/fr"), 303) == "/thanks"
     end
 
-    test "an address on the form's own site is one too", %{org: org} do
-      # The test environment's base URL is plain HTTP, so this is the default
-      # site, whose address is `http://localhost:4000`.
+    # The test environment's base URL is plain HTTP, so this is the default
+    # site, whose address is `http://localhost:4000`.
+    test "a full address on the form's own site is one only on its own host", %{org: org} do
       default = KilnCMS.Accounts.default_org()
-      form = form!(default, "http://localhost:4000/thanks")
-      conn = build_conn() |> unique_ip() |> post("/forms/#{form.slug}", %{"email" => "a@b.co"})
+      url = "http://localhost:4000/thanks"
+      form = form!(default, url)
 
-      assert redirected_to(conn, 303) == "/thanks"
+      post_to = fn host, port ->
+        %{build_conn() | host: host, port: port}
+        |> unique_ip()
+        |> post("/forms/#{form.slug}", %{"email" => "a@b.co"})
+      end
+
+      here = post_to.("localhost", 4000)
+      assert redirected_to(here, 303) == "/thanks"
+
+      # Another of the site's hosts: a relative redirect would stay on it.
+      elsewhere = post_to.("www.example.com", 80)
+      assert elsewhere.status == 200
+      assert header(elsewhere, "location") == []
+      assert header(elsewhere, "refresh") == ["0; url=" <> url]
+      assert header(elsewhere, "cache-control") == [@default_cache]
+
       assert submissions(org, form) == []
-      assert length(submissions(default, form)) == 1
+      assert length(submissions(default, form)) == 2
     end
   end
 

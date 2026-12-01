@@ -6,7 +6,7 @@ defmodule KilnCMS.Forms.Redirect do
   `KilnCMS.CMS.Form.redirect_url` is either a path on the form's own site, or
   an address on a site listed in `KilnCMS.CMS.SiteFormRedirects`. It is checked
   when it is saved (`for_save/2`) and **again before every redirect**
-  (`after_submission/2`), by the same functions. Nothing a visitor submits
+  (`after_submission/3`), by the same functions. Nothing a visitor submits
   takes part in either.
 
   ## The rules
@@ -39,9 +39,15 @@ defmodule KilnCMS.Forms.Redirect do
 
   ## The form's own site
 
-  A full address on the form's own site needs no listing: it becomes its path
-  and query, and is then checked again **as a path**, which is what refuses
-  `https://own.example//other`.
+  A full address on the form's own site needs no listing. Its path and query
+  are checked again **as a path**, which is what refuses
+  `https://own.example//other`. It is still stored and used as a full address:
+  one site can answer on several hosts, and a path opens on whichever one the
+  visitor is using. After a submission it is a `:local` redirect only if its
+  host and port are where the form was served. Otherwise it is `:external`, as
+  a cross-origin redirect would be blocked. Where the form was served comes
+  from the request, so it only chooses between those two. It never decides
+  where either one goes.
 
   Only a loaded `Organization` whose id matches the form's says what that site
   is. Never an id: `KilnCMSWeb.Tenant.base_url/1` answers the main site's
@@ -54,7 +60,7 @@ defmodule KilnCMS.Forms.Redirect do
 
   A list that can't be read is never an empty list. A save that needs it is
   refused. After a submission, the entry is already stored, so
-  `after_submission/2` answers `:none` for any failure, and the visitor sees
+  `after_submission/3` answers `:none` for any failure, and the visitor sees
   the normal success message.
   """
 
@@ -90,9 +96,12 @@ defmodule KilnCMS.Forms.Redirect do
   @typedoc """
   A checked redirect, ready to use:
 
-    * `kind` — `:local` (a path) or `:external` (a listed site);
+    * `kind` — `:local` (a path, on the host that served the form) or
+      `:external` (a full address: a listed site, or the form's own site on
+      another host);
     * `target` — the path or address to send the visitor to;
-    * `saved` — the form's stored text, which the JSON API returns as is;
+    * `saved` — the form's stored text, which is exactly what was checked. The
+      JSON API returns it;
     * `address` — `target` as a full address, for a link that leaves an
       embed's frame. `nil` for a path when the form's site isn't known.
   """
@@ -129,7 +138,7 @@ defmodule KilnCMS.Forms.Redirect do
   Reads a redirect, using only its text: `{:local, path}` or
   `{:absolute, parts}`. See the module doc for the rules.
 
-  This alone never allows an address. `for_save/2` and `after_submission/2`
+  This alone never allows an address. `for_save/2` and `after_submission/3`
   decide whether its site may be used, and whether a path is the form's own.
   """
   @spec parse(term()) ::
@@ -240,8 +249,21 @@ defmodule KilnCMS.Forms.Redirect do
     slug = Keyword.fetch!(opts, :slug)
 
     with {:ok, parsed} <- parse(value),
-         {:ok, {_kind, text}} <- decide(parsed, slug, org_id, fn -> saver_org(org_id, opts) end) do
-      {:ok, text}
+         {:ok, decision} <- decide(parsed, slug, org_id, fn -> saver_org(org_id, opts) end) do
+      {:ok, decision.text}
+    end
+  end
+
+  @doc """
+  Whether `value` is a path, or a full address on `organization`'s own site.
+  For the console's "leaves this site" note only: it allows nothing.
+  """
+  @spec own_site?(term(), term()) :: boolean()
+  def own_site?(value, organization) do
+    case parse(value) do
+      {:ok, {:local, _path}} -> true
+      {:ok, {:absolute, %{origin: origin}}} -> organization_origin(organization) == {:ok, origin}
+      {:error, _reason} -> false
     end
   end
 
@@ -275,24 +297,24 @@ defmodule KilnCMS.Forms.Redirect do
   what is saved now and not by what the page was drawn with. `organization` is
   the one the request was resolved to (`conn.assigns.current_org`). If it's
   missing or another site's, an address on the form's own site isn't used, and
-  a path has no `address`.
+  a path has no `address`. `served_on` is the host and port that served the
+  form. See "The form's own site" above.
+
+  A stored value that isn't exactly the text a save would store isn't used,
+  so that `saved` can't mean anything but what was checked.
 
   By now the entry is stored. **This never raises**: whatever goes wrong is
   logged and answered with `:none`, because an error page here would tell the
   visitor to send it again.
   """
-  @spec after_submission(map(), term()) :: {:ok, t()} | :none
-  def after_submission(%{id: form_id, org_id: org_id}, organization) do
+  @spec after_submission(map(), term(), {String.t(), :inet.port_number()}) ::
+          {:ok, t()} | :none
+  def after_submission(%{id: form_id, org_id: org_id}, organization, served_on) do
     with {:ok, form} <- stored_form(form_id, org_id),
          {:ok, parsed} <- parse_stored(form.redirect_url),
-         {:ok, {kind, target}} <- decide(parsed, form.slug, org_id, fn -> organization end) do
-      {:ok,
-       %{
-         kind: kind,
-         target: target,
-         saved: form.redirect_url,
-         address: address(kind, target, own_origin(organization, org_id))
-       }}
+         {:ok, decision} <- decide(parsed, form.slug, org_id, fn -> organization end),
+         :ok <- same_text(decision.text, form.redirect_url) do
+      {:ok, result(decision, own_origin(organization, org_id), served_on)}
     else
       :none ->
         :none
@@ -306,8 +328,9 @@ defmodule KilnCMS.Forms.Redirect do
     # values.
     error -> skip(form_id, error.__struct__)
   catch
-    # A pool checkout, or a call to a process that has stopped, exits.
-    :exit, _reason -> skip(form_id, :exit)
+    # A pool checkout, or a call to a process that has stopped, exits. A hook
+    # could throw. What was thrown can hold anything, so it isn't logged.
+    kind, _reason -> skip(form_id, kind)
   end
 
   defp stored_form(form_id, org_id) do
@@ -334,34 +357,67 @@ defmodule KilnCMS.Forms.Redirect do
     :none
   end
 
-  defp address(:external, target, _own), do: target
-  defp address(:local, path, {:ok, own}), do: own <> path
-  defp address(:local, _path, :error), do: nil
+  defp same_text(text, text), do: :ok
+  defp same_text(_checked, _stored), do: {:error, :not_normalized}
+
+  defp result(%{kind: :local, text: path}, own, _served_on) do
+    address =
+      case own do
+        {:ok, origin} -> origin <> path
+        :error -> nil
+      end
+
+    %{kind: :local, target: path, saved: path, address: address}
+  end
+
+  defp result(%{kind: :own, text: url, path: path, origin: origin}, _own, served_on) do
+    if served_on?(origin, served_on),
+      do: %{kind: :local, target: path, saved: url, address: url},
+      else: %{kind: :external, target: url, saved: url, address: url}
+  end
+
+  defp result(%{kind: :external, text: url}, _own, _served_on),
+    do: %{kind: :external, target: url, saved: url, address: url}
+
+  # Behind a proxy that ends TLS, a request for an address with no port can
+  # have either scheme's own port here. A wrong "no" is harmless: the visitor
+  # gets the page that goes to the full address.
+  defp served_on?(origin, {host, port}) when is_binary(host) do
+    own = URI.parse(origin)
+
+    own.host == String.downcase(host, :ascii) and
+      (own.port == port or (own.port == default_port(own.scheme) and port in [80, 443]))
+  end
 
   # ── The decision ───────────────────────────────────────────────────────────
 
+  # What may be used: its `kind`, and the one `text` to store for it. An `:own`
+  # one, a full address on the form's own site, also has its `path` and
+  # `origin`.
+  #
   # `load_org` answers the form's organization, or anything else when it isn't
   # known. Called for a full address only.
-  defp decide({:local, path}, slug, _org_id, _load_org), do: local(path, slug)
+  defp decide({:local, path}, slug, _org_id, _load_org) do
+    with {:ok, path} <- check_path(path, slug), do: {:ok, %{kind: :local, text: path}}
+  end
 
   defp decide({:absolute, parts}, slug, org_id, load_org) do
     case own_origin(load_org.(), org_id) do
-      {:ok, own} when own == parts.origin -> own_path(parts.local, slug)
+      {:ok, own} when own == parts.origin -> own_address(parts, slug)
       _another_site_or_unknown -> listed(parts, org_id)
     end
   end
 
   # Checked again from the start: what was a safe path in a full address may
   # not be one by itself (`https://own.example//other`).
-  defp own_path(local, slug) do
-    case parse(local) do
-      {:ok, {:local, path}} -> local(path, slug)
+  defp own_address(parts, slug) do
+    with {:ok, {:local, path}} <- parse(parts.local),
+         {:ok, path} <- check_path(path, slug) do
+      {:ok, %{kind: :own, text: parts.url, path: path, origin: parts.origin}}
+    else
+      {:error, :own_form} -> {:error, :own_form}
       _not_a_path -> {:error, :invalid}
     end
-  end
-
-  defp local(path, slug) do
-    with {:ok, path} <- check_path(path, slug), do: {:ok, {:local, path}}
   end
 
   defp check_path(path, slug) do
@@ -372,7 +428,7 @@ defmodule KilnCMS.Forms.Redirect do
     case allowed_origins(org_id) do
       {:ok, origins} ->
         if parts.origin in origins,
-          do: {:ok, {:external, parts.url}},
+          do: {:ok, %{kind: :external, text: parts.url}},
           else: {:error, :origin_not_allowed}
 
       :error ->
@@ -404,7 +460,12 @@ defmodule KilnCMS.Forms.Redirect do
 
   # Only a loaded organization with the form's own id, and never an id alone:
   # see "The form's own site" above.
-  defp own_origin(%Organization{id: org_id} = org, org_id) when is_binary(org_id) do
+  defp own_origin(%Organization{id: org_id} = org, org_id) when is_binary(org_id),
+    do: organization_origin(org)
+
+  defp own_origin(_unknown_or_another_site, _org_id), do: :error
+
+  defp organization_origin(%Organization{} = org) do
     with [_, scheme, authority, _path] <- Regex.run(@absolute, Tenant.base_url(org)),
          {:ok, host, port} <- authority(String.downcase(scheme, :ascii), authority) do
       {:ok, join_origin(String.downcase(scheme, :ascii), host, port)}
@@ -413,7 +474,7 @@ defmodule KilnCMS.Forms.Redirect do
     end
   end
 
-  defp own_origin(_unknown_or_another_site, _org_id), do: :error
+  defp organization_origin(_unknown), do: :error
 
   # ── Text, paths and authorities ────────────────────────────────────────────
 
