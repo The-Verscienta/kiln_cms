@@ -314,6 +314,48 @@ What's new, with examples and migration steps: [docs/whats-new/v1.13.md](docs/wh
 - **The content editor's Markdown mode writes a Portable Text list item at most 10 levels deep, however large its stored `level`; affects 1.0.0 to 1.12.1 (GHSA-ffw4-2w7m-xh53).**
   ([GHSA-ffw4-2w7m-xh53](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-ffw4-2w7m-xh53) · [long form](docs/changelog/v1.13.0.md#portable-text-list-level-cap))
 
+## [1.12.2] - 2026-12-01
+
+Long form: [docs/changelog/v1.12.2.md](docs/changelog/v1.12.2.md) —
+the 1.12.2 entries as they were written when each change merged.
+Every summary line below that was shortened links to its own entry there.
+
+What's new in the 1.12 line, with examples and migration steps: [docs/whats-new/v1.12.md](docs/whats-new/v1.12.md).
+
+The known issues below are carried over from 1.12.1.
+
+### Upgrade notes
+
+- **Human verification: before upgrading, check on every node that it can look up its provider, with `/app/bin/kiln_cms rpc 'IO.inspect(KilnCMS.Webhooks.SafeUrl.resolve_pinned("https://challenges.cloudflare.com"))'` (reCAPTCHA: `https://www.recaptcha.net`); if a node can't, sign-ins and registrations that need a check are now refused there, not let through, unless its outage window was already open, and forms are held (GHSA-245r-j33x-hw5v).**
+  An IPv6 address with no usable IPv6 source address ends the same way (general OS behavior, not reproduced). Emergency: `KILN_CHALLENGE_DISABLED=1` and a restart turn human verification off. Outage windows are per node, so a rolling deploy can mix old and new behavior. No migration.
+  ([GHSA-245r-j33x-hw5v](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-245r-j33x-hw5v) · [#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/v1.12.2.md#challenge-local-checks-upgrade))
+
+### Known issues
+
+- **With many Hex plugins and a hex.pm that stays slow, the same plugins at the end of the list read Unknown on every plugin check; check those on hex.pm by hand.**
+  ([#3165](https://github.com/The-Verscienta/kiln_cms/issues/3165) · [long form](docs/changelog/v1.12.0.md#plugin-health-tail-packages-unknown))
+
+- **A site storage profile on a region ExAws doesn't know (Backblaze B2 `us-west-004`, Wasabi `us-central-1`) fails on every upload and read; keep such sites on the instance's storage until the fix.**
+  ([#3085](https://github.com/The-Verscienta/kiln_cms/issues/3085) · [long form](docs/changelog/v1.12.0.md#site-storage-unknown-region))
+
+- **A page opened at its path alias shows no reference byline and leaves inherited (`:fallback`) fields blank, though the same page at its slug shows both; link to the slug where that matters.**
+  ([#3193](https://github.com/The-Verscienta/kiln_cms/issues/3193) · [long form](docs/changelog/v1.12.0.md#alias-page-bylines-fallback))
+
+- **A release preview shows a fragment's currently published body, not the version the same release will publish; open the target's own entry in the preview to review it.**
+  ([#3289](https://github.com/The-Verscienta/kiln_cms/issues/3289) · [long form](docs/changelog/v1.12.1.md#release-preview-fragments))
+
+### Fixed
+
+- **An outbound request that was stopped at the wrong moment could leave its request slot taken until the node restarted.**
+  The process that frees the slot now starts before the request takes one. 1.13.0 already has this fix.
+  ([#3328](https://github.com/The-Verscienta/kiln_cms/pull/3328) · [long form](docs/changelog/v1.12.2.md#safe-fetch-slot-released))
+
+### Security
+
+- **Human verification: a check that this server could not run, or whose lookup of the provider's host failed, no longer counts as the provider being down, which let sign-ins and registrations through without a check; affects 1.9.0 to 1.12.1 and 1.13.0 (GHSA-245r-j33x-hw5v).**
+  They are refused instead (`503` `challenge_unavailable` on the API) unless that node's outage window was already open, and form submissions are held. Some faults on the server still count as the provider being down. See the upgrade note.
+  ([GHSA-245r-j33x-hw5v](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-245r-j33x-hw5v) · [#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/v1.12.2.md#challenge-local-checks))
+
 ## [1.12.1] - 2026-11-23
 
 Long form: [docs/changelog/v1.12.1.md](docs/changelog/v1.12.1.md) —
