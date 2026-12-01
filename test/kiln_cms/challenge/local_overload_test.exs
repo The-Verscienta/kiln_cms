@@ -601,7 +601,12 @@ defmodule KilnCMS.Challenge.LocalOverloadTest do
           {"answers while it still waits", "leaves-waiting"}
         ] do
       test "and leaves a waiting request unfinished: it #{what}" do
-        seen? = fn _result -> PinnedFetch.sent?(&(&1 == :second_pass_seen)) end
+        # There was a second pass, so the wait was counted, and well before the
+        # provider gives up on being told of it.
+        seen? = fn result ->
+          assert result == {:refuse, :unavailable}
+          PinnedFetch.sent?(&(&1 == :second_pass_seen))
+        end
 
         assert after_a_wait(&tell_caller/0, fn -> sign_in(unquote(token)) end, seen?) ==
                  {:refuse, :unavailable}
