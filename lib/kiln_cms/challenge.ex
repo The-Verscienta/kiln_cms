@@ -131,6 +131,12 @@ defmodule KilnCMS.Challenge do
   after a pass. So does a secret that cannot be read (`:not_configured`),
   except as above: a missing file, say, or one Kiln may not read.
 
+  A check that can't load this server's CA certificates crashes in that way.
+  They are loaded at boot when a provider is configured, and kept, so a check
+  loads them only if that load failed, found none, or hadn't finished. Why one
+  fails isn't known: a server with no CA bundle looks the same as one with no
+  descriptor left to read it, so it is never `:no_socket`.
+
   A check waits for a slot for at most a third of its deadline and never over
   half a second, counted from when the check starts and shared by every
   request it makes, so one that gets its slot still has time to use it. Its
@@ -197,6 +203,9 @@ defmodule KilnCMS.Challenge do
   @resolved 4
   @resolved_ms 5
   @no_socket 6
+
+  # How long boot waits for the CA certificates, in ms. They take a few to load.
+  @ca_certificates_limit 2_000
 
   @token_max_bytes 2048
 
@@ -650,6 +659,74 @@ defmodule KilnCMS.Challenge do
           {:error, {:unavailable, :not_configured}} | {:error, {:overloaded, :no_socket}}
   def secret_error({:unreadable, _path, posix}) when posix in @nothing_left, do: no_socket()
   def secret_error(_reason), do: {:error, {:unavailable, :not_configured}}
+
+  @doc false
+  # Loads the server's CA certificates at boot (`KilnCMS.Application`) when a
+  # provider is configured, so that a check doesn't have to while this node has
+  # nothing left to read them with. OTP keeps them once they have loaded, and
+  # tries again each time until they have, so a load that fails here is logged
+  # and no more.
+  #
+  # Boot waits for at most `limit` ms. A load that takes longer is left to
+  # finish: OTP reads the file in a process all file access shares, and on
+  # macOS runs a program, so stopping the process that asked stops neither.
+  #
+  # `load` is for the test: a real load that fails, or takes long, can't be had
+  # safely in the VM the tests share.
+  @spec load_ca_certificates((-> [term()]), non_neg_integer()) ::
+          :skipped | :loaded | :failed | :late
+  def load_ca_certificates(
+        load \\ &:public_key.cacerts_get/0,
+        limit \\ @ca_certificates_limit
+      ) do
+    opts = settings()
+
+    if opts[:disabled] == true or opts[:provider] in [nil, ""],
+      do: :skipped,
+      else: load |> ca_certificates(limit) |> log_ca_certificates()
+  end
+
+  # In a process of its own, with the result as its exit reason, so nothing
+  # else from it can reach this one, then or later. `:shutdown` is an exit
+  # nothing reports.
+  defp ca_certificates(load, limit) do
+    {_pid, ref} = spawn_monitor(fn -> exit({:shutdown, ca_certificates(load)}) end)
+
+    receive do
+      {:DOWN, ^ref, :process, _pid, {:shutdown, result}} -> result
+      {:DOWN, ^ref, :process, _pid, _stopped} -> :failed
+    after
+      limit ->
+        Process.demonitor(ref, [:flush])
+        :late
+    end
+  end
+
+  defp ca_certificates(load) do
+    if load.() == [], do: :failed, else: :loaded
+  catch
+    _kind, _reason -> :failed
+  end
+
+  defp log_ca_certificates(:loaded), do: :loaded
+
+  # Not why: OTP gives the same reason for a missing file as for one it had no
+  # descriptor left to read.
+  defp log_ca_certificates(result) do
+    what =
+      if result == :late,
+        do: "were still loading after the time boot waits for them",
+        else: "could not be loaded at boot"
+
+    Logger.warning(
+      "Human verification is configured, but this server's CA certificates #{what}. " <>
+        "Each check tries again until they have loaded, and one that can't load them " <>
+        "counts as the provider being unavailable. Check that this server has a CA " <>
+        "bundle, and its open-file limit."
+    )
+
+    result
+  end
 
   # One bounded check. `fun` gets the `post` a provider sends its requests
   # with and answers what the provider contract says. `post` is the only way
