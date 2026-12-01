@@ -9,7 +9,17 @@ defmodule KilnCMS.ChallengeFixtures do
   the OS environment, both node-wide.
   """
 
+  alias KilnCMS.Test.BudgetWindow
+
   @secret_var "KILN_TEST_CHALLENGE_SECRET"
+
+  # The `ThrottleStore` window behind each axis of `KilnCMS.Challenge.Gate`:
+  # the application env module and key that set its length.
+  @windows %{
+    account: {KilnCMS.Accounts.AccountThrottle, :window},
+    ip: {KilnCMS.Challenge, :ip_window},
+    registration: {KilnCMS.Challenge, :registration_window}
+  }
 
   @doc """
   Turn challenges on for this test. `opts` are merged into
@@ -59,6 +69,42 @@ defmodule KilnCMS.ChallengeFixtures do
     end)
 
     :ok
+  end
+
+  @doc """
+  Pin the `ThrottleStore` window behind each of `axes` so that none of them
+  ends inside this test, and restore the configuration on exit. Without it, a
+  test that spends an axis's free attempts and then expects a challenge fails
+  when a new window starts in between: the next attempt is free again.
+
+  It merges into whatever is configured, so it may run before or after
+  `enable!/1`.
+  """
+  @spec pin_windows!([:account | :ip | :registration]) :: :ok
+  def pin_windows!(axes) when is_list(axes) and axes != [] do
+    window = BudgetWindow.fresh_window_ms(0, db_now_ms())
+
+    axes
+    |> Enum.map(&Map.fetch!(@windows, &1))
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.each(fn {module, keys} ->
+      original = Application.get_env(:kiln_cms, module, [])
+      pinned = Enum.reduce(keys, original, &Keyword.put(&2, &1, window))
+      Application.put_env(:kiln_cms, module, pinned)
+      ExUnit.Callbacks.on_exit(fn -> Application.put_env(:kiln_cms, module, original) end)
+    end)
+  end
+
+  # Now, in milliseconds, by the clock `ThrottleStore` computes window indexes
+  # with. `clock_timestamp()`, not `now()`: the sandbox holds a transaction
+  # open, and `now()` is that transaction's start. `floor`, as there: a cast
+  # alone rounds, and a window that starts up to half a millisecond from now
+  # leaves the first attempt in the one before it.
+  defp db_now_ms do
+    %{rows: [[now]]} =
+      KilnCMS.Repo.query!("SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint")
+
+    now
   end
 
   @doc "The OS variable `enable!/1` keeps the secret in."
