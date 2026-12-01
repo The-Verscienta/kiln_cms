@@ -333,6 +333,39 @@ defmodule KilnCMS.Challenge.NoSocketTest do
     end
   end
 
+  describe "a check stopped at its deadline while its connection pool stops" do
+    for action <- [:sign_in, :register] do
+      test "a #{action} is refused, and opens nothing" do
+        deadline = 2_000
+        turnstile!(deadline: deadline)
+
+        # A suspended supervisor doesn't stop. It is resumed when the process
+        # that suspended it, which is the check, is stopped.
+        PinnedFetch.enable!(@hosts, fn request ->
+          pool = Process.whereis(Module.concat(request.options[:finch][:name], "Supervisor"))
+          true = :erlang.suspend_process(pool)
+          %Req.TransportError{reason: :emfile}
+        end)
+
+        result =
+          PinnedFetch.reach!("the error, after a quick lookup", &reset/0, fn ->
+            started = System.monotonic_time(:millisecond)
+            result = attempt(unquote(action))
+
+            if PinnedFetch.requested_within?(started, Challenge.slot_wait(deadline)),
+              do: {:reached, {result, System.monotonic_time(:millisecond) - started}},
+              else: :not_reached
+          end)
+
+        # It was stopped, and didn't answer.
+        assert {{:refuse, :unavailable}, took} = result
+        assert took >= deadline
+        refute Challenge.outage?()
+        assert_decided(:no_socket, :overloaded)
+      end
+    end
+  end
+
   describe "a request that fails any other way is still the provider failing" do
     for reason <- @not_local do
       test "with #{inspect(reason)}" do
