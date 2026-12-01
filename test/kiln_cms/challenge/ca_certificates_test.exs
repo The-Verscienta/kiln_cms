@@ -233,43 +233,63 @@ defmodule KilnCMS.Challenge.CACertificatesTest do
   # Whether OTP has them, without loading them.
   defp loaded, do: {:persistent_term, :get, [:pubkey_os_cacerts, :not_loaded]}
 
+  # Everything boot does before it starts anything: the name its supervisor
+  # needs is taken, so it starts no child.
+  defp bootable(%{peer: peer}) do
+    taken = %{
+      id: :taken,
+      start: {Agent, :start_link, [Map, :new, [], [name: KilnCMS.Supervisor]]}
+    }
+
+    {:ok, pid} = :peer.call(peer, :supervisor, :start_child, [:kernel_safe_sup, taken])
+    [{challenge, []}] = NoDescriptors.run(peer, :free, [env(:get_env, [Challenge])])
+
+    # This build's own configuration, but for what that VM was given, and for
+    # what the environment these tests run in can add: warnings about its
+    # variables, and tracing.
+    kept = [KilnCMS.Repo, KilnCMSWeb.Endpoint, KilnCMS.Accounts.AccountThrottle, Challenge]
+
+    config =
+      Application.get_all_env(:kiln_cms)
+      |> Keyword.drop(kept)
+      |> Keyword.merge(config_warnings: [], otel_enabled: false)
+
+    NoDescriptors.run(peer, :free, for({key, value} <- config, do: env(:put_env, [key, value])))
+
+    # Boot's other warnings also go to Sentry, which must be running. With no
+    # DSN it sends nothing. It has to be set to none: left unset, it is read
+    # from SENTRY_DSN, which that VM is given too. Starting it starts
+    # OpenTelemetry, which is to export nothing either, and something that
+    # needs the certificates and has loaded them by then, so they are cleared.
+    assert [{:ok, []}, {:ok, []}, {{:ok, _started}, _reports}, {_cleared, []}] =
+             NoDescriptors.run(peer, :free, [
+               {Application, :put_env, [:sentry, :dsn, nil]},
+               {Application, :put_env, [:opentelemetry, :traces_exporter, :none]},
+               {Application, :ensure_all_started, [:sentry]},
+               {:public_key, :cacerts_clear, []}
+             ])
+
+    %{taken: pid, challenge: challenge}
+  end
+
+  defp env(function, arguments), do: {Application, function, [:kiln_cms | arguments]}
+
+  defp boot(peer, taken) do
+    boot = {KilnCMS.Application, :start, [:normal, []]}
+
+    assert [{{:error, {:already_started, ^taken}}, reports}, {loaded, []}] =
+             NoDescriptors.run(peer, :free, [boot, loaded()])
+
+    warnings =
+      for {:logged, "Human verification is configured, but this server's" <> _ = text} <-
+            reports,
+          do: text
+
+    {loaded, warnings}
+  end
+
   describe "boot" do
-    setup :vm
-
-    # Everything boot does before it starts anything: the name its supervisor
-    # needs is taken, so it starts no child.
-    setup %{peer: peer} do
-      taken = %{
-        id: :taken,
-        start: {Agent, :start_link, [Map, :new, [], [name: KilnCMS.Supervisor]]}
-      }
-
-      {:ok, pid} = :peer.call(peer, :supervisor, :start_child, [:kernel_safe_sup, taken])
-      [{challenge, []}] = NoDescriptors.run(peer, :free, [env(:get_env, [Challenge])])
-
-      # This build's own configuration, but for what that VM was given.
-      kept = [KilnCMS.Repo, KilnCMSWeb.Endpoint, KilnCMS.Accounts.AccountThrottle, Challenge]
-      config = Keyword.drop(Application.get_all_env(:kiln_cms), kept)
-      NoDescriptors.run(peer, :free, for({key, value} <- config, do: env(:put_env, [key, value])))
-
-      %{taken: pid, challenge: challenge}
-    end
-
-    defp env(function, arguments), do: {Application, function, [:kiln_cms | arguments]}
-
-    defp boot(peer, taken) do
-      boot = {KilnCMS.Application, :start, [:normal, []]}
-
-      assert [{{:error, {:already_started, ^taken}}, reports}, {loaded, []}] =
-               NoDescriptors.run(peer, :free, [boot, loaded()])
-
-      warnings =
-        for {:logged, "Human verification is configured, but this server's" <> _ = text} <-
-              reports,
-            do: text
-
-      {loaded, warnings}
-    end
+    setup [:vm, :bootable]
 
     test "loads them when a provider is configured, before it starts anything", vm do
       assert {[_certificate], []} = boot(vm.peer, vm.taken)
@@ -291,6 +311,54 @@ defmodule KilnCMS.Challenge.CACertificatesTest do
       assert {:not_loaded, [warning]} = boot(vm.peer, vm.taken)
       assert warning =~ @failed_warning
       for private <- [vm.bundle, "test-secret", "enoent"], do: refute(warning =~ private)
+    end
+  end
+
+  describe "boot, when the environment these tests run in adds to its configuration" do
+    setup [:added, :vm, :bootable]
+
+    # As `config/runtime.exs` sets them for a variable it can't read and for
+    # tracing, and a DSN in the environment, which that VM is given. Nothing
+    # listens on port 1.
+    defp added(_context) do
+      for key <- [:config_warnings, :otel_enabled] do
+        before = Application.fetch_env(:kiln_cms, key)
+        on_exit(fn -> restore(key, before) end)
+      end
+
+      dsn = System.get_env("SENTRY_DSN")
+      on_exit(fn -> System.put_env(%{"SENTRY_DSN" => dsn}) end)
+
+      warning = {"KILN_TEST_ADDED", "maybe", :boolean}
+      Application.put_env(:kiln_cms, :config_warnings, [warning])
+      Application.put_env(:kiln_cms, :otel_enabled, true)
+      System.put_env("SENTRY_DSN", "https://public@127.0.0.1:1/1")
+      :ok
+    end
+
+    defp restore(key, {:ok, value}), do: Application.put_env(:kiln_cms, key, value)
+    defp restore(key, :error), do: Application.delete_env(:kiln_cms, key)
+
+    test "still loads them, with none of it, and can send Sentry nothing", vm do
+      assert [{"https://public@127.0.0.1:1/1", []}] =
+               NoDescriptors.run(vm.peer, :free, [{System, :get_env, ["SENTRY_DSN"]}])
+
+      boot = {KilnCMS.Application, :start, [:normal, []]}
+
+      assert [{{:error, {:already_started, _pid}}, reports}, {[_certificate], []} | rest] =
+               NoDescriptors.run(vm.peer, :free, [
+                 boot,
+                 loaded(),
+                 {Sentry.Config, :dsn, []},
+                 {Sentry, :capture_message, ["nothing is sent"]},
+                 {:telemetry, :list_handlers, [[]]}
+               ])
+
+      assert [{nil, []}, {:ignored, []}, {handlers, []}] = rest
+
+      refute inspect(reports, limit: :infinity, printable_limit: :infinity) =~ "KILN_TEST_ADDED"
+      assert handlers != []
+      refute Enum.any?(handlers, &(inspect(&1.id) =~ "Opentelemetry"))
     end
   end
 
