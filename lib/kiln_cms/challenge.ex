@@ -92,7 +92,9 @@ defmodule KilnCMS.Challenge do
 
     * `:busy` — the check's task could not start under
       `KilnCMS.TaskSupervisor` (no room, or not running), or was stopped with
-      it;
+      it. Also when a token's check by a built-in provider was stopped at its
+      deadline before it started to look up the provider's host, the first
+      thing it does: the provider was never asked;
     * `:too_many_outbound_requests` — the check waited for one of the node's
       outbound slots (`KilnCMS.SafeFetch`) and did not finish for want of it:
       it never got one, or it was stopped at its deadline, or crashed, having
@@ -110,8 +112,8 @@ defmodule KilnCMS.Challenge do
       Also when a token's check had no file descriptor or memory left to read
       a secret kept in a file, and so never started.
 
-  When more than one applies, a wait for a slot is the one reported, then the
-  task being stopped, then a lookup, then `:no_socket`.
+  When more than one applies, a wait for a slot is the one reported, then
+  `:busy`, then a lookup, then `:no_socket`.
 
   It never opens the outage window (`outage?/0`) or extends it, and is never
   an answer from the provider. What it does to an attempt is
@@ -130,6 +132,10 @@ defmodule KilnCMS.Challenge do
   as unavailable (`:crashed`), and so does a crash in checking the hostname
   after a pass. So does a secret that cannot be read (`:not_configured`),
   except as above: a missing file, say, or one Kiln may not read.
+
+  A plugin's provider may do something else before its first request, or make
+  none, so a check by one that was stopped at its deadline before it looked up
+  a host still counts as unavailable (`:timeout`).
 
   A check that can't load this server's CA certificates crashes in that way.
   They are loaded at boot when a provider is configured, and kept, so a check
@@ -643,7 +649,7 @@ defmodule KilnCMS.Challenge do
         ]
 
         fn post -> config.provider.verify(token, provider_opts ++ [post: post]) end
-        |> run_check()
+        |> run_check(built_in?(config))
         |> enforce_claims(action_name(action), Keyword.get(opts, :hostname?))
 
       {:error, reason} ->
@@ -728,11 +734,16 @@ defmodule KilnCMS.Challenge do
     result
   end
 
+  # Whether the provider is one Kiln ships, by its module: what it does is
+  # then Kiln's own code. Never by its id, or by anything else it answers.
+  defp built_in?(%Config{provider: provider}), do: provider in Registry.built_in()
+
   # One bounded check. `fun` gets the `post` a provider sends its requests
   # with and answers what the provider contract says. `post` is the only way
   # out, so it is where lookups, waits for an outbound slot and requests with
-  # no socket are counted.
-  defp run_check(fun) do
+  # no socket are counted. `posts_first?` says that calling it is the first
+  # thing `fun` does (`outcome/4`).
+  defp run_check(fun, posts_first?) do
     deadline = deadline()
     limit = slot_wait(deadline)
     counts = :atomics.new(6, signed: false)
@@ -751,7 +762,7 @@ defmodule KilnCMS.Challenge do
     case start_check(fn -> fun.(post) end) do
       {:ok, task} ->
         ended = Task.yield(task, deadline) || Task.shutdown(task, :brutal_kill)
-        outcome(ended, read_counts(&:atomics.get(counts, &1)), limit)
+        outcome(ended, read_counts(&:atomics.get(counts, &1)), limit, posts_first?)
 
       :busy ->
         {:error, {:overloaded, :busy}}
@@ -760,7 +771,7 @@ defmodule KilnCMS.Challenge do
 
   # `async_nolink/2` raises when the supervisor is at its `max_children` and
   # exits when it is not running. Only the start is caught here: what the
-  # check itself does is `outcome/2`'s to read.
+  # check itself does is `outcome/4`'s to read.
   defp start_check(fun) do
     {:ok, Task.Supervisor.async_nolink(task_supervisor(), fun)}
   rescue
@@ -821,12 +832,19 @@ defmodule KilnCMS.Challenge do
   # requests still had no slot, no address or no socket was not failed by the
   # provider: the provider may have relabeled the error, or given up on the
   # request itself. The time a lookup took is no reason to doubt that answer.
-  @spec outcome(term(), map(), non_neg_integer()) ::
+  #
+  # `posts_first?` is for a check whose first act is its first request, as a
+  # built-in provider's is. The first thing a request does is report that its
+  # lookup starts, with nothing to wait for before it. So a check like that,
+  # out of time with no lookup started, hadn't begun.
+  @spec outcome(term(), map(), non_neg_integer(), boolean()) ::
           {:passed, map()}
           | {:error, Kiln.Challenge.Provider.refusal()}
           | {:error, {:unavailable, Kiln.Challenge.Provider.unavailable()}}
           | {:error, {:overloaded, overload()}}
-  def outcome({:ok, reply}, counts, _limit) do
+  def outcome(ended, counts, limit, posts_first? \\ false)
+
+  def outcome({:ok, reply}, counts, _limit, _posts_first?) do
     with {:error, {:unavailable, _reason}} = unavailable <- normalize(reply) do
       cond do
         counts.waiting > counts.acquired -> out_of_slots()
@@ -840,16 +858,17 @@ defmodule KilnCMS.Challenge do
   # Out of time after a wait, even one that ended with a slot, or after slow
   # lookups, even ones that worked: the provider did not have that time. Nor
   # did it fail a request this node had no socket for.
-  def outcome(nil, counts, limit) do
+  def outcome(nil, counts, limit, posts_first?) do
     cond do
       waited?(counts) -> out_of_slots()
+      posts_first? and counts.resolving == 0 -> {:error, {:overloaded, :busy}}
       unresolved?(counts) or slow?(counts, limit) -> lookup_unavailable()
       no_socket?(counts) -> no_socket()
       true -> {:error, {:unavailable, :timeout}}
     end
   end
 
-  def outcome({:exit, reason}, counts, limit) do
+  def outcome({:exit, reason}, counts, limit, _posts_first?) do
     cond do
       waited?(counts) -> out_of_slots()
       stopped?(reason) -> {:error, {:overloaded, :busy}}
@@ -1121,7 +1140,9 @@ defmodule KilnCMS.Challenge do
   end
 
   defp overload(:busy),
-    do: "KilnCMS.TaskSupervisor had no room for the check, or was not running"
+    do:
+      "KilnCMS.TaskSupervisor had no room for the check, or was not running, or the " <>
+        "check was stopped before it could ask the provider"
 
   defp overload(:too_many_outbound_requests),
     do: "every outbound request slot (KilnCMS.SafeFetch) was taken"

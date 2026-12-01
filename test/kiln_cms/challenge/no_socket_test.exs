@@ -351,10 +351,18 @@ defmodule KilnCMS.Challenge.NoSocketTest do
           PinnedFetch.reach!("the error, after a quick lookup", &reset/0, fn ->
             started = System.monotonic_time(:millisecond)
             result = attempt(unquote(action))
+            took = System.monotonic_time(:millisecond) - started
+            reached? = PinnedFetch.requested_within?(started, Challenge.slot_wait(deadline))
 
-            if PinnedFetch.requested_within?(started, Challenge.slot_wait(deadline)),
-              do: {:reached, {result, System.monotonic_time(:millisecond) - started}},
-              else: :not_reached
+            # And if its lookup never started. In between, it can be stopped
+            # after a quick lookup and before it has the error, which still
+            # counts as the provider's timeout.
+            if reached? or not PinnedFetch.sent?(&match?({:lookup, _host}, &1)) do
+              assert result == {:refuse, :unavailable}
+              refute Challenge.outage?()
+            end
+
+            if reached?, do: {:reached, {result, took}}, else: :not_reached
           end)
 
         # It was stopped, and didn't answer.
@@ -464,8 +472,13 @@ defmodule KilnCMS.Challenge.NoSocketTest do
         result = verify("waits")
         failed? = PinnedFetch.sent?(&match?({:post, {:error, _class}}, &1))
 
-        # Even after a slow lookup.
-        if failed? and reason == :emfile, do: assert({:error, {:overloaded, _reason}} = result)
+        # Even after a slow lookup. With no error yet, nothing can be told: a
+        # plugin's check that is stopped then still counts as the provider's
+        # timeout.
+        if failed? and reason == :emfile do
+          assert {:error, {:overloaded, _reason}} = result
+          refute Challenge.outage?()
+        end
 
         if PinnedFetch.requested_within?(started, Challenge.slot_wait(deadline)) and failed?,
           do: {:reached, result},

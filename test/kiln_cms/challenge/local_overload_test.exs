@@ -25,6 +25,7 @@ defmodule KilnCMS.Challenge.LocalOverloadTest do
   alias KilnCMS.Accounts.ThrottleStore
   alias KilnCMS.Challenge
   alias KilnCMS.Challenge.Gate
+  alias KilnCMS.Challenge.Registry
   alias KilnCMS.Test.PinnedFetch
 
   @verify_event [:kiln_cms, :challenge, :verify, :stop]
@@ -332,12 +333,30 @@ defmodule KilnCMS.Challenge.LocalOverloadTest do
     PinnedFetch.reach!("a second pass over the slots, and what follows it", &reset/0, fn ->
       passes = counter()
       configure(pool_slots: fn -> if count(passes) == 1, do: [], else: next.() end)
+      started = System.monotonic_time(:millisecond)
       result = check.()
+      took = System.monotonic_time(:millisecond) - started
+      second_pass? = :counters.get(passes, 1) > 1
+      unless second_pass?, do: assert_never_had_a_slot(result, took)
 
-      if :counters.get(passes, 1) > 1 and reached?.(result),
-        do: {:reached, result},
-        else: :not_reached
+      if second_pass? and reached?.(result), do: {:reached, result}, else: :not_reached
     end)
+  end
+
+  # With no second pass, a built-in provider's check never had a slot, so it is
+  # an overload. One try can't be told: if the check may have been stopped at
+  # its deadline, after its lookup started, that can have been between a quick
+  # lookup and its first pass being counted, which still counts as the
+  # provider's timeout. A plugin's provider can also give up first, and that
+  # counts as its own failure, so nothing is asserted for one.
+  defp assert_never_had_a_slot(result, took) do
+    stopped? = took >= Application.get_env(:kiln_cms, Challenge)[:deadline]
+    looked_up? = PinnedFetch.sent?(&match?({:lookup, _host}, &1))
+
+    if Challenge.config().provider in Registry.built_in() and not (stopped? and looked_up?) do
+      assert {:error, {:overloaded, _reason}} = result
+      refute Challenge.outage?()
+    end
   end
 
   # Each attempt has an address and a client address of its own, so there is
@@ -353,6 +372,7 @@ defmodule KilnCMS.Challenge.LocalOverloadTest do
   defp stopped_after?(tag) do
     fn result ->
       assert result == @pool_full
+      refute Challenge.outage?()
       PinnedFetch.sent?(&match?({^tag, _}, &1))
     end
   end
@@ -605,6 +625,7 @@ defmodule KilnCMS.Challenge.LocalOverloadTest do
         # provider gives up on being told of it.
         seen? = fn result ->
           assert result == {:refuse, :unavailable}
+          refute Challenge.outage?()
           PinnedFetch.sent?(&(&1 == :second_pass_seen))
         end
 
