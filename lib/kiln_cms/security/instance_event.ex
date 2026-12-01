@@ -76,6 +76,10 @@ defmodule KilnCMS.Security.InstanceEvent do
     # A platform admin downloaded one local file of a backup (part of #2225):
     # recorded before any byte is sent. The target is the run.
     :backup_downloaded,
+    # A platform admin released a pre-operation backup hold whose operation
+    # failed (#2228): the set ages normally from then on. The target is the
+    # hold.
+    :backup_hold_released,
     # A platform admin saved the platform's security alert settings (#2245):
     # which platform alert kinds are off (`KilnCMS.Security.PlatformAlertSettings`).
     :platform_alerts_changed,
@@ -107,6 +111,8 @@ defmodule KilnCMS.Security.InstanceEvent do
     # `file`: the file's name; `node`: the node that served it (a backup
     # directory may be one node's disk).
     backup_downloaded: ~w(stamp file kind bytes node),
+    # `operation`: `empty_trash` or `delete_form`.
+    backup_hold_released: ~w(stamp operation),
     # `disabled_kinds`: the platform kinds off after the save, comma-joined,
     # or "none".
     platform_alerts_changed: ~w(disabled_kinds),

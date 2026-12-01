@@ -26,7 +26,20 @@ defmodule KilnCMS.Backups.Retention do
        such sets are restore-only and never pruned (ADR 0064). It never
        holds the newest-verified or newest-complete slot of rules 3 and 4
        and counts toward no keep count, but the app writes a `.hold` for it
-       while it has a data file, so `backup.sh prune` keeps it too.
+       while it has a data file, so `backup.sh prune` keeps it too. A stamp
+       a pre-operation hold keeps (#2228, `KilnCMS.Backups.OperationHold`:
+       the policy's `held`, read with the schedules) is pinned the same way
+       (`:pre_operation`), until its operation succeeds, the hold is
+       abandoned, or a platform admin releases it: it counts toward no keep
+       count and gets a `.hold` while it has a data file. Holds are keyed by
+       stamp, so the hold covers that stamp's units in every backup
+       directory and on every destination. After the hold ends the set ages
+       normally from its own stamp. A hold whose operation is running or
+       failed also has a `.keep` of its own on the set (ADR 0099), unless
+       the override let it start without one or its claim stopped before
+       making it. With one it is pinned without the table too: after a
+       restore of the held dump, a rollback past this release, or while the
+       marker sync is off and the `.hold` is late.
     2. **In flight.** The stamp's Run is `running`, `.work/<stamp>` exists, or
        a `.partial` of that unit is younger than `partial_grace_s/0`.
     3. **Newest verified.** The newest unit of its kind that is complete on
@@ -42,7 +55,7 @@ defmodule KilnCMS.Backups.Retention do
        cron-made ones together ("keep more"), however old
        (`{:keep_count, schedule_ids}`). Only good units count: complete, of a
        run as in rule 3, not in flight, of a plausible stamp and not a
-       recovery point.
+       recovery point or held before an operation.
     6. **Unrecorded.** No Run row, a `skipped` one, or one with no artifact of
        this kind: kept until older than the floor (below).
     7. **A schedule's own age.** A schedule's own unit is kept until older
@@ -106,7 +119,8 @@ defmodule KilnCMS.Backups.Retention do
   unit the schedules' keep rules hold: every unit a keep count holds (rule 5)
   and every unit kept by rules 6 to 8 on a `keep_days` other than
   `BACKUP_KEEP_DAYS`, whatever rules 1 to 4 say of it today (a recovery
-  point included), and every unit of a foreign set (rule 1, #2225). `backup.sh prune` keeps a unit with a `.hold` in its own
+  point included), every unit of a foreign set (rule 1, #2225), and every
+  unit of a stamp a pre-operation hold keeps (rule 1, #2228). `backup.sh prune` keeps a unit with a `.hold` in its own
   directory, as it does one with a `.good`; it has no schedules to work them
   out from. The holds are synced wherever the `.good` markers are, in the
   same order: every hold the plan names is written first, and only then is a
@@ -159,16 +173,17 @@ defmodule KilnCMS.Backups.Retention do
 
   Nothing is deleted unless the importer ran (`Importer.run/1`, first, so a
   cron-made backup is classified from its row), the policy resolved and
-  validated (the schedules read as the `:backups` system actor with
-  `authorize_with: :error`; a refused read is
-  `{:policy, {:read_schedules, _}}`, never "no schedules"),
+  validated (the schedules and the pre-operation holds read as the
+  `:backups` system actor with `authorize_with: :error`; a refused read is
+  `{:policy, {:read_schedules, _}}` or `{:policy, {:read_holds, _}}`, never
+  "no schedules" or "no holds", and leaves every `.hold` as it is),
   `db/`, `media/` and `.work/` were listed, and the Run rows were
   read with `authorize_with: :error`. Any of these failing returns
   `{:error, reason}` after a `Logger.error` and a
   `[:kiln_cms, :backups, :retention, :skipped]` telemetry event. Right before
-  each unit goes, `.work/<stamp>`, the stamp's markers and its Run are checked
-  again; a unit that is now in flight, pinned, or whose Run can't be read is
-  left alone. The Run read covers the stamps of the `.hold` markers too, so
+  each unit goes, `.work/<stamp>`, the stamp's markers, its pre-operation
+  holds and its Run are checked again; a unit that is now in flight, pinned,
+  held, or whose holds or Run can't be read is left alone. The Run read covers the stamps of the `.hold` markers too, so
   when it fails no held unit is reported deleted either; the next sync looks
   again.
 
@@ -545,6 +560,9 @@ defmodule KilnCMS.Backups.Retention do
 
   def describe({:policy, {:read_schedules, reason}}),
     do: "couldn't read the backup schedules (#{inspect(reason)})"
+
+  def describe({:policy, {:read_holds, reason}}),
+    do: "couldn't read the backups held before an editor operation (#{inspect(reason)})"
 
   def describe({:policy, reason}),
     do: "couldn't resolve the retention policy (#{inspect(reason)})"
@@ -1384,6 +1402,9 @@ defmodule KilnCMS.Backups.Retention do
       MapSet.member?(inventory.markers, stamp) ->
         {:keep, entry(unit, :recovery_point)}
 
+      Map.has_key?(policy.held, stamp) ->
+        {:keep, entry(unit, :pre_operation)}
+
       foreign?(run) ->
         {:keep, entry(unit, :foreign)}
 
@@ -1490,7 +1511,8 @@ defmodule KilnCMS.Backups.Retention do
   # holds. For a schedule keeping N of a kind: its own newest N, and the
   # newest N of its own and the cron-made ones together ("keep more"). Only
   # good units count (complete, from a succeeded run, verified or imported),
-  # not in flight, of a plausible stamp, and not a recovery point.
+  # not in flight, of a plausible stamp, and not a recovery point or held
+  # before an operation.
   defp keep_count_holds(units, runs, inventory, policy, now) do
     eligible =
       units
@@ -1498,6 +1520,7 @@ defmodule KilnCMS.Backups.Retention do
         run = runs[unit.stamp]
 
         not MapSet.member?(inventory.markers, unit.stamp) and
+          not Map.has_key?(policy.held, unit.stamp) and
           plausible_stamp?(unit.stamp, now) and not in_flight?(unit, run, inventory, now) and
           complete?(unit) and good?(unit, run)
       end)
@@ -1524,10 +1547,11 @@ defmodule KilnCMS.Backups.Retention do
 
   defp newest_n(units, n), do: units |> Enum.sort_by(& &1.stamp, :desc) |> Enum.take(n)
 
-  # The `.hold` set: every unit a keep count holds, and every unit kept by a
+  # The `.hold` set: every unit a keep count holds, every unit kept by a
   # schedule's age rule (its own `keep_days`, or a floor raised above
   # `keep_days`), whatever rules 1 to 4 say of it today and whatever the
-  # host's `BACKUP_KEEP_DAYS` is.
+  # host's `BACKUP_KEEP_DAYS` is, and every unit of a stamp held before an
+  # operation (#2228).
   # A unit with no data file left (only its sidecar) holds nothing worth a
   # `.hold`: its hold goes, and the sync reports it if the app didn't prune it.
   defp holds(units, runs, policy, counted, now) do
@@ -1549,7 +1573,7 @@ defmodule KilnCMS.Backups.Retention do
   defp held?(_unit, %{origin: %UnknownAtom{}}, _policy, _counted, _now), do: true
 
   defp held?(unit, run, policy, counted, now) do
-    Map.has_key?(counted, {unit.stamp, unit.kind}) or
+    Map.has_key?(policy.held, unit.stamp) or Map.has_key?(counted, {unit.stamp, unit.kind}) or
       case age_rule(unit, run, policy) do
         {_rule, days, true} -> not expired?(newest_mtime(unit), days, now)
         {_rule, _days, false} -> false
@@ -2327,9 +2351,10 @@ defmodule KilnCMS.Backups.Retention do
 
   @doc false
   # The last look before a unit goes: `:ok`, or `{:skip, why}` when the stamp
-  # gained a work directory or a marker, its Run is running or of an origin
-  # this release doesn't know (#2225), or its Run can't be read (or anything
-  # about the stamp can't be seen: keep).
+  # gained a work directory or a marker, a pre-operation hold keeps it now
+  # (#2228), its Run is running or of an origin this release doesn't know
+  # (#2225), or its holds or Run can't be read (or anything about the stamp
+  # can't be seen: keep).
   @spec recheck(Path.t(), String.t()) :: :ok | {:skip, atom()}
   def recheck(dir, stamp) do
     cond do
@@ -2340,12 +2365,28 @@ defmodule KilnCMS.Backups.Retention do
         {:skip, :recovery_point}
 
       true ->
-        case Backups.get_run_by_stamp(stamp, actor: Backups.system(), authorize_with: :error) do
-          {:ok, %{status: :running}} -> {:skip, :in_flight}
-          {:ok, %{origin: %UnknownAtom{}}} -> {:skip, :foreign}
-          {:ok, _run_or_nil} -> :ok
-          {:error, _} -> {:skip, :unreadable_run}
-        end
+        with :ok <- recheck_holds(stamp), do: recheck_run(stamp)
+    end
+  end
+
+  # The same shape as the policy's read (`:held_stamps`), for one stamp.
+  defp recheck_holds(stamp) do
+    case Backups.list_backup_operation_holds_for_stamp(stamp,
+           actor: Backups.system(),
+           authorize_with: :error
+         ) do
+      {:ok, []} -> :ok
+      {:ok, [_ | _]} -> {:skip, :pre_operation}
+      {:error, _} -> {:skip, :unreadable_hold}
+    end
+  end
+
+  defp recheck_run(stamp) do
+    case Backups.get_run_by_stamp(stamp, actor: Backups.system(), authorize_with: :error) do
+      {:ok, %{status: :running}} -> {:skip, :in_flight}
+      {:ok, %{origin: %UnknownAtom{}}} -> {:skip, :foreign}
+      {:ok, _run_or_nil} -> :ok
+      {:error, _} -> {:skip, :unreadable_run}
     end
   end
 

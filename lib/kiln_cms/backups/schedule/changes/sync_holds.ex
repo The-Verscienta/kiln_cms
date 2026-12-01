@@ -27,6 +27,11 @@ defmodule KilnCMS.Backups.Schedule.Changes.SyncHolds do
   waiting job starting between the check and the insert; the change then
   reaches the holds at the chain's successful finish or the next slot, as
   before #2985.
+
+  A pre-operation hold's moves into and out of a holding status
+  (`KilnCMS.Backups.OperationHold`, #2228) queue the same job: `what:` names
+  the change in the warning a failed insert logs (default "a schedule
+  change").
   """
   use Ash.Resource.Change
 
@@ -35,10 +40,12 @@ defmodule KilnCMS.Backups.Schedule.Changes.SyncHolds do
   require Logger
 
   @impl true
-  def change(changeset, _opts, _context) do
+  def change(changeset, opts, _context) do
+    what = Keyword.get(opts, :what, "a schedule change")
+
     Ash.Changeset.after_transaction(changeset, fn
       _changeset, {:ok, _record} = result ->
-        enqueue()
+        enqueue(what)
         result
 
       _changeset, error ->
@@ -49,32 +56,32 @@ defmodule KilnCMS.Backups.Schedule.Changes.SyncHolds do
   @impl true
   def atomic(changeset, opts, context), do: {:ok, change(changeset, opts, context)}
 
-  defp enqueue do
+  defp enqueue(what) do
     if MarkerSyncWorker.enabled?() do
       case insert() do
-        {:ok, %{conflict?: true}} -> unless MarkerSyncWorker.flagged_waiting?(), do: retry()
+        {:ok, %{conflict?: true}} -> conflicted(what)
         {:ok, _job} -> :ok
-        {:error, reason} -> not_queued(reason)
+        {:error, reason} -> not_queued(what, reason)
       end
     end
   rescue
     # The schedule change has committed: a database error inserting the job
     # must not make the caller think it didn't.
-    error -> not_queued(error.__struct__)
+    error -> not_queued(what, error.__struct__)
   end
 
   defp insert, do: Oban.insert(MarkerSyncWorker.schedule_change_job())
 
-  defp retry do
+  defp conflicted(what), do: unless(MarkerSyncWorker.flagged_waiting?(), do: retry(what))
+
+  defp retry(what) do
     case insert() do
       {:ok, _job} -> :ok
-      {:error, reason} -> not_queued(reason)
+      {:error, reason} -> not_queued(what, reason)
     end
   end
 
-  defp not_queued(reason) do
-    Logger.warning(
-      "Couldn't queue the backup marker sync after a schedule change (#{inspect(reason)})"
-    )
+  defp not_queued(what, reason) do
+    Logger.warning("Couldn't queue the backup marker sync after #{what} (#{inspect(reason)})")
   end
 end

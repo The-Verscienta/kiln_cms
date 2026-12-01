@@ -232,6 +232,39 @@ defmodule KilnCMS.Backups do
       define :mark_backup_upload_aborted, action: :mark_aborted
       define :purge_backup_uploads, action: :purge, args: [:before], require_reference?: false
     end
+
+    resource KilnCMS.Backups.OperationHold do
+      # A backup held out of retention until its operation succeeds (#2228).
+      # Every write but `release_backup_operation_hold` (a platform admin's)
+      # is the `:backups` system actor's (`KilnCMS.Backups.Before`, the
+      # sweeper); retention reads `list_held_backup_stamps`.
+      define :list_backup_operation_holds, action: :read
+      define :list_held_backup_stamps, action: :held_stamps
+      define :list_backup_operation_holds_for_stamp, action: :for_stamp, args: [:stamp]
+      define :list_open_backup_operation_holds, action: :open_holds
+
+      define :get_open_backup_operation_hold,
+        action: :open_holds,
+        get_by: [:id],
+        not_found_error?: false
+
+      define :get_backup_operation_hold,
+        action: :by_id,
+        get_by: [:id],
+        not_found_error?: false
+
+      define :list_org_backup_operation_holds, action: :org_holds, args: [:organization_id]
+      define :open_backup_operation_hold, action: :open
+      define :adopt_backup_operation_hold_chain, action: :adopt_chain
+      define :resolve_backup_operation_hold, action: :resolve
+      define :fail_backup_operation_hold_backup, action: :fail_backup
+      define :record_backup_operation_hold_keep, action: :record_keep
+      define :start_backup_operation_hold, action: :start_operation
+      define :succeed_backup_operation_hold, action: :succeed
+      define :fail_backup_operation_hold, action: :fail_operation
+      define :abandon_backup_operation_hold, action: :abandon
+      define :release_backup_operation_hold, action: :release
+    end
   end
 
   # See `with_actor/2`.
