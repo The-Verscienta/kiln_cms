@@ -783,6 +783,37 @@ defmodule KilnCMSWeb.ContentEditorSeoTest do
   # The panel and the opt-in publish gate (`Validations.MediaAltText`) judge
   # the same images: gallery items count, and one marked decorative in the
   # media library is excused.
+  # The walk runs on mount and on every change, so a title it cannot read takes
+  # the whole editor down, not only these panels.
+  describe "a block with an optional title" do
+    for {type, field} <- [
+          {"gallery", "title"},
+          {"accordion", "title"},
+          {"faq", "title"},
+          {"how_to", "name"},
+          {"newsletter_signup", "heading"}
+        ] do
+      test "#{type} opens with no #{field}, and takes a blank one", %{conn: conn} do
+        lv = open_with(conn, [%{"_type" => unquote(type)}])
+        assert outline(lv) == []
+
+        for {value, expected} <- [
+              {"Section", [%{level: 2, text: "Section", index: 0}]},
+              {"", []},
+              {"   ", []}
+            ] do
+          lv
+          |> form("#page-editor")
+          |> render_change(%{"form" => %{"blocks" => %{"0" => %{unquote(field) => value}}}})
+
+          assert outline(lv) == expected
+        end
+      end
+    end
+
+    defp outline(lv), do: socket(lv).assigns.seo_body_stats.outline
+  end
+
   describe "missing alt text, as the publish gate judges it" do
     alias KilnCMSWeb.ContentEditor.Preview
 

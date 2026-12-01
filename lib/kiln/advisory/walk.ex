@@ -310,15 +310,15 @@ defmodule Kiln.Advisory.Walk do
   defp pt_text(%{"children" => children}) when is_list(children) do
     children
     |> Enum.filter(&is_map/1)
-    |> Enum.map_join(&span_text(&1["text"]))
+    |> Enum.map_join(&scalar_text(&1["text"]))
     |> String.trim()
   end
 
   defp pt_text(_node), do: ""
 
-  defp span_text(text) when is_binary(text), do: text
-  defp span_text(text) when is_number(text) or is_boolean(text), do: to_string(text)
-  defp span_text(_other), do: ""
+  defp scalar_text(text) when is_binary(text), do: text
+  defp scalar_text(text) when is_number(text) or is_boolean(text), do: to_string(text)
+  defp scalar_text(_other), do: ""
 
   # A blank heading is recorded, not dropped. It used to vanish here, which
   # meant the one heading defect an author cannot see — an empty H2 that
@@ -347,15 +347,18 @@ defmodule Kiln.Advisory.Walk do
   # Into `outline` only. `headings` is what anchors are numbered from, and
   # `HeadingAnchors.anchor_tree/1` gives these titles no id; it also feeds the
   # keyphrase check and the AI prompts. A blank title is optional, not empty.
+  #
+  # The title is whatever the struct holds: `nil` when the author set none, or
+  # any value at all, because `TypedBlocks.to_typed/1` does not cast.
   defp add_block_title(acc, title, index) do
-    if blank?(title),
-      do: acc,
-      else: %{
-        acc
-        | outline: [
-            %{level: @block_title_level, text: String.trim(title), index: index} | acc.outline
-          ]
-      }
+    text = scalar_text(title)
+
+    if blank?(text) do
+      acc
+    else
+      heading = %{level: @block_title_level, text: String.trim(text), index: index}
+      %{acc | outline: [heading | acc.outline]}
+    end
   end
 
   defp add_paragraph(acc, text) do
@@ -382,5 +385,6 @@ defmodule Kiln.Advisory.Walk do
   defp clamp_level(level) when level in 1..6, do: level
   defp clamp_level(_level), do: 2
 
-  defp blank?(text), do: String.trim(text) == ""
+  # Text only. A value straight off a block goes through `scalar_text/1` first.
+  defp blank?(text) when is_binary(text), do: String.trim(text) == ""
 end
