@@ -239,7 +239,8 @@ a type may carry only the keys below; anything else is dropped.
 `second_factor` or `other`. `reason` is `invalid_credentials`,
 `invalid_code`, `challenge_failed` (the human-verification provider refused
 the token) or `challenge_unavailable` (the provider could not be reached and
-the attempt was refused anyway). A sign-in that was merely asked for a check,
+the attempt was refused anyway, or [the server could not run the
+check](human-verification.md#when-this-server-cannot-run-the-check)). A sign-in that was merely asked for a check,
 with no token, records nothing: it is not a failed attempt. `scope` is `account`, `address`, `second_factor` or
 `settings`. `change` is `created`, `updated` or `removed`; `provider` is
 `site_oidc` or `site_sso_domain`. `setting` is the settings resource's short

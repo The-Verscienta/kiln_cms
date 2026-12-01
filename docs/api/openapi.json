@@ -17569,7 +17569,7 @@
             "description": "Rate limited — per-IP `auth` bucket, or the per-account sign-in budget. See `Retry-After`."
           },
           "503": {
-            "description": "`challenge_unavailable` — human verification is required and its provider cannot be reached. See `Retry-After`. Only where the operator has turned on human verification for this endpoint."
+            "description": "`challenge_unavailable` — human verification is required and its provider is unavailable, or the server could not run the check. See `Retry-After`. Only where the operator has turned on human verification for this endpoint."
           }
         },
         "security": [],

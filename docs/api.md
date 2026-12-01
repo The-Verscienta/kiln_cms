@@ -236,7 +236,7 @@ With it on, three more answers are possible:
 |---|---|---|---|
 | `401` | `challenge_required` | This sign-in needs a check and the request had no `challenge_token`. The password was not checked. | Draw the widget from `meta`, then repeat the request with the token. |
 | `401` | `challenge_failed` | The provider refused the token: wrong, expired, already used, or solved on a host this deployment does not serve. | Draw a fresh widget; a token is good for one request. |
-| `503` | `challenge_unavailable` | The provider could not be reached and this caller's IP address is past the point where Kiln lets sign-ins through without a check. Carries `retry-after: 30`. | Retry later. |
+| `503` | `challenge_unavailable` | Either the provider is down and this caller's IP address is past the point where Kiln lets sign-ins through without a check, or the server could not run the check, whatever the address has done ([When this server cannot run the check](human-verification.md#when-this-server-cannot-run-the-check)). The password was not checked. Carries `retry-after: 30`. | Retry later. |
 
 The two `401`s carry what a client needs to draw the widget in the error's
 `meta`:
@@ -2108,7 +2108,7 @@ For a form that asks, the answer gains `challenge`:
 | Status | Body | Meaning |
 |---|---|---|
 | `200` | `{"ok": true, "message": "…", "challenge": "verified"}` | Passed; acted on as usual. |
-| `200` | `{"ok": true, "message": "…", "challenge": "held"}` | Stored for review in Spam, and not acted on: no token, a token solved on a host this deployment does not serve, or the provider could not be asked. |
+| `200` | `{"ok": true, "message": "…", "challenge": "held"}` | Stored for review in Spam, and not acted on: no token, a token solved on a host this deployment does not serve, the provider could not be asked, or the server could not run the check. |
 | `422` | `{"ok": false, "errors": {"_kiln_challenge": "did not pass the human-verification check"}, "challenge": "failed"}` | The provider refused the token (wrong, expired, already used, malformed, another action). Nothing stored. Draw a fresh widget and send again. With reCAPTCHA, a `422` on every submission usually means the operator's secret key is wrong. |
 
 Field errors come first and do not spend the token: a `422` without

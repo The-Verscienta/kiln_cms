@@ -1,6 +1,10 @@
 # 0021. A form opts in to human verification, and an unverified submission is held, not refused
 
-- **Status** — accepted (2026-11-09).
+- **Status** — accepted (2026-11-09). Amended 2026-11-30 by
+  [#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM)
+  (a check this node could not run is held too, as `:unavailable`; see
+  [ADR 0020](0020-human-verification-is-deployment-wide-and-fails-open-only-within-the-sign-in-budget.md),
+  "Amendment (2026-11-30)").
 - **References** — [#2249](https://github.com/The-Verscienta/kiln_cms/issues/2249)
   (the second of three parts), following
   [ADR 0020](0020-human-verification-is-deployment-wide-and-fails-open-only-within-the-sign-in-budget.md)

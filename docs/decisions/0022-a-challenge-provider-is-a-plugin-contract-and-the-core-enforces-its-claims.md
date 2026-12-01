@@ -1,6 +1,11 @@
 # 0022. A human-verification provider is a plugin contract, and the core enforces what it claims
 
-- **Status** — accepted (2026-11-09).
+- **Status** — accepted (2026-11-09). Amended 2026-11-30 by
+  [#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM)
+  (the contract is unchanged, but a provider's "unavailable", crash or timeout
+  may now count as this node being unable to run the check; see
+  [ADR 0020](0020-human-verification-is-deployment-wide-and-fails-open-only-within-the-sign-in-budget.md),
+  "Amendment (2026-11-30)").
 - **References** — [#2249](https://github.com/The-Verscienta/kiln_cms/issues/2249)
   (the third of three parts), following
   [ADR 0020](0020-human-verification-is-deployment-wide-and-fails-open-only-within-the-sign-in-budget.md)

@@ -1288,7 +1288,10 @@ for providers.
   not name, is read as `:invalid`, because a missing token can be admitted
   during an outage and a refused one never can. An unknown unavailable
   reason, any answer outside `{:ok, _}` / `{:error, _}`, a crash, and the
-  3-second deadline are `{:unavailable, :crashed}` or `:timeout`. Tested with
+  3-second deadline are `{:unavailable, :crashed}` or `:timeout`, unless this
+  node could not run the check (below). A provider can't return that result:
+  one that returns `:overloaded`, or any of its reasons, is read as any other
+  answer outside the contract. Tested with
   a plugin provider answering `:missing` during an outage: refused, not
   admitted; on a form, refused, not held.
 - **reCAPTCHA v2.** Its tokens carry no action, so the action rule cannot
@@ -1303,19 +1306,47 @@ for providers.
   key".
 - **Fail rules.** A provider refusal never admits. "Unavailable" (timeout past
   the 3-second deadline, transport error, `5xx`, `429`, malformed answer,
-  unreadable or rejected secret, crash) admits a sign-in until the account's
-  own budget refuses or the client address reaches `ip_closed_after` (20)
+  unreadable or rejected secret, crash, each except as the next item says)
+  admits a sign-in until the account's own budget refuses or the client address reaches `ip_closed_after` (20)
   failed sign-ins in the window, and then refuses (`503` on the API). A
   registration is admitted within the `:register` rate limit. A missing token
   is a refusal, except within `outage_window` (60 s) of this node seeing an
   unavailable answer, when it gets the unavailable treatment.
+- **A check this node could not run is not an outage.** It has a result of its
+  own, `{:error, {:overloaded, reason}}`, outside `:unavailable`. `reason` is
+  `:busy` (the check's task could not start, or was stopped; also a built-in
+  provider's check stopped at its deadline before its lookup began),
+  `:too_many_outbound_requests` (it waited for a `KilnCMS.SafeFetch` slot and
+  did not finish), `:lookup_unavailable` (a lookup failed or did not finish,
+  gave an address `KilnCMS.Webhooks.SafeUrl` refuses, or was too slow for a
+  check that then timed out or crashed) or `:no_socket` (no descriptor, port,
+  address or memory left to connect with, or no descriptor or memory left to
+  read the secret's file). It never arms or extends the window. The attempt is
+  refused as `:unavailable` (`503` on the API, decision `:overloaded`), whatever
+  the client address's failure count. The exception is a window already open
+  when the check began. The attempt then gets exactly the bounded treatment of
+  one with no token. `Gate` reads the window before the check, so nothing that
+  happens during it can open the window for that attempt. A failed lookup
+  never counts as an outage, because it can't tell this node's DNS from the
+  provider's. A pass or a refusal stands, and so does a provider failure once
+  every request has its slot and its address and none was short of a socket.
+  Tested for sign-in and registration, with the window closed and open, and
+  for forms.
+  What this doesn't cover is in residual risk 11.
 - **Outbound call.** Through `KilnCMS.SafeFetch` (`KilnCMS.Challenge.Transport`),
   which a provider receives as the `:post` function: to
   `challenges.cloudflare.com` for Turnstile and
   `www.recaptcha.net/recaptcha/api/siteverify` for reCAPTCHA (never
   `www.google.com`, so an egress allowlist needs one host per provider). No
   redirects, no retries, a 16 KB cap, 1 s connect and 2 s receive timeouts,
-  the whole call bounded at 3 s in an unlinked task. The secret is read from
+  the whole call bounded at 3 s in an unlinked task. Its requests wait for an
+  outbound slot for at most a third of that deadline between them, and never
+  more than 500 ms, counted from when the check starts. An HTTPS connection
+  pinned to an IPv4 address, on OTP's default socket backend, goes to that
+  address with no second lookup. TLS still checks the provider's host name.
+  The CA certificates are loaded at boot when a provider is configured. Boot
+  waits up to 2 s, and only logs a warning if they can't be loaded or take
+  longer. The secret is read from
   `KilnCMS.Keys` only at verification and never logged; the client address
   is sent only with `send_remote_ip`.
 - **Content-Security-Policy.** `script-src`, `frame-src` and `connect-src`
@@ -1405,6 +1436,41 @@ for providers.
   10. **No `remove` in reCAPTCHA.** reCAPTCHA has no `remove`: a widget LiveView
      replaces stays in the script's own bookkeeping until the page unloads.
      Harmless (its element is gone).
+  11. **Some faults on this node still look like the provider's, and the ones
+     that don't refuse people.** The cases above are the only ones told apart.
+     Any other fault on this node can still count as the provider failing, and
+     open the window, within the bounds above:
+     - a network this node can't reach (`:enetunreach`, `:ehostunreach`) or a
+       connection it may not make (`:eacces`, `:eperm`). With an IPv6 address
+       and no usable IPv6 network, the operating system can answer
+       `:eaddrnotavail` instead, which is `:no_socket`. That comes from how
+       operating systems behave in general; it wasn't reproduced;
+     - a check that crashes with none of the reasons above, or a crash
+       in checking the hostname after a pass (`:crashed`). That includes a
+       check that can't load the CA certificates because the boot load failed,
+       found none or hadn't finished. OTP's error doesn't settle why a load
+       failed, so it's never `:no_socket`;
+     - a secret that can't be read for any other reason, such as a missing file
+       or one Kiln may not read (`:not_configured`);
+     - a check stopped at its deadline (`:timeout`) after a quick lookup, before
+       it waited for a slot or sent its request;
+     - a plugin's provider stopped at its deadline before it looked up a host
+       (`:timeout`), since it may do something else first. Nothing a plugin
+       does outside the core's `:post` is counted;
+     - a second lookup, which isn't counted: a connection to an IPv6 address,
+       or one made with OTP's `socket` backend, may look its address up again.
+
+     The refusals have a cost. While a node can't run checks, sign-ins and
+     registrations that need one are refused there, unless its window was
+     already open. The provider's own DNS failing has the same effect. A
+     refusal doesn't use up the account's budget. Other ways of signing in
+     never ask for a check, but can depend on what failed. A plugin's provider
+     whose process exits as `:shutdown`, `{:shutdown, _}`, `:killed` or
+     `:noproc`, for example along with a process it is linked to, is `:busy`
+     (or `:too_many_outbound_requests` if it waited for a slot), so a real
+     outage there can be refused instead of opening the window.
+     `kiln_cms.challenge.decision.count` shows the refusals as `overloaded`, and
+     `kiln_cms.challenge.verify.stop.count` gives the reason.
 
 #### Human verification on public forms
 
@@ -1420,17 +1486,19 @@ for providers.
   (`KilnCMS.Challenge.form_required?/2`). Form writes stay admin-only; the
   system actor cannot write it. Tested per role and across sites.
 - **Held, not refused.** No token, a token solved on a host this deployment
-  does not serve, and a token the provider could not check (timeout,
-  transport, `5xx`, `429`, crash, unreadable secret) are all *held*: stored
+  does not serve, a token the provider could not check (timeout,
+  transport, `5xx`, `429`, crash, unreadable secret) and a check this node
+  could not run are all *held*: stored
   as `:spam` with the threshold added to the score, so no notification,
   autoresponder, `form.submitted` webhook or experiment conversion. Holding is
   in the scorer, not a registry check, so a plugin cannot unregister it. Only
   a refusal the provider gave (invalid, expired, malformed, wrong action) is
   refused, with a `422`.
 - **No outage bypass.** Unlike sign-in there is no fail-open: a missing token
-  is held even during an outage, and so is a token the provider could not
-  check. An attacker who provokes "unavailable" (a burst that draws `429`s)
-  gets their submissions stored as spam, not acted on.
+  is held even during an outage, and so are a token the provider could not
+  check and a check this node could not run. An attacker who provokes
+  "unavailable" (a burst that draws `429`s) gets their submissions stored as
+  spam, not acted on.
 - **Order.** Inactive form, honeypot, field validation, then the check. A
   tripped honeypot is discarded without calling the provider and answers
   `200` with `"verified"` when any token was sent and `"held"` when none
