@@ -139,3 +139,12 @@ end
 if cron = System.get_env("KILN_PRIVATE_ARGS_SCRUB_CRON") do
   config :kiln_cms, :private_args_scrub_cron, cron
 end
+
+# ## Backups: holds before an editor operation (#2228)
+#
+# When the app sweeps the backups held before Empty trash and deleting a form
+# (`KilnCMS.Backups.OperationHoldSweepWorker`). Every 5 minutes by default;
+# `false` turns it off.
+if cron = System.get_env("KILN_BACKUP_HOLD_SWEEP_CRON") do
+  config :kiln_cms, :backup_hold_sweep_cron, cron
+end

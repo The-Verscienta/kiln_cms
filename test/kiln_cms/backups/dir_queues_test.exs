@@ -24,6 +24,7 @@ defmodule KilnCMS.Backups.DirQueuesTest do
     Heartbeat,
     Manifest,
     MarkerSyncWorker,
+    OperationHoldKeepWorker,
     StepWorker
   }
 
@@ -1038,6 +1039,106 @@ defmodule KilnCMS.Backups.DirQueuesTest do
 
       assert MarkerSyncWorker.sweep_stranded() == 0
       assert %{state: "available"} = job(job.id)
+    end
+  end
+
+  describe "a backup hold's pin left in a directory queue (#2228)" do
+    defp hold_job!(op, dir_id, queue, waited_s, state \\ "available") do
+      args = %{"op" => op, "hold" => Ash.UUID.generate(), "dir" => dir_id, "attempt" => "a"}
+      {:ok, job} = Oban.insert(OperationHoldKeepWorker.new(args))
+      park!(job.id, queue, waited_s, state)
+      job
+    end
+
+    test "canceled after 5 minutes when no node advertises the queue a live node reports", %{
+      dir: dir,
+      a_id: id,
+      qa: qa
+    } do
+      BackupCluster.tick_as(dir, "a@host")
+      pin = hold_job!("pin", id, qa, 299)
+      assert OperationHoldKeepWorker.sweep_stranded() == 0
+      assert %{state: "available"} = job(pin.id)
+
+      park!(pin.id, qa, 301)
+
+      log =
+        capture_log([level: :warning], fn ->
+          assert OperationHoldKeepWorker.sweep_stranded() == 1
+        end)
+
+      assert log =~ "Backup hold .keep pin for backup directory #{id} gave up"
+      assert %{state: "cancelled"} = job(pin.id)
+
+      # What its claim gets: what the wait running out there would give it.
+      %{"hold" => hold, "attempt" => attempt} = pin.args
+
+      assert OperationHoldKeepWorker.pin_result(pin.id, hold, attempt) ==
+               {:error, {:keep, :backup_dir_elsewhere}}
+    end
+
+    test "canceled after 30 minutes when no node reports the directory, in any waiting state",
+         %{a_id: id, qa: qa} do
+      for state <- ["available", "scheduled", "retryable"] do
+        pin = hold_job!("pin", id, qa, 1_799, state)
+        assert OperationHoldKeepWorker.sweep_stranded() == 0
+
+        park!(pin.id, qa, 1_801, state)
+        assert OperationHoldKeepWorker.sweep_stranded() == 1
+        assert %{state: "cancelled"} = job(pin.id)
+      end
+    end
+
+    test "each heartbeat tick sweeps them", %{dir: dir} do
+      gone = Ash.UUID.generate()
+      pin = hold_job!("pin", gone, DirQueues.name(gone), 1_801)
+
+      BackupCluster.tick_as(dir, "a@host")
+      assert %{state: "cancelled"} = job(pin.id)
+    end
+
+    test "left alone while a live node advertises the queue, or while it runs", %{
+      dir: dir,
+      a_id: id,
+      qa: qa
+    } do
+      advertise!(dir, "a@host")
+      pin = hold_job!("pin", id, qa, 3 * 3600)
+      gone = Ash.UUID.generate()
+      running = hold_job!("pin", gone, DirQueues.name(gone), 3 * 3600, "executing")
+
+      assert OperationHoldKeepWorker.sweep_stranded() == 0
+      assert %{state: "available"} = job(pin.id)
+      assert %{state: "executing"} = job(running.id)
+    end
+
+    test "beats that can't be read cancel nothing", %{a_id: id, qa: qa} do
+      pin = hold_job!("pin", id, qa, 3 * 3600)
+      assert Backups.with_actor(nil, &OperationHoldKeepWorker.sweep_stranded/0) == 0
+      assert %{state: "available"} = job(pin.id)
+      assert OperationHoldKeepWorker.sweep_stranded() == 1
+    end
+
+    test "only a pin: never a removal, another worker's job, or one outside these queues",
+         %{a_id: id, qa: qa} do
+      release = hold_job!("release", id, qa, 3 * 3600)
+      default = hold_job!("pin", id, "default", 3 * 3600)
+      sync = sync_job!(id, qa, 3 * 3600)
+
+      log =
+        capture_log([level: :warning], fn ->
+          assert OperationHoldKeepWorker.sweep_stranded() == 0
+        end)
+
+      refute log =~ "gave up"
+      for other <- [release, default, sync], do: assert(%{state: "available"} = job(other.id))
+
+      # Nor does the marker syncs' sweep take one of these.
+      pin = hold_job!("pin", id, qa, 3 * 3600)
+      assert MarkerSyncWorker.sweep_stranded() == 1
+      assert %{state: "available"} = job(pin.id)
+      assert OperationHoldKeepWorker.sweep_stranded() == 1
+      assert %{state: "available"} = job(release.id)
     end
   end
 end

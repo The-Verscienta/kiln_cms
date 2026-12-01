@@ -11,10 +11,17 @@ defmodule KilnCMS.Backups.Before do
   | Operation | Trigger | Taken by |
   |---|---|---|
   | `migrate` (release migrations at boot) | `pre-migrate` | `KilnCMS.Backups.Before.Migrate` |
+  | `empty_trash` (the editor's Empty trash) | `pre-empty-trash` | an in-app backup, held (`start/2`) |
+  | `delete_form` (deleting a form that has submissions) | `pre-delete-form` | an in-app backup, held (`start/2`) |
 
-  `empty_trash` and `delete_form` are names this release already accepts in
-  `BACKUP_BEFORE_ALLOW_FAILURE`, for the editor operations that come later;
-  they cover nothing yet.
+  The two editor operations take an ordinary in-app backup, asked for as
+  the system actor, and hold it out of retention until they succeed
+  (`KilnCMS.Backups.OperationHold`, ADR 0099): `start/2` opens the hold and
+  asks for the backup, `resolve/1` follows it until it is `:ready`,
+  `claim/2` checks that the set's files are there, pins it with a `.keep`
+  and claims it for the operation,
+  and `succeed/1` or `fail/2` settles it (`KilnCMS.Backups.Before.Holds`).
+  The editor screens that call them come later; nothing calls them yet.
 
   ## Not configured, failed, overridden
 
@@ -55,8 +62,13 @@ defmodule KilnCMS.Backups.Before do
   """
 
   alias KilnCMS.Backups
+  alias KilnCMS.Backups.Before.Holds
 
-  @operations %{migrate: "pre-migrate"}
+  @operations %{
+    migrate: "pre-migrate",
+    empty_trash: "pre-empty-trash",
+    delete_form: "pre-delete-form"
+  }
 
   # Every name `BACKUP_BEFORE_ALLOW_FAILURE` accepts, mapped through this
   # literal table so nothing an operator types becomes an atom.
@@ -65,7 +77,7 @@ defmodule KilnCMS.Backups.Before do
   @default_reuse_minutes 10
   @default_timeout_ms 60 * 60_000
 
-  @type operation :: :migrate
+  @type operation :: :migrate | :empty_trash | :delete_form
   @type skip_reason :: :disabled | :operation_off
   @type result ::
           {:ok, map()}
@@ -102,7 +114,7 @@ defmodule KilnCMS.Backups.Before do
   @doc """
   Why the backup before `operation` is not configured here, or `nil` when it
   is: `:disabled` (`BACKUP_ENABLED=false`) or `:operation_off` (its own
-  setting is false).
+  setting is false; only `migrate` has one).
   """
   @spec skip_reason(operation()) :: skip_reason() | nil
   def skip_reason(:migrate) do
@@ -112,6 +124,9 @@ defmodule KilnCMS.Backups.Before do
       true -> nil
     end
   end
+
+  def skip_reason(operation) when operation in [:empty_trash, :delete_form],
+    do: if(Backups.enabled?(), do: nil, else: :disabled)
 
   @doc "The operations whose failed backup does not block them (`BACKUP_BEFORE_ALLOW_FAILURE`)."
   @spec allow_failure() :: [atom()]
@@ -168,6 +183,24 @@ defmodule KilnCMS.Backups.Before do
   def settle(operation, {:error, reason}) do
     if allow_failure?(operation), do: {:ok, {:overridden, reason}}, else: {:error, reason}
   end
+
+  ## Editor operations (#2228 PR 2)
+
+  @doc "Open a hold for `operation` and ask for its backup (`KilnCMS.Backups.Before.Holds.start/2`)."
+  @spec start(:empty_trash | :delete_form, keyword()) :: Holds.start_result()
+  defdelegate start(operation, opts \\ []), to: Holds
+
+  @doc "Follow a `:waiting` hold's backup (`KilnCMS.Backups.Before.Holds.resolve/1`)."
+  defdelegate resolve(hold), to: Holds
+
+  @doc "Pin a `:ready` hold's set and claim it (`KilnCMS.Backups.Before.Holds.claim/2`)."
+  defdelegate claim(hold, opts \\ []), to: Holds
+
+  @doc "The operation succeeded (`KilnCMS.Backups.Before.Holds.succeed/1`)."
+  defdelegate succeed(hold), to: Holds
+
+  @doc "The operation failed (`KilnCMS.Backups.Before.Holds.fail/2`)."
+  defdelegate fail(hold, reason), to: Holds
 
   @doc """
   One sentence for an operator: why the backup was skipped or failed. Names

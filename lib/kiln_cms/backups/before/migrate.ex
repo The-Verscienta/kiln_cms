@@ -48,26 +48,79 @@ defmodule KilnCMS.Backups.Before.Migrate do
        recorded size, finished within `BACKUP_BEFORE_MIGRATE_REUSE_MINUTES`,
        of the same database (when it records one), and, for an earlier
        pre-migrate set, taken for exactly these pending migrations. Neither
-       is re-hashed.
+       is re-hashed. A `.keep` on the set that a backup hold (or anything
+       else of Kiln's) owns, or that can't be read, can go while the
+       migrations run. The set is used all the same, with a warning
+       ("Whose `.keep`"), and no dump ever replaces it.
     6. Otherwise dump, under a claimed stamp (`.claims/<stamp>`, holding a
        `pre-migrate` marker file), after the free-space check.
-    7. Pin it: create `db/kiln-<stamp>.keep` exclusively. One that was
-       already there is the operator's, and is never deleted, unless the
-       status file reused in (a) records that this mechanism created it and
-       it is still that file (inode, device and the random token
-       written into it). Record the outcome `running`.
+    7. Pin it: create `db/kiln-<stamp>.keep` (`KilnCMS.Backups.Before.Keep`),
+       only if none is there. One that was already there is never deleted,
+       unless the status file reused in (a) records that this mechanism
+       created it and it is still that file, untouched. Record the outcome
+       `running`; when that fails, only a `.keep` this boot created goes.
     8. Release the lock and migrate. On success the outcome is `succeeded`
-       and a `.keep` this mechanism created is deleted, if it is still the
-       same regular file. On a raise it is `failed`, the `.keep` stays (a
+       and a `.keep` this mechanism created is deleted, if it is still that
+       file, untouched. On a raise it is `failed`, the `.keep` stays (a
        recovery point until a later boot's migrations succeed, or an
        operator deletes it), and the error is re-raised.
 
   A failure blocks: one line naming the reason and the override, then
   `exit({:shutdown, 1})`, before any migration has run.
+
+  ## A reused set is never replaced
+
+  Once (a) or (b) picks a set, the boot uses that set, or fails as it would
+  over a fresh dump's `.keep`. It never dumps the database instead, whatever
+  versions are applied now. A version is recorded only once its migration
+  has finished, and the advisory lock is released before the migrations run.
+  So nothing here shows that the database is as it was when the set was
+  made: a migration that isn't transactional can have failed part-way, or
+  another server can be migrating right now. A dump taken then is no
+  recovery point, so it must never take the place of one.
+
+  (b) is no different. It can take a set that (a) turned down: a failed
+  boot's, when its status is too old, names a database that can't be
+  matched any more, or expected other versions, or an in-app backup's that
+  a boot used and couldn't record. With no set picked, the boot takes one
+  fresh dump.
+
+  ## Whose `.keep`
+
+  A Kiln-made `.keep` has one owner, and only an operator's (or our own) is
+  relied on when a set is reused. An operator's keeps what it always meant:
+  the set is reused, and the file stays. The set can lose its pin while the
+  migrations run when the `.keep` on it is:
+
+    * a hold's, an unknown one of Kiln's, or one that can't be read;
+    * under (b), a pre-migrate one, since nothing there says which boot made
+      it. It is never ours to delete. The one that made it may still do so.
+
+  The set is used all the same, with no `.keep` of ours recorded
+  (`pinned_by_us: false`) and a warning that says how to pin it. A hold's
+  own `.keep` stays while the status file names the set and isn't done with
+  it, or can't be read (`KilnCMS.Backups.Before.Holds`, "The end"). So it can
+  go between this boot's look at it and its write of the status, and once a
+  later boot has recorded another set, reused or new.
+
+  ## Without hard links
+
+  On a filesystem without them, a `.keep` can only be made by an exclusive
+  create (`Keep.create/2`), which a crash can leave empty. So there an empty
+  file on a reused set may be one, not an operator's, and is handled as
+  above. With hard links it is taken for an operator's `touch`. A fresh dump and a reused set both fall back to that create when
+  the link fails, or the temporary file it needs can't be made, with the
+  same token. One made so is ours like any other, and so is one whose link
+  was made although it was reported failed, or taken, if it can be seen
+  before the boot goes on. When something else is there by then, it is never
+  overwritten, and on a reused set it is judged as above.
+  A `.keep` that can't be made, or can't be identified once made, blocks
+  the boot, as it does with hard links.
   """
 
   alias KilnCMS.Backups
   alias KilnCMS.Backups.{Artifact, Before, Checksum, Command, Manifest, Preflight}
+  alias KilnCMS.Backups.Before.Keep
 
   @lock_key 7_739_836_656_150_734_706
   @status ".kiln-pre-migrate.json"
@@ -231,15 +284,18 @@ defmodule KilnCMS.Backups.Before.Migrate do
         )
 
       :kept ->
-        ctx.shell.(
-          "Pre-migrate backup #{taken.stamp}: migrations applied; its .keep was not made by " <>
-            "this mechanism, or was replaced, and stays (delete " <>
-            "BACKUP_DIR/db/kiln-#{taken.stamp}.keep to release it)."
-        )
+        ctx.shell.("Pre-migrate backup #{taken.stamp}: migrations applied; " <> kept(taken))
     end
 
     result
   end
+
+  defp kept(%{unpinned: nil, stamp: stamp}) do
+    "its .keep was not made by this mechanism, or was replaced, and stays (delete " <>
+      "BACKUP_DIR/db/kiln-#{stamp}.keep to release it, once no backup hold needs it)."
+  end
+
+  defp kept(_unpinned), do: "it had no .keep of this mechanism's, so there is none to release."
 
   defp run_migrations(repo, runner, taken, ctx) do
     runner.(repo)
@@ -250,13 +306,33 @@ defmodule KilnCMS.Backups.Before.Migrate do
 
       ctx.shell.(
         "Migrations FAILED. The database as it was before them is backup #{taken.stamp}: " <>
-          "BACKUP_DIR/db/kiln-db-#{taken.stamp}.dump, kept by BACKUP_DIR/db/kiln-#{taken.stamp}.keep. " <>
-          "Restore it with scripts/restore.sh db (docs/backups.md, \"Restore runbook\"); " <>
-          "delete the .keep to release it once it is no longer needed."
+          "BACKUP_DIR/db/kiln-db-#{taken.stamp}.dump, " <>
+          pinned_note(taken) <>
+          "delete the .keep to release it once neither a restore nor a backup hold needs " <>
+          "it (the Backups page shows the holds)."
       )
 
       :erlang.raise(kind, reason, stacktrace)
   end
+
+  defp pinned_note(%{unpinned: nil, stamp: stamp}),
+    do: "kept by BACKUP_DIR/db/kiln-#{stamp}.keep. " <> restore_note()
+
+  defp pinned_note(%{stamp: stamp, unpinned: why}) do
+    "but this mechanism has no .keep on it. Run " <>
+      pin_note(stamp, why) <> " now, or it can be pruned. " <> restore_note()
+  end
+
+  defp restore_note,
+    do: "Restore it with scripts/restore.sh db (docs/backups.md, \"Restore runbook\"); "
+
+  # Either makes an operator's `.keep`, or makes the one there the
+  # operator's (if the app can read it): Kiln then never deletes it. A
+  # hold's keeps its token, which a claim that hasn't finished still looks
+  # for. `touch` says nothing on one with a bare or unknown token, or on an
+  # empty one without hard links, so those get text of their own.
+  defp pin_note(stamp, {:kiln, :hold}), do: "`touch BACKUP_DIR/db/kiln-#{stamp}.keep`"
+  defp pin_note(stamp, _why), do: "`echo keep > BACKUP_DIR/db/kiln-#{stamp}.keep`"
 
   defp finish(ctx, taken, outcome) do
     case write_status(ctx, %{taken | outcome: outcome}) do
@@ -272,42 +348,9 @@ defmodule KilnCMS.Backups.Before.Migrate do
   end
 
   # Only a `.keep` this mechanism created, and only while it is still that
-  # file: one an operator swapped in (a directory, another file) stays.
-  # sobelow_skip ["Traversal.FileModule"]
-  defp release_keep(%{pinned_by_us: true, keep: keep, identity: identity}) do
-    case File.lstat(keep) do
-      {:error, :enoent} ->
-        :gone
-
-      _present ->
-        if ours?(keep, identity) and File.rm(keep) == :ok, do: :released, else: :kept
-    end
-  end
-
-  defp release_keep(_taken), do: :kept
-
-  # "Still that file" is the same regular file (inode and device) AND the
-  # random token written into it at creation. The inode alone is not enough:
-  # Linux hands a freed inode number straight to the next file created, so a
-  # `.keep` deleted and written again by an operator often has the old inode,
-  # and `File.lstat/1` times have one-second resolution. Every other reader of
-  # a `.keep` (retention, `backup.sh prune`) only tests that it exists, so its
-  # content is ours to use.
-  # sobelow_skip ["Traversal.FileModule"]
-  defp ours?(keep, [inode, major, minor, token]) when is_binary(token) do
-    case File.lstat(keep) do
-      {:ok, %File.Stat{type: :regular} = stat} ->
-        file_identity(stat) == [inode, major, minor] and File.read(keep) == {:ok, token}
-
-      _other ->
-        false
-    end
-  end
-
-  defp ours?(_keep, _identity), do: false
-
-  defp file_identity(%File.Stat{inode: inode, major_device: major, minor_device: minor}),
-    do: [inode, major, minor]
+  # file: one an operator swapped in (a directory, another file) stays
+  # (`Keep.release/1`).
+  defp release_keep(taken), do: Keep.release(taken)
 
   ## The advisory lock
 
@@ -366,10 +409,8 @@ defmodule KilnCMS.Backups.Before.Migrate do
          {:ok, identity} <- repo_identity(ctx.conn),
          ctx = %{ctx | identity: identity},
          :ok <- check_override(ctx),
-         {:ok, set} <- reuse_or_dump(ctx),
-         {:ok, pin} <- pin(ctx.dir, set) do
-      set
-      |> Map.merge(pin)
+         {:ok, pinned} <- reuse_or_dump(ctx) do
+      pinned
       |> Map.merge(%{outcome: "running", identity_db: identity})
       |> record_running(ctx)
     end
@@ -382,7 +423,10 @@ defmodule KilnCMS.Backups.Before.Migrate do
         {:ok, taken}
 
       {:error, posix} ->
-        release_keep(taken)
+        # Only a marker this call created: a reused set's own may be a
+        # failed migration's recovery point, which the status on disk still
+        # names.
+        if taken.created?, do: release_keep(taken)
         {:error, {:file, "the pre-migrate status file in BACKUP_DIR", posix}}
     end
   end
@@ -396,12 +440,25 @@ defmodule KilnCMS.Backups.Before.Migrate do
       end
 
     keep =
-      if taken.pinned_by_us,
-        do: "pinned by db/kiln-#{taken.stamp}.keep",
-        else:
+      cond do
+        taken.pinned_by_us ->
+          "pinned by db/kiln-#{taken.stamp}.keep"
+
+        taken.unpinned ->
+          "with no .keep of this mechanism's"
+
+        true ->
           "already pinned by db/kiln-#{taken.stamp}.keep, which is not this mechanism's and stays"
+      end
 
     ctx.shell.("Pre-migrate backup: #{how} #{taken.stamp} in BACKUP_DIR, #{keep}.")
+
+    if taken.unpinned do
+      ctx.shell.(
+        "WARNING: nothing this mechanism owns keeps backup #{taken.stamp} from being " <>
+          "pruned: #{why(taken.unpinned)}. To pin it yourself, run #{pin_note(taken.stamp, taken.unpinned)}."
+      )
+    end
   end
 
   # sobelow_skip ["Traversal.FileModule"]
@@ -447,9 +504,42 @@ defmodule KilnCMS.Backups.Before.Migrate do
 
   defp reuse_or_dump(ctx) do
     case reuse_restart(ctx) || reuse_recent(ctx) do
-      nil -> dump(ctx)
-      set -> {:ok, set}
+      nil -> dump_and_pin(ctx)
+      set -> reuse(set, ctx)
     end
+  end
+
+  defp dump_and_pin(ctx) do
+    with {:ok, set} <- dump(ctx), do: pin_dump(set, Keep.path(ctx.dir, set.stamp))
+  end
+
+  # A picked set is used, or the boot fails: no dump may take its place ("A
+  # reused set is never replaced").
+  defp reuse(set, ctx) do
+    with {:refused, why} <- pin_reused(set, Keep.path(ctx.dir, set.stamp)) do
+      ctx.shell.(
+        "WARNING: Pre-migrate backup #{set.stamp} can't be pinned: #{why(why)}. A migration " <>
+          "may have changed the database since, so no new backup replaces it, and it stays " <>
+          "the one to restore."
+      )
+
+      {:ok, not_ours(set, why)}
+    end
+  end
+
+  defp why({:kiln, :hold}),
+    do: "a backup hold for an editor operation owns its .keep, and can remove it"
+
+  defp why({:kiln, :pre_migrate}),
+    do: "its .keep is a pre-migrate backup's, and the boot that made it can remove it"
+
+  defp why({:kiln, :unknown}), do: "its .keep was made by a version of Kiln this one doesn't know"
+  defp why({:unreadable, posix}), do: "its .keep can't be read (#{format(posix)})"
+  defp why(:unstable), do: "its .keep keeps changing"
+
+  defp why(:maybe_unfinished) do
+    "its .keep is empty, and BACKUP_DIR has no hard links, so it may be one a stopped boot " <>
+      "didn't finish writing"
   end
 
   # (a) An earlier boot of this deploy that got as far as pinning: written
@@ -501,9 +591,13 @@ defmodule KilnCMS.Backups.Before.Migrate do
 
   defp expected_applied?(_before, _pending, _applied), do: false
 
-  defp recorded_keep(%{"pinned_by_us" => true, "keep" => [_, _, _, token] = identity})
-       when is_binary(token),
-       do: identity
+  # `keep_mtime` is missing from a status written before tokens named their
+  # owner, or by an earlier release after a rollback (`Keep.ours?/3`).
+  defp recorded_keep(%{"pinned_by_us" => true, "keep" => [_, _, _, token] = identity} = status)
+       when is_binary(token) do
+    mtime = status["keep_mtime"]
+    %{identity: identity, mtime: if(is_integer(mtime), do: mtime)}
+  end
 
   defp recorded_keep(_status), do: nil
 
@@ -931,46 +1025,157 @@ defmodule KilnCMS.Backups.Before.Migrate do
 
   ## The pin and the status file
 
-  # Exclusive create: a `.keep` already there is the operator's, unless the
-  # status file reused in (a) records this mechanism made it and it is still
-  # that file (`ours?/2`).
-  # sobelow_skip ["Traversal.FileModule"]
-  defp pin(dir, set) do
-    keep = Path.join([dir, "db", Artifact.keep_name(set.stamp)])
+  # What `take/1` carries about the `.keep`: whether it is this mechanism's
+  # (with what the status file records of it), whether this boot created
+  # it, and why the set has none it can rely on (`unpinned`, else nil).
+  defp pinned(set, keep, recorded, created?) do
+    Map.merge(set, %{
+      keep: keep,
+      pinned_by_us: true,
+      identity: recorded.identity,
+      mtime: recorded.mtime,
+      created?: created?,
+      unpinned: nil
+    })
+  end
 
-    token = Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
+  defp not_ours(set, unpinned) do
+    Map.merge(set, %{
+      pinned_by_us: false,
+      identity: nil,
+      mtime: nil,
+      created?: false,
+      unpinned: unpinned
+    })
+  end
 
-    case File.open(keep, [:write, :exclusive, :binary]) do
-      {:ok, io} ->
-        written = IO.binwrite(io, token)
-        File.close(io)
+  # A fresh dump's own `.keep`, by exclusive create where it can't be
+  # linked. One that was there before the dump: an operator's counts, and
+  # nothing else does.
+  defp pin_dump(set, keep) do
+    token = Keep.token(:pre_migrate)
 
-        with :ok <- written,
-             :ok <- File.chmod(keep, 0o600),
-             {:ok, stat} <- File.lstat(keep) do
-          {:ok, %{keep: keep, pinned_by_us: true, identity: file_identity(stat) ++ [token]}}
-        else
-          {:error, posix} ->
-            File.rm(keep)
-            {:error, {:file, "the .keep marker in BACKUP_DIR", posix}}
-        end
+    result =
+      case Keep.publish(keep, token, lenient?: true) do
+        {:error, reason} when reason != :taken -> Keep.create(keep, token)
+        published -> published
+      end
 
-      {:error, :eexist} ->
-        {:ok, existing_keep(keep, Map.get(set, :recorded_keep))}
-
-      {:error, posix} ->
-        {:error, {:file, "the .keep marker in BACKUP_DIR", posix}}
+    case result do
+      {:error, :taken} -> taken(set, keep, token)
+      {:error, posix} -> not_made(keep, token, posix)
+      _created -> created(set, keep, token)
     end
   end
 
-  # sobelow_skip ["Traversal.FileModule"]
-  defp existing_keep(keep, recorded) when is_list(recorded) do
-    if ours?(keep, recorded),
-      do: %{keep: keep, pinned_by_us: true, identity: recorded},
-      else: %{keep: keep, pinned_by_us: false, identity: nil}
+  defp taken(set, keep, token) do
+    owner = Keep.owner(keep)
+
+    if mine?(keep, token),
+      do: created(set, keep, token),
+      else: {:ok, not_ours(set, unless_operator(owner))}
   end
 
-  defp existing_keep(keep, _recorded), do: %{keep: keep, pinned_by_us: false, identity: nil}
+  # Whether what is there is this boot's after all: a link can be made, be
+  # answered as failed or taken, and only be seen later. Looked at last, so
+  # one seen while its owner was read isn't taken for another boot's.
+  defp mine?(keep, token), do: match?({:ours, _stat}, Keep.match(keep, token))
+
+  defp unless_operator(:operator), do: nil
+  defp unless_operator(:none), do: :unstable
+  defp unless_operator(owner), do: owner
+
+  defp created(set, keep, token) do
+    case Keep.identify(keep, token) do
+      {:ok, recorded} ->
+        {:ok, pinned(set, keep, recorded, true)}
+
+      {:error, posix} ->
+        not_made(keep, token, posix)
+    end
+  end
+
+  # Blocks. This boot's own file goes, if there is one by now: nothing
+  # records it, so no later boot would know it.
+  defp not_made(keep, token, posix) do
+    _ = Keep.remove(keep, token)
+    {:error, {:file, "the .keep marker in BACKUP_DIR", posix}}
+  end
+
+  # A reused set's `.keep`: ours from the boot that recorded it, a new one,
+  # or an operator's. `{:refused, why}`: none the set can rely on. Looked at
+  # again once when something else is linked in between. One token for it
+  # all, so whichever call made the file, it is known as this boot's.
+  defp pin_reused(set, keep), do: pin_reused(set, keep, Keep.token(:pre_migrate), 2)
+
+  defp pin_reused(set, keep, token, tries) do
+    standing = standing(set, keep)
+
+    cond do
+      mine?(keep, token) -> created(set, keep, token)
+      match?({:ours, _recorded}, standing) -> relied_on(standing, set, keep)
+      tries == 0 -> {:refused, :unstable}
+      standing == :free -> publish_reused(set, keep, token, tries)
+      true -> relied_on(standing, set, keep)
+    end
+  end
+
+  defp relied_on({:ours, recorded}, set, keep), do: {:ok, pinned(set, keep, recorded, false)}
+  defp relied_on(:theirs, set, _keep), do: {:ok, not_ours(set, nil)}
+  defp relied_on({:refused, why}, _set, _keep), do: {:refused, why}
+  defp relied_on(:free, _set, _keep), do: {:refused, :unstable}
+
+  defp publish_reused(set, keep, token, tries) do
+    case Keep.publish(keep, token, lenient?: true) do
+      {:ok, _made} -> created(set, keep, token)
+      {:error, :taken} -> pin_reused(set, keep, token, tries - 1)
+      {:error, _link_or_temporary_file} -> create_reused(set, keep, token)
+    end
+  end
+
+  # As `pin_dump/2` falls back. What took the name first is judged as on any
+  # reused set: it can be the recorded one, not seen until now. One that
+  # can't be made blocks: migrating with the set unpinned could lose it.
+  defp create_reused(set, keep, token) do
+    case Keep.create(keep, token) do
+      :ok -> created(set, keep, token)
+      {:error, :taken} -> found(set, keep, token)
+      {:error, posix} -> not_made(keep, token, posix)
+    end
+  end
+
+  defp found(set, keep, token) do
+    standing = standing(set, keep)
+
+    if mine?(keep, token),
+      do: created(set, keep, token),
+      else: relied_on(standing, set, keep)
+  end
+
+  # `:theirs` is an operator's, or, on the set an earlier boot recorded, a
+  # pre-migrate marker that isn't (or is no longer) ours to delete: those
+  # are what they always were.
+  defp standing(set, keep) do
+    recorded = Map.get(set, :recorded_keep)
+
+    if recorded && Keep.ours?(keep, recorded.identity, recorded.mtime) do
+      {:ours, recorded}
+    else
+      standing(set, keep, Keep.owner(keep))
+    end
+  end
+
+  defp standing(_set, _keep, :none), do: :free
+
+  defp standing(_set, keep, :operator),
+    do: if(unfinished?(keep), do: {:refused, :maybe_unfinished}, else: :theirs)
+
+  defp standing(%{reused: :restart}, _keep, {:kiln, :pre_migrate}), do: :theirs
+  defp standing(_set, _keep, other), do: {:refused, other}
+
+  # An empty file is an operator's `touch`, except without hard links, where
+  # every marker is made by `Keep.create/2`, which a crash can leave empty.
+  defp unfinished?(keep), do: Keep.empty?(keep) and Keep.links?(keep) == false
 
   @doc false
   @spec lock_key() :: integer()
@@ -1004,6 +1209,7 @@ defmodule KilnCMS.Backups.Before.Migrate do
         "outcome" => taken.outcome,
         "pinned_by_us" => taken.pinned_by_us,
         "keep" => if(taken.pinned_by_us, do: taken.identity),
+        "keep_mtime" => if(taken.pinned_by_us, do: taken.mtime),
         "applied" => taken.applied,
         "database" => taken.identity_db,
         "at" => DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()

@@ -116,6 +116,7 @@ so that nothing on the clone does so later on production's behalf.
 | **Backup node heartbeats** | purged (`backup_node_beats_purged`) | Production's node ids. |
 | **Backup notices** | purged (`backup_notices_purged`) | Production's retention and held-backup warnings, naming its backup directories and destinations. The staging host's own backups report their own (#2487). |
 | **Backup uploads** | purged (`backup_uploads_purged`) | Production's resumable uploads to its off-site destinations, which are purged above: a staging host must never resume or abort one of them (#2223). |
+| **Backup holds** | purged (`backup_operation_holds_purged`) | Production's [backups held before an editor operation](backups.md#backups-held-before-an-editor-operation) (#2228), in production's backup directory, each with the token of its `.keep`. A clone must not hold, sweep or release production's sets. The rows are deleted directly, so no hold's `.keep` is removed, and the queued jobs that would remove one go with `oban_jobs`. |
 | **A fresh staging admin** | provisioned, opt-in (`admin_provisioned`) | Because every real account is anonymized (nobody can sign in), the scrub can seed **one** known admin from `STAGING_ADMIN_EMAIL` / `STAGING_ADMIN_PASSWORD` so the environment is usable. |
 
 The names in parentheses are the keys of the summary map `KilnCMS.Staging.scrub!/1`

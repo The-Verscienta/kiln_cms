@@ -117,6 +117,7 @@ defmodule KilnCMS.Staging.Scrub do
           backup_node_beats_purged: non_neg_integer(),
           backup_notices_purged: non_neg_integer(),
           backup_uploads_purged: non_neg_integer(),
+          backup_operation_holds_purged: non_neg_integer(),
           oban_jobs_purged: non_neg_integer(),
           admin_provisioned: String.t() | nil
         }
@@ -181,6 +182,12 @@ defmodule KilnCMS.Staging.Scrub do
     # destinations, which the purge above already took: a staging host must
     # never resume, nor abort, one of them.
     {:backup_uploads_purged, KilnCMS.Backups.Upload},
+    # Backups held before an editor operation (#2228) are production's sets,
+    # in production's directory, with the token of the `.keep` on each. A
+    # clone must not hold one, and no sweep or Release there may remove one.
+    # Deleted as rows, so no hold's own `.keep` removal runs; the jobs that
+    # would do one go with `oban_jobs`.
+    {:backup_operation_holds_purged, KilnCMS.Backups.OperationHold},
     # The security audit log (#2241) holds raw IPs, user agents and email
     # snapshots of the production sign-ins: personal data a clone must not carry.
     {:security_events_purged, KilnCMS.Security.Event},

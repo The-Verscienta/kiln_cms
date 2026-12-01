@@ -29,7 +29,9 @@ defmodule KilnCMS.Backups.Heartbeat do
        which also sweeps the backup steps stranded in a directory queue
        (`KilnCMS.Backups.Chain.sweep_stranded/0`); the marker syncs stranded
        there are swept after it
-       (`KilnCMS.Backups.MarkerSyncWorker.sweep_stranded/0`). A backup
+       (`KilnCMS.Backups.MarkerSyncWorker.sweep_stranded/0`), and then the
+       jobs that make a backup hold's `.keep`
+       (`KilnCMS.Backups.OperationHoldKeepWorker.sweep_stranded/0`). A backup
        interrupted there has its run failed in the tick (a finish's, whose
        verdict needs its files, in the task); the rest of its record
        touches `BACKUP_DIR`, so it runs in a task of
@@ -150,7 +152,16 @@ defmodule KilnCMS.Backups.Heartbeat do
   import Ecto.Query
 
   alias KilnCMS.Backups
-  alias KilnCMS.Backups.{Chain, DirId, DirQueues, Fence, Interrupts, MarkerSyncWorker}
+
+  alias KilnCMS.Backups.{
+    Chain,
+    DirId,
+    DirQueues,
+    Fence,
+    Interrupts,
+    MarkerSyncWorker,
+    OperationHoldKeepWorker
+  }
 
   require Logger
 
@@ -651,7 +662,8 @@ defmodule KilnCMS.Backups.Heartbeat do
 
   # The Lock's `:reclaim_stale` action: `Chain.reclaim_stale/0`,
   # `Chain.reap/0`, then `Chain.sweep_stranded/0` (each logs and reports what
-  # it did); then the marker syncs stranded in a directory queue.
+  # it did); then the marker syncs, and the pins of backup holds, stranded
+  # in a directory queue.
   #
   # Skipped while an interrupt record here has run for over a minute
   # (`Interrupts.stalled?/0`, a hung BACKUP_DIR): this node would only queue
@@ -661,6 +673,7 @@ defmodule KilnCMS.Backups.Heartbeat do
   defp sweep(state) do
     state = sweep_lock(state, Interrupts.stalled?())
     sweep_marker_syncs()
+    sweep_hold_pins()
     state
   end
 
@@ -702,6 +715,16 @@ defmodule KilnCMS.Backups.Heartbeat do
     error ->
       Logger.warning(
         "Backup heartbeat couldn't sweep the stranded marker syncs: #{Exception.message(error)}"
+      )
+  end
+
+  defp sweep_hold_pins do
+    OperationHoldKeepWorker.sweep_stranded()
+  rescue
+    error ->
+      Logger.warning(
+        "Backup heartbeat couldn't sweep the stranded backup hold pins: " <>
+          Exception.message(error)
       )
   end
 

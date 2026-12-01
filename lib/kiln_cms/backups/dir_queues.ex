@@ -3,10 +3,10 @@ defmodule KilnCMS.Backups.DirQueues do
   One Oban queue per backup directory (#2845): `backup_dir_<dir_id>`, run
   with concurrency one by every node whose `<BACKUP_DIR>/.kiln-dir-id` is
   that id. A job that must run where a directory's files are (a backup step
-  after `start`, a resume's `start`, a per-directory last-good marker sync)
-  goes to that queue, so only a node that has the files fetches it, rather
-  than snoozing on every node that hasn't (ADR 0040's affinity snooze, kept
-  as the fallback below).
+  after `start`, a resume's `start`, a per-directory last-good marker sync,
+  a backup hold's `.keep`, #2228) goes to that queue, so only a node that
+  has the files fetches it, rather than snoozing on every node that hasn't
+  (ADR 0040's affinity snooze, kept as the fallback below).
 
   ## Which nodes run a directory's queue
 
@@ -41,8 +41,8 @@ defmodule KilnCMS.Backups.DirQueues do
   routed into `backup_dir_<id>` only when a node that beat within 180 s
   reports `id` as its directory, advertises that queue, and wrote the
   advertisement in its current boot (`routable?/1`). Otherwise it stays in
-  `backup_steps` (or `default` for the marker sync) on the bounded affinity
-  snooze, as before #2845: a node from before #2845 (mixed-version window,
+  `backup_steps` (or `default` for the marker sync and a hold's `.keep`) on
+  the bounded affinity snooze, as before #2845: a node from before #2845 (mixed-version window,
   rollback), a queue that didn't start (Oban's notifier is down), or no node
   with the directory at all. A queue that hasn't started three ticks after
   the first try logs one warning and emits `:start_failed`.
@@ -55,15 +55,16 @@ defmodule KilnCMS.Backups.DirQueues do
 
   ## Jobs left in a queue no node runs
 
-  `Chain.sweep_stranded/0` and `MarkerSyncWorker.sweep_stranded/0` look at
-  jobs that have waited in a directory queue (`status/1`):
+  `Chain.sweep_stranded/0`, `MarkerSyncWorker.sweep_stranded/0` and
+  `OperationHoldKeepWorker.sweep_stranded/0` look at jobs that have waited
+  in a directory queue (`status/1`):
 
     1. a live node reports the directory but none advertises its queue,
        for 5 minutes: moved back to `backup_steps` (a backup step), or
-       canceled (a marker sync);
+       canceled (a marker sync, or a job that makes a hold's `.keep`);
     2. no live node reports the directory, for 30 minutes: a backup step is
        interrupted and the lock released, a resume's start goes back to
-       `backup_steps`, a marker sync is canceled;
+       `backup_steps`, a marker sync or a hold's job is canceled;
     3. otherwise left alone.
 
   ## Telemetry
