@@ -245,7 +245,9 @@ a type may carry only the keys below; anything else is dropped.
 `second_factor` or `other`. `reason` is `invalid_credentials`,
 `invalid_code`, `challenge_failed` (the human-verification provider refused
 the token), `challenge_unavailable` (the provider could not be reached and
-the attempt was refused anyway) or `breached_password` (the right password,
+the attempt was refused anyway, or [the server could not run the
+check](human-verification.md#when-this-server-cannot-run-the-check)) or
+`breached_password` (the right password,
 refused at sign-in because it is in a known breach, #2407). A sign-in that was merely asked for a check,
 with no token, records nothing: it is not a failed attempt. `scope` is `account`, `address`, `second_factor` or
 `settings`. `change` is `created`, `updated` or `removed`; `provider` is

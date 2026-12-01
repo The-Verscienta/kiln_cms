@@ -41,7 +41,8 @@ defmodule KilnCMS.Challenge do
   when a token is verified, never cached and never logged. Whether the feature
   is on depends on its *source* being configured, so a secret file that cannot
   be read makes verification unavailable (bounded fail-open) rather than
-  switching challenges off.
+  switching challenges off. The exception is a node with nothing left to read
+  it with (see "When this node cannot run the check").
 
   ## Public forms
 
@@ -103,10 +104,11 @@ defmodule KilnCMS.Challenge do
   outside `:unavailable`:
 
     * `:busy` — the check's task could not start under
-      `KilnCMS.TaskSupervisor` (no room, or not running), or was stopped with
-      it. Also when a built-in provider's check, or a probe, was stopped at
-      its deadline before it started to look up the provider's host, the first
-      thing it does: the provider was never asked;
+      `KilnCMS.TaskSupervisor` (no room, or not running), or ended the way a
+      task stopped with it does (see below). Also when a built-in provider's
+      check, or a probe, was stopped at its deadline before it started to look
+      up the provider's host, the first thing it does: the provider was never
+      asked;
     * `:too_many_outbound_requests` — the check waited for one of the node's
       outbound slots (`KilnCMS.SafeFetch`) and did not finish for want of it:
       it never got one, or it was stopped at its deadline, or crashed, having
@@ -133,12 +135,18 @@ defmodule KilnCMS.Challenge do
   the check had to wait, a lookup failed, or a request had no socket. So does
   a provider failure once every request has its address and its slot and none
   failed as `:no_socket`: an error answer, a refused connection, or a request
-  timing out on its own, even after a slow lookup. Only Kiln gives this
-  result; a provider that returns it, or any of its reasons, is read as any
-  other answer outside its contract.
+  timing out on its own, even after a slow lookup.
 
-  It covers those cases and no others, so a fault on this node can still count
-  as the provider failing. A connection to an IPv6 address, or one made with
+  A provider cannot return this result: one that returns it, or any of its
+  reasons, is read as any other answer outside its contract. How its check
+  ends can still lead to it. Unless the check waited for a slot, which is
+  reported first, one whose process exits as `:shutdown`, `{:shutdown, _}`,
+  `:killed` or `:noproc` is `:busy`, whatever stopped it. A plugin's provider
+  can exit like that too, for example along with a process it is linked to, so
+  a real outage there can be refused instead of opening the window.
+
+  The result covers those cases and no others, so a fault on this node can
+  still count as the provider failing. A connection to an IPv6 address, or one made with
   OTP's `socket` backend, may look its address up again, and that lookup isn't
   counted. A token's check that crashes, with none of the above, still counts
   as unavailable (`:crashed`), and so does a crash in checking the hostname

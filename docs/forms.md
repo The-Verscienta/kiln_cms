@@ -1004,7 +1004,8 @@ couldn't carry a token). Instead:
   submission must carry its token. Only after the fields validate and the
   honeypot is empty is the token checked. A refused token gets the form back
   (`422`); a submission with no token, one solved on a host the deployment
-  does not serve, or one the provider could not check is **held**: stored as
+  does not serve, or one that could not be checked (the provider could not be
+  asked, or the server could not run the check) is **held**: stored as
   `:spam` and never acted on. With a widget the visitor has to click
   (reCAPTCHA's checkbox), the first click on submit without a token asks
   them to complete it ("Complete the check above, then send again.") and the
