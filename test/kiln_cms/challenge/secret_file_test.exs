@@ -50,7 +50,11 @@ defmodule KilnCMS.Challenge.SecretFileTest do
     %{peer: peer, path: path}
   end
 
-  defp path, do: Path.join(System.tmp_dir!(), "kiln-secret-#{System.unique_integer([:positive])}")
+  # The directory is shared with every other run on this machine.
+  defp path do
+    unique = "#{System.pid()}-#{Base.url_encode64(:crypto.strong_rand_bytes(9))}"
+    Path.join(System.tmp_dir!(), "kiln-secret-#{unique}")
+  end
 
   defp context(ip),
     do: Map.merge(%{security_request: %{ip: ip, user_agent: nil}}, Challenge.context(:browser))
