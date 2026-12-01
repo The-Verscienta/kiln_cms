@@ -29,6 +29,9 @@ defmodule KilnCMS.Test.Latch do
       fallback sits deliberately under the suite's smallest 2s `render_async`
       budget, so a run reached through a *broken guard* still finishes inside
       the caller's own window and fails on the assertion that names the bug.
+      A hold that must outlast work whose speed the test does not control
+      passes its own `fallback_ms:` to `start_link/1`: on a loaded host the
+      default can run out before that work reaches what is held.
 
   `enter/1` runs a bare selective `receive`, so it is only valid in a
   disposable process that owns its mailbox — a `start_async` task, a
@@ -42,14 +45,18 @@ defmodule KilnCMS.Test.Latch do
   @doc """
   Start a named latch reporting to `listener` (explicit, following
   `StubBillingProvider.spy_on/2`'s shape — never captured implicitly).
+  `:fallback_ms` replaces the default fallback, for every run the latch holds.
   """
   def start_link(opts) do
     name = Keyword.fetch!(opts, :name)
     listener = Keyword.fetch!(opts, :listener)
-    Agent.start_link(fn -> new_state(listener) end, name: name)
+    fallback_ms = Keyword.get(opts, :fallback_ms, @fallback_ms)
+    Agent.start_link(fn -> new_state(listener, fallback_ms) end, name: name)
   end
 
-  defp new_state(listener), do: %{entered: 0, held: [], released?: false, listener: listener}
+  defp new_state(listener, fallback_ms) do
+    %{entered: 0, held: [], released?: false, listener: listener, fallback_ms: fallback_ms}
+  end
 
   @doc "How many runs have entered since the last reset."
   def entered(name), do: Agent.get(name, & &1.entered)
@@ -60,7 +67,7 @@ defmodule KilnCMS.Test.Latch do
   """
   def reset(name, listener) do
     release_all(name)
-    Agent.update(name, fn _ -> new_state(listener) end)
+    Agent.update(name, fn s -> new_state(listener, s.fallback_ms) end)
   end
 
   @doc """
@@ -85,11 +92,11 @@ defmodule KilnCMS.Test.Latch do
     # `self()` would be the Agent (the first cut's confirmed bug).
     caller = self()
 
-    {n, released?, listener} =
+    {n, released?, listener, fallback_ms} =
       Agent.get_and_update(name, fn s ->
         n = s.entered + 1
         held = if s.released?, do: s.held, else: [caller | s.held]
-        {{n, s.released?, s.listener}, %{s | entered: n, held: held}}
+        {{n, s.released?, s.listener, s.fallback_ms}, %{s | entered: n, held: held}}
       end)
 
     send(listener, {:latch_started, name, n})
@@ -98,7 +105,7 @@ defmodule KilnCMS.Test.Latch do
       receive do
         {:latch_release, ^name} -> :ok
       after
-        @fallback_ms -> send(listener, {:latch_timeout, name, caller})
+        fallback_ms -> send(listener, {:latch_timeout, name, caller})
       end
     end
 
