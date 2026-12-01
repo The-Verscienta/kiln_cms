@@ -55,6 +55,7 @@ defmodule KilnCMS.SafeFetch do
 
   @behaviour Kiln.SafeFetch
 
+  alias KilnCMS.SafeFetch.PinnedTCP
   alias KilnCMS.Webhooks.SafeUrl
 
   @default_max_bytes 256 * 1024
@@ -78,6 +79,51 @@ defmodule KilnCMS.SafeFetch do
           | {:truncate_body, boolean()}
           | {:plug, term()}
           | {:req_options, keyword()}
+          | {:pool, [pool_option()]}
+
+  @typedoc """
+  How a pinned HTTPS request waits for an outbound slot, and what it reports,
+  for a core caller with a deadline of its own. Such a request connects to a
+  pinned IPv4 address with no further lookup. The options:
+
+    * `:wait_until` — the `System.monotonic_time(:millisecond)` to stop
+      waiting at (default: 5s after the slot is asked for). Absolute, so it
+      holds across redirects. Every slot is still tried once when it has
+      already passed.
+    * `:on_event` — called with each `t:pool_event/0`, in the process making
+      the request.
+    * `:slots` — returns the names to try, read on every pass (default: the
+      node's own). A test seam.
+  """
+  @type pool_option ::
+          {:wait_until, integer()}
+          | {:on_event, (pool_event() -> term())}
+          | {:slots, (-> [atom()])}
+
+  @typedoc """
+  What a request with `:pool` reports as it goes:
+
+    * `:resolving` — before the host of a URL is looked up, so once for the
+      request and once more for each redirect followed.
+    * `{:resolved, ms}` — the lookup took this long, and gave an address that
+      may be connected to. Nothing follows `:resolving` otherwise: not when
+      the lookup failed or ran out of time, and not when the URL or an address
+      it gave is refused. With lookups turned off (`resolve_dns: false`, the
+      test environment) there is nothing to look up, and it still follows.
+    * `:waiting` — every outbound slot is taken. Once for each URL requested.
+    * `:acquired` — a request that was waiting got a slot. One that gets a
+      slot at once reports neither.
+    * `:no_socket` — the request failed because this node's operating system
+      or VM had no descriptor, port, address or memory left for it. Read from
+      the error's own reason, and reported once, before the request's
+      connection pool is stopped and the error is returned. Not any failure
+      the other end can cause, nor, for an IPv4 address, a network that can't
+      be reached. For an IPv6 address, an operating system can answer that this
+      node has no address to connect from (`:eaddrnotavail`) when it has no
+      usable IPv6 network, so that is reported as this too.
+  """
+  @type pool_event ::
+          :resolving | {:resolved, non_neg_integer()} | :waiting | :acquired | :no_socket
 
   @type response :: %{status: integer(), headers: map(), body: binary()}
 
@@ -94,11 +140,13 @@ defmodule KilnCMS.SafeFetch do
   is cut at the cap and returned as an ordinary response instead of an error,
   for callers that only want the status), `:plug` (a `Req.Test` stub to answer
   the request instead of the network), and `:req_options` (merged last, so a
-  test env can point the request at a `Req.Test` stub).
+  test env can point the request at a `Req.Test` stub). A core caller may also
+  pass `:pool` (`t:pool_option/0`).
 
   Plugins call this through `Kiln.SafeFetch` (#2047), the covered facade in
-  `kiln_plugin`, which passes every option above except `:req_options`: merged
-  last, it could replace the pinned `url:` and `connect_options:`.
+  `kiln_plugin`, which passes every option above except `:pool` and
+  `:req_options`: merged last, the second could replace the pinned `url:` and
+  `connect_options:`.
   """
   @spec get(String.t(), [option()]) :: {:ok, response()} | {:error, String.t()}
   def get(url, opts \\ []), do: request(:get, url, opts)
@@ -153,7 +201,7 @@ defmodule KilnCMS.SafeFetch do
   # One hop. `visited` is a plain list because it is bounded by
   # `@max_redirect_hops` — a set would buy nothing and costs an opaque type.
   defp follow(method, url, opts, hops_left, visited) do
-    case SafeUrl.resolve_pinned(url) do
+    case resolve_pinned(url, Keyword.fetch(opts, :pool)) do
       {:ok, pinned_ip} ->
         method
         |> dispatch(url, pinned_ip, opts)
@@ -161,6 +209,21 @@ defmodule KilnCMS.SafeFetch do
 
       {:error, reason} ->
         {:error, blocked_message(reason, visited)}
+    end
+  end
+
+  # Timed and reported only for a request with `:pool`. Only an address that
+  # may be connected to is reported: whatever else came back, there is still
+  # nothing to send the request to.
+  defp resolve_pinned(url, :error), do: SafeUrl.resolve_pinned(url)
+
+  defp resolve_pinned(url, {:ok, pool_options}) do
+    pool_event(pool_options, :resolving)
+    started = System.monotonic_time(:millisecond)
+
+    with {:ok, _pinned_ip} = resolved <- SafeUrl.resolve_pinned(url) do
+      pool_event(pool_options, {:resolved, System.monotonic_time(:millisecond) - started})
+      resolved
     end
   end
 
@@ -264,14 +327,10 @@ defmodule KilnCMS.SafeFetch do
         body_option(opts) ++
         plug_option(opts) ++
         collector_option(max_bytes, Keyword.get(opts, :truncate_body, false)) ++
-        connect_target(
-          url,
-          pinned_ip,
-          Keyword.get(opts, :connect_timeout, @default_connect_timeout)
-        ) ++
+        pinned_target(url, pinned_ip, opts) ++
         Keyword.get(opts, :req_options, [])
 
-    case request(options) do
+    case request(options, Keyword.get(opts, :pool, [])) do
       {:ok, %{status: status, headers: headers, body: body}} when is_binary(body) ->
         {:ok, %{status: status, headers: headers, body: body}}
 
@@ -295,6 +354,31 @@ defmodule KilnCMS.SafeFetch do
     end
   end
 
+  # Sends it and, once, reports a failure for want of a socket. At once, so
+  # before a private pool is stopped: that can take a while on a busy node, and
+  # a caller with a deadline can be stopped meanwhile.
+  defp send_request(options, pool_options) do
+    result = Req.request(Req.new(options))
+
+    with {:error, reason} <- result do
+      if no_socket?(reason), do: pool_event(pool_options, :no_socket)
+    end
+
+    result
+  end
+
+  # What this node's own operating system (or, for `:system_limit`, its VM)
+  # answers when it has no descriptor, port, address or memory left. An error
+  # in opening a connection reaches here in this one struct, with the reason as
+  # `gen_tcp` gave it: Mint, Finch and Req each put it in their own, unchanged.
+  # OTP's `socket` backend gives `{:shutdown, reason}` when it can't open a
+  # socket (`gen_tcp_socket`, checked in OTP's source).
+  @no_socket [:emfile, :enfile, :system_limit, :enobufs, :enomem, :eaddrnotavail]
+
+  defp no_socket?(%Req.TransportError{reason: {:shutdown, reason}}), do: reason in @no_socket
+  defp no_socket?(%Req.TransportError{reason: reason}), do: reason in @no_socket
+  defp no_socket?(_error), do: false
+
   # A pinned HTTPS request carries the target's hostname in its TLS options
   # (`connect_target/3`), and Req starts one Finch per distinct set of connect
   # options, named after their hash, and never stops it. Left to Req, every
@@ -305,30 +389,32 @@ defmodule KilnCMS.SafeFetch do
   @pool_slots Enum.map(1..32, &Module.concat(__MODULE__, "Pool#{&1}"))
   @slot_wait_ms 5_000
 
-  defp request(options) do
+  defp request(options, pool_options) do
     pinned_tls? =
       options |> Keyword.get(:connect_options, []) |> Keyword.has_key?(:transport_opts)
 
     if pinned_tls? and not Keyword.has_key?(options, :plug),
-      do: request_on_private_pool(options),
-      else: Req.request(Req.new(options))
+      do: request_on_private_pool(options, pool_options),
+      else: send_request(options, pool_options)
   end
 
   @doc false
   # Public for the test, which cannot reach a pinned TLS request any other way.
-  @spec request_on_private_pool(keyword()) :: {:ok, Req.Response.t()} | {:error, term()}
-  def request_on_private_pool(options) do
+  @spec request_on_private_pool(keyword(), [pool_option()]) ::
+          {:ok, Req.Response.t()} | {:error, term()}
+  def request_on_private_pool(options, pool_options \\ []) do
     {connect_options, options} = Keyword.pop(options, :connect_options, [])
     pool = Req.Finch.pool_options(connect_options: connect_options)
     # Watching before the pool exists, so there is no moment when the pool is
-    # running, unlinked and unwatched (see `start_pool/3`).
+    # running, unlinked and unwatched (see `start_pool/4`).
     watcher = watch()
 
     try do
-      case start_pool(pool, watcher, System.monotonic_time(:millisecond) + @slot_wait_ms) do
-        {:ok, name, pid} ->
+      case start_pool(pool, watcher, slot_wait(pool_options), false) do
+        {:ok, name, pid, waited?} ->
           try do
-            Req.request(Req.new(Keyword.put(options, :finch, name: name)))
+            if waited?, do: pool_event(pool_options, :acquired)
+            options |> Keyword.put(:finch, name: name) |> send_request(pool_options)
           after
             stop_pool(pid)
           end
@@ -341,36 +427,59 @@ defmodule KilnCMS.SafeFetch do
     end
   end
 
+  # When to stop waiting (`t:pool_option/0`), fixed once per request.
+  defp slot_wait(pool_options) do
+    Keyword.put_new_lazy(pool_options, :wait_until, fn ->
+      System.monotonic_time(:millisecond) + @slot_wait_ms
+    end)
+  end
+
+  defp pool_event(pool_options, event) do
+    case Keyword.fetch(pool_options, :on_event) do
+      {:ok, on_event} -> on_event.(event)
+      :error -> :ok
+    end
+  end
+
+  defp slot_names(pool_options) do
+    case Keyword.fetch(pool_options, :slots) do
+      {:ok, slots} -> slots.()
+      :error -> @pool_slots
+    end
+  end
+
   # The name is the lock: a slot whose Finch is running is taken. Unlinked so
   # a caller that traps exits never sees the pool's `:EXIT`, but only once the
   # watcher has the pid: until then the link stops the pool if the caller dies
   # (a supervisor exits with its parent), and from then on the watcher does.
   # Signals between two processes arrive in order, so the watcher always has
   # the `{:pool, pid}` before the caller's `:DOWN`.
-  defp start_pool(pool, watcher, deadline) do
+  defp start_pool(pool, watcher, pool_options, waited?) do
     started =
-      Enum.find_value(Enum.shuffle(@pool_slots), fn name ->
+      Enum.find_value(Enum.shuffle(slot_names(pool_options)), fn name ->
         case Finch.start_link(name: name, pools: %{default: pool}) do
           {:ok, pid} ->
             send(watcher, {:pool, pid})
             Process.unlink(pid)
-            {:ok, name, pid}
+            {:ok, name, pid, waited?}
 
           {:error, _taken} ->
             nil
         end
       end)
 
+    if started == nil and not waited?, do: pool_event(pool_options, :waiting)
+
     cond do
       started ->
         started
 
-      System.monotonic_time(:millisecond) >= deadline ->
+      System.monotonic_time(:millisecond) >= Keyword.fetch!(pool_options, :wait_until) ->
         :busy
 
       true ->
         Process.sleep(25)
-        start_pool(pool, watcher, deadline)
+        start_pool(pool, watcher, pool_options, true)
     end
   end
 
@@ -520,6 +629,43 @@ defmodule KilnCMS.SafeFetch do
 
     [url: URI.to_string(%{uri | host: url_host}), connect_options: connect_options]
   end
+
+  defp pinned_target(url, pinned_ip, opts) do
+    target =
+      connect_target(
+        url,
+        pinned_ip,
+        Keyword.get(opts, :connect_timeout, @default_connect_timeout)
+      )
+
+    if Keyword.has_key?(opts, :pool), do: connect_by_address(target, pinned_ip), else: target
+  end
+
+  # `connect_target/3`'s options for a request with `:pool`, whose deadline is
+  # its own: an HTTPS connection pinned to an IPv4 address then goes straight
+  # to it. As a string, which is all an HTTP client takes, that address would
+  # be looked up again (`KilnCMS.SafeFetch.PinnedTCP`). Nothing about TLS
+  # changes.
+  #
+  # Not over HTTP, where `:transport_opts` would move the request to a private
+  # pool (`request/2`), and only on `gen_tcp`'s default backend: the other one
+  # (`kernel`'s `inet_backend`) crashes on any `:tcp_module` but OTP's own. OTP
+  # reads that setting once, at boot, so this asks for the backend `gen_tcp`
+  # uses, not for the setting. `:inet.inet_backend/0` is exported but not
+  # documented; it was checked in OTP's source.
+  #
+  # Public for the test, as `connect_target/3` is.
+  @doc false
+  @spec connect_by_address(keyword(), :inet.ip_address() | nil, atom()) :: keyword()
+  def connect_by_address(target, pinned_ip, backend \\ :inet.inet_backend())
+
+  def connect_by_address(target, {_, _, _, _}, :inet) do
+    if Keyword.has_key?(target[:connect_options], :transport_opts),
+      do: put_in(target, [:connect_options, :transport_opts, :tcp_module], PinnedTCP),
+      else: target
+  end
+
+  def connect_by_address(target, _pinned_ip, _backend), do: target
 
   # The `Host` header to restore when the URL host has been replaced by a pinned
   # literal. Empty when not pinning — Req derives `Host` from the URL then.

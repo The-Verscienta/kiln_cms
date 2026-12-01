@@ -41,7 +41,8 @@ defmodule KilnCMS.Challenge do
   when a token is verified, never cached and never logged. Whether the feature
   is on depends on its *source* being configured, so a secret file that cannot
   be read makes verification unavailable (bounded fail-open) rather than
-  switching challenges off.
+  switching challenges off. The exception is a node with nothing left to read
+  it with (see "When this node cannot run the check").
 
   ## Public forms
 
@@ -96,6 +97,87 @@ defmodule KilnCMS.Challenge do
   action is accepted; one naming another action is still refused. A release
   ignores the flag, and says so at boot (`test_keys_boot_warning/0`).
 
+  ## When this node cannot run the check
+
+  A check that could not run on this node does not show that the provider is
+  failing, so it has a result of its own, `{:error, {:overloaded, reason}}`,
+  outside `:unavailable`:
+
+    * `:busy` — the check's task could not start under
+      `KilnCMS.TaskSupervisor` (no room, or not running), or ended the way a
+      task stopped with it does (see below). Also when a built-in provider's
+      check, or a probe, was stopped at its deadline before it started to look
+      up the provider's host, the first thing it does: the provider was never
+      asked;
+    * `:too_many_outbound_requests` — the check waited for one of the node's
+      outbound slots (`KilnCMS.SafeFetch`) and did not finish for want of it:
+      it never got one, or it was stopped at its deadline, or crashed, having
+      waited;
+    * `:lookup_unavailable` — the check had no address to send a request to: a
+      lookup failed or did not finish, or what it gave is refused
+      (`KilnCMS.Webhooks.SafeUrl`), as is a URL Kiln may not request. Also when
+      its lookups worked but took too long, and it was then stopped at its
+      deadline, or crashed. A lookup can't tell a problem with this node's DNS
+      from one with the provider's, so it is never read as the provider
+      failing;
+    * `:no_socket` — a request of the check's failed because this node had no
+      file descriptor, port, address or memory left for it
+      (`t:KilnCMS.SafeFetch.pool_event/0`), whatever the check made of that.
+      Also when there was no file descriptor or memory left to read a secret
+      kept in a file, and so the check never started.
+
+  When more than one applies, a wait for a slot is the one reported, then
+  `:busy`, then a lookup, then `:no_socket`.
+
+  It never opens the outage window (`outage?/0`) or extends it, and is never
+  an answer from the provider. What it does to an attempt is
+  `KilnCMS.Challenge.Gate`'s to decide. A pass or a refusal stands even when
+  the check had to wait, a lookup failed, or a request had no socket. So does
+  a provider failure once every request has its address and its slot and none
+  failed as `:no_socket`: an error answer, a refused connection, or a request
+  timing out on its own, even after a slow lookup.
+
+  A provider cannot return this result: one that returns it, or any of its
+  reasons, is read as any other answer outside its contract. How its check
+  ends can still lead to it. Unless the check waited for a slot, which is
+  reported first, one whose process exits as `:shutdown`, `{:shutdown, _}`,
+  `:killed` or `:noproc` is `:busy`, whatever stopped it. A plugin's provider
+  can exit like that too, for example along with a process it is linked to, so
+  a real outage there can be refused instead of opening the window.
+
+  The result covers those cases and no others, so a fault on this node can
+  still count as the provider failing. A connection to an IPv6 address, or one made with
+  OTP's `socket` backend, may look its address up again, and that lookup isn't
+  counted. A token's check that crashes, with none of the above, still counts
+  as unavailable (`:crashed`), and so does a crash in checking the hostname
+  after a pass. So does a secret that cannot be read (`:not_configured`),
+  except as above: a missing file, say, or one Kiln may not read.
+
+  A network this node can't reach (`:enetunreach` or `:ehostunreach`), or a
+  connection it isn't allowed to make (`:eacces` or `:eperm`), still counts as
+  the provider failing. With an IPv6 address, a node that has no usable IPv6
+  network can fail with `:eaddrnotavail` instead, which is `:no_socket`.
+
+  A check stopped at its deadline can have spent its time on this node alone,
+  after a quick lookup and before it waited for a slot or sent its request. It
+  still counts as unavailable (`:timeout`). A plugin's provider may also do
+  something else before its first request, or make none, so a check by one
+  that was stopped before it looked up a host counts as that too.
+
+  A check that can't load this server's CA certificates crashes. They are
+  loaded at boot when a provider is configured, and kept, so a check loads
+  them only if that load failed, found none, or hadn't finished. The reason
+  OTP gives for a failed load doesn't settle why it failed. Having no
+  descriptor left can look the same as a CA bundle that is unreadable or
+  invalid or, with `public_key`'s `cacerts_path` set, missing. So it is never
+  `:no_socket`.
+
+  A check waits for a slot for at most a third of its deadline and never over
+  half a second, counted from when the check starts and shared by every
+  request it makes, so one that gets its slot still has time to use it. Its
+  lookups took too long when the ones that worked took more than that in
+  total. The reason is logged at most once a minute per node.
+
   ## Thresholds
 
   Operator config only, with these defaults:
@@ -132,15 +214,15 @@ defmodule KilnCMS.Challenge do
 
   The probe adds no way past the check: it arms only when a junk-token attempt
   would itself be admitted fail-open at that moment, because it is that
-  request, sent by Kiln. Whatever makes the provider look unavailable to a
-  probe makes it look so to a token, including what is local to this node —
-  an outbound connection pool saturated by other traffic can time a probe
-  out exactly as it can time a token's check out (a known residual). The
-  deadline bounds the network call alone: the secret is read before it, as
-  for a token, so a slow key store delays the attempt but never arms the
-  window as a timeout. A secret that cannot be read at all arms it as
-  `:not_configured`, as it does for a token. A fault in Kiln's own task
-  (`:crashed`, or no room under `KilnCMS.TaskSupervisor`) never arms it.
+  request, sent by Kiln and run the same way. What makes the provider look
+  unavailable to a probe makes it look so to a token. A probe this node could
+  not run (see "When this node cannot run the check") never arms it, and the
+  attempt is refused for want of a token. The deadline bounds the network
+  call alone: the secret is read before it, as for a token, so a slow key
+  store delays the attempt but never arms the window as a timeout. A secret
+  that cannot be read arms it as `:not_configured`, as it does for a token,
+  unless that is for want of a descriptor or memory on this node
+  (`:no_socket`). A crash in Kiln's own task (`:crashed`) never arms it.
 
   Bounded on purpose: only the built-in Turnstile and reCAPTCHA (a plugin's
   provider is never called for it); never for a public form, which holds a
@@ -155,7 +237,6 @@ defmodule KilnCMS.Challenge do
   require Logger
 
   alias KilnCMS.Challenge.OutageProbe
-  alias KilnCMS.Challenge.Providers.Recaptcha
   alias KilnCMS.Challenge.Providers.Turnstile
   alias KilnCMS.Challenge.Registry
   alias KilnCMS.Challenge.Siteverify
@@ -179,10 +260,35 @@ defmodule KilnCMS.Challenge do
     :crashed
   ]
 
-  # What a probe answering this arms the outage window on. Never `:crashed`
-  # or `:busy`: those are this node's own task failing, which a caller can
-  # provoke, and say nothing about the provider.
+  # What a probe answering this arms the outage window on. Never `:crashed`,
+  # which is this node's own task failing and says nothing about the provider.
+  # A probe this node could not run is not `:unavailable` at all.
   @probe_arms [:timeout, :transport, :http_status, :malformed_response, :not_configured]
+
+  # Why a secret file could not be read, when this node had no descriptor or
+  # memory left to read it with. Any other reason is about the file.
+  @nothing_left [:emfile, :enfile, :enomem]
+
+  # How a task ends when it was stopped, rather than failing by itself.
+  @stopped [:shutdown, :killed, :noproc]
+
+  # The most of a check's deadline that may go on waiting for an outbound slot,
+  # and on lookups that work before they count as slow.
+  @max_slot_wait 500
+
+  # A check's counts (`:atomics`): the requests that found every outbound slot
+  # taken, and those of them that then got one; the lookups started, those
+  # that gave an address to connect to, and the time those took, in ms; and the
+  # requests this node had no socket for.
+  @waiting 1
+  @acquired 2
+  @resolving 3
+  @resolved 4
+  @resolved_ms 5
+  @no_socket 6
+
+  # How long boot waits for the CA certificates, in ms. They take a few to load.
+  @ca_certificates_limit 2_000
 
   @token_max_bytes 2048
 
@@ -524,8 +630,10 @@ defmodule KilnCMS.Challenge do
   provider is asked, in an unlinked task bounded by `deadline` — a crash or an
   exit is `{:unavailable, :crashed}` and the deadline passing is
   `{:unavailable, :timeout}`, so nothing a provider does can take the sign-in
-  down with it. Its answer is read conservatively and its claims enforced
-  (see "What the core checks" above).
+  down with it. When this node could not run the check it is
+  `{:overloaded, reason}` instead (see "When this node cannot run the check"
+  above). The provider's answer is read conservatively and its claims
+  enforced (see "What the core checks" above).
 
   `opts`: `:hostname?` (a predicate the reported hostname must satisfy, or
   `nil` to skip the check) and `:remote_ip` (sent only when the operator
@@ -541,6 +649,14 @@ defmodule KilnCMS.Challenge do
           :ok
           | {:error, Kiln.Challenge.Provider.refusal() | :missing | :malformed}
           | {:error, {:unavailable, Kiln.Challenge.Provider.unavailable() | :outage}}
+          | {:error, {:overloaded, overload()}}
+
+  @typedoc """
+  Why this node could not run a check (see "When this node cannot run the
+  check" above).
+  """
+  @type overload ::
+          :busy | :too_many_outbound_requests | :lookup_unavailable | :no_socket
 
   @doc """
   `verify/4`, and the hostname the provider reported the token was solved on
@@ -575,6 +691,10 @@ defmodule KilnCMS.Challenge do
       if reason == :not_configured, do: log_secret_refused(config)
     end
 
+    # Nothing to note: this node could not run the check, so the provider
+    # neither failed nor answered.
+    with {:error, {:overloaded, reason}} <- result, do: log_overloaded(reason)
+
     :telemetry.execute(
       [:kiln_cms, :challenge, :verify, :stop],
       %{duration: System.monotonic_time() - started},
@@ -589,9 +709,11 @@ defmodule KilnCMS.Challenge do
   end
 
   # The provider itself answered — a pass or a refusal — rather than the
-  # precheck refusing the token or the provider being unavailable.
+  # precheck refusing the token, the provider being unavailable, or this node
+  # failing to ask it.
   defp provider_answered?(token, result) do
-    precheck(token) == :ok and not match?({:error, {:unavailable, _}}, result)
+    precheck(token) == :ok and not match?({:error, {:unavailable, _}}, result) and
+      not match?({:error, {:overloaded, _}}, result)
   end
 
   @doc """
@@ -602,7 +724,8 @@ defmodule KilnCMS.Challenge do
   no probe was sent — turned off (`outage_probe: false`), not a built-in
   provider, the window already armed, a real answer to a sign-in or
   registration within the interval,
-  another probe within it, or Kiln's own task failing.
+  another probe within it — or the one sent crashed, or this node could not
+  run it.
 
   Synchronous, under the same `deadline` as a token's check, and sent by at
   most one caller per node per interval: every other caller is answered
@@ -630,12 +753,10 @@ defmodule KilnCMS.Challenge do
     result =
       case secret() do
         {:ok, secret} ->
-          run_probe(fn ->
-            Siteverify.probe(url, secret, &Transport.post_form(&1, &2, settings()))
-          end)
+          run_check(fn post -> Siteverify.probe(url, secret, post) end, built_in?(config))
 
-        {:error, _reason} ->
-          {:error, {:unavailable, :not_configured}}
+        {:error, reason} ->
+          secret_error(reason)
       end
 
     {outcome, class} =
@@ -646,6 +767,12 @@ defmodule KilnCMS.Challenge do
           {:armed, reason}
 
         {:error, {:unavailable, reason}} ->
+          {:skipped, reason}
+
+        # Not an answer either. The probe stays used, so it is not sent again
+        # by every attempt while this node is short.
+        {:error, {:overloaded, reason}} ->
+          log_overloaded(reason)
           {:skipped, reason}
 
         _answered ->
@@ -661,22 +788,10 @@ defmodule KilnCMS.Challenge do
     outcome
   end
 
-  # `async_nolink/2` raises when `KilnCMS.TaskSupervisor` is at its
-  # `max_children` (and exits when it is not running): no room right now,
-  # which is this node's state, not the provider's.
-  defp run_probe(fun) do
-    run_bounded(fun)
-  rescue
-    RuntimeError -> {:error, {:unavailable, :busy}}
-  catch
-    :exit, _reason -> {:error, {:unavailable, :busy}}
-  end
-
   # Only the built-in providers, whose request Kiln writes itself: a plugin's
   # `verify/2` is never called for a token nobody submitted.
-  defp probe_target(%Config{provider: Turnstile}), do: Turnstile.verify_url()
-  defp probe_target(%Config{provider: Recaptcha}), do: Recaptcha.verify_url()
-  defp probe_target(%Config{}), do: nil
+  defp probe_target(%Config{provider: provider} = config),
+    do: if(built_in?(config), do: provider.verify_url())
 
   # Above the probe's own deadline with room to spare, so a probe that runs
   # to it has finished before the next may start.
@@ -689,6 +804,7 @@ defmodule KilnCMS.Challenge do
   @spec result_class(result()) :: atom()
   def result_class(:ok), do: :passed
   def result_class({:error, {:unavailable, reason}}) when is_atom(reason), do: reason
+  def result_class({:error, {:overloaded, reason}}) when is_atom(reason), do: reason
   def result_class({:error, reason}) when is_atom(reason), do: reason
   def result_class(_other), do: :unknown
 
@@ -712,8 +828,7 @@ defmodule KilnCMS.Challenge do
           [
             secret: secret,
             action: action_name(action),
-            remote_ip: if(settings()[:send_remote_ip] == true, do: Keyword.get(opts, :remote_ip)),
-            post: fn url, fields -> Transport.post_form(url, fields, settings()) end
+            remote_ip: if(settings()[:send_remote_ip] == true, do: Keyword.get(opts, :remote_ip))
           ] ++ if(test_keys?, do: [test_keys: true], else: [])
 
         hostname? =
@@ -724,14 +839,23 @@ defmodule KilnCMS.Challenge do
             Keyword.get(opts, :hostname?)
           end
 
-        fn -> config.provider.verify(token, provider_opts) end
-        |> run_bounded()
+        fn post -> config.provider.verify(token, provider_opts ++ [post: post]) end
+        |> run_check(built_in?(config))
         |> enforce_claims(action_name(action), hostname?)
 
-      {:error, _reason} ->
-        {{:error, {:unavailable, :not_configured}}, nil}
+      {:error, reason} ->
+        {secret_error(reason), nil}
     end
   end
+
+  @doc false
+  # What a check comes to when its secret could not be read (`reason` is
+  # `KilnCMS.Keys.fetch/1`'s): this node having nothing left to read the file
+  # with says nothing about the secret, or about the provider.
+  @spec secret_error(term()) ::
+          {:error, {:unavailable, :not_configured}} | {:error, {:overloaded, :no_socket}}
+  def secret_error({:unreadable, _path, posix}) when posix in @nothing_left, do: no_socket()
+  def secret_error(_reason), do: {:error, {:unavailable, :not_configured}}
 
   # Cloudflare's test keys (`KilnCMS.Challenge.Providers.Turnstile`) on a
   # development machine: every clause must hold, and any one failing leaves
@@ -781,13 +905,246 @@ defmodule KilnCMS.Challenge do
     end
   end
 
-  defp run_bounded(fun) do
-    task = Task.Supervisor.async_nolink(KilnCMS.TaskSupervisor, fun)
+  @doc false
+  # Loads the server's CA certificates at boot (`KilnCMS.Application`) when a
+  # provider is configured, so that a check doesn't have to while this node has
+  # nothing left to read them with. OTP keeps them once they have loaded, and
+  # tries again each time until they have, so a load that fails here is logged
+  # and no more.
+  #
+  # Boot waits for at most `limit` ms. A load that takes longer is left to
+  # finish: OTP reads the file in a process all file access shares, and on
+  # macOS runs a program, so stopping the process that asked stops neither.
+  #
+  # `load` is for the test: a real load that fails, or takes long, can't be had
+  # safely in the VM the tests share.
+  @spec load_ca_certificates((-> [term()]), non_neg_integer()) ::
+          :skipped | :loaded | :failed | :late
+  def load_ca_certificates(
+        load \\ &:public_key.cacerts_get/0,
+        limit \\ @ca_certificates_limit
+      ) do
+    opts = settings()
 
-    case Task.yield(task, deadline()) || Task.shutdown(task, :brutal_kill) do
-      {:ok, result} -> normalize(result)
-      {:exit, _reason} -> {:error, {:unavailable, :crashed}}
-      nil -> {:error, {:unavailable, :timeout}}
+    if opts[:disabled] == true or opts[:provider] in [nil, ""],
+      do: :skipped,
+      else: load |> ca_certificates(limit) |> log_ca_certificates()
+  end
+
+  # In a process of its own, with the result as its exit reason, so nothing
+  # else from it can reach this one, then or later. `:shutdown` is an exit
+  # nothing reports.
+  defp ca_certificates(load, limit) do
+    {_pid, ref} = spawn_monitor(fn -> exit({:shutdown, ca_certificates(load)}) end)
+
+    receive do
+      {:DOWN, ^ref, :process, _pid, {:shutdown, result}} -> result
+      {:DOWN, ^ref, :process, _pid, _stopped} -> :failed
+    after
+      limit ->
+        Process.demonitor(ref, [:flush])
+        :late
+    end
+  end
+
+  defp ca_certificates(load) do
+    if load.() == [], do: :failed, else: :loaded
+  catch
+    _kind, _reason -> :failed
+  end
+
+  defp log_ca_certificates(:loaded), do: :loaded
+
+  # Not why: OTP's reason doesn't settle it. A bundle it had no descriptor left
+  # to read gives the same one (`:enoent`) as one that is unreadable or invalid
+  # or, with `cacerts_path` set, missing. On macOS, a program that couldn't be
+  # started gives the same one as a program that failed (`:eopnotsupp`).
+  defp log_ca_certificates(result) do
+    what =
+      if result == :late,
+        do: "were still loading after the time boot waits for them",
+        else: "could not be loaded at boot"
+
+    Logger.warning(
+      "Human verification is configured, but this server's CA certificates #{what}. " <>
+        "Each check tries again until they have loaded, and one that can't load them " <>
+        "counts as the provider being unavailable. Check that this server has a CA " <>
+        "bundle, and its open-file limit."
+    )
+
+    result
+  end
+
+  # Whether the provider is one Kiln ships, by its module: what it does is
+  # then Kiln's own code. Never by its id, or by anything else it answers.
+  defp built_in?(%Config{provider: provider}), do: provider in Registry.built_in()
+
+  # One bounded check. `fun` gets the `post` a provider sends its requests
+  # with and answers what the provider contract says. `post` is the only way
+  # out, so it is where lookups, waits for an outbound slot and requests with
+  # no socket are counted. `posts_first?` says that calling it is the first
+  # thing `fun` does (`outcome/4`).
+  defp run_check(fun, posts_first?) do
+    deadline = deadline()
+    limit = slot_wait(deadline)
+    counts = :atomics.new(6, signed: false)
+
+    # Absolute and read before the task starts: whatever else the check does
+    # comes out of the same time, and a second request gets no new wait.
+    pool = [
+      wait_until: System.monotonic_time(:millisecond) + limit,
+      on_event: fn event -> count_event(event, &:atomics.add(counts, &1, &2)) end
+    ]
+
+    post = fn url, fields ->
+      Transport.post_form(url, fields, settings(), pool ++ pool_slots())
+    end
+
+    case start_check(fn -> fun.(post) end) do
+      {:ok, task} ->
+        ended = Task.yield(task, deadline) || Task.shutdown(task, :brutal_kill)
+        outcome(ended, read_counts(&:atomics.get(counts, &1)), limit, posts_first?)
+
+      :busy ->
+        {:error, {:overloaded, :busy}}
+    end
+  end
+
+  # `async_nolink/2` raises when the supervisor is at its `max_children` and
+  # exits when it is not running. Only the start is caught here: what the
+  # check itself does is `outcome/4`'s to read.
+  defp start_check(fun) do
+    {:ok, Task.Supervisor.async_nolink(task_supervisor(), fun)}
+  rescue
+    _no_room -> :busy
+  catch
+    :exit, _not_running -> :busy
+  end
+
+  @doc false
+  # Adds an event to a check's counts with `add.(count, amount)`. The check can
+  # be stopped between any two of these, and a lookup must never look finished
+  # before the time it took is known: the start first, then the time, then the
+  # address.
+  @spec count_event(KilnCMS.SafeFetch.pool_event(), (pos_integer(), non_neg_integer() -> term())) ::
+          term()
+  def count_event(:waiting, add), do: add.(@waiting, 1)
+  def count_event(:acquired, add), do: add.(@acquired, 1)
+  def count_event(:resolving, add), do: add.(@resolving, 1)
+  def count_event(:no_socket, add), do: add.(@no_socket, 1)
+
+  def count_event({:resolved, ms}, add) do
+    add.(@resolved_ms, ms)
+    add.(@resolved, 1)
+  end
+
+  @doc false
+  # A check's counts, read with `read.(count)`. A process the provider started
+  # can outlive the task and still be changing them, so what finished
+  # (`acquired`, `resolved`) is read first, and what started, the time it took
+  # and how it failed only then. A change between two reads can then only look
+  # like one more request or lookup still unfinished, a slower lookup, or one
+  # more request with no socket. It never hides one.
+  @spec read_counts((pos_integer() -> non_neg_integer())) :: map()
+  def read_counts(read) do
+    acquired = read.(@acquired)
+    resolved = read.(@resolved)
+    waiting = read.(@waiting)
+    resolving = read.(@resolving)
+    resolved_ms = read.(@resolved_ms)
+    no_socket = read.(@no_socket)
+
+    %{
+      waiting: waiting,
+      acquired: acquired,
+      resolving: resolving,
+      resolved: resolved,
+      resolved_ms: resolved_ms,
+      no_socket: no_socket
+    }
+  end
+
+  @doc false
+  # What a check that `ended` this way (its reply, `nil` at its deadline, or
+  # its exit) comes to, given its counts and how long its lookups may take
+  # between them.
+  #
+  # An answer stands, but a check that came back unavailable while one of its
+  # requests still had no slot, no address or no socket was not failed by the
+  # provider: the provider may have relabeled the error, or given up on the
+  # request itself. The time a lookup took is no reason to doubt that answer.
+  #
+  # `posts_first?` is for a check whose first act is its first request, as a
+  # built-in provider's is. The first thing a request does is report that its
+  # lookup starts, with nothing to wait for before it. So a check like that,
+  # out of time with no lookup started, hadn't begun.
+  @spec outcome(term(), map(), non_neg_integer(), boolean()) ::
+          {:passed, map()}
+          | {:error, Kiln.Challenge.Provider.refusal()}
+          | {:error, {:unavailable, Kiln.Challenge.Provider.unavailable()}}
+          | {:error, {:overloaded, overload()}}
+  def outcome(ended, counts, limit, posts_first? \\ false)
+
+  def outcome({:ok, reply}, counts, _limit, _posts_first?) do
+    with {:error, {:unavailable, _reason}} = unavailable <- normalize(reply) do
+      cond do
+        counts.waiting > counts.acquired -> out_of_slots()
+        unresolved?(counts) -> lookup_unavailable()
+        no_socket?(counts) -> no_socket()
+        true -> unavailable
+      end
+    end
+  end
+
+  # Out of time after a wait, even one that ended with a slot, or after slow
+  # lookups, even ones that worked: the provider did not have that time. Nor
+  # did it fail a request this node had no socket for.
+  def outcome(nil, counts, limit, posts_first?) do
+    cond do
+      waited?(counts) -> out_of_slots()
+      posts_first? and counts.resolving == 0 -> {:error, {:overloaded, :busy}}
+      unresolved?(counts) or slow?(counts, limit) -> lookup_unavailable()
+      no_socket?(counts) -> no_socket()
+      true -> {:error, {:unavailable, :timeout}}
+    end
+  end
+
+  def outcome({:exit, reason}, counts, limit, _posts_first?) do
+    cond do
+      waited?(counts) -> out_of_slots()
+      stopped?(reason) -> {:error, {:overloaded, :busy}}
+      unresolved?(counts) or slow?(counts, limit) -> lookup_unavailable()
+      no_socket?(counts) -> no_socket()
+      true -> {:error, {:unavailable, :crashed}}
+    end
+  end
+
+  defp out_of_slots, do: {:error, {:overloaded, :too_many_outbound_requests}}
+  defp lookup_unavailable, do: {:error, {:overloaded, :lookup_unavailable}}
+  defp no_socket, do: {:error, {:overloaded, :no_socket}}
+
+  defp stopped?({:shutdown, _reason}), do: true
+  defp stopped?(reason), do: reason in @stopped
+
+  defp waited?(counts), do: counts.waiting > 0
+  defp unresolved?(counts), do: counts.resolving > counts.resolved
+  defp slow?(counts, limit), do: counts.resolved_ms > limit
+  defp no_socket?(counts), do: counts.no_socket > 0
+
+  @doc false
+  # How long a check with this deadline may wait for an outbound slot, in ms,
+  # and how long its lookups may take between them before they count as slow.
+  @spec slot_wait(pos_integer()) :: non_neg_integer()
+  def slot_wait(deadline), do: min(@max_slot_wait, div(deadline, 3))
+
+  # Test seams, not operator settings (as `providers` and `req_options` are):
+  # another task supervisor, and the outbound slots to use.
+  defp task_supervisor, do: Keyword.get(settings(), :task_supervisor, KilnCMS.TaskSupervisor)
+
+  defp pool_slots do
+    case settings()[:pool_slots] do
+      nil -> []
+      slots -> [slots: slots]
     end
   end
 
@@ -993,6 +1350,54 @@ defmodule KilnCMS.Challenge do
 
     :ok
   end
+
+  # Says what this node was short of, and never that the provider failed. At
+  # most once a minute per node; nothing of the attempt is logged.
+  defp log_overloaded(reason) do
+    allowed? =
+      try do
+        match?(
+          {:allow, _count},
+          KilnCMS.Accounts.ThrottleStore.Local.hit(
+            :challenge_overloaded_logged,
+            :timer.minutes(1),
+            1
+          )
+        )
+      rescue
+        ArgumentError -> true
+      end
+
+    if allowed? do
+      Logger.error(
+        "Human verification could not run on this node (#{reason}): #{overload(reason)}. " <>
+          "This is not counted as the provider failing. A sign-in or registration that " <>
+          "needs the check is refused, unless the provider was already failing, and a " <>
+          "form submission is held."
+      )
+    end
+
+    :ok
+  end
+
+  defp overload(:busy),
+    do:
+      "KilnCMS.TaskSupervisor had no room for the check, or was not running, or the " <>
+        "check was stopped before it could ask the provider"
+
+  defp overload(:too_many_outbound_requests),
+    do: "every outbound request slot (KilnCMS.SafeFetch) was taken"
+
+  defp overload(:lookup_unavailable),
+    do:
+      "the lookup for the provider's host failed, took too long, or gave no address " <>
+        "Kiln may connect to. Check that this server can resolve it"
+
+  defp overload(:no_socket),
+    do:
+      "there was no file descriptor, port, address or memory left to connect to the " <>
+        "provider, or to read the secret key's file. Check this server's open-file " <>
+        "limit, the VM's port limit, and its free memory and network ports"
 
   defp log_allowed? do
     match?(

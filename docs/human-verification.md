@@ -62,7 +62,7 @@ widget above the **Sign in** button with one of these lines:
 | Complete the human-verification check below, then sign in again. | The attempt needed a check and had none. The password was not checked. |
 | Complete the human-verification check below, then register again. | The same, on `/register`. |
 | The human-verification check didn't pass. Complete it again. | The provider refused the token: wrong, expired, already used, or solved on another site. |
-| The human-verification check is unavailable right now. Try again in a moment. | The provider could not be reached and this attempt is past the point where Kiln lets sign-ins through without one (see [When the provider is down](#when-the-provider-is-down)). |
+| The human-verification check is unavailable right now. Try again in a moment. | Either the provider is down and this attempt is past the point where Kiln lets sign-ins through without a check (see [When the provider is down](#when-the-provider-is-down)), or this server could not run the check (see [When this server cannot run the check](#when-this-server-cannot-run-the-check)). |
 
 None of them says the password was wrong, because it was not checked.
 
@@ -138,6 +138,11 @@ pages are served on: `PHX_HOST` (or `TENANT_BASE_HOST` if you set it), each
 site's subdomain and custom domain, and, if you set `KILN_CONSOLE_HOST`, that
 host and `<slug>.<console host>` for each site.
 
+Every node must also be able to look up the provider's host. If one can't, the
+sign-ins and registrations that need a check on that node are refused, not let
+through. [Check each node's lookup](#check-that-each-node-can-look-up-its-provider)
+first.
+
 1. In the Cloudflare dashboard, open **Turnstile** and add a widget. Add every
    host from your list to its hostnames. A host that is missing from the list
    makes the widget fail to load on that host.
@@ -185,7 +190,8 @@ Every variable is listed in
 ### Turn on reCAPTCHA
 
 You need access to the deployment's environment variables and a Google
-account. Make the same list of hosts as for Turnstile above.
+account. Make the same list of hosts, and the same lookup check, as for
+Turnstile above.
 
 1. In Google's reCAPTCHA admin console, create a key of type **reCAPTCHA
    v2**, **"I'm not a robot" Checkbox**, and add every host from your list
@@ -298,7 +304,10 @@ config :kiln_cms, KilnCMS.Challenge,
 The window for `account_threshold` is the account sign-in budget's window (15
 minutes), not `ip_window`. `outage_probe_interval` is never shorter than twice
 `deadline` (6 seconds with the default), so one probe has always finished
-before the next may start; a smaller value is raised to that.
+before the next may start; a smaller value is raised to that. `deadline` also
+limits how long a check waits for a free outbound request slot: at most a third
+of it, and never more than 500 ms, counted from when the check starts (see
+[When this server cannot run the check](#when-this-server-cannot-run-the-check)).
 
 One more key belongs in `config/dev.exs` only, where Kiln already sets it:
 `test_keys: true` lets Cloudflare's test keys pass on a development machine
@@ -310,10 +319,10 @@ A release ignores it and warns at boot.
 A token the provider **refused** never gets through. A token the provider
 **could not check** is different: a timeout (the whole call is given 3
 seconds), a network error, a `5xx` or `429` answer, an answer that is not the
-expected JSON, an unreadable secret file, or a secret the provider reports as
-wrong. Refusing every sign-in then would let a provider outage lock everyone
-out, so Kiln lets the attempt through to the password check, within two
-limits:
+expected JSON, a secret that cannot be read (a missing file, say), or a secret
+the provider reports as wrong. Refusing every sign-in then would let a provider
+outage lock everyone out, so Kiln lets the attempt through to the password
+check, within two limits:
 
 - **The account's own sign-in budget** (20 attempts per 15 minutes on one
   address) still applies, as it always does.
@@ -331,6 +340,10 @@ provider being down too, with the same limits. Otherwise a real visitor whose
 widget would not load would be refused, while an attacker sending a junk token
 (which also comes back "unavailable") would get through. Each node keeps its
 own memory of the outage.
+
+A check that this server could not run is neither, and nor is one whose lookup
+of the provider's host failed. See
+[When this server cannot run the check](#when-this-server-cannot-run-the-check).
 
 ### When nothing has seen the provider fail yet
 
@@ -351,6 +364,10 @@ itself whether it is up:
   (no request is sent then), starts the 60-second `outage_window`
   above. That attempt then goes on to the password check (a registration is
   let through), with the same limits as any other attempt during an outage.
+- **A probe this server could not run never starts the window.** The attempt is
+  refused as before. It still counts as that node's one probe for the 30
+  seconds. See
+  [When this server cannot run the check](#when-this-server-cannot-run-the-check).
 - **At most one probe per node every 30 seconds** (`outage_probe_interval`).
   Only one request sends it; every other request in the meantime gets its
   answer at once, without waiting. The one that sends it waits for the answer,
@@ -383,6 +400,139 @@ set `outage_probe: false` (see [Thresholds and timeouts](#thresholds-and-timeout
 Google reports a wrong reCAPTCHA secret with the same code as a bad token, so
 with reCAPTCHA a wrong secret is a refusal, not an outage: nobody gets
 through, and nothing is let through within these limits either.
+
+## When this server cannot run the check
+
+A check can also fail on Kiln's own side, before the provider has had a fair
+chance to answer. That doesn't show that the provider is down, so Kiln doesn't
+treat it as an outage, and it never starts or extends the 60-second
+`outage_window`. The log and the metrics name one of four reasons:
+
+| Reason | What happened | What to look at |
+|---|---|---|
+| `busy` | Kiln had no room to start the check, or its task supervisor was not running. Or the check was stopped, for example with that supervisor, or at its deadline before it could ask the provider. | The node's load, and whether it is restarting. With a plugin's provider, also the plugin's own log lines: if a process its check is linked to stops, that can be reported as `busy` too. |
+| `too_many_outbound_requests` | The check had to wait for one of the node's outbound request slots, and didn't get an answer. | What else the node is sending requests to. |
+| `lookup_unavailable` | The lookup of the provider's host failed, or didn't finish. Or it took so long that the check then ran out of time or crashed. Or it gave an address Kiln never connects to, such as a private one. | [The node's lookup](#check-that-each-node-can-look-up-its-provider) |
+| `no_socket` | The node had no file descriptor, port, address or memory left to connect to the provider, or no file descriptor or memory left to read the secret's file. | The open-file limit, the Erlang VM's port limit, and free memory and network ports. On IPv6, see [below](#check-that-each-node-can-look-up-its-provider). |
+
+A lookup can't tell a problem with this server's DNS from one with the
+provider's. So a failed lookup is never counted as the provider being down,
+even when the provider's own DNS is what failed.
+
+What happens to the attempt:
+
+- **Sign-in and registration** are refused with "The human-verification check
+  is unavailable right now. Try again in a moment." The password isn't checked,
+  and the account's sign-in budget isn't used. It doesn't matter how many
+  failed sign-ins the IP address has. `POST /api/auth/sign_in`, where it is
+  challenged, answers `503` `challenge_unavailable`.
+- **If that node's `outage_window` was already open** when the check began, the
+  attempt gets the same treatment as one with no token, within the same limits
+  (see [When the provider is down](#when-the-provider-is-down)).
+- **An attempt with no token**, when it's the
+  [probe](#when-nothing-has-seen-the-provider-fail-yet) that this server could
+  not run, is refused with "Complete the human-verification check below, then
+  sign in again." (or "then register again.")
+- **A form submission** is held, as when the provider could not be asked.
+
+A pass or a refusal from the provider always counts, even if the check had to
+wait for it. A `5xx` or `429` answer, a refused connection or a request that
+times out on its own still counts as the provider being down, once every
+request the check made had its slot and its address and none was short of a
+socket.
+
+A check waits for an outbound request slot for at most a third of its
+`deadline`, and never more than 500 ms. With the default 3-second `deadline`
+that is 500 ms. The limit is counted from when the check starts and covers all
+the requests it makes, so a check that gets its slot still has time to use it.
+
+The log says why, at most once a minute per node, starting "Human verification
+could not run on this node". To count these checks, see
+[Observability](observability.md#human-verification).
+
+### Check that each node can look up its provider
+
+Run these steps on every node: before you turn human verification on, before
+you upgrade to a release with this behavior, and whenever the log says
+`lookup_unavailable`. You need a shell on each node, or in each container,
+while Kiln is running there. The command works on 1.9.0 and later. It runs the
+lookup Kiln makes inside the running Kiln, so it uses the settings that Kiln
+uses. It sends nothing to the provider. A lookup made on the container's host
+can use other settings, so it doesn't show the same thing.
+
+1. Look up the provider's host. For Turnstile:
+
+   ```sh
+   /app/bin/kiln_cms rpc 'IO.inspect(KilnCMS.Webhooks.SafeUrl.resolve_pinned("https://challenges.cloudflare.com"))'
+   ```
+
+   For reCAPTCHA, use `https://www.recaptcha.net`. For a plugin's provider, use
+   each host it sends its requests to. `/app` is where the official image keeps
+   the release; elsewhere, use your own release's `bin/kiln_cms`.
+2. Read the answer:
+
+   | Answer | Meaning |
+   |---|---|
+   | `{:ok, {…}}` with four numbers | The lookup worked, and Kiln connects to that IPv4 address. |
+   | `{:ok, {…}}` with eight numbers | The lookup worked, and Kiln connects to that IPv6 address, so the node needs a working IPv6 network. |
+   | `{:error, "hostname could not be resolved"}` | The lookup failed. Check the container's or the node's DNS settings, and that its DNS servers answer for this host. |
+   | `{:error, "hostname resolution timed out"}` | The lookup took too long. Kiln waits at most 3 seconds. |
+   | `{:error, "must not resolve to a private or link-local address"}` | At least one address it gave is one Kiln never connects to. A DNS filter or an internal DNS zone can cause this. |
+
+3. If any node gives an error, fix its DNS before you turn human verification
+   on or upgrade.
+
+This checks only the lookup, and only at that moment. It doesn't check that the
+node can connect to the provider.
+
+**IPv6.** When the address is an IPv6 one and the node has no usable IPv6
+source address, the operating system can fail the connection with
+`:eaddrnotavail`. Kiln reports that as `no_socket`, and the attempt is treated
+the same way. This is how operating systems behave in general; it wasn't
+reproduced with Kiln. Give the node a working IPv6 network, or have it look up
+IPv4 addresses instead.
+
+**In an emergency**, set `KILN_CHALLENGE_DISABLED=1` on every node and restart.
+That turns human verification off on the whole deployment, forms included, so
+turn it back on once the node is fixed. Passkeys, sign-in links and single
+sign-on never ask for a check, but don't rely on them here: whatever stops the
+check can stop them too.
+
+### Certificates are loaded at boot
+
+When `CHALLENGE_PROVIDER` is set and the kill switch is off, Kiln loads the
+server's CA certificates as it starts, so a check doesn't have to load them
+later, when the node may have nothing left to read them with. Boot waits for
+them for up to 2 seconds. If they can't be loaded, or are still loading then,
+Kiln logs a warning and starts anyway. The warning starts "Human verification is
+configured, but this server's CA certificates could not be loaded at boot" or
+"... were still loading after the time boot waits for them". Each check then
+tries again until they have loaded. A check that can't load them still counts
+as the provider being down, whatever the cause, so check that the server has a
+CA bundle, and its open-file limit.
+
+### What still counts as the provider being down
+
+Kiln can't recognize every problem on its own side. These still count as the
+provider being down, so they can let attempts through within the limits and
+start the `outage_window`:
+
+- the node can't reach the provider's network, or isn't allowed to connect to
+  it, except for the IPv6 case above;
+- a check crashes, with none of the reasons above, or can't load the CA
+  certificates, or Kiln's own check of the hostname crashes after a pass (a
+  probe that crashes is different: it never starts the window);
+- the secret can't be read for another reason: a missing file, or one Kiln may
+  not read;
+- a check runs out of time on this node after a quick lookup, before it waits
+  for a slot or sends its request;
+- with a plugin's provider, a check runs out of time before it looks up a host.
+
+Two kinds of connection can also look the address up a second time, and Kiln
+doesn't count that lookup: one to an IPv6 address, and one made with Erlang's
+`socket` backend.
+
+So when the `fail_open` count rises, check this server as well as the provider.
 
 ## Privacy
 
@@ -485,7 +635,9 @@ Turnstile widget's hostnames, or the reCAPTCHA key's domains) and to
 `CHALLENGE_HOSTNAMES`.
 
 The other answers are `401` `challenge_failed` (the token was refused; same
-`meta`) and `503` `challenge_unavailable` with `retry-after: 30`. See
+`meta`) and `503` `challenge_unavailable` with `retry-after: 30` (the provider
+is down and the IP address is past `ip_closed_after`, or the server could not
+run the check). See
 [the API guide](api.md#human-verification).
 
 ## Public forms
@@ -579,7 +731,7 @@ that trips the honeypot is discarded before the check, as before.
 | Passed | Accepted as usual: notification email, autoresponder, `form.submitted` webhook, experiment conversion | **Verified** |
 | No token: the widget did not load, JavaScript was off, or a script never ran it | **Held**: stored in **Spam**; the visitor sees the success message | **Held** ("Held: sent without completing the check.") |
 | Solved on a host this deployment does not serve | **Held**, and the log names the host (see [Headless sites](#headless-sites)) | **Held** ("Held: the check was completed on a site this deployment doesn't serve.") |
-| The provider could not be asked: a timeout, a network error, a `5xx` or `429` | **Held** | **Held** ("Held: the verification service couldn't be reached.") |
+| The provider could not be asked: a timeout, a network error, a `5xx` or `429`, or a check [this server could not run](#when-this-server-cannot-run-the-check) | **Held** | **Held** ("Held: the verification service couldn't be reached.") |
 | Refused: wrong, expired, already used, malformed, or drawn for another action | **Not stored.** The form comes back (`422`) with the visitor's values and a fresh widget, and "The human-verification check didn't pass. Complete it again, then send the form." | — |
 
 A held submission is never mailed to `notify_email`, never autoresponded
@@ -711,7 +863,7 @@ is not fully configured, has the same effect on forms.
 | Saving is refused with a message that the check can't be turned on because human verification isn't available on this deployment | The deployment lost its provider (or turned forms off) between loading the tab and saving. Reload the page. |
 | Every entry from a headless site is **Held**, and the log says "A form submission's human-verification token was solved on "www.example.org", which this deployment does not serve; it was held as spam. If that is your own site, add it to CHALLENGE_HOSTNAMES." | That host is not in `CHALLENGE_HOSTNAMES`. Logged at most once a minute per node. |
 | Every entry from a headless site is **Held** as "sent without completing the check", and nothing is logged | The front end is not sending `_kiln_challenge` (or the provider's own field, such as `g-recaptcha-response`). |
-| Entries are **Held** as "couldn't be reached" | Kiln could not reach the provider, or the Turnstile secret is wrong: check `kiln_cms.challenge.verify.stop.count` by `result` ([Observability](observability.md#human-verification)). |
+| Entries are **Held** as "couldn't be reached" | Kiln could not reach the provider, the Turnstile secret is wrong, or [this server could not run the check](#when-this-server-cannot-run-the-check). The badge is the same for all three. Check `kiln_cms.challenge.verify.stop.count` with `action="form"` by `result` ([Observability](observability.md#human-verification)). |
 | With reCAPTCHA, every visitor who ticked the box gets the form back with "The human-verification check didn't pass. Complete it again, then send the form." | Most likely a wrong `CHALLENGE_SECRET_KEY`: Google answers it as if the token were bad, so nothing can pass. See the reCAPTCHA rows in [What can go wrong](#what-can-go-wrong). |
 | A visitor's first click on the submit button does nothing but show "Complete the check above, then send again." | Expected with an interactive check such as reCAPTCHA's checkbox. A second click sends, and the submission is held for review if the check was not completed. |
 | An embedded form draws no widget, and its entries are all **Held** | The embed's script `/assets/js/challenge_static.js` is missing: a custom asset build that skipped the `kiln_challenge_embed` esbuild profile. |
@@ -732,10 +884,12 @@ is not fully configured, has the same effect on forms.
 | reCAPTCHA's widget shows "ERROR for site owner:" and a reason, such as "Invalid site key" | Google refused the site key on this host: a wrong `CHALLENGE_SITE_KEY`, a key that is not a v2 checkbox key, a host missing from the key's domains, or Google's published test site key, which no longer renders (see [Trying it on a development machine](#trying-it-on-a-development-machine)). |
 | Every solved check is refused with "didn't pass" | Kiln refused the hostname the provider reported. Sign-in pages served on a host Kiln does not know as one of its own (behind a proxy that rewrites the host) need it in `CHALLENGE_HOSTNAMES`. A plugin's provider that reports no hostname at all has every token refused. |
 | With reCAPTCHA, every solved check is refused with "didn't pass", and no log line mentions the secret | First check `CHALLENGE_SECRET_KEY`. Google answers a wrong secret with the same code as a bad token (`invalid-input-response`), so Kiln refuses every token instead of logging "could not use its secret key"; nobody is let through. The other causes: a token from a v3 key (its answer carries a score, which Kiln refuses), or the hostname as in the row above. `kiln_cms.challenge.verify.stop.count` shows `result="invalid"` for the first two and `hostname_mismatch` for the third. |
-| The widget appears, but sign-ins go through whether or not it was solved, and the `fail_open` decision count climbs | Kiln cannot verify tokens, so it is treating the provider as down (see [When the provider is down](#when-the-provider-is-down)). Either the server cannot reach the provider (egress firewall, DNS), or the Turnstile secret is wrong or unreadable: a wrong secret is not caught at boot. Check `kiln_cms.challenge.verify.stop.count` by `result`: `not_configured` is the secret, `timeout` or `transport` the network. |
+| The widget appears, but sign-ins go through whether or not it was solved, and the `fail_open` decision count climbs | Kiln cannot verify tokens, so it is treating the provider as down (see [When the provider is down](#when-the-provider-is-down)). Either the server cannot connect to the provider (an egress firewall, say), or the Turnstile secret is wrong or unreadable: a wrong secret is not caught at boot. Some problems on this server count the same way (see [What still counts as the provider being down](#what-still-counts-as-the-provider-being-down)). Check `kiln_cms.challenge.verify.stop.count` by `result`: `not_configured` is the secret, `timeout` or `transport` the connection, and `crashed` a check that crashed, for example because it couldn't load the CA certificates. |
 | During a provider outage, sign-ins without a solved widget are refused with "Complete the human-verification check below, then sign in again." for up to half a minute, then let through | The node had not yet seen the provider fail. It probes at most once every 30 seconds (`outage_probe_interval`), and not within 30 seconds of a real answer to a sign-in or registration; see [When nothing has seen the provider fail yet](#when-nothing-has-seen-the-provider-fail-yet). With a plugin's provider there is no probe, so the refusals last until a submitted token comes back unavailable. |
-| The widget never loads (a blocker, say), but sign-in goes through, and `kiln_cms.challenge.probe.stop.count` shows a `result` other than `healthy`, `crashed` or `busy` | The probe found the provider unreachable from the server, so the attempt was let through as during any outage. If the provider is up for everyone else, look at the server's path to it: `timeout` or `transport` is the network (egress firewall, DNS, or this node's outgoing connections all busy), `not_configured` the secret. |
-| "The human-verification check is unavailable right now." on sign-in | The provider is down and this IP address has 20 or more failed sign-ins in 15 minutes. A passkey or a sign-in link still works. The log says "Human verification is unavailable (...); refusing password sign-ins from client addresses past the failure threshold until the provider answers." at most once a minute per node. |
+| The widget never loads (a blocker, say), but sign-in goes through, and `kiln_cms.challenge.probe.stop.count` shows `timeout`, `transport`, `http_status`, `malformed_response` or `not_configured` | The probe found the provider unavailable from this server, so the attempt was let through as during any outage. If the provider is up for everyone else, look at the server's path to it: `timeout` or `transport` is usually the connection (an egress firewall, say), `not_configured` the secret. Any other `result` never lets an attempt through. |
+| "The human-verification check is unavailable right now." on sign-in or registration, and the log says "Human verification could not run on this node (...)" | This server could not run the check. The log names the reason. Look it up in [When this server cannot run the check](#when-this-server-cannot-run-the-check). Don't assume another way to sign in will work until it is fixed. |
+| The boot log says "Human verification is configured, but this server's CA certificates could not be loaded at boot", or that they "were still loading after the time boot waits for them" | Check that the server has a CA bundle, and its open-file limit. See [Certificates are loaded at boot](#certificates-are-loaded-at-boot). |
+| "The human-verification check is unavailable right now." on sign-in, and the log says "Human verification is unavailable (...)" | The provider is down and this IP address has 20 or more failed sign-ins in 15 minutes. A passkey or a sign-in link still works. The log says "Human verification is unavailable (...); refusing password sign-ins from client addresses past the failure threshold until the provider answers." at most once a minute per node. |
 | An office or school gets the check on every sign-in | Everyone behind one shared IP address (NAT) shares the address count: more than 5 failed sign-ins among them in 15 minutes and everyone there gets the check. See [Things to know](#things-to-know). |
 
 ### Trying it on a development machine
@@ -837,7 +991,8 @@ deployment.
   the count, as before.
 - **Security log.** A token that did not pass is a **Failed sign-in**
   (`sign_in_failed`) with reason `challenge_failed`; a refusal because the
-  provider was down is reason `challenge_unavailable`. Both are sampled like
+  provider was down, or because this server could not run the check, is reason
+  `challenge_unavailable`. Both are sampled like
   wrong passwords. A check merely being asked for records nothing. See
   [The security log](security-events.md).
 - **Metrics.** `kiln_cms.challenge.decision.count`,
@@ -849,5 +1004,9 @@ deployment.
   configured, and rolling the pin back simply stops asking, on forms too:
   a form that asked for a check acts on every submission again. The outage
   probe needs nothing either; an older release simply does not send it.
+- **Rolling deploys.** Each node decides by its own release and has its own
+  `outage_window`, so while a deploy runs, two nodes can treat the same problem
+  differently. An older release can count a check it could not run, or a
+  failed lookup, as the provider being down.
 
 See also the [threat model](threat-model.md#human-verification-2249).
