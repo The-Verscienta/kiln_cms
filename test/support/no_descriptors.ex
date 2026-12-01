@@ -84,6 +84,12 @@ defmodule KilnCMS.Test.NoDescriptors do
 
   @doc false
   def prepare(challenge, endpoint) do
+    # This VM looks for each module it loads in one directory after another, of
+    # which there are over 200. With their listings kept, it asks the file
+    # system for each listing once, not for each module in each directory,
+    # which can take over a minute on a busy machine.
+    true = :code.set_path(:code.get_path(), :cache)
+
     {:ok, _started} =
       Application.ensure_all_started(
         [:logger, :telemetry, :plug_crypto, :postgrex, :ecto_sql] ++ [:ssl, :req]
