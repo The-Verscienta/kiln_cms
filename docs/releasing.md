@@ -1523,6 +1523,26 @@ for an operator's unless its status file recorded it. A marker that such a
 build made is still judged by its inode, device and contents after you roll
 forward.
 
+### Rolling back past form redirects
+
+From the release after v1.13.0 (#2264), a form can redirect visitors after
+they submit it. The `add_form_redirects` migration only adds
+`forms.redirect_url` and the `site_form_redirects` table.
+
+- **During a rolling deploy**, v1.13.0 nodes ignore redirects and show the
+  success message. Update every node before setting a redirect.
+- **After rolling back the app**, v1.13.0 still shows success messages. It
+  keeps the column and the list, so after you upgrade again, Kiln checks the
+  saved redirects before using them. Don't rely on visitors reaching a
+  redirect page while v1.13.0 is running.
+- **Don't roll back the migration if you want to keep these settings.** Its
+  `down` deletes every saved redirect and every site's list.
+- **Neither kind of rollback reopens an inactive form.**
+
+We didn't test the two releases running together. On a database with this
+migration, v1.13.0's 530 form and org-settings tests passed. See the
+[forms guide](forms.md#before-you-upgrade-or-roll-back-form-redirects).
+
 ### Rolling back past platform notices
 
 From the release after v1.13.0 (#2811, #3487), turning off a platform alert

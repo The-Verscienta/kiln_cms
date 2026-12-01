@@ -1,6 +1,10 @@
 import Config
 config :kiln_cms, Oban, testing: :manual
 
+# As in development: a form's redirect may use plain HTTP on this machine
+# (#2264). `RedirectSaveTest` covers it being off, as in production.
+config :kiln_cms, KilnCMS.Forms.Redirect, allow_local_http: true
+
 # No backup heartbeat process (#2218): it would beat and sweep the lock on a
 # timer against the sandbox. Tests drive `KilnCMS.Backups.Heartbeat.tick/1`.
 config :kiln_cms, KilnCMS.Backups, heartbeat?: false

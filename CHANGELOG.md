@@ -91,6 +91,9 @@ else.
 - **Human verification: before upgrading, check on every node that it can look up its provider, with `/app/bin/kiln_cms rpc 'IO.inspect(KilnCMS.Webhooks.SafeUrl.resolve_pinned("https://challenges.cloudflare.com"))'` (reCAPTCHA: `https://www.recaptcha.net`); if a node can't, sign-ins and registrations that need a check are now refused there, not let through, unless its outage window was already open, and forms are held (GHSA-245r-j33x-hw5v).**
   An IPv6 address with no usable IPv6 source address ends the same way (general OS behavior, not reproduced). Emergency: `KILN_CHALLENGE_DISABLED=1` and a restart turn human verification off. Outage windows are per node, so a rolling deploy can mix old and new behavior. No migration.
   ([GHSA-245r-j33x-hw5v](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-245r-j33x-hw5v) · [#3545](https://github.com/The-Verscienta/kiln_cms/pull/3545) · [long form](docs/changelog/unreleased.md#challenge-local-checks-upgrade))
+- **Forms: update every node before setting a redirect; v1.13.0 ignores it and shows the success message, both during a rolling deploy and after a rollback (part of #2264).**
+  The migration only adds things. Rolling back the app keeps the redirects and lists; rolling back the migration deletes both.
+  ([#3549](https://github.com/The-Verscienta/kiln_cms/pull/3549) · [long form](docs/changelog/unreleased.md#form-redirects-upgrade))
 
 ### Breaking
 
@@ -118,6 +121,9 @@ else.
 - **Forms: a field can be shown or hidden based on earlier answers, set under Conditional logic in the builder; a hidden field is never required and the server drops whatever was sent for it (#2262).**
   `GET /api/forms/:slug` gains `fields[].condition` and a JSON submission's answer an additive `discarded` list. Condition values are public. Expand-only migration.
   ([#3480](https://github.com/The-Verscienta/kiln_cms/pull/3480) · [long form](docs/changelog/unreleased.md#form-field-conditions))
+- **Forms: after a submission, a form can send visitors to a path, a full address on the site's main address, or a site its admins list (up to 16 exact origins); embeds show a Continue link (part of #2264).**
+  A successful JSON answer can include `redirect_url`, which neither client follows. Use the final address: Chromium 149 blocked a same-site redirect that led to another origin in a small copy of the form setup.
+  ([#3549](https://github.com/The-Verscienta/kiln_cms/pull/3549) · [long form](docs/changelog/unreleased.md#form-redirects))
 
 - **Backups: a platform admin can download a backup's local files (each dump, media part and checksum file) from History, one file per click, through a one-minute link bound to their session and recorded in the instance security log as `backup_downloaded` before any byte is sent (part of #2225).**
   Refused while `KILN_CONSOLE_HOST` is unset and there is more than one organization. Shares the `:export` limit of 10 a minute. No migration; rolling the pin back is safe.

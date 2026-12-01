@@ -148,6 +148,13 @@ invocation`, so every request failed as a `KilnNetworkError` unless a
   `retryAfter`. The route comes with kiln_cms#3167, so `site()` needs a
   server that includes it.
 
+- **`FormSubmitResult.redirect_url` (part of kiln_cms#2264).** If a form has
+  a redirect and it passes the server's checks, `submitForm()` returns it
+  here: a path or a full address. Otherwise, or with an older server, it's
+  missing. **The client never follows it.** A path belongs to the site
+  showing the form. Check a full address against your app's own list before
+  you follow it.
+
 - **`FormField.condition` (`FormCondition` / `FormRule` types) and
   `FormSubmitResult.discarded` (kiln_cms#2262).** Newer servers send each
   form field's show/hide rule, and list the fields whose values were dropped

@@ -604,13 +604,17 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 KilnCMS.CMS.OrgSettings`, so a new settings resource cannot forget it:
 `CMS.FeedSettings`, `FormSpamSettings`, `SiteAiProvider`, `SiteBotBudgets`, `SiteBranding`,
 `SiteCodeInjection`, `SiteCompliance`, `SiteEditorialSettings`,
-`SiteEmbedSettings`, `SiteLinkCheck`, `SiteLocaleSettings`, `SiteMailRelay`,
+`SiteEmbedSettings`, `SiteFormRedirects`, `SiteLinkCheck`, `SiteLocaleSettings`, `SiteMailRelay`,
 `SiteMeilisearch`, `SitePasswordPolicy`, `SiteRegistration`, `SiteSafetyFields`, `SiteSecurityAlerts`, `SiteSecurityLog`,
 `SiteSecurityTxt`, `SiteSessionPolicy`, `SiteStorage`, `SiteVapidKey` and
 `Federation.SiteFederation`. (`SiteSsoProvider` is the exception that records
 `sso_config_changed` instead, `SiteAdminAllowlist` the one that records
 `admin_allowlist_changed`, and `SiteSecondFactorPolicy` the one that records
 `second_factor_policy_changed`.)
+
+For `SiteFormRedirects` (#2264), the event records only that the
+`site_form_redirects` setting changed, not its list or the old value.
+Changing a form's own `redirect_url` is not an event.
 
 Only a person's write is an event. `RecordOrgSetting` skips a write with no
 user as its actor (the VAPID key generated on first use, a federation sync, a

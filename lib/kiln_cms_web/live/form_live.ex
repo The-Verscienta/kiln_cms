@@ -14,6 +14,7 @@ defmodule KilnCMSWeb.FormLive do
 
   alias KilnCMS.CMS
   alias KilnCMS.Forms.Duplicate
+  alias KilnCMSWeb.FormRedirectMessages
 
   @impl true
   def mount(_params, _session, socket) do
@@ -76,15 +77,7 @@ defmodule KilnCMSWeb.FormLive do
          )}
 
       {:error, error} ->
-        {:noreply,
-         put_flash(
-           socket,
-           :error,
-           ash_error_message(error,
-             forbidden: gettext("You don't have permission to duplicate forms."),
-             fallback: gettext("Couldn't duplicate that form.")
-           )
-         )}
+        {:noreply, put_flash(socket, :error, duplicate_error(socket, id, error))}
     end
   end
 
@@ -103,6 +96,25 @@ defmodule KilnCMSWeb.FormLive do
        |> put_flash(:info, gettext("Form deleted."))}
     else
       _ -> {:noreply, put_flash(socket, :error, gettext("Couldn't delete that form."))}
+    end
+  end
+
+  # A redirect that can't be copied (#2264) is named, like a field: its site
+  # may have been removed from the list since the original was saved.
+  defp duplicate_error(socket, id, error) do
+    case FormRedirectMessages.redirect_error(error) do
+      nil ->
+        ash_error_message(error,
+          forbidden: gettext("You don't have permission to duplicate forms."),
+          fallback: gettext("Couldn't duplicate that form.")
+        )
+
+      reason ->
+        gettext(
+          "Couldn't duplicate “%{form}”, so nothing was created. Its redirect can't be copied: %{reason}",
+          form: form_name(socket, id),
+          reason: reason
+        )
     end
   end
 

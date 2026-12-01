@@ -8,6 +8,8 @@ and review submissions in the same builder.
 ## Model
 
 - `Form` — name, public `slug`, description, `active` flag, success message,
+  optional `redirect_url` (#2264, see
+  [Send visitors to another page after they submit](#send-visitors-to-another-page-after-they-submit)),
   optional `notify_email`, optional submitter autoresponder (subject/body +
   on/off toggle — see Side effects below), and `challenge` (`:off`, the
   default, or `:always`), whether visitors must complete a human-verification
@@ -30,11 +32,14 @@ and review submissions in the same builder.
 - `SiteEmbedSettings` — one row per org, this org's default `frame-ancestors`
   allowlist for forms that set none of their own (below). Admin-only, never
   delivered — same shape as `FormSpamSettings`.
+- `SiteFormRedirects` — one row per org, the other sites its forms may
+  redirect to (#2264). Admin-only; the list itself is never delivered.
 
-Both are edited on **`/editor/forms/settings`** (`KilnCMSWeb.FormSettingsLive`,
-#1232), linked from the Forms page. They used to be reachable only through the
-generic Ash Admin resource UI, which `config/prod.exs` compiles out — so on a
-production deployment neither had any in-product UI at all.
+All three are edited on **`/editor/forms/settings`**
+(`KilnCMSWeb.FormSettingsLive`, #1232), linked from the Forms page. The first
+two used to be reachable only through the generic Ash Admin resource UI, which
+`config/prod.exs` compiles out — so on a production deployment neither had any
+in-product UI at all.
 
 ## Field types
 
@@ -107,7 +112,9 @@ The `:form` content block references a form by slug:
   visually-hidden honeypot) POSTing to `/forms/<slug>`; a successful
   submission shows the form's success message on a thank-you page in the
   site's layout (header, footer, branding), for the same site and in the same
-  language as the form. A submission to a form that is unknown or no longer
+  language as the form. A form with a redirect sends the visitor on instead
+  ([Send visitors to another page after they submit](#send-visitors-to-another-page-after-they-submit)).
+  A submission to a form that is unknown or no longer
   active gets a 404 in the same layout. An inactive form renders
   nothing (a form or field edit drops the site's cached pages on every node
   at once, and a page that renders a form carries the form in its `ETag`, so
@@ -659,6 +666,291 @@ for a change elsewhere that a condition stops:
 | its condition already names this field | A rename would give the field the machine name its own condition tests. |
 | has a condition: remove it before moving the field to another form | Moving a field to another form (changing its `form_id`, which the builder does not offer) while it has a condition, which names fields of the form it is leaving. |
 
+## Send visitors to another page after they submit
+
+After a successful submission, a form can send the visitor to a page on your
+site or on another site your admins allow, such as a booking page (#2264).
+Without a redirect, visitors see the success message. The reasons for this
+design are in
+[ADR 0100](decisions/0100-a-form-leaves-its-site-through-a-200-page-with-refresh-and-only-for-exact-origins-its-admins-list.md).
+
+You need the **admin** role on the site. Before you set the first redirect,
+read [Before you upgrade or roll back form redirects](#before-you-upgrade-or-roll-back-form-redirects).
+
+1. **Choose the final address.** For a page on your site, use a path such as
+   `/thanks`. Open the page first and check that it doesn't
+   [redirect to another host or port](#avoid-addresses-that-redirect-elsewhere).
+   If it does, use the final address in full, such as
+   `https://booking.example/thanks`.
+2. **If it's a full address, allow its site.** Skip this step for a path, or
+   for an address on this site's main address. Otherwise, open **Forms**
+   (`/editor/forms`) and click **Form settings**. Under **Where forms may
+   redirect**, add its site to **Other sites forms may redirect to**, one site
+   per line. For the address above, that's `https://booking.example`. Click
+   **Save**. You should see **Redirect sites saved.**
+3. Go back to **Forms**, click the form's name, and open its
+   **Confirmations** tab.
+4. Enter the path or full address in **Redirect after submission
+   (optional)**. Keep a **Success message** too, because embeds and forms
+   whose redirect can't be used show it. Click **Save**. You should see
+   **Saved.** If the redirect leaves this site, a note under the field says
+   *This redirect leaves this site. The other site decides what visitors see
+   there, and can send them somewhere else.*
+5. **Test it.** Click **Preview** and submit a test entry. Check that you
+   reach the right page, then find the entry in the form's **Entries** tab.
+   If visitors use several addresses or languages, or an embedded form, test
+   those too.
+
+To stop redirecting, clear the field and click **Save**.
+
+### Paths and full addresses
+
+| You enter | Where the visitor goes | Needs listing? |
+| --- | --- | --- |
+| A path, such as `/thanks?from=form#next` | That path on the host the visitor is using. In an embed, the **Continue** link uses this site's main address instead. | No |
+| A full address on this site's main address | That exact host and port, even if the visitor is using another of this site's addresses. | No |
+| A full address anywhere else, including this site's other addresses | That exact host and port. | Yes |
+
+The help under the field shows the site's **main address**: its custom
+domain if it has one. Otherwise, the default site uses `PUBLIC_BASE_URL`, and
+any other site uses its slug under the base host. A custom domain or slug
+address has the same scheme and port as `PUBLIC_BASE_URL`.
+
+- **Paths are kept as you type them**, apart from spaces around them. Kiln
+  adds no language, answers or anything else. Without a language prefix,
+  published pages open in the site's default language, not the visitor's
+  saved one. A path can use the saved language if its page does, such as
+  `/membership`. For a particular language, include its prefix, such as
+  `/fr/merci`.
+- **Full addresses stay full addresses.** Kiln makes the scheme and host
+  lowercase and leaves out the scheme's usual port (443 for HTTPS). The rest
+  stays the same. On Kiln's own page, an address on the site's main address
+  becomes a redirect to its path if it has the host and port the visitor is
+  using. Otherwise the visitor gets the **Continue** page described below.
+- **If the site's main address changes**, including its scheme or port, full
+  redirects to the old one stop being used unless you list it.
+- **A form can't redirect to its own submission address**: `/forms/<slug>`
+  or `/api/forms/<slug>`, with or without a language prefix. Kiln checks
+  paths and full addresses on the site's main address. It treats an address
+  on a listed host as another site, even if that host is also yours, so
+  don't enter the form's own address there either.
+
+### What a redirect can contain
+
+Kiln refuses anything it can't read in one clear way:
+
+- **Start:** a path starts with one `/`. A full address starts with
+  `https://`. `thanks`, `//example.com`, `#thanks`, `mailto:` and other
+  schemes are refused.
+- **Length:** up to 2,048 bytes.
+- **Characters:** letters, digits and common URL symbols, all ASCII. No
+  spaces, control characters, quotes, backslashes or angle brackets. Encode
+  spaces and accented letters, for example `/Thank%20you`.
+- **Percent encoding:** every `%` must start a complete code, and the decoded
+  text must be valid UTF-8. An encoded slash (`%2F`), backslash (`%5C`) or
+  control character is refused everywhere, including queries and fragments.
+  **`?next=/page` works, but `?next=%2Fpage` doesn't.** Kiln decodes only
+  once, so `%252F` is allowed.
+- **Path:** no `.` or `..` segments, plain or encoded. A path on this site,
+  including one in a full address on its main address, can't contain `//`
+  either. Plain slashes are fine in a query or fragment.
+- **Host:** no username, password or `@`, no dot at the end, and no empty
+  labels or underscores. Write an international name in ASCII (Punycode),
+  such as `xn--exmple-cua.com`. Write an IPv4 address the usual way, such as
+  `192.0.2.10`. Other spellings, such as `127.1`, are refused. Kiln's
+  handling of international names hasn't been compared with real browsers.
+- **Port:** leave it out for the usual port, or use 1 to 65535 with no zeros
+  at the start. An empty port (`https://example.com:/`) is refused. Any port
+  other than the scheme's usual one makes a different site.
+
+Plain HTTP works only in development, test and e2e builds, and only for
+hosts on the same machine: `localhost`, `127.0.0.1` and `[::1]`. Of these, only
+`localhost` and `127.0.0.1` can be listed. Production builds never allow it,
+and no environment variable changes that. A production site whose main
+address uses plain HTTP can still redirect to paths.
+
+### Choose which other sites are allowed
+
+**Other sites forms may redirect to** holds up to 16 **exact origins**, each
+up to 253 characters: the scheme, host and, if it isn't the usual one, port.
+Don't add anything after that, not even a `/`.
+
+| Entry | Allows |
+| --- | --- |
+| `https://example.com` | `https://example.com` and any page there, but not `https://www.example.com` or port 8443 |
+| `https://www.example.com` | `https://www.example.com` only |
+| `https://example.com:8443` | `https://example.com` on port 8443 only |
+| `https://example.com:443` | The same as `https://example.com`, which is how Kiln saves it |
+| `https://*.example.com`, `https://example.com/thanks`, `http://example.com` | Nothing. Kiln refuses the list. |
+
+IPv6 addresses can't be listed, and neither can the same origin twice, even
+in two spellings. An empty list means **this site only**. Each site has its
+own list, which its admins manage. No environment variable or operator
+setting adds to it, replaces it or limits it.
+
+List only sites you trust. **Kiln can't control what a listed site does**,
+including its own redirects.
+
+When you remove a site, its redirects stop from Kiln's next check. Kiln can't
+change a page a visitor already has, including its **Continue** link or its
+automatic move. You can still change a form's other settings without changing
+its redirect. Kiln uses the redirect again if you list its site again.
+
+### What visitors see
+
+Kiln saves the entry first, then reads the form's redirect again and checks
+it. A full address anywhere but the site's main address also means reading
+the list again. Nothing the visitor enters can choose or change the redirect.
+Spam and held entries get the same kind of response, and so does a submission
+caught by the honeypot, although Kiln doesn't save that one.
+
+| Form | After a successful submission |
+| --- | --- |
+| **Kiln's own page, going to a path** (or a full address on the main address, if its host and port are where the visitor sent the form) | A `303` to the path, with `Cache-Control: no-store`. |
+| **Kiln's own page, going to any other allowed address** | A page with the success message, a **Continue** link and the exact address. It moves on by itself with `Refresh: 0; url=…`, without JavaScript. It says *another site*, or *another page* for a full address on this site's main address. A screen reader may not have time to read it. |
+| **Embed** | The success message, a **Continue** link that opens in the top window, and the address as text. **Embeds never move by themselves.** A sandboxed frame can block the link, so visitors can copy the address instead. |
+| **JSON** | `redirect_url`, only if the check passes. See [Where to send the visitor next](api.md#where-to-send-the-visitor-next). |
+
+Kiln uses the same **Continue** page in every browser. It doesn't change
+`form-action 'self'` in the pages' security policy. An embed leaves out a
+path's link and address if Kiln can't work out this site's address.
+
+Kiln adds no answers or entry ID to the address, and sends no referrer for
+the `303`, the automatic move or **Continue**. The other site can still see
+what a site normally sees on a visit, such as the visitor's IP address, and
+the whole address you entered except its `#` part. A script there can read
+the `#` part too. Don't put anything private in the address.
+
+**If a redirect check fails after the entry is saved, the entry stays
+saved.** The visitor sees the normal success message, and Kiln logs a
+warning. The warning has the form ID and a reason, but no answers or URL:
+
+```text
+form 5f0e2a7c-3b1d-4c8e-9a61-2d7b8e4f1c90: its redirect was not used after a submission (:origin_not_allowed); the success message was shown instead
+```
+
+| Reason in the log | Meaning |
+| --- | --- |
+| `:origin_not_allowed` | The address isn't on this site's main address, and its site isn't listed. |
+| `:origins_unavailable` | The list couldn't be read. |
+| `:form_unavailable` | The form couldn't be read again, perhaps because it was deleted. |
+| `:own_form` | It's now the form's own submission address, perhaps because the form's slug changed. |
+| `:invalid`, `:https_required`, `:not_normalized` | The saved value isn't safe, isn't HTTPS, or isn't in the form Kiln saves. |
+| An error's name, `:exit` or `:throw` | Something else failed during the check. |
+
+This covers only the redirect check. An error elsewhere in the request can
+still give the visitor an error page.
+
+### Avoid addresses that redirect elsewhere
+
+Don't use a path, or a full address on this site, that then redirects to a
+different host or port. That includes going from `example.com` to
+`www.example.com`. **Enter the final address in full instead**, and list its
+site unless it's this site's main address.
+
+We tested this with a small copy of Kiln's form setup, not Kiln's real pages.
+**Chromium 149** blocked the last step because of `form-action 'self'`. The
+entry was saved, but the visitor stayed on the form and might send it again.
+**WebKit 26.5** followed the redirect. **Firefox wasn't tested.**
+
+### What the Back button does
+
+We tested Kiln's real pages in headless Chromium 149.0.7827.55, WebKit 26.5
+and Firefox 151 (on Linux), with JavaScript off, over local HTTP:
+
+- **After an automatic redirect**, Back went to the form, and no second entry
+  was saved.
+- **If the automatic move fails and the visitor uses Continue**, the first
+  Back can go to the other site once more. The second Back shows the form.
+  The test made the automatic move fail by having the other site answer with
+  a `204`. The success page for a form without a redirect doesn't send
+  visitors away again. This one extra trip is an accepted tradeoff.
+- **In WebKit, going Back after leaving the success page stored a second
+  entry.** This happened after **Continue**, both on Kiln's own page and in an
+  embed. It also happened on the success page of a form without a redirect.
+  Playwright, the tool we used, may skip a confirmation that Safari shows, so
+  Safari may behave differently.
+
+**Don't count on a form being sent only once.** A redirect doesn't prevent
+duplicate entries.
+
+In Chromium and Firefox, Back stored no second entry in these tests. We
+haven't tested real Safari, HTTPS, custom domains, a slow destination or Firefox on macOS.
+
+### When a saved redirect isn't being used
+
+When you open the form in the builder or save any of its settings, Kiln
+checks the saved redirect. If Kiln couldn't use it, the **Confirmations** tab
+says *The saved redirect isn't being used, so visitors see the success
+message. Check that its site is this site's main address or is listed in Form
+settings, or enter a different redirect.*
+
+**This note can go out of date while the page stays open.** Reload the page
+after changing the list or the site's address.
+
+1. Check for an old full address or a site that was removed from the list.
+   Enter the new address, or list the site again if you still trust it.
+2. Check that the redirect isn't the form's own address. This can happen if
+   the form's slug changes.
+3. If both are fine, the list may be unreadable. Open **Form settings** to
+   check. If the list couldn't be read, reload the page. If it still can't be
+   read, ask your operator to check the server log.
+4. Submit a test entry to check the fix.
+
+### Redirect errors you can see
+
+When Kiln refuses a redirect, it saves nothing on the **Confirmations** tab
+and keeps what you typed. The same is true of the list in **Form settings**.
+
+| Message | What to do |
+| --- | --- |
+| Enter a path on this site that starts with one / (like /thanks), or a full address that starts with https://. … | Check the redirect against [What a redirect can contain](#what-a-redirect-can-contain). Encoded slashes are a common cause. |
+| A full address must start with https://. | Use the page's HTTPS address. |
+| A form can't redirect to its own address. Choose another page. | Choose a page that isn't the form's submission address. |
+| That address isn't on this site, and its site isn't on the list in Form settings. … | List the exact site in **Form settings**, or use a path. This site's other addresses need listing too. |
+| The list of allowed redirect sites couldn't be read, so this address couldn't be checked. Nothing was saved. Try again. | Try again. Paths and addresses on this site's main address don't need the list. |
+| “…” isn't an exact site address. … | In **Form settings**, remove any path, trailing `/`, query, login details or wildcard. Use HTTPS, and check the host and port. |
+| “…” is on the list more than once. | Remove the duplicate. It may be spelled differently, such as with port 443. |
+| This list couldn't be read, so it can't be changed right now. Reload the page to try again. Redirects to other sites are off until it can be read. | Reload **Form settings**. Kiln hides the list so that you can't replace it with an empty one by mistake. |
+
+A list with more than 16 entries, or an entry over 253 characters, is
+refused with an error showing the limit.
+
+### Who can change redirects
+
+Only site admins can change a form's redirect or manage their site's list.
+Kiln's `:forms` system actor can read the list but not change it. The list
+(`SiteFormRedirects`) isn't available through JSON:API or GraphQL.
+
+When a person changes the list, the [security log](security-events.md)
+records that the `site_form_redirects` setting changed, but **not the list
+itself or its old value**. Changing a form's own `redirect_url` isn't
+recorded there.
+
+### Before you upgrade or roll back form redirects
+
+The `add_form_redirects` migration only adds things: the nullable
+`forms.redirect_url` column and the `site_form_redirects` table. Existing
+forms don't change until you give them a redirect.
+
+- **Update every node before you set a redirect.** v1.13.0 ignores redirects
+  and shows the success message, so during a rolling deploy, what a visitor
+  sees depends on the node that handles their submission.
+- **You can roll back the app** without rolling back the migration. This
+  keeps the column and the list. v1.13.0 shows success messages, so don't
+  rely on visitors reaching a redirect page while it's running. After you
+  upgrade again, Kiln checks the saved redirects before using them.
+- **Rolling back the migration deletes every saved redirect and every site's
+  list.** Its `down` drops both the column and the table.
+- **Neither kind of rollback reopens an inactive form.** Redirects don't
+  control whether a form accepts entries.
+
+We didn't test the two releases running together. On a database with this
+migration, v1.13.0's 530 form and org-settings tests passed.
+
+We also haven't tested the new admin controls with a keyboard or on narrow
+screens. Native speakers haven't reviewed the Spanish and French text.
+
 ## Duplicate a form
 
 A duplicate copies a form's settings and fields into a new, inactive form, so
@@ -711,6 +1003,12 @@ What the message can say besides:
   allowed CSP source. …*, is about one of the original's settings, here an
   embedding origin on its **Embed** tab. No copy exists either: fix the
   setting in the original and duplicate again.
+- *Couldn't duplicate “Contact”, so nothing was created. Its redirect can't
+  be copied: …* (with the form's name and the reason). Kiln checks the
+  redirect again for the copy. Its site may have been removed from the list,
+  the list may be unreadable, or it may be the copy's own address. Fix the
+  original's redirect or the list, or try again if the list couldn't be read
+  ([Redirect errors you can see](#redirect-errors-you-can-see)).
 - *The copy's autoresponder stays off: its template names a field the copy
   doesn't have ([field:gone]).* (with the unknown tokens). The original's
   autoresponder is on, but its **Confirmations** subject or body names a
@@ -747,8 +1045,10 @@ You need the **admin** role: the Forms pages are admin-only.
 5. Copy the address and share it. A visitor who submits the form sees a
    thank-you page inside the site's header and footer: the heading **Thank
    you**, the form's success message (or *Thanks — we got your message.*
-   when it has none) and a **Back** link to the page they came from. A
-   submission with mistakes comes back to the form page with each error
+   when it has none) and a **Back** link to the page they came from. If the
+   form has a redirect Kiln can use, they go there instead
+   ([Send visitors to another page after they submit](#send-visitors-to-another-page-after-they-submit)).
+   A submission with mistakes comes back to the form page with each error
    shown against its field.
 
 The address follows the form's **Slug** (General tab). Change the slug and
