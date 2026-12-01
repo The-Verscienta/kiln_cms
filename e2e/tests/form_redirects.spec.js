@@ -44,6 +44,7 @@ const SECRET = "secret-answer";
 // won't touch a page whose navigation is pending.)
 async function startOtherSite() {
   const seen = [];
+  const parents = [];
   let staying = 0;
 
   const server = http.createServer((req, res) => {
@@ -63,15 +64,10 @@ async function startOtherSite() {
       return html("<h1>Other site</h1>");
     }
 
-    if (url.pathname === "/parent") {
-      const sandbox = url.searchParams.get("sandbox");
-      const attribute = sandbox === null ? "" : ` sandbox="${sandbox}"`;
-      const src = `${KILN}/forms/${url.searchParams.get("form")}/embed`;
-      return html(
-        `<h1>Parent</h1><a id="leave" href="/thanks">Leave</a>` +
-          `<iframe title="Form" width="600" height="500"${attribute} src="${src}"></iframe>`,
-      );
-    }
+    // Only pages the tests made, found by number: nothing in the request goes
+    // into the HTML.
+    const parent = parents.find((page) => page.path === url.pathname);
+    if (parent) return html(parent.body);
 
     res.writeHead(404);
     res.end();
@@ -84,6 +80,17 @@ async function startOtherSite() {
   return {
     origin,
     seen,
+    // Make a page that frames the form with this slug, and return its address.
+    frame: (slug, sandbox = "") => {
+      const path = `/parent/${parents.length + 1}`;
+      parents.push({
+        path,
+        body:
+          `<h1>Parent</h1><a id="leave" href="/thanks">Leave</a>` +
+          `<iframe title="Form" width="600" height="500" ${sandbox} src="${KILN}/forms/${slug}/embed"></iframe>`,
+      });
+      return origin + path;
+    },
     stay: (count) => {
       staying = count;
     },
@@ -350,7 +357,7 @@ test.describe("form redirects (#2264)", () => {
       embed: other.origin,
     });
     const { context, visitor, violations } = await newVisitor(browser);
-    const parent = `${other.origin}/parent?form=${form.slug}`;
+    const parent = other.frame(form.slug);
 
     await visitor.goto(parent);
     const frame = visitor.frameLocator("iframe");
@@ -387,7 +394,7 @@ test.describe("form redirects (#2264)", () => {
     });
     const { context, visitor } = await newVisitor(browser);
     // May send forms, but not move its parent.
-    const parent = `${other.origin}/parent?form=${form.slug}&sandbox=allow-forms+allow-same-origin`;
+    const parent = other.frame(form.slug, 'sandbox="allow-forms allow-same-origin"');
 
     await visitor.goto(parent);
     const frame = visitor.frameLocator("iframe");
@@ -487,7 +494,7 @@ test.describe("form redirects (#2264)", () => {
     const measure = async (label, redirect, leave) => {
       const form = await newForm(page, { redirect, embed: other.origin });
       const { context, visitor } = await newVisitor(browser);
-      const parent = `${other.origin}/parent?form=${form.slug}`;
+      const parent = other.frame(form.slug);
       await visitor.goto(parent);
       const frame = visitor.frameLocator("iframe");
       await send(frame);
