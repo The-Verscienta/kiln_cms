@@ -108,7 +108,7 @@ carries the reasoning.
   - **Rolling back the migration deletes every saved redirect and every site's list**, because its `down` drops both the column and the table. Neither kind of rollback reopens an inactive form.
   - **What was tested.** We didn't test the two releases running together. On a database with this migration, v1.13.0's 530 form and org-settings tests passed.
   - See [Before you upgrade or roll back form redirects](../forms.md#before-you-upgrade-or-roll-back-form-redirects) and [Rolling back past form redirects](../releasing.md#rolling-back-past-form-redirects).
-  (#PR2264A)
+  ([#3549](https://github.com/The-Verscienta/kiln_cms/pull/3549))
 
 ## Breaking
 
@@ -194,7 +194,7 @@ carries the reasoning.
   - **Copying a form** copies its redirect after checking it again. If the check fails, nothing is copied, and the message says why.
   - **Not checked.** Native speakers haven't reviewed the Spanish and French text. We haven't tested the new admin controls with a keyboard or on narrow screens.
   - **Upgrade.** See the [upgrade note](#form-redirects-upgrade).
-  (#PR2264A)
+  ([#3549](https://github.com/The-Verscienta/kiln_cms/pull/3549))
 
 <a id="backup-log-viewer"></a>
 

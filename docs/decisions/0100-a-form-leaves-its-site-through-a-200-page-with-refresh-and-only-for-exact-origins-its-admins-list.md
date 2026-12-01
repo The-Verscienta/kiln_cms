@@ -4,7 +4,7 @@
 - **References** — Part of
   [#2264](https://github.com/The-Verscienta/kiln_cms/issues/2264) (owner
   decisions of 2026-12-01 on the site list, the Back button and redirect
-  chains); `KilnCMS.Forms.Redirect`, `KilnCMS.CMS.SiteFormRedirects`,
+  chains); [#3549](https://github.com/The-Verscienta/kiln_cms/pull/3549); `KilnCMS.Forms.Redirect`, `KilnCMS.CMS.SiteFormRedirects`,
   `KilnCMS.CMS.Changes.NormalizeFormRedirect`, `KilnCMSWeb.FormController`,
   `KilnCMSWeb.FormHTML.continue/1`.
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md),

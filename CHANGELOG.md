@@ -93,7 +93,7 @@ else.
   ([GHSA-245r-j33x-hw5v](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-245r-j33x-hw5v) · [#3545](https://github.com/The-Verscienta/kiln_cms/pull/3545) · [long form](docs/changelog/unreleased.md#challenge-local-checks-upgrade))
 - **Forms: update every node before setting a redirect; v1.13.0 ignores it and shows the success message, both during a rolling deploy and after a rollback (part of #2264).**
   The migration only adds things. Rolling back the app keeps the redirects and lists; rolling back the migration deletes both.
-  ([long form](docs/changelog/unreleased.md#form-redirects-upgrade))
+  ([#3549](https://github.com/The-Verscienta/kiln_cms/pull/3549) · [long form](docs/changelog/unreleased.md#form-redirects-upgrade))
 
 ### Breaking
 
@@ -123,7 +123,7 @@ else.
   ([#3480](https://github.com/The-Verscienta/kiln_cms/pull/3480) · [long form](docs/changelog/unreleased.md#form-field-conditions))
 - **Forms: after a submission, a form can send visitors to a path, a full address on the site's main address, or a site its admins list (up to 16 exact origins); embeds show a Continue link (part of #2264).**
   A successful JSON answer can include `redirect_url`, which neither client follows. Use the final address: Chromium 149 blocked a same-site redirect that led to another origin in a small copy of the form setup.
-  ([long form](docs/changelog/unreleased.md#form-redirects))
+  ([#3549](https://github.com/The-Verscienta/kiln_cms/pull/3549) · [long form](docs/changelog/unreleased.md#form-redirects))
 
 - **Backups: a platform admin can download a backup's local files (each dump, media part and checksum file) from History, one file per click, through a one-minute link bound to their session and recorded in the instance security log as `backup_downloaded` before any byte is sent (part of #2225).**
   Refused while `KILN_CONSOLE_HOST` is unset and there is more than one organization. Shares the `:export` limit of 10 a minute. No migration; rolling the pin back is safe.
