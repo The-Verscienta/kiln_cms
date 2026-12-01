@@ -148,6 +148,33 @@ defmodule KilnCMSWeb.FormRedirectLiveTest do
       assert CMS.get_form!(form.id, opts).success_message == "After"
     end
 
+    test "a refused value stays when another tab is saved", %{conn: conn, opts: opts} do
+      form = form!(%{success_message: "Before"}, opts)
+      lv = confirmations(conn, form)
+      save(lv, %{redirect_url: "https://unlisted.example/x", success_message: "After"})
+
+      tab = fn name ->
+        lv
+        |> element(~s(#form-builder-tabs button[phx-value-tab="#{name}"]))
+        |> render_click()
+      end
+
+      tab.("general")
+
+      assert lv
+             |> form("form[phx-submit=save_form]", form: %{name: "Renamed"})
+             |> render_submit() =~ "Saved."
+
+      tab.("confirmations")
+      assert has_element?(lv, ~s(#cf-redirect[value="https://unlisted.example/x"]))
+      assert has_element?(lv, ~s(#cf-success[value="After"]))
+      assert has_element?(lv, "#cf-redirect-error")
+
+      stored = CMS.get_form!(form.id, opts)
+      assert {stored.name, stored.success_message} == {"Renamed", "Before"}
+      assert stored.redirect_url == nil
+    end
+
     test "the other tabs leave the redirect alone, and it leaves them alone", %{
       conn: conn,
       opts: opts

@@ -215,12 +215,48 @@ async function back(visitor, entries) {
   return { url: visitor.url(), error, entries: await entries() };
 }
 
+// What a page or a frame shows. The form and its thank-you page share a URL, so
+// the URL alone can't tell them apart. An error page shows neither.
+async function shows(root) {
+  if (await root.locator("form.kiln-form").isVisible()) return "form";
+  if (await root.getByText("Merci!").isVisible()) return "thanks";
+  return "neither";
+}
+
+// Press Back `times` times, from a visit with one entry stored. Each result
+// also has what `root` shows after that press, and the entries that press added.
+async function pressBack({ times, visitor, root, form, report }) {
+  const results = [];
+  let before = 1;
+  for (let press = 1; press <= times; press++) {
+    const result = await back(visitor, form.entries);
+    const full = { ...result, shown: await shows(root), added: result.entries - before };
+    before = result.entries;
+    report(`Back ${press}`, full);
+    results.push(full);
+  }
+  return results;
+}
+
+// Press by press: no more entries than today's page added, and no error unless
+// today's page has one at the same press. Totals alone would miss a page that
+// sends the form on a later press than today's does.
+function expectNoWorse(now, today) {
+  now.forEach((result, index) => {
+    const press = `Back ${index + 1}`;
+    expect.soft(result.added, `entries added by ${press}`).toBeLessThanOrEqual(today[index].added);
+    expect.soft(result.entries, `entries after ${press}`).toBeLessThanOrEqual(today[index].entries);
+    if (!today[index].error) expect.soft(result.error, `error from ${press}`).toBeNull();
+  });
+}
+
 // Keep a measurement with the test's results, and print it.
 function record(testInfo, browser, label, result) {
   const where = result.url.replace(/127\.0\.0\.1:\d+/, "OTHER").replace(KILN, "KILN");
   const text =
     `${browser.browserType().name()} ${browser.version()} | ${label} | ` +
     `entries=${result.entries} | back=${where.replace(/e2e-redirect-[\d-]+/, "FORM")}` +
+    (result.shown ? ` | shows=${result.shown}` : "") +
     (result.error ? ` | error=${result.error}` : "");
   testInfo.annotations.push({ type: "back", description: text });
   console.log(`[back] ${text}`);
@@ -300,6 +336,7 @@ test.describe("form redirects (#2264)", () => {
     const result = await back(visitor, form.entries);
     record(testInfo, browser, "on-site, other site, automatic", result);
     expect(result).toEqual({ url: `${KILN}/forms/${form.slug}`, error: null, entries: 1 });
+    await expect(visitor.locator("form.kiln-form")).toBeVisible();
     expect(violations).toEqual([]);
     await context.close();
   });
@@ -381,18 +418,14 @@ test.describe("form redirects (#2264)", () => {
     page,
     browser,
   }, testInfo) => {
-    const presses = async (label, visitor, form) => {
-      const results = [];
-      for (let press = 1; press <= 3; press++) {
-        const result = await back(visitor, form.entries);
-        record(testInfo, browser, `${label}, Back ${press}`, result);
-        // The form and its thank-you page share a URL, so the URL alone can't
-        // say which of them Back reached.
-        const onForm = await visitor.locator("form.kiln-form").isVisible();
-        results.push({ ...result, onForm });
-      }
-      return results;
-    };
+    const presses = (label, visitor, form) =>
+      pressBack({
+        times: 3,
+        visitor,
+        root: visitor,
+        form,
+        report: (press, result) => record(testInfo, browser, `${label}, ${press}`, result),
+      });
 
     // Today's page, for a form with no redirect, left for the other site.
     const plain = await newForm(page);
@@ -431,13 +464,19 @@ test.describe("form redirects (#2264)", () => {
     const away = (result) => result.url.startsWith(other.origin);
     expect(today.filter(away)).toEqual([]);
 
-    now.forEach((result, index) => {
-      expect.soft(result.entries, `entries after Back ${index + 1}`).toBeLessThanOrEqual(
-        today[index].entries,
-      );
-    });
-    expect.soft(now[1].url, "where the second Back leads").toBe(`${KILN}/forms/${form.slug}`);
-    expect.soft(now[1].onForm, "the second Back shows the form").toBe(true);
+    expectNoWorse(now, today);
+
+    // The first Back: the accepted trip, or this form or its thank-you page.
+    // Not an error page, a blank one or anywhere else.
+    const formUrl = `${KILN}/forms/${form.slug}`;
+    if (away(now[0])) {
+      expect.soft(now[0].url, "where the first Back leads").toBe(`${other.origin}/thanks`);
+    } else {
+      expect.soft(now[0].url, "where the first Back leads").toBe(formUrl);
+      expect.soft(["form", "thanks"], "what the first Back shows").toContain(now[0].shown);
+    }
+    expect.soft(now[1].url, "where the second Back leads").toBe(formUrl);
+    expect.soft(now[1].shown, "what the second Back shows").toBe("form");
     expect.soft(now.slice(1).filter(away), "trips away after the first Back").toEqual([]);
   });
 
@@ -445,32 +484,45 @@ test.describe("form redirects (#2264)", () => {
     page,
     browser,
   }, testInfo) => {
-    const measure = async (redirect, leave) => {
+    const measure = async (label, redirect, leave) => {
       const form = await newForm(page, { redirect, embed: other.origin });
       const { context, visitor } = await newVisitor(browser);
-      await visitor.goto(`${other.origin}/parent?form=${form.slug}`);
+      const parent = `${other.origin}/parent?form=${form.slug}`;
+      await visitor.goto(parent);
       const frame = visitor.frameLocator("iframe");
       await send(frame);
       await expect(frame.getByText("Merci!")).toBeVisible();
       await follow(leave(visitor, frame));
       await expect(visitor).toHaveURL(`${other.origin}/thanks`);
       expect(await form.entries()).toBe(1);
-      const result = await back(visitor, form.entries);
+      const results = await pressBack({
+        times: 2,
+        visitor,
+        root: frame,
+        form,
+        report: (press, result) => record(testInfo, browser, `${label}, ${press}`, result),
+      });
       await context.close();
-      return result;
+      // Each form has its own parent page, so compare which page it is, not
+      // its address.
+      return results.map((r) => ({ ...r, place: r.url === parent ? "parent" : r.url }));
     };
 
     // Today's embed has no link, so someone leaves it by one on the page
     // around it.
-    const today = await measure(undefined, (visitor) => visitor.locator("#leave"));
-    record(testInfo, browser, "embed, today's page, the parent's link", today);
-
-    const now = await measure(`${other.origin}/thanks`, (_visitor, frame) =>
-      frame.getByRole("link", { name: "Continue" }),
+    const today = await measure("embed, today's page, the parent's link", undefined, (visitor) =>
+      visitor.locator("#leave"),
     );
-    record(testInfo, browser, "embed, other site, Continue link", now);
+    const now = await measure(
+      "embed, other site, Continue link",
+      `${other.origin}/thanks`,
+      (_visitor, frame) => frame.getByRole("link", { name: "Continue" }),
+    );
 
-    expect(now.entries).toBeLessThanOrEqual(today.entries);
-    expect(now.error).toBeNull();
+    expectNoWorse(now, today);
+    // Every press ends where today's does, with the same thing in the frame.
+    const seen = (results) => results.map(({ place, shown }) => ({ place, shown }));
+    expect.soft(today[0].place, "where today's first Back leads").toBe("parent");
+    expect.soft(seen(now)).toEqual(seen(today));
   });
 });

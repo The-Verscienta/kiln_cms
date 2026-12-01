@@ -263,7 +263,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
        socket
        |> assign(:form, form)
        |> assign(:embed_origins_draft, nil)
-       |> clear_confirmations_draft()
+       |> drop_saved_confirmations_draft(params)
        |> assign_embed_policy(form)
        |> assign(:page_title, form.name)
        |> put_flash(:info, gettext("Saved."))}
@@ -417,6 +417,12 @@ defmodule KilnCMSWeb.FormBuilderLive do
   end
 
   defp keep_confirmations_draft(socket, _params, _redirect_error), do: socket
+
+  # Another tab's save says nothing about what is still unsaved in this one.
+  defp drop_saved_confirmations_draft(socket, %{"redirect_url" => _saved}),
+    do: clear_confirmations_draft(socket)
+
+  defp drop_saved_confirmations_draft(socket, _params), do: socket
 
   defp clear_confirmations_draft(socket),
     do: socket |> assign(:confirmations_draft, %{}) |> assign(:redirect_error, nil)
@@ -1985,7 +1991,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 <p
                   :if={leaves_site?(@form)}
                   id="cf-redirect-away"
-                  class="mt-1 flex items-start gap-1 text-xs text-warning"
+                  class="mt-1 flex items-start gap-1 text-xs text-warning-ink"
                 >
                   <.icon name="hero-arrow-top-right-on-square" class="mt-px size-4 shrink-0" />
                   {gettext(

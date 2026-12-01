@@ -79,16 +79,54 @@ defmodule KilnCMS.Forms.RedirectSaveTest do
     error.vars[:reason]
   end
 
+  # How many times this process read an `Organization` during `fun`.
+  defp organization_reads(fun) do
+    id = {__MODULE__, make_ref()}
+    event = [:ash, :accounts, :read, :start]
+    :ok = :telemetry.attach(id, event, &__MODULE__.note_read/4, {self(), id})
+
+    try do
+      fun.()
+    after
+      :telemetry.detach(id)
+    end
+
+    count_reads(id, 0)
+  end
+
+  @doc false
+  def note_read(_event, _measurements, metadata, {pid, id}) do
+    if pid == self() and metadata.resource_short_name == :organization, do: send(pid, id)
+  end
+
+  defp count_reads(id, count) do
+    receive do
+      ^id -> count_reads(id, count + 1)
+    after
+      0 -> count
+    end
+  end
+
   describe "a path" do
     test "is saved as typed, trimmed, with no organization or list read", %{
       org: org,
-      admin: admin
+      admin: admin,
+      own: own
     } do
-      # The wrong organization and a refused list: neither is asked.
-      Forms.with_actor(nil, fn ->
-        assert {:ok, form} = create("  /thanks?x=1#y ", admin, org.id)
-        assert form.redirect_url == "/thanks?x=1#y"
-      end)
+      # With a raw id for a tenant, anything that needs the organization has
+      # to read it.
+      reads =
+        organization_reads(fn ->
+          # Any read of the list would be refused.
+          Forms.with_actor(nil, fn ->
+            assert {:ok, form} = create("  /thanks?x=1#y ", admin, org.id)
+            assert form.redirect_url == "/thanks?x=1#y"
+          end)
+        end)
+
+      # The same save with no redirect, and with one that does need it.
+      assert reads == organization_reads(fn -> assert {:ok, _} = create(nil, admin, org.id) end)
+      assert organization_reads(fn -> create(own <> "/thanks", admin, org.id) end) > reads
     end
 
     test "blank is no redirect", %{org: org, admin: admin} do
