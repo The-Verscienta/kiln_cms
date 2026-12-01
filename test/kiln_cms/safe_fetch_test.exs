@@ -683,6 +683,61 @@ defmodule KilnCMS.SafeFetchTest do
       assert {:no_socket, ^test} = List.last(events())
     end
 
+    test "once, while its pool is still running" do
+      error = %Req.TransportError{reason: :emfile}
+      slot = PinnedFetch.slot()
+      test = self()
+      PinnedFetch.enable!(["example.test"], fn _request -> error end)
+
+      on_event = fn event -> send(test, {:slot, {event, running?(slot)}}) end
+
+      assert SafeFetch.get(@url,
+               req_options: PinnedFetch.req_options(),
+               pool: [slots: fn -> [slot] end, on_event: on_event]
+             ) == request_failed(error)
+
+      assert [
+               {:resolving, false},
+               {{:resolved, _ms}, false},
+               {:no_socket, true}
+             ] = events()
+
+      refute running?(slot)
+    end
+
+    # The pool's own supervisor, and the process that holds its name.
+    defp running?(slot) do
+      pid = Process.whereis(slot)
+      supervisor = Process.whereis(Module.concat(slot, "Supervisor"))
+
+      is_pid(pid) and Process.alive?(pid) and is_pid(supervisor) and Process.alive?(supervisor)
+    end
+
+    # No private pool: one that a stub answers, and one that isn't pinned HTTPS.
+    test "once, on a request without a pool of its own" do
+      test = self()
+      pool = [slots: fn -> flunk("asked for a slot") end, on_event: &send(test, {:slot, &1})]
+
+      stub(fn conn -> Req.Test.transport_error(conn, :emfile) end)
+
+      assert SafeFetch.get(@url, opts(pool: pool)) ==
+               request_failed(%Req.TransportError{reason: :emfile})
+
+      assert [:resolving, {:resolved, _ms}, :no_socket] = events()
+      flush()
+
+      error = %Req.TransportError{reason: :enfile}
+      PinnedFetch.enable!(["example.test"], fn _request -> error end)
+
+      assert SafeFetch.get("http://example.test/",
+               req_options: PinnedFetch.req_options(),
+               pool: pool
+             ) == request_failed(error)
+
+      assert_received {:pinned_request, nil}
+      assert [:resolving, {:resolved, _ms}, :no_socket] = events()
+    end
+
     test "after a wait for a slot, and after a redirect" do
       error = %Req.TransportError{reason: :emfile}
       slot = PinnedFetch.slot()

@@ -115,7 +115,8 @@ defmodule KilnCMS.SafeFetch do
       slot at once reports neither.
     * `:no_socket` — the request failed because this node's operating system
       or VM had no descriptor, port, address or memory left for it. Read from
-      the error's own reason, and reported before the error is returned. Not
+      the error's own reason, and reported once, before the request's
+      connection pool is stopped and the error is returned. Not
       any failure the other end can cause, or a network that can't be reached.
   """
   @type pool_event ::
@@ -326,9 +327,7 @@ defmodule KilnCMS.SafeFetch do
         pinned_target(url, pinned_ip, opts) ++
         Keyword.get(opts, :req_options, [])
 
-    pool_options = Keyword.get(opts, :pool, [])
-
-    case request(options, pool_options) do
+    case request(options, Keyword.get(opts, :pool, [])) do
       {:ok, %{status: status, headers: headers, body: body}} when is_binary(body) ->
         {:ok, %{status: status, headers: headers, body: body}}
 
@@ -348,9 +347,21 @@ defmodule KilnCMS.SafeFetch do
         {:error, "unexpected response body: #{inspect(body, limit: 5)}"}
 
       {:error, reason} ->
-        if no_socket?(reason), do: pool_event(pool_options, :no_socket)
         {:error, "request failed: #{inspect(reason)}"}
     end
+  end
+
+  # Sends it and, once, reports a failure for want of a socket. At once, so
+  # before a private pool is stopped: that can take a while on a busy node, and
+  # a caller with a deadline can be stopped meanwhile.
+  defp send_request(options, pool_options) do
+    result = Req.request(Req.new(options))
+
+    with {:error, reason} <- result do
+      if no_socket?(reason), do: pool_event(pool_options, :no_socket)
+    end
+
+    result
   end
 
   # What this node's own operating system (or, for `:system_limit`, its VM)
@@ -381,7 +392,7 @@ defmodule KilnCMS.SafeFetch do
 
     if pinned_tls? and not Keyword.has_key?(options, :plug),
       do: request_on_private_pool(options, pool_options),
-      else: Req.request(Req.new(options))
+      else: send_request(options, pool_options)
   end
 
   @doc false
@@ -400,7 +411,7 @@ defmodule KilnCMS.SafeFetch do
         {:ok, name, pid, waited?} ->
           try do
             if waited?, do: pool_event(pool_options, :acquired)
-            Req.request(Req.new(Keyword.put(options, :finch, name: name)))
+            options |> Keyword.put(:finch, name: name) |> send_request(pool_options)
           after
             stop_pool(pid)
           end
