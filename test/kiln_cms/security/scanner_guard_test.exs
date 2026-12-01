@@ -190,6 +190,24 @@ defmodule KilnCMS.Security.ScannerGuardTest do
     resolver
   end
 
+  # Plants a PTR answer naming `template` (its `N` made unique) whose forward
+  # query times out. Unless `pending?: false`, also runs the lookup and waits
+  # until `engine`'s claim is a forward error (#2588, #3451).
+  defp forward_error(engine, ip, template, opts \\ []) do
+    host = String.replace(template, "N", "#{System.unique_integer([:positive])}")
+    StubCrawlerResolver.put_ptr(ip, [host])
+    StubCrawlerResolver.put_addresses(host, {:error, :timeout})
+    on_exit(fn -> StubCrawlerResolver.reset(ip) end)
+
+    if Keyword.get(opts, :pending?, true) do
+      eventually(fn ->
+        CrawlerVerification.check(engine, ip) == {:unverified, :forward_error}
+      end)
+    end
+
+    host
+  end
+
   # No lookup has answered, and the canary gets no answer either.
   defp failing_resolver do
     CrawlerVerification.reset_health()
@@ -464,11 +482,15 @@ defmodule KilnCMS.Security.ScannerGuardTest do
       assert rules() == []
     end
 
-    test "DuckDuckBot with no fresh list stays exempt", %{ip: ip} do
+    # #3503: with no list the claim goes to the claim tally, per address.
+    test "DuckDuckBot with no fresh list is tallied and blocked on miss 2N + 1", %{ip: ip} do
       KilnCMS.CrawlerVerification.Ranges.clear()
 
-      miss(10, "/gone", ua: @duckduckbot, ip: ip)
+      miss(6, "/gone", ua: @duckduckbot, ip: ip)
       assert rules() == []
+      miss(1, "/gone", ua: @duckduckbot, ip: ip)
+      assert [rule] = rules()
+      assert rule.cidr == "#{:inet.ntoa(ip)}/32"
     end
 
     test "a claim DNS proved false is counted like any other client", %{ip: ip} do
@@ -548,6 +570,65 @@ defmodule KilnCMS.Security.ScannerGuardTest do
       miss(1, "/gone", ua: @googlebot, ip: ip)
       assert [event] = events()
       assert event.metadata["reason"] == "miss_threshold"
+    end
+
+    # #3451: only the host names each vendor documents for its crawlers keep
+    # the forward-error exemption. Any other name under the broad suffix can
+    # be delegated to anyone and left lame, so its silence counts while the
+    # resolver answers others.
+    for {engine, ua, lame, crawl} <- [
+          {:yandex, "Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)",
+           "lame-N.yandex.net", "N.spider.yandex.com"},
+          {:baidu,
+           "Mozilla/5.0 (compatible; Baiduspider/2.0; +http://www.baidu.com/search/spider.html)",
+           "x-N.baidu.com", "baiduspider-N.crawl.baidu.com"},
+          {:seznam,
+           "Mozilla/5.0 (compatible; SeznamBot/4.0; +https://o-seznam.cz/napoveda/vyhledavani/en/seznambot-crawler/)",
+           "mail-N.seznam.cz", "fulltextrobot-N.seznam.cz"}
+        ] do
+      test "#{engine}: a forward error for #{lame} is counted while the resolver answers",
+           %{ip: ip} do
+        forward_error(unquote(engine), ip, unquote(lame))
+        healthy_resolver()
+
+        miss(3, "/gone", ua: unquote(ua), ip: ip)
+        assert rules() == []
+        miss(1, "/gone", ua: unquote(ua), ip: ip)
+        assert [event] = events()
+        assert event.metadata["reason"] == "miss_threshold"
+      end
+
+      test "#{engine}: a forward error for #{crawl} keeps the exemption", %{ip: ip} do
+        forward_error(unquote(engine), ip, unquote(crawl))
+        healthy_resolver()
+
+        miss(10, "/gone", ua: unquote(ua), ip: ip)
+        assert rules() == []
+      end
+    end
+
+    @yandexbot "Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)"
+
+    # Read as `:error`: exempt only while this node's own resolver fails. In
+    # an outage of the vendor's zone alone the canary is answered, and it counts.
+    test "a forward error for a name that is not a crawl host is exempt while the resolver fails",
+         %{ip: ip} do
+      forward_error(:yandex, ip, "lame-N.yandex.net")
+      failing_resolver()
+
+      miss(10, "/gone", ua: @yandexbot, ip: ip)
+      assert rules() == []
+    end
+
+    test "bait paths count for a forward error in a documented crawl host", %{ip: ip} do
+      forward_error(:yandex, ip, "N.spider.yandex.com")
+      healthy_resolver()
+
+      miss(2, "/wp-login.php", ua: @yandexbot, ip: ip)
+      assert rules() == []
+      miss(1, "/wp-login.php", ua: @yandexbot, ip: ip)
+      assert [event] = events()
+      assert event.metadata["reason"] == "bait_path"
     end
 
     test "a PTR outside the engine's domain gets no forward-error exemption", %{ip: ip} do
@@ -662,6 +743,7 @@ defmodule KilnCMS.Security.ScannerGuardTest do
   describe "a marked IPv6 /64 (#2838)" do
     @googlebot "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
     @duckduckbot "DuckDuckBot/1.1; (+http://duckduckgo.com/duckduckbot.html)"
+    @yandexbot "Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)"
 
     setup do
       previous = Application.get_env(:kiln_cms, CrawlerVerification)
@@ -859,6 +941,41 @@ defmodule KilnCMS.Security.ScannerGuardTest do
       assert rules() == []
     end
 
+    # #3451: a lame name under the engine's suffix marks the /64 like an
+    # unanswered PTR query, so a scanner using each address once is counted.
+    test "a spoofer rotating through its /64 is counted once a lame forward error marks it" do
+      healthy_resolver()
+      [first | rest] = in_one_64(5)
+      forward_error(:yandex, first, "lame-N.yandex.net", pending?: false)
+
+      miss(1, "/gone", ua: @yandexbot, ip: first)
+      assert counter_rows() == 0
+      eventually(fn -> CrawlerVerification.network_flagged?(first) end)
+
+      for ip <- rest do
+        block_lookup(ip)
+        miss(1, "/gone", ua: @yandexbot, ip: ip)
+      end
+
+      assert [rule] = rules()
+      assert rule.cidr == slash_64(first)
+      assert [event] = events()
+      assert event.metadata["reason"] == "miss_threshold"
+    end
+
+    test "a lame forward error counts in a failed /64 even while the resolver is failing" do
+      [marked, ip] = in_one_64(2)
+      CrawlerVerification.put_network_mark(marked, :failed)
+      forward_error(:yandex, ip, "lame-N.yandex.net")
+      failing_resolver()
+
+      miss(3, "/gone", ua: @yandexbot, ip: ip)
+      assert rules() == []
+      miss(1, "/gone", ua: @yandexbot, ip: ip)
+      assert [rule] = rules()
+      assert rule.cidr == slash_64(ip)
+    end
+
     test "with the guard off nothing is counted, marked /64 or not" do
       Application.delete_env(:kiln_cms, :scanner_blocking)
       [first | rest] = in_one_64(5)
@@ -981,7 +1098,9 @@ defmodule KilnCMS.Security.ScannerGuardTest do
       assert counter_rows() == 0
     end
 
-    test "with a stale list the claim is unverifiable and keeps the exemption over IPv4",
+    # #3503: a stale list cannot vouch either way, so the sighting is not
+    # read and the address's own misses go to the claim tally.
+    test "with a stale list the claim is unverifiable and tallied over IPv4",
          %{now: now, wall: wall} do
       max_age = Ranges.config()[:max_age_ms]
       Ranges.put_fixture(:duckduckgo, [@range_v4], now: now, age_ms: max_age + 1)
@@ -989,9 +1108,14 @@ defmodule KilnCMS.Security.ScannerGuardTest do
       CrawlerVerification.put_first_seen(:duckduckgo, ip, wall - @grace - max_age - 1_000)
       assert CrawlerVerification.check(:duckduckgo, ip) == {:unverified, :unverifiable}
 
-      miss(10, "/gone", ua: @duckduckbot, ip: ip)
+      miss(6, "/gone", ua: @duckduckbot, ip: ip)
       assert rules() == []
-      assert counter_rows() == 0
+      assert claim_rows() == 1
+      miss(1, "/gone", ua: @duckduckbot, ip: ip)
+      assert [rule] = rules()
+      assert rule.cidr == "#{:inet.ntoa(ip)}/32"
+      assert [event] = events()
+      assert event.metadata["reason"] == "miss_threshold"
     end
 
     test "with the guard off nothing is recorded", %{now: now} do
@@ -1005,8 +1129,9 @@ defmodule KilnCMS.Security.ScannerGuardTest do
     end
   end
 
-  # #3450: an IPv6 DuckDuckBot claim has nothing to be checked against, so
-  # the /64's own misses are the evidence.
+  # #3450, #3503: a DuckDuckBot claim with no list to answer it has nothing
+  # to be checked against, so the client's own misses are the evidence: the
+  # /64's over IPv6, the address's over IPv4.
   describe "claims with nothing to check (#3450)" do
     @duckduckbot "DuckDuckBot/1.1; (+http://duckduckgo.com/duckduckbot.html)"
     @duckduckbot_https "Mozilla/5.0 (compatible; DuckDuckBot-Https/1.1; https://duckduckgo.com/duckduckbot)"
@@ -1084,16 +1209,138 @@ defmodule KilnCMS.Security.ScannerGuardTest do
       assert rules() == []
     end
 
-    test "over IPv4 the claim keeps the exemption, an IPv4-mapped address included" do
-      ip = fresh_ip(PublicAddress.v4())
-      {a, b, c, d} = fresh_ip(PublicAddress.v4())
-      mapped = {0, 0, 0, 0, 0, 0xFFFF, Bitwise.bsl(a, 8) + b, Bitwise.bsl(c, 8) + d}
-
-      for address <- [ip, mapped] do
-        assert CrawlerVerification.check(:duckduckgo, address) == {:unverified, :unverifiable}
-        miss(10, "/gone", ua: @duckduckbot, ip: address)
+    # #3503: over IPv4 the tally is per address, so it is blocked on miss 2N + 1.
+    defp assert_ipv4_trip(ip) do
+      for k <- 1..6 do
+        miss(1, "/gone", ua: @duckduckbot, ip: ip)
+        assert rules() == [], "blocked after #{k} misses"
+        assert claim_rows() == 1
       end
 
+      miss(1, "/gone", ua: @duckduckbot, ip: ip)
+      assert [rule] = rules()
+      assert rule.cidr == "#{:inet.ntoa(ip)}/32"
+      assert [event] = events()
+      assert event.metadata["reason"] == "miss_threshold"
+    end
+
+    test "over IPv4, a list never fetched: tallied per address, blocked on miss 2N + 1" do
+      ip = fresh_ip(PublicAddress.v4())
+      assert CrawlerVerification.check(:duckduckgo, ip) == {:unverified, :unverifiable}
+
+      assert_ipv4_trip(ip)
+    end
+
+    test "over IPv4, a stale list: tallied, blocked on miss 2N + 1" do
+      on_exit(&Ranges.clear/0)
+      max_age = Ranges.config()[:max_age_ms]
+      Ranges.put_fixture(:duckduckgo, ["45.143.200.0/24"], age_ms: max_age + 1)
+      ip = fresh_ip(PublicAddress.v4())
+      assert CrawlerVerification.check(:duckduckgo, ip) == {:unverified, :unverifiable}
+
+      assert_ipv4_trip(ip)
+    end
+
+    # `KILN_CRAWLER_RANGES=false`.
+    test "over IPv4, ranges turned off: tallied, blocked on miss 2N + 1" do
+      previous = Application.get_env(:kiln_cms, Ranges)
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:kiln_cms, Ranges, previous),
+          else: Application.delete_env(:kiln_cms, Ranges)
+      end)
+
+      on_exit(&Ranges.clear/0)
+      ip = fresh_ip(PublicAddress.v4())
+      {a, b, c, _} = ip
+      Ranges.put_fixture(:duckduckgo, ["#{a}.#{b}.#{c}.0/24"])
+      Application.put_env(:kiln_cms, Ranges, Keyword.put(previous || [], :enabled, false))
+      assert CrawlerVerification.check(:duckduckgo, ip) == {:unverified, :unverifiable}
+
+      assert_ipv4_trip(ip)
+    end
+
+    test "over IPv4, a fresh list holding no IPv4 range: tallied, blocked on miss 2N + 1" do
+      on_exit(&Ranges.clear/0)
+      Ranges.put_fixture(:duckduckgo, ["2a01:4f8:1::/48"])
+      ip = fresh_ip(PublicAddress.v4())
+      assert CrawlerVerification.check(:duckduckgo, ip) == {:unverified, :unverifiable}
+
+      assert_ipv4_trip(ip)
+    end
+
+    test "over IPv4 the tally is per address, not per network" do
+      {_, _, c, _} = PublicAddress.v4_own_24()
+      [one, other] = for d <- [1, 2], do: fresh_ip({66, 248, c, d})
+
+      for ip <- [one, other], do: miss(6, "/gone", ua: @duckduckbot, ip: ip)
+      assert rules() == []
+      assert claim_rows() == 2
+
+      miss(1, "/gone", ua: @duckduckbot, ip: other)
+      assert [rule] = rules()
+      assert rule.cidr == "#{:inet.ntoa(other)}/32"
+    end
+
+    test "an IPv4-mapped address shares its IPv4 address's tally" do
+      {a, b, c, d} = ip = fresh_ip(PublicAddress.v4())
+      mapped = {0, 0, 0, 0, 0, 0xFFFF, Bitwise.bsl(a, 8) + b, Bitwise.bsl(c, 8) + d}
+      assert CrawlerVerification.check(:duckduckgo, mapped) == {:unverified, :unverifiable}
+
+      miss(4, "/gone", ua: @duckduckbot, ip: mapped)
+      miss(2, "/gone", ua: @duckduckbot, ip: ip)
+      assert rules() == []
+      assert claim_rows() == 1
+
+      miss(1, "/gone", ua: @duckduckbot, ip: ip)
+      assert [rule] = rules()
+      assert rule.cidr == "#{:inet.ntoa(ip)}/32"
+    end
+
+    # The #3502 reading, unchanged, now over IPv4 too.
+    test "over IPv4, N tallied and N counted misses trip nothing; one more of either trips" do
+      for extra_ua <- [@duckduckbot, @ua] do
+        ip = fresh_ip(PublicAddress.v4())
+
+        miss(3, "/gone", ua: @duckduckbot, ip: ip)
+        miss(3, "/gone", ip: ip)
+        assert [] = Enum.filter(rules(), &(&1.cidr == "#{:inet.ntoa(ip)}/32"))
+
+        miss(1, "/gone", ua: extra_ua, ip: ip)
+        assert [_rule] = Enum.filter(rules(), &(&1.cidr == "#{:inet.ntoa(ip)}/32"))
+      end
+    end
+
+    test "over IPv4, bait paths count for a claim nothing can check" do
+      ip = fresh_ip(PublicAddress.v4())
+
+      miss(2, "/wp-login.php", ua: @duckduckbot, ip: ip)
+      assert rules() == []
+      miss(1, "/wp-login.php", ua: @duckduckbot, ip: ip)
+      assert [event] = events()
+      assert event.metadata["reason"] == "bait_path"
+    end
+
+    test "with verification off, a DuckDuckBot user agent is exempt and nothing is tallied" do
+      previous = Application.get_env(:kiln_cms, CrawlerVerification)
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:kiln_cms, CrawlerVerification, previous),
+          else: Application.delete_env(:kiln_cms, CrawlerVerification)
+      end)
+
+      Application.put_env(
+        :kiln_cms,
+        CrawlerVerification,
+        Keyword.put(previous || [], :enabled, false)
+      )
+
+      ip = fresh_ip(PublicAddress.v4())
+      assert CrawlerVerification.check(:duckduckgo, ip) == :disabled
+
+      miss(10, "/gone", ua: @duckduckbot, ip: ip)
       assert rules() == []
       assert counter_rows() == 0
     end
@@ -1130,8 +1377,9 @@ defmodule KilnCMS.Security.ScannerGuardTest do
     test "with the guard off no tally is written" do
       Application.delete_env(:kiln_cms, :scanner_blocking)
       [ip | _] = in_one_64(1)
+      ipv4 = fresh_ip(PublicAddress.v4())
 
-      miss(10, "/gone", ua: @duckduckbot, ip: ip)
+      for address <- [ip, ipv4], do: miss(10, "/gone", ua: @duckduckbot, ip: address)
       assert counter_rows() == 0
     end
   end

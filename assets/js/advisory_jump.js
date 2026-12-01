@@ -8,7 +8,7 @@
 //   data-jump-blocks  comma-separated top-level block indexes, when known
 //   data-jump-text    an example phrase (a shouted run, a "click here")
 //   data-jump-max     a word limit (long paragraphs / sentences)
-//   data-jump-level   the heading level that skipped
+//   data-jump-level   the level of the heading to change
 //   data-jump-hrefs   JSON list of link paths that don't resolve
 //
 // Resolution goes from most to least specific: the exact element inside a
@@ -85,10 +85,19 @@ function resolve(d) {
 function withinBlock(block, d) {
   const pm = block.querySelector(".ProseMirror")
   switch (d.jumpCode) {
-    case "images_missing_alt":
-      return all(block, 'input[name$="[alt]"]')
+    case "images_missing_alt": {
+      // A gallery or columns block holds several; the described ones are fine.
+      const alts = all(block, 'input[name$="[alt]"]')
+      const empty = alts.filter(input => !input.value.trim())
+      return empty.length ? empty : alts
+    }
+    case "videos_missing_captions":
+      return captionsButtons(block)
     case "headings_empty":
       return pm ? all(pm, HEADINGS).filter(blank) : headingInputs(block)
+    case "heading_level_one":
+      return pm ? all(pm, "h1") : headingInputs(block)
+    case "heading_starts_too_deep":
     case "heading_levels_skipped":
       return pm ? all(pm, `h${d.jumpLevel}`).slice(0, 1) : headingInputs(block)
     case "heading_anchor_renamed": {
@@ -278,6 +287,18 @@ function fieldInput(field) {
 
 function headingInputs(root) {
   return all(root, '[data-block-type="heading"] :is(input,textarea)[name$="[text]"]')
+}
+
+// "Add captions" on each video with a source and no track. The editor keeps
+// the picked ids in hidden inputs beside its buttons. A video nested in a
+// columns block has no captions picker, so there the block alone pulses.
+function captionsButtons(block) {
+  return all(block, 'input[name$="[captions_media_id]"]').flatMap(input => {
+    const editor = input.parentElement
+    const filled = field => all(editor, `input[name$="[${field}]"]`).some(el => el.value.trim() !== "")
+    if (filled("captions_media_id") || !(filled("media_id") || filled("url"))) return []
+    return all(editor, 'button[phx-click="open_av_picker"][phx-value-field="captions"]')
+  })
 }
 
 function paragraphs(canvas) {

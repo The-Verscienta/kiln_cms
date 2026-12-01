@@ -65,9 +65,10 @@ defmodule KilnCMS.BotClass do
   A search engine joins `:search_engine` only when its vendor documents a way
   to check a request is theirs (a reverse-DNS domain or a published IP list).
   An engine with nothing to check against would be a claim no one can prove
-  false, and such a claim keeps the 404 guard's exemption
-  (`KilnCMS.Security.ScannerGuard`), so typing its name would be a scanner's
-  way past the guard. Naver's `Yeti` and Sogou's spiders publish no such
+  false, and the 404 guard gives each client making such claims a window's
+  `threshold` of them free before it counts any (the claim tally,
+  `KilnCMS.Security.ScannerGuard`), so typing its name would double a
+  scanner's misses. Naver's `Yeti` and Sogou's spiders publish no such
   domain, so they are `:declared_bot`. So is `Qwantbot`, until its reverse-DNS
   domain is confirmed from Qwant's own documentation: a wrong domain would
   prove the real crawler's claims false.

@@ -58,6 +58,11 @@ defmodule KilnCMS.Challenge.Providers.Recaptcha do
   @origin "https://www.recaptcha.net"
   @verify_url @origin <> "/recaptcha/api/siteverify"
 
+  @doc false
+  # Where `KilnCMS.Challenge.probe_outage/1` sends its probe.
+  @spec verify_url() :: String.t()
+  def verify_url, do: @verify_url
+
   @impl true
   def id, do: "recaptcha"
 

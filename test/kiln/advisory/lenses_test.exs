@@ -72,6 +72,8 @@ defmodule Kiln.Advisory.LensesTest do
       paragraph_word_counts: [3],
       image_count: 1,
       images_missing_alt: [0],
+      video_count: 1,
+      videos_missing_captions: [0],
       links: [%{text: "click here", href: "https://example.com", index: 0}],
       empty_headings: [0],
       capitalised_runs: ["THIS IS A REALLY IMPORTANT NOTICE"]

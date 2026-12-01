@@ -32,6 +32,10 @@ defmodule KilnCMS.CMS.Validations.MediaAltText do
   somewhere to say it, "deliberately silent" is indistinguishable from "nobody
   got round to it", which is the whole difficulty with linting alt text.
 
+  What counts as an image and which items are decorative come from
+  `KilnCMS.CMS.ImageAltText`, shared with the content editor's alt-text
+  advisory. A gallery's items are checked one by one there (#482).
+
   ## Enforced at publish, config-gated, off by default
 
       config :kiln_cms, :media, require_alt_text: true
@@ -45,11 +49,8 @@ defmodule KilnCMS.CMS.Validations.MediaAltText do
   """
   use Ash.Resource.Validation
 
-  require Ash.Query
-
   alias KilnCMS.Blocks.Columns
-  alias KilnCMS.Blocks.Gallery
-  alias KilnCMS.CMS.MediaItem
+  alias KilnCMS.CMS.ImageAltText
   alias KilnCMS.CMS.TypedBlocks
   alias KilnCMS.CMS.Validations.Lookup
 
@@ -105,108 +106,48 @@ defmodule KilnCMS.CMS.Validations.MediaAltText do
   # The undescribed, non-decorative images a `blocks` value would render, as
   # sorted labels — the offender identity the edit gate diffs on.
   defp offenders_in(blocks_value, org_id) do
-    blocks =
+    candidates =
       blocks_value
       |> TypedBlocks.to_typed()
       |> flatten()
+      |> Enum.flat_map(&ImageAltText.images/1)
+      |> Enum.filter(&ImageAltText.missing?/1)
 
-    case Enum.filter(blocks, &image_without_alt?/1) do
-      [] ->
-        []
+    decorative = decorative_ids(candidates, org_id)
 
-      candidates ->
-        decorative = decorative_ids(candidates, org_id)
-
-        candidates
-        |> Enum.reject(&(media_id(&1) in decorative))
-        |> Enum.map(&label/1)
-        |> Enum.uniq()
-        |> Enum.sort()
-    end
+    candidates
+    |> Enum.reject(&(&1.media_id in decorative))
+    |> Enum.map(&label/1)
+    |> Enum.uniq()
+    |> Enum.sort()
   end
 
-  # A block renders an `alt` attribute if it has an `alt` field at all; that is
-  # the same test the renderers make, rather than a hardcoded list of block
-  # types that a plugin block would fall off.
-  defp image_without_alt?(block) do
-    Map.has_key?(block, :alt) and blank?(Map.get(block, :alt))
-  end
-
-  defp blank?(nil), do: true
-  defp blank?(value) when is_binary(value), do: String.trim(value) == ""
-  defp blank?(_value), do: false
-
-  # A gallery is one block holding N images, so it is expanded into one
-  # image-shaped map per item — same `alt`/`media_id`/`url` keys the checks below
-  # already read, so every one of them (blank test, decorative lookup, label)
-  # works on a gallery item unchanged.
-  #
-  # Without this a gallery is simply invisible to the gate: `image_without_alt?/1`
-  # tests `Map.has_key?(block, :alt)` and a gallery block has no top-level `alt`,
-  # so a fifty-image gallery with nothing described would publish while a single
-  # undescribed `image` block next to it is refused (#482).
   defp flatten(blocks) do
     Enum.flat_map(List.wrap(blocks), fn
-      %Columns{} = block ->
-        block |> Columns.child_blocks_flat() |> flatten()
-
-      %Gallery{} = block ->
-        for image <- Gallery.images(block) do
-          %{alt: image["alt"], media_id: image["media_id"], url: image["url"]}
-        end
-
-      block ->
-        [block]
+      %Columns{} = block -> block |> Columns.child_blocks_flat() |> flatten()
+      block -> [block]
     end)
   end
 
-  # One query for every candidate, not one per block.
-  #
   # Read as the system actor (#1659), not the caller: this gate also runs for
   # `:publish_scheduled`, whose caller is the AshOban scheduler with no actor,
   # and a non-editor reader would have audience-gated and quarantined items
   # filtered out of its answer. `CMS.MediaItem` admits the system actor to the
-  # plain `read` only. `authorize_with: :error` makes a refusal raise (rescued
-  # in `validate/3`) instead of reading as "none of these is decorative".
+  # plain `read` only. A refused read raises (rescued in `validate/3`) instead
+  # of reading as "none of these is decorative".
   defp decorative_ids(candidates, org_id) do
-    candidates
-    |> Enum.map(&media_id/1)
-    # Real uuids only. `media_id` is free-text on the block, and `id` is a uuid
-    # column — Ash rejects a non-uuid at query build, so an imported junk value
-    # would make `Ash.read!` raise here and turn "this image has no alt text"
-    # into an unactionable 500 in the editor. A junk id resolves to no media
-    # item anyway, so dropping it is also the right answer: the image is not
-    # marked decorative, and the gate refuses it.
-    |> Enum.filter(&match?({:ok, _}, Ecto.UUID.cast(&1)))
-    |> Enum.uniq()
-    |> case do
-      [] ->
-        []
-
-      ids ->
-        MediaItem
-        |> Ash.Query.filter(id in ^ids and decorative == true)
-        |> Ash.Query.select([:id])
-        |> Ash.read!(actor: Lookup.system(), authorize_with: :error, tenant: org_id)
-        |> Enum.map(& &1.id)
-    end
-  end
-
-  defp media_id(block) do
-    case Map.get(block, :media_id) do
-      id when is_binary(id) -> id
-      _other -> nil
+    case candidates
+         |> Enum.map(& &1.media_id)
+         |> ImageAltText.decorative_media_ids(org_id, Lookup.system()) do
+      {:ok, ids} -> ids
+      {:error, error} -> raise error
     end
   end
 
   # Named by whatever the editor will recognise: the image's URL is on the block
   # and needs no lookup, and it is what they see in the editor.
-  defp label(block) do
-    case Map.get(block, :url) do
-      url when is_binary(url) and url != "" -> url
-      _other -> "an image block"
-    end
-  end
+  defp label(%{url: url}) when is_binary(url) and url != "", do: url
+  defp label(_image), do: "an image block"
 
   defp required? do
     :kiln_cms |> Application.get_env(:media, []) |> Keyword.get(:require_alt_text, false)

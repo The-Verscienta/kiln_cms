@@ -15,6 +15,7 @@ defmodule KilnCMSWeb.ContentEditor.Preview do
   alias Kiln.Advisory.Registry
   alias Kiln.Advisory.Report
   alias KilnCMS.Accounts
+  alias KilnCMS.CMS.ImageAltText
 
   # The inline preview HTML is computed once per *form change* and kept in an
   # assign — it's rendered twice (mobile + desktop copies), and recomputing the
@@ -117,6 +118,7 @@ defmodule KilnCMSWeb.ContentEditor.Preview do
       # merged in — see `KilnCMS.Compliance.merge/2`.
       |> assign(:claim_body_matches, scan_claims(settings, body.text))
       |> refresh_link_targets()
+      |> refresh_decorative_media()
     end
   end
 
@@ -155,6 +157,46 @@ defmodule KilnCMSWeb.ContentEditor.Preview do
           socket.assigns.current_user
         )
       )
+    end
+  end
+
+  # Which undescribed images are decorative (a query), keyed on the set of
+  # their media ids for the same reason `refresh_link_targets/1` is keyed on its
+  # paths: typing a paragraph never changes it. An item marked decorative in the
+  # library while this editor is open is picked up when that set next changes,
+  # or on the next mount.
+  #
+  # Read in the record's org, as the publish gate does, and as the editor, who
+  # sees every item in their own library. A failed or refused read stores
+  # nothing: the fact is then absent, so `Checks.ImageAlt` excuses no image, and
+  # the next body change reads again rather than keeping the failure for the
+  # rest of the session.
+  defp refresh_decorative_media(socket) do
+    ids =
+      for %{media_id: id} when is_binary(id) <- socket.assigns.seo_body_stats.undescribed_images,
+          uniq: true,
+          do: id
+
+    key = Enum.sort(ids)
+
+    case socket.assigns[:decorative_media] do
+      {^key, _decorative} ->
+        socket
+
+      _stale ->
+        org_id = socket.assigns.record.org_id
+
+        case ImageAltText.decorative_media_ids(key, org_id, socket.assigns.current_user) do
+          {:ok, decorative} -> assign(socket, :decorative_media, {key, decorative})
+          {:error, _error} -> assign(socket, :decorative_media, nil)
+        end
+    end
+  end
+
+  defp decorative_media_ids(socket) do
+    case socket.assigns[:decorative_media] do
+      {_key, decorative} -> decorative
+      nil -> nil
     end
   end
 
@@ -204,6 +246,7 @@ defmodule KilnCMSWeb.ContentEditor.Preview do
         facts: %{
           link_targets: socket.assigns[:link_targets] || %{},
           nav_linked?: nav_linked?(socket),
+          decorative_media_ids: decorative_media_ids(socket),
           # Both compliance facts come from the one resolve in
           # `refresh_body_stats/2`: matches computed under this site's
           # vocabulary have to be graded under the same one (#857).

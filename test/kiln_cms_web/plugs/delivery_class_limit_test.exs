@@ -379,6 +379,24 @@ defmodule KilnCMSWeb.Plugs.DeliveryClassLimitTest do
       assert_received {:client_class, _, %{class: :search_engine}}
     end
 
+    # #3451 narrowed only the 404 guard's exemption: a lame name under the
+    # broad suffix is still a forward error here, charged the same way.
+    test "a forward error for a name that is not a documented crawl host holds the same ceiling",
+         %{conn: conn, address: address} do
+      yandexbot = "Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)"
+      host = "lame-#{System.unique_integer([:positive])}.yandex.net"
+      StubCrawlerResolver.put_ptr(address, [host])
+      StubCrawlerResolver.put_addresses(host, {:error, :timeout})
+
+      Eventually.eventually(fn ->
+        CrawlerVerification.check(:yandex, address) == {:unverified, :forward_error}
+      end)
+
+      assert allowed_of(conn, yandexbot, 12) == 10
+      assert_received {:unverified_crawler, _, %{engine: :yandex, reason: :forward_error}}
+      assert_received {:client_class, _, %{class: :search_engine}}
+    end
+
     test "a forwarding header nothing trusts: no lookup, and the claim is not demoted",
          %{conn: conn, address: address} do
       previous = Application.get_env(:kiln_cms, :trusted_proxies)
@@ -403,6 +421,8 @@ defmodule KilnCMSWeb.Plugs.DeliveryClassLimitTest do
       assert StubCrawlerResolver.calls(:ptr, {198, 51, 100, 7}) == 0
     end
 
+    # IPv4 DuckDuckBot with no list: the 404 guard tallies it (#3503), the
+    # rate limiter is unchanged.
     test "an engine that cannot be verified keeps the search-engine ceiling",
          %{conn: conn, address: address} do
       assert allowed_of(conn, @duckduckbot, 12) == 10

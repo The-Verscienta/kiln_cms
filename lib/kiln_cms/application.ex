@@ -50,6 +50,11 @@ defmodule KilnCMS.Application do
     # on the backup lock, so a restarted node is told apart from a live one.
     _ = KilnCMS.Backups.init_boot_id()
 
+    # The human-verification outage probe's slot (#2499), before any request
+    # can need it: created once here, never lazily, so two first requests
+    # cannot each make one and both probe.
+    :ok = KilnCMS.Challenge.OutageProbe.setup()
+
     children = [
       KilnCMSWeb.Telemetry,
       # Aggregated log of CalendarLive's burst coalescing (#1336). The

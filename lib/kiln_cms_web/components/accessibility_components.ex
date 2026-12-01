@@ -73,6 +73,22 @@ defmodule KilnCMSWeb.AccessibilityComponents do
         to: a.to
       )
 
+  def finding_message(%{code: :heading_starts_too_deep, args: a}, _pinned?),
+    do:
+      gettext(
+        "The page title is the H1, but the first heading is H%{level} — to a screen-reader user, the gap reads as a missing section. Start at H2.",
+        level: a.to
+      )
+
+  def finding_message(%{code: :heading_level_one, args: a}, _pinned?) do
+    ngettext(
+      "1 heading is H1, like the page title — screen-reader users look for one H1 to find the main topic. Use H2 or lower.",
+      "%{count} headings are H1, like the page title — screen-reader users look for one H1 to find the main topic. Use H2 or lower.",
+      a.count,
+      count: a.count
+    )
+  end
+
   def finding_message(%{code: :no_headings}, _pinned?),
     do:
       gettext(
@@ -83,6 +99,19 @@ defmodule KilnCMSWeb.AccessibilityComponents do
     ngettext(
       "1 heading has no text — it structures the page while saying nothing.",
       "%{count} headings have no text — they structure the page while saying nothing.",
+      a.count,
+      count: a.count
+    )
+  end
+
+  # ── Video ─────────────────────────────────────────────────────────────────
+
+  # Names the two cases Kiln can't see, so an author whose video is fine
+  # knows the warning doesn't apply.
+  def finding_message(%{code: :videos_missing_captions, args: a}, _pinned?) do
+    ngettext(
+      "1 video has no captions — deaf and hard-of-hearing readers may miss what it says. It needs none if it has no sound, or if the page has a transcript.",
+      "%{count} videos have no captions — deaf and hard-of-hearing readers may miss what they say. A video needs none if it has no sound, or if the page has its transcript.",
       a.count,
       count: a.count
     )

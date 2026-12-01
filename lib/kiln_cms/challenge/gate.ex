@@ -55,7 +55,11 @@ defmodule KilnCMS.Challenge.Gate do
   fail (`KilnCMS.Challenge.outage?/0`). Then the widget most likely could not
   load at all, and the attempt gets the same bounded treatment as a token the
   provider could not check; anything else would refuse the legitimate visitor
-  with nothing to submit while admitting an attacker who submits junk.
+  with nothing to submit while admitting an attacker who submits junk. When
+  nothing has seen it fail yet, the attempt may ask the provider whether it
+  is up (`KilnCMS.Challenge.probe_outage/1`, at most once per node per
+  interval) and is decided by that answer — never for a client address past
+  `ip_closed_after`.
 
   ## Public forms
 
@@ -199,9 +203,13 @@ defmodule KilnCMS.Challenge.Gate do
   defp verify_sign_in(config, ip, token) do
     ip_failures = if ip, do: ThrottleStore.peek(@sign_in_ip_bucket, ip, ip_window()), else: 0
 
+    # Past `ip_closed_after` an outage refuses the attempt anyway, so there is
+    # nothing for a probe to decide.
+    probe = if ip_failures < Challenge.threshold(:ip_closed_after), do: config
+
     config
     |> Challenge.verify(token, :sign_in, verify_opts(ip))
-    |> outage_aware()
+    |> outage_aware(probe)
     |> sign_in_verdict(ip_failures)
     |> decided(:sign_in)
   end
@@ -215,12 +223,20 @@ defmodule KilnCMS.Challenge.Gate do
 
   # A missing token while this node has just seen the provider fail is the
   # provider being down — the widget could not load — and gets the same
-  # bounded treatment as a token the provider could not check.
-  defp outage_aware({:error, :missing} = missing) do
-    if Challenge.outage?(), do: {:error, {:unavailable, :outage}}, else: missing
+  # bounded treatment as a token the provider could not check. When nothing
+  # has armed the window, `config` (nil for no probe) may ask the provider
+  # whether it is up (`Challenge.probe_outage/1`). Only here, so only for a
+  # required sign-in or registration; never for a form.
+  defp outage_aware({:error, :missing} = missing, config) do
+    if Challenge.outage?() or probe(config) == :armed,
+      do: {:error, {:unavailable, :outage}},
+      else: missing
   end
 
-  defp outage_aware(result), do: result
+  defp outage_aware(result, _config), do: result
+
+  defp probe(nil), do: :skipped
+  defp probe(config), do: Challenge.probe_outage(config)
 
   @doc """
   Whether a sign-in from this context would be asked for a challenge on the
@@ -297,7 +313,7 @@ defmodule KilnCMS.Challenge.Gate do
   defp verify_registration(config, ip, token) do
     config
     |> Challenge.verify(token, :register, verify_opts(ip))
-    |> outage_aware()
+    |> outage_aware(config)
     |> registration_verdict()
     |> decided(:register)
   end
