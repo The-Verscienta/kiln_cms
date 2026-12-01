@@ -264,8 +264,9 @@ defmodule KilnCMSWeb.OpenApi do
             503 => %OpenApiSpex.Response{
               description:
                 "`challenge_unavailable` — human verification is required and " <>
-                  "its provider cannot be reached. See `Retry-After`. Only where " <>
-                  "the operator has turned on human verification for this endpoint."
+                  "its provider is unavailable, or the server could not run the " <>
+                  "check. See `Retry-After`. Only where the operator has turned " <>
+                  "on human verification for this endpoint."
             }
           }
         }

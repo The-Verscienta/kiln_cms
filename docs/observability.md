@@ -309,17 +309,22 @@ address, account, token or anything the provider echoed is ever in either.
 - `:decision` -- `:not_required` (under both thresholds), `:passed`,
   `:missing` (a check was required and no token came), `:failed` (the provider
   refused the token), `:fail_open` (the provider could not be asked and the
-  attempt was let through) or `:fail_closed` (could not be asked, and this
-  sign-in was refused because its address is past `ip_closed_after`).
+  attempt was let through), `:fail_closed` (could not be asked, and this
+  sign-in was refused because its address is past `ip_closed_after`) or
+  `:overloaded` (this node could not run the check, and the attempt was
+  refused). A check this node could not run while its outage window was
+  already open is decided like an attempt with no token during an outage, so
+  it is `:fail_open` or `:fail_closed`, not `:overloaded`.
   Registration is never `:fail_closed`. A `POST /api/auth/sign_in` with
   `CHALLENGE_API_SIGN_IN` off, or anything with the feature off, emits nothing.
 - For `action: :form` the decision is what happened to the submission:
   `:passed`; `:failed` (refused, the visitor got the form back); or one of
   the three *held* outcomes, stored in Spam and not acted on: `:missing` (no
   token), `:wrong_host` (solved on a host this deployment does not serve) or
-  `:unavailable` (the provider could not be asked). A form never fails open
-  or closed. A form that does not ask, a submission with a field error and a
-  tripped honeypot emit nothing.
+  `:unavailable` (the provider could not be asked, or this node could not run
+  the check). A form never fails open or closed, and is never `:overloaded`:
+  only `:result` tells the two kinds of `:unavailable` apart. A form that does
+  not ask, a submission with a field error and a tripped honeypot emit nothing.
 - `:provider` -- the id the operator chose: `"turnstile"`, `"recaptcha"`,
   or a plugin provider's id.
 - `:result` -- `:passed`; a refusal: `:missing` and `:malformed` (Kiln's own
@@ -327,7 +332,12 @@ address, account, token or anything the provider echoed is ever in either.
   `:hostname_mismatch`, `:action_mismatch`; or why the provider could not be
   asked: `:timeout`, `:transport`, `:http_status`, `:malformed_response`,
   `:not_configured` (the secret is unreadable or the provider rejected it),
-  `:crashed`. A provider answering outside its contract is counted
+  `:crashed`; or why this node could not run the check: `:busy`,
+  `:too_many_outbound_requests`, `:lookup_unavailable` or `:no_socket` (see
+  [When this server cannot run the check](human-verification.md#when-this-server-cannot-run-the-check)).
+  Those four never start or extend the outage window, and when more than one
+  applies, a wait for a slot comes first, then `:busy`, then a lookup, then
+  `:no_socket`. A provider answering outside its contract is counted
   conservatively: a refusal Kiln does not know is `:invalid`, and any other
   unexpected answer is `:crashed`. With reCAPTCHA a wrong secret shows as
   `:invalid`, not `:not_configured`: Google answers it with the code for a
@@ -346,8 +356,22 @@ Useful Grafana panel:
 
 Alert on a sustained `decision="fail_open"` share: tokens are not being
 checked, and sign-ins that needed a check are getting through without one.
+Alert on `decision="overloaded"` too: this node can't run checks and is
+refusing the sign-ins and registrations that need one. For the reason, and for
+the checks that `decision` doesn't show as `overloaded` (a form's, or one in an
+open outage window), use the verify counter:
+`sum(rate(kiln_cms_challenge_verify_stop_count{result=~"busy|too_many_outbound_requests|lookup_unavailable|no_socket"}[5m])) by (action, result)`.
+Don't count those four results as provider failures. The log says "Human
+verification could not run on this node (...)", with the reason, at most once a
+minute per node. For `lookup_unavailable`,
+[check the node's lookup](human-verification.md#check-that-each-node-can-look-up-its-provider).
+It can't tell a problem with this node's DNS from one with the provider's.
+These results don't cover every fault on the node: some still show as a
+provider failure (see
+[What still counts as the provider being down](human-verification.md#what-still-counts-as-the-provider-being-down)).
 On forms, watch `action="form"`: a rise in `unavailable` is the provider
-path again (submissions are being held, not admitted), and a steady
+path, or this node, which `result` tells apart (submissions are being held,
+not admitted), and a steady
 `wrong_host` is almost always a headless site whose host is not in
 `CHALLENGE_HOSTNAMES`. The log then says "A form submission's
 human-verification token was solved on "www.example.org", which this
@@ -356,7 +380,7 @@ add it to CHALLENGE_HOSTNAMES." at most once a minute per node, naming the
 host the provider reported. A high `missing` share on a form usually means a
 headless front end is not sending `_kiln_challenge`.
 `result="not_configured"` in the verify counter is the secret (wrong or
-unreadable); `timeout` or `transport` is the network path to the provider
+unreadable); `timeout` or `transport` is usually the network path to the provider
 (`challenges.cloudflare.com` for Turnstile, `www.recaptcha.net` for
 reCAPTCHA). With reCAPTCHA, `result="invalid"` on nearly every check, with
 no `passed`, points at a wrong secret first. Any `fail_closed` means password sign-in is being
@@ -372,6 +396,11 @@ provider is visible before anyone signs in:
 |---|---|
 | `CHALLENGE_PROVIDER` | `CHALLENGE_PROVIDER` is not a provider id ("CHALLENGE_PROVIDER is set to an unrecognized value ..."), names an id no installed provider answers to ("... but names no installed provider (installed: turnstile, recaptcha) ..."), or names a plugin provider that fails the provider contract ("... does not meet the provider contract: ..."). Human verification is off in all three. |
 | `challenge_response_fields` | An installed plugin's provider posts its token under a field the request log does not filter ("A human-verification provider posts its token as ..., which the request log does not filter: add it to config :phoenix, :filter_parameters."). Add it; see [Privacy](human-verification.md#privacy). |
+
+CA certificates that can't be loaded at boot, or not within 2 seconds, are
+logged as a plain warning, not through `KilnCMS.Config.Report`: "Human
+verification is configured, but this server's CA certificates ..." (see
+[Certificates are loaded at boot](human-verification.md#certificates-are-loaded-at-boot)).
 
 A missing site key or secret is not a boot warning: it is logged ("... has no
 site key (CHALLENGE_SITE_KEY) ...") at most once a minute per node, when a
