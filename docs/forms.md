@@ -855,8 +855,8 @@ entry was saved, but the visitor stayed on the form and might send it again.
 
 ### What the Back button does
 
-We tested Kiln's real pages in headless Chromium 149.0.7827.55 and WebKit
-26.5, with JavaScript off, over local HTTP:
+We tested Kiln's real pages in headless Chromium 149.0.7827.55, WebKit 26.5
+and Firefox 151 (on Linux), with JavaScript off, over local HTTP:
 
 - **After an automatic redirect**, Back went to the form, and no second entry
   was saved.
@@ -874,9 +874,8 @@ We tested Kiln's real pages in headless Chromium 149.0.7827.55 and WebKit
 **Don't count on a form being sent only once.** A redirect doesn't prevent
 duplicate entries.
 
-In Firefox 151, we tested only a small copy of the form setup, on Linux.
-Kiln's real pages haven't been run in Firefox yet. We haven't tested real
-Safari, HTTPS, custom domains, a slow destination or Firefox on macOS.
+In Chromium and Firefox, Back stored no second entry in these tests. We
+haven't tested real Safari, HTTPS, custom domains, a slow destination or Firefox on macOS.
 
 ### When a saved redirect isn't being used
 

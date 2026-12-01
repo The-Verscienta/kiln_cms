@@ -43,9 +43,9 @@ Linux.
 | Back after using the page's link, with `max-age=0, private, must-revalidate` | The success page, with no second submission | A second submission | The success page, with no second submission |
 | A `303` to a page on this site, which then redirects to another origin | Blocked: the form was sent once, and the visitor stayed on the form | Followed | Not tested |
 
-**Kiln's real pages.** They were tested in headless Chromium 149.0.7827.55
-and WebKit 26.5, with JavaScript off, over local HTTP. They haven't been run
-in Firefox yet.
+**Kiln's real pages.** They were tested in headless Chromium 149.0.7827.55,
+WebKit 26.5 and Firefox 151 (on Linux, in CI), with JavaScript off, over
+local HTTP. All three met the Back rule below.
 
 - **After an automatic redirect**, Back went to the form, and no second entry
   was stored.
