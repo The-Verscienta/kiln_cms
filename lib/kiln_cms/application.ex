@@ -577,6 +577,10 @@ defmodule KilnCMS.Application do
     {:backup_scheduler_cron, KilnCMS.Backups.Scheduler, "KILN_BACKUP_SCHEDULER_CRON",
      "in-app backup schedules will NOT run; backups come only from host cron or Back up " <>
        "now. Refs #2219."},
+    {:backup_hold_sweep_cron, KilnCMS.Backups.OperationHoldSweepWorker,
+     "KILN_BACKUP_HOLD_SWEEP_CRON",
+     "backups held before an editor operation will NOT be released when the operation " <>
+       "never starts, nor a stuck operation's hold made releasable. Refs #2228."},
     {:private_args_scrub_cron, KilnCMS.Jobs.PrivateArgsScrub, "KILN_PRIVATE_ARGS_SCRUB_CRON",
      "finished jobs discarded after a crash will keep form submissions and automation " <>
        "payloads in their args until the next boot. See #2992."},

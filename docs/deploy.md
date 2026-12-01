@@ -289,6 +289,12 @@ What it means for a deploy:
   finish reuses it instead of dumping again
   ([how](backups.md#take-the-backup-yourself-right-before-a-deploy)). That
   needs the new container to see the same `BACKUP_DIR`.
+- **A "can't be pinned" warning doesn't stop the boot.** The backup the boot
+  reuses has a `.keep` that the boot can't rely on, such as a backup hold's.
+  The migrations run, and no new dump replaces that backup. The warning
+  prints the command that pins it
+  ([what to do](backups.md#when-the-boot-cannot-rely-on-a-marker)). A marker
+  that can't be made or read back does stop the boot.
 - **`BACKUP_DIR` must be persistent.** The backup is written there only. On
   the container's own file system the boot warns
   ("WARNING: BACKUP_DIR is on the same file system as /…") and the backup is

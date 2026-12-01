@@ -1086,6 +1086,13 @@ config :kiln_cms, :backup_marker_sync_cron, "*/15 * * * *"
 # schedules then never run. Down here for the same reason as the line above.
 config :kiln_cms, :backup_scheduler_cron, "* * * * *"
 
+# When the backups held before an editor operation are swept (#2228,
+# `KilnCMS.Backups.OperationHoldSweepWorker`): a hold whose backup failed or
+# never came, whose operation never started, or whose operation stopped
+# answering, moves on. One read of the open holds. `false` disables it. Down
+# here for the same reason as the lines above.
+config :kiln_cms, :backup_hold_sweep_cron, "*/5 * * * *"
+
 # When one node fetches the search engines' published crawler IP ranges
 # (#2586, KilnCMS.CrawlerVerification.RangesWorker) and sends them to the
 # others. Every 6 hours; a list stays fresh for 24, so three runs in a row may

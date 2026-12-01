@@ -169,7 +169,10 @@ attempt, while the parts the resume rebuilt are newer. With a very small
    #2225): a set a later release recorded, such as one its Rescan found on
    a destination, which is restore-only and never pruned. It holds no place
    under rules 3 to 5, and the app names it in a
-   [hold marker](#the-hold-markers) so cron keeps it too.
+   [hold marker](#the-hold-markers) so cron keeps it too. So is every unit of
+   a stamp [held before an editor operation](#backups-held-before-an-editor-operation)
+   (app only, #2228), in this directory and on every destination, until its
+   hold ends.
 2. **In flight.** The stamp has a `.work/<stamp>/` directory, or a `.partial`
    file of that unit younger than an hour, or (app only) its History row is
    still `Running`. This is what keeps the backup doing the pruning, and one
@@ -187,7 +190,7 @@ attempt, while the parts the resume rebuilt are newer. With a very small
    each component it backs up, its own newest N backups and the newest N of
    its own and cron's together, however old. Only good units count: complete
    on disk, of a `Succeeded` run as in rule 3, not in flight, of a plausible
-   stamp, and not a recovery point.
+   stamp, and not a recovery point or held before an editor operation.
 6. **Unrecorded.** A unit with no History row, with a `Skipped` row, or whose
    row records no artifact of that kind is deleted once it is older than the
    component's floor (below).
@@ -224,7 +227,8 @@ makes the unit in flight; an older one is ignored.
 run failing), the last good backup of each component stays past
 `BACKUP_KEEP_DAYS` instead of being pruned away. Budget for up to two units per
 component older than the window (the newest verified and the newest complete
-can be different stamps), plus every recovery point, plus for cron any unit a
+can be different stamps), plus every recovery point and every backup held
+before an editor operation, plus for cron any unit a
 stale [last-good marker](#the-last-good-marker) still names, plus what the
 schedules keep beyond `BACKUP_KEEP_DAYS` (their keep counts and longer keep
 days).
@@ -286,18 +290,27 @@ newest verified or newest complete one.
 
 Things to know:
 
-- Only the marker's name counts. It can be an empty file, a directory or a
-  symlink; its contents are never read.
+- To both prunes, only the marker's name counts. It can be an empty file, a
+  directory or a symlink, and neither reads its contents. Kiln reads a
+  marker's contents and modification time only to tell its own markers from
+  yours ([below](#the-recovery-point-marker-and-the-status-file)). Don't
+  start yours with `kiln-keep:`.
 - The name must be exactly `kiln-<stamp>.keep` with a full stamp.
   `kiln-20261020.keep` pins nothing, and is left alone too.
 - Retention never creates or deletes a `.keep`. A marker whose backup is gone
-  is harmless. The one exception is the
-  [backup before release migrations](#backups-before-risky-operations-2228):
-  each boot that migrates creates a marker for its backup, and removes it once
-  the migrations succeed. It never removes a marker it did not create, so one
-  you made for the same stamp stays, and after a failed migration its own
-  stays too until a later boot reuses that backup and succeeds, or you
-  delete it ([the marker and the status file](#the-recovery-point-marker-and-the-status-file)).
+  is harmless. Two other parts of Kiln make markers of their own:
+  - the [backup before release migrations](#backups-before-risky-operations-2228)
+    makes one when a boot migrates, and removes it once the migrations
+    succeed. After a failed migration it stays until a later boot reuses that
+    backup and succeeds, or you delete it
+    ([the marker and the status file](#the-recovery-point-marker-and-the-status-file));
+  - a [hold before an editor operation](#the-marker-a-hold-puts-on-its-backup)
+    makes one as its operation is claimed, and removes it once the hold ends.
+
+  Each removes only a marker it made, and only while nobody has changed or
+  touched it, so a marker you made for the same stamp stays. To keep one of
+  Kiln's for good, run `touch` on it. If it doesn't hold a whole
+  `kiln-keep:v1:` token, replace what it holds (`echo keep >`) instead.
 - Markers live on this host's disk, not in the database, so they survive a
   database restore. `rclone sync` of `BACKUP_DIR` copies them like any file.
 - Rolling back to a release before markers existed: its in-app prune does not
@@ -357,8 +370,9 @@ media/ kiln-media-20261025-031700.tar.gz                               (14 days 
 The `20261025-031700` dump goes while that stamp's media stays: it is the
 newest complete media unit, and the newer `20261107-031700` stamp has no media.
 `backup.sh prune` on the same directory removes the same two files. A kept
-unit's `reason` is one of `:recovery_point`, `:foreign` (an origin this
-release doesn't know, rule 1), `:in_flight`, `:newest_verified`,
+unit's `reason` is one of `:recovery_point`, `:pre_operation` (held before an
+editor operation, rule 1), `:foreign` (an origin this release doesn't know,
+rule 1), `:in_flight`, `:newest_verified`,
 `:newest_complete`, `{:keep_count, schedule_ids}` (rule 5, with the ids of
 the schedules whose count holds it), `:unrecorded`, `:schedule` (rule 7),
 `:schedule_floor` (rule 8 when the floor is above `BACKUP_KEEP_DAYS`) or
@@ -369,8 +383,10 @@ it was held to. Once the newest unit of a kind belongs to a succeeded run that v
 imported it from cron), it reads `:newest_verified` instead. `plan.last_good`
 is that newest verified stamp of each kind, or `nil` when there is none: what
 the [last-good markers](#the-last-good-marker) should name. `plan.holds` lists
-the stamps of each kind the schedules' keep rules hold: what the
-[hold markers](#the-hold-markers) should name. A dry run writes no marker.
+the stamps of each kind that the schedules' keep rules hold, that are of an
+origin this release doesn't know, or that are held before an editor operation:
+what the [hold markers](#the-hold-markers) should name. A dry run writes no
+marker.
 
 ### The last-good marker
 
@@ -586,12 +602,14 @@ emit `[:kiln_cms, :backups, :last_good, :failed]` with measurements
 ### The hold markers
 
 `kiln-<stamp>.hold` tells `backup.sh prune` which backups the in-app
-schedules' keep settings hold (rules 5 to 8 above), and which belong to a set
-whose origin this release doesn't know (rule 1), so cron keeps them too.
-Cron has no schedules to work that out from; the app writes the answer to
+schedules' keep settings hold (rules 5 to 8 above), and which rule 1 keeps
+because their set has an origin this release doesn't know or is held before
+an editor operation, so cron keeps them too.
+Cron has no schedules or holds to work that out from; the app writes the answer to
 disk, as it does for the [last-good marker](#the-last-good-marker). You don't
-create these markers. A deployment with no schedule that sets **Keep the
-newest** or **Keep for (days)** has none.
+create these markers. A deployment has none when no schedule sets **Keep the
+newest** or **Keep for (days)** and neither of those two kinds of set is on
+disk.
 
 What it is:
 
@@ -615,6 +633,9 @@ What it is:
   so the hold is what keeps it there after a rollback and during a rolling
   deploy. History badges such a unit **Kept by a schedule** like any other
   held one, though no schedule chose it.
+- **One per unit of a backup held before an editor operation** (#2228),
+  until the hold ends. History shows that hold's own badge instead of
+  **Kept by a schedule**.
 - **Only for a backup that still has its data.** A unit with nothing left
   but its `.sha256` sidecar gets no hold, and a hold it had is removed.
 
@@ -622,7 +643,9 @@ When the app writes and removes them: wherever it moves the `.good` markers
 (after every successful in-app backup, before every in-app prune deletes
 anything, and every 15 minutes from `KilnCMS.Backups.MarkerSyncWorker`), and
 also right after a schedule is created, changed or deleted, which queues one
-run of that job so the holds follow the new keep settings at once. Every new
+run of that job so the holds follow the new keep settings at once. A hold
+before an editor operation queues one the same way when it starts to keep its
+backup and when it ends. Every new
 hold is written first and only then are holds no longer needed removed, so a
 cron prune in between keeps too much, never too little. Only regular files
 are removed. The app never reads a `.hold` back as a keep rule.
@@ -662,13 +685,15 @@ the newer one is also the last good backup.
 
 Things to know:
 
-- **When the schedules can't be read**, the in-app prune deletes nothing
+- **When the schedules or the holds before an editor operation can't be
+  read**, the in-app prune deletes nothing
   ([When retention is skipped or stops](#when-retention-is-skipped-or-stops)),
   and the marker sync still moves the `.good` markers but leaves every hold
   as it is: a hold too many keeps a backup a while longer, one too few lets
   cron delete what a schedule keeps.
 - **With `KILN_BACKUP_MARKER_SYNC_CRON=false`**, holds move only when an
-  in-app backup succeeds or prunes; a schedule change does not queue a sync.
+  in-app backup succeeds or prunes; neither a schedule change nor a hold
+  before an editor operation queues a sync.
 - **A schedule change made while a marker sync is running** queues one more
   sync, which waits for the running one to release the backup lock and then
   reads the change (#2932). One already queued absorbs the change.
@@ -708,7 +733,7 @@ emit `[:kiln_cms, :backups, :hold, :failed]` with measurements `%{count: 1}`:
 
 | Server log | Telemetry metadata | Meaning |
 |---|---|---|
-| `Backup hold markers not updated: couldn't read the backup schedules (<error>)` | `%{reason: reason}` | After an in-app backup or in a marker sync: the schedules couldn't be read (or the policy was invalid). The `.good` markers moved; every hold was left as it is. |
+| `Backup hold markers not updated: couldn't read the backup schedules (<error>)` | `%{reason: reason}` | After an in-app backup or in a marker sync: the schedules couldn't be read (or the policy was invalid). It reads `couldn't read the backups held before an editor operation (<error>)` when those holds couldn't be read. The `.good` markers moved; every hold was left as it is. |
 | `Backup hold marker db/kiln-<stamp>.hold couldn't be written (<reason>); backup.sh prune may delete that backup` | `%{kind: :db, stamp: stamp, reason: posix}` | A new hold couldn't be created. `:eacces` is a permission problem on the directory. |
 | `Couldn't remove old hold marker db/kiln-<stamp>.hold (<reason>)` | `%{marker: "db/kiln-<stamp>.hold", reason: {:remove, posix}}` | A hold no longer needed couldn't be deleted. Cron keeps that backup until it is removed. |
 | `Left db/kiln-<stamp>.hold in place: a directory, not a regular file` | `%{marker: "db/kiln-<stamp>.hold", reason: {:not_regular, type}}` | Something other than a regular file has the name. The app removes only regular files. |
@@ -733,7 +758,9 @@ still being written (it has a `.work/<stamp>/` directory, or its run is
 never reported. The report comes once, when the sync removes the stale
 `.hold`; a `.hold` the app can't remove (a directory, say) is never
 reported. When History can't be read, the sync reports nothing and looks
-again next time.
+again next time. A backup [held before an editor operation](#backups-held-before-an-editor-operation)
+has a `.hold` too, so it is reported in the same words, "a backup a schedule
+keeps".
 
 What you see:
 
@@ -794,8 +821,8 @@ off-site destination that still has it, with its `.sha256` file.
   `BACKUP_KEEP_DAYS` ([The last-good marker](#the-last-good-marker)).
 - **It knows what the schedules keep only through the hold markers.** It
   keeps every unit with a `kiln-<stamp>.hold` in its own directory (a unit
-  of a set whose origin this release doesn't know has one too), and
-  otherwise ages by `BACKUP_KEEP_DAYS`. Where a schedule keeps its own
+  of a set whose origin this release doesn't know, or that is held before an
+  editor operation, has one too), and otherwise ages by `BACKUP_KEEP_DAYS`. Where a schedule keeps its own
   backups for fewer days than `BACKUP_KEEP_DAYS`, cron keeps them longer than
   the app does, never shorter. A host whose copy of `backup.sh` predates the
   hold marker deletes what a schedule keeps past `BACKUP_KEEP_DAYS`
@@ -826,15 +853,17 @@ Retention skipped: couldn't read the backup history (Ash.Error.Forbidden); nothi
 
 Other reasons in the same place: `couldn't import cron-made backups into the
 backup history (…)`, `couldn't list media/ in the backup directory (…)`,
-`couldn't read <file> (…)`, `couldn't read the backup schedules (…)`, and `the
+`couldn't read <file> (…)`, `couldn't read the backup schedules (…)`,
+`couldn't read the backups held before an editor operation (…)`, and `the
 retention policy is invalid (BACKUP_KEEP_DAYS must be a whole number of days,
-1 or more)`. The schedules are read as the backup system actor and a refused
-read is an error, never "no schedules": a prune that missed a schedule's keep
-count would delete what it keeps.
+1 or more)`. The schedules and the holds are read as the backup system actor,
+and a refused read is an error, never "no schedules" or "no holds": a prune
+that missed a schedule's keep count or a hold would delete what it keeps.
 
 Right before each unit goes, the app looks again: a unit that has gained a
-`.work/<stamp>/` directory or a recovery-point marker, whose run is now `Running`, or whose run
-cannot be read is left in place. A file that cannot be removed stops that unit,
+`.work/<stamp>/` directory, a recovery-point marker or a hold before an
+editor operation, whose run is now `Running`, or whose holds or run cannot be
+read is left in place. A file that cannot be removed stops that unit,
 so its sidecar stays. If the deleting itself breaks off, the run's log reads
 "Retention removed 2 file(s) from 1 backup(s), then stopped: …", the server log
 has the error, and `[:kiln_cms, :backups, :retention, :stopped]` is emitted
@@ -2450,8 +2479,9 @@ another is refused with `409`; route `/editor/backups*` to one node, or share
 ### Which node runs a step
 
 A backup step after `start`, a resume's `start`, a re-send's steps (#2949)
-and the last-good marker sync's per-directory job must each run on a node
-that has the backup directory. Each backup directory has an Oban queue of its own,
+the last-good marker sync's per-directory job, and the job that puts a
+[hold's](#the-marker-a-hold-puts-on-its-backup) `.keep` on its backup must
+each run on a node that has the backup directory. Each backup directory has an Oban queue of its own,
 `backup_dir_<id>`, named for its [`.kiln-dir-id`](#several-nodes-and-the-backup-lock),
 and only the nodes that read that id run it (#2845):
 
@@ -2469,10 +2499,11 @@ and only the nodes that read that id run it (#2845):
   queue then. A step in `backup_steps` (every `start`, a step taken back from
   a stopped node, or one queued before a node advertised) is moved there by
   the first node without the directory that fetches it: the same job, with no
-  attempt spent. The marker sync's per-directory job does the same from
-  `default`.
+  attempt spent. The marker sync's per-directory job and the hold's `.keep`
+  job do the same from `default`.
 - **Otherwise the job keeps the 30-second put-backs** of earlier releases:
-  in `backup_steps` (or `default` for the marker sync), up to 20 per attempt.
+  in `backup_steps` (or `default` for the marker sync and a hold's `.keep`),
+  up to 20 per attempt.
   That is what happens while a node on an older release has the directory,
   while Oban's notifier is down (below), and for a resume whose directory no
   running node reports.
@@ -2491,8 +2522,10 @@ and only the nodes that read that id run it (#2845):
   heartbeat that crashes and restarts still resumes its own pause when the
   id comes back. A restart of the app clears the table along with the
   queues themselves.
-- **The marker sync shares the queue**, one job at a time, so a sync for a
-  directory can wait behind a long backup step there.
+- **The marker sync and a hold's `.keep` job share the queue**, one job at a
+  time, so either can wait behind a long backup step there. The job that
+  removes a hold's `.keep` doesn't use it. It stays in `default`, and tries
+  again every 30 seconds for a day until a node with the directory takes it.
 
 **It needs Oban's notifier.** Starting, pausing and resuming a queue are
 signals through Oban's Postgres notifier (`LISTEN`/`NOTIFY`, the
@@ -2530,7 +2563,7 @@ directory runs the queue. Each heartbeat (every 30 seconds) sweeps the jobs
 that have waited there 5 minutes or more, judged on the database's clock;
 the backup steps are swept before every backup request too:
 
-| What the heartbeats show | After | A backup step | A resume's `start` | A marker sync |
+| What the heartbeats show | After | A backup step | A resume's `start` | A marker sync, or a hold's `.keep` job |
 |---|---|---|---|---|
 | A live node reports the directory, none advertises its queue (paused, or not started) | 5 minutes in the queue | Moved back to `backup_steps`, same job, due now | Moved back to `backup_steps` | Canceled |
 | No node has reported the directory for 180 seconds | 30 minutes in the queue | **The backup fails** (below) | Moved back to `backup_steps`, where the 20 put-backs per attempt decide | Canceled |
@@ -2557,7 +2590,9 @@ What the server log says:
 | "Backup stranded-step sweep skipped: couldn't read the node heartbeats (…)" | warning | Nothing was moved or failed this time; the next sweep tries again. |
 | "Backup stranded-step sweep failed: …" | warning | The sweep raised; the next one tries again. |
 | "Backup last-good marker sync for backup directory `<id>` gave up: no node with that directory picked it up" | warning | A marker sync was canceled, once per directory per sweep. The next slot queues another. |
+| "Backup hold .keep pin for backup directory `<id>` gave up: no node with that directory picked it up" | warning | A hold's `.keep` job was canceled, once per directory per sweep, or ran out of put-backs in `default`. Its claim is refused ([When a hold goes wrong](#when-a-hold-goes-wrong)), and another claim queues another job. |
 | "Backup heartbeat couldn't sweep the stranded marker syncs: …" | warning | The marker sync sweep raised; the next tick tries again. |
+| "Backup heartbeat couldn't sweep the stranded backup hold pins: …" | warning | The same, for the jobs that make holds' `.keep`. |
 
 Each moved-back or failed backup step also emits
 `[:kiln_cms, :backups, :lock, :stranded]` (`outcome` `:moved_back`,
@@ -3416,7 +3451,8 @@ The same from a release console, with the admin and schedule fetched as in
 - **Keep the newest N** keeps the schedule's own newest N backups, and the
   newest N of its own and host cron's together, however old. Only good
   backups count: complete on disk, from a `Succeeded` run that verified them
-  (or imported from cron), not in flight, and not a recovery point. A failed
+  (or imported from cron), not in flight, and not a recovery point or
+  [held before an editor operation](#backups-held-before-an-editor-operation). A failed
   backup doesn't use up a place, and a backup taken with **Back up now** or
   from a console never counts.
 - **Keep for (days)** is how long the schedule's own backups are kept. It may
@@ -3462,7 +3498,8 @@ more than the backup directory has room for: 10.0 GB free and 0 KB in the
 backups already there." The backups already there count as room because
 retention hands their space back as new ones are made, so a schedule that
 already holds its sets on a disk with space to spare doesn't warn. Backups
-something else keeps (a recovery point, another schedule, host cron's) count
+something else keeps (a recovery point, a hold before an editor operation,
+another schedule, host cron's) count
 as room too, so with those on the disk the warning can stay quiet when the
 disk is short. The free space is read with `df` and the backups by listing
 `db/` and `media/`, when the tab loads, after a change and on its minute
@@ -5166,8 +5203,9 @@ right after each backup reaches it, by the same keep rules as `BACKUP_DIR`
 ([What retention deletes and what it keeps](#what-retention-deletes-and-what-it-keeps)):
 `BACKUP_KEEP_DAYS`, the schedules' keep settings, and never the newest
 verified or newest complete backup of each component that destination
-holds. A `.keep` recovery point in `BACKUP_DIR` keeps that backup on every
-destination too. The markers themselves are never copied to a destination.
+holds. A `.keep` recovery point in `BACKUP_DIR`, or a
+[hold before an editor operation](#backups-held-before-an-editor-operation),
+keeps that backup on every destination too. The markers themselves are never copied to a destination.
 
 **It deletes only what this server's backup directory sent there.** A
 backup is deleted from a destination only when its History row was made by
@@ -5929,8 +5967,10 @@ admins only, like the rest of the page.
 1. Open **Backups** (`/editor/backups`) as a platform admin.
 2. Scroll to **History**. Each row shows the trigger (**Manual**, **Cron**,
    **Console** or **Scheduled**, the last for a backup an
-   [in-app schedule](#schedule-backups-in-the-app) took; any other value as
-   recorded), a status (`Succeeded`,
+   [in-app schedule](#schedule-backups-in-the-app) took; **Before Empty
+   trash** or **Before deleting a form** for a backup taken before
+   [that editor operation](#backups-held-before-an-editor-operation); any
+   other value as recorded), a status (`Succeeded`,
    `Failed`, `Running`, `Skipped` or `Canceled`), **Database** and **Media** badges, the
    size, whether it was verified, its destinations (one chip each, with how
    that destination fared; a backup that reached only some is badged
@@ -5995,7 +6035,14 @@ on-disk markers protect, so you don't need a shell to check:
   Hover it for "Kept by backup.sh prune: a schedule's keep settings hold this
   backup (kiln-<stamp>.hold)". Like the other marker badges, it is missing
   while the page's read of the directory is `checking…`, and when that read
-  failed or timed out.
+  failed or timed out. A backup held before an editor operation has a `.hold`
+  too, but shows its hold's badge instead. While the holds can't be read, no
+  row shows this badge, since a `.hold` doesn't say which of the two it is
+  for.
+- A **Before Empty trash: …** or **Before deleting a form: …** badge: the
+  [hold before that operation](#what-the-backups-page-shows-of-a-hold) and
+  its state. It comes from the database, not the disk, and it stays after the
+  hold ends.
 
 The markers are read from this server's `BACKUP_DIR` whenever the page loads
 History (opening it, paging, after an action, and on each refresh while a
@@ -7002,10 +7049,12 @@ deployment:
   ([client tools](#it-needs-the-client-tools-in-the-image)), and without one
   the boot stops.
 
-The migrations are the only operation covered in this release. The names
-`empty_trash` and `delete_form` are already accepted by
-`BACKUP_BEFORE_ALLOW_FAILURE`, for the editor operations that come later, but
-they cover nothing yet. The design is in
+The migrations are the only operation that takes a backup first in this
+release. The editor's Empty trash and deleting a form that has submissions
+come later. The holds that will keep their backups
+([below](#backups-held-before-an-editor-operation)) are already in this
+release, but nothing starts one yet. `BACKUP_BEFORE_ALLOW_FAILURE` already
+accepts their names, `empty_trash` and `delete_form`. The design is in
 [ADR 0098](decisions/0098-a-pre-migrate-backup-runs-beside-the-node-from-disk-only-and-is-pinned-by-keep.md).
 
 ### What a boot does before it migrates
@@ -7047,7 +7096,9 @@ application's own database, in order:
    `pre-migrate`) are written beside it. The dump is `0600`, and a directory
    this step creates is `0700`.
 7. **Pin it** with `db/kiln-<stamp>.keep`, so no prune deletes it while the
-   migrations run, and record the outcome `running` in the status file:
+   migrations run
+   ([whose marker it is](#the-recovery-point-marker-and-the-status-file)),
+   and record the outcome `running` in the status file:
 
    ```text
    Pre-migrate backup: took 20261128-091500 in BACKUP_DIR, pinned by db/kiln-20261128-091500.keep.
@@ -7063,7 +7114,7 @@ application's own database, in order:
    the line below names the backup, and the boot fails as it always has:
 
    ```text
-   Migrations FAILED. The database as it was before them is backup 20261128-091500: BACKUP_DIR/db/kiln-db-20261128-091500.dump, kept by BACKUP_DIR/db/kiln-20261128-091500.keep. Restore it with scripts/restore.sh db (docs/backups.md, "Restore runbook"); delete the .keep to release it once it is no longer needed.
+   Migrations FAILED. The database as it was before them is backup 20261128-091500: BACKUP_DIR/db/kiln-db-20261128-091500.dump, kept by BACKUP_DIR/db/kiln-20261128-091500.keep. Restore it with scripts/restore.sh db (docs/backups.md, "Restore runbook"); delete the .keep to release it once neither a restore nor a backup hold needs it (the Backups page shows the holds).
    ```
 
 The lines go to the deploy log (standard output). The backup reaches
@@ -7108,8 +7159,8 @@ to its dump as to any other.
 **failure**: no `pg_dump`, `pg_restore` or (with `BACKUP_DATABASE_URL`)
 `psql` in the image, no database URL to dump, a `BACKUP_DIR` it can't write,
 too little free space, `pg_dump` or `pg_restore --list` failing, the time
-limit or the lock wait passed, or `BACKUP_DATABASE_URL` reaching another
-database. A failure prints one line naming the cause, and the tool's own
+limit or the lock wait passed, a `.keep` that can't be made or read back, or
+`BACKUP_DATABASE_URL` reaching another database. A failure prints one line naming the cause, and the tool's own
 output on the next line when there is any, then exits with status 1:
 
 ```text
@@ -7209,7 +7260,17 @@ A boot reuses an existing backup in two cases, checked in this order:
   `BACKUP_DATABASE_URL` or the Repo's database, and
   [the check below](#which-database-the-pre-migrate-backup-dumps) has
   already held the first to this database. An earlier pre-migrate backup is
-  reused only for exactly the pending migrations it was taken for.
+  reused only when the status file names it with exactly the migrations
+  pending now. When no status file names it, a fresh dump is taken instead.
+
+**A backup the boot picks is never replaced by a new dump.** The boot uses
+that backup, or fails as it would over a fresh dump's marker. The applied
+versions don't show that the database is still as it was when the backup was
+made: a migration that isn't transactional can have failed partway, or
+another server can be migrating right now. A dump taken then is no recovery
+point. So when the boot can't rely on the picked backup's `.keep`, it uses
+the backup anyway, without a marker of its own, and warns
+([When the boot cannot rely on a marker](#when-the-boot-cannot-rely-on-a-marker)).
 
 ### Which database the pre-migrate backup dumps
 
@@ -7260,19 +7321,52 @@ one ignores it.
 The `.keep` is the [recovery point](#keep-a-backup-as-a-recovery-point) you
 can set by hand, made by the boot:
 
-- **It is created exclusively.** A `db/kiln-<stamp>.keep` that is already
-  there is yours, and is never deleted. The status file records it as not
-  this mechanism's (`pinned_by_us: false`) and the log says it "stays".
-- **It is released only when it is the boot's own.** After the migrations
-  succeed, the marker the boot created is deleted, but only while it is still
-  the same regular file: the same inode, still holding the random token it
-  wrote into it. One you replaced in the meantime
-  (another file, a directory) stays, and the log says how to release it.
+- **It never replaces a file.** A `db/kiln-<stamp>.keep` that is already
+  there is never overwritten, and it is deleted only if it is the boot's own
+  (below). With one of yours, the status file records `pinned_by_us: false`,
+  and the log says the backup is "already pinned by
+  db/kiln-<stamp>.keep, which is not this mechanism's and stays".
+- **It appears whole.** The boot writes the marker to a temporary file in
+  `db/`, gives it a fixed modification time (2000-01-01 UTC) and hard-links
+  it into place. If it can't make the link or the temporary file, it creates
+  the marker directly, with the same token. A crash can leave a file made
+  that way empty.
+- **It must be readable.** A marker that can't be created, or can't be read
+  back, blocks the boot (`Could not write the .keep marker in BACKUP_DIR
+  (…).`), and `BACKUP_BEFORE_ALLOW_FAILURE=migrate` lets it through like any
+  other failure. Reading it back is stricter than the first version of this
+  backup, which only looked at the file.
+- **It is released only when it is the boot's own, and untouched.** After the
+  migrations succeed, the marker that the status file records is deleted, but
+  only while it still holds exactly the same token and has the recorded
+  modification time. One you replaced (another file, a directory) or ran
+  `touch` on stays, and the log says how to release it.
 - **After a failed migration it stays.** The backup is a recovery point until
   a later boot reuses it ([case (a)](#reuse-instead-of-a-second-dump), within
   the timeout) and its migrations succeed, which releases the marker. A boot
   that takes a fresh dump instead leaves the old marker in place, and only
   you remove it.
+
+**Whose marker it is.** More than one part of Kiln makes `.keep` markers, so
+each marker's contents and modification time say whose it is. To read one:
+
+```bash
+head -c 100 /var/backups/kiln/db/kiln-20261128-091500.keep; echo
+# kiln-keep:v1:pre-migrate:0f3a…   (32 hex digits)
+```
+
+| What is there | Whose it is |
+|---|---|
+| `kiln-keep:v1:pre-migrate:` and 32 hex digits, with the fixed time | The boot that made it. |
+| `kiln-keep:v1:hold:` and 32 hex digits, with the fixed time | A [backup hold](#the-marker-a-hold-puts-on-its-backup). |
+| Either of those with any other modification time | Yours: `touch` adopts it. The exception is the boot's own marker when the status file recorded that time for it. |
+| Just 32 hex digits, whatever its time | A boot of a build of `main` from before this change. No release wrote these. Kiln deletes one only while its inode, device and contents all match what the status file recorded, as that build did. |
+| Anything else that starts `kiln-keep:` | A version of Kiln this one doesn't know. It is never taken for yours. |
+| Anything else: an empty file, other text, or anything that isn't a regular file | Yours. The exception is an empty file on a reused backup where `BACKUP_DIR` has no hard links: it may be a marker that a stopped boot didn't finish writing. |
+
+Kiln never deletes one of yours. (Kiln reads a marker and then deletes it in
+two steps, so one you replace or touch in the microseconds between them can
+still go.)
 
 `BACKUP_DIR/.kiln-pre-migrate.json` (`0600`, written atomically) records the
 last pre-migrate backup:
@@ -7285,12 +7379,21 @@ last pre-migrate backup:
 | `applied` | the versions already applied then |
 | `outcome` | `running` while the migrations run, then `succeeded` or `failed` |
 | `pinned_by_us` | whether the boot created the `.keep` |
-| `keep` | that marker's inode, device and random token, or `null` |
+| `keep` | that marker's inode, device (major and minor) and token, or `null`. The inode and device count only for a marker that is just 32 hex digits. |
+| `keep_mtime` | that marker's modification time (Unix seconds), or `null`. This is normally the fixed one, or the time the file really has when the file system refuses it. When it is missing (an earlier build's status file), a `kiln-keep:v1:pre-migrate:` marker needs the fixed time. |
 | `database` | the database it was taken of, as in the manifest |
 | `at` | when the file was written (UTC) |
 
-Don't edit it. Deleting it only costs reuse case (a): the next boot takes a
-new dump. A status file that can't be written while the backup is being
+Don't edit it. Deleting it has two effects:
+
+- **Reuse.** Case (a) no longer applies, and case (b) no longer reuses a
+  pre-migrate backup. Case (b) can still reuse a recent in-app or cron one.
+  If a migration has failed, pin the backup the file names first, because
+  nothing then records that the backup is the one to restore.
+- **Holds.** The file no longer protects the `.keep` of a
+  [hold](#the-marker-a-hold-puts-on-its-backup) that ends.
+
+A status file that can't be written while the backup is being
 pinned is a failure; one that can't be updated after the migrations is a
 warning.
 
@@ -7301,6 +7404,78 @@ every five minutes. A marked claim older than the timeout (at least 15
 minutes) belongs to a boot that was killed mid-dump: the next boot removes it
 and its `.partial`. A claim without the mark may be a running `backup.sh`'s,
 and is never touched.
+
+### When the boot cannot rely on a marker
+
+You start from a deploy log with two warnings like these, around the line that
+says which backup is used:
+
+```text
+WARNING: Pre-migrate backup 20261128-084000 can't be pinned: a backup hold for an editor operation owns its .keep, and can remove it. A migration may have changed the database since, so no new backup replaces it, and it stays the one to restore.
+Pre-migrate backup: reusing (finished within BACKUP_BEFORE_MIGRATE_REUSE_MINUTES) 20261128-084000 in BACKUP_DIR, with no .keep of this mechanism's.
+WARNING: nothing this mechanism owns keeps backup 20261128-084000 from being pruned: a backup hold for an editor operation owns its .keep, and can remove it. To pin it yourself, run `touch BACKUP_DIR/db/kiln-20261128-084000.keep`.
+```
+
+The boot goes on and the migrations run. The backup is the one to restore if
+they fail, but whatever made its `.keep` can delete it, and the next prune
+could then take the backup. A new dump can show the second warning alone,
+when its stamp already had a `.keep` that the boot can't rely on.
+
+To pin the backup yourself, you need a shell on the host (or a volume) that
+holds `BACKUP_DIR`, as a user who can write to the marker:
+
+1. Find the command in the warning. It depends on the reason:
+
+   | The warning says | Command |
+   |---|---|
+   | `a backup hold for an editor operation owns its .keep, and can remove it` | `touch BACKUP_DIR/db/kiln-<stamp>.keep` |
+   | `its .keep is a pre-migrate backup's, and the boot that made it can remove it` (reuse case (b)) | `echo keep > BACKUP_DIR/db/kiln-<stamp>.keep` |
+   | `its .keep was made by a version of Kiln this one doesn't know` | `echo keep > …`, as above |
+   | `its .keep can't be read (permission denied)` | Fix the permissions first, then `echo keep > …` |
+   | `its .keep keeps changing` | `echo keep > …` |
+   | `its .keep is empty, and BACKUP_DIR has no hard links, so it may be one a stopped boot didn't finish writing` | `echo keep > …` |
+
+2. If the reason is that the file can't be read, make it readable to the user
+   the app runs as (`nobody` in the image), for example with
+   `chown nobody`. Until the app can read the file, it can't tell that it is
+   yours, and the next boot warns again.
+3. Run the command with your own directory in place of `BACKUP_DIR`:
+
+   ```bash
+   touch /var/backups/kiln/db/kiln-20261128-084000.keep
+   ```
+
+   Either command makes the marker yours, so Kiln never deletes it:
+   - **`touch`** changes only the modification time, so the marker still holds
+     the hold's token. Use it for a hold's marker, because a claim still in
+     progress looks for that token.
+   - **`echo keep >`** replaces the contents. Use it for the rest: `touch`
+     doesn't change who owns a marker that is just 32 hex digits, one from an
+     unknown version of Kiln, or an empty file without hard links.
+
+   The next boot that reuses this backup no longer warns.
+4. Delete the marker once neither a restore nor a hold needs the backup
+   ([how to tell](#delete-a-marker-a-hold-left-behind)).
+
+If you don't pin it, the log after the migrations says "it had no .keep of
+this mechanism's, so there is none to release". If the migrations fail, the
+`Migrations FAILED.` line says "but this mechanism has no .keep on it. Run
+`…` now, or it can be pruned." Run that command **before anything else**.
+
+**What protects a hold's marker meanwhile.** While the status file names the
+backup with any outcome but `succeeded`, or can't be read, Kiln doesn't
+remove the hold's `.keep`. The marker can still go in two cases:
+
+- **In the short gap** between the boot looking at the marker and writing the
+  status file.
+- **After a later boot records another backup**, reused or new. The status
+  file then no longer names the first one, and its hold's marker can go when
+  the hold ends. Pin the first backup yourself if you may still restore it.
+
+**On a file system that doesn't keep the fixed time**, a boot that dies before
+it writes the status file leaves a marker that reads as yours. It stays until
+you delete it, and a later boot that reuses the backup relies on it without
+a warning.
 
 ### When BACKUP_DIR does not survive a restart
 
@@ -7327,6 +7502,8 @@ refused; `BACKUP_FREE_SPACE_CHECK=false` is the way past it.
 
 You start from a boot whose log ends in `Migrations FAILED.` and names the
 backup. You need a shell on the host (or a volume) that holds `BACKUP_DIR`.
+If that line says "this mechanism has no .keep on it", run the command it
+prints first: until you do, a prune can delete the backup.
 
 1. **Stop the app.** Each restart runs the migrations again. Within the
    timeout it reuses the same backup rather than dumping the half-migrated
@@ -7343,7 +7520,10 @@ backup. You need a shell on the host (or a volume) that holds `BACKUP_DIR`.
 
    The restore runbook below covers the checksum check and what
    `restore.sh` asks before it overwrites.
-3. **Release the marker** once you no longer need the backup:
+3. **Release the marker** once neither a restore nor a backup hold needs the
+   backup. If the marker starts with `kiln-keep:v1:hold:`, follow
+   [Delete a marker a hold left behind](#delete-a-marker-a-hold-left-behind)
+   first.
 
    ```bash
    rm /var/backups/kiln/db/kiln-20261128-091500.keep
@@ -7363,7 +7543,375 @@ backup. You need a shell on the host (or a volume) that holds `BACKUP_DIR`.
 | `BACKUP_DATABASE_URL reaches a different database from the one being migrated …` | Point it at the Repo's database, or unset it. |
 | `BACKUP_DATABASE_URL names the database being migrated, but on a server that started at another time (a replica, most likely) …` | `GRANT pg_monitor` to the role of both connections, or set `BACKUP_BEFORE_ALLOW_FAILURE=migrate` for this deploy. |
 | `psql could not check which database BACKUP_DATABASE_URL reaches (exit status …), so the backup was not taken through it.` | `psql` could not connect with `BACKUP_DATABASE_URL`: check the host, credentials and TLS. |
+| `Could not write the .keep marker in BACKUP_DIR (…).` | The marker couldn't be created in `db/`, or couldn't be read back. The reason is in brackets. Check that `db/` is writable, that the app's user can read the files it makes there, and that nothing else deletes or replaces them. |
+| `WARNING: Pre-migrate backup … can't be pinned: …` or `WARNING: nothing this mechanism owns keeps backup … from being pruned: …` | The boot goes on, but it doesn't rely on the backup's `.keep`. [Pin the backup yourself](#when-the-boot-cannot-rely-on-a-marker). |
 | The pod is killed during the dump, with no `FAILED` line | The startup or liveness probe ran out while `pg_dump` ran. Each restart starts the dump again, so it never converges. Raise the probe's budget, or [take the backup before the deploy](#take-the-backup-yourself-right-before-a-deploy), or set `BACKUP_BEFORE_MIGRATE=false`. `BACKUP_BEFORE_ALLOW_FAILURE=migrate` alone does not help, since the dump is still tried; it helps only with `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES` set below the probe's budget, so the dump is stopped and its failure let through. |
+
+### Backups held before an editor operation
+
+Empty trash, and deleting a form that has submissions, delete data that only
+a restore brings back. A **hold** keeps the backup taken before one of them
+out of retention until the operation has succeeded (#2228).
+
+**Nothing starts these operations' backups or holds yet.** The screens that
+start them come at least one release later. This release already has everything
+that keeps, shows and releases a hold, so that when each release is deployed
+in turn, the release before those screens already honors the holds. Until
+then the Backups page shows no holds. The design is in
+[ADR 0099](decisions/0099-a-pre-operation-backup-is-held-by-a-row-and-a-token-owned-keep.md).
+
+<a id="when-a-hold-keeps-a-backup"></a>
+
+#### When a hold keeps a backup
+
+| The hold's status | What the page calls it | Keeps its backup? |
+|---|---|---|
+| `waiting` | (not shown: it has no backup yet) | no |
+| `ready` | held (operation not started), or held (operation starting) once a claim has begun | yes |
+| `running` | held (operation running) | yes |
+| `operation_failed` | held (operation failed), or [held (outcome unknown)](#when-the-outcome-is-unknown) | yes |
+| `succeeded` | operation succeeded | no |
+| `backup_failed` | (not shown: it has no backup) | no |
+| `abandoned` | operation never started | no |
+| `released` | released | no |
+| one this release doesn't know | held (status from a newer release) | yes |
+
+**While it does,** retention keeps every unit of that stamp, whatever its
+age, in every backup directory and on every destination. The reason is
+`:pre_operation` in the
+[dry run's plan](#keep-a-backup-as-a-recovery-point), or `:recovery_point`
+when the backup also has a `.keep` in that directory. Each unit gets a
+[`.hold` marker](#the-hold-markers) while it has a data file, so
+`backup.sh prune` keeps it too, and it takes no place in a schedule's keep
+count. If the holds can't be read, retention deletes nothing
+([When retention is skipped or stops](#when-retention-is-skipped-or-stops)).
+A backup only ever has one hold. After that hold ends, no other can use it.
+
+**A hold stops keeping its backup when:**
+
+- **its operation succeeds**;
+- **nothing claims it for an hour**, so it is `abandoned`;
+- **a platform admin releases it.** This is the only way a failed operation's
+  hold ends, except for a late success after 24 hours (below). It never
+  expires on its own.
+
+The backup then ages from its own stamp, so one already older than
+`BACKUP_KEEP_DAYS` can go at the next prune unless another rule keeps it. A
+`.keep` still on it keeps it.
+
+A job moves along holds that nothing else will, every 5 minutes
+([`KILN_BACKUP_HOLD_SWEEP_CRON`](environment-variables.md#in-app-backups-484)).
+It never asks for a backup, and it never releases a hold:
+
+| What it finds | What it does |
+|---|---|
+| `waiting`, and its backup is ready | Makes it `ready`. |
+| `waiting`, and its backup failed or never came: at once when the backup settled without one, else after 3 hours if nothing is making it | Makes it `backup_failed`. |
+| `ready`, never claimed, for an hour | Makes it `abandoned`. |
+| `ready`, claimed but not started, an hour after the latest claim began | Makes it `operation_failed` with the error `swept:claim`: **the outcome is unknown**. Only a platform admin can end it. |
+| `running` for 24 hours | Makes it `operation_failed` with the error `swept:stuck`, so a platform admin can release it. If the operation was only slow and then succeeds, that still ends the hold. |
+
+It never changes `operation_failed`, or a status it doesn't know.
+
+<a id="what-the-backups-page-shows-of-a-hold"></a>
+
+#### What the Backups page shows of a hold
+
+Platform admins only, at `/editor/backups`:
+
+- **Held before an editor operation**, a strip above **History**. It lists
+  every hold that keeps a backup now, newest first: the backup's stamp, then
+  "Before Empty trash: …" or "Before deleting a form: …" with its state. It
+  includes a hold whose backup is on another page of History, or no longer
+  in History, so the strip can be the only place to release it. With no
+  hold keeping a backup, there is no strip.
+- **A badge on the backup's row in History**, with the same words. It is
+  yellow while the hold keeps the backup and gray once it has ended, and it
+  stays after that. While the hold keeps the backup, the row shows this badge
+  instead of **Kept by a schedule**, because a `.hold` doesn't say which it
+  is for. A held backup that has a `.keep` also has the **Recovery point**
+  badge.
+- **The trigger** of a backup taken for one: **Before Empty trash** or
+  **Before deleting a form**.
+- **A notice when the holds can't be read:** "The backups held before an
+  editor operation couldn't be read, so this page doesn't show them. Backups
+  below may still be held. This goes away once they can be read." The strip
+  and the hold badges are then missing, and so is **Kept by a schedule**. It
+  doesn't mean that nothing is held. The rest of the page still works.
+
+<a id="release-a-hold"></a>
+
+#### Release a hold
+
+You need to be a platform admin, and the hold must read **held (operation
+failed)** or **held (outcome unknown)**. No other hold has the button.
+
+1. Find out whether the operation ran, and how far it got: look in the trash
+   for Empty trash, or for the form and its submissions. **Always do this when
+   the hold reads "held (outcome unknown)"**
+   ([below](#when-the-outcome-is-unknown)). Do it for "held (operation
+   failed)" too. That can mean that Kiln heard nothing for 24 hours, and then
+   the operation may have finished, or may still be running.
+2. Decide whether you still need what it deleted. If you do, restore it from
+   this backup first, or leave the hold in place.
+3. Open **Backups** (`/editor/backups`). Find the backup in **Held before an
+   editor operation**, or its row in **History**, and read the sentence beside
+   **Release**: why the hold is still there.
+4. Click **Release**, and confirm "Release this hold? The backup then ages out
+   like any other, and its .keep marker is removed. Keep it if you may still
+   need to restore what the operation deleted."
+5. The page says "Hold released. The backup now ages out like any other." The
+   hold leaves the strip, and its badge in **History** reads "released".
+
+A job then removes the hold's `.keep`
+([below](#the-marker-a-hold-puts-on-its-backup)), and the next marker sync
+removes its `.hold`, unless something else needs one. The release is recorded in the
+[instance security log](security-events.md#the-instance-log) as **Backup hold
+released** (`backup_hold_released`), with the stamp and the operation. If it
+can't be recorded, nothing is released.
+
+"That hold can't be released." means that it wasn't. Someone else may have
+released it, its operation may have succeeded late, you may no longer be a
+platform admin, or the release couldn't be saved (see the server log,
+[below](#when-a-hold-goes-wrong)). The page shows the holds as they are now.
+
+<a id="when-the-outcome-is-unknown"></a>
+
+#### When the outcome is unknown
+
+**held (outcome unknown)** means that a claim began and never became a
+running operation in the hold's row. It happens when:
+
+- **the claim was interrupted.** The node stopped partway, for example.
+- **the claim was refused**, and not tried again within an hour. For example,
+  a `.keep` of yours was already on the backup. The operation didn't run, but
+  the row doesn't record that.
+- **the database was restored** to a moment between the claim and the
+  operation, so the operation may have run after that.
+
+The page says "starting the operation was interrupted, so Kiln can't tell
+whether it ran" in all three cases. **Check whether the operation ran before
+you release the hold:** look for what it would have deleted. If that is gone,
+the backup may be the only copy. A late success never ends this hold. Only
+Release does.
+
+#### A status from a newer release
+
+**held (status from a newer release)** appears after a rollback, or on an
+older node during a rolling deploy. This release doesn't know what that
+status says about the operation, so it keeps the backup and **nothing can
+release the hold**, not even a platform admin. Go back to the release that
+wrote it, or a later one, and end the hold there.
+
+<a id="the-marker-a-hold-puts-on-its-backup"></a>
+
+#### The marker a hold puts on its backup
+
+Before its operation starts, a hold puts its own `db/kiln-<stamp>.keep` on
+the backup, in the directory that holds the backup. Like any recovery point,
+it keeps the backup when the hold's row can't: after you restore the held
+dump, after a rollback to an older release, and from a `backup.sh` that
+predates `.hold`. A hold that is `waiting`, or `ready` and never claimed, has
+no marker. Nor has one whose operation the override let start without one, or
+whose claim stopped before making it.
+
+**Before the operation starts**, the node with that directory also checks
+that the backup is there, once before the marker is made and again with it in
+place. Every file recorded for the components the hold asked for must be a
+regular file of its recorded size, with a checksum sidecar long enough for
+its lines. Nothing is hashed, so this is quick, but it doesn't notice a
+change that keeps a file's size. Use `bin/backup verify` for that. Nothing
+here stops anyone but retention from deleting the files.
+
+**`BACKUP_DIR` must support hard links and keep a file's modification time.**
+Unlike the pre-migrate backup, a hold has no other way to make its marker.
+Without those, its claim is refused, and the operation doesn't start unless
+the override names it.
+
+**Any other `.keep` on the backup, yours included, blocks the claim**
+(`set_taken`). A hold only relies on a file it made itself, since you can
+delete yours at any time. Yours isn't changed. Running `touch` on the hold's
+own marker doesn't block its claim, because the contents are the same. It
+makes the marker yours, so it stays after the hold ends.
+
+**When the hold ends**, a job in the `default` queue removes the marker if it
+is exactly the hold's file: the same token and the fixed modification time.
+Right before it deletes it, the job checks the pre-migrate status file. It
+**leaves the marker while that file names the backup with any outcome but
+`succeeded`, or can't be read**, because a boot may be relying on the backup
+([When the boot cannot rely on a marker](#when-the-boot-cannot-rely-on-a-marker)).
+It tries again every 30 seconds for a day, also when the directory's node is
+down or the file or the hold can't be read. Then it gives up with a warning,
+and **the marker stays until you delete it**. A leftover marker does no harm:
+it only keeps a backup longer.
+
+A refused claim can also leave the hold's marker, which then goes when the
+hold ends. A marker made late, after its hold ended, is removed at once. It
+stays if the status file names the backup or can't be read, or if the marker
+can't be deleted. It also stays if the hold can't be read again, and then it
+only goes when the hold ends, if it hasn't already.
+
+A node that stops while it makes a marker can leave
+`db/.kiln-keep.<hex>.tmp`. Nothing reads or removes it. Delete it once no
+node is booting and no operation is starting.
+
+<a id="delete-a-marker-a-hold-left-behind"></a>
+
+#### Delete a marker a hold left behind
+
+Do this when the server log says that a hold's `.keep` stays until it is
+deleted by hand, or after you restored a held dump. The usual cause of the
+first is a migration that failed, or a status file that can't be read, for
+more than a day after the hold ended. You need a shell on the host that holds
+`BACKUP_DIR`, and to be a platform admin to see the Backups page.
+
+1. Check that it is a hold's marker:
+
+   ```bash
+   head -c 100 /var/backups/kiln/db/kiln-20261128-084000.keep; echo
+   # kiln-keep:v1:hold:…
+   ```
+
+   Also look at its time with `ls -l`. If that isn't 2000-01-01 UTC, someone
+   may have pinned the backup on purpose: ask before you delete it.
+2. **Check that no migration needs the backup.** Read
+   `/var/backups/kiln/.kiln-pre-migrate.json`. If it names this stamp with
+   `failed` or `running`, the backup is what you would restore. Wait until
+   the migrations have succeeded, or you have restored or decided never to.
+   If the file can't be read, or it names another backup, look through the
+   deploy logs for a `Migrations FAILED.` line that names this stamp.
+3. **Check that the hold has ended.** On the Backups page, with no
+   "couldn't be read" notice, find the backup's row in **History**. Its badge
+   must read "operation succeeded", "operation never started" or "released",
+   and the backup must not be in **Held before an editor operation**.
+4. **No badge doesn't mean the hold has ended.** If you restored this backup,
+   the hold is gone from the page. Its dump was made before the hold was
+   ready, so the restored database has no row for the hold, or has it back at
+   `waiting` with no backup, which shows no badge and keeps nothing. So a
+   Backups page with no holds proves nothing. After a restore, and whenever
+   there is no badge, decide it yourself: is everything that the operation
+   deleted back, or never going to be needed? If you can't tell, keep the
+   marker.
+5. If neither a migration nor a hold needs the backup, delete its marker:
+
+   ```bash
+   rm /var/backups/kiln/db/kiln-20261128-084000.keep
+   ```
+
+   The **Recovery point** badge goes when you reload the Backups page. The
+   backup then ages like any other.
+
+If the hold ended less than a day ago, you can fix the cause instead. Once the
+status file can be read and names this backup only as `succeeded` (or names
+another one, or is gone), the job removes the marker at its next try, about
+every 30 seconds.
+
+<a id="what-the-override-lets-through"></a>
+
+#### What the override lets through
+
+`BACKUP_BEFORE_ALLOW_FAILURE` with `empty_trash`, `delete_form` or `all` will
+let an operation start in two cases:
+
+- **The backup was refused as soon as it was asked for**, for example because
+  there is no `pg_dump`.
+- **The marker couldn't be put on the backup.** It couldn't be made, another
+  `.keep` is there, the backup's files aren't all there or can't be looked
+  at, the pre-migrate status file is in the way, the backup's directory isn't
+  known, no node with that directory took the job, or the claim waited too
+  long. The hold still keeps the backup, but without a marker.
+
+It doesn't let an operation start when its hold isn't `ready` any more, when
+the hold or its History row can't be read, when the token can't be saved, or
+when the job that makes the marker ended without saying why. Nor does
+anything in this release apply it to a backup that started and then failed.
+
+#### Roll back past backup holds
+
+Rolling back from this release needs nothing, because nothing starts a hold
+yet. Once a later release starts them, see
+[Rolling back past backup holds](releasing.md#rolling-back-past-backup-holds)
+before you roll back to a release without them.
+
+<a id="when-a-hold-goes-wrong"></a>
+
+#### When a hold goes wrong
+
+| The server log says | What it means |
+|---|---|
+| "Couldn't hold backup `<stamp>` with a .keep before `<operation>` (`<reason>`); the hold stays in place" | The claim was refused and the operation didn't start, unless the override names it. The reasons are below. |
+| "Backup `<stamp>` couldn't be held with a .keep (`<reason>`); BACKUP_BEFORE_ALLOW_FAILURE lets `<operation>` go ahead anyway" | The override started the operation. |
+| "Backup hold `<id>` (`<operation>`) moved from `<status>` to `<status>`: `<reason>`" | The sweep moved it: `not_started`, `timeout`, `swept:claim` or `swept:stuck`. |
+| "Backup hold `<id>` not swept: …" | Its backup couldn't be followed, or its sweep stopped. The next sweep tries again. At info level, "Backup hold `<id>` not swept (…)" is a move that the row refused, usually because something else moved it first. |
+| "Backup hold sweep skipped: couldn't read the holds (…)" | Nothing was swept. The next sweep tries again. |
+| "Left the .keep of backup hold `<id>` in place: it is no longer the file the hold wrote, or was touched since" | Someone replaced or adopted the marker, so it stays. Delete it when you don't need it. |
+| "Left the .keep for backup `<stamp>` in place: its hold (`<id>`) ended, but the pre-migrate status file names that backup or can't be read. It keeps that backup until it is deleted by hand" | A late marker stays. [Delete it](#delete-a-marker-a-hold-left-behind) when nothing needs it. |
+| "Left the .keep for backup `<stamp>` in place: couldn't read its hold (`<id>`) again" | The claim was refused. The marker goes when the hold ends. If the hold had already ended, delete the marker by hand. |
+| "Couldn't remove the .keep for backup `<stamp>` (`<reason>`) although its hold ended meanwhile; it keeps that backup until it is deleted by hand" | Fix the permissions on `db/`, then delete it. |
+| "Gave up removing the .keep of backup hold `<id>` after a day (`<reason>`). It keeps that backup until it is deleted by hand" | `pre_migrate`: the status file was in the way the last time it was checked. `elsewhere`: no node with that directory was up. [Delete the marker](#delete-a-marker-a-hold-left-behind) when nothing needs it. |
+| "Backup hold release refused: the backup_hold_released event wasn't recorded (…); hold=`<id>`" | Nothing was released. Fix the security log's write, then release again. |
+| "Backup hold `<id>` was not ended: the job that removes its .keep couldn't be queued" | The hold is as it was. Check the job queue, then try again. |
+
+| Reason for a refused claim | What it means |
+|---|---|
+| `set_taken` | A `.keep` that isn't this hold's is on the backup. |
+| `pre_migrate` | The pre-migrate status file names the backup and isn't `succeeded`, or can't be read. |
+| `set_missing` | A file is missing, isn't a regular file, has the wrong size or was pruned; or the run doesn't record the backup well enough to tell. |
+| `set_unreadable` | A file can't be looked at. |
+| `unstable`, `vanished` | Something else keeps making and deleting the marker, or deleted it right after it was made. |
+| an error such as `enotsup`, `eacces` or `erofs` | The file system has no hard links or doesn't keep the modification time, or `db/` can't be written. |
+
+Some refusals don't log that first line. `backup_dir_elsewhere` (no node with
+the backup's directory took the job) has a line of its own, "Backup hold .keep
+pin for backup directory … gave up"
+([Jobs left in a directory queue](#jobs-left-in-a-directory-queue)). These are
+logged only when the override lets the operation start:
+
+- `no_directory`: the backup's directory isn't known.
+- `not_here`: the stamp isn't valid, or the directory's id changed as the
+  claim ran.
+- `not_queued`: the job for the directory's node couldn't be queued.
+- `keep_timeout`: that node didn't answer in time, 15 minutes by default.
+
+#### For developers: holding a backup
+
+`KilnCMS.Backups.Before` has the calls. Nothing in the app makes them yet,
+and none of this is in JSON:API, GraphQL or MCP. This is the order that
+`test/kiln_cms/backups/operation_hold_chain_test.exs` runs:
+
+```elixir
+alias KilnCMS.Backups.Before
+
+{:ok, hold} = Before.start(:empty_trash, org_id: org_id, detail: 12)
+# hold.status == :waiting
+
+{:ok, hold} = Before.resolve(hold)
+# :waiting until its backup finishes, then :ready (or :backup_failed)
+
+{:ok, hold} = Before.claim(hold)
+# hold.status == :running: run the operation now
+
+{:ok, _hold} = Before.succeed(hold)
+# or Before.fail(hold, reason), which keeps the backup until it is released
+```
+
+- **`start/2`** takes `:org_id`, `:detail` (a count, never a name),
+  `:components` (`[:db]` by default) and `:reuse_minutes` (0 by default,
+  which always takes a new backup). It can also answer
+  `{:ok, {:skipped, reason}}`, `{:ok, {:overridden, reason}}` or
+  `{:error, reason}`.
+- **`claim/2`** must be called outside a transaction
+  (`{:error, :in_transaction}`). It can wait for another node, so call it from
+  a job, never from a LiveView process. `:timeout` is in milliseconds. The
+  default is 15 minutes, or `claim_timeout_ms:` under
+  `config :kiln_cms, KilnCMS.Backups.Before`. Run the operation only after
+  `{:ok, hold}`. A refused claim leaves the hold `ready`, so it can be claimed
+  again, but an hour after the latest claim began the sweep makes it
+  `swept:claim`.
+- **`fail/2`** records only the kind of `reason`, never its text.
+- **`Backups.list_org_backup_operation_holds/2`** gives an admin of a site
+  that site's latest 50 holds, with only each one's id, status, stamp and
+  operation. No screen uses it yet.
 
 ## Restore runbook (full loss → serving)
 

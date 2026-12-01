@@ -75,6 +75,7 @@ config :kiln_cms,
   security_log_prune_cron: false,
   backup_marker_sync_cron: false,
   backup_scheduler_cron: false,
+  backup_hold_sweep_cron: false,
   crawler_ranges_cron: false,
   private_args_scrub_cron: false
 

@@ -1613,6 +1613,11 @@ msgid_plural "(%{count} open)"
 msgstr[0] "(%{count} abierta)"
 msgstr[1] "(%{count} abiertas)"
 
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "(backup pending)"
+msgstr "(copia pendiente)"
+
 #: lib/kiln_cms_web/live/task_live.ex
 #, elixir-autogen, elixir-format
 msgid "(content unavailable)"
@@ -5002,6 +5007,11 @@ msgstr "Copia de seguridad descargada"
 msgid "Backup emails"
 msgstr "Correos de copias de seguridad"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Backup hold released"
+msgstr "Retención de copia liberada"
+
 #: lib/kiln_cms_web/live/backup_log_live.ex
 #, elixir-autogen, elixir-format
 msgid "Backup log"
@@ -5100,6 +5110,21 @@ msgstr "Copias de seguridad de otros directorios de copias (%{count})"
 #, elixir-autogen, elixir-format
 msgid "Backups that cron's scripts/backup.sh makes appear here too, about ten minutes after they finish: the app waits that long so it doesn't record one still being written."
 msgstr "Las copias de seguridad que hace scripts/backup.sh desde cron también aparecen aquí, unos diez minutos después de terminar: la aplicación espera ese tiempo para no registrar una que aún se está escribiendo."
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Before %{operation}: %{status}"
+msgstr "Antes de %{operation}: %{status}"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Before Empty trash"
+msgstr "Antes de Vaciar papelera"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Before deleting a form"
+msgstr "Antes de eliminar un formulario"
 
 #: lib/kiln_cms_web/live/search_palette_live.ex
 #, elixir-autogen, elixir-format
@@ -10026,6 +10051,7 @@ msgstr[1] "Vacío: se conservan BACKUP_KEEP_DAYS, %{count} días en este desplie
 msgid "Empty or not"
 msgstr "Vacío o no"
 
+#: lib/kiln_cms_web/live/backup_live.ex
 #: lib/kiln_cms_web/live/trash_live.ex
 #, elixir-autogen, elixir-format
 msgid "Empty trash"
@@ -12115,6 +12141,11 @@ msgstr "El estado indica si el contenido publicado necesita una revisión. Está
 msgid "Held"
 msgstr "Retenido"
 
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Held before an editor operation"
+msgstr "Retenidas antes de una operación del editor"
+
 #: lib/kiln_cms_web/live/image_backend_live.ex
 #, elixir-autogen, elixir-format
 msgid "Held by the backend"
@@ -12258,6 +12289,11 @@ msgstr "Testigo del historial"
 #, elixir-autogen, elixir-format
 msgid "Hits"
 msgstr "Peticiones"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Hold released. The backup now ages out like any other."
+msgstr "Retención liberada. La copia caduca ahora como cualquier otra."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -13436,6 +13472,16 @@ msgstr "backup.sh prune la conserva: la marca de última copia buena apunta a es
 #, elixir-autogen, elixir-format
 msgid "Kept from retention by a kiln-<stamp>.keep marker"
 msgstr "Protegida de la retención por una marca kiln-<stamp>.keep"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Kept from retention until a platform admin releases it: starting the operation was interrupted, so Kiln can't tell whether it ran."
+msgstr "Se conserva fuera de la retención hasta que un administrador de la plataforma la libere: se interrumpió el inicio de la operación, así que Kiln no puede saber si llegó a ejecutarse."
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Kept from retention until a platform admin releases it: the operation it was taken for didn't finish."
+msgstr "Se conserva fuera de la retención hasta que un administrador de la plataforma la libere: la operación para la que se hizo no terminó."
 
 #: lib/kiln_cms_web/live/menu_live.ex
 #, elixir-autogen, elixir-format
@@ -19605,6 +19651,7 @@ msgid "Relay"
 msgstr "Relé"
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#: lib/kiln_cms_web/live/backup_live.ex
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
 #: lib/kiln_cms_web/live/editor_live.ex
 #: lib/kiln_cms_web/live/release_live.ex
@@ -19666,6 +19713,11 @@ msgstr "Lanzamiento programado."
 #, elixir-autogen, elixir-format
 msgid "Release shipped"
 msgstr "Lanzamiento publicado"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Release this hold? The backup then ages out like any other, and its .keep marker is removed. Keep it if you may still need to restore what the operation deleted."
+msgstr "¿Liberar esta retención? La copia caducará como cualquier otra y se eliminará su marcador .keep. Consérvala si aún puedes necesitar restaurar lo que eliminó la operación."
 
 #: lib/kiln_cms_web/console_nav.ex
 #: lib/kiln_cms_web/live/release_live.ex
@@ -24494,6 +24546,11 @@ msgstr "Ese formulario no existe."
 msgid "That funnel doesn't exist."
 msgstr "Ese embudo no existe."
 
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "That hold can't be released."
+msgstr "Esa retención no se puede liberar."
+
 #: lib/kiln_cms_web/live/branding_live.ex
 #, elixir-autogen, elixir-format
 msgid "That image is no longer in the media library."
@@ -24837,6 +24894,11 @@ msgstr "La respuesta automática ahora usa [field:%{new}] donde usaba [field:%{o
 #, elixir-autogen, elixir-format
 msgid "The backup changed meanwhile. Try again."
 msgstr "La copia cambió mientras tanto. Inténtelo de nuevo."
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The backups held before an editor operation couldn't be read, so this page doesn't show them. Backups below may still be held. This goes away once they can be read."
+msgstr "No se pudieron leer las copias de seguridad retenidas antes de una operación del editor, por lo que esta página no las muestra. Es posible que algunas de las copias de abajo sigan retenidas. Este aviso desaparecerá cuando se puedan leer."
 
 #: lib/kiln_cms_web/live/ip_block_live.ex
 #, elixir-autogen, elixir-format
@@ -30514,6 +30576,11 @@ msgstr[1] "como máximo %{count}"
 msgid "back from the trash, live again"
 msgstr "recuperado de la papelera, publicado de nuevo"
 
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "backup failed"
+msgstr "la copia falló"
+
 #: lib/kiln_cms_web/live/link_report_live.ex
 #, elixir-autogen, elixir-format
 msgid "block %{index}"
@@ -30896,6 +30963,11 @@ msgstr "eliminado"
 msgid "deleted endpoint"
 msgstr "endpoint eliminado"
 
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "deleting a form"
+msgstr "eliminar un formulario"
+
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
 msgid "delivered"
@@ -31192,6 +31264,36 @@ msgstr "ha caducado"
 #, elixir-autogen, elixir-format
 msgid "has more than %{max} values"
 msgstr "tiene más de %{max} valores"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "held (operation failed)"
+msgstr "retenida (la operación falló)"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "held (operation not started)"
+msgstr "retenida (operación sin iniciar)"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "held (operation running)"
+msgstr "retenida (operación en curso)"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "held (operation starting)"
+msgstr "retenida (operación iniciándose)"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "held (outcome unknown)"
+msgstr "retenida (resultado desconocido)"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "held (status from a newer release)"
+msgstr "retenida (estado de una versión más reciente)"
 
 #: lib/kiln_cms_web/live/analytics_live.ex
 #, elixir-autogen, elixir-format
@@ -31964,6 +32066,16 @@ msgstr "en un sentido"
 msgid "only a number or rating field takes a range"
 msgstr "solo un campo de número o valoración admite un rango"
 
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "operation never started"
+msgstr "la operación no llegó a iniciarse"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "operation succeeded"
+msgstr "la operación terminó bien"
+
 #: lib/kiln_cms/cms/validations/form_field_config.ex
 #, elixir-autogen, elixir-format
 msgid "options can't be blank"
@@ -32176,6 +32288,7 @@ msgstr "no se pudo comprobar el tamaño del lanzamiento"
 msgid "release was not found"
 msgstr "no se encontró el lanzamiento"
 
+#: lib/kiln_cms_web/live/backup_live.ex
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
 msgid "released"
@@ -32707,6 +32820,11 @@ msgstr "lectores"
 #, elixir-autogen, elixir-format
 msgid "vs. previous step"
 msgstr "frente al paso anterior"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "waiting for its backup"
+msgstr "esperando su copia"
 
 #: lib/kiln_cms_web/live/branding_live.ex
 #: lib/kiln_cms_web/live/content_editor_live.ex

@@ -85,6 +85,9 @@ else.
 - **The first boot of this release, and every later boot with a migration pending, dumps the database into `BACKUP_DIR` before migrating; boot takes longer with database size, and the backup is lost at the next restart where `BACKUP_DIR` is on the container's disk, as on Fly and Render (#2228).**
   Mount a volume at `BACKUP_DIR` or set `BACKUP_BEFORE_MIGRATE=false`; with `BACKUP_DATABASE_URL`, the image needs `psql`, and a replica needs `GRANT pg_monitor`. No migration; rolling the pin back is safe.
   ([#3528](https://github.com/The-Verscienta/kiln_cms/pull/3528) · [long form](docs/changelog/unreleased.md#pre-migrate-backup-upgrade))
+- **Pre-migrate backups: a boot relies only on its own `.keep` or yours, deletes only its own untouched one, and never replaces a backup it picked with a new dump; a marker it can't make or read back stops the boot (#2228).**
+  If the log warns a backup can't be pinned, run the command it prints to keep it. Nothing uses the new holds yet. Expand-only migration; rolling the pin back is safe.
+  ([long form](docs/changelog/unreleased.md#backup-keep-owners-upgrade))
 
 ### Breaking
 
@@ -146,6 +149,9 @@ else.
 - **A database backup before release migrations at boot, pinned by a `.keep` until they succeed and reused on a restart or when one just finished; Security posture gains Backups before risky operations, Review while `BACKUP_BEFORE_ALLOW_FAILURE` is set (#2228).**
   Four `BACKUP_BEFORE_*` settings. No migration; rolling the pin back is safe.
   ([#3528](https://github.com/The-Verscienta/kiln_cms/pull/3528) · [long form](docs/changelog/unreleased.md#pre-migrate-backup))
+- **Backups: holds that will keep the backup taken before Empty trash, or before deleting a form with submissions, out of retention until the operation succeeds or a platform admin releases it; nothing uses them yet (part of #2228).**
+  Retention, the Backups page and the security log (`backup_hold_released`) already know them. New `KILN_BACKUP_HOLD_SWEEP_CRON`. Expand-only migration.
+  ([long form](docs/changelog/unreleased.md#backup-operation-holds))
 
 - **Human verification: Cloudflare's Turnstile test keys now pass on a development machine (`test_keys: true` in `config/dev.exs`, honored only by a `:dev` or `:test` build with the built-in Turnstile and both test keys) (#2499).**
   A release ignores the setting and warns at boot. No migration.

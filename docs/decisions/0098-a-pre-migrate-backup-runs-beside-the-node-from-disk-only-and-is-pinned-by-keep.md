@@ -1,10 +1,17 @@
 # 0098. A pre-migrate backup runs beside the node, from disk only, and is pinned by `.keep`
 
-- **Status** — accepted (2026-11-28).
+- **Status** — accepted (2026-11-28). Revised 2026-11-30, before any release
+  shipped it: who owns each `.keep`, how one is made and removed, and that a
+  picked set is never replaced by a dump
+  ([ADR 0099](0099-a-pre-operation-backup-is-held-by-a-row-and-a-token-owned-keep.md)
+  shares the mechanism).
 - **References** — [#2228](https://github.com/The-Verscienta/kiln_cms/issues/2228)
   (owner decisions 2026-11-17 on the issue, and 2026-11-28);
   `KilnCMS.Backups.Before`, `KilnCMS.Backups.Before.Migrate`,
-  `KilnCMS.Release.migrate/1`.
+  `KilnCMS.Backups.Before.Keep`, `KilnCMS.Release.migrate/1`.
+- **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md),
+  under Upgrade notes, Breaking and Added
+  ([long form](../changelog/unreleased.md#pre-migrate-backup)).
 
 ## The problem
 
@@ -79,20 +86,87 @@ first. A value naming anything unknown is refused whole, so a typo
 overrides nothing. While it is set, every boot says so and the security
 posture check `core.pre_operation_backups` warns.
 
-**The `.keep` lifecycle.** The marker is created exclusively, so one that was
-there already is an operator's and is never deleted, unless the status file
-a boot reuses records that this mechanism created it and it is still that
-file: the same inode and device, and still holding the random token written
-into it at creation (Linux reuses a freed inode number at once, so the inode
-alone can't tell an operator's rewritten marker from ours; every other reader
-of a `.keep` only tests that it exists). After the migrations succeed, a marker this mechanism created is
-deleted, but only while it is still the same regular file. After a migration
+**The `.keep` lifecycle.** The marker is created only if none is there, so
+one that was there already is never overwritten. It is never deleted either,
+unless the status file a boot reuses records that this mechanism created it
+and it is still that file, untouched (below). Every other reader of a `.keep`
+only tests that it exists, so its content and its mtime are free to say whose
+it is. After the migrations succeed, a marker this mechanism created is
+deleted, but only while it is still that file, untouched. After a migration
 raises, the marker stays: the backup is a recovery point until a later boot
 of the same deploy migrates successfully, or an operator deletes the marker.
 The status file `BACKUP_DIR/.kiln-pre-migrate.json` records the stamp, the
 pending and applied versions, the database, the outcome (`running`,
 `failed`, `succeeded`), when it was written, and whether the marker is this
-mechanism's (with its inode, device and token).
+mechanism's (`pinned_by_us`). If so, it also records the inode, device and
+token (`keep`) and the mtime (`keep_mtime`).
+
+**Each `.keep` has one owner, read from the file** (`Keep.owner/1`), never
+only from its being there:
+
+| What is there | Whose it is |
+|---|---|
+| `kiln-keep:v1:pre-migrate:<32 hex digits>`, with the fixed mtime | the boot that made it |
+| `kiln-keep:v1:hold:<32 hex digits>`, with the fixed mtime | a backup hold (ADR 0099) |
+| 32 bare hex digits, whatever the mtime | a pre-migrate boot, from before tokens named their owner |
+| anything else that starts `kiln-keep:` | a version of Kiln this one doesn't know, never an operator |
+| a whole `kiln-keep:v1` token with another mtime (`touch`) | an operator, who adopted it |
+| anything else: empty, other text, or not a regular file | an operator |
+
+**A marker this mechanism recorded is ours only while it is untouched**
+(`Keep.ours?/3`). A named token must match exactly, with the recorded
+`keep_mtime`, or the fixed mtime when none was recorded. The inode and device
+play no part, since a remount can change the device. A bare token is judged
+by its inode, device and content, as it always was, so the new rules never
+delete a file that the old ones kept. A marker with any other kind of token,
+a hold's included, is never ours.
+
+**The marker appears whole.** It is written to a temporary file, synced,
+made `0600`, given the fixed mtime (2000-01-01 UTC) and hard-linked into
+place. Here a sync or an mtime that the filesystem refuses doesn't fail it:
+the mtime the file really has is what `keep_mtime` records. When the link or
+its temporary file can't be made, both a fresh dump and a reused set fall
+back to **an exclusive create with the same token**. Whichever call made the
+file, the boot knows it as its own, even when a link was made but reported as
+failed. The exclusive create can be seen empty, or be left empty by a crash.
+So without hard links, an empty `.keep` on a reused set counts as a marker
+some boot may not have finished, not as an operator's. With hard links it is
+an operator's `touch`.
+
+**A marker that can't be made, or can't be read back, blocks the boot**, as
+any failed backup does, and the override applies. Needing to read it back is
+stricter than the first version, which only looked at the file. A marker the
+boot can't identify is one that it, and every later boot, couldn't release.
+The boot removes its own file first, if it can.
+
+**A picked set is never replaced by a dump.** Once (a) or (b) below picks a
+set, the boot uses it, or fails as it would over a fresh dump's marker. It
+never dumps the database instead. A version is recorded only when its
+migration has finished, and the advisory lock is released before the
+migrations run. So the applied versions don't show that the database is as it
+was when the set was made: a migration that isn't transactional can have
+failed partway, or another server can be migrating now. A dump taken then is
+no recovery point. With no set picked, the boot takes a fresh dump.
+
+**On a picked set, only our own `.keep` or an operator's is relied on.** A
+hold's, one from an unknown version of Kiln, one that can't be read, one that
+keeps changing, or (without hard links) an empty one can go while the
+migrations run. So can another boot's pre-migrate marker under (b), where
+nothing says which boot made it. The set is used with no marker of ours
+(`pinned_by_us: false`), and two warnings say why and print how to pin it.
+Under (a), a pre-migrate marker that isn't, or is no longer, ours to delete
+is used as an operator's is, as before. A fresh dump that finds a `.keep`
+already there relies only on an operator's, an empty one included. It warns
+about any other, or when the file has gone again.
+
+- **For a hold's, the printed command is `touch`.** The new mtime makes it
+  the operator's, so nothing of Kiln's deletes it. Its content stays, so a
+  claim in progress still finds its own token.
+- **For the rest, it is `echo keep >`.** The new content makes it the
+  operator's. `touch` wouldn't change who owns a bare or unknown token, or
+  an empty file without hard links. A file the app can't read needs its
+  permissions fixed first: until it can be read, the app can't tell whose it
+  is.
 
 **Reuse instead of a second dump.** In order: (a) the stamp the status file
 names, when its outcome is `running` or `failed`, it was written within the
@@ -105,7 +179,9 @@ the manifest is ok and the dump verified, on disk at its recorded size, and
 finished (not stamped) within `BACKUP_BEFORE_MIGRATE_REUSE_MINUTES`; when
 the manifest records its database (pre-migrate dumps do: name, server start
 time, system identifier), it must be this one; and an earlier pre-migrate
-set is reused only for exactly the pending migrations it was taken for. A
+set is reused only when the status file names it with exactly the migrations
+pending now. With no status naming it, it isn't reused, and a fresh dump is
+taken. A
 manifest without a database (an in-app `bin/backup run --wait`, cron) dumped
 `BACKUP_DATABASE_URL` or the Repo's URL, and the check above has already
 held the first to this database. Taking `bin/backup run --wait` just before
@@ -153,6 +229,15 @@ image's own layer, which the next restart discards.
   owner chose: only the two settings skip, and the override names
   operations.
 - **An off-site copy at boot.** The backup stays in `BACKUP_DIR`.
+- **Taking any `.keep` that is already there for an operator's.** This was
+  the first version's rule. Once holds make markers too, it would rely on
+  one that its hold removes while the migrations run.
+- **Dumping the database when the picked set can't be pinned.** The new dump
+  may be of a half-migrated database, and it would take the recovery
+  point's place.
+- **Blocking the boot on a `.keep` it can't rely on.** The set is there and
+  usable. An operator can pin it with one command, and a hold can last for
+  days.
 
 ## Consequences
 
@@ -169,6 +254,15 @@ image's own layer, which the next restart discards.
   and is blocked if the URL reaches another database. A replica is accepted
   when `pg_control_system()` is readable on both connections, and blocked
   when it isn't (`GRANT pg_monitor` fixes it).
+- A boot that meets a hold's `.keep` migrates with a warning instead of a
+  pin of its own. While the status file names the set with any outcome but
+  `succeeded`, the hold's file isn't removed (ADR 0099). It can go in the
+  short gap between the boot looking at it and writing the status, or after
+  a later boot records another set, reused or new.
+- On a filesystem that keeps another mtime than the fixed one, a marker
+  `keep_mtime` doesn't record (a boot that died before writing the status)
+  reads as an operator's. It is never removed, and another boot that reuses
+  that set relies on it without a warning.
 - `scripts/staging.sh` sets `BACKUP_BEFORE_MIGRATE=false` for its migrate:
   a staging clone is a copy already. It is an environment variable, not an
   option to `migrate/1`, so a release from before this change, which has

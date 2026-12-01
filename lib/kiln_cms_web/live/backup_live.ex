@@ -207,6 +207,7 @@ defmodule KilnCMSWeb.BackupLive do
     Importer,
     Manifest,
     Markers,
+    OperationHold,
     Presence,
     Progress,
     Resend
@@ -216,6 +217,8 @@ defmodule KilnCMSWeb.BackupLive do
   alias KilnCMS.Types.UnknownAtom
   alias KilnCMSWeb.BackupDownloadToken
   alias KilnCMSWeb.Params
+
+  require Ash.Query
 
   import KilnCMSWeb.BackupComponents,
     only: [
@@ -243,6 +246,18 @@ defmodule KilnCMSWeb.BackupLive do
   @per_page 25
   @disk_timeout_ms 5_000
   @idle_disk %{state: :idle, running?: false, dirty?: false, ref: nil}
+  # What the page shows of a pre-operation hold (#2228), and no more: the row
+  # also has the token that can delete its `.keep`, which never reaches the
+  # socket.
+  @hold_fields [
+    :id,
+    :stamp,
+    :status,
+    :operation,
+    :error,
+    :claim_started_at,
+    :inserted_at
+  ]
 
   @impl true
   def mount(_params, _session, socket) do
@@ -263,6 +278,9 @@ defmodule KilnCMSWeb.BackupLive do
        |> assign(:presence, %{})
        |> assign(:resumable, %{})
        |> assign(:resend_offers, %{})
+       |> assign(:holds, %{})
+       |> assign(:holding, [])
+       |> assign(:holds_unread?, false)
        |> assign(:disk, @idle_disk)
        |> assign(:dir_id, nil)
        |> assign(:downloads, Backups.download_refusal())
@@ -440,6 +458,19 @@ defmodule KilnCMSWeb.BackupLive do
   end
 
   def handle_event("cancel_resend", _params, socket), do: {:noreply, socket}
+
+  # Release a failed operation's backup hold (#2228): by id, read as the
+  # admin, and `Backups.release_backup_operation_hold/2`'s policy, guard and
+  # audit decide.
+  def handle_event("release_hold", %{"id" => id}, socket) when is_binary(id) do
+    if KilnCMSWeb.LiveUserAuth.platform_admin?(socket) do
+      release_hold(socket, id)
+    else
+      deny(socket)
+    end
+  end
+
+  def handle_event("release_hold", _params, socket), do: {:noreply, socket}
 
   # Download one local file of a run (part of #2225): the client names the
   # run by id and the file by name, and both are only compared against the
@@ -788,6 +819,36 @@ defmodule KilnCMSWeb.BackupLive do
   end
 
   def cancel_resend_message(_error), do: gettext("That re-send can't be canceled.")
+
+  defp release_hold(socket, id) do
+    user = socket.assigns.current_user
+
+    with {:ok, [hold]} <-
+           Backups.list_backup_operation_holds(
+             actor: user,
+             query: [filter: [id: id], select: @hold_fields]
+           ),
+         {:ok, _released} <-
+           Backups.release_backup_operation_hold(hold,
+             actor: user,
+             # The client the `backup_hold_released` event is logged with.
+             context: socket.assigns[:security_context] || %{}
+           ) do
+      {:noreply,
+       socket
+       |> put_flash(
+         :info,
+         gettext("Hold released. The backup now ages out like any other.")
+       )
+       |> refresh()}
+    else
+      _refused ->
+        {:noreply,
+         socket
+         |> put_flash(:error, gettext("That hold can't be released."))
+         |> refresh()}
+    end
+  end
 
   defp resume_backup(socket, id) do
     with {:ok, %{stamp: stamp}} <- Backups.get_run(id, actor: socket.assigns.current_user),
@@ -1150,6 +1211,7 @@ defmodule KilnCMSWeb.BackupLive do
         |> assign(:runs, Enum.map(result.results, &{&1, cancelable?(&1, user)}))
         |> assign(:run_count, result.count || 0)
         |> assign(:resend_offers, resend_offers(result.results, user))
+        |> load_holds(Enum.map(result.results, & &1.stamp))
         |> check_disk()
 
       {:error, _error} ->
@@ -1157,9 +1219,53 @@ defmodule KilnCMSWeb.BackupLive do
         |> assign(:runs, [])
         |> assign(:run_count, 0)
         |> put_flash(:error, gettext("Couldn't load the backup history."))
+        |> load_holds([])
         |> check_disk()
     end
   end
+
+  # The pre-operation holds (#2228): those of this page's stamps, for the
+  # History badges, and every one that holds, for the strip. When either read
+  # fails, none are shown, which isn't "none": the page says they couldn't be
+  # read (`holds_unread/1`) until both reads work again, and the history
+  # stays. Not a flash, which can be closed or replaced.
+  defp load_holds(socket, stamps) do
+    user = socket.assigns.current_user
+    not_holding = OperationHold.statuses() -- OperationHold.holding_statuses()
+
+    holding_query =
+      OperationHold
+      |> Ash.Query.filter(status not in ^not_holding)
+      |> Ash.Query.select(@hold_fields)
+      |> Ash.Query.sort(inserted_at: :desc)
+
+    with {:ok, page_holds} <-
+           read_holds(
+             actor: user,
+             query: [
+               filter: [stamp: [in: stamps]],
+               select: @hold_fields,
+               sort: [inserted_at: :desc]
+             ]
+           ),
+         {:ok, holding} <- read_holds(actor: user, query: holding_query) do
+      socket
+      |> assign(:holds, Enum.group_by(page_holds, & &1.stamp))
+      |> assign(:holding, holding)
+      |> assign(:holds_unread?, false)
+    else
+      {:error, _error} ->
+        socket
+        |> assign(:holds, %{})
+        |> assign(:holding, [])
+        |> assign(:holds_unread?, true)
+    end
+  end
+
+  # `config :kiln_cms, KilnCMSWeb.BackupLive, read_holds:` (tests only): one
+  # of `load_holds/2`'s reads, so a test can fail it.
+  defp read_holds(opts),
+    do: Keyword.get(live_config(), :read_holds, &Backups.list_backup_operation_holds/1).(opts)
 
   # Single-flight (#2417): one disk read per page at a time, so a directory
   # that hangs costs one stuck read, not one per tick. A read asked for while
@@ -1731,8 +1837,13 @@ defmodule KilnCMSWeb.BackupLive do
           </a>
         </p>
 
+        <.holds_unread :if={@holds_unread?} />
+        <.holds_strip holding={@holding} />
+
         <.history
           runs={@runs}
+          holds={@holds}
+          holds_unread?={@holds_unread?}
           page={@page}
           focus_run={@focus_run}
           run_count={@run_count}
@@ -2071,6 +2182,14 @@ defmodule KilnCMSWeb.BackupLive do
 
   attr :expected, :list, required: true
 
+  attr :holds, :map,
+    default: %{},
+    doc: "stamp => the pre-operation holds (#2228) on that stamp, newest first"
+
+  attr :holds_unread?, :boolean,
+    default: false,
+    doc: "the holds couldn't be read, so `holds` says nothing of what is held"
+
   defp history(assigns) do
     assigns = assign(assigns, :last_page, last_page(assigns.run_count))
 
@@ -2202,9 +2321,12 @@ defmodule KilnCMSWeb.BackupLive do
             </span>
             <%!-- A schedule's keep N or keep days holds this unit (#2219, #2933).
                  `@markers` is empty until the disk read answers and leaves out
-                 an unreadable directory, so neither draws a badge. --%>
+                 an unreadable directory, so neither draws a badge. A hold
+                 (below) has the same marker, so while the holds couldn't be
+                 read there is no telling whose one is. --%>
             <span
               :for={component <- Markers.held_components(@markers, run.stamp)}
+              :if={not @holds_unread? and not held_before_operation?(@holds, run.stamp)}
               data-role="held"
               data-component={component}
               title={
@@ -2216,10 +2338,33 @@ defmodule KilnCMSWeb.BackupLive do
             >
               {gettext("Kept by a schedule: %{component}", component: component_label(component))}
             </span>
+            <%!-- A backup taken before an editor operation (#2228), and whether
+                 it is still held out of retention. --%>
+            <span
+              :for={hold <- Map.get(@holds, run.stamp, [])}
+              id={"backup-hold-#{hold.id}"}
+              data-role="operation-hold"
+              data-status={hold_status_value(hold.status)}
+              class={[
+                "rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase",
+                hold_class(hold.status)
+              ]}
+            >
+              {gettext("Before %{operation}: %{status}",
+                operation: operation_label(hold.operation),
+                status: hold_label(hold)
+              )}
+            </span>
             <span class="ml-auto tabular-nums text-base-content/70">
               {humanize_bytes(total_bytes(run))}
             </span>
           </div>
+
+          <.hold_release
+            :for={hold <- releasable_holds(@holds, run.stamp)}
+            id={"backup-hold-release-#{hold.id}"}
+            hold={hold}
+          />
 
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-base-content/70">
             <span data-role="verified">{verified_label(run)}</span>
@@ -2710,7 +2855,142 @@ defmodule KilnCMSWeb.BackupLive do
   defp trigger_label("cron"), do: gettext("Cron")
   defp trigger_label("console"), do: gettext("Console")
   defp trigger_label("schedule"), do: gettext("Scheduled")
+  defp trigger_label("pre-empty-trash"), do: gettext("Before Empty trash")
+  defp trigger_label("pre-delete-form"), do: gettext("Before deleting a form")
   defp trigger_label(other), do: other
+
+  defp releasable_holds(holds, stamp),
+    do: Enum.filter(Map.get(holds, stamp, []), &OperationHold.releasable?(&1.status))
+
+  defp held_before_operation?(holds, stamp),
+    do: Enum.any?(Map.get(holds, stamp, []), &OperationHold.holding?(&1.status))
+
+  defp operation_label(:empty_trash), do: gettext("Empty trash")
+  defp operation_label(:delete_form), do: gettext("deleting a form")
+  defp operation_label(%UnknownAtom{value: value}), do: value
+
+  # A hold whose claim was interrupted, or that a restore brought back from
+  # before its operation ran: whether the operation ran isn't known, so
+  # neither says that it didn't.
+  defp hold_label(%{status: :operation_failed, error: "swept:claim"}),
+    do: gettext("held (outcome unknown)")
+
+  defp hold_label(%{status: :ready, claim_started_at: %DateTime{}}),
+    do: gettext("held (operation starting)")
+
+  defp hold_label(%{status: status}), do: hold_status_label(status)
+
+  defp release_why(%{status: :operation_failed, error: "swept:claim"}) do
+    gettext(
+      "Kept from retention until a platform admin releases it: starting the operation was interrupted, so Kiln can't tell whether it ran."
+    )
+  end
+
+  # `:operation_failed` is the only status with a Release button, and the
+  # only one this is true of.
+  defp release_why(%{status: :operation_failed}) do
+    gettext(
+      "Kept from retention until a platform admin releases it: the operation it was taken for didn't finish."
+    )
+  end
+
+  defp hold_status_label(:waiting), do: gettext("waiting for its backup")
+  defp hold_status_label(:ready), do: gettext("held (operation not started)")
+  defp hold_status_label(:running), do: gettext("held (operation running)")
+  defp hold_status_label(:operation_failed), do: gettext("held (operation failed)")
+  defp hold_status_label(:succeeded), do: gettext("operation succeeded")
+  defp hold_status_label(:backup_failed), do: gettext("backup failed")
+  defp hold_status_label(:abandoned), do: gettext("operation never started")
+  defp hold_status_label(:released), do: gettext("released")
+  defp hold_status_label(%UnknownAtom{}), do: gettext("held (status from a newer release)")
+
+  defp hold_status_value(%UnknownAtom{value: value}), do: value
+  defp hold_status_value(status), do: to_string(status)
+
+  defp hold_class(status) do
+    if OperationHold.holding?(status),
+      do: "bg-warning/15 text-warning-ink",
+      else: "bg-base-content/10 text-base-content/70"
+  end
+
+  # In place of the holds when they couldn't be read (`load_holds/2`).
+  defp holds_unread(assigns) do
+    ~H"""
+    <section
+      id="backup-holds-unread"
+      role="status"
+      class="rounded-lg border border-warning/30 bg-warning/5 p-4 text-sm"
+    >
+      {gettext(
+        "The backups held before an editor operation couldn't be read, so this page doesn't show them. Backups below may still be held. This goes away once they can be read."
+      )}
+    </section>
+    """
+  end
+
+  attr :holding, :list, required: true
+
+  # The backups held before an editor operation (#2228) that retention keeps
+  # right now: one line each, newest first, with Release on those that have
+  # one. A hold's run may be on another page of the history, or gone, so this
+  # can be the only place to release it. Nothing when there are none.
+  defp holds_strip(assigns) do
+    ~H"""
+    <section
+      :if={@holding != []}
+      id="backup-holds"
+      class="rounded-lg border border-warning/30 bg-warning/5 p-4"
+    >
+      <h2 class="text-xs font-semibold uppercase tracking-wide text-base-content/70">
+        {gettext("Held before an editor operation")}
+      </h2>
+      <ul class="mt-2 space-y-1 text-sm">
+        <li :for={hold <- @holding} id={"backup-holding-#{hold.id}"}>
+          <span class="font-medium tabular-nums">{hold.stamp || gettext("(backup pending)")}</span>
+          <span class="text-base-content/70">
+            {gettext("Before %{operation}: %{status}",
+              operation: operation_label(hold.operation),
+              status: hold_label(hold)
+            )}
+          </span>
+          <.hold_release
+            :if={OperationHold.releasable?(hold.status)}
+            id={"backup-holding-release-#{hold.id}"}
+            hold={hold}
+          />
+        </li>
+      </ul>
+    </section>
+    """
+  end
+
+  attr :id, :string, required: true, doc: "a hold can be on the page twice, so the caller's own"
+  attr :hold, :map, required: true
+
+  # Why a hold is still there, and its Release button (`release_hold`).
+  defp hold_release(assigns) do
+    ~H"""
+    <div
+      id={@id}
+      class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-base-content/70"
+    >
+      <span data-role="release-why">{release_why(@hold)}</span>
+      <button
+        type="button"
+        phx-click="release_hold"
+        phx-value-id={@hold.id}
+        data-confirm={
+          gettext(
+            "Release this hold? The backup then ages out like any other, and its .keep marker is removed. Keep it if you may still need to restore what the operation deleted."
+          )
+        }
+        class="btn btn-ghost btn-sm"
+      >
+        {gettext("Release")}
+      </button>
+    </div>
+    """
+  end
 
   # The artifact's bytes are already the sum of its parts (#2218).
   defp total_bytes(run), do: Enum.reduce(run.artifacts, 0, &(&1.bytes + &2))

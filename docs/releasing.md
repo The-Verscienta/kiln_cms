@@ -928,8 +928,10 @@ for the same reason a contract step waits a release. `Security.Event.type`,
 `FormFieldCondition.action` (#2262), `User.notify_on_backup` (#2229, new
 as `KnownAtom`; an unknown value reads as `:failures`),
 `Security.AlertDispatch.channel` (#3496), `Backups.RunDestination.status`
-(#2220), `Backups.Run.origin` (#2225) and `Backups.Lock.step` (#2225,
-below) are already `KnownAtom`.
+(#2220), `Backups.Run.origin` (#2225), `Backups.Lock.step` (#2225,
+below) and `Backups.OperationHold.operation`, `status` and `components`
+(#2228, new as `KnownAtom`; `components` is a `{:array, KnownAtom}`, and an
+unknown `status` still holds the backup, below) are already `KnownAtom`.
 
 **A column an AshOban trigger reads** needs its trigger to name the values it
 handles, too. `KnownAtom` lets the worker load the row, but a trigger whose
@@ -968,6 +970,27 @@ any other origin is a foreign set:
   backup leaves that stamp's `.partial` files where they are.
 
 History, `bin/backup list` and the run log show its stored text.
+
+`Backups.OperationHold.status` is the other example (#2228): it decides which
+backups retention must keep, and it has been a `KnownAtom` since its table
+was added.
+
+- **Kept.** The reads name the statuses that don't hold (`not in`, never the
+  ones that do), so a status this release doesn't know keeps its backup in
+  every backup directory and on every destination, and in a `.hold`. The
+  Backups page shows "held (status from a newer release)". This is the
+  opposite of an AshOban trigger, which names what it handles.
+- **Never acted on.** What that status says about the operation isn't known
+  here, so nothing moves the hold. It isn't swept, its `.keep` isn't removed,
+  and a platform admin can't release it. The hold lasts until a release that
+  knows the status ends it.
+- **An unknown `operation` or `components` value doesn't stop the hold.** It
+  is kept, swept and released like any other. An unknown operation shows its
+  stored text. An unknown component never counts as verified or present, so
+  a `waiting` hold with one never becomes `ready`, and a `ready` one can't
+  be pinned.
+- **New values** follow the two-release rule above: add one no earlier than
+  the release after the one that adds this table.
 
 
 **A column a queued job also names** needs every path that meets an
@@ -1449,6 +1472,56 @@ migration adds five nullable columns to `backup_schedules`: `ping_url`,
   staging clone made with it keeps production's ping URLs, and pings
   production's checks once it runs this release, so scrub it again after
   rolling forward, or remove the URLs on the clone's **Schedule** tab.
+
+### Rolling back past backup holds
+
+From the release after v1.13.0 (#2228), a backup can be
+[held before an editor operation](backups.md#backups-held-before-an-editor-operation):
+a row in `backup_operation_holds`, and a `.keep` with a token of its own once
+the operation is claimed. The `add_backup_operation_holds` migration adds
+the table and is expand-only. **Nothing starts a hold in this release**, so
+rolling it back needs nothing. The steps below are for rolling back from a
+later release that starts them to one without the table. The release that
+adds the table already honors every hold, so rolling back to it needs none
+of them.
+
+- **During a rolling deploy** or after the rollback, the older release ignores
+  the table. Its marker sync removes the holds' `.hold` files, so it and
+  `backup.sh` prune a held backup by age unless something else keeps it. Both
+  keep a backup that has a `.keep`, which every `running` or
+  `operation_failed` hold has unless the override let its operation start
+  without one, or its claim stopped before making it. A `ready` hold has none
+  until its operation is claimed.
+- **Before rolling back**, stop starting these operations, and let the ones
+  in progress finish. For every backup in **Held before an editor operation**
+  on the Backups page, check for a `kiln-<stamp>.keep` in the directory that
+  holds it. Add one with `touch` where there is none and you still need the
+  backup. With a "couldn't be read" notice, the strip isn't the whole list.
+  Then let the `default` queue drain of
+  `KilnCMS.Backups.OperationHoldKeepWorker` jobs (none in `available`,
+  `scheduled` or `retryable`). One can wait up to a day while it removes a
+  marker, and the older release fails every one left until Oban discards it.
+  Then the hold's `.keep` stays.
+- **After rolling back**, the older release has no hold badges and no
+  **Release**. A hold's `.keep` shows only as a **Recovery point**, and a row
+  that is still `operation_failed` can't be released. To let that backup age,
+  delete its `.keep` on the host, but only once neither a restore nor the
+  operation needs it
+  ([Delete a marker a hold left behind](backups.md#delete-a-marker-a-hold-left-behind)).
+- **After rolling forward**, the rows apply again: a `ready`, `running` or
+  `operation_failed` one keeps its backup if it is still there. The sweeper
+  moves the ones whose time has passed, and a platform admin releases the
+  failed ones.
+- **The older release's staging scrub doesn't purge the table.** A clone made
+  with it keeps production's holds, so scrub it again after rolling forward,
+  before it takes a backup or anyone opens its Backups page.
+
+**Pre-migrate markers** need nothing either. v1.13.0 makes none, never reads
+their contents and keeps every `.keep`. A marker from a failed migration stays
+until you delete it. A build of `main` from before the holds takes any `.keep`
+for an operator's unless its status file recorded it. A marker that such a
+build made is still judged by its inode, device and contents after you roll
+forward.
 
 ### Rolling back past platform notices
 
