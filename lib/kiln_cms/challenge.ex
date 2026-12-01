@@ -104,8 +104,8 @@ defmodule KilnCMS.Challenge do
 
     * `:busy` — the check's task could not start under
       `KilnCMS.TaskSupervisor` (no room, or not running), or was stopped with
-      it. Also when a token's check by a built-in provider was stopped at its
-      deadline before it started to look up the provider's host, the first
+      it. Also when a built-in provider's check, or a probe, was stopped at
+      its deadline before it started to look up the provider's host, the first
       thing it does: the provider was never asked;
     * `:too_many_outbound_requests` — the check waited for one of the node's
       outbound slots (`KilnCMS.SafeFetch`) and did not finish for want of it:
@@ -220,7 +220,6 @@ defmodule KilnCMS.Challenge do
   require Logger
 
   alias KilnCMS.Challenge.OutageProbe
-  alias KilnCMS.Challenge.Providers.Recaptcha
   alias KilnCMS.Challenge.Providers.Turnstile
   alias KilnCMS.Challenge.Registry
   alias KilnCMS.Challenge.Siteverify
@@ -737,7 +736,7 @@ defmodule KilnCMS.Challenge do
     result =
       case secret() do
         {:ok, secret} ->
-          run_check(fn post -> Siteverify.probe(url, secret, post) end)
+          run_check(fn post -> Siteverify.probe(url, secret, post) end, built_in?(config))
 
         {:error, reason} ->
           secret_error(reason)
@@ -774,9 +773,8 @@ defmodule KilnCMS.Challenge do
 
   # Only the built-in providers, whose request Kiln writes itself: a plugin's
   # `verify/2` is never called for a token nobody submitted.
-  defp probe_target(%Config{provider: Turnstile}), do: Turnstile.verify_url()
-  defp probe_target(%Config{provider: Recaptcha}), do: Recaptcha.verify_url()
-  defp probe_target(%Config{}), do: nil
+  defp probe_target(%Config{provider: provider} = config),
+    do: if(built_in?(config), do: provider.verify_url())
 
   # Above the probe's own deadline with room to spare, so a probe that runs
   # to it has finished before the next may start.
@@ -967,7 +965,7 @@ defmodule KilnCMS.Challenge do
   # out, so it is where lookups, waits for an outbound slot and requests with
   # no socket are counted. `posts_first?` says that calling it is the first
   # thing `fun` does (`outcome/4`).
-  defp run_check(fun, posts_first? \\ false) do
+  defp run_check(fun, posts_first?) do
     deadline = deadline()
     limit = slot_wait(deadline)
     counts = :atomics.new(6, signed: false)

@@ -31,6 +31,7 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
   alias KilnCMS.Challenge.Gate
   alias KilnCMS.Challenge.OutageProbe
   alias KilnCMS.Keys
+  alias KilnCMS.Test.HeldTasks
   alias KilnCMS.Test.NoDescriptors
   alias KilnCMS.Test.PinnedFetch
 
@@ -71,8 +72,10 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
     answer_with(fn _request -> Req.Response.new(status: status, body: body) end)
   end
 
-  defp answer_with(answer, opts \\ []),
-    do: PinnedFetch.enable!(["challenges.cloudflare.com"], answer, opts)
+  defp answer_with(answer, opts \\ []) do
+    {hosts, opts} = Keyword.pop(opts, :hosts, ["challenges.cloudflare.com"])
+    PinnedFetch.enable!(hosts, answer, opts)
+  end
 
   # Nothing short unless `opts` says so: a slot of the test's own, and the
   # node's task supervisor.
@@ -127,6 +130,11 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
   # the first pass took all the time a probe may wait, or when `reached?`,
   # which is given what the check came to once there was a second pass, says
   # it didn't get further.
+  #
+  # With no second pass the probe never had a slot, so its attempt is refused.
+  # One try can't be told: if the probe may have been stopped at its deadline,
+  # after its lookup started, that can have been between a quick lookup and its
+  # first pass being counted, which still counts as the provider's timeout.
   defp after_a_wait(next, check, reached? \\ fn _result -> true end) do
     PinnedFetch.reach!("a second pass over the slots, and what follows it", &reset/0, fn ->
       passes = :counters.new(1, [:atomics])
@@ -138,11 +146,16 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
         end
       )
 
+      started = System.monotonic_time(:millisecond)
       result = check.()
+      took = System.monotonic_time(:millisecond) - started
+      second_pass? = :counters.get(passes, 1) > 1
 
-      if :counters.get(passes, 1) > 1 and reached?.(result),
-        do: {:reached, result},
-        else: :not_reached
+      stopped? = took >= Application.get_env(:kiln_cms, Challenge)[:deadline]
+      looked_up? = PinnedFetch.sent?(&match?({:lookup, _host}, &1))
+      unless second_pass? or (stopped? and looked_up?), do: assert_refused(result)
+
+      if second_pass? and reached?.(result), do: {:reached, result}, else: :not_reached
     end)
   end
 
@@ -151,9 +164,14 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
   # `{tag, _}`.
   defp stopped_after?(tag) do
     fn result ->
-      assert result == {:refuse, :required}
+      assert_refused(result)
       PinnedFetch.sent?(&match?({^tag, _}, &1))
     end
+  end
+
+  defp assert_refused(result) do
+    assert result == {:refuse, :required}
+    refute Challenge.outage?()
   end
 
   # Each attempt has an address and a client address of its own, so there is
@@ -345,15 +363,14 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
 
   # The same, for a probe with a short limit on its lookup or on all of it: it
   # may be stopped before the lookup starts, or before it gets as far as
-  # `reached?` asks. `stopped: :lookup` is for one only its lookup's own limit
-  # can stop, which is refused even then.
-  defp assert_skipped_in_time(action, reason, reached?, opts \\ []) do
+  # `reached?` asks. Its attempt is refused however far it got.
+  defp assert_skipped_in_time(action, reason, reached?) do
     PinnedFetch.reach!("a lookup that started, and what follows it", &reset/0, fn ->
-      result = attempt(action)
-      started? = PinnedFetch.sent?(&match?({:lookup, _host}, &1))
-      if started? or opts[:stopped] == :lookup, do: assert(result == {:refuse, :required})
+      action |> attempt() |> assert_refused()
 
-      if started? and reached?.(), do: {:reached, result}, else: :not_reached
+      if PinnedFetch.sent?(&match?({:lookup, _host}, &1)) and reached?.(),
+        do: {:reached, :ok},
+        else: :not_reached
     end)
 
     assert_used(action, reason)
@@ -391,10 +408,7 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
       test "whose lookup runs out of time: skipped, and used" do
         lookup(&stalled_lookup/1, dns_timeout_ms: 100)
 
-        assert_skipped_in_time(unquote(action), :lookup_unavailable, fn -> true end,
-          stopped: :lookup
-        )
-
+        assert_skipped_in_time(unquote(action), :lookup_unavailable, fn -> true end)
         refute_received {:pinned_request, _slot}
       end
 
@@ -489,6 +503,121 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
   end
 
   defp failing(reason), do: answer_with(fn _request -> %Req.TransportError{reason: reason} end)
+
+  for provider <- ["turnstile", "recaptcha"], action <- [:sign_in, :register] do
+    test "#{provider}, a #{action}: a probe stopped before its first request is skipped, and used" do
+      turnstile!(
+        provider: unquote(provider),
+        deadline: 100,
+        task_supervisor: start_supervised!(HeldTasks)
+      )
+
+      assert_refused(attempt(unquote(action)))
+      assert_probed(:busy, false)
+      assert_received {:event, @decision_event, %{decision: :missing}}
+      refute OutageProbe.answered_within?(@interval)
+
+      assert_refused(attempt(unquote(action)))
+      refute_received {:event, @probe_event, _metadata}
+      refute_received {:lookup, _host}
+      refute_received {:pinned_request, _slot}
+
+      # Nothing to clear: the provider really is down at the next probe.
+      configure(deadline: @long, task_supervisor: KilnCMS.TaskSupervisor)
+      answer_with(&down/1, hosts: ["challenges.cloudflare.com", "www.recaptcha.net"])
+      OutageProbe.rewind(@interval)
+
+      assert attempt(unquote(action)) == :ok
+      assert_probed(:http_status, true)
+    end
+  end
+
+  test "a probe stopped before its first request is no answer of the provider's" do
+    turnstile!(deadline: 100, task_supervisor: start_supervised!(HeldTasks))
+
+    assert Challenge.probe_outage(Challenge.config()) == :skipped
+    assert_probed(:busy, false)
+    refute Challenge.outage?()
+  end
+
+  # What those rest on, as `KilnCMS.Challenge.DeadlineTest` checks for a token:
+  # of the ways a probe could wait for, or start, anything, and its first
+  # report, the report is the first call it makes.
+  describe "a probe" do
+    @calls [
+      {Challenge, :count_event, 2},
+      {:gen, :call, :_},
+      {:gen_server, :call, :_},
+      {:erlang, :spawn_monitor, :_},
+      {Process, :sleep, 1},
+      {:timer, :sleep, 1},
+      {:file, :_, :_},
+      {Task, :_, :_},
+      {KilnCMS.Webhooks.SafeUrl, :resolve_pinned, 1},
+      {:inet, :_, :_},
+      {:public_key, :cacerts_get, 0},
+      {Finch, :_, :_},
+      {Req, :request, 1},
+      {:gen_tcp, :_, :_}
+    ]
+
+    for provider <- ["turnstile", "recaptcha"] do
+      test "by #{provider} first reports that its lookup starts" do
+        checks = start_supervised!(Task.Supervisor)
+        turnstile!(provider: unquote(provider), task_supervisor: checks)
+        answer_with(&down/1, hosts: ["challenges.cloudflare.com", "www.recaptcha.net"])
+
+        tracer = start_supervised!({Task, fn -> first_call(checks) end})
+        session = :trace.session_create(:challenge_probe, tracer, [])
+
+        try do
+          for {module, _name, _arity} = function <- @calls do
+            # A trace pattern matches only loaded code: load it, and check it matched.
+            Code.ensure_loaded!(module)
+            flags = if module == Challenge, do: [:local], else: []
+            assert :trace.function(session, function, true, flags) > 0
+          end
+
+          assert :trace.process(session, checks, true, [:call, :set_on_spawn]) == 1
+          assert Challenge.probe_outage(Challenge.config()) == :armed
+
+          send(tracer, {:which, self()})
+          assert_receive {:first, {Challenge, :count_event, [:resolving, _add]}}, 5_000
+        after
+          :trace.session_destroy(session)
+        end
+      end
+    end
+
+    # The first by anything but `checks`, which starts the probe's process.
+    defp first_call(checks) do
+      receive do
+        {:trace, pid, :call, call} when pid != checks ->
+          receive do: ({:which, test} -> send(test, {:first, call}))
+      after
+        20_000 -> :ok
+      end
+    end
+  end
+
+  test "only a built-in provider is probed, at its own address" do
+    for {provider, host} <- [
+          {"turnstile", "challenges.cloudflare.com"},
+          {"recaptcha", "www.recaptcha.net"}
+        ] do
+      turnstile!(provider: provider)
+      answer_with(&down/1, hosts: [host])
+
+      assert Challenge.probe_outage(Challenge.config()) == :armed
+      assert_received {:lookup, ^host}
+      refute_received {:unexpected_host, _host}
+    end
+
+    enable!(provider: "fake", providers: [KilnCMS.ChallengeFake])
+    assert Challenge.probe_outage(Challenge.config()) == :skipped
+    refute_received {:lookup, _host}
+    refute_received {:challenge_verify, _token, _opts}
+  end
 
   describe "a probe whose secret file this node has no descriptor left to read" do
     setup do
