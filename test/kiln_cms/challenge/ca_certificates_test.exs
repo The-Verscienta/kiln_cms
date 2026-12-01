@@ -8,8 +8,10 @@ defmodule KilnCMS.Challenge.CACertificatesTest do
   What boot does, and what a check comes to, are tested in a VM of their own
   (`KilnCMS.Test.NoDescriptors`): the certificates are kept for the whole VM,
   and these tests clear them. They are read from a file of the test's own
-  (`public_key`'s `cacerts_path`), as they are on Linux. On macOS, OTP's own
-  default runs a program instead.
+  (`public_key`'s `cacerts_path`), with the code that reads a CA bundle on
+  Linux. The error for a missing one can differ: it is `:enoent` here, and
+  `:no_cacerts_found` when Linux has none of the bundles OTP looks for. On
+  macOS, OTP's own default runs a program instead.
 
   `async: false`: `KilnCMS.ChallengeFixtures.enable!/1` writes node-wide
   config.

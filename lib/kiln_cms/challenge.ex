@@ -158,9 +158,11 @@ defmodule KilnCMS.Challenge do
 
   A check that can't load this server's CA certificates crashes. They are
   loaded at boot when a provider is configured, and kept, so a check loads
-  them only if that load failed, found none, or hadn't finished. Why one fails
-  isn't known: a server with no CA bundle looks the same as one with no
-  descriptor left to read it, so it is never `:no_socket`.
+  them only if that load failed, found none, or hadn't finished. The reason
+  OTP gives for a failed load doesn't settle why it failed. Having no
+  descriptor left can look the same as a CA bundle that is unreadable or
+  invalid or, with `public_key`'s `cacerts_path` set, missing. So it is never
+  `:no_socket`.
 
   A check waits for a slot for at most a third of its deadline and never over
   half a second, counted from when the check starts and shared by every
@@ -945,8 +947,10 @@ defmodule KilnCMS.Challenge do
 
   defp log_ca_certificates(:loaded), do: :loaded
 
-  # Not why: OTP gives the same reason for a missing file as for one it had no
-  # descriptor left to read.
+  # Not why: OTP's reason doesn't settle it. A bundle it had no descriptor left
+  # to read gives the same one (`:enoent`) as one that is unreadable or invalid
+  # or, with `cacerts_path` set, missing. On macOS, a program that couldn't be
+  # started gives the same one as a program that failed (`:eopnotsupp`).
   defp log_ca_certificates(result) do
     what =
       if result == :late,
