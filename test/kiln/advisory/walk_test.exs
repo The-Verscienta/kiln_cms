@@ -208,6 +208,22 @@ defmodule Kiln.Advisory.WalkTest do
       end
     end
 
+    # `to_typed/1` builds its structs without a cast, so the walk sees whatever
+    # a raw map holds.
+    test "a title missing or not a string does not raise" do
+      for {type, field} <- @titled do
+        assert Walk.compute([%{"_type" => type}]).outline == []
+
+        assert Walk.compute([%{"_type" => type, field => 2026}]).outline ==
+                 [%{level: 2, text: "2026", index: 0}]
+      end
+
+      # Only this block's search text accepts a map; the others raise on one
+      # before the walk starts.
+      signup = %{"_type" => "newsletter_signup", "heading" => %{"en" => "News"}}
+      assert Walk.compute([signup]).outline == []
+    end
+
     test "a title inside a column reports against the columns block" do
       columns = %{
         "_type" => "columns",
