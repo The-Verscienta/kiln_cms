@@ -146,6 +146,22 @@ trail and its exports, notices and logs show them masked
 - **Disable:** delete the webhook endpoint(s) in `/editor/webhooks` (admin only).
   No endpoints configured ⇒ nothing is sent.
 
+### Form redirects (opt-in, per form)
+
+A form can send visitors to another site after they submit it (#2264), but
+only to one that the site's admins listed. **Kiln sends that site nothing.** The visitor's browser makes the
+request, without a referrer, and Kiln adds no answers or entry ID to the
+address. The other site can still see what it normally sees on a visit, such
+as the visitor's IP address, and the address the admin entered except its
+`#` part. A script there can read the `#` part too. Kiln can't control what
+that site does, including its own redirects. An embed doesn't move by itself,
+so the visitor has to use its link or the address shown. Each client library
+gives `redirect_url` to your app without following it.
+
+Kiln keeps each form's address and the site's list as site configuration.
+Neither one is taken from visitors' answers. See
+[What visitors see](forms.md#what-visitors-see).
+
 ### Preview tokens (opt-in, short-lived)
 
 A preview link carries a **signed token** that grants read access to the full
@@ -1026,6 +1042,9 @@ the origin. For a funnel goal the goal page is the funnel's *final step*.
 
 - [ ] Reviewed configured webhook endpoints (`/editor/webhooks`), Slack-format
       ones included: their messages live in the chat workspace.
+- [ ] Reviewed the other sites forms may redirect to
+      (`/editor/forms/settings`) and checked what those sites collect
+      ([Form redirects](#form-redirects-opt-in-per-form)).
 - [ ] Decided on the calls that are on by default (the update check, the
       plugin health check, crawler verification and its published IP lists,
       the breached-password check), and listed the ones you keep, or set

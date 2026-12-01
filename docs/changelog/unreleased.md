@@ -100,6 +100,16 @@ carries the reasoning.
   - **No migration or new setting.** You can roll the pin back, but that brings back the old behavior.
   ([GHSA-245r-j33x-hw5v](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-245r-j33x-hw5v) · [#3545](https://github.com/The-Verscienta/kiln_cms/pull/3545))
 
+<a id="form-redirects-upgrade"></a>
+
+- **Update every node before you give a form a redirect. Part of #2264.** v1.13.0 ignores [redirects](#form-redirects) and shows the success message. During a rolling deploy, what a visitor sees depends on the node that handles their submission.
+  - **Migration.** `add_form_redirects` only adds things: the nullable `forms.redirect_url` column and the `site_form_redirects` table. There's no backfill, and existing forms don't change until you give them a redirect.
+  - **Rolling back the app** keeps the column and the list. v1.13.0 shows success messages, so don't rely on visitors reaching a redirect page while it's running. After you upgrade again, Kiln checks the saved redirects before using them.
+  - **Rolling back the migration deletes every saved redirect and every site's list**, because its `down` drops both the column and the table. Neither kind of rollback reopens an inactive form.
+  - **What was tested.** We didn't test the two releases running together. On a database with this migration, v1.13.0's 530 form and org-settings tests passed.
+  - See [Before you upgrade or roll back form redirects](../forms.md#before-you-upgrade-or-roll-back-form-redirects) and [Rolling back past form redirects](../releasing.md#rolling-back-past-form-redirects).
+  (#PR2264A)
+
 ## Breaking
 
 <a id="breached-password-strictest-admin-sites"></a>
@@ -167,6 +177,24 @@ carries the reasoning.
   - **Headless.** `GET /api/forms/:slug` gives each field a `condition`: `null`, or `{"action": "show" | "hide", "rule": ...}`, `null` for one the server can't apply. A JSON submission's answer lists under `discarded` the fields whose sent values were dropped because their condition hid them, only when there are any. A front end that doesn't evaluate conditions therefore still gets `ok: true` while losing those values. The JavaScript client's types gain `FormField.condition` and `FormSubmitResult.discarded`; the Elixir client documents both. See [Embeddable forms](../api.md#embeddable-forms).
   - **Condition values are public.** They are in the page's HTML and the schema, so they must not hold a secret.
   - **Upgrade.** See [the upgrade note](#form-field-conditions-upgrade).
+
+<a id="form-redirects"></a>
+
+- **After a submission, a form can send visitors to a page on this site, or on another site its admins allow. Part of #2264.** Admins set **Redirect after submission (optional)** on the form's **Confirmations** tab. They list other sites under **Where forms may redirect** in **Form settings**. The guide is [Send visitors to another page after they submit](../forms.md#send-visitors-to-another-page-after-they-submit), and the reasoning is in [ADR 0100](../decisions/0100-a-form-leaves-its-site-through-a-200-page-with-refresh-and-only-for-exact-origins-its-admins-list.md).
+  - **Allowed sites.** Each site's admins can list up to 16 exact origins for that site. There are no wildcards, so `www` is a separate site. An empty list means this site only. The site's main address doesn't need listing, but its other addresses do. There's no environment variable or operator setting for the list. Full addresses must use HTTPS, except on the same machine in development, test and e2e builds.
+  - **Paths and full addresses.** A path opens on the host the visitor is using, exactly as typed. Kiln adds no language, so published pages without a language prefix use the site's default, while a page such as `/membership` can use the visitor's saved language. A full address goes to that exact host and port. If the site's main address changes, redirects to the old one stop being used unless it's listed. The form builder says when a redirect isn't being used, but that note can go out of date while the page stays open. A path, or a full address on the site's main address, can't be the form's own submission address.
+  - **Strict checks.** Kiln checks the redirect on save, and again after each entry is stored. It refuses encoded slashes everywhere, so `?next=/page` works but `?next=%2Fpage` doesn't. See [What a redirect can contain](../forms.md#what-a-redirect-can-contain).
+  - **If a check fails after the entry is stored**, the entry stays stored and the visitor sees the normal success message. A warning is logged with the form ID and a reason, but no answers or URL. An error outside the redirect check isn't covered.
+  - **On Kiln's own page.** A path gets a `303`. So does a full address on the site's main address, if its host and port are where the visitor sent the form. For any other address, a `200` page moves the visitor on with `Refresh`, and also shows a **Continue** link and the address. It needs no JavaScript and doesn't change the content security policy. Kiln sends no referrer and adds no answers to the address. **Kiln can't control what a listed site does**, including its own redirects.
+  - **Embeds** never move by themselves. They show a **Continue** link that opens in the top window. They also show the address as text, because a sandboxed frame can block the link. For a path, both are left out if Kiln can't work out the site's address.
+  - **JSON and clients.** A successful answer can include an optional `redirect_url`: exactly the text Kiln checked. It's there only if the check passes. Neither client library follows it. A path belongs to the site showing the form, and an app must check a full address against its own list before following it. See [Where to send the visitor next](../api.md#where-to-send-the-visitor-next).
+  - **Enter the final address.** Don't use a path, or a full address on this site, that then redirects to a different host or port. In a small copy of Kiln's form setup, not its real pages, Chromium 149 blocked the last step because of `form-action 'self'`. The entry was saved, but the visitor stayed on the form and might send it again. WebKit 26.5 followed the redirect. Firefox wasn't tested. Enter the final address in full, and list its site unless it's this site's main address.
+  - **The Back button.** On Kiln's real pages, after an automatic redirect, Back went to the form with no second entry. If the automatic move fails and the visitor uses **Continue**, the first Back can go to the other site once more, and the second Back shows the form. After **Continue**, Back stored a second entry in WebKit, as it did on the page without a redirect. **A redirect doesn't prevent duplicate entries.** We tested headless Chromium 149.0.7827.55 and WebKit 26.5, with JavaScript off, over local HTTP. The failed move was a forced `204`. Playwright may skip a confirmation that Safari shows, so Safari may behave differently. In Firefox 151, we tested only a small copy of the form setup, on Linux. Kiln's real pages haven't been run there yet. See [What the Back button does](../forms.md#what-the-back-button-does) for what else wasn't tested.
+  - **Access and the security log.** Only site admins can change the list. The `:forms` system actor can only read it, and it isn't in JSON:API or GraphQL. When a person changes the list, the event doesn't include the list or its old value.
+  - **Copying a form** copies its redirect after checking it again. If the check fails, nothing is copied, and the message says why.
+  - **Not checked.** Native speakers haven't reviewed the Spanish and French text. We haven't tested the new admin controls with a keyboard or on narrow screens.
+  - **Upgrade.** See the [upgrade note](#form-redirects-upgrade).
+  (#PR2264A)
 
 <a id="backup-log-viewer"></a>
 

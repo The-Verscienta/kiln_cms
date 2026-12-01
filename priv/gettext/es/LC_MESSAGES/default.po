@@ -2320,8 +2320,8 @@ msgstr "Una contraseña que ha aparecido en una filtración es de las primeras q
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
-msgid "A path is used exactly as you write it. Without a language at the start, it opens in the visitor's saved language."
-msgstr "La ruta se usa tal como la escribes. Si no empieza por un idioma, se abre en el idioma guardado del visitante."
+msgid "A path is used exactly as you write it. Without a language at the start, published pages open in the site's default language. Some other pages, such as membership, use the visitor's saved language."
+msgstr "La ruta se usa tal como la escribes. Si no empieza por un idioma, las páginas publicadas se abren en el idioma predeterminado del sitio. Otras páginas, como la de suscripción, usan el idioma guardado del visitante."
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -17266,8 +17266,8 @@ msgstr "Uno de los códigos que guardó al activar la autenticación de doble fa
 
 #: lib/kiln_cms_web/live/form_settings_live.ex
 #, elixir-autogen, elixir-format
-msgid "One per line, up to 16: https:// and the host, with a port only if it isn't 443. Each one matches exactly, so www.example.com and example.com are different sites. No wildcards. This site is always allowed and doesn't need to be listed."
-msgstr "Uno por línea, hasta 16: https:// y el host, con el puerto solo si no es el 443. Cada uno debe coincidir exactamente, así que www.example.com y example.com son sitios distintos. No se admiten comodines. Este sitio siempre está permitido y no hace falta incluirlo."
+msgid "One per line, up to 16: https:// and the host, with a port only if it isn't 443. Each one matches exactly, so www.example.com and example.com are different sites. No wildcards. Paths and this site's main address are always allowed. To use this site's other addresses in full, list them."
+msgstr "Uno por línea, hasta 16: https:// y el host, con el puerto solo si no es el 443. Cada uno debe coincidir exactamente, así que www.example.com y example.com son sitios distintos. No se admiten comodines. Las rutas y la dirección principal de este sitio siempre están permitidas. Para usar completas las demás direcciones de este sitio, inclúyelas en la lista."
 
 #: lib/kiln_cms_web/live/form_settings_live.ex
 #, elixir-autogen, elixir-format

@@ -2320,8 +2320,8 @@ msgstr "Un mot de passe apparu dans une fuite est parmi les premiers qu'un attaq
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
-msgid "A path is used exactly as you write it. Without a language at the start, it opens in the visitor's saved language."
-msgstr "Le chemin est utilisé tel que vous l'écrivez. S'il ne commence pas par une langue, il s'ouvre dans la langue enregistrée du visiteur."
+msgid "A path is used exactly as you write it. Without a language at the start, published pages open in the site's default language. Some other pages, such as membership, use the visitor's saved language."
+msgstr "Le chemin est utilisé tel que vous l'écrivez. S'il ne commence pas par une langue, les pages publiées s'ouvrent dans la langue par défaut du site. D'autres pages, comme celle des abonnements, utilisent la langue enregistrée du visiteur."
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -17266,8 +17266,8 @@ msgstr "L'un des codes que vous avez enregistrés en activant l'authentification
 
 #: lib/kiln_cms_web/live/form_settings_live.ex
 #, elixir-autogen, elixir-format
-msgid "One per line, up to 16: https:// and the host, with a port only if it isn't 443. Each one matches exactly, so www.example.com and example.com are different sites. No wildcards. This site is always allowed and doesn't need to be listed."
-msgstr "Un par ligne, 16 au maximum : https:// et l'hôte, avec le port uniquement s'il n'est pas 443. Chacun doit correspondre exactement : www.example.com et example.com sont donc deux sites différents. Les caractères génériques ne sont pas acceptés. Ce site est toujours autorisé et n'a pas besoin d'y figurer."
+msgid "One per line, up to 16: https:// and the host, with a port only if it isn't 443. Each one matches exactly, so www.example.com and example.com are different sites. No wildcards. Paths and this site's main address are always allowed. To use this site's other addresses in full, list them."
+msgstr "Un par ligne, 16 au maximum : https:// et l'hôte, avec le port uniquement s'il n'est pas 443. Chacun doit correspondre exactement : www.example.com et example.com sont donc deux sites différents. Les caractères génériques ne sont pas acceptés. Les chemins et l'adresse principale de ce site sont toujours autorisés. Pour utiliser les autres adresses de ce site en entier, ajoutez-les à la liste."
 
 #: lib/kiln_cms_web/live/form_settings_live.ex
 #, elixir-autogen, elixir-format

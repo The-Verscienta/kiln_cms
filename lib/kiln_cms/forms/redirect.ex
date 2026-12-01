@@ -11,8 +11,10 @@ defmodule KilnCMS.Forms.Redirect do
 
   ## The rules
 
-  `parse/1` holds the ones that need nothing but the text. It refuses anything
-  a browser and `URI` could read differently, rather than trying to repair it:
+  `parse/1` holds the ones that need nothing but the text. They are strict, so
+  that a browser has little room to read an address differently, and nothing
+  unsafe is repaired. International (Punycode) names haven't been compared
+  with real browsers:
 
     * printable ASCII only, with no quote, backslash or angle bracket, and at
       most `KilnCMS.Limits.url/0` bytes;

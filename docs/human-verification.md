@@ -651,7 +651,8 @@ registration do not have to be on for it.
 Unlike sign-in, the check on a form never turns a visitor away for want of
 a token. A submission without a passing check is **held**: it is stored in
 **Spam** for an admin to review, and nothing is done with it. The visitor
-sees the form's usual success message either way. So a real visitor whose
+gets the form's usual success message or redirect either way. So a real
+visitor whose
 widget could not load still reaches the inbox, and a script that never ran
 the widget gets nothing mailed, forwarded or counted. See
 [ADR 0021](decisions/0021-a-form-opts-in-to-human-verification-and-an-unverified-submission-is-held-not-refused.md).

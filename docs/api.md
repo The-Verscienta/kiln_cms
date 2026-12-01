@@ -2188,9 +2188,63 @@ with nothing dropped, and any answer from an older server, has no such key.
 A submission the honeypot caught answers with the `discarded` a real one
 would have.
 
+### Where to send the visitor next
+
+A form can have a redirect (#2264;
+[Send visitors to another page after they submit](forms.md#send-visitors-to-another-page-after-they-submit)).
+A successful JSON answer then includes `redirect_url`:
+
+```json
+{"ok": true, "message": "Merci!", "redirect_url": "/thanks?x=1"}
+```
+
+`redirect_url` is a path or a full address, with exactly the text Kiln
+checked. **It's optional.** The answer includes it only if the form has a
+redirect and it passed Kiln's checks after the submission. Otherwise the key
+is missing. Older servers and refused submissions never send it, and neither
+does `GET /api/forms/:slug`. A submission caught by the honeypot gets it the
+same way as a real one.
+
+Kiln doesn't send a redirect response here, and neither client library
+follows `redirect_url`. **Your app decides what to do with it:**
+
+- **A path belongs to the site showing the form**, which may not be Kiln's.
+  Use it only as a path on your own site. It must start with one `/`, and
+  still be on your site's origin after it's resolved.
+- **Check a full address before following it.** Its origin must match one on
+  **your app's own list**. Kiln's list is for Kiln's pages, and your app
+  can't read it.
+
+For example, in a browser, with your app's own list as `allowedOrigins`:
+
+```js
+function nextPage(redirectUrl, allowedOrigins) {
+  if (typeof redirectUrl !== "string") return null;
+  const isPath = redirectUrl.startsWith("/");
+  let url;
+  try {
+    url = isPath ? new URL(redirectUrl, location.origin) : new URL(redirectUrl);
+  } catch {
+    return null;
+  }
+  const allowed = isPath
+    ? !redirectUrl.startsWith("//") && url.origin === location.origin
+    : allowedOrigins.includes(url.origin);
+  return allowed ? url.href : null;
+}
+```
+
+If it returns `null`, show the success message.
+
+### Submissions from the iframe
+
 Submissions post to the normal `POST /forms/:slug` endpoint and render the
 form's success message inside the iframe. No CORS is involved: the iframe is
-served *from* the CMS origin, so its form post is same-origin.
+served *from* the CMS origin, so its form post is same-origin. A form with a
+redirect never moves the iframe or its parent page by itself. The iframe adds
+a **Continue** link that opens in the top window, and shows the address as
+text because a sandboxed frame can block the link. For a path, both use the
+site's main address, or are left out if Kiln can't work it out.
 
 The iframe document is for framing. To link to a form instead, use its own
 page, **`GET /forms/:slug`** (#2138): the same form inside the site's layout,

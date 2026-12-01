@@ -456,7 +456,7 @@ defmodule KilnCMSWeb.FormSettingsLive do
             </p>
             <p id="redirect-origins-help" class="text-xs text-base-content/70">
               {gettext(
-                "One per line, up to 16: https:// and the host, with a port only if it isn't 443. Each one matches exactly, so www.example.com and example.com are different sites. No wildcards. This site is always allowed and doesn't need to be listed."
+                "One per line, up to 16: https:// and the host, with a port only if it isn't 443. Each one matches exactly, so www.example.com and example.com are different sites. No wildcards. Paths and this site's main address are always allowed. To use this site's other addresses in full, list them."
               )}
             </p>
 

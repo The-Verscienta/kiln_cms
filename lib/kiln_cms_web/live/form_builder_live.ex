@@ -2020,7 +2020,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   </p>
                   <p>
                     {gettext(
-                      "A path is used exactly as you write it. Without a language at the start, it opens in the visitor's saved language."
+                      "A path is used exactly as you write it. Without a language at the start, published pages open in the site's default language. Some other pages, such as membership, use the visitor's saved language."
                     )}
                   </p>
                   <p>
