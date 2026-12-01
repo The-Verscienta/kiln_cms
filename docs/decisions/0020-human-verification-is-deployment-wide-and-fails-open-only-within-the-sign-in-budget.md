@@ -7,7 +7,7 @@
   [#2499](https://github.com/The-Verscienta/kiln_cms/issues/2499) (a
   tokenless attempt may probe the provider when no outage has been seen), and
   2026-11-30 by
-  [#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM)
+  [#3545](https://github.com/The-Verscienta/kiln_cms/pull/3545)
   (a check this node could not run is not an outage, see "Amendment
   (2026-11-30)").
 - **References** — [#2249](https://github.com/The-Verscienta/kiln_cms/issues/2249)
@@ -213,7 +213,7 @@ requests could each create one and both probe); a new environment variable.
 
 ## Amendment (2026-11-30): a check this node could not run is not an outage
 
-[#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM). The
+[#3545](https://github.com/The-Verscienta/kiln_cms/pull/3545). The
 decision above let an attempt through when the provider "could not be asked",
 without asking whose fault that was. A check that this node could not run, or
 could not look up an address for, was counted as the provider failing, and it

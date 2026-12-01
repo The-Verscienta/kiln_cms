@@ -98,7 +98,7 @@ carries the reasoning.
   - **During a rolling deploy.** Outage windows are per node, and each node follows its own release, so old and new nodes can treat the same problem differently until the deploy ends.
   - **Dashboards and alerts.** `decision="overloaded"` is new, and so are four values of `result`: `busy`, `too_many_outbound_requests`, `lookup_unavailable` and `no_socket`. Don't count them as provider failures. See [Observability](../observability.md#human-verification).
   - **No migration or new setting.** You can roll the pin back, but that brings back the old behavior.
-  ([GHSA-245r-j33x-hw5v](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-245r-j33x-hw5v) · [#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM))
+  ([GHSA-245r-j33x-hw5v](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-245r-j33x-hw5v) · [#3545](https://github.com/The-Verscienta/kiln_cms/pull/3545))
 
 ## Breaking
 
@@ -691,4 +691,4 @@ carries the reasoning.
   - **For developers.** `KilnCMS.Challenge.verify/4` can answer `{:error, {:overloaded, reason}}` (`t:KilnCMS.Challenge.overload/0`), so code in an overlay that calls it needs to handle that. The plugin contract is unchanged; a provider should send every request with the `:post` function it is given ([Human-verification providers](../plugin-extensibility.md)). The decision is recorded as an amendment to [ADR 0020](../decisions/0020-human-verification-is-deployment-wide-and-fails-open-only-within-the-sign-in-budget.md).
   - **Affected.** 1.9.0 through 1.12.1, and 1.13.0, with human verification on.
   - **No migration.** See [the upgrade note](#challenge-local-checks-upgrade).
-  ([GHSA-245r-j33x-hw5v](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-245r-j33x-hw5v) · [#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM))
+  ([GHSA-245r-j33x-hw5v](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-245r-j33x-hw5v) · [#3545](https://github.com/The-Verscienta/kiln_cms/pull/3545))
