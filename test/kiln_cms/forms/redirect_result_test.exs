@@ -76,6 +76,7 @@ defmodule KilnCMS.Forms.RedirectResultTest do
 
     assert result == %{
              kind: :local,
+             own_site?: true,
              target: "/thanks?x=1",
              saved: "/thanks?x=1",
              address: own <> "/thanks?x=1"
@@ -89,6 +90,7 @@ defmodule KilnCMS.Forms.RedirectResultTest do
 
     assert result == %{
              kind: :external,
+             own_site?: false,
              target: "https://a.example/x",
              saved: "https://a.example/x",
              address: "https://a.example/x"
@@ -213,27 +215,20 @@ defmodule KilnCMS.Forms.RedirectResultTest do
             {host, 8443},
             {"", 443}
           ] do
-        assert {:ok, %{kind: :external, target: ^url, saved: ^url, address: ^url}} =
+        assert {:ok, %{kind: :external, own_site?: true, target: ^url, saved: ^url} = result} =
                  after_submission(form, org, served_on)
+
+        assert result.address == url
       end
     end
 
-    # The console's "leaves this site" note.
-    test "own_site?/2 is true for a path or an address there, and nothing else", %{
-      org: org,
-      own: own
-    } do
-      for value <- ["/x", own, own <> "/x", own <> ":443/x"] do
-        assert Redirect.own_site?(value, org), value
-      end
+    test "an IPv6 address is the same place with the brackets a request keeps" do
+      Application.put_env(:kiln_cms, :public_base_url, "http://[::1]:4000")
+      default = KilnCMS.Accounts.default_org()
+      form = form(default, "http://[::1]:4000/x")
 
-      for value <- ["https://main.example/x", own <> ":8443/x", own <> ".evil.example", "x", nil] do
-        refute Redirect.own_site?(value, org), inspect(value)
-      end
-
-      for organization <- [nil, org.id, %{org | custom_domain: "other.example"}] do
-        refute Redirect.own_site?(own <> "/x", organization)
-      end
+      assert {:ok, %{kind: :local, target: "/x"}} =
+               after_submission(form, default, {"[::1]", 4000})
     end
 
     test "with a port of its own, only that port is the same place", %{org: org} do
@@ -291,6 +286,48 @@ defmodule KilnCMS.Forms.RedirectResultTest do
         assert {:ok, %{kind: :external, address: "https://a.example/x"}} =
                  after_submission(form(org, "https://a.example/x"), organization)
       end
+    end
+  end
+
+  # What the form builder says. It must never disagree with what a submission
+  # would do, so each case checks both.
+  describe "stored_status/2" do
+    defp status(form, org) do
+      status = Redirect.stored_status(form, org)
+      assert status in [:none, :unused] == (after_submission(form, org) == :none)
+      status
+    end
+
+    test "says where the stored redirect goes", %{org: org, own: own} do
+      allow(org, ["https://a.example"])
+
+      assert status(form(org, nil), org) == :none
+      assert status(form(org, "/x"), org) == :here
+      assert status(form(org, own <> "/x"), org) == :here
+      assert status(form(org, "https://a.example/x"), org) == :away
+    end
+
+    test "says when it isn't used", %{org: org, own: own} do
+      slug = "rres-status-#{uniq()}"
+      moved = %{org | custom_domain: "moved-#{uniq()}.example"}
+
+      assert status(form(org, own <> "/x"), moved) == :unused
+      assert status(form(org, "https://a.example/x"), org) == :unused
+      assert status(form(org, "https://A.example/x"), org) == :unused
+      assert status(form(org, "/forms/#{slug}", %{slug: slug}), org) == :unused
+
+      for organization <- [nil, org.id],
+          do: assert(status(form(org, own), organization) == :unused)
+    end
+
+    test "is :unused, and never raises, when the list can't be read", %{org: org} do
+      allow(org, ["https://a.example"])
+      form = form(org, "https://a.example/x")
+
+      assert :unused == Forms.with_actor(nil, fn -> Redirect.stored_status(form, org) end)
+
+      assert :unused ==
+               fail_reads(:site_form_redirects, fn -> Redirect.stored_status(form, org) end)
     end
   end
 

@@ -57,7 +57,7 @@ defmodule KilnCMSWeb.FormController do
     * on Kiln's own page, a path, or a full address on the host that served
       the form: a 303. If that page then redirects to another origin, Chromium
       blocks it as below, and the visitor stays on the form. The form builder
-      warns about that;
+      warns about that, for both;
     * on Kiln's own page, another site: a 200 page with a `Refresh` header, a
       link and the address (`KilnCMSWeb.FormHTML.continue/1`), and not a
       redirect. The pages' CSP has `form-action 'self'`, and Chromium applies
@@ -374,7 +374,7 @@ defmodule KilnCMSWeb.FormController do
   # it. With `no-store`, Back from the other site is an error page in Chromium
   # and Firefox. `private` still keeps shared caches from storing the answer to
   # a submission.
-  defp render_success(conn, message, {:ok, %{kind: :external, target: url}}) do
+  defp render_success(conn, message, {:ok, %{kind: :external, target: url} = redirect}) do
     case Redirect.refresh_header(url) do
       {:ok, refresh} ->
         conn
@@ -384,6 +384,7 @@ defmodule KilnCMSWeb.FormController do
         |> render_public(200, :continue,
           message: message,
           url: url,
+          own_site?: redirect.own_site?,
           page_title: KilnCMSWeb.FormHTML.message_heading(:ok)
         )
 

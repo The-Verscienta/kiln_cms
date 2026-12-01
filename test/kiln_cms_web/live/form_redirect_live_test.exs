@@ -89,6 +89,51 @@ defmodule KilnCMSWeb.FormRedirectLiveTest do
       save(lv, %{redirect_url: "https://partner.example/x"})
 
       assert has_element?(lv, "#cf-redirect-away", "leaves this site")
+      refute has_element?(lv, "#cf-redirect-unused")
+    end
+
+    test "says when the saved redirect isn't being used, until it's changed", %{
+      conn: conn,
+      opts: opts
+    } do
+      allow!(["https://partner.example"], opts)
+      form = form!(%{redirect_url: "https://partner.example/x"}, opts)
+      allow!([], opts)
+
+      lv = confirmations(conn, form)
+      assert has_element?(lv, "#cf-redirect-unused", "isn't being used")
+      refute has_element?(lv, "#cf-redirect-away")
+
+      save(lv, %{redirect_url: "/thanks"})
+      refute has_element?(lv, "#cf-redirect-unused")
+    end
+
+    # Seeded: here a site's own address is plain HTTP, which only the default
+    # site's `localhost` may be. It passes only with the right organization.
+    test "a full address on this site isn't called another site, or unused" do
+      org = Accounts.default_org()
+      user = authed_user()
+
+      Ash.Seed.seed!(
+        Accounts.OrgMembership,
+        %{user_id: user.id, organization_id: org.id, role: :admin}
+      )
+
+      own = KilnCMSWeb.Tenant.base_url(org)
+
+      form =
+        Ash.Seed.seed!(CMS.Form, %{
+          name: "Contact",
+          slug: "frl-own-#{System.unique_integer([:positive])}",
+          org_id: org.id,
+          redirect_url: own <> "/thanks"
+        })
+
+      lv = build_conn() |> log_in(user) |> confirmations(form)
+      assert has_element?(lv, ~s(#cf-redirect[value="#{own}/thanks"]))
+      refute has_element?(lv, "#cf-redirect-away")
+      refute has_element?(lv, "#cf-redirect-unused")
+      assert has_element?(lv, "#cf-redirect-help", own)
     end
 
     test "links to the list, and explains what can go wrong", %{conn: conn, opts: opts} do

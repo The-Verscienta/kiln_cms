@@ -2330,8 +2330,8 @@ msgstr "Una ruta de este sitio, como /thanks, o una dirección https:// completa
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
-msgid "A path opens on the address the visitor is using. If this site has more than one, enter a full address to choose which one opens."
-msgstr "Una ruta se abre en la dirección que está usando el visitante. Si este sitio tiene más de una, escribe una dirección completa para elegir cuál se abre."
+msgid "A path opens on the address the visitor is using. To always open this site's main address, enter it in full, starting with %{url}. If this site has other addresses, list them in Form settings to use them in full."
+msgstr "Una ruta se abre en la dirección que está usando el visitante. Para abrir siempre la dirección principal de este sitio, escríbela completa, empezando por %{url}. Si este sitio tiene otras direcciones, inclúyelas en la lista de Configuración de formularios para poder usarlas completas."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -4117,8 +4117,8 @@ msgstr "Un editor puede escribir y editar contenido, gestionar medios y usar las
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
-msgid "An embedded form shows the success message and a link instead. If the address can't be used, for example because its site was removed from the list, visitors see the success message."
-msgstr "En su lugar, un formulario incrustado muestra el mensaje de éxito y un enlace. Si la dirección no se puede usar, por ejemplo, porque su sitio se quitó de la lista, los visitantes ven el mensaje de éxito."
+msgid "An embedded form shows the success message and a link instead. If the address can't be used, for example because its site was removed from the list or this site's address changed, visitors see the success message."
+msgstr "En su lugar, un formulario incrustado muestra el mensaje de éxito y un enlace. Si la dirección no se puede usar, por ejemplo, porque su sitio se quitó de la lista o cambió la dirección de este sitio, los visitantes ven el mensaje de éxito."
 
 #: lib/kiln_cms_web/live/translations_live.ex
 #, elixir-autogen, elixir-format
@@ -9250,8 +9250,8 @@ msgstr "No permitirlo"
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
-msgid "Don't use a path that leads to another site. Some browsers block that after the entry is saved, and the visitor may send the form again. Enter the other site's full address instead, and list its site in Form settings."
-msgstr "No uses una ruta que lleve a otro sitio. Algunos navegadores lo bloquean después de guardar la respuesta, y el visitante podría volver a enviar el formulario. En su lugar, escribe la dirección completa del otro sitio e incluye ese sitio en la lista de Configuración de formularios."
+msgid "Don't use a path, or a full address on this site, that redirects to a different host or port. Some browsers block that after the entry is saved, and the visitor may send the form again. Enter the final address in full instead, and list its site in Form settings unless it's this site's main address."
+msgstr "No uses una ruta ni una dirección completa de este sitio que redirija a otro host o puerto. Algunos navegadores lo bloquean después de guardar la respuesta, y el visitante podría volver a enviar el formulario. En su lugar, escribe la dirección final completa e incluye su sitio en la lista de Configuración de formularios, a menos que sea la dirección principal de este sitio."
 
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
@@ -25732,6 +25732,11 @@ msgstr "No se puede leer la contraseña guardada. Vuelve a introducirla."
 msgid "The saved private key can't be read. Rotate it."
 msgstr "No se puede leer la clave privada guardada. Rótela."
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "The saved redirect isn't being used, so visitors see the success message. Check that its site is this site's main address or is listed in Form settings, or enter a different redirect."
+msgstr "La redirección guardada no se está usando, así que los visitantes ven el mensaje de éxito. Comprueba que su sitio sea la dirección principal de este sitio o esté en la lista de Configuración de formularios, o escribe otra redirección."
+
 #: lib/kiln_cms_web/live/site_storage_live.ex
 #, elixir-autogen, elixir-format
 msgid "The saved secret access key can't be read. Re-enter it."
@@ -30091,6 +30096,11 @@ msgstr "También tendrás un borrador de página de inicio para escribir. Cuando
 #, elixir-autogen, elixir-format
 msgid "You're already a member of %{site} as %{tier}; nothing changed."
 msgstr "Ya eres miembro de %{site} como %{tier}; no ha cambiado nada."
+
+#: lib/kiln_cms_web/controllers/form_html.ex
+#, elixir-autogen, elixir-format
+msgid "You're being taken to another page. If it doesn't open, use this link:"
+msgstr "Te estamos llevando a otra página. Si no se abre, usa este enlace:"
 
 #: lib/kiln_cms_web/controllers/form_html.ex
 #, elixir-autogen, elixir-format

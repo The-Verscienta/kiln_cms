@@ -99,6 +99,8 @@ defmodule KilnCMS.Forms.Redirect do
     * `kind` — `:local` (a path, on the host that served the form) or
       `:external` (a full address: a listed site, or the form's own site on
       another host);
+    * `own_site?` — whether it stays on the form's own site, which an
+      `:external` one on another of its hosts does. Only for wording;
     * `target` — the path or address to send the visitor to;
     * `saved` — the form's stored text, which is exactly what was checked. The
       JSON API returns it;
@@ -107,6 +109,7 @@ defmodule KilnCMS.Forms.Redirect do
   """
   @type t :: %{
           kind: :local | :external,
+          own_site?: boolean(),
           target: String.t(),
           saved: String.t(),
           address: String.t() | nil
@@ -255,16 +258,30 @@ defmodule KilnCMS.Forms.Redirect do
   end
 
   @doc """
-  Whether `value` is a path, or a full address on `organization`'s own site.
-  For the console's "leaves this site" note only: it allows nothing.
+  What the console says about `form`'s stored redirect. It allows nothing.
+
+    * `:none` — there isn't one;
+    * `:here` — a path, or an address on the form's own site;
+    * `:away` — an address on a listed site;
+    * `:unused` — it would be refused after a submission, by the same checks,
+      so visitors see the success message. Its site may have been removed from
+      the list, the form's site may have a new address, or the list can't be
+      read.
+
+  Any failure is `:unused`: a note must not take the page down.
   """
-  @spec own_site?(term(), term()) :: boolean()
-  def own_site?(value, organization) do
-    case parse(value) do
-      {:ok, {:local, _path}} -> true
-      {:ok, {:absolute, %{origin: origin}}} -> organization_origin(organization) == {:ok, origin}
-      {:error, _reason} -> false
+  @spec stored_status(map(), term()) :: :none | :here | :away | :unused
+  def stored_status(form, organization) do
+    case usable(form, organization) do
+      :none -> :none
+      {:ok, %{kind: :external}} -> :away
+      {:ok, _path_or_own} -> :here
+      {:error, _reason} -> :unused
     end
+  rescue
+    _error -> :unused
+  catch
+    _kind, _reason -> :unused
   end
 
   # An `Organization` passed as the tenant is the caller's own answer. If it's
@@ -311,9 +328,7 @@ defmodule KilnCMS.Forms.Redirect do
           {:ok, t()} | :none
   def after_submission(%{id: form_id, org_id: org_id}, organization, served_on) do
     with {:ok, form} <- stored_form(form_id, org_id),
-         {:ok, parsed} <- parse_stored(form.redirect_url),
-         {:ok, decision} <- decide(parsed, form.slug, org_id, fn -> organization end),
-         :ok <- same_text(decision.text, form.redirect_url) do
+         {:ok, decision} <- usable(form, organization) do
       {:ok, result(decision, own_origin(organization, org_id), served_on)}
     else
       :none ->
@@ -331,6 +346,14 @@ defmodule KilnCMS.Forms.Redirect do
     # A pool checkout, or a call to a process that has stopped, exits. A hook
     # could throw. What was thrown can hold anything, so it isn't logged.
     kind, _reason -> skip(form_id, kind)
+  end
+
+  # Whether the redirect stored on `form` may be used now.
+  defp usable(form, organization) do
+    with {:ok, parsed} <- parse_stored(form.redirect_url),
+         {:ok, decision} <- decide(parsed, form.slug, form.org_id, fn -> organization end),
+         :ok <- same_text(decision.text, form.redirect_url),
+         do: {:ok, decision}
   end
 
   defp stored_form(form_id, org_id) do
@@ -367,25 +390,28 @@ defmodule KilnCMS.Forms.Redirect do
         :error -> nil
       end
 
-    %{kind: :local, target: path, saved: path, address: address}
+    %{kind: :local, own_site?: true, target: path, saved: path, address: address}
   end
 
   defp result(%{kind: :own, text: url, path: path, origin: origin}, _own, served_on) do
     if served_on?(origin, served_on),
-      do: %{kind: :local, target: path, saved: url, address: url},
-      else: %{kind: :external, target: url, saved: url, address: url}
+      do: %{kind: :local, own_site?: true, target: path, saved: url, address: url},
+      else: %{kind: :external, own_site?: true, target: url, saved: url, address: url}
   end
 
   defp result(%{kind: :external, text: url}, _own, _served_on),
-    do: %{kind: :external, target: url, saved: url, address: url}
+    do: %{kind: :external, own_site?: false, target: url, saved: url, address: url}
 
   # Behind a proxy that ends TLS, a request for an address with no port can
   # have either scheme's own port here. A wrong "no" is harmless: the visitor
-  # gets the page that goes to the full address.
+  # gets the page that goes to the full address. A wrong "yes" needs a proxy
+  # that drops a custom port from `Host`. The visitor then stays on the host
+  # and port they are already using.
   defp served_on?(origin, {host, port}) when is_binary(host) do
     own = URI.parse(origin)
 
-    own.host == String.downcase(host, :ascii) and
+    # `URI` drops an IPv6 address's brackets, and the request keeps them.
+    own.host == unbracket(String.downcase(host, :ascii)) and
       (own.port == port or (own.port == default_port(own.scheme) and port in [80, 443]))
   end
 
@@ -460,12 +486,7 @@ defmodule KilnCMS.Forms.Redirect do
 
   # Only a loaded organization with the form's own id, and never an id alone:
   # see "The form's own site" above.
-  defp own_origin(%Organization{id: org_id} = org, org_id) when is_binary(org_id),
-    do: organization_origin(org)
-
-  defp own_origin(_unknown_or_another_site, _org_id), do: :error
-
-  defp organization_origin(%Organization{} = org) do
+  defp own_origin(%Organization{id: org_id} = org, org_id) when is_binary(org_id) do
     with [_, scheme, authority, _path] <- Regex.run(@absolute, Tenant.base_url(org)),
          {:ok, host, port} <- authority(String.downcase(scheme, :ascii), authority) do
       {:ok, join_origin(String.downcase(scheme, :ascii), host, port)}
@@ -474,7 +495,7 @@ defmodule KilnCMS.Forms.Redirect do
     end
   end
 
-  defp organization_origin(_unknown), do: :error
+  defp own_origin(_unknown_or_another_site, _org_id), do: :error
 
   # ── Text, paths and authorities ────────────────────────────────────────────
 

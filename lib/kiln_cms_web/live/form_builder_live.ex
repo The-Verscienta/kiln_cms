@@ -90,6 +90,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
            KilnCMS.Challenge.forms_available?(KilnCMS.Challenge.config())
          )
          |> assign_embed_policy(form)
+         |> assign_redirect_status(form)
          |> reload_fields()}
 
       {:error, _error} ->
@@ -266,6 +267,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
        |> assign(:embed_origins_draft, nil)
        |> drop_saved_confirmations_draft(params)
        |> assign_embed_policy(form)
+       |> assign_redirect_status(form)
        |> assign(:page_title, form.name)
        |> put_flash(:info, gettext("Saved."))}
     else
@@ -431,10 +433,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp redirect_described_by(nil), do: "cf-redirect-help"
   defp redirect_described_by(_error), do: "cf-redirect-help cf-redirect-error"
 
-  defp leaves_site?(%{redirect_url: url}, org) when is_binary(url),
-    do: not Redirect.own_site?(url, org)
-
-  defp leaves_site?(_form, _org), do: false
+  # Reads the site's list, so it's done when a form is loaded or saved and not
+  # on every render.
+  defp assign_redirect_status(socket, form),
+    do: assign(socket, :redirect_status, Redirect.stored_status(form, socket.assigns.current_org))
 
   # Only the Embed tab submits `embed_mode`, and only then is `embed_origins`
   # translated — every other tab posts its own subset and must leave the framing
@@ -1988,7 +1990,17 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   <.icon name="hero-exclamation-circle" class="mt-px size-4 shrink-0" />{@redirect_error}
                 </p>
                 <p
-                  :if={leaves_site?(@form, @current_org)}
+                  :if={@redirect_status == :unused}
+                  id="cf-redirect-unused"
+                  class="mt-1 flex items-start gap-1 text-xs text-warning-ink"
+                >
+                  <.icon name="hero-exclamation-triangle" class="mt-px size-4 shrink-0" />
+                  {gettext(
+                    "The saved redirect isn't being used, so visitors see the success message. Check that its site is this site's main address or is listed in Form settings, or enter a different redirect."
+                  )}
+                </p>
+                <p
+                  :if={@redirect_status == :away}
                   id="cf-redirect-away"
                   class="mt-1 flex items-start gap-1 text-xs text-warning-ink"
                 >
@@ -2013,17 +2025,18 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   </p>
                   <p>
                     {gettext(
-                      "A path opens on the address the visitor is using. If this site has more than one, enter a full address to choose which one opens."
+                      "A path opens on the address the visitor is using. To always open this site's main address, enter it in full, starting with %{url}. If this site has other addresses, list them in Form settings to use them in full.",
+                      url: KilnCMSWeb.Tenant.base_url(@current_org)
                     )}
                   </p>
                   <p>
                     {gettext(
-                      "Don't use a path that leads to another site. Some browsers block that after the entry is saved, and the visitor may send the form again. Enter the other site's full address instead, and list its site in Form settings."
+                      "Don't use a path, or a full address on this site, that redirects to a different host or port. Some browsers block that after the entry is saved, and the visitor may send the form again. Enter the final address in full instead, and list its site in Form settings unless it's this site's main address."
                     )}
                   </p>
                   <p>
                     {gettext(
-                      "An embedded form shows the success message and a link instead. If the address can't be used, for example because its site was removed from the list, visitors see the success message."
+                      "An embedded form shows the success message and a link instead. If the address can't be used, for example because its site was removed from the list or this site's address changed, visitors see the success message."
                     )}
                   </p>
                 </div>

@@ -2330,7 +2330,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
-msgid "A path opens on the address the visitor is using. If this site has more than one, enter a full address to choose which one opens."
+msgid "A path opens on the address the visitor is using. To always open this site's main address, enter it in full, starting with %{url}. If this site has other addresses, list them in Form settings to use them in full."
 msgstr ""
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
@@ -4117,7 +4117,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
-msgid "An embedded form shows the success message and a link instead. If the address can't be used, for example because its site was removed from the list, visitors see the success message."
+msgid "An embedded form shows the success message and a link instead. If the address can't be used, for example because its site was removed from the list or this site's address changed, visitors see the success message."
 msgstr ""
 
 #: lib/kiln_cms_web/live/translations_live.ex
@@ -9250,7 +9250,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
-msgid "Don't use a path that leads to another site. Some browsers block that after the entry is saved, and the visitor may send the form again. Enter the other site's full address instead, and list its site in Form settings."
+msgid "Don't use a path, or a full address on this site, that redirects to a different host or port. Some browsers block that after the entry is saved, and the visitor may send the form again. Enter the final address in full instead, and list its site in Form settings unless it's this site's main address."
 msgstr ""
 
 #: lib/kiln_cms_web/live/media_live.ex
@@ -25732,6 +25732,11 @@ msgstr ""
 msgid "The saved private key can't be read. Rotate it."
 msgstr ""
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "The saved redirect isn't being used, so visitors see the success message. Check that its site is this site's main address or is listed in Form settings, or enter a different redirect."
+msgstr ""
+
 #: lib/kiln_cms_web/live/site_storage_live.ex
 #, elixir-autogen, elixir-format
 msgid "The saved secret access key can't be read. Re-enter it."
@@ -30090,6 +30095,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/invite_live.ex
 #, elixir-autogen, elixir-format
 msgid "You're already a member of %{site} as %{tier}; nothing changed."
+msgstr ""
+
+#: lib/kiln_cms_web/controllers/form_html.ex
+#, elixir-autogen, elixir-format
+msgid "You're being taken to another page. If it doesn't open, use this link:"
 msgstr ""
 
 #: lib/kiln_cms_web/controllers/form_html.ex

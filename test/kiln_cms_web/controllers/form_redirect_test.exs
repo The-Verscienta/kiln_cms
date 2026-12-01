@@ -154,6 +154,8 @@ defmodule KilnCMSWeb.FormRedirectTest do
       assert header(elsewhere, "location") == []
       assert header(elsewhere, "refresh") == ["0; url=" <> url]
       assert header(elsewhere, "cache-control") == [@default_cache]
+      assert html_response(elsewhere, 200) =~ "another page"
+      refute elsewhere.resp_body =~ "another site"
 
       assert submissions(org, form) == []
       assert length(submissions(default, form)) == 2

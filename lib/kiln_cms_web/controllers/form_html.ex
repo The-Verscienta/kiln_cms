@@ -159,6 +159,8 @@ defmodule KilnCMSWeb.FormHTML do
   attr :message, :string, required: true
   # Checked by `KilnCMS.Forms.Redirect` for this response.
   attr :url, :string, required: true
+  # Another of the form's own site's hosts, and so not "another site".
+  attr :own_site?, :boolean, required: true
   attr :current_org, :any, default: nil
   attr :locale, :string, default: nil
 
@@ -171,7 +173,9 @@ defmodule KilnCMSWeb.FormHTML do
         </h1>
         <p class="mt-2 text-base-content/80">{@message}</p>
         <p class="mt-4 text-sm text-base-content/70">
-          {gettext("You're being taken to another site. If it doesn't open, use this link:")}
+          {if @own_site?,
+            do: gettext("You're being taken to another page. If it doesn't open, use this link:"),
+            else: gettext("You're being taken to another site. If it doesn't open, use this link:")}
         </p>
         <p class="mt-3">
           <a
