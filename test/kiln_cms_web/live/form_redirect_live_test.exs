@@ -304,7 +304,8 @@ defmodule KilnCMSWeb.FormRedirectLiveTest do
 
       assert help =~ "16"
       assert help =~ "wildcard"
-      assert help =~ "This site is always allowed"
+      assert help =~ escaped("this site's main address are always allowed")
+      assert help =~ escaped("this site's other addresses in full, list them")
       assert lv |> element("#form-redirects") |> render() =~ "its own redirects"
     end
 
