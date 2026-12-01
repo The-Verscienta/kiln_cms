@@ -133,7 +133,7 @@ defmodule KilnCMS.Test.OperationHoldFiles do
   read, which reading it changes.
   """
   @spec snapshot!(Path.t()) :: File.Stat.t()
-  def snapshot!(path), do: %{File.lstat!(path, time: :posix) | atime: nil}
+  def snapshot!(path), do: %{File.lstat!(path, time: :posix) | atime: 0}
 
   @doc "A marker holding `token` at `keep`, with the mtime Kiln gives one."
   @spec plant!(Path.t(), String.t()) :: :ok
