@@ -225,9 +225,10 @@ defmodule KilnCMS.CMS.FormSubmission do
 
     # Human verification (#2249): `:passed`, or why the submission was held —
     # `:missing` (no token), `:wrong_host` (solved on a host this deployment
-    # does not serve) or `:unavailable` (the provider could not answer). nil
-    # when the form asked for no check. Set only by
-    # `Changes.ScoreFormSubmission`, from the create's argument.
+    # does not serve) or `:unavailable` (the provider could not answer, or
+    # this node could not run the check). nil when the form asked for no
+    # check. Set only by `Changes.ScoreFormSubmission`, from the create's
+    # argument.
     attribute :challenge, :atom do
       constraints one_of: [:passed, :missing, :wrong_host, :unavailable]
       writable? false

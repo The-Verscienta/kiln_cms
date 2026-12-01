@@ -88,6 +88,9 @@ else.
 - **Pre-migrate backups: a boot relies only on its own `.keep` or yours, deletes only its own untouched one, and never replaces a backup it picked with a new dump; a marker it can't make or read back stops the boot (#2228).**
   If the log warns a backup can't be pinned, run the command it prints to keep it. Nothing uses the new holds yet. Expand-only migration; rolling the pin back is safe.
   ([#3543](https://github.com/The-Verscienta/kiln_cms/pull/3543) · [long form](docs/changelog/unreleased.md#backup-keep-owners-upgrade))
+- **Human verification: before upgrading, check on every node that it can look up its provider, with `/app/bin/kiln_cms rpc 'IO.inspect(KilnCMS.Webhooks.SafeUrl.resolve_pinned("https://challenges.cloudflare.com"))'` (reCAPTCHA: `https://www.recaptcha.net`); if a node can't, sign-ins and registrations that need a check are now refused there, not let through, unless its outage window was already open, and forms are held (GHSA-245r-j33x-hw5v).**
+  An IPv6 address with no usable IPv6 source address ends the same way (general OS behavior, not reproduced). Emergency: `KILN_CHALLENGE_DISABLED=1` and a restart turn human verification off. Outage windows are per node, so a rolling deploy can mix old and new behavior. No migration.
+  ([GHSA-245r-j33x-hw5v](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-245r-j33x-hw5v) · [#3545](https://github.com/The-Verscienta/kiln_cms/pull/3545) · [long form](docs/changelog/unreleased.md#challenge-local-checks-upgrade))
 
 ### Breaking
 
@@ -321,6 +324,10 @@ else.
 - **Human verification: during a provider outage that also stops the widget loading, a sign-in or registration that needs a check and arrives with no token now asks the provider whether it is up, and is let through within the outage bounds when it is not, instead of being refused until a submitted token fails (#2499).**
   At most one probe per node every 30 seconds, carrying only the secret and a fixed junk token; never for forms or a plugin's provider. `outage_probe: false` turns it off. No migration; rolling the pin back is safe.
   ([#3533](https://github.com/The-Verscienta/kiln_cms/pull/3533) · [long form](docs/changelog/unreleased.md#challenge-outage-probe))
+
+- **Human verification: a check that this server could not run, or whose lookup of the provider's host failed, no longer counts as the provider being down, which let sign-ins and registrations through without a check; affects 1.9.0 to 1.12.1 and 1.13.0 (GHSA-245r-j33x-hw5v).**
+  They are refused instead (`503` `challenge_unavailable` on the API) unless that node's outage window was already open, and form submissions are held. Some faults on the server still count as the provider being down. See the upgrade note.
+  ([GHSA-245r-j33x-hw5v](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-245r-j33x-hw5v) · [#3545](https://github.com/The-Verscienta/kiln_cms/pull/3545) · [long form](docs/changelog/unreleased.md#challenge-local-checks))
 
 ## [1.13.0] - 2026-11-25
 

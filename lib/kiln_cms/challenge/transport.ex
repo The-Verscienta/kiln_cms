@@ -29,11 +29,13 @@ defmodule KilnCMS.Challenge.Transport do
   `POST` `fields` to `url` as `application/x-www-form-urlencoded`.
 
   `config` is `KilnCMS.Challenge`'s configuration (`:connect_timeout`,
-  `:receive_timeout`, `:req_options` — the last a `Req.Test` seam).
+  `:receive_timeout`, `:req_options` — the last a `Req.Test` seam). `pool` is
+  how the request waits for an outbound slot, and is told what the request
+  does (`t:KilnCMS.SafeFetch.pool_option/0`).
   """
-  @spec post_form(String.t(), [{String.t(), String.t()}], keyword()) ::
+  @spec post_form(String.t(), [{String.t(), String.t()}], keyword(), [SafeFetch.pool_option()]) ::
           {:ok, %{status: integer(), body: binary()}} | {:error, error_class()}
-  def post_form(url, fields, config \\ []) when is_binary(url) and is_list(fields) do
+  def post_form(url, fields, config \\ [], pool \\ []) when is_binary(url) and is_list(fields) do
     url
     |> SafeFetch.post(URI.encode_query(fields),
       headers: [
@@ -44,7 +46,8 @@ defmodule KilnCMS.Challenge.Transport do
       max_bytes: @max_bytes,
       connect_timeout: Keyword.get(config, :connect_timeout, @default_connect_timeout),
       receive_timeout: Keyword.get(config, :receive_timeout, @default_receive_timeout),
-      req_options: Keyword.get(config, :req_options, [])
+      req_options: Keyword.get(config, :req_options, []),
+      pool: pool
     )
     |> case do
       {:ok, %{status: status, body: body}} -> {:ok, %{status: status, body: body}}
