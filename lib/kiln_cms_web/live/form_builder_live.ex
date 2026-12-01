@@ -23,6 +23,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
   alias KilnCMS.Forms.FieldOrder
   alias KilnCMS.Forms.Logic
   alias KilnCMSWeb.FormConditionsBuilder
+  alias KilnCMSWeb.FormRedirectMessages
 
   import KilnCMSWeb.BlockComponents, only: [public_form_field: 1, field_width_class: 1]
 
@@ -75,6 +76,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
          # The Embed tab's origins box as last typed, kept only while a save is
          # being refused (#648); nil means "render what is stored".
          |> assign(:embed_origins_draft, nil)
+         # The Confirmations tab as last submitted, kept only while its save is
+         # being refused, and why its redirect was (#2264).
+         |> assign(:confirmations_draft, %{})
+         |> assign(:redirect_error, nil)
          # Bumped when a reorder is refused (#2717): the canvas is keyed on it,
          # so the dragged, unsaved order the browser already shows is replaced
          # by the saved one. See `refuse_order/2`.
@@ -258,6 +263,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
        socket
        |> assign(:form, form)
        |> assign(:embed_origins_draft, nil)
+       |> clear_confirmations_draft()
        |> assign_embed_policy(form)
        |> assign(:page_title, form.name)
        |> put_flash(:info, gettext("Saved."))}
@@ -266,7 +272,13 @@ defmodule KilnCMSWeb.FormBuilderLive do
         {:noreply, socket |> keep_embed_draft(params) |> put_flash(:error, message)}
 
       {:error, error} ->
-        {:noreply, socket |> keep_embed_draft(params) |> put_flash(:error, error_message(error))}
+        redirect_error = FormRedirectMessages.redirect_error(error)
+
+        {:noreply,
+         socket
+         |> keep_embed_draft(params)
+         |> keep_confirmations_draft(params, redirect_error)
+         |> put_flash(:error, redirect_error || error_message(error))}
     end
   end
 
@@ -395,6 +407,29 @@ defmodule KilnCMSWeb.FormBuilderLive do
     do: assign(socket, :embed_origins_draft, raw)
 
   defp keep_embed_draft(socket, _params), do: socket
+
+  # Only the Confirmations tab submits `redirect_url`. A refusal of any of its
+  # fields keeps all of them as typed (#2264).
+  defp keep_confirmations_draft(socket, %{"redirect_url" => _typed} = params, redirect_error) do
+    socket
+    |> assign(:confirmations_draft, Map.filter(params, fn {_key, value} -> is_binary(value) end))
+    |> assign(:redirect_error, redirect_error)
+  end
+
+  defp keep_confirmations_draft(socket, _params, _redirect_error), do: socket
+
+  defp clear_confirmations_draft(socket),
+    do: socket |> assign(:confirmations_draft, %{}) |> assign(:redirect_error, nil)
+
+  defp redirect_described_by(nil), do: "cf-redirect-help"
+  defp redirect_described_by(_error), do: "cf-redirect-help cf-redirect-error"
+
+  # A stored full address is on another site: one on this site is saved as a
+  # path.
+  defp leaves_site?(%{redirect_url: url}) when is_binary(url),
+    do: not String.starts_with?(url, "/")
+
+  defp leaves_site?(_form), do: false
 
   # Only the Embed tab submits `embed_mode`, and only then is `embed_origins`
   # translated — every other tab posts its own subset and must leave the framing
@@ -858,8 +893,11 @@ defmodule KilnCMSWeb.FormBuilderLive do
           conditions_notice(updated, new_name)
         ]
 
+        # A kept Confirmations draft goes too: it holds the template's old
+        # tokens, for the same reason.
         socket
         |> assign(:form, form)
+        |> clear_confirmations_draft()
         |> assign(:rename_notice, Enum.reject(notices, &is_nil/1))
 
       {:error, _error} ->
@@ -1903,18 +1941,77 @@ defmodule KilnCMSWeb.FormBuilderLive do
           </section>
 
           <section :if={@tab == :confirmations} class="card card-pad max-w-2xl">
-            <form phx-submit="save_form" class="space-y-3">
+            <form id="form-confirmations" phx-submit="save_form" class="space-y-3">
               <div>
                 <label for="cf-success" class="text-sm font-medium">{gettext("Success message")}</label>
                 <input
                   id="cf-success"
                   name="form[success_message]"
-                  value={@form.success_message}
+                  value={shown(@confirmations_draft, "success_message", @form.success_message)}
                   class="field-input mt-1"
                 />
                 <p class="mt-1 text-xs text-base-content/60">
                   {gettext("Shown on the thank-you page after a successful submission.")}
                 </p>
+              </div>
+
+              <%!-- Where the visitor goes next (#2264). Here, beside the message
+                    it follows, and in no other tab: a tab saves only what it
+                    shows. Text, not `type="url"`, because a path is allowed. --%>
+              <div>
+                <label for="cf-redirect" class="text-sm font-medium">
+                  {gettext("Redirect after submission (optional)")}
+                </label>
+                <input
+                  id="cf-redirect"
+                  type="text"
+                  inputmode="url"
+                  autocomplete="off"
+                  spellcheck="false"
+                  name="form[redirect_url]"
+                  value={shown(@confirmations_draft, "redirect_url", @form.redirect_url)}
+                  placeholder="/thanks"
+                  aria-invalid={@redirect_error && "true"}
+                  aria-describedby={redirect_described_by(@redirect_error)}
+                  class="field-input mt-1 font-mono text-xs"
+                />
+                <p
+                  :if={@redirect_error}
+                  id="cf-redirect-error"
+                  class="mt-1 flex items-start gap-1 text-xs text-error"
+                >
+                  <.icon name="hero-exclamation-circle" class="mt-px size-4 shrink-0" />{@redirect_error}
+                </p>
+                <p
+                  :if={leaves_site?(@form)}
+                  id="cf-redirect-away"
+                  class="mt-1 flex items-start gap-1 text-xs text-warning"
+                >
+                  <.icon name="hero-arrow-top-right-on-square" class="mt-px size-4 shrink-0" />
+                  {gettext(
+                    "This redirect leaves this site. The other site decides what visitors see there, and can send them somewhere else."
+                  )}
+                </p>
+                <div id="cf-redirect-help" class="mt-1 space-y-1 text-xs text-base-content/70">
+                  <p>
+                    {gettext(
+                      "A path on this site, like /thanks, or a full https:// address on a site listed in Form settings. Leave blank to show only the success message."
+                    )}
+                    <.link navigate={~p"/editor/forms/settings"} class="underline">
+                      {gettext("Form settings")}
+                    </.link>
+                  </p>
+                  <p>
+                    {gettext(
+                      "A path is used exactly as you write it. Without a language at the start, it opens in the visitor's saved language."
+                    )}
+                  </p>
+                  <p>
+                    {gettext(
+                      "An embedded form shows the success message and a link instead. If the address can't be used, for example because its site was removed from the list, visitors see the success message."
+                    )}
+                  </p>
+                </div>
               </div>
 
               <hr class="border-t border-base-content/10" />
@@ -1925,7 +2022,13 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   type="checkbox"
                   name="form[autoresponder_enabled]"
                   value="true"
-                  checked={@form.autoresponder_enabled}
+                  checked={
+                    shown(
+                      @confirmations_draft,
+                      "autoresponder_enabled",
+                      to_string(@form.autoresponder_enabled)
+                    ) == "true"
+                  }
                   class="size-4 rounded border border-base-content/30 accent-primary"
                 />
                 {gettext("Email the submitter a confirmation")}
@@ -1939,7 +2042,9 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 <input
                   id="cf-ar-subject"
                   name="form[autoresponder_subject]"
-                  value={@form.autoresponder_subject}
+                  value={
+                    shown(@confirmations_draft, "autoresponder_subject", @form.autoresponder_subject)
+                  }
                   placeholder={gettext("Thanks for reaching out, [field:name]!")}
                   class="field-input mt-1"
                 />
@@ -1951,7 +2056,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   name="form[autoresponder_body]"
                   rows="4"
                   class="field-input mt-1"
-                >{@form.autoresponder_body}</textarea>
+                >{shown(@confirmations_draft, "autoresponder_body", @form.autoresponder_body)}</textarea>
               </div>
               <p class="text-xs text-base-content/60">
                 {gettext("Available tokens: %{tokens}",

@@ -97,6 +97,7 @@ defmodule KilnCMS.Staging.ScrubCoverageTest do
     "site_compliance" => "site configuration",
     "site_editorial_settings" => "site configuration",
     "site_embed_settings" => "site configuration",
+    "site_form_redirects" => "site configuration",
     "site_link_check" => "site configuration",
     "site_locale_settings" => "site configuration",
     "site_password_policy" => "site configuration",

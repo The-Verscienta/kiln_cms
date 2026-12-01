@@ -1,0 +1,276 @@
+defmodule KilnCMS.Forms.RedirectResultTest do
+  @moduledoc """
+  The second check of a form's redirect, before it is used (#2264). The entry
+  is already stored by then, so every failure must be the normal success
+  message (`:none`), never a raise.
+
+  `async: false`: `:public_base_url` is application config, and these tests
+  change it.
+  """
+  use KilnCMS.DataCase, async: false
+
+  import ExUnit.CaptureLog
+  import KilnCMS.OrgFixtures
+  import KilnCMS.Test.FailingReads
+
+  alias KilnCMS.CMS
+  alias KilnCMS.CMS.Form
+  alias KilnCMS.Forms
+  alias KilnCMS.Forms.Redirect
+  alias KilnCMS.SystemActor
+
+  @moduletag :capture_log
+
+  setup do
+    previous = Application.fetch_env(:kiln_cms, :public_base_url)
+    Application.put_env(:kiln_cms, :public_base_url, "https://main.example")
+
+    on_exit(fn ->
+      case previous do
+        {:ok, value} -> Application.put_env(:kiln_cms, :public_base_url, value)
+        :error -> Application.delete_env(:kiln_cms, :public_base_url)
+      end
+    end)
+
+    org = org("rres", custom_domain: "own-#{uniq()}.example")
+    %{org: org, own: "https://" <> org.custom_domain}
+  end
+
+  defp uniq, do: System.unique_integer([:positive])
+
+  # Seeded, so a row can hold what a save would refuse: one written before its
+  # site was removed, or by something that never ran the checks.
+  defp form(org, url, attrs \\ %{}) do
+    Ash.Seed.seed!(
+      Form,
+      Map.merge(%{name: "F", slug: "rres-#{uniq()}", org_id: org.id, redirect_url: url}, attrs)
+    )
+  end
+
+  defp allow(org, origins),
+    do: Ash.Seed.seed!(CMS.SiteFormRedirects, %{org_id: org.id, redirect_origins: origins})
+
+  test "a form with no redirect has none, and logs nothing", %{org: org} do
+    for url <- [nil, ""] do
+      log =
+        capture_log(fn -> assert :none == Redirect.after_submission(form(org, url), org) end)
+
+      refute log =~ "redirect"
+    end
+  end
+
+  test "a path is used as stored, with its full address on the form's own site", %{
+    org: org,
+    own: own
+  } do
+    assert {:ok, result} = Redirect.after_submission(form(org, "/thanks?x=1"), org)
+
+    assert result == %{
+             kind: :local,
+             target: "/thanks?x=1",
+             saved: "/thanks?x=1",
+             address: own <> "/thanks?x=1"
+           }
+  end
+
+  test "a listed site's address is used", %{org: org} do
+    allow(org, ["https://a.example"])
+
+    assert {:ok, result} = Redirect.after_submission(form(org, "https://a.example/x"), org)
+
+    assert result == %{
+             kind: :external,
+             target: "https://a.example/x",
+             saved: "https://a.example/x",
+             address: "https://a.example/x"
+           }
+  end
+
+  test "goes by what is stored now, not by the form it is given", %{org: org} do
+    form = form(org, "/old")
+    stale = %{form | redirect_url: "https://evil.example/x", slug: "stale"}
+
+    assert {:ok, %{target: "/old"}} = Redirect.after_submission(stale, org)
+
+    CMS.update_form!(form, %{redirect_url: "/new"}, authorize?: false, tenant: org)
+    assert {:ok, %{target: "/new"}} = Redirect.after_submission(stale, org)
+
+    CMS.update_form!(form, %{redirect_url: nil}, authorize?: false, tenant: org)
+    assert :none == Redirect.after_submission(stale, org)
+  end
+
+  test "removing a site from the list stops its redirects at once", %{org: org} do
+    row = allow(org, ["https://a.example"])
+    form = form(org, "https://a.example/x")
+    assert {:ok, _result} = Redirect.after_submission(form, org)
+
+    CMS.update_site_form_redirects!(row, %{redirect_origins: ["https://b.example"]},
+      authorize?: false,
+      tenant: org
+    )
+
+    assert :none == Redirect.after_submission(form, org)
+  end
+
+  test "an entry stored in another spelling still matches its exact origin", %{org: org} do
+    allow(org, ["HTTPS://A.Example:443"])
+
+    assert {:ok, %{kind: :external}} =
+             Redirect.after_submission(form(org, "https://a.example/x"), org)
+
+    assert :none == Redirect.after_submission(form(org, "https://a.example:8443/x"), org)
+  end
+
+  test "another site's list allows nothing", %{org: org} do
+    allow(org("rres-other"), ["https://a.example"])
+    assert :none == Redirect.after_submission(form(org, "https://a.example/x"), org)
+  end
+
+  test "every stored value is checked again, the same way as on save", %{org: org} do
+    allow(org, ["https://a.example"])
+
+    for value <- [
+          "//evil.example",
+          "/\\evil.example",
+          "/a\r\nSet-Cookie: x=1",
+          "/%0d%0aSet-Cookie:x",
+          "/a/../b",
+          "javascript:alert(1)",
+          "http://a.example/x",
+          "https://@a.example/x",
+          "https://a.example:/x",
+          "https://a.example:8443/x",
+          "https://a.example./x",
+          "https://a.example@evil.example/x",
+          "https://a.example.evil.example/x",
+          "https://a.example/\r\nX: 1",
+          "https://a.example/\"><script>"
+        ] do
+      assert :none == Redirect.after_submission(form(org, value), org), inspect(value)
+    end
+  end
+
+  test "a path that has become the form's own address isn't used", %{org: org} do
+    slug = "rres-self-#{uniq()}"
+    form = form(org, "/forms/#{slug}", %{slug: slug})
+    assert :none == Redirect.after_submission(form, org)
+  end
+
+  describe "the form's own site" do
+    test "an address there becomes a path, and keeps its stored text", %{org: org, own: own} do
+      form = form(org, own <> "/x?y=1")
+
+      assert {:ok, result} = Redirect.after_submission(form, org)
+      assert %{kind: :local, target: "/x?y=1"} = result
+      assert result.saved == own <> "/x?y=1"
+    end
+
+    test "is checked again as a path, even when its origin is also listed", %{
+      org: org,
+      own: own
+    } do
+      allow(org, [own])
+      assert :none == Redirect.after_submission(form(org, own <> "//other"), org)
+    end
+
+    test "with no organization, or another site's, its address isn't used", %{
+      org: org,
+      own: own
+    } do
+      allow(org, ["https://a.example"])
+      wrong = org("rres-wrong", custom_domain: "wrong-#{uniq()}.example")
+
+      for organization <- [nil, org.id, wrong, %{id: org.id}] do
+        assert :none == Redirect.after_submission(form(org, own <> "/x"), organization)
+
+        for other <- ["https://main.example/x", "https://#{wrong.custom_domain}/x"] do
+          assert :none == Redirect.after_submission(form(org, other), organization)
+        end
+
+        # These don't need one. A path then has no full address, rather than
+        # one on the main site.
+        assert {:ok, %{kind: :local, target: "/x", address: nil}} =
+                 Redirect.after_submission(form(org, "/x"), organization)
+
+        assert {:ok, %{kind: :external, address: "https://a.example/x"}} =
+                 Redirect.after_submission(form(org, "https://a.example/x"), organization)
+      end
+    end
+  end
+
+  describe "a failure is the normal success message" do
+    test "when the form or the list can't be read, and says so in the log", %{org: org} do
+      allow(org, ["https://a.example"])
+      external = form(org, "https://a.example/x")
+      local = form(org, "/x")
+
+      for actor <- [nil, SystemActor.new(:operator)], form <- [external, local] do
+        log =
+          capture_log(fn ->
+            Forms.with_actor(actor, fn ->
+              assert :none == Redirect.after_submission(form, org)
+            end)
+          end)
+
+        assert log =~ form.id
+        refute log =~ "a.example"
+      end
+    end
+
+    test "when the form has been deleted since", %{org: org} do
+      form = form(org, "/x")
+      CMS.destroy_form!(form, authorize?: false, tenant: org)
+      assert :none == Redirect.after_submission(form, org)
+    end
+
+    test "when the organization's address can't be built", %{org: org} do
+      broken = %{org | custom_domain: nil, slug: {:not, :text}}
+
+      assert_raise Protocol.UndefinedError, fn -> KilnCMSWeb.Tenant.base_url(broken) end
+
+      log =
+        capture_log(fn ->
+          assert :none == Redirect.after_submission(form(org, "/x"), broken)
+        end)
+
+      assert log =~ "Protocol.UndefinedError"
+    end
+
+    # A call to a pool that has stopped is an exit, which `rescue` doesn't catch.
+    test "when the connection pool has stopped", %{org: org} do
+      form = form(org, "/x")
+      repo = KilnCMS.Repo.get_dynamic_repo()
+      {dead, ref} = spawn_monitor(fn -> :ok end)
+      assert_receive {:DOWN, ^ref, :process, ^dead, _reason}
+
+      # The real repo, but with that process as its pool. This process stands
+      # in for the repo's, so the registry forgets it when the test ends.
+      meta = %{Ecto.Repo.Registry.lookup(repo) | pid: dead}
+      :ok = Ecto.Repo.Registry.associate(self(), nil, meta)
+      KilnCMS.Repo.put_dynamic_repo(self())
+
+      try do
+        assert {:noproc, _call} = catch_exit(KilnCMS.Repo.query("SELECT 1"))
+
+        log = capture_log(fn -> assert :none == Redirect.after_submission(form, org) end)
+        assert log =~ ":exit"
+      after
+        KilnCMS.Repo.put_dynamic_repo(repo)
+      end
+    end
+
+    test "when the database fails while it is read", %{org: org} do
+      allow(org, ["https://a.example"])
+      form = form(org, "https://a.example/x")
+      assert {:ok, _result} = Redirect.after_submission(form, org)
+
+      for resource <- [:form, :site_form_redirects] do
+        failed = fail_reads(resource, fn -> Redirect.after_submission(form, org) end)
+        assert failed == :none, "#{resource}"
+      end
+
+      # Nothing is left broken.
+      assert {:ok, _result} = Redirect.after_submission(form, org)
+    end
+  end
+end

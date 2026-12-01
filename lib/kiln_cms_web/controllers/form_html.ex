@@ -6,7 +6,8 @@ defmodule KilnCMSWeb.FormHTML do
   (`POST /forms/:slug`, #1683).
 
   It also renders an on-site submission's thank-you and not-found pages
-  (`message/1`, #2338).
+  (`message/1`, #2338), and its thank-you page when the form redirects to
+  another site (`continue/1`, #2264).
 
   The embed is a full HTML page rather than a layout-wrapped view: it's framed
   on a third-party site, so it carries no site chrome. It reuses
@@ -140,6 +141,49 @@ defmodule KilnCMSWeb.FormHTML do
             <.icon name="hero-arrow-left" class="size-4" /> {gettext("Back")}
           </a>
         </p>
+      </div>
+    </Layouts.public>
+    """
+  end
+
+  @doc """
+  The thank-you page of an on-site submission whose form redirects to another
+  site (#2264): the message, a note that it leads away from this site, a
+  **Continue** link and the exact address. The controller sends a `Refresh`
+  header that moves on by itself. Everything here works without that and
+  without scripts. A redirect within the site is a 303 and draws no page.
+
+  The same for every browser. Nothing here says the move will be announced: a
+  screen reader may not get as far as reading the page first.
+  """
+  attr :message, :string, required: true
+  # Checked by `KilnCMS.Forms.Redirect` for this response.
+  attr :url, :string, required: true
+  attr :current_org, :any, default: nil
+  attr :locale, :string, default: nil
+
+  def continue(assigns) do
+    ~H"""
+    <Layouts.public current_org={@current_org} locale={@locale}>
+      <div class="card card-pad">
+        <h1 class="text-2xl font-semibold tracking-tight text-base-content">
+          {message_heading(:ok)}
+        </h1>
+        <p class="mt-2 text-base-content/80">{@message}</p>
+        <p class="mt-4 text-sm text-base-content/70">
+          {gettext("You're being taken to another site. If it doesn't open, use this link:")}
+        </p>
+        <p class="mt-3">
+          <a
+            href={@url}
+            rel="noreferrer noopener"
+            data-role="continue"
+            class="btn btn-primary btn-sm"
+          >
+            {gettext("Continue")} <.icon name="hero-arrow-right" class="size-4" />
+          </a>
+        </p>
+        <p data-role="redirect-address" class="mt-3 break-all font-mono text-xs">{@url}</p>
       </div>
     </Layouts.public>
     """
