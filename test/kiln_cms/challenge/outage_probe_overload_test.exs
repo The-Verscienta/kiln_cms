@@ -621,8 +621,9 @@ defmodule KilnCMS.Challenge.OutageProbeOverloadTest do
 
   describe "a probe whose secret file this node has no descriptor left to read" do
     setup do
-      path =
-        Path.join(System.tmp_dir!(), "kiln-probe-secret-#{System.unique_integer([:positive])}")
+      # The directory is shared with every other run on this machine.
+      unique = "#{System.pid()}-#{Base.url_encode64(:crypto.strong_rand_bytes(9))}"
+      path = Path.join(System.tmp_dir!(), "kiln-probe-secret-#{unique}")
 
       File.write!(path, "file-secret\n")
       on_exit(fn -> File.rm(path) end)
