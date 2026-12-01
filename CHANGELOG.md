@@ -69,7 +69,7 @@ The known issues below are carried over from 1.13.0.
 
 - **Human verification: before upgrading, check on every node that it can look up its provider, with `/app/bin/kiln_cms rpc 'IO.inspect(KilnCMS.Webhooks.SafeUrl.resolve_pinned("https://challenges.cloudflare.com"))'` (reCAPTCHA: `https://www.recaptcha.net`); if a node can't, sign-ins and registrations that need a check are now refused there, not let through, unless its outage window was already open, and forms are held (GHSA-245r-j33x-hw5v).**
   An IPv6 address with no usable IPv6 source address ends the same way (general OS behavior, not reproduced). Emergency: `KILN_CHALLENGE_DISABLED=1` and a restart turn human verification off. Outage windows are per node, so a rolling deploy can mix old and new behavior. No migration.
-  ([GHSA-245r-j33x-hw5v](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-245r-j33x-hw5v) · [#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/v1.13.1.md#challenge-local-checks-upgrade))
+  ([GHSA-245r-j33x-hw5v](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-245r-j33x-hw5v) · [#3545](https://github.com/The-Verscienta/kiln_cms/pull/3545) · [long form](docs/changelog/v1.13.1.md#challenge-local-checks-upgrade))
 
 ### Known issues
 
@@ -137,7 +137,7 @@ The known issues below are carried over from 1.13.0.
 
 - **Human verification: a check that this server could not run, or whose lookup of the provider's host failed, no longer counts as the provider being down, which let sign-ins and registrations through without a check; affects 1.9.0 to 1.12.1 and 1.13.0 (GHSA-245r-j33x-hw5v).**
   They are refused instead (`503` `challenge_unavailable` on the API) unless that node's outage window was already open, and form submissions are held. Some faults on the server still count as the provider being down. See the upgrade note.
-  ([GHSA-245r-j33x-hw5v](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-245r-j33x-hw5v) · [#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/v1.13.1.md#challenge-local-checks))
+  ([GHSA-245r-j33x-hw5v](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-245r-j33x-hw5v) · [#3545](https://github.com/The-Verscienta/kiln_cms/pull/3545) · [long form](docs/changelog/v1.13.1.md#challenge-local-checks))
 
 ## [1.13.0] - 2026-11-25
 
@@ -412,7 +412,7 @@ The known issues below are carried over from 1.12.1.
 
 - **Human verification: before upgrading, check on every node that it can look up its provider, with `/app/bin/kiln_cms rpc 'IO.inspect(KilnCMS.Webhooks.SafeUrl.resolve_pinned("https://challenges.cloudflare.com"))'` (reCAPTCHA: `https://www.recaptcha.net`); if a node can't, sign-ins and registrations that need a check are now refused there, not let through, unless its outage window was already open, and forms are held (GHSA-245r-j33x-hw5v).**
   An IPv6 address with no usable IPv6 source address ends the same way (general OS behavior, not reproduced). Emergency: `KILN_CHALLENGE_DISABLED=1` and a restart turn human verification off. Outage windows are per node, so a rolling deploy can mix old and new behavior. No migration.
-  ([GHSA-245r-j33x-hw5v](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-245r-j33x-hw5v) · [#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/v1.12.2.md#challenge-local-checks-upgrade))
+  ([GHSA-245r-j33x-hw5v](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-245r-j33x-hw5v) · [#3545](https://github.com/The-Verscienta/kiln_cms/pull/3545) · [long form](docs/changelog/v1.12.2.md#challenge-local-checks-upgrade))
 
 ### Known issues
 
@@ -438,7 +438,7 @@ The known issues below are carried over from 1.12.1.
 
 - **Human verification: a check that this server could not run, or whose lookup of the provider's host failed, no longer counts as the provider being down, which let sign-ins and registrations through without a check; affects 1.9.0 to 1.12.1 and 1.13.0 (GHSA-245r-j33x-hw5v).**
   They are refused instead (`503` `challenge_unavailable` on the API) unless that node's outage window was already open, and form submissions are held. Some faults on the server still count as the provider being down. See the upgrade note.
-  ([GHSA-245r-j33x-hw5v](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-245r-j33x-hw5v) · [#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/v1.12.2.md#challenge-local-checks))
+  ([GHSA-245r-j33x-hw5v](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-245r-j33x-hw5v) · [#3545](https://github.com/The-Verscienta/kiln_cms/pull/3545) · [long form](docs/changelog/v1.12.2.md#challenge-local-checks))
 
 ## [1.12.1] - 2026-11-23
 

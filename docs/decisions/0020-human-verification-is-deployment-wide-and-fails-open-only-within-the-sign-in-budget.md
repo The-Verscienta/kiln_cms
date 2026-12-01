@@ -4,7 +4,7 @@
   [ADR 0022](0022-a-challenge-provider-is-a-plugin-contract-and-the-core-enforces-its-claims.md):
   the provider is now a plugin contract, and reCAPTCHA v2 is built in.
   Amended 2026-11-30 by
-  [#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM)
+  [#3545](https://github.com/The-Verscienta/kiln_cms/pull/3545)
   (a check this node could not run is not an outage, see "Amendment
   (2026-11-30)").
 - **References** — [#2249](https://github.com/The-Verscienta/kiln_cms/issues/2249)
@@ -144,7 +144,7 @@ credential stuffing spread thinly across many accounts and addresses.
 
 ## Amendment (2026-11-30): a check this node could not run is not an outage
 
-[#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM). The
+[#3545](https://github.com/The-Verscienta/kiln_cms/pull/3545). The
 decision above let an attempt through when the provider "could not be asked",
 without asking whose fault that was. A check that this node could not run, or
 could not look up an address for, was counted as the provider failing, and it
