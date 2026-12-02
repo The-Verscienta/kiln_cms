@@ -23,6 +23,7 @@ defmodule KilnCMS.Backups.CLITest do
   @envelope ~w(schema command ok exit_code error)
 
   setup do
+    KilnCMS.Test.RestoreFixtures.keep_env!()
     base = Path.join(System.tmp_dir!(), "kiln_cli_#{System.unique_integer([:positive])}")
     dir = Path.join(base, "backups")
     File.mkdir_p!(Path.join(dir, "db"))

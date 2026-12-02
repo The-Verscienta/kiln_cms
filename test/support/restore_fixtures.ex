@@ -9,6 +9,20 @@ defmodule KilnCMS.Test.RestoreFixtures do
 
   @stamp "20261118-031700"
 
+  @doc """
+  Put `names` back as they were when the test ends. The preflight sets
+  `ERL_CRASH_DUMP_SECONDS` in the VM that runs it.
+  """
+  def keep_env!(names \\ ["ERL_CRASH_DUMP_SECONDS"]) do
+    before = Map.new(names, &{&1, System.get_env(&1)})
+
+    ExUnit.Callbacks.on_exit(fn -> Enum.each(before, &put_back/1) end)
+    :ok
+  end
+
+  defp put_back({name, nil}), do: System.delete_env(name)
+  defp put_back({name, value}), do: System.put_env(name, value)
+
   @doc "The stamp every fixture uses unless told otherwise."
   def stamp, do: @stamp
 

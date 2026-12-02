@@ -181,6 +181,8 @@ defmodule KilnCMS.Backups.Restore.BoundaryTest do
     {System, :put_env, 2} => [{Restore.CrashFiles, :turn_off, 0}],
     # The log goes to standard error instead of standard output.
     {:logger, :get_handler_config, 1} => [{Release, :logger_to_stderr, 1}],
+    # This VM logs nothing, before its repo starts.
+    {:logger, :set_primary_config, 2} => [{Release, :quiet_logs, 0}],
     {:logger, :remove_handler, 1} => [{Release, :logger_to_stderr, 1}],
     {:logger, :add_handler, 3} => [{Release, :logger_to_stderr, 1}],
     # Put there by `Ash.Query.filter`, for a comparison with `nil`. The stamp
@@ -230,6 +232,7 @@ defmodule KilnCMS.Backups.Restore.BoundaryTest do
     {CLI, :preflight, 2},
     {CLI, :mix_preflight, 2},
     {Release, :attempt_with_repo, 2},
+    {Release, :preflight, 3},
     {Release, :preflight_logger, 2},
     {Release, :backup_with_repo, 3},
     {Restore.CrashFiles, :turn_off, 1},
@@ -335,8 +338,24 @@ defmodule KilnCMS.Backups.Restore.BoundaryTest do
     end
   end
 
+  # They run alone in CI (`mix test --only table_lock`): a rename or a real
+  # lock on a shared table holds up every other test that reads it.
+  test "every test that renames or locks a shared table is tagged :table_lock" do
+    for path <- Path.wildcard("test/kiln_cms/backups/restore/*_test.exs") do
+      for [tag, body] <-
+            Regex.scan(~r/(@tag :table_lock\n\s*)?test "[^"]*".*?\n    end\n/s, File.read!(path),
+              capture: :all
+            )
+            |> Enum.map(fn [whole | _] -> [whole =~ "@tag :table_lock", whole] end),
+          body =~ ~r/ALTER TABLE [a-z_]+ RENAME|LOCK TABLE/ do
+        assert tag, "#{path}: untagged:\n#{String.slice(body, 0, 120)}"
+      end
+    end
+  end
+
   describe "before and after a run" do
     setup do
+      KilnCMS.Test.RestoreFixtures.keep_env!()
       original = Application.get_env(:kiln_cms, Backups, [])
       dir = backup_dir!()
       Application.put_env(:kiln_cms, Backups, Keyword.put(original, :dir, dir))
@@ -391,6 +410,7 @@ defmodule KilnCMS.Backups.Restore.BoundaryTest do
       refute File.exists?(Path.join(ctx.dir, ".kiln-dir-id"))
     end
 
+    @tag :table_lock
     test "with schema_migrations missing, it isn't created", ctx do
       dump!(ctx.dir)
       Repo.query!("ALTER TABLE schema_migrations RENAME TO schema_migrations_moved")

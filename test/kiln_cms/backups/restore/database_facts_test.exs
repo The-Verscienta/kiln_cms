@@ -163,6 +163,7 @@ defmodule KilnCMS.Backups.Restore.DatabaseFactsTest do
   end
 
   describe "schema_migrations" do
+    @tag :table_lock
     test "missing: a code, and it isn't created" do
       Repo.query!("ALTER TABLE schema_migrations RENAME TO schema_migrations_moved")
 
@@ -172,6 +173,7 @@ defmodule KilnCMS.Backups.Restore.DatabaseFactsTest do
       assert %{rows: [[nil]]} = Repo.query!("SELECT to_regclass('public.schema_migrations')")
     end
 
+    @tag :table_lock
     test "locked by another session: unknown within the deadline, and the rest is read" do
       conn = connect!()
       Postgrex.query!(conn, "BEGIN", [])

@@ -1803,7 +1803,7 @@ defmodule KilnCMSWeb.BackupLive do
             </dd>
           </dl>
 
-          <p data-role="restore-note" class="mt-4 text-xs text-base-content/60">
+          <p data-role="restore-note" class="mt-4 text-xs text-base-content/70">
             {gettext(
               "You can't restore a backup from here. On the server, bin/backup preflight checks a backup and is designed not to change anything, and scripts/restore.sh restores it (see docs/backups.md). Secrets (SECRET_KEY_BASE above all) are not in these files and must be kept separately."
             )}

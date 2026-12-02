@@ -40,8 +40,8 @@ defmodule KilnCMS.Backups.CLI do
   under `:rpc`. `preflight` still checks the files when the repo can't
   start. `run`, `rescan` and `prune` need the serving node (its job queue,
   its importer backoff), so they are refused under `:eval`. `:mix` allows
-  everything. `mix kiln.backup.preflight` starts only the repo
-  (`mix_preflight/2`), because starting the whole application writes files.
+  everything. `mix kiln.backup.preflight` starts only the repo, because
+  starting the whole application writes files.
 
   ## Output and exit codes
 
@@ -944,8 +944,16 @@ defmodule KilnCMS.Backups.CLI do
   defp preflight_message(:deadline, _target),
     do: "the checks were stopped at their time limit, so there is no result"
 
-  defp preflight_message(:internal, _target),
+  defp preflight_message(:internal, _target), do: internal_message()
+
+  defp internal_message,
     do: "the checks stopped on an unexpected error, so there is no result"
+
+  @doc false
+  # For `KilnCMS.Release`: `preflight` stopped on an error after it started,
+  # exit 1, with no detail.
+  @spec internal_failure([String.t()]) :: {exit_code(), iodata()}
+  def internal_failure(argv), do: failure(argv, "internal", internal_message())
 
   ## prune
 

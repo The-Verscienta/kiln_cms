@@ -16,6 +16,7 @@ defmodule KilnCMS.ReleaseBackupTest do
   use KilnCMS.DataCase, async: false
 
   import ExUnit.CaptureIO
+  import KilnCMS.Test.RestoreFixtures, only: [keep_env!: 0]
 
   alias KilnCMS.Backups
   alias KilnCMS.Release
@@ -23,6 +24,10 @@ defmodule KilnCMS.ReleaseBackupTest do
   @moduletag :capture_log
 
   setup do
+    keep_env!()
+    repo = Application.get_env(:kiln_cms, KilnCMS.Repo)
+    on_exit(fn -> Application.put_env(:kiln_cms, KilnCMS.Repo, repo) end)
+
     dir =
       Path.join(System.tmp_dir!(), "kiln_release_backup_#{System.unique_integer([:positive])}")
 
@@ -161,7 +166,7 @@ defmodule KilnCMS.ReleaseBackupTest do
       refute Application.get_env(:kiln_cms, KilnCMS.Cache)[:enabled]
     end
 
-    test "preflight starts the repo and runs, with connection errors kept private" do
+    test "preflight sets show_sensitive_data_on_connection_error to false, and silences logs, before the repo starts" do
       test = self()
       repo = Application.get_env(:kiln_cms, KilnCMS.Repo)
       on_exit(fn -> Application.put_env(:kiln_cms, KilnCMS.Repo, repo) end)
@@ -181,13 +186,16 @@ defmodule KilnCMS.ReleaseBackupTest do
       {result, out} =
         backup(["preflight", "20261118-031700", "--json"], false,
           with_repo: with_repo,
-          logger_to_stderr: fn -> send(test, :logger) end
+          logger_to_stderr: fn -> send(test, :logger) end,
+          quiet_logs: fn -> send(test, :quiet) end
         )
 
       assert result == {:exit, {:shutdown, 1}}
       assert %{"error" => %{"code" => "not_found"}} = Jason.decode!(out)
+      assert {:messages, [:quiet, :logger, {:with_repo, false}]} = Process.info(self(), :messages)
       assert_received {:with_repo, false}
       assert_received :logger
+      assert_received :quiet
       refute Application.get_env(:kiln_cms, KilnCMS.Cache)[:enabled]
     end
 
@@ -202,7 +210,8 @@ defmodule KilnCMS.ReleaseBackupTest do
         {result, out} =
           backup(["preflight", "20261118-031700", "--json"], false,
             with_repo: with_repo,
-            logger_to_stderr: fn -> :ok end
+            logger_to_stderr: fn -> :ok end,
+            quiet_logs: fn -> :ok end
           )
 
         assert result == {:exit, {:shutdown, 1}}
@@ -211,6 +220,29 @@ defmodule KilnCMS.ReleaseBackupTest do
         assert %{"ok" => false, "error" => nil, "checks_finished" => false} = decoded
         assert Enum.any?(decoded["checks"], &(&1["code"] == "checksum_matches"))
       end
+    end
+
+    test "preflight reports an error raised after the checks start, and runs no second time" do
+      test = self()
+
+      {result, out} =
+        backup(["preflight", "20261118-031700", "--json"], false,
+          with_repo: fn repo, fun -> {:ok, fun.(repo), []} end,
+          logger_to_stderr: fn -> :ok end,
+          quiet_logs: fn -> :ok end,
+          cli: [
+            preflight: fn _target, opts ->
+              send(test, {:ran, opts[:database]})
+              raise "TEXTMARK"
+            end
+          ]
+        )
+
+      assert result == {:exit, {:shutdown, 1}}
+      refute out =~ "TEXTMARK"
+      assert %{"ok" => false, "error" => %{"code" => "internal"}} = Jason.decode!(out)
+      assert_received {:ran, nil}
+      refute_received {:ran, _database}
     end
 
     # A server that accepts connections and never answers: the repo's stop
@@ -229,6 +261,7 @@ defmodule KilnCMS.ReleaseBackupTest do
               failure.()
             end,
             logger_to_stderr: fn -> :ok end,
+            quiet_logs: fn -> :ok end,
             cli: [
               preflight: fn _target, opts ->
                 send(test, {:ran, opts[:database]})
@@ -254,6 +287,7 @@ defmodule KilnCMS.ReleaseBackupTest do
         backup(["preflight", "20261118-031700"], false,
           with_repo: fn _repo, _fun -> exit(:noproc) end,
           logger_to_stderr: fn -> :ok end,
+          quiet_logs: fn -> :ok end,
           cli: [
             preflight: fn _target, opts ->
               send(test, {:ran, opts[:database]})
@@ -272,7 +306,8 @@ defmodule KilnCMS.ReleaseBackupTest do
       {result, out} =
         backup(["verify", "20261118-031700", "--json"], false,
           with_repo: fn _repo, _fun -> {:error, :econnrefused} end,
-          logger_to_stderr: fn -> :ok end
+          logger_to_stderr: fn -> :ok end,
+          quiet_logs: fn -> :ok end
         )
 
       assert result == {:exit, {:shutdown, 1}}

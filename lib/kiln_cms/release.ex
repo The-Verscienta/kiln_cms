@@ -1074,26 +1074,45 @@ defmodule KilnCMS.Release do
   # repo, run the command and return `{code, output}`. Without the repo it
   # still checks the files. A finished report is kept however the repo stops:
   # against a server that never answers, `with_repo/2` exits when its stop
-  # times out. `opts` are `run_backup/3`'s seams.
+  # times out. Once the checks have started they never run a second time: an
+  # error after that is `internal`, with no detail. This VM logs nothing:
+  # its output is the command's alone. `opts` are `run_backup/3`'s seams,
+  # and `:quiet_logs`.
   @spec preflight([String.t()], keyword(), keyword()) :: {0 | 1 | 2, iodata()}
   def preflight(argv, cli, opts) do
+    Keyword.get(opts, :quiet_logs, &quiet_logs/0).()
     load_app()
     preflight_logger(cli[:mode], opts)
     private_connection_errors()
     with_repo = Keyword.get(opts, :with_repo, &Ecto.Migrator.with_repo/2)
     ref = make_ref()
+
     # `with_repo/2` runs this in this process.
-    run = fn _repo -> send(self(), {ref, KilnCMS.Backups.CLI.main(argv, cli)}) end
+    run = fn _repo ->
+      send(self(), {ref, :started})
+      send(self(), {ref, :result, KilnCMS.Backups.CLI.main(argv, cli)})
+    end
 
     :ok = attempt_with_repo(with_repo, run)
 
     receive do
-      {^ref, result} -> result
+      {^ref, :result, result} ->
+        receive do: ({^ref, :started} -> result)
     after
-      # It never ran: the repo couldn't be started.
-      0 -> KilnCMS.Backups.CLI.main(argv, Keyword.put(cli, :database, :unavailable))
+      0 ->
+        receive do
+          {^ref, :started} -> KilnCMS.Backups.CLI.internal_failure(argv)
+        after
+          # It never ran: the repo couldn't be started.
+          0 -> KilnCMS.Backups.CLI.main(argv, Keyword.put(cli, :database, :unavailable))
+        end
     end
   end
+
+  # Nothing this VM logs reaches its output, including what the database
+  # connections log about themselves. The command's output is printed, not
+  # logged.
+  defp quiet_logs, do: :logger.set_primary_config(:level, :none)
 
   # A boundary: any start failure counts as an unavailable database, and only
   # that is reported.
@@ -1111,8 +1130,9 @@ defmodule KilnCMS.Release do
   defp preflight_logger(_mode, opts),
     do: Keyword.get(opts, :logger_to_stderr, &default_logger_to_stderr/0).()
 
-  # Connection errors are kept private in this command. Only this short-lived
-  # VM's settings change, before its repo starts.
+  # This command sets show_sensitive_data_on_connection_error to false,
+  # whatever the config says. Only this short-lived VM's settings change,
+  # before its repo starts.
   defp private_connection_errors do
     config = Application.get_env(@app, KilnCMS.Repo, [])
 

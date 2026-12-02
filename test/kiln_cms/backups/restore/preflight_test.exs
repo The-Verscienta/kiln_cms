@@ -26,6 +26,8 @@ defmodule KilnCMS.Backups.Restore.PreflightTest do
   alias KilnCMS.Test.Eventually
 
   setup do
+    KilnCMS.Test.RestoreFixtures.keep_env!()
+
     for key <- [KilnCMS.Backups, KilnCMS.Storage] do
       value = Application.get_env(:kiln_cms, key)
 
@@ -195,6 +197,7 @@ defmodule KilnCMS.Backups.Restore.PreflightTest do
       assert :checksum_changed in codes(report, :backup, :block)
     end
 
+    @tag :table_lock
     test "an unreadable backup_runs table: the files are checked, and it isn't ok", ctx do
       dump!(ctx.dir)
       Repo.query!("ALTER TABLE backup_runs RENAME TO backup_runs_moved")

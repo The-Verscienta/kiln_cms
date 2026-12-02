@@ -19,6 +19,9 @@ defmodule Mix.Tasks.Kiln.BackupTest do
   @stamp "20261118-031700"
 
   setup do
+    KilnCMS.Test.RestoreFixtures.keep_env!()
+    repo = Application.get_env(:kiln_cms, KilnCMS.Repo)
+    on_exit(fn -> Application.put_env(:kiln_cms, KilnCMS.Repo, repo) end)
     dir = Path.join(System.tmp_dir!(), "kiln_backup_task_#{System.unique_integer([:positive])}")
     File.mkdir_p!(Path.join(dir, "media"))
     original = Application.get_env(:kiln_cms, KilnCMS.Backups, [])
@@ -100,7 +103,15 @@ defmodule Mix.Tasks.Kiln.BackupTest do
   describe "preflight" do
     test "checks a backup, and exits 1 for a bad one", %{dir: dir} do
       path = media!(dir)
-      run = fn -> Mix.Tasks.Kiln.Backup.Preflight.run([@stamp]) end
+      # The task's own `run/1` is `mix_preflight(argv)` (checked below); this
+      # VM's config, log and log handler stay as they are.
+      run = fn ->
+        KilnCMS.Backups.CLI.mix_preflight([@stamp],
+          config: fn -> :ok end,
+          logger_to_stderr: fn -> :ok end,
+          quiet_logs: fn -> :ok end
+        )
+      end
 
       assert capture_io(fn -> assert :ok = run.() end) =~ "Backup: no blockers found"
 
@@ -119,6 +130,7 @@ defmodule Mix.Tasks.Kiln.BackupTest do
                      KilnCMS.Backups.CLI.mix_preflight(["bogus"],
                        config: fn -> :ok end,
                        logger_to_stderr: fn -> :ok end,
+                       quiet_logs: fn -> send(test, :quiet) end,
                        with_repo: fn _repo, _fun -> send(test, :with_repo) end
                      )
                    )
@@ -126,6 +138,7 @@ defmodule Mix.Tasks.Kiln.BackupTest do
 
       assert out =~ "mix kiln.backup.preflight <stamp|id>"
       refute_received :with_repo
+      refute_received :quiet
     end
 
     # Starting the whole application writes: it makes the media directories,
@@ -140,6 +153,7 @@ defmodule Mix.Tasks.Kiln.BackupTest do
                  KilnCMS.Backups.CLI.mix_preflight([@stamp],
                    config: fn -> send(test, :config) end,
                    logger_to_stderr: fn -> send(test, :logger) end,
+                   quiet_logs: fn -> send(test, :quiet) end,
                    with_repo: fn repo, fun ->
                      send(test, {:with_repo, repo})
                      {:ok, fun.(repo), []}
@@ -149,6 +163,7 @@ defmodule Mix.Tasks.Kiln.BackupTest do
 
       assert_received :config
       assert_received :logger
+      assert_received :quiet
       assert_received {:with_repo, KilnCMS.Repo}
 
       source = File.read!("lib/mix/tasks/kiln.backup.preflight.ex")
