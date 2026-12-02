@@ -9,7 +9,7 @@
   [ADR 0076](0076-an-erased-accounts-site-memberships-are-kept-and-demoted-in-place-not-deleted.md)
   (another erasure step that keeps a row on purpose, for contrast).
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md),
-  under Fixed ([long form](../changelog/unreleased.md#erasure-drops-suppressions)).
+  under Fixed ([long form](../changelog/v1.14.0.md#erasure-drops-suppressions)).
 
 ## The problem
 

@@ -11,7 +11,7 @@
   `KilnCMS.Backups.Before.Keep`, `KilnCMS.Release.migrate/1`.
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md),
   under Upgrade notes, Breaking and Added
-  ([long form](../changelog/unreleased.md#pre-migrate-backup)).
+  ([long form](../changelog/v1.14.0.md#pre-migrate-backup)).
 
 ## The problem
 

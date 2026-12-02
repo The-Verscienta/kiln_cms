@@ -17,7 +17,7 @@
   (History is rows; the files are the truth). The guide is
   [Download the files of a backup](../backups.md#download-the-files-of-a-backup).
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md),
-  under Added ([long form](../changelog/unreleased.md#backup-download)).
+  under Added ([long form](../changelog/v1.14.0.md#backup-download)).
 
 ## The problem
 

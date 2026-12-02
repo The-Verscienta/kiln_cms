@@ -10,8 +10,8 @@
   [ADR 0095](0095-a-search-engine-claim-nothing-can-prove-counts-toward-the-404-guard-only-on-evidence-a-real-crawler-cannot-produce.md)
   (the crawler sightings table).
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md),
-  under Security ([long form](../changelog/unreleased.md#client-key-hmac)) and
-  Upgrade notes ([long form](../changelog/unreleased.md#client-key-hmac-upgrade)).
+  under Security ([long form](../changelog/v1.14.0.md#client-key-hmac)) and
+  Upgrade notes ([long form](../changelog/v1.14.0.md#client-key-hmac-upgrade)).
 
 ## The problem
 
