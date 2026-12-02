@@ -1680,10 +1680,29 @@ It does **not** cover:
   last new node stops: platform notices need draining before a rollback to
   v1.13.0
   ([Rolling back past platform notices](#rolling-back-past-platform-notices)).
+- **Rate-limit budgets that change their keys.** From the release after
+  v1.13.0 (#3501), every `throttle_counters` row is keyed by an HMAC under
+  a key derived from `SECRET_KEY_BASE` instead of a plain SHA-256. While
+  nodes on v1.13 and on the new release run side by side, each counts the
+  same client, account or site on its own row, so every budget there (the
+  sign-in and second-factor budgets, the mail and alert windows, the
+  credential rate limits, the challenge gate, the scanner guard) can admit
+  up to twice its limit for each window the mixed period covers, and the
+  failed-sign-in alert tally can fire late or not at all for one window.
+  Nothing needs doing, and the old rows lapse on their own: the extra budget
+  ends one window of the longest budget (6 hours) after the last old node
+  stops. Rolling back splits them the same way once more. Rotating
+  `SECRET_KEY_BASE` across nodes one at a time does the same
+  ([Secrets rotation](secrets-rotation.md#secret_key_base)).
 - **Single-instance deployments.** One container on one host (the Compose
   reference deployment, or a platform with a disk attached) has no second
   node to serve while the new one boots, so it drops traffic for the length
-  of the boot however compatible the migration is.
+  of the boot however compatible the migration is. That boot includes the
+  [database backup](deploy.md#the-backup-before-migrations) taken when a
+  migration is pending, so the gap grows with the database. On one node
+  nothing splits: stopping the old release and starting the new one starts
+  every rate-limit budget, failed-sign-in tally and sign-in pause again
+  once, at the restart.
 
 ## Build stamping
 

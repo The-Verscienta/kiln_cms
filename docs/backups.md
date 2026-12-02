@@ -2879,7 +2879,7 @@ it requests one and waits for it, returning `:ok` or `{:error, reason}`, and
 `{:error, :queued}` or `{:error, :folded}` without waiting when another backup
 is running (`{:error, {:queue_busy, queued}}` when one of another kind is
 queued). For an off-site failure the reason is the run's error text. Both,
-the `backups` queue and `KilnCMS.Backups.Worker` are still in 1.11 and will be
+the `backups` queue and `KilnCMS.Backups.Worker` are still in this release and will be
 removed in a later release, which its changelog will name. Drain the `backups`
 queue before upgrading to it.
 
@@ -2887,7 +2887,11 @@ queue before upgrading to it.
 
 A backup can cover just the database or just the media: a database dump before
 a risky migration, say, without archiving a large media library again. From a
-release console only; **Back up now** on the Backups page always backs up
+shell only: `bin/backup run --components db` does it with exit codes and
+`--json` ([Backups from the command line](backup-cli.md#start-a-backup-and-wait-for-it)),
+and the release console call below is what it runs. An
+[in-app schedule](#schedule-backups-in-the-app) can also cover one component.
+**Back up now** on the Backups page always backs up
 everything the deployment has (**Resume** continues a run with the components
 it had). You need a running node and the backup
 system actor (or a platform admin as the actor).
@@ -6217,6 +6221,10 @@ bin/kiln_cms rpc '{:ok, r} = KilnCMS.Backups.Importer.run(); IO.inspect(r)'
 # %{deferred: 0, failed: 0, imported: 2, pending: 0, reevaluated: 0, skipped: 0}
 ```
 
+`bin/backup rescan` does the same after clearing the import backoff, with an
+exit code and `--json`
+([Import the backups cron made](backup-cli.md#import-the-backups-cron-made)).
+
 It runs on the serving node, as the other commands on this page do; `eval`
 starts no Repo, so the read fails and nothing is imported. When the directory
 cannot be listed or the history cannot be read, the match fails and `rpc` exits
@@ -6296,6 +6304,9 @@ once on the serving node:
 bin/kiln_cms rpc 'IO.inspect(KilnCMS.Backups.Importer.retry_failed())'
 # {:ok, %{deferred: 0, failed: 0, imported: 1, pending: 0, reevaluated: 0, skipped: 0}}
 ```
+
+`bin/backup rescan` makes the same call, and exits `1` with the code
+`import_failed` while a stamp still fails.
 
 `failed: 1` again means the cause is still there; the warning in the log
 says what it is. Waiting is also safe: a deferred stamp has no History row,
@@ -6605,7 +6616,7 @@ When a backup ends, Kiln tells the platform admins: an email, and for a
 backup that went wrong, a notice in the bell. Until this release a failed
 backup was silent unless someone opened the Backups page. This covers in-app
 backups and cron's: a cron backup is reported once History imports it
-(see "Cron's backups appear in History" below). The
+(see "Cron's backups appear in History" above). The
 reasoning is in
 [ADR 0094](decisions/0094-a-backup-report-is-enqueued-in-the-runs-terminal-write.md).
 A schedule can also ping an outside check after each backup it takes
@@ -7987,7 +7998,10 @@ backups are. Work from the copy you kept outside Kiln
    too: the sidecar is looked for next to the path you give, by that name.
    With no sidecar, `restore.sh` prints a warning and restores anyway (a dump
    from before checksums has none), unless `RESTORE_REQUIRE_CHECKSUM=1` is
-   set. What can go wrong is under
+   set. `restore.sh` uses the host's `pg_restore`: for a dump the app took,
+   whose image ships `postgresql-client-18` (#3529), use `pg_restore` 18 or
+   newer, since an older one may refuse a newer dump's format. What can go
+   wrong is under
    [What can go wrong when restoring a dump](#what-can-go-wrong-when-restoring-a-dump).
 4. **Restore media.** Local adapter: fetch the whole media set for the stamp
    (every `kiln-media-<stamp>*` file, plus its `.sha256` sidecar) into one
@@ -8195,6 +8209,7 @@ The app reads them in production only.
 | `KILN_BACKUP_MARKER_SYNC_CRON` | app | when the app moves the [last-good](#the-last-good-marker) and [hold](#the-hold-markers) markers for cron's backups (default `*/15 * * * *`; `false` turns it off). Read in every environment, and not turned off by `BACKUP_ENABLED=false` |
 | `BACKUP_STALE_AFTER_HOURS` | app | how old before the console warns (default 36); an in-app schedule replaces it for the components it covers ([threshold rules](#how-a-schedule-sets-the-alarm-threshold)) |
 | `KILN_BACKUP_SCHEDULER_CRON` | app | when the app checks its [in-app schedules](#schedule-backups-in-the-app) (default `* * * * *`; `false` turns every schedule off, and so does a value that isn't a cron expression or names no real date, such as `0 0 31 2 *`; the Schedule tab says which). Read in every environment, and not turned off by `BACKUP_ENABLED=false` |
+| `KILN_BACKUP_HOLD_SWEEP_CRON` | app | when the app moves along the [backups held before an editor operation](#when-a-hold-keeps-a-backup) (default `*/5 * * * *`; `false` turns it off). Nothing starts a hold in this release. Read in every environment, and not turned off by `BACKUP_ENABLED=false` |
 | `BACKUP_MEDIA_PART_MB` | backup + app | target ceiling on one media part's input size, 16 to 10240 (default 400) |
 | `BACKUP_MEDIA_EXCLUDE` | backup + app | comma-separated globs the media archive leaves out (default none) |
 | `BACKUP_FREE_SPACE_CHECK` | backup + app | `false` (also `0`, `no`, `off`) skips the free-space check made before the dump and before the media parts (default on; anything else keeps it on, with a warning: at boot in the app, on stderr from `backup.sh`). For media that compresses well, or a `df` that misreports the disk ([Disk space](#media-backups-in-parts-2218)) |
@@ -8206,7 +8221,6 @@ The app reads them in production only.
 | `BACKUP_RCLONE_REMOTE_PRUNE` | app | `true` lets in-app backups prune `BACKUP_RCLONE_REMOTE`, deleting only what this backup directory's in-app backups sent there (default `false`; `scripts/backup.sh` never prunes the remote) ([details](#pruning-backup_rclone_remote)) |
 | `BACKUP_S3_PRIVATE_HOSTS` | app | comma-separated exact host names or IP addresses an **S3-compatible storage** destination may reach on a private or loopback address, or over `http://` (default unset) ([details](#reach-a-store-on-your-own-network)). Read in every environment |
 | `BACKUP_SFTP_PRIVATE_HOSTS` | app | the same for an **SFTP server** destination, its own list: a host in `BACKUP_S3_PRIVATE_HOSTS` is not open to SFTP (default unset) ([details](#reach-an-sftp-server-on-your-own-network)). Read in every environment |
-| `BACKUP_S3_PRIVATE_HOSTS` | app | comma-separated host names (or IP addresses) an **S3-compatible storage** destination may reach over `http://` or at a private or loopback address (default unset: public `https://` only). Read in every environment ([details](#reach-a-store-on-your-own-network)) |
 | `BACKUP_PING_URL` | backup | dead-man's-switch ping, requested by `scripts/backup.sh` after a successful run. Cron's alone: the app never requests it, and an in-app schedule pings a URL of its own ([ping URL](#ping-an-outside-check-after-each-scheduled-backup)) |
 | `BACKUP_DATABASE_URL` | app | connection string the in-app backup dumps, for a connection the app cannot derive from `DATABASE_URL` or the Repo config (a unix-socket repo). Unset, it uses `DATABASE_URL` when that names the connected database, else a URL rebuilt from the Repo. Any of them may be `ecto://`; `ssl=false` becomes `sslmode=disable` and Ecto's pool options are dropped ([connection URLs](#which-database-url-the-backup-tools-accept-2719)). The tools' TLS follows the app's unless this URL sets `sslmode` ([TLS](#how-the-backup-tools-choose-tls-2830)). The [pre-migrate backup](#which-database-the-pre-migrate-backup-dumps) dumps through it only after checking, with `psql`, that it reaches the database being migrated |
 | `BACKUP_BEFORE_MIGRATE` | app | `false` takes no database backup before the release migrations at boot (default true) ([details](#backups-before-risky-operations-2228)) |

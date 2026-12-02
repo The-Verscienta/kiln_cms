@@ -1,7 +1,7 @@
 # Minimum system requirements
 
 What a machine needs to run Kiln, to build the release image, and to develop
-on it. Written against v1.13.0. The versions here restate
+on it. Written against v1.14.0. The versions here restate
 [`.tool-versions`](https://github.com/The-Verscienta/kiln_cms/blob/main/.tool-versions)
 and the [`Dockerfile`](https://github.com/The-Verscienta/kiln_cms/blob/main/Dockerfile);
 when they disagree, those files win and this page needs editing
@@ -17,8 +17,8 @@ Postgres, a reverse proxy, and somewhere for media to live.
 |---|---|---|---|
 | CPU | 1 shared vCPU | 2 vCPU | The BEAM uses every core it is given; one is enough for a small site. The Fly and DigitalOcean specs use one; the Render blueprint's `0.5c-512mb` plan gives it half of one |
 | RAM | 512 MB | 1 GB | 512 MB runs a small site (the Render blueprint's `0.5c-512mb` plan); the Fly and DigitalOcean specs use 1 GB. Image processing (libvips) and in-app backups are the spikes |
-| Disk | Image plus media | A volume or object storage for media | Uploads live on the container's local disk unless `KILN_MEDIA_ROOT` points at a mounted volume or `S3_BUCKET` is set; a redeploy discards the local disk. The Render blueprint mounts 1 GB at `/app/media` |
-| Postgres | 17 with the `vector` extension | 17, `pgvector/pgvector:pg17` | The only required service. Older majors are not tested. Extensions created on migrate: `citext`, `pg_trgm`, `unaccent`, `vector`; a server without `vector` available fails at `mix ash.setup` with "extension vector is not available" |
+| Disk | Image plus media | A volume or object storage for media | Uploads live on the container's local disk unless `KILN_MEDIA_ROOT` points at a mounted volume or `S3_BUCKET` is set; a redeploy discards the local disk. The Render blueprint mounts 1 GB at `/app/media`. A boot with a migration pending also writes a database dump to `BACKUP_DIR` (default `/var/backups/kiln`) and stops if it can't, so give that directory room for one dump, on a volume if the backup should survive a restart ([deploy.md](deploy.md#the-backup-before-migrations)) |
+| Postgres | 17 with the `vector` extension | 17, `pgvector/pgvector:pg17` | The only required service. CI runs the test suite on 16 (`pgvector/pgvector:pg16`) and the compose files run 17; no other major is tested. The image's `pg_dump` must be at least the server's major version, and it is 18. Extensions created on migrate: `citext`, `pg_trgm`, `unaccent`, `vector`; a server without `vector` available fails at `mix ash.setup` with "extension vector is not available" |
 | Postgres pool | `POOL_SIZE=10` (the default) | `POOL_SIZE=25` to start, then tune by "Oban queues & pool sizing" in [performance.md](performance.md) | The pool is shared by web requests and Oban workers, whose queues add up to 53 concurrent jobs, so a busy instance wants more than the default. Each node opens its own pool: the Postgres server's `max_connections` must cover `POOL_SIZE` × nodes, plus backups and anything else connecting |
 | Reverse proxy | TLS termination, WebSocket pass-through | | LiveView and the API sockets need WebSockets forwarded; the proxy must set `x-forwarded-for` and `x-forwarded-proto`. See [deploy.md](deploy.md) |
 | Main host reachable | The `PHX_HOST` address answers everyone who signs in | | Passkeys and the authenticator app are added and removed only on the main host or a console host (`KILN_CONSOLE_HOST`). A site that requires two-step sign-in sends a person who has no second factor yet to `/account/two-factor` there, so on a multi-site install the main host must be reachable by every site's members, readers included when a site requires it of everyone. See [Requiring two-step sign-in on a site](two-factor-auth.md#requiring-two-step-sign-in-on-a-site) |
@@ -74,7 +74,11 @@ such call.
 
 Opt-in calls, made only once you configure the feature: human verification
 (`challenges.cloudflare.com` for Turnstile, `www.recaptcha.net` for reCAPTCHA,
-from the server and from visitors' browsers), the `BACKUP_RCLONE_REMOTE`
+from the server and from visitors' browsers; each node must resolve that host
+to a public address: since v1.13.1 a failed lookup no longer counts as the
+provider being down, so sign-ins and registrations that need a check are
+refused and form submissions held, see
+[Check that each node can look up its provider](human-verification.md#check-that-each-node-can-look-up-its-provider)), the `BACKUP_RCLONE_REMOTE`
 remote and every [backup destination](backups.md#send-backups-to-several-destinations)
 (Kiln calls an S3-compatible store itself, not through rclone, and an SFTP
 server over SSH, on port 22 unless the destination names another; a destination on a private or LAN address must be listed in `BACKUP_S3_PRIVATE_HOSTS` or `BACKUP_SFTP_PRIVATE_HOSTS`, see [Reach a store on your own network](backups.md#reach-a-store-on-your-own-network) and [Reach an SFTP server on your own network](backups.md#reach-an-sftp-server-on-your-own-network)),
@@ -127,7 +131,7 @@ image. That machine needs:
 | Tool | Used for | Notes |
 |---|---|---|
 | bash 3.2 or later | Both scripts | |
-| `pg_dump`, `pg_restore`, `psql`, `createdb`, `dropdb` (the Postgres client package) | `db`, `all`, `restore.sh db` and `drill` | **Same major version as the server**, as in the image |
+| `pg_dump`, `pg_restore`, `psql`, `createdb`, `dropdb` (the Postgres client package) | `db`, `all`, `restore.sh db` and `drill` | **At least the server's major version**, as in the image, whose client is 18. To restore a dump the app took, 18 or newer: `pg_restore` may refuse a dump written by a newer `pg_dump` |
 | GNU tar or bsdtar | Media parts | busybox tar is refused before any media part is written: it cannot read the NUL-separated file list each part is built from. In `backup.sh all` the database dump runs first, so it is kept and verified, and `manifest.json` records the refusal |
 | `gzip`, `stat` (GNU or BSD), `xargs`, `mktemp`, `head` | Media parts | Standard on Debian, Ubuntu and macOS |
 | `sha256sum`, or `shasum` on macOS | Checksum sidecars, `verify`, `restore.sh media`, `db` and `drill` | |

@@ -26,6 +26,11 @@ with these differences.
    `demo.kilncms.dev` (or be `localhost` while you try it locally).
 3. **Give `BACKUP_DIR` a persistent volume** (default `/var/backups/kiln`).
    The golden snapshot lives there, and without a volume a redeploy loses it.
+   A boot with a migration pending also dumps the demo database there first,
+   as on any deployment
+   ([The backup before migrations](deploy.md#the-backup-before-migrations)).
+   Each reset replaces that database from the snapshot anyway; set
+   `BACKUP_BEFORE_MIGRATE=false` if you don't want the dump.
 4. **Keep media somewhere that survives an upgrade.** The golden content's
    images must still exist after every image upgrade. The Local adapter writes
    inside the release (`/app/lib/kiln_cms-<version>/priv/uploads`), a path that

@@ -79,6 +79,14 @@ offers:
 - on registration, "Can't complete the check? Ask a site administrator to
   invite you instead."
 
+When it was the provider's script that never loaded or never became ready
+(what a content blocker looks like), a last line names the hosts to allow:
+"If you use a content blocker, allow challenges.cloudflare.com." With
+reCAPTCHA it names www.recaptcha.net and www.gstatic.com; with a plugin's
+provider, the hosts its script and frame come from. An error from the widget
+itself, such as a blocker that stops only the provider's frame, shows the
+first two lines without it.
+
 Every submit uses up the token, so after any refused attempt the widget is
 drawn fresh.
 

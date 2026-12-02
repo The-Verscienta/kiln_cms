@@ -160,6 +160,14 @@ does not see no change. Where each kind of field opts in:
 - A publish re-fires the published translations that might inherit from it,
   and saving the chain at `/editor/locales` re-fires every published
   translation of a type that declares a `:fallback` field.
+- Changing a custom field's *Across locales* to or from **Inherited when a
+  translation leaves it empty**, or deleting a field set to it, re-fires the
+  type's published translations, so their artifacts show the inherited value,
+  or stop showing it, straight away (#2905). The default-locale variants are
+  not re-fired: they end every chain and never inherit. A switch between
+  **Translated per locale** and **Shared: one value, set in the default
+  locale** re-fires nothing, because a shared value is copied when the source
+  publishes.
 - **Coverage** ignores the copy: a shared value landing on a translation is
   not someone translating it, so an outdated translation stays *Outdated*.
 - **XLIFF** leaves shared fields out of the file, both ways.

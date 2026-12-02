@@ -57,8 +57,42 @@ else.
 
 ## [Unreleased]
 
+What's new, with examples and migration steps: [docs/whats-new/v1.14.md](docs/whats-new/v1.14.md).
 
 ### Upgrade notes
+
+- **Run `mix kiln.reserved_paths` (in a release, `bin/kiln_cms eval 'KilnCMS.Release.reserved_paths()'`) to list pages slugged `developers`, `ready`, `setup`, `sign-in`, `sign-out`, `actor`, `ap`, `mcp` or `password-reset`, and path aliases under them: their built-in routes already served those URLs instead (#2898). Give each a new slug or alias.** No migration; read-only.
+  ([long form](docs/changelog/unreleased.md#reserved-route-slugs-upgrade))
+- **Collaborative editing: a collab token minted before this release names no session, and is still accepted with its old per-account behavior for this release only, at most 24 hours after the last old node stops (#2490).**
+  Nothing to do; the next release refuses such tokens. No migration; rolling the pin back is safe.
+  ([#3460](https://github.com/The-Verscienta/kiln_cms/pull/3460) · [long form](docs/changelog/unreleased.md#session-bound-sockets-upgrade))
+- **Forms: add a field condition only once every node runs this release, and before rolling back untick Required on conditional fields that not every visitor should be asked (#2262).**
+  An older node ignores conditions, so it shows every field and refuses a submission that left a required hidden field blank. Expand-only migration.
+  ([#3480](https://github.com/The-Verscienta/kiln_cms/pull/3480) · [long form](docs/changelog/unreleased.md#form-field-conditions-upgrade))
+- **Security alerts: before rolling back past this release, run `bin/kiln_cms rpc 'KilnCMS.Release.drain_platform_notices()'` on a node still on it, and again just before the last such node stops; v1.13.0 cannot load a pending platform notice, so it fails ten logged attempts, re-queued for a day, and never sends it (#2811, #3496, #3509).**
+  It exits 1 when a notice could not be delivered; for those, the SQL in the long form stops v1.13.0's retries. No migration.
+  ([long form](docs/changelog/unreleased.md#platform-notice-rollback))
+- **Backups: every platform admin is now emailed about failed and partly off-site backups by default, cron's included once History imports them (within 48 hours of finishing, up to one import interval late); each can choose Every run or Off under Your settings (#2229).**
+  Before rolling back, drain the `mail` queue of `KilnCMS.Backups.Report*` jobs. Expand-only migration.
+  ([#3497](https://github.com/The-Verscienta/kiln_cms/pull/3497) · [long form](docs/changelog/unreleased.md#backup-reports-upgrade))
+- **Scanner guard: automatic block rules created before the upgrade, or by an old node during a rolling deploy, keep raising `blocked_ip` until they expire (60 minutes by default, at most 7 days); remove one on `/editor/ip-blocks` to stop it sooner (#2810).**
+  Additive migration, `ip_block_rules.source`, not backfilled. Rolling the pin back is safe.
+  ([long form](docs/changelog/unreleased.md#scanner-guard-rule-source-upgrade))
+- **Crawler telemetry: DuckDuckBot claims outside DuckDuckGo's list now report `reason="not_listed"` on `kiln_cms_delivery_unverified_crawler_count` instead of `reason="failed"`; update dashboards and alerts that read `{engine="duckduckgo",reason="failed"}` (#2852).**
+  Additive migration (`crawler_sightings`) with an hourly prune job; rolling the pin back is safe.
+  ([long form](docs/changelog/unreleased.md#crawler-claim-evidence-upgrade))
+- **Sign-in and rate-limit budgets: during a rolling deploy old and new nodes count each client on separate rows, so a budget can admit up to twice its limit for the windows the mixed period covers; a single-node restart instead resets every active budget and sign-in pause once (#3501).**
+  No migration, nothing to do; rolling the pin back splits the same way once.
+  ([long form](docs/changelog/unreleased.md#client-key-hmac-upgrade))
+- **The first boot of this release, and every later boot with a migration pending, dumps the database into `BACKUP_DIR` before migrating; boot takes longer with database size, and the backup is lost at the next restart where `BACKUP_DIR` is on the container's disk, as on Fly and Render (#2228).**
+  Mount a volume at `BACKUP_DIR` or set `BACKUP_BEFORE_MIGRATE=false`; with `BACKUP_DATABASE_URL`, the image needs `psql`, and a replica needs `GRANT pg_monitor`. No migration; rolling the pin back is safe.
+  ([#3528](https://github.com/The-Verscienta/kiln_cms/pull/3528) · [long form](docs/changelog/unreleased.md#pre-migrate-backup-upgrade))
+- **Pre-migrate backups: a boot relies only on its own `.keep` or yours, deletes only its own untouched one, and never replaces a backup it picked with a new dump; a marker it can't make or read back stops the boot (#2228).**
+  If the log warns a backup can't be pinned, run the command it prints to keep it. Nothing uses the new holds yet. Expand-only migration; rolling the pin back is safe.
+  ([#3543](https://github.com/The-Verscienta/kiln_cms/pull/3543) · [long form](docs/changelog/unreleased.md#backup-keep-owners-upgrade))
+- **Forms: update every node before setting a redirect; v1.13.0 ignores it and shows the success message, both during a rolling deploy and after a rollback (part of #2264).**
+  The migration only adds things. Rolling back the app keeps the redirects and lists; rolling back the migration deletes both.
+  ([#3549](https://github.com/The-Verscienta/kiln_cms/pull/3549) · [long form](docs/changelog/unreleased.md#form-redirects-upgrade))
 
 ### Breaking
 
@@ -71,6 +105,83 @@ else.
 - **A deploy whose pre-migrate backup fails no longer boots: `bin/migrate` exits 1 before any migration, unless `BACKUP_BEFORE_ALLOW_FAILURE=migrate` (#2228).**
   Blocks on a server newer than the image's `pg_dump` (18 since #3530), a read-only root file system without a volume at `BACKUP_DIR`, or a full disk, among others. No migration.
   ([#3528](https://github.com/The-Verscienta/kiln_cms/pull/3528) · [long form](docs/changelog/unreleased.md#pre-migrate-backup-blocks))
+
+### Known issues
+
+- **A document published again within seconds of its last publish can keep serving the earlier version.** Affects any site: a second publish or edit that lands while the first fire job is still running is dropped as a duplicate, so delivery, search and embeddings keep the older text. Until it is fixed, publish the document once more after a minute, or run `mix kiln.refire_all`.
+  ([#3360](https://github.com/The-Verscienta/kiln_cms/issues/3360))
+
+- **In the Presentation console, an unsaved edit to a block is lost when you open another block and come back.** Affects anyone editing in the Presentation console; the next keystroke writes the saved text back over the edit. Save each block before opening the next one.
+  ([#3376](https://github.com/The-Verscienta/kiln_cms/issues/3376))
+
+- **Unsaved edits in a related-record card are lost when you trash the page or use Publish changes or the Publish confirm.** Affects reference fields with "Let editors edit the related record here"; only Save and workflow steps save the cards first. Save the cards (or press Save) before trashing or publishing.
+  ([#3256](https://github.com/The-Verscienta/kiln_cms/issues/3256))
+
+- **Video, audio and file blocks in a newsletter email link nowhere.** Affects every newsletter campaign with such blocks: the email carries relative `/media/...` links. Until it is fixed, link the file's full URL in a text block instead.
+  ([#3290](https://github.com/The-Verscienta/kiln_cms/issues/3290))
+
+- **Restoring a version saved before a custom field was renamed leaves that field empty.** Affects version restore and release rollback after a field rename; the old key is dropped with a log warning. Copy the value from the version compare before restoring and re-enter it afterwards.
+  ([#3371](https://github.com/The-Verscienta/kiln_cms/issues/3371))
+
+- **A site whose custom domain was saved with capital letters is unreachable on that domain.** Affects site admins on multi-site installs; requests fall back to the default site, or are refused under strict host matching, with no error at save. Enter the custom domain in lower case.
+  ([#3281](https://github.com/The-Verscienta/kiln_cms/issues/3281))
+
+- **After a site's slug or custom domain changes, published pages keep linking to the old host.** Affects bylines and other absolute URLs in fired artifacts until each document is published again. Run `mix kiln.refire_all` after the change.
+  ([#3282](https://github.com/The-Verscienta/kiln_cms/issues/3282))
+
+- **A site storage profile on a region ExAws doesn't know (Backblaze B2 `us-west-004`, Wasabi `us-central-1`) fails on every upload and read; keep such sites on the instance's storage until the fix.**
+  ([#3085](https://github.com/The-Verscienta/kiln_cms/issues/3085) · [long form](docs/changelog/v1.13.0.md#site-storage-unknown-region))
+
+- **A page opened at its path alias shows no reference byline and leaves inherited (`:fallback`) fields blank, though the same page at its slug shows both; link to the slug where that matters.**
+  ([#3193](https://github.com/The-Verscienta/kiln_cms/issues/3193) · [long form](docs/changelog/v1.13.0.md#alias-page-bylines-fallback))
+
+- **A release preview shows a fragment's currently published body, not the version the same release will publish; open the target's own entry in the preview to review it.**
+  ([#3289](https://github.com/The-Verscienta/kiln_cms/issues/3289) · [long form](docs/changelog/v1.13.0.md#release-preview-fragments))
+
+- **With many Hex plugins and a hex.pm that stays slow, the same plugins at the end of the list read Unknown on every plugin check; check those on hex.pm by hand.**
+  ([#3165](https://github.com/The-Verscienta/kiln_cms/issues/3165) · [long form](docs/changelog/v1.13.0.md#plugin-health-tail-packages-unknown))
+
+- **After `mix kiln.import.content`, body images still load from the old site.** Affects envelope imports with a media manifest: those images are never copied, and media usage doesn't track them. Keep the old site's media online, or re-upload and re-insert those images.
+  ([#3326](https://github.com/The-Verscienta/kiln_cms/issues/3326))
+
+- **A form field named `slug` stores the form's own slug instead of the visitor's answer.** Affects any form with a field whose machine name is `slug`. Rename the field (for example to `page_slug`).
+  ([#3273](https://github.com/The-Verscienta/kiln_cms/issues/3273))
+
+- **On a site with its own storage bucket, its logo and images don't show on form thank-you and error pages or on `/newsletter`.** Affects sites with a site storage profile: those pages' policy doesn't allow the bucket. No workaround short of serving those images from the instance's storage.
+  ([#3266](https://github.com/The-Verscienta/kiln_cms/issues/3266))
+
+- **A large video uploaded to a server with a slow upload link never finishes processing.** Affects instances on S3 where stripping and re-uploading the file takes over 10 minutes; every retry is killed the same way. Upload a smaller or pre-stripped file, or from a host with a faster uplink.
+  ([#3337](https://github.com/The-Verscienta/kiln_cms/issues/3337))
+
+- **`scripts/restore.sh` with a remote `RESTORE_DATABASE_URL` creates the database on the local default server, and the drill's closing `dropdb` hint points there too.** Affects operators restoring to another host. Create the target database on that server yourself first, and drop the drill database with a connection to the target server.
+  ([#3329](https://github.com/The-Verscienta/kiln_cms/issues/3329))
+
+- **Sending a map as a gallery, accordion, FAQ or how-to block's title crashes the content editor for the editor who sent it.** Only a hand-crafted change or a client sending JSON values can do this; it can't be saved, and other editors are unaffected. Reload the editor.
+  ([#3557](https://github.com/The-Verscienta/kiln_cms/issues/3557))
+
+- **In the form builder, dismissing a "Saved." message puts unsaved inputs back to their stored values, and the next save stores the old values.** Affects admins editing a form's settings tabs. Save before dismissing a message, or dismiss it before typing.
+  ([#3552](https://github.com/The-Verscienta/kiln_cms/issues/3552))
+
+- **After a form entry is stored, a database failure or a very slow read can still show the visitor an error page or a timeout.** Affects embedded forms and forms with a redirect; the entry is kept, so a visitor who sends the form again creates a duplicate. Check Entries for duplicates after a database incident.
+  ([#3550](https://github.com/The-Verscienta/kiln_cms/issues/3550))
+
+- **A visual-editing bridge connection keeps streaming draft updates after the API key that opened it expires.** Affects `/ws/bridge` connections opened with an expiring editor key; revoking a key closes them, and any new connection is refused. Revoke a key instead of letting it expire if open connections must stop at once.
+  ([#3521](https://github.com/The-Verscienta/kiln_cms/issues/3521))
+
+- **On a multi-node deployment, a document's API artifact, sync, feeds and newsletters can show its previous body for up to an hour after an edit.** Only nodes that served the document before the edit are affected; unpublished documents are never served. Run `mix kiln.refire_all` or restart the nodes if it matters sooner.
+  ([#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433))
+
+- **WordPress, Ghost and envelope imports drop an image that shares its paragraph with text or another image, alt text included.** Affects HTML imports; images alone in their paragraph import as image blocks. Check imported pages for missing inline images and add them as image blocks.
+  ([#3407](https://github.com/The-Verscienta/kiln_cms/issues/3407))
+
+- **Followers on other servers may keep showing an older version of a federated document after a second edit.** Affects federation with receivers that deduplicate activities by id, as many ActivityPub servers do. Edits after the first one may not reach them; no workaround.
+  ([#3401](https://github.com/The-Verscienta/kiln_cms/issues/3401))
+
+- **Saving an account's site audiences overwrites changes another admin, billing or an approval made since the page loaded.** Affects platform admins on the Accounts page. Reload the page right before changing audiences.
+  ([#3394](https://github.com/The-Verscienta/kiln_cms/issues/3394))
+
+- **In a collaborative-editing room, a viewer who isn't typing never times out for being idle, and every open tab saves the rich text on each remote edit.** Affects collaborative editing with several tabs open on one document; suspected from the code, not yet confirmed in a browser. Close tabs you aren't using.
+  ([#3462](https://github.com/The-Verscienta/kiln_cms/issues/3462))
 
 ### Added
 

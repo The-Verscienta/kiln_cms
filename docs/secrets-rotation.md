@@ -459,7 +459,15 @@ in-place password change breaks nightly backups silently at the next run.
 
 **Note also:** the application's role runs migrations at boot (`bin/migrate`),
 so whatever role you cut over to must be able to perform DDL on the existing
-objects — not merely read and write them.
+objects — not merely read and write them. Before those migrations the boot
+also dumps the database with `pg_dump`, through `DATABASE_URL` unless
+`BACKUP_DATABASE_URL` is set, and a dump that fails stops the boot
+([The backup before migrations](deploy.md#the-backup-before-migrations)).
+If `BACKUP_DATABASE_URL` points at a replica, the boot reads
+`pg_control_system()` on both connections to confirm it, so grant the new
+role `pg_monitor` too, or the boot is stopped.
+If `BACKUP_DATABASE_URL` carries the old credential, rotate it in the same
+step.
 
 ### Procedure (no outage on a multi-instance deployment; one restart on a single one)
 

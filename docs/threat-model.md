@@ -86,7 +86,7 @@ the router so preflights are answered before route matching).
 | Media bytes | `/media/:id/download`, `/media/:id/stream` | session (a gated item needs its audience) | `:delivery` |
 | Image transforms | `/media/:id/t/:ops` | session (same read as the download); unsigned URLs allowlisted, signed ones HMAC-checked | `:media_transform` per request + `:media_render` per cache miss, plus a per-node render gate |
 | Media blobs | `/uploads/*` (`Plug.Static`) | none | none (and not covered by the IP block list) |
-| Sockets | `/live`, `/ws/collab`, `/ws/bridge` | session / signed token + per-document read / preview token (one document, re-verified until it expires) or API key + per-document read; on `/ws/bridge` a presented credential that does not authenticate refuses the connect rather than reading as anonymous (#2870); only a non-`kiln_` `api_key` under `KILN_API_REJECT_INVALID_BEARER=false` still reads as anonymous | `/live` root joins `:live_join` per address (#1183); every frame on a `/ws/collab` connection `:collab_event` per account (#1305); otherwise none (except the sign-in submit, above) |
+| Sockets | `/live`, `/ws/collab`, `/ws/bridge` | session / signed token + per-document read / preview token (one document, re-verified until it expires) or API key + per-document read; on `/ws/bridge` a presented credential that does not authenticate refuses the connect rather than reading as anonymous (#2870); only a non-`kiln_` `api_key` under `KILN_API_REJECT_INVALID_BEARER=false` still reads as anonymous | `/live` root joins `:live_join` per address (#1183); `/ws/collab` and `/ws/bridge` connects `:collab_join` and `:bridge_join` per address; every frame on a `/ws/collab` connection `:collab_event` per account (#1305); otherwise none (except the sign-in submit, above) |
 | Dev tools | `/dev/dashboard`, `/dev/mailbox`, `/admin`, `/gql/playground` | compile-gated off in prod | — |
 
 **`/ws/collab` is a prototype surface.** Its joins are refused unless
@@ -909,7 +909,7 @@ probes bait paths. Off unless `KILN_SCANNER_BLOCKING` is on; see
   misses a window from an IPv4 address or an IPv6 `/64` go to a claim tally
   (`scanner_404_claim`) and are exempt, and each one after that also counts
   toward the miss threshold. [ADR 0095](decisions/0095-a-search-engine-claim-nothing-can-prove-counts-toward-the-404-guard-only-on-evidence-a-real-crawler-cannot-produce.md) records the
-  rule. With `KILN_CRAWLER_VERIFICATION=false` the six search-engine
+  rule. With `KILN_CRAWLER_VERIFICATION=false` the nine search-engine
   names in the user agent are enough, as before. Link-preview fetchers
   (`facebookexternalhit`, `Twitterbot`, `LinkedInBot`) and `Slurp` are not
   exempt in either mode: anyone can claim them and there is nothing to check.
@@ -3624,7 +3624,7 @@ because other files cite them by number.
    `TokenPreviewLive` (`lib/kiln_cms_web/live/token_preview_live.ex:33`), the
    visual-editing read
    (`lib/kiln_cms_web/controllers/visual_editing_controller.ex:117`) and
-   `BridgeSocket` (`lib/kiln_cms_web/channels/bridge_socket.ex:250`).
+   `BridgeSocket` (`authorize_token/4` in `lib/kiln_cms_web/channels/bridge_socket.ex`).
    `PreviewToken.verify/1` also refuses an older token that names no org
    (`lib/kiln_cms/cms/preview_token.ex:159-168`). What is left is the design
    itself. The read uses `authorize?: false` because the signed token is the

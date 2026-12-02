@@ -552,8 +552,10 @@ and restart. Every search-engine claim is then believed for rate limiting, as
 before #2254, and the console's **Bot budgets** page says so under **Search
 engines (%)**. Because no claim is proven, the search-engine default drops from
 200% to 100%, the browser limit; a `KILN_BOT_BUDGET_SEARCH_ENGINE_PERCENT` you
-set still applies, to every claim. The smart 404 guard also goes back to exempting the six search
-engines by name (see [Block scanners automatically](ip-blocking.md#block-scanners-automatically)).
+set still applies, to every claim. The smart 404 guard also goes back to exempting a search
+engine's name in the user agent (`Googlebot`, `Storebot-Google`, `bingbot`,
+`DuckDuckBot`, `Applebot`, `YandexBot`, `Baiduspider`, `SeznamBot` or
+`MojeekBot`; see [Block scanners automatically](ip-blocking.md#block-scanners-automatically)).
 The variable is read at boot in every environment except `:test`; there is no
 per-site switch. It also turns off the published lists below, and nothing is
 fetched from the four vendors.
@@ -708,6 +710,16 @@ DuckDuckBot claim outside DuckDuckGo's list was counted under `failed`.
   a window are counted (#3450). The release adds one table,
   `crawler_sightings`, written only by the 404 guard, and an hourly prune.
   Rolling the pin back is safe: the previous release ignores the table.
+- **More crawlers change class (#2468).** `SeznamBot`, `MojeekBot` and
+  `Storebot-Google` are now search engines, checked by DNS, so they get the
+  verified ceiling (600 a minute by default) once verified, and a claim DNS
+  proves false gets 60. `GoogleOther`, `AdsBot-Google`, Naver's `Yeti`,
+  `Qwantbot` and Sogou's spiders, and a browser-shaped user agent with
+  `compatible;` and a bot name, are now other bots: where one got the browser
+  ceiling before, it now gets 150 a minute by default.
+  `Google-CloudVertexBot` is now an AI crawler (300 a minute by default,
+  where it had 150). Telemetry's `engine` tag gains `seznam` and `mojeek`. No
+  migration; rolling the pin back is safe.
 
 ## What this is not
 
@@ -715,9 +727,10 @@ DuckDuckBot claim outside DuckDuckGo's list was counted under `failed`.
   typing its user agent, and a search-engine claim keeps its ceiling (up to the
   browser limit) until DNS proves it false. Verification only decides how much
   an address may spend; it never lets anyone in.
-- **Not a range check for every engine.** Only Google, Bing, Apple and
-  DuckDuckGo publish lists. Yandex and Baidu are checked by DNS alone, and a
-  Google, Bing or Apple address outside its list still goes to DNS. A list is
+- **Not a range check for every engine.** Kiln fetches lists only for
+  Google, Bing, Apple and DuckDuckGo. Yandex, Baidu, Seznam and Mojeek are
+  checked by DNS alone, and a Google, Bing or Apple address outside its list
+  still goes to DNS. A list is
   only as trustworthy as its vendor's publishing: Kiln believes it, within the
   limits in [Published IP ranges](#published-ip-ranges).
 - **Not a way to block a crawler.** No value is 0. To refuse an address or range,

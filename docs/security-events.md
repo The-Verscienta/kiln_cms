@@ -173,7 +173,13 @@ role granted, raised or removed (`role_granted`, `role_revoked` and
 platform admin was viewing), and `api_key_reuse_detected` and
 `api_key_rate_limited` for a key whose owner has no single site (the default
 site's). See "Which site's log" below.
-No instance event raises a [security alert](security-alerts.md).
+
+Only one instance event raises a [security alert](security-alerts.md):
+`backup_destination_host_key_mismatch`, as the platform alert
+`backup_host_key_changed`. A platform notice is not an alert: the platform
+notices sent for `platform_alerts_changed` (when it turns a kind off) and
+`all_sessions_revoked_everywhere` are written by the act itself, beside its
+event ([Platform notices](security-alerts.md#platform-notices)).
 
 ## What is recorded
 

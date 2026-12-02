@@ -70,9 +70,10 @@ See [`advanced-analytics-plan.md`](./advanced-analytics-plan.md).
 a site's IP block list ([ip-blocking.md](ip-blocking.md), #2242). It is tagged by
 `surface`: `http`, `live`, `gql`, `collab` or `bridge`. The address is deliberately
 not a tag, a metadata field or a log line, so the counter says that blocking is
-happening and where, not who. It counts every refusal; the security log's
-`ip_block_refused` events and the `blocked_ip` alert are sampled from them (one
-per client network per site per 15 minutes; see
+happening and where, not who. It counts every refusal, by an admin's rule or a
+temporary one the scanner guard added; the security log's `ip_block_refused`
+events are sampled from them (one per client network per site per 15 minutes),
+and only the ones by an admin's rule raise the `blocked_ip` alert (#2810; see
 [Security alerts](security-alerts.md#blocked-addresses-raise-one-alert-per-window)). The underlying telemetry event is
 `[:kiln_cms, :ip_block, :refused]` (measurement `count`, metadata `surface`).
 
