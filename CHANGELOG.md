@@ -443,6 +443,112 @@ What's new, with examples and migration steps: [docs/whats-new/v1.14.md](docs/wh
   At most one probe per node every 30 seconds, carrying only the secret and a fixed junk token; never for forms or a plugin's provider. `outage_probe: false` turns it off. No migration; rolling the pin back is safe.
   ([#3533](https://github.com/The-Verscienta/kiln_cms/pull/3533) · [long form](docs/changelog/v1.14.0.md#challenge-outage-probe))
 
+## [1.13.2] - 2026-12-02
+
+Long form: [docs/changelog/v1.13.2.md](docs/changelog/v1.13.2.md) —
+the 1.13.2 entries as they were written when each change merged.
+Every summary line below that was shortened links to its own entry there.
+
+What's new in the 1.13 line, with examples and migration steps: [docs/whats-new/v1.13.md](docs/whats-new/v1.13.md).
+
+A security release: five advisories fixed in 1.14.0 too. The known issues below are carried over from 1.13.1.
+
+### Upgrade notes
+
+- **Multi-site installs without `KILN_CONSOLE_HOST`: set it before upgrading if platform admins grant roles, create API keys, invite people, or change mail, billing, backup destinations, schedules or organizations; until it is set, those actions are refused (GHSA-gv49-8r5g-25rp).**
+  Single-site installs, and installs with `KILN_CONSOLE_HOST` set, are unaffected. No migration; rolling the pin back is safe.
+  ([long form](docs/changelog/v1.13.2.md#console-origin-power-upgrade))
+- **A database restore with `scripts/restore.sh db` now ends every session, sign-in link, API key and invitation stored in the restored database, so expect everyone to sign in again and reissue API keys (GHSA-pqfq-cxvh-5563).**
+  Passwords, passkeys and roles still come back as they were in the backup; review accounts after a restore. No migration.
+  ([long form](docs/changelog/v1.13.2.md#restore-ends-stored-access-upgrade))
+
+### Breaking
+
+- **On a multi-site install without `KILN_CONSOLE_HOST`, platform-admin power allows only writes that reduce power, and no reads of other accounts' personal data (GHSA-gv49-8r5g-25rp).**
+  Role grants, API keys, invitations, mail, billing, backup destination and schedule changes and organization edits are refused until it is set; platform pages say so. See ADR 0093.
+  ([long form](docs/changelog/v1.13.2.md#console-origin-power))
+
+### Known issues
+
+- **A document published again within seconds of its last publish can keep serving the earlier version.** Affects any site: a second publish or edit that lands while the first fire job is still running is dropped as a duplicate, so delivery, search and embeddings keep the older text. Until it is fixed, publish the document once more after a minute, or run `mix kiln.refire_all`.
+  ([#3360](https://github.com/The-Verscienta/kiln_cms/issues/3360))
+
+- **A duplicated text block saves empty, though the editor still shows its text.** Affects editors who duplicate a rich-text block and then type anywhere before saving. Until it is fixed, add a new text block and paste the text instead of duplicating, or re-check the copy after saving.
+  Fixed in 1.14.0. ([#2778](https://github.com/The-Verscienta/kiln_cms/issues/2778))
+
+- **In the Presentation console, an unsaved edit to a block is lost when you open another block and come back.** Affects anyone editing in the Presentation console; the next keystroke writes the saved text back over the edit. Save each block before opening the next one.
+  ([#3376](https://github.com/The-Verscienta/kiln_cms/issues/3376))
+
+- **Unsaved edits in a related-record card are lost when you trash the page or use Publish changes or the Publish confirm.** Affects reference fields with "Let editors edit the related record here"; only Save and workflow steps save the cards first. Save the cards (or press Save) before trashing or publishing.
+  ([#3256](https://github.com/The-Verscienta/kiln_cms/issues/3256))
+
+- **Video, audio and file blocks in a newsletter email link nowhere.** Affects every newsletter campaign with such blocks: the email carries relative `/media/...` links. Until it is fixed, link the file's full URL in a text block instead.
+  ([#3290](https://github.com/The-Verscienta/kiln_cms/issues/3290))
+
+- **Restoring a version saved before a custom field was renamed leaves that field empty.** Affects version restore and release rollback after a field rename; the old key is dropped with a log warning. Copy the value from the version compare before restoring and re-enter it afterwards.
+  ([#3371](https://github.com/The-Verscienta/kiln_cms/issues/3371))
+
+- **A site whose custom domain was saved with capital letters is unreachable on that domain.** Affects site admins on multi-site installs; requests fall back to the default site, or are refused under strict host matching, with no error at save. Enter the custom domain in lower case.
+  ([#3281](https://github.com/The-Verscienta/kiln_cms/issues/3281))
+
+- **After a site's slug or custom domain changes, published pages keep linking to the old host.** Affects bylines and other absolute URLs in fired artifacts until each document is published again. Run `mix kiln.refire_all` after the change.
+  ([#3282](https://github.com/The-Verscienta/kiln_cms/issues/3282))
+
+- **A page slugged `developers`, `sitemap.xml`, `llms.txt`, `ready` or a few other built-in names saves, but its address shows the built-in page.** Affects editors choosing those slugs; nothing warns. Pick another slug or path alias.
+  Fixed in 1.14.0. ([#2898](https://github.com/The-Verscienta/kiln_cms/issues/2898))
+
+- **A site storage profile on a region ExAws doesn't know (Backblaze B2 `us-west-004`, Wasabi `us-central-1`) fails on every upload and read; keep such sites on the instance's storage until the fix.**
+  ([#3085](https://github.com/The-Verscienta/kiln_cms/issues/3085) · [long form](docs/changelog/v1.13.0.md#site-storage-unknown-region))
+
+- **A page opened at its path alias shows no reference byline and leaves inherited (`:fallback`) fields blank, though the same page at its slug shows both; link to the slug where that matters.**
+  ([#3193](https://github.com/The-Verscienta/kiln_cms/issues/3193) · [long form](docs/changelog/v1.13.0.md#alias-page-bylines-fallback))
+
+- **A release preview shows a fragment's currently published body, not the version the same release will publish; open the target's own entry in the preview to review it.**
+  ([#3289](https://github.com/The-Verscienta/kiln_cms/issues/3289) · [long form](docs/changelog/v1.13.0.md#release-preview-fragments))
+
+- **With many Hex plugins and a hex.pm that stays slow, the same plugins at the end of the list read Unknown on every plugin check; check those on hex.pm by hand.**
+  ([#3165](https://github.com/The-Verscienta/kiln_cms/issues/3165) · [long form](docs/changelog/v1.13.0.md#plugin-health-tail-packages-unknown))
+
+- **An image in the middle of a line of Markdown disappears, alt text included, with no error.** Affects Markdown to Blocks, `body_markdown` writes and imports that go through it. Put each image on its own line.
+  Fixed in 1.14.0. ([#2771](https://github.com/The-Verscienta/kiln_cms/issues/2771))
+
+- **After `mix kiln.import.content`, body images still load from the old site.** Affects envelope imports with a media manifest: those images are never copied, and media usage doesn't track them. Keep the old site's media online, or re-upload and re-insert those images.
+  ([#3326](https://github.com/The-Verscienta/kiln_cms/issues/3326))
+
+- **A form field named `slug` stores the form's own slug instead of the visitor's answer.** Affects any form with a field whose machine name is `slug`. Rename the field (for example to `page_slug`).
+  ([#3273](https://github.com/The-Verscienta/kiln_cms/issues/3273))
+
+- **On a site with its own storage bucket, its logo and images don't show on form thank-you and error pages or on `/newsletter`.** Affects sites with a site storage profile: those pages' policy doesn't allow the bucket. No workaround short of serving those images from the instance's storage.
+  ([#3266](https://github.com/The-Verscienta/kiln_cms/issues/3266))
+
+- **A large video uploaded to a server with a slow upload link never finishes processing.** Affects instances on S3 where stripping and re-uploading the file takes over 10 minutes; every retry is killed the same way. Upload a smaller or pre-stripped file, or from a host with a faster uplink.
+  ([#3337](https://github.com/The-Verscienta/kiln_cms/issues/3337))
+
+- **`scripts/restore.sh` with a remote `RESTORE_DATABASE_URL` creates the database on the local default server, and the drill's closing `dropdb` hint points there too.** Affects operators restoring to another host. Create the target database on that server yourself first, and drop the drill database with a connection to the target server.
+  ([#3329](https://github.com/The-Verscienta/kiln_cms/issues/3329))
+
+- **An admin who publishes a draft from the content list, the bulk bar or a release isn't shown the editor's scheduled unpublish date.** Affects sites where editors may not publish; the page later comes down at that date. Open the draft in the editor to check "Scheduled unpublish at" before approving it.
+  Fixed in 1.14.0. ([#2892](https://github.com/The-Verscienta/kiln_cms/issues/2892))
+
+### Security
+
+- **Without `KILN_CONSOLE_HOST`, a site's injected head or footer code could act with a visiting platform admin's session on multi-site installs (GHSA-gv49-8r5g-25rp, high).**
+  Fixed by the Breaking change above.
+  ([long form](docs/changelog/v1.13.2.md#console-origin-power-security))
+
+- **Sessions, API keys and used reset links ended after a backup no longer work again after restoring it (GHSA-pqfq-cxvh-5563, high; partial).**
+  `restore.sh` ends stored access, and a token or link counts only while its stored record is live. Passwords, passkeys and roles are not yet covered.
+  ([long form](docs/changelog/v1.13.2.md#restore-ends-stored-access))
+
+- **A crafted XML document, from an XLIFF or WordPress import or an S3 endpoint's response, can no longer exhaust the node's atom table and stop it (GHSA-pm2f-338g-wf68, high).**
+  ([long form](docs/changelog/v1.13.2.md#xml-atom-budget))
+
+- **Sign-in alert mails escape the site name, so a default-site admin can't add links or images to mail sent to other accounts (GHSA-rwmj-grpp-7943, medium).**
+  ([long form](docs/changelog/v1.13.2.md#sign-in-alert-escape))
+
+- **Removing an account's last site membership lowers its account-wide role to viewer and ends a temporary role below admin, so it can't regain an editor role on the default site (GHSA-5j4p-6v5v-r967, medium).**
+  ([long form](docs/changelog/v1.13.2.md#last-membership-lowers-role))
+
 ## [1.13.1] - 2026-12-01
 
 Long form: [docs/changelog/v1.13.1.md](docs/changelog/v1.13.1.md) —
