@@ -30,7 +30,13 @@ of findings. Nothing it reports ever blocks a save; findings are advice.
 Checks cover meta title and description lengths, focus-keyphrase presence in
 the title, slug, opening paragraph and description, keyphrase density, content
 length, heading presence and level order, images missing alt text, the social
-image, and readability.
+image, and readability. The heading checks judge the outline the page renders:
+the page title is its H1, so a first heading at H3 or deeper, or an H1 in the
+body, is a warning, and the titles of gallery, accordion, FAQ, how-to and
+newsletter signup blocks count as H2s. The alt-text check includes each gallery
+image and skips an image marked decorative in the media library, as the
+publish gate does. The details are in
+[Accessibility checks](advisories.md#accessibility-checks-495).
 
 Two honest limitations:
 
@@ -43,7 +49,7 @@ Two honest limitations:
 - **Checks with nothing to judge stay neutral.** A brand-new empty draft shows
   no findings rather than a wall of red.
 
-Implementation: `KilnCMS.Seo.Analyzer` (pure) over `KilnCMS.Seo.BodyStats` (the
+Implementation: `KilnCMS.Seo.Analyzer` (pure) over `Kiln.Advisory.Walk` (the
 body walk). Findings carry codes and numbers, never prose — messages live in
 `KilnCMSWeb.SeoComponents.finding_message/2`, so they translate.
 

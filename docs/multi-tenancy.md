@@ -103,7 +103,8 @@ include the org id, and search results are filtered to the request's org.
 **Deployment-wide** (no `org_id`): user accounts and their sign-in methods
 (passwords, passkeys, SSO identities, tokens), API keys, outbound mail
 settings (sender and DKIM key — one per deployment), billing settings, the
-mail suppression list, and federation replay protection.
+instance mail suppression list (a site on its own relay also keeps a
+suppression list of its own, per org), and federation replay protection.
 
 So one person has **one account** across sites and belongs to orgs through
 `KilnCMS.Accounts.OrgMembership`, which carries their tier (`:admin` /
@@ -114,6 +115,14 @@ account's global role there would let a scoped editor escape by switching
 hosts. A platform admin (`User.role == :admin`) is the exception and keeps
 admin everywhere. Details: [granular-rbac.md](granular-rbac.md), "Per-org
 capability tiers".
+
+An account with **no membership at all** keeps its global role on the default
+org only, and has no tier on any other org. Removing someone from the only site
+they belonged to deletes their membership, so it leaves them in this state.
+The mention roster follows the same rule (#3047): on any org but the default
+one, such an account is not suggested by `@`, not resolved from an `@name`
+and not mailed by a mention. A platform admin with no membership stays
+mentionable on every org.
 
 A second factor follows the account too: an authenticator app or a passkey
 added once counts on every site. Whether one is **required** is per org

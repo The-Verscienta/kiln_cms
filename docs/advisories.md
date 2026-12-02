@@ -349,6 +349,14 @@ not in `body.headings`. Anchor numbering, the keyphrase check and the AI
 prompts read `headings`, and these titles have no anchor. A plugin check that
 asks about levels should read `outline`.
 
+A rich text block normally keeps its prose as Portable Text in `body`. One whose
+markup Portable Text cannot hold, or that has not been converted, keeps it in
+`legacy_html` and renders from there. When the block's `body` is empty, the walk
+reads every `h1`–`h6` from that HTML, in document order, against the block's own
+card, so a page whose headings all sit in such a block is not told it has none.
+A leftover `legacy_html` beside a filled `body` is ignored, as it is when the
+block renders. Paragraph and link checks still read only `body`.
+
 These findings apply whichever way the content is delivered. The fired `:web`
 HTML is a fragment with no title, and the site that places it in a page supplies
 the `<h1>`. Headings that a plugin block's own HTML renders are not seen.

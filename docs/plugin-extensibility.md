@@ -210,7 +210,13 @@ What the core does with it:
 
 - **Placement.** Mounted before the content-delivery catch-alls, like
   `public_routes/0`, so a plugin path wins over a content slug of the same
-  name. It cannot sit under `/editor`, `/api`, `/gql` or `/mcp`, or under any
+  name. The first segment of every plug and public route is therefore
+  reserved (#2898): a page slug, the first segment of a path alias, or a
+  dynamic content type's segment equal to it is refused with the
+  reserved-slug error. Records saved before the plugin was installed are
+  not changed, and still shadowed; after installing a plugin, run
+  `mix kiln.reserved_paths` (in a release,
+  `bin/kiln_cms eval 'KilnCMS.Release.reserved_paths()'`) to list them. It cannot sit under `/editor`, `/api`, `/gql` or `/mcp`, or under any
   other first segment a core route already owns. The first segment must be
   static (`/hooks/:id` is fine, `/:thing/x` is not).
 - **No session, no CSRF, no `accepts`.** The caller is a machine. There is no

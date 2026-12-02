@@ -597,10 +597,12 @@ log names it), import at once:
 bin/backup rescan
 ```
 
-You see `Rescanned this host's backup directory: 0 deferred, 0 failed, 1 imported, 0 pending, 0 skipped`.
+You see `Rescanned this host's backup directory: 0 deferred, 0 failed, 1 imported, 0 pending, 0 reevaluated, 0 skipped`.
 It clears the importer's backoff for every stamp first, so a stamp that
 failed before is tried again now. A stamp that still fails exits `1` with
-the code `import_failed`; the server log says why.
+the code `import_failed`; the server log says why. `reevaluated` counts
+backups History recorded as Interrupted that turned out to have finished
+([If the run finished after all](backups.md#if-the-run-finished-after-all)).
 
 `rescan` covers this host's backup directory only (`"scope": "local"` in its
 JSON). It doesn't look at off-site destinations.
@@ -917,7 +919,7 @@ backup directory, the command exits `1`:
 | Key | Value |
 |---|---|
 | `scope` | `"local"`: this host's backup directory. |
-| `summary` | The importer's counts: `imported`, `pending` (not settled yet), `skipped`, `failed` and `deferred` (waiting out a backoff). `null` when the rescan couldn't run. |
+| `summary` | The importer's counts: `imported`, `pending` (not settled yet), `skipped`, `failed`, `deferred` (waiting out a backoff) and `reevaluated` (Interrupted rows rewritten because their backup finished after all). `null` when the rescan couldn't run. |
 
 ## What can go wrong
 

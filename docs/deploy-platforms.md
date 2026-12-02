@@ -81,8 +81,9 @@ this is the recipe for building one. Once someone publishes it, a
 Deploy on Railway button for it can go in the README.
 
 1. **Database.** Add Railway's pgvector template. It runs Postgres 18 and
-   creates the `vector` extension for you. Kiln's CI tests Postgres 17, so
-   Postgres 18 is not yet verified. The plain Railway Postgres template has
+   creates the `vector` extension for you. Kiln's CI tests Postgres 16 and
+   the compose files run 17, so Postgres 18 is not yet verified; the image's
+   `pg_dump` 18 can back it up ([Backups](#backups)). The plain Railway Postgres template has
    no pgvector and will fail the first migration.
 2. **App service.** Add a service from the Docker image
    `ghcr.io/the-verscienta/kiln_cms:1.13.0` with these variables:

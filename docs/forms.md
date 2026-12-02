@@ -87,20 +87,20 @@ Things to know:
 - **Unknown future types.** The set of types grows additively. A client that
   renders the schema should fall back to a plain text input for a `type` it
   does not know.
-- **Upgrade: do not use the new types until every node runs this release.**
-  A node on the previous release cannot load a form field whose type it does
-  not know, so the public form fails to load there. Rolling back to the
-  previous release likewise breaks every form that uses a new type (remove
-  those fields first). Existing forms are unaffected: the new columns are
-  nullable and nothing is backfilled.
-- **From this release on, a type a newer release adds is skipped, not
+- **Upgrading to v1.9.0: do not use the types it added until every node
+  runs it.** A node on v1.8 cannot load a form field whose type it does
+  not know, so the public form fails to load there. Rolling back to v1.8
+  likewise breaks every form that uses a new type (remove those fields
+  first). Existing forms are unaffected: the new columns are nullable and
+  nothing is backfilled.
+- **From v1.14.0 on, a type a newer release adds is skipped, not
   fatal.** `field_type` is now a `KilnCMS.Types.KnownAtom` (#2262), so a
-  field whose type this release doesn't know is left out of the public form,
+  field whose type the running release doesn't know is left out of the public form,
   the schema, submissions, the autoresponder's tokens and the builder (its
   machine name stays taken), and the CSV export lists its stored answers
   under a `(renamed or removed)` column. The rest of the form keeps
   working. That covers a node running beside a newer one, or after a
-  rollback to this release. Releases before this one still fail to load such
+  rollback to v1.14.0 or later. Releases before v1.14.0 still fail to load such
   a form, which is why the next new type ships at least one release later
   ([New values in an atom column](releasing.md#new-values-in-an-atom-column)).
 
@@ -630,10 +630,10 @@ listed under `discarded`. See
 
 ### Before you upgrade or roll back
 
-The release adds one nullable column, `form_fields.condition`, and nothing
+v1.14.0 adds one nullable column, `form_fields.condition`, and nothing
 is backfilled: every existing form works as before.
 
-- **Add conditions only once every node runs this release.** An older node
+- **Add conditions only once every node runs v1.14.0.** An older node
   ignores conditions: it shows every field and requires each field marked
   **Required**. During a rolling deploy, a page drawn by a new node can be
   submitted to an old one, which refuses the submission because a required
@@ -1417,7 +1417,7 @@ submission as it is stored. That also means:
 
 A job usually runs within seconds of the submit, so these matter mostly when
 mail is retrying after a failed delivery (up to five attempts over about 81
-minutes). Jobs queued by the release before this one carry the submitted data
+minutes). Jobs queued by v1.10 or earlier carry the submitted data
 themselves and are delivered from it; that data is dropped from the job's row
 once it finishes. See [Job args retention](data-flows.md#job-args-retention).
 
@@ -1457,7 +1457,7 @@ it is passed over, and so is an optional one left blank: on a form with an
 optional personal address and, shown only to business customers, a work
 address, the confirmation goes to the personal address when it was given and
 to the work address otherwise. Before
-this release only the form's first email field counted, so a blank first
+v1.14.0 only the form's first email field counted, so a blank first
 email field meant no confirmation even when a later one was filled in. A
 `[field:<name>]` token for a field its condition hid expands to nothing,
 like a field left blank. On a form with a condition the **Confirmations** tab

@@ -1611,6 +1611,16 @@ other sessions stay connected. The browser's own **Sign out** leaves that
 browser's other open tabs as they are until they next load a page or
 reconnect, which finds the session gone and goes to sign-in.
 
+**Right after upgrading to 1.14.** A content editor page opened before the
+upgrade holds a collaborative-editing token that names no session (#2490). It
+is still accepted for this release, with the old per-account behavior: a
+one-session sign-out does not close that room, only a per-account sign-out
+or the page's next reconnect does. The server logs "Collab socket connect
+with a legacy collab token (no session)" at `info` for each such connect.
+The tokens last 24 hours, so none is left a day after the last node on the
+previous release stops. The next release is planned to refuse them, so
+upgrade through 1.14 rather than past it.
+
 The pages say so where you click. Under **Active sessions**, when another
 session is listed: "Signing other sessions out, one at a time or all at once,
 also closes the collaborative-editing rooms open on those devices." On an
@@ -1773,12 +1783,14 @@ What it does **not** end:
 The site's security log records **Everyone signed out**
 (`all_sessions_revoked`) with the number of sessions and whether you kept your
 own. If the log entry cannot be written, nothing is signed out and the page says
-"Nobody was signed out. Try again."
+"Nobody was signed out: this site's security log could not record it. Try
+again." Any other failure says "Nobody was signed out. Try again."
 
 On a large site the sign-out can take a while: it waits for any session that is
 being used at that moment rather than failing. If it runs for more than two
-minutes it is undone, nobody is signed out, and the page shows an error. Try
-again at a quieter moment.
+minutes it is undone, nobody is signed out, and the page says "Nobody was
+signed out: it took too long and was undone. Try again." Try again at a
+quieter moment.
 
 ### From code
 

@@ -154,9 +154,9 @@ queues: [firing: 5, search: 5, mail: 3, newsletter: 3, billing: 3, media: 3, web
 | ------------ | ----------------------------------------------------- |
 | `firing`     | `FireWorker`, `RefireWorker`                           |
 | `search`     | `EmbeddingWorker`, `BlockEmbeddingWorker`, `MeilisearchWorker` |
-| `mail`       | `WorkflowMailWorker`                                   |
+| `mail`       | `WorkflowMailWorker`, `Backups.ReportWorker` and `Backups.ReportMailWorker` (backup reports) |
 | `media`      | `VariantWorker`                                        |
-| `webhooks`   | `DeliveryWorker`                                       |
+| `webhooks`   | `DeliveryWorker`, `Backups.PingWorker` (a backup schedule's ping URL) |
 | `newsletter` | `SendWorker`, `MailWorker` (newsletter fan-out)        |
 | `billing`    | `WebhookWorker` (inbound payment webhooks)             |
 | `link_check` | `Links.CheckWorker` (outbound link checking, paced per domain) |

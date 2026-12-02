@@ -1382,6 +1382,12 @@ never public is never named, not even by id. `affected` (on the webhook, the
 documents that re-fire with this one) is always empty here, because that list
 is not filtered by audience.
 
+This check fails closed. When Kiln cannot read or record whether a document
+was public as it sends the event (a database connection lost mid-publish,
+say), the event is left out of every stream, and the server logs
+`Feed event <id> hidden from streams: <reason>`. The console's own live views
+on that node still get it (#2938).
+
 **Ids and resume.** Every `id:` is a signed `/api/sync` delta cursor, scoped
 to the site, the stream's `type` and the `json` surface, starting 10 seconds
 (the sync API's commit lag) before the event. So the id a client holds

@@ -701,6 +701,17 @@ API key, which that socket never accepted: use `POST /gql` with a key. An
 `authorization` connect param is read under the scheme in any case, so
 `bearer <garbage>` and a bare `Bearer` are refused the same way (#2632).
 Connect with no `token` or `authorization` param to read as the public.
+A socket that did connect with a token lives no longer than that token: it is
+closed when the token is signed out, and within about 30 seconds of the token
+expiring or being revoked, and a document sent on it after that is answered
+with `extensions.code: "unauthenticated"`. Sign in again and reconnect
+([Connecting with a token](headless-graphql-api.md#connecting-with-a-token)).
+
+The visual-editing bridge socket `/ws/bridge` refuses an `api_key` that does
+not authenticate in the same way (#2870): a `kiln_` key that is unknown,
+revoked or expired always, any other value unless the escape hatch below is
+set. A front end holding a dead key loses live updates on published documents
+too ([the bridge protocol](visual-editing-bridge.md#the-protocol-for-other-clients)).
 
 A `403` with `code` (or `extensions.code`) `second_factor_required` is a
 different answer: the token is valid, but the site now requires its account to
@@ -709,7 +720,8 @@ set up two-step sign-in. See
 
 An operator who needs time to fix a client can set
 `KILN_API_REJECT_INVALID_BEARER=false` to restore the anonymous fallback, over
-HTTP and on `/ws/gql` alike. That escape hatch is kept for one more release
+HTTP, on `/ws/gql` and, for a value that is not a `kiln_` key, on
+`/ws/bridge`. That escape hatch is kept for one more release
 and then removed, once the stale-token count it watches is zero
 ([ADR 0017](decisions/0017-an-unverifiable-bearer-flips-on-a-minor-with-a-breaking-note-and-is-counted-first.md),
 [ADR 0012](decisions/0012-headless-services-get-a-draft-write-api-key-scope-not-oidc-pass-through.md)).

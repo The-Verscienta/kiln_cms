@@ -323,7 +323,7 @@ for each, on each node), so a scanner flood cannot crowd out an alert about an
 admin's rule. Which kind a rule is was recorded when it was created and
 cannot be changed. Where an admin's rule and an automatic one both contain an
 address, the admin's rule matches and alerts. Automatic rules created before
-the upgrade to this release, or by a node still on the previous release
+the upgrade to v1.14.0, or by a node still on an earlier release
 during a rolling deploy, count as an admin's and keep alerting until they
 expire (see
 [Running more than one server](security-alerts.md#running-more-than-one-server)).
