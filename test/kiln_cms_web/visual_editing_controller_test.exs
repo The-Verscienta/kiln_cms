@@ -356,6 +356,7 @@ defmodule KilnCMSWeb.VisualEditingControllerTest do
   end
 
   describe "tenant scoping (#336)" do
+    @tag :console_host_declared
     test "the read is scoped to the request host's org", %{conn: conn} do
       org =
         Ash.Seed.seed!(KilnCMS.Accounts.Organization, %{

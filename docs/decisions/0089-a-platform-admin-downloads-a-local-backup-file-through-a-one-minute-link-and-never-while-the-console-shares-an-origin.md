@@ -17,7 +17,7 @@
   (History is rows; the files are the truth). The guide is
   [Download the files of a backup](../backups.md#download-the-files-of-a-backup).
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md),
-  under Added ([long form](../changelog/unreleased.md#backup-download)).
+  under Added ([long form](../changelog/v1.14.0.md#backup-download)).
 
 ## The problem
 
@@ -116,9 +116,13 @@ which on a shared origin include the tenant site, so the admin taps the key
 for the script. A refusal is deterministic and testable, and matches residual
 16's existing verdict, "closed by configuration".
 
-**This closes the direct download path only.** Other console actions a
-same-origin script could take with a platform admin's session have no origin
-refusal; `KILN_CONSOLE_HOST` remains the answer to residual 16.
+**This closed the direct download path only.** Since
+[ADR 0093](0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md)
+the same refusal covers every platform-admin write but a short list of
+power-reducing ones (canceling a backup, deleting or reordering a
+destination among them), and platform-admin reads of personal data; backup
+schedules are refused with the rest. `KILN_CONSOLE_HOST` remains the answer
+to residual 16.
 
 ### Multi-node
 
@@ -164,9 +168,9 @@ can't fire.
 
 ## When to revisit
 
-- **Destination changes and backups get the same origin refusal.** Then the
-  shared-origin paragraph above can say the whole dump path is closed, not
-  only the direct one.
+- **Destination changes and backups get the same origin refusal.** Done
+  (and generalized to every platform-admin write, ADR 0093): the dump path
+  is closed, not only the direct one.
 - **Rescan lands (#2225)** with a `:found` origin: decide whether its rows'
   files are served, and add it to `served_origin?/1` only then.
 - **Restore (#2226)** or an upload: they need their own decision; nothing

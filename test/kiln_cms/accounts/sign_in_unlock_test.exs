@@ -327,6 +327,17 @@ defmodule KilnCMS.Accounts.SignInUnlockTest do
       assert reason(redeem(token)) == :used
     end
 
+    test "a link whose stored row is gone is refused as used, and nothing is spent" do
+      # The store vouches for a token only while it holds its row
+      # (`KilnCMS.Accounts.Token.Revoked`), so `Jwt.verify/2` refuses it first.
+      {_user, address, token} = paused_with_link()
+      {:ok, %{"jti" => jti}} = AshAuthentication.Jwt.peek(token)
+      %{num_rows: 1} = KilnCMS.Repo.query!("DELETE FROM tokens WHERE jti = $1", [jti])
+
+      assert reason(redeem(token)) == :used
+      assert AccountThrottle.sign_in_paused?(address)
+    end
+
     test "two simultaneous redeems: exactly one succeeds" do
       {_user, _address, token} = paused_with_link()
       parent = self()

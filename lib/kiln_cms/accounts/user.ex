@@ -370,8 +370,16 @@ defmodule KilnCMS.Accounts.User do
 
       # The shape validation inspects the whole map — no atomic expression.
       require_atomic? false
-      validate KilnCMS.Accounts.Validations.FieldGrantsShape
-      validate {KilnCMS.Accounts.Validations.FieldGrantsShape, attribute: :field_read_grants}
+
+      # Only on a write that changes the map: the mistake it catches lands on
+      # the write that makes it, and a value an earlier release stored must
+      # not refuse an unrelated change, such as the role a last membership's
+      # removal lowers (`Changes.RevokeLegacyTier`). Skipping it writes no new
+      # value: an unchanged map is the one already stored.
+      validate KilnCMS.Accounts.Validations.FieldGrantsShape, where: [changing(:field_grants)]
+
+      validate {KilnCMS.Accounts.Validations.FieldGrantsShape, attribute: :field_read_grants},
+        where: [changing(:field_read_grants)]
 
       # A temporary admin must not be able to make itself a permanent one — the
       # bound on a grant is otherwise whatever the grantee decides. See the module.
@@ -420,6 +428,23 @@ defmodule KilnCMS.Accounts.User do
       change {KilnCMS.Accounts.Changes.EvictSessions, reason: :role_grant_changed}
 
       # Audit log (#2241), in the transaction: an elevation granted or revoked.
+      change KilnCMS.Security.Changes.RecordElevation
+    end
+
+    # Ending a grant early, on its own (ADR 0093): `:grant_temporary_role` with
+    # both fields blank does the same, but only this one is on
+    # `KilnCMS.Accounts.ConsoleOrigin.power_reducing/0`, so an operator can
+    # still take a grant away while the console shares an origin. It can only
+    # clear, never confer, which is what keeps it on that list. The same
+    # validations, eviction and audit event (`:role_revoked`) as the clear.
+    update :revoke_temporary_role do
+      description "End a time-boxed elevation early."
+      accept []
+      require_atomic? false
+      validate KilnCMS.Accounts.Validations.StandingAdminOnly
+      change set_attribute(:granted_role, nil)
+      change set_attribute(:granted_role_expires_at, nil)
+      change {KilnCMS.Accounts.Changes.EvictSessions, reason: :role_grant_changed}
       change KilnCMS.Security.Changes.RecordElevation
     end
 
@@ -1618,7 +1643,12 @@ defmodule KilnCMS.Accounts.User do
     # `Validations.StandingAdminOnly`, because a *temporary* admin passes this.
     # `:expire_role_grant` is reached by the sweep through the AshOban bypass at
     # the top, and by an admin through the `PlatformAdmin` bypass.
-    policy action([:manage_access, :grant_temporary_role, :send_password_reset]) do
+    policy action([
+             :manage_access,
+             :grant_temporary_role,
+             :revoke_temporary_role,
+             :send_password_reset
+           ]) do
       authorize_if KilnCMS.Accounts.Checks.PlatformAdmin
     end
 
@@ -1675,7 +1705,8 @@ defmodule KilnCMS.Accounts.User do
           :take_over_by_magic_link,
           :take_over_by_sso,
           :manage_access,
-          :grant_temporary_role
+          :grant_temporary_role,
+          :revoke_temporary_role
         ])
       ]
   end

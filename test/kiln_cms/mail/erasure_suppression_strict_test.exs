@@ -12,6 +12,9 @@ defmodule KilnCMS.Mail.ErasureSuppressionStrictTest do
   use KilnCMS.DataCase, async: true
 
   @moduletag :strict_tenancy
+  # Erasing an account is a platform-admin write, refused while the console
+  # shares an origin with the sites (GHSA-gv49-8r5g-25rp).
+  @moduletag :console_host_declared
 
   import KilnCMS.OrgFixtures, only: [org: 1]
 

@@ -175,6 +175,7 @@ defmodule KilnCMS.Mail.AccountMailErasureTest do
       assert_named(person, fn -> Senders.SendSignInUnlock.deliver(person, "tok", site) end)
     end
 
+    @tag :console_host_declared
     test "a password reset, the self-service one and the admin's" do
       person = user()
       assert_named(person, fn -> Senders.SendPasswordResetEmail.send(person, "tok", []) end)
@@ -208,6 +209,7 @@ defmodule KilnCMS.Mail.AccountMailErasureTest do
       assert_named(person, fn -> Senders.SendRegistrationNotice.deliver(address(person)) end)
     end
 
+    @tag :console_host_declared
     test "the registration notice sends nothing once no account holds the address" do
       person = user()
       old_address = address(person)

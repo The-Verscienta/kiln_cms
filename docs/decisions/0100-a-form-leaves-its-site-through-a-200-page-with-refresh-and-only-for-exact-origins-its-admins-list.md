@@ -8,9 +8,9 @@
   `KilnCMS.CMS.Changes.NormalizeFormRedirect`, `KilnCMSWeb.FormController`,
   `KilnCMSWeb.FormHTML.continue/1`.
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md),
-  under Added ([long form](../changelog/unreleased.md#form-redirects)) and
+  under Added ([long form](../changelog/v1.14.0.md#form-redirects)) and
   Upgrade notes
-  ([long form](../changelog/unreleased.md#form-redirects-upgrade)).
+  ([long form](../changelog/v1.14.0.md#form-redirects-upgrade)).
 
 ## The problem
 

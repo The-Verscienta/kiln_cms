@@ -187,9 +187,12 @@ defmodule KilnCMSWeb.BackupLive do
   sent. A page with no session jti mints nothing.
 
   While the console shares an origin with several organizations' sites
-  (`Backups.download_refusal/0`), one note replaces every Download control. A
-  row pinned to another server's backup directory says so instead of
-  offering files.
+  (`Backups.download_refusal/0`), one note replaces every Download control,
+  and says that Back up now, Resume and Re-send are off too: each click asks
+  `Backups.console_origin_refusal/1` again and is refused with a flash, and
+  the request itself refuses as well (threat model, residual 16). Cancel is
+  never refused. A row pinned to another server's backup directory says so
+  instead of offering files.
 
   ## Restore is not here
 
@@ -227,6 +230,8 @@ defmodule KilnCMSWeb.BackupLive do
     only: [
       tabs: 1,
       component_label: 1,
+      console_origin_flash: 0,
+      console_origin_note: 1,
       download_menu: 1,
       freshness_lines: 1,
       held_deleted_warning: 1,
@@ -379,7 +384,7 @@ defmodule KilnCMSWeb.BackupLive do
   @impl true
   def handle_event("backup_now", _params, socket) do
     if KilnCMSWeb.LiveUserAuth.platform_admin?(socket) do
-      start_backup(socket)
+      if_origin_allowed(socket, &start_backup/1)
     else
       deny(socket)
     end
@@ -404,7 +409,7 @@ defmodule KilnCMSWeb.BackupLive do
   # nothing.
   def handle_event("resume_run", %{"id" => id}, socket) when is_binary(id) do
     if KilnCMSWeb.LiveUserAuth.platform_admin?(socket) do
-      resume_backup(socket, id)
+      if_origin_allowed(socket, &resume_backup(&1, id))
     else
       deny(socket)
     end
@@ -442,7 +447,7 @@ defmodule KilnCMSWeb.BackupLive do
   # `Backups.resend_offsite/2`'s policy and checks decide.
   def handle_event("resend_run", %{"id" => id}, socket) when is_binary(id) do
     if KilnCMSWeb.LiveUserAuth.platform_admin?(socket) do
-      resend_backup(socket, id)
+      if_origin_allowed(socket, &resend_backup(&1, id))
     else
       deny(socket)
     end
@@ -489,6 +494,22 @@ defmodule KilnCMSWeb.BackupLive do
   end
 
   def handle_event("download", _params, socket), do: {:noreply, socket}
+
+  # Back up now, Resume and Re-send send a dump of every organization to the
+  # destinations, so a site's injected code must not be able to ask for one
+  # (threat model, residual 16): asked again at each click, as the request
+  # itself asks again server-side (`Backups.console_origin_refusal/1`).
+  # Cancel is not gated: it only stops a backup.
+  defp if_origin_allowed(socket, fun) do
+    case Backups.console_origin_refusal(socket.assigns.current_user) do
+      nil ->
+        fun.(socket)
+
+      reason ->
+        {:noreply,
+         socket |> assign(:downloads, reason) |> put_flash(:error, console_origin_flash())}
+    end
+  end
 
   defp download(socket, id, file) do
     user = socket.assigns.current_user
@@ -778,6 +799,7 @@ defmodule KilnCMSWeb.BackupLive do
 
   def resend_message(:disabled), do: unavailable_message(:disabled)
 
+  def resend_message(:console_shares_origin), do: console_origin_flash()
   def resend_message(_reason), do: gettext("That backup can't be re-sent.")
 
   defp cancel_resend(socket, id) do
@@ -950,7 +972,13 @@ defmodule KilnCMSWeb.BackupLive do
     do: gettext("That backup can't be resumed: the files it had written are gone.")
 
   defp resume_message(reason)
-       when reason in [:disabled, :no_database_url, :no_pg_dump, :no_pg_restore],
+       when reason in [
+              :disabled,
+              :no_database_url,
+              :no_pg_dump,
+              :no_pg_restore,
+              :console_shares_origin
+            ],
        do: unavailable_message(reason)
 
   defp resume_message(_reason), do: gettext("That backup can't be resumed.")
@@ -1820,25 +1848,11 @@ defmodule KilnCMSWeb.BackupLive do
         >
         </div>
 
-        <p
+        <.console_origin_note
           :if={@downloads == :console_shares_origin}
           id="backup-download-refused"
-          class="rounded-lg border border-warning/30 bg-warning/10 p-3 text-sm text-warning-ink"
-        >
-          {gettext(
-            "Downloads are off: the console shares its address with your organizations' sites (KILN_CONSOLE_HOST is unset and there is more than one organization), so a site's injected code could take a download. Set KILN_CONSOLE_HOST, or copy the files from the server."
-          )}
-          <a
-            href={docs_url("code-injection.md")}
-            target="_blank"
-            rel="noopener"
-            class="link ml-1 inline-flex items-center gap-1"
-          >
-            {gettext("Learn more")}
-            <.icon name="hero-arrow-top-right-on-square" class="size-3" />
-            <span class="sr-only">{gettext("(opens in a new tab)")}</span>
-          </a>
-        </p>
+          page={:backups}
+        />
 
         <.holds_unread :if={@holds_unread?} />
         <.holds_strip holding={@holding} />

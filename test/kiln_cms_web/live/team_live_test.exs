@@ -340,6 +340,7 @@ defmodule KilnCMSWeb.TeamLiveTest do
                []
     end
 
+    @tag :console_host_declared
     test "another site's invitation id does nothing", %{conn: conn} do
       admin = authed_user(:admin)
       other = KilnCMS.OrgFixtures.org("other-site")

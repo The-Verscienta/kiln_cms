@@ -410,6 +410,7 @@ defmodule KilnCMS.Accounts.Changes.CheckBreachedPasswordTest do
       refute_received {:hibp_request, _, _}
     end
 
+    @tag :console_host_declared
     test "an existing admin of a accepting an invitation to a :warn site is held to a's :block",
          %{a: a, b: b} do
       save_policy!(a, :block)

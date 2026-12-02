@@ -148,6 +148,14 @@ To read it:
    `GET /editor/instance-security-log/export.csv`, with the same columns, rate
    limit and row cap as a site's.
 
+**While the console shares an origin.** With `KILN_CONSOLE_HOST` unset and
+more than one organization (or while a server can't tell how many there are),
+every site's injected head and footer HTML runs on the console's origin, so
+the page shows no events and no filters, only a note saying so, and the CSV
+answers `403` `console_shares_origin`. Set `KILN_CONSOLE_HOST` to read it
+again ([code-injection.md](code-injection.md),
+[backups.md](backups.md#while-the-console-shares-an-origin)).
+
 If you are not a platform admin, the page sends you to the access-denied page
 and the CSV answers `403`. If your grant expires while the page is open, the
 next filter or **Load more** shows "Only platform administrators can view the

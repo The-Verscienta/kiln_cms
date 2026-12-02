@@ -243,7 +243,15 @@ defmodule KilnCMS.Accounts.Invitation do
       authorize_if always()
     end
 
-    policy always() do
+    # Reads: nobody's, except, while the console shares an origin, a platform
+    # admin's of the request's own org's invitations (ADR 0093,
+    # `Checks.PlatformAdminOnRequestOrg`). Until then the bypass above admits
+    # them.
+    policy action_type(:read) do
+      authorize_if KilnCMS.Accounts.Checks.PlatformAdminOnRequestOrg
+    end
+
+    policy action_type([:create, :update, :destroy, :action]) do
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :invitations, action: :retire}
       forbid_if always()
     end

@@ -466,8 +466,12 @@ are worth repeating here:
 
 - **`SECRET_KEY_BASE` is part of the backup.** A database restored under a
   different key boots and serves, but every database-stored key
-  (`KilnCMS.Keys.Vault` — the DKIM private key among them) is unrecoverable,
-  and every session and token is invalidated.
+  (`KilnCMS.Keys.Vault` — the DKIM private key among them) is unrecoverable.
+  A new value stops browser session cookies from decrypting, but the sign-in
+  tokens and API keys stored in the database are signed or hashed
+  independently of it and are not ended, so don't use it to secure a restored
+  database: `restore.sh db` ends the access stored in it, and the restored accounts need a review before you
+  reopen (see *Restore runbook* in [backups.md](backups.md)).
 - **The client tools must be at least the server's major version.** `pg_dump`
   refuses a server newer than itself but dumps any older one. The image ships
   `postgresql-client-18`, so it dumps every server up to Postgres 18; the
@@ -850,6 +854,16 @@ sections are where a release says if it needs more (a new required variable, a
 reindex, a backfill). Downstream projects that pin Kiln as a submodule move
 the pin with `mix kiln.update`, which prints those sections before it does —
 [`releasing.md`](releasing.md#updating-a-project-to-a-release).
+
+**Copies of the scripts kept on a host.** A new image doesn't update a
+copy of `scripts/backup.sh` or `scripts/restore.sh` kept on a host for cron
+or for restores. Replace each with the release's copy when you upgrade. A
+current `restore.sh` run with no arguments prints a usage line that names
+`end-access`; it ends the stored access in the database it restores, and its
+success is
+exit 0 plus the line
+`KILN_RESTORE_ACCESS_STATUS=ended-and-checked`
+([restore runbook](backups.md#exit-codes-and-the-status-line)).
 
 **Your own Oban `queues:` list.** A deployment that builds Oban's `queues:`
 itself rather than keeping `config/config.exs`'s must add each queue a

@@ -164,6 +164,7 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
   end
 
   describe "a new account" do
+    @tag :console_host_declared
     test "is a confirmed viewer holding the invited tier and custom role on the invited site" do
       admin = user(:admin)
       site = org("invited")
@@ -188,6 +189,7 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
       assert signs_in?(user.email, @password)
     end
 
+    @tag :console_host_declared
     test "gets no membership on the default site when invited to another one" do
       site = org("invited-only")
       {_invitation, token} = invite!(%{organization_id: site.id, role: :editor})
@@ -379,6 +381,7 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
   end
 
   describe "a confirmed account" do
+    @tag :console_host_declared
     test "gets the membership with one click and keeps its password" do
       site = org("existing")
       {invitation, token} = invite!(%{organization_id: site.id, role: :editor})
@@ -397,6 +400,7 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
       assert InvitationRefused.in?(error, :invalid)
     end
 
+    @tag :console_host_declared
     test "already a member below the invited tier: raised to it, and the invitation used up" do
       site = org("already")
       {invitation, token} = invite!(%{organization_id: site.id, role: :admin})
@@ -439,6 +443,7 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
       %{site: org("raise"), admin: user(:admin)}
     end
 
+    @tag :console_host_declared
     test "an editor invitation over a viewer membership raises it to editor, once, on the record",
          %{site: site, admin: admin} do
       {invitation, token} = invite!(%{admin: admin, organization_id: site.id, role: :editor})
@@ -467,6 +472,7 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
       assert InvitationRefused.in?(error, :invalid)
     end
 
+    @tag :console_host_declared
     test "an admin invitation over an editor membership raises it to admin",
          %{site: site, admin: admin} do
       {invitation, token} = invite!(%{admin: admin, organization_id: site.id, role: :admin})
@@ -477,6 +483,7 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
       assert reload(row).role == :admin
     end
 
+    @tag :console_host_declared
     test "an admin invitation from a demoted sender raises nothing", %{site: site} do
       inviter = user(:admin)
       {invitation, token} = invite!(%{admin: inviter, organization_id: site.id, role: :admin})
@@ -490,6 +497,7 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
       assert after_row.updated_at == row.updated_at
     end
 
+    @tag :console_host_declared
     test "a viewer invitation over an editor membership lowers nothing, and says so",
          %{site: site, admin: admin} do
       {invitation, token} = invite!(%{admin: admin, organization_id: site.id, role: :viewer})
@@ -506,6 +514,7 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
       assert role_events(site.id, owner, :role_revoked) == []
     end
 
+    @tag :console_host_declared
     test "an invitation at the tier already held changes nothing",
          %{site: site, admin: admin} do
       role = Accounts.create_role!(%{name: "Desk #{uniq()}", org_id: site.id}, actor: admin)
@@ -522,6 +531,7 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
       assert after_row.updated_at == row.updated_at
     end
 
+    @tag :console_host_declared
     test "the standing tier is compared, not a live temporary one, and a grant the raise reaches is cleared",
          %{site: site, admin: admin} do
       until = DateTime.add(DateTime.utc_now(), 1, :day)
@@ -557,6 +567,7 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
                reload(other_row)
     end
 
+    @tag :console_host_declared
     test "a made-up, expired, revoked or used token raises nothing, on either path",
          %{site: site, admin: admin} do
       {used_invitation, used} = invite!(%{admin: admin, organization_id: site.id})
@@ -594,6 +605,7 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
       assert memberships(squatter.id)[site.id].role == :viewer
     end
 
+    @tag :console_host_declared
     test "raises the invited site only, whatever the account holds elsewhere",
          %{site: site, admin: admin} do
       elsewhere = org("raise-elsewhere")
@@ -608,6 +620,7 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
       assert after_row.updated_at == other.updated_at
     end
 
+    @tag :console_host_declared
     test "an unconfirmed account with a lower row: the password accept raises it and revokes its tokens",
          %{site: site, admin: admin} do
       {invitation, token} = invite!(%{admin: admin, organization_id: site.id, role: :editor})
@@ -630,12 +643,14 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
              ) == "revocation"
     end
 
+    @tag :console_host_declared
     test "a new account's password accept reports a join", %{site: site} do
       {_invitation, token} = invite!(%{organization_id: site.id, role: :editor})
       assert {:ok, user} = register(token)
       assert user.__metadata__.invitation_outcome == %{outcome: :joined, role: :editor}
     end
 
+    @tag :console_host_declared
     test "the raise takes the invitation's custom role, keeps the row's when it names none, and keeps every other axis",
          %{site: site, admin: admin} do
       kept = Accounts.create_role!(%{name: "Kept #{uniq()}", org_id: site.id}, actor: admin)
@@ -913,6 +928,7 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
       assert %{status: :pending, role: :viewer} = reload(pending)
     end
 
+    @tag :console_host_declared
     test "refuses another site's custom role", %{row: row} do
       admin = user(:admin)
       foreign = org("raise-foreign")
@@ -947,6 +963,7 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
       }
     end
 
+    @tag :console_host_declared
     test "a demotion: the old link no longer raises anyone, and the log says it was revoked",
          %{site: site, admin: admin, invitation: invitation, token: token, row: row} do
       assert {:ok, _} = Accounts.update_org_membership(row, %{role: :viewer}, actor: admin)
@@ -962,6 +979,7 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
       assert event.metadata == %{"role" => "admin"}
     end
 
+    @tag :console_host_declared
     test "a changed custom role retires it too, on the record",
          %{site: site, admin: admin, invitation: invitation, token: token, row: row} do
       role = Accounts.create_role!(%{name: "Narrow #{uniq()}", org_id: site.id}, actor: admin)
@@ -970,6 +988,7 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
       assert [_one] = revocations(site.id, invitation)
     end
 
+    @tag :console_host_declared
     test "removing the member retires it, on the record",
          %{site: site, admin: admin, invitation: invitation, token: token, row: row} do
       assert :ok = Accounts.remove_org_membership(row, actor: admin)
@@ -977,6 +996,7 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
       assert [_one] = revocations(site.id, invitation)
     end
 
+    @tag :console_host_declared
     test "an edit that leaves the tier alone leaves the invitation alone",
          %{site: site, admin: admin, invitation: invitation, token: token, row: row} do
       assert {:ok, _} =
@@ -986,6 +1006,7 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
       assert revocations(site.id, invitation) == []
     end
 
+    @tag :console_host_declared
     test "Invitation.:retire is the invitations system actor's alone",
          %{admin: admin, invitation: invitation, token: token} do
       for actor <- [admin, SystemActor.new(:registrations)] do
@@ -1001,6 +1022,7 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
       assert Invitations.peek(token) == nil
     end
 
+    @tag :console_host_declared
     test "only the membership's own site: an invitation elsewhere stays",
          %{admin: admin, owner: owner, row: row} do
       elsewhere = org("retire-elsewhere")
@@ -1020,6 +1042,7 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
     # Under the shared sandbox both tasks use one connection, so this shows the
     # outcome of an accept that arrives while the edit's transaction is open,
     # not that the accept waits on the invitation's row lock.
+    @tag :console_host_declared
     test "an accept arriving while an edit that retires the link is in flight finds the link gone",
          %{admin: admin, token: token, row: row} do
       test_pid = self()

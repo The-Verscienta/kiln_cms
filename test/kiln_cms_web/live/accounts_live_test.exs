@@ -582,6 +582,7 @@ defmodule KilnCMSWeb.AccountsLiveTest do
       refute html =~ "belongs to no site yet"
     end
 
+    @tag :console_host_declared
     test "an unchanged save on a member of other sites still adds it here as a viewer", %{
       conn: conn
     } do
@@ -604,6 +605,7 @@ defmodule KilnCMSWeb.AccountsLiveTest do
       assert membership.audiences == []
     end
 
+    @tag :console_host_declared
     test "edits the membership of the site being served, not another", %{conn: conn, admin: admin} do
       org = seed_org()
       reader = seeded(:viewer)

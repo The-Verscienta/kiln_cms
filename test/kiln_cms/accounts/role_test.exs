@@ -89,6 +89,7 @@ defmodule KilnCMS.Accounts.RoleTest do
       assert Accounts.get_role!(role.id, authorize?: false).editable_types == ["post"]
     end
 
+    @tag :console_host_declared
     test "a membership cannot be bound to another org's role" do
       admin = user(:admin)
 

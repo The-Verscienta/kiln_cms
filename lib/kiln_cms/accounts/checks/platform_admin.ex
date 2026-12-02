@@ -14,15 +14,29 @@ defmodule KilnCMS.Accounts.Checks.PlatformAdmin do
   that was loaded an hour ago.
 
   A nil actor never matches.
+
+  ## Not while the console shares an origin
+
+  While `KilnCMSWeb.Tenant.console_origin_refusal/0` is non-nil (threat model,
+  residual 16), it does not match a write outside
+  `KilnCMS.Accounts.ConsoleOrigin.power_reducing/0`, nor a read of
+  `KilnCMS.Accounts.ConsoleOrigin.personal_data/0` (ADR 0093). A `bypass` on
+  this check then falls through to the resource's own policies, which is how
+  a platform admin still updates their own profile. The refusal is asked only
+  after the role matched, so nobody else pays for its organization count.
   """
   use Ash.Policy.SimpleCheck
 
+  alias KilnCMS.Accounts.ConsoleOrigin
   alias KilnCMS.Accounts.RoleGrant
 
   @impl Ash.Policy.Check
-  def describe(_opts), do: "the actor's effective platform role is admin"
+  def describe(_opts),
+    do: "the actor's effective platform role is admin, and the console's origin allows it"
 
   @impl Ash.Policy.SimpleCheck
   def match?(nil, _context, _opts), do: false
-  def match?(actor, _context, _opts), do: RoleGrant.effective_role(actor) == :admin
+
+  def match?(actor, context, _opts),
+    do: RoleGrant.effective_role(actor) == :admin and not ConsoleOrigin.refuses?(context)
 end

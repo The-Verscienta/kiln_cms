@@ -310,6 +310,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
   end
 
   describe "invitations are never queued" do
+    @tag :console_host_declared
     test "accepting an invitation to a site that requires approval gives an active membership" do
       admin = user(:admin)
       site = org("invited")
@@ -339,6 +340,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert Scoping.effective_tier(user, site) == :editor
     end
 
+    @tag :console_host_declared
     test "a membership an admin creates is active" do
       site = org("created")
       target = user(:viewer)
@@ -474,6 +476,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert Registrations.pending_count(site, actor: site_admin) == 2
     end
 
+    @tag :console_host_declared
     test "a platform admin sees it too", %{site: site} do
       assert {:ok, [_, _]} = Registrations.queue(site, actor: user(:admin))
     end
@@ -552,6 +555,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       refute Enum.any?(events(site.id, :role_granted), &(&1.target_id == applicant.id))
     end
 
+    @tag :console_host_declared
     test "a platform admin may approve", %{site: site} do
       {_applicant, row} = applicant(site.id)
 
@@ -634,6 +638,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert event.metadata == %{"role" => "viewer", "via" => "queue"}
     end
 
+    @tag :console_host_declared
     test "a rejected row of an unconfirmed address still cannot be approved" do
       site = org("reject-undo-unconfirmed")
       {_applicant, row} = applicant(site.id, confirmed?: false)
@@ -725,6 +730,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert reload(row).status == :pending
     end
 
+    @tag :console_host_declared
     test "allowed: an admin of the row's site, and a platform admin", %{site: site, row: row} do
       site_admin = user(:viewer)
       member!(site_admin, site.id, :admin)
@@ -842,6 +848,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
         |> KilnCMS.Notifications.recent(site_id, 50)
         |> Enum.filter(&(&1.event == :registration_pending))
 
+    @tag :console_host_declared
     test "a confirmed account accepting over a waiting registration is approved at the invited tier",
          ctx do
       {applicant, row} = applicant(ctx.site.id)
@@ -859,6 +866,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert KilnCMS.Accounts.Invitations.peek(invitation.__metadata__.token) == nil
     end
 
+    @tag :console_host_declared
     test "an unconfirmed applicant setting a password through the invitation is confirmed and approved, and nobody is told they wait",
          ctx do
       {applicant, row} = applicant(ctx.site.id, confirmed?: false)
@@ -882,6 +890,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert pending_notices(ctx.site_admin, ctx.site.id) == []
     end
 
+    @tag :console_host_declared
     test "an invitation sent before the rejection and resent after it approves", ctx do
       {applicant, row} = applicant(ctx.site.id)
       invitation = invite!(ctx.site, applicant.email, ctx.admin)
@@ -896,6 +905,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert %{status: :active, role: :editor} = reload(row)
     end
 
+    @tag :console_host_declared
     test "a row approved between the read and the lock is a membership, raised to the invited tier",
          ctx do
       {applicant, row} = applicant(ctx.site.id)
@@ -931,6 +941,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert %{status: :active, role: :editor} = reload(row)
     end
 
+    @tag :console_host_declared
     test "the approval's eviction leaves after the accept commits, and never on a rollback",
          ctx do
       {applicant, row} = applicant(ctx.site.id)
@@ -967,6 +978,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert reload(row).status == :active
     end
 
+    @tag :console_host_declared
     test "the password accept evicts after its own commit, never on a rollback, without the nested-hook warning",
          ctx do
       {applicant, row} = applicant(ctx.site.id, confirmed?: false)
@@ -1005,6 +1017,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       refute log =~ "after_transaction"
     end
 
+    @tag :console_host_declared
     test "a rejected registration is approved by an invitation sent after the rejection", ctx do
       {applicant, row} = applicant(ctx.site.id)
       {:ok, _rejected} = Accounts.reject_registration(row, %{}, actor: ctx.site_admin)
@@ -1014,6 +1027,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert %{status: :active, role: :editor} = reload(row)
     end
 
+    @tag :console_host_declared
     test "an invitation sent before the rejection does not overrule it", ctx do
       {applicant, row} = applicant(ctx.site.id)
       invitation = invite!(ctx.site, applicant.email, ctx.admin)
@@ -1028,6 +1042,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert %{} = KilnCMS.Accounts.Invitations.peek(invitation.__metadata__.token)
     end
 
+    @tag :console_host_declared
     test "the password accept over an older invitation is refused too, and confirms nothing",
          ctx do
       {applicant, row} = applicant(ctx.site.id, confirmed?: false)
@@ -1050,6 +1065,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert %{status: :rejected} = reload(row)
     end
 
+    @tag :console_host_declared
     test "a role of another org is refused, and the row keeps waiting", ctx do
       foreign = org("invite-reg-foreign")
 
@@ -1069,6 +1085,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert reload(row).status == :pending
     end
 
+    @tag :console_host_declared
     test "a role of the row's own org is taken", ctx do
       role =
         Accounts.create_role!(%{name: "Own #{uniq()}", org_id: ctx.site.id}, actor: ctx.admin)
@@ -1086,6 +1103,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
     end
 
     # Raised to the invited tier (#2452), but not as a registration approved.
+    @tag :console_host_declared
     test "an active member accepting is raised, not approved", ctx do
       member = user(:viewer)
       row = member!(member, ctx.site.id, :viewer)
@@ -1096,6 +1114,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert approvals(ctx.site.id, member) == []
     end
 
+    @tag :console_host_declared
     test "only the invitations system actor and a standing platform admin may run it", ctx do
       {applicant, row} = applicant(ctx.site.id)
       editor = user(:viewer)
@@ -1135,6 +1154,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
   end
 
   describe "adding or inviting an address with a registration here" do
+    @tag :console_host_declared
     test "a confirmed applicant waiting here is approved at the chosen tier, via an add" do
       site = org("invite-pending")
       {applicant, row} = applicant(site.id)
@@ -1155,6 +1175,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
                )
     end
 
+    @tag :console_host_declared
     test "a confirmed applicant rejected here is approved too, and the outcome says it overrode the rejection" do
       site = org("invite-rejected")
       {applicant, row} = applicant(site.id)
@@ -1169,6 +1190,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert %{status: :active, role: :viewer} = reload(row)
     end
 
+    @tag :console_host_declared
     test "a direct add overrides a rejection whatever its recorded time (no clock comparison)" do
       site = org("invite-rejected-skew")
       {applicant, row} = applicant(site.id)
@@ -1189,6 +1211,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert %{status: :active} = reload(row)
     end
 
+    @tag :console_host_declared
     test "an unconfirmed applicant, waiting or rejected, is invited and the row left alone" do
       site = org("invite-unconfirmed")
       {waiting, _row} = applicant(site.id, confirmed?: false)
@@ -1206,6 +1229,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       end
     end
 
+    @tag :console_host_declared
     test "an erased, rejected applicant's address is simply invited; the old row is untouched" do
       site = org("invite-erased")
       {applicant, row} = applicant(site.id)
@@ -1221,6 +1245,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert %{status: :rejected} = reload(row)
     end
 
+    @tag :console_host_declared
     test "an active member is still refused" do
       site = org("invite-active")
       member = user(:viewer)
@@ -1255,6 +1280,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       %{site: site, tier: tier}
     end
 
+    @tag :console_host_declared
     test "is refused on the site where the registration awaits approval or was rejected", %{
       site: site,
       tier: tier
@@ -1274,6 +1300,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       end
     end
 
+    @tag :console_host_declared
     test "is allowed for an approved twin", %{site: site, tier: tier} do
       {approved, row} = applicant(site.id)
       Accounts.approve_registration!(row, %{}, actor: user(:admin))

@@ -172,6 +172,7 @@ defmodule KilnCMS.Billing.PrivacyTest do
       assert {:ok, %{}} = Billing.get_membership(m.id, authorize?: false, tenant: m.org_id)
     end
 
+    @tag :console_host_declared
     test "spans organizations" do
       other =
         Ash.Seed.seed!(Organization, %{

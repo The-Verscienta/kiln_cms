@@ -361,8 +361,13 @@ defmodule KilnCMS.Security.AlertsTest do
 
       :ok = Accounts.remove_org_membership(membership, actor: admin, context: ctx())
 
-      assert [event] = recorded(:role_revoked)
+      # Its last row, so the standing editor role is lowered too
+      # (`Changes.RevokeLegacyTier`); that platform event raises nothing.
+      assert {[event], [demoted]} =
+               Enum.split_with(recorded(:role_revoked), &(&1.metadata["level"] == "site"))
+
       assert Alerts.classify(event) == [{:alerts_silenced, :notice, "admin_removed"}]
+      assert Alerts.classify(demoted) == []
     end
 
     test "a legacy account carried onto the default org raises nothing" do

@@ -298,6 +298,7 @@ defmodule KilnCMSWeb.SecurityAlertsLiveTest do
                )
     end
 
+    @tag :console_host_declared
     test "a platform admin turns rate-limit alerts off, and the page says who is told",
          %{conn: conn, org: org} do
       platform = authed_user(:admin)
@@ -367,6 +368,7 @@ defmodule KilnCMSWeb.SecurityAlertsLiveTest do
       assert [%{"channel" => "platform_notice"}] = SecurityAlerts.dispatches()
     end
 
+    @tag :console_host_declared
     test "saving it unchanged, or turning it back on, says nothing of a notice",
          %{conn: conn, org: org} do
       platform = authed_user(:admin)
@@ -393,6 +395,7 @@ defmodule KilnCMSWeb.SecurityAlertsLiveTest do
     # The message follows what the save wrote, not what the page last loaded:
     # a page loaded before another admin turned the kind off promises no
     # notice its own save never wrote.
+    @tag :console_host_declared
     test "a page loaded before another admin's save promises no notice it did not send",
          %{conn: conn, org: org} do
       platform = authed_user(:admin)

@@ -20,8 +20,8 @@
   [ADR 0023](0023-an-unlock-link-lifts-only-the-account-pause-and-the-pause-stays-undisclosed.md)
   for the per-account sign-in pause a blocked sign-in still counts toward.
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md),
-  under Breaking ([long form](../changelog/unreleased.md#breached-password-strictest-admin-sites))
-  and Added ([long form](../changelog/unreleased.md#breached-password-sign-in-check)).
+  under Breaking ([long form](../changelog/v1.14.0.md#breached-password-strictest-admin-sites))
+  and Added ([long form](../changelog/v1.14.0.md#breached-password-sign-in-check)).
 
 ## The problem
 

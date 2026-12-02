@@ -3,20 +3,30 @@
 # restore.sh — restore Kiln backups made by scripts/backup.sh.
 # See docs/backups.md for the full runbook (env vars, SECRET_KEY_BASE caveat).
 #
-#   ./scripts/restore.sh db <dump>       # pg_restore into RESTORE_DATABASE_URL
+#   ./scripts/restore.sh db <dump>       # pg_restore into RESTORE_DATABASE_URL,
+#                                        # then end its old access and check it
 #   ./scripts/restore.sh media <archive>... # extract into RESTORE_MEDIA_DIR
-#   ./scripts/restore.sh drill <dump>    # restore into a throwaway DB + sanity checks
+#   ./scripts/restore.sh drill <dump>    # the same restore into a throwaway DB
+#                                        # + sanity checks
+#   ./scripts/restore.sh end-access      # end the stored access in
+#                                        # RESTORE_DATABASE_URL and check it,
+#                                        # without restoring anything
 #
 # Environment:
-#   RESTORE_DATABASE_URL  target database (required for `db`/`drill`):
-#                         postgres://, postgresql:// or ecto://; the password
-#                         reaches pg_restore/psql through PGPASSWORD only,
-#                         never their argv (see pg_conn_split). A key=value
-#                         string with a password is refused. Put
-#                         `sslmode=require` (or verify-full) in it to require
-#                         TLS
+#   RESTORE_DATABASE_URL  target database (required for `db`/`drill`/
+#                         `end-access`): postgres://, postgresql:// or
+#                         ecto://; the password reaches pg_restore/psql
+#                         through PGPASSWORD only, never their argv (see
+#                         pg_conn_split). A key=value string with a password
+#                         is refused; one without a password must name its
+#                         database with dbname=. Put `sslmode=require` (or
+#                         verify-full) in it to require TLS. Every connection
+#                         is made with --no-password: a password the URL,
+#                         PGPASSWORD or ~/.pgpass does not supply is an error,
+#                         never a prompt
 #   RESTORE_MEDIA_DIR     target uploads root (required for `media`)
-#   RESTORE_CONFIRM=yes   skip the interactive confirmation (for scripted drills)
+#   RESTORE_CONFIRM=yes   `db`: skip the interactive confirmation (for scripted
+#                         restores). Never accepted by `end-access`
 #   RESTORE_REQUIRE_CHECKSUM=1  `db`, `drill` and `media`: abort when no
 #                         checksum sidecar is found (default: warn loudly on
 #                         stderr and continue)
@@ -61,16 +71,99 @@
 # it refuses to run without confirmation. `drill` expects a throwaway target
 # (the database name must contain "drill", "staging", "scratch", or "tmp")
 # and never needs confirmation.
+#
+# Ending stored access. `db` and `drill` load the dump with one ordinary
+# pg_restore, then ALWAYS end the stored access in the target, whatever
+# pg_restore returned: every session, remember-me, password-reset, magic-link
+# and other sign-in token is marked revoked, every API key is revoked, and
+# every pending invitation is expired. Rows are kept; nothing is deleted. Each
+# of the three tables (public.tokens, public.api_keys, public.invitations) is
+# ended in a transaction of its own. A separate check, on new connections,
+# then confirms that none of them is live. Passwords, passkeys, second
+# factors, roles and other account data from the backup are NOT changed:
+# review them before the site is reopened (docs/backups.md).
+#
+# Before anything is changed, the dump is listed and the target is connected
+# to, and the database the server reports must be the one the URL names. If
+# any of that fails, nothing was restored or ended. From the moment the load
+# starts until the check passes, the database must not be served: the loaded
+# tables hold the backup's stored access until the cleanup ends it. Restore into
+# a new database that no Kiln server can reach, and point Kiln at it only
+# once this script has succeeded; for a restore in place, stop every Kiln
+# server and worker first.
+#
+# `end-access` runs the same cleanup and check on its own: for a restore made
+# another way (a snapshot, a plain pg_restore, an older copy of this script)
+# or one that was interrupted. It ends ALL current access, including any
+# issued since the restore, and asks for the exact phrase
+# `END ALL ACCESS IN <database>` on stdin. It refuses while a pg_restore is
+# connected to the database. It checks access, not whether the data is
+# complete.
+#
+# Success is exit 0 AND this exact line on stdout, printed only once the
+# check has passed (and, for `drill`, its sanity checks):
+#   KILN_RESTORE_ACCESS_STATUS=ended-and-checked
+# Exit codes:
+#   0  restored (or, for `end-access`, ended); old access ended and checked
+#   1  refused, or interrupted by a signal, before any change: nothing was
+#      restored or ended
+#   2  old access ended and checked, but the restore reported errors (or a
+#      drill sanity check failed): do not serve the database
+#   3  old access MAY STILL WORK: the cleanup or its check failed or did not
+#      run. Do not serve the database; run `end-access`
+#   4  old access ended and checked, but the status line could not be written
+#   128+N  interrupted by signal N after the load (or, for `end-access`, the
+#      cleanup) had started, and the cleanup and its check still ran and
+#      passed. For `db` and `drill` the restore is incomplete. When they did
+#      not pass, the exit is 3 instead
+# Status messages are best-effort: closed or broken output never stops the
+# cleanup or the check. No line of pg_restore's or psql's error output is
+# printed, only how many there were, since an error can quote a row of the
+# dump.
+
+# A closed stdout or stderr is reopened on /dev/null before anything else, so
+# no file or connection this script opens later can land on descriptor 1 or
+# 2 and receive output meant for the terminal. A descriptor is open when it
+# can be duplicated: `3>&1` fails on a closed one (`>&1` onto itself does
+# not). A stdout that was closed means the final status line cannot be
+# delivered (exit 4).
+STDOUT_LOST=0
+if ! { : 3>&1; } 2>/dev/null; then
+  exec 1>/dev/null
+  STDOUT_LOST=1
+fi
+# Not `2>/dev/null` here: that would open descriptor 2 before the probe ran.
+# A failed probe's own message goes to the closed descriptor, so nowhere.
+if ! { : 3>&2; }; then exec 2>/dev/null; fi
 
 set -euo pipefail
 # An exported CDPATH makes `cd dir` print the directory it chose, which
 # `$(cd -- … && pwd -P)` would then capture as part of the path.
 unset CDPATH
 
-trap 'cleanup_tmp' EXIT
+# none → pending (the load may have brought old access back) → ended | unsafe
+ACCESS_STATE=none
+SIGNALED=""
+LOAD_RC=0
+ACCESS_OK=0
+
+trap 'on_exit' EXIT
+
+# Status output. The shell itself never writes to stdout or stderr: every
+# message is printed by a subshell, and a write that fails (a closed
+# terminal, `| head -1`, a reader that went away) ends only that subshell.
+# bash 3.2 can otherwise keep the text of a failed write buffered and add it
+# to the next command substitution or pipe it starts, which here could be a
+# check's captured result.
+say() { (printf '%s\n' "$@" 2>/dev/null) || true; }
+warn() { (printf '%s\n' "$@" 1>&2 2>/dev/null) || true; }
+say_both() {
+  say "$@"
+  warn "$@"
+}
 
 die() {
-  echo "error: $*" >&2
+  warn "error: $*"
   exit 1
 }
 
@@ -78,11 +171,70 @@ require() {
   [ -n "${!1:-}" ] || die "$1 is required"
 }
 
-# Extract the database name from a postgres:// URL (same as scripts/staging.sh).
-db_name() {
-  local path="${1#*://}"
-  path="${path#*/}"
-  echo "${path%%\?*}"
+# What a refusal before any change says: set per command.
+NOTHING_CHANGED="nothing was restored or ended"
+
+# Every catchable signal that would end the script is trapped from the start
+# of `db`, `drill` and `end-access`, so its exit code always says what is
+# true:
+#   * before anything changed: exit 1;
+#   * once the load or the cleanup has started: the signal is recorded, the
+#     running tool is waited for, and the cleanup and its check still run.
+#     A second signal can still interrupt the tool doing the cleanup; the
+#     exit code then says access may still work (3);
+#   * once the check has passed: exit 128+N.
+on_signal() {
+  case "$ACCESS_STATE" in
+    pending) [ -n "$SIGNALED" ] || SIGNALED="$1" ;;
+    ended)
+      say_both "" "Interrupted (signal $1) after old access was ended and checked."
+      exit $((128 + $1))
+      ;;
+    unsafe) exit 3 ;;
+    *)
+      warn "error: interrupted (signal $1) — ${NOTHING_CHANGED}"
+      exit 1
+      ;;
+  esac
+}
+
+trap_signals() {
+  local name
+  for name in HUP INT QUIT PIPE ALRM TERM USR1 USR2 XCPU XFSZ VTALRM PROF; do
+    # shellcheck disable=SC2064 # the number is meant to be fixed now
+    trap "on_signal $(kill -l "$name")" "$name"
+  done
+}
+
+begin_pending() {
+  ACCESS_STATE=pending
+  say_both "" \
+    "################################################################" \
+    "# DO NOT SERVE THIS DATABASE. Wait for this script to finish and" \
+    "# report that its access check passed." \
+    "################################################################"
+}
+
+on_exit() {
+  local rc=$?
+  cleanup_tmp
+  if [ "$ACCESS_STATE" = pending ]; then
+    ACCESS_STATE=unsafe
+    access_may_still_work
+    rc=3
+  fi
+  exit "$rc"
+}
+
+access_may_still_work() {
+  say_both "" \
+    "################################################################" \
+    "# OLD ACCESS MAY STILL WORK. DO NOT SERVE THIS DATABASE." \
+    "# Stored sessions, sign-in links, API keys or invitations from the" \
+    "# backup (or from before the restore) may still be usable. Keep" \
+    "# every Kiln server stopped, make sure no pg_restore is still" \
+    "# running, then run: $0 end-access" \
+    "################################################################"
 }
 
 # Keep the database password out of pg_dump/pg_restore/psql's argv (#2726) and
@@ -300,59 +452,472 @@ pg_conn_split() {
   return 0
 }
 
-confirm() {
-  if [ "${RESTORE_CONFIRM:-}" != "yes" ]; then
-    local name
-    name="$(db_name "$RESTORE_DATABASE_URL")"
-    echo "About to RESTORE OVER database '${name}' — existing objects will be dropped."
-    read -r -p "Type the database name to continue: " reply
-    [ "$reply" = "$name" ] || die "confirmation did not match — aborting"
-  fi
+# $1 = RESTORE_DATABASE_URL. Sets TARGET_DB to the database libpq will
+# connect to, decoded, or dies when that cannot be told from the string alone:
+#   * a postgres:// URL: the path, or a `dbname` query parameter (both must
+#     agree when both are given);
+#   * a key=value string: its one unquoted `dbname=` value;
+#   * a bare database name: itself.
+# The preflight then compares it with what the server reports.
+target_db_name() {
+  local url="$1" rest host path="" query="" q seg key qdb="" nq=0
+  local kv_db="(^|[[:space:]])dbname[[:space:]]*=[[:space:]]*([^[:space:]']+)([[:space:]]|$)"
+  TARGET_DB=""
+  case "$url" in
+    [Pp][Oo][Ss][Tt][Gg][Rr][Ee][Ss]://* | [Pp][Oo][Ss][Tt][Gg][Rr][Ee][Ss][Qq][Ll]://* | [Ee][Cc][Tt][Oo]://*)
+      rest="${url#*://}"
+      host="${rest%%[@/]*}"
+      if [ "${rest:${#host}:1}" = "@" ]; then rest="${rest:$((${#host} + 1))}"; fi
+      case "$rest" in
+        *\?*)
+          query="${rest#*\?}"
+          rest="${rest%%\?*}"
+          ;;
+      esac
+      case "$rest" in
+        */*) path="${rest#*/}" ;;
+      esac
+      pg_conn_decode "$path"
+      path="$PG_CONN_DECODED"
+      if [ -n "$query" ]; then
+        q="$query"
+        while :; do
+          seg="${q%%&*}"
+          case "$seg" in
+            *=*)
+              pg_conn_decode "${seg%%=*}"
+              key="$PG_CONN_DECODED"
+              if [ "$key" = dbname ]; then
+                pg_conn_decode "${seg#*=}"
+                qdb="$PG_CONN_DECODED"
+                nq=$((nq + 1))
+              fi
+              ;;
+          esac
+          [ "$seg" = "$q" ] && break
+          q="${q#*&}"
+        done
+      fi
+      [ "$nq" -le 1 ] || die "RESTORE_DATABASE_URL names its database more than once — nothing was restored or ended"
+      if [ "$nq" = 1 ]; then
+        [ -z "$path" ] || [ "$path" = "$qdb" ] ||
+          die "RESTORE_DATABASE_URL names two databases ('${path}' and dbname='${qdb}') — nothing was restored or ended"
+        TARGET_DB="$qdb"
+      else
+        TARGET_DB="$path"
+      fi
+      ;;
+    *=*)
+      if [[ "$url" =~ $kv_db ]]; then TARGET_DB="${BASH_REMATCH[2]}"; fi
+      case "${url#*dbname}" in
+        *dbname*) TARGET_DB="" ;;
+      esac
+      ;;
+    *)
+      case "$url" in
+        *[[:space:]]*) ;;
+        *) TARGET_DB="$url" ;;
+      esac
+      ;;
+  esac
+  case "$TARGET_DB" in
+    "" | *=* | *://* | *[[:cntrl:]]*)
+      die "cannot tell which database RESTORE_DATABASE_URL names: give it as postgres://host/<database> (or with one unquoted dbname=<database>) — nothing was restored or ended"
+      ;;
+  esac
 }
 
-do_restore() {
-  # $1 = dump file. createdb is best-effort (target may exist / role may lack
-  # CREATEDB); pg_restore still validates the connection.
-  local dump="$1" name
-  pg_conn_split "$RESTORE_DATABASE_URL"
-  [ -z "$PG_CONN_ERROR" ] || die "RESTORE_DATABASE_URL $PG_CONN_ERROR"
-  name="$(db_name "$RESTORE_DATABASE_URL")"
-  createdb "$name" 2>/dev/null || echo "    (createdb skipped — assuming ${name} exists)"
-
-  echo "==> pg_restore $(basename "$dump") → ${name}"
-  # --clean --if-exists: idempotent over a previous restore. --no-owner /
-  # --no-privileges mirrors how the dump was taken.
-  # The password reaches pg_restore through PGPASSWORD only, in a subshell
-  # (#2726).
+# Runs a client tool against the target: the password reaches it through
+# PGPASSWORD only, in this subshell (#2726), and once loading has started a
+# hangup (a closed terminal) no longer stops it half way. The tool still gets
+# the default action for every other signal.
+pg_tool() {
   (
     # shellcheck disable=SC2030,SC2031 # PGPASSWORD is meant for this subshell only
     if [ "$PG_CONN_HAS_PASSWORD" = 1 ]; then export PGPASSWORD="$PG_CONN_PASSWORD"; fi
-    pg_restore --no-owner --no-privileges --clean --if-exists \
-      --dbname="$PG_CONN_URL" "$dump"
+    if [ "$ACCESS_STATE" = pending ]; then trap '' HUP; fi
+    exec "$@"
   )
-  echo "    done."
 }
 
-cmd_db() {
+# Reads a tool's error output and prints none of it: a server's error can
+# quote a row of the dump, and a value with a newline in it can make any
+# later line look like a message of its own, so no line can be trusted to be
+# free of row data. Only how many lines there were is printed. It never stops
+# reading, so a tool writing errors is never blocked or killed because
+# output was lost.
+sanitize_errors() {
+  trap '' PIPE HUP INT TERM QUIT USR1 USR2 ALRM XCPU XFSZ VTALRM PROF
+  local line n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+  done
+  if [ "$n" -gt 0 ]; then
+    printf '%s\n' "    (${n} lines of error output not shown: they can quote rows of the dump)" \
+      1>&2 2>/dev/null || true
+  fi
+}
+
+psql_args() {
+  PSQL=(psql -X --no-password -q -At -v ON_ERROR_STOP=1 --dbname="$PG_CONN_URL")
+}
+
+# $1 = SQL. Runs it on a new connection; output discarded, errors sanitized.
+run_sql() {
+  local rc=0
+  pg_tool "${PSQL[@]}" -c "$1" 2>&1 >/dev/null | sanitize_errors || rc=${PIPESTATUS[0]}
+  return "$rc"
+}
+
+# $1 = SQL. Runs it on a new connection and prints what it returns; call it
+# only inside $(…). Errors go to stderr, sanitized, never into the result.
+query_sql() {
+  local rc
+  {
+    pg_tool "${PSQL[@]}" -c "$1" 2>&1 1>&5 | sanitize_errors
+    rc=${PIPESTATUS[0]}
+  } 5>&1
+  return "$rc"
+}
+
+# The SQL that ends stored access and checks it. Fixed text: nothing from the
+# database or the environment is ever put into it. Each table is ended in its
+# own READ COMMITTED transaction, so a failure on one cannot undo another,
+# and its lock is a statement of its own, so the UPDATE's snapshot is taken
+# after the lock is granted and sees every row committed while it waited.
+# Times are UTC, as Kiln stores them.
+SQL_SESSION="SET search_path = pg_catalog, pg_temp; SET row_security = off; SET statement_timeout = 0;"
+SQL_BEGIN="BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE; SET LOCAL search_path = pg_catalog, pg_temp; SET LOCAL lock_timeout = '60s'; SET LOCAL statement_timeout = 0; SET LOCAL idle_in_transaction_session_timeout = 0; SET LOCAL row_security = off;"
+SQL_NOW="(pg_catalog.statement_timestamp() AT TIME ZONE 'utc')"
+SQL_TOKENS_LIVE="purpose IS NULL OR purpose NOT IN ('revocation', 'pending_sign_in')"
+SQL_KEYS_LIVE="revoked_at IS NULL"
+SQL_INVITES_LIVE="expires_at > ${SQL_NOW} - interval '1 hour'"
+SQL_END_TOKENS="${SQL_BEGIN} LOCK TABLE public.tokens IN SHARE ROW EXCLUSIVE MODE; UPDATE public.tokens SET purpose = 'revocation' WHERE ${SQL_TOKENS_LIVE}; COMMIT;"
+SQL_END_KEYS="${SQL_BEGIN} LOCK TABLE public.api_keys IN SHARE ROW EXCLUSIVE MODE; UPDATE public.api_keys SET revoked_at = ${SQL_NOW} WHERE ${SQL_KEYS_LIVE}; COMMIT;"
+SQL_END_INVITES="${SQL_BEGIN} LOCK TABLE public.invitations IN SHARE ROW EXCLUSIVE MODE; UPDATE public.invitations SET expires_at = ${SQL_NOW} - interval '1 day' WHERE ${SQL_INVITES_LIVE}; COMMIT;"
+
+# $1 = variable to set, $2 = table. The table's relkind (cast to text: it is
+# a "char"), or `-` when there is none.
+sql_relkind() {
+  printf -v "$1" '%s' "coalesce((SELECT c.relkind::text FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.$2')), '-')"
+}
+
+# $1 = variable to set, $2 = table, $3 = column, $4 = the types it may have.
+sql_column() {
+  printf -v "$1" '%s' "coalesce((SELECT CASE WHEN a.atttypid IN ($4) THEN 'ok' ELSE 'bad' END FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.$2') AND a.attname = '$3' AND a.attnum > 0 AND NOT a.attisdropped), '-')"
+}
+
+SQL_TEXT_TYPES="'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype"
+SQL_TS_TYPE="'pg_catalog.timestamp'::pg_catalog.regtype"
+sql_relkind SQL_K_TOKENS tokens
+sql_relkind SQL_K_KEYS api_keys
+sql_relkind SQL_K_INVITES invitations
+sql_relkind SQL_K_MIGRATIONS schema_migrations
+sql_column SQL_C_TOKENS tokens purpose "$SQL_TEXT_TYPES"
+sql_column SQL_C_KEYS api_keys revoked_at "$SQL_TS_TYPE"
+sql_column SQL_C_INVITES invitations expires_at "$SQL_TS_TYPE"
+SQL_INVENTORY="/* kiln-restore:inventory */ ${SQL_SESSION} SELECT 'tokens=' || ${SQL_K_TOKENS} || ' api_keys=' || ${SQL_K_KEYS} || ' invitations=' || ${SQL_K_INVITES} || ' migrations=' || ${SQL_K_MIGRATIONS} || ' tokens.purpose=' || ${SQL_C_TOKENS} || ' api_keys.revoked_at=' || ${SQL_C_KEYS} || ' invitations.expires_at=' || ${SQL_C_INVITES};"
+INVENTORY_RE='^tokens=([a-z-]) api_keys=([a-z-]) invitations=([a-z-]) migrations=([a-z-]) tokens\.purpose=(ok|bad|-) api_keys\.revoked_at=(ok|bad|-) invitations\.expires_at=(ok|bad|-)$'
+
+# Reads the target's three tables on a new connection. Sets HAS_TOKENS,
+# HAS_KEYS and HAS_INVITES to `yes` (a table its cleanup can end), `no` (not
+# there: nothing stored to end) or `bad` (there, but not in a shape the
+# cleanup can safely update), and HAS_MIGRATIONS to yes/no. Returns 1 when
+# the tables cannot be read at all.
+read_inventory() {
+  local out
+  HAS_TOKENS=bad
+  HAS_KEYS=bad
+  HAS_INVITES=bad
+  HAS_MIGRATIONS=no
+  if ! out="$(query_sql "$SQL_INVENTORY")"; then return 1; fi
+  [[ "$out" =~ $INVENTORY_RE ]] || return 1
+  local k_tokens="${BASH_REMATCH[1]}" k_keys="${BASH_REMATCH[2]}"
+  local k_invites="${BASH_REMATCH[3]}" k_migrations="${BASH_REMATCH[4]}"
+  local c_tokens="${BASH_REMATCH[5]}" c_keys="${BASH_REMATCH[6]}"
+  local c_invites="${BASH_REMATCH[7]}"
+  table_state HAS_TOKENS "$k_tokens" "$c_tokens"
+  table_state HAS_KEYS "$k_keys" "$c_keys"
+  table_state HAS_INVITES "$k_invites" "$c_invites"
+  case "$k_migrations" in
+    r | p) HAS_MIGRATIONS=yes ;;
+  esac
+  return 0
+}
+
+# $1 = variable to set, $2 = relkind (`-` when missing), $3 = the cleanup
+# column's state.
+table_state() {
+  case "$2:$3" in
+    -:*) printf -v "$1" '%s' no ;;
+    r:ok | p:ok) printf -v "$1" '%s' yes ;;
+    *) printf -v "$1" '%s' bad ;;
+  esac
+}
+
+# Ends stored access in every table that can safely be updated, each in its
+# own transaction, and tries all three even when one fails. Returns 0 only if
+# every table Kiln needs was there in a usable shape and every update
+# committed.
+end_access() {
+  local ok=0
+  if ! read_inventory; then
+    warn "error: could not read the target's tokens, api_keys and invitations tables"
+    return 1
+  fi
+  end_table tokens "$HAS_TOKENS" "$SQL_END_TOKENS" || ok=1
+  end_table api_keys "$HAS_KEYS" "$SQL_END_KEYS" || ok=1
+  end_table invitations "$HAS_INVITES" "$SQL_END_INVITES" || ok=1
+  if [ "$HAS_TOKENS" = no ]; then
+    warn "error: public.tokens is missing: this does not look like a Kiln database"
+    ok=1
+  fi
+  return "$ok"
+}
+
+# $1 = table, $2 = its state, $3 = its SQL.
+end_table() {
+  case "$2" in
+    yes)
+      if run_sql "$3"; then
+        say "    ended: public.$1"
+        return 0
+      fi
+      warn "error: could not end the access stored in public.$1"
+      return 1
+      ;;
+    no)
+      say "    absent: public.$1 (nothing stored to end)"
+      return 0
+      ;;
+    *)
+      warn "error: public.$1 is not a table this script can safely update"
+      return 1
+      ;;
+  esac
+}
+
+# The separate check, on new connections: every table Kiln needs is there,
+# its migration is recorded, and nothing in them is live. Prints the counts
+# (never a row) and returns 0 only on the exact expected result.
+check_access() {
+  local sql out expected
+  if ! read_inventory; then
+    warn "error: the access check could not read the target's tables"
+    return 1
+  fi
+  if [ "$HAS_TOKENS" != yes ] || [ "$HAS_MIGRATIONS" != yes ] ||
+    [ "$HAS_KEYS" = bad ] || [ "$HAS_INVITES" = bad ]; then
+    warn "error: the access check found tables missing or in an unexpected shape"
+    return 1
+  fi
+  sql="/* kiln-restore:check */ ${SQL_SESSION} SELECT 'tokens=' || (SELECT pg_catalog.count(*) FROM public.tokens WHERE ${SQL_TOKENS_LIVE})::text"
+  expected="tokens=0"
+  if [ "$HAS_KEYS" = yes ]; then
+    sql+=" || ' api_keys=' || (SELECT pg_catalog.count(*) FROM public.api_keys WHERE ${SQL_KEYS_LIVE})::text"
+    expected+=" api_keys=0"
+  else
+    sql+=" || ' api_keys=absent'"
+    expected+=" api_keys=absent"
+  fi
+  if [ "$HAS_INVITES" = yes ]; then
+    sql+=" || ' invitations=' || (SELECT pg_catalog.count(*) FROM public.invitations WHERE ${SQL_INVITES_LIVE})::text"
+    expected+=" invitations=0"
+  else
+    sql+=" || ' invitations=absent'"
+    expected+=" invitations=absent"
+  fi
+  sql+=" || ' migration=' || (SELECT pg_catalog.count(*) FROM public.schema_migrations WHERE version = 20260621222514)::text;"
+  expected+=" migration=1"
+  if ! out="$(query_sql "$sql")"; then
+    warn "error: the access check could not run"
+    return 1
+  fi
+  if [ "$out" != "$expected" ]; then
+    case "$out" in
+      "tokens="*) warn "error: the access check found live access: ${out}" ;;
+      *) warn "error: the access check returned an unexpected result" ;;
+    esac
+    return 1
+  fi
+  say "    checked: ${out}"
+  return 0
+}
+
+# Ends access, then checks it on new connections. Sets ACCESS_OK=1 only when
+# both succeeded.
+end_and_check_access() {
+  local ended=0
+  ACCESS_OK=0
+  say "==> Ending stored access (sessions, sign-in links, API keys, invitations)"
+  end_access || ended=1
+  say "==> Checking that none is left"
+  if check_access && [ "$ended" = 0 ]; then ACCESS_OK=1; fi
+}
+
+# Prints the success line, or exits 4 when it cannot be written: automation
+# that sees exit 0 must also be able to see the line.
+print_access_status() {
+  if [ "$STDOUT_LOST" = 0 ] &&
+    (printf '%s\n' "KILN_RESTORE_ACCESS_STATUS=ended-and-checked" 2>/dev/null); then
+    return 0
+  fi
+  warn "error: old access was ended and checked, but this script's status line could not be written"
+  exit 4
+}
+
+# Sets the final state after a restore's cleanup and check, and exits on
+# every outcome but success. "May still work" (3) takes priority over all.
+finish_restore() {
+  if [ "$ACCESS_OK" != 1 ]; then
+    ACCESS_STATE=unsafe
+    access_may_still_work
+    exit 3
+  fi
+  ACCESS_STATE=ended
+  if [ -n "$SIGNALED" ]; then
+    say_both "" "Interrupted (signal ${SIGNALED}). Old access was ended and checked, but the" \
+      "restore is incomplete. Do not serve this database: restore again into a new one."
+    exit $((128 + SIGNALED))
+  fi
+  if [ "$LOAD_RC" != 0 ]; then
+    say_both "" "pg_restore reported errors (exit ${LOAD_RC}). Old access was ended and checked," \
+      "but data may be missing. Do not serve this database; restore again into a new," \
+      "empty database. The errors are not shown (see docs/backups.md, exit codes)."
+    exit 2
+  fi
+}
+
+# Everything that can be checked before the target changes: the URL, the
+# database it names, the dump's table of contents, and a connection that
+# reaches exactly that database. A failure here has changed nothing.
+preflight_connect() {
+  local got
+  if ! got="$(query_sql "SELECT pg_catalog.current_database()")"; then
+    die "could not connect to ${PG_CONN_DISPLAY_URL:-the target} with --no-password: put the password in RESTORE_DATABASE_URL, PGPASSWORD or ~/.pgpass — nothing was restored or ended"
+  fi
+  [ "$got" = "$TARGET_DB" ] ||
+    die "RESTORE_DATABASE_URL names '${TARGET_DB}' but the server connected to another database — nothing was restored or ended"
+}
+
+preflight_dump() {
+  local rc=0
+  pg_restore --list "$1" 2>&1 >/dev/null | sanitize_errors || rc=${PIPESTATUS[0]}
+  [ "$rc" = 0 ] || die "pg_restore cannot read $(basename -- "$1") — nothing was restored or ended"
+}
+
+confirm() {
+  local reply=""
+  if [ "${RESTORE_CONFIRM:-}" != "yes" ]; then
+    warn "About to RESTORE OVER database '${TARGET_DB}' — existing objects will be dropped." \
+      "Every session, sign-in link, API key and invitation in it will then be ended, even if" \
+      "the restore reports errors. Stop every Kiln server and worker using it first."
+    warn "Type the database name to continue: "
+    read -r reply || true
+    [ "$reply" = "$TARGET_DB" ] || die "confirmation did not match — nothing was restored or ended"
+  fi
+}
+
+# $1 = dump file. The load, then the cleanup and the check, whatever the load
+# returned. createdb is best-effort (target may exist / role may lack
+# CREATEDB); the connection check after it is what must pass.
+do_restore() {
+  local dump="$1"
+  createdb --no-password "$TARGET_DB" 2>/dev/null || say "    (createdb skipped — assuming ${TARGET_DB} exists)"
+  preflight_connect
+
+  begin_pending
+  say "==> pg_restore $(basename "$dump") → ${TARGET_DB}"
+  # --clean --if-exists: idempotent over a previous restore. --no-owner /
+  # --no-privileges mirrors how the dump was taken.
+  LOAD_RC=0
+  pg_tool pg_restore --no-owner --no-privileges --clean --if-exists --no-password \
+    --dbname="$PG_CONN_URL" "$dump" 2>&1 >/dev/null | sanitize_errors || LOAD_RC=${PIPESTATUS[0]}
+  if [ "$LOAD_RC" = 0 ]; then say "    done."; fi
+  end_and_check_access
+}
+
+# Common to db, drill and end-access: the URL, split and named.
+setup_target() {
+  trap_signals
   require RESTORE_DATABASE_URL
   pg_conn_split "$RESTORE_DATABASE_URL"
   [ -z "$PG_CONN_ERROR" ] || die "RESTORE_DATABASE_URL $PG_CONN_ERROR"
+  target_db_name "$RESTORE_DATABASE_URL"
+  psql_args
+}
+
+cmd_db() {
+  setup_target
   local dump="${1:-}"
   [ -n "$dump" ] || die "usage: $0 db <dump-file>"
   [ -f "$dump" ] || die "no such file: $dump"
   verify_dump "$dump"
+  preflight_dump "$dump"
   confirm
   do_restore "$dump"
-  cat <<'EOF'
+  finish_restore
+  say "" \
+    "==> Restore complete, and the stored access it brought back has been ended." \
+    "    Before serving from this database:" \
+    "    * review the accounts it restored: passwords, passkeys, second factors," \
+    "      roles and memberships came back from the backup unchanged" \
+    "    * boot with the SAME SECRET_KEY_BASE the backup was taken under —" \
+    "      database-stored keys (e.g. the DKIM private key) are encrypted with a" \
+    "      key derived from it and are unrecoverable under a new one" \
+    "    * run migrations if the code is newer than the dump (bin/migrate)" \
+    "    * restore/point media storage (restore.sh media, or the S3 bucket)" \
+    "    * issue new API keys and resend invitations where they are still wanted" \
+    "    See docs/backups.md → \"Restore runbook\"."
+  print_access_status
+}
 
-==> Restore complete. Before serving from this database:
-    * boot with the SAME SECRET_KEY_BASE the backup was taken under —
-      database-stored keys (e.g. the DKIM private key) are encrypted with a
-      key derived from it and are unrecoverable under a new one
-    * run migrations if the code is newer than the dump (bin/migrate)
-    * restore/point media storage (restore.sh media, or the S3 bucket)
-    See docs/backups.md → "Restore runbook".
-EOF
+# Ends the stored access in the target without restoring anything: for a
+# restore made another way, or one that stopped before its check passed.
+cmd_end_access() {
+  NOTHING_CHANGED="nothing was ended"
+  setup_target
+  local got active counts reply="" phrase
+  if ! got="$(query_sql "SELECT pg_catalog.current_database()")"; then
+    die "could not connect to ${PG_CONN_DISPLAY_URL:-the target} with --no-password: put the password in RESTORE_DATABASE_URL, PGPASSWORD or ~/.pgpass — nothing was ended"
+  fi
+  [ "$got" = "$TARGET_DB" ] ||
+    die "RESTORE_DATABASE_URL names '${TARGET_DB}' but the server connected to another database — nothing was ended"
+  if ! active="$(query_sql "SELECT pg_catalog.count(*) FROM pg_catalog.pg_stat_activity WHERE datname = pg_catalog.current_database() AND application_name = 'pg_restore' AND pid <> pg_catalog.pg_backend_pid()")"; then
+    die "could not list the sessions connected to ${TARGET_DB} — nothing was ended"
+  fi
+  [ "$active" = 0 ] ||
+    die "a pg_restore is still connected to ${TARGET_DB}: wait for it to finish (or stop it) first — nothing was ended"
+  if read_inventory; then
+    counts="tables: tokens=${HAS_TOKENS} api_keys=${HAS_KEYS} invitations=${HAS_INVITES}"
+  else
+    counts="the tables could not be read"
+  fi
+  phrase="END ALL ACCESS IN ${TARGET_DB}"
+  warn "This ends ALL stored access in database '${TARGET_DB}' (${counts}):" \
+    "every session, sign-in link and remember-me token, every API key and every" \
+    "pending invitation, including any issued since it was restored. Passwords," \
+    "passkeys and roles are not changed. Stop every Kiln server using it first," \
+    "and check that no pg_restore is still running (this script can't see them all)." \
+    "Type ${phrase} to continue: "
+  read -r reply || true
+  [ "$reply" = "$phrase" ] || die "confirmation did not match — nothing was ended"
+
+  ACCESS_STATE=pending
+  end_and_check_access
+  if [ "$ACCESS_OK" != 1 ]; then
+    ACCESS_STATE=unsafe
+    access_may_still_work
+    exit 3
+  fi
+  ACCESS_STATE=ended
+  if [ -n "$SIGNALED" ]; then
+    say_both "" "Interrupted (signal ${SIGNALED}). Old access was ended and checked."
+    exit $((128 + SIGNALED))
+  fi
+  say "" "==> Old access ended and checked. This checks access only, not whether the" \
+    "    data is complete; review the accounts before reopening (docs/backups.md)."
+  print_access_status
 }
 
 # $1 = the sidecar expected, $2 = "media" (the default) or "db".
@@ -363,13 +928,11 @@ warn_no_checksum() {
     files="dump"
     are="is"
   fi
-  {
-    echo "################################################################"
-    echo "# WARNING: no checksum found for this ${what}."
-    echo "# Expected ${1} next to the ${files}."
-    echo "# The ${files} ${are} NOT verified against corruption or tampering."
-    echo "################################################################"
-  } >&2
+  warn "################################################################" \
+    "# WARNING: no checksum found for this ${what}." \
+    "# Expected ${1} next to the ${files}." \
+    "# The ${files} ${are} NOT verified against corruption or tampering." \
+    "################################################################"
 }
 
 db_name_re='^kiln-db-([0-9]{8}-[0-9]{6})\.dump$'
@@ -393,7 +956,7 @@ verify_dump() {
     sidecar="kiln-db-${BASH_REMATCH[1]}.sha256"
   fi
   if [ -n "$sidecar" ] && { [ -e "${dir}/${sidecar}" ] || [ -L "${dir}/${sidecar}" ]; }; then
-    echo "==> Verifying checksum from ${sidecar}"
+    say "==> Verifying checksum from ${sidecar}"
     sidecar_well_formed "${dir}/${sidecar}" ||
       die "${sidecar} has a missing or malformed checksum line — nothing was restored"
     listed="$(sed -E 's/^[0-9a-fA-F]+ [ *]//' "${dir}/${sidecar}")"
@@ -523,18 +1086,23 @@ sidecar_well_formed() {
 }
 
 sha_check() {
-  # $1 = directory, $2 = sidecar file name; verifies every line in it.
+  # $1 = directory, $2 = sidecar file name; verifies every line in it. The
+  # tool's report is captured and then printed best-effort, so lost output
+  # can never read as a failed checksum.
+  local report rc=0
   sidecar_well_formed "$1/$2" || {
-    echo "error: ${2} has a missing or malformed checksum line" >&2
+    warn "error: ${2} has a missing or malformed checksum line"
     return 1
   }
   if command -v sha256sum >/dev/null 2>&1; then
-    (cd -- "$1" && sha256sum -c -- "$2")
+    report="$(cd -- "$1" && sha256sum -c -- "$2" 2>&1)" || rc=$?
   elif command -v shasum >/dev/null 2>&1; then
-    (cd -- "$1" && shasum -a 256 -c -- "$2")
+    report="$(cd -- "$1" && shasum -a 256 -c -- "$2" 2>&1)" || rc=$?
   else
     die "neither sha256sum nor shasum is installed — cannot verify ${2}"
   fi
+  if [ "$rc" = 0 ]; then say "$report"; else warn "$report"; fi
+  return "$rc"
 }
 
 cmd_media() {
@@ -688,59 +1256,56 @@ cmd_media() {
 }
 
 cmd_drill() {
-  require RESTORE_DATABASE_URL
-  pg_conn_split "$RESTORE_DATABASE_URL"
-  [ -z "$PG_CONN_ERROR" ] || die "RESTORE_DATABASE_URL $PG_CONN_ERROR"
-  local dump="${1:-}" name
+  setup_target
+  local dump="${1:-}"
   [ -n "$dump" ] || die "usage: $0 drill <dump-file>"
   [ -f "$dump" ] || die "no such file: $dump"
 
-  name="$(db_name "$RESTORE_DATABASE_URL")"
-  case "$name" in
+  case "$TARGET_DB" in
     *drill* | *staging* | *scratch* | *tmp*) ;;
-    *) die "drill target '${name}' must look throwaway (contain drill/staging/scratch/tmp) — never drill against production" ;;
+    *) die "drill target '${TARGET_DB}' must look throwaway (contain drill/staging/scratch/tmp) — never drill against production" ;;
   esac
 
   verify_dump "$dump"
+  preflight_dump "$dump"
   do_restore "$dump"
+  finish_restore
 
-  echo "==> Sanity checks"
+  say "==> Sanity checks"
   local failed=0 t count
-  pg_conn_split "$RESTORE_DATABASE_URL"
   for t in users pages posts media_items schema_migrations; do
-    count="$(
-      # shellcheck disable=SC2030,SC2031 # PGPASSWORD is meant for this subshell only
-      if [ "$PG_CONN_HAS_PASSWORD" = 1 ]; then export PGPASSWORD="$PG_CONN_PASSWORD"; fi
-      psql -Atc "select count(*) from ${t}" "$PG_CONN_URL" 2>/dev/null
-    )" ||
-      {
-        echo "    FAIL ${t}: table missing"
-        failed=1
-        continue
-      }
+    if ! count="$(pg_tool psql -X --no-password -Atc "select count(*) from ${t}" "$PG_CONN_URL" 2>/dev/null)"; then
+      say "    FAIL ${t}: table missing"
+      failed=1
+      continue
+    fi
     if [ "${count}" -gt 0 ]; then
-      echo "    ok   ${t}: ${count} rows"
+      say "    ok   ${t}: ${count} rows"
     else
-      echo "    WARN ${t}: 0 rows"
+      say "    WARN ${t}: 0 rows"
     fi
   done
-  [ "$failed" -eq 0 ] || die "drill FAILED — a core table is missing from the restore"
+  if [ "$failed" -ne 0 ]; then
+    say_both "drill FAILED — a core table is missing from the restore (old access was ended and checked)"
+    exit 2
+  fi
 
-  cat <<EOF
-
-==> Drill restore looks sane.
-    * To poke at it with a real instance, scrub it first (it holds prod PII):
-        STAGING_DATABASE_URL="${PG_CONN_DISPLAY_URL}" ./scripts/staging.sh scrub
-      (password not shown: put it back in the URL, or export PGPASSWORD)
-    * Tear down when done:
-        dropdb ${name}
-    Record the drill (date, backup file, outcome) per docs/backups.md.
-EOF
+  say "" \
+    "==> Drill restore looks sane. Its stored access (sessions, sign-in links, API" \
+    "    keys, invitations) was ended on purpose, as in a real restore." \
+    "    * To poke at it with a real instance, scrub it first (it holds prod PII):" \
+    "        STAGING_DATABASE_URL=\"${PG_CONN_DISPLAY_URL}\" ./scripts/staging.sh scrub" \
+    "      (password not shown: put it back in the URL, or export PGPASSWORD)" \
+    "    * Tear down when done:" \
+    "        dropdb ${TARGET_DB}" \
+    "    Record the drill (date, backup file, outcome) per docs/backups.md."
+  print_access_status
 }
 
 case "${1:-}" in
   db) shift; cmd_db "$@" ;;
   media) shift; cmd_media "$@" ;;
   drill) shift; cmd_drill "$@" ;;
-  *) die "usage: $0 {db|drill} <dump> | media <archive|part|stamp-prefix>..." ;;
+  end-access) shift; cmd_end_access "$@" ;;
+  *) die "usage: $0 {db|drill} <dump> | media <archive|part|stamp-prefix>... | end-access" ;;
 esac

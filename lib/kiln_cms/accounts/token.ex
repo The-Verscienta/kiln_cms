@@ -225,7 +225,7 @@ defmodule KilnCMS.Accounts.Token do
       argument :token, :string, sensitive?: true
       argument :jti, :string, sensitive?: true
 
-      run AshAuthentication.TokenResource.IsRevoked
+      run KilnCMS.Accounts.Token.Revoked
     end
 
     create :revoke_token do
