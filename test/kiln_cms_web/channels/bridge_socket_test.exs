@@ -497,6 +497,7 @@ defmodule KilnCMSWeb.BridgeSocketTest do
   end
 
   describe "tenant scoping (#336)" do
+    @tag :console_host_declared
     test "connect is scoped to the connecting host's org" do
       org =
         Ash.Seed.seed!(KilnCMS.Accounts.Organization, %{

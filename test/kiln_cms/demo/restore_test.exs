@@ -11,6 +11,7 @@ defmodule KilnCMS.Demo.RestoreTest do
   use ExUnit.Case, async: true
 
   alias KilnCMS.Demo.Restore
+  alias KilnCMS.Test.ScratchDatabase
 
   @moduletag :capture_log
 
@@ -31,6 +32,8 @@ defmodule KilnCMS.Demo.RestoreTest do
     4402; 0 16410 TABLE DATA public oban_jobs postgres
     4403; 0 16411 TABLE DATA public oban_peers postgres
     4404; 0 16412 TABLE DATA public tokens_archive postgres
+    4405; 0 16413 TABLE DATA public api_keys postgres
+    4406; 0 16414 TABLE DATA public invitations postgres
     """
 
     test "comments out extensions, the public schema and the never-restored rows" do
@@ -50,6 +53,8 @@ defmodule KilnCMS.Demo.RestoreTest do
              ; skipped by demo reset: 4402; 0 16410 TABLE DATA public oban_jobs postgres
              ; skipped by demo reset: 4403; 0 16411 TABLE DATA public oban_peers postgres
              4404; 0 16412 TABLE DATA public tokens_archive postgres
+             ; skipped by demo reset: 4405; 0 16413 TABLE DATA public api_keys postgres
+             ; skipped by demo reset: 4406; 0 16414 TABLE DATA public invitations postgres
              """
     end
 
@@ -70,25 +75,20 @@ defmodule KilnCMS.Demo.RestoreTest do
     @describetag :pg_tools
 
     setup do
-      # Random, not `System.unique_integer/1`: that counter is per-VM, and the
-      # partitioned CI shards share one Postgres server.
-      db = "kiln_demo_it_" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
+      # A random name, checked free and dropped on exit: the partitioned CI
+      # shards share one Postgres server.
+      db = ScratchDatabase.create!("demo")
       dir = Path.join(System.tmp_dir!(), db)
       File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(dir) end)
 
-      admin!(&Postgrex.query!(&1, "CREATE DATABASE \"#{db}\"", []))
-
-      on_exit(fn ->
-        admin!(&Postgrex.query!(&1, "DROP DATABASE IF EXISTS \"#{db}\" WITH (FORCE)", []))
-        File.rm_rf!(dir)
-      end)
-
-      {:ok, conn} = Postgrex.start_link(conn_opts(db))
+      {:ok, conn} = Postgrex.start_link(ScratchDatabase.conn_opts(db))
+      ScratchDatabase.assert_connected!(conn, db)
 
       %{
         db: db,
         conn: conn,
-        url: url(db),
+        url: ScratchDatabase.url(db),
         golden: Path.join(dir, "golden.dump"),
         work: Path.join(dir, "work")
       }
@@ -111,8 +111,11 @@ defmodule KilnCMS.Demo.RestoreTest do
       # so the `migrate` that follows can create it again.
       assert rows(ctx.conn, "SELECT to_regclass('public.newer_table')::text") == [[nil]]
 
-      # The table is the snapshot's; its rows are nobody's.
+      # The table is the snapshot's; its rows are nobody's. API keys and
+      # invitations restore empty too.
       assert rows(ctx.conn, "SELECT count(*) FROM tokens") == [[0]]
+      assert rows(ctx.conn, "SELECT count(*) FROM api_keys") == [[0]]
+      assert rows(ctx.conn, "SELECT count(*) FROM invitations") == [[0]]
 
       assert rows(
                ctx.conn,
@@ -161,6 +164,7 @@ defmodule KilnCMS.Demo.RestoreTest do
 
       assert rows(ctx.conn, "SELECT to_regclass('public.newer_table')::text") == [["newer_table"]]
       assert rows(ctx.conn, "SELECT count(*) FROM tokens") == [[2]]
+      assert rows(ctx.conn, "SELECT count(*) FROM api_keys") == [[3]]
     end
 
     test "dump/2 writes a private, verified snapshot and no partial", ctx do
@@ -209,13 +213,17 @@ defmodule KilnCMS.Demo.RestoreTest do
       "CREATE EXTENSION IF NOT EXISTS pg_trgm",
       "CREATE TABLE items (id int PRIMARY KEY, name text NOT NULL, embedding vector(3))",
       "CREATE TABLE tokens (jti text PRIMARY KEY)",
+      "CREATE TABLE api_keys (id int PRIMARY KEY, revoked_at timestamp)",
+      "CREATE TABLE invitations (id int PRIMARY KEY, expires_at timestamp NOT NULL)",
       "CREATE FUNCTION shout(t text) RETURNS text LANGUAGE sql AS $$ SELECT upper(t) $$",
       "CREATE TYPE mood AS ENUM ('ok', 'meh')",
       "CREATE VIEW item_names AS SELECT name FROM items",
       "CREATE SCHEMA kiln_reporting_v1",
       "CREATE VIEW kiln_reporting_v1.item_names AS SELECT name FROM items",
       "INSERT INTO items VALUES (1, 'golden', '[1,2,3]')",
-      "INSERT INTO tokens VALUES ('captured-session')"
+      "INSERT INTO tokens VALUES ('captured-session')",
+      "INSERT INTO api_keys VALUES (1, NULL), (2, now())",
+      "INSERT INTO invitations VALUES (1, now() + interval '7 days')"
     ])
 
     assert Restore.dump(ctx.url, ctx.golden) == :ok
@@ -228,48 +236,12 @@ defmodule KilnCMS.Demo.RestoreTest do
       "INSERT INTO items VALUES (2, 'visitor', NULL)",
       "CREATE TABLE newer_table (id int)",
       "CREATE VIEW kiln_reporting_v1.newer_view AS SELECT id FROM newer_table",
-      "INSERT INTO tokens VALUES ('visitor-session')"
+      "INSERT INTO tokens VALUES ('visitor-session')",
+      "INSERT INTO api_keys VALUES (3, NULL)"
     ])
   end
 
   defp sql!(conn, statements), do: Enum.each(statements, &Postgrex.query!(conn, &1, []))
 
   defp rows(conn, sql), do: Postgrex.query!(conn, sql, []).rows
-
-  defp admin!(fun) do
-    {:ok, conn} = Postgrex.start_link(conn_opts("postgres"))
-
-    try do
-      fun.(conn)
-    after
-      GenServer.stop(conn)
-    end
-  end
-
-  defp conn_opts(database) do
-    config = KilnCMS.Repo.config()
-
-    [
-      hostname: config[:hostname] || "localhost",
-      port: config[:port] || 5432,
-      username: config[:username],
-      password: config[:password],
-      database: database
-    ]
-  end
-
-  defp url(database) do
-    opts = conn_opts(database)
-
-    userinfo =
-      case {opts[:username], opts[:password]} do
-        {nil, _} -> ""
-        {user, nil} -> "#{encode(user)}@"
-        {user, password} -> "#{encode(user)}:#{encode(password)}@"
-      end
-
-    "postgres://#{userinfo}#{opts[:hostname]}:#{opts[:port]}/#{database}"
-  end
-
-  defp encode(value), do: URI.encode(to_string(value), &URI.char_unreserved?/1)
 end

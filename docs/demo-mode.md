@@ -112,7 +112,9 @@ How the restore works (`KilnCMS.Demo.Restore`):
   can quiesce its own sockets, documents, queues and caches around the restore.
   A separate process could not reach any of them.
 - **Never restored:** the rows of `tokens` (so a captured session, the
-  operator's own included, is never resurrected), `oban_jobs` and
+  operator's own included, is never resurrected), `api_keys` and
+  `invitations` (so a key or invitation from capture time, including one
+  revoked or withdrawn since, never comes back), and `oban_jobs` and
   `oban_peers` (so jobs queued at capture time don't run against today's
   data).
 
@@ -129,6 +131,7 @@ first (`KilnCMS.Demo.LiveState`):
 | **Collaborative documents** (`KilnCMS.Collab.DocServer`) | Closed before the restore. Their write-back lands in the database about to be replaced. None may open until the reset ends; the editor falls back to solo editing. |
 | **LiveView sessions** | Every user's sockets are evicted just before the restore, and again after it. While the reset runs, a signed-in page refuses to mount and redirects to sign-in with *"The demo is being reset. Sign in again in a moment."* |
 | **User sessions / tokens** | `tokens` restores empty, so every visitor signs in again after a reset. |
+| **API keys and invitations** | `api_keys` and `invitations` restore empty. An API key used against the demo stops working at each reset and has to be created again, and a pending invitation has to be sent again. |
 | **In-flight Oban jobs** | All queues are paused cluster-wide, and running jobs get 30 s to finish. A job still running after that is left alone and reported, because killing it mid-write is worse than a stale write the next reset removes. Queues resume afterwards. |
 | **Delivery caches** | `KilnCMS.Cache.flush_delivery/0` (every node) runs after the restore and again after the migration, and the host→org cache is cleared. |
 | **Pooled DB connections** | Recycled (`Ecto.Adapters.SQL.disconnect_all/2`), because their prepared statements and cached type OIDs refer to replaced tables. |

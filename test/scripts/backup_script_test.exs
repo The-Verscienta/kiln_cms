@@ -127,6 +127,8 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
       assert {_, 0} = backup(ctx, "db")
       assert [dump] = Path.wildcard(Path.join(ctx.backups, "db/kiln-db-*.dump"))
       stub!(ctx.bin, "createdb", "#!/bin/sh\nexit 0\n")
+      # The restore's connection check, cleanup and access check.
+      stub!(ctx.bin, "psql", KilnCMS.Test.RestoreStubs.psql(Path.join(ctx.bin, "psql.log")))
 
       restore_env = [
         {"RESTORE_DATABASE_URL", "postgres://kiln@db/kiln_restore"},
@@ -144,6 +146,7 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
       assert out =~ "==> Verifying checksum from #{Path.basename(dump, ".dump")}.sha256"
       assert out =~ "#{Path.basename(dump)}: OK"
       assert out =~ "Restore complete"
+      assert out =~ "KILN_RESTORE_ACCESS_STATUS=ended-and-checked"
     end
 
     test "no .partial is left behind", ctx do

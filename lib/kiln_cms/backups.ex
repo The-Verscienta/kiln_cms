@@ -63,6 +63,18 @@ defmodule KilnCMS.Backups do
   it means taking the application down, replacing the database underneath a
   running BEAM, and having a credible answer when it fails halfway. The
   documented drill in `docs/backups.md` is the supported path.
+
+  ## While the console shares an origin (threat model, residual 16)
+
+  With `KILN_CONSOLE_HOST` unset and more than one organization, a site's
+  injected head/footer HTML runs on the console's origin, with the session
+  of any platform admin who visits that site. So everything a browser can
+  ask for that sends a backup somewhere, or changes where one goes, is
+  refused server-side then, failing closed on an org count that can't be
+  read (`console_origin_refusal/1`): a person's backup, resume and re-send,
+  and adding, changing, testing or trusting a destination. Scheduled
+  backups, the step chain and a release console run as `system/0` and are
+  never refused.
   """
 
   use Ash.Domain
@@ -86,6 +98,7 @@ defmodule KilnCMS.Backups do
     WorkState
   }
 
+  alias KilnCMS.Accounts.ConsoleOrigin
   alias KilnCMS.Backups.Schedule.Window
 
   require Ash.Query
@@ -279,6 +292,11 @@ defmodule KilnCMS.Backups do
   Credentials no key decrypts, or an uninstalled adapter, are a failed Test
   with that reason, recorded like any other.
 
+  Once the row is read (so a non-admin is still refused as forbidden), and
+  before the adapter is called, `{:error, :console_shares_origin}` while
+  the console shares an origin with several organizations' sites
+  (`console_origin_refusal/1`).
+
   Returns `{:ok, destination}` with `last_test_ok`, `last_test_error`,
   `last_test_node` and `last_tested_at` set; `{:error, :not_found}` for no
   such row; `{:error, %Ash.Error.Forbidden{}}` for an actor who may not read
@@ -291,7 +309,8 @@ defmodule KilnCMS.Backups do
     timeout = Keyword.get(opts, :timeout, @destination_test_timeout)
 
     with {:ok, %DestinationConfig{} = destination} <-
-           found(get_backup_destination(id, actor: actor, authorize_with: :error)) do
+           found(get_backup_destination(id, actor: actor, authorize_with: :error)),
+         :ok <- origin_ok(actor) do
       result = run_destination_test(destination, timeout)
 
       record_backup_destination_test(destination, result,
@@ -323,8 +342,9 @@ defmodule KilnCMS.Backups do
        a transaction.
 
   Returns `{:ok, %{ok: boolean, error: text | nil, node: text, label: text,
-  at: DateTime}}`, or `{:error, :not_set}` when `BACKUP_RCLONE_REMOTE` is
-  unset.
+  at: DateTime}}`, `{:error, :not_set}` when `BACKUP_RCLONE_REMOTE` is
+  unset, or `{:error, :console_shares_origin}` (`console_origin_refusal/1`),
+  checked after step 1 and before the remote is read.
   """
   @spec test_env_destination(keyword()) ::
           {:ok,
@@ -335,12 +355,13 @@ defmodule KilnCMS.Backups do
              label: String.t(),
              at: DateTime.t()
            }}
-          | {:error, :not_set | Ash.Error.Forbidden.t()}
+          | {:error, :not_set | :console_shares_origin | Ash.Error.Forbidden.t()}
   def test_env_destination(opts) do
     actor = Keyword.fetch!(opts, :actor)
     timeout = Keyword.get(opts, :timeout, @destination_test_timeout)
 
     with :ok <- may_test_env(actor),
+         :ok <- origin_ok(actor),
          %{} = entry <- Destination.env_destination() || {:error, :not_set} do
       outcome =
         case Destination.resolve(entry) do
@@ -356,7 +377,7 @@ defmodule KilnCMS.Backups do
   defp may_test_env(actor) do
     if can_create_backup_destination?(actor, %{}),
       do: :ok,
-      else: {:error, Ash.Error.Forbidden.exception([])}
+      else: {:error, forbidden_error(actor)}
   end
 
   # The remote changed between reading the entry and resolving it.
@@ -409,7 +430,9 @@ defmodule KilnCMS.Backups do
   previous_fingerprint: stored_or_nil, scanned_for: server}}`, where
   `scanned_for` is the server and login the key was read from
   (`Sftp.Target.server/1`), which trusting it must pass back;
-  `{:error, :not_found}`, `{:error, :not_sftp}`,
+  `{:error, :console_shares_origin}` (`console_origin_refusal/1`, checked
+  after step 1 and before any network I/O), `{:error, :not_found}`,
+  `{:error, :not_sftp}`,
   `{:error, %Ash.Error.Forbidden{}}`, or the scan's error.
   """
   @spec scan_destination_host_key(String.t(), keyword()) ::
@@ -427,6 +450,7 @@ defmodule KilnCMS.Backups do
     with {:ok, %DestinationConfig{} = row} <-
            found(get_backup_destination(id, actor: actor, authorize_with: :error)),
          :ok <- may_trust(actor, row),
+         :ok <- origin_ok(actor),
          :ok <- sftp(row),
          {:ok, {algorithm, fingerprint}} <- scan_host_key(row, Keyword.get(opts, :fingerprint)) do
       {:ok,
@@ -450,7 +474,13 @@ defmodule KilnCMS.Backups do
          %{scanned_for: %{}}
        ),
        do: :ok,
-       else: {:error, Ash.Error.Forbidden.exception([])}
+       else: {:error, forbidden_error(actor)}
+  end
+
+  defp forbidden_error(actor) do
+    if ConsoleOrigin.withholds?(actor),
+      do: :console_shares_origin,
+      else: Ash.Error.Forbidden.exception([])
   end
 
   defp sftp(%DestinationConfig{kind: "sftp"}), do: :ok
@@ -1990,9 +2020,11 @@ defmodule KilnCMS.Backups do
     * `{:error, reason}`: `availability/0`'s reason, a resume refusal
       (`resumable_run/2`: `:invalid_stamp`, `:in_flight`, `:no_such_run`,
       `{:not_resumable, status}`, `{:canceled_recently, seconds}`,
-      `:no_state`), a `:components` refusal, or
-      `:forbidden` for an actor the policy refuses (only a platform admin and
-      `system/0` may ask).
+      `:no_state`), a `:components` refusal,
+      `:console_shares_origin` for a person while the console shares an
+      origin with several organizations' sites (`console_origin_refusal/1`),
+      or `:forbidden` for an actor the policy refuses (only a platform admin
+      and `system/0` may ask).
   """
   @spec request(keyword(), term()) :: {:ok, map()} | {:error, term()}
   def request(opts \\ [], actor) do
@@ -2002,7 +2034,7 @@ defmodule KilnCMS.Backups do
          {:ok, input} <- put_components(input, opts) do
       case request_backup(input, actor: actor) do
         {:ok, result} -> {:ok, result}
-        {:error, error} -> {:error, refusal(error)}
+        {:error, error} -> {:error, refusal(error, actor)}
       end
     end
   end
@@ -2027,14 +2059,15 @@ defmodule KilnCMS.Backups do
   `{:canceled_recently, seconds}`), `:destinations_unreadable`,
   `:nothing_to_send` (every destination the run missed is gone), `:in_flight`
   (this run is being re-sent), `:busy` (a backup or another re-send holds the
-  lock; a re-send is never queued), or `:forbidden`.
+  lock; a re-send is never queued), `:console_shares_origin` for a person
+  (`console_origin_refusal/1`, checked before the rest), or `:forbidden`.
   """
   @spec resend_offsite(String.t(), term()) :: {:ok, map()} | {:error, term()}
   def resend_offsite(stamp, actor) do
     if WorkState.valid_stamp?(stamp) do
       case request_backup_resend(stamp, actor: actor) do
         {:ok, result} -> {:ok, result}
-        {:error, error} -> {:error, refusal(error)}
+        {:error, error} -> {:error, refusal(error, actor)}
       end
     else
       {:error, :invalid_stamp}
@@ -2081,7 +2114,7 @@ defmodule KilnCMS.Backups do
   def request_scheduled(schedule_ids, at \\ DateTime.utc_now(), actor) do
     case request_scheduled_backup(%{schedule_ids: schedule_ids, at: at}, actor: actor) do
       {:ok, result} -> {:ok, result}
-      {:error, error} -> {:error, refusal(error)}
+      {:error, error} -> {:error, refusal(error, actor)}
     end
   end
 
@@ -2199,7 +2232,18 @@ defmodule KilnCMS.Backups do
 
   defp component(_other), do: :unknown
 
-  defp refusal(%Ash.Error.Forbidden{}), do: :forbidden
+  # A platform admin the policy refused because the console shares an origin
+  # (`KilnCMS.Accounts.ConsoleOrigin`, ADR 0093) is told so, as the origin
+  # checks below the policy always told them; anyone else learns nothing of
+  # the origin.
+  defp refusal(%Ash.Error.Forbidden{}, actor), do: forbidden_reason(actor)
+  defp refusal(error, _actor), do: refusal(error)
+
+  defp forbidden_reason(actor) do
+    if ConsoleOrigin.withholds?(actor),
+      do: :console_shares_origin,
+      else: :forbidden
+  end
 
   defp refusal(%{errors: errors} = error) do
     case Enum.find(errors, &match?(%Refused{}, &1)) do
@@ -2209,6 +2253,44 @@ defmodule KilnCMS.Backups do
   end
 
   defp refusal(error), do: error
+
+  @doc """
+  Why `actor` is refused a browser-reachable backup write on this node right
+  now, or nil (threat model, residual 16): `:console_shares_origin` while
+  the console shares an origin with several organizations' sites, or that
+  can't be told (`KilnCMSWeb.Tenant.console_origin_refusal/0`, fail-closed).
+
+  Checked server-side by a person's `request/2` (Back up now, Resume) and
+  `resend_offsite/2` (Re-send), `test_destination/2`,
+  `test_env_destination/1`, `scan_destination_host_key/2`, and the
+  destination's `:create`, `:update`, `:trust_host_key` and
+  `:adopt_directories` actions.
+
+  Always nil for the `:backups` system actor (`system/0`): the scheduler,
+  the step chain and a release console are not browsers, so no site's
+  injected code can act as them. Any other actor, another subsystem's
+  system actor included, is asked.
+
+  Under the same rule a person's platform-admin power authorizes no write
+  outside `KilnCMS.Accounts.ConsoleOrigin.power_reducing/0` (ADR 0093), so
+  the schedules' create, update and destroy are refused too, by their
+  policy. Canceling a backup, a resume or a re-send, and deleting or
+  reordering a destination, are on that list and are not refused: none of
+  them sends a backup anywhere, and a Cancel is how an admin stops one that
+  shouldn't run. Where the policy refuses a platform admin for this reason,
+  the functions here answer `:console_shares_origin` rather than a bare
+  forbidden (`ConsoleOrigin.withholds?/1`).
+  """
+  @spec console_origin_refusal(term()) :: :console_shares_origin | nil
+  def console_origin_refusal(%KilnCMS.SystemActor{subsystem: :backups}), do: nil
+  def console_origin_refusal(_person), do: KilnCMSWeb.Tenant.console_origin_refusal()
+
+  defp origin_ok(actor) do
+    case console_origin_refusal(actor) do
+      nil -> :ok
+      reason -> {:error, reason}
+    end
+  end
 
   @doc """
   Enqueue a backup as `system/0` (deprecated: use `request/2` with the actor

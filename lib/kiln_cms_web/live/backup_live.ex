@@ -161,6 +161,16 @@ defmodule KilnCMSWeb.BackupLive do
   `next_at`), the warnings when they can't run, and each component's alarm
   threshold.
 
+  ## While the console shares an origin
+
+  While the console shares an origin with several organizations' sites
+  (`Backups.console_origin_refusal/1`), the platform pages' notice
+  (`KilnCMSWeb.ConsoleOriginComponents.notice/1`) is shown, and Back up now,
+  Resume and Re-send are off: each click asks
+  `Backups.console_origin_refusal/1` again and is refused with a flash, and
+  the request itself refuses as well (threat model, residual 16). Cancel is
+  never refused.
+
   ## Restore is not here
 
   Deliberately, and the page says so rather than leaving an admin hunting for
@@ -177,6 +187,7 @@ defmodule KilnCMSWeb.BackupLive do
     only: [
       tabs: 1,
       component_label: 1,
+      console_origin_flash: 0,
       held_deleted_warning: 1,
       offsite_headline: 1,
       retention_lines: 1,
@@ -212,6 +223,7 @@ defmodule KilnCMSWeb.BackupLive do
        |> assign(:presence, %{})
        |> assign(:resumable, %{})
        |> assign(:resend_offers, %{})
+       |> assign(:console_origin, Backups.console_origin_refusal(socket.assigns.current_user))
        |> assign(:disk, @idle_disk)
        |> assign(:status, nil)
        |> assign(:status_loading?, false)
@@ -286,7 +298,7 @@ defmodule KilnCMSWeb.BackupLive do
   @impl true
   def handle_event("backup_now", _params, socket) do
     if KilnCMSWeb.LiveUserAuth.platform_admin?(socket) do
-      start_backup(socket)
+      if_origin_allowed(socket, &start_backup/1)
     else
       deny(socket)
     end
@@ -311,7 +323,7 @@ defmodule KilnCMSWeb.BackupLive do
   # nothing.
   def handle_event("resume_run", %{"id" => id}, socket) when is_binary(id) do
     if KilnCMSWeb.LiveUserAuth.platform_admin?(socket) do
-      resume_backup(socket, id)
+      if_origin_allowed(socket, &resume_backup(&1, id))
     else
       deny(socket)
     end
@@ -349,7 +361,7 @@ defmodule KilnCMSWeb.BackupLive do
   # `Backups.resend_offsite/2`'s policy and checks decide.
   def handle_event("resend_run", %{"id" => id}, socket) when is_binary(id) do
     if KilnCMSWeb.LiveUserAuth.platform_admin?(socket) do
-      resend_backup(socket, id)
+      if_origin_allowed(socket, &resend_backup(&1, id))
     else
       deny(socket)
     end
@@ -368,6 +380,22 @@ defmodule KilnCMSWeb.BackupLive do
   end
 
   def handle_event("cancel_resend", _params, socket), do: {:noreply, socket}
+
+  # Back up now, Resume and Re-send send a dump of every organization to the
+  # destinations, so a site's injected code must not be able to ask for one
+  # (threat model, residual 16): asked again at each click, as the request
+  # itself asks again server-side (`Backups.console_origin_refusal/1`).
+  # Cancel is not gated: it only stops a backup.
+  defp if_origin_allowed(socket, fun) do
+    case Backups.console_origin_refusal(socket.assigns.current_user) do
+      nil ->
+        fun.(socket)
+
+      reason ->
+        {:noreply,
+         socket |> assign(:console_origin, reason) |> put_flash(:error, console_origin_flash())}
+    end
+  end
 
   # Through the lock (#2218), as the admin, so the policy decides too: a
   # backup while one runs queues behind it, or folds into a queued fresh one;
@@ -576,6 +604,7 @@ defmodule KilnCMSWeb.BackupLive do
 
   def resend_message(:disabled), do: unavailable_message(:disabled)
 
+  def resend_message(:console_shares_origin), do: console_origin_flash()
   def resend_message(_reason), do: gettext("That backup can't be re-sent.")
 
   defp cancel_resend(socket, id) do
@@ -718,7 +747,13 @@ defmodule KilnCMSWeb.BackupLive do
     do: gettext("That backup can't be resumed: the files it had written are gone.")
 
   defp resume_message(reason)
-       when reason in [:disabled, :no_database_url, :no_pg_dump, :no_pg_restore],
+       when reason in [
+              :disabled,
+              :no_database_url,
+              :no_pg_dump,
+              :no_pg_restore,
+              :console_shares_origin
+            ],
        do: unavailable_message(reason)
 
   defp resume_message(_reason), do: gettext("That backup can't be resumed.")
@@ -1404,6 +1439,11 @@ defmodule KilnCMSWeb.BackupLive do
         </section>
 
         <.schedule_summary :if={@status} status={@status} />
+
+        <KilnCMSWeb.ConsoleOriginComponents.notice
+          :if={@console_origin == :console_shares_origin}
+          id="backup-download-refused"
+        />
 
         <.history
           runs={@runs}

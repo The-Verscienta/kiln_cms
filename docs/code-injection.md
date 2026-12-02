@@ -69,8 +69,50 @@ tenant's editors, so Kiln says so: once a second organization exists and
 and on `/editor/system` (#1661). The console host stays opt-in rather than
 forced, because it is a DNS and TLS change Kiln cannot make for you on upgrade.
 Set `KILN_CONSOLE_HOST` on multi-org installs; since #1688 it isolates every
-org's console, not only the default org's.
-See [threat-model.md](threat-model.md#residual-risks), residual risk 16.
+org's console, not only the default org's. Until it is set, a multi-org
+install withholds a platform admin's power from the console, as described in
+the next section. It also does that while a server can't tell how many
+organizations there are. See
+[threat-model.md](threat-model.md#residual-risks), residual risk 16.
+
+### What a platform admin cannot do while the console shares an origin
+
+With `KILN_CONSOLE_HOST` unset and more than one organization, a platform
+admin's role stops authorizing anything a snippet could use to take over the
+instance ([ADR 0093](decisions/0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md)):
+
+- **No platform writes.** Granting roles, minting API keys, inviting or adding
+  members, editing memberships and custom roles, creating or changing
+  organizations, mail and billing settings, platform alerts, the provenance
+  key, backup schedules and destinations, Back up now, Resume, Re-send,
+  the cache flush, update checks and test sends are all
+  refused. A new platform-admin action is refused too, until it is added to
+  the list below on purpose.
+- **Only power-reducing writes.** Canceling a backup, a resume or a re-send;
+  revoking an API key; ending a temporary role;
+  removing a member; revoking an invitation; and deleting or reordering a
+  backup destination still work. None of them gives anyone anything, and they
+  are what you reach for while something is wrong.
+- **No personal data.** Other accounts, API keys, passkeys, push
+  subscriptions, suppressed addresses, billing webhook events and the
+  instance security log read as empty. Your own account still reads, and you
+  can still edit your own profile and passkeys. The one exception is the site
+  you are on: its memberships and invitations still list on its Team page
+  (without the accounts behind them), because that site's admin already
+  manages those people. So removing a member, revoking an invitation and
+  ending a temporary tier work there. Revoking another account's API key or
+  ending its platform role can't be done from the console until
+  `KILN_CONSOLE_HOST` is set.
+- **Operational pages stay readable.** Backup history and schedules, mail and
+  billing settings, the System page and plugin health still show, with a
+  notice naming `KILN_CONSOLE_HOST` and the write controls turned off.
+
+This is a change in what an operator can do on such an install: there is no
+way to invite anyone, onboard a site, grant a role or mint a key from the
+console until `KILN_CONSOLE_HOST` is set. Scheduled backups keep
+running. A platform admin's own site admin power on the site they are
+viewing is not withdrawn: a snippet on that site already has that site's admin
+behind it.
 
 The `:delivery` pipeline keeps the markup out of console *pages*. It does not
 make a same-origin script harmless — only a separate origin does.

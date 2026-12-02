@@ -282,6 +282,7 @@ defmodule KilnCMS.Accounts.SignInAlert do
   # fumbling their own codes), but the "if it wasn't you" branch names a
   # different fact and a different first action.
   defp settings_second_factor_body(site) do
+    site = escape(site)
     settings = url(~p"/editor/settings")
     reset = url(~p"/reset")
 
@@ -361,6 +362,7 @@ defmodule KilnCMS.Accounts.SignInAlert do
   # out on a lockout anyone can cause, and a token in it would be a link minted
   # on an attacker's schedule. The page mails one on the owner's own request.
   defp body(site) do
+    site = escape(site)
     url = url(~p"/reset")
     unlock = url(~p"/sign-in/unlock")
 
@@ -396,6 +398,7 @@ defmodule KilnCMS.Accounts.SignInAlert do
   # what is known, puts the benign explanation second where a worried reader
   # will actually reach it, and offers the rest as a checklist.
   defp second_factor_body(site) do
+    site = escape(site)
     reset = url(~p"/reset")
     settings = url(~p"/editor/settings")
 
@@ -419,4 +422,9 @@ defmodule KilnCMS.Accounts.SignInAlert do
     </ul>
     """
   end
+
+  # The site name is a site admin's text (`SiteBranding.site_name`): HTML in
+  # it must reach the recipient as text, never as markup (GHSA-rwmj-grpp-7943).
+  # Subjects are plain text and keep it as is.
+  defp escape(text), do: text |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
 end

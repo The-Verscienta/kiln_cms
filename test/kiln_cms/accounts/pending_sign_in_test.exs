@@ -376,21 +376,46 @@ defmodule KilnCMS.Accounts.PendingSignInTest do
       assert row(token).purpose == Token.user_purpose()
     end
 
-    test "a token the store never held does not refuse the sign-in" do
-      # The other side of fail-soft, and the reason the release keys on whether a
-      # row exists rather than on whether one is held. If the store stops holding
-      # first-factor tokens at all — `store_all_tokens?` turned off, an
-      # AshAuthentication purpose renamed, this resource regenerated — the hold
-      # logs and carries on. A release that refused on the same fault would turn
-      # that deployment into "no account with a second factor can sign in",
-      # which is the outcome the fail-soft half exists to rule out.
-      {user, token} = held_user()
+    for mode <- [:session, :encrypted] do
+      @mode mode
 
-      blob = PendingSignIn.mint_and_hold(:encrypted, @endpoint, user)
-      KilnCMS.Repo.delete!(row(token))
+      test "#{mode}: a token whose row is gone ends the exchange (:taken)" do
+        # Turning `store_all_tokens?` off is a compile error
+        # (`KilnCMS.Accounts.Verifiers.SecondFactorHoldContract`), so every
+        # first-factor token has a row, and a token is valid only while it does
+        # (`KilnCMS.Accounts.Token.Revoked`). With no row the exchange ends.
+        {user, token} = held_user()
 
-      assert {:ok, resolved} = PendingSignIn.resolve(:encrypted, @endpoint, blob, :totp)
-      assert :ok = PendingSignIn.claim(resolved)
+        blob = PendingSignIn.mint_and_hold(@mode, @endpoint, user)
+        KilnCMS.Repo.delete!(row(token))
+
+        assert {:ok, resolved} = PendingSignIn.resolve(@mode, @endpoint, blob, :totp)
+        assert :taken = PendingSignIn.claim(resolved)
+        refute usable?(token)
+      end
+
+      # `:table_lock`: it creates a trigger on the shared `tokens` table, which
+      # holds a lock on it until the test's transaction rolls back.
+      @tag :table_lock
+      test "#{mode}: a lookup that fails after a release that matched nothing is :unavailable" do
+        # A read error is not "no row": the token may be parked, and the caller
+        # may retry. It is never `:ok`.
+        {user, token} = held_user()
+
+        blob = PendingSignIn.mint_and_hold(@mode, @endpoint, user)
+        Ash.Seed.update!(row(token), %{purpose: "revocation"})
+        assert {:ok, resolved} = PendingSignIn.resolve(@mode, @endpoint, blob, :totp)
+
+        break_token_reads_after_release!()
+
+        try do
+          assert :unavailable = PendingSignIn.claim(resolved)
+        after
+          KilnCMS.Repo.query!("SET LOCAL search_path = public")
+        end
+
+        refute usable?(token)
+      end
     end
 
     test "a re-mint re-takes the hold rather than leaving the first one to lapse" do
@@ -606,6 +631,26 @@ defmodule KilnCMS.Accounts.PendingSignInTest do
   defp held_user do
     {user, _secret} = enabled_user()
     TwoFactorFixtures.with_first_factor_token(user)
+  end
+
+  # Makes every `tokens` read after the next UPDATE of the table fail, for the
+  # rest of this test's transaction: a statement trigger empties the
+  # transaction's `search_path`, so the unqualified table no longer resolves.
+  # The sandbox rolls the trigger back with the test.
+  defp break_token_reads_after_release! do
+    KilnCMS.Repo.query!("""
+    CREATE FUNCTION pg_temp.kiln_test_break_reads() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+    BEGIN
+      PERFORM pg_catalog.set_config('search_path', 'pg_catalog', true);
+      RETURN NULL;
+    END $$
+    """)
+
+    KilnCMS.Repo.query!("""
+    CREATE TRIGGER kiln_test_break_reads AFTER UPDATE ON public.tokens
+    FOR EACH STATEMENT EXECUTE FUNCTION pg_temp.kiln_test_break_reads()
+    """)
   end
 
   # The exact question `BearerAuth.user_from_token/1` and the session plug both

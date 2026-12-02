@@ -263,6 +263,7 @@ defmodule KilnCMSWeb.SecurityAlertsLiveTest do
                )
     end
 
+    @tag :console_host_declared
     test "a platform admin turns rate-limit alerts off, and the page says it is logged",
          %{conn: conn, org: org} do
       platform = authed_user(:admin)

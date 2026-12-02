@@ -1644,6 +1644,8 @@ msgstr "(sans lien)"
 msgid "(not found)"
 msgstr "(introuvable)"
 
+#: lib/kiln_cms_web/components/backup_components.ex
+#: lib/kiln_cms_web/components/console_origin_components.ex
 #: lib/kiln_cms_web/components/core_components.ex
 #: lib/kiln_cms_web/components/layouts.ex
 #: lib/kiln_cms_web/live/backup_live.ex
@@ -1654,6 +1656,7 @@ msgstr "(introuvable)"
 #: lib/kiln_cms_web/live/form_live.ex
 #: lib/kiln_cms_web/live/governance_live.ex
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
+#: lib/kiln_cms_web/live/instance_security_log_live.ex
 #: lib/kiln_cms_web/live/overview_live.ex
 #: lib/kiln_cms_web/live/team_live.ex
 #, elixir-autogen, elixir-format
@@ -2694,6 +2697,11 @@ msgstr "Clés API"
 msgid "API keys and app tokens keep working. If an account may be compromised, reset its password; a platform admin can also use “Sign out everywhere” on the Accounts page."
 msgstr "Les clés d’API et les jetons d’applications continuent de fonctionner. Si un compte est peut-être compromis, réinitialisez son mot de passe ; un administrateur de la plateforme peut aussi utiliser « Se déconnecter partout » sur la page Comptes."
 
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "API keys hidden while the console shares an origin · %{count} plugins active"
+msgstr "Clés d'API masquées tant que la console partage une origine · %{count} extensions actives"
+
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #, elixir-autogen, elixir-format
 msgid "API keys over a rate limit"
@@ -3423,6 +3431,11 @@ msgstr "Ajouté à la copie de travail — publiez les modifications pour la met
 #, elixir-autogen, elixir-format
 msgid "Adding new records"
 msgstr "Ajout de nouveaux enregistrements"
+
+#: lib/kiln_cms_web/components/backup_components.ex
+#, elixir-autogen, elixir-format
+msgid "Adding, editing, enabling, testing and trusting destinations is off: the console shares its address with your organizations' sites (KILN_CONSOLE_HOST is unset and there is more than one organization), so a site's injected code could send your backups somewhere of its choosing. Set KILN_CONSOLE_HOST to turn it back on. Deleting a destination still works."
+msgstr "L'ajout, la modification, l'activation, le test et l'approbation des destinations sont désactivés : la console partage son adresse avec les sites de vos organisations (KILN_CONSOLE_HOST n'est pas défini et il y a plus d'une organisation), donc le code injecté d'un site pourrait envoyer vos sauvegardes où il le souhaite. Définissez KILN_CONSOLE_HOST pour les réactiver. La suppression d'une destination fonctionne toujours."
 
 #: lib/kiln_cms/cms/field_types/link.ex
 #, elixir-autogen, elixir-format
@@ -7887,6 +7900,11 @@ msgstr "Créé avec la clé d'API %{name}"
 msgid "Created “%{title}” as a draft and connected it."
 msgstr "« %{title} » a été créé en brouillon et connecté."
 
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "Creating keys is off. You see your own keys only, and can still revoke those."
+msgstr "La création de clés est désactivée. Vous ne voyez que vos propres clés et pouvez toujours les révoquer."
+
 #: lib/kiln_cms_web/components/content_editor/reference_picker.ex
 #, elixir-autogen, elixir-format
 msgid "Creating…"
@@ -11872,6 +11890,11 @@ msgstr "Impossible de joindre Hex ou le flux des avis ; ces résultats sont inco
 msgid "Hidden"
 msgstr "Masqué"
 
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "Hidden account"
+msgstr "Compte masqué"
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Hidden field"
@@ -13409,8 +13432,11 @@ msgstr "Derniers articles."
 msgid "Layout"
 msgstr "Disposition"
 
+#: lib/kiln_cms_web/components/backup_components.ex
+#: lib/kiln_cms_web/components/console_origin_components.ex
 #: lib/kiln_cms_web/components/core_components.ex
 #: lib/kiln_cms_web/live/governance_live.ex
+#: lib/kiln_cms_web/live/instance_security_log_live.ex
 #: lib/kiln_cms_web/live/security_posture_live.ex
 #: lib/kiln_cms_web/live/team_live.ex
 #, elixir-autogen, elixir-format
@@ -17857,6 +17883,11 @@ msgstr "Alertes de la plateforme"
 #, elixir-autogen, elixir-format
 msgid "Platform alerts (new platform admins, platform role changes, new API keys, reuse of a stolen API key and API keys over a rate limit) go to the platform's admins and aren't site settings. Only a platform admin can turn one off, and only API keys over a rate limit."
 msgstr "Les alertes de plateforme (nouveaux administrateurs de la plateforme, changements de rôle sur la plateforme, nouvelles clés d'API, réutilisation d'une clé d'API volée et clés d'API dépassant une limite de débit) vont aux administrateurs de la plateforme et ne sont pas des réglages du site. Seul un administrateur de la plateforme peut en désactiver une, et uniquement celle des clés d'API dépassant une limite de débit."
+
+#: lib/kiln_cms_web/components/console_origin_components.ex
+#, elixir-autogen, elixir-format
+msgid "Platform changes are off: the console shares its address with your organizations' sites (KILN_CONSOLE_HOST is unset and there is more than one organization), so a site's injected code could make them with your session. Account details are hidden for the same reason. Set KILN_CONSOLE_HOST to turn them back on."
+msgstr "Les modifications de la plateforme sont désactivées : la console partage son adresse avec les sites de vos organisations (KILN_CONSOLE_HOST n'est pas défini et il y a plus d'une organisation), donc le code injecté d'un site pourrait les faire avec votre session. Les données des comptes sont masquées pour la même raison. Définissez KILN_CONSOLE_HOST pour les réactiver."
 
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
@@ -24055,6 +24086,11 @@ msgstr "Ce webhook n'existe plus."
 msgid "That's more Markdown than one document can hold (the limit is %{size} MB)."
 msgstr "C’est plus de Markdown qu’un document ne peut en contenir (la limite est de %{size} Mo)."
 
+#: lib/kiln_cms_web/components/console_origin_components.ex
+#, elixir-autogen, elixir-format
+msgid "That's off while the console shares its address with your organizations' sites. Set KILN_CONSOLE_HOST to turn it back on."
+msgstr "C'est désactivé tant que la console partage son adresse avec les sites de vos organisations. Définissez KILN_CONSOLE_HOST pour le réactiver."
+
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
 msgid "That's the most this field holds — one row."
@@ -24570,6 +24606,16 @@ msgstr "L'icône de l'application d'édition installée sur l'écran d'accueil d
 msgid "The iframe sizes itself to the form."
 msgstr "L'iframe s'ajuste à la taille du formulaire."
 
+#: lib/kiln_cms_web/controllers/security_log_export_controller.ex
+#, elixir-autogen, elixir-format
+msgid "The instance security log can't be downloaded while the console shares its address with your organizations' sites. Set KILN_CONSOLE_HOST."
+msgstr "Le journal de sécurité de l'instance ne peut pas être téléchargé tant que la console partage son adresse avec les sites de vos organisations. Définissez KILN_CONSOLE_HOST."
+
+#: lib/kiln_cms_web/live/instance_security_log_live.ex
+#, elixir-autogen, elixir-format
+msgid "The instance security log isn't shown or downloadable here while the console shares its address with your organizations' sites (KILN_CONSOLE_HOST is unset and there is more than one organization), so a site's injected code can't read it. Set KILN_CONSOLE_HOST to see it again."
+msgstr "Le journal de sécurité de l'instance n'est ni affiché ni téléchargeable ici tant que la console partage son adresse avec les sites de vos organisations (KILN_CONSOLE_HOST n'est pas défini et il y a plus d'une organisation), afin que le code injecté d'un site ne puisse pas le lire. Définissez KILN_CONSOLE_HOST pour le voir à nouveau."
+
 #: lib/kiln_cms_web/controllers/page_html/developers.html.heex
 #, elixir-autogen, elixir-format
 msgid "The interactive Swagger UI and the OpenAPI spec are switched off on this deployment. An operator can turn them on with API_DOCS_ENABLED=true."
@@ -24794,6 +24840,11 @@ msgstr "La vérification préalable a échoué de manière inattendue."
 msgid "The proposal run stopped unexpectedly. Try again."
 msgstr "Le passage de propositions s'est arrêté de façon inattendue. Réessayez."
 
+#: lib/kiln_cms_web/live/billing_live.ex
+#, elixir-autogen, elixir-format
+msgid "The provider credentials can't be changed or tested; this site's tiers still can."
+msgstr "Les identifiants du fournisseur ne peuvent être ni modifiés ni testés ; les niveaux de ce site, si."
+
 #: lib/kiln_cms_web/live/site_sso_live.ex
 #, elixir-autogen, elixir-format
 msgid "The provider's OpenID Connect issuer, exactly as its discovery document states it. Must be https://."
@@ -24919,6 +24970,11 @@ msgstr "Le planificateur ne s'est pas encore exécuté. Vérifiez que les tâche
 #, elixir-autogen, elixir-format
 msgid "The scheduler is turned off on this deployment (KILN_BACKUP_SCHEDULER_CRON), so these schedules don't run."
 msgstr "Le planificateur est désactivé sur ce déploiement (KILN_BACKUP_SCHEDULER_CRON) : ces planifications ne s'exécutent donc pas."
+
+#: lib/kiln_cms_web/live/backup_schedule_live.ex
+#, elixir-autogen, elixir-format
+msgid "The schedules already set keep running."
+msgstr "Les planifications déjà définies continuent de s'exécuter."
 
 #: lib/kiln_cms_web/live/site_search_live.ex
 #, elixir-autogen, elixir-format
@@ -26304,6 +26360,11 @@ msgstr "Le courrier de ce site part par le relais du déploiement, depuis %{from
 #, elixir-autogen, elixir-format
 msgid "This site's mail goes out through the deployment's relay."
 msgstr "Le courrier de ce site part par le relais du déploiement."
+
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "This site's members and invitations are listed, but not their accounts. Removing a member, revoking an invitation and ending a temporary tier still work."
+msgstr "Les membres et invitations de ce site sont listés, mais pas leurs comptes. Retirer un membre, révoquer une invitation et mettre fin à un niveau temporaire fonctionnent toujours."
 
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
@@ -29089,6 +29150,11 @@ msgid "You picked %{count} file, but you can upload up to %{max} at a time. Remo
 msgid_plural "You picked %{count} files, but you can upload up to %{max} at a time. Remove some, then upload the rest afterwards."
 msgstr[0] "Vous avez choisi %{count} fichier, mais vous pouvez en envoyer %{max} au maximum à la fois. Retirez-en quelques-uns, puis envoyez le reste ensuite."
 msgstr[1] "Vous avez choisi %{count} fichiers, mais vous pouvez en envoyer %{max} au maximum à la fois. Retirez-en quelques-uns, puis envoyez le reste ensuite."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "You see your own account only, so other accounts' roles can't be changed or ended here."
+msgstr "Vous ne voyez que votre propre compte : les rôles des autres comptes ne peuvent pas être modifiés ni terminés ici."
 
 #: lib/kiln_cms_web/live/settings_live.ex
 #: lib/kiln_cms_web/live/two_factor_setup_live.ex

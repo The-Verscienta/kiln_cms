@@ -190,6 +190,7 @@ defmodule KilnCMSWeb.TypeDefinitionsApiTest do
                req(:get, "/api/json/type-definitions/by-name/#{archived.name}", key: key)
     end
 
+    @tag :console_host_declared
     test "another org's types are invisible from this org's host, whatever the key",
          %{admin: admin, definition: home} do
       other_org = KilnCMS.OrgFixtures.org("tdapi")

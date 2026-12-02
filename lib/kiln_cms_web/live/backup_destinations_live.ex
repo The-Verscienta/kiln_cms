@@ -97,6 +97,16 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   `Backups.trust_backup_destination_host_key/6`, refused as stale when
   another admin trusted a key since the check began.
 
+  ## While the console shares an origin (threat model, residual 16)
+
+  With `KILN_CONSOLE_HOST` unset and more than one organization, or while
+  that can't be told, a note says what is off, and every event that could
+  send a backup somewhere new or reach a host the form names (Add, Edit,
+  Save, enable/disable, Test, Check host key, Trust, adopting a directory)
+  is refused with a flash, asking `Backups.console_origin_refusal/1` again
+  at each click. The actions and functions they call refuse server-side as
+  well. Delete and the arrows still work.
+
   ## Test
 
   The **Test** button runs `Backups.test_destination/2` in a `start_async/3`
@@ -106,7 +116,8 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   """
   use KilnCMSWeb, :live_view
 
-  import KilnCMSWeb.BackupComponents, only: [tabs: 1]
+  import KilnCMSWeb.BackupComponents,
+    only: [tabs: 1, console_origin_flash: 0, console_origin_note: 1]
 
   alias Kiln.BackupDestination.Config
   alias KilnCMS.Backups
@@ -124,6 +135,7 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
        |> assign(:host_keys, %{})
        |> assign(:env_test, nil)
        |> assign(:other_dirs, %{})
+       |> assign(:origin_refusal, Backups.console_origin_refusal(socket.assigns.current_user))
        |> close_form()
        |> load()}
     else
@@ -143,14 +155,40 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   @events ~w(new pick edit cancel validate save toggle delete move test test_env adopt
               scan_host_key match_host_key trust_host_key dismiss_host_key)
 
+  # What could point a backup somewhere a site's injected code chose, or
+  # reach out to a host it named (threat model, residual 16): refused while
+  # the console shares an origin with several organizations' sites. Cancel,
+  # validate, delete, move and dismiss send nothing anywhere new.
+  @origin_gated ~w(new pick edit save toggle test test_env adopt
+                   scan_host_key match_host_key trust_host_key)
+
   # Every event asks again, whatever it is: see the moduledoc. An event this
   # page doesn't have falls to the catch-all every Kiln LiveView gets
   # (`KilnCMSWeb.MalformedEvent`).
   @impl true
   def handle_event(event, params, socket) when event in @events do
-    if KilnCMSWeb.LiveUserAuth.platform_admin?(socket),
-      do: event(event, params, socket),
-      else: deny(socket)
+    cond do
+      not KilnCMSWeb.LiveUserAuth.platform_admin?(socket) -> deny(socket)
+      event in @origin_gated -> if_origin_allowed(event, params, socket)
+      true -> event(event, params, socket)
+    end
+  end
+
+  # Asked again at every click, not read from the mount: a second
+  # organization may have been added since. The actions and functions these
+  # events call refuse as well (`Backups.console_origin_refusal/1`).
+  defp if_origin_allowed(event, params, socket) do
+    case Backups.console_origin_refusal(socket.assigns.current_user) do
+      nil ->
+        event(event, params, assign(socket, :origin_refusal, nil))
+
+      reason ->
+        {:noreply,
+         socket
+         |> assign(:origin_refusal, reason)
+         |> close_form()
+         |> put_flash(:error, console_origin_flash())}
+    end
   end
 
   # A Test's result, applied only for someone who is still a platform admin:
@@ -1120,6 +1158,12 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
     >
       <div class="mx-auto max-w-3xl space-y-6 p-4 sm:p-6">
         <.tabs active={:destinations} />
+
+        <.console_origin_note
+          :if={@origin_refusal == :console_shares_origin}
+          id="destinations-origin-refused"
+          page={:destinations}
+        />
 
         <div class="flex flex-wrap items-start justify-between gap-4">
           <div>

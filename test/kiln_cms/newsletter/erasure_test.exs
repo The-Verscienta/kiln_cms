@@ -96,6 +96,7 @@ defmodule KilnCMS.Newsletter.ErasureTest do
   end
 
   describe "erasing an account" do
+    @tag :console_host_declared
     test "deletes its linked subscriber rows on every site, with their segment memberships" do
       member = user()
       other = org("nl-erase-b").id
@@ -112,6 +113,7 @@ defmodule KilnCMS.Newsletter.ErasureTest do
       assert segment_rows(segment) == []
     end
 
+    @tag :console_host_declared
     test "keeps a row never linked to it, on the same site and at the same address elsewhere" do
       member = user()
       address = to_string(member.email)
@@ -183,6 +185,7 @@ defmodule KilnCMS.Newsletter.ErasureTest do
       end
     end
 
+    @tag :console_host_declared
     test "a failure rolls the whole erasure back" do
       admin = user(:admin)
       member = user()

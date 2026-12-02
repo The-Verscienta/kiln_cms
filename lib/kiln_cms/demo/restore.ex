@@ -34,13 +34,16 @@ defmodule KilnCMS.Demo.Restore do
 
   ## Data that is never restored
 
-  `TABLE DATA` for #{inspect(~w(tokens oban_jobs oban_peers))} is filtered out,
-  leaving those tables empty:
+  `TABLE DATA` for #{inspect(~w(tokens api_keys invitations oban_jobs oban_peers))}
+  is filtered out, leaving those tables empty:
 
     * `tokens` — a snapshot carries whatever sessions existed when it was taken,
       the operator's own admin session among them. Restoring them would
       resurrect those sessions at every reset. Empty instead: everyone signs in
       again, which is also what should happen after a reset.
+    * `api_keys` / `invitations` — the same, for the API keys and pending
+      invitations that existed at capture time. Empty: a demo API key is
+      created again after a reset, and an invitation is sent again.
     * `oban_jobs` / `oban_peers` — jobs queued or leadership held at capture
       time, which would otherwise re-run against the restored data hours or
       months later.
@@ -49,7 +52,7 @@ defmodule KilnCMS.Demo.Restore do
   alias KilnCMS.Backups
   alias KilnCMS.Backups.Redact
 
-  @excluded_data ~w(tokens oban_jobs oban_peers)
+  @excluded_data ~w(tokens api_keys invitations oban_jobs oban_peers)
 
   @typedoc "What `read_golden/1` learned from an archive's table of contents."
   @type golden :: %{path: Path.t(), source_database: String.t() | nil, listing: String.t()}

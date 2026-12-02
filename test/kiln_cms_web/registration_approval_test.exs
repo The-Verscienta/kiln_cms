@@ -277,6 +277,7 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
                "approval_for_site_sso"
     end
 
+    @tag :console_host_declared
     test "adding a waiting applicant's address on the Team page approves them",
          %{conn: conn} = ctx do
       {:ok, lv, _html} =
@@ -294,6 +295,7 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
       assert html =~ "1 registration is waiting for approval"
     end
 
+    @tag :console_host_declared
     test "adding a rejected applicant's address says the rejection was overridden",
          %{conn: conn} = ctx do
       rejected = seed_user()
@@ -318,6 +320,7 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
       assert status_of(rejected, ctx.site) == :active
     end
 
+    @tag :console_host_declared
     test "the Team page points at the queue", %{conn: conn} = ctx do
       {:ok, _lv, html} =
         conn |> org_conn(ctx.site) |> log_in(seed_user(:admin)) |> live(~p"/editor/team")

@@ -3624,6 +3624,60 @@ because other files cite them by number.
     only, never a console route, and it is a separate session from the
     one on any console host.
 
+    **Where a backup goes, and the instance log.** A same-origin script
+    could add a backup destination it controls (or point an existing one at
+    itself), trust its host key and ask for a backup, which the step chain
+    then sends there: a full dump of every organization. So while
+    `KILN_CONSOLE_HOST` is unset and there is more than one organization,
+    or while the count can't be told, the server refuses, as the person
+    asking: adding, editing, enabling or disabling, testing, host-key
+    checking or trusting a backup destination, and adopting a backup
+    directory on one (the `DestinationConfig` actions and
+    `KilnCMS.Backups`' functions); **Back up now**, **Resume** and
+    **Re-send** (the backup lock's request actions); and reading the
+    instance security log, on its page and as CSV. One rule decides all of
+    them (`KilnCMSWeb.Tenant.console_origin_refusal/0`), checked when each
+    is asked, so an organization added after a page opened counts. The
+    `:backups` system actor is never refused, so scheduled backups, the
+    step chain and a release console keep running: none of them is a
+    browser.
+
+    **Every other platform-admin write, and personal data (ADR 0093).**
+    The same script could also grant any account the platform `admin` role,
+    mint an API key and read it off the page, repoint the instance's mail,
+    or change billing, organizations, memberships and invitations. So under
+    the same rule a person's platform-admin power authorizes **no write**
+    except a closed list of power-reducing ones (canceling a backup, a
+    resume or a re-send; revoking an API key; ending or clearing a temporary
+    role; removing a member; revoking an invitation;
+    deleting or reordering a backup destination), and **no read of personal
+    data** (accounts, memberships, invitations, API keys, passkeys, push
+    subscriptions, suppressed addresses, billing webhook events, the instance
+    log), except the memberships and invitations of the site the request
+    came from, which that site's admin already manages. A removal that would
+    hand an account its global role back (its last membership, or a pending
+    one) is refused. The gate
+    is structural: it sits in `KilnCMS.Accounts.Checks.PlatformAdmin` and in
+    the platform branch of the tier where a check decides on an org a row
+    names (`AdminOfMembershipOrg`, the registration queue), so a
+    platform-admin action added later is refused until it is put on the
+    list on purpose (`KilnCMS.Accounts.ConsoleOrigin`). The console's writes
+    that aren't Ash actions (the cache flush, update checks, the mail
+    page's DNS check, preflight and test send, the image backend's
+    re-check) are refused by the pages themselves. Operational reads stay,
+    so the operator can see what is wrong. There is no break-glass: an
+    unconfigured multi-org install can't invite, onboard, grant roles or
+    mint keys from the console until `KILN_CONSOLE_HOST` is set
+    ([ADR 0093](decisions/0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md)).
+
+    What stays open on an unconfigured multi-org deployment is what a
+    same-origin script can do with an **ordinary site admin's** session on
+    their own sites, and a platform admin's admin power on the site they are
+    viewing (`OrgMembership`-free `OrgAdmin` content writes on the request's
+    own org): a script there already has that site's admin behind it, and
+    the audit log names the operator whose session made the write. The
+    answer for both is the same: `KILN_CONSOLE_HOST`.
+
 17. **Queued mail carries sign-in links, sealed under `SECRET_KEY_BASE`
     (#1843).** Account confirmations, password resets, magic links and
     newsletter confirmations are queued on the `:mail` queue with their

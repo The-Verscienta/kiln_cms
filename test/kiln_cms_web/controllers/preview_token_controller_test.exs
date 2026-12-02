@@ -132,6 +132,7 @@ defmodule KilnCMSWeb.PreviewTokenControllerTest do
     assert build_conn() |> mint("page", Ecto.UUID.generate(), k) |> json_response(404)
   end
 
+  @tag :console_host_declared
   test "on a tenant's host the link points at that host, and only works there" do
     admin = user(:admin)
     org = KilnCMS.OrgFixtures.org("ptc")

@@ -428,6 +428,7 @@ defmodule KilnCMS.Security.DeliverAlertTest do
       assert ctx.admin.id in bell_users(:security_alert)
     end
 
+    @tag :console_host_declared
     test "a platform alert sends no webhook", ctx do
       endpoint!(Accounts.default_org_id(), ["security.new_admin"], ctx.platform)
 
@@ -443,6 +444,7 @@ defmodule KilnCMS.Security.DeliverAlertTest do
   end
 
   describe "a platform alert" do
+    @tag :console_host_declared
     test "every platform admin gets bell and email, muted or not, in the default org", ctx do
       muted_platform = user(:admin, %{notify_on_security_alert: false})
 
@@ -640,6 +642,7 @@ defmodule KilnCMS.Security.DeliverAlertTest do
       refute Map.has_key?(bell.details, "actor_id")
     end
 
+    @tag :console_host_declared
     test "a platform alert's rows are anchored as platform alerts", ctx do
       {:ok, _} =
         Accounts.manage_user_access(user(:editor), %{role: :admin},

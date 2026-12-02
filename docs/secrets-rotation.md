@@ -73,36 +73,30 @@ as "rotate the secrets", and it is far cheaper.
 minted JWT has a row in the `tokens` table and the browser session stores the
 **token**, not just a subject. Authentication therefore checks the database on
 every request, and the database is a lever you can pull without restarting
-anything:
+anything. Convert every stored token into a revocation:
 
 ```sql
--- Kills every browser session and every API bearer JWT, immediately.
--- Does NOT touch remember-me cookies — see below.
-DELETE FROM tokens WHERE purpose = 'user';
-```
-
-Session and bearer verification both require a live row with
-`purpose = 'user'`, so the next request from every signed-in browser fails and
-redirects to sign-in.
-
-**The remember-me cookie is the exception.** Its sign-in path verifies the JWT
-signature, the `"purpose": "remember_me"` claim and the *absence* of a
-revocation — it never requires the token's own row to be present. Deleting the
-row does nothing; the 30-day cookie keeps working. To kill those too, convert
-every stored token into a revocation instead of deleting it:
-
-```sql
--- Kills sessions, bearer tokens AND remember-me cookies.
+-- Ends every browser session, API bearer token and remember-me cookie, and
+-- every unused password-reset, magic-link and other emailed link.
 UPDATE tokens SET purpose = 'revocation' WHERE purpose <> 'revocation';
 ```
 
 A revocation row is looked up by `jti`, so this invalidates each token
 individually and expires with it on the nightly `:expunge_expired` sweep
-(`KilnCMS.Accounts.Token`).
+(`KilnCMS.Accounts.Token`). It also changes the rows that record spent
+two-factor sign-ins, which stay single use: what makes them so is that their
+`jti` has a row at all.
 
-Neither statement touches API keys — those are SHA-256 hashes in `api_keys`
-(`KilnCMS.Accounts.ApiKey`), independent of both secrets. Revoke or delete
-those rows separately.
+**Update the rows; don't delete them.** A row is also the record that a
+single-use link was spent.
+
+`restore.sh end-access` does the same for a whole database, and also revokes
+API keys and expires invitations
+([backups.md](backups.md#end-the-access-in-a-database-restored-another-way)).
+
+The statement doesn't touch API keys — those are SHA-256 hashes in
+`api_keys` (`KilnCMS.Accounts.ApiKey`), independent of both secrets. Revoke
+those separately (or with `end-access`).
 
 Only if the *signing secret itself* is what leaked do you need the next
 section.
@@ -163,11 +157,9 @@ rotation loses no data. That is what makes it the *safe* one of the two.
    with an empty secret. The same holds for `SECRET_KEY_BASE` and
    `DATABASE_URL`. Delete the variable rather than blanking it, and never
    leave one half-typed.
-5. **Optional but tidy:** clear the now-unusable rows, so the console and the
-   expunge job are not carrying dead weight:
-   ```sql
-   DELETE FROM tokens WHERE purpose <> 'revocation';
-   ```
+5. **Leave the token rows.** They no longer verify, and they expire on
+   their own with the nightly sweep. Changing `TOKEN_SIGNING_SECRET` doesn't
+   affect API keys: revoke those separately if they are part of what leaked.
 6. **Verify:** sign in with a fresh browser session; confirm an old tab gets
    bounced to sign-in; request a password reset and complete it end to end.
 

@@ -93,6 +93,7 @@ defmodule KilnCMS.Security.PlatformAlertSettingsTest do
       assert "An API key hit a rate limit" in excerpts()
     end
 
+    @tag :console_host_declared
     test "turned off by a platform admin, sends nothing; the other API key kinds still go",
          ctx do
       turn_off!(ctx.platform)
@@ -111,6 +112,7 @@ defmodule KilnCMS.Security.PlatformAlertSettingsTest do
       assert "An API key was created" in excerpts
     end
 
+    @tag :console_host_declared
     test "turned back on, goes again", ctx do
       turn_off!(ctx.platform)
       turn_off!(ctx.platform, [])
@@ -121,6 +123,7 @@ defmodule KilnCMS.Security.PlatformAlertSettingsTest do
       assert "An API key hit a rate limit" in excerpts()
     end
 
+    @tag :console_host_declared
     test "a setting the delivery cannot read is treated as on", ctx do
       turn_off!(ctx.platform)
       assert Alerts.platform_enabled?(:api_key_rate_limited) == false
@@ -130,6 +133,7 @@ defmodule KilnCMS.Security.PlatformAlertSettingsTest do
              end)
     end
 
+    @tag :console_host_declared
     test "every other platform kind is on without a read", ctx do
       turn_off!(ctx.platform)
 
@@ -142,6 +146,7 @@ defmodule KilnCMS.Security.PlatformAlertSettingsTest do
   end
 
   describe "who may change it" do
+    @tag :console_host_declared
     test "a platform admin may, and the save is in the instance security log", ctx do
       row = turn_off!(ctx.platform)
       assert row.disabled_kinds == ["api_key_rate_limited"]
@@ -164,6 +169,7 @@ defmodule KilnCMS.Security.PlatformAlertSettingsTest do
       assert Alerts.platform_disabled_kinds() == []
     end
 
+    @tag :console_host_declared
     test "a site admin, the default site's admin and an editor are refused, read and write",
          ctx do
       turn_off!(ctx.platform)
@@ -181,6 +187,7 @@ defmodule KilnCMS.Security.PlatformAlertSettingsTest do
       assert Alerts.platform_disabled_kinds() == ["api_key_rate_limited"]
     end
 
+    @tag :console_host_declared
     test "the alert delivery's actor may read it, and not save it", ctx do
       turn_off!(ctx.platform)
 

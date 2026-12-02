@@ -52,6 +52,7 @@ defmodule KilnCMSWeb.AccountsLive do
   alias KilnCMS.Accounts.RoleGrant
   alias KilnCMS.Accounts.SessionEviction
   alias KilnCMS.Accounts.SiteAudiences
+  alias KilnCMSWeb.ConsoleOriginComponents
   alias KilnCMSWeb.Params
   alias KilnCMSWeb.PromotionWarning
   alias KilnCMSWeb.RoleDisplay
@@ -73,6 +74,12 @@ defmodule KilnCMSWeb.AccountsLive do
   @account_events ~w(save_access save_audiences grant_role revoke_grant send_password_reset
                      sign_out_everywhere confirm_removal cancel_removal remove_account)
 
+  # The writes refused while the console shares an origin (ADR 0093,
+  # `ConsoleOriginComponents.gate_events/2`). `revoke_grant` is not one: ending a
+  # grant only takes power away (`KilnCMS.Accounts.ConsoleOrigin.power_reducing/0`).
+  @origin_gated_events ~w(save_access save_audiences grant_role send_password_reset
+                          sign_out_everywhere confirm_removal remove_account)
+
   @impl true
   def mount(_params, _session, socket) do
     if KilnCMSWeb.LiveUserAuth.platform_admin?(socket) do
@@ -80,7 +87,8 @@ defmodule KilnCMSWeb.AccountsLive do
        socket
        |> assign(:actor, socket.assigns.current_user)
        |> assign(:page_title, gettext("Accounts"))
-       |> assign(:removing, nil)}
+       |> assign(:removing, nil)
+       |> ConsoleOriginComponents.gate_events(@origin_gated_events)}
     else
       # Not redundant: the `:live_admin_required` hook admits any ADMIN of this
       # site, and this page needs a PLATFORM admin (#419), so it refuses the rest
@@ -248,9 +256,11 @@ defmodule KilnCMSWeb.AccountsLive do
   def handle_event("revoke_grant", _params, socket) do
     %{actor: actor, account: account} = socket.assigns
 
-    case Accounts.grant_user_temporary_role(
+    # Its own action, not `grant_user_temporary_role` with both fields blank:
+    # only this one is allowed while the console shares an origin
+    # (`KilnCMS.Accounts.ConsoleOrigin.power_reducing/0`).
+    case Accounts.revoke_user_temporary_role(
            account,
-           %{granted_role: nil, granted_role_expires_at: nil},
            actor: actor,
            context: socket.assigns.security_context
          ) do
@@ -559,6 +569,11 @@ defmodule KilnCMSWeb.AccountsLive do
       page_title={@page_title}
       active={:accounts}
     >
+      <ConsoleOriginComponents.notice :if={@origin_refusal} id="console-origin-notice" class="mb-6">
+        {gettext(
+          "You see your own account only, so other accounts' roles can't be changed or ended here."
+        )}
+      </ConsoleOriginComponents.notice>
       <.register :if={@account == nil} {assigns} />
       <.detail :if={@account != nil} {assigns} />
     </Layouts.console>
@@ -742,7 +757,9 @@ defmodule KilnCMSWeb.AccountsLive do
           label={gettext("Platform role")}
           options={role_options()}
         />
-        <.button type="submit" variant="primary">{gettext("Save access")}</.button>
+        <.button type="submit" variant="primary" disabled={@origin_refusal != nil}>
+          {gettext("Save access")}
+        </.button>
       </form>
     </section>
     """
@@ -811,7 +828,9 @@ defmodule KilnCMSWeb.AccountsLive do
             </label>
           </div>
         </fieldset>
-        <.button type="submit" variant="primary">{gettext("Save audiences")}</.button>
+        <.button type="submit" variant="primary" disabled={@origin_refusal != nil}>
+          {gettext("Save audiences")}
+        </.button>
       </form>
     </section>
     """
@@ -887,7 +906,9 @@ defmodule KilnCMSWeb.AccountsLive do
             {gettext("Leave blank to use the duration above.")}
           </p>
         </div>
-        <.button type="submit" variant="primary">{gettext("Grant")}</.button>
+        <.button type="submit" variant="primary" disabled={@origin_refusal != nil}>
+          {gettext("Grant")}
+        </.button>
       </form>
     </section>
     """
@@ -977,7 +998,7 @@ defmodule KilnCMSWeb.AccountsLive do
         <button
           type="button"
           phx-click="send_password_reset"
-          disabled={not is_nil(@account.anonymized_at)}
+          disabled={not is_nil(@account.anonymized_at) or @origin_refusal != nil}
           class="btn btn-sm btn-default disabled:opacity-40"
         >
           {gettext("Send password reset")}
@@ -986,7 +1007,8 @@ defmodule KilnCMSWeb.AccountsLive do
           type="button"
           phx-click="sign_out_everywhere"
           data-confirm={gettext("Sign this account out of every browser and session?")}
-          class="btn btn-sm btn-default"
+          disabled={@origin_refusal != nil}
+          class="btn btn-sm btn-default disabled:opacity-40"
         >
           {gettext("Sign out everywhere")}
         </button>
@@ -994,7 +1016,8 @@ defmodule KilnCMSWeb.AccountsLive do
           :if={is_nil(@account.anonymized_at)}
           type="button"
           phx-click="confirm_removal"
-          class="btn btn-sm btn-danger"
+          disabled={@origin_refusal != nil}
+          class="btn btn-sm btn-danger disabled:opacity-40"
         >
           {gettext("Delete account…")}
         </button>

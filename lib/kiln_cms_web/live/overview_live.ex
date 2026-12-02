@@ -61,8 +61,17 @@ defmodule KilnCMSWeb.OverviewLive do
      |> assign(:page_title, gettext("Home"))
      |> load_metrics()
      |> assign_getting_started()
-     |> assign_publishing_choice()}
+     |> assign_publishing_choice()
+     |> gate_provenance_key()}
   end
+
+  # Generating the signing key is platform-admin power, refused while the
+  # console shares an origin (ADR 0093). Asked for platform admins only, so
+  # nobody else's home page pays for the refusal's organization count.
+  defp gate_provenance_key(%{assigns: %{platform_admin?: true}} = socket),
+    do: KilnCMSWeb.ConsoleOriginComponents.gate_events(socket, ~w(generate_provenance_key))
+
+  defp gate_provenance_key(socket), do: assign(socket, :origin_refusal, nil)
 
   # "How do you publish?" — asked of an admin whose site never answered. `/setup`
   # asks it, but a seeded deploy never sees `/setup`, keeps the fail-closed
@@ -214,7 +223,7 @@ defmodule KilnCMSWeb.OverviewLive do
     |> assign(:forms, if(admin?, do: form_activity(actor, org)))
     # Platform admins only, like the backup strip: API keys are instance-wide,
     # and the tile links to a console that turns a per-org admin away.
-    |> assign(:keys_count, if(socket.assigns.platform_admin?, do: count(ApiKey, actor, org)))
+    |> assign(:keys_count, if(socket.assigns.platform_admin?, do: keys_count(actor, org)))
     |> assign(
       :my_open_tasks,
       length(CMS.list_tasks_for_assignee!(actor.id, actor: actor, tenant: org))
@@ -305,6 +314,15 @@ defmodule KilnCMSWeb.OverviewLive do
       |> count(actor, org)
 
     %{forms: count(Form, actor, org), recent: recent}
+  end
+
+  # While the console shares an origin a platform admin can't read other
+  # accounts' keys (ADR 0093), so a count would say 0 and mean "hidden":
+  # `:hidden` says that instead.
+  defp keys_count(actor, org) do
+    if KilnCMS.Accounts.ConsoleOrigin.withholds?(actor),
+      do: :hidden,
+      else: count(ApiKey, actor, org)
   end
 
   defp count(query, actor, org) do
@@ -568,6 +586,7 @@ defmodule KilnCMSWeb.OverviewLive do
           </span>
           <span class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium">
             <button
+              :if={is_nil(@origin_refusal)}
               type="button"
               id="overview-provenance-generate"
               phx-click="generate_provenance_key"
@@ -1386,11 +1405,20 @@ defmodule KilnCMSWeb.OverviewLive do
       # sentence the sidebar's Settings entry already carries.
       description:
         is_nil(assigns.keys_count) && gettext("Every settings screen, and what each one is for."),
-      value: assigns.keys_count,
-      subtitle:
-        assigns.keys_count &&
-          gettext("API keys · %{count} plugins active", count: assigns.plugins_count),
+      value: if(assigns.keys_count == :hidden, do: "—", else: assigns.keys_count),
+      subtitle: keys_subtitle(assigns),
       path: if(assigns.keys_count, do: ~p"/editor/api-keys", else: ~p"/editor/settings")
     }
   end
+
+  defp keys_subtitle(%{keys_count: nil}), do: nil
+
+  defp keys_subtitle(%{keys_count: :hidden} = assigns),
+    do:
+      gettext("API keys hidden while the console shares an origin · %{count} plugins active",
+        count: assigns.plugins_count
+      )
+
+  defp keys_subtitle(assigns),
+    do: gettext("API keys · %{count} plugins active", count: assigns.plugins_count)
 end

@@ -25,6 +25,7 @@ defmodule KilnCMSWeb.ApiKeyLive do
 
   alias KilnCMS.Accounts
   alias KilnCMS.Types.UnknownAtom
+  alias KilnCMSWeb.ConsoleOriginComponents
 
   import KilnCMSWeb.RoleDisplay, only: [role_label: 1]
 
@@ -44,6 +45,9 @@ defmodule KilnCMSWeb.ApiKeyLive do
        |> assign(:rotation_windows, rotation_windows())
        |> assign_users(actor)
        |> assign(:new_key, nil)
+       # Minting is refused while the console shares an origin (ADR 0093);
+       # revoking is not (`KilnCMS.Accounts.ConsoleOrigin.power_reducing/0`).
+       |> ConsoleOriginComponents.gate_events(~w(mint))
        |> load_keys()}
     else
       # Not redundant: the `:live_admin_required` hook admits any ADMIN of this
@@ -240,6 +244,9 @@ defmodule KilnCMSWeb.ApiKeyLive do
       active={:api_keys}
     >
       <div class="space-y-8">
+        <ConsoleOriginComponents.notice :if={@origin_refusal} id="console-origin-notice">
+          {gettext("Creating keys is off. You see your own keys only, and can still revoke those.")}
+        </ConsoleOriginComponents.notice>
         <div>
           <h1 class="mt-1 text-2xl font-semibold">{gettext("API keys")}</h1>
           <p class="text-sm text-base-content/70">
@@ -349,7 +356,9 @@ defmodule KilnCMSWeb.ApiKeyLive do
               </span>
             </label>
             <div class="flex items-end">
-              <.button type="submit" variant="primary">{gettext("Create key")}</.button>
+              <.button type="submit" variant="primary" disabled={@origin_refusal != nil}>
+                {gettext("Create key")}
+              </.button>
             </div>
           </form>
         </section>

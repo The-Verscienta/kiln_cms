@@ -28,6 +28,7 @@ defmodule KilnCMSWeb.BillingLive do
   alias KilnCMS.Billing.Settings
   alias KilnCMS.CMS.Audiences
   alias KilnCMS.Keys
+  alias KilnCMSWeb.ConsoleOriginComponents
 
   @impl true
   def mount(_params, _session, socket) do
@@ -41,7 +42,13 @@ defmodule KilnCMSWeb.BillingLive do
        |> assign(:editing_tier, nil)
        |> load_settings(Billing.ensure_settings!())
        |> load_tiers()
-       |> assign_tier_form()}
+       |> assign_tier_form()
+       # The provider credentials are instance-wide and refused while the
+       # console shares an origin (ADR 0093). The tiers are this site's,
+       # authorized as its admin (`OrgAdmin`), which that refusal leaves alone.
+       |> ConsoleOriginComponents.gate_events(
+         ~w(store_secret save_key_source verify clear_credentials)
+       )}
     else
       # Not redundant: the `:live_admin_required` hook admits any ADMIN of this
       # site, and this page needs a PLATFORM admin (#419), so it refuses the rest
@@ -353,6 +360,11 @@ defmodule KilnCMSWeb.BillingLive do
       active={:billing}
     >
       <div class="space-y-8">
+        <ConsoleOriginComponents.notice :if={@origin_refusal} id="console-origin-notice">
+          {gettext(
+            "The provider credentials can't be changed or tested; this site's tiers still can."
+          )}
+        </ConsoleOriginComponents.notice>
         <div>
           <Layouts.console_crumb
             current_user={@current_user}
@@ -421,7 +433,7 @@ defmodule KilnCMSWeb.BillingLive do
               type="button"
               phx-click="verify"
               class="btn btn-default btn-sm"
-              disabled={@verifying? or not @configured?}
+              disabled={@verifying? or not @configured? or @origin_refusal != nil}
             >
               {if @verifying?, do: gettext("Checking…"), else: gettext("Test connection")}
             </button>
@@ -429,7 +441,8 @@ defmodule KilnCMSWeb.BillingLive do
               <button
                 type="button"
                 phx-click="clear_credentials"
-                class="btn btn-danger btn-sm"
+                disabled={@origin_refusal != nil}
+                class="btn btn-danger btn-sm disabled:opacity-40"
                 data-confirm={
                   gettext(
                     "Disconnect the payment provider? No new memberships can be sold until you reconnect."
@@ -483,7 +496,13 @@ defmodule KilnCMSWeb.BillingLive do
                 label={gettext("Paste the secret")}
                 autocomplete="off"
               />
-              <button type="submit" class="btn btn-primary btn-sm">{gettext("Save secret")}</button>
+              <button
+                type="submit"
+                disabled={@origin_refusal != nil}
+                class="btn btn-primary btn-sm disabled:opacity-40"
+              >
+                {gettext("Save secret")}
+              </button>
             </form>
           <% else %>
             <form id={"key-source-#{key}"} phx-submit="save_key_source" class="mt-4 space-y-3">
@@ -499,7 +518,11 @@ defmodule KilnCMSWeb.BillingLive do
                     else: gettext("File path")
                 }
               />
-              <button type="submit" class="btn btn-primary btn-sm">
+              <button
+                type="submit"
+                disabled={@origin_refusal != nil}
+                class="btn btn-primary btn-sm disabled:opacity-40"
+              >
                 {gettext("Save key source")}
               </button>
             </form>

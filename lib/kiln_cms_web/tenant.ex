@@ -67,6 +67,7 @@ defmodule KilnCMSWeb.Tenant do
   quietly reading the default org — see `current_org/1`.
   """
   alias KilnCMS.Accounts
+  alias KilnCMSWeb.Tenant.OrgCount
 
   require Logger
 
@@ -505,6 +506,112 @@ defmodule KilnCMSWeb.Tenant do
   def console_shares_origin?(count) do
     is_nil(KilnCMSWeb.Plugs.ConsoleHost.console_host()) and is_integer(count) and count > 1
   end
+
+  @doc """
+  Why the console refuses what a site's injected code must never do with a
+  platform admin's session, or `nil` when it doesn't (threat model, residual
+  16): `:console_shares_origin` while `KILN_CONSOLE_HOST` is unset and there
+  is more than one organization, **or that can't be told**.
+
+  What it refuses, each server-side when it is asked: every write a
+  person's platform-admin power authorizes, except a closed list of
+  power-reducing ones, and that power's reads of personal data
+  (`KilnCMS.Accounts.ConsoleOrigin`, ADR 0093); adding, changing, testing, checking the host key of, trusting or adopting a
+  directory on a backup destination; asking for a backup, a resume or a
+  re-send as a person; and the instance security-log export. The scheduler,
+  the step chain and a release console run as the `:backups` system actor
+  and are never refused: none of them is a browser.
+
+  Lazy, because a platform admin's every write asks it: a console host set
+  answers nil with no query, a tracked verdict other than `:single` refuses
+  with no query, and only a `:single` verdict (or tracking off) counts the
+  organizations. Nothing is cached here: an allow must never be, and a
+  refusal on a tracked node is already the `:multi` verdict.
+  """
+  @spec console_origin_refusal() :: :console_shares_origin | nil
+  def console_origin_refusal do
+    case refusal_console_host() do
+      host when is_binary(host) ->
+        nil
+
+      nil ->
+        case org_verdict() do
+          :single -> console_origin_refusal(nil, org_count(), :single)
+          verdict -> console_origin_refusal(nil, :unknown, verdict)
+        end
+    end
+  end
+
+  # The console host the refusal reads: the configured one, or, in the test
+  # build only, one a test declared for its own process tree (below). The
+  # routing path reads `ConsoleHost.console_host/0` alone, so the seam never
+  # changes what a request is served.
+  defp refusal_console_host,
+    do: KilnCMSWeb.Plugs.ConsoleHost.console_host() || test_console_host()
+
+  # The test seam (`config/test.exs`, `:console_origin_test_seam`): compiled into
+  # the test build only, so a release has no way to switch the refusal off.
+  # A test declares a console host for its own process and everything that
+  # runs on its behalf (`$callers`: a LiveView, a Task, an inline Oban job),
+  # without the VM-global `Application.put_env` that would also change routing
+  # and leak into every concurrent test. With nothing declared it returns nil
+  # and the refusal decides as in production: the test build refuses by
+  # default and never fails open.
+  if Application.compile_env(:kiln_cms, :console_origin_test_seam, false) do
+    @test_console_host_key {__MODULE__, :console_origin_test_host}
+
+    @doc false
+    def console_origin_test_seam_key, do: @test_console_host_key
+
+    defp test_console_host do
+      Enum.find_value([self() | Process.get(:"$callers", [])], &declared_console_host/1)
+    end
+
+    defp declared_console_host(pid) when pid == self(), do: Process.get(@test_console_host_key)
+
+    defp declared_console_host(pid) when is_pid(pid) and node(pid) == node() do
+      case Process.info(pid, :dictionary) do
+        {:dictionary, dictionary} ->
+          case List.keyfind(dictionary, @test_console_host_key, 0) do
+            {_key, host} -> host
+            nil -> nil
+          end
+
+        nil ->
+          nil
+      end
+    end
+
+    defp declared_console_host(_other), do: nil
+  else
+    defp test_console_host, do: nil
+  end
+
+  @doc """
+  The pure half of `console_origin_refusal/0`: from the console host (nil
+  when unset), the organization count (`org_count/0`) and this node's
+  `KilnCMSWeb.Tenant.OrgCount` verdict.
+
+  Fails closed, unlike the boot warning `console_shares_origin?/1`: a count
+  that can't be read (`:unknown`) refuses, and so does a verdict that isn't
+  `:single` (a node that hasn't managed to count yet, or that heard of a
+  second organization).
+  """
+  @spec console_origin_refusal(
+          String.t() | nil,
+          non_neg_integer() | :unknown,
+          OrgCount.verdict()
+        ) :: :console_shares_origin | nil
+  def console_origin_refusal(console_host, _count, _verdict) when is_binary(console_host),
+    do: nil
+
+  def console_origin_refusal(nil, count, :single) when is_integer(count) and count <= 1, do: nil
+  def console_origin_refusal(nil, _count, _verdict), do: :console_shares_origin
+
+  # The verdict is only evidence where this node keeps it. `config/test.exs`
+  # switches the tracking off, so nothing ever counts and it stays `:unknown`
+  # (`OrgCount`'s "Tests"); the count read just now decides alone there.
+  defp org_verdict, do: if(OrgCount.tracking?(), do: OrgCount.verdict(), else: :single)
 
   @doc """
   The operator message for `strict_host_false_ignored?/0` — one wording for the

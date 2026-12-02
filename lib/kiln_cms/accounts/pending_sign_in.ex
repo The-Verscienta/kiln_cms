@@ -296,7 +296,8 @@ defmodule KilnCMS.Accounts.PendingSignIn do
   the blob so it cannot be redeemed again.
 
     * `:ok` — this caller got it, and the token it holds now authenticates.
-    * `:taken` — someone else already did. The exchange is over.
+    * `:taken` — someone else already did, or the token it would release is
+      no longer stored (`KilnCMS.Accounts.Token.Revoked`). The exchange is over.
     * `:unavailable` — the release or the claim could not be recorded. **Not**
       the same answer: the blob may well still be redeemable, and telling the
       caller to start again would be wrong advice as well as a wasted sign-in
@@ -502,7 +503,7 @@ defmodule KilnCMS.Accounts.PendingSignIn do
   # One atomic UPDATE: the jti is the filter, the JWT's own `exp` is the argument
   # (#1173). Peeking once here collapses the three peeks the previous release
   # path did (caller, validate, StoreTokenChange).
-  @spec release_first_factor(term()) :: :ok | :unavailable
+  @spec release_first_factor(term()) :: :ok | :taken | :unavailable
   defp release_first_factor(token) do
     with jti when is_binary(jti) <- Accounts.Token.peeked_jti(token),
          %DateTime{} = expires_at <- Accounts.Token.peeked_expires_at(token) do
@@ -536,10 +537,9 @@ defmodule KilnCMS.Accounts.PendingSignIn do
 
   defp interpret_release_result(%Ash.BulkResult{status: status}, token)
        when status in [:success, :partial_success] do
-    # Nothing held under that purpose, and what to make of it turns on whether a
-    # row exists at all — absence is not evidence. See the pre-#1173 comments: a
-    # row that exists and is not held is evidence (revoked or lapsed); no row is
-    # a deployment that never stored tokens.
+    # Nothing held under that purpose. A row that exists and is not held was
+    # revoked or lapsed in between; no row at all means the store no longer
+    # vouches for the token (`KilnCMS.Accounts.Token.Revoked`).
     release_when_unheld(token)
   end
 
@@ -548,10 +548,28 @@ defmodule KilnCMS.Accounts.PendingSignIn do
 
   defp interpret_release_result(other, _token), do: log_release_failure(inspect(other))
 
+  # Nothing was held, so nothing was released. Every answer here refuses the
+  # sign-in: a row that is not held cannot be made usable, and a token with no
+  # row is one the store no longer vouches for. `store_all_tokens?` is required
+  # at compile time (`KilnCMS.Accounts.Verifiers.SecondFactorHoldContract`), so
+  # a real first-factor token always had one.
+  #
+  # No row is `:taken`, not `:unavailable`: the exchange is over, and the
+  # caller starts again from the first factor. The browser's `:session` blob
+  # has no spend id of its own, so this is what ends it. A read that fails is
+  # `:unavailable`, because it proves nothing either way.
   defp release_when_unheld(token) do
-    if stored_row_exists?(token),
-      do: log_release_failure("it is not held and not usable"),
-      else: :ok
+    case stored_row(token) do
+      :found ->
+        log_release_failure("it is not held and not usable")
+
+      :none ->
+        Logger.error("could not release a held first-factor token: no stored row for it")
+        :taken
+
+      {:error, detail} ->
+        log_release_failure("its row could not be read: #{detail}")
+    end
   end
 
   defp log_release_failure(detail) do
@@ -561,20 +579,18 @@ defmodule KilnCMS.Accounts.PendingSignIn do
 
   # Is there a row for this token under any purpose, expired or not? `:get_token`
   # cannot answer it — it filters `expires_at > now()`, and a lapsed hold is
-  # exactly the case this has to see.
-  defp stored_row_exists?(token) do
-    case Accounts.Token.peeked_jti(token) do
-      jti when is_binary(jti) ->
-        # authorize?: false — deliberately: this existence check is the
-        # fail-CLOSED half of the release. A policy-filtered read answering
-        # "no row" would turn a parked credential into `:ok`.
-        match?(
-          {:ok, %Accounts.Token{}},
-          Accounts.get_stored_token_by_jti(jti, authorize?: false, not_found_error?: false)
-        )
+  # exactly the case this has to see. Only called with a token whose jti was
+  # read in `release_first_factor/1`.
+  defp stored_row(token) do
+    jti = Accounts.Token.peeked_jti(token)
 
-      nil ->
-        false
+    # authorize?: false — deliberately: this existence check is the fail-CLOSED
+    # half of the release. A policy-filtered read answering "no row" would end
+    # an exchange that might still complete; a refused one is an error here.
+    case Accounts.get_stored_token_by_jti(jti, authorize?: false, not_found_error?: false) do
+      {:ok, %Accounts.Token{}} -> :found
+      {:ok, nil} -> :none
+      {:error, error} -> {:error, Exception.message(error)}
     end
   end
 

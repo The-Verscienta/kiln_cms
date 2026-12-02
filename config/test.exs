@@ -442,6 +442,14 @@ config :kiln_cms, KilnCMS.Accounts.SiteSso,
 config :kiln_cms, :tenant_strict_host, false
 config :kiln_cms, :tenant_org_tracking, false
 
+# The console-origin refusal's test seam (threat model, residual 16; ADR 0093):
+# compiles `KilnCMSWeb.Tenant`'s per-process console-host override into the test
+# build, and into no other. A test calls
+# `KilnCMS.ConsoleOriginHelpers.declare_console_host/0` to run as if
+# `KILN_CONSOLE_HOST` were set, without changing routing or any other test's
+# process. Nothing declared means the refusal decides as in production.
+config :kiln_cms, :console_origin_test_seam, true
+
 # The embed ceiling (#1618): pinned OFF for the same reason. Auto locks on the
 # same VM-global verdict, so one test creating an org through the action would
 # cap every other test's form and org embed lists at `:embed_origins` above —

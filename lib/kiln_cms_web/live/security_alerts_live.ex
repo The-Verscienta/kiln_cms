@@ -46,7 +46,10 @@ defmodule KilnCMSWeb.SecurityAlertsLive do
      socket
      |> assign(:page_title, gettext("Security alerts"))
      |> load_settings()
-     |> load_platform_settings()}
+     |> load_platform_settings()
+     # The platform's alerts are platform-admin power, refused while the
+     # console shares an origin (ADR 0093); this site's own are its admin's.
+     |> KilnCMSWeb.ConsoleOriginComponents.gate_events(~w(save_platform))}
   end
 
   @impl true
@@ -442,6 +445,10 @@ defmodule KilnCMSWeb.SecurityAlertsLive do
             "Shown to platform admins only. These go to every platform admin, for the whole installation. Turning one off is recorded in the instance security log."
           )}
         </p>
+        <KilnCMSWeb.ConsoleOriginComponents.notice
+          :if={@origin_refusal}
+          id="console-origin-notice"
+        />
         <.form
           for={@platform_form}
           id="platform-alerts-form"
@@ -462,7 +469,9 @@ defmodule KilnCMSWeb.SecurityAlertsLive do
               <.platform_kind_help kind={kind} />
             </p>
           </div>
-          <.button phx-disable-with={gettext("Saving…")}>{gettext("Save platform alerts")}</.button>
+          <.button phx-disable-with={gettext("Saving…")} disabled={@origin_refusal != nil}>
+            {gettext("Save platform alerts")}
+          </.button>
         </.form>
       </section>
 

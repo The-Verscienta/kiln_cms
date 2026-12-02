@@ -303,6 +303,28 @@ defmodule KilnCMS.Accounts.Scoping do
   def tier_source(_actor, _subject), do: {:none, :none, nil}
 
   @doc """
+  `effective_tier/2` without the platform branch: the tier an `:active`
+  membership on the org grants, or `:none`. What a check that decides on an
+  org the row or an argument names asks instead of `effective_tier/2` while
+  platform-admin power is refused there
+  (`KilnCMS.Accounts.ConsoleOrigin.refuses?/1`, ADR 0093). The legacy branch is
+  left out too: a membership-less account's global role on the default org is
+  its platform role.
+  """
+  @spec membership_tier(map() | nil, struct() | String.t() | nil) ::
+          :admin | :editor | :viewer | :none
+  def membership_tier(%{anonymized_at: %DateTime{}}, _subject), do: :none
+
+  def membership_tier(%{} = actor, subject) do
+    case affiliation(actor, subject_org_id(subject)) do
+      {:member, %{status: :active} = membership} -> RoleGrant.effective_role(membership) || :none
+      _other -> :none
+    end
+  end
+
+  def membership_tier(_actor, _subject), do: :none
+
+  @doc """
   `tier_source/2` for a page that has just read the user's membership on
   `org_id` itself (`nil`: none there) — the team page, an account's sites.
 

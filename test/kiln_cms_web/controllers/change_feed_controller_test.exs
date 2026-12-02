@@ -217,6 +217,7 @@ defmodule KilnCMSWeb.ChangeFeedControllerTest do
   # ── Visibility ───────────────────────────────────────────────────────────
 
   describe "what a stream carries" do
+    @tag :console_host_declared
     test "the anonymous view, identical for anonymous, editor-key and admin-key streams",
          %{conn: conn} = ctx do
       anonymous = open(conn, ctx)
@@ -535,6 +536,7 @@ defmodule KilnCMSWeb.ChangeFeedControllerTest do
       conn |> open(ctx) |> close()
     end
 
+    @tag :console_host_declared
     test "an API key is its own client, wherever it connects from", %{conn: conn} = ctx do
       stream_config(max_per_client: 1)
       key = [{"authorization", "Bearer " <> key_for(ctx.admin, ctx.admin)}]

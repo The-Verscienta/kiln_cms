@@ -716,6 +716,7 @@ defmodule KilnCMSWeb.SecondFactorEnforcementTest do
                403
     end
 
+    @tag :console_host_declared
     test "API keys are exempt for a held owner", %{conn: conn} do
       site = held_site("sfe-key")
       key = mint_key(editor(site))
