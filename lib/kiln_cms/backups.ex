@@ -66,9 +66,9 @@ defmodule KilnCMS.Backups do
   steps and the drill.
 
   `bin/backup preflight` (`KilnCMS.Backups.Restore.Preflight`, part of
-  #2226) checks one backup first, and works without a run or a database. It
-  restores nothing and is designed not to change anything. A good result
-  doesn't mean a restore will work.
+  #2226) checks one backup first. Given a stamp, it works without a run or a
+  database; a run id needs the database. It restores nothing and is designed
+  not to change anything. A good result doesn't mean a restore will work.
 
   ## Downloading a backup's files (part of #2225)
 

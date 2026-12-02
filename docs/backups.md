@@ -993,8 +993,9 @@ its write and its rename is removed by the next prune once it is an hour old.
 
 ## In-app backups (#484)
 
-> From a shell, `bin/backup` lists, starts and re-checks these backups:
-> see [Backups from the command line](backup-cli.md).
+> From a shell, `bin/backup` lists, starts and re-checks these backups, and
+> checks one before a restore: see
+> [Backups from the command line](backup-cli.md).
 
 The console has a **Backups** page (`/editor/backups`, platform admins only:
 a backup covers every site on the deployment, so a site admin cannot open it)
@@ -7018,7 +7019,13 @@ failed this way can be resumed once the image has `rclone`.
 **Restore.** That is the runbook below, and it stays a documented operations
 procedure: an in-app restore means taking the application down and replacing
 the database underneath a running BEAM, with a credible answer for a failure
-halfway. Akeeba-class complexity, and Akeeba-class risk.
+halfway. Akeeba-class complexity, and Akeeba-class risk. The Backups page
+says so, and names the two commands to run on the server:
+`bin/backup preflight`, which checks a backup first and is designed not to
+change anything
+([Check a backup before a restore](backup-cli.md#check-a-backup-before-a-restore)),
+and `scripts/restore.sh`, which restores it. Neither can be started from the
+page.
 
 **Secrets.** `SECRET_KEY_BASE` and friends are not in these files and never
 will be — see the table above. Rotating them is
@@ -7508,7 +7515,20 @@ prints first: until you do, a prune can delete the backup.
 1. **Stop the app.** Each restart runs the migrations again. Within the
    timeout it reuses the same backup rather than dumping the half-migrated
    database, but it applies whatever it can on top.
-2. **Choose a direction.** A release that fixes the migration rolls forward
+2. **Check the backup** (optional). With the app stopped, in the release
+   directory:
+
+   ```bash
+   bin/backup preflight 20261128-091500 --components db
+   ```
+
+   It checks the dump in `BACKUP_DIR` against its sidecar (a pre-migrate
+   backup may have no row in History yet) and reads the dump's migration
+   versions, without a restore. It is designed not to change anything. Read
+   its **Backup** section: the command exits `1` whenever it couldn't read
+   the database, even for a good dump
+   ([Without the database](backup-cli.md#without-the-database)).
+3. **Choose a direction.** A release that fixes the migration rolls forward
    from where the database is, and its boot reuses the backup (case (a)) if
    it comes within the timeout. To go back instead, restore the dump into
    the database and deploy the previous image:
@@ -7520,7 +7540,7 @@ prints first: until you do, a prune can delete the backup.
 
    The restore runbook below covers the checksum check and what
    `restore.sh` asks before it overwrites.
-3. **Release the marker** once neither a restore nor a backup hold needs the
+4. **Release the marker** once neither a restore nor a backup hold needs the
    backup. If the marker starts with `kiln-keep:v1:hold:`, follow
    [Delete a marker a hold left behind](#delete-a-marker-a-hold-left-behind)
    first.
@@ -7946,7 +7966,14 @@ backups are. Work from the copy you kept outside Kiln
    (`rclone lsf nas:kiln-backups/site/db/`, `ls /mnt/nas/kiln/db/`,
    `aws s3 ls s3://kiln-backups/kiln/site/db/`) and take
    the newest stamp that has both its dump and its `.sha256`.
-3. **Restore the database:**
+3. **Restore the database.** If the release is already installed on the
+   new host and the files are in its `BACKUP_DIR` (the dump and its
+   `.sha256` in `db/`, the media set and its `.sha256` in `media/`),
+   `bin/backup preflight <stamp>` checks them first. It restores nothing,
+   needs no database for a stamp, and exits `1` without one, so read its
+   **Backup** section
+   ([Check a backup before a restore](backup-cli.md#check-a-backup-before-a-restore)).
+   Then:
    ```bash
    RESTORE_DATABASE_URL=postgres://…/kiln_prod \
      ./scripts/restore.sh db kiln-db-<stamp>.dump
@@ -8139,6 +8166,11 @@ is refused by the scrub and `down` unless you set `KILN_STAGING_FORCE=true`.
 The drill's own closing hint, `dropdb <name>`, connects to libpq's default
 server rather than the URL's
 ([#3329](https://github.com/The-Verscienta/kiln_cms/issues/3329)).
+
+`bin/backup preflight <stamp>` checks a backup in `BACKUP_DIR` before a
+drill or a restore
+([Check a backup before a restore](backup-cli.md#check-a-backup-before-a-restore)).
+It restores nothing, so it doesn't replace the drill.
 
 Record each drill here:
 
