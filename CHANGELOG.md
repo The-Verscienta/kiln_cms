@@ -138,6 +138,10 @@ else.
   A warning, because a video with no sound, or with a transcript on the page, needs none. `kiln_plugin`'s `Kiln.Advisory.Body` gains two fields. No migration.
   ([#3537](https://github.com/The-Verscienta/kiln_cms/pull/3537) · [long form](docs/changelog/unreleased.md#video-captions-advisory))
 
+- **Backups: `bin/backup preflight <stamp|id> [--components db,media] [--json]` (and `mix kiln.backup.preflight`) checks one backup in this backup directory before a manual restore with `scripts/restore.sh`; it restores nothing, is designed not to change anything, and checks a stamp's files without a database (part of #2226).**
+  Exit 0 means only that the checks finished and the backup section is neither blocked nor incomplete. No migration; rolling the pin back is safe.
+  ([#3560](https://github.com/The-Verscienta/kiln_cms/pull/3560) · [long form](docs/changelog/unreleased.md#backup-restore-preflight))
+
 ### Changed
 
 - **Bot budgets: SeznamBot, MojeekBot and Storebot-Google count as search engines, checked by DNS; GoogleOther, AdsBot-Google, Naver's Yeti, Qwantbot, Sogou and a browser-shaped `(compatible; …bot)` crawler count as other bots, and Google-CloudVertexBot as an AI crawler (#2468).**

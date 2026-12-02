@@ -20552,11 +20552,6 @@ msgstr "La restauration d'une version nécessite un accès complet aux champs de
 msgid "Restoring a version reverts editorial content. Workflow state, schedule and author stay as they are."
 msgstr "La restauration d'une version rétablit le contenu éditorial. L'état du flux de travail, la planification et l'auteur restent inchangés."
 
-#: lib/kiln_cms_web/live/backup_live.ex
-#, elixir-autogen, elixir-format
-msgid "Restoring is a documented operations procedure, not a button here — see docs/backups.md. Secrets (SECRET_KEY_BASE above all) are not in these files and must be kept separately."
-msgstr "La restauration est une procédure d'exploitation documentée, pas un bouton ici — voir docs/backups.md. Les secrets (SECRET_KEY_BASE avant tout) ne sont pas dans ces fichiers et doivent être conservés séparément."
-
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #, elixir-autogen, elixir-format
 msgid "Restoring this version would not change anything."
@@ -29737,6 +29732,11 @@ msgstr "Vous ne pouvez pas créer ceci ici."
 #, elixir-autogen, elixir-format
 msgid "You can't edit this content type."
 msgstr "Vous ne pouvez pas modifier ce type de contenu."
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "You can't restore a backup from here. On the server, bin/backup preflight checks a backup and is designed not to change anything, and scripts/restore.sh restores it (see docs/backups.md). Secrets (SECRET_KEY_BASE above all) are not in these files and must be kept separately."
+msgstr "Vous ne pouvez pas restaurer une sauvegarde depuis cette page. Sur le serveur, bin/backup preflight vérifie une sauvegarde et est conçu pour ne rien modifier, et scripts/restore.sh la restaure (voir docs/backups.md). Les secrets (SECRET_KEY_BASE avant tout) ne sont pas dans ces fichiers et doivent être conservés séparément."
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format

@@ -6,6 +6,7 @@ defmodule KilnCMS.Backups.CLI do
       bin/backup list [--limit N] [--json]
       bin/backup run [--components db,media] [--wait [--timeout SECONDS]] [--json]
       bin/backup verify <stamp|id> [--json]
+      bin/backup preflight <stamp|id> [--components db,media] [--json]
       bin/backup prune [--dry-run] [--json]
       bin/backup rescan [--json]
       bin/backup help
@@ -24,14 +25,23 @@ defmodule KilnCMS.Backups.CLI do
       backoff first. Local only (`"scope": "local"`).
     * `verify` re-checks files and never records anything
       (`KilnCMS.Backups.Verify`).
+    * `preflight` checks one backup in this backup directory, and facts about
+      the app's database (part of #2226). It restores nothing and is designed
+      not to change anything (`KilnCMS.Backups.Restore.Preflight`, which also
+      lists the remaining risks). It reads the run and the lock as
+      above. A set with no run, such as a pre-migrate backup, is checked from
+      its files, which only host access protects.
 
   ## Where each command runs
 
-  `list` and `verify` run beside the serving node (`bin/kiln_cms eval`, with
-  only the repo started): `verify` hashes gigabytes, which must not happen
-  on the serving node, so it is refused under `:rpc`. `run`, `rescan` and
-  `prune` need the serving node (its job queue, its importer backoff), so
-  they are refused under `:eval`. `:mix` allows everything.
+  `list`, `verify` and `preflight` run beside the serving node (`bin/kiln_cms
+  eval`, with only the repo started). `verify` and `preflight` hash
+  gigabytes, which must not happen on the serving node, so they are refused
+  under `:rpc`. `preflight` still checks the files when the repo can't
+  start. `run`, `rescan` and `prune` need the serving node (its job queue,
+  its importer backoff), so they are refused under `:eval`. `:mix` allows
+  everything. `mix kiln.backup.preflight` starts only the repo, because
+  starting the whole application writes files.
 
   ## Output and exit codes
 
@@ -41,12 +51,17 @@ defmodule KilnCMS.Backups.CLI do
   usage error. With `--json` the output is one JSON object and a newline:
   `schema` (1), `command`, `ok`, `exit_code`, `error` (`null` or `%{code,
   message}`) and the command's own keys. Keys are only ever added.
+
+  `preflight` sets `error` only when there is no report, such as for an
+  unknown backup. Otherwise what it found is in `checks`, and `ok` means only
+  what `KilnCMS.Backups.Restore.Report.exit_meaning/0` says.
   """
 
   alias Kiln.BackupDestination.Config
   alias KilnCMS.Backups
   alias KilnCMS.Backups.{Destination, DestinationConfig, DiskView, Importer}
   alias KilnCMS.Backups.{Lock, Presence, Retention, Run, Verify, WorkState}
+  alias KilnCMS.Backups.Restore.{Preflight, Report}
 
   require Ash.Query
 
@@ -56,6 +71,7 @@ defmodule KilnCMS.Backups.CLI do
     "list" => :list,
     "run" => :run,
     "verify" => :verify,
+    "preflight" => :preflight,
     "prune" => :prune,
     "rescan" => :rescan,
     "help" => :help
@@ -65,6 +81,7 @@ defmodule KilnCMS.Backups.CLI do
     list: [json: :boolean, limit: :integer, help: :boolean],
     run: [json: :boolean, components: :string, wait: :boolean, timeout: :integer, help: :boolean],
     verify: [json: :boolean, help: :boolean],
+    preflight: [json: :boolean, components: :string, help: :boolean],
     prune: [json: :boolean, dry_run: :boolean, help: :boolean],
     rescan: [json: :boolean, help: :boolean],
     help: [json: :boolean]
@@ -82,7 +99,7 @@ defmodule KilnCMS.Backups.CLI do
   # Need the serving node (its queue, its importer backoff): refused under eval.
   @node_commands [:run, :rescan, :prune]
   # Run beside it: refused under rpc.
-  @beside_commands [:verify]
+  @beside_commands [:verify, :preflight]
 
   @default_limit 20
   @max_limit 100
@@ -92,7 +109,7 @@ defmodule KilnCMS.Backups.CLI do
   @poll_ms 2_000
 
   @type exit_code :: 0 | 1 | 2
-  @type command :: :list | :run | :verify | :prune | :rescan | :help
+  @type command :: :list | :run | :verify | :preflight | :prune | :rescan | :help
 
   @doc """
   Parse `argv` into `{:ok, command, args}` or `{:usage, message}`. Never
@@ -138,7 +155,7 @@ defmodule KilnCMS.Backups.CLI do
   defp args(:run, opts, []) do
     wait? = opts[:wait] == true
 
-    with {:ok, components} <- components(opts[:components]),
+    with {:ok, components} <- components(:run, opts[:components]),
          {:ok, timeout} <- timeout(opts[:timeout], wait?) do
       {:ok, :run,
        Map.merge(json(opts), %{components: components, wait: wait?, timeout_s: timeout})}
@@ -146,22 +163,21 @@ defmodule KilnCMS.Backups.CLI do
   end
 
   defp args(:verify, opts, [target]) do
-    cond do
-      WorkState.valid_stamp?(target) ->
-        {:ok, :verify, Map.put(json(opts), :target, {:stamp, target})}
+    with {:ok, target} <- target(:verify, target),
+         do: {:ok, :verify, Map.put(json(opts), :target, target)}
+  end
 
-      match?({:ok, _}, Ecto.UUID.cast(target)) ->
-        {:ok, id} = Ecto.UUID.cast(target)
-        {:ok, :verify, Map.put(json(opts), :target, {:id, id})}
-
-      true ->
-        {:usage,
-         "verify: #{inspect(target)} is neither a backup stamp (YYYYMMDD-HHMMSS) nor a run id"}
+  defp args(:preflight, opts, [target]) do
+    with {:ok, target} <- target(:preflight, target),
+         {:ok, names} <- components(:preflight, opts[:components]) do
+      # Each name passed `components/2`, so it is one of these.
+      components = names && Enum.filter(Lock.components(), &(Atom.to_string(&1) in names))
+      {:ok, :preflight, Map.merge(json(opts), %{target: target, components: components})}
     end
   end
 
-  defp args(:verify, _opts, _positional),
-    do: {:usage, "verify takes one backup: its stamp (YYYYMMDD-HHMMSS) or its run id"}
+  defp args(command, _opts, _positional) when command in [:verify, :preflight],
+    do: {:usage, "#{command} takes one backup: its stamp (YYYYMMDD-HHMMSS) or its run id"}
 
   defp args(:prune, opts, []), do: {:ok, :prune, json(opts)}
   defp args(:rescan, opts, []), do: {:ok, :rescan, json(opts)}
@@ -171,21 +187,37 @@ defmodule KilnCMS.Backups.CLI do
 
   defp json(opts), do: %{json: Map.get(opts, :json) == true}
 
-  defp components(nil), do: {:ok, nil}
+  defp target(command, target) do
+    cond do
+      WorkState.valid_stamp?(target) ->
+        {:ok, {:stamp, target}}
 
-  defp components(text) do
+      match?({:ok, _}, Ecto.UUID.cast(target)) ->
+        {:ok, id} = Ecto.UUID.cast(target)
+        {:ok, {:id, id}}
+
+      true ->
+        {:usage,
+         "#{command}: #{inspect(target)} is neither a backup stamp (YYYYMMDD-HHMMSS) nor a run id"}
+    end
+  end
+
+  # `--components`, for each command that takes it: names, checked.
+  defp components(_command, nil), do: {:ok, nil}
+
+  defp components(command, text) do
     names = text |> String.split(",") |> Enum.map(&String.trim/1)
     known = Enum.map(Lock.components(), &Atom.to_string/1)
 
     cond do
       names == [] or "" in names ->
-        {:usage, "run: --components takes a list like db,media"}
+        {:usage, "#{command}: --components takes a list like db,media"}
 
       Enum.any?(names, &(&1 not in known)) ->
-        {:usage, "run: --components names #{Enum.join(known, " and ")} only"}
+        {:usage, "#{command}: --components names #{Enum.join(known, " and ")} only"}
 
       Enum.uniq(names) != names ->
-        {:usage, "run: --components names each component once"}
+        {:usage, "#{command}: --components names each component once"}
 
       true ->
         {:ok, names}
@@ -209,7 +241,7 @@ defmodule KilnCMS.Backups.CLI do
   # The commands that read the database beside the node: `eval` starts the
   # repo for them, and only them.
   @spec reads_database?(command()) :: boolean()
-  def reads_database?(command), do: command in [:list, :verify]
+  def reads_database?(command), do: command in [:list, :verify, :preflight]
 
   @doc """
   Run `argv` and return `{exit_code, output}`; see the moduledoc.
@@ -218,8 +250,12 @@ defmodule KilnCMS.Backups.CLI do
   `:mix`), and test seams, each defaulting to the real call: `:retention`
   (`&Retention.run/2`), `:importer` (`&Importer.retry_failed/0`), `:await`
   (`&Backups.await/2`), `:read_runs` (`&Backups.list_runs/1`), `:caller_ref`
-  (a monitor on the caller, for `run --wait`), `:now`, `:dir`, and
-  `KilnCMS.Backups.Verify.run/2`'s `:pg_restore` and `:held_stamp`.
+  (a monitor on the caller, for `run --wait`), `:now`, `:dir`, `:preflight`
+  (`&Preflight.run/2`), and the `:pg_restore` and `:held_stamp` of
+  `KilnCMS.Backups.Verify.run/2` and `KilnCMS.Backups.Restore.Preflight.run/2`.
+
+  `database: :unavailable` says the repo couldn't be started. Only
+  `preflight` reads it.
   """
   @spec main([String.t()], keyword()) :: {exit_code(), iodata()}
   def main(argv, opts \\ []) when is_list(argv) do
@@ -259,6 +295,27 @@ defmodule KilnCMS.Backups.CLI do
   def mix_main(command, argv, start \\ &mix_start/0) do
     start.()
     {code, output} = main([command | argv], mode: :mix)
+    IO.write(output)
+    if code == 0, do: :ok, else: exit({:shutdown, code})
+  end
+
+  @doc false
+  # `mix kiln.backup.preflight`. Unlike `mix_main/3`, it never starts the
+  # application: that makes the media directories, writes a probe file to
+  # each, and starts the node's background work. Like `bin/backup preflight`,
+  # it starts only the repo. `opts` are test seams: `:config` (loads the
+  # checkout's config) and `KilnCMS.Release.preflight/3`'s.
+  @spec mix_preflight([String.t()], keyword()) :: :ok
+  def mix_preflight(argv, opts \\ []) do
+    argv = ["preflight" | argv]
+    Keyword.get(opts, :config, fn -> Mix.Task.run("app.config") end).()
+
+    {code, output} =
+      case parse(argv) do
+        {:ok, :preflight, _args} -> KilnCMS.Release.preflight(argv, [mode: :mix], opts)
+        _help_or_usage -> main(argv, mode: :mix)
+      end
+
     IO.write(output)
     if code == 0, do: :ok, else: exit({:shutdown, code})
   end
@@ -305,6 +362,14 @@ defmodule KilnCMS.Backups.CLI do
       #{p}verify <stamp|id> [--json]
           Re-check a backup's files here: digests, sidecar, and the dump's table
           of contents. Records nothing.
+      #{p}preflight <stamp|id> [--components db,media] [--json]
+          Check a backup in this backup directory, and facts about the app's
+          database, before a restore. It restores nothing (for that, use
+          scripts/restore.sh) and is designed not to change anything. It works
+          for a backup with no recorded run, and checks the files even when
+          there is no database.
+          #{wrapped(Report.exit_meaning())}
+          #{wrapped(Report.risks())}
       #{p}prune [--dry-run] [--json]
           Report what retention would delete. Nothing is deleted: a real prune
           runs inside every backup (#{p}run).
@@ -313,6 +378,22 @@ defmodule KilnCMS.Backups.CLI do
 
     Exit status: 0 success, 1 the command failed, 2 a usage error.
     """
+  end
+
+  # `text`, wrapped to fit under a command in the help.
+  defp wrapped(text) do
+    text
+    |> String.split(" ")
+    |> Enum.chunk_while(
+      [],
+      fn word, line ->
+        if String.length(Enum.join(line ++ [word], " ")) > 68,
+          do: {:cont, Enum.join(line, " "), [word]},
+          else: {:cont, line ++ [word]}
+      end,
+      fn line -> {:cont, Enum.join(line, " "), []} end
+    )
+    |> Enum.join("\n" <> String.duplicate(" ", 10))
   end
 
   defp prefix(:mix), do: "mix kiln.backup."
@@ -378,6 +459,7 @@ defmodule KilnCMS.Backups.CLI do
   defp run(:list, args, opts), do: list(args, opts)
   defp run(:run, args, opts), do: request(args, opts)
   defp run(:verify, args, opts), do: verify(args, opts)
+  defp run(:preflight, args, opts), do: preflight(args, opts)
   defp run(:prune, _args, opts), do: prune(opts)
   defp run(:rescan, _args, opts), do: rescan(opts)
 
@@ -820,6 +902,58 @@ defmodule KilnCMS.Backups.CLI do
 
     ["Backup #{run.stamp}:\n", lines, verdict]
   end
+
+  ## preflight
+
+  defp preflight(args, opts) do
+    preflight = Keyword.get(opts, :preflight, &Preflight.run/2)
+
+    preflight_opts =
+      [components: args.components] ++
+        Keyword.take(opts, [:database, :dir, :pg_restore, :held_stamp, :read_runs])
+
+    case preflight.(args.target, preflight_opts) do
+      {:ok, report} ->
+        # What was found is in the report; `error` is for when there is none.
+        {if(Report.ok?(report), do: 0, else: 1), Report.data(report), nil, Report.text(report)}
+
+      {:error, code} ->
+        {1, %{}, {Atom.to_string(code), preflight_message(code, args.target)}, []}
+    end
+  end
+
+  defp preflight_message(:not_found, target),
+    do:
+      "no backup #{target_text(target)} is recorded, and this backup directory holds no " <>
+        "files under its stamp"
+
+  defp preflight_message(:not_found_here, target),
+    do:
+      "this backup directory holds no files of backup #{target_text(target)}, and its run " <>
+        "couldn't be read"
+
+  defp preflight_message(:id_needs_database, _target),
+    do: "a run id can't be looked up without the database; use the backup's stamp instead"
+
+  defp preflight_message(:read_refused, _target),
+    do: "the backup system actor was refused the run; nothing was checked"
+
+  defp preflight_message(:crash_files_on, _target),
+    do: "Erlang crash files couldn't be turned off, so nothing was read"
+
+  defp preflight_message(:deadline, _target),
+    do: "the checks were stopped at their time limit, so there is no result"
+
+  defp preflight_message(:internal, _target), do: internal_message()
+
+  defp internal_message,
+    do: "the checks stopped on an unexpected error, so there is no result"
+
+  @doc false
+  # For `KilnCMS.Release`: `preflight` stopped on an error after it started,
+  # exit 1, with no detail.
+  @spec internal_failure([String.t()]) :: {exit_code(), iodata()}
+  def internal_failure(argv), do: failure(argv, "internal", internal_message())
 
   ## prune
 

@@ -20552,11 +20552,6 @@ msgstr ""
 msgid "Restoring a version reverts editorial content. Workflow state, schedule and author stay as they are."
 msgstr ""
 
-#: lib/kiln_cms_web/live/backup_live.ex
-#, elixir-autogen, elixir-format
-msgid "Restoring is a documented operations procedure, not a button here — see docs/backups.md. Secrets (SECRET_KEY_BASE above all) are not in these files and must be kept separately."
-msgstr ""
-
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #, elixir-autogen, elixir-format
 msgid "Restoring this version would not change anything."
@@ -29736,6 +29731,11 @@ msgstr ""
 #: lib/kiln_cms_web/workflow_messages.ex
 #, elixir-autogen, elixir-format
 msgid "You can't edit this content type."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "You can't restore a backup from here. On the server, bin/backup preflight checks a backup and is designed not to change anything, and scripts/restore.sh restores it (see docs/backups.md). Secrets (SECRET_KEY_BASE above all) are not in these files and must be kept separately."
 msgstr ""
 
 #: lib/kiln_cms_web/live/content_editor_live.ex

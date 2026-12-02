@@ -61,8 +61,14 @@ defmodule KilnCMS.Backups do
 
   Deliberately. In-app restore is where Akeeba-class complexity and risk live:
   it means taking the application down, replacing the database underneath a
-  running BEAM, and having a credible answer when it fails halfway. The
-  documented drill in `docs/backups.md` is the supported path.
+  running BEAM, and having a credible answer when it fails halfway. Restoring
+  is done on the host with `scripts/restore.sh`; `docs/backups.md` has the
+  steps and the drill.
+
+  `bin/backup preflight` (`KilnCMS.Backups.Restore.Preflight`, part of
+  #2226) checks one backup first. Given a stamp, it works without a run or a
+  database; a run id needs the database. It restores nothing and is designed
+  not to change anything. A good result doesn't mean a restore will work.
 
   ## Downloading a backup's files (part of #2225)
 

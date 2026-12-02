@@ -55,7 +55,7 @@ defmodule KilnCMS.Docs.BackupCliCommandsTest do
   test "the guide shows commands in code blocks" do
     commands = invocations() |> Enum.map(fn {_line, [command | _]} -> command end)
 
-    for command <- ~w(list run verify prune rescan) do
+    for command <- ~w(list run verify preflight prune rescan) do
       assert command in commands, "no code block in the guide runs #{command}"
     end
   end
@@ -70,7 +70,7 @@ defmodule KilnCMS.Docs.BackupCliCommandsTest do
   test "the guide's command table names every command's flags as the CLI declares them" do
     doc = File.read!(@doc_path)
 
-    for command <- [:list, :run, :verify, :prune, :rescan],
+    for command <- [:list, :run, :verify, :preflight, :prune, :rescan],
         {flag, _type} <- CLI.switches(command),
         flag != :help do
       flag = "--" <> String.replace(Atom.to_string(flag), "_", "-")
