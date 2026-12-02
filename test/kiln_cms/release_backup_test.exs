@@ -161,6 +161,113 @@ defmodule KilnCMS.ReleaseBackupTest do
       refute Application.get_env(:kiln_cms, KilnCMS.Cache)[:enabled]
     end
 
+    test "preflight starts the repo and runs, with connection errors kept private" do
+      test = self()
+      repo = Application.get_env(:kiln_cms, KilnCMS.Repo)
+      on_exit(fn -> Application.put_env(:kiln_cms, KilnCMS.Repo, repo) end)
+
+      Application.put_env(
+        :kiln_cms,
+        KilnCMS.Repo,
+        Keyword.put(repo, :show_sensitive_data_on_connection_error, true)
+      )
+
+      with_repo = fn KilnCMS.Repo = repo, fun ->
+        config = Application.get_env(:kiln_cms, KilnCMS.Repo)
+        send(test, {:with_repo, config[:show_sensitive_data_on_connection_error]})
+        {:ok, fun.(repo), []}
+      end
+
+      {result, out} =
+        backup(["preflight", "20261118-031700", "--json"], false,
+          with_repo: with_repo,
+          logger_to_stderr: fn -> send(test, :logger) end
+        )
+
+      assert result == {:exit, {:shutdown, 1}}
+      assert %{"error" => %{"code" => "not_found"}} = Jason.decode!(out)
+      assert_received {:with_repo, false}
+      assert_received :logger
+      refute Application.get_env(:kiln_cms, KilnCMS.Cache)[:enabled]
+    end
+
+    test "preflight checks the files when the repo can't start", %{dir: dir} do
+      media_dirs!(dir)
+      KilnCMS.Test.RestoreFixtures.media!(dir)
+
+      for with_repo <- [
+            fn _repo, _fun -> {:error, :econnrefused} end,
+            fn _repo, _fun -> raise "STARTMARK" end
+          ] do
+        {result, out} =
+          backup(["preflight", "20261118-031700", "--json"], false,
+            with_repo: with_repo,
+            logger_to_stderr: fn -> :ok end
+          )
+
+        assert result == {:exit, {:shutdown, 1}}
+        refute out =~ "STARTMARK"
+        decoded = Jason.decode!(out)
+        assert %{"ok" => false, "error" => nil, "checks_finished" => false} = decoded
+        assert Enum.any?(decoded["checks"], &(&1["code"] == "checksum_matches"))
+      end
+    end
+
+    # A server that accepts connections and never answers: the repo's stop
+    # times out, and `with_repo/2` exits after the checks have finished.
+    test "preflight keeps a finished report when the repo can't be stopped, and runs once" do
+      test = self()
+
+      for failure <- [
+            fn -> exit({:timeout, {GenServer, :stop, [KilnCMS.Repo, :normal, 5000]}}) end,
+            fn -> raise "REASONMARK" end
+          ] do
+        {result, out} =
+          backup(["preflight", "20261118-031700", "--json"], false,
+            with_repo: fn repo, fun ->
+              fun.(repo)
+              failure.()
+            end,
+            logger_to_stderr: fn -> :ok end,
+            cli: [
+              preflight: fn _target, opts ->
+                send(test, {:ran, opts[:database]})
+                {:error, :read_refused}
+              end
+            ]
+          )
+
+        assert result == {:exit, {:shutdown, 1}}
+        assert %{"error" => %{"code" => "read_refused"}} = Jason.decode!(out)
+        assert_received {:ran, nil}
+        refute_received {:ran, _database}
+        refute out =~ "REASONMARK"
+      end
+
+      refute_received {_ref, {1, _output}}
+    end
+
+    test "preflight checks the files when starting the repo exits" do
+      test = self()
+
+      {result, _out} =
+        backup(["preflight", "20261118-031700"], false,
+          with_repo: fn _repo, _fun -> exit(:noproc) end,
+          logger_to_stderr: fn -> :ok end,
+          cli: [
+            preflight: fn _target, opts ->
+              send(test, {:ran, opts[:database]})
+              {:error, :not_found_here}
+            end
+          ]
+        )
+
+      assert result == {:exit, {:shutdown, 1}}
+      assert_received {:ran, :unavailable}
+    end
+
+    defp media_dirs!(dir), do: File.mkdir_p!(Path.join(dir, "media"))
+
     test "a repo that can't start exits 1 and says so" do
       {result, out} =
         backup(["verify", "20261118-031700", "--json"], false,
@@ -178,6 +285,21 @@ defmodule KilnCMS.ReleaseBackupTest do
       {result, out} = backup(["verify", "20261118-031700"], true)
       assert result == {:exit, {:shutdown, 2}}
       assert out =~ "runs beside the application"
+    end
+
+    test "preflight is refused with 2, before anything is read" do
+      test = self()
+
+      {result, out} =
+        backup(["preflight", "20261118-031700"], true,
+          with_repo: refusing_with_repo(test),
+          cli: [preflight: fn _target, _opts -> send(test, :preflight) end]
+        )
+
+      assert result == {:exit, {:shutdown, 2}}
+      assert out =~ "runs beside the application"
+      refute_received :with_repo
+      refute_received :preflight
     end
 
     test "rescan runs, and a failure exits without halting the node" do
@@ -213,7 +335,8 @@ defmodule KilnCMS.ReleaseBackupTest do
   # `bin/backup`. The exit-code transport is `exit({:shutdown, code})`.
   test "nothing on the CLI path halts the VM" do
     for path <-
-          ~w(lib/kiln_cms/release.ex lib/kiln_cms/backups/cli.ex lib/kiln_cms/backups/verify.ex) do
+          ~w(lib/kiln_cms/release.ex lib/kiln_cms/backups/cli.ex lib/kiln_cms/backups/verify.ex) ++
+            Path.wildcard("lib/kiln_cms/backups/restore/*.ex") do
       refute File.read!(path) =~ ~r/System\.halt|:erlang\.halt|:init\.stop/, path
     end
   end

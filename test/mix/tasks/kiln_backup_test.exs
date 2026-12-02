@@ -97,6 +97,67 @@ defmodule Mix.Tasks.Kiln.BackupTest do
     assert out =~ "NOT verified"
   end
 
+  describe "preflight" do
+    test "checks a backup, and exits 1 for a bad one", %{dir: dir} do
+      path = media!(dir)
+      run = fn -> Mix.Tasks.Kiln.Backup.Preflight.run([@stamp]) end
+
+      assert capture_io(fn -> assert :ok = run.() end) =~ "Backup: no blockers found"
+
+      File.write!(path, "media bytez")
+      out = capture_io(fn -> assert {:shutdown, 1} = catch_exit(run.()) end)
+      assert out =~ "Backup: blocked"
+    end
+
+    test "a usage error exits 2, with the mix form of the usage, and starts nothing" do
+      test = self()
+
+      out =
+        capture_io(fn ->
+          assert {:shutdown, 2} =
+                   catch_exit(
+                     KilnCMS.Backups.CLI.mix_preflight(["bogus"],
+                       config: fn -> :ok end,
+                       logger_to_stderr: fn -> :ok end,
+                       with_repo: fn _repo, _fun -> send(test, :with_repo) end
+                     )
+                   )
+        end)
+
+      assert out =~ "mix kiln.backup.preflight <stamp|id>"
+      refute_received :with_repo
+    end
+
+    # Starting the whole application writes: it makes the media directories,
+    # writes a probe file to each, and starts the node's background work. This
+    # task must start the repo and nothing else.
+    test "loads the config and starts only the repo", %{dir: dir} do
+      media!(dir)
+      test = self()
+
+      capture_io(fn ->
+        assert :ok =
+                 KilnCMS.Backups.CLI.mix_preflight([@stamp],
+                   config: fn -> send(test, :config) end,
+                   logger_to_stderr: fn -> send(test, :logger) end,
+                   with_repo: fn repo, fun ->
+                     send(test, {:with_repo, repo})
+                     {:ok, fun.(repo), []}
+                   end
+                 )
+      end)
+
+      assert_received :config
+      assert_received :logger
+      assert_received {:with_repo, KilnCMS.Repo}
+
+      source = File.read!("lib/mix/tasks/kiln.backup.preflight.ex")
+      assert source =~ "CLI.mix_preflight(argv)"
+      refute source =~ "mix_main"
+      refute source =~ ~s|Mix.Task.run|
+    end
+  end
+
   describe "the app a task starts" do
     # A checkout pointed at a deployment's database must not drain its jobs:
     # with `app.start`'s Oban, `mix kiln.backup.run` picked up its own backup

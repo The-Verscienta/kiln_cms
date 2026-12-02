@@ -235,6 +235,32 @@ defmodule KilnCMS.Backups.VerifyTest do
       assert [%{check: :pg_restore, code: :pg_restore_list, detail: detail}] = failed(report)
       refute detail =~ "hunter2"
     end
+
+    test "is listed with no time limit of its own by default", %{run: run} do
+      test = self()
+
+      command = fn exe, args, env, opts ->
+        send(test, {:listed, exe, args, env, opts})
+        :ok
+      end
+
+      assert {:ok, %{verified: true}} = verify(run, command: command)
+      assert_received {:listed, "pg_restore", ["--list", _path], [], [timeout: :infinity]}
+
+      assert {:ok, %{verified: true}} = verify(run, command: command, pg_restore_timeout: 50)
+      assert_received {:listed, _exe, _args, [], [timeout: 50]}
+    end
+
+    test "a listing stopped at its time limit has its own code", %{dir: dir, run: run} do
+      path = Path.join(dir, "pg_restore_slow")
+      File.write!(path, "#!/bin/sh\nsleep 30\n")
+      File.chmod!(path, 0o755)
+
+      assert {:ok, %{verified: false} = report} =
+               verify(run, pg_restore: path, pg_restore_timeout: 200)
+
+      assert [%{check: :pg_restore, code: :pg_restore_stopped}] = failed(report)
+    end
   end
 
   test "a name that leaves the directory is refused before any file is opened", %{dir: dir} do

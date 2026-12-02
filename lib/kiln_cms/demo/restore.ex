@@ -47,7 +47,7 @@ defmodule KilnCMS.Demo.Restore do
   """
 
   alias KilnCMS.Backups
-  alias KilnCMS.Backups.Redact
+  alias KilnCMS.Backups.{ArchiveHeader, Redact}
 
   @excluded_data ~w(tokens oban_jobs oban_peers)
 
@@ -166,12 +166,7 @@ defmodule KilnCMS.Demo.Restore do
   The database an archive was dumped from, from its `--list` header, or `nil`.
   """
   @spec source_database(String.t()) :: String.t() | nil
-  def source_database(listing) do
-    case Regex.run(~r/^;\s+dbname:\s*(\S+)\s*$/m, listing) do
-      [_, name] -> name
-      _ -> nil
-    end
-  end
+  defdelegate source_database(listing), to: ArchiveHeader
 
   @doc """
   The restore list: `listing` with the entries a demo restore must skip turned

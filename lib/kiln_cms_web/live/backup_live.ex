@@ -194,7 +194,10 @@ defmodule KilnCMSWeb.BackupLive do
   ## Restore is not here
 
   Deliberately, and the page says so rather than leaving an admin hunting for
-  a button that doesn't exist. See `KilnCMS.Backups` and docs/backups.md.
+  a button that doesn't exist. It names the two host commands:
+  `bin/backup preflight`, which is designed not to change anything, and
+  `scripts/restore.sh`, which restores one. Neither can be started from
+  here. See `KilnCMS.Backups` and docs/backups.md.
   """
   use KilnCMSWeb, :live_view
 
@@ -1800,9 +1803,9 @@ defmodule KilnCMSWeb.BackupLive do
             </dd>
           </dl>
 
-          <p class="mt-4 text-xs text-base-content/60">
+          <p data-role="restore-note" class="mt-4 text-xs text-base-content/60">
             {gettext(
-              "Restoring is a documented operations procedure, not a button here — see docs/backups.md. Secrets (SECRET_KEY_BASE above all) are not in these files and must be kept separately."
+              "You can't restore a backup from here. On the server, bin/backup preflight checks a backup and is designed not to change anything, and scripts/restore.sh restores it (see docs/backups.md). Secrets (SECRET_KEY_BASE above all) are not in these files and must be kept separately."
             )}
           </p>
         </section>
