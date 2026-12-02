@@ -140,7 +140,7 @@ else.
 
 - **Backups: `bin/backup preflight <stamp|id> [--components db,media] [--json]` (and `mix kiln.backup.preflight`) checks one backup in this backup directory before a manual restore with `scripts/restore.sh`; it restores nothing, is designed not to change anything, and checks a stamp's files without a database (part of #2226).**
   Exit 0 means only that the checks finished and the backup section is neither blocked nor incomplete. No migration; rolling the pin back is safe.
-  ([#PR2226A](https://github.com/The-Verscienta/kiln_cms/pull/PR2226A) · [long form](docs/changelog/unreleased.md#backup-restore-preflight))
+  ([#3560](https://github.com/The-Verscienta/kiln_cms/pull/3560) · [long form](docs/changelog/unreleased.md#backup-restore-preflight))
 
 ### Changed
 
