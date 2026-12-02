@@ -637,6 +637,12 @@ Under load, notification fan-out batches through an out-of-band worker
 (`AshGraphql.Subscription.Batcher`), so publishing never blocks on slow
 subscribers.
 
+Before any token is read, a connect is refused (`403` at the handshake) when
+the client's address is blocked on the site, when it has made 300 connects in
+the last minute (the `gql_join` rate-limit bucket, separate from the `:gql`
+document budget), or, under `TENANT_STRICT_HOST`, when the host is not one of
+this deployment's sites.
+
 ### Connecting with a token
 
 The `token` connection param (or `Authorization: "Bearer <jwt>"` as a

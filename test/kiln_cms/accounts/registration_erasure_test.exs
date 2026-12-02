@@ -145,6 +145,7 @@ defmodule KilnCMS.Accounts.RegistrationErasureTest do
              )
     end
 
+    @tag :console_host_declared
     test "a standing platform admin erases too", %{site: site} do
       {applicant, row} = applicant(site.id)
       assert {:ok, _rejected} = reject(row, user(:admin))
@@ -461,6 +462,7 @@ defmodule KilnCMS.Accounts.RegistrationErasureTest do
       refute erased?(applicant)
     end
 
+    @tag :console_host_declared
     test "allowed: a standing platform admin, whatever the account", %{site: site} do
       {applicant, _row} = applicant(site.id, %{confirmed_at: DateTime.utc_now()})
       assert {:ok, _erased} = Accounts.anonymize_user(applicant, actor: user(:admin))
@@ -469,6 +471,7 @@ defmodule KilnCMS.Accounts.RegistrationErasureTest do
   end
 
   describe "what erasure deletes (#2514)" do
+    @tag :console_host_declared
     test "push subscriptions, private saved views and the account's own notifications" do
       org_id = Accounts.default_org_id()
       person = user(:editor)

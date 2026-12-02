@@ -273,9 +273,10 @@ and outlives the message, so a wrong entry quietly stops someone's mail:
 
 Mail queued through the pipeline is checked when it is queued. The workers
 that build their own mail check when they send instead: newsletters, workflow
-and task mail (#3036), form notifications and autoresponders, and automation
-email (#3051). A suppressed address there is skipped and not listed as a
-delivery failure under **Delivery health**: a newsletter job is canceled,
+and task mail (#3036), form notifications and autoresponders, automation
+email (#3051), and backup reports to platform admins (#2229, the
+instance-wide list only, since they go through the instance relay). A
+suppressed address there is skipped and not listed as a delivery failure under **Delivery health**: a newsletter job is canceled,
 the others complete without sending. A suppression list that cannot be read
 retries the job instead of sending past it.
 
@@ -288,7 +289,7 @@ re-test a fixed address.
 Erasing an account removes its address from this list and from every site's
 list (#3036). If the address is mailed again by anything that checks the
 lists, at most one more hard bounce per relay follows, which suppresses it
-again. An account erased before that release keeps its rows;
+again. An account erased before v1.14.0 keeps its rows;
 click **Remove** to clear one by hand. Why erasure drops the rows:
 [ADR 0091](decisions/0091-erasure-drops-the-erased-address-from-the-suppression-lists.md).
 

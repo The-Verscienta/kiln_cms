@@ -1142,6 +1142,27 @@ fields on every save: a `title` you send is accepted and ignored, and the
 response carries the derived one. Only when every field the template reads is
 empty does the `title` you sent (or, on an update, the stored one) stand (see
 [Build record titles from fields](extending-content.md#build-record-titles-from-fields)).
+
+**Some first segments are reserved.** Kiln matches a page's `/<slug>` only
+after its own routes, so a page slug, or a path alias's first segment, that
+one of those routes already answers would never be served.
+Such a write is a `400` naming the field: a page slug says `conflicts with
+the /developers section URL — pick another slug`, a path alias says `starts
+with a URL segment the system already owns`, and a dynamic type's
+`path_segment` says `is already used by a built-in content type or a reserved
+path`. The reserved segments are listed by
+`KilnCMS.CMS.ContentTypes.reserved_path_segments/0`: `admin`, `api`, `blog`,
+`developers`, `editor`, `mcp`, `ready`, `setup`, `sign-in`, `sign-out` and
+every other top-level route, plus the first segment of each installed
+plugin's public and plug routes. A page slug also may not be any content
+type's prefix. A derived slug steps around them (`developers-2`). Post and
+entry slugs sit under their type's prefix, so `developers` is still a valid
+post slug. Only a write that
+changes the slug, alias or segment is checked; a record stored before a
+segment was reserved keeps it, and `mix kiln.reserved_paths` (in a release,
+`bin/kiln_cms eval 'KilnCMS.Release.reserved_paths()'`) lists those records
+so you can give each a new slug or alias.
+
 Three surfaces let a
 front end handle URLs without mirroring Kiln's scheme:
 

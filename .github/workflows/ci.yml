@@ -1167,7 +1167,7 @@ jobs:
           # Had only the workflow changed, a cache HIT would have restored a
           # chromium-only store, `playwright install` would re-download webkit
           # every run, and the save step would never fire.
-          key: ${{ runner.os }}-playwright-chromium-webkit-${{ hashFiles('e2e/package.json') }}
+          key: ${{ runner.os }}-playwright-chromium-webkit-firefox-${{ hashFiles('e2e/package.json') }}
 
       - name: Install Elixir dependencies
         run: mix deps.get
@@ -1180,10 +1180,12 @@ jobs:
           # because Safari not focusing a `<button>` on click is the case that
           # motivated #1046 and a Chromium-only run leaves it untested; and
           # `csp.spec.js` (#1615), because how an engine matches `'self'`
-          # against a websocket is the claim it checks. Only those two specs
-          # use it (the `webkit-*` projects), so this buys a download rather
-          # than a doubled suite.
-          npx playwright install --with-deps chromium webkit
+          # against a websocket is the claim it checks; and
+          # `form_redirects.spec.js` (#2264), because engines differ in what
+          # they do after a form's POST. Only those three specs use it (the
+          # `webkit-*` projects), so this buys a download rather than a
+          # doubled suite. Firefox runs `form_redirects.spec.js` alone.
+          npx playwright install --with-deps chromium webkit firefox
 
       # Compile the app in MIX_ENV=e2e up front, as a normal (uncapped) step, so
       # the potentially-cold dep build lands in the cached _build BEFORE
@@ -1198,6 +1200,9 @@ jobs:
       # e2e/playwright.config.js.
       - name: Run Playwright suite
         working-directory: e2e
+        env:
+          # Adds the `firefox-form-redirects` project (#2264).
+          E2E_FIREFOX: "1"
         run: npx playwright test
 
       # `retries: 1` keeps a single flake from failing the job — but a spec

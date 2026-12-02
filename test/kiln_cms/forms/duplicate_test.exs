@@ -90,6 +90,83 @@ defmodule KilnCMS.Forms.DuplicateTest do
     refute log =~ nested_hook_warning()
   end
 
+  describe "a redirect (#2264)" do
+    defp allow!(origins, admin),
+      do: CMS.save_site_form_redirects!(%{redirect_origins: origins}, actor: admin)
+
+    defp reason(result) do
+      assert {:error, %{errors: [%{field: :redirect_url} = error]}} = result
+      error.vars[:reason]
+    end
+
+    test "is copied, checked again as it is" do
+      admin = user(:admin)
+      allow!(["https://partner.example"], admin)
+
+      for url <- ["/thanks?x=1", "https://partner.example/x", nil] do
+        form = form!(admin, %{redirect_url: url})
+        assert {:ok, %{copy: %{redirect_url: ^url}}} = Duplicate.run(form, actor: admin)
+      end
+    end
+
+    test "on a removed site copies nothing, and keeps the original's" do
+      admin = user(:admin)
+      allow!(["https://partner.example"], admin)
+      form = form!(admin, %{redirect_url: "https://partner.example/x"})
+      field!(form, admin, "email", 0)
+      allow!(["https://other.example"], admin)
+      before = field_count()
+
+      capture_log(fn ->
+        assert :origin_not_allowed == reason(Duplicate.run(form, actor: admin))
+      end)
+
+      assert copies(form) == []
+      assert field_count() == before
+      assert CMS.get_form!(form.id, actor: admin).redirect_url == "https://partner.example/x"
+      # And nothing was added to the list.
+      assert [%{redirect_origins: ["https://other.example"]}] =
+               CMS.list_site_form_redirects!(actor: admin)
+    end
+
+    test "that needs a list nobody can read copies nothing; a path doesn't need it" do
+      admin = user(:admin)
+      allow!(["https://partner.example"], admin)
+      away = form!(admin, %{redirect_url: "https://partner.example/x"})
+      local = form!(admin, %{redirect_url: "/thanks"})
+
+      capture_log(fn ->
+        KilnCMS.Forms.with_actor(nil, fn ->
+          assert :origins_unavailable == reason(Duplicate.run(away, actor: admin))
+          assert {:ok, %{copy: %{redirect_url: "/thanks"}}} = Duplicate.run(local, actor: admin)
+        end)
+      end)
+
+      assert copies(away) == []
+    end
+
+    test "to what would be the copy's own address copies nothing" do
+      admin = user(:admin)
+      slug = "fd-self-#{System.unique_integer([:positive])}"
+      form = form!(admin, %{slug: slug, redirect_url: "/forms/#{slug}-copy"})
+
+      capture_log(fn -> assert :own_form == reason(Duplicate.run(form, actor: admin)) end)
+      assert copies(form) == []
+    end
+
+    test "is copied only for someone who may create forms" do
+      admin = user(:admin)
+      allow!(["https://partner.example"], admin)
+      form = form!(admin, %{redirect_url: "https://partner.example/x"})
+
+      for role <- [:editor, :viewer] do
+        assert {:error, %Ash.Error.Forbidden{}} = Duplicate.run(form, actor: user(role))
+      end
+
+      assert copies(form) == []
+    end
+  end
+
   test "a field that fails halfway leaves no copy and no field behind" do
     admin = user(:admin)
     form = form!(admin)

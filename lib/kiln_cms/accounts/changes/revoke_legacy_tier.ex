@@ -1,0 +1,164 @@
+defmodule KilnCMS.Accounts.Changes.RevokeLegacyTier do
+  @moduledoc """
+  On `KilnCMS.Accounts.OrgMembership`'s `:destroy`: when the row removed was
+  the account's last membership, its standing `User.role` drops to `:viewer`
+  and a live temporary role on the account ends, in the removal's
+  transaction.
+
+  An account with no memberships at all is *unaffiliated*, and
+  `KilnCMS.Accounts.Scoping` gives it its standing `User.role` on the default
+  org (the legacy branch of `effective_tier/2`, and the third branch of
+  `users_with_tier/2`). So removing a person's last membership used to hand
+  that role back: a pre-1.0 editor, or one carried by
+  `KilnCMS.Accounts.LegacyAffiliation`, was an editor on the default site again
+  the moment an admin removed them from it. Lowering the role here leaves the
+  account a `:viewer` on the default site, with no write tier anywhere.
+  That is not quite what a new sign-up gets: a default site that requires
+  approval for registrations holds a new account at no tier until an admin
+  approves it, and the removed account is not put back in that queue. That
+  limit predates this change and is not changed by it. Erasure lowers the
+  same two columns on its own path (`Changes.AnonymizeUser`).
+
+  A **platform admin** is left alone: a standing one (`User.role == :admin`)
+  entirely, and a temporary one keeps its grant while the standing role under
+  it still drops. It is `:admin` on every site whatever its memberships say, so
+  removing one of them neither takes that away nor gives it back, and a site's
+  administration has no say over it: that is `User.:manage_access` and
+  `User.:revoke_temporary_role`.
+
+  ## Locks
+
+  The removal takes, in this order:
+
+    1. the invitation still pending for the person on the site
+       (`Changes.RetirePendingInvitation`, declared before this change);
+    2. the account's `users` row `FOR NO KEY UPDATE`
+       (`KilnCMS.Accounts.AccountLock.no_key_update/1`, a `before_action`),
+       the lock the demotion's UPDATE takes anyway, taken early;
+    3. the membership row, by deleting it.
+
+  Two removals of the same account conflict on step 2, so the second waits
+  for the first to commit before it deletes its row, and then counts the rows
+  the first left (READ COMMITTED reads a fresh snapshot per statement): of
+  the last two memberships removed at once, the second sees it is the last.
+
+  The order is the accept paths' (invitation, then account, then membership)
+  and erasure's (account, then membership), so it deadlocks with neither. The
+  users row taken *before* the invitation, in any mode that excludes another
+  removal, would: an unconfirmed account's takeover holds the invitation and
+  then wants the account `FOR NO KEY UPDATE`, against a removal holding the
+  account and waiting for the invitation. `FOR NO KEY UPDATE` does not wait
+  for `FOR KEY SHARE`, so a membership being created at the same moment is
+  not seen: the account is then lowered to `:viewer` while it gains a row,
+  which is harmless, since a member's tier comes from the membership.
+
+  ## The writes
+
+  Each is the account's own action, run as a system call (no actor), so its
+  own audit event and session eviction come with it:
+  `User.:revoke_temporary_role` (`:role_revoked`, `"change" => "grant_revoked"`)
+  and `User.:manage_access` (`:role_revoked`, `"level" => "platform"`,
+  `"change" => "demoted"`). The demotion passes only `role`, and
+  `:manage_access` checks the shape of `field_grants` and
+  `field_read_grants` only when a write changes them, so a malformed value an
+  earlier release stored cannot fail the removal. No actor, because both
+  declare `Validations.StandingAdminOnly`, which would refuse a temporary
+  platform admin who may remove a member; the removal's own event, in the
+  same transaction, names who acted. The events land in the removed
+  membership's org.
+  """
+  use Ash.Resource.Change
+
+  alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.AccountLock
+  alias KilnCMS.Accounts.RoleGrant
+  alias KilnCMS.Security.Recorder
+
+  @impl true
+  def change(changeset, _opts, _context) do
+    changeset
+    |> Ash.Changeset.before_action(&lock_account/1)
+    |> Ash.Changeset.after_action(fn changeset, membership ->
+      with :ok <- revoke_if_last(membership, changeset), do: {:ok, membership}
+    end)
+  end
+
+  defp lock_account(changeset) do
+    # `:not_found` is the foreign key's to refuse; an erased account is
+    # already `:viewer` with no grant, and its row may still be removed.
+    case AccountLock.no_key_update(changeset.data.user_id) do
+      {:ok, _state} -> changeset
+      {:error, :not_found} -> changeset
+    end
+  end
+
+  defp revoke_if_last(%{user_id: user_id, organization_id: org_id}, changeset) do
+    with {:ok, []} <- remaining(user_id),
+         {:ok, %Accounts.User{} = user} <- account(user_id) do
+      revoke(user, context(changeset, org_id))
+    else
+      {:ok, _rows_or_no_account} -> :ok
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  defp remaining(user_id) do
+    # authorize?: false — counts the account's rows to decide this write, and
+    # returns nothing to the caller; an actor-scoped read would see only the
+    # actor's own rows and miscount.
+    Accounts.list_memberships_for_user(user_id, authorize?: false, query: [limit: 1])
+  end
+
+  defp account(user_id) do
+    # authorize?: false — a system read of the removed member's own row, which
+    # the acting admin may not read (`User`'s read is self-only); nothing read
+    # leaves this change.
+    Accounts.get_user(user_id, authorize?: false, not_found_error?: false)
+  end
+
+  # An erased account holds nothing to revoke (`AnonymizeUser`), and a
+  # platform admin is not the site's to demote (see the moduledoc).
+  defp revoke(%{anonymized_at: %DateTime{}}, _context), do: :ok
+
+  defp revoke(%{role: :admin}, _context), do: :ok
+
+  defp revoke(user, context) do
+    with {:ok, user} <- end_grant(user, context),
+         {:ok, _user} <- demote(user, context),
+         do: :ok
+  end
+
+  # A live grant below admin only. An expired one already grants nothing, and
+  # the expiry sweep clears it. A temporary platform admin keeps that grant, as
+  # a standing one keeps its role, and is `:viewer` once it runs out.
+  defp end_grant(user, context) do
+    if RoleGrant.live?(user) and user.granted_role != :admin do
+      # authorize?: false — a system write the removal makes on the removed
+      # account's behalf (see the moduledoc), authorized once as the
+      # membership's `:destroy`; it can only clear a grant, never confer one.
+      Accounts.revoke_user_temporary_role(user, authorize?: false, context: context)
+    else
+      {:ok, user}
+    end
+  end
+
+  defp demote(user, context) do
+    if RoleGrant.elevation?(user.role, :viewer) do
+      # authorize?: false — as `end_grant/2`: authorized once as the
+      # membership's `:destroy`, and it writes only `role: :viewer`, the tier
+      # every signed-up account holds.
+      Accounts.manage_user_access(user, %{role: :viewer}, authorize?: false, context: context)
+    else
+      {:ok, user}
+    end
+  end
+
+  # The request context, for the audit events, and the removed membership's
+  # org as their log: a user's role is global, so `RecordRoleChange` records it
+  # in the org the Ash context names.
+  defp context(changeset, org_id) do
+    changeset.context
+    |> Map.take([Recorder.context_key()])
+    |> Map.put(Recorder.tenant_key(), org_id)
+  end
+end

@@ -183,7 +183,11 @@ defmodule KilnCMSWeb.BackupScheduleLive do
        |> assign(:runs, %{})
        |> assign(:stale_tick, nil)
        |> load()
-       |> schedule_refresh()}
+       |> schedule_refresh()
+       # Adding, editing, pausing and deleting a schedule are platform-admin
+       # writes, refused while the console shares an origin (ADR 0093). The
+       # schedules already there keep running: the scheduler is the system's.
+       |> KilnCMSWeb.ConsoleOriginComponents.gate_events(~w(new edit save toggle delete))}
     else
       # As `BackupLive`: the route's gate is any site admin, a schedule is
       # instance-wide.
@@ -1207,6 +1211,10 @@ defmodule KilnCMSWeb.BackupScheduleLive do
       <div class="mx-auto max-w-3xl space-y-6 p-4 sm:p-6">
         <.tabs active={:schedule} />
 
+        <KilnCMSWeb.ConsoleOriginComponents.notice :if={@origin_refusal} id="console-origin-notice">
+          {gettext("The schedules already set keep running.")}
+        </KilnCMSWeb.ConsoleOriginComponents.notice>
+
         <div class="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 class="text-2xl font-semibold">{gettext("Backup schedule")}</h1>
@@ -1217,7 +1225,7 @@ defmodule KilnCMSWeb.BackupScheduleLive do
             </p>
           </div>
           <button
-            :if={is_nil(@form)}
+            :if={is_nil(@form) and is_nil(@origin_refusal)}
             id="schedule-new"
             type="button"
             phx-click="new"
@@ -1310,6 +1318,7 @@ defmodule KilnCMSWeb.BackupScheduleLive do
               editing?={@editing == entry.schedule.id}
               form_open?={@form != nil}
               tick_gap={@tick_gap}
+              refused?={@origin_refusal != nil}
             />
           </ul>
 
@@ -1411,6 +1420,7 @@ defmodule KilnCMSWeb.BackupScheduleLive do
   attr :run, :any, required: true, doc: "the newest run, nil, or :unreadable"
   attr :editing?, :boolean, required: true
   attr :form_open?, :boolean, required: true
+  attr :refused?, :boolean, default: false, doc: "the console-origin refusal is on"
   attr :tick_gap, :any, required: true, doc: "`Scheduler.max_tick_gap_minutes/1`"
 
   defp schedule_card(assigns) do
@@ -1494,7 +1504,7 @@ defmodule KilnCMSWeb.BackupScheduleLive do
         {tick_coarse_text(@tick_gap)}
       </p>
 
-      <div class="flex flex-wrap gap-2">
+      <div :if={not @refused?} class="flex flex-wrap gap-2">
         <button
           :if={editable?(@schedule) and not @form_open?}
           type="button"

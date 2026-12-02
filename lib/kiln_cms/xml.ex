@@ -31,11 +31,59 @@ defmodule KilnCMS.Xml do
   names with an offset-advancing binary scan (no match list over a 64 MB
   input) and refuses past a threshold before SweetXml/xmerl ever see the
   bytes.
+
+  Names are not the only text xmerl interns, so the same budget counts every
+  other document-controlled string that reaches `list_to_atom/1` under the
+  options our callers use (`dtd: :none`):
+
+    * namespace declaration values (`xmlns="…"`, `xmlns:p="…"`), which become
+      the namespace URI atoms;
+    * processing-instruction targets (`<?target …?>`), anywhere in the
+      document, and the XML declaration's `encoding` value;
+    * every name token and quoted literal inside a `<!…>` declaration —
+      `DOCTYPE` and its internal subset (`ELEMENT`, `ATTLIST`, `NOTATION`
+      names, enumeration values, defaults). Over-counted on purpose: the
+      keywords count too, and none of our callers' documents carries a DTD.
+
+    * entity references (`&name;`) in text and attribute values: with
+      `dtd: :none` an undefined one stops xmerl, but only after interning it.
+
+  Name characters outside ASCII count as name characters: xmerl interns any
+  name whose characters are all Latin-1, so `<é1/>` is a name like `<e1/>`.
+
+  ## Encodings
+
+  The scan reads bytes as ASCII-compatible text, but xmerl transcodes first:
+  it autodetects UTF-16 and UCS-4 (with or without a byte-order mark) and
+  honors a declared `encoding`. In UTF-16 every `<` sits next to a `0x00`, so
+  the scan would see no names at all while xmerl interned every one. The guard
+  therefore refuses, before scanning:
+
+    * a UTF-16 byte-order mark (`FE FF` / `FF FE`);
+    * any `0x00` byte — never legal in XML 1.0, and present in every UTF-16
+      and UCS-4 document whatever its byte order;
+    * a declared `encoding` other than UTF-8, US-ASCII or ISO-8859-1/-15 (and
+      the aliases xmerl accepts for them), compared case-insensitively in
+      ASCII as xmerl does.
+
+  Those refusals are `{:error, {:malformed_xml, reason}}`, the shape every
+  caller already gives a document xmerl cannot read.
   """
 
   # Characters XML 1.0 cannot represent. `\\t`, `\\n` and `\\r` are deliberately
   # not in the class — they are legal, and are escaped rather than dropped.
   @illegal ~r/[\x{0000}-\x{0008}\x{000B}\x{000C}\x{000E}-\x{001F}\x{FFFE}\x{FFFF}]/u
+
+  # The encodings whose bytes the scan reads correctly: ASCII-compatible and one
+  # byte per `<`. Each alias is one `xmerl_ucs:to_unicode/2` accepts for it.
+  @single_byte_encodings ~w(
+    utf-8
+    us-ascii ascii us ansi_x3.4-1968 ansi_x3.4-1986 iso-ir-6 iso_646.irv:1991
+    iso646-us ibm367 cp367 csascii
+    iso-8859-1 iso_8859-1 iso_8859-1:1987 iso-ir-100 latin1 l1 ibm819 cp819
+    csisolatin1
+    iso-8859-15 iso_8859-15 latin9
+  )
 
   # Legitimate XLIFF (~20) and WXR (~40) vocabularies are tiny; headroom covers
   # vendor / plugin extensions without letting a crafted document mint tens of
@@ -64,16 +112,36 @@ defmodule KilnCMS.Xml do
   Refuse XML that would intern more than `max` distinct element/attribute
   names under xmerl (#1105).
 
-  Returns `:ok`, or `{:error, {:too_many_names, observed, max}}`. Must run
-  **before** `SweetXml.parse` / `:xmerl_scan`.
+  Returns `:ok`, `{:error, {:too_many_names, observed, max}}`, or
+  `{:error, {:malformed_xml, reason}}` for input in an encoding the scan cannot
+  read (see "Encodings" above). Must run **before** `SweetXml.parse` /
+  `:xmerl_scan`.
   """
   @spec check_name_budget(binary(), pos_integer()) ::
-          :ok | {:error, {:too_many_names, pos_integer(), pos_integer()}}
+          :ok
+          | {:error, {:too_many_names, pos_integer(), pos_integer()}}
+          | {:error, {:malformed_xml, :nul_byte | {:unsupported_encoding, String.t()}}}
   def check_name_budget(xml, max \\ @default_max_names)
       when is_binary(xml) and is_integer(max) and max > 0 do
-    case scan_names(xml, 0, %{}, max) do
-      {:ok, _names} -> :ok
-      {:error, count} -> {:error, {:too_many_names, count, max}}
+    with :ok <- check_bytes(xml),
+         {:ok, _names} <- scan_names(xml, 0, %{}, max) do
+      :ok
+    else
+      {:error, count} when is_integer(count) -> {:error, {:too_many_names, count, max}}
+      {:error, reason} -> {:error, {:malformed_xml, reason}}
+    end
+  end
+
+  defp check_bytes(<<0xFE, 0xFF, _rest::binary>>),
+    do: {:error, {:unsupported_encoding, "utf-16be"}}
+
+  defp check_bytes(<<0xFF, 0xFE, _rest::binary>>),
+    do: {:error, {:unsupported_encoding, "utf-16le"}}
+
+  defp check_bytes(xml) do
+    case :binary.match(xml, <<0>>) do
+      :nomatch -> :ok
+      _found -> {:error, :nul_byte}
     end
   end
 
@@ -97,8 +165,36 @@ defmodule KilnCMS.Xml do
     size = byte_size(xml)
 
     case :binary.match(xml, "<", scope: {offset, size - offset}) do
-      :nomatch -> {:ok, names}
-      {lt, 1} -> continue_after_lt(xml, lt + 1, names, max, size)
+      :nomatch ->
+        put_references(xml, offset, size, names, max)
+
+      {lt, 1} ->
+        with {:ok, names} <- put_references(xml, offset, lt, names, max) do
+          continue_after_lt(xml, lt + 1, names, max, size)
+        end
+    end
+  end
+
+  # `&name;` between `from` and `stop` (text, or a whole attribute value).
+  # Character references (`&#…;`) intern nothing and are skipped.
+  defp put_references(_xml, from, stop, names, _max) when from >= stop, do: {:ok, names}
+
+  defp put_references(xml, from, stop, names, max) do
+    case :binary.match(xml, "&", scope: {from, stop - from}) do
+      :nomatch ->
+        {:ok, names}
+
+      {amp, 1} ->
+        put_reference(read_name(xml, amp + 1), xml, stop, names, max)
+    end
+  end
+
+  defp put_reference({nil, next}, xml, stop, names, max),
+    do: put_references(xml, next, stop, names, max)
+
+  defp put_reference({name, next}, xml, stop, names, max) do
+    with {:ok, names} <- put_name(names, name, max) do
+      put_references(xml, next, stop, names, max)
     end
   end
 
@@ -107,27 +203,140 @@ defmodule KilnCMS.Xml do
 
   defp continue_after_lt(xml, rest_off, names, max, _size) do
     case :binary.at(xml, rest_off) do
-      ?! -> scan_names(xml, skip_declaration(xml, rest_off + 1), names, max)
-      ?? -> scan_names(xml, skip_pi(xml, rest_off + 1), names, max)
-      _ -> after_tag(xml, rest_off, names, max)
+      ?! -> continue(read_bang(xml, rest_off + 1, names, max), xml, max)
+      ?? -> continue(read_pi(xml, rest_off + 1, names, max), xml, max)
+      _ -> continue(read_tag(xml, rest_off, names, max), xml, max)
     end
   end
 
-  defp after_tag(xml, rest_off, names, max) do
-    case read_tag(xml, rest_off, names, max) do
-      {:ok, names, next} -> scan_names(xml, next, names, max)
-      {:error, _} = err -> err
-    end
-  end
+  defp continue({:ok, names, next}, xml, max), do: scan_names(xml, next, names, max)
+  defp continue({:error, _} = err, _xml, _max), do: err
 
-  # Comments `<!-- … -->`, CDATA `<![CDATA[ … ]]>`, and DOCTYPE / other `<!…>`.
-  defp skip_declaration(xml, offset) do
+  # Comments `<!-- … -->` and CDATA `<![CDATA[ … ]]>` are skipped: xmerl
+  # interns nothing in them. Every other `<!…>` — DOCTYPE above all — is read
+  # token by token.
+  defp read_bang(xml, offset, names, max) do
     size = byte_size(xml)
 
     cond do
-      comment_start?(xml, offset, size) -> match_or_eof(xml, "-->", offset + 2, size)
-      cdata_start?(xml, offset, size) -> match_or_eof(xml, "]]>", offset + 7, size)
-      true -> match_or_eof(xml, ">", offset, size)
+      comment_start?(xml, offset, size) ->
+        {:ok, names, match_or_eof(xml, "-->", offset + 2, size)}
+
+      cdata_start?(xml, offset, size) ->
+        {:ok, names, match_or_eof(xml, "]]>", offset + 7, size)}
+
+      true ->
+        read_declaration(xml, offset, names, max, 0)
+    end
+  end
+
+  # A DOCTYPE and its internal subset: xmerl interns the root name, every
+  # ELEMENT / ATTLIST / NOTATION name, enumeration values, and ID / IDREF /
+  # ENTITY defaults. Rather than follow the DTD grammar, count every name-char
+  # run and every quoted literal until the `>` that closes the declaration
+  # outside `[…]`. Comments and PIs inside the subset are handled as they are
+  # outside it, so a quote in a comment cannot swallow the declarations after
+  # it.
+  defp read_declaration(xml, offset, names, _max, _depth) when offset >= byte_size(xml),
+    do: {:ok, names, byte_size(xml)}
+
+  defp read_declaration(xml, offset, names, max, depth) do
+    case :binary.at(xml, offset) do
+      ?> when depth == 0 ->
+        {:ok, names, offset + 1}
+
+      ?[ ->
+        read_declaration(xml, offset + 1, names, max, depth + 1)
+
+      ?] ->
+        read_declaration(xml, offset + 1, names, max, if(depth > 0, do: depth - 1, else: 0))
+
+      ?< ->
+        read_subset_markup(xml, offset + 1, names, max, depth)
+
+      quote when quote in [?", ?'] ->
+        {literal, next} = read_quoted(xml, offset)
+        declaration_token(put_name(names, literal, max), xml, next, max, depth)
+
+      c ->
+        if name_char?(c) do
+          stop = name_end(xml, offset + 1, byte_size(xml))
+          token = binary_part(xml, offset, stop - offset)
+          declaration_token(put_name(names, token, max), xml, stop, max, depth)
+        else
+          read_declaration(xml, offset + 1, names, max, depth)
+        end
+    end
+  end
+
+  defp declaration_token({:ok, names}, xml, next, max, depth),
+    do: read_declaration(xml, next, names, max, depth)
+
+  defp declaration_token({:error, _} = err, _xml, _next, _max, _depth), do: err
+
+  defp read_subset_markup(xml, offset, names, max, depth) do
+    size = byte_size(xml)
+
+    cond do
+      offset + 3 <= size and binary_part(xml, offset, 3) == "!--" ->
+        read_declaration(xml, match_or_eof(xml, "-->", offset + 3, size), names, max, depth)
+
+      offset < size and :binary.at(xml, offset) == ?? ->
+        case read_pi(xml, offset + 1, names, max) do
+          {:ok, names, next} -> read_declaration(xml, next, names, max, depth)
+          {:error, _} = err -> err
+        end
+
+      true ->
+        read_declaration(xml, offset, names, max, depth)
+    end
+  end
+
+  # `<?target …?>`: xmerl interns the target. The XML declaration's target is
+  # the reserved `xml`, but its `encoding` value is interned as the charset.
+  defp read_pi(xml, offset, names, max) do
+    stop = match_or_eof(xml, "?>", offset, byte_size(xml))
+
+    case read_name(xml, offset) do
+      {nil, _} ->
+        {:ok, names, stop}
+
+      {target, after_target} ->
+        with {:ok, names} <- put_name(names, target, max),
+             {:ok, names} <- put_encoding(names, target, xml, after_target, stop, max) do
+          {:ok, names, stop}
+        end
+    end
+  end
+
+  defp put_encoding(names, "xml", xml, from, stop, max) do
+    case declared_encoding(xml, from, stop) do
+      nil ->
+        {:ok, names}
+
+      value ->
+        if String.downcase(value, :ascii) in @single_byte_encodings,
+          do: put_name(names, value, max),
+          else: {:error, {:unsupported_encoding, value}}
+    end
+  end
+
+  defp put_encoding(names, _target, _xml, _from, _stop, _max), do: {:ok, names}
+
+  # Walks the declaration's `name="value"` pairs as xmerl does, so the word
+  # `encoding` inside another pair's value is not mistaken for the pair. A
+  # pair that doesn't parse ends the walk: xmerl refuses the declaration there.
+  defp declared_encoding(xml, offset, stop) do
+    case read_name(xml, skip_ws(xml, offset)) do
+      {name, after_name} when is_binary(name) and after_name < stop ->
+        case {name, read_attribute_value(xml, skip_ws(xml, after_name))} do
+          {"encoding", {value, _next}} -> value
+          {_other, {nil, _next}} -> nil
+          {_other, {_value, next}} -> declared_encoding(xml, next, stop)
+        end
+
+      _ ->
+        nil
     end
   end
 
@@ -142,11 +351,6 @@ defmodule KilnCMS.Xml do
       {at, len} -> at + len
       :nomatch -> size
     end
-  end
-
-  defp skip_pi(xml, offset) do
-    size = byte_size(xml)
-    match_or_eof(xml, "?>", offset, size)
   end
 
   defp read_tag(xml, offset, names, max) do
@@ -192,30 +396,63 @@ defmodule KilnCMS.Xml do
         {:ok, names, next}
 
       {attr, after_attr} ->
-        with {:ok, names} <- put_name(names, attr, max) do
-          after_value = skip_attribute_value(xml, skip_ws(xml, after_attr))
+        {value, after_value} = read_attribute_value(xml, skip_ws(xml, after_attr))
+
+        with {:ok, names} <- put_name(names, attr, max),
+             {:ok, names} <- put_namespace(names, attr, value, max),
+             {:ok, names} <- put_value_references(names, value, max) do
           read_attributes(xml, after_value, names, max)
         end
     end
   end
 
-  defp skip_attribute_value(xml, offset) do
+  # xmerl interns a namespace declaration's value as the namespace URI
+  # (`xmerl_scan:check_namespace/4`), whether or not the parse is namespace
+  # conformant. The raw value is counted: entity and character references are
+  # expanded before interning, which can only make two raw values one atom.
+  defp put_namespace(names, "xmlns", value, max) when is_binary(value),
+    do: put_name(names, value, max)
+
+  defp put_namespace(names, "xmlns:" <> _prefix, value, max) when is_binary(value),
+    do: put_name(names, value, max)
+
+  defp put_namespace(names, _attr, _value, _max), do: {:ok, names}
+
+  defp put_value_references(names, value, max) when is_binary(value),
+    do: put_references(value, 0, byte_size(value), names, max)
+
+  defp put_value_references(names, nil, _max), do: {:ok, names}
+
+  # `offset` is where `=` should be. Returns the value (`nil` when there is no
+  # `= value`) and the offset after it.
+  defp read_attribute_value(xml, offset) do
     size = byte_size(xml)
 
-    cond do
-      offset >= size -> offset
-      :binary.at(xml, offset) != ?= -> offset
-      true -> skip_value_after_equals(xml, skip_ws(xml, offset + 1), size)
+    if offset < size and :binary.at(xml, offset) == ?= do
+      read_value_after_equals(xml, skip_ws(xml, offset + 1), size)
+    else
+      {nil, offset}
     end
   end
 
-  defp skip_value_after_equals(xml, offset, size) do
+  defp read_value_after_equals(xml, offset, size) do
     if offset < size and :binary.at(xml, offset) in [?", ?'] do
-      quote = :binary.at(xml, offset)
-      match_or_eof(xml, <<quote>>, offset + 1, size)
+      read_quoted(xml, offset)
     else
       # Unquoted value — advance to whitespace or tag end.
-      skip_unquoted(xml, offset)
+      stop = skip_unquoted(xml, offset)
+      {binary_part(xml, offset, stop - offset), stop}
+    end
+  end
+
+  # `offset` is at the opening quote. An unterminated literal runs to the end.
+  defp read_quoted(xml, offset) do
+    size = byte_size(xml)
+    quote = :binary.at(xml, offset)
+
+    case :binary.match(xml, <<quote>>, scope: {offset + 1, size - offset - 1}) do
+      {close, 1} -> {binary_part(xml, offset + 1, close - offset - 1), close + 1}
+      :nomatch -> {binary_part(xml, offset + 1, size - offset - 1), size}
     end
   end
 
@@ -242,7 +479,9 @@ defmodule KilnCMS.Xml do
   end
 
   # XML Name: start with letter / `_` / `:`, continue with those plus digits / `-` / `.`.
-  # Kept deliberately loose — the budget, not the grammar, is the defence.
+  # Kept deliberately loose — the budget, not the grammar, is the defence. Any
+  # byte of a multi-byte UTF-8 character is a name character: xmerl interns a
+  # name made of Latin-1 letters (`<é1/>`) exactly as it does an ASCII one.
   defp read_name(xml, offset) do
     size = byte_size(xml)
 
@@ -250,7 +489,7 @@ defmodule KilnCMS.Xml do
       {nil, offset}
     else
       case :binary.at(xml, offset) do
-        c when c in [?_, ?:] or (c >= ?A and c <= ?Z) or (c >= ?a and c <= ?z) ->
+        c when c in [?_, ?:] or (c >= ?A and c <= ?Z) or (c >= ?a and c <= ?z) or c >= 0x80 ->
           stop = name_end(xml, offset + 1, size)
           {binary_part(xml, offset, stop - offset), stop}
 
@@ -263,16 +502,15 @@ defmodule KilnCMS.Xml do
   defp name_end(_xml, i, size) when i >= size, do: size
 
   defp name_end(xml, i, size) do
-    case :binary.at(xml, i) do
-      c
-      when c in [?_, ?:, ?-, ?.] or (c >= ?A and c <= ?Z) or (c >= ?a and c <= ?z) or
-             (c >= ?0 and c <= ?9) ->
-        name_end(xml, i + 1, size)
-
-      _ ->
-        i
-    end
+    if name_char?(:binary.at(xml, i)), do: name_end(xml, i + 1, size), else: i
   end
+
+  defp name_char?(c)
+       when c in [?_, ?:, ?-, ?.] or (c >= ?A and c <= ?Z) or (c >= ?a and c <= ?z) or
+              (c >= ?0 and c <= ?9) or c >= 0x80,
+       do: true
+
+  defp name_char?(_c), do: false
 
   # The distinct-name set is a plain map, not a `MapSet`, and that is a dialyzer
   # constraint rather than a style choice (#599 family). On Elixir 1.20+ a

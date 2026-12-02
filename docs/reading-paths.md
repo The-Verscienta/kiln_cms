@@ -25,7 +25,8 @@ You write, review and publish content in the Kiln editor.
 6. [Discussions](comments.md): comments on a block during review, resolved
    or turned into a task.
 7. [Editorial advisories](advisories.md): the editor's advice on what you
-   are writing, such as a skipped heading level or an image with no alt text.
+   are writing, such as a skipped heading level, an image with no alt text or
+   a video with no captions.
 8. [SEO](seo.md): the search analysis and the help drafting titles and
    descriptions.
 
@@ -63,11 +64,15 @@ You install, run and upgrade a Kiln site.
    which ones you must set.
 4. [Backups and restore](backups.md): what to back up, how to schedule it in
    the app or with cron, where to send it (a directory, an rclone remote,
-   S3-compatible storage or an SFTP server), and how to bring a site back.
+   S3-compatible storage or an SFTP server), the database backup taken before
+   a boot migrates, and how to bring a site back.
+   [Backups from the command line](backup-cli.md) covers `bin/backup`, for
+   scripts and for checking a backup before a restore.
 5. [Observability](observability.md): telemetry and performance profiling
    for the editor, with an optional Prometheus exporter.
 6. [Account administration](account-administration.md): adding people,
-   inviting them by email, approving who registers, and giving them roles.
+   inviting them by email, approving who registers, giving them roles,
+   checking passwords against known breaches, and signing everyone out.
    [Granular RBAC](granular-rbac.md) covers finer-grained permissions, and
    [Two-factor authentication](two-factor-auth.md) covers requiring two-step
    sign-in on a site.

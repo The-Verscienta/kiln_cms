@@ -297,33 +297,44 @@ defmodule KilnCMSWeb.Telemetry do
             "(not_listed / unavailable). The address is deliberately not a tag."
       ),
       # Human verification (#2249). `decision` is not_required | passed |
-      # missing | failed | fail_open | fail_closed and `action` sign_in |
-      # register; `result` is the verification's class (passed, invalid,
-      # expired, timeout, …). No address, account or token is ever a tag.
+      # missing | failed | fail_open | fail_closed | overloaded and `action`
+      # sign_in | register; for `action` form, what happened to the submission
+      # (passed | failed | missing | wrong_host | unavailable). `result` is the
+      # verification's class (passed, invalid, expired, timeout, …), or why this
+      # node could not run it (busy, too_many_outbound_requests,
+      # lookup_unavailable, no_socket). No address, account or token is ever a
+      # tag.
       counter("kiln_cms.challenge.decision.count",
         tags: [:action, :decision],
         description:
-          "Sign-ins and registrations by human-verification decision; a rising " <>
-            "fail_open share means the provider is unreachable and challenges are being waived"
+          "Sign-ins, registrations and form submissions by human-verification " <>
+            "decision; a rising fail_open share means checks count as the provider being " <>
+            "unavailable and are being waived, and overloaded means this node could not " <>
+            "run a check and refused the attempt"
       ),
       counter("kiln_cms.challenge.verify.stop.count",
         tags: [:provider, :action, :result],
-        description: "Human-verification token checks by provider and result"
+        description:
+          "Human-verification token checks by provider, action and result; busy, " <>
+            "too_many_outbound_requests, lookup_unavailable and no_socket mean this node " <>
+            "could not run the check, and do not count as the provider failing"
       ),
       distribution("kiln_cms.challenge.verify.stop.duration",
         unit: {:native, :millisecond},
         tags: [:provider],
         description: "Time to verify a human-verification token, deadline included"
       ),
-      # The outage probe (#2499): `result` is healthy, or the unavailable class
+      # The outage probe (#2499): `result` is healthy, the unavailable class
       # (timeout, transport, http_status, malformed_response, not_configured,
-      # which arm the outage window; crashed, busy, which do not).
+      # which arm the outage window; crashed, which does not), or why this node
+      # could not run it (busy, too_many_outbound_requests, lookup_unavailable,
+      # no_socket, which do not either).
       counter("kiln_cms.challenge.probe.stop.count",
         tags: [:provider, :result],
         description:
           "Outage probes sent for tokenless required sign-ins and registrations, " <>
-            "by provider and result; a result other than healthy, crashed or busy means " <>
-            "challenges are being waived"
+            "by provider and result; timeout, transport, http_status, malformed_response " <>
+            "or not_configured means challenges are being waived"
       ),
       distribution("kiln_cms.challenge.probe.stop.duration",
         unit: {:native, :millisecond},

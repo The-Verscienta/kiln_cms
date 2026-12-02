@@ -238,8 +238,17 @@ elements, where there's no text to encode), annotate elements yourself from the
   `404` with code `invalid_preview`. A presented token is the only credential
   consulted. (The public fired artifact still omits `custom_fields`.)
 - **Live push:** `WS /ws/bridge?type=&id=&preview_token=` (or `&api_key=`) →
-  JSON frames `{event: "update", type, id, title, excerpt}`. A refused connect
-  is a `403` at the handshake. The connect is refused:
+  JSON frames `{event: "update", type, id, title, excerpt}`. `title` and
+  `excerpt` are the editor's unsaved values, so only a preview-token
+  connection, or a key whose owner is an editor or admin on this site, gets
+  them; anyone else gets `{event: "update", type, id}` and re-fetches with its
+  own credential. A refused connect is a `403` at the handshake. The connect
+  is refused:
+  - before any credential is looked at, when the client's address is blocked
+    on this site (`/editor/ip-blocks`), has made 300 connects in the last
+    minute (the `bridge_join` rate-limit bucket), or, under
+    `TENANT_STRICT_HOST`, the host is not one of this deployment's sites; and
+    when `type` names no content type on this site or `id` is missing;
   - when a `preview_token` does not name this `type`/`id` on this host's site,
     has expired, or is not a string (`preview_token[]=…`). A present
     `preview_token` is the only credential consulted; the server never falls
@@ -257,8 +266,12 @@ elements, where there's no text to encode), annotate elements yourself from the
   - when the key's owner (or, with no `api_key` at all, the anonymous caller)
     can't read the document. Anonymous sees published documents only.
 
-  The server closes the connection when its periodic re-check refuses,
-  including when a token expires.
+  The server closes the connection when its periodic re-check (every 30
+  seconds) refuses, including when a token expires or the document leaves the
+  watcher's reach. It closes at once when the key is revoked, or when an
+  account-wide change reaches the key's owner (signed out everywhere, a role
+  or membership changed). `bridge.js` reconnects after each close, and that
+  connect runs every check above again.
 - **Deep-link:** `/editor/site/:type/:slug?focus=<block_id>` (in-context editor,
   block-level). Locale variants share a slug, so the bridge also passes
   `locale=` from the stega payload (#1104), and so do the content editor's own

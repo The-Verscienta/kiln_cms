@@ -1,8 +1,9 @@
 # Backups from the command line
 
 `bin/backup` is the backup command line of a release. It lists the backups
-in History, starts one, re-checks a backup's files, reports what retention
-would delete, and imports the backups cron made. It does from a shell what
+in History, starts one, re-checks a backup's files, checks a backup before a
+restore, reports what retention would delete, and imports the backups cron
+made. It does from a shell what
 the Backups page does in the browser, with output a script can read
 (`--json`) and an exit status it can act on. In a checkout the same commands
 are `mix kiln.backup.list`, `mix kiln.backup.run` and so on.
@@ -11,7 +12,9 @@ What backups are, where they live and how retention decides are in
 [Backups & restore](backups.md). This guide covers the commands only.
 
 It has no `restore` and no `unlock` yet (those are tracked in #2226 and
-#2239), and `rescan` and `prune` cover this host's backup directory only (see
+#2239): `preflight` checks a backup before a restore and restores nothing, and
+restoring is still `scripts/restore.sh` on the host. `rescan` and `prune`
+cover this host's backup directory only (see
 [What it does not do yet](#what-it-does-not-do-yet)).
 
 ## The commands
@@ -21,6 +24,7 @@ It has no `restore` and no `unlock` yet (those are tracked in #2226 and
 | `bin/backup list [--limit N] [--json]` | The newest backups in History (default 20, at most 100), whether each one's files are on this host's disk, and what is running now. | beside the node |
 | `bin/backup run [--components db,media] [--wait [--timeout SECONDS]] [--json]` | Asks for a backup now, as the Backups page's button does, with the trigger `console`. `--wait` follows it to its end. | inside the node |
 | `bin/backup verify <stamp or id> [--json]` | Re-checks one backup's files on this host. Records nothing. | beside the node |
+| `bin/backup preflight <stamp\|id> [--components db,media] [--json]` | Checks one backup in this backup directory, and facts about the app's database, before a restore with `scripts/restore.sh`. Restores nothing, and is designed not to change anything. | beside the node |
 | `bin/backup prune [--dry-run] [--json]` | Reports what retention would delete here, and each destination's pruning state. Deletes nothing. `--dry-run` is accepted and changes nothing, since every `prune` is a dry run. | inside the node |
 | `bin/backup rescan [--json]` | Imports the backups cron made in this host's backup directory into History. | inside the node |
 | `bin/backup help` | Prints the usage. So do `--help` and `-h`, on their own or after a command. | beside the node |
@@ -29,25 +33,27 @@ Flags go **after** the command. `bin/backup --json list` is a usage error
 (exit 2); `bin/backup list --json` is right. The one exception is
 `bin/backup --help`.
 
-`verify` takes a backup's stamp (`YYYYMMDD-HHMMSS`, as History and the file
-names show it) or its run id (a UUID, the `id` that `list --json` prints).
-Anything else is a usage error, and nothing is read.
+`verify` and `preflight` take a backup's stamp (`YYYYMMDD-HHMMSS`, as
+History and the file names show it) or its run id (a UUID, the `id` that
+`list --json` prints). Anything else is a usage error, and nothing is read.
 
 `--components` names `db`, `media`, or both, each once (`db,media`). Without
-it, a backup covers everything this deployment backs up.
+it, `run` backs up everything this deployment backs up, and `preflight`
+checks every component the backup has.
 
 ## Where each command runs
 
 `bin/backup` hands each command to the release's own `bin/kiln_cms`, in one of
 two ways:
 
-- **Beside the node** (`list`, `verify`, `help`): `bin/kiln_cms eval` starts a
-  second, short-lived Erlang VM that starts only the database connection. It
-  works while the application is stopped, as long as the database is up.
-  `verify` must run here: it hashes every file of a backup, which can be
-  gigabytes, and that work stays off the VM serving your sites. Sent to the
-  serving node, `verify` is refused with exit 2 and the code
-  `runs_beside_node`.
+- **Beside the node** (`list`, `verify`, `preflight`, `help`):
+  `bin/kiln_cms eval` starts a second, short-lived Erlang VM that starts only
+  the database connection. It works while the application is stopped, as
+  long as the database is up; `preflight` also checks a stamp's files when
+  the database is down. `verify` and `preflight` must run here: they hash
+  every file of a backup, which can be gigabytes, and that work stays off the
+  VM serving your sites. Sent to the serving node, either is refused with
+  exit 2 and the code `runs_beside_node`, before any work.
 - **Inside the node** (`run`, `rescan`, `prune`): `bin/kiln_cms rpc` runs the
   command in the serving application. These need what only that VM has: its
   job queue for the backup's steps, and the importer state that `rescan`
@@ -59,7 +65,8 @@ Under `rpc`, a command's own output comes back to your terminal, but the
 application's log lines (for example "Backup retention skipped: …") go to the
 server's log, as every other log line of the running app does. Under `eval`
 in a release, log lines go to stderr, so `--json` output on stdout stays one
-clean JSON object.
+clean JSON object. `preflight`'s VM logs nothing at all: its output is the
+command's alone.
 
 What you type never becomes part of an Elixir expression. `bin/backup` joins
 its arguments with newlines and base64-encodes them, and the release decodes
@@ -81,6 +88,14 @@ non-zero, with no JSON.
 `run` without `--wait` exits `0` when the request was accepted, including when
 the backup was queued behind a running one. It doesn't say whether the backup
 later succeeds; `--wait` does.
+
+`preflight` exits `0` only in the case its own output spells out:
+
+> Exit 0 and JSON "ok" mean only that the checks finished and the backup section is neither blocked nor incomplete. They don't mean that a restore will work, and the runbook and in-app sections never change them.
+
+It exits `1` for everything else, including a good backup checked without a
+database, and `2` for a usage error. See
+[Check a backup before a restore](#check-a-backup-before-a-restore).
 
 ## List the backups
 
@@ -235,6 +250,296 @@ with "structure checked only", while `bin/backup verify` fails a missing
 sidecar (`sidecar_missing`) and a file with nothing to check it against
 (`no_digest`).
 
+## Check a backup before a restore
+
+`bin/backup preflight` checks one backup in this backup directory before you
+restore it with `scripts/restore.sh`, and reads some facts about the app's
+database. It restores nothing, and it is designed not to change anything:
+every database read is in a read-only transaction that is always rolled back,
+files are only listed, `lstat`ed and read, and it starts no job, takes no lock
+and contacts no backup destination. Kiln still has no in-app restore. Part
+of #2226.
+
+You start on the server, in the release directory (in Docker, see
+[Run it in Docker](#run-it-in-docker)), with the backup's files in
+`BACKUP_DIR`: its dump in `db/` and its media set in `media/`, each beside its
+`.sha256` sidecar.
+
+1. Find the backup's stamp with `bin/backup list`, or from its file names
+   (`kiln-db-<stamp>.dump`). A backup with no row in History, such as the
+   backup taken before a release's migrations, is found by its stamp too.
+2. Run, with that stamp:
+
+   ```bash
+   bin/backup preflight 20261118-031700
+   ```
+
+   To check only the database or only the media, name it:
+
+   ```bash
+   bin/backup preflight 20261118-031700 --components db
+   bin/backup preflight 20261118-031700 --components media
+   ```
+
+3. You see the backup's stamp and where the expected checksums came from,
+   then three sections of checks, the facts it read, and what the exit code
+   means. For a backup whose run succeeded, checked with the database up:
+
+   ```text
+   Preflight of backup 20261118-031700, in this backup directory. It restores nothing and is designed not to change anything.
+   From its run (succeeded). Checked: db against the run's checksums, media against the run's checksums.
+
+   Backup: no blockers found
+     ok      set                 db: the backup's files were identified
+     ok      set                 media: the backup's files were identified
+     ok      sha256              kiln-db-20261118-031700.dump: matches the expected checksum
+     ok      sidecar             kiln-db-20261118-031700.sha256: the sidecar lists the recorded checksums
+     ok      pg_restore          kiln-db-20261118-031700.dump: pg_restore lists the archive
+     ok      sha256              kiln-media-20261118-031700.part01.tar.gz: matches the expected checksum
+     ok      sha256              kiln-media-20261118-031700.part02.tar.gz: matches the expected checksum
+     ok      set_sha256          media: matches the expected checksum
+     ok      sidecar             kiln-media-20261118-031700.sha256: the sidecar lists the recorded checksums
+     ok      file_changes        no change was seen between the first and last read; this isn't atomic and can become out of date
+     ok      run_record          the backup's run was read
+     ok      run_status          the run succeeded
+     ok      directory           the run doesn't name another backup directory
+     ok      in_progress         the backup lock doesn't hold this backup
+     ok      archive_format      db: the archive is in custom format
+     ok      archive_migrations  db: the archive's migration versions were read
+
+   Runbook (scripts/restore.sh): incomplete
+     ok      pg_restore_tool     db: pg_restore was found
+     unknown client_server_pair  db: whether this pg_restore and the server it restores to work together isn't proved
+     ok      checksum_tool       a SHA-256 tool was found
+     ok      tar                 media: tar was found
+     unknown target              where restore.sh would restore to isn't checked
+     unknown secret_key          db: not checked. Restore with the SECRET_KEY_BASE the backup was taken under: without it, the keys stored in the database can't be decrypted. Keep it with your backups
+
+   In-app restore: not available in this release (blocked)
+     ok      migrations_newer    db: the dump has no migration newer than this release's newest
+     ok      migrations_unknown  db: every other migration in the dump is one this release has
+     ok      migrations_pending  db: migrations of this release that the dump doesn't have (0)
+     ok      migrations_live     db: the live database has the same migrations as the dump
+     ok      server_version      db: the app's server isn't older than the one the dump came from
+     unknown client_server_pair  db: whether this pg_restore and the server it restores to work together isn't proved
+     unknown extensions          db: the app's server offers the extensions the dump needs; the right to create them isn't proved (citext)
+     ok      role_createdb       db: the app's database role has this right
+     ok      role_owner          db: the app's database role has this right
+     ok      replica             db: the app's database isn't a replica
+     ok      media_storage       media: this site's media storage, as a fact; it says nothing about the archive
+     block   availability        in-app restore isn't available in this release; use scripts/restore.sh
+
+   Facts
+     pg_restore major version     17
+     dump's server major version  17
+     dump's extensions            citext
+     app's server                 major 17, version 170006
+     app's database encoding      collate C.UTF-8, ctype C.UTF-8, encoding UTF8
+     app's database bytes         734003200
+     extensions installed         citext, pg_trgm, plpgsql, vector
+     migrations applied           298
+     free bytes here              52613349376
+     media storage                local, one_root
+
+   5 unknown. An unknown check wasn't passed.
+   Exit 0 and JSON "ok" mean only that the checks finished and the backup section is neither blocked nor incomplete. They don't mean that a restore will work, and the runbook and in-app sections never change them.
+   ```
+
+4. Read the **Backup** section first. `no blockers found` there, with the
+   command's exit `0`, means the files are the ones the backup recorded and
+   the dump's table of contents reads. Then read **Runbook** for what
+   `restore.sh` needs on this host. When you are ready, restore with
+   `scripts/restore.sh`, as the restore runbook in
+   [Backups & restore](backups.md) describes.
+
+A hash of a whole backup can take a while. Everything stops at 3 hours (the
+code `deadline`).
+
+### What the sections mean
+
+Each check sits in one of three sections, and each section adds up to one
+result.
+
+| Section | What it covers |
+|---|---|
+| **Backup** | The files: that the set is complete and not still being written, each file's SHA-256 and size, the sidecar, the run's record and status, whether a file changed while it was checked, and the dump's format and migration versions. It is the only section that says anything about the backup itself, and the only one the exit code reads. |
+| **Runbook** (`scripts/restore.sh`) | What `restore.sh` needs on this host: `pg_restore` for a dump, a SHA-256 tool, and `tar` for media. It also always says that where `restore.sh` would restore to isn't checked, and, for a dump, that `SECRET_KEY_BASE` isn't checked. |
+| **In-app restore** | What restoring in the app would need: the dump's migrations against this release's and the live database's, the server's version, extensions, the app role's rights, and whether the database is a replica. In-app restore isn't available in this release, so this section is always `blocked`. |
+
+No check about the server, its version, role or extensions, or this site's
+media storage, is in the Backup section, so the other two sections never make
+a good backup look bad, and never change the exit code.
+
+| Result | Meaning |
+|---|---|
+| `blocked` | At least one check in the section is `block`. |
+| `incomplete` | Nothing blocks, but at least one check is `unknown`, or the section has no checks. |
+| `no_blockers_found` | Every check made is `ok` or `warn`. Text output writes it as `no blockers found`. It doesn't mean that a restore will work. |
+
+No value says "ready", "safe" or "compatible", because nothing was restored.
+
+Each check is `ok`, `warn`, `block` or `unknown`. **An unknown check wasn't
+passed**: it means the check couldn't be made, and it never counts as `ok`.
+The report counts them (`unknown_count`). Some checks are always unknown,
+because nothing short of a restore could answer them:
+
+- whether this `pg_restore` and the server it restores to work together
+  (`pair_not_proved`, in Runbook and In-app restore);
+- where `restore.sh` would restore to (`target_not_checked`, in Runbook);
+- for a dump, the key (`secret_key`, in Runbook): "not checked. Restore with
+  the SECRET_KEY_BASE the backup was taken under: without it, the keys
+  stored in the database can't be decrypted. Keep it with your backups".
+
+So Runbook is never better than `incomplete`, and In-app restore is always
+`blocked`. Neither changes the exit code.
+
+### What exit 0 means
+
+> Exit 0 and JSON "ok" mean only that the checks finished and the backup section is neither blocked nor incomplete. They don't mean that a restore will work, and the runbook and in-app sections never change them.
+
+That sentence is `KilnCMS.Backups.Restore.Report.exit_meaning/0`. The help,
+the text output and the JSON's `exit_meaning` all print it.
+
+| Exit | When |
+|---|---|
+| `0` | The checks finished and the Backup section is `no_blockers_found`. |
+| `1` | Anything else: the Backup section is `blocked` or `incomplete`, the checks didn't finish (the run or the database couldn't be read), or there is no report at all (an `error` code, under [What can go wrong](#what-can-go-wrong)). |
+| `2` | A usage error. Nothing was read. |
+
+### Where the expected checksums come from
+
+The first lines name the source:
+
+- **`From its run (succeeded).`** The backup has a row in History. Each file
+  is checked against the checksums the run recorded, and its sidecar against
+  them too. The files never override the run: a data file of this stamp that
+  the run doesn't list blocks that component (`run_and_files_disagree`).
+- **`From its files; no run was used.`** No run is recorded for the stamp,
+  which is normal for a backup taken before a release's migrations, or the
+  run couldn't be read. The files are checked against their `.sha256`
+  sidecar only. A sidecar sits beside its files, so a match shows only that
+  they haven't changed since the sidecar was written. `manifest.json` is
+  never read.
+
+A run's stored **verified** flag is history only. The JSON shows it as
+`set.run.recorded_verified`, and no check reads it: a stored `true` doesn't
+hide a changed file, and a stored `false` doesn't block a good one. A run
+that didn't succeed is a warning about the run, with "run failed, but this
+component verified" on each component whose files passed, and it blocks
+in-app use only.
+
+### Without the database
+
+With a stamp, the files are checked even when the database is unreachable
+or the repo fails to start: after a failed upgrade, for example. Everything read
+from the database is then unknown: the run, the backup lock, the server's
+facts. The Backup section is at best `incomplete`, and the command exits `1`,
+so read the file checks yourself. The output starts like this (shortened):
+
+```text
+Preflight of backup 20261118-031700, in this backup directory. It restores nothing and is designed not to change anything.
+From its files; no run was used. Checked: db against its sidecar, media against its sidecar.
+The checks didn't finish: the run's record or the database couldn't be read. Files were still checked.
+
+Backup: incomplete
+  ok      set                 db: the backup's files were identified
+  ok      sha256              kiln-db-20261118-031700.dump: matches the expected checksum
+  ok      pg_restore          kiln-db-20261118-031700.dump: pg_restore lists the archive
+  ok      file_changes        no change was seen between the first and last read; this isn't atomic and can become out of date
+  unknown run_record          the run couldn't be read, so whether it disagrees with these files isn't known
+  unknown in_progress         the backup lock couldn't be read, so a backup may still be writing this set
+```
+
+A run id needs the database to be looked up. Without it, `preflight` with an
+id stops with the code `id_needs_database`; use the stamp.
+
+### Only the database or only the media
+
+`--components db` checks the dump alone, and `--components media` the media
+set alone. The database result doesn't depend on the media, and a media-only
+check doesn't look for `pg_restore` or the key. Without `--components`,
+every component the backup has is checked. A component you name that the
+backup doesn't have blocks (`component_missing`).
+
+For media, the In-app restore section reports this site's media storage
+(`local`, `s3` or `other`, and for local storage whether `public/` and
+`private/` share one root) as a fact. It says nothing about the archive.
+
+### What it checks against, and when
+
+- **This backup directory, not this node.** It reads the files in the
+  `BACKUP_DIR` this command is configured with. When the run was recorded in
+  another backup directory, it warns (`other_directory`) and still checks
+  the files here against the run's checksums. A matching directory id
+  doesn't show which host this is, since a directory can be shared or
+  cloned. Nothing is fetched from a destination: a file that isn't here
+  blocks (`file_not_here`).
+- **Not atomic, and it can go out of date.** It looks at each file's type,
+  device, inode, size, modification and change times before the first hash
+  and after the last archive read. A difference blocks (`files_changed`).
+  Files are opened by name and times are compared in whole seconds, so a
+  change between the two looks can be missed, and the answer can be out of
+  date as soon as it is printed. Check again right before you restore.
+- **A backup still being written isn't read.** When the backup lock holds the
+  stamp, or the set has a `.partial` or unfinished work, it blocks
+  (`in_progress`). When the lock couldn't be read, the check is unknown.
+- **The dump is read without a database.** `pg_restore` lists the archive
+  and prints only its `schema_migrations` table, so the dump's migration
+  versions can be compared with this release's. It is never given
+  `--dbname`, connection settings or secrets. Only `pg_restore` 12 or later
+  is asked to read. An encrypted component blocks (`encrypted`): this release
+  doesn't check one.
+
+Every name it prints is escaped: control characters, line and paragraph
+separators, direction overrides and bytes that aren't UTF-8 are written out
+(`\n`, `\x{202E}`, `\xFF`), so a file name prints as plain text on one
+line.
+
+### Remaining risks
+
+The help and the Mix task print this, as `KilnCMS.Backups.Restore.Report.risks/0`:
+
+> Remaining risks: a command it starts could still create an empty file. It turns off Erlang's crash file before it reads a backup, and bin/backup also turns off core files. A core file or crash reporter could still save part of a backup if the operating system stops it, because turning off core files doesn't stop every crash reporter, and mix kiln.backup.preflight doesn't turn off core files. Turn off crash files, core files and crash reporters on the server. Only someone with access to the server can run this, so remote users can't trigger any of it.
+
+In detail:
+
+- **Erlang's crash file** (`erl_crash.dump`) is turned off in the command's
+  VM before any backup is read. If that fails, nothing is read
+  (`crash_files_on`).
+- **Core files.** `bin/backup preflight` sets both the soft and hard core
+  file limits to 0 before it starts the VM. If that fails, it prints
+  `bin/backup: couldn't turn off core files, so preflight read nothing` on
+  stderr and exits `1`, with no JSON even with `--json`. `mix
+  kiln.backup.preflight` doesn't do this, and neither does calling the
+  release's `eval` without `bin/backup`.
+- **Crash reporters.** A core limit of 0 doesn't stop every crash reporter
+  the operating system runs when it stops a process.
+- **Empty files.** `pg_restore` and `df` run with a file size limit of 0, so
+  the kernel refuses any write that would put data in a regular file. They
+  could still create an empty one.
+
+**Turn off crash files, core files and crash reporters on the server** that
+runs this command. For example: set `ERL_CRASH_DUMP_SECONDS=0` in the
+environment, a core limit of 0 for the service (`ulimit -c 0`, or
+`ulimits: core: 0` in Docker Compose), and check where `kernel.core_pattern`
+sends core dumps on Linux.
+
+**Access to the host is what protects the files.** The command has no web
+page, API or job behind it, and it is refused under `rpc`, so the only check
+on who runs it is access to the host. The run's policy doesn't protect the
+files, and a backup with no run is checked from its files alone. Only
+someone with access to the server can run it.
+
+### It restores nothing
+
+To restore, use `scripts/restore.sh` on the host: the restore runbook in
+[Backups & restore](backups.md), or
+[Restore after a failed migration](backups.md#restore-after-a-failed-migration).
+`restore.sh` makes its own checksum check before it touches the database.
+`bin/backup preflight` doesn't replace the quarterly
+[restore drill](backups.md#restore-drill-quarterly) either: only a restore
+shows that a backup restores.
+
 ## See what retention would delete
 
 1. Run:
@@ -292,10 +597,12 @@ log names it), import at once:
 bin/backup rescan
 ```
 
-You see `Rescanned this host's backup directory: 0 deferred, 0 failed, 1 imported, 0 pending, 0 skipped`.
+You see `Rescanned this host's backup directory: 0 deferred, 0 failed, 1 imported, 0 pending, 0 reevaluated, 0 skipped`.
 It clears the importer's backoff for every stamp first, so a stamp that
 failed before is tried again now. A stamp that still fails exits `1` with
-the code `import_failed`; the server log says why.
+the code `import_failed`; the server log says why. `reevaluated` counts
+backups History recorded as Interrupted that turned out to have finished
+([If the run finished after all](backups.md#if-the-run-finished-after-all)).
 
 `rescan` covers this host's backup directory only (`"scope": "local"` in its
 JSON). It doesn't look at off-site destinations.
@@ -309,6 +616,7 @@ and exit codes:
 mix kiln.backup.list --json
 mix kiln.backup.run --components db --wait
 mix kiln.backup.verify 20261126-031700
+mix kiln.backup.preflight 20261118-031700 --components db,media --json
 mix kiln.backup.prune
 mix kiln.backup.rescan
 ```
@@ -324,8 +632,16 @@ So **`mix kiln.backup.run` only asks for the backup**; the serving
 application runs it, as its queues pick up the steps. With no application
 running against the same database (in development, `mix phx.server` in
 another terminal), the backup stays queued. Every command is allowed from a
-checkout, and `verify`, `prune` and `rescan` run in the task's own VM against
-the backup directory the checkout is configured with.
+checkout, and `verify`, `preflight`, `prune` and `rescan` run in the task's
+own VM against the backup directory the checkout is configured with.
+
+`mix kiln.backup.preflight` is the exception: it doesn't start the
+application at all, because starting it creates the media directories and
+writes a probe file to each. Like `bin/backup preflight`, it loads the
+checkout's config and starts only the database connection, and it checks a
+stamp's files when there is no database. Mix may still compile the checkout
+first. It doesn't turn off core files
+([Remaining risks](#remaining-risks)).
 
 ## Run it in Docker
 
@@ -338,10 +654,19 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod exec app bin/back
 
 Where the `app` service is in your default compose file, that is
 `docker compose exec app bin/backup list`. `exec` matters: `run`, `rescan`
-and `prune` talk to the application in that container, and `list` and
-`verify` read the backup directory mounted there. `docker compose run --rm app bin/backup …` starts a
-fresh container with no running application, where only `list` and
-`verify` work.
+and `prune` talk to the application in that container, and `list`, `verify`
+and `preflight` read the backup directory mounted there. `docker compose run --rm app bin/backup …` starts a
+fresh container with no running application, where only `list`, `verify`
+and `preflight` work. In either, `bin/backup preflight` checks the backup
+directory mounted in that container:
+
+```bash
+docker compose exec app bin/backup preflight 20261118-031700 --components db,media --json
+```
+
+A core limit set by `bin/backup` inside the container covers that command
+only; to turn off core files for the whole container, set it in the compose
+file ([Remaining risks](#remaining-risks)).
 
 ## JSON output
 
@@ -423,6 +748,161 @@ through `jq`:
 | `artifacts` | One per component: `kind`, `name`, `recorded_verified` (what the backup recorded) and `result` (`"ok"`, `"failed"` or `"skipped"`). |
 | `checks` | Every check made: `kind`, `file`, `check` (`"name"`, `"present"`, `"sha256"`, `"set_sha256"`, `"sidecar"` or `"pg_restore"`), `result` (`"ok"`, `"failed"` or `"skipped"`), `code` (why it failed or was skipped, else `null`) and `detail` (a sentence). |
 
+### preflight
+
+`error` is set only when there is no report (the codes are under
+[What can go wrong](#what-can-go-wrong)); the envelope is then the only
+content. Otherwise `error` is `null`, what was found is in `checks`, and `ok`
+means only what `exit_meaning` says.
+
+| Key | Value |
+|---|---|
+| `checks_finished` | `false` when the run's record or the database couldn't be read. `ok` is then `false`. |
+| `in_app_restore_available` | Always `false` in this release. |
+| `backup`, `runbook`, `in_app` | Each section's `result` (`"blocked"`, `"incomplete"` or `"no_blockers_found"`) and `counts` of its checks by result (`ok`, `warn`, `block`, `unknown`). See [What the sections mean](#what-the-sections-mean). |
+| `unknown_count` | How many checks are `unknown`, across all three sections. |
+| `set` | `stamp`; `source` (`"run"`, `"files"`, or `null` when the set was refused); `evidence`, what each checked component's files were checked against (`"run"` or `"sidecar"`); and `run`, `null` or the run's `id`, `status`, `origin` and `recorded_verified` (history only, [never read by a check](#where-the-expected-checksums-come-from)). |
+| `components` | The components checked. |
+| `checks` | Every check: `section`, `id`, `component` (`"db"`, `"media"` or `null`), `file` (a backup file name, or `null`), `result`, `known` (`false` when `result` is `"unknown"`), `code`, `detail` (fixed text for the code), `values` (migration versions or extension names, at most 20) and `count` (how many there were in all, or `null`). |
+| `facts` | What was read, each as `known`, `value` and `code` (why it isn't known, else `null`): `pg_restore_major`; `archive` (`source_major`, `format`, `extensions`); `database` (`server`, `encoding`, `extensions_installed`, `extensions_available`, `size_bytes`, `role`, `replica`, and `migrations`, a count); `backup_directory_free_bytes`; and `media` (`storage` and `layout`, plain values). |
+| `exit_meaning` | The sentence under [What exit 0 means](#what-exit-0-means). |
+
+For example, `bin/backup preflight 20261118-031700 --components db --json`
+for a backup imported from cron, piped through `jq`, with `checks` cut to
+three and the extension lists shortened:
+
+```json
+{
+  "backup": {
+    "counts": {"block": 0, "ok": 11, "unknown": 0, "warn": 0},
+    "result": "no_blockers_found"
+  },
+  "checks": [
+    {
+      "code": "checksum_matches",
+      "component": "db",
+      "count": null,
+      "detail": "matches the expected checksum",
+      "file": "kiln-db-20261118-031700.dump",
+      "id": "sha256",
+      "known": true,
+      "result": "ok",
+      "section": "backup",
+      "values": []
+    },
+    {
+      "code": "migrations_pending",
+      "component": "db",
+      "count": 0,
+      "detail": "migrations of this release that the dump doesn't have",
+      "file": null,
+      "id": "migrations_pending",
+      "known": true,
+      "result": "ok",
+      "section": "in_app",
+      "values": []
+    },
+    {
+      "code": "not_checked",
+      "component": "db",
+      "count": null,
+      "detail": "not checked. Restore with the SECRET_KEY_BASE the backup was taken under: without it, the keys stored in the database can't be decrypted. Keep it with your backups",
+      "file": null,
+      "id": "secret_key",
+      "known": false,
+      "result": "unknown",
+      "section": "runbook",
+      "values": []
+    }
+  ],
+  "checks_finished": true,
+  "command": "preflight",
+  "components": ["db"],
+  "error": null,
+  "exit_code": 0,
+  "exit_meaning": "Exit 0 and JSON \"ok\" mean only that the checks finished and the backup section is neither blocked nor incomplete. They don't mean that a restore will work, and the runbook and in-app sections never change them.",
+  "facts": {
+    "archive": {
+      "extensions": {"code": null, "known": true, "value": ["citext"]},
+      "format": {"code": null, "known": true, "value": "custom"},
+      "source_major": {"code": null, "known": true, "value": 17}
+    },
+    "backup_directory_free_bytes": {"code": null, "known": true, "value": 52613349376},
+    "database": {
+      "encoding": {
+        "code": null,
+        "known": true,
+        "value": {"collate": "C.UTF-8", "ctype": "C.UTF-8", "encoding": "UTF8"}
+      },
+      "extensions_available": {
+        "code": null,
+        "known": true,
+        "value": ["citext", "pg_trgm", "plpgsql", "vector"]
+      },
+      "extensions_installed": {
+        "code": null,
+        "known": true,
+        "value": ["citext", "pg_trgm", "plpgsql", "vector"]
+      },
+      "migrations": {"code": null, "known": true, "value": 298},
+      "replica": {"code": null, "known": true, "value": false},
+      "role": {
+        "code": null,
+        "known": true,
+        "value": {"createdb": true, "owner": true, "superuser": false}
+      },
+      "server": {
+        "code": null,
+        "known": true,
+        "value": {"major": 17, "version": "170006"}
+      },
+      "size_bytes": {"code": null, "known": true, "value": 734003200}
+    },
+    "media": {"layout": "one_root", "storage": "local"},
+    "pg_restore_major": {"code": null, "known": true, "value": 17}
+  },
+  "in_app": {
+    "counts": {"block": 1, "ok": 8, "unknown": 2, "warn": 0},
+    "result": "blocked"
+  },
+  "in_app_restore_available": false,
+  "ok": true,
+  "runbook": {
+    "counts": {"block": 0, "ok": 2, "unknown": 3, "warn": 0},
+    "result": "incomplete"
+  },
+  "schema": 1,
+  "set": {
+    "evidence": {"db": "run"},
+    "run": {
+      "id": "7d1e9c42-5b3a-4f8e-8c61-2a9f0e4b7d35",
+      "origin": "imported",
+      "recorded_verified": {"db": true},
+      "status": "succeeded"
+    },
+    "source": "run",
+    "stamp": "20261118-031700"
+  },
+  "unknown_count": 5
+}
+```
+
+With no report, for example a stamp that is neither in History nor in this
+backup directory, the command exits `1`:
+
+```json
+{
+  "command": "preflight",
+  "error": {
+    "code": "not_found",
+    "message": "no backup 20200101-000000 is recorded, and this backup directory holds no files under its stamp"
+  },
+  "exit_code": 1,
+  "ok": false,
+  "schema": 1
+}
+```
+
 ### prune (provisional)
 
 | Key | Value |
@@ -439,14 +919,14 @@ through `jq`:
 | Key | Value |
 |---|---|
 | `scope` | `"local"`: this host's backup directory. |
-| `summary` | The importer's counts: `imported`, `pending` (not settled yet), `skipped`, `failed` and `deferred` (waiting out a backoff). `null` when the rescan couldn't run. |
+| `summary` | The importer's counts: `imported`, `pending` (not settled yet), `skipped`, `failed`, `deferred` (waiting out a backoff) and `reevaluated` (Interrupted rows rewritten because their backup finished after all). `null` when the rescan couldn't run. |
 
 ## What can go wrong
 
 | Code | Exit | Command | Meaning and what to do |
 |---|---|---|---|
 | `usage` | 2 | any | The arguments are wrong; the message says which, and the usage follows in text mode. |
-| `runs_beside_node` | 2 | `verify` | `verify` reached the serving node. Run it through `bin/backup`, which uses `eval`. |
+| `runs_beside_node` | 2 | `verify`, `preflight` | The command reached the serving node, where it is refused before any work. Run it through `bin/backup`, which uses `eval`. |
 | `needs_running_node` | 1 | `run`, `rescan`, `prune` | The command was started beside the node, where it is refused. `bin/backup` sends it through `rpc`; check that the application is up. |
 | (no JSON) | non-zero | `run`, `rescan`, `prune` | The application isn't running, so `bin/kiln_cms rpc` can't reach it and prints its own error. Start the application, or check its node name and cookie. |
 | `database_unreachable` | 1 | `list`, `verify` | The database can't be reached. On the host, `scripts/backup.sh verify` checks the newest backup's files without it. |
@@ -462,6 +942,14 @@ through `jq`:
 | `lock_unreadable` | 1 | `verify` | The backup lock couldn't be read, so nothing was checked. Try again. |
 | `not_verified` | 1 | `verify` | At least one check failed; the `checks` say which file and why. |
 | `nothing_local` | 1 | `verify` | None of the backup's files is on this host's disk (pruned, or off-site only). |
+| `not_found` | 1 | `preflight` | "no backup … is recorded, and this backup directory holds no files under its stamp", or for a run id, no run has that id. Check the stamp with `bin/backup list` or `ls BACKUP_DIR/db BACKUP_DIR/media`. |
+| `not_found_here` | 1 | `preflight` | "this backup directory holds no files of backup …, and its run couldn't be read". The stamp has no files here, and with no run to read, there is nothing to check. |
+| `id_needs_database` | 1 | `preflight` | "a run id can't be looked up without the database; use the backup's stamp instead". |
+| `read_refused` | 1 | `preflight` | "the backup system actor was refused the run; nothing was checked". The run's policy refused the read. A refusal is never taken to mean that there is no run, so no file is checked. |
+| `crash_files_on` | 1 | `preflight` | "Erlang crash files couldn't be turned off, so nothing was read". |
+| `deadline` | 1 | `preflight` | "the checks were stopped at their time limit, so there is no result". The whole command has 3 hours. Any command it started is stopped with it. |
+| `internal` | 1 | `preflight` | "the checks stopped on an unexpected error, so there is no result". The error's text is dropped. Run it again; if it keeps happening, report it. |
+| (no JSON) | 1 | `preflight` | `bin/backup: couldn't turn off core files, so preflight read nothing` on stderr: `bin/backup` couldn't set the core file limit to 0, so it didn't start the command. See [Remaining risks](#remaining-risks). |
 | `destinations_unreadable` | 1 | `prune` | The stored destinations couldn't be read. The local report is still printed. |
 | `import`, `read_runs`, `policy`, `ls`, `lstat`, `crashed` | 1 | `prune` | Retention couldn't plan: the import of cron's backups, the History read, the retention policy, or the directory listing failed. Counted as a skipped retention pass (see [above](#see-what-retention-would-delete)). |
 | `import_failed` | 1 | `rescan` | Some backups couldn't be imported; the server log says why. |
@@ -479,6 +967,8 @@ through `jq`:
   [Verify a backup](#verify-a-backup).
 - **Restore or unlock.** Tracked in #2226 and #2239. Restoring is
   `scripts/restore.sh`, in [Backups & restore](backups.md).
+  [`preflight`](#check-a-backup-before-a-restore) checks a backup first and
+  restores nothing.
 
 `bin/backup` is a POSIX `sh` script for the Linux release; there is no
 Windows version. No release smoke test in CI runs `bin/kiln_cms rpc`, so the

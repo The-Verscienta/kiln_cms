@@ -14,6 +14,13 @@ defmodule KilnCMS.Backups.Lock.Actions.Request do
   (`:invalid_components`), comes with `resume` (`:components_with_resume`: a
   resume backs up what its run did), or names `:media` on a deployment with no
   media directory (`:no_media_dir`).
+
+  A person asking (the Backups page's Back up now and Resume, as a platform
+  admin) is refused first, before anything is read or written, while the
+  console shares an origin with several organizations' sites, or that can't
+  be told (`:console_shares_origin`, `KilnCMS.Backups.console_origin_refusal/1`;
+  threat model, residual 16). The `:backups` system actor (the legacy worker,
+  a release console, `bin/backup run`) is not a browser and is never refused.
   """
   use Ash.Resource.Actions.Implementation
 
@@ -25,7 +32,8 @@ defmodule KilnCMS.Backups.Lock.Actions.Request do
     resume = Ash.ActionInput.get_argument(input, :resume)
     components = Ash.ActionInput.get_argument(input, :components)
 
-    with :ok <- check_resume(resume),
+    with :ok <- check_origin(context.actor),
+         :ok <- check_resume(resume),
          :ok <- check_components(components, resume) do
       attrs = %{
         trigger: Ash.ActionInput.get_argument(input, :trigger),
@@ -38,6 +46,13 @@ defmodule KilnCMS.Backups.Lock.Actions.Request do
         {:ok, result} -> {:ok, result}
         {:error, reason} -> refused(reason)
       end
+    end
+  end
+
+  defp check_origin(actor) do
+    case Backups.console_origin_refusal(actor) do
+      nil -> :ok
+      reason -> refused(reason)
     end
   end
 

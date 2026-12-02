@@ -14,7 +14,7 @@
   (the prune step's fenced deletes). The guide is
   [Backups from the command line](../backup-cli.md).
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md),
-  under Added ([long form](../changelog/unreleased.md#backup-cli)).
+  under Added ([long form](../changelog/v1.14.0.md#backup-cli)).
 
 ## The problem
 

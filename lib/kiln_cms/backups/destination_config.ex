@@ -43,6 +43,11 @@ defmodule KilnCMS.Backups.DestinationConfig do
   result (`:record_test_result`, the system actor's alone). Not exposed
   through JSON:API, GraphQL or MCP.
 
+  While the console shares an origin with several organizations' sites, or
+  that can't be told, `:create`, `:update`, `:trust_host_key` and
+  `:adopt_directories` are refused (`Validations.ConsoleOrigin`; threat
+  model, residual 16).
+
   ## At most eight enabled
 
   The step chain holds the cluster's backup lock through every destination,
@@ -118,10 +123,11 @@ defmodule KilnCMS.Backups.DestinationConfig do
       # The `:secret` fields, by name. Blank or missing values are none.
       argument :secrets, :map, sensitive?: true, default: %{}
 
-      change Changes.Normalize
-      change Changes.StoreSecrets
-      validate Validations.AdapterSettings
-      change Changes.EnabledCap
+      validate Validations.ConsoleOrigin
+      change Changes.Normalize, only_when_valid?: true
+      change Changes.StoreSecrets, only_when_valid?: true
+      validate Validations.AdapterSettings, only_when_valid?: true
+      change Changes.EnabledCap, only_when_valid?: true
 
       change {KilnCMS.Security.Changes.Record,
               type: :backup_destination_created,
@@ -139,13 +145,15 @@ defmodule KilnCMS.Backups.DestinationConfig do
 
       argument :secrets, :map, sensitive?: true, default: %{}
 
+      validate Validations.ConsoleOrigin
+
       # A stale record (a form opened before someone else's save) is
       # refused, never written over (#2952).
       change Changes.UnchangedSinceRead
-      change Changes.Normalize
-      change Changes.StoreSecrets
-      validate Validations.AdapterSettings
-      change Changes.EnabledCap
+      change Changes.Normalize, only_when_valid?: true
+      change Changes.StoreSecrets, only_when_valid?: true
+      validate Validations.AdapterSettings, only_when_valid?: true
+      change Changes.EnabledCap, only_when_valid?: true
 
       change {KilnCMS.Security.Changes.Record,
               type: :backup_destination_changed,
@@ -198,6 +206,7 @@ defmodule KilnCMS.Backups.DestinationConfig do
       argument :adopt, {:array, :string}, default: []
       argument :release, {:array, :string}, default: []
 
+      validate Validations.ConsoleOrigin
       change Changes.Adopt
       change Changes.KeepUpdatedAt
 
@@ -233,6 +242,7 @@ defmodule KilnCMS.Backups.DestinationConfig do
       # names them.
       argument :scanned_for, :map, allow_nil?: false
 
+      validate Validations.ConsoleOrigin
       change Changes.TrustHostKey
       change Changes.KeepUpdatedAt
 

@@ -233,6 +233,10 @@ setup is in [Send alerts to Slack](security-alerts.md#send-alerts-to-slack).
   name can mention `@channel`, add a link or format the message. It carries no
   user id, delivery id or endpoint id.
 - **Ping** posts "KilnCMS webhook test for `Site`" and never the endpoint's URL.
+- **The site is always named.** A message is built when it is sent, from the
+  payload that was queued. When that payload names no site, as a ping queued
+  by a 1.9 node during a rolling deploy does, the endpoint's own site name is
+  used instead (#2797). The delivery ledger keeps the payload as it was queued.
 - **Signed, but nobody checks.** The `x-kilncms-webhook-signature`,
   `x-kilncms-event` and `x-kilncms-delivery-id` headers are still sent, and
   the signature covers the body actually sent, so a relay in front of the

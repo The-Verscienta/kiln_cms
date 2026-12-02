@@ -1369,7 +1369,9 @@ cannot reach out:
   fetched.
 - A check has a 1-second deadline; a schema too expensive to evaluate (a
   pathological `pattern`) fails the write with *took too long to check
-  against the schema*.
+  against the schema*. The deadline covers only the check of the value: the
+  schema is built first, outside it, so a slow first build on a cold or busy
+  node does not refuse a valid value (#3063).
 - The value must first pass the JSON field's own limits (64 KB, 32 levels,
   5,000 values). Values stored before the schema was set aren't rechecked until
   they are next written.
@@ -3487,7 +3489,8 @@ mix kiln.gen.plugin Ratings --block star_rating --field stars
 
 It writes `projects/ratings/plugin.ex` and registers the plugin in the
 overlay's activation file, `projects/ratings/project.exs` (the core's tracked
-`config/config.exs` is left alone):
+`config/config.exs` is left alone). It creates that file, or adds the plugin
+to the `:plugins` list of the one already there:
 
 ```elixir
 config :kiln_cms, :plugins, [Ratings.Plugin]
@@ -3628,8 +3631,14 @@ end
   underscores, starting with a letter) or `{name, "Label"}`. A name without a
   label is shown humanized (`:number` → *Number*). Fewer than two entries
   offer no choice.
-- `widgets/1` receives the definition as it is about to be saved, so it can
-  answer differently for a `multiple` field.
+- `widgets/1` receives the whole definition as the write would store it,
+  every setting included (`name`, `required`, `validation`, …). The **Editor
+  input** cards ask with the same definition, the admin's unsaved settings
+  laid over the stored ones, so the page offers exactly the inputs the save
+  accepts, and the cards follow the form as it is edited (#2883). A pick the
+  settings stop offering drops back to the default on the page; one sent
+  through the API is refused. A `multiple` field never asks: it uses the
+  generic list input.
 - `use Kiln.FieldType` does not define it: the host checks whether the module
   exports it, and a default would have every type claim a choice.
 - `input_type/0` takes no definition, so a widget cannot change the input's

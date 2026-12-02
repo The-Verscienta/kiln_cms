@@ -51,6 +51,13 @@ defmodule KilnCMS.Challenge.Gate do
     * registration: open, bounded by the per-address `:register` bucket
       `ThrottleRegistration` has already applied.
 
+  A check that this node could not run (`{:overloaded, reason}`, see
+  `KilnCMS.Challenge`) is not the provider failing, so it admits nothing: the
+  attempt is refused as `:unavailable`, whatever the failure count, with the
+  decision `:overloaded`. The one exception is an outage window that was
+  already open when the check began. An attempt with no token would get the
+  bounded treatment above, so this one gets exactly the same.
+
   A missing token is a refusal — unless this node has just seen the provider
   fail (`KilnCMS.Challenge.outage?/0`). Then the widget most likely could not
   load at all, and the attempt gets the same bounded treatment as a token the
@@ -77,6 +84,7 @@ defmodule KilnCMS.Challenge.Gate do
     * **the provider could not answer** — held too (`:unavailable`). The data
       is kept for review rather than refused, but an outage — which a caller
       can provoke with a burst of junk — never opens a way past the check.
+      Held the same way when this node could not run the check.
     * **solved on another host** — held (`:wrong_host`), and logged at most
       once a minute naming the host the provider reported. Almost always a
       headless site the operator has not listed in `CHALLENGE_HOSTNAMES`, so
@@ -146,6 +154,7 @@ defmodule KilnCMS.Challenge.Gate do
   defp form_verdict({:error, :missing}), do: {:accept, :missing}
   defp form_verdict({:error, :hostname_mismatch}), do: {:accept, :wrong_host}
   defp form_verdict({:error, {:unavailable, _reason}}), do: {:accept, :unavailable}
+  defp form_verdict({:error, {:overloaded, _reason}}), do: {:accept, :unavailable}
   defp form_verdict({:error, _refusal}), do: {:refuse, :failed}
 
   defp wrong_host_logged(hostname) do
@@ -206,9 +215,11 @@ defmodule KilnCMS.Challenge.Gate do
     # Past `ip_closed_after` an outage refuses the attempt anyway, so there is
     # nothing for a probe to decide.
     probe = if ip_failures < Challenge.threshold(:ip_closed_after), do: config
+    outage_before? = Challenge.outage?()
 
     config
     |> Challenge.verify(token, :sign_in, verify_opts(ip))
+    |> overloaded_during_outage(outage_before?)
     |> outage_aware(probe)
     |> sign_in_verdict(ip_failures)
     |> decided(:sign_in)
@@ -220,6 +231,16 @@ defmodule KilnCMS.Challenge.Gate do
       {:deny, _retry_after} -> :spent
     end
   end
+
+  # A check this node could not run, while an outage window was already open:
+  # the same bounded treatment as an attempt with no token. `outage_before?`
+  # is read before the check, so nothing that happens during it, whether
+  # caused by this attempt or another, can open the window for this attempt.
+  # With no window open the result stays as it is, and is refused.
+  defp overloaded_during_outage({:error, {:overloaded, _reason}}, true),
+    do: {:error, {:unavailable, :outage}}
+
+  defp overloaded_during_outage(result, _outage_before?), do: result
 
   # A missing token while this node has just seen the provider fail is the
   # provider being down — the widget could not load — and gets the same
@@ -311,8 +332,11 @@ defmodule KilnCMS.Challenge.Gate do
   end
 
   defp verify_registration(config, ip, token) do
+    outage_before? = Challenge.outage?()
+
     config
     |> Challenge.verify(token, :register, verify_opts(ip))
+    |> overloaded_during_outage(outage_before?)
     |> outage_aware(config)
     |> registration_verdict()
     |> decided(:register)
@@ -366,11 +390,18 @@ defmodule KilnCMS.Challenge.Gate do
     end
   end
 
+  defp sign_in_verdict({:error, {:overloaded, _reason}}, _ip_failures),
+    do: {{:refuse, :unavailable}, :overloaded}
+
   defp sign_in_verdict({:error, _refusal}, _ip_failures), do: {{:refuse, :failed}, :failed}
 
   defp registration_verdict(:ok), do: {:ok, :passed}
   defp registration_verdict({:error, :missing}), do: {{:refuse, :required}, :missing}
   defp registration_verdict({:error, {:unavailable, _reason}}), do: {:ok, :fail_open}
+
+  defp registration_verdict({:error, {:overloaded, _reason}}),
+    do: {{:refuse, :unavailable}, :overloaded}
+
   defp registration_verdict({:error, _refusal}), do: {{:refuse, :failed}, :failed}
 
   defp decided({verdict, decision}, action), do: decided(verdict, action, decision)

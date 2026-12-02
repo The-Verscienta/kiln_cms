@@ -336,6 +336,10 @@ defmodule KilnCMS.Security.NoticesTest do
   end
 
   describe "platform alert settings (#2811)" do
+    # Saving platform alert settings is a platform-admin power write, refused
+    # while the console shares an origin (GHSA-gv49-8r5g-25rp).
+    @describetag :console_host_declared
+
     setup :platform_audience
 
     defp save_platform(actor, kinds),

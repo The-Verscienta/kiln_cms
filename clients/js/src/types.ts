@@ -601,6 +601,18 @@ export interface FormSubmitResult {
    * from older servers).
    */
   discarded?: string[];
+  /**
+   * Where the form sends visitors after a submission, as its admin saved it:
+   * a path, or an address on a site its admins allow. Present only when the
+   * server has just checked it (and absent from older servers).
+   *
+   * **This client never follows it; your app decides.** A path belongs to the
+   * site that shows the form, which may not be Kiln's. Use it only as a path
+   * on your own site: it must start with one `/`, and still be on your origin
+   * once resolved. Use a full address only if its origin is on a list your
+   * app chose. The server's list isn't that list.
+   */
+  redirect_url?: string;
 }
 
 // ── sync (delta) API ────────────────────────────────────────────────────────

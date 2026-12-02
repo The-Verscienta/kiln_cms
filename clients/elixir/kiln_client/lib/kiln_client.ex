@@ -685,6 +685,15 @@ defmodule KilnClient do
   is dropped rather than refused: the result is still a success, and on
   newer servers lists those fields under `"discarded"`.
 
+  On newer servers, a form can also say where its admin wants visitors to go
+  next, as `"redirect_url"`: a path, or an address on a site its admins allow.
+  It is there only when the server has just checked it. **This client never
+  follows it; your app decides.** A path belongs to the site that shows the
+  form, which may not be Kiln's. Use it only as a path on your own site: it
+  must start with one `/`, and still be on your origin once resolved. Use a
+  full address only if its origin is on a list your app chose. The server's
+  list isn't that list.
+
   Options: `:locale` (recorded on the submission), `:req`.
   """
   @spec submit_form(String.t(), map(), keyword()) :: {:ok, map()} | {:error, Error.t()}

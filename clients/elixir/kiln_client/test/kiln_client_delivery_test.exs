@@ -451,6 +451,31 @@ defmodule KilnClientDeliveryTest do
                KilnClient.submit_form("contact", %{"topic" => "Sales", "details" => "x"})
     end
 
+    test "submit_form returns redirect_url as the server sent it, and never follows it" do
+      # A path belongs to the app's own site, and any address is the app's to
+      # check, so what arrives is returned untouched and only ever read.
+      for url <- [
+            "/thanks?x=1#y",
+            "https://partner.example/thanks",
+            "//evil.example",
+            "javascript:alert(1)"
+          ] do
+        body = %{"ok" => true, "message" => "Thanks!", "redirect_url" => url}
+        stub(200, body)
+
+        assert {:ok, ^body} = KilnClient.submit_form("contact", %{"email" => "a@example.com"})
+        assert_received {:request, "POST", "/api/forms/contact", _, _, _}
+        refute_received {:request, _, _, _, _, _}
+      end
+    end
+
+    test "submit_form has no redirect_url from an older server, or a form without one" do
+      stub(200, %{"ok" => true, "message" => "Thanks!"})
+
+      assert {:ok, result} = KilnClient.submit_form("contact", %{"email" => "a@example.com"})
+      refute Map.has_key?(result, "redirect_url")
+    end
+
     test "an inactive form is :not_found" do
       stub(404, %{"errors" => [%{"status" => "404", "code" => "not_found"}]})
 

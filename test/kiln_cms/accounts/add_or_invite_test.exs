@@ -44,6 +44,7 @@ defmodule KilnCMS.Accounts.AddOrInviteTest do
   end
 
   describe "an address with a confirmed account" do
+    @tag :console_host_declared
     test "is added at once, at the chosen tier, and told by mail" do
       admin = user(:admin)
       colleague = user(:viewer)
@@ -64,6 +65,7 @@ defmodule KilnCMS.Accounts.AddOrInviteTest do
       assert Accounts.list_invitations_for_org!(site.id, actor: admin) == []
     end
 
+    @tag :console_host_declared
     test "matches the address case-insensitively and trims it" do
       admin = user(:admin)
       colleague = user(:viewer)
@@ -76,6 +78,7 @@ defmodule KilnCMS.Accounts.AddOrInviteTest do
                )
     end
 
+    @tag :console_host_declared
     test "already on another site, it is added here too and keeps the other" do
       admin = user(:admin)
       colleague = user(:viewer)
@@ -94,6 +97,7 @@ defmodule KilnCMS.Accounts.AddOrInviteTest do
       assert MapSet.subset?(MapSet.new([first.id, second.id]), orgs)
     end
 
+    @tag :console_host_declared
     test "a legacy editor's first membership elsewhere carries its default-site tier first" do
       admin = user(:admin)
       legacy = user(:editor)
@@ -123,6 +127,7 @@ defmodule KilnCMS.Accounts.AddOrInviteTest do
       assert membership.role == :viewer
     end
 
+    @tag :console_host_declared
     test "a pending invitation for the address on this site goes with the direct add" do
       admin = user(:admin)
       email = address()
@@ -137,6 +142,7 @@ defmodule KilnCMS.Accounts.AddOrInviteTest do
       assert Invitations.peek(invitation.__metadata__.token) == nil
     end
 
+    @tag :console_host_declared
     test "the role grant is audited in the site's own log" do
       admin = user(:admin)
       colleague = user(:viewer)
@@ -155,6 +161,7 @@ defmodule KilnCMS.Accounts.AddOrInviteTest do
   end
 
   describe "an existing member" do
+    @tag :console_host_declared
     test "is refused, and nothing is mailed" do
       admin = user(:admin)
       colleague = user(:viewer)
@@ -171,6 +178,7 @@ defmodule KilnCMS.Accounts.AddOrInviteTest do
   end
 
   describe "an address with no account" do
+    @tag :console_host_declared
     test "is invited, and the invitation is audited in the site's log" do
       admin = user(:admin)
       email = address()
@@ -231,6 +239,7 @@ defmodule KilnCMS.Accounts.AddOrInviteTest do
   end
 
   describe "an address with an unconfirmed account" do
+    @tag :console_host_declared
     test "is invited, not added — anyone could have registered it" do
       admin = user(:admin)
       squatter = user(:viewer, %{confirmed_at: nil})
@@ -254,6 +263,7 @@ defmodule KilnCMS.Accounts.AddOrInviteTest do
       assert Accounts.list_memberships_for_user!(colleague.id, authorize?: false) == []
     end
 
+    @tag :console_host_declared
     test "a temporary platform admin can neither add nor invite" do
       temp =
         user(:editor, %{

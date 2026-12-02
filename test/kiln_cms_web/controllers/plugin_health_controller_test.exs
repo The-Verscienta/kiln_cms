@@ -198,6 +198,7 @@ defmodule KilnCMSWeb.PluginHealthControllerTest do
       assert no_store?(conn)
     end
 
+    @tag :console_host_declared
     test "an unknown or revoked API key", %{site: site} do
       assert req(site, "kiln_nope").status == 401
 
@@ -221,6 +222,7 @@ defmodule KilnCMSWeb.PluginHealthControllerTest do
     end
 
     for role <- [:viewer, :editor] do
+      @tag :console_host_declared
       test "a platform #{role} (JWT and key)", %{site: site} do
         actor = user(unquote(role))
         assert req(site, token(actor)).status == 403
@@ -228,11 +230,13 @@ defmodule KilnCMSWeb.PluginHealthControllerTest do
       end
     end
 
+    @tag :console_host_declared
     test "a key owned by an editor of the site", %{site: site} do
       editor = user(:viewer) |> member!(site, :editor)
       assert req(site, mint(editor, :read_write)).status == 403
     end
 
+    @tag :console_host_declared
     test "the site's admin with a read key, on their own site's host", %{site: site} do
       conn = req(site, mint(site_admin(site), :read))
 
@@ -245,6 +249,7 @@ defmodule KilnCMSWeb.PluginHealthControllerTest do
       assert req(site, token(outsider)).status == 403
     end
 
+    @tag :console_host_declared
     test "a draft_write key, even once its owner is made a platform admin", %{site: site} do
       {key, owner} = platform_admin_draft_write_key()
       conn = req(site, key)
@@ -257,6 +262,7 @@ defmodule KilnCMSWeb.PluginHealthControllerTest do
       assert req(site, token(owner)).status == 200
     end
 
+    @tag :console_host_declared
     test "an expired admin grant, through a JWT and through a read key", %{site: site} do
       expired = user(:editor, %{granted_role: :admin, granted_role_expires_at: later(-1)})
 
@@ -268,6 +274,7 @@ defmodule KilnCMSWeb.PluginHealthControllerTest do
   # --- allowed callers ------------------------------------------------------------
 
   describe "a platform administrator" do
+    @tag :console_host_declared
     test "may use a JWT or a read key", %{site: site} do
       admin = user(:admin)
 
@@ -278,6 +285,7 @@ defmodule KilnCMSWeb.PluginHealthControllerTest do
       end
     end
 
+    @tag :console_host_declared
     test "by a live admin grant, through a JWT and through a read key", %{site: site} do
       granted = user(:editor, %{granted_role: :admin, granted_role_expires_at: later(3600)})
 
@@ -362,6 +370,7 @@ defmodule KilnCMSWeb.PluginHealthControllerTest do
       assert_nothing_asked()
     end
 
+    @tag :console_host_declared
     test "a refused request asks nothing either", %{site: site} do
       assert req(site).status == 401
       assert req(site, token(site_admin(site))).status == 403
@@ -394,6 +403,7 @@ defmodule KilnCMSWeb.PluginHealthControllerTest do
       %{inside: inside, outside: {198, 51, 100, 201}}
     end
 
+    @tag :console_host_declared
     test "refuses a valid platform admin's key from outside it", %{site: site, outside: outside} do
       warm!()
       conn = req(site, mint(user(:admin), :read), from(site, outside))

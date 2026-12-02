@@ -22,6 +22,34 @@ Both offer **temporary tiers** — the team page for the site tier, this page fo
 the platform role. See [Granular RBAC](granular-rbac.md) for how the tier
 interacts with the scope axes.
 
+## While the console shares an origin
+
+On an install with more than one organization and `KILN_CONSOLE_HOST` unset,
+both pages show a notice and turn their write controls off
+([ADR 0093](decisions/0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md)).
+A site's injected code runs on the same origin as the console there, and
+could use your session to grant itself the platform role or mint a key, so
+your platform-admin role authorizes none of that until `KILN_CONSOLE_HOST`
+is set:
+
+- **Off:** changing a platform role, granting a temporary role, audiences,
+  password resets, signing an account out everywhere, deleting an account,
+  adding or inviting members, changing a member's tier or custom role,
+  resending an invitation, and the custom roles.
+- **Still on:** on the team page, removing a member, revoking an invitation
+  and ending a member's temporary tier on this site; signing everyone out on
+  every site. Removing a member is refused when it is the account's last
+  membership, or one that is pending or rejected: with no membership left, an
+  account holds its account-wide role on the default site (lowered to viewer
+  by the removal, unless it is a platform admin).
+- **Hidden:** other accounts on the register, which shows your own account
+  only, so another account's platform role can't be ended there. The team
+  page lists this site's members and invitations, with each member's account
+  shown as "Hidden account". Other sites' rows aren't listed.
+
+The rest is the reason to set `KILN_CONSOLE_HOST`
+([code-injection.md](code-injection.md#what-a-platform-admin-cannot-do-while-the-console-shares-an-origin)).
+
 ## The register
 
 Search matches email or name; the filters narrow by **Standing role** and by
@@ -558,6 +586,13 @@ as the person. Otherwise a member you
 had just demoted could use the old link to raise themselves back, and one you
 had just removed could rejoin with it. Editing only a member's audiences or
 type scopes, or giving them a temporary role, leaves the invitation alone.
+
+Removing someone's last membership, on any site, also lowers their
+account-wide role to viewer and ends a temporary role below admin on the
+account, in the same write. An account with no memberships at all holds its
+account-wide role on the default site, so without this a removed editor
+would be an editor there again. The security log records each as *Role
+revoked* at the platform level. A platform admin keeps the platform role.
 
 ### Invite from code
 
@@ -1611,6 +1646,16 @@ other sessions stay connected. The browser's own **Sign out** leaves that
 browser's other open tabs as they are until they next load a page or
 reconnect, which finds the session gone and goes to sign-in.
 
+**Right after upgrading to 1.14.** A content editor page opened before the
+upgrade holds a collaborative-editing token that names no session (#2490). It
+is still accepted for this release, with the old per-account behavior: a
+one-session sign-out does not close that room, only a per-account sign-out
+or the page's next reconnect does. The server logs "Collab socket connect
+with a legacy collab token (no session)" at `info` for each such connect.
+The tokens last 24 hours, so none is left a day after the last node on the
+previous release stops. The next release is planned to refuse them, so
+upgrade through 1.14 rather than past it.
+
 The pages say so where you click. Under **Active sessions**, when another
 session is listed: "Signing other sessions out, one at a time or all at once,
 also closes the collaborative-editing rooms open on those devices." On an
@@ -1773,12 +1818,14 @@ What it does **not** end:
 The site's security log records **Everyone signed out**
 (`all_sessions_revoked`) with the number of sessions and whether you kept your
 own. If the log entry cannot be written, nothing is signed out and the page says
-"Nobody was signed out. Try again."
+"Nobody was signed out: this site's security log could not record it. Try
+again." Any other failure says "Nobody was signed out. Try again."
 
 On a large site the sign-out can take a while: it waits for any session that is
 being used at that moment rather than failing. If it runs for more than two
-minutes it is undone, nobody is signed out, and the page shows an error. Try
-again at a quieter moment.
+minutes it is undone, nobody is signed out, and the page says "Nobody was
+signed out: it took too long and was undone. Try again." Try again at a
+quieter moment.
 
 ### From code
 

@@ -980,7 +980,8 @@ defmodule KilnCMS.Release do
 
       bin/kiln_cms eval 'KilnCMS.Release.backup("bGlzdAo=")'   # bin/backup list
 
-  `list` and `verify` arrive through `eval` and start only the repo;
+  `list`, `verify` and `preflight` arrive through `eval` and start only the
+  repo, and `preflight` still checks the files when the repo can't start;
   `run`, `rescan` and `prune` arrive through `rpc` into the serving node and
   are refused under `eval` before anything starts.
 
@@ -1049,12 +1050,15 @@ defmodule KilnCMS.Release do
   end
 
   # `eval`: what must run inside the node is refused before `load_app`, so
-  # nothing (repo, cache setting, logger) is touched for it; only `list` and
-  # `verify` start the repo.
+  # nothing (repo, cache setting, logger) is touched for it; only `list`,
+  # `verify` and `preflight` start the repo.
   defp backup_beside_node(argv, opts) do
     cli = Keyword.merge([mode: :eval], Keyword.get(opts, :cli, []))
 
     case KilnCMS.Backups.CLI.parse(argv) do
+      {:ok, :preflight, _args} ->
+        finish_backup(preflight(argv, cli, opts))
+
       {:ok, command, _args} ->
         if KilnCMS.Backups.CLI.reads_database?(command),
           do: backup_with_repo(argv, cli, opts),
@@ -1063,6 +1067,80 @@ defmodule KilnCMS.Release do
       {:usage, _message} ->
         finish_backup(KilnCMS.Backups.CLI.main(argv, cli))
     end
+  end
+
+  @doc false
+  # `bin/backup preflight` and `mix kiln.backup.preflight`: start only the
+  # repo, run the command and return `{code, output}`. Without the repo it
+  # still checks the files. A finished report is kept however the repo stops:
+  # against a server that never answers, `with_repo/2` exits when its stop
+  # times out. Once the checks have started they never run a second time: an
+  # error after that is `internal`, with no detail. This VM logs nothing:
+  # its output is the command's alone. `opts` are `run_backup/3`'s seams,
+  # and `:quiet_logs`.
+  @spec preflight([String.t()], keyword(), keyword()) :: {0 | 1 | 2, iodata()}
+  def preflight(argv, cli, opts) do
+    Keyword.get(opts, :quiet_logs, &quiet_logs/0).()
+    load_app()
+    preflight_logger(cli[:mode], opts)
+    private_connection_errors()
+    with_repo = Keyword.get(opts, :with_repo, &Ecto.Migrator.with_repo/2)
+    ref = make_ref()
+
+    # `with_repo/2` runs this in this process.
+    run = fn _repo ->
+      send(self(), {ref, :started})
+      send(self(), {ref, :result, KilnCMS.Backups.CLI.main(argv, cli)})
+    end
+
+    :ok = attempt_with_repo(with_repo, run)
+
+    receive do
+      {^ref, :result, result} ->
+        receive do: ({^ref, :started} -> result)
+    after
+      0 ->
+        receive do
+          {^ref, :started} -> KilnCMS.Backups.CLI.internal_failure(argv)
+        after
+          # It never ran: the repo couldn't be started.
+          0 -> KilnCMS.Backups.CLI.main(argv, Keyword.put(cli, :database, :unavailable))
+        end
+    end
+  end
+
+  # Nothing this VM logs reaches its output, including what the database
+  # connections log about themselves. The command's output is printed, not
+  # logged.
+  defp quiet_logs, do: :logger.set_primary_config(:level, :none)
+
+  # A boundary: any start failure counts as an unavailable database, and only
+  # that is reported.
+  defp attempt_with_repo(with_repo, run) do
+    with_repo.(KilnCMS.Repo, run)
+    :ok
+  catch
+    _kind, _reason -> :ok
+  end
+
+  # Mix logs to stdout too, which a `--json` reader parses.
+  defp preflight_logger(:mix, opts),
+    do: Keyword.get(opts, :logger_to_stderr, fn -> logger_to_stderr(:default) end).()
+
+  defp preflight_logger(_mode, opts),
+    do: Keyword.get(opts, :logger_to_stderr, &default_logger_to_stderr/0).()
+
+  # This command sets show_sensitive_data_on_connection_error to false,
+  # whatever the config says. Only this short-lived VM's settings change,
+  # before its repo starts.
+  defp private_connection_errors do
+    config = Application.get_env(@app, KilnCMS.Repo, [])
+
+    Application.put_env(
+      @app,
+      KilnCMS.Repo,
+      Keyword.put(config, :show_sensitive_data_on_connection_error, false)
+    )
   end
 
   defp backup_with_repo(argv, cli, opts) do

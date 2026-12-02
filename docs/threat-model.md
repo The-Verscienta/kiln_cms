@@ -86,7 +86,7 @@ the router so preflights are answered before route matching).
 | Media bytes | `/media/:id/download`, `/media/:id/stream` | session (a gated item needs its audience) | `:delivery` |
 | Image transforms | `/media/:id/t/:ops` | session (same read as the download); unsigned URLs allowlisted, signed ones HMAC-checked | `:media_transform` per request + `:media_render` per cache miss, plus a per-node render gate |
 | Media blobs | `/uploads/*` (`Plug.Static`) | none | none (and not covered by the IP block list) |
-| Sockets | `/live`, `/ws/collab`, `/ws/bridge` | session / signed token + per-document read / preview token (one document, re-verified until it expires) or API key + per-document read; on `/ws/bridge` a presented credential that does not authenticate refuses the connect rather than reading as anonymous (#2870); only a non-`kiln_` `api_key` under `KILN_API_REJECT_INVALID_BEARER=false` still reads as anonymous | `/live` root joins `:live_join` per address (#1183); every frame on a `/ws/collab` connection `:collab_event` per account (#1305); otherwise none (except the sign-in submit, above) |
+| Sockets | `/live`, `/ws/collab`, `/ws/bridge` | session / signed token + per-document read / preview token (one document, re-verified until it expires) or API key + per-document read; on `/ws/bridge` a presented credential that does not authenticate refuses the connect rather than reading as anonymous (#2870); only a non-`kiln_` `api_key` under `KILN_API_REJECT_INVALID_BEARER=false` still reads as anonymous | `/live` root joins `:live_join` per address (#1183); `/ws/collab` and `/ws/bridge` connects `:collab_join` and `:bridge_join` per address; every frame on a `/ws/collab` connection `:collab_event` per account (#1305); otherwise none (except the sign-in submit, above) |
 | Dev tools | `/dev/dashboard`, `/dev/mailbox`, `/admin`, `/gql/playground` | compile-gated off in prod | — |
 
 **`/ws/collab` is a prototype surface.** Its joins are refused unless
@@ -909,7 +909,7 @@ probes bait paths. Off unless `KILN_SCANNER_BLOCKING` is on; see
   misses a window from an IPv4 address or an IPv6 `/64` go to a claim tally
   (`scanner_404_claim`) and are exempt, and each one after that also counts
   toward the miss threshold. [ADR 0095](decisions/0095-a-search-engine-claim-nothing-can-prove-counts-toward-the-404-guard-only-on-evidence-a-real-crawler-cannot-produce.md) records the
-  rule. With `KILN_CRAWLER_VERIFICATION=false` the six search-engine
+  rule. With `KILN_CRAWLER_VERIFICATION=false` the nine search-engine
   names in the user agent are enough, as before. Link-preview fetchers
   (`facebookexternalhit`, `Twitterbot`, `LinkedInBot`) and `Slurp` are not
   exempt in either mode: anyone can claim them and there is nothing to check.
@@ -1238,6 +1238,45 @@ see [bot-budgets.md](bot-budgets.md).
   human-verification check (#2249). A submission without a pass is held in
   Spam rather than refused, so a script gets nothing acted on; see
   [Human verification](#human-verification-2249).
+- **Redirects to other sites** (#2264): a form must not become an open
+  redirect. `KilnCMS.Forms.Redirect` checks `Form.redirect_url` on save, and
+  again after the entry is stored, against the form's current redirect and
+  its site's current list. Nothing the visitor enters can choose the address.
+  The request's host and port decide only between a `303` to a path and a
+  page that goes to the full address.
+  - **Who decides:** each site's admins list up to 16 exact origins for their
+    own forms (`CMS.SiteFormRedirects`). There are no wildcards, and an empty
+    list means this site only. No operator setting limits the list, so an
+    admin, or anyone using an admin's account, can send that site's visitors
+    to any HTTPS site that passes the checks. The `:forms` system actor can
+    only read the list. A list that can't be read is never treated as empty.
+    Kiln decides whether a site is listed only after checking that the
+    person saving may change the form, so someone who may not can't use
+    the answer to learn the list.
+  - **What's refused:** text Kiln can't read in one clear way, and encoded
+    slashes everywhere, even in a query. The rules are strict, so that a
+    browser has little room to read an address differently, but Punycode
+    handling hasn't been compared with real browsers. Full addresses need HTTPS, except on the same machine in development, test and e2e builds. A
+    full address on the form's own site must also pass the path checks, so
+    `https://own.example//other` is refused.
+  - **The Continue page:** it leads to a full address, and its content
+    security policy still has `form-action 'self'`. It's a `200` page with a
+    checked `Refresh` header, a link and the address. It needs no script.
+  - **Embeds and JSON:** embeds never move by themselves. JSON returns only
+    the checked text, and a client that follows it must check it first
+    ([API guide](api.md#where-to-send-the-visitor-next)).
+  - **If a check fails:** the entry stays stored, the visitor gets the normal
+    success message, and a warning is logged with the form ID and a reason,
+    but no answers or URL. An error outside the redirect check isn't covered.
+  - **What remains:** Kiln can't control a listed site or its own redirects.
+    Removing a site stops new redirects from the next check, but can't change
+    a page already shown. If a `303` leads to a page that then goes to another
+    origin, a browser may block that last step because of `form-action`. The
+    visitor then stays on the form and might send it again. Going Back can
+    also send a form again in some browsers, so **don't rely on redirects
+    to prevent duplicate entries**. See
+    [what was tested](forms.md#what-the-back-button-does) and
+    [ADR 0100](decisions/0100-a-form-leaves-its-site-through-a-200-page-with-refresh-and-only-for-exact-origins-its-admins-list.md).
 
 ### Preview
 - **Token as credential** — `/preview/:token` verifies a signed token and then
@@ -1584,7 +1623,10 @@ for providers.
   not name, is read as `:invalid`, because a missing token can be admitted
   during an outage and a refused one never can. An unknown unavailable
   reason, any answer outside `{:ok, _}` / `{:error, _}`, a crash, and the
-  3-second deadline are `{:unavailable, :crashed}` or `:timeout`. Tested with
+  3-second deadline are `{:unavailable, :crashed}` or `:timeout`, unless this
+  node could not run the check (below). A provider can't return that result:
+  one that returns `:overloaded`, or any of its reasons, is read as any other
+  answer outside the contract. Tested with
   a plugin provider answering `:missing` during an outage: refused, not
   admitted; on a form, refused, not held.
 - **reCAPTCHA v2.** Its tokens carry no action, so the action rule cannot
@@ -1599,12 +1641,33 @@ for providers.
   key".
 - **Fail rules.** A provider refusal never admits. "Unavailable" (timeout past
   the 3-second deadline, transport error, `5xx`, `429`, malformed answer,
-  unreadable or rejected secret, crash) admits a sign-in until the account's
-  own budget refuses or the client address reaches `ip_closed_after` (20)
+  unreadable or rejected secret, crash, each except as the next item says)
+  admits a sign-in until the account's own budget refuses or the client address reaches `ip_closed_after` (20)
   failed sign-ins in the window, and then refuses (`503` on the API). A
   registration is admitted within the `:register` rate limit. A missing token
   is a refusal, except within `outage_window` (60 s) of this node seeing an
   unavailable answer, when it gets the unavailable treatment.
+- **A check this node could not run is not an outage.** It has a result of its
+  own, `{:error, {:overloaded, reason}}`, outside `:unavailable`. `reason` is
+  `:busy` (the check's task could not start, or was stopped; also a built-in
+  provider's check stopped at its deadline before its lookup began),
+  `:too_many_outbound_requests` (it waited for a `KilnCMS.SafeFetch` slot and
+  did not finish), `:lookup_unavailable` (a lookup failed or did not finish,
+  gave an address `KilnCMS.Webhooks.SafeUrl` refuses, or was too slow for a
+  check that then timed out or crashed) or `:no_socket` (no descriptor, port,
+  address or memory left to connect with, or no descriptor or memory left to
+  read the secret's file). It never arms or extends the window. The attempt is
+  refused as `:unavailable` (`503` on the API, decision `:overloaded`), whatever
+  the client address's failure count. The exception is a window already open
+  when the check began. The attempt then gets exactly the bounded treatment of
+  one with no token. `Gate` reads the window before the check, so nothing that
+  happens during it can open the window for that attempt. A failed lookup
+  never counts as an outage, because it can't tell this node's DNS from the
+  provider's. A pass or a refusal stands, and so does a provider failure once
+  every request has its slot and its address and none was short of a socket.
+  Tested for sign-in and registration, with the window closed and open, and
+  for forms.
+  What this doesn't cover is in residual risk 11.
 - **Outage probe (#2499).** A total outage takes the widget's script with it,
   so no token is sent and nothing would arm the window. A required sign-in or
   registration with no token, on a node whose window is not armed, may
@@ -1615,10 +1678,11 @@ for providers.
   `send_remote_ip` says). Its answer is classed like a token's. `:timeout`,
   `:transport`, `:http_status`, `:malformed_response` or `:not_configured`
   arms the window and that attempt is decided as during any outage; any
-  real answer arms nothing; `:crashed` and `:busy` (this node's own task
-  failing, or `KilnCMS.TaskSupervisor` full) never arm it, because a caller
-  can provoke them. One CAS on a boot-created `:atomics` slot
-  (`KilnCMS.Challenge.OutageProbe.claim/1`) is both the rate limit and the
+  real answer arms nothing; `:crashed` (the probe's own task failing) and a
+  probe this node could not run (above) never arm it, because they say nothing
+  about the provider. The second leaves the attempt refused for want of a
+  token, and the probe stays used for the interval. One CAS on a boot-created
+  `:atomics` slot (`KilnCMS.Challenge.OutageProbe.claim/1`) is both the rate limit and the
   single flight: at most one probe per node per `outage_probe_interval`
   (30 s, floored at twice `deadline`), the winner waits under the same
   3-second deadline, every other request is answered at once. No probe while
@@ -1638,7 +1702,14 @@ for providers.
   `www.recaptcha.net/recaptcha/api/siteverify` for reCAPTCHA (never
   `www.google.com`, so an egress allowlist needs one host per provider). No
   redirects, no retries, a 16 KB cap, 1 s connect and 2 s receive timeouts,
-  the whole call bounded at 3 s in an unlinked task. The secret is read from
+  the whole call bounded at 3 s in an unlinked task. Its requests wait for an
+  outbound slot for at most a third of that deadline between them, and never
+  more than 500 ms, counted from when the check starts. An HTTPS connection
+  pinned to an IPv4 address, on OTP's default socket backend, goes to that
+  address with no second lookup. TLS still checks the provider's host name.
+  The CA certificates are loaded at boot when a provider is configured. Boot
+  waits up to 2 s, and only logs a warning if they can't be loaded or take
+  longer. The secret is read from
   `KilnCMS.Keys` only at verification (a token's, or an outage probe's,
   before the bounded call in both) and never logged; the client address is
   sent only with `send_remote_ip`, and never in a probe.
@@ -1733,16 +1804,41 @@ for providers.
   10. **No `remove` in reCAPTCHA.** reCAPTCHA has no `remove`: a widget LiveView
      replaces stays in the script's own bookkeeping until the page unloads.
      Harmless (its element is gone).
-  11. **Local egress saturation times a probe out as it would a token.** The
-     probe goes through `KilnCMS.SafeFetch`, whose 32 slots for pinned HTTPS
-     requests are shared with other server-side fetches (for example inbox
-     actor lookups an anonymous caller can cause), and a request waits up to
-     5 seconds for one. Filling them can make a probe, like a token's check,
-     wait past the deadline and read as `:timeout`, which arms
-     the window while the provider is up. This is no wider than before: the
-     same saturation already timed out a junk token and admitted it within
-     the bounds. Bounding the pool wait under the deadline, and classing a
-     full pool as a non-arming fault on both paths, is a follow-up.
+  11. **Some faults on this node still look like the provider's, and the ones
+     that don't refuse people.** The cases above are the only ones told apart.
+     Any other fault on this node can still count as the provider failing, and
+     open the window, within the bounds above:
+     - a network this node can't reach (`:enetunreach`, `:ehostunreach`) or a
+       connection it may not make (`:eacces`, `:eperm`). With an IPv6 address
+       and no usable IPv6 network, the operating system can answer
+       `:eaddrnotavail` instead, which is `:no_socket`. That comes from how
+       operating systems behave in general; it wasn't reproduced;
+     - a token's check that crashes with none of the reasons above, or a crash
+       in checking the hostname after a pass (`:crashed`). That includes a
+       check that can't load the CA certificates because the boot load failed,
+       found none or hadn't finished. OTP's error doesn't settle why a load
+       failed, so it's never `:no_socket`;
+     - a secret that can't be read for any other reason, such as a missing file
+       or one Kiln may not read (`:not_configured`);
+     - a check stopped at its deadline (`:timeout`) after a quick lookup, before
+       it waited for a slot or sent its request;
+     - a plugin's provider stopped at its deadline before it looked up a host
+       (`:timeout`), since it may do something else first. Nothing a plugin
+       does outside the core's `:post` is counted;
+     - a second lookup, which isn't counted: a connection to an IPv6 address,
+       or one made with OTP's `socket` backend, may look its address up again.
+
+     The refusals have a cost. While a node can't run checks, sign-ins and
+     registrations that need one are refused there, unless its window was
+     already open. The provider's own DNS failing has the same effect. A
+     refusal doesn't use up the account's budget. Other ways of signing in
+     never ask for a check, but can depend on what failed. A plugin's provider
+     whose process exits as `:shutdown`, `{:shutdown, _}`, `:killed` or
+     `:noproc`, for example along with a process it is linked to, is `:busy`
+     (or `:too_many_outbound_requests` if it waited for a slot), so a real
+     outage there can be refused instead of opening the window.
+     `kiln_cms.challenge.decision.count` shows the refusals as `overloaded`, and
+     `kiln_cms.challenge.verify.stop.count` gives the reason.
   12. **A blocked widget with a healthy provider.** A visitor whose widget is
      blocked locally (a content blocker, a network that blocks the provider
      for browsers only) gets no help from the probe: the server reaches the
@@ -1763,17 +1859,19 @@ for providers.
   (`KilnCMS.Challenge.form_required?/2`). Form writes stay admin-only; the
   system actor cannot write it. Tested per role and across sites.
 - **Held, not refused.** No token, a token solved on a host this deployment
-  does not serve, and a token the provider could not check (timeout,
-  transport, `5xx`, `429`, crash, unreadable secret) are all *held*: stored
+  does not serve, a token the provider could not check (timeout,
+  transport, `5xx`, `429`, crash, unreadable secret) and a check this node
+  could not run are all *held*: stored
   as `:spam` with the threshold added to the score, so no notification,
   autoresponder, `form.submitted` webhook or experiment conversion. Holding is
   in the scorer, not a registry check, so a plugin cannot unregister it. Only
   a refusal the provider gave (invalid, expired, malformed, wrong action) is
   refused, with a `422`.
 - **No outage bypass.** Unlike sign-in there is no fail-open: a missing token
-  is held even during an outage, and so is a token the provider could not
-  check. An attacker who provokes "unavailable" (a burst that draws `429`s)
-  gets their submissions stored as spam, not acted on.
+  is held even during an outage, and so are a token the provider could not
+  check and a check this node could not run. An attacker who provokes
+  "unavailable" (a burst that draws `429`s) gets their submissions stored as
+  spam, not acted on.
 - **Order.** Inactive form, honeypot, field validation, then the check. A
   tripped honeypot is discarded without calling the provider and answers
   `200` with `"verified"` when any token was sent and `"held"` when none
@@ -3526,7 +3624,7 @@ because other files cite them by number.
    `TokenPreviewLive` (`lib/kiln_cms_web/live/token_preview_live.ex:33`), the
    visual-editing read
    (`lib/kiln_cms_web/controllers/visual_editing_controller.ex:117`) and
-   `BridgeSocket` (`lib/kiln_cms_web/channels/bridge_socket.ex:250`).
+   `BridgeSocket` (`authorize_token/4` in `lib/kiln_cms_web/channels/bridge_socket.ex`).
    `PreviewToken.verify/1` also refuses an older token that names no org
    (`lib/kiln_cms/cms/preview_token.ex:159-168`). What is left is the design
    itself. The read uses `authorize?: false` because the signed token is the
@@ -4226,6 +4324,59 @@ because other files cite them by number.
     following this residual's verdict that the org admin and the operator
     are one party (an open question for the owner in
     [ADR 0089](decisions/0089-a-platform-admin-downloads-a-local-backup-file-through-a-one-minute-link-and-never-while-the-console-shares-an-origin.md)).
+
+    **Where a backup goes, and the instance log.** A download is not the
+    only way a dump leaves: a same-origin script could add a destination it
+    controls (or point an existing one at itself), trust its host key and
+    ask for a backup, which the step chain then sends there. So under the
+    same rule, and failing closed the same way, the server also refuses,
+    as the person asking: adding, editing, enabling or disabling, testing,
+    host-key checking or trusting a backup destination, and adopting a
+    backup directory on one (the `DestinationConfig` actions and
+    `KilnCMS.Backups`' functions); **Back up now**, **Resume** and
+    **Re-send** (the backup lock's request actions); and reading the
+    instance security log, on its page and as CSV. One rule decides all of
+    them (`KilnCMSWeb.Tenant.console_origin_refusal/0`), checked when each
+    is asked, so an organization added after a page opened counts. The
+    `:backups` system actor is never refused, so scheduled backups, the
+    step chain, a release console and `bin/backup` keep running: none of
+    them is a browser.
+
+    **Every other platform-admin write, and personal data (ADR 0093).**
+    The same script could also grant any account the platform `admin` role,
+    mint an API key and read it off the page, repoint the instance's mail,
+    or change billing, organizations, memberships and invitations. So under
+    the same rule a person's platform-admin power authorizes **no write**
+    except a closed list of power-reducing ones (canceling a backup, a
+    resume or a re-send; revoking an API key; ending or clearing a temporary
+    role; signing everyone out; removing a member; revoking an invitation;
+    deleting or reordering a backup destination), and **no read of personal
+    data** (accounts, memberships, invitations, API keys, passkeys, push
+    subscriptions, suppressed addresses, billing webhook events, the instance
+    log), except the memberships and invitations of the site the request
+    came from, which that site's admin already manages. A removal that would
+    hand an account its global role back (its last membership, or a pending
+    one) is refused. The gate
+    is structural: it sits in `KilnCMS.Accounts.Checks.PlatformAdmin` and in
+    the platform branch of the tier where a check decides on an org a row
+    names (`AdminOfMembershipOrg`, the registration queue), so a
+    platform-admin action added later is refused until it is put on the
+    list on purpose (`KilnCMS.Accounts.ConsoleOrigin`). The console's writes
+    that aren't Ash actions (the cache flush, update checks, the mail
+    page's DNS check, preflight and test send, the image backend's
+    re-check) are refused by the pages themselves. Operational reads stay,
+    so the operator can see what is wrong. There is no break-glass: an
+    unconfigured multi-org install can't invite, onboard, grant roles or
+    mint keys from the console until `KILN_CONSOLE_HOST` is set
+    ([ADR 0093](decisions/0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md)).
+
+    What stays open on an unconfigured multi-org deployment is what a
+    same-origin script can do with an **ordinary site admin's** session on
+    their own sites, and a platform admin's admin power on the site they are
+    viewing (`OrgMembership`-free `OrgAdmin` content writes on the request's
+    own org): a script there already has that site's admin behind it, and
+    the audit log names the operator whose session made the write. The
+    answer for both is the same: `KILN_CONSOLE_HOST`.
 
     **Backup logs (part of #2230).** A backup run's log names destinations,
     hosts, paths and timings across every organization's backups, so the Log

@@ -13,8 +13,8 @@
   [#3463](https://github.com/The-Verscienta/kiln_cms/issues/3463) (amendment:
   the `/ws/gql` re-check).
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md),
-  under Upgrade notes ([long form](../changelog/unreleased.md#session-bound-sockets-upgrade))
-  and Security ([long form](../changelog/unreleased.md#session-bound-sockets)).
+  under Upgrade notes ([long form](../changelog/v1.14.0.md#session-bound-sockets-upgrade))
+  and Security ([long form](../changelog/v1.14.0.md#session-bound-sockets)).
 
 ## The problem
 

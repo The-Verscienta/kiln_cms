@@ -15,7 +15,7 @@
   (the backup file download and its origin refusal). The guide is
   [Read and download the log of a backup](../backups.md#read-and-download-the-log-of-a-backup).
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md),
-  under Added ([long form](../changelog/unreleased.md#backup-log-viewer)).
+  under Added ([long form](../changelog/v1.14.0.md#backup-log-viewer)).
 
 ## The problem
 

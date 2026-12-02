@@ -141,6 +141,13 @@ tagged `kiln_client-vX.Y.Z` in the
   configured key is sent. The delivery reads (`list/2`, `one/3`, the searches
   and the rest) still take no `:api_key`.
 
+- **`submit_form/3` documents `"redirect_url"` (part of kiln_cms#2264).** If
+  a form has a redirect and it passes the server's checks, the result has it
+  here: a path or a full address. Otherwise, or with an older server, the key
+  is missing. **The client never follows it.** A path belongs to the site
+  showing the form. Check a full address against your app's own list before
+  you follow it. No code changed.
+
 - **`form/2` documents each field's `"condition"`; `submit_form/3` documents
   the `"discarded"` key a newer server returns when it drops values sent for
   hidden fields (kiln_cms#2262).** A field's `"condition"` is `nil` (always

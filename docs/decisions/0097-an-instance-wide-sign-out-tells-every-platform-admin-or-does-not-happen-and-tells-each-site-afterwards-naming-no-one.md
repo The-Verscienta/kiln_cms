@@ -11,7 +11,7 @@
   [ADR 0090](0090-a-browser-session-is-bound-to-the-site-it-signed-in-on-and-is-signed-out-on-another-sites-host.md)
   for why a session belongs to one site.
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md),
-  under Added ([long form](../changelog/unreleased.md#sign-out-everyone-every-site-trace)).
+  under Added ([long form](../changelog/v1.14.0.md#sign-out-everyone-every-site-trace)).
 
 ## The problem
 

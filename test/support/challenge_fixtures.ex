@@ -134,10 +134,12 @@ defmodule KilnCMS.ChallengeFixtures do
 
   # Now, in milliseconds, by the clock `ThrottleStore` computes window indexes
   # with. `clock_timestamp()`, not `now()`: the sandbox holds a transaction
-  # open, and `now()` is that transaction's start.
+  # open, and `now()` is that transaction's start. `floor`, as there: a cast
+  # alone rounds, and a window that starts up to half a millisecond from now
+  # leaves the first attempt in the one before it.
   defp db_now_ms do
     %{rows: [[now]]} =
-      KilnCMS.Repo.query!("SELECT (extract(epoch FROM clock_timestamp()) * 1000)::bigint")
+      KilnCMS.Repo.query!("SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint")
 
     now
   end

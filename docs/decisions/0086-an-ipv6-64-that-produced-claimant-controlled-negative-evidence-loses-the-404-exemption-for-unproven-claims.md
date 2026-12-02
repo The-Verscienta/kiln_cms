@@ -25,7 +25,7 @@
   for the claims a published list decides.
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md),
   under Security
-  ([long form](../changelog/unreleased.md#scanner-guard-ipv6-rotation)).
+  ([long form](../changelog/v1.14.0.md#scanner-guard-ipv6-rotation)).
 
 ## The problem
 

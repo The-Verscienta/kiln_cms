@@ -2334,6 +2334,21 @@ defmodule KilnCMSWeb.BackupLiveTest do
       assert has_element?(lv, "#offsite-sidecars-help", "in parts won't restore")
     end
 
+    test "says that restore isn't here, and how to check and restore a backup", %{conn: conn} do
+      lv = mount_admin(conn)
+      note = lv |> element(~s|[data-role="restore-note"]|) |> render()
+
+      assert note =~ "can&#39;t restore a backup from here"
+      assert note =~ "bin/backup preflight"
+      assert note =~ "designed not to change anything"
+      assert note =~ "scripts/restore.sh"
+      assert note =~ "docs/backups.md"
+      assert note =~ "SECRET_KEY_BASE"
+      # Nothing on the page starts either one.
+      refute note =~ "phx-"
+      refute note =~ "<button"
+    end
+
     test "manual, cron, console and schedule read as labels; anything else as recorded", %{
       conn: conn,
       dir: dir

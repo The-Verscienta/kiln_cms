@@ -148,6 +148,14 @@ To read it:
    `GET /editor/instance-security-log/export.csv`, with the same columns, rate
    limit and row cap as a site's.
 
+**While the console shares an origin.** With `KILN_CONSOLE_HOST` unset and
+more than one organization (or while a server can't tell how many there are),
+every site's injected head and footer HTML runs on the console's origin, so
+the page shows no events and no filters, only a note saying so, and the CSV
+answers `403` `console_shares_origin`. Set `KILN_CONSOLE_HOST` to read it
+again ([code-injection.md](code-injection.md),
+[backups.md](backups.md#while-the-console-shares-an-origin)).
+
 If you are not a platform admin, the page sends you to the access-denied page
 and the CSV answers `403`. If your grant expires while the page is open, the
 next filter or **Load more** shows "Only platform administrators can view the
@@ -173,7 +181,13 @@ role granted, raised or removed (`role_granted`, `role_revoked` and
 platform admin was viewing), and `api_key_reuse_detected` and
 `api_key_rate_limited` for a key whose owner has no single site (the default
 site's). See "Which site's log" below.
-No instance event raises a [security alert](security-alerts.md).
+
+Only one instance event raises a [security alert](security-alerts.md):
+`backup_destination_host_key_mismatch`, as the platform alert
+`backup_host_key_changed`. A platform notice is not an alert: the platform
+notices sent for `platform_alerts_changed` (when it turns a kind off) and
+`all_sessions_revoked_everywhere` are written by the act itself, beside its
+event ([Platform notices](security-alerts.md#platform-notices)).
 
 ## What is recorded
 
@@ -247,7 +261,9 @@ a type may carry only the keys below; anything else is dropped.
 `second_factor` or `other`. `reason` is `invalid_credentials`,
 `invalid_code`, `challenge_failed` (the human-verification provider refused
 the token), `challenge_unavailable` (the provider could not be reached and
-the attempt was refused anyway) or `breached_password` (the right password,
+the attempt was refused anyway, or [the server could not run the
+check](human-verification.md#when-this-server-cannot-run-the-check)) or
+`breached_password` (the right password,
 refused at sign-in because it is in a known breach, #2407). A sign-in that was merely asked for a check,
 with no token, records nothing: it is not a failed attempt. `scope` is `account`, `address`, `second_factor` or
 `settings`. `change` is `created`, `updated` or `removed`; `provider` is
@@ -602,13 +618,17 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 KilnCMS.CMS.OrgSettings`, so a new settings resource cannot forget it:
 `CMS.FeedSettings`, `FormSpamSettings`, `SiteAiProvider`, `SiteBotBudgets`, `SiteBranding`,
 `SiteCodeInjection`, `SiteCompliance`, `SiteEditorialSettings`,
-`SiteEmbedSettings`, `SiteLinkCheck`, `SiteLocaleSettings`, `SiteMailRelay`,
+`SiteEmbedSettings`, `SiteFormRedirects`, `SiteLinkCheck`, `SiteLocaleSettings`, `SiteMailRelay`,
 `SiteMeilisearch`, `SitePasswordPolicy`, `SiteRegistration`, `SiteSafetyFields`, `SiteSecurityAlerts`, `SiteSecurityLog`,
 `SiteSecurityTxt`, `SiteSessionPolicy`, `SiteStorage`, `SiteVapidKey` and
 `Federation.SiteFederation`. (`SiteSsoProvider` is the exception that records
 `sso_config_changed` instead, `SiteAdminAllowlist` the one that records
 `admin_allowlist_changed`, and `SiteSecondFactorPolicy` the one that records
 `second_factor_policy_changed`.)
+
+For `SiteFormRedirects` (#2264), the event records only that the
+`site_form_redirects` setting changed, not its list or the old value.
+Changing a form's own `redirect_url` is not an event.
 
 Only a person's write is an event. `RecordOrgSetting` skips a write with no
 user as its actor (the VAPID key generated on first use, a federation sync, a

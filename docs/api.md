@@ -243,7 +243,7 @@ With it on, three more answers are possible:
 |---|---|---|---|
 | `401` | `challenge_required` | This sign-in needs a check and the request had no `challenge_token`. The password was not checked. | Draw the widget from `meta`, then repeat the request with the token. |
 | `401` | `challenge_failed` | The provider refused the token: wrong, expired, already used, or solved on a host this deployment does not serve. | Draw a fresh widget; a token is good for one request. |
-| `503` | `challenge_unavailable` | The provider could not be reached and this caller's IP address is past the point where Kiln lets sign-ins through without a check. Carries `retry-after: 30`. | Retry later. |
+| `503` | `challenge_unavailable` | Either the provider is down and this caller's IP address is past the point where Kiln lets sign-ins through without a check, or the server could not run the check, whatever the address has done ([When this server cannot run the check](human-verification.md#when-this-server-cannot-run-the-check)). The password was not checked. Carries `retry-after: 30`. | Retry later. |
 
 The two `401`s carry what a client needs to draw the widget in the error's
 `meta`:
@@ -1382,6 +1382,12 @@ never public is never named, not even by id. `affected` (on the webhook, the
 documents that re-fire with this one) is always empty here, because that list
 is not filtered by audience.
 
+This check fails closed. When Kiln cannot read or record whether a document
+was public as it sends the event (a database connection lost mid-publish,
+say), the event is left out of every stream, and the server logs
+`Feed event <id> hidden from streams: <reason>`. The console's own live views
+on that node still get it (#2938).
+
 **Ids and resume.** Every `id:` is a signed `/api/sync` delta cursor, scoped
 to the site, the stream's `type` and the `json` surface, starting 10 seconds
 (the sync API's commit lag) before the event. So the id a client holds
@@ -2188,9 +2194,63 @@ with nothing dropped, and any answer from an older server, has no such key.
 A submission the honeypot caught answers with the `discarded` a real one
 would have.
 
+### Where to send the visitor next
+
+A form can have a redirect (#2264;
+[Send visitors to another page after they submit](forms.md#send-visitors-to-another-page-after-they-submit)).
+A successful JSON answer then includes `redirect_url`:
+
+```json
+{"ok": true, "message": "Merci!", "redirect_url": "/thanks?x=1"}
+```
+
+`redirect_url` is a path or a full address, with exactly the text Kiln
+checked. **It's optional.** The answer includes it only if the form has a
+redirect and it passed Kiln's checks after the submission. Otherwise the key
+is missing. Older servers and refused submissions never send it, and neither
+does `GET /api/forms/:slug`. A submission caught by the honeypot gets it the
+same way as a real one.
+
+Kiln doesn't send a redirect response here, and neither client library
+follows `redirect_url`. **Your app decides what to do with it:**
+
+- **A path belongs to the site showing the form**, which may not be Kiln's.
+  Use it only as a path on your own site. It must start with one `/`, and
+  still be on your site's origin after it's resolved.
+- **Check a full address before following it.** Its origin must match one on
+  **your app's own list**. Kiln's list is for Kiln's pages, and your app
+  can't read it.
+
+For example, in a browser, with your app's own list as `allowedOrigins`:
+
+```js
+function nextPage(redirectUrl, allowedOrigins) {
+  if (typeof redirectUrl !== "string") return null;
+  const isPath = redirectUrl.startsWith("/");
+  let url;
+  try {
+    url = isPath ? new URL(redirectUrl, location.origin) : new URL(redirectUrl);
+  } catch {
+    return null;
+  }
+  const allowed = isPath
+    ? !redirectUrl.startsWith("//") && url.origin === location.origin
+    : allowedOrigins.includes(url.origin);
+  return allowed ? url.href : null;
+}
+```
+
+If it returns `null`, show the success message.
+
+### Submissions from the iframe
+
 Submissions post to the normal `POST /forms/:slug` endpoint and render the
 form's success message inside the iframe. No CORS is involved: the iframe is
-served *from* the CMS origin, so its form post is same-origin.
+served *from* the CMS origin, so its form post is same-origin. A form with a
+redirect never moves the iframe or its parent page by itself. The iframe adds
+a **Continue** link that opens in the top window, and shows the address as
+text because a sandboxed frame can block the link. For a path, both use the
+site's main address, or are left out if Kiln can't work it out.
 
 The iframe document is for framing. To link to a form instead, use its own
 page, **`GET /forms/:slug`** (#2138): the same form inside the site's layout,
@@ -2274,7 +2334,7 @@ For a form that asks, the answer gains `challenge`:
 | Status | Body | Meaning |
 |---|---|---|
 | `200` | `{"ok": true, "message": "…", "challenge": "verified"}` | Passed; acted on as usual. |
-| `200` | `{"ok": true, "message": "…", "challenge": "held"}` | Stored for review in Spam, and not acted on: no token, a token solved on a host this deployment does not serve, or the provider could not be asked. |
+| `200` | `{"ok": true, "message": "…", "challenge": "held"}` | Stored for review in Spam, and not acted on: no token, a token solved on a host this deployment does not serve, the provider could not be asked, or the server could not run the check. |
 | `422` | `{"ok": false, "errors": {"_kiln_challenge": "did not pass the human-verification check"}, "challenge": "failed"}` | The provider refused the token (wrong, expired, already used, malformed, another action). Nothing stored. Draw a fresh widget and send again. With reCAPTCHA, a `422` on every submission usually means the operator's secret key is wrong. |
 
 Field errors come first and do not spend the token: a `422` without

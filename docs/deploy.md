@@ -218,7 +218,8 @@ The image's `CMD` is:
    (below).
 
 The image also ships **`bin/backup`**, which boot doesn't run: it lists,
-starts, verifies and reports on backups from a shell in the running container
+starts, verifies and reports on backups, and checks one before a manual
+restore (`bin/backup preflight`), from a shell in the running container
 (`docker compose -f docker-compose.prod.yml --env-file .env.prod exec app bin/backup list`).
 See [Backups from the command line](backup-cli.md).
 
@@ -465,13 +466,21 @@ are worth repeating here:
 
 - **`SECRET_KEY_BASE` is part of the backup.** A database restored under a
   different key boots and serves, but every database-stored key
-  (`KilnCMS.Keys.Vault` — the DKIM private key among them) is unrecoverable,
-  and every session and token is invalidated.
-- **The client tools must match the server's major version.** The image ships
-  `postgresql-client-18`; the in-app Backups page (`/editor/backups`) uses the
-  same tools and the same variables (`BACKUP_DIR`, `MEDIA_DIR`, …) as the cron
-  script — two front doors to one backup directory. Bump the client pin in the
-  Dockerfile alongside any Postgres major upgrade.
+  (`KilnCMS.Keys.Vault` — the DKIM private key among them) is unrecoverable.
+  A new value stops browser session cookies from decrypting, but the sign-in
+  tokens and API keys stored in the database are signed or hashed
+  independently of it and are not ended, so don't use it to secure a restored
+  database: `restore.sh db` ends the access stored in it, and the restored accounts need a review before you
+  reopen (see *Restore runbook* in [backups.md](backups.md)).
+- **The client tools must be at least the server's major version.** `pg_dump`
+  refuses a server newer than itself but dumps any older one. The image ships
+  `postgresql-client-18`, so it dumps every server up to Postgres 18; the
+  in-app Backups page (`/editor/backups`) uses the same tools and the same
+  variables (`BACKUP_DIR`, `MEDIA_DIR`, …) as the cron script — two front
+  doors to one backup directory. Bump the client pin in the Dockerfile before
+  moving to a newer Postgres major: since the
+  [backup before migrations](#the-backup-before-migrations), a client older
+  than the server stops the boot, not only the Backup button.
 
 In the reference compose stack both doors open on **one host directory**:
 Postgres is published on the host loopback (`127.0.0.1:5432`) so the cron in
@@ -609,7 +618,12 @@ is in [ADR 0039](decisions/0039-a-backup-steps-node-is-judged-by-a-heartbeat-on-
 The auth budgets need nothing from the cluster at all. The sign-in, second
 factor, reset-mail and credential-form budgets count in Postgres
 (`throttle_counters`, #1619), so they hold across nodes whether or not the
-nodes are connected. The flood ceilings (`:api`, `:delivery`, …) stay per node
+nodes are connected. Each row is keyed by an HMAC under a key derived from
+`SECRET_KEY_BASE` (#3501), so that holds only between nodes that key them
+the same way: nodes on two secrets during a rotation, or on v1.13 and a
+later release during a rolling deploy, count each client on separate rows
+([What zero-downtime does and does not cover](releasing.md#what-zero-downtime-does-and-does-not-cover)).
+The flood ceilings (`:api`, `:delivery`, …) stay per node
 by design, so an N-node cluster admits N times each of those.
 
 ## The reference `docker-compose.prod.yml`
@@ -840,6 +854,16 @@ sections are where a release says if it needs more (a new required variable, a
 reindex, a backfill). Downstream projects that pin Kiln as a submodule move
 the pin with `mix kiln.update`, which prints those sections before it does —
 [`releasing.md`](releasing.md#updating-a-project-to-a-release).
+
+**Copies of the scripts kept on a host.** A new image doesn't update a
+copy of `scripts/backup.sh` or `scripts/restore.sh` kept on a host for cron
+or for restores. Replace each with the release's copy when you upgrade. A
+current `restore.sh` run with no arguments prints a usage line that names
+`end-access`; it ends the stored access in the database it restores, and its
+success is
+exit 0 plus the line
+`KILN_RESTORE_ACCESS_STATUS=ended-and-checked`
+([restore runbook](backups.md#exit-codes-and-the-status-line)).
 
 **Your own Oban `queues:` list.** A deployment that builds Oban's `queues:`
 itself rather than keeping `config/config.exs`'s must add each queue a

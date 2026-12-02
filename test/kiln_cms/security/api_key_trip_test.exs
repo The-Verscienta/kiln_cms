@@ -229,6 +229,7 @@ defmodule KilnCMS.Security.ApiKeyTripTest do
       |> Enum.filter(&String.starts_with?(&1.event, "security."))
 
   describe "a verified key over the :api limit" do
+    @tag :console_host_declared
     test "on JSON:API: one event in the owner's one site, to the platform admins only", ctx do
       site = org("trip-owner")
       spoofed = org("trip-spoofed")
@@ -275,6 +276,7 @@ defmodule KilnCMS.Security.ApiKeyTripTest do
       assert deliveries() == []
     end
 
+    @tag :console_host_declared
     test "an owner with no site, or several, is recorded in the default org", ctx do
       for owner <- [
             user(:editor),

@@ -64,7 +64,23 @@ defmodule KilnCMS.Accounts.AccountLock do
   transition used to take its membership row first and the account in the
   recompute after it, and deadlocked with an erasure cancelling that row.
 
-  Both functions must run inside a transaction (they raise otherwise): a row
+  The invitation row is the exception to "the users row first": the accept
+  paths lock the invitation and then the account (`FOR KEY SHARE` through
+  `Changes.LockAccount`, or `FOR NO KEY UPDATE` for an unconfirmed account's
+  takeover), while `OrgMembership` `:update` takes the account `FOR KEY SHARE`
+  and then the invitation (`Changes.RetirePendingInvitation`). That is safe
+  only because `FOR KEY SHARE` conflicts with neither the other's
+  `FOR KEY SHARE` nor `FOR NO KEY UPDATE`.
+
+  `OrgMembership` `:destroy` (`Changes.RevokeLegacyTier`) therefore takes the
+  account after the invitation, with `no_key_update/1`, and before the
+  membership row it deletes: invitation, users row, membership row, the
+  accept paths' order. The lock also keeps two removals of one account apart,
+  which deciding "was this the last row?" needs. Taken before the invitation
+  it would deadlock with the takeover, which holds the invitation and then
+  wants the account `FOR NO KEY UPDATE`.
+
+  Every function here must run inside a transaction (they raise otherwise): a row
   lock taken outside one ends with its statement and protects nothing.
   """
 
@@ -95,6 +111,15 @@ defmodule KilnCMS.Accounts.AccountLock do
   """
   @spec exclusive(Ash.UUID.t()) :: {:ok, state()} | {:error, :not_found}
   def exclusive(user_id), do: lock(user_id, :update)
+
+  @doc """
+  Take the user row `FOR NO KEY UPDATE` for the rest of the transaction, and
+  return its state as it stands once the lock is held. The lock an UPDATE of
+  the row takes anyway, taken early: it waits for an erasure (`exclusive/1`)
+  and for another update of the row, never for `share/1`.
+  """
+  @spec no_key_update(Ash.UUID.t()) :: {:ok, state()} | {:error, :not_found}
+  def no_key_update(user_id), do: lock(user_id, :no_key_update_state)
 
   @typedoc "The account's credentials as read under the lock."
   #
@@ -143,6 +168,10 @@ defmodule KilnCMS.Accounts.AccountLock do
 
   defp locked(user_id, :key_share), do: from(_u in row(user_id), lock: "FOR KEY SHARE")
   defp locked(user_id, :update), do: from(_u in row(user_id), lock: "FOR UPDATE")
+
+  defp locked(user_id, :no_key_update_state),
+    do: from(_u in row(user_id), lock: "FOR NO KEY UPDATE")
+
   defp locked(user_id, :share), do: from(_u in credentials_row(user_id), lock: "FOR SHARE")
 
   defp locked(user_id, :no_key_update),

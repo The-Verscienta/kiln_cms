@@ -72,11 +72,11 @@ The editor surface is split across two `ash_authentication_live_session`s in
 - `:editor_routes` (`live_editor_required`) — needs the `editor` or `admin` tier.
 - `:admin_routes` (`live_admin_required`) — needs `admin`.
 
-Nineteen pages sit behind `:admin_routes`: Trash, Team, Webhooks, Forms,
-Funnels, Automation, Governance, Content types, Fields, Branding, Code
-injection, Redirects, Slugs, Backups, Mail, Newsletter, Billing, API keys and
-System. For a tester on the `editor` tier the sidebar's configuration sections
-collapse to a single **Your settings** link under **Account** — the nav is built
+The configuration pages sit behind `:admin_routes`, among them Trash, Team,
+Webhooks, Forms, Funnels, Automation, Governance, Content types, Fields,
+Branding, Code injection, Redirects, Slugs, Backups, Mail, Newsletter,
+Billing, API keys, System, Blocked addresses and Bot budgets. For a tester
+on the `editor` tier the sidebar's configuration sections collapse to a single **Your settings** link under **Account** — the nav is built
 from `KilnCMS.Accounts.Scoping.effective_tier/2` in `KilnCMSWeb.ConsoleNav` — so those
 pages read as *missing*. Typing the URL directly is clearer: it lands on a
 `403` `/access-denied` page that says which role the page needs and which role
@@ -139,7 +139,7 @@ Paths verified against `lib/kiln_cms_web/router.ex`. Note `/media`, which is
 | Trash | `/editor/trash` | **admin** | recover deleted content |
 | Team | `/editor/team` | **admin** | add users, set roles |
 | Webhooks | `/editor/webhooks` | **admin** | register outbound webhooks, inspect deliveries |
-| Forms | `/editor/forms` | **admin** | build a form, read submissions |
+| Forms | `/editor/forms` | **admin** | build a form, show a field based on an earlier answer, send visitors to a page after they submit, read submissions |
 | Content types / Fields | `/editor/types`, `/editor/fields` | **admin** | define a type and custom fields at runtime |
 | Automation | `/editor/automation` | **admin** | no-code "when X, do Y" rules |
 | Governance | `/editor/governance` | **admin** | audit trail, consent, point-in-time history |

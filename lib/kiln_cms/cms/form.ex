@@ -39,6 +39,7 @@ defmodule KilnCMS.CMS.Form do
       :description,
       :active,
       :success_message,
+      :redirect_url,
       :notify_email,
       :submit_label,
       :autoresponder_enabled,
@@ -96,6 +97,10 @@ defmodule KilnCMS.CMS.Form do
   changes do
     # Embedded on arbitrary published pages via the :form block — bust wide.
     change KilnCMS.CMS.Changes.BustFormCache, on: [:create, :update, :destroy]
+
+    # A changed `redirect_url` (#2264) is decided here, once the save is
+    # authorized: it reads the site's list as the system.
+    change KilnCMS.CMS.Changes.NormalizeFormRedirect
   end
 
   validations do
@@ -125,6 +130,9 @@ defmodule KilnCMS.CMS.Form do
     # Human verification (#2249) can only be switched on while a form can ask
     # for it; a form already on keeps saving after the operator turns it off.
     validate KilnCMS.CMS.Validations.ChallengeAvailable
+
+    # What a redirect can never be (#2264), from its text alone.
+    validate KilnCMS.CMS.Validations.FormRedirect
   end
 
   # Multi-tenancy (epic #336): a form belongs to one site, so its slug is unique
@@ -172,6 +180,15 @@ defmodule KilnCMS.CMS.Form do
     attribute :success_message, :string,
       public?: true,
       constraints: [max_length: KilnCMS.Limits.paragraph()]
+
+    # Where a visitor goes after a successful submission (#2264): a path on
+    # this site, or an address on a site its admins listed
+    # (`KilnCMS.CMS.SiteFormRedirects`). `nil` shows `success_message` alone.
+    # Never trusted as stored: `KilnCMS.Forms.Redirect` checks it on save and
+    # again before every redirect.
+    attribute :redirect_url, :string,
+      public?: true,
+      constraints: [max_length: KilnCMS.Limits.url()]
 
     # When set, each submission is mailed here (via the :mail queue).
     attribute :notify_email, :string,

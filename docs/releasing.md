@@ -1523,6 +1523,26 @@ for an operator's unless its status file recorded it. A marker that such a
 build made is still judged by its inode, device and contents after you roll
 forward.
 
+### Rolling back past form redirects
+
+From the release after v1.13.0 (#2264), a form can redirect visitors after
+they submit it. The `add_form_redirects` migration only adds
+`forms.redirect_url` and the `site_form_redirects` table.
+
+- **During a rolling deploy**, v1.13.0 nodes ignore redirects and show the
+  success message. Update every node before setting a redirect.
+- **After rolling back the app**, v1.13.0 still shows success messages. It
+  keeps the column and the list, so after you upgrade again, Kiln checks the
+  saved redirects before using them. Don't rely on visitors reaching a
+  redirect page while v1.13.0 is running.
+- **Don't roll back the migration if you want to keep these settings.** Its
+  `down` deletes every saved redirect and every site's list.
+- **Neither kind of rollback reopens an inactive form.**
+
+We didn't test the two releases running together. On a database with this
+migration, v1.13.0's 530 form and org-settings tests passed. See the
+[forms guide](forms.md#before-you-upgrade-or-roll-back-form-redirects).
+
 ### Rolling back past platform notices
 
 From the release after v1.13.0 (#2811, #3487), turning off a platform alert
@@ -1607,6 +1627,26 @@ draining in either direction.
   release without the account check, and a withheld one is canceled as
   above. Nothing else changes.
 
+### Rolling back after a database restore
+
+No schema change; a normal rollback needs nothing beyond the usual. After
+any restore from a backup, snapshot or point-in-time recovery, after a
+failover that may have lost recent writes, or if token rows may have been
+deleted or lost, do this before the first earlier node starts:
+
+1. Set a new, non-blank `TOKEN_SIGNING_SECRET` on every node at once, and
+   keep `SECRET_KEY_BASE` as it is
+   ([secrets-rotation.md](secrets-rotation.md)). This signs everyone out.
+   If you don't know the database's history, do it anyway.
+2. Keep the new value for at least the longest token lifetime your site
+   uses (30 days for remember-me cookies by default).
+3. Wait five minutes after the last node of this release stops before an
+   earlier one serves sign-ins.
+
+Keep using this release's `scripts/restore.sh` for restores, whichever
+release the app runs. For a restore made with another copy, stop every node
+and run `restore.sh end-access` on that database before reopening.
+
 ### What zero-downtime does and does not cover
 
 The policy makes the **schema** safe for two releases at once. Kiln's boot
@@ -1660,10 +1700,29 @@ It does **not** cover:
   last new node stops: platform notices need draining before a rollback to
   v1.13.0
   ([Rolling back past platform notices](#rolling-back-past-platform-notices)).
+- **Rate-limit budgets that change their keys.** From the release after
+  v1.13.0 (#3501), every `throttle_counters` row is keyed by an HMAC under
+  a key derived from `SECRET_KEY_BASE` instead of a plain SHA-256. While
+  nodes on v1.13 and on the new release run side by side, each counts the
+  same client, account or site on its own row, so every budget there (the
+  sign-in and second-factor budgets, the mail and alert windows, the
+  credential rate limits, the challenge gate, the scanner guard) can admit
+  up to twice its limit for each window the mixed period covers, and the
+  failed-sign-in alert tally can fire late or not at all for one window.
+  Nothing needs doing, and the old rows lapse on their own: the extra budget
+  ends one window of the longest budget (6 hours) after the last old node
+  stops. Rolling back splits them the same way once more. Rotating
+  `SECRET_KEY_BASE` across nodes one at a time does the same
+  ([Secrets rotation](secrets-rotation.md#secret_key_base)).
 - **Single-instance deployments.** One container on one host (the Compose
   reference deployment, or a platform with a disk attached) has no second
   node to serve while the new one boots, so it drops traffic for the length
-  of the boot however compatible the migration is.
+  of the boot however compatible the migration is. That boot includes the
+  [database backup](deploy.md#the-backup-before-migrations) taken when a
+  migration is pending, so the gap grows with the database. On one node
+  nothing splits: stopping the old release and starting the new one starts
+  every rate-limit budget, failed-sign-in tally and sign-in pause again
+  once, at the restart.
 
 ## Build stamping
 

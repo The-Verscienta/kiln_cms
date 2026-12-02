@@ -168,6 +168,7 @@ defmodule KilnCMS.Security.AdministrationEventsTest do
   end
 
   describe "role_granted / role_revoked on a membership" do
+    @tag :console_host_declared
     test "a created membership is a grant, in the membership's own org" do
       other = org("adm-other")
       admin = user(:admin)
@@ -235,10 +236,23 @@ defmodule KilnCMS.Security.AdministrationEventsTest do
 
       assert :ok = Accounts.remove_org_membership(membership, actor: admin, context: ctx())
 
-      assert [event] = events(nil, :role_revoked)
+      # The account's last row, so its standing editor role is lowered with it
+      # (`Changes.RevokeLegacyTier`): one site event, one platform event.
+      assert [event, demoted] =
+               nil |> events(:role_revoked) |> Enum.sort_by(&(&1.metadata["level"] != "site"))
+
       assert event.metadata == %{"role" => "editor", "level" => "site", "change" => "removed"}
       assert event.target_id == subject.id
       assert_request(event)
+
+      assert demoted.metadata == %{
+               "role" => "editor",
+               "level" => "platform",
+               "change" => "demoted"
+             }
+
+      assert demoted.target_id == subject.id
+      assert_request(demoted)
     end
 
     test "an editor refused the write records nothing" do
@@ -266,6 +280,7 @@ defmodule KilnCMS.Security.AdministrationEventsTest do
   end
 
   describe "member_invited / invitation_revoked (#2135)" do
+    @tag :console_host_declared
     test "an invitation, a resend and a revoke, in the invited site's log, never the address" do
       other = org("adm-invite")
       admin = user(:admin)
@@ -307,6 +322,7 @@ defmodule KilnCMS.Security.AdministrationEventsTest do
       assert events() == []
     end
 
+    @tag :console_host_declared
     test "accepting records the role grant, with no person behind it" do
       admin = user(:admin)
       other = org("adm-accept")
@@ -387,6 +403,7 @@ defmodule KilnCMS.Security.AdministrationEventsTest do
              }
     end
 
+    @tag :console_host_declared
     test "the membership twin records in its own org" do
       other = org("adm-elev")
       admin = user(:admin)
@@ -765,7 +782,11 @@ defmodule KilnCMS.Security.AdministrationEventsTest do
 
       assert :ok = Accounts.remove_org_membership(membership, actor: admin, context: ctx())
 
-      assert [event] = events(nil, :role_revoked)
+      # The platform event beside it is the account's standing role lowered
+      # (`Changes.RevokeLegacyTier`): this was its last row.
+      assert [event] =
+               nil |> events(:role_revoked) |> Enum.filter(&(&1.metadata["level"] == "site"))
+
       assert event.metadata == %{"role" => "admin", "level" => "site", "change" => "removed"}
     end
 
