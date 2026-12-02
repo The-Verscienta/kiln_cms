@@ -210,7 +210,13 @@ What the core does with it:
 
 - **Placement.** Mounted before the content-delivery catch-alls, like
   `public_routes/0`, so a plugin path wins over a content slug of the same
-  name. It cannot sit under `/editor`, `/api`, `/gql` or `/mcp`, or under any
+  name. The first segment of every plug and public route is therefore
+  reserved (#2898): a page slug, the first segment of a path alias, or a
+  dynamic content type's segment equal to it is refused with the
+  reserved-slug error. Records saved before the plugin was installed are
+  not changed, and still shadowed; after installing a plugin, run
+  `mix kiln.reserved_paths` (in a release,
+  `bin/kiln_cms eval 'KilnCMS.Release.reserved_paths()'`) to list them. It cannot sit under `/editor`, `/api`, `/gql` or `/mcp`, or under any
   other first segment a core route already owns. The first segment must be
   static (`/hooks/:id` is fine, `/:thing/x` is not).
 - **No session, no CSRF, no `accepts`.** The caller is a machine. There is no
@@ -483,6 +489,16 @@ What the core does with it:
   `{:unavailable, reason}` only when your service really could not answer:
   that is the one answer that can let a sign-in through, within the core's
   bounds.
+- **Send every request with `:post`.** That is how the core can tell a
+  problem on its own server (no free request slot, a failed lookup, no socket)
+  from your service failing, whichever `:unavailable` reason you return. It
+  doesn't count a request sent any other way. If your check's process exits as
+  `:shutdown`, `{:shutdown, _}`, `:killed` or `:noproc`, the core counts that
+  as a problem on its own server too (`busy`, or
+  `too_many_outbound_requests` if the check waited for a slot). So catch the
+  exits of processes your check calls, and don't link it to one that can stop,
+  or a real outage can be refused as a problem on Kiln's own server. See
+  [When this server cannot run the check](human-verification.md#when-this-server-cannot-run-the-check).
 - **Logs.** If your widget's own markup posts the token under a field
   (`response_field`), the core reads it as a fallback on form submissions
   and scrubs it from Sentry. It cannot add it to Phoenix's request-log

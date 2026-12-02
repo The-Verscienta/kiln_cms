@@ -23,6 +23,7 @@ defmodule KilnCMS.Backups.CLITest do
   @envelope ~w(schema command ok exit_code error)
 
   setup do
+    KilnCMS.Test.RestoreFixtures.keep_env!()
     base = Path.join(System.tmp_dir!(), "kiln_cli_#{System.unique_integer([:positive])}")
     dir = Path.join(base, "backups")
     File.mkdir_p!(Path.join(dir, "db"))
@@ -123,6 +124,14 @@ defmodule KilnCMS.Backups.CLITest do
           ["verify", "2026-bad"],
           ["verify", "20261118-031700", "b"],
           ["verify", "$(id)"],
+          ["preflight"],
+          ["preflight", "2026-bad"],
+          ["preflight", "/var/backups/kiln"],
+          ["preflight", "20261118-031700", "b"],
+          ["preflight", "20261118-031700", "--components", "db,db"],
+          ["preflight", "20261118-031700", "--components", "disk"],
+          ["preflight", "20261118-031700", "--components", ""],
+          ["preflight", "20261118-031700", "--dir", "/tmp"],
           ["run", "--components", "db,db"],
           ["run", "--components", "disk"],
           ["run", "--components", ""],
@@ -175,6 +184,39 @@ defmodule KilnCMS.Backups.CLITest do
 
       assert {:usage, _} = CLI.parse(["--json", "list"])
     end
+
+    test "preflight takes a stamp or an id, and the components to check" do
+      assert {:ok, :preflight,
+              %{target: {:stamp, "20261118-031700"}, components: nil, json: false}} =
+               CLI.parse(["preflight", "20261118-031700"])
+
+      id = Ecto.UUID.generate()
+
+      assert {:ok, :preflight, %{target: {:id, ^id}, components: [:db, :media], json: true}} =
+               CLI.parse(["preflight", id, "--components", "db, media", "--json"])
+    end
+
+    test "run and preflight share the component rules; run's errors haven't changed" do
+      for {text, message} <- [
+            {"", "--components takes a list like db,media"},
+            {"db,", "--components takes a list like db,media"},
+            {"disk", "--components names db and media only"},
+            {"db,db", "--components names each component once"}
+          ] do
+        assert CLI.parse(["run", "--components", text]) == {:usage, "run: " <> message}
+
+        assert CLI.parse(["preflight", "20261118-031700", "--components", text]) ==
+                 {:usage, "preflight: " <> message}
+      end
+    end
+
+    test "what was typed is shown with its control characters escaped" do
+      for argv <- [["preflight", "a\e[31m\nb"], ["preflight", "x", "--a\e[31m\nb"]] do
+        {2, text} = main(argv)
+        refute text =~ "\e"
+        refute text =~ "[31m\nb"
+      end
+    end
   end
 
   describe "mode guards" do
@@ -202,6 +244,26 @@ defmodule KilnCMS.Backups.CLITest do
 
       {2, decoded} = json(["verify", "20261118-031700"], mode: :rpc)
       assert decoded["error"]["code"] == "runs_beside_node"
+    end
+
+    test "under rpc, preflight is refused the same way before it reads anything" do
+      test = self()
+
+      opts = [
+        mode: :rpc,
+        preflight: fn _target, _opts -> send(test, :preflight) end,
+        read_runs: fn _opts -> send(test, :read) end
+      ]
+
+      assert {2, text} = main(["preflight", "20261118-031700"], opts)
+      assert text =~ "preflight runs beside the application"
+
+      {2, decoded} = json(["preflight", "20261118-031700"], opts)
+      assert decoded["error"]["code"] == "runs_beside_node"
+      refute Map.has_key?(decoded, "checks")
+
+      refute_received :preflight
+      refute_received :read
     end
   end
 
@@ -405,6 +467,117 @@ defmodule KilnCMS.Backups.CLITest do
 
     {1, decoded} = json(["run"])
     assert decoded["error"]["code"] == "disabled"
+  end
+
+  describe "preflight" do
+    @stamp "20261118-031700"
+
+    test "a backup with nothing against it exits 0, and the JSON says what that means",
+         %{dir: dir} do
+      run = media!(dir, @stamp)
+
+      {0, text} = main(["preflight", @stamp])
+      assert text =~ "Backup: no blockers found"
+      assert text =~ "In-app restore: not available"
+      assert text =~ KilnCMS.Backups.Restore.Report.exit_meaning()
+
+      {0, decoded} = json(["preflight", run.id])
+
+      keys!(decoded, ~w(checks_finished in_app_restore_available backup runbook in_app
+                        unknown_count set components checks facts exit_meaning))
+
+      assert %{
+               "command" => "preflight",
+               "ok" => true,
+               "error" => nil,
+               "checks_finished" => true,
+               "in_app_restore_available" => false,
+               "backup" => %{"result" => "no_blockers_found"},
+               "in_app" => %{"result" => "blocked"},
+               "components" => ["media"]
+             } = decoded
+
+      assert decoded["unknown_count"] > 0
+      refute Map.has_key?(decoded, "ready")
+
+      keys!(
+        hd(decoded["checks"]),
+        ~w(id section component file result known code detail values count)
+      )
+    end
+
+    test "a blocked backup exits 1, with its blocks in the checks", %{dir: dir} do
+      media!(dir, @stamp)
+      File.write!(Path.join([dir, "media", "kiln-media-#{@stamp}.tar.gz"]), "changed")
+
+      {1, text} = main(["preflight", @stamp])
+      assert text =~ "Backup: blocked"
+      refute text =~ "error:"
+
+      {1, decoded} = json(["preflight", @stamp])
+      assert %{"ok" => false, "error" => nil, "backup" => %{"result" => "blocked"}} = decoded
+
+      assert Enum.any?(
+               decoded["checks"],
+               &(&1["code"] == "checksum_changed" and &1["result"] == "block")
+             )
+    end
+
+    test "without a database it checks the files and exits 1", %{dir: dir} do
+      media!(dir, @stamp)
+      {1, decoded} = json(["preflight", @stamp], database: :unavailable)
+
+      assert %{"ok" => false, "checks_finished" => false, "error" => nil} = decoded
+      assert Enum.any?(decoded["checks"], &(&1["code"] == "checksum_matches"))
+
+      assert %{"known" => false, "value" => nil, "code" => "unreachable"} =
+               decoded["facts"]["database"]["server"]
+    end
+
+    test "asking for a component it doesn't have exits 1", %{dir: dir} do
+      media!(dir, @stamp)
+      {1, decoded} = json(["preflight", @stamp, "--components", "db,media"])
+      assert Enum.any?(decoded["checks"], &(&1["code"] == "component_missing"))
+      assert {0, _} = main(["preflight", @stamp, "--components", "media"])
+    end
+
+    test "each way it can't run has a code, a message and exit 1" do
+      assert {1, %{"error" => %{"code" => "not_found"}}} = json(["preflight", @stamp])
+
+      for code <- [
+            :not_found,
+            :not_found_here,
+            :id_needs_database,
+            :read_refused,
+            :crash_files_on,
+            :deadline,
+            :internal
+          ] do
+        opts = [preflight: fn {:stamp, @stamp}, _opts -> {:error, code} end]
+        {1, decoded} = json(["preflight", @stamp], opts)
+        assert decoded["error"]["code"] == Atom.to_string(code)
+        assert byte_size(decoded["error"]["message"]) > 10
+
+        {1, text} = main(["preflight", @stamp], opts)
+        assert text =~ "error: " <> decoded["error"]["message"]
+      end
+    end
+
+    test "the help says what it checks and what exit 0 means, in both forms" do
+      for {mode, name} <- [{:eval, "bin/backup preflight"}, {:mix, "mix kiln.backup.preflight"}] do
+        {0, help} = main(["help"], mode: mode)
+        assert help =~ name <> " <stamp|id> [--components db,media] [--json]"
+        assert help =~ "restores nothing"
+        one_line = String.replace(help, ~r/\s+/, " ")
+        assert one_line =~ KilnCMS.Backups.Restore.Report.exit_meaning()
+      end
+    end
+
+    test "runs under eval and mix" do
+      for mode <- [:eval, :mix] do
+        assert {1, _} = main(["preflight", @stamp], mode: mode)
+      end
+    end
   end
 
   describe "verify" do

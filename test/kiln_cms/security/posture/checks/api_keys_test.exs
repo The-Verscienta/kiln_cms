@@ -66,6 +66,7 @@ defmodule KilnCMS.Security.Posture.Checks.ApiKeysTest do
     assert result.facts.admin_read_write == 1
   end
 
+  @tag :console_host_declared
   test "a site admin's read-write key fails: an admin tier anywhere counts", %{operator: operator} do
     owner = user(:viewer) |> member!(org("pfkeys"), :admin)
     mint!(owner, operator, %{access: :read_write})
@@ -73,6 +74,7 @@ defmodule KilnCMS.Security.Posture.Checks.ApiKeysTest do
     assert %{status: :fail} = run()
   end
 
+  @tag :console_host_declared
   test "a pending admin membership does not make the owner an admin", %{operator: operator} do
     owner = user(:viewer) |> member!(org("pfkeys"), :admin, status: :pending)
     mint!(owner, operator, %{access: :read_write})

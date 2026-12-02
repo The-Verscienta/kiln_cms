@@ -59,53 +59,12 @@ else.
 
 ### Upgrade notes
 
-- **Run `mix kiln.reserved_paths` (in a release, `bin/kiln_cms eval 'KilnCMS.Release.reserved_paths()'`) to list pages slugged `developers`, `ready`, `setup`, `sign-in`, `sign-out`, `actor`, `ap`, `mcp` or `password-reset`, and path aliases under them: their built-in routes already served those URLs instead (#2898). Give each a new slug or alias.** No migration; read-only.
-  ([long form](docs/changelog/unreleased.md#reserved-route-slugs-upgrade))
-- **Collaborative editing: a collab token minted before this release names no session, and is still accepted with its old per-account behavior for this release only, at most 24 hours after the last old node stops (#2490).**
-  Nothing to do; the next release refuses such tokens. No migration; rolling the pin back is safe.
-  ([#3460](https://github.com/The-Verscienta/kiln_cms/pull/3460) · [long form](docs/changelog/unreleased.md#session-bound-sockets-upgrade))
-- **Forms: add a field condition only once every node runs this release, and before rolling back untick Required on conditional fields that not every visitor should be asked (#2262).**
-  An older node ignores conditions, so it shows every field and refuses a submission that left a required hidden field blank. Expand-only migration.
-  ([#3480](https://github.com/The-Verscienta/kiln_cms/pull/3480) · [long form](docs/changelog/unreleased.md#form-field-conditions-upgrade))
-- **Security alerts: before rolling back past this release, run `bin/kiln_cms rpc 'KilnCMS.Release.drain_platform_notices()'` on a node still on it, and again just before the last such node stops; v1.13.0 cannot load a pending platform notice, so it fails ten logged attempts, re-queued for a day, and never sends it (#2811, #3496, #3509).**
-  It exits 1 when a notice could not be delivered; for those, the SQL in the long form stops v1.13.0's retries. No migration.
-  ([long form](docs/changelog/unreleased.md#platform-notice-rollback))
-- **Backups: every platform admin is now emailed about failed and partly off-site backups by default, cron's included once History imports them (within 48 hours of finishing, up to one import interval late); each can choose Every run or Off under Your settings (#2229).**
-  Before rolling back, drain the `mail` queue of `KilnCMS.Backups.Report*` jobs. Expand-only migration.
-  ([#3497](https://github.com/The-Verscienta/kiln_cms/pull/3497) · [long form](docs/changelog/unreleased.md#backup-reports-upgrade))
-- **Scanner guard: automatic block rules created before the upgrade, or by an old node during a rolling deploy, keep raising `blocked_ip` until they expire (60 minutes by default, at most 7 days); remove one on `/editor/ip-blocks` to stop it sooner (#2810).**
-  Additive migration, `ip_block_rules.source`, not backfilled. Rolling the pin back is safe.
-  ([long form](docs/changelog/unreleased.md#scanner-guard-rule-source-upgrade))
-- **Crawler telemetry: DuckDuckBot claims outside DuckDuckGo's list now report `reason="not_listed"` on `kiln_cms_delivery_unverified_crawler_count` instead of `reason="failed"`; update dashboards and alerts that read `{engine="duckduckgo",reason="failed"}` (#2852).**
-  Additive migration (`crawler_sightings`) with an hourly prune job; rolling the pin back is safe.
-  ([long form](docs/changelog/unreleased.md#crawler-claim-evidence-upgrade))
-- **Sign-in and rate-limit budgets: during a rolling deploy old and new nodes count each client on separate rows, so a budget can admit up to twice its limit for the windows the mixed period covers; a single-node restart instead resets every active budget and sign-in pause once (#3501).**
-  No migration, nothing to do; rolling the pin back splits the same way once.
-  ([long form](docs/changelog/unreleased.md#client-key-hmac-upgrade))
-- **The first boot of this release, and every later boot with a migration pending, dumps the database into `BACKUP_DIR` before migrating; boot takes longer with database size, and the backup is lost at the next restart where `BACKUP_DIR` is on the container's disk, as on Fly and Render (#2228).**
-  Mount a volume at `BACKUP_DIR` or set `BACKUP_BEFORE_MIGRATE=false`; with `BACKUP_DATABASE_URL`, the image needs `psql`, and a replica needs `GRANT pg_monitor`. No migration; rolling the pin back is safe.
-  ([#3528](https://github.com/The-Verscienta/kiln_cms/pull/3528) · [long form](docs/changelog/unreleased.md#pre-migrate-backup-upgrade))
-- **Pre-migrate backups: a boot relies only on its own `.keep` or yours, deletes only its own untouched one, and never replaces a backup it picked with a new dump; a marker it can't make or read back stops the boot (#2228).**
-  If the log warns a backup can't be pinned, run the command it prints to keep it. Nothing uses the new holds yet. Expand-only migration; rolling the pin back is safe.
-  ([#3543](https://github.com/The-Verscienta/kiln_cms/pull/3543) · [long form](docs/changelog/unreleased.md#backup-keep-owners-upgrade))
-- **Forms: add a Time or Date and time field only once every node runs this release; a node on the previous one leaves such a field off the form and drops its value, even when it is required, and so does a rollback.**
+- **Forms: add a Time or Date and time field only once every node runs 1.14.1; a node on 1.14.0 leaves such a field off the form and drops its value, even when it is required, and so does a rollback.**
   Switch those forms off before rolling back. No migration; the fields are kept.
   ([#3544](https://github.com/The-Verscienta/kiln_cms/pull/3544) · [long form](docs/changelog/unreleased.md#form-time-fields-upgrade))
-- **Forms: set date and time limits only once every node runs this release; a node on an earlier one ignores them and accepts any real date or time, and so does a rollback.**
+- **Forms: set date and time limits only once every node runs 1.14.1; a node on 1.14.0 or earlier ignores them and accepts any real date or time, and so does a rollback.**
   Expand-only migration. The settings are kept, and apply again after you upgrade.
   ([#3548](https://github.com/The-Verscienta/kiln_cms/pull/3548) · [long form](docs/changelog/unreleased.md#form-date-limits-upgrade))
-
-### Breaking
-
-- **Breached passwords: an account that administers several sites is held to the strictest policy among them whenever its password is set, on any site's host, so a site's Off no longer stops the lookup (or a Block refusal) for someone who also administers a site that checks (#2408).**
-  A platform admin answers to every site, the operator default standing in for a site with no saved policy. No migration.
-  ([#3434](https://github.com/The-Verscienta/kiln_cms/pull/3434) · [long form](docs/changelog/unreleased.md#breached-password-strictest-admin-sites))
-- **The visual-editing bridge socket `/ws/bridge` refuses an `api_key` that does not authenticate instead of connecting it as anonymous (#2870): a dead `kiln_` key always, any other value unless `KILN_API_REJECT_INVALID_BEARER=false`.**
-  A page whose `data-kiln-api-key` is revoked or expired loses live push even on published documents; `bridge.js` logs one console warning when it gives up. No migration.
-  ([long form](docs/changelog/unreleased.md#bridge-socket-refuses-bad-api-key))
-- **A deploy whose pre-migrate backup fails no longer boots: `bin/migrate` exits 1 before any migration, unless `BACKUP_BEFORE_ALLOW_FAILURE=migrate` (#2228).**
-  Blocks on a server newer than the image's `pg_dump` (18 since #3530), a read-only root file system without a volume at `BACKUP_DIR`, or a full disk, among others. No migration.
-  ([#3528](https://github.com/The-Verscienta/kiln_cms/pull/3528) · [long form](docs/changelog/unreleased.md#pre-migrate-backup-blocks))
 
 ### Added
 
@@ -115,224 +74,476 @@ else.
 - **Forms: Date, Time and Date and time fields can have limits: no past dates, an earliest and latest date and time, and a slot length; the server checks them all.**
   Each form can have a **Time zone**, used only for "no past dates"; if it's empty, the deployment's applies (UTC unless set). `GET /api/forms/:slug` adds `limits` to each field. Expand-only migration.
   ([#3548](https://github.com/The-Verscienta/kiln_cms/pull/3548) · [long form](docs/changelog/unreleased.md#form-date-limits))
+
+## [1.14.0] - 2026-12-02
+
+Long form: [docs/changelog/v1.14.0.md](docs/changelog/v1.14.0.md) —
+the 1.14.0 entries as they were written when each change merged.
+Every summary line below that was shortened links to its own entry there.
+
+What's new, with examples and migration steps: [docs/whats-new/v1.14.md](docs/whats-new/v1.14.md).
+
+### Upgrade notes
+
+- **Run `mix kiln.reserved_paths` (in a release, `bin/kiln_cms eval 'KilnCMS.Release.reserved_paths()'`) to list pages slugged `developers`, `ready`, `setup`, `sign-in`, `sign-out`, `actor`, `ap`, `mcp` or `password-reset`, and path aliases under them: their built-in routes already served those URLs instead (#2898). Give each a new slug or alias.** No migration; read-only.
+  ([long form](docs/changelog/v1.14.0.md#reserved-route-slugs-upgrade))
+- **Collaborative editing: a collab token minted before this release names no session, and is still accepted with its old per-account behavior for this release only, at most 24 hours after the last old node stops (#2490).**
+  Nothing to do; the next release refuses such tokens. No migration; rolling the pin back is safe.
+  ([#3460](https://github.com/The-Verscienta/kiln_cms/pull/3460) · [long form](docs/changelog/v1.14.0.md#session-bound-sockets-upgrade))
+- **Forms: add a field condition only once every node runs this release, and before rolling back untick Required on conditional fields that not every visitor should be asked (#2262).**
+  An older node ignores conditions, so it shows every field and refuses a submission that left a required hidden field blank. Expand-only migration.
+  ([#3480](https://github.com/The-Verscienta/kiln_cms/pull/3480) · [long form](docs/changelog/v1.14.0.md#form-field-conditions-upgrade))
+- **Security alerts: before rolling back past this release, run `bin/kiln_cms rpc 'KilnCMS.Release.drain_platform_notices()'` on a node still on it, and again just before the last such node stops; v1.13.0 cannot load a pending platform notice, so it fails ten logged attempts, re-queued for a day, and never sends it (#2811, #3496, #3509).**
+  It exits 1 when a notice could not be delivered; for those, the SQL in the long form stops v1.13.0's retries. No migration.
+  ([long form](docs/changelog/v1.14.0.md#platform-notice-rollback))
+- **Backups: every platform admin is now emailed about failed and partly off-site backups by default, cron's included once History imports them (within 48 hours of finishing, up to one import interval late); each can choose Every run or Off under Your settings (#2229).**
+  Before rolling back, drain the `mail` queue of `KilnCMS.Backups.Report*` jobs. Expand-only migration.
+  ([#3497](https://github.com/The-Verscienta/kiln_cms/pull/3497) · [long form](docs/changelog/v1.14.0.md#backup-reports-upgrade))
+- **Scanner guard: automatic block rules created before the upgrade, or by an old node during a rolling deploy, keep raising `blocked_ip` until they expire (60 minutes by default, at most 7 days); remove one on `/editor/ip-blocks` to stop it sooner (#2810).**
+  Additive migration, `ip_block_rules.source`, not backfilled. Rolling the pin back is safe.
+  ([long form](docs/changelog/v1.14.0.md#scanner-guard-rule-source-upgrade))
+- **Crawler telemetry: DuckDuckBot claims outside DuckDuckGo's list now report `reason="not_listed"` on `kiln_cms_delivery_unverified_crawler_count` instead of `reason="failed"`; update dashboards and alerts that read `{engine="duckduckgo",reason="failed"}` (#2852).**
+  Additive migration (`crawler_sightings`) with an hourly prune job; rolling the pin back is safe.
+  ([long form](docs/changelog/v1.14.0.md#crawler-claim-evidence-upgrade))
+- **Sign-in and rate-limit budgets: during a rolling deploy old and new nodes count each client on separate rows, so a budget can admit up to twice its limit for the windows the mixed period covers; a single-node restart instead resets every active budget and sign-in pause once (#3501).**
+  No migration, nothing to do; rolling the pin back splits the same way once.
+  ([long form](docs/changelog/v1.14.0.md#client-key-hmac-upgrade))
+- **The first boot of this release, and every later boot with a migration pending, dumps the database into `BACKUP_DIR` before migrating; boot takes longer with database size, and the backup is lost at the next restart where `BACKUP_DIR` is on the container's disk, as on Fly and Render (#2228).**
+  Mount a volume at `BACKUP_DIR` or set `BACKUP_BEFORE_MIGRATE=false`; with `BACKUP_DATABASE_URL`, the image needs `psql`, and a replica needs `GRANT pg_monitor`. No migration; rolling the pin back is safe.
+  ([#3528](https://github.com/The-Verscienta/kiln_cms/pull/3528) · [long form](docs/changelog/v1.14.0.md#pre-migrate-backup-upgrade))
+- **Pre-migrate backups: a boot relies only on its own `.keep` or yours, deletes only its own untouched one, and never replaces a backup it picked with a new dump; a marker it can't make or read back stops the boot (#2228).**
+  If the log warns a backup can't be pinned, run the command it prints to keep it. Nothing uses the new holds yet. Expand-only migration; rolling the pin back is safe.
+  ([#3543](https://github.com/The-Verscienta/kiln_cms/pull/3543) · [long form](docs/changelog/v1.14.0.md#backup-keep-owners-upgrade))
+- **Forms: update every node before setting a redirect; v1.13.0 ignores it and shows the success message, both during a rolling deploy and after a rollback (part of #2264).**
+  The migration only adds things. Rolling back the app keeps the redirects and lists; rolling back the migration deletes both.
+  ([#3549](https://github.com/The-Verscienta/kiln_cms/pull/3549) · [long form](docs/changelog/v1.14.0.md#form-redirects-upgrade))
+- **Multi-site installs without `KILN_CONSOLE_HOST`: set it before upgrading if platform admins grant roles, create API keys, invite people, or change mail, billing, backup destinations, schedules or organizations; until it is set, those actions are refused (GHSA-gv49-8r5g-25rp).**
+  Single-site installs, and installs with `KILN_CONSOLE_HOST` set, are unaffected. No migration; rolling the pin back is safe.
+  ([long form](docs/changelog/v1.14.0.md#console-origin-power-upgrade))
+- **A database restore with `scripts/restore.sh db` now ends every session, sign-in link, API key and invitation stored in the restored database, so expect everyone to sign in again and reissue API keys (GHSA-pqfq-cxvh-5563).**
+  Passwords, passkeys and roles still come back as they were in the backup; review accounts after a restore. No migration.
+  ([long form](docs/changelog/v1.14.0.md#restore-ends-stored-access-upgrade))
+
+### Breaking
+
+- **Breached passwords: an account that administers several sites is held to the strictest policy among them whenever its password is set, on any site's host, so a site's Off no longer stops the lookup (or a Block refusal) for someone who also administers a site that checks (#2408).**
+  A platform admin answers to every site, the operator default standing in for a site with no saved policy. No migration.
+  ([#3434](https://github.com/The-Verscienta/kiln_cms/pull/3434) · [long form](docs/changelog/v1.14.0.md#breached-password-strictest-admin-sites))
+- **The visual-editing bridge socket `/ws/bridge` refuses an `api_key` that does not authenticate instead of connecting it as anonymous (#2870): a dead `kiln_` key always, any other value unless `KILN_API_REJECT_INVALID_BEARER=false`.**
+  A page whose `data-kiln-api-key` is revoked or expired loses live push even on published documents; `bridge.js` logs one console warning when it gives up. No migration.
+  ([long form](docs/changelog/v1.14.0.md#bridge-socket-refuses-bad-api-key))
+- **A deploy whose pre-migrate backup fails no longer boots: `bin/migrate` exits 1 before any migration, unless `BACKUP_BEFORE_ALLOW_FAILURE=migrate` (#2228).**
+  Blocks on a server newer than the image's `pg_dump` (18 since #3530), a read-only root file system without a volume at `BACKUP_DIR`, or a full disk, among others. No migration.
+  ([#3528](https://github.com/The-Verscienta/kiln_cms/pull/3528) · [long form](docs/changelog/v1.14.0.md#pre-migrate-backup-blocks))
+- **On a multi-site install without `KILN_CONSOLE_HOST`, platform-admin power allows only writes that reduce power, and no reads of other accounts' personal data (GHSA-gv49-8r5g-25rp).**
+  Role grants, API keys, invitations, mail, billing, backup destination and schedule changes and organization edits are refused until it is set; platform pages say so. See ADR 0093.
+  ([long form](docs/changelog/v1.14.0.md#console-origin-power))
+
+### Known issues
+
+- **A document published again within seconds of its last publish can keep serving the earlier version.** Affects any site: a second publish or edit that lands while the first fire job is still running is dropped as a duplicate, so delivery, search and embeddings keep the older text. Until it is fixed, publish the document once more after a minute, or run `mix kiln.refire_all`.
+  ([#3360](https://github.com/The-Verscienta/kiln_cms/issues/3360))
+
+- **In the Presentation console, an unsaved edit to a block is lost when you open another block and come back.** Affects anyone editing in the Presentation console; the next keystroke writes the saved text back over the edit. Save each block before opening the next one.
+  ([#3376](https://github.com/The-Verscienta/kiln_cms/issues/3376))
+
+- **Unsaved edits in a related-record card are lost when you trash the page or use Publish changes or the Publish confirm.** Affects reference fields with "Let editors edit the related record here"; only Save and workflow steps save the cards first. Save the cards (or press Save) before trashing or publishing.
+  ([#3256](https://github.com/The-Verscienta/kiln_cms/issues/3256))
+
+- **Video, audio and file blocks in a newsletter email link nowhere.** Affects every newsletter campaign with such blocks: the email carries relative `/media/...` links. Until it is fixed, link the file's full URL in a text block instead.
+  ([#3290](https://github.com/The-Verscienta/kiln_cms/issues/3290))
+
+- **Restoring a version saved before a custom field was renamed leaves that field empty.** Affects version restore and release rollback after a field rename; the old key is dropped with a log warning. Copy the value from the version compare before restoring and re-enter it afterwards.
+  ([#3371](https://github.com/The-Verscienta/kiln_cms/issues/3371))
+
+- **A site whose custom domain was saved with capital letters is unreachable on that domain.** Affects site admins on multi-site installs; requests fall back to the default site, or are refused under strict host matching, with no error at save. Enter the custom domain in lower case.
+  ([#3281](https://github.com/The-Verscienta/kiln_cms/issues/3281))
+
+- **After a site's slug or custom domain changes, published pages keep linking to the old host.** Affects bylines and other absolute URLs in fired artifacts until each document is published again. Run `mix kiln.refire_all` after the change.
+  ([#3282](https://github.com/The-Verscienta/kiln_cms/issues/3282))
+
+- **A site storage profile on a region ExAws doesn't know (Backblaze B2 `us-west-004`, Wasabi `us-central-1`) fails on every upload and read; keep such sites on the instance's storage until the fix.**
+  ([#3085](https://github.com/The-Verscienta/kiln_cms/issues/3085) · [long form](docs/changelog/v1.13.0.md#site-storage-unknown-region))
+
+- **A page opened at its path alias shows no reference byline and leaves inherited (`:fallback`) fields blank, though the same page at its slug shows both; link to the slug where that matters.**
+  ([#3193](https://github.com/The-Verscienta/kiln_cms/issues/3193) · [long form](docs/changelog/v1.13.0.md#alias-page-bylines-fallback))
+
+- **A release preview shows a fragment's currently published body, not the version the same release will publish; open the target's own entry in the preview to review it.**
+  ([#3289](https://github.com/The-Verscienta/kiln_cms/issues/3289) · [long form](docs/changelog/v1.13.0.md#release-preview-fragments))
+
+- **With many Hex plugins and a hex.pm that stays slow, the same plugins at the end of the list read Unknown on every plugin check; check those on hex.pm by hand.**
+  ([#3165](https://github.com/The-Verscienta/kiln_cms/issues/3165) · [long form](docs/changelog/v1.13.0.md#plugin-health-tail-packages-unknown))
+
+- **After `mix kiln.import.content`, body images still load from the old site.** Affects envelope imports with a media manifest: those images are never copied, and media usage doesn't track them. Keep the old site's media online, or re-upload and re-insert those images.
+  ([#3326](https://github.com/The-Verscienta/kiln_cms/issues/3326))
+
+- **A form field named `slug` stores the form's own slug instead of the visitor's answer.** Affects any form with a field whose machine name is `slug`. Rename the field (for example to `page_slug`).
+  ([#3273](https://github.com/The-Verscienta/kiln_cms/issues/3273))
+
+- **On a site with its own storage bucket, its logo and images don't show on form thank-you and error pages or on `/newsletter`.** Affects sites with a site storage profile: those pages' policy doesn't allow the bucket. No workaround short of serving those images from the instance's storage.
+  ([#3266](https://github.com/The-Verscienta/kiln_cms/issues/3266))
+
+- **A large video uploaded to a server with a slow upload link never finishes processing.** Affects instances on S3 where stripping and re-uploading the file takes over 10 minutes; every retry is killed the same way. Upload a smaller or pre-stripped file, or from a host with a faster uplink.
+  ([#3337](https://github.com/The-Verscienta/kiln_cms/issues/3337))
+
+- **`scripts/restore.sh` with a remote `RESTORE_DATABASE_URL` creates the database on the local default server, and the drill's closing `dropdb` hint points there too.** Affects operators restoring to another host. Create the target database on that server yourself first, and drop the drill database with a connection to the target server.
+  ([#3329](https://github.com/The-Verscienta/kiln_cms/issues/3329))
+
+- **Sending a map as a gallery, accordion, FAQ or how-to block's title crashes the content editor for the editor who sent it.** Only a hand-crafted change or a client sending JSON values can do this; it can't be saved, and other editors are unaffected. Reload the editor.
+  ([#3557](https://github.com/The-Verscienta/kiln_cms/issues/3557))
+
+- **In the form builder, dismissing a "Saved." message puts unsaved inputs back to their stored values, and the next save stores the old values.** Affects admins editing a form's settings tabs. Save before dismissing a message, or dismiss it before typing.
+  ([#3552](https://github.com/The-Verscienta/kiln_cms/issues/3552))
+
+- **After a form entry is stored, a database failure or a very slow read can still show the visitor an error page or a timeout.** Affects embedded forms and forms with a redirect; the entry is kept, so a visitor who sends the form again creates a duplicate. Check Entries for duplicates after a database incident.
+  ([#3550](https://github.com/The-Verscienta/kiln_cms/issues/3550))
+
+- **A visual-editing bridge connection keeps streaming draft updates after the API key that opened it expires.** Affects `/ws/bridge` connections opened with an expiring editor key; revoking a key closes them, and any new connection is refused. Revoke a key instead of letting it expire if open connections must stop at once.
+  ([#3521](https://github.com/The-Verscienta/kiln_cms/issues/3521))
+
+- **On a multi-node deployment, a document's API artifact, sync, feeds and newsletters can show its previous body for up to an hour after an edit.** Only nodes that served the document before the edit are affected; unpublished documents are never served. Run `mix kiln.refire_all` or restart the nodes if it matters sooner.
+  ([#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433))
+
+- **WordPress, Ghost and envelope imports drop an image that shares its paragraph with text or another image, alt text included.** Affects HTML imports; images alone in their paragraph import as image blocks. Check imported pages for missing inline images and add them as image blocks.
+  ([#3407](https://github.com/The-Verscienta/kiln_cms/issues/3407))
+
+- **Followers on other servers may keep showing an older version of a federated document after a second edit.** Affects federation with receivers that deduplicate activities by id, as many ActivityPub servers do. Edits after the first one may not reach them; no workaround.
+  ([#3401](https://github.com/The-Verscienta/kiln_cms/issues/3401))
+
+- **Saving an account's site audiences overwrites changes another admin, billing or an approval made since the page loaded.** Affects platform admins on the Accounts page. Reload the page right before changing audiences.
+  ([#3394](https://github.com/The-Verscienta/kiln_cms/issues/3394))
+
+- **In a collaborative-editing room, a viewer who isn't typing never times out for being idle, and every open tab saves the rich text on each remote edit.** Affects collaborative editing with several tabs open on one document; suspected from the code, not yet confirmed in a browser. Close tabs you aren't using.
+  ([#3462](https://github.com/The-Verscienta/kiln_cms/issues/3462))
+
+### Added
+
 - **RankScore: a new in-tree overlay, `projects/rankscore`, imports articles generated by RankScore as posts, as drafts or published; it does nothing until a site activates it.**
   Its two tables are its own, so a core build gets no migration; rolling the pin back is safe.
-  ([#3536](https://github.com/The-Verscienta/kiln_cms/pull/3536) · [long form](docs/changelog/unreleased.md#rankscore-import))
+  ([#3536](https://github.com/The-Verscienta/kiln_cms/pull/3536) · [long form](docs/changelog/v1.14.0.md#rankscore-import))
 - **Password policy: a site can also check its administrators' passwords against known breaches as they sign in, off by default; under Block a breached one is sent to reset by email, under Warn the admin signs in with a warning (#2407).**
   `POST /api/auth/sign_in` gains a `403` `password_reset_required`; it and `POST /api/auth/sign_in/verify` an additive `password_breach` field (#3435). A sign-in pause that blocked attempts fill mails the owner to choose a new password, on a six-hour window of its own (#3470). Expand-only migration; rolling the pin back is safe.
-  ([#3434](https://github.com/The-Verscienta/kiln_cms/pull/3434) · [#3469](https://github.com/The-Verscienta/kiln_cms/pull/3469) · [long form](docs/changelog/unreleased.md#breached-password-sign-in-check))
+  ([#3434](https://github.com/The-Verscienta/kiln_cms/pull/3434) · [#3469](https://github.com/The-Verscienta/kiln_cms/pull/3469) · [long form](docs/changelog/v1.14.0.md#breached-password-sign-in-check))
 - **Backups: `bin/backup` in a release and `mix kiln.backup.*` in a checkout list backups, start one and optionally wait for it, re-check a backup's files, report what retention would delete, and import cron's backups, with `--json` output and exit codes 0, 1 and 2 (part of #2234).**
   `prune` only reports and `verify` records nothing. New image only; no migration, and rolling the pin back is safe.
-  ([#3455](https://github.com/The-Verscienta/kiln_cms/pull/3455) · [long form](docs/changelog/unreleased.md#backup-cli))
+  ([#3455](https://github.com/The-Verscienta/kiln_cms/pull/3455) · [long form](docs/changelog/v1.14.0.md#backup-cli))
 - **Forms: a field can be shown or hidden based on earlier answers, set under Conditional logic in the builder; a hidden field is never required and the server drops whatever was sent for it (#2262).**
   `GET /api/forms/:slug` gains `fields[].condition` and a JSON submission's answer an additive `discarded` list. Condition values are public. Expand-only migration.
-  ([#3480](https://github.com/The-Verscienta/kiln_cms/pull/3480) · [long form](docs/changelog/unreleased.md#form-field-conditions))
+  ([#3480](https://github.com/The-Verscienta/kiln_cms/pull/3480) · [long form](docs/changelog/v1.14.0.md#form-field-conditions))
+- **Forms: after a submission, a form can send visitors to a path, a full address on the site's main address, or a site its admins list (up to 16 exact origins); embeds show a Continue link (part of #2264).**
+  A successful JSON answer can include `redirect_url`, which neither client follows. Use the final address: Chromium 149 blocked a same-site redirect that led to another origin in a small copy of the form setup.
+  ([#3549](https://github.com/The-Verscienta/kiln_cms/pull/3549) · [long form](docs/changelog/v1.14.0.md#form-redirects))
 
 - **Backups: a platform admin can download a backup's local files (each dump, media part and checksum file) from History, one file per click, through a one-minute link bound to their session and recorded in the instance security log as `backup_downloaded` before any byte is sent (part of #2225).**
   Refused while `KILN_CONSOLE_HOST` is unset and there is more than one organization. Shares the `:export` limit of 10 a minute. No migration; rolling the pin back is safe.
-  ([#3471](https://github.com/The-Verscienta/kiln_cms/pull/3471) · [long form](docs/changelog/unreleased.md#backup-download))
+  ([#3471](https://github.com/The-Verscienta/kiln_cms/pull/3471) · [long form](docs/changelog/v1.14.0.md#backup-download))
 - **Sessions: a platform admin can sign out every session on every site at once from `/editor/sessions`, confirmed by typing the server's host name and recorded in the instance security log; API keys keep working (#2491).**
   Browser sessions, remember-me, two-factor holds and app tokens all end. A site's own "Sign out everyone" now waits for sessions in use and gives up after two minutes. No migration; rolling the pin back is safe.
-  ([#3486](https://github.com/The-Verscienta/kiln_cms/pull/3486) · [long form](docs/changelog/unreleased.md#sign-out-everyone-every-site))
+  ([#3486](https://github.com/The-Verscienta/kiln_cms/pull/3486) · [long form](docs/changelog/v1.14.0.md#sign-out-everyone-every-site))
 - **Backups: a Log tab shows what each step of a backup recorded, filtered by level and redacted again when shown, with "View log" on each History row and a text download of the log (part of #2230).**
   Platform admins only; refused while `KILN_CONSOLE_HOST` is unset and there is more than one organization. The download shares the `:export` limit and is logged, not audited. No migration; rolling the pin back is safe.
-  ([#3488](https://github.com/The-Verscienta/kiln_cms/pull/3488) · [long form](docs/changelog/unreleased.md#backup-log-viewer))
+  ([#3488](https://github.com/The-Verscienta/kiln_cms/pull/3488) · [long form](docs/changelog/v1.14.0.md#backup-log-viewer))
 - **Backups: the Backups page and the Log tab follow a running backup about half a second after each change on clustered nodes, and the in-flight strip shows an approximate percent by steps (#3489, completes #2230).**
   The 3-second poll stays the source of truth and the fallback on unclustered nodes. No migration; rolling the pin back is safe.
-  ([#3492](https://github.com/The-Verscienta/kiln_cms/pull/3492) · [long form](docs/changelog/unreleased.md#backup-live-progress))
+  ([#3492](https://github.com/The-Verscienta/kiln_cms/pull/3492) · [long form](docs/changelog/v1.14.0.md#backup-live-progress))
 - **Security alerts: a verified API key over the `media_render`, `preview_api`, `unlock` or `feed_join` limit now raises `api_key_rate_limited`; `docs` still does not (#2809).**
   A refused feed connect is still a `200` `busy`. No migration; rolling the pin back is safe.
-  ([long form](docs/changelog/unreleased.md#api-key-rate-limit-more-buckets))
+  ([long form](docs/changelog/v1.14.0.md#api-key-rate-limit-more-buckets))
 - **Security alerts: turning off a platform alert sends every platform admin, the one who saved included, a notice by bell and email that cannot be muted; a notice that cannot be written fails the save (#2811).**
   No webhook, no summary. No migration; see the upgrade note before rolling back.
-  ([long form](docs/changelog/unreleased.md#platform-alert-off-notice))
+  ([long form](docs/changelog/v1.14.0.md#platform-alert-off-notice))
 - **Backups: a report after each backup, by email to the platform admins who choose it (failures only by default, every run, or off) and in the bell for every failed or partly off-site run, with a "recovered" email when a failed backup is resumed and succeeds (part A of #2229).**
   Queued in the same transaction as the run's outcome, ids only; content is redacted and display-sanitized. Re-sends are not reported.
-  ([#3497](https://github.com/The-Verscienta/kiln_cms/pull/3497) · [long form](docs/changelog/unreleased.md#backup-reports))
+  ([#3497](https://github.com/The-Verscienta/kiln_cms/pull/3497) · [long form](docs/changelog/v1.14.0.md#backup-reports))
 - **Backups: the alarm names a configured destination no succeeded backup has reached within each component's threshold, on the Backups panel, the Overview strip and the Schedule tab, for platform admins (part of #2229).**
   `status/0` gains `destinations_stale`. A stored destination whose media goes only through cron alarms until an in-app schedule covers media. No migration; rolling the pin back is safe.
-  ([#3500](https://github.com/The-Verscienta/kiln_cms/pull/3500) · [long form](docs/changelog/unreleased.md#backup-destination-freshness))
+  ([#3500](https://github.com/The-Verscienta/kiln_cms/pull/3500) · [long form](docs/changelog/v1.14.0.md#backup-destination-freshness))
 - **Sessions: signing out everyone on every site now sends every platform admin, the one who ran it included, a notice by bell and email, and leaves an entry naming no one in each site's own security log; a notice that cannot be written signs nobody out (#3487).**
   The Accounts page points platform admins at it. No migration; see the platform-notice upgrade note before rolling back.
-  ([long form](docs/changelog/unreleased.md#sign-out-everyone-every-site-trace))
+  ([long form](docs/changelog/v1.14.0.md#sign-out-everyone-every-site-trace))
 - **Security alerts: a drain delivers the pending platform notices now, before a rollback to v1.13.0 (`KilnCMS.Release.drain_platform_notices/1`, `mix kiln.security.drain_platform_notices`, `--dry-run` to list) (#3509).**
   Each notice once, through the trigger's own delivery, as the `:operator` system actor; failed and day-old ones are skipped and reported. No migration.
-  ([long form](docs/changelog/unreleased.md#platform-notice-drain))
+  ([long form](docs/changelog/v1.14.0.md#platform-notice-drain))
 - **Backups: each in-app schedule can ping a dead-man's-switch check (healthchecks.io and the like) after its scheduled backups, the URL on success and `<url>/fail` on a failed or partly off-site one, with the last ping on its card; `BACKUP_PING_URL` stays cron's (part B, completes #2229).**
   Platform admins only; the URL is SSRF-checked on save and on every request, and masked as a credential. Expand-only migration; before rolling back, drain `KilnCMS.Backups.PingWorker` jobs.
-  ([#3517](https://github.com/The-Verscienta/kiln_cms/pull/3517) · [long form](docs/changelog/unreleased.md#backup-schedule-ping-url))
+  ([#3517](https://github.com/The-Verscienta/kiln_cms/pull/3517) · [long form](docs/changelog/v1.14.0.md#backup-schedule-ping-url))
 - **A database backup before release migrations at boot, pinned by a `.keep` until they succeed and reused on a restart or when one just finished; Security posture gains Backups before risky operations, Review while `BACKUP_BEFORE_ALLOW_FAILURE` is set (#2228).**
   Four `BACKUP_BEFORE_*` settings. No migration; rolling the pin back is safe.
-  ([#3528](https://github.com/The-Verscienta/kiln_cms/pull/3528) · [long form](docs/changelog/unreleased.md#pre-migrate-backup))
+  ([#3528](https://github.com/The-Verscienta/kiln_cms/pull/3528) · [long form](docs/changelog/v1.14.0.md#pre-migrate-backup))
 - **Backups: holds that will keep the backup taken before Empty trash, or before deleting a form with submissions, out of retention until the operation succeeds or a platform admin releases it; nothing uses them yet (part of #2228).**
   Retention, the Backups page and the security log (`backup_hold_released`) already know them. New `KILN_BACKUP_HOLD_SWEEP_CRON`. Expand-only migration.
-  ([#3543](https://github.com/The-Verscienta/kiln_cms/pull/3543) · [long form](docs/changelog/unreleased.md#backup-operation-holds))
+  ([#3543](https://github.com/The-Verscienta/kiln_cms/pull/3543) · [long form](docs/changelog/v1.14.0.md#backup-operation-holds))
 
 - **Human verification: Cloudflare's Turnstile test keys now pass on a development machine (`test_keys: true` in `config/dev.exs`, honored only by a `:dev` or `:test` build with the built-in Turnstile and both test keys) (#2499).**
   A release ignores the setting and warns at boot. No migration.
-  ([long form](docs/changelog/unreleased.md#challenge-dev-test-keys))
+  ([long form](docs/changelog/v1.14.0.md#challenge-dev-test-keys))
 
 - **Editor: the Accessibility panel warns about a Video block that has a source but no captions track, in columns too; clicking the warning goes to the block, and to its Add captions button outside columns.**
   A warning, because a video with no sound, or with a transcript on the page, needs none. `kiln_plugin`'s `Kiln.Advisory.Body` gains two fields. No migration.
-  ([#3537](https://github.com/The-Verscienta/kiln_cms/pull/3537) · [long form](docs/changelog/unreleased.md#video-captions-advisory))
+  ([#3537](https://github.com/The-Verscienta/kiln_cms/pull/3537) · [long form](docs/changelog/v1.14.0.md#video-captions-advisory))
+
+- **Backups: `bin/backup preflight <stamp|id> [--components db,media] [--json]` (and `mix kiln.backup.preflight`) checks one backup in this backup directory before a manual restore with `scripts/restore.sh`; it restores nothing, is designed not to change anything, and checks a stamp's files without a database (part of #2226).**
+  Exit 0 means only that the checks finished and the backup section is neither blocked nor incomplete. No migration; rolling the pin back is safe.
+  ([#3560](https://github.com/The-Verscienta/kiln_cms/pull/3560) · [long form](docs/changelog/v1.14.0.md#backup-restore-preflight))
 
 ### Changed
 
 - **Bot budgets: SeznamBot, MojeekBot and Storebot-Google count as search engines, checked by DNS; GoogleOther, AdsBot-Google, Naver's Yeti, Qwantbot, Sogou and a browser-shaped `(compatible; …bot)` crawler count as other bots, and Google-CloudVertexBot as an AI crawler (#2468).**
   No migration; rolling the pin back is safe.
-  ([#3477](https://github.com/The-Verscienta/kiln_cms/pull/3477) · [long form](docs/changelog/unreleased.md#bot-classes-regional-engines))
+  ([#3477](https://github.com/The-Verscienta/kiln_cms/pull/3477) · [long form](docs/changelog/v1.14.0.md#bot-classes-regional-engines))
 - **Forms: the autoresponder writes to the first email field, in form order, that the submission filled in; before, a blank first email field meant no confirmation even when a later one was filled (#2262).**
   A field its condition hid is passed over, and its `[field:…]` token is blank. No migration.
-  ([#3480](https://github.com/The-Verscienta/kiln_cms/pull/3480) · [long form](docs/changelog/unreleased.md#autoresponder-first-filled-email))
+  ([#3480](https://github.com/The-Verscienta/kiln_cms/pull/3480) · [long form](docs/changelog/v1.14.0.md#autoresponder-first-filled-email))
 - **Backups: two SFTP destinations held back only by a missing Test now say so on the Destinations tab, "Press Test on both destinations to let them prune.", with a link to the how-to (#3428).**
   Shown only when a Test would clear the block. No migration.
-  ([#3466](https://github.com/The-Verscienta/kiln_cms/pull/3466) · [long form](docs/changelog/unreleased.md#sftp-prune-test-hint))
+  ([#3466](https://github.com/The-Verscienta/kiln_cms/pull/3466) · [long form](docs/changelog/v1.14.0.md#sftp-prune-test-hint))
 - **Backups: an SFTP destination's path may hold spaces and `+ @ ,`, so a NAS share such as `/volume1/Backup Share/kiln` can be used (#3199).**
   ASCII only; `..`, `~`, `\`, control characters and a space at either end of a folder name are still refused. No migration; after a rollback, a destination whose path uses the new characters fails until its path is changed.
-  ([#3425](https://github.com/The-Verscienta/kiln_cms/pull/3425) · [long form](docs/changelog/unreleased.md#sftp-path-spaces))
+  ([#3425](https://github.com/The-Verscienta/kiln_cms/pull/3425) · [long form](docs/changelog/v1.14.0.md#sftp-path-spaces))
 - **Backups: two SFTP destinations whose folders nest both prune once Kiln can tell they are different servers: both trust host keys of the same type that differ, and each has passed a Test since the later trust (#3200).**
   Press **Test** on both rows to clear "Not pruned". No migration.
-  ([#3425](https://github.com/The-Verscienta/kiln_cms/pull/3425) · [long form](docs/changelog/unreleased.md#sftp-distinct-servers-prune))
+  ([#3425](https://github.com/The-Verscienta/kiln_cms/pull/3425) · [long form](docs/changelog/v1.14.0.md#sftp-distinct-servers-prune))
 - **Security alerts: a request refused by a temporary rule the scanner guard added is still logged but no longer raises `blocked_ip`, so `security.blocked_ip` webhooks get fewer deliveries; an admin's rule alerts as before, with an unchanged payload (#2810).**
   The setting is renamed **Requests from blocked addresses**. `IpBlocklist.match/2` returns the rule's source; `BlockedIpAlert.note/4` is now `note/5`.
-  ([long form](docs/changelog/unreleased.md#scanner-guard-refusals-no-alert))
+  ([long form](docs/changelog/v1.14.0.md#scanner-guard-refusals-no-alert))
 - **Security alerts: a notice that kinds were turned off names each as its checkbox does ("Turned off: Account locked out."), in email and Slack, and the Platform alerts section links its guide (#3495).**
   Webhook JSON `kinds` is unchanged. No migration; rolling the pin back is safe.
-  ([long form](docs/changelog/unreleased.md#notice-names-setting-labels))
+  ([long form](docs/changelog/v1.14.0.md#notice-names-setting-labels))
 - **Backups: a run's `origin` now loads a value this release doesn't know as a foreign set, kept and never pruned or acted on, so the next release's rescanned sets don't break this one's backup history (part of #2225).**
   No migration; rolling the pin back is safe.
-  ([#3523](https://github.com/The-Verscienta/kiln_cms/pull/3523) · [long form](docs/changelog/unreleased.md#backup-run-origin-known-atom))
+  ([#3523](https://github.com/The-Verscienta/kiln_cms/pull/3523) · [long form](docs/changelog/v1.14.0.md#backup-run-origin-known-atom))
 - **Backups: the lock's step is a `KnownAtom`, so a step a later release adds no longer breaks reads of the lock after a rollback; this release's step job waits for a node that knows it, then cancels, and the strip shows "Working" (prep for #2225).**
   No migration; rolling the pin back is safe.
-  ([#3524](https://github.com/The-Verscienta/kiln_cms/pull/3524) · [long form](docs/changelog/unreleased.md#backup-lock-step-known-atom))
+  ([#3524](https://github.com/The-Verscienta/kiln_cms/pull/3524) · [long form](docs/changelog/v1.14.0.md#backup-lock-step-known-atom))
 
 - **Human verification: when the provider's script cannot load, the widget also says "If you use a content blocker, allow …" with the provider's hosts; a widget's own error does not (#2499).**
   Not in the form schema or the API's widget metadata. No migration.
-  ([long form](docs/changelog/unreleased.md#challenge-blocker-hint))
+  ([long form](docs/changelog/v1.14.0.md#challenge-blocker-hint))
 
 ### Fixed
 
 - **Accessibility and SEO panels: the heading checks now judge the outline the page renders, including the titles of gallery, accordion, FAQ, how-to and newsletter signup blocks.**
   New warnings: a first heading at H3 or deeper, and an H1 in the body, under the page title's H1. Plugin checks can read it as `Kiln.Advisory.Body.outline`. No migration.
-  ([#3538](https://github.com/The-Verscienta/kiln_cms/pull/3538) · [long form](docs/changelog/unreleased.md#heading-outline))
+  ([#3538](https://github.com/The-Verscienta/kiln_cms/pull/3538) · [long form](docs/changelog/v1.14.0.md#heading-outline))
 - **Accessibility and SEO panels: a long page whose headings are inside a rich text block stored as HTML is no longer reported as having no headings.**
   Skipped levels, empty headings, renamed anchors and the keyphrase check now see them too. No migration.
-  ([#3535](https://github.com/The-Verscienta/kiln_cms/pull/3535) · [long form](docs/changelog/unreleased.md#legacy-html-headings))
+  ([#3535](https://github.com/The-Verscienta/kiln_cms/pull/3535) · [long form](docs/changelog/v1.14.0.md#legacy-html-headings))
 - **Backups: the image's `pg_dump` is now 18, so in-app backups work on Postgres 18 servers such as Railway's pgvector template (#3529).**
   `postgresql-client-18` dumps every server back to 9.2; only "older than the server" ever refused. No migration; rolling the pin back is safe.
-  ([#3530](https://github.com/The-Verscienta/kiln_cms/pull/3530) · [long form](docs/changelog/unreleased.md#postgres-client-18))
+  ([#3530](https://github.com/The-Verscienta/kiln_cms/pull/3530) · [long form](docs/changelog/v1.14.0.md#postgres-client-18))
 - **Sessions: clicks inside a component (the notification bell, reference pickers) now count as activity for a site's idle timeout, and the sign-out buttons say they also close open collaborative-editing rooms (#3464, part of #2491).**
   The "sign out everyone" watermark now lasts the longest sign-in lifetime (30 days today). No migration.
-  ([#3476](https://github.com/The-Verscienta/kiln_cms/pull/3476) · [long form](docs/changelog/unreleased.md#idle-component-activity))
+  ([#3476](https://github.com/The-Verscienta/kiln_cms/pull/3476) · [long form](docs/changelog/v1.14.0.md#idle-component-activity))
 - **JSON fields: a valid value is no longer refused as "took too long to check against the schema" when building its JSON Schema is slow on a cold or busy node (#3063).**
   The 1-second deadline now covers only checking the value. No migration.
-  ([long form](docs/changelog/unreleased.md#field-schema-deadline))
+  ([long form](docs/changelog/v1.14.0.md#field-schema-deadline))
 - **Markdown: an image that shares its line with text or another image, or sits in a list, quote or table, is kept as a link to the picture labelled with its alt text instead of vanishing (#2771).**
   A 1.13.0 known issue. Standalone images still become image blocks. No migration.
-  ([long form](docs/changelog/unreleased.md#markdown-inline-image))
+  ([long form](docs/changelog/v1.14.0.md#markdown-inline-image))
 - **Accessibility and SEO panels: the missing-alt-text check now reports gallery images, and no longer flags an image marked decorative in the media library, as the publish gate already did.**
   If the decorative lookup fails, every blank alt is reported. `Kiln.Advisory.Body` gains `undescribed_images`. No migration.
-  ([#3539](https://github.com/The-Verscienta/kiln_cms/pull/3539) · [long form](docs/changelog/unreleased.md#advisory-alt-text-matches-gate))
+  ([#3539](https://github.com/The-Verscienta/kiln_cms/pull/3539) · [long form](docs/changelog/v1.14.0.md#advisory-alt-text-matches-gate))
 - **Slack webhooks: a message whose stored payload names no site, such as a test ping queued by a 1.9 node mid-deploy, names the endpoint's site instead of `-` (#2797).**
   No migration; the ledger row is unchanged.
-  ([long form](docs/changelog/unreleased.md#slack-missing-site-name))
+  ([long form](docs/changelog/v1.14.0.md#slack-missing-site-name))
 
 - **Custom fields: on a plugin field type whose `graphql_kind/1` is `:int`, `:float`, `:boolean` or `:date`, a filter operand that is a value of that kind compares as that value, so `gt=9` finds `10` and `eq` matches a stored number (#2855).**
   Every other operand, and the text operators, compare as text as before; nothing that answered `200` is refused. No migration.
-  ([long form](docs/changelog/unreleased.md#plugin-typed-filters))
+  ([long form](docs/changelog/v1.14.0.md#plugin-typed-filters))
 
 - **Duplicating a text block in the content editor no longer saves the copy empty (#2778).**
   The copy's text is kept by save and autosave, and is independent of the original. This was a 1.13.0 known issue.
-  ([long form](docs/changelog/unreleased.md#duplicate-rich-text-body))
+  ([long form](docs/changelog/v1.14.0.md#duplicate-rich-text-body))
 
 - **Console fixes: Edit on an automation rule another admin deleted no longer crashes; analytics names admin-defined types on every site; a refused calendar drag puts the chip back; and the field, claim-checking, billing and live-document takeover forms keep what they should (#2786).**
   No migration; rolling the pin back is safe.
-  ([long form](docs/changelog/unreleased.md#console-small-defects-2))
+  ([long form](docs/changelog/v1.14.0.md#console-small-defects-2))
 - **Switching a custom field's localization to or from `:fallback`, or deleting a `:fallback` field, re-fires the type's published locale variants, so their artifacts show the inherited value at once (#2905).**
   Before, they kept the old answer until their next publish or the next fallback chain save. No migration.
-  ([long form](docs/changelog/unreleased.md#fallback-mode-refire))
+  ([long form](docs/changelog/v1.14.0.md#fallback-mode-refire))
 
 - **A page slug, path alias or content type segment that a built-in route such as `/developers`, `/ready` or `/sign-out` already answers is refused with the reserved-slug error, instead of being saved and never served (#2898).**
   A 1.13.0 known issue. Installed plugins' public routes are reserved too; a test now keeps the list in step with the router.
-  ([long form](docs/changelog/unreleased.md#reserved-route-slugs))
+  ([long form](docs/changelog/v1.14.0.md#reserved-route-slugs))
 
 - **Publishing a draft from the content list, the bulk bar or a release now shows its scheduled unpublish date first (#2892).**
   The row, the bulk Publish confirm and the release's item list name the date and what happens then. A 1.13.0 known issue.
-  ([long form](docs/changelog/unreleased.md#publish-shows-unpublish-date))
+  ([long form](docs/changelog/v1.14.0.md#publish-shows-unpublish-date))
 
 - **A counted read that the actor is refused now returns the refusal instead of raising an internal `Ash.Error.Framework` error (#2934).**
   It works around an Ash defect in the count query. The JSON:API, GraphQL and MCP counts were never affected. No migration.
-  ([long form](docs/changelog/unreleased.md#counted-read-refusal))
+  ([long form](docs/changelog/v1.14.0.md#counted-read-refusal))
 
 - **A refused `custom_where` over MCP or JSON:API names its keys in snake_case (`custom_filter`, `date_time`, `not_eq`), not GraphQL's `customFilter`, `dateTime`, `notEq` (#2913).**
   GraphQL's messages are unchanged. No migration.
-  ([long form](docs/changelog/unreleased.md#custom-where-error-spelling))
+  ([long form](docs/changelog/v1.14.0.md#custom-where-error-spelling))
 
 - **`mix kiln.gen.plugin` registers an overlay plugin in `projects/<name>/project.exs` instead of the core's tracked `config/config.exs`, and its notice covers activation and each content type's search-vector migration (#2910).**
   The field type's commented `handle_input_event/3` example now compiles cleanly once uncommented. No migration.
-  ([long form](docs/changelog/unreleased.md#gen-plugin-overlay-config))
+  ([long form](docs/changelog/v1.14.0.md#gen-plugin-overlay-config))
 
 - **Backups: when two SFTP servers' host keys change in the same 15-minute window, the admins get an alert for each, not only the first (#3201).**
   No migration; rolling the pin back is safe.
-  ([#3425](https://github.com/The-Verscienta/kiln_cms/pull/3425) · [long form](docs/changelog/unreleased.md#host-key-alert-per-destination))
+  ([#3425](https://github.com/The-Verscienta/kiln_cms/pull/3425) · [long form](docs/changelog/v1.14.0.md#host-key-alert-per-destination))
 
 - **Fields admin: the editor input choices for a plugin field type now follow every setting of the field, so the page offers exactly the inputs the save accepts (#2883).**
   Before, the page asked the type with only a few settings and could show a choice the save refused, or hide one it took. No migration.
-  ([long form](docs/changelog/unreleased.md#plugin-widgets-full-definition))
+  ([long form](docs/changelog/v1.14.0.md#plugin-widgets-full-definition))
 
 - **Change feed: a published event is no longer lost to this node's live editor views and relay when a database connection exits mid-publish (#2938).**
   SSE streams still hide such an event. No migration; rolling the pin back is safe.
-  ([long form](docs/changelog/unreleased.md#feed-relay-exit))
+  ([long form](docs/changelog/v1.14.0.md#feed-relay-exit))
 
 - **Backups: a cron backup that History recorded as Failed "Interrupted" is corrected, once, when its stamp turns out complete (#2846).**
   The importer's summary gains a `reevaluated` count, and retention's `pruned` mark now locks the row it marks. No migration; rolling the pin back is safe.
-  ([#3447](https://github.com/The-Verscienta/kiln_cms/pull/3447) · [long form](docs/changelog/unreleased.md#reevaluate-interrupted-import))
+  ([#3447](https://github.com/The-Verscienta/kiln_cms/pull/3447) · [long form](docs/changelog/v1.14.0.md#reevaluate-interrupted-import))
 
 - **Form notifications, form autoresponders and automation email skip an address on the instance-wide or the site's suppression list when they send (#3051).**
   The job completes unsent and logs why, never the address; an unreadable list retries it. No migration; rolling the pin back is safe.
-  ([long form](docs/changelog/unreleased.md#send-time-suppression-forms-automation))
+  ([long form](docs/changelog/v1.14.0.md#send-time-suppression-forms-automation))
 
 - **Mentions: on any site but the default one, an account with no site membership (someone removed from their only site included) is no longer suggested, resolved or mailed by an `@` mention; a platform admin still is (#3047). A roster that can't be read is now logged and shown in the comment box (#3052).**
   No migration; rolling the pin back is safe.
-  ([long form](docs/changelog/unreleased.md#mention-roster-scoping))
+  ([long form](docs/changelog/v1.14.0.md#mention-roster-scoping))
 
 - **Erasing an account now takes its address off the instance mail suppression list and every site's list, whatever its case (#3036).**
   Before, an erased person's hard-bounced address stayed listed until an admin removed it. No migration; rolling the pin back is safe.
-  ([long form](docs/changelog/unreleased.md#erasure-drops-suppressions))
+  ([long form](docs/changelog/v1.14.0.md#erasure-drops-suppressions))
 
 - **An IP block rule added or removed, or a site's new slug or custom domain, takes effect on a node's next request, instead of the old answer being cached for up to a minute (five for an old host) when a lookup straddled the save (#2972).**
   No migration; rolling the pin back is safe.
-  ([long form](docs/changelog/unreleased.md#cache-fill-after-bust))
+  ([long form](docs/changelog/v1.14.0.md#cache-fill-after-bust))
 
 ### Security
 
+- **Without `KILN_CONSOLE_HOST`, a site's injected head or footer code could act with a visiting platform admin's session on multi-site installs (GHSA-gv49-8r5g-25rp, high).**
+  Fixed by the Breaking change above.
+  ([long form](docs/changelog/v1.14.0.md#console-origin-power-security))
+
+- **Sessions, API keys and used reset links ended after a backup no longer work again after restoring it (GHSA-pqfq-cxvh-5563, high; partial).**
+  `restore.sh` ends stored access, and a token or link counts only while its stored record is live. Passwords, passkeys and roles are not yet covered.
+  ([long form](docs/changelog/v1.14.0.md#restore-ends-stored-access))
+
+- **A crafted XML document, from an XLIFF or WordPress import or an S3 endpoint's response, can no longer exhaust the node's atom table and stop it (GHSA-pm2f-338g-wf68, high).**
+  ([long form](docs/changelog/v1.14.0.md#xml-atom-budget))
+
+- **Sign-in alert mails escape the site name, so a default-site admin can't add links or images to mail sent to other accounts (GHSA-rwmj-grpp-7943, medium).**
+  ([long form](docs/changelog/v1.14.0.md#sign-in-alert-escape))
+
+- **Removing an account's last site membership lowers its account-wide role to viewer and ends a temporary role below admin, so it can't regain an editor role on the default site (GHSA-5j4p-6v5v-r967, medium).**
+  ([long form](docs/changelog/v1.14.0.md#last-membership-lowers-role))
+
 - **Smart 404 blocking: a spoofed search-engine claim rotating through the addresses of one IPv6 `/64` is counted once another address there has failed its DNS check or left its reverse zone silent (#2838).**
   Only with `KILN_SCANNER_BLOCKING` on; verified crawlers stay exempt, IPv4 is unchanged. No migration; rolling the pin back is safe.
-  ([#3449](https://github.com/The-Verscienta/kiln_cms/pull/3449) · [long form](docs/changelog/unreleased.md#scanner-guard-ipv6-rotation))
+  ([#3449](https://github.com/The-Verscienta/kiln_cms/pull/3449) · [long form](docs/changelog/v1.14.0.md#scanner-guard-ipv6-rotation))
 
 - **Smart 404 blocking: a DuckDuckBot claim outside DuckDuckGo's list counts only once a list fetched at least a day after the instance first saw it still leaves it out (#2852), and an IPv6 `/64` sending DuckDuckBot claims counts each one past the first `threshold` of a window (#3450).**
   Only with `KILN_SCANNER_BLOCKING` on; the rate limiter's charges are unchanged. One additive migration.
-  ([long form](docs/changelog/unreleased.md#crawler-claim-evidence))
+  ([long form](docs/changelog/v1.14.0.md#crawler-claim-evidence))
 
 - **Smart 404 blocking: an IPv4 address sending DuckDuckBot claims no list can answer counts each one past the first `threshold` of a window (#3503), and an unanswered forward DNS query keeps the exemption only for the engine's documented crawl hosts, else counting and marking an IPv6 `/64` like an unanswered reverse query (#3451).**
   Only with `KILN_SCANNER_BLOCKING` on; verification and the rate limiter are unchanged. No migration; rolling the pin back is safe.
-  ([#3534](https://github.com/The-Verscienta/kiln_cms/pull/3534) · [long form](docs/changelog/unreleased.md#crawler-forward-error-crawl-hosts))
+  ([#3534](https://github.com/The-Verscienta/kiln_cms/pull/3534) · [long form](docs/changelog/v1.14.0.md#crawler-forward-error-crawl-hosts))
 
 - **Signing out one session now also closes that session's collaborative-editing rooms (`/ws/collab`) and a `/ws/gql` socket opened with its token, which before stayed open after idle expiry, "Sign out everyone", the browser's own Sign out or a sign-out from Active sessions (#2490).**
   A `/ws/gql` document sent after a sign-out the socket missed is refused with `extensions.code: "unauthenticated"`. No migration, no setting.
-  ([#3460](https://github.com/The-Verscienta/kiln_cms/pull/3460) · [long form](docs/changelog/unreleased.md#session-bound-sockets))
+  ([#3460](https://github.com/The-Verscienta/kiln_cms/pull/3460) · [long form](docs/changelog/v1.14.0.md#session-bound-sockets))
 
 - **A GraphQL subscription socket (`/ws/gql`) now closes when its token expires or is revoked, within 30 seconds, even if it sends no documents and the sign-out's close never reached it (#3463).**
   One primary-key token read per signed-in socket every 30 seconds. No migration, no setting.
-  ([long form](docs/changelog/unreleased.md#gql-subscription-recheck))
+  ([long form](docs/changelog/v1.14.0.md#gql-subscription-recheck))
 
 - **Rate-limit counters and crawler sightings now store each client address or account key as an HMAC under a key derived from `SECRET_KEY_BASE`, not a plain SHA-256 that a database dump, backup or staging clone could be reversed from by trying every IPv4 address (#3501).**
   Rotating `SECRET_KEY_BASE` now also restarts every budget, sign-in pause and crawler sighting. No migration.
-  ([long form](docs/changelog/unreleased.md#client-key-hmac))
+  ([long form](docs/changelog/v1.14.0.md#client-key-hmac))
 
 - **Human verification: during a provider outage that also stops the widget loading, a sign-in or registration that needs a check and arrives with no token now asks the provider whether it is up, and is let through within the outage bounds when it is not, instead of being refused until a submitted token fails (#2499).**
   At most one probe per node every 30 seconds, carrying only the secret and a fixed junk token; never for forms or a plugin's provider. `outage_probe: false` turns it off. No migration; rolling the pin back is safe.
-  ([#3533](https://github.com/The-Verscienta/kiln_cms/pull/3533) · [long form](docs/changelog/unreleased.md#challenge-outage-probe))
+  ([#3533](https://github.com/The-Verscienta/kiln_cms/pull/3533) · [long form](docs/changelog/v1.14.0.md#challenge-outage-probe))
+
+## [1.13.1] - 2026-12-01
+
+Long form: [docs/changelog/v1.13.1.md](docs/changelog/v1.13.1.md) —
+the 1.13.1 entries as they were written when each change merged.
+Every summary line below that was shortened links to its own entry there.
+
+What's new in the 1.13 line, with examples and migration steps: [docs/whats-new/v1.13.md](docs/whats-new/v1.13.md).
+
+The known issues below are carried over from 1.13.0.
+
+### Upgrade notes
+
+- **Human verification: before upgrading, check on every node that it can look up its provider, with `/app/bin/kiln_cms rpc 'IO.inspect(KilnCMS.Webhooks.SafeUrl.resolve_pinned("https://challenges.cloudflare.com"))'` (reCAPTCHA: `https://www.recaptcha.net`); if a node can't, sign-ins and registrations that need a check are now refused there, not let through, unless its outage window was already open, and forms are held (GHSA-245r-j33x-hw5v).**
+  An IPv6 address with no usable IPv6 source address ends the same way (general OS behavior, not reproduced). Emergency: `KILN_CHALLENGE_DISABLED=1` and a restart turn human verification off. Outage windows are per node, so a rolling deploy can mix old and new behavior. No migration.
+  ([GHSA-245r-j33x-hw5v](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-245r-j33x-hw5v) · [#3545](https://github.com/The-Verscienta/kiln_cms/pull/3545) · [long form](docs/changelog/v1.13.1.md#challenge-local-checks-upgrade))
+
+### Known issues
+
+- **A document published again within seconds of its last publish can keep serving the earlier version.** Affects any site: a second publish or edit that lands while the first fire job is still running is dropped as a duplicate, so delivery, search and embeddings keep the older text. Until it is fixed, publish the document once more after a minute, or run `mix kiln.refire_all`.
+  ([#3360](https://github.com/The-Verscienta/kiln_cms/issues/3360))
+
+- **A duplicated text block saves empty, though the editor still shows its text.** Affects editors who duplicate a rich-text block and then type anywhere before saving. Until it is fixed, add a new text block and paste the text instead of duplicating, or re-check the copy after saving.
+  ([#2778](https://github.com/The-Verscienta/kiln_cms/issues/2778))
+
+- **In the Presentation console, an unsaved edit to a block is lost when you open another block and come back.** Affects anyone editing in the Presentation console; the next keystroke writes the saved text back over the edit. Save each block before opening the next one.
+  ([#3376](https://github.com/The-Verscienta/kiln_cms/issues/3376))
+
+- **Unsaved edits in a related-record card are lost when you trash the page or use Publish changes or the Publish confirm.** Affects reference fields with "Let editors edit the related record here"; only Save and workflow steps save the cards first. Save the cards (or press Save) before trashing or publishing.
+  ([#3256](https://github.com/The-Verscienta/kiln_cms/issues/3256))
+
+- **Video, audio and file blocks in a newsletter email link nowhere.** Affects every newsletter campaign with such blocks: the email carries relative `/media/...` links. Until it is fixed, link the file's full URL in a text block instead.
+  ([#3290](https://github.com/The-Verscienta/kiln_cms/issues/3290))
+
+- **Restoring a version saved before a custom field was renamed leaves that field empty.** Affects version restore and release rollback after a field rename; the old key is dropped with a log warning. Copy the value from the version compare before restoring and re-enter it afterwards.
+  ([#3371](https://github.com/The-Verscienta/kiln_cms/issues/3371))
+
+- **A site whose custom domain was saved with capital letters is unreachable on that domain.** Affects site admins on multi-site installs; requests fall back to the default site, or are refused under strict host matching, with no error at save. Enter the custom domain in lower case.
+  ([#3281](https://github.com/The-Verscienta/kiln_cms/issues/3281))
+
+- **After a site's slug or custom domain changes, published pages keep linking to the old host.** Affects bylines and other absolute URLs in fired artifacts until each document is published again. Run `mix kiln.refire_all` after the change.
+  ([#3282](https://github.com/The-Verscienta/kiln_cms/issues/3282))
+
+- **A page slugged `developers`, `sitemap.xml`, `llms.txt`, `ready` or a few other built-in names saves, but its address shows the built-in page.** Affects editors choosing those slugs; nothing warns. Pick another slug or path alias.
+  ([#2898](https://github.com/The-Verscienta/kiln_cms/issues/2898))
+
+- **A site storage profile on a region ExAws doesn't know (Backblaze B2 `us-west-004`, Wasabi `us-central-1`) fails on every upload and read; keep such sites on the instance's storage until the fix.**
+  ([#3085](https://github.com/The-Verscienta/kiln_cms/issues/3085) · [long form](docs/changelog/v1.13.0.md#site-storage-unknown-region))
+
+- **A page opened at its path alias shows no reference byline and leaves inherited (`:fallback`) fields blank, though the same page at its slug shows both; link to the slug where that matters.**
+  ([#3193](https://github.com/The-Verscienta/kiln_cms/issues/3193) · [long form](docs/changelog/v1.13.0.md#alias-page-bylines-fallback))
+
+- **A release preview shows a fragment's currently published body, not the version the same release will publish; open the target's own entry in the preview to review it.**
+  ([#3289](https://github.com/The-Verscienta/kiln_cms/issues/3289) · [long form](docs/changelog/v1.13.0.md#release-preview-fragments))
+
+- **With many Hex plugins and a hex.pm that stays slow, the same plugins at the end of the list read Unknown on every plugin check; check those on hex.pm by hand.**
+  ([#3165](https://github.com/The-Verscienta/kiln_cms/issues/3165) · [long form](docs/changelog/v1.13.0.md#plugin-health-tail-packages-unknown))
+
+- **An image in the middle of a line of Markdown disappears, alt text included, with no error.** Affects Markdown to Blocks, `body_markdown` writes and imports that go through it. Put each image on its own line.
+  ([#2771](https://github.com/The-Verscienta/kiln_cms/issues/2771))
+
+- **After `mix kiln.import.content`, body images still load from the old site.** Affects envelope imports with a media manifest: those images are never copied, and media usage doesn't track them. Keep the old site's media online, or re-upload and re-insert those images.
+  ([#3326](https://github.com/The-Verscienta/kiln_cms/issues/3326))
+
+- **A form field named `slug` stores the form's own slug instead of the visitor's answer.** Affects any form with a field whose machine name is `slug`. Rename the field (for example to `page_slug`).
+  ([#3273](https://github.com/The-Verscienta/kiln_cms/issues/3273))
+
+- **On a site with its own storage bucket, its logo and images don't show on form thank-you and error pages or on `/newsletter`.** Affects sites with a site storage profile: those pages' policy doesn't allow the bucket. No workaround short of serving those images from the instance's storage.
+  ([#3266](https://github.com/The-Verscienta/kiln_cms/issues/3266))
+
+- **A large video uploaded to a server with a slow upload link never finishes processing.** Affects instances on S3 where stripping and re-uploading the file takes over 10 minutes; every retry is killed the same way. Upload a smaller or pre-stripped file, or from a host with a faster uplink.
+  ([#3337](https://github.com/The-Verscienta/kiln_cms/issues/3337))
+
+- **`scripts/restore.sh` with a remote `RESTORE_DATABASE_URL` creates the database on the local default server, and the drill's closing `dropdb` hint points there too.** Affects operators restoring to another host. Create the target database on that server yourself first, and drop the drill database with a connection to the target server.
+  ([#3329](https://github.com/The-Verscienta/kiln_cms/issues/3329))
+
+- **An admin who publishes a draft from the content list, the bulk bar or a release isn't shown the editor's scheduled unpublish date.** Affects sites where editors may not publish; the page later comes down at that date. Open the draft in the editor to check "Scheduled unpublish at" before approving it.
+  ([#2892](https://github.com/The-Verscienta/kiln_cms/issues/2892))
+
+### Security
+
+- **Human verification: a check that this server could not run, or whose lookup of the provider's host failed, no longer counts as the provider being down, which let sign-ins and registrations through without a check; affects 1.9.0 to 1.12.1 and 1.13.0 (GHSA-245r-j33x-hw5v).**
+  They are refused instead (`503` `challenge_unavailable` on the API) unless that node's outage window was already open, and form submissions are held. Some faults on the server still count as the provider being down. See the upgrade note.
+  ([GHSA-245r-j33x-hw5v](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-245r-j33x-hw5v) · [#3545](https://github.com/The-Verscienta/kiln_cms/pull/3545) · [long form](docs/changelog/v1.13.1.md#challenge-local-checks))
 
 ## [1.13.0] - 2026-11-25
 
@@ -590,6 +801,48 @@ What's new, with examples and migration steps: [docs/whats-new/v1.13.md](docs/wh
 
 - **The content editor's Markdown mode writes a Portable Text list item at most 10 levels deep, however large its stored `level`; affects 1.0.0 to 1.12.1 (GHSA-ffw4-2w7m-xh53).**
   ([GHSA-ffw4-2w7m-xh53](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-ffw4-2w7m-xh53) · [long form](docs/changelog/v1.13.0.md#portable-text-list-level-cap))
+
+## [1.12.2] - 2026-12-01
+
+Long form: [docs/changelog/v1.12.2.md](docs/changelog/v1.12.2.md) —
+the 1.12.2 entries as they were written when each change merged.
+Every summary line below that was shortened links to its own entry there.
+
+What's new in the 1.12 line, with examples and migration steps: [docs/whats-new/v1.12.md](docs/whats-new/v1.12.md).
+
+The known issues below are carried over from 1.12.1.
+
+### Upgrade notes
+
+- **Human verification: before upgrading, check on every node that it can look up its provider, with `/app/bin/kiln_cms rpc 'IO.inspect(KilnCMS.Webhooks.SafeUrl.resolve_pinned("https://challenges.cloudflare.com"))'` (reCAPTCHA: `https://www.recaptcha.net`); if a node can't, sign-ins and registrations that need a check are now refused there, not let through, unless its outage window was already open, and forms are held (GHSA-245r-j33x-hw5v).**
+  An IPv6 address with no usable IPv6 source address ends the same way (general OS behavior, not reproduced). Emergency: `KILN_CHALLENGE_DISABLED=1` and a restart turn human verification off. Outage windows are per node, so a rolling deploy can mix old and new behavior. No migration.
+  ([GHSA-245r-j33x-hw5v](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-245r-j33x-hw5v) · [#3545](https://github.com/The-Verscienta/kiln_cms/pull/3545) · [long form](docs/changelog/v1.12.2.md#challenge-local-checks-upgrade))
+
+### Known issues
+
+- **With many Hex plugins and a hex.pm that stays slow, the same plugins at the end of the list read Unknown on every plugin check; check those on hex.pm by hand.**
+  ([#3165](https://github.com/The-Verscienta/kiln_cms/issues/3165) · [long form](docs/changelog/v1.12.0.md#plugin-health-tail-packages-unknown))
+
+- **A site storage profile on a region ExAws doesn't know (Backblaze B2 `us-west-004`, Wasabi `us-central-1`) fails on every upload and read; keep such sites on the instance's storage until the fix.**
+  ([#3085](https://github.com/The-Verscienta/kiln_cms/issues/3085) · [long form](docs/changelog/v1.12.0.md#site-storage-unknown-region))
+
+- **A page opened at its path alias shows no reference byline and leaves inherited (`:fallback`) fields blank, though the same page at its slug shows both; link to the slug where that matters.**
+  ([#3193](https://github.com/The-Verscienta/kiln_cms/issues/3193) · [long form](docs/changelog/v1.12.0.md#alias-page-bylines-fallback))
+
+- **A release preview shows a fragment's currently published body, not the version the same release will publish; open the target's own entry in the preview to review it.**
+  ([#3289](https://github.com/The-Verscienta/kiln_cms/issues/3289) · [long form](docs/changelog/v1.12.1.md#release-preview-fragments))
+
+### Fixed
+
+- **An outbound request that was stopped at the wrong moment could leave its request slot taken until the node restarted.**
+  The process that frees the slot now starts before the request takes one. 1.13.0 already has this fix.
+  ([#3328](https://github.com/The-Verscienta/kiln_cms/pull/3328) · [long form](docs/changelog/v1.12.2.md#safe-fetch-slot-released))
+
+### Security
+
+- **Human verification: a check that this server could not run, or whose lookup of the provider's host failed, no longer counts as the provider being down, which let sign-ins and registrations through without a check; affects 1.9.0 to 1.12.1 and 1.13.0 (GHSA-245r-j33x-hw5v).**
+  They are refused instead (`503` `challenge_unavailable` on the API) unless that node's outage window was already open, and form submissions are held. Some faults on the server still count as the provider being down. See the upgrade note.
+  ([GHSA-245r-j33x-hw5v](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-245r-j33x-hw5v) · [#3545](https://github.com/The-Verscienta/kiln_cms/pull/3545) · [long form](docs/changelog/v1.12.2.md#challenge-local-checks))
 
 ## [1.12.1] - 2026-11-23
 

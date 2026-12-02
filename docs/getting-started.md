@@ -79,9 +79,11 @@ Once it boots, the surfaces worth opening:
   holds the core side: the plugin registry and its health checks,
   `Kiln.Version`, `Kiln.Updates`, `Kiln.SecurityNotices`.
 - **`projects/`** — downstream overlays. `projects/example/` is the worked
-  example. A plugin shipped as a Mix dependency is installed through the
-  overlay's git-ignored `config/project_deps.exs`, not the core's `mix.exs`
-  (see [Downstream projects](https://github.com/The-Verscienta/kiln_cms/blob/main/projects/README.md)).
+  example, and `projects/rankscore/` imports articles from RankScore as posts
+  ([its README](https://github.com/The-Verscienta/kiln_cms/blob/main/projects/rankscore/README.md));
+  both stay dormant until a site activates them. A plugin shipped as a Mix
+  dependency is installed through the overlay's git-ignored
+  `config/project_deps.exs`, not the core's `mix.exs` (see [Downstream projects](https://github.com/The-Verscienta/kiln_cms/blob/main/projects/README.md)).
 - **`lib/mix/tasks/`** — the operator surface (`mix kiln.*`).
 
 Read the resource modules before changing behaviour — `lib/kiln_cms/cms/content.ex`
@@ -96,6 +98,16 @@ what readers saw. For what to read first as an editor, a developer building on
 Kiln's APIs, or an operator running a site, follow
 [Reading paths by role](reading-paths.md). It is the one list of those, and
 the kilncms.dev `/docs` index shows the same tracks.
+
+New in 1.14, each in the guide for its area:
+[form fields shown or hidden by earlier answers](forms.md#show-or-hide-a-field-based-on-an-earlier-answer),
+[sending visitors to another page after a form](forms.md#send-visitors-to-another-page-after-they-submit),
+[checking administrators' passwords against breaches at sign-in](account-administration.md#check-administrator-passwords-at-sign-in),
+[signing out everyone on every site](account-administration.md#sign-everyone-out-on-every-site),
+[backups from the command line](backup-cli.md),
+[backup reports and alerts](backups.md#reports-and-alerts-2229),
+[a database backup before each boot that migrates](backups.md#backups-before-risky-operations-2228),
+and [the Accessibility panel's check for videos with no captions](advisories.md#what-videocaptions-can-and-cannot-see).
 
 New in 1.12, each in the guide for its area:
 [backups sent to an SFTP server](backups.md#back-up-to-an-sftp-server),

@@ -3,9 +3,10 @@
 #
 # Arguments travel newline-joined and base64-encoded inside a string literal,
 # never as part of the Elixir expression: the base64 alphabet holds no quote,
-# backslash, `#{` or `$`, so nothing typed here is evaluated. list, verify and
-# help run beside the node (eval, repo only); run, rescan and prune run inside
-# it (rpc). Exit codes pass through: 0, 1 (failed), 2 (usage).
+# backslash, `#{` or `$`, so nothing typed here is evaluated. list, verify,
+# preflight and help run beside the node (eval, repo only; preflight is designed
+# not to change anything, and checks files even without a database); run, rescan and prune
+# run inside it (rpc). Exit codes pass through: 0, 1 (failed), 2 (usage).
 set -eu
 
 cd -P -- "$(dirname -- "$0")"
@@ -34,5 +35,14 @@ expr="KilnCMS.Release.backup(\"$encoded\")"
 
 case "${1:-}" in
   run | rescan | prune) exec ./kiln_cms rpc "$expr" ;;
+  preflight)
+    # It has part of a backup in memory, which a core file would write to
+    # disk. Both limits, so nothing it starts can turn core files on again.
+    if ! ulimit -c 0 || [ "$(ulimit -Sc)" != 0 ] || [ "$(ulimit -Hc)" != 0 ]; then
+      echo "bin/backup: couldn't turn off core files, so preflight read nothing" >&2
+      exit 1
+    fi
+    exec ./kiln_cms eval "$expr"
+    ;;
   *) exec ./kiln_cms eval "$expr" ;;
 esac

@@ -238,6 +238,7 @@ defmodule KilnCMS.Accounts.RegistrationNotificationsTest do
       assert notices(ctx.admin, ctx.site.id) == []
     end
 
+    @tag :console_host_declared
     test "accepting an invitation confirms an applicant and announces where they wait", ctx do
       {applicant, _row} = applicant(ctx.site.id)
 
@@ -611,6 +612,7 @@ defmodule KilnCMS.Accounts.RegistrationNotificationsTest do
       assert mails_to(delivered(), applicant) == []
     end
 
+    @tag :console_host_declared
     test "a registration queued on the default site names the default site" do
       default = Accounts.default_org()
       admin = user(:admin)
@@ -622,6 +624,7 @@ defmodule KilnCMS.Accounts.RegistrationNotificationsTest do
       assert mail.subject == "Your registration on #{site_name(default)} was approved"
     end
 
+    @tag :console_host_declared
     test "an erased applicant cannot be approved, and a rejection mails nobody", ctx do
       {applicant, row} = applicant(ctx.site.id, confirmed?: true)
       {:ok, erased} = Accounts.anonymize_user(applicant, actor: user(:admin))

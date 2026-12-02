@@ -92,6 +92,7 @@ defmodule KilnCMS.Accounts.ErasureGrantsTest do
   end
 
   describe "erasure demotes every membership" do
+    @tag :console_host_declared
     test "to a bare viewer row, keeping its restrictions and its status" do
       site = org("erasure-grants-a")
       other = org("erasure-grants-b")
@@ -143,6 +144,7 @@ defmodule KilnCMS.Accounts.ErasureGrantsTest do
 
     # The validations of an admin's edit do not run on `:erase`: a stored value
     # an earlier release let through must not fail the erasure.
+    @tag :console_host_declared
     test "a row with a malformed grant map and a foreign custom role is still demoted" do
       site = org("erasure-grants-malformed")
       elsewhere = org("erasure-grants-elsewhere")
@@ -188,6 +190,7 @@ defmodule KilnCMS.Accounts.ErasureGrantsTest do
       assert %{role: :viewer} = reload_membership(person, site)
     end
 
+    @tag :console_host_declared
     test "a paying member's audiences go, and a later recompute puts none back" do
       sites = [org("erasure-grants-pay-a"), org("erasure-grants-pay-b")]
       person = user()
@@ -224,6 +227,7 @@ defmodule KilnCMS.Accounts.ErasureGrantsTest do
   end
 
   describe "an erased account on the rosters and in the tier decision" do
+    @tag :console_host_declared
     test "an account erased now is on no roster and has no tier" do
       site = org("erasure-grants-roster")
       admin = member(site, :admin)
@@ -291,6 +295,7 @@ defmodule KilnCMS.Accounts.ErasureGrantsTest do
              end)
     end
 
+    @tag :console_host_declared
     test "a task cannot be assigned to an erased former editor" do
       site = org("erasure-grants-task")
       assigner = member(site, :editor)
@@ -349,6 +354,7 @@ defmodule KilnCMS.Accounts.ErasureGrantsTest do
       assert inbox_rows(tombstone) == 0
     end
 
+    @tag :console_host_declared
     test "an erased author is not told their page was published" do
       site = org("erasure-grants-author")
       author = member(site, :editor)
@@ -392,6 +398,7 @@ defmodule KilnCMS.Accounts.ErasureGrantsTest do
       })
     end
 
+    @tag :console_host_declared
     test "no task-assigned mail or inbox row for an erased assignee" do
       site = org("erasure-grants-assigned")
       assignee = site |> member(:editor) |> erase!()
@@ -419,6 +426,7 @@ defmodule KilnCMS.Accounts.ErasureGrantsTest do
       assert inbox_rows(assignee) == 0
     end
 
+    @tag :console_host_declared
     test "no task digest for an erased assignee" do
       site = org("erasure-grants-digest")
       assignee = site |> member(:editor) |> erase!()
@@ -443,6 +451,7 @@ defmodule KilnCMS.Accounts.ErasureGrantsTest do
       %{site: site, person: person, row: reload_membership(person, site), admin: user(:admin)}
     end
 
+    @tag :console_host_declared
     test "a membership edit is refused", ctx do
       assert erased_error?(
                Accounts.update_org_membership(ctx.row, %{role: :admin}, actor: ctx.admin)
@@ -455,6 +464,7 @@ defmodule KilnCMS.Accounts.ErasureGrantsTest do
       assert %{role: :viewer, audiences: []} = reload_membership(ctx.person, ctx.site)
     end
 
+    @tag :console_host_declared
     test "a temporary tier is refused", ctx do
       assert erased_error?(
                Accounts.grant_membership_temporary_role(
@@ -467,6 +477,7 @@ defmodule KilnCMS.Accounts.ErasureGrantsTest do
       assert %{granted_role: nil} = reload_membership(ctx.person, ctx.site)
     end
 
+    @tag :console_host_declared
     test "audiences from the accounts console are refused", ctx do
       tombstone = Accounts.get_user!(ctx.person.id, authorize?: false)
 
@@ -474,6 +485,7 @@ defmodule KilnCMS.Accounts.ErasureGrantsTest do
       assert %{audiences: []} = reload_membership(ctx.person, ctx.site)
     end
 
+    @tag :console_host_declared
     test "the row can still be removed", ctx do
       assert :ok = Accounts.remove_org_membership(ctx.row, actor: ctx.admin)
 
@@ -484,6 +496,7 @@ defmodule KilnCMS.Accounts.ErasureGrantsTest do
                )
     end
 
+    @tag :console_host_declared
     test "a platform tier or audiences on the account itself are refused (#3010)", ctx do
       tombstone = Accounts.get_user!(ctx.person.id, authorize?: false)
 
@@ -499,6 +512,7 @@ defmodule KilnCMS.Accounts.ErasureGrantsTest do
                Accounts.get_user!(ctx.person.id, authorize?: false)
     end
 
+    @tag :console_host_declared
     test "a platform temporary tier is refused, granted or revoked (#3010)", ctx do
       tombstone = Accounts.get_user!(ctx.person.id, authorize?: false)
 
@@ -530,6 +544,7 @@ defmodule KilnCMS.Accounts.ErasureGrantsTest do
              )
     end
 
+    @tag :console_host_declared
     test "the same platform writes still reach a live account", ctx do
       live = user()
 
@@ -544,6 +559,7 @@ defmodule KilnCMS.Accounts.ErasureGrantsTest do
                )
     end
 
+    @tag :console_host_declared
     test "nobody may call :erase, a platform admin included", ctx do
       live = reload_membership(member(ctx.site, :admin), ctx.site)
 

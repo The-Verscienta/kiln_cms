@@ -29,9 +29,10 @@ defmodule KilnCMS.Accounts do
       #
       # This one is different and does need a name, because `:get_token` filters
       # `expires_at > now()` and therefore cannot answer "is there a row for this
-      # jti *at all*" — which is what tells a failed release apart from a
-      # deployment that never stored the token in the first place. No policy
-      # matches `:read` on this resource, so the name buys a caller nothing.
+      # jti *at all*" — which tells a failed release (a row that is there but
+      # not held) apart from a token the store no longer holds, which ends the
+      # exchange. No policy matches `:read` on this resource, so the name buys
+      # a caller nothing.
       define :get_stored_token_by_jti, action: :read, get_by: [:jti]
 
       # The settings page's session list (#1823) — the actor's own sessions
@@ -140,6 +141,9 @@ defmodule KilnCMS.Accounts do
       # the hourly sweep's write and takes no input.
       define :grant_membership_temporary_role, action: :grant_temporary_role
       define :expire_membership_role_grant, action: :expire_role_grant
+      # End a site grant early; the one form of it allowed while the console
+      # shares an origin (`KilnCMS.Accounts.ConsoleOrigin`).
+      define :revoke_membership_temporary_role, action: :revoke_temporary_role
 
       # Erasure's write (#2774), system-only: see `Changes.AnonymizeUser`.
       define :erase_org_membership, action: :erase
@@ -302,6 +306,9 @@ defmodule KilnCMS.Accounts do
       # The hourly expiry sweep's write; takes no input. Authorization never waits
       # for it — see KilnCMS.Accounts.RoleGrant.
       define :expire_user_role_grant, action: :expire_role_grant
+      # End a grant early; the one form of it allowed while the console shares
+      # an origin (`KilnCMS.Accounts.ConsoleOrigin`).
+      define :revoke_user_temporary_role, action: :revoke_temporary_role
       # Email a named account a password-reset link, on an operator's behalf
       # (admin-only). Answers `{:ok, :sent}` or a named error — unlike the
       # anonymous `:request_password_reset_token`, which cannot.

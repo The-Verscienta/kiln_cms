@@ -11,7 +11,7 @@
   [ADR 0087](0087-a-socket-opened-from-a-sign-in-lives-no-longer-than-that-sign-in.md)
   (sockets close with their session).
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md),
-  under Fixed ([long form](../changelog/unreleased.md#idle-component-activity)).
+  under Fixed ([long form](../changelog/v1.14.0.md#idle-component-activity)).
 
 ## The problem
 

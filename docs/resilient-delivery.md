@@ -82,7 +82,13 @@ any query raises exactly as an outage would:
     the operator's ceilings when a site's own values can't be read, and
     remember that answer for 20 seconds; browsers never read them.
   - **Smart 404 blocking** counts off the request path and fails open: the
-    404 renders and nothing is blocked. **Crawler verification** asks DNS,
-    never the database.
+    404 renders and nothing is blocked. **Crawler verification** asks DNS.
+    The one database question it asks during a request is when the 404
+    guard first saw a DuckDuckBot address outside DuckDuckGo's list
+    (`crawler_sightings`, #2852), and only while the guard is on. With the
+    database down, the node's cached copy of that sighting decides, or, with
+    none, the claim is not counted. The node logs
+    `Crawler sighting store unavailable (…)` at most once a minute and does
+    not ask again about that client for 30 seconds.
 - A shared multi-node cache (Redis/Dragonfly) behind the existing tier-2 seam
   would extend warmth across a rolling restart; deferred until measured (D2).

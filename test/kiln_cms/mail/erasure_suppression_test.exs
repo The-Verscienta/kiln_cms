@@ -62,6 +62,7 @@ defmodule KilnCMS.Mail.ErasureSuppressionTest do
   defp unique, do: System.unique_integer([:positive])
 
   describe "erasing an account" do
+    @tag :console_host_declared
     test "drops its address from the instance list and every site's, in any case" do
       site_a = org("supp-erase-a")
       site_b = org("supp-erase-b")

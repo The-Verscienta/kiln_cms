@@ -45,6 +45,33 @@ defmodule KilnCMSWeb.FormController do
 
   A tripped honeypot is never verified, and answers in the same shape as a
   real submission would — bots learn nothing from it either.
+
+  ## Redirects (#2264)
+
+  A form can send the visitor somewhere after a successful submission.
+  `KilnCMS.Forms.Redirect.after_submission/3` decides where, from what is
+  stored and nothing that was submitted, once `KilnCMS.Forms.submit/3` is done.
+  Whatever goes wrong there, the answer is the normal success message. Here it
+  becomes:
+
+    * on Kiln's own page, a path, or this site's main address in full, when
+      the form was served there: a 303. If that page then redirects to
+      another origin, Chromium can block it, as below, and the visitor stays
+      on the form. The form builder warns about that, for both;
+    * on Kiln's own page, any other address: a 200 page with `Refresh`, a
+      link and the address (`KilnCMSWeb.FormHTML.continue/1`), and not a
+      redirect. The pages' CSP has `form-action 'self'`, and Chromium applies
+      it to where a form's answer redirects, so a cross-origin 303 is blocked
+      there. A page that then moves on is a navigation of its own, so it needs
+      no wider CSP and no script;
+    * in an embed: the message, a link that opens in the top window, and the
+      address as text, as a sandboxed frame can block the link. It never moves
+      on by itself;
+    * over JSON: `redirect_url`, the form's stored text, only when there is one
+      to use. A path belongs to the site showing the form. The caller decides
+      what to do with it.
+
+  A tripped honeypot gets the same answers.
   """
   use KilnCMSWeb, :controller
 
@@ -53,6 +80,7 @@ defmodule KilnCMSWeb.FormController do
   alias KilnCMS.Forms.DateLimits
   alias KilnCMS.Forms.EmbedPolicy
   alias KilnCMS.Forms.Logic
+  alias KilnCMS.Forms.Redirect
   alias KilnCMS.I18n
   alias KilnCMSWeb.ApiError
   alias KilnCMSWeb.Embed
@@ -317,17 +345,64 @@ defmodule KilnCMSWeb.FormController do
       # thing.
       {:ok, form, _submission} ->
         message = form.success_message || gettext("Thanks — we got your message.")
+        redirect = redirect_after(conn, form)
 
-        # Inside an iframe the referer is the embed page itself, so a "Back"
-        # link would just reload the empty form — omit it there.
         if embedded?,
-          do: html(conn, embed_page(message, :ok)),
-          else: render_message(conn, 200, :ok, message, back(conn))
+          do: html(conn, embed_page(message, :ok, embed_address(redirect))),
+          else: render_success(conn, message, redirect)
 
       {:error, form, errors} ->
         render_invalid(conn, form, errors, params, embedded?)
     end
   end
+
+  # After `run/3`, so the entry is already stored. Never raises, and takes
+  # nothing from the submission (#2264).
+  defp redirect_after(conn, form),
+    do: Redirect.after_submission(form, conn.assigns[:current_org], {conn.host, conn.port})
+
+  # A path: a 303, so the browser fetches it with a GET. The target passed
+  # every rule `redirect/2` raises on.
+  defp render_success(conn, _message, {:ok, %{kind: :local, target: path}}) do
+    conn
+    |> put_resp_header("cache-control", "no-store")
+    |> put_resp_header("referrer-policy", "no-referrer")
+    |> put_status(303)
+    |> redirect(to: path)
+  end
+
+  # Another site, or another of this site's hosts. See "Redirects" in the moduledoc for why it isn't a 303.
+  #
+  # The cache header is Plug's default, set here because this page depends on
+  # it. With `no-store`, Back from the other site is an error page in Chromium
+  # and Firefox. `private` still keeps shared caches from storing the answer to
+  # a submission.
+  defp render_success(conn, message, {:ok, %{kind: :external, target: url} = redirect}) do
+    case Redirect.refresh_header(url) do
+      {:ok, refresh} ->
+        conn
+        |> put_resp_header("refresh", refresh)
+        |> put_resp_header("cache-control", "max-age=0, private, must-revalidate")
+        |> put_resp_header("referrer-policy", "no-referrer")
+        |> render_public(200, :continue,
+          message: message,
+          url: url,
+          own_site?: redirect.own_site?,
+          page_title: KilnCMSWeb.FormHTML.message_heading(:ok)
+        )
+
+      :error ->
+        render_success(conn, message, :none)
+    end
+  end
+
+  defp render_success(conn, message, :none),
+    do: render_message(conn, 200, :ok, message, back(conn))
+
+  # `nil` for a path on a site whose own address isn't known: a link out of
+  # the frame must never go to the main site instead.
+  defp embed_address({:ok, %{address: address}}), do: address
+  defp embed_address(:none), do: nil
 
   # A refused submission gets the SAME form back (#1683), not a page in its
   # place: the visitor's values filled in, each error against its field's label,
@@ -377,18 +452,26 @@ defmodule KilnCMSWeb.FormController do
   # page with no site header, footer or branding. No challenge widening: these
   # pages draw no widget.
   defp render_message(conn, status, kind, message, back_href) do
+    render_public(conn, status, :message,
+      kind: kind,
+      message: message,
+      back_href: back_href,
+      page_title: KilnCMSWeb.FormHTML.message_heading(kind)
+    )
+  end
+
+  defp render_public(conn, status, template, assigns) do
     conn
     |> put_status(status)
     |> put_view(KilnCMSWeb.FormHTML)
     |> put_root_layout(html: {KilnCMSWeb.Layouts, :root})
     |> put_layout(false)
-    |> render(:message,
-      kind: kind,
-      message: message,
-      back_href: back_href,
-      current_org: conn.assigns[:current_org],
-      locale: Gettext.get_locale(KilnCMSWeb.Gettext),
-      page_title: KilnCMSWeb.FormHTML.message_heading(kind)
+    |> render(
+      template,
+      [
+        current_org: conn.assigns[:current_org],
+        locale: Gettext.get_locale(KilnCMSWeb.Gettext)
+      ] ++ assigns
     )
   end
 
@@ -457,6 +540,7 @@ defmodule KilnCMSWeb.FormController do
           %{ok: true, message: form.success_message}
           |> put_challenge(json_challenge(form, submission, params))
           |> put_discarded(json_discarded(form, submission, params))
+          |> put_redirect(redirect_after(conn, form))
 
         json(conn, body)
 
@@ -497,6 +581,11 @@ defmodule KilnCMSWeb.FormController do
   defp put_discarded(body, []), do: body
   defp put_discarded(body, names), do: Map.put(body, :discarded, names)
 
+  # `redirect_url` in a JSON submission's answer (#2264), additive: the form's
+  # stored text, only when it passed the checks just now.
+  defp put_redirect(body, {:ok, %{saved: saved}}), do: Map.put(body, :redirect_url, saved)
+  defp put_redirect(body, :none), do: body
+
   # The form a `run/3` result was about, if it found one — the thank-you page's
   # framing policy comes from it (#648).
   #
@@ -535,7 +624,11 @@ defmodule KilnCMSWeb.FormController do
   # with the embed form, and `/embed-frame.js` so the iframe shrinks to the
   # message. External script only, so the embed CSP stays `script-src 'self'`.
   # The on-site equivalents are `FormHTML.message/1` (#2338).
-  defp embed_page(message, kind) do
+  #
+  # `address` (#2264) is where the form's redirect goes. The link opens it in
+  # the top window, and it is shown as text too, for a frame whose sandbox
+  # blocks the link.
+  defp embed_page(message, kind, address \\ nil) do
     {tone_class, heading} = embed_tone(kind)
 
     """
@@ -551,11 +644,25 @@ defmodule KilnCMSWeb.FormController do
     <body class="kiln-embed-body bg-transparent p-4">
       <div class="card card-pad">
         <h1 class="text-lg font-semibold tracking-tight #{tone_class}">#{h(heading)}</h1>
-        <p class="mt-2 text-sm text-base-content/80">#{h(message)}</p>
+        <p class="mt-2 text-sm text-base-content/80">#{h(message)}</p>#{embed_continue(address)}
       </div>
     </body>
     </html>
     """
+  end
+
+  defp embed_continue(nil), do: ""
+
+  defp embed_continue(address) do
+    """
+
+        <p class="mt-4">
+          <a data-role="continue" href="#{h(address)}" target="_top" rel="noreferrer noopener" class="btn btn-primary btn-sm">#{h(gettext("Continue"))}</a>
+        </p>
+        <p class="mt-3 text-xs text-base-content/70">#{h(gettext("If the link doesn't open, copy this address into your browser:"))}</p>
+        <p data-role="redirect-address" class="mt-1 break-all font-mono text-xs">#{h(address)}</p>
+    """
+    |> String.trim_trailing("\n")
   end
 
   defp embed_tone(:error), do: {"text-error", gettext("Something needs fixing")}

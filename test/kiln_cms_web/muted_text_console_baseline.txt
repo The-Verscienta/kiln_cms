@@ -21,7 +21,7 @@ lib/kiln_cms_web/live/analytics_live.ex 13
 lib/kiln_cms_web/live/api_key_live.ex 6
 lib/kiln_cms_web/live/automation_live.ex 10
 lib/kiln_cms_web/live/automation_live/config_fields.ex 4
-lib/kiln_cms_web/live/backup_live.ex 8
+lib/kiln_cms_web/live/backup_live.ex 7
 lib/kiln_cms_web/live/billing_live.ex 6
 lib/kiln_cms_web/live/branding_live.ex 1
 lib/kiln_cms_web/live/calendar_live.ex 6

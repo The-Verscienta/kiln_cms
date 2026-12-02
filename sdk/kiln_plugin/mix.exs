@@ -1,7 +1,7 @@
 defmodule KilnPlugin.MixProject do
   use Mix.Project
 
-  @version "1.6.1"
+  @version "1.7.0"
   @source_url "https://github.com/The-Verscienta/kiln_cms"
 
   def project do

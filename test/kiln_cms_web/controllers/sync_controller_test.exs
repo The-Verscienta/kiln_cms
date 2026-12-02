@@ -140,6 +140,7 @@ defmodule KilnCMSWeb.SyncControllerTest do
       assert length(items) == length(expected)
     end
 
+    @tag :console_host_declared
     test "a credential does not widen it — drafts stay out for an admin key",
          %{conn: conn} = ctx do
       _draft = post!(ctx)

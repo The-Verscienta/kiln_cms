@@ -85,6 +85,11 @@ config :kiln_cms, KilnCMS.Search.Meilisearch.SiteInstance, allow_private_hosts: 
 # development — see `KilnCMS.Storage.SiteProfiles`.
 config :kiln_cms, KilnCMS.Storage.SiteProfiles, allow_private_hosts: true
 
+# A form's redirect may use plain HTTP on this machine in development (#2264).
+# Never in production, where every full address must be HTTPS. See
+# `KilnCMS.Forms.Redirect`.
+config :kiln_cms, KilnCMS.Forms.Redirect, allow_local_http: true
+
 # Enable dev routes for dashboard and mailbox
 config :kiln_cms, dev_routes: true, token_signing_secret: "DYgVqiH9UCH9+tNBUTSxpjj9sjIclKww"
 

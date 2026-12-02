@@ -87,7 +87,13 @@ defmodule KilnCMSWeb.SystemLive do
        |> assign(:flushed, nil)
        |> check_for_updates()
        |> assign_core_notices()
-       |> assign_plugin_health()}
+       |> assign_plugin_health()
+       # None of these three is an Ash action a policy could refuse (ADR 0093):
+       # the outbound checks and the cache flush are refused here while the
+       # console shares an origin. The page's reads stay.
+       |> KilnCMSWeb.ConsoleOriginComponents.gate_events(
+         ~w(check-now check-plugins-now flush-cache)
+       )}
     else
       # Not redundant: the `:live_admin_required` hook admits any ADMIN of this
       # site, and this page needs a PLATFORM admin (#419), so it refuses the rest
@@ -316,6 +322,10 @@ defmodule KilnCMSWeb.SystemLive do
       active={:system}
     >
       <div class="space-y-8">
+        <KilnCMSWeb.ConsoleOriginComponents.notice
+          :if={@origin_refusal}
+          id="console-origin-notice"
+        />
         <div>
           <Layouts.console_crumb
             current_user={@current_user}
@@ -466,7 +476,7 @@ defmodule KilnCMSWeb.SystemLive do
               type="button"
               phx-click="check-plugins-now"
               class="btn btn-sm btn-ghost"
-              disabled={@plugin_health == :loading}
+              disabled={@plugin_health == :loading or @origin_refusal != nil}
             >
               {gettext("Check plugins now")}
             </button>
@@ -521,7 +531,7 @@ defmodule KilnCMSWeb.SystemLive do
               type="button"
               phx-click="check-now"
               class="btn btn-sm btn-ghost"
-              disabled={@update == :loading}
+              disabled={@update == :loading or @origin_refusal != nil}
             >
               {gettext("Check now")}
             </button>
@@ -565,7 +575,8 @@ defmodule KilnCMSWeb.SystemLive do
                   "Flush the delivery cache for every organization on every node? Reads will hit the database until it warms again."
                 )
               }
-              class="btn btn-sm btn-default"
+              disabled={@origin_refusal != nil}
+              class="btn btn-sm btn-default disabled:opacity-40"
             >
               {gettext("Flush delivery cache")}
             </button>

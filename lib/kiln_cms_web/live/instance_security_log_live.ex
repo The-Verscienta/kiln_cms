@@ -19,6 +19,15 @@ defmodule KilnCMSWeb.InstanceSecurityLogLive do
   the deployment's (`KILN_INSTANCE_SECURITY_LOG_RETENTION_DAYS`), shown here
   and changed only in the environment.
 
+  While the console shares an origin with several organizations' sites, or
+  that can't be told (`KilnCMSWeb.Tenant.console_origin_refusal/0`, threat
+  model residual 16), the page reads no event at all: a site's injected
+  code could otherwise read the instance-wide log with a visiting platform
+  admin's session, by fetching the page or by pushing `load_more` over the
+  socket. Asked again on every `handle_params/3` and `load_more`; one note
+  stands in for the filters, the rows and the CSV download, which the
+  controller refuses as well.
+
   Everything in a row is escaped by HEEx.
   """
   use KilnCMSWeb, :live_view
@@ -38,6 +47,7 @@ defmodule KilnCMSWeb.InstanceSecurityLogLive do
        |> assign(:events, [])
        |> assign(:page, nil)
        |> assign(:unknown_actor?, false)
+       |> assign(:origin_refusal, nil)
        |> assign(:retention_days, Security.instance_retention_days())}
     else
       # Not redundant: the live session admits any ADMIN of this site, and this
@@ -55,7 +65,7 @@ defmodule KilnCMSWeb.InstanceSecurityLogLive do
        socket
        |> assign(:filters, filters)
        |> assign(:filter_form, to_form(filter_params(filters), as: :filters))
-       |> load_first_page()}
+       |> if_origin_allowed(&load_first_page/1)}
     else
       {:noreply, socket}
     end
@@ -73,16 +83,9 @@ defmodule KilnCMSWeb.InstanceSecurityLogLive do
     end
   end
 
-  def handle_event("load_more", _params, %{assigns: %{page: %Ash.Page.Keyset{} = page}} = socket) do
+  def handle_event("load_more", _params, %{assigns: %{page: %Ash.Page.Keyset{}}} = socket) do
     if platform_admin?(socket) do
-      case Ash.page(page, :next) do
-        {:ok, next} ->
-          {:noreply,
-           socket |> assign(:page, next) |> assign(:events, socket.assigns.events ++ next.results)}
-
-        {:error, _error} ->
-          {:noreply, put_flash(socket, :error, gettext("The log could not be loaded."))}
-      end
+      {:noreply, if_origin_allowed(socket, &load_next_page/1)}
     else
       {:noreply, put_flash(socket, :error, forbidden_message())}
     end
@@ -91,6 +94,27 @@ defmodule KilnCMSWeb.InstanceSecurityLogLive do
   def handle_event("load_more", _params, socket), do: {:noreply, socket}
 
   defp platform_admin?(socket), do: KilnCMSWeb.LiveUserAuth.platform_admin?(socket)
+
+  # The log's rows are instance-wide: none is read while the console shares
+  # an origin with several organizations' sites, or that can't be told. Asked
+  # at every read, not at the mount: a second organization may have been
+  # added since, and what was shown before is dropped.
+  defp if_origin_allowed(socket, fun) do
+    case KilnCMSWeb.Tenant.console_origin_refusal() do
+      nil -> socket |> assign(:origin_refusal, nil) |> fun.()
+      reason -> socket |> assign(:origin_refusal, reason) |> empty()
+    end
+  end
+
+  defp load_next_page(%{assigns: %{page: page}} = socket) do
+    case Ash.page(page, :next) do
+      {:ok, next} ->
+        socket |> assign(:page, next) |> assign(:events, socket.assigns.events ++ next.results)
+
+      {:error, _error} ->
+        put_flash(socket, :error, gettext("The log could not be loaded."))
+    end
+  end
 
   defp load_first_page(socket) do
     %{current_user: user, filters: filters} = socket.assigns
@@ -150,6 +174,7 @@ defmodule KilnCMSWeb.InstanceSecurityLogLive do
         </:subtitle>
         <:actions>
           <.button
+            :if={is_nil(@origin_refusal)}
             id="instance-security-log-export"
             href={export_path(@filters)}
             variant="ghost"
@@ -161,7 +186,28 @@ defmodule KilnCMSWeb.InstanceSecurityLogLive do
         </:actions>
       </.header>
 
+      <p
+        :if={@origin_refusal == :console_shares_origin}
+        id="instance-security-log-refused"
+        class="mt-4 rounded-lg border border-warning/30 bg-warning/10 p-3 text-sm text-warning-ink"
+      >
+        {gettext(
+          "The instance security log isn't shown or downloadable here while the console shares its address with your organizations' sites (KILN_CONSOLE_HOST is unset and there is more than one organization), so a site's injected code can't read it. Set KILN_CONSOLE_HOST to see it again."
+        )}
+        <a
+          href={docs_url("code-injection.md")}
+          target="_blank"
+          rel="noopener"
+          class="link ml-1 inline-flex items-center gap-1"
+        >
+          {gettext("Learn more")}
+          <.icon name="hero-arrow-top-right-on-square" class="size-3" />
+          <span class="sr-only">{gettext("(opens in a new tab)")}</span>
+        </a>
+      </p>
+
       <.form
+        :if={is_nil(@origin_refusal)}
         for={@filter_form}
         id="instance-security-log-filters"
         phx-submit="filter"
@@ -205,7 +251,7 @@ defmodule KilnCMSWeb.InstanceSecurityLogLive do
       </p>
 
       <.empty_state
-        :if={@events == []}
+        :if={@events == [] and is_nil(@origin_refusal)}
         id="instance-security-log-empty"
         icon="hero-shield-check"
         title={gettext("No events to show")}

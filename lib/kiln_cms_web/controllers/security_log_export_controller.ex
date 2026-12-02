@@ -21,6 +21,13 @@ defmodule KilnCMSWeb.SecurityLogExportController do
   gated on `LiveUserAuth.platform_admin?/1` instead, and read as the signed-in
   platform admin with no tenant, so `KilnCMS.Security.InstanceEvent`'s policy
   decides every row. A site admin who is not a platform admin gets 403.
+  While the console shares an origin with several organizations' sites, or
+  that can't be told (`KilnCMSWeb.Tenant.console_origin_refusal/0`, threat
+  model residual 16), it answers 403 `console_shares_origin` before anything
+  is read: a site's injected code could otherwise take the whole instance's
+  log with a visiting platform admin's session. The site log is not refused:
+  a site's code can only reach its own host's, which its admin may download
+  anyway.
 
   Cells go through `KilnCMSWeb.CSV`, which prefixes a leading `= + - @`, tab or
   carriage return with `'`: the actor label and the user agent are chosen by
@@ -51,6 +58,7 @@ defmodule KilnCMSWeb.SecurityLogExportController do
   # sobelow_skip ["XSS.SendResp"]
   defp export(conn, params, scope) do
     with :ok <- require_admin(conn, scope),
+         :ok <- origin_ok(scope),
          :ok <- charge(conn),
          {:ok, args} <- arguments(conn, params, scope),
          :ok <- within_cap(conn, args, scope) do
@@ -58,6 +66,17 @@ defmodule KilnCMSWeb.SecurityLogExportController do
     else
       {:error, :forbidden} ->
         conn |> put_status(:forbidden) |> json(%{error: "admin_required"})
+
+      {:error, :console_shares_origin} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{
+          error: "console_shares_origin",
+          message:
+            gettext(
+              "The instance security log can't be downloaded while the console shares its address with your organizations' sites. Set KILN_CONSOLE_HOST."
+            )
+        })
 
       {:deny, retry_after_ms} ->
         RateLimitPlug.deny(conn, retry_after_ms)
@@ -91,6 +110,17 @@ defmodule KilnCMSWeb.SecurityLogExportController do
     if KilnCMSWeb.LiveUserAuth.platform_admin?(conn),
       do: :ok,
       else: {:error, :forbidden}
+  end
+
+  # Checked after the platform-admin gate, so nobody else learns the
+  # deployment's shape from it, and before the rate bucket is charged.
+  defp origin_ok(:site), do: :ok
+
+  defp origin_ok(:instance) do
+    case KilnCMSWeb.Tenant.console_origin_refusal() do
+      nil -> :ok
+      reason -> {:error, reason}
+    end
   end
 
   defp charge(conn) do

@@ -16,6 +16,11 @@ to come;
 #2230 has its log viewer (a Log tab on the Backups page, with a redacted
 text download) built, with live progress still to come, and #2231's tabbed
 page has its Log tab but not yet its Settings tab;
+#2226's first part, a read-only check of one backup before a manual restore
+(`bin/backup preflight` and `mix kiln.backup.preflight`, designed not to
+change anything), is built, while the restore engine itself (scratch
+database, swap, maintenance mode) is neither designed nor built, and #2226
+stays open for it;
 the rest is proposed.
 Builds on #484 (in-app status + "Back up now"), `scripts/backup.sh`,
 `scripts/restore.sh` and `docs/backups.md`.
@@ -100,6 +105,13 @@ It deliberately has no (4), (5) or (6). This plan closes those gaps.
   a scratch database then rename/swap, restore media to a staging dir then
   swap, post-restore migrate, cache bust/refire, leave maintenance mode. Every
   phase logged, resumable or cleanly rolled back.
+  **Status (#2226, part 1):** only the preflight's checks are built, as
+  `KilnCMS.Backups.Restore.Preflight` behind `bin/backup preflight`: one
+  backup in this backup directory, its checksums and archive, and read-only
+  facts about the app's database. It restores nothing, and it checks no
+  decryption (an encrypted component blocks). The live restore (snapshot,
+  maintenance mode, scratch database and swap) is not designed or built yet,
+  and needs a rethink before a decision doc.
 - **UI**: `/editor/backups` becomes tabs — *Backups* (history, actions),
   *Schedule*, *Destinations*, *Settings* (retention, encryption, reports), *Log*.
   Admin only; every handler re-checks authorization (the #1160 family). Uses

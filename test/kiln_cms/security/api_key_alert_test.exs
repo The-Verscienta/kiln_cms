@@ -100,6 +100,7 @@ defmodule KilnCMS.Security.ApiKeyAlertTest do
     assert kinds() == []
   end
 
+  @tag :console_host_declared
   test "a reused key of an owner with one site is recorded in that site" do
     org = org("keys-owner")
     owner = user(:viewer)
@@ -127,6 +128,7 @@ defmodule KilnCMS.Security.ApiKeyAlertTest do
     assert Enum.all?(bells, &(&1.org_id == Accounts.default_org_id()))
   end
 
+  @tag :console_host_declared
   test "a reused key of an owner with no site, or several, is recorded in the default org" do
     owner = user(:viewer)
 

@@ -46,11 +46,15 @@ data or capability:
 > database-stored key material (e.g. the DKIM private key) with a key **derived
 > from `secret_key_base`**. A database restore booted under a *different*
 > `SECRET_KEY_BASE` comes up fine, but every database-stored key is
-> unrecoverable (and all sessions/tokens invalidate). Store it with the same
-> care as the dumps — a dump without it is only a partial backup. Replacing
-> it deliberately is its own procedure, with its own losses —
-> the `SECRET_KEY_BASE` section of
-> [`secrets-rotation.md`](secrets-rotation.md).
+> unrecoverable. Store it with the same care as the dumps — a dump without it
+> is only a partial backup. Keep the value the backup was made under. A new
+> value stops browser session cookies from decrypting, but the sign-in
+> tokens and API keys stored in the database are signed or hashed
+> independently of it and are not ended, so it is no way to secure a
+> restored database: `restore.sh db` ends the stored access itself ([what a restore ends](#what-a-database-restore-ends-and-what-it-does-not)),
+> and the restored accounts still need a review before you reopen. Replacing
+> it deliberately is its own procedure, with its own losses — the
+> `SECRET_KEY_BASE` section of [`secrets-rotation.md`](secrets-rotation.md).
 
 Not needed in backups: fired artifacts and search indexes are *derived* state —
 they restore with the DB anyway, and can always be rebuilt (`mix kiln.refire_all`,
@@ -993,8 +997,9 @@ its write and its rename is removed by the next prune once it is an hour old.
 
 ## In-app backups (#484)
 
-> From a shell, `bin/backup` lists, starts and re-checks these backups:
-> see [Backups from the command line](backup-cli.md).
+> From a shell, `bin/backup` lists, starts and re-checks these backups, and
+> checks one before a restore: see
+> [Backups from the command line](backup-cli.md).
 
 The console has a **Backups** page (`/editor/backups`, platform admins only:
 a backup covers every site on the deployment, so a site admin cannot open it)
@@ -2878,7 +2883,7 @@ it requests one and waits for it, returning `:ok` or `{:error, reason}`, and
 `{:error, :queued}` or `{:error, :folded}` without waiting when another backup
 is running (`{:error, {:queue_busy, queued}}` when one of another kind is
 queued). For an off-site failure the reason is the run's error text. Both,
-the `backups` queue and `KilnCMS.Backups.Worker` are still in 1.11 and will be
+the `backups` queue and `KilnCMS.Backups.Worker` are still in this release and will be
 removed in a later release, which its changelog will name. Drain the `backups`
 queue before upgrading to it.
 
@@ -2886,7 +2891,11 @@ queue before upgrading to it.
 
 A backup can cover just the database or just the media: a database dump before
 a risky migration, say, without archiving a large media library again. From a
-release console only; **Back up now** on the Backups page always backs up
+shell only: `bin/backup run --components db` does it with exit codes and
+`--json` ([Backups from the command line](backup-cli.md#start-a-backup-and-wait-for-it)),
+and the release console call below is what it runs. An
+[in-app schedule](#schedule-backups-in-the-app) can also cover one component.
+**Back up now** on the Backups page always backs up
 everything the deployment has (**Resume** continues a run with the components
 it had). You need a running node and the backup
 system actor (or a platform admin as the actor).
@@ -6216,6 +6225,10 @@ bin/kiln_cms rpc '{:ok, r} = KilnCMS.Backups.Importer.run(); IO.inspect(r)'
 # %{deferred: 0, failed: 0, imported: 2, pending: 0, reevaluated: 0, skipped: 0}
 ```
 
+`bin/backup rescan` does the same after clearing the import backoff, with an
+exit code and `--json`
+([Import the backups cron made](backup-cli.md#import-the-backups-cron-made)).
+
 It runs on the serving node, as the other commands on this page do; `eval`
 starts no Repo, so the read fails and nothing is imported. When the directory
 cannot be listed or the history cannot be read, the match fails and `rpc` exits
@@ -6295,6 +6308,9 @@ once on the serving node:
 bin/kiln_cms rpc 'IO.inspect(KilnCMS.Backups.Importer.retry_failed())'
 # {:ok, %{deferred: 0, failed: 0, imported: 1, pending: 0, reevaluated: 0, skipped: 0}}
 ```
+
+`bin/backup rescan` makes the same call, and exits `1` with the code
+`import_failed` while a stamp still fails.
 
 `failed: 1` again means the cause is still there; the warning in the log
 says what it is. Waiting is also safe: a deferred stamp has no History row,
@@ -6396,16 +6412,11 @@ media set of many parts therefore downloads in batches of ten. A refusal is
 unset and more than one organization, a site's
 [code injection](code-injection.md#read-this-before-granting-the-role) runs on
 the same origin as the console, so a script on any site could ask for a full
-dump in a platform admin's browser. Downloads are then off: the page shows
-"Downloads are off: the console shares its address with your organizations'
-sites (KILN_CONSOLE_HOST is unset and there is more than one organization), so
-a site's injected code could take a download. Set KILN_CONSOLE_HOST, or copy
-the files from the server." in place of every Download menu. They are also
-off while a server can't tell how many organizations there are (the count
-can't be read, or the server hasn't counted yet). A single-organization
-install with `KILN_CONSOLE_HOST` unset can download. To turn downloads on, set
-`KILN_CONSOLE_HOST` ([environment-variables.md](environment-variables.md)), or
-copy the files from the server with `scp` or `rsync`.
+dump in a platform admin's browser. Downloads are then off, with Back up now,
+Resume, Re-send and most of the Destinations tab: see
+[While the console shares an origin](#while-the-console-shares-an-origin).
+One note stands in for every Download menu. To get the files meanwhile, copy
+them from the server with `scp` or `rsync`.
 
 **Several nodes.** A History row records which backup directory holds its
 files (#2539). On another node's page the row shows "These files are in
@@ -6447,7 +6458,7 @@ replaces the Backups page in that tab: go back to it.
 |---|---|---|
 | `403` | `admin_required` | You are not a platform admin now (demoted, or a temporary grant expired, since the click). |
 | `403` | `invalid_link` | The link is not one this application made, or was made for another admin or another browser session. Click **Download** again. |
-| `403` | `console_shares_origin` | Downloads are off (above). |
+| `403` | `console_shares_origin` | Downloads are off ([While the console shares an origin](#while-the-console-shares-an-origin)). |
 | `404` | `not_found` | The file isn't available: not one of the row's, pruned, missing, not a regular file, unreadable, or changed just before sending. One answer for all, so nothing says which files exist. |
 | `405` | `method_not_allowed` | A `GET` or `HEAD`. Download from the Backups page. |
 | `409` | `other_server` | The request reached a server other than the page's, or the row's files are in another backup directory, or this server's directory id can't be read. |
@@ -6455,6 +6466,63 @@ replaces the Backups page in that tab: go back to it.
 | `410` | `link_expired` | Older than one minute. Click **Download** again. |
 | `429` | | Over 10 downloads and exports a minute. Wait for `retry-after`. |
 | `503` | `audit_failed` | The `backup_downloaded` event couldn't be written (or erasure of your account is in progress), so nothing was sent. Try again. |
+
+### While the console shares an origin
+
+With `KILN_CONSOLE_HOST` unset and more than one organization, every
+organization's site is served from the same origin as the console, and each
+site's [code injection](code-injection.md#read-this-before-granting-the-role)
+(its head and footer HTML) runs there. A script in it that runs in a signed-in
+platform admin's browser acts with that admin's session. So everything a
+browser can ask for that sends a backup somewhere, or changes where one goes,
+is refused by the server then:
+
+* on the Backups page: **Download**, **Back up now**, **Resume** and
+  **Re-send**;
+* on the Destinations tab: adding, editing, enabling or disabling, **Test**
+  (a stored destination's and `BACKUP_RCLONE_REMOTE`'s), **Check host key**,
+  **Trust this key**, and adopting another backup directory;
+* on the Schedule tab: adding, editing, pausing, resuming and deleting a
+  schedule (the schedules already set keep running);
+* the [instance security log](security-events.md#the-instance-log) page and its CSV download.
+
+These are part of a wider rule: under a shared origin a platform admin's
+role authorizes no platform write but a short list of power-reducing ones,
+anywhere in the console
+([code-injection.md](code-injection.md#what-a-platform-admin-cannot-do-while-the-console-shares-an-origin),
+[ADR 0093](decisions/0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md)).
+
+Each page shows one note saying what is off and why. The Backups page's
+reads: "Downloads, Back up now, Resume and Re-send are off: the console shares
+its address with your organizations' sites (KILN_CONSOLE_HOST is unset and
+there is more than one organization), so a site's injected code could use
+them. Scheduled backups still run. Set KILN_CONSOLE_HOST, or use bin/backup on
+the server." A click on any of these is answered "That's off while the console
+shares its address with your organizations' sites. Set KILN_CONSOLE_HOST to
+turn it back on." The check happens at the click and again in the server's
+own action, so a second organization added while a page is open is enough.
+
+It is also on while a server can't tell how many organizations there are (the
+count can't be read, or the server hasn't counted yet). A single-organization
+install with `KILN_CONSOLE_HOST` unset is not affected.
+
+What still works:
+
+* [scheduled backups](#schedule-backups-in-the-app) and the steps of a running
+  backup, which run on the server, not in a browser;
+* `bin/backup run` and the other [backup commands](backup-cli.md), and a
+  release console;
+* **Cancel** on a backup, a resume or a re-send;
+* deleting a destination and reordering destinations;
+* reading the Backups, Destinations and Schedule pages.
+
+Canceling and deleting or reordering a destination stay because they only
+take something away: none of them sends a backup anywhere, and **Cancel** is
+how you stop one that shouldn't run.
+
+To lift it, set `KILN_CONSOLE_HOST` to a host no organization controls
+([environment-variables.md](environment-variables.md),
+[code-injection.md](code-injection.md)) and restart.
 
 ### Read and download the log of a backup
 
@@ -6604,7 +6672,7 @@ When a backup ends, Kiln tells the platform admins: an email, and for a
 backup that went wrong, a notice in the bell. Until this release a failed
 backup was silent unless someone opened the Backups page. This covers in-app
 backups and cron's: a cron backup is reported once History imports it
-(see "Cron's backups appear in History" below). The
+(see "Cron's backups appear in History" above). The
 reasoning is in
 [ADR 0094](decisions/0094-a-backup-report-is-enqueued-in-the-runs-terminal-write.md).
 A schedule can also ping an outside check after each backup it takes
@@ -7018,7 +7086,13 @@ failed this way can be resumed once the image has `rclone`.
 **Restore.** That is the runbook below, and it stays a documented operations
 procedure: an in-app restore means taking the application down and replacing
 the database underneath a running BEAM, with a credible answer for a failure
-halfway. Akeeba-class complexity, and Akeeba-class risk.
+halfway. Akeeba-class complexity, and Akeeba-class risk. The Backups page
+says so, and names the two commands to run on the server:
+`bin/backup preflight`, which checks a backup first and is designed not to
+change anything
+([Check a backup before a restore](backup-cli.md#check-a-backup-before-a-restore)),
+and `scripts/restore.sh`, which restores it. Neither can be started from the
+page.
 
 **Secrets.** `SECRET_KEY_BASE` and friends are not in these files and never
 will be — see the table above. Rotating them is
@@ -7508,19 +7582,39 @@ prints first: until you do, a prune can delete the backup.
 1. **Stop the app.** Each restart runs the migrations again. Within the
    timeout it reuses the same backup rather than dumping the half-migrated
    database, but it applies whatever it can on top.
-2. **Choose a direction.** A release that fixes the migration rolls forward
-   from where the database is, and its boot reuses the backup (case (a)) if
-   it comes within the timeout. To go back instead, restore the dump into
-   the database and deploy the previous image:
+2. **Check the backup** (optional). With the app stopped, in the release
+   directory:
 
    ```bash
-   RESTORE_DATABASE_URL="postgres://kiln@db/kiln_prod" \
+   bin/backup preflight 20261128-091500 --components db
+   ```
+
+   It checks the dump in `BACKUP_DIR` against its sidecar (a pre-migrate
+   backup may have no row in History yet) and reads the dump's migration
+   versions, without a restore. It is designed not to change anything. Read
+   its **Backup** section: the command exits `1` whenever it couldn't read
+   the database, even for a good dump
+   ([Without the database](backup-cli.md#without-the-database)).
+3. **Choose a direction.** A release that fixes the migration rolls forward
+   from where the database is, and its boot reuses the backup (case (a)) if
+   it comes within the timeout. To go back instead, restore the dump and
+   deploy the previous image. Prefer a new database that no Kiln server can
+   reach until the restore has succeeded, then point the previous image at
+   it; tables a newer migration added can also make `--clean` fail on the
+   old one:
+
+   ```bash
+   RESTORE_DATABASE_URL="postgres://kiln@db/kiln_prod_restored" \
      ./scripts/restore.sh db /var/backups/kiln/db/kiln-db-20261128-091500.dump
    ```
 
-   The restore runbook below covers the checksum check and what
-   `restore.sh` asks before it overwrites.
-3. **Release the marker** once neither a restore nor a backup hold needs the
+   Like every database restore, it ends the sessions, sign-in links, API
+   keys and invitations stored in the target, so everyone signs in again
+   afterwards. The restore runbook below covers the checksum check, what
+   `restore.sh` asks before it overwrites, its exit codes and the account
+   review. Before you start the previous image, read
+   [Rolling back after a database restore](releasing.md#rolling-back-after-a-database-restore).
+4. **Release the marker** once neither a restore nor a backup hold needs the
    backup. If the marker starts with `kiln-keep:v1:hold:`, follow
    [Delete a marker a hold left behind](#delete-a-marker-a-hold-left-behind)
    first.
@@ -7946,21 +8040,40 @@ backups are. Work from the copy you kept outside Kiln
    (`rclone lsf nas:kiln-backups/site/db/`, `ls /mnt/nas/kiln/db/`,
    `aws s3 ls s3://kiln-backups/kiln/site/db/`) and take
    the newest stamp that has both its dump and its `.sha256`.
-3. **Restore the database:**
+3. **Restore the database** into a new, empty database that no Kiln server,
+   worker or other app can reach yet
+   ([why](#restore-into-a-new-database-or-in-place)). If the release is
+   already installed on the new host and the files are in its `BACKUP_DIR`
+   (the dump and its `.sha256` in `db/`, the media set and its `.sha256` in
+   `media/`), `bin/backup preflight <stamp>` checks them first. It restores
+   nothing, needs no database for a stamp, and exits `1` without one, so
+   read its **Backup** section
+   ([Check a backup before a restore](backup-cli.md#check-a-backup-before-a-restore)).
+   Then:
    ```bash
    RESTORE_DATABASE_URL=postgres://…/kiln_prod \
      ./scripts/restore.sh db kiln-db-<stamp>.dump
    ```
    Expect `==> Verifying checksum from kiln-db-<stamp>.sha256` and
    `kiln-db-<stamp>.dump: OK` first (#2877), then the prompt to type the
-   database name, then `==> pg_restore kiln-db-<stamp>.dump → kiln_prod`.
-   The check runs before the prompt and before anything touches the
-   database, so a damaged dump stops there with "nothing was restored". The
-   dump must keep its `kiln-db-<stamp>.dump` name, and a symlink to it must
-   too: the sidecar is looked for next to the path you give, by that name.
-   With no sidecar, `restore.sh` prints a warning and restores anyway (a dump
-   from before checksums has none), unless `RESTORE_REQUIRE_CHECKSUM=1` is
-   set. What can go wrong is under
+   database name, then a banner saying not to serve the database yet, then
+   `==> pg_restore kiln-db-<stamp>.dump → kiln_prod`, then the lines that end
+   and check the stored access. The checksum check runs before the prompt and
+   before anything touches the database, so a damaged dump stops there with
+   "nothing was restored". The dump must keep its `kiln-db-<stamp>.dump`
+   name, and a symlink to it must too: the sidecar is looked for next to the
+   path you give, by that name. With no sidecar, `restore.sh` prints a
+   warning and restores anyway (a dump from before checksums has none),
+   unless `RESTORE_REQUIRE_CHECKSUM=1` is set.
+   `restore.sh` uses the host's `pg_restore`: for a dump the app took, whose
+   image ships `postgresql-client-18` (#3529), use `pg_restore` 18 or newer,
+   since an older one may refuse a newer dump's format.
+
+   **Carry on only when the script exits 0 and its last line is exactly
+   `KILN_RESTORE_ACCESS_STATUS=ended-and-checked`.** Any other result means
+   the database must not be served yet:
+   [Exit codes and the status line](#exit-codes-and-the-status-line) says
+   what each one means and what to do. What else can go wrong is under
    [What can go wrong when restoring a dump](#what-can-go-wrong-when-restoring-a-dump).
 4. **Restore media.** Local adapter: fetch the whole media set for the stamp
    (every `kiln-media-<stamp>*` file, plus its `.sha256` sidecar) into one
@@ -7984,7 +8097,10 @@ backups are. Work from the copy you kept outside Kiln
    ([Restoring the database brings back the schedules](#restoring-the-database-brings-back-the-schedules)).
    Set `KILN_BACKUP_SCHEDULER_CRON=false` for the first boot if that backup
    is unwanted.
-6. **Verify** (the same checks the drill runs, plus app-level):
+6. **Verify** (the same checks the drill runs, plus app-level), with the
+   site still closed to the public:
+   - [review the restored accounts](#review-the-restored-accounts-before-reopening)
+     before anyone else can sign in
    - sign in; content list renders; a published page serves publicly
    - media renders (an image URL resolves)
    - `/editor/mail` still shows the DKIM key (proves `SECRET_KEY_BASE` matched)
@@ -7995,7 +8111,163 @@ backups are. Work from the copy you kept outside Kiln
 Partial-loss variants: single-table mishaps can restore selectively
 (`pg_restore --table=…` from the same `-Fc` dump into a scratch DB, then copy
 rows over); content-level mistakes usually don't need backups at all — prefer
-in-app version restore / trash first.
+in-app version restore / trash first. Never copy rows of `tokens`,
+`api_keys` or `invitations` from a dump into a live database: they are the
+sessions, sign-in links, API keys and invitations of the moment the backup
+was taken. If any were copied, stop every Kiln server and run
+[`restore.sh end-access`](#end-the-access-in-a-database-restored-another-way)
+on that database.
+
+### Restore into a new database, or in place
+
+`restore.sh db` loads the dump with one ordinary `pg_restore`, then ends the
+access the dump brought back. Between the two, and for as long as a restore
+that was interrupted has not been finished with `end-access`, the database
+holds the sessions, sign-in links, API keys and invitations that were live
+when the backup was taken. A Kiln server, a worker or any other app that can
+reach the database during that time may accept them. The script can't see or
+stop those connections, so:
+
+- **Restore into a new database that nothing can reach yet** (the
+  recommended way). Create it, restore into it, and point Kiln's
+  `DATABASE_URL` at it only once the script has succeeded. If the restore
+  stops part way, drop that database and start again in a new one. The old
+  database is untouched, so it stays available to go back to.
+- **Restore in place only in an emergency.** Stop every Kiln server, worker
+  and scheduler that uses the database first (on Compose, start only
+  Postgres), keep them stopped until the script has succeeded, and expect
+  `--clean` to drop the existing objects. Once the load has started, the old
+  database is gone whatever happens next: the script ends the access in
+  whatever is there, even if the load fails before it has written anything.
+
+For a server elsewhere, create the new database there yourself:
+`restore.sh`'s own `createdb` runs against libpq's default server, not the
+URL's ([#3329](https://github.com/The-Verscienta/kiln_cms/issues/3329)).
+
+### What a database restore ends, and what it does not
+
+After the load, whatever it returned, `restore.sh db` (and `drill`) ends the
+stored access in the target, one table at a time, each in its own
+transaction:
+
+| Table | What changes | What stays |
+|---|---|---|
+| `tokens` | Every row whose purpose is not already `revocation` is marked `revocation`: browser sessions, API bearer tokens, remember-me cookies, password-reset, magic-link, confirmation and unlock links, the short-lived sign-in token, held two-factor sign-ins, and any purpose a plugin uses | Every row. Earlier revocations and the records of spent two-factor sign-ins are unchanged |
+| `api_keys` | Every key not yet revoked is revoked, at the time of the restore (UTC) | Every row, its hash, scope, expiry and rotation history; earlier revocations keep their time |
+| `invitations` | Every invitation still open, or expired less than an hour ago, gets an expiry a day in the past | Every row. Inviting the same address again sends a new link |
+
+Nothing is deleted. Only `public.tokens`, `public.api_keys` and
+`public.invitations` are touched; a table of the same name in another schema
+is not Kiln's and is left alone. A dump from before API keys or invitations
+existed has no such table, and the script reports it as absent. If
+`public.tokens` is missing, the target is not a Kiln database: the other
+two are still ended, and the run fails.
+
+A separate check then connects again and confirms that every table Kiln
+needs is there, that its first authentication migration is recorded, and
+that nothing in the three tables is still live. It prints only counts, never
+a row.
+
+**It does not change the accounts.** Passwords, passkeys, authenticator
+apps, recovery codes, single sign-on links, roles, memberships and grants
+come back from the backup as they were. Anyone who could sign in at the
+moment of the backup can sign in again afterwards, so
+[review them](#review-the-restored-accounts-before-reopening) before the
+site is reopened. Plugin and overlay tables are not touched either: review
+any credentials they store.
+
+Every connection the script makes uses `--no-password`: a password that the
+URL, `PGPASSWORD` or `~/.pgpass` doesn't supply is an error before anything
+changes, never a prompt part way through. A `key=value` connection string
+must name its database with one unquoted `dbname=`, and before it changes
+anything the script checks that the server it reached reports exactly the
+database the URL names. Use a direct connection to the primary, not a
+transaction pooler or a replica.
+
+### Exit codes and the status line
+
+Success is **exit 0 and, as the last line on stdout, exactly**
+`KILN_RESTORE_ACCESS_STATUS=ended-and-checked`. The line is printed only
+after the check has passed, and never in a warning or a prompt, so automation
+can require both. A log that lacks the line is a run that did not succeed,
+whatever else it says.
+
+| Exit | Meaning | What to do |
+|---|---|---|
+| 0 | Restored; old access ended and checked | Carry on with the runbook |
+| 1 | Refused, or interrupted by a signal, before anything changed: nothing was restored or ended (a bad dump or sidecar, a URL the script can't read, a connection that failed or reached another database, a confirmation that didn't match, Ctrl-C at the prompt) | Fix what the message says and run it again |
+| 2 | Old access ended and checked, but `pg_restore` reported errors (for `drill`, or a sanity check failed): data may be missing | Don't serve it. Restore again into a new, empty database; to see the errors, see below |
+| 3 | **Old access may still work**: the cleanup or its check failed or did not run | Don't serve it. Keep every Kiln server stopped, make sure no `pg_restore` is still running, then run `end-access` |
+| 4 | Old access ended and checked, but the status line could not be written (stdout was closed or its reader went away) | Run `end-access` to confirm, or run the restore again with its output kept |
+| 128+N | Interrupted by signal N (130 for Ctrl-C, 143 for `kill`, 129 for a hangup) after the load (for `end-access`, the cleanup) had started, and the cleanup and its check still ran and passed. For `db` and `drill` the restore is incomplete | Don't serve it: restore again into a new database. After `end-access`, the access is ended |
+
+After `kill -9`, or a lost host, there is no final message at all: the
+banner the script printed before the load is the last word. Treat the
+database as unsafe, check that no `pg_restore` is still running against it,
+and either drop it or run `end-access`. A signal that stops the cleanup
+itself (a second Ctrl-C reaches `psql` too) gives exit 3, never 128+N. A connection lost while a table's cleanup commits leaves it unknown
+whether it committed: the check, or `end-access`, settles it.
+
+Status messages are best effort: a closed terminal or a broken pipe never
+stops the cleanup or the check. The error output of `pg_restore` and `psql`
+is not shown, only how many lines it had, because a server's error can
+quote a row of the dump. To see why a load failed, run `pg_restore` yourself
+against a scratch database no Kiln server uses, and treat its output as
+holding backup data. Keep the script's output anyway, for example
+`./scripts/restore.sh db … 2>&1 | tee restore.log`, and run long restores
+under `tmux` or `nohup`.
+
+### End the access in a database restored another way
+
+`restore.sh end-access` ends and checks the stored access in
+`RESTORE_DATABASE_URL` without restoring anything: the same cleanup and the
+same check as `db`. Use it for:
+
+- a database restored another way: a provider or volume snapshot, a
+  point-in-time recovery, a plain `pg_restore`, or an older copy of
+  `restore.sh`. Give the copy an endpoint no Kiln server uses, run
+  `end-access`, then switch;
+- a `restore.sh db` that exited 3, or was killed;
+- rows of the three tables copied into a live database by hand.
+
+```bash
+RESTORE_DATABASE_URL=postgres://…/kiln_prod ./scripts/restore.sh end-access
+```
+
+It ends **all** current access in that database, including any issued since
+it was restored, so run it with every Kiln server stopped. It asks you to
+type `END ALL ACCESS IN <database>`, with the database name the server
+reports; `RESTORE_CONFIRM=yes` is not accepted, and for a script you can pipe
+the phrase in on stdin. It refuses while a `pg_restore` is connected to the
+database, but it can't see every one, so check your own processes too. With
+nothing live it changes nothing and still checks. Its status line means
+the access ended, not that the data is complete. It is never run
+automatically, at boot or during an upgrade.
+
+### Review the restored accounts before reopening
+
+Admins sign in again with the password or passkey, and the authenticator
+app, from the backup. That proves they held that access when the backup was
+taken, not that they should still have it. With the site still closed:
+
+1. **Make sure a trusted admin exists before the app starts.** `/setup`
+   opens whenever no user has the `admin` role. If no trustworthy admin is
+   in the restored database, don't start or expose the site.
+2. **Every admin and editor:** password and passkeys (including ones removed
+   since the backup), authenticator app, recovery codes, role, memberships,
+   custom roles, audiences and temporary grants.
+3. **People removed, suspended or erased since the backup:** make sure they
+   can't sign in with a password, passkey, reset email or single sign-on, and
+   repeat any erasure from its own records.
+4. **Single sign-on:** providers, client secrets, verified domains and
+   identity links.
+5. **API keys and invitations:** all of them are now revoked or expired.
+   Issue new keys only after checking their owner and scope, and resend only
+   the invitations still wanted.
+6. **Plugins and overlays:** their own users, tokens, keys and jobs.
+
+Then start every node on the release you mean to serve, check that a new
+session, API key and invitation work, take a new backup, and reopen.
 
 ### What can go wrong when restoring a dump
 
@@ -8016,6 +8288,12 @@ line, name exactly the dump and nothing else, and match its bytes
 | `WARNING: no checksum found for this database dump.` (a banner) | No sidecar next to the dump, or the dump is not named `kiln-db-<stamp>.dump`, so there is no stamp to find one by. The restore continues unverified. Fetch the sidecar, or rename the dump back, to have it checked. |
 | `RESTORE_REQUIRE_CHECKSUM=1 and no checksum was found — nothing was restored` | As above, with `RESTORE_REQUIRE_CHECKSUM=1` set, which now covers `db` and `drill` as well as `media`. |
 | `neither sha256sum nor shasum is installed — cannot verify kiln-db-<stamp>.sha256` | Install coreutils (or use macOS's `shasum`); nothing was restored. |
+| `pg_restore cannot read kiln-db-<stamp>.dump — nothing was restored or ended` | The dump is not an archive `pg_restore` can list: damaged, or from a newer client than the one on `PATH`. |
+| `could not connect to … with --no-password … — nothing was restored or ended` | The server refused the connection, or wanted a password the URL, `PGPASSWORD` or `~/.pgpass` didn't supply. |
+| `RESTORE_DATABASE_URL names '…' but the server connected to another database — nothing was restored or ended` | The URL's database and the one the server reports differ, for example through a query parameter or a pooler. Use a direct URL that names the database once. |
+| `cannot tell which database RESTORE_DATABASE_URL names` | A `key=value` string without one plain `dbname=`, or a URL without a database. |
+| `pg_restore reported errors (exit N)` (exit 2) | The access was ended and checked, but data may be missing. See [Exit codes](#exit-codes-and-the-status-line). |
+| `OLD ACCESS MAY STILL WORK. DO NOT SERVE THIS DATABASE.` (exit 3) | The cleanup or the check failed: a table locked for over a minute, a trigger or a row-level security policy that refused the update, a lost connection. The message above it names the table. Fix it, then run `end-access`. |
 
 To check a dump by hand, from the directory that holds both files:
 `sha256sum --strict -c kiln-db-<stamp>.sha256` (`shasum -a 256 --strict -c`
@@ -8120,9 +8398,16 @@ as in `BACKUP_DIR/db/`: the drill checks the dump against it first (#2877),
 exactly as `restore.sh db` does
 ([what can go wrong](#what-can-go-wrong-when-restoring-a-dump)), so a drill
 also proves the sidecar matches. The drill restores into a throwaway DB (the
-name must look throwaway — it refuses otherwise, before the checksum check)
-and sanity-checks core tables (`users`, `pages`, `posts`,
-`media_items`, `schema_migrations`). To go further and boot a real instance
+name must look throwaway — it refuses otherwise, before the checksum check),
+ends and checks its stored access exactly as `restore.sh db` does, and then
+sanity-checks core tables (`users`, `pages`, `posts`,
+`media_items`, `schema_migrations`). The sessions, sign-in links, API keys
+and invitations in the drill database are therefore ended on purpose, as in
+a real restore. A drill succeeds with exit 0 and the same
+`KILN_RESTORE_ACCESS_STATUS=ended-and-checked` last line; the
+[exit codes](#exit-codes-and-the-status-line) are the same, with a failed
+sanity check as exit 2. A drill tests the real restore, not whether an
+archive can be restored unchanged. To go further and boot a real instance
 against the drill DB, **scrub it first** — it contains production PII and
 webhook config: `STAGING_DATABASE_URL=… ./scripts/staging.sh scrub` (the
 staging tooling exists precisely for "serve a prod clone safely" —
@@ -8139,6 +8424,11 @@ is refused by the scrub and `down` unless you set `KILN_STAGING_FORCE=true`.
 The drill's own closing hint, `dropdb <name>`, connects to libpq's default
 server rather than the URL's
 ([#3329](https://github.com/The-Verscienta/kiln_cms/issues/3329)).
+
+`bin/backup preflight <stamp>` checks a backup in `BACKUP_DIR` before a
+drill or a restore
+([Check a backup before a restore](backup-cli.md#check-a-backup-before-a-restore)).
+It restores nothing, so it doesn't replace the drill.
 
 Record each drill here:
 
@@ -8163,6 +8453,7 @@ The app reads them in production only.
 | `KILN_BACKUP_MARKER_SYNC_CRON` | app | when the app moves the [last-good](#the-last-good-marker) and [hold](#the-hold-markers) markers for cron's backups (default `*/15 * * * *`; `false` turns it off). Read in every environment, and not turned off by `BACKUP_ENABLED=false` |
 | `BACKUP_STALE_AFTER_HOURS` | app | how old before the console warns (default 36); an in-app schedule replaces it for the components it covers ([threshold rules](#how-a-schedule-sets-the-alarm-threshold)) |
 | `KILN_BACKUP_SCHEDULER_CRON` | app | when the app checks its [in-app schedules](#schedule-backups-in-the-app) (default `* * * * *`; `false` turns every schedule off, and so does a value that isn't a cron expression or names no real date, such as `0 0 31 2 *`; the Schedule tab says which). Read in every environment, and not turned off by `BACKUP_ENABLED=false` |
+| `KILN_BACKUP_HOLD_SWEEP_CRON` | app | when the app moves along the [backups held before an editor operation](#when-a-hold-keeps-a-backup) (default `*/5 * * * *`; `false` turns it off). Nothing starts a hold in this release. Read in every environment, and not turned off by `BACKUP_ENABLED=false` |
 | `BACKUP_MEDIA_PART_MB` | backup + app | target ceiling on one media part's input size, 16 to 10240 (default 400) |
 | `BACKUP_MEDIA_EXCLUDE` | backup + app | comma-separated globs the media archive leaves out (default none) |
 | `BACKUP_FREE_SPACE_CHECK` | backup + app | `false` (also `0`, `no`, `off`) skips the free-space check made before the dump and before the media parts (default on; anything else keeps it on, with a warning: at boot in the app, on stderr from `backup.sh`). For media that compresses well, or a `df` that misreports the disk ([Disk space](#media-backups-in-parts-2218)) |
@@ -8174,7 +8465,6 @@ The app reads them in production only.
 | `BACKUP_RCLONE_REMOTE_PRUNE` | app | `true` lets in-app backups prune `BACKUP_RCLONE_REMOTE`, deleting only what this backup directory's in-app backups sent there (default `false`; `scripts/backup.sh` never prunes the remote) ([details](#pruning-backup_rclone_remote)) |
 | `BACKUP_S3_PRIVATE_HOSTS` | app | comma-separated exact host names or IP addresses an **S3-compatible storage** destination may reach on a private or loopback address, or over `http://` (default unset) ([details](#reach-a-store-on-your-own-network)). Read in every environment |
 | `BACKUP_SFTP_PRIVATE_HOSTS` | app | the same for an **SFTP server** destination, its own list: a host in `BACKUP_S3_PRIVATE_HOSTS` is not open to SFTP (default unset) ([details](#reach-an-sftp-server-on-your-own-network)). Read in every environment |
-| `BACKUP_S3_PRIVATE_HOSTS` | app | comma-separated host names (or IP addresses) an **S3-compatible storage** destination may reach over `http://` or at a private or loopback address (default unset: public `https://` only). Read in every environment ([details](#reach-a-store-on-your-own-network)) |
 | `BACKUP_PING_URL` | backup | dead-man's-switch ping, requested by `scripts/backup.sh` after a successful run. Cron's alone: the app never requests it, and an in-app schedule pings a URL of its own ([ping URL](#ping-an-outside-check-after-each-scheduled-backup)) |
 | `BACKUP_DATABASE_URL` | app | connection string the in-app backup dumps, for a connection the app cannot derive from `DATABASE_URL` or the Repo config (a unix-socket repo). Unset, it uses `DATABASE_URL` when that names the connected database, else a URL rebuilt from the Repo. Any of them may be `ecto://`; `ssl=false` becomes `sslmode=disable` and Ecto's pool options are dropped ([connection URLs](#which-database-url-the-backup-tools-accept-2719)). The tools' TLS follows the app's unless this URL sets `sslmode` ([TLS](#how-the-backup-tools-choose-tls-2830)). The [pre-migrate backup](#which-database-the-pre-migrate-backup-dumps) dumps through it only after checking, with `psql`, that it reaches the database being migrated |
 | `BACKUP_BEFORE_MIGRATE` | app | `false` takes no database backup before the release migrations at boot (default true) ([details](#backups-before-risky-operations-2228)) |
@@ -8182,8 +8472,8 @@ The app reads them in production only.
 | `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES` | app | how long the pre-migrate dump and its check may take, and how long a boot waits for another server's, 1 to 1440 (default 60) |
 | `BACKUP_BEFORE_ALLOW_FAILURE` | app | comma-separated operations whose failed backup does not stop them: `migrate`, `empty_trash`, `delete_form` or `all` (default unset: a failed backup blocks). One unknown name refuses the whole value ([details](#skipped-failed-or-let-through)) |
 | `RCLONE_CONFIG`, `RCLONE_CONFIG_<NAME>_*`, `RCLONE_RETRIES` | rclone | read by `rclone` itself, which inherits the environment of whichever path runs it: the named remote's configuration file or settings, and rclone's retry count (default 3). Kiln does not read them. `kiln_offsite` is reserved ([above](#off-site-credentials-stay-out-of-the-rclone-command-line-2690)) |
-| `RESTORE_DATABASE_URL` | restore | target DB for `db`/`drill`: `postgres://`, `postgresql://` or `ecto://`; the password reaches `pg_restore`/`psql` as `PGPASSWORD` only, and a `key=value` string with a password, or a URL with `sslpassword`, is refused. Put `sslmode=` in it to require TLS |
+| `RESTORE_DATABASE_URL` | restore | target DB for `db`/`drill`/`end-access`: `postgres://`, `postgresql://` or `ecto://`; the password reaches `pg_restore`/`psql` as `PGPASSWORD` only, and a `key=value` string with a password, or a URL with `sslpassword`, is refused. A `key=value` string must name its database with one plain `dbname=`. Every connection uses `--no-password`. Put `sslmode=` in it to require TLS |
 | `RESTORE_MEDIA_DIR` | restore | target uploads root for `media` |
-| `RESTORE_CONFIRM=yes` | restore | skip the interactive confirmation |
+| `RESTORE_CONFIRM=yes` | restore | `db`: skip the interactive confirmation. `end-access` never accepts it: it reads its phrase from stdin |
 | `RESTORE_REQUIRE_CHECKSUM=1` | restore | `db`, `drill` and `media`: abort when there is no checksum sidecar (default: warn and continue for a dump, or a legacy single archive, with none). `db` and `drill` read it since #2877 ([details](#what-can-go-wrong-when-restoring-a-dump)) |
 | `RESTORE_ALLOW_PARTS_WITHOUT_CHECKSUM=1` | restore | `media`: restore a `.partNN` set that has no sidecar (default: refuse, since a set without one is most likely from a killed run) |

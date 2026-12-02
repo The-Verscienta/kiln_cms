@@ -207,6 +207,7 @@ defmodule KilnCMSWeb.RegistrationNotificationsTest do
       assert html =~ "We&#39;ll email them."
     end
 
+    @tag :console_host_declared
     test "an erased applicant is marked, cannot be approved and is promised no mail",
          %{conn: conn} = ctx do
       {:ok, _} = KilnCMS.Accounts.anonymize_user(ctx.confirmed, actor: seed_user(:admin))

@@ -910,6 +910,15 @@ defmodule KilnCMS.CMS do
       define :reset_site_embed_settings, action: :destroy
     end
 
+    # The other sites this site's forms may redirect to after a submission
+    # (#2264). Read by `KilnCMS.Forms.Redirect`.
+    resource KilnCMS.CMS.SiteFormRedirects do
+      define :list_site_form_redirects, action: :read
+      define :save_site_form_redirects, action: :save
+      define :update_site_form_redirects, action: :update
+      define :reset_site_form_redirects, action: :destroy
+    end
+
     # Per-org syndication policy (#719): which types appear in this site's feeds
     # and which carry their full body. Resolved through `KilnCMS.Feeds`.
     resource KilnCMS.CMS.FeedSettings do

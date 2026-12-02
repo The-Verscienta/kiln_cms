@@ -186,6 +186,7 @@ defmodule KilnCMS.OrgSettingsTest do
       KilnCMS.CMS.SiteCompliance,
       KilnCMS.CMS.SiteEditorialSettings,
       KilnCMS.CMS.SiteEmbedSettings,
+      KilnCMS.CMS.SiteFormRedirects,
       KilnCMS.CMS.SiteLinkCheck,
       KilnCMS.CMS.SiteLocaleSettings,
       KilnCMS.CMS.SiteMailRelay,

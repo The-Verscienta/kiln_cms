@@ -1,10 +1,11 @@
 defmodule KilnCMSWeb.FormSettingsLive do
   @moduledoc """
   Per-site form settings (`/editor/forms/settings`, #1232): the org-wide embed
-  allowlist (`KilnCMS.CMS.SiteEmbedSettings`, #1131) and the spam-check
+  allowlist (`KilnCMS.CMS.SiteEmbedSettings`, #1131), the sites forms may
+  redirect to (`KilnCMS.CMS.SiteFormRedirects`, #2264) and the spam-check
   keyword list (`KilnCMS.CMS.FormSpamSettings`, #477).
 
-  Both resources shipped managed only through the generic AshAdmin UI — which
+  The first and last shipped managed only through the generic AshAdmin UI — which
   `config/prod.exs` compiles out (`dev_routes: false`), so on a production
   deployment an org admin had **no in-product way** to reach either: only the
   `iex` console or the database. For `SiteEmbedSettings` that undercut #1131's
@@ -46,11 +47,19 @@ defmodule KilnCMSWeb.FormSettingsLive do
   which is "no keywords" — the same as never having set any, since the check
   reads `[]` as nothing to do; there is no inherit rung here, so no reset
   button either.
+
+  ## Redirect sites are one per line
+
+  An empty box saves `[]`, which is the same as never having set any: this
+  site only. The list is read with `authorize_with: :error`. If it can't be
+  read, the page says so and offers no box to save. An empty box in its place
+  would erase the list on the next save.
   """
   use KilnCMSWeb, :live_view
 
   alias KilnCMS.CMS
   alias KilnCMS.Forms.EmbedCeiling
+  alias KilnCMSWeb.FormRedirectMessages
 
   @impl true
   def mount(_params, _session, socket) do
@@ -59,6 +68,8 @@ defmodule KilnCMSWeb.FormSettingsLive do
      |> assign(:page_title, gettext("Form settings"))
      |> assign(:embed_draft, nil)
      |> assign(:keywords_draft, nil)
+     |> assign(:redirects_draft, nil)
+     |> assign(:redirects_error, nil)
      |> load_settings()}
   end
 
@@ -96,6 +107,48 @@ defmodule KilnCMSWeb.FormSettingsLive do
         {:noreply, socket |> assign(:embed_draft, embed["origins"]) |> put_flash(:error, message)}
     end
   end
+
+  # ── redirect sites (#2264) ─────────────────────────────────────────────────
+
+  # Refused while the list can't be read: whatever was in the box, it wasn't
+  # drawn from the list it would replace.
+  def handle_event(
+        "save_redirects",
+        %{"redirects" => %{"origins" => raw}},
+        %{assigns: %{redirects: {:ok, _origins}}} = socket
+      )
+      when is_binary(raw) do
+    origins = KilnCMS.Config.OriginList.parse_list(raw)
+
+    case CMS.save_site_form_redirects(%{redirect_origins: origins},
+           actor: socket.assigns.current_user,
+           tenant: socket.assigns.current_org,
+           context: socket.assigns.security_context
+         ) do
+      {:ok, _row} ->
+        {:noreply,
+         socket
+         |> assign(:redirects_draft, nil)
+         |> assign(:redirects_error, nil)
+         |> put_flash(:info, gettext("Redirect sites saved."))
+         |> load_settings()}
+
+      {:error, error} ->
+        message =
+          FormRedirectMessages.origins_error(error) ||
+            error_message(error, gettext("Redirect sites could not be saved."))
+
+        {:noreply,
+         socket
+         |> assign(:redirects_draft, raw)
+         |> assign(:redirects_error, message)
+         |> put_flash(:error, message)}
+    end
+  end
+
+  # Anything else isn't an empty list, so it must not be saved as one.
+  def handle_event("save_redirects", _params, socket),
+    do: {:noreply, put_flash(socket, :error, gettext("Something went wrong."))}
 
   # ── spam keywords ──────────────────────────────────────────────────────────
 
@@ -183,6 +236,8 @@ defmodule KilnCMSWeb.FormSettingsLive do
     spam_row = first(CMS.list_form_spam_settings(opts))
 
     socket
+    |> assign(:redirects, redirect_origins(opts))
+    |> assign(:redirects_form, to_form(%{}, as: :redirects))
     |> assign(:embed_row, embed_row)
     |> assign(:embed_mode, embed_mode(embed_row))
     |> assign(:spam_row, spam_row)
@@ -194,6 +249,21 @@ defmodule KilnCMSWeb.FormSettingsLive do
     |> assign(:embed_form, to_form(%{}, as: :embed))
     |> assign(:spam_form, to_form(%{}, as: :spam))
   end
+
+  # `{:ok, origins}`, or `:error` when the list can't be read. Never `[]` then:
+  # see "Redirect sites are one per line" in the moduledoc.
+  defp redirect_origins(opts) do
+    case CMS.list_site_form_redirects(opts ++ [authorize_with: :error]) do
+      {:ok, []} -> {:ok, []}
+      {:ok, [%{redirect_origins: origins} | _rest]} when is_list(origins) -> {:ok, origins}
+      _unreadable -> :error
+    end
+  end
+
+  defp redirects_described_by(nil), do: "redirect-origins-help"
+  defp redirects_described_by(_error), do: "redirect-origins-help redirect-origins-error"
+
+  defp redirects_value({:ok, origins}), do: Enum.join(origins, "\n")
 
   defp first({:ok, [row | _rest]}), do: row
   defp first(_other), do: nil
@@ -322,6 +392,71 @@ defmodule KilnCMSWeb.FormSettingsLive do
             <p class="text-xs text-base-content/60">
               {gettext(
                 "Comma-separated origins (scheme and host, optionally a port). Pages on this form's own site may always frame it."
+              )}
+            </p>
+
+            <.button type="submit" variant="primary" phx-disable-with={gettext("Saving…")}>
+              {gettext("Save")}
+            </.button>
+          </.form>
+        </section>
+
+        <section id="form-redirects" class="card card-pad max-w-2xl space-y-3">
+          <h2 class="text-lg font-medium">{gettext("Where forms may redirect")}</h2>
+          <p class="text-xs text-base-content/70">
+            {gettext(
+              "A form can send visitors to another page after they submit it (its Confirmations tab). Pages on other sites are allowed only if you list their site here. Removing a site stops redirects to it at once, and visitors see the success message instead."
+            )}
+          </p>
+          <p class="text-xs text-base-content/70">
+            {gettext(
+              "List only sites you trust. A listed site decides what visitors see there, and can have its own redirects that send them somewhere else."
+            )}
+          </p>
+
+          <p
+            :if={@redirects == :error}
+            id="form-redirects-unavailable"
+            role="alert"
+            class="flex items-start gap-1 text-sm text-error"
+          >
+            <.icon name="hero-exclamation-circle" class="mt-px size-5 shrink-0" />
+            {gettext(
+              "This list couldn't be read, so it can't be changed right now. Reload the page to try again. Redirects to other sites are off until it can be read."
+            )}
+          </p>
+
+          <.form
+            :if={@redirects != :error}
+            for={@redirects_form}
+            id="form-redirects-form"
+            phx-submit="save_redirects"
+            class="space-y-3"
+          >
+            <label for="redirect-origins" class="text-sm font-medium">
+              {gettext("Other sites forms may redirect to")}
+            </label>
+            <textarea
+              id="redirect-origins"
+              name="redirects[origins]"
+              rows="4"
+              spellcheck="false"
+              placeholder="https://example.com"
+              aria-invalid={@redirects_error && "true"}
+              aria-describedby={redirects_described_by(@redirects_error)}
+              class="field-input font-mono text-xs"
+            >{@redirects_draft || redirects_value(@redirects)}</textarea>
+            <p
+              :if={@redirects_error}
+              id="redirect-origins-error"
+              class="flex items-start gap-1 text-xs text-error"
+            >
+              <.icon name="hero-exclamation-circle" class="mt-px size-4 shrink-0" />
+              {@redirects_error}
+            </p>
+            <p id="redirect-origins-help" class="text-xs text-base-content/70">
+              {gettext(
+                "One per line, up to 16: https:// and the host, with a port only if it isn't 443. Each one matches exactly, so www.example.com and example.com are different sites. No wildcards. Paths and this site's main address are always allowed. To use this site's other addresses in full, list them."
               )}
             </p>
 

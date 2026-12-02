@@ -50,7 +50,7 @@ shipped yet; the
 [guide](docs/right-everywhere-provably.md#what-is-not-built-yet) lists what
 is still to come.
 
-**Stable (`v1.13.0`), single maintainer, and consumed as a source overlay
+**Stable (`v1.14.0`), single maintainer, and consumed as a source overlay
 rather than a package.** If you are evaluating KilnCMS for a team, read this
 section before the feature list.
 
@@ -83,7 +83,7 @@ docker pull ghcr.io/the-verscienta/kiln_cms:latest   # linux/amd64
 ```
 
 `latest` is for trying it out. For a site you keep, pin the exact version
-(`:1.13.0`), or the floating major (`:1`) if you want patches and
+(`:1.14.0`), or the floating major (`:1`) if you want patches and
 minor releases without editing the tag;
 [which tag to pin](docs/deploy-platforms.md#which-tag-to-pin) has the
 trade-offs.
@@ -547,6 +547,24 @@ states, provinces or prefectures
 ([`docs/extending-content.md`](docs/extending-content.md#address-fields)); and over
 `/mcp` a published record is edited in its working copy, for a person to publish
 ([`docs/mcp.md`](docs/mcp.md#live-records)).
+
+Since 1.14, also: a form field shown or hidden by earlier answers
+([`docs/forms.md`](docs/forms.md#show-or-hide-a-field-based-on-an-earlier-answer)), and
+a form that sends visitors to another page after they submit
+([`docs/forms.md`](docs/forms.md#send-visitors-to-another-page-after-they-submit));
+an optional check of administrators' passwords against known breaches as they sign in
+([`docs/account-administration.md`](docs/account-administration.md#check-administrator-passwords-at-sign-in));
+signing out everyone on every site at once
+([`docs/account-administration.md`](docs/account-administration.md#sign-everyone-out-on-every-site));
+backups from the command line with `bin/backup`, including a read-only check of a backup
+before a restore ([`docs/backup-cli.md`](docs/backup-cli.md)); and, in the app, a backup's
+files and log to download, reports by email and bell, a ping to an outside check after
+each scheduled backup, and a database backup before each boot that migrates
+([`docs/backups.md`](docs/backups.md#backups-before-risky-operations-2228)). The
+Accessibility panel warns about a video with no captions
+([`docs/advisories.md`](docs/advisories.md#what-videocaptions-can-and-cannot-see)), and a
+second in-tree overlay, `projects/rankscore`, imports articles from RankScore as posts
+([`projects/rankscore/README.md`](https://github.com/The-Verscienta/kiln_cms/blob/main/projects/rankscore/README.md)).
 
 > **Note:** clone this project to a path **without spaces**. One dependency,
 > `picosat_elixir`, cannot compile under a spaced path such as iCloud Drive's

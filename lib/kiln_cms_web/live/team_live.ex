@@ -68,7 +68,15 @@ defmodule KilnCMSWeb.TeamLive do
          :editors_can_publish,
          KilnCMS.CMS.EditorialSettings.editors_can_publish?(socket.assigns.current_org)
        )
-       |> load_data()}
+       |> load_data()
+       # Membership, invitation and custom-role writes are platform-admin
+       # power, refused while the console shares an origin (ADR 0093). Removing
+       # a member, revoking an invitation and ending a temporary tier only take
+       # power away, and stay (`KilnCMS.Accounts.ConsoleOrigin.power_reducing/0`).
+       # Publishing is this site's setting, authorized as its admin.
+       |> KilnCMSWeb.ConsoleOriginComponents.gate_events(
+         ~w(add_member resend_invitation save_member grant_member_role create_role save_role delete_role)
+       )}
     else
       # Not redundant: the `:live_admin_required` hook admits any ADMIN of this
       # site, and this page needs a PLATFORM admin (#419), so it refuses the rest
@@ -377,9 +385,8 @@ defmodule KilnCMSWeb.TeamLive do
     socket =
       with {:ok, membership} <- get_membership(socket, id),
            {:ok, _} <-
-             Accounts.grant_membership_temporary_role(
+             Accounts.revoke_membership_temporary_role(
                membership,
-               %{granted_role: nil, granted_role_expires_at: nil},
                actor: actor,
                context: socket.assigns.security_context
              ) do
@@ -509,19 +516,29 @@ defmodule KilnCMSWeb.TeamLive do
   defp load_data(socket) do
     %{actor: actor, current_org: org} = socket.assigns
 
+    # `tenant: org`: while the console shares an origin, a platform admin
+    # reads this site's memberships and invitations and no other's
+    # (`Accounts.Checks.PlatformAdminOnRequestOrg`, ADR 0093). The accounts
+    # behind them stay hidden then (`with_hidden_user/1`).
     members =
       Accounts.list_memberships_for_org!(
         org.id,
         actor: actor,
+        tenant: org,
         load: [:user, :custom_role],
         query: [sort: [inserted_at: :asc]]
       )
+      |> Enum.map(&with_hidden_user/1)
 
     roles =
       Accounts.list_roles_for_org!(org.id, actor: actor, query: [sort: [name: :asc]])
 
     invitations =
-      Accounts.list_invitations_for_org!(org.id, actor: actor, load: [:custom_role, :invited_by])
+      Accounts.list_invitations_for_org!(org.id,
+        actor: actor,
+        tenant: org,
+        load: [:custom_role, :invited_by]
+      )
 
     site_admins = site_admins_without_membership(actor, org.id)
 
@@ -556,6 +573,18 @@ defmodule KilnCMSWeb.TeamLive do
       ]
     )
   end
+
+  # A member whose account this actor may not read (another person's account,
+  # while the console shares an origin: a personal-data read, ADR 0093) is
+  # listed under a placeholder carrying only the id the row already names,
+  # so the row can still be removed or have its temporary tier ended.
+  defp with_hidden_user(%{user: %KilnCMS.Accounts.User{}} = membership), do: membership
+
+  defp with_hidden_user(membership),
+    do: %{
+      membership
+      | user: %KilnCMS.Accounts.User{id: membership.user_id, email: gettext("Hidden account")}
+    }
 
   defp access(members, site_admins, org) do
     Map.new(
@@ -792,6 +821,11 @@ defmodule KilnCMSWeb.TeamLive do
       active={:team}
     >
       <div class="space-y-8">
+        <KilnCMSWeb.ConsoleOriginComponents.notice :if={@origin_refusal} id="console-origin-notice">
+          {gettext(
+            "This site's members and invitations are listed, but not their accounts. Removing a member, revoking an invitation and ending a temporary tier still work."
+          )}
+        </KilnCMSWeb.ConsoleOriginComponents.notice>
         <div>
           <Layouts.console_crumb
             current_user={@current_user}
@@ -896,7 +930,9 @@ defmodule KilnCMSWeb.TeamLive do
                 <span class="sr-only">{gettext("(opens in a new tab)")}</span>
               </a>
             </p>
-            <.button type="submit" variant="primary">{gettext("Add or invite")}</.button>
+            <.button type="submit" variant="primary" disabled={@origin_refusal != nil}>
+              {gettext("Add or invite")}
+            </.button>
           </form>
 
           <section
@@ -1177,7 +1213,9 @@ defmodule KilnCMSWeb.TeamLive do
               errors={@role_scope.errors}
               catalog={@catalog}
             />
-            <.button type="submit" variant="primary">{gettext("Add role")}</.button>
+            <.button type="submit" variant="primary" disabled={@origin_refusal != nil}>
+              {gettext("Add role")}
+            </.button>
           </.form>
 
           <.empty_state

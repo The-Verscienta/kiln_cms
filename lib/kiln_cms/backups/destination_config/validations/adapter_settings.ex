@@ -37,6 +37,12 @@ defmodule KilnCMS.Backups.DestinationConfig.Validations.AdapterSettings do
   enable the destination, is not checked: a destination whose plugin was
   removed can still be renamed, reordered or disabled.
 
+  Declared `only_when_valid?: true`: a changeset that already carries an
+  error (a refusal while the console shares an origin,
+  `Validations.ConsoleOrigin`, a stale record, an attribute's own
+  constraint) is not checked, so a refused write never reaches the adapter
+  or the DNS.
+
   The other rows are read as the `:backups` system actor with
   `authorize_with: :error`, so a refused or failed read refuses the save
   rather than passing the cap or the overlap check on an empty list.

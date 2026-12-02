@@ -309,6 +309,15 @@ relays a visitor's browser submission, pass the form's honeypot field
 the server's spam checks see them. A filled honeypot is discarded and still
 answers success, so never set it yourself.
 
+A successful result can include `redirect_url`: where the form's admin wants
+visitors to go next (kiln_cms#2264). It's a path or a full address, and it's
+there only if the server's check passes. **The client never follows it; your
+app decides.** A path belongs to the site showing the form. It must start
+with one `/`, and still be on your site's origin after it's resolved. Follow a
+full address only if its origin is on your app's own list. See
+[Where to send the visitor next](https://github.com/The-Verscienta/kiln_cms/blob/main/docs/api.md#where-to-send-the-visitor-next)
+for an example.
+
 A form whose schema has a `challenge` asks for a human-verification check
 (the operator's provider: Cloudflare Turnstile, reCAPTCHA v2 or a plugin's).
 Load `challenge.script_url`; when `challenge.onload_param` is set, append

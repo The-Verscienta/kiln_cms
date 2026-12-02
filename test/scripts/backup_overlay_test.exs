@@ -21,6 +21,23 @@ defmodule KilnCMS.Scripts.BackupOverlayTest do
   missing = Enum.reject(tools, &System.find_executable/1)
   if missing != [], do: @moduletag(skip: "needs #{Enum.join(missing, ", ")} on PATH")
 
+  # Where a real core file can be kept in the test's own directory: Linux,
+  # with a plain file name as its core pattern. Anywhere else it would be
+  # written to a system directory or handed to a crash reporter.
+  core_skip =
+    case {:os.type(), File.read("/proc/sys/kernel/core_pattern")} do
+      {{:unix, :linux}, {:ok, pattern}} ->
+        if pattern =~ ~r/\A[^|\/]+\z/,
+          do: nil,
+          else: "this host's core_pattern doesn't write to the working directory"
+
+      {os, _pattern} ->
+        "a core file can't be kept in the test's directory on #{inspect(os)}"
+    end
+
+  if core_skip, do: IO.puts(:stderr, "note: skipping the real core file test: " <> core_skip)
+  @core_skip core_skip
+
   @expr ~r/\AKilnCMS\.Release\.backup\("([A-Za-z0-9+\/=]*)"\)\z/
 
   setup do
@@ -41,6 +58,8 @@ defmodule KilnCMS.Scripts.BackupOverlayTest do
     echo call >> "$dir/calls"
     printf '%s' "$1" > "$dir/mode"
     printf '%s' "$2" > "$dir/expr"
+    printf '%s %s' "$(ulimit -Sc)" "$(ulimit -Hc)" > "$dir/core"
+    if [ -n "${STUB_CRASH:-}" ]; then marker=$STUB_CRASH; kill -ABRT $$; fi
     exit "${STUB_EXIT:-0}"
     """)
 
@@ -55,6 +74,23 @@ defmodule KilnCMS.Scripts.BackupOverlayTest do
       stderr_to_stdout: true
     )
   end
+
+  # As `backup/2`, with the core file limit raised first as far as it goes, so
+  # a limit of 0 can only be the script's. `before` is shell code to run first
+  # in the script's own shell.
+  defp backup_with_cores(ctx, args, opts \\ []) do
+    code =
+      ~s|ulimit -Sc "$(ulimit -Hc)" \|\| exit 99; | <>
+        Keyword.get(opts, :before, "") <> ~s|. "$0"|
+
+    System.cmd(@shell, ["-c", code, Path.join(ctx.bin, "backup") | args],
+      cd: ctx.tmp,
+      env: Keyword.get(opts, :env, []),
+      stderr_to_stdout: true
+    )
+  end
+
+  defp core_limits(ctx), do: ctx.bin |> Path.join("core") |> File.read!() |> String.split(" ")
 
   defp calls(ctx) do
     case File.read(Path.join(ctx.bin, "calls")) do
@@ -83,14 +119,102 @@ defmodule KilnCMS.Scripts.BackupOverlayTest do
     end
   end
 
-  test "list, verify, help, no arguments and an unknown command go through eval", ctx do
-    for args <- [["list"], ["verify", "x"], ["help"], [], ["bogus"], ["--json", "run"]] do
+  test "list, verify, preflight, help, no arguments and an unknown command go through eval",
+       ctx do
+    for args <- [
+          ["list"],
+          ["verify", "x"],
+          ["preflight", "x", "--components", "db", "--json"],
+          ["help"],
+          [],
+          ["bogus"],
+          ["--json", "run"]
+        ] do
       File.rm(Path.join(ctx.bin, "calls"))
       assert {_out, 0} = backup(ctx, args)
       assert calls(ctx) == 1
       assert mode(ctx) == "eval"
       assert decoded(ctx) == args
     end
+  end
+
+  describe "core files" do
+    test "are off for preflight, for good, and left as they were for every other command", ctx do
+      {hard, 0} = System.cmd(@shell, ["-c", "ulimit -Hc"])
+      hard = String.trim(hard)
+      assert hard != "0", "this shell can't have core files, so nothing here can be told apart"
+
+      for args <- [["preflight", "x"], ["preflight"], ["preflight", "x", "--json"]] do
+        assert {_out, 0} = backup_with_cores(ctx, args)
+        assert core_limits(ctx) == ["0", "0"], inspect(args)
+        assert mode(ctx) == "eval"
+        assert decoded(ctx) == args
+      end
+
+      for args <- [
+            ["list"],
+            ["verify", "x"],
+            ["verify", "preflight"],
+            ["help"],
+            [],
+            ["bogus"],
+            ["--json", "preflight"],
+            ["run"],
+            ["rescan"],
+            ["prune"]
+          ] do
+        assert {_out, 0} = backup_with_cores(ctx, args)
+        assert core_limits(ctx) == [hard, hard], inspect(args)
+      end
+    end
+
+    test "that can't be turned off stop preflight, and no other command", ctx do
+      for before <- [
+            # Refused outright.
+            "ulimit() { return 1; }; ",
+            # Claims to work, but the limit is still on.
+            ~s|ulimit() { [ "$1" = -c ] \|\| echo unlimited; }; |,
+            # Only one of the two limits is off.
+            ~s|ulimit() { case $1 in -Sc) echo 0 ;; -Hc) echo unlimited ;; esac; }; |,
+            ~s|ulimit() { case $1 in -Hc) echo 0 ;; -Sc) echo 1024 ;; esac; }; |
+          ] do
+        File.rm(Path.join(ctx.bin, "calls"))
+        assert {out, 1} = backup_with_cores(ctx, ["preflight", "x"], before: before)
+        assert out =~ "couldn't turn off core files"
+        assert calls(ctx) == 0, before
+
+        for args <- [["list"], ["verify", "x"], ["run"]] do
+          assert {_out, 0} = backup_with_cores(ctx, args, before: before)
+        end
+
+        assert calls(ctx) == 3
+      end
+    end
+
+    @tag skip: @core_skip || false
+    test "a real crash leaves none with the limit, and one without it", ctx do
+      marker = "COREMARK" <> Base.encode16(:crypto.strong_rand_bytes(9))
+      env = [{"STUB_CRASH", marker}]
+
+      cores = fn -> ctx.bin |> Path.join("*") |> Path.wildcard() |> Enum.filter(&core?/1) end
+
+      {_out, status} = backup_with_cores(ctx, ["preflight", "x"], env: env)
+      assert status != 0
+      assert cores.() == []
+
+      # The control, without the limit: the stand-in's core file holds the marker.
+      {_out, status} = backup_with_cores(ctx, ["list"], env: env)
+      assert status != 0
+      assert [core | _] = cores.()
+      assert File.read!(core) =~ marker
+    end
+
+    defp core?(path), do: match?({:ok, <<0x7F, "ELF", _rest::binary>>}, File.read(path))
+  end
+
+  test "the script's own comment names every command" do
+    comment = @script |> File.read!() |> String.split("set -eu") |> hd()
+    for command <- ~w(list verify preflight help run rescan prune), do: assert(comment =~ command)
   end
 
   test "nothing typed reaches the expression; every argument round-trips", ctx do

@@ -60,6 +60,7 @@ defmodule KilnCMS.Security.RaiseAlertTest do
     Security.list_events!(tenant: org_id, authorize?: false) |> Enum.filter(&(&1.type == type))
   end
 
+  @tag :console_host_declared
   test "a membership created as admin claims the site's new_admin window" do
     org = org("raise-new-admin")
 
@@ -80,6 +81,7 @@ defmodule KilnCMS.Security.RaiseAlertTest do
     assert dispatch["first_event_id"] == event.id
   end
 
+  @tag :console_host_declared
   test "an emitter that rolls back leaves no alert behind" do
     org = org("raise-rollback")
 
@@ -99,6 +101,7 @@ defmodule KilnCMS.Security.RaiseAlertTest do
     assert dispatches() == []
   end
 
+  @tag :console_host_declared
   test "a second admin in the same window is left for the summary" do
     org = org("raise-debounce")
     admin = user(:admin)
@@ -116,6 +119,7 @@ defmodule KilnCMS.Security.RaiseAlertTest do
     assert [%{"kind" => "new_admin"}] = dispatches()
   end
 
+  @tag :console_host_declared
   test "an account made admin is a platform alert, whatever the site turned off" do
     org = org("raise-platform")
     site_admin = user(:viewer)
@@ -166,6 +170,7 @@ defmodule KilnCMS.Security.RaiseAlertTest do
     assert kinds == [{"platform", "new_admin"}, {"platform", "platform_role_changed"}]
   end
 
+  @tag :console_host_declared
   test "a platform admin removing a site admin raises a notice; a self-demotion does not" do
     org = org("raise-removed")
     platform_admin = user(:admin)
@@ -186,6 +191,7 @@ defmodule KilnCMS.Security.RaiseAlertTest do
     assert notice["notice"] == %{"change" => "admin_removed", "actor_id" => platform_admin.id}
   end
 
+  @tag :console_host_declared
   test "an account raised below admin on a site's host alerts nobody on that site" do
     site_b = org("raise-platform-editor")
     member!(user(:viewer), site_b.id, :admin)
@@ -216,6 +222,7 @@ defmodule KilnCMS.Security.RaiseAlertTest do
     assert dispatches() == []
   end
 
+  @tag :console_host_declared
   test "a live admin grant replaced by a lower one raises the admin-loss notice" do
     org = org("raise-grant-replaced")
     member!(user(:viewer), org.id, :admin)
@@ -256,6 +263,7 @@ defmodule KilnCMS.Security.RaiseAlertTest do
            }
   end
 
+  @tag :console_host_declared
   test "an expired admin grant lowered, or a lower grant raised, takes no admin power away" do
     org = org("raise-grant-not-replaced")
     platform_admin = user(:admin)
@@ -295,6 +303,7 @@ defmodule KilnCMS.Security.RaiseAlertTest do
 
   # The suite's seam (`enabled: false` in config/test.exs) stops the window
   # claims only, so every emitter test still writes its notices.
+  @tag :console_host_declared
   test "with alerts off, a derived notice is still raised and an alert is not" do
     Application.put_env(:kiln_cms, KilnCMS.Security.Alerts, enabled: false)
 

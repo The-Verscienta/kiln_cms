@@ -31,8 +31,8 @@
   for whose silence counts.
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md),
   under Security
-  ([long form](../changelog/unreleased.md#crawler-claim-evidence)) and Upgrade
-  notes ([long form](../changelog/unreleased.md#crawler-claim-evidence-upgrade)).
+  ([long form](../changelog/v1.14.0.md#crawler-claim-evidence)) and Upgrade
+  notes ([long form](../changelog/v1.14.0.md#crawler-claim-evidence-upgrade)).
 
 ## The problem
 

@@ -55,6 +55,9 @@ defmodule KilnCMS.DataCase do
     # the leak, rather than as a stray 429 somewhere later in the test.
     KilnCMS.RateLimitHelpers.assert_test_limits!()
     KilnCMS.DataCase.setup_sandbox(tags)
+    # `@tag :console_host_declared` (ADR 0093): run as if KILN_CONSOLE_HOST
+    # were set, for this test process only.
+    KilnCMS.ConsoleOriginHelpers.maybe_declare(tags)
     :ok
   end
 

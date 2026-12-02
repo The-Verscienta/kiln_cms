@@ -791,6 +791,10 @@ export class KilnClient {
    * human-verification token as `_kiln_challenge` (the schema's
    * `challenge.field`): relay it untouched too. Without it the submission is
    * accepted but held for review, and the result's `challenge` says `"held"`.
+   *
+   * The result's `redirect_url` is where the form's admin wants visitors to go
+   * next, if anywhere. It is only returned, never followed: see
+   * `FormSubmitResult.redirect_url` for what to check first.
    */
   async submitForm(
     slug: string,

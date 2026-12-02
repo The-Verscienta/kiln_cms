@@ -111,8 +111,10 @@ config :bcrypt_elixir, log_rounds: 1
 # signal. Raised here for the same reason `config/test.exs` raises it, and
 # production is unaffected (unset).
 #
-# `:form` for the same reason: the booking spec alone posts over ten times, so
-# a retry of it in the same window would be answered 429.
+# `:form` (20/min) is raised too: `form_redirects.spec.js` submits more forms
+# than that in a minute, in each browser, from the one address (#2264), and
+# the booking spec alone posts over ten times, so a retry of it in the same
+# window would be answered 429.
 config :kiln_cms, KilnCMSWeb.RateLimit,
   limits: %{auth: {1_000, :timer.minutes(1)}, form: {1_000, :timer.minutes(1)}}
 
@@ -129,6 +131,10 @@ config :swoosh, :api_client, false
 # README's hardening checklist). `KilnCMS.Application` refuses either flag in a
 # :prod release.
 config :kiln_cms, mailbox_preview: true
+
+# As in development: a form's redirect may use plain HTTP on this machine
+# (#2264), where the browser tests run their second site.
+config :kiln_cms, KilnCMS.Forms.Redirect, allow_local_http: true
 
 # Quiet, non-reloading server.
 config :logger, level: :warning

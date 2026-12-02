@@ -1,6 +1,10 @@
 import Config
 config :kiln_cms, Oban, testing: :manual
 
+# As in development: a form's redirect may use plain HTTP on this machine
+# (#2264). `RedirectSaveTest` covers it being off, as in production.
+config :kiln_cms, KilnCMS.Forms.Redirect, allow_local_http: true
+
 # No backup heartbeat process (#2218): it would beat and sweep the lock on a
 # timer against the sandbox. Tests drive `KilnCMS.Backups.Heartbeat.tick/1`.
 config :kiln_cms, KilnCMS.Backups, heartbeat?: false
@@ -445,6 +449,14 @@ config :kiln_cms, KilnCMS.Accounts.SiteSso,
 # verdict themselves, and restore both.
 config :kiln_cms, :tenant_strict_host, false
 config :kiln_cms, :tenant_org_tracking, false
+
+# The console-origin refusal's test seam (threat model, residual 16; ADR 0093):
+# compiles `KilnCMSWeb.Tenant`'s per-process console-host override into the test
+# build, and into no other. A test calls
+# `KilnCMS.ConsoleOriginHelpers.declare_console_host/0` to run as if
+# `KILN_CONSOLE_HOST` were set, without changing routing or any other test's
+# process. Nothing declared means the refusal decides as in production.
+config :kiln_cms, :console_origin_test_seam, true
 
 # The embed ceiling (#1618): pinned OFF for the same reason. Auto locks on the
 # same VM-global verdict, so one test creating an org through the action would

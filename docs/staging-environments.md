@@ -194,6 +194,16 @@ A scrubbed clone still holds a few things to know about before you share it:
   [Serving the clone](#serving-the-clone).
 - **Webhook endpoints** are de-activated, not deleted: their URLs and encrypted signing
   secrets stay.
+- **Form redirects (#2264).** The clone keeps each form's redirect and each
+  site's list of allowed sites. A redirect to a listed site still goes to the
+  **live** site, so tell testers not to enter real data there. A full address
+  on a site's custom domain can go to production too, because the clone keeps
+  custom domains. On such a site, so can an embed's **Continue** link, even
+  for a path. On Kiln's own page, a path opens on the clone's host, unless
+  the page there redirects. An old
+  production address that is neither listed nor the clone's main address
+  isn't used, and visitors see the success message. Before testing, change or
+  clear redirects that go to live sites, and remove those sites from the list.
 - **Free text written by staff.** Comment bodies, task notes and the `grantor` of a
   content consent are kept with the content they belong to. The accounts that wrote
   them are anonymized, but a name or address typed into the text is not.

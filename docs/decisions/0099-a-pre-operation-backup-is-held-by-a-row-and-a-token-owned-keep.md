@@ -12,9 +12,9 @@
   `KilnCMS.Backups.OperationHoldKeepWorker`,
   `KilnCMS.Backups.OperationHoldSweepWorker`, `KilnCMS.Backups.Retention`.
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md),
-  under Added ([long form](../changelog/unreleased.md#backup-operation-holds))
+  under Added ([long form](../changelog/v1.14.0.md#backup-operation-holds))
   and Upgrade notes
-  ([long form](../changelog/unreleased.md#backup-keep-owners-upgrade)).
+  ([long form](../changelog/v1.14.0.md#backup-keep-owners-upgrade)).
 
 ## The problem
 

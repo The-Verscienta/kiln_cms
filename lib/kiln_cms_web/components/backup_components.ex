@@ -365,6 +365,56 @@ defmodule KilnCMSWeb.BackupComponents do
   end
 
   @doc """
+  The note a Backups page shows while the console shares an origin with
+  several organizations' sites, or that can't be told
+  (`KilnCMS.Backups.console_origin_refusal/1`; threat model, residual 16):
+  what is off on that page, why, and how to lift it. `page` picks the
+  sentence: `:backups` (downloads, Back up now, Resume, Re-send) or
+  `:destinations` (adding, changing, testing and trusting destinations).
+  """
+  attr :id, :string, required: true
+  attr :page, :atom, required: true, values: [:backups, :destinations]
+
+  def console_origin_note(assigns) do
+    ~H"""
+    <p
+      id={@id}
+      class="rounded-lg border border-warning/30 bg-warning/10 p-3 text-sm text-warning-ink"
+    >
+      {console_origin_sentence(@page)}
+      <a
+        href={docs_url("code-injection.md")}
+        target="_blank"
+        rel="noopener"
+        class="link ml-1 inline-flex items-center gap-1"
+      >
+        {gettext("Learn more")}
+        <.icon name="hero-arrow-top-right-on-square" class="size-3" />
+        <span class="sr-only">{gettext("(opens in a new tab)")}</span>
+      </a>
+    </p>
+    """
+  end
+
+  defp console_origin_sentence(:backups),
+    do:
+      gettext(
+        "Downloads, Back up now, Resume and Re-send are off: the console shares its address with your organizations' sites (KILN_CONSOLE_HOST is unset and there is more than one organization), so a site's injected code could use them. Scheduled backups still run. Set KILN_CONSOLE_HOST, or use bin/backup on the server."
+      )
+
+  defp console_origin_sentence(:destinations),
+    do:
+      gettext(
+        "Adding, editing, enabling, testing and trusting destinations is off: the console shares its address with your organizations' sites (KILN_CONSOLE_HOST is unset and there is more than one organization), so a site's injected code could send your backups somewhere of its choosing. Set KILN_CONSOLE_HOST to turn it back on. Deleting a destination still works."
+      )
+
+  @doc """
+  The flash for a click `KilnCMS.Backups.console_origin_refusal/1` refused.
+  """
+  @spec console_origin_flash() :: String.t()
+  def console_origin_flash, do: KilnCMSWeb.ConsoleOriginComponents.flash()
+
+  @doc """
   One held-deleted notice (`Backups.status/0`'s `held_deleted`) in words:
   when it was found, how many backups, and which (up to ten listed).
   """
@@ -452,6 +502,8 @@ defmodule KilnCMSWeb.BackupComponents do
       gettext(
         "PostgreSQL client tools aren't installed in this image, so a backup can't run here. Cron backups on the host are unaffected."
       )
+
+  def unavailable_message(:console_shares_origin), do: console_origin_flash()
 
   def unavailable_message(_reason), do: gettext("A backup can't run on this deployment.")
 

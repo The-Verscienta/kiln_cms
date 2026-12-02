@@ -15,6 +15,8 @@ Releases are tagged `kiln_plugin-vX.Y.Z` in the
 
 ## Unreleased
 
+## 1.7.0
+
 ### Added
 
 - **`undescribed_images` on `Kiln.Advisory.Body`.** One

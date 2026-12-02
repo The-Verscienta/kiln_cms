@@ -103,7 +103,8 @@ include the org id, and search results are filtered to the request's org.
 **Deployment-wide** (no `org_id`): user accounts and their sign-in methods
 (passwords, passkeys, SSO identities, tokens), API keys, outbound mail
 settings (sender and DKIM key — one per deployment), billing settings, the
-mail suppression list, and federation replay protection.
+instance mail suppression list (a site on its own relay also keeps a
+suppression list of its own, per org), and federation replay protection.
 
 So one person has **one account** across sites and belongs to orgs through
 `KilnCMS.Accounts.OrgMembership`, which carries their tier (`:admin` /
@@ -114,6 +115,14 @@ account's global role there would let a scoped editor escape by switching
 hosts. A platform admin (`User.role == :admin`) is the exception and keeps
 admin everywhere. Details: [granular-rbac.md](granular-rbac.md), "Per-org
 capability tiers".
+
+An account with **no membership at all** keeps its global role on the default
+org only, and has no tier on any other org. Removing someone from the only site
+they belonged to deletes their membership, so it leaves them in this state.
+The mention roster follows the same rule (#3047): on any org but the default
+one, such an account is not suggested by `@`, not resolved from an `@name`
+and not mailed by a mention. A platform admin with no membership stays
+mentionable on every org.
 
 A second factor follows the account too: an authenticator app or a passkey
 added once counts on every site. Whether one is **required** is per org
@@ -165,6 +174,16 @@ With `KILN_CONSOLE_HOST` unset, it is also the create that puts one org admin's
 code injection on the same origin as every other tenant's editors (#1661) — see
 [Serving the console from its own host](#serving-the-console-from-its-own-host).
 Kiln warns at boot, on that create, and on `/editor/system`.
+
+**Set `KILN_CONSOLE_HOST` before you create the second org.** From that create
+on, with it unset, a platform admin's role stops authorizing platform writes
+(creating or changing orgs, inviting and adding members, role grants, API
+keys, mail, billing, backups) and reads of other accounts' personal data,
+except a short list of writes that only take power away
+([code-injection.md](code-injection.md#what-a-platform-admin-cannot-do-while-the-console-shares-an-origin),
+[ADR 0093](decisions/0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md)).
+So the second org's members can't be invited from the console until the
+console has its own host.
 
 It also caps form embedding at `EMBED_ORIGINS` unless `EMBED_ORIGINS_LOCKED`
 is set (#1618): from then on an org admin's per-form or per-site embed
@@ -257,8 +276,10 @@ On a **multi-org** deployment without it, an org admin's code injection can act
 with the session of any editor who opens that org's site signed in, a platform
 admin included. Kiln warns about exactly that combination (more than one org
 and `KILN_CONSOLE_HOST` unset) at boot, when the second org is created, and on
-`/editor/system` (#1661, threat model residual risk 16). The alternative is to
-grant org admin only to people you would trust with the console. Why one
+`/editor/system` (#1661, threat model residual risk 16), and withholds a
+platform admin's power from the console until it is set (see
+[Creating an org](#creating-an-org)). The alternative is to grant org admin
+only to people you would trust with the console. Why one
 console host per org rather than one shared, org-switching console host is
 [decision record 0011](decisions/0011-each-organization-gets-its-own-console-origin-under-the-console-host.md).
 See [environment-variables.md](environment-variables.md) and

@@ -5,7 +5,11 @@
   the provider is now a plugin contract, and reCAPTCHA v2 is built in.
   Amended 2026-11-28 by
   [#2499](https://github.com/The-Verscienta/kiln_cms/issues/2499) (a
-  tokenless attempt may probe the provider when no outage has been seen).
+  tokenless attempt may probe the provider when no outage has been seen), and
+  2026-11-30 by
+  [#3545](https://github.com/The-Verscienta/kiln_cms/pull/3545)
+  (a check this node could not run is not an outage, see "Amendment
+  (2026-11-30)").
 - **References** — [#2249](https://github.com/The-Verscienta/kiln_cms/issues/2249)
   (the first of three parts), following
   [ADR 0018](0018-a-site-may-only-lower-a-deployment-ceiling-refused-on-write-clamped-on-read.md)
@@ -68,7 +72,9 @@ whether it helps or becomes a new way to hurt people:
   for sign-in, the account's own budget, which applies anyway, and a separate
   closed point of `ip_closed_after` failed sign-ins per client address (20 by
   default); for registration, the existing per-address `:register` rate
-  limit. Any other 4xx from the provider is a refusal.
+  limit. Any other 4xx from the provider is a refusal. *Amended
+  (2026-11-30):* a check this node could not run, which includes a failed
+  lookup of the provider's host, is no longer "could not be asked".
 - **A missing token fails open only during an observed outage.** When the
   widget's script cannot load, a real visitor has nothing to submit. Refusing
   them while admitting an attacker who sends junk (which reaches the provider
@@ -180,7 +186,8 @@ during any outage; a real answer leaves everything as it was.
 - **Only provider-side failures arm it.** `:timeout`, `:transport`,
   `:http_status`, `:malformed_response` and `:not_configured` do; `:crashed`
   and `:busy` (this node's own task failing, or its task supervisor full) do
-  not, because a caller can provoke them.
+  not, because a caller can provoke them. *Amended (2026-11-30):* nor does any
+  other result meaning this node could not run the probe.
 - **Operator off switch.** `outage_probe: false` in code config restores the
   previous behavior. There is no environment variable.
 
@@ -191,7 +198,8 @@ bounds (the account budget, `ip_closed_after`, the `:register` limit). One
 residual is shared with the token path rather than added: saturating the
 node's own outbound connection slots (`KilnCMS.SafeFetch`) can time a probe
 out exactly as it times a token's check out. Bounding that wait under the
-deadline on both paths is a follow-up. A widget blocked only in the visitor's
+deadline on both paths is a follow-up. *Amended (2026-11-30):* done, see
+"Amendment (2026-11-30)". A widget blocked only in the visitor's
 browser, with the provider reachable from the server, is not helped: the
 probe is healthy and the attempt is refused.
 
@@ -202,3 +210,69 @@ server confirms is a follow-up); reusing `KilnCMS.Challenge.verify/4` (it would 
 action, count as a token check, and run a plugin's code); waiting on a probe
 in flight; arming on Kiln's own task failures; a lazily created slot (two first
 requests could each create one and both probe); a new environment variable.
+
+## Amendment (2026-11-30): a check this node could not run is not an outage
+
+[#3545](https://github.com/The-Verscienta/kiln_cms/pull/3545). The
+decision above let an attempt through when the provider "could not be asked",
+without asking whose fault that was. A check that this node could not run, or
+could not look up an address for, was counted as the provider failing, and it
+opened the window for attempts with no token. That says nothing about the
+provider, so it is no reason to waive the check.
+
+**Decision.** Such a check has a result of its own,
+`{:error, {:overloaded, reason}}`, outside `:unavailable`. `reason` is `:busy`,
+`:too_many_outbound_requests`, `:lookup_unavailable` or `:no_socket`.
+`KilnCMS.Challenge`'s moduledoc defines each.
+
+- **It is refused.** A required sign-in or registration is refused as
+  `:unavailable`, with the decision `:overloaded`, whatever the client
+  address's failure count. It never opens or extends the window and is never
+  an answer from the provider. A form submission is held
+  ([ADR 0021](0021-a-form-opts-in-to-human-verification-and-an-unverified-submission-is-held-not-refused.md)),
+  as when the provider can't be asked.
+- **A window that is already open treats it like no token.** If this node's
+  window was open before the check began, the attempt gets the same bounded
+  treatment as one with no token. Refusing it would treat a visitor who solved
+  the check worse than one who sent nothing. `Gate` reads the window before the
+  check, so nothing that happens during it can open the window for that
+  attempt.
+- **A failed lookup never counts as an outage.** That includes an address or a
+  URL Kiln may not use. A lookup can't tell this node's DNS from the
+  provider's, and how long it took doesn't settle it. The cost is that the
+  provider's own DNS failing no longer fails open, and a server that can never
+  look its provider up refuses every attempt that needs a check, unless its
+  window is already open.
+- **The wait for an outbound slot is bounded.** A check waits at most a third
+  of its deadline, and never over 500 ms. That is counted from when the check
+  starts and shared by its requests, so one that gets its slot still has time
+  to use it. If it waited and was then stopped at its deadline, or crashed, the
+  wait decides, even if it got its slot late: the provider didn't have that
+  time. Lookups that worked but took longer than the same limit in total are
+  treated the same way.
+- **The events decide, not the error text.** The slot, lookup and socket events
+  are counted where the core sends the request (`KilnCMS.SafeFetch`'s `:pool`
+  option), whatever the provider makes of the error. A pass or a refusal
+  stands. So does a provider failure once every request has its slot and its
+  address and none was short of a socket. No plugin contract changed
+  ([ADR 0022](0022-a-challenge-provider-is-a-plugin-contract-and-the-core-enforces-its-claims.md)).
+- **An ordinary crash still counts as unavailable,** as decided above, unless
+  the check had waited for a slot, had an unfinished, failed or slow lookup, or
+  had a request with no socket. A check whose process exits as `:shutdown`,
+  `{:shutdown, _}`, `:killed` or `:noproc` counts as stopped on this node
+  (`:busy`, unless it had waited for a slot), whatever stopped it. A plugin's
+  provider can exit that way too, so a real outage there can be refused.
+- **A probe this node could not run arms nothing.** The attempt is refused for
+  want of a token, and the probe stays used for the interval, so it isn't sent
+  again by every attempt while the node is short.
+
+**What it does not cover.** Other faults on this node can still count as the
+provider failing. `KilnCMS.Challenge`'s moduledoc and the
+[threat model](../threat-model.md#human-verification-2249) list the known ones.
+
+**Rejected.** Counting every crash, or every timeout, as this node's (it would
+refuse people during real outages); refusing even when the window is already
+open (above); counting a lookup that fails quickly as an outage (how long a
+lookup took doesn't show why it failed); matching the error's text (it misses
+a check that is stopped, and other callers rely on that text); a separate stored outcome for a held form (it would change
+the API and the console for a difference the verify event already shows).

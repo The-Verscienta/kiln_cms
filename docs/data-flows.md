@@ -146,6 +146,22 @@ trail and its exports, notices and logs show them masked
 - **Disable:** delete the webhook endpoint(s) in `/editor/webhooks` (admin only).
   No endpoints configured ⇒ nothing is sent.
 
+### Form redirects (opt-in, per form)
+
+A form can send visitors to another site after they submit it (#2264), but
+only to one that the site's admins listed. **Kiln sends that site nothing.** The visitor's browser makes the
+request, without a referrer, and Kiln adds no answers or entry ID to the
+address. The other site can still see what it normally sees on a visit, such
+as the visitor's IP address, and the address the admin entered except its
+`#` part. A script there can read the `#` part too. Kiln can't control what
+that site does, including its own redirects. An embed doesn't move by itself,
+so the visitor has to use its link or the address shown. Each client library
+gives `redirect_url` to your app without following it.
+
+Kiln keeps each form's address and the site's list as site configuration.
+Neither one is taken from visitors' answers. See
+[What visitors see](forms.md#what-visitors-see).
+
 ### Preview tokens (opt-in, short-lived)
 
 A preview link carries a **signed token** that grants read access to the full
@@ -306,6 +322,7 @@ to every job.
 | **The node's DNS resolver** (crawler verification) | **A visitor's IP address**, as a reverse (PTR) query for its `in-addr.arpa` / `ip6.arpa` name, then a forward (A or AAAA) query for up to two of the names it returns that fall under a search engine's domain. Sent only for a public delivery request (a page, `/search`, a media download or stream) whose `User-Agent` names Googlebot, Google-InspectionTool, Storebot-Google, bingbot, Applebot, YandexBot, Baiduspider, SeznamBot or MojeekBot, from a public address that is not a trusted proxy, is not in the claimed engine's fresh published IP list (next row), and was not checked recently: at most three queries per address, then cached on that node for 6 h (verified), 1 h (proven false) or 5 min (no answer) (#2254, [ADR 0058](decisions/0058-crawler-verification-sends-a-visitors-address-to-the-dns-resolver-by-default.md)). The queries go to the nameservers in the node's `/etc/resolv.conf` (your host's, your cloud's, or a public resolver you chose), which resolve them through the internet, so the operator of the address's reverse zone (usually its ISP or hosting provider) can also see the query. No user agent, path or other request data is sent. With the smart 404 guard on (`KILN_SCANNER_BLOCKING`), a node whose lookups have had no answer for a minute also sends at most one PTR query a minute for a fixed address, `8.8.8.8` by default, to check that its resolver works; it carries no visitor data (#2588). A DuckDuckBot claim is never sent to DNS: it is checked against DuckDuckGo's published list only (#2586). | **On by default** | `KILN_CRAWLER_VERIFICATION=false` |
 | **Google, Microsoft (Bing), Apple and DuckDuckGo** (published crawler IP lists, crawler verification) | **Nothing about this instance or its visitors.** Unauthenticated HTTPS GETs of four fixed URLs (`developers.google.com/static/crawling/ipranges/common-crawlers.json`, `www.bing.com/toolbox/bingbot.json`, `search.developer.apple.com/applebot.json`, `duckduckgo.com/duckduckbot.json`) with a bare `KilnCMS` user-agent and no query, cookie, version or identifier, so each vendor sees only the fetching node's IP address. Sent by one node every 6 hours (`KILN_CRAWLER_RANGES_CRON`), plus a fetch of a missing or stale list that a node queues about 20 seconds after it starts and at its 10-minute checks, at most one job per 10 minutes across the cluster (#2586). The lists are kept in memory only and passed to the other nodes over the cluster's own connection. Visitors' addresses are compared against the lists locally and never sent. | **On by default** (scheduled, unlike the rows above) | `KILN_CRAWLER_RANGES=false`, or `KILN_CRAWLER_VERIFICATION=false`. `KILN_CRAWLER_RANGES_CRON=false` stops the automatic fetches only |
 | **Have I Been Pwned (api.pwnedpasswords.com)** (breached-password check) | **The first five hex characters of the SHA-1 of a new password**, as the path of `GET /range/<prefix>` (the k-anonymity range API), with `Add-Padding: true` and a bare `KilnCMS` user-agent, and nothing else: no account, address, site or full hash. The provider sees that prefix together with the server's IP. Sent each time someone sets a password (registration, change, reset by token, first-run setup, accepting an invitation with a password) on a site whose policy is not **Off**, or whose setter administers a site whose policy is not (#2408). Also at each password sign-in of an administrator of a site that ticked **Also check administrators' passwords when they sign in** (off by default, #2407); the same prefix is sent at every such sign-in. Nothing is cached; a failure accepts the password or lets the sign-in through (#2240, [ADR 0031](decisions/0031-the-breached-password-check-calls-a-third-party-by-default-and-fails-open.md), [ADR 0085](decisions/0085-an-administrators-password-answers-to-the-strictest-policy-of-every-site-they-administer-and-is-checked-at-sign-in-only-where-a-site-asks.md)). | **On by default** (policy **Warn**); at sign-in, off by default | `BREACHED_PASSWORD_CHECK=false` (the whole deployment). A site admin's policy **Off** stops it for that site while the policy can be read, except for someone who also administers a site that checks (if it can't be read, the site is treated as **Warn**, so only the variable is a guarantee). `BREACHED_PASSWORD_POLICY=off` alone does not: a site's saved choice wins over it. `KILN_UPDATE_CHECK=false` does not stop it. |
+| **Cloudflare (Turnstile), Google (reCAPTCHA) or a plugin's provider** (human verification) | **From the visitor's browser:** the provider's script and frame, which see the visitor's IP address and browser details, loaded only while a check is on screen (a sign-in or registration past its threshold, registration set to always, or a form that asks for a check, once it scrolls into view). **From the server:** a `POST` to the provider's verification URL with the secret key and the visitor's token for each check, plus the visitor's IP address only with `send_remote_ip: true`. A sign-in or registration that needs a check and arrives with no token can also send the outage probe: the secret key and the fixed token `kiln-outage-probe`, never an address or anything else about the attempt, at most once per node every 30 seconds (#2499). Tokens are never logged ([Human verification → Privacy](human-verification.md#privacy)). | Off by default: `CHALLENGE_PROVIDER`, `CHALLENGE_SITE_KEY` and a secret all set | Leave `CHALLENGE_PROVIDER` unset, or `KILN_CHALLENGE_DISABLED=1`. `outage_probe: false` stops only the probe. |
 
 If you enable any of these, add it to your DPA's subprocessor list. Note the
 update check (kilncms.dev release feed and GitHub), the security notices
@@ -1026,6 +1043,9 @@ the origin. For a funnel goal the goal page is the funnel's *final step*.
 
 - [ ] Reviewed configured webhook endpoints (`/editor/webhooks`), Slack-format
       ones included: their messages live in the chat workspace.
+- [ ] Reviewed the other sites forms may redirect to
+      (`/editor/forms/settings`) and checked what those sites collect
+      ([Form redirects](#form-redirects-opt-in-per-form)).
 - [ ] Decided on the calls that are on by default (the update check, the
       plugin health check, crawler verification and its published IP lists,
       the breached-password check), and listed the ones you keep, or set

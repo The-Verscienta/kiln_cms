@@ -70,10 +70,13 @@ defmodule KilnCMS.Backups.Verify do
   Verify `run`'s files under the backup directory.
 
   Options: `:dir` (default `KilnCMS.Backups.dir/0`), `:pg_restore` (the
-  executable, default `"pg_restore"`), `:now`, `:cron_prunes` (as
-  `KilnCMS.Backups.DiskView.read/4` takes it, default `nil`) and
-  `:held_stamp` (a 0-arity function answering the stamp the backup lock
-  holds, default `KilnCMS.Backups.Chain.fetch_held_stamp/0`).
+  executable, default `"pg_restore"`), `:pg_restore_timeout` (milliseconds,
+  default `:infinity`; a listing stopped at it fails as
+  `:pg_restore_stopped`), `:command` (what runs the listing, default
+  `KilnCMS.Backups.Command.cmd/4`, whose results it returns), `:now`,
+  `:cron_prunes` (as `KilnCMS.Backups.DiskView.read/4` takes it, default
+  `nil`) and `:held_stamp` (a 0-arity function answering the stamp the backup
+  lock holds, default `KilnCMS.Backups.Chain.fetch_held_stamp/0`).
 
   `{:ok, report}`, or `{:error, reason}`: `:in_progress` (the run is still
   running, or the lock holds its stamp), `{:lock_unreadable, reason}` (the
@@ -98,6 +101,8 @@ defmodule KilnCMS.Backups.Verify do
         dir: dir,
         run: run,
         pg_restore: Keyword.get(opts, :pg_restore, "pg_restore"),
+        pg_restore_timeout: Keyword.get(opts, :pg_restore_timeout, :infinity),
+        command: Keyword.get(opts, :command, &Command.cmd/4),
         dir_id: dir_id
       }
 
@@ -449,7 +454,9 @@ defmodule KilnCMS.Backups.Verify do
 
   # Only a dump whose digest matched: listing a changed one proves nothing.
   defp pg_restore_check(%Artifact{kind: :db} = artifact, [file], [%{result: :ok}], sub, ctx) do
-    case Command.cmd(ctx.pg_restore, ["--list", Path.join(sub, file.name)]) do
+    args = ["--list", Path.join(sub, file.name)]
+
+    case ctx.command.(ctx.pg_restore, args, [], timeout: ctx.pg_restore_timeout) do
       :ok ->
         [check(artifact, file.name, :pg_restore, :ok, nil, "pg_restore --list reads it")]
 
@@ -459,6 +466,10 @@ defmodule KilnCMS.Backups.Verify do
             "table of contents was not listed"
 
         [check(artifact, file.name, :pg_restore, :failed, :pg_restore_missing, detail)]
+
+      {:error, {:exit_status, _exe, :timeout, _output}} ->
+        detail = "pg_restore --list was stopped before it finished"
+        [check(artifact, file.name, :pg_restore, :failed, :pg_restore_stopped, detail)]
 
       {:error, {:exit_status, _exe, status, output}} ->
         detail = "pg_restore --list exited #{inspect(status)}: #{output}"
