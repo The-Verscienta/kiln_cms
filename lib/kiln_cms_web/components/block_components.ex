@@ -784,7 +784,8 @@ defmodule KilnCMSWeb.BlockComponents do
           aria-describedby={@described_by}
           class="field-input w-full"
         />
-      <% type when type in [:string, :email, :integer, :date, :phone, :url] -> %>
+      <% type
+         when type in [:string, :email, :integer, :date, :time, :datetime, :phone, :url] -> %>
         <input
           id={@field_id}
           type={form_input_type(type)}
@@ -912,6 +913,12 @@ defmodule KilnCMSWeb.BlockComponents do
   defp form_error_message("must be a date (YYYY-MM-DD)"),
     do: gettext("Enter a date in the format YYYY-MM-DD.")
 
+  defp form_error_message("must be a time (HH:MM)"),
+    do: gettext("Enter a time in 24-hour format, like 14:30.")
+
+  defp form_error_message("must be a date and time (YYYY-MM-DDTHH:MM)"),
+    do: gettext("Enter a date and a 24-hour time, like 2026-12-01 14:30.")
+
   defp form_error_message("is not one of the allowed options"),
     do: gettext("Choose one of the listed options.")
 
@@ -980,6 +987,8 @@ defmodule KilnCMSWeb.BlockComponents do
   defp form_input_type(:email), do: "email"
   defp form_input_type(:integer), do: "number"
   defp form_input_type(:date), do: "date"
+  defp form_input_type(:time), do: "time"
+  defp form_input_type(:datetime), do: "datetime-local"
   defp form_input_type(:phone), do: "tel"
   defp form_input_type(:url), do: "url"
   defp form_input_type(:string), do: "text"

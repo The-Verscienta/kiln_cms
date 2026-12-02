@@ -50,7 +50,7 @@ defmodule KilnCMS.Forms.FieldTypesTest do
 
   # Every type: blank handling + the #751 shape guard.
   describe "required, optional and wrong shape" do
-    for type <- [:radio, :phone, :url, :hidden, :number, :rating] do
+    for type <- [:radio, :phone, :url, :hidden, :number, :rating, :time, :datetime] do
       @type_under_test type
 
       test "#{type}: required blank is refused, optional blank is skipped" do
@@ -316,6 +316,91 @@ defmodule KilnCMS.Forms.FieldTypesTest do
       form = form!(%{field_type: :rating, max_value: 10.0})
       assert %{"f" => 10} == data(form, "10")
       assert "must be a rating from 1 to 10" == error(form, "11")
+    end
+  end
+
+  describe "time" do
+    test "valid, stored as HH:MM" do
+      form = form!(%{field_type: :time})
+
+      for {sent, stored} <- [
+            {"14:30", "14:30"},
+            {"00:00", "00:00"},
+            {"23:59", "23:59"},
+            {" 09:05 ", "09:05"},
+            {"14:30:00", "14:30"}
+          ] do
+        assert %{"f" => stored} == data(form, sent), inspect(sent)
+      end
+    end
+
+    test "invalid: out of range, seconds, another format" do
+      form = form!(%{field_type: :time})
+
+      for bad <- [
+            "24:00",
+            "12:60",
+            "14:30:15",
+            "9:05",
+            "2:30 PM",
+            "1430",
+            "14:30\n15",
+            1430,
+            true
+          ] do
+        assert "must be a time (HH:MM)" == error(form, bad), inspect(bad)
+      end
+    end
+
+    # Elixir's own parser reads an offset and drops it, storing another time
+    # than the one sent.
+    test "a UTC offset is refused, not dropped" do
+      form = form!(%{field_type: :time})
+
+      for bad <- ["14:30Z", "14:30:00Z", "14:30+02:00", "14:30:00-05:00"] do
+        assert "must be a time (HH:MM)" == error(form, bad), inspect(bad)
+      end
+    end
+  end
+
+  describe "datetime" do
+    test "valid, stored as YYYY-MM-DDTHH:MM" do
+      form = form!(%{field_type: :datetime})
+
+      for sent <- [
+            "2028-02-29T14:30",
+            "2028-02-29 14:30",
+            "2028-02-29T14:30:00",
+            " 2028-02-29T14:30 "
+          ] do
+        assert %{"f" => "2028-02-29T14:30"} == data(form, sent), inspect(sent)
+      end
+    end
+
+    test "invalid: half an answer, an impossible date or time, seconds" do
+      form = form!(%{field_type: :datetime})
+
+      for bad <- [
+            "2026-12-01",
+            "14:30",
+            "2026-02-29T14:30",
+            "2026-13-01T14:30",
+            "2026-12-01T24:00",
+            "2026-12-01T14:30:15",
+            "01/12/2026 14:30",
+            20_261_201,
+            true
+          ] do
+        assert "must be a date and time (YYYY-MM-DDTHH:MM)" == error(form, bad), inspect(bad)
+      end
+    end
+
+    test "a UTC offset is refused, not dropped" do
+      form = form!(%{field_type: :datetime})
+
+      for bad <- ["2026-12-01T14:30Z", "2026-12-01T14:30:00Z", "2026-12-01T14:30:00+02:00"] do
+        assert "must be a date and time (YYYY-MM-DDTHH:MM)" == error(form, bad), inspect(bad)
+      end
     end
   end
 

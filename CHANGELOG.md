@@ -57,6 +57,18 @@ else.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Forms: add a Time or Date and time field only once every node runs 1.14.1; a node on 1.14.0 leaves such a field off the form and drops its value, even when it is required, and so does a rollback.**
+  Switch those forms off before rolling back. No migration; the fields are kept.
+  ([#3544](https://github.com/The-Verscienta/kiln_cms/pull/3544) · [long form](docs/changelog/unreleased.md#form-time-fields-upgrade))
+
+### Added
+
+- **Forms: new Time and Date and time fields, next to the existing Date, so a form can take booking requests; visitors get their browser's own picker.**
+  `GET /api/forms/:slug` can return the `type`s `time` and `datetime`, stored as `14:30` and `2026-12-01T14:30`; a value with a UTC offset is refused. No migration.
+  ([#3544](https://github.com/The-Verscienta/kiln_cms/pull/3544) · [long form](docs/changelog/unreleased.md#form-time-fields))
+
 ## [1.14.0] - 2026-12-02
 
 Long form: [docs/changelog/v1.14.0.md](docs/changelog/v1.14.0.md) —

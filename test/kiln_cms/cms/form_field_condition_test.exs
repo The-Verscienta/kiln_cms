@@ -161,6 +161,21 @@ defmodule KilnCMS.CMS.FormFieldConditionTest do
       assert {:ok, _} = set_condition(ctx, c, show(leaf("stars", "gt", 3)))
     end
 
+    test "a time or datetime can be matched but not ordered", ctx do
+      field!(ctx, "at", 0, %{field_type: :time})
+      field!(ctx, "slot", 1, %{field_type: :datetime})
+      c = field!(ctx, "c", 2)
+
+      for {name, value} <- [{"at", "14:30"}, {"slot", "2026-12-01T14:30"}] do
+        assert {:ok, _} = set_condition(ctx, c, show(leaf(name, "eq", value)))
+
+        for op <- ~w(gt lt contains) do
+          assert {:error, error} = set_condition(ctx, c, show(leaf(name, op, value)))
+          assert message(error) =~ "can't test"
+        end
+      end
+    end
+
     test "a field created with a condition on an earlier field is checked as well", ctx do
       field!(ctx, "a", 0)
 

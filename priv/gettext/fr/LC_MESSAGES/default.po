@@ -1907,6 +1907,11 @@ msgstr "Code à 6 chiffres"
 msgid "90 days"
 msgstr "90 jours"
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "A 24-hour time, like 14:30, to fill it in."
+msgstr "Une heure au format 24 heures, comme 14:30, pour la préremplir."
+
 #: lib/kiln_cms_web/controllers/page_html/home.html.heex
 #, elixir-autogen, elixir-format
 msgid "A CMS for content that has to be right"
@@ -2081,6 +2086,11 @@ msgstr "Une copie d'un autre champ"
 #, elixir-autogen, elixir-format
 msgid "A custom role bundles granular scope — define \"Blog editor\" once, assign it to any member. A member's own scope overrides their role per axis."
 msgstr "Un rôle personnalisé regroupe une portée granulaire — définissez « Éditeur de blogue » une fois, puis attribuez-le à n'importe quel membre. La portée propre d'un membre prime sur son rôle, axe par axe."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "A date and a 24-hour time, like 2026-12-01T14:30, to fill them in."
+msgstr "Une date et une heure au format 24 heures, comme 2026-12-01T14:30, pour les préremplir."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -8432,6 +8442,11 @@ msgstr "Base de données (chiffrée)"
 msgid "Date"
 msgstr "Date"
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Date and time"
+msgstr "Date et heure"
+
 #: lib/kiln_cms_web/components/computed_builder_components.ex
 #, elixir-autogen, elixir-format
 msgid "Dates"
@@ -10236,6 +10251,11 @@ msgstr "Saisissez un code actuel pour la désactiver"
 
 #: lib/kiln_cms_web/components/block_components.ex
 #, elixir-autogen, elixir-format
+msgid "Enter a date and a 24-hour time, like 2026-12-01 14:30."
+msgstr "Saisissez une date et une heure au format 24 heures, comme 2026-12-01 14:30."
+
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
 msgid "Enter a date in the format YYYY-MM-DD."
 msgstr "Saisissez une date au format AAAA-MM-JJ."
 
@@ -10273,6 +10293,11 @@ msgstr "Saisissez un chemin commençant par /."
 #, elixir-autogen, elixir-format
 msgid "Enter a phone number, like +1 555 010 0199."
 msgstr "Saisissez un numéro de téléphone, par exemple +1 555 010 0199."
+
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "Enter a time in 24-hour format, like 14:30."
+msgstr "Saisissez une heure au format 24 heures, comme 14:30."
 
 #: lib/kiln_cms_web/live/release_live.ex
 #, elixir-autogen, elixir-format
@@ -27438,6 +27463,7 @@ msgstr "Niveau supprimé."
 msgid "Tier saved."
 msgstr "Niveau enregistré."
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
 #: lib/kiln_cms_web/live/instance_security_log_live.ex
 #: lib/kiln_cms_web/live/security_log_live.ex
 #, elixir-autogen, elixir-format

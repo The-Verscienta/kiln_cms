@@ -75,6 +75,8 @@ defmodule KilnCMSWeb.FormBuilderConditionsTest do
     %{admin: admin, form: form, lv: lv, topic: topic, details: details, later: later}
   end
 
+  defp lv_conn(admin), do: build_conn() |> log_in(admin)
+
   defp stored(field),
     do:
       field.form_id |> CMS.form_fields_for!(authorize?: false) |> Enum.find(&(&1.id == field.id))
@@ -102,6 +104,24 @@ defmodule KilnCMSWeb.FormBuilderConditionsTest do
              "op" => "eq",
              "value" => "Sales"
            }
+  end
+
+  test "a time or date-and-time target takes its own picker and no ordering test", %{
+    admin: admin,
+    topic: topic,
+    details: details
+  } do
+    for {type, input} <- [time: "time", datetime: "datetime-local"] do
+      CMS.update_form_field!(topic, %{field_type: type, options: []}, actor: admin)
+      {:ok, lv, _html} = live(lv_conn(admin), ~p"/editor/forms/#{topic.form_id}")
+      select(lv, details)
+      lv |> element("#field-condition-#{details.id} button", "Add a condition") |> render_click()
+
+      assert has_element?(lv, ~s(#fs-condition-value-0[type="#{input}"]))
+      refute has_element?(lv, ~s(#field-condition-#{details.id} option[value="gt"]))
+
+      CMS.update_form_field!(stored(details), %{condition: nil}, actor: admin)
+    end
   end
 
   test "the first field has nothing to depend on", %{lv: lv, topic: topic} do

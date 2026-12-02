@@ -51,6 +51,9 @@ defmodule KilnCMS.Forms.Logic do
 
   # Which operators each field type's value can meaningfully be tested with
   # (`op_allowed?/2`). `eq`, `neq`, `empty` and `not_empty` fit every type.
+  # `:time` and `:datetime` take only those four: `Conditions` (and its
+  # browser twin) orders neither a time of day nor a datetime without
+  # seconds, so `gt`/`lt` on them would never hold.
   @ordered_types [:integer, :number, :rating, :date]
   @text_types [:string, :text, :email, :phone, :url, :select, :radio, :checkboxes, :hidden]
   @in_types [:select, :radio, :checkboxes, :integer, :rating]

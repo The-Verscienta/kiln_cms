@@ -57,6 +57,8 @@ defmodule KilnCMSWeb.FormFieldTypesRenderTest do
       integer: ~s(input[type="number"][name="f"]),
       boolean: ~s(input[type="checkbox"][name="f"]),
       date: ~s(input[type="date"][name="f"]),
+      time: ~s(input[type="time"][name="f"]),
+      datetime: ~s(input[type="datetime-local"][name="f"]),
       select: ~s(select[name="f"]),
       radio: ~s(fieldset input[type="radio"][name="f"]),
       checkboxes: ~s(fieldset input[type="checkbox"][name="f[]"]),
@@ -121,6 +123,20 @@ defmodule KilnCMSWeb.FormFieldTypesRenderTest do
       assert attr(doc, "fieldset", "aria-invalid") == ["true"]
       assert attr(doc, "fieldset", "aria-describedby") == ["p-f-error"]
       assert count(doc, "#p-f-error") == 1
+    end
+  end
+
+  test "time and datetime: the answer sent is filled back in, the refusal is a sentence" do
+    for {type, value, message, sentence} <- [
+          {:time, "14:30", "must be a time (HH:MM)", "Enter a time in 24-hour format"},
+          {:datetime, "2026-12-01T14:30", "must be a date and time (YYYY-MM-DDTHH:MM)",
+           "Enter a date and a 24-hour time"}
+        ] do
+      doc = render_field(field(type, required: true), value: value, error: message)
+
+      assert attr(doc, "input[required]", "value") == [value]
+      assert doc |> q("#p-f-error") |> LazyHTML.text() =~ sentence
+      assert count(doc, ~s(label[for="p-f"])) == 1
     end
   end
 

@@ -640,7 +640,8 @@ defmodule KilnClient do
   `"options"`, `"help_text"`, `"placeholder"`, `"default_value"`, `"width"`
   and `"min"`, `"max"`, `"step"` (`nil` unless the field is a `"number"` or
   `"rating"`). `"type"` is one of `"string"`, `"text"`, `"email"`,
-  `"integer"`, `"boolean"`, `"date"`, `"select"`, `"radio"`, `"checkboxes"`,
+  `"integer"`, `"boolean"`, `"date"`, `"time"` (`"14:30"`), `"datetime"`
+  (`"2026-12-01T14:30"`), `"select"`, `"radio"`, `"checkboxes"`,
   `"phone"`, `"url"`, `"hidden"`, `"number"` and `"rating"`; the list only
   grows, so treat a type you do not know as `"text"`. Newer servers add
   `"challenge"`: `nil`, or the form's

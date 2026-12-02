@@ -22,6 +22,8 @@ defmodule KilnCMSWeb.FormFieldTypesApiTest do
     %{name: "tags", label: "Tags", field_type: :checkboxes, options: ["a", "b", "c"]},
     %{name: "phone", label: "Phone", field_type: :phone},
     %{name: "site", label: "Site", field_type: :url},
+    %{name: "at", label: "At", field_type: :time},
+    %{name: "slot", label: "Slot", field_type: :datetime},
     %{name: "ref", label: "Ref", field_type: :hidden},
     %{name: "qty", label: "Qty", field_type: :number, min_value: 0.0, max_value: 10.0, step: 0.5},
     %{name: "stars", label: "Stars", field_type: :rating, max_value: 7.0},
@@ -75,6 +77,8 @@ defmodule KilnCMSWeb.FormFieldTypesApiTest do
 
       assert %{"type" => "phone", "max" => nil} = by_name["phone"]
       assert %{"type" => "url", "max" => nil} = by_name["site"]
+      assert %{"type" => "time", "min" => nil, "step" => nil} = by_name["at"]
+      assert %{"type" => "datetime", "min" => nil, "step" => nil} = by_name["slot"]
       assert %{"type" => "hidden", "max" => nil} = by_name["ref"]
       assert %{"type" => "number", "min" => 0, "max" => 10, "step" => 0.5} = by_name["qty"]
       assert %{"type" => "number", "min" => nil, "max" => nil, "step" => nil} = by_name["free"]
@@ -95,6 +99,8 @@ defmodule KilnCMSWeb.FormFieldTypesApiTest do
                  tags: ["c", "a", "a"],
                  phone: "+1 (555) 123-4567",
                  site: "https://example.com/x",
+                 at: "14:30",
+                 slot: "2026-12-01T14:30",
                  ref: "utm-1",
                  qty: "2.5",
                  stars: 6,
@@ -109,6 +115,8 @@ defmodule KilnCMSWeb.FormFieldTypesApiTest do
                "tags" => ["a", "c"],
                "phone" => "+1 (555) 123-4567",
                "site" => "https://example.com/x",
+               "at" => "14:30",
+               "slot" => "2026-12-01T14:30",
                "ref" => "utm-1",
                "qty" => 2.5,
                "stars" => 6,
@@ -126,13 +134,18 @@ defmodule KilnCMSWeb.FormFieldTypesApiTest do
           tags: ["a", "zzz"],
           phone: "abc",
           site: "javascript:alert(1)",
+          at: "14:30Z",
+          slot: "2026-12-01",
           qty: 99,
           stars: 8
         })
         |> json_response(422)
 
       assert body["ok"] == false
-      for name <- ~w(plan tags phone site qty stars), do: assert(body["errors"][name], name)
+
+      for name <- ~w(plan tags phone site at slot qty stars),
+          do: assert(body["errors"][name], name)
+
       assert stored(form) == []
     end
 
