@@ -74,7 +74,7 @@ defmodule KilnCMSWeb.FormConditionsTest do
       assert details["condition"] == %{"action" => "show", "rule" => @rule}
       # Every key the schema already had is still there.
       assert details |> Map.keys() |> Enum.sort() ==
-               ~w(condition default_value help_text label max min name options placeholder required step type width)
+               ~w(condition default_value help_text label limits max min name options placeholder required step type width)
     end
 
     test "a rule an older release left dangling reads as null", %{conn: conn} do

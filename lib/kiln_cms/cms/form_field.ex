@@ -83,6 +83,12 @@ defmodule KilnCMS.CMS.FormField do
       :min_value,
       :max_value,
       :step,
+      :no_past,
+      :earliest_date,
+      :latest_date,
+      :earliest_time,
+      :latest_time,
+      :slot_minutes,
       :condition
     ]
 
@@ -157,7 +163,8 @@ defmodule KilnCMS.CMS.FormField do
     end
 
     # Choices for select/radio/checkboxes, the range attributes of
-    # number/rating, and the hidden-field rules (#2261). A FormField-specific
+    # number/rating, the limits of date/time/datetime, and the hidden-field
+    # rules (#2261). A FormField-specific
     # module: `SelectOptions` stays as FieldDefinition's.
     validate KilnCMS.CMS.Validations.FormFieldConfig
 
@@ -252,6 +259,17 @@ defmodule KilnCMS.CMS.FormField do
     attribute :min_value, :float, public?: true
     attribute :max_value, :float, public?: true
     attribute :step, :float, public?: true
+
+    # The limits of `:date`, `:time` and `:datetime`; `KilnCMS.Forms.DateLimits`
+    # says which type takes which. Not the range above: its floats can't hold
+    # a datetime's dates and times, and a release without these columns
+    # refuses a range on these types.
+    attribute :no_past, :boolean, allow_nil?: false, default: false, public?: true
+    attribute :earliest_date, :date, public?: true
+    attribute :latest_date, :date, public?: true
+    attribute :earliest_time, :time, public?: true
+    attribute :latest_time, :time, public?: true
+    attribute :slot_minutes, :integer, public?: true
 
     # When the field is shown (#2262): show or hide it while a rule on
     # earlier answers holds. `nil` is always shown. Public on an active form,

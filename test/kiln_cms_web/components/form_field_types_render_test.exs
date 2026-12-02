@@ -126,6 +126,45 @@ defmodule KilnCMSWeb.FormFieldTypesRenderTest do
     end
   end
 
+  test "date, time and datetime: limits become the input's own min, max and step" do
+    now = ~N[2026-12-01 22:30:00]
+
+    for {type, limits, expected} <- [
+          {:date, [no_past: true, latest_date: ~D[2026-12-20]],
+           {["2026-12-01"], ["2026-12-20"], []}},
+          {:time, [earliest_time: ~T[09:00:00], latest_time: ~T[17:00:00], slot_minutes: 30],
+           {["09:00"], ["17:00"], ["1800"]}},
+          {:datetime, [no_past: true, earliest_time: ~T[09:00:00], slot_minutes: 30],
+           {["2026-12-01T09:00"], [], ["1800"]}},
+          # No limits, no attributes: the input is as it was.
+          {:date, [], {[], [], []}},
+          {:time, [], {[], [], []}},
+          {:datetime, [], {[], [], []}},
+          {:string, [], {[], [], []}}
+        ] do
+      doc = render_field(field(type, limits), now: now)
+
+      assert {attr(doc, "input", "min"), attr(doc, "input", "max"), attr(doc, "input", "step")} ==
+               expected,
+             inspect({type, limits})
+    end
+  end
+
+  test "a limit's refusal is a sentence" do
+    for {message, sentence} <- [
+          {"must not be in the past", "Choose a date or time that hasn't passed."},
+          {"must be on or after 2026-12-10", "Choose a date on or after 2026-12-10."},
+          {"must be on or before 2026-12-10", "Choose a date on or before 2026-12-10."},
+          {"must be no earlier than 09:00", "Choose a time no earlier than 09:00."},
+          {"must be no later than 17:00", "Choose a time no later than 17:00."},
+          {"must be a time every 30 minutes from 09:00",
+           "Choose a time in steps of 30 min, counting from 09:00."}
+        ] do
+      doc = render_field(field(:datetime), error: message)
+      assert doc |> q("#p-f-error") |> LazyHTML.text() =~ sentence
+    end
+  end
+
   test "time and datetime: the answer sent is filled back in, the refusal is a sentence" do
     for {type, value, message, sentence} <- [
           {:time, "14:30", "must be a time (HH:MM)", "Enter a time in 24-hour format"},

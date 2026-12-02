@@ -657,6 +657,15 @@ defmodule KilnClient do
   condition has no value for the rules after it. The server applies the
   same rules on submit.
 
+  Newer servers also give each field `"limits"`: `nil`, or a `"date"`,
+  `"time"` or `"datetime"` field's limits as a map of `"no_past"`,
+  `"earliest_date"`, `"latest_date"`, `"earliest_time"`, `"latest_time"`,
+  `"slot_minutes"` and `"time_zone"`. A limit that isn't set is `nil`
+  (`false` for `"no_past"`). Dates and times are text (`"2026-12-01"`,
+  `"09:00"`), and both ends of a range are accepted. Slots count from
+  `"earliest_time"`, or from midnight, each day. `"time_zone"` is the one
+  `"no_past"` uses. The server checks them all on submit.
+
   An unknown or inactive form is `reason: :not_found`. Options: `:req`.
   """
   @spec form(String.t(), keyword()) :: {:ok, map()} | {:error, Error.t()}

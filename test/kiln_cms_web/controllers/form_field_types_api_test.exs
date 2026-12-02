@@ -88,6 +88,107 @@ defmodule KilnCMSWeb.FormFieldTypesApiTest do
     end
   end
 
+  describe "date and time limits" do
+    setup do
+      actor = admin()
+
+      form =
+        CMS.create_form!(
+          %{
+            name: "Booking",
+            slug: "fta-#{System.unique_integer([:positive])}",
+            time_zone: "Europe/London"
+          },
+          actor: actor
+        )
+
+      for {attrs, position} <-
+            Enum.with_index([
+              %{
+                name: "slot",
+                field_type: :datetime,
+                no_past: true,
+                latest_date: ~D[2099-12-31],
+                earliest_time: ~T[09:00:00],
+                latest_time: ~T[17:00:00],
+                slot_minutes: 30
+              },
+              %{name: "day", field_type: :date}
+            ]) do
+        attrs
+        |> Map.merge(%{form_id: form.id, label: "L", position: position})
+        |> CMS.create_form_field!(actor: actor)
+      end
+
+      %{form: form}
+    end
+
+    test "the schema gives them in limits, and min, max and step stay null", %{
+      conn: conn,
+      form: form
+    } do
+      body = conn |> get("/api/forms/#{form.slug}") |> json_response(200)
+
+      assert [
+               %{"min" => nil, "max" => nil, "step" => nil, "limits" => limits},
+               %{"min" => nil, "max" => nil, "step" => nil, "limits" => nil}
+             ] = body["fields"]
+
+      assert limits == %{
+               "no_past" => true,
+               "earliest_date" => nil,
+               "latest_date" => "2099-12-31",
+               "earliest_time" => "09:00",
+               "latest_time" => "17:00",
+               "slot_minutes" => 30,
+               "time_zone" => "Europe/London"
+             }
+    end
+
+    test "a value outside them is a 422 in English, and nothing is stored", %{
+      conn: conn,
+      form: form
+    } do
+      for {slot, message} <- [
+            {"2001-01-01T10:00", "must not be in the past"},
+            {"2100-01-01T10:00", "must be on or before 2099-12-31"},
+            {"2099-01-01T08:30", "must be no earlier than 09:00"},
+            {"2099-01-01T17:30", "must be no later than 17:00"},
+            {"2099-01-01T10:10", "must be a time every 30 minutes from 09:00"}
+          ] do
+        assert %{"ok" => false, "errors" => %{"slot" => ^message}} =
+                 conn |> json_post(form, %{slot: slot}) |> json_response(422)
+      end
+
+      assert stored(form) == []
+
+      assert %{"ok" => true} =
+               conn |> json_post(form, %{slot: "2099-01-01T10:30"}) |> json_response(200)
+    end
+
+    test "the HTML form refuses it too, with the limits on its input", %{conn: conn, form: form} do
+      html =
+        conn
+        |> unique_ip()
+        |> post("/forms/#{form.slug}", %{"slot" => "2099-01-01T10:10"})
+        |> html_response(422)
+
+      assert html =~ "Choose a time in steps of 30 min, counting from 09:00."
+
+      input =
+        html
+        |> LazyHTML.from_document()
+        |> LazyHTML.query(~s(input[name="slot"]))
+
+      assert LazyHTML.attribute(input, "value") == ["2099-01-01T10:10"]
+      assert LazyHTML.attribute(input, "max") == ["2099-12-31T17:00"]
+      assert LazyHTML.attribute(input, "step") == ["1800"]
+      assert [min] = LazyHTML.attribute(input, "min")
+      assert min =~ ~r/\A\d{4}-\d\d-\d\dT09:00\z/
+      assert stored(form) == []
+    end
+  end
+
   describe "POST /api/forms/:slug" do
     test "valid values for every new type are stored with their shapes", %{conn: conn} do
       form = form!()

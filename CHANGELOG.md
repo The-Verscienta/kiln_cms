@@ -62,12 +62,18 @@ else.
 - **Forms: add a Time or Date and time field only once every node runs 1.14.1; a node on 1.14.0 leaves such a field off the form and drops its value, even when it is required, and so does a rollback.**
   Switch those forms off before rolling back. No migration; the fields are kept.
   ([#3544](https://github.com/The-Verscienta/kiln_cms/pull/3544) · [long form](docs/changelog/unreleased.md#form-time-fields-upgrade))
+- **Forms: set date and time limits only once every node runs 1.14.1; a node on 1.14.0 or earlier ignores them and accepts any real date or time, and so does a rollback.**
+  Expand-only migration. The settings are kept, and apply again after you upgrade.
+  ([#3548](https://github.com/The-Verscienta/kiln_cms/pull/3548) · [long form](docs/changelog/unreleased.md#form-date-limits-upgrade))
 
 ### Added
 
 - **Forms: new Time and Date and time fields, next to the existing Date, so a form can take booking requests; visitors get their browser's own picker.**
   `GET /api/forms/:slug` can return the `type`s `time` and `datetime`, stored as `14:30` and `2026-12-01T14:30`; a value with a UTC offset is refused. No migration.
   ([#3544](https://github.com/The-Verscienta/kiln_cms/pull/3544) · [long form](docs/changelog/unreleased.md#form-time-fields))
+- **Forms: Date, Time and Date and time fields can have limits: no past dates, an earliest and latest date and time, and a slot length; the server checks them all.**
+  Each form can have a **Time zone**, used only for "no past dates"; if it's empty, the deployment's applies (UTC unless set). `GET /api/forms/:slug` adds `limits` to each field. Expand-only migration.
+  ([#3548](https://github.com/The-Verscienta/kiln_cms/pull/3548) · [long form](docs/changelog/unreleased.md#form-date-limits))
 
 ## [1.14.0] - 2026-12-02
 

@@ -40,6 +40,7 @@ defmodule KilnCMSWeb.ContentController do
   alias KilnCMS.CMS.StarterContent
   alias KilnCMS.Experiments
   alias KilnCMS.Feeds
+  alias KilnCMS.Forms.DateLimits
   alias KilnCMS.I18n
   alias KilnCMS.I18n.Fallback
   alias KilnCMS.Seo.Patterns
@@ -1244,7 +1245,7 @@ defmodule KilnCMSWeb.ContentController do
           end
 
         challenge = if Challenge.form_required?(config, form), do: "always", else: "off"
-        "#{form.id}@#{form.updated_at}@#{challenge}[#{fields}]"
+        "#{form.id}@#{form.updated_at}@#{challenge}[#{fields}]#{form_day(form)}"
       end)
 
     parts =
@@ -1254,6 +1255,16 @@ defmodule KilnCMSWeb.ContentController do
 
     Enum.join(parts, ";")
   end
+
+  # A field that refuses past dates renders today as its `min`, so a page with
+  # one changes each day, in the form's time zone. `""` for any other form.
+  defp form_day(%{fields: fields} = form) when is_list(fields) do
+    if fields |> KilnCMS.Forms.known_fields() |> Enum.any?(&DateLimits.no_past?/1),
+      do: "@" <> Date.to_iso8601(NaiveDateTime.to_date(DateLimits.local_now(form))),
+      else: ""
+  end
+
+  defp form_day(_form), do: ""
 
   # Applying the patch to the STORED blocks and re-running the pipeline, rather
   # than patching the enriched output: the patch addresses blocks by their `_id`

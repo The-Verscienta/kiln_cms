@@ -53,6 +53,7 @@ export type {
   FilterSpec,
   FormChallenge,
   FormField,
+  FormFieldLimits,
   FormSchema,
   FormValue,
   FormSubmitResult,

@@ -115,6 +115,10 @@ tagged `kiln_client-vX.Y.Z` in the
 
 ### Added
 
+- **The docs describe a form field's `"limits"`.** They hold the limits of a
+  `"date"`, `"time"` or `"datetime"` field, and the time zone its
+  `"no_past"` uses. `nil` when the field has none. No code change.
+
 - **The docs list the form field types `"time"` and `"datetime"`.** Their
   values are `"14:30"` and `"2026-12-01T14:30"`: no seconds and no time zone.
   The server refuses a value with a UTC offset. No code change.

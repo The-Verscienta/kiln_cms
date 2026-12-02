@@ -46,7 +46,8 @@ defmodule KilnCMS.CMS.Form do
       :autoresponder_subject,
       :autoresponder_body,
       :embed_origins,
-      :challenge
+      :challenge,
+      :time_zone
     ]
 
     create :create, primary?: true
@@ -133,6 +134,8 @@ defmodule KilnCMS.CMS.Form do
 
     # What a redirect can never be (#2264), from its text alone.
     validate KilnCMS.CMS.Validations.FormRedirect
+
+    validate KilnCMS.CMS.Validations.FormTimeZone
   end
 
   # Multi-tenancy (epic #336): a form belongs to one site, so its slug is unique
@@ -250,6 +253,14 @@ defmodule KilnCMS.CMS.Form do
       constraints one_of: [:off, :always]
       default :off
       allow_nil? false
+      public? true
+    end
+
+    # The IANA zone a field's "no past dates" limit reads the clock in
+    # (`KilnCMS.Forms.DateLimits`); nil is the deployment's. Nothing else uses
+    # it: a submitted date or time is stored as picked, with no zone.
+    attribute :time_zone, :string do
+      constraints max_length: KilnCMS.Limits.identifier()
       public? true
     end
 

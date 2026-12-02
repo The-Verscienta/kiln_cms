@@ -19,10 +19,12 @@ defmodule KilnCMSWeb.FormBuilderLive do
   alias KilnCMS.CMS
   alias KilnCMS.CMS.FormField
   alias KilnCMS.Forms.Autoresponder
+  alias KilnCMS.Forms.DateLimits
   alias KilnCMS.Forms.EmbedPolicy
   alias KilnCMS.Forms.FieldOrder
   alias KilnCMS.Forms.Logic
   alias KilnCMS.Forms.Redirect
+  alias KilnCMSWeb.BackupComponents
   alias KilnCMSWeb.FormConditionsBuilder
   alias KilnCMSWeb.FormRedirectMessages
 
@@ -52,7 +54,13 @@ defmodule KilnCMSWeb.FormBuilderLive do
     "help_text" => :help_text,
     "min_value" => :min_value,
     "max_value" => :max_value,
-    "step" => :step
+    "step" => :step,
+    "no_past" => :no_past,
+    "earliest_date" => :earliest_date,
+    "latest_date" => :latest_date,
+    "earliest_time" => :earliest_time,
+    "latest_time" => :latest_time,
+    "slot_minutes" => :slot_minutes
   }
 
   @impl true
@@ -761,6 +769,12 @@ defmodule KilnCMSWeb.FormBuilderLive do
       "min_value" => nil,
       "max_value" => nil,
       "step" => nil,
+      "no_past" => "false",
+      "earliest_date" => nil,
+      "latest_date" => nil,
+      "earliest_time" => nil,
+      "latest_time" => nil,
+      "slot_minutes" => nil,
       "default_value" => nil,
       "options" => retyped_options(type, params["options"] || field.options)
     })
@@ -812,14 +826,31 @@ defmodule KilnCMSWeb.FormBuilderLive do
   end
 
   # The inputs that render their own errors (`<.setting_errors>` below).
-  @error_slots ~w(label name field_type options placeholder default_value help_text min_value max_value step condition)
+  @error_slots ~w(label name field_type options placeholder default_value help_text min_value max_value step condition
+                  no_past earliest_date latest_date earliest_time latest_time slot_minutes)
 
   defp edited_params(params, ["field", key]) when is_map_key(@field_keys, key),
     do: Map.take(params, [key])
 
   defp edited_params(params, _target), do: Map.take(params, Map.keys(@field_keys))
 
+  # The two ends of a range. Moving a range past its old end refuses the first
+  # end changed, which stays on screen as a draft. The second end's save takes
+  # that draft with it, so what the panel shows is what is stored.
+  @range_ends %{
+    "earliest_date" => "latest_date",
+    "latest_date" => "earliest_date",
+    "earliest_time" => "latest_time",
+    "latest_time" => "earliest_time"
+  }
+
+  defp with_held_ends(params, draft) do
+    ends = for key <- Map.keys(params), other = @range_ends[key], do: other
+    Map.merge(Map.take(draft, ends), params)
+  end
+
   defp save_field(socket, field, params) do
+    params = with_held_ends(params, socket.assigns.field_draft)
     keys = Map.keys(params)
 
     case CMS.update_form_field(field, field_params(params, field), actor_opts(socket)) do
@@ -1517,7 +1548,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   </div>
 
                   <fieldset disabled class="pointer-events-none select-none">
-                    <.public_form_field field={field} />
+                    <.public_form_field field={field} now={DateLimits.local_now(@form)} />
                   </fieldset>
                   <%!-- A hidden input draws nothing, so the card would be blank. --%>
                   <p :if={field.field_type == :hidden} class="text-sm text-base-content/70">
@@ -1756,6 +1787,148 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     />
                   </div>
 
+                  <fieldset
+                    :if={DateLimits.attributes(selected.field_type) != []}
+                    id="fs-limits"
+                    class="min-w-0 space-y-3 border-0 p-0"
+                  >
+                    <legend class="mb-1 font-medium">{gettext("Limits")}</legend>
+                    <%!-- Saved on leaving an input, never while typing: a date
+                          input's value is already a valid date (year 0002) at
+                          the first digit of its year, and the form is live. --%>
+
+                    <div :if={:no_past in DateLimits.attributes(selected.field_type)}>
+                      <label class="flex items-center gap-2">
+                        <input type="hidden" name="field[no_past]" value="false" />
+                        <input
+                          id="fs-no_past"
+                          type="checkbox"
+                          name="field[no_past]"
+                          value="true"
+                          checked={selected.no_past}
+                          aria-invalid={invalid(@field_errors, "no_past")}
+                          aria-describedby={described_by(@field_errors, "no_past", "fs-no_past-hint")}
+                          class="size-4 rounded border border-base-content/30 accent-primary"
+                        />
+                        {gettext("No past dates")}
+                      </label>
+                      <.setting_errors key="no_past" errors={@field_errors} />
+                      <p id="fs-no_past-hint" class="mt-1 text-xs text-base-content/70">
+                        {gettext(
+                          "Uses the time in %{zone}. Change it in the General tab.",
+                          zone: DateLimits.time_zone(@form)
+                        )}
+                      </p>
+                    </div>
+
+                    <div
+                      :if={:earliest_date in DateLimits.attributes(selected.field_type)}
+                      class="grid grid-cols-2 gap-2"
+                    >
+                      <div>
+                        <label for="fs-earliest_date" class="font-medium">{gettext("Earliest date")}</label>
+                        <input
+                          id="fs-earliest_date"
+                          type="date"
+                          name="field[earliest_date]"
+                          value={shown(@field_draft, "earliest_date", selected.earliest_date)}
+                          phx-debounce="blur"
+                          aria-invalid={invalid(@field_errors, "earliest_date")}
+                          aria-describedby={described_by(@field_errors, "earliest_date")}
+                          class="field-input mt-1"
+                        />
+                        <.setting_errors key="earliest_date" errors={@field_errors} />
+                      </div>
+                      <div>
+                        <label for="fs-latest_date" class="font-medium">{gettext("Latest date")}</label>
+                        <input
+                          id="fs-latest_date"
+                          type="date"
+                          name="field[latest_date]"
+                          value={shown(@field_draft, "latest_date", selected.latest_date)}
+                          phx-debounce="blur"
+                          aria-invalid={invalid(@field_errors, "latest_date")}
+                          aria-describedby={described_by(@field_errors, "latest_date")}
+                          class="field-input mt-1"
+                        />
+                        <.setting_errors key="latest_date" errors={@field_errors} />
+                      </div>
+                    </div>
+
+                    <div
+                      :if={:earliest_time in DateLimits.attributes(selected.field_type)}
+                      class="grid grid-cols-2 gap-2"
+                    >
+                      <div>
+                        <label for="fs-earliest_time" class="font-medium">{gettext("Earliest time")}</label>
+                        <input
+                          id="fs-earliest_time"
+                          type="time"
+                          name="field[earliest_time]"
+                          value={
+                            shown(
+                              @field_draft,
+                              "earliest_time",
+                              selected.earliest_time && DateLimits.text(selected.earliest_time)
+                            )
+                          }
+                          phx-debounce="blur"
+                          aria-invalid={invalid(@field_errors, "earliest_time")}
+                          aria-describedby={described_by(@field_errors, "earliest_time")}
+                          class="field-input mt-1"
+                        />
+                        <.setting_errors key="earliest_time" errors={@field_errors} />
+                      </div>
+                      <div>
+                        <label for="fs-latest_time" class="font-medium">{gettext("Latest time")}</label>
+                        <input
+                          id="fs-latest_time"
+                          type="time"
+                          name="field[latest_time]"
+                          value={
+                            shown(
+                              @field_draft,
+                              "latest_time",
+                              selected.latest_time && DateLimits.text(selected.latest_time)
+                            )
+                          }
+                          phx-debounce="blur"
+                          aria-invalid={invalid(@field_errors, "latest_time")}
+                          aria-describedby={described_by(@field_errors, "latest_time")}
+                          class="field-input mt-1"
+                        />
+                        <.setting_errors key="latest_time" errors={@field_errors} />
+                      </div>
+                    </div>
+
+                    <div :if={:slot_minutes in DateLimits.attributes(selected.field_type)}>
+                      <label for="fs-slot_minutes" class="font-medium">
+                        {gettext("Slot length (minutes)")}
+                      </label>
+                      <input
+                        id="fs-slot_minutes"
+                        type="number"
+                        min="1"
+                        step="1"
+                        name="field[slot_minutes]"
+                        value={shown(@field_draft, "slot_minutes", selected.slot_minutes)}
+                        placeholder="30"
+                        phx-debounce="blur"
+                        aria-invalid={invalid(@field_errors, "slot_minutes")}
+                        aria-describedby={
+                          described_by(@field_errors, "slot_minutes", "fs-slot_minutes-hint")
+                        }
+                        class="field-input mt-1"
+                      />
+                      <.setting_errors key="slot_minutes" errors={@field_errors} />
+                      <p id="fs-slot_minutes-hint" class="mt-1 text-xs text-base-content/70">
+                        {gettext(
+                          "Counted from the earliest time, or from midnight, each day. Must divide evenly into 24 hours."
+                        )}
+                      </p>
+                    </div>
+                  </fieldset>
+
                   <div :if={!no_placeholder?(selected.field_type)}>
                     <label for="fs-placeholder" class="font-medium">{gettext("Placeholder")}</label>
                     <input
@@ -1893,6 +2066,31 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 />
                 {gettext("Active (accepting submissions)")}
               </label>
+              <div class="sm:col-span-2">
+                <label for="gf-time-zone" class="text-sm font-medium">{gettext("Time zone")}</label>
+                <input
+                  id="gf-time-zone"
+                  name="form[time_zone]"
+                  value={@form.time_zone}
+                  list="gf-time-zones"
+                  placeholder={KilnCMS.Events.default_time_zone()}
+                  autocomplete="off"
+                  aria-describedby="gf-time-zone-help"
+                  class="field-input mt-1"
+                />
+                <datalist id="gf-time-zones">
+                  <option
+                    :for={zone <- BackupComponents.time_zone_suggestions(@form.time_zone)}
+                    value={zone}
+                  />
+                </datalist>
+                <p id="gf-time-zone-help" class="mt-1 text-xs text-base-content/70">
+                  {gettext(
+                    "Decides when a date has passed, for fields set to “No past dates”. Submitted dates and times are never converted. Leave blank for this deployment's time zone, %{zone}.",
+                    zone: KilnCMS.Events.default_time_zone()
+                  )}
+                </p>
+              </div>
               <%!-- Human verification (#2249). While no form can ask for it the
                     box is disabled and not submitted at all, so a save of this
                     tab leaves the setting as it is — unless it is on, when it

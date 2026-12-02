@@ -13,11 +13,14 @@ and review submissions in the same builder.
   optional `notify_email`, optional submitter autoresponder (subject/body +
   on/off toggle — see Side effects below), and `challenge` (`:off`, the
   default, or `:always`), whether visitors must complete a human-verification
-  check (#2249, see [Abuse protection](#abuse-protection)).
+  check (#2249, see [Abuse protection](#abuse-protection)). Also an
+  optional `time_zone`, which only decides when a date has passed (see
+  [Date and time limits](#date-and-time-limits)).
 - `FormField` — machine name (the key in each submission), label, type
   (see [Field types](#field-types)), required flag, options (`select`,
   `radio`, `checkboxes`), `min_value` / `max_value` / `step` (`number`,
-  `rating`), help text, order, and an optional `condition` that shows or
+  `rating`), the [date and time limits](#date-and-time-limits) (`date`,
+  `time`, `datetime`), help text, order, and an optional `condition` that shows or
   hides the field based on earlier answers (#2262, see
   [Show or hide a field based on an earlier answer](#show-or-hide-a-field-based-on-an-earlier-answer)).
 - `FormSubmission` — the coerced `data` map, a moderation `status`
@@ -120,6 +123,65 @@ Things to know:
   a form, which is why the next new type ships at least one release later
   ([New values in an atom column](releasing.md#new-values-in-an-atom-column)).
 
+## Date and time limits
+
+A **Date**, **Time** or **Date and time** field can refuse answers outside
+the limits you set. Every limit is optional, and a field without any accepts
+every real date or time. You need the **admin** role.
+
+1. Open the form in the builder and click the field on the preview.
+2. Under **Limits** in **Field settings**, fill in the ones you want. Each
+   one saves when you leave its input (the checkbox when you click it), and
+   the preview then uses it:
+
+   | Limit | Fields | What it accepts |
+   | --- | --- | --- |
+   | **No past dates** (`no_past`) | Date; Date and time | Today or later; for a date and time, this minute or later |
+   | **Earliest date**, **Latest date** (`earliest_date`, `latest_date`) | Date; Date and time | Dates from one to the other, both included |
+   | **Earliest time**, **Latest time** (`earliest_time`, `latest_time`) | Time; Date and time | Times from one to the other, both included, on every day |
+   | **Slot length (minutes)** (`slot_minutes`) | Time; Date and time | Every so many minutes from **Earliest time** (midnight if it's empty), starting again each day |
+
+3. If you ticked **No past dates**, check the time zone named under it. To
+   change it, open the **General** tab, fill in **Time zone** with an IANA
+   name such as `Europe/London`, and click **Save**.
+
+With **Earliest time** 09:00, **Latest time** 17:00 and **Slot length** 30, a
+visitor can choose 09:00, 09:30 and so on up to 17:00. **Latest time** is the
+last start time: set it to 16:30 if a 30-minute visit must end by 17:00.
+
+Things to know:
+
+- **The server decides.** It checks every limit, on the page, in the embed
+  and on `POST /api/forms/<slug>`. The browser's own input gets matching
+  `min`, `max` and `step` attributes where HTML has them. HTML has no daily
+  hours for a date and time, so there the browser stops only answers before
+  the first day's earliest time or after the last day's latest. The server
+  refuses the rest with a message, and the visitor's answers stay filled in.
+- **Only No past dates uses the time zone.** It is the form's **Time zone**,
+  or the deployment's when that is empty:
+  `config :kiln_cms, KilnCMS.Events, time_zone:`, which is UTC unless set.
+  Set one unless that is right for you. With UTC, a form in New York refuses
+  a booking for this evening once it is midnight in UTC. The other limits
+  compare dates and times as written, and no answer is ever converted.
+- **A Time field has no date, so it can't refuse the past.** With separate
+  **Date** and **Time** fields, today at 09:00 is still accepted at 15:00.
+  Use one **Date and time** field when that matters.
+- **A slot length must divide evenly into 24 hours**: 15, 20, 30, 45, 60 and
+  90 do, 50 does not. The browser counts a date and time's slots on across
+  midnight, so any other length would give different slots each day.
+- **Hours can't cross midnight.** 22:00 to 02:00 is refused.
+- **Changing a field's type clears its limits.** Duplicating a field or a
+  form keeps them, and a duplicated form keeps its time zone.
+- **A limit doesn't change what is already there.** Stored entries are not
+  checked again. Saving doesn't check the **Default value** either: one
+  outside the limits is filled in on the form, then refused unless the
+  visitor changes it.
+- **Upgrade: set limits only once every node runs v1.14.1.** A node on
+  v1.14.0 or earlier ignores them and accepts any real date or time, and so
+  does a rollback. The settings are kept, and apply again once you upgrade.
+  v1.13.x and earlier can't use **Time** or **Date and time** fields at all
+  (see above).
+
 ## Rendering
 
 The `:form` content block references a form by slug:
@@ -152,7 +214,17 @@ The `:form` content block references a form by slug:
   a check) and POST JSON to `/api/forms/<slug>` (`{ok: true}` or
   `{ok: false, errors: {...}}`). Each field in the schema carries `min`,
   `max` and `step`: a number's own settings, `1` and the star count (5 when
-  unset) for a rating, and `null` for every other type. When the form asks
+  unset) for a rating, and `null` for every other type. A `date`, `time` or
+  `datetime` field with [limits](#date-and-time-limits) has them in `limits`
+  instead (`null` for every other field). It has `no_past`, `earliest_date`,
+  `latest_date`, `earliest_time`, `latest_time` and `slot_minutes`, with
+  `null` for each one that isn't set, and `time_zone`, the zone `no_past`
+  uses. Today's date isn't included: work it out in that zone when you draw
+  the form. An input with slots needs a `min` at the first slot:
+  without a valid one, a browser counts them from the input's own value. For
+  a `time`, that is `earliest_time` or `00:00`. For a `datetime`, it needs a
+  date too, such as `2026-12-01T09:00`: the later of `earliest_date` and
+  (with `no_past`) today, or `0001-01-01` with neither. When the form asks
   for a check, the POST carries the widget's token as `_kiln_challenge` and
   the answer adds `challenge` (`"verified"` or `"held"`); see
   [Headless sites](human-verification.md#headless-sites). The placeholder is
@@ -176,27 +248,33 @@ A form can ask visitors when they want to come. You need the **admin** role.
 1. Open **Forms** (`/editor/forms`), create a form and open it.
 2. Under **Add a field**, click **Date and time**. Visitors pick both in
    one input. To ask for them side by side instead, add a **Date** and a
-   **Time** and set each one's **Width** to **Half**.
+   **Time** and set each one's **Width** to **Half**. Separate fields can't
+   refuse a time that has already passed today.
 3. In **Field settings**, give the field a **Label** (such as *When would
    you like to come?*) and tick **Required**. Say which time zone and
    opening hours apply in **Help text**: *Monday to Friday, 9:00 to 17:00,
    London time.*
-4. Add **Single line text** and **Email** fields for the visitor's name and
+4. Under **Limits**, tick **No past dates**, set **Earliest time** to 09:00
+   and **Latest time** to 16:30, and set **Slot length (minutes)** to 30.
+   Check the time zone named under **No past dates**; you can change it in
+   the **General** tab. See [Date and time limits](#date-and-time-limits).
+5. Add **Single line text** and **Email** fields for the visitor's name and
    address.
-5. To hear about each booking, fill in **Notify email** in the
+6. To hear about each booking, fill in **Notify email** in the
    **Notifications** tab. To confirm the request to the visitor, turn on the autoresponder in the
    **Confirmations** tab, and use the field's token (`[field:datetime]`,
    unless you renamed the field) to repeat the time they asked for. See
    [Autoresponder](#autoresponder-468).
-6. Place the form on a page with the form block, or share its own address.
+7. Place the form on a page with the form block, or share its own address.
 
 The visitor's browser shows its own picker, in their own date format and
 12- or 24-hour clock. The stored value, emails, entries, CSV export and
 webhook always use `2026-12-01T14:30`.
 
 **This takes requests; it does not manage a calendar.** Kiln checks that
-the date and time are real, not that they are free, in the future or within
-opening hours, and two visitors can ask for the same time. Word the success
+the date and time are real and within the field's limits, not that they are
+free. Two visitors can ask for the same time, and no limit covers days of
+the week or holidays. Word the success
 message and the confirmation as a request you will confirm. If you offer
 only a few fixed times, use a **Dropdown** or **Radio buttons** listing
 them instead of **Time**: the server then accepts nothing else.
@@ -225,8 +303,11 @@ You need the **admin** role: the Forms pages are admin-only.
    **Max** and **Step** for a **Number (range)**; **Stars** for a rating; and
    **Placeholder** for every type but a checkbox, a dropdown, radio buttons,
    a checkbox group, a rating, a hidden field, a time and a date and time.
+   A date, a time and a date and time also have
+   [**Limits**](#date-and-time-limits).
 3. Edit a value. Most inputs save as you type or choose; **Machine name**
-   saves when you leave the input. To save straight away, press Enter in any
+   and the dates, times and slot length under **Limits** save when you leave
+   the input. To save straight away, press Enter in any
    input or click **Save** at the bottom of the panel. After a save that
    changed something, the panel says **Saved.**, and a new machine name
    appears under the field on the preview.
@@ -1389,6 +1470,12 @@ language. The JSON endpoint keeps returning the short English fragments as its
 | This value is too long. | `is too long` |
 | Enter a time in 24-hour format, like 14:30. | `must be a time (HH:MM)` |
 | Enter a date and a 24-hour time, like 2026-12-01 14:30. | `must be a date and time (YYYY-MM-DDTHH:MM)` |
+| Choose a date or time that hasn't passed. | `must not be in the past` |
+| Choose a date on or after 2026-12-10. | `must be on or after 2026-12-10` |
+| Choose a date on or before 2026-12-20. | `must be on or before 2026-12-20` |
+| Choose a time no earlier than 09:00. | `must be no earlier than 09:00` |
+| Choose a time no later than 17:00. | `must be no later than 17:00` |
+| Choose a time in steps of 30 min, counting from 09:00. | `must be a time every 30 minutes from 09:00` |
 
 The number keeps the server's form (`0.5`, never `0,5`) in every language,
 because it is the value the visitor has to type and a number input takes a

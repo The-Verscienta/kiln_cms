@@ -112,7 +112,9 @@ config :bcrypt_elixir, log_rounds: 1
 # production is unaffected (unset).
 #
 # `:form` (20/min) is raised too: `form_redirects.spec.js` submits more forms
-# than that in a minute, in each browser, from the one address (#2264).
+# than that in a minute, in each browser, from the one address (#2264), and
+# the booking spec alone posts over ten times, so a retry of it in the same
+# window would be answered 429.
 config :kiln_cms, KilnCMSWeb.RateLimit,
   limits: %{auth: {1_000, :timer.minutes(1)}, form: {1_000, :timer.minutes(1)}}
 

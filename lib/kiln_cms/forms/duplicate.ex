@@ -47,6 +47,7 @@ defmodule KilnCMS.Forms.Duplicate do
   alias KilnCMS.CMS.Conditions
   alias KilnCMS.CMS.Form
   alias KilnCMS.CMS.FormField
+  alias KilnCMS.Events
   alias KilnCMS.Forms
   alias KilnCMS.Forms.Autoresponder
   alias KilnCMS.Forms.Logic
@@ -273,6 +274,10 @@ defmodule KilnCMS.Forms.Duplicate do
     |> Ash.Resource.Info.action(:create)
     |> Map.fetch!(:accept)
     |> Map.new(&{&1, Map.get(form, &1)})
+    # A zone the database has since lost would be refused as a new value. The
+    # form already uses the deployment's zone in its place
+    # (`DateLimits.time_zone/1`), and so does a copy without one.
+    |> Map.update!(:time_zone, &if(Events.known_time_zone?(&1), do: &1))
   end
 
   # A slug no form of this site has yet: `contact-copy`, `contact-copy-2`, …

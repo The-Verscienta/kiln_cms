@@ -61,6 +61,7 @@ defmodule KilnCMS.Forms do
   alias KilnCMS.Challenge.Gate
   alias KilnCMS.CMS
   alias KilnCMS.Forms.Autoresponder
+  alias KilnCMS.Forms.DateLimits
   alias KilnCMS.Forms.Logic
 
   # See `with_actor/2`.
@@ -291,7 +292,9 @@ defmodule KilnCMS.Forms do
 
   `opts`: `:locale` (recorded on the submission) and `:remote_ip` (handed to
   the verification provider only when the operator turned `send_remote_ip`
-  on; never stored).
+  on; never stored). `:now` (a `DateTime`, for tests) is when the
+  submission arrived, which a field's `no_past` limit compares with
+  (`KilnCMS.Forms.DateLimits`).
 
   The fill-time spam signal (#477) is read straight from `params` here
   (`rendered_at_field/0`), not from `opts` — unlike `:locale`, which the
@@ -312,7 +315,9 @@ defmodule KilnCMS.Forms do
       true ->
         form_fields = form |> fields() |> known_fields()
 
-        with {:ok, data, discarded} <- coerce(form_fields, params),
+        now = DateLimits.local_now(form, Keyword.get_lazy(opts, :now, &DateTime.utc_now/0))
+
+        with {:ok, data, discarded} <- coerce(form_fields, params, now),
              {:ok, challenge} <- verify(form, params, opts) do
           form
           |> record(form_fields, data, params, Keyword.put(opts, :challenge, challenge))
@@ -375,15 +380,20 @@ defmodule KilnCMS.Forms do
 
   Returns `{:min, bound}`, `{:max, bound}`, `{:step, bound}` or
   `{:rating_max, max}`, with the bound as the message wrote it (`"0.25"`,
-  `"-3"`), and `{:message, message}` for any other message.
+  `"-3"`), a date or time limit's `t:KilnCMS.Forms.DateLimits.detail/0`, and
+  `{:message, message}` for any other message.
   """
   @spec error_detail(String.t()) ::
-          {:min | :max | :step | :rating_max, String.t()} | {:message, String.t()}
+          {:min | :max | :step | :rating_max, String.t()}
+          | DateLimits.detail()
+          | {:message, String.t()}
   def error_detail(@min_prefix <> bound) when bound != "", do: {:min, bound}
   def error_detail(@max_prefix <> bound) when bound != "", do: {:max, bound}
   def error_detail(@step_prefix <> bound) when bound != "", do: {:step, bound}
   def error_detail(@rating_prefix <> max) when max != "", do: {:rating_max, max}
-  def error_detail(message) when is_binary(message), do: {:message, message}
+
+  def error_detail(message) when is_binary(message),
+    do: DateLimits.error_detail(message) || {:message, message}
 
   @doc """
   The hidden field a rendered page uses to carry its assigned experiment variant
@@ -544,20 +554,20 @@ defmodule KilnCMS.Forms do
   # did and the visitor still hears about the bad value. A hidden field is
   # never resolved: not required, and anything sent for it is dropped and
   # named in `discarded`.
-  defp coerce(fields, params) do
+  defp coerce(fields, params, now) do
     {data, errors, discarded, _scope} =
       fields
       |> Logic.effective_all()
       |> Enum.reduce({%{}, %{}, [], %{}}, fn {field, condition}, acc ->
-        coerce_field(field, condition, Map.get(params, field.name), acc)
+        coerce_field(field, condition, Map.get(params, field.name), now, acc)
       end)
 
     if errors == %{}, do: {:ok, data, Enum.reverse(discarded)}, else: {:error, errors}
   end
 
-  defp coerce_field(field, condition, raw, {data, errors, discarded, scope}) do
+  defp coerce_field(field, condition, raw, now, {data, errors, discarded, scope}) do
     if Logic.shown?(condition, scope) do
-      case resolve(field, raw) do
+      case resolve(field, raw, now) do
         :skip ->
           {data, errors, discarded, Map.put(scope, field.name, raw)}
 
@@ -573,11 +583,19 @@ defmodule KilnCMS.Forms do
     end
   end
 
-  defp resolve(field, raw) do
+  defp resolve(field, raw, now) do
     cond do
       blank?(field, raw) and field.required -> {:error, "is required"}
       blank?(field, raw) -> :skip
-      true -> cast(field, raw)
+      true -> cast_within_limits(field, raw, now)
+    end
+  end
+
+  # A date or time must be real first, then within the field's limits.
+  defp cast_within_limits(field, raw, now) do
+    with {:ok, value} <- cast(field, raw),
+         :ok <- DateLimits.check(field, value, now) do
+      {:ok, value}
     end
   end
 
@@ -612,6 +630,9 @@ defmodule KilnCMS.Forms do
       :max_value,
       :step,
       :condition
+      # Not one left over from another type, which has no effect and which a
+      # create would refuse.
+      | DateLimits.attributes(field.field_type)
     ])
     |> Map.update(:condition, nil, &copyable_condition/1)
   end
@@ -736,7 +757,7 @@ defmodule KilnCMS.Forms do
   #
   # Matched before parsing: Elixir's ISO 8601 parsers read a UTC offset and
   # drop it, so `14:30Z` would be stored as a different time from the one
-  # sent. No field or form has a time zone, so an offset is refused. Seconds
+  # sent. No submitted value has a time zone, so an offset is refused. Seconds
   # are accepted only as `:00`, rather than rounded away.
   @time_pattern ~r/\A([0-9]{2}:[0-9]{2})(?::00)?\z/
   @datetime_pattern ~r/\A([0-9]{4}-[0-9]{2}-[0-9]{2})[T ]([0-9]{2}:[0-9]{2})(?::00)?\z/
