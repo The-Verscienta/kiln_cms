@@ -1627,6 +1627,26 @@ draining in either direction.
   release without the account check, and a withheld one is canceled as
   above. Nothing else changes.
 
+### Rolling back after a database restore
+
+No schema change; a normal rollback needs nothing beyond the usual. After
+any restore from a backup, snapshot or point-in-time recovery, after a
+failover that may have lost recent writes, or if token rows may have been
+deleted or lost, do this before the first earlier node starts:
+
+1. Set a new, non-blank `TOKEN_SIGNING_SECRET` on every node at once, and
+   keep `SECRET_KEY_BASE` as it is
+   ([secrets-rotation.md](secrets-rotation.md)). This signs everyone out.
+   If you don't know the database's history, do it anyway.
+2. Keep the new value for at least the longest token lifetime your site
+   uses (30 days for remember-me cookies by default).
+3. Wait five minutes after the last node of this release stops before an
+   earlier one serves sign-ins.
+
+Keep using this release's `scripts/restore.sh` for restores, whichever
+release the app runs. For a restore made with another copy, stop every node
+and run `restore.sh end-access` on that database before reopening.
+
 ### What zero-downtime does and does not cover
 
 The policy makes the **schema** safe for two releases at once. Kiln's boot

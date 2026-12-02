@@ -322,6 +322,7 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
       refute live?(ctx.victim_session.jti)
     end
 
+    @tag :console_host_declared
     test "is logged in the instance log, with the count and whether the caller stayed", ctx do
       mine = token!(ctx.platform)
       assert {:ok, 1} = sign_out_everyone(ctx.platform, except: mine.jti)
@@ -432,6 +433,10 @@ defmodule KilnCMS.Accounts.SignOutEveryoneTest do
   end
 
   describe "each site's own log (#3487)" do
+    # The instance log reads nothing while the console shares an origin
+    # (GHSA-gv49-8r5g-25rp), so this group declares a console host.
+    @describetag :console_host_declared
+
     test "gets one entry per site reached, with that site's count and nothing else", ctx do
       b = org("soe-site-b")
       cookie_only = org("soe-site-c")

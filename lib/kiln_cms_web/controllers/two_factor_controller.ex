@@ -123,9 +123,9 @@ defmodule KilnCMSWeb.TwoFactorController do
         second_factor?: true
       )
     else
-      # `:taken` joins it (#742): a `:session` blob never reports it, so reaching
-      # it means the pending state was somehow redeemed elsewhere, and the
-      # exchange is over either way.
+      # `:taken` joins it (#742): for a `:session` blob it means the
+      # first-factor token is no longer stored, or the pending state was
+      # redeemed elsewhere, and the exchange is over either way.
       answer when answer in [:error, :taken] ->
         # Pending token missing/expired — restart from sign-in.
         redirect(conn, to: ~p"/sign-in")

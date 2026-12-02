@@ -112,6 +112,7 @@ defmodule KilnCMSWeb.InviteLiveTest do
     assert Invitations.peek(token)
   end
 
+  @tag :console_host_declared
   test "a confirmed account accepts with one click and keeps its password", %{conn: conn} do
     site = org("existing")
     {invitation, token} = invite!(%{organization_id: site.id})
@@ -151,6 +152,7 @@ defmodule KilnCMSWeb.InviteLiveTest do
       assert_redirect(view, "/sign-in")
     end
 
+    @tag :console_host_declared
     test "a lower membership is raised, and the page says so", %{conn: conn, site: site} do
       {invitation, token} = invite!(%{organization_id: site.id, role: :editor})
       owner = user(:viewer, %{email: to_string(invitation.email)})
@@ -162,6 +164,7 @@ defmodule KilnCMSWeb.InviteLiveTest do
       assert membership(owner.id, site.id).role == :editor
     end
 
+    @tag :console_host_declared
     test "a higher membership is left alone, and the page does not claim a join",
          %{conn: conn, site: site} do
       {invitation, token} = invite!(%{organization_id: site.id, role: :viewer})
@@ -177,6 +180,7 @@ defmodule KilnCMSWeb.InviteLiveTest do
       assert Invitations.peek(token) == nil
     end
 
+    @tag :console_host_declared
     test "the password path says the same about a raise", %{conn: conn, site: site} do
       {invitation, token} = invite!(%{organization_id: site.id, role: :admin})
       squatter = user(:viewer, %{email: to_string(invitation.email), confirmed_at: nil})
@@ -191,6 +195,7 @@ defmodule KilnCMSWeb.InviteLiveTest do
       assert membership(squatter.id, site.id).role == :admin
     end
 
+    @tag :console_host_declared
     test "the password path over a higher membership says it is unchanged",
          %{conn: conn, site: site} do
       {invitation, token} = invite!(%{organization_id: site.id, role: :viewer})

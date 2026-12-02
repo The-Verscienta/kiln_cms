@@ -168,6 +168,7 @@ defmodule KilnCMS.Accounts.KeepsRequiredSecondFactorTest do
       assert :ok = remove(passkey, user)
     end
 
+    @tag :console_host_declared
     test "a platform admin can remove someone's last one" do
       {site, _row} = requiring_site("krsf-pk-admin")
       user = passkey_editor(site)

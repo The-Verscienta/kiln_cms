@@ -45,6 +45,10 @@ defmodule KilnCMSWeb.ImageBackendLive do
        |> assign(:plugin, backend && Registry.plugin_for(backend))
        |> assign(:installed, Enum.filter(Registry.installed(), &Registry.backend?/1))
        |> assign(:checked_at, nil)
+       # A re-check is a call to the backend and a library scan on the
+       # server's behalf, with no actor a policy could refuse (ADR 0093). The
+       # check this mount runs is the page's read and stays.
+       |> KilnCMSWeb.ConsoleOriginComponents.gate_events(~w(check-again))
        |> run_checks()}
     else
       # Not redundant: the `:live_admin_required` hook admits any ADMIN of this
@@ -116,6 +120,10 @@ defmodule KilnCMSWeb.ImageBackendLive do
       active={:system}
     >
       <div class="space-y-8">
+        <KilnCMSWeb.ConsoleOriginComponents.notice
+          :if={@origin_refusal}
+          id="console-origin-notice"
+        />
         <div>
           <.link navigate={~p"/editor/system"} class="text-sm text-base-content/60 hover:underline">
             &larr; {gettext("System")}
@@ -191,7 +199,7 @@ defmodule KilnCMSWeb.ImageBackendLive do
               type="button"
               phx-click="check-again"
               class="btn btn-sm btn-ghost"
-              disabled={@check == :loading or @census == :loading}
+              disabled={@check == :loading or @census == :loading or @origin_refusal != nil}
             >
               {gettext("Check again")}
             </button>

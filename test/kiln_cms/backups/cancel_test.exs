@@ -272,6 +272,26 @@ defmodule KilnCMS.Backups.CancelTest do
     end
   end
 
+  # The console-origin refusal (ADR 0093) withholds every other platform-admin
+  # write; a Cancel only takes something away, and stays.
+  describe "while the console shares an origin" do
+    test "a platform admin still cancels", %{admin: admin} do
+      {:ok, %{status: :started}} = request()
+      step_until("dump")
+      %{stamp: stamp} = lock()
+
+      Ash.Seed.seed!(KilnCMS.Accounts.Organization, %{
+        name: "Second",
+        slug: "cancel-#{System.unique_integer([:positive])}",
+        status: :active
+      })
+
+      assert KilnCMS.Accounts.ConsoleOrigin.withholds?(admin)
+      assert {:ok, %{status: :canceled}} = Backups.cancel_run(run_of(stamp), actor: admin)
+      BackupChain.drain()
+    end
+  end
+
   describe "refusals" do
     test "a backup that is finishing can't be canceled; nothing changes and no event is written",
          %{admin: admin} do

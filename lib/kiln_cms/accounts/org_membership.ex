@@ -81,10 +81,21 @@ defmodule KilnCMS.Accounts.OrgMembership do
       primary? true
       require_atomic? false
 
+      # A removal stays on ConsoleOrigin's power-reducing list only while it
+      # can't raise a tier through the legacy branch (ADR 0093).
+      validate KilnCMS.Accounts.Validations.RemovalReducesPower
+
       # The invitation still pending for this person here goes too (#2452):
       # left behind, its link would put back a membership just removed.
       # First, so the invitation's row is locked before the membership's.
       change KilnCMS.Accounts.Changes.RetirePendingInvitation
+
+      # The account's last membership takes its standing `User.role` down to
+      # `:viewer` with it: with no rows left, `Scoping` would give the account
+      # that role on the default org again. After the invitation, because it
+      # locks the users row, which the accept paths take after the invitation
+      # (see the change for its lock order).
+      change KilnCMS.Accounts.Changes.RevokeLegacyTier
 
       change {KilnCMS.Accounts.Changes.EvictSessions,
               reason: :membership_removed, user_id: :user_id}
@@ -143,6 +154,23 @@ defmodule KilnCMS.Accounts.OrgMembership do
               reason: :role_grant_changed, user_id: :user_id}
 
       # Audit log (#2241), in the transaction: an elevation granted or revoked.
+      change KilnCMS.Security.Changes.RecordElevation
+    end
+
+    # Ending a site grant early, on its own (ADR 0093): the membership twin of
+    # `User.:revoke_temporary_role`, on
+    # `KilnCMS.Accounts.ConsoleOrigin.power_reducing/0` for the reason it gives.
+    update :revoke_temporary_role do
+      description "End a time-boxed site elevation early."
+      accept []
+      require_atomic? false
+      change KilnCMS.Accounts.Changes.LockAccount
+      change set_attribute(:granted_role, nil)
+      change set_attribute(:granted_role_expires_at, nil)
+
+      change {KilnCMS.Accounts.Changes.EvictSessions,
+              reason: :role_grant_changed, user_id: :user_id}
+
       change KilnCMS.Security.Changes.RecordElevation
     end
 
@@ -458,8 +486,11 @@ defmodule KilnCMS.Accounts.OrgMembership do
     # deciding a registration. An action no policy names is refused outright.
 
     # A user may read their own memberships (to populate their org switcher).
+    # And, while the console shares an origin, a platform admin reads the
+    # request's own org's rows (ADR 0093, `Checks.PlatformAdminOnRequestOrg`).
     policy action([:read, :for_user, :for_org]) do
       authorize_if expr(user_id == ^actor(:id))
+      authorize_if KilnCMS.Accounts.Checks.PlatformAdminOnRequestOrg
     end
 
     # Creating/changing/removing memberships is admin-only (the bypass above).
@@ -469,6 +500,7 @@ defmodule KilnCMS.Accounts.OrgMembership do
              :update,
              :destroy,
              :grant_temporary_role,
+             :revoke_temporary_role,
              :expire_role_grant,
              :erase
            ]) do

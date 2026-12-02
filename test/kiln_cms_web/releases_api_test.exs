@@ -115,6 +115,7 @@ defmodule KilnCMSWeb.ReleasesApiTest do
       assert {200, %{"data" => []}} = req(:get, "/api/json/release-items", key: key)
     end
 
+    @tag :console_host_declared
     test "another org's releases are invisible from this org's host", %{
       admin: admin,
       release: home

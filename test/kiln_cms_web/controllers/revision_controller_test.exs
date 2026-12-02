@@ -191,6 +191,7 @@ defmodule KilnCMSWeb.RevisionControllerTest do
   end
 
   describe "what a route can reach" do
+    @tag :console_host_declared
     test "another org's document and version ids are 404 from this org's host",
          %{admin: admin, page: home} do
       other = KilnCMS.OrgFixtures.org("rev")

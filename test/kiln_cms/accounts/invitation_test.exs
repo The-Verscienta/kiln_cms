@@ -111,6 +111,7 @@ defmodule KilnCMS.Accounts.InvitationTest do
       assert Exception.message(error) =~ Invitation.pending_message()
     end
 
+    @tag :console_host_declared
     test "the same address may be invited to two different sites" do
       admin = user(:admin)
       email = address()
@@ -141,6 +142,7 @@ defmodule KilnCMS.Accounts.InvitationTest do
       assert Accounts.list_invitations_for_org!(default_org(), actor: admin) == []
     end
 
+    @tag :console_host_declared
     test "a custom role of another site is refused" do
       admin = user(:admin)
       foreign = org("foreign")
@@ -172,6 +174,7 @@ defmodule KilnCMS.Accounts.InvitationTest do
       refute_email_sent()
     end
 
+    @tag :console_host_declared
     test "records an audit event in the invited site's log, without the address" do
       admin = user(:admin)
       site = org("audited")
@@ -433,6 +436,7 @@ defmodule KilnCMS.Accounts.InvitationMailTest do
     %{admin: admin, site: site}
   end
 
+  @tag :console_host_declared
   test "the invitation's subject is the raw site name; the body escapes it", ctx do
     email = "mail-invitee-#{System.unique_integer([:positive])}@example.com"
     Accounts.invite_to_org!(%{organization_id: ctx.site.id, email: email}, actor: ctx.admin)
@@ -446,6 +450,7 @@ defmodule KilnCMS.Accounts.InvitationMailTest do
     end)
   end
 
+  @tag :console_host_declared
   test "the membership notice's subject is the raw site name; the body escapes it", ctx do
     colleague = user(:viewer)
 
@@ -464,6 +469,7 @@ defmodule KilnCMS.Accounts.InvitationMailTest do
     end)
   end
 
+  @tag :console_host_declared
   test "an inviter with no display name is \"An administrator\", never their address", ctx do
     email = "mail-invitee-#{System.unique_integer([:positive])}@example.com"
     Accounts.invite_to_org!(%{organization_id: ctx.site.id, email: email}, actor: ctx.admin)

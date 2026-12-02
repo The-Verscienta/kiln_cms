@@ -262,6 +262,7 @@ defmodule KilnCMS.CMS.TakedownPolicyTest do
 
   # API keys run on the default org, where they are minted.
   describe "API keys" do
+    @tag :console_host_declared
     test "a :read_write key on an editor account cannot unpublish or archive" do
       admin = default_org_user(:admin)
       key = key_actor(default_org_user(:editor), :read_write)
@@ -272,6 +273,7 @@ defmodule KilnCMS.CMS.TakedownPolicyTest do
       assert CMS.get_post!(live.id, actor: admin).state == :published
     end
 
+    @tag :console_host_declared
     test "a :draft_write key cannot archive even its own draft" do
       owner = default_org_user(:viewer)
       key = key_actor(owner, :draft_write)

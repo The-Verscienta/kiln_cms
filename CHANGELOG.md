@@ -93,6 +93,12 @@ What's new, with examples and migration steps: [docs/whats-new/v1.14.md](docs/wh
 - **Forms: update every node before setting a redirect; v1.13.0 ignores it and shows the success message, both during a rolling deploy and after a rollback (part of #2264).**
   The migration only adds things. Rolling back the app keeps the redirects and lists; rolling back the migration deletes both.
   ([#3549](https://github.com/The-Verscienta/kiln_cms/pull/3549) · [long form](docs/changelog/unreleased.md#form-redirects-upgrade))
+- **Multi-site installs without `KILN_CONSOLE_HOST`: set it before upgrading if platform admins grant roles, create API keys, invite people, or change mail, billing, backup destinations, schedules or organizations; until it is set, those actions are refused (GHSA-gv49-8r5g-25rp).**
+  Single-site installs, and installs with `KILN_CONSOLE_HOST` set, are unaffected. No migration; rolling the pin back is safe.
+  ([long form](docs/changelog/unreleased.md#console-origin-power-upgrade))
+- **A database restore with `scripts/restore.sh db` now ends every session, sign-in link, API key and invitation stored in the restored database, so expect everyone to sign in again and reissue API keys (GHSA-pqfq-cxvh-5563).**
+  Passwords, passkeys and roles still come back as they were in the backup; review accounts after a restore. No migration.
+  ([long form](docs/changelog/unreleased.md#restore-ends-stored-access-upgrade))
 
 ### Breaking
 
@@ -105,6 +111,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.14.md](docs/wh
 - **A deploy whose pre-migrate backup fails no longer boots: `bin/migrate` exits 1 before any migration, unless `BACKUP_BEFORE_ALLOW_FAILURE=migrate` (#2228).**
   Blocks on a server newer than the image's `pg_dump` (18 since #3530), a read-only root file system without a volume at `BACKUP_DIR`, or a full disk, among others. No migration.
   ([#3528](https://github.com/The-Verscienta/kiln_cms/pull/3528) · [long form](docs/changelog/unreleased.md#pre-migrate-backup-blocks))
+- **On a multi-site install without `KILN_CONSOLE_HOST`, platform-admin power allows only writes that reduce power, and no reads of other accounts' personal data (GHSA-gv49-8r5g-25rp).**
+  Role grants, API keys, invitations, mail, billing, backup destination and schedule changes and organization edits are refused until it is set; platform pages say so. See ADR 0093.
+  ([long form](docs/changelog/unreleased.md#console-origin-power))
 
 ### Known issues
 
@@ -382,6 +391,23 @@ What's new, with examples and migration steps: [docs/whats-new/v1.14.md](docs/wh
   ([long form](docs/changelog/unreleased.md#cache-fill-after-bust))
 
 ### Security
+
+- **Without `KILN_CONSOLE_HOST`, a site's injected head or footer code could act with a visiting platform admin's session on multi-site installs (GHSA-gv49-8r5g-25rp, high).**
+  Fixed by the Breaking change above.
+  ([long form](docs/changelog/unreleased.md#console-origin-power-security))
+
+- **Sessions, API keys and used reset links ended after a backup no longer work again after restoring it (GHSA-pqfq-cxvh-5563, high; partial).**
+  `restore.sh` ends stored access, and a token or link counts only while its stored record is live. Passwords, passkeys and roles are not yet covered.
+  ([long form](docs/changelog/unreleased.md#restore-ends-stored-access))
+
+- **A crafted XML document, from an XLIFF or WordPress import or an S3 endpoint's response, can no longer exhaust the node's atom table and stop it (GHSA-pm2f-338g-wf68, high).**
+  ([long form](docs/changelog/unreleased.md#xml-atom-budget))
+
+- **Sign-in alert mails escape the site name, so a default-site admin can't add links or images to mail sent to other accounts (GHSA-rwmj-grpp-7943, medium).**
+  ([long form](docs/changelog/unreleased.md#sign-in-alert-escape))
+
+- **Removing an account's last site membership lowers its account-wide role to viewer and ends a temporary role below admin, so it can't regain an editor role on the default site (GHSA-5j4p-6v5v-r967, medium).**
+  ([long form](docs/changelog/unreleased.md#last-membership-lowers-role))
 
 - **Smart 404 blocking: a spoofed search-engine claim rotating through the addresses of one IPv6 `/64` is counted once another address there has failed its DNS check or left its reverse zone silent (#2838).**
   Only with `KILN_SCANNER_BLOCKING` on; verified crawlers stay exempt, IPv4 is unchanged. No migration; rolling the pin back is safe.

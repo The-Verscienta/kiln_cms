@@ -56,7 +56,6 @@ defmodule KilnCMS.Backups.Run.Actions.Download do
   alias KilnCMS.Backups
   alias KilnCMS.Backups.{Artifact, Chain, DirId, Refused, Run}
   alias KilnCMS.Security.Recorder
-  alias KilnCMSWeb.Plugs.ConsoleHost
   alias KilnCMSWeb.Tenant
   alias KilnCMSWeb.Tenant.OrgCount
 
@@ -101,34 +100,18 @@ defmodule KilnCMS.Backups.Run.Actions.Download do
 
   @doc """
   Why downloads are refused on this node right now, or `nil` when they are
-  not: `:console_shares_origin` while `KILN_CONSOLE_HOST` is unset and there
-  is more than one organization, or that can't be told.
+  not: `KilnCMSWeb.Tenant.console_origin_refusal/0`, the rule every
+  browser-reachable backup write shares (threat model, residual 16).
   """
   @spec origin_refusal() :: :console_shares_origin | nil
-  def origin_refusal do
-    origin_refusal(ConsoleHost.console_host(), Tenant.org_count(), org_verdict())
-  end
+  def origin_refusal, do: Tenant.console_origin_refusal()
 
-  @doc """
-  The pure half of `origin_refusal/0`: from the console host (nil when
-  unset), the organization count (`KilnCMSWeb.Tenant.org_count/0`) and this
-  node's `KilnCMSWeb.Tenant.OrgCount` verdict.
-
-  Fails closed, unlike the boot warning `Tenant.console_shares_origin?/1`: a
-  count that can't be read (`:unknown`) refuses, and so does a verdict that
-  isn't `:single` (a node that hasn't managed to count yet, or that heard of a
-  second organization).
-  """
+  @doc "The pure half of `origin_refusal/0`: `KilnCMSWeb.Tenant.console_origin_refusal/3`."
   @spec origin_refusal(String.t() | nil, non_neg_integer() | :unknown, OrgCount.verdict()) ::
           :console_shares_origin | nil
-  def origin_refusal(console_host, _count, _verdict) when is_binary(console_host), do: nil
-  def origin_refusal(nil, count, :single) when is_integer(count) and count <= 1, do: nil
-  def origin_refusal(nil, _count, _verdict), do: :console_shares_origin
-
-  # The verdict is only evidence where this node keeps it. `config/test.exs`
-  # switches the tracking off, so nothing ever counts and it stays `:unknown`
-  # (`OrgCount`'s "Tests"); the count read just now decides alone there.
-  defp org_verdict, do: if(OrgCount.tracking?(), do: OrgCount.verdict(), else: :single)
+  defdelegate origin_refusal(console_host, count, verdict),
+    to: Tenant,
+    as: :console_origin_refusal
 
   @doc """
   This node's backup-directory id (`KilnCMS.Backups.DirId.current/1`), or

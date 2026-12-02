@@ -42,6 +42,9 @@ defmodule KilnCMSWeb.ConnCase do
     # here by name instead of as a 429 from the shipped limits.
     KilnCMS.RateLimitHelpers.assert_test_limits!()
     KilnCMS.DataCase.setup_sandbox(tags)
+    # `@tag :console_host_declared` (ADR 0093): run as if KILN_CONSOLE_HOST
+    # were set, for this test process only.
+    KilnCMS.ConsoleOriginHelpers.maybe_declare(tags)
     # Every ConnCase test gets its own peer + `remote_ip` by default (#936).
     # Without this, a loopback address makes every file charge the same
     # rate-limit buckets, and any test that *reads* a counter is coupled to

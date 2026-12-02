@@ -100,6 +100,7 @@ defmodule KilnCMSWeb.PromotionWarningTest do
     defp membership(user, site),
       do: Accounts.get_org_membership!(user.id, site.id, authorize?: false)
 
+    @tag :console_host_declared
     test "picking a covered tier says so under the picker, and the save says it again",
          %{conn: conn, site: site} do
       viewer = viewer(site)
@@ -137,6 +138,7 @@ defmodule KilnCMSWeb.PromotionWarningTest do
       assert membership(viewer, site).role == :admin
     end
 
+    @tag :console_host_declared
     test "nothing for someone who holds a factor, or a save that keeps the tier",
          %{conn: conn, site: site} do
       enrolled = viewer(site) |> with_app()
@@ -166,6 +168,7 @@ defmodule KilnCMSWeb.PromotionWarningTest do
       refute html =~ "no second factor"
     end
 
+    @tag :console_host_declared
     test "a temporary tier warns too", %{conn: conn, site: site} do
       viewer = viewer(site)
       row = membership(viewer, site)
@@ -182,6 +185,7 @@ defmodule KilnCMSWeb.PromotionWarningTest do
       assert html =~ "#{viewer.email} has no second factor"
     end
 
+    @tag :console_host_declared
     test "a member added at a covered tier is told their grace period", %{conn: conn, site: site} do
       colleague = seed_user()
       {:ok, view, _html} = page(conn, site, ~p"/editor/team")
@@ -198,6 +202,7 @@ defmodule KilnCMSWeb.PromotionWarningTest do
     end
   end
 
+  @tag :console_host_declared
   test "the Team page says nothing when the requirement is off", %{conn: conn, site: site} do
     viewer = viewer(site)
     row = Accounts.get_org_membership!(viewer.id, site.id, authorize?: false)
@@ -222,6 +227,7 @@ defmodule KilnCMSWeb.PromotionWarningTest do
       :ok
     end
 
+    @tag :console_host_declared
     test "making an account a platform admin names the sites that hold them",
          %{conn: conn, site: site} do
       subject = seed_user()
@@ -237,6 +243,7 @@ defmodule KilnCMSWeb.PromotionWarningTest do
       assert Accounts.get_user!(subject.id, authorize?: false).role == :admin
     end
 
+    @tag :console_host_declared
     test "a temporary platform admin role warns too, of a grace period when there is one",
          %{conn: conn, site: site} do
       subject = seed_user(%{inserted_at: DateTime.utc_now()})
@@ -251,6 +258,7 @@ defmodule KilnCMSWeb.PromotionWarningTest do
       assert html =~ "#{site.name} requires one of them, and gives them until"
     end
 
+    @tag :console_host_declared
     test "nothing for an account that holds a factor, or a role no site covers",
          %{conn: conn, site: site} do
       enrolled = seed_user() |> with_app()
@@ -273,6 +281,7 @@ defmodule KilnCMSWeb.PromotionWarningTest do
     end
   end
 
+  @tag :console_host_declared
   test "approving a registration that waited past the grace period warns",
        %{conn: conn, site: site} do
     policy_row!(site, :everyone, grace_days: 14)

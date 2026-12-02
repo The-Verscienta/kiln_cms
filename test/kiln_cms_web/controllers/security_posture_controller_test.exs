@@ -198,6 +198,7 @@ defmodule KilnCMSWeb.SecurityPostureControllerTest do
       assert no_store?(conn)
     end
 
+    @tag :console_host_declared
     test "an unknown or revoked API key", %{site: site} do
       assert req(site, "kiln_nope").status == 401
 
@@ -219,6 +220,7 @@ defmodule KilnCMSWeb.SecurityPostureControllerTest do
       end
     end
 
+    @tag :console_host_declared
     test "an API key owned by an editor", %{site: site} do
       editor = user(:viewer) |> member!(site, :editor)
       assert req(site, mint(editor, :read_write)).status == 403
@@ -234,6 +236,7 @@ defmodule KilnCMSWeb.SecurityPostureControllerTest do
       assert req(site, token(pending)).status == 403
     end
 
+    @tag :console_host_declared
     test "a draft_write key, even once its owner is made a site admin", %{site: site} do
       owner = user(:viewer)
       key = mint(owner, :draft_write)
@@ -280,6 +283,7 @@ defmodule KilnCMSWeb.SecurityPostureControllerTest do
       assert Enum.all?(@deployment_ids, &(&1 not in ids(conn)))
     end
 
+    @tag :console_host_declared
     test "may use an API key", %{site: site} do
       assert req(site, mint(site_admin(site), :read)).status == 200
 
@@ -316,6 +320,7 @@ defmodule KilnCMSWeb.SecurityPostureControllerTest do
       assert ids == Enum.sort(ids)
     end
 
+    @tag :console_host_declared
     test "never carries a result's details, nor anyone's address", %{site: site} do
       # Neither has a second factor, so `core.second_factor` lists both.
       admin = site_admin(site)
@@ -533,6 +538,7 @@ defmodule KilnCMSWeb.SecurityPostureControllerTest do
       %{inside: inside, outside: {198, 51, 100, 200}}
     end
 
+    @tag :console_host_declared
     test "refuses a valid platform admin's key from outside it", %{site: site, outside: outside} do
       key = mint(user(:admin), :read)
       conn = req(site, key, from(site, outside))

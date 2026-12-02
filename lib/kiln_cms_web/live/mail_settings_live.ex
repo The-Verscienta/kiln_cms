@@ -14,6 +14,7 @@ defmodule KilnCMSWeb.MailSettingsLive do
   alias KilnCMS.Keys
   alias KilnCMS.Mail
   alias KilnCMS.Mail.DnsCheck
+  alias KilnCMSWeb.ConsoleOriginComponents
 
   @impl true
   def mount(_params, _session, socket) do
@@ -36,7 +37,13 @@ defmodule KilnCMSWeb.MailSettingsLive do
        |> assign(:test_recipient, nil)
        |> assign(:test_to, to_string(actor.email))
        |> load_settings(Mail.ensure_settings!())
-       |> load_delivery_health()}
+       |> load_delivery_health()
+       # Every write here, and the three that aren't Ash actions (a DNS check,
+       # the port-25 dial, a test send to any address), is refused while the
+       # console shares an origin (ADR 0093).
+       |> ConsoleOriginComponents.gate_events(
+         ~w(generate rotate save_key_source save_server_ip verify preflight send_test unsuppress)
+       )}
     else
       # Not redundant: the `:live_admin_required` hook admits any ADMIN of this
       # site, and this page needs a PLATFORM admin (#419), so it refuses the rest
@@ -456,6 +463,7 @@ defmodule KilnCMSWeb.MailSettingsLive do
       active={:mail}
     >
       <div class="space-y-8">
+        <ConsoleOriginComponents.notice :if={@origin_refusal} id="console-origin-notice" />
         <div>
           <Layouts.console_crumb
             current_user={@current_user}
@@ -558,6 +566,7 @@ defmodule KilnCMSWeb.MailSettingsLive do
                   <.button
                     type="button"
                     phx-click="rotate"
+                    disabled={@origin_refusal != nil}
                     data-confirm={
                       gettext(
                         "Rotate the DKIM key? You must publish the new DNS record before signed mail verifies again."
@@ -570,7 +579,12 @@ defmodule KilnCMSWeb.MailSettingsLive do
                     {gettext("Key present. The private key is never displayed.")}
                   </span>
                 <% else %>
-                  <.button type="button" phx-click="generate" variant="primary">
+                  <.button
+                    type="button"
+                    phx-click="generate"
+                    variant="primary"
+                    disabled={@origin_refusal != nil}
+                  >
                     {gettext("Generate key")}
                   </.button>
                 <% end %>
@@ -596,7 +610,9 @@ defmodule KilnCMSWeb.MailSettingsLive do
                     }
                   />
                 </div>
-                <.button type="submit">{gettext("Save & check source")}</.button>
+                <.button type="submit" disabled={@origin_refusal != nil}>
+                  {gettext("Save & check source")}
+                </.button>
               </form>
             </section>
 
@@ -610,7 +626,11 @@ defmodule KilnCMSWeb.MailSettingsLive do
                       "%Y-%m-%d %H:%M UTC"
                     )}
                   </span>
-                  <.button type="button" phx-click="verify" disabled={@verifying?}>
+                  <.button
+                    type="button"
+                    phx-click="verify"
+                    disabled={@verifying? or @origin_refusal != nil}
+                  >
                     <%= if @verifying? do %>
                       {gettext("Checking…")}
                     <% else %>
@@ -635,7 +655,9 @@ defmodule KilnCMSWeb.MailSettingsLive do
                     placeholder="203.0.113.9"
                   />
                 </div>
-                <.button type="submit">{gettext("Save IP")}</.button>
+                <.button type="submit" disabled={@origin_refusal != nil}>
+                  {gettext("Save IP")}
+                </.button>
               </form>
 
               <ul class="space-y-3">
@@ -680,7 +702,11 @@ defmodule KilnCMSWeb.MailSettingsLive do
               <h2 class="text-lg font-medium">{gettext("Delivery test")}</h2>
 
               <div class="flex flex-wrap items-center gap-3">
-                <.button type="button" phx-click="preflight" disabled={@preflighting?}>
+                <.button
+                  type="button"
+                  phx-click="preflight"
+                  disabled={@preflighting? or @origin_refusal != nil}
+                >
                   <%= if @preflighting? do %>
                     {gettext("Probing…")}
                   <% else %>
@@ -704,7 +730,7 @@ defmodule KilnCMSWeb.MailSettingsLive do
                     required
                   />
                 </div>
-                <.button type="submit" disabled={@sending_test?}>
+                <.button type="submit" disabled={@sending_test? or @origin_refusal != nil}>
                   <%= if @sending_test? do %>
                     {gettext("Sending…")}
                   <% else %>
@@ -801,6 +827,7 @@ defmodule KilnCMSWeb.MailSettingsLive do
                       type="button"
                       phx-click="unsuppress"
                       phx-value-id={entry.id}
+                      disabled={@origin_refusal != nil}
                       class="ml-auto"
                     >
                       {gettext("Remove")}

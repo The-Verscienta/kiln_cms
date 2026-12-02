@@ -173,6 +173,7 @@ defmodule KilnCMS.Accounts.SiteAudiencesTest do
       assert Accounts.get_user!(reader.id, authorize?: false).audiences == []
     end
 
+    @tag :console_host_declared
     test "edits only this site's membership" do
       other = org()
       reader = user()
@@ -228,6 +229,7 @@ defmodule KilnCMS.Accounts.SiteAudiencesTest do
       assert Scoping.effective_tier(viewer, default_org_id()) == :editor
     end
 
+    @tag :console_host_declared
     test "edited from another site, a legacy account is carried onto the default org first" do
       other = org()
       editor = user(%{role: :editor, audiences: [@gated]})
@@ -254,6 +256,7 @@ defmodule KilnCMS.Accounts.SiteAudiencesTest do
       assert can_read?(editor, other_page, other.id)
     end
 
+    @tag :console_host_declared
     test "a member of another site joins this one as a viewer" do
       other = org()
       editor = user()

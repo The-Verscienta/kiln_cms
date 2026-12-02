@@ -129,6 +129,7 @@ defmodule KilnCMS.Accounts.FactorRemovedNoticeTest do
   end
 
   describe "a passkey removed by a platform admin" do
+    @tag :console_host_declared
     test "mails the owner, naming the admin, and raises two_factor_disabled", %{org: org} do
       owner = passkey_user()
       admin = passkey_user(:admin)
@@ -156,6 +157,7 @@ defmodule KilnCMS.Accounts.FactorRemovedNoticeTest do
       assert "two_factor_disabled" in alert_kinds(org)
     end
 
+    @tag :console_host_declared
     test "names an admin with a display name by that name, escaped, and never by address",
          %{org: org} do
       owner = passkey_user()
@@ -224,6 +226,7 @@ defmodule KilnCMS.Accounts.FactorRemovedNoticeTest do
       assert "two_factor_disabled" in alert_kinds(org)
     end
 
+    @tag :console_host_declared
     test "by an admin, names the admin by display name and never by address", %{org: org} do
       {user, secret} = TwoFactorFixtures.enabled_user(role: :editor)
       admin = passkey_user(:admin) |> Ash.Seed.update!(%{name: "Grace H"})
@@ -242,6 +245,7 @@ defmodule KilnCMS.Accounts.FactorRemovedNoticeTest do
   end
 
   describe "no owner to tell" do
+    @tag :console_host_declared
     test "erasing an account removes its passkeys and mails nobody" do
       user = passkey_user()
       _passkey = fresh_passkey(user, "cred-removed-erased")
@@ -328,6 +332,7 @@ defmodule KilnCMS.Accounts.FactorRemovedNoticeTest do
       assert [_mail] = mails_to(user)
     end
 
+    @tag :console_host_declared
     test "a platform admin with no second factor of their own is refused", %{org: org} do
       owner = passkey_user()
       admin = passkey_user(:admin)

@@ -97,6 +97,14 @@ carries the reasoning.
   - See [Before you upgrade or roll back form redirects](../forms.md#before-you-upgrade-or-roll-back-form-redirects) and [Rolling back past form redirects](../releasing.md#rolling-back-past-form-redirects).
   ([#3549](https://github.com/The-Verscienta/kiln_cms/pull/3549))
 
+<a id="console-origin-power-upgrade"></a>
+
+- **Set `KILN_CONSOLE_HOST` before upgrading a multi-site install whose platform admins grant roles, create API keys, invite people, or change mail, billing, backup destinations, schedules or organizations (GHSA-gv49-8r5g-25rp).** Until the console has its own origin, those actions are refused, and platform pages show a notice that names the variable. See [Breaking](#console-origin-power). Single-site installs, and installs with `KILN_CONSOLE_HOST` set, see no change. No migration; rolling the pin back is safe.
+
+<a id="restore-ends-stored-access-upgrade"></a>
+
+- **A database restore now ends stored access (GHSA-pqfq-cxvh-5563).** `scripts/restore.sh db` ends every session, sign-in link, API key and invitation stored in the database it restores, checks that it did, and ends with a status line. After a restore, everyone signs in again and API keys must be reissued. Passwords, passkeys and roles come back as they were in the backup, so review accounts before serving the restored database. The backup guide's restore runbook has the steps, the exit codes and the account review. No migration.
+
 ## Breaking
 
 <a id="breached-password-strictest-admin-sites"></a>
@@ -123,6 +131,10 @@ carries the reasoning.
   - **To let one deploy through**, set `BACKUP_BEFORE_ALLOW_FAILURE=migrate` (or `all`). The backup is still tried; each boot then warns, and the security posture check `core.pre_operation_backups` shows Review until it is unset. One unknown name in the value refuses all of it, so a typo overrides nothing. To stop taking the backup, `BACKUP_BEFORE_MIGRATE=false`.
   - **A pod killed mid-dump is not a failure** the override can catch: a startup probe shorter than the dump restarts the boot each time. Raise the probe, take the backup before the deploy, or set `BACKUP_BEFORE_MIGRATE=false`.
   - See [Skipped, failed, or let through](../backups.md#skipped-failed-or-let-through) and the [upgrade note](#pre-migrate-backup-upgrade).
+
+<a id="console-origin-power"></a>
+
+- **On a multi-site install without `KILN_CONSOLE_HOST`, platform-admin power allows only writes that reduce power, and no reads of other accounts' personal data (GHSA-gv49-8r5g-25rp).** Without `KILN_CONSOLE_HOST`, the editor console shares an origin with every site, including each site's admin-set head and footer code, so script in that code could act with the session of a platform admin who visits the site while signed in. While the console shares an origin, a platform admin can still cancel a backup, revoke an API key, end a role grant, sign everyone out, remove a member, revoke an invitation, and remove or reorder a backup destination. Every other platform-admin write is refused, and so are reads of other accounts' personal data. Scheduled backups keep running. Set `KILN_CONSOLE_HOST` to give the console its own origin and lift these limits ([multi-tenancy](../multi-tenancy.md), [ADR 0093](../decisions/0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md)).
 
 ## Added
 
@@ -705,3 +717,23 @@ carries the reasoning.
   - **For operators.** Two new code-config keys on `config :kiln_cms, KilnCMS.Challenge`, with no environment variable: `outage_probe` (`true`; `false` turns the probe off) and `outage_probe_interval` (`:timer.seconds(30)`). A new event, `[:kiln_cms, :challenge, :probe, :stop]` (`duration`; `provider`, `result`, `armed`), with the metrics `kiln_cms.challenge.probe.stop.count` (tagged `provider`, `result`) and `kiln_cms.challenge.probe.stop.duration` (tagged `provider`); a `result` of `timeout`, `transport`, `http_status`, `malformed_response` or `not_configured` means checks are being waived. See [Observability](../observability.md#human-verification). A node notices an outage up to 30 seconds after its last probe or real answer, and each node probes on its own. The guide is [When nothing has seen the provider fail yet](../human-verification.md#when-nothing-has-seen-the-provider-fail-yet).
   - **For developers.** `KilnCMS.Challenge.probe_outage/1` returns `:armed`, `:healthy` or `:skipped`; `KilnCMS.Challenge.Siteverify.probe/3` builds the request; `KilnCMS.Challenge.OutageProbe` holds the node's two clocks and is set up in `KilnCMS.Application.start/2`. The probe emits no `[:kiln_cms, :challenge, :verify, :stop]`.
   - **No migration; rolling the pin back is safe.** An older release sends no probe and goes back to waiting for a submitted token to fail.
+
+<a id="console-origin-power-security"></a>
+
+- **Without `KILN_CONSOLE_HOST`, a site's injected head or footer code could act with a visiting platform admin's session on multi-site installs (GHSA-gv49-8r5g-25rp).** A site admin, or anyone able to set a site's injected code, could have taken over the instance or read and exported other sites' data, if a platform admin visited their site while signed in. Single-site installs, and installs with `KILN_CONSOLE_HOST` set, were not affected. The fix is the [Breaking change](#console-origin-power) that limits platform-admin power while the console shares an origin.
+
+<a id="restore-ends-stored-access"></a>
+
+- **Sessions, API keys and used reset links ended after a backup no longer work again after restoring it (GHSA-pqfq-cxvh-5563, partial fix).** A full restore brought back the access records stored at backup time, so a session ended, a key revoked or a reset link used after the backup could work again until it expired. `restore.sh` now ends the stored access in the database it restores, Kiln accepts a token or link only while its stored record is live, and a demo reset no longer brings back API keys and invitations. Passwords, passkeys and roles in a restored database are still as they were in the backup; the restore runbook's account review covers them.
+
+<a id="xml-atom-budget"></a>
+
+- **A crafted XML document can no longer exhaust the node's atom table (GHSA-pm2f-338g-wf68).** Kiln limits what a document can make the VM allocate before parsing it, but some parts of a document were not counted, so a crafted XLIFF or WordPress import, or a hostile S3-compatible endpoint's response, could stop the node and every site on it. Every part that can allocate is now counted before parsing, and encodings and characters that could hide one are refused.
+
+<a id="sign-in-alert-escape"></a>
+
+- **Sign-in alert mails escape the site name (GHSA-rwmj-grpp-7943).** Three security-alert mails (unusual sign-in activity, and two blocked two-factor attempts) put the default site's name into their HTML without escaping it, so an admin of the default site could put a link or a tracking image into mail Kiln sends to any account. They now escape it, as every other account mail already did.
+
+<a id="last-membership-lowers-role"></a>
+
+- **Removing an account's last site membership lowers its account-wide role (GHSA-5j4p-6v5v-r967).** An account with no site membership is treated as one from before per-site memberships, which holds its account-wide role on the default site, so removing someone's last membership could leave them an editor there. Removing the last membership now lowers that role to viewer and ends any temporary role below admin, in the same step, and the security log records each. Removing a membership that isn't the last changes nothing about the account-wide role, and platform admins keep the platform role.

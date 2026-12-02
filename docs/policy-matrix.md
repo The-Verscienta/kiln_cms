@@ -85,6 +85,45 @@ Two non-role actors also appear below:
   number to write, because an allowance nobody maintains stops being a
   ratchet. Nothing may be added. Emptying it finishes #1402.
 
+### Platform-admin power while the console shares an origin
+
+Every ✅ for a **platform admin** in this document is conditional
+([ADR 0093](decisions/0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md),
+threat model residual 16). While `KilnCMSWeb.Tenant.console_origin_refusal/0`
+is non-nil (`KILN_CONSOLE_HOST` unset and more than one organization, or a
+count that can't be told), `Accounts.Checks.PlatformAdmin` does not match:
+
+- **any write** (create, update, destroy, or a generic action), except the
+  pairs in `KilnCMS.Accounts.ConsoleOrigin.power_reducing/0`:
+  `Backups.Run` `cancel`, `cancel_resume`, `cancel_resend`; `ApiKey`
+  `revoke`; `User` and `OrgMembership` `revoke_temporary_role` and
+  `expire_role_grant`; `InstanceSessions` `sign_out_everyone`;
+  `OrgMembership` `destroy`; `Invitation` `revoke`; `DestinationConfig`
+  `destroy` and `reorder`. A generic action that only reads operational
+  state (`PluginHealthReport` `cached`, `Backups.Run` `check_download`) counts
+  as a read;
+- **any read** of `User`, `OrgMembership`, `Invitation`, `ApiKey`,
+  `PushSubscription`, `Passkey`, `Mail.SuppressedRecipient`,
+  `Billing.WebhookEvent` or `Security.InstanceEvent`. Except: the
+  `OrgMembership` and `Invitation` rows of the request's own org (the query's
+  tenant, from the host) stay readable to a platform admin
+  (`Accounts.Checks.PlatformAdminOnRequestOrg`, a filter on
+  `organization_id`), so the Team page can still remove, revoke and end a
+  tier there.
+
+Under the refusal, removing a membership that isn't `:active`, or an
+account's last one, is refused (`Validations.RemovalReducesPower`): either
+would give the account its `User.role` on the default org.
+
+A `bypass PlatformAdmin` that doesn't match falls through to the resource's
+own policies, so a platform admin then gets what any signed-in user gets
+there: their own record, profile and passkeys. The same rule withdraws the
+platform branch of the tier in `Accounts.Checks.AdminOfMembershipOrg` (the
+registration queue and its decisions), where only an active admin membership
+on the row's org then counts. `OrgAdmin` on the request's own org is not
+affected. A `%KilnCMS.SystemActor{}` never matches `PlatformAdmin`, so system
+code is unaffected.
+
 ### The system actor
 
 `%KilnCMS.SystemActor{}` (`lib/kiln_cms/system_actor.ex`) is the actor a worker,
@@ -623,7 +662,9 @@ GraphQL, JSON:API or MCP. Why a row of its own:
 | `record_ping` | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
 
 In-app backup schedules (part of #2219). Instance-wide and tenant-less, gated
-on the global role (`Accounts.Checks.PlatformAdmin`), never `OrgAdmin`. A
+on the global role (`Accounts.Checks.PlatformAdmin`), never `OrgAdmin`, so
+`create`, `update` and `destroy` are refused while the console shares an
+origin ([above](#platform-admin-power-while-the-console-shares-an-origin)). A
 platform admin manages schedules, each change audited in the instance security
 log (`backup_schedule_created`, `backup_schedule_changed`,
 `backup_schedule_deleted`); `create` and `update` accept the keep fields
