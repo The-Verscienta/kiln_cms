@@ -10,7 +10,7 @@ knobs and the traps.
 ```sh
 cd e2e
 npm ci
-npx playwright install chromium webkit
+npx playwright install chromium webkit   # add firefox to use E2E_FIREFOX
 npx playwright test                 # boots the server itself (mix e2e.setup + phx.server)
 npx playwright test tests/editor.spec.js --project=chromium   # one spec
 ```
@@ -31,6 +31,7 @@ still holding the port (#1353). If it refuses, stop the foreign server
 | `POSTGRES_DB` | `kiln_cms_e2e_<checkout dirname>` | The suite's database. Partitioned per checkout by default (#1353) so two worktrees never pollute each other's persistent data. |
 | `E2E_BASE_URL` | `http://localhost:$PORT` | Point the specs at a server you started yourself. |
 | `E2E_NO_WEBSERVER` | unset | Set to skip starting a server (CI starts its own). |
+| `E2E_FIREFOX` | unset | Set to also run `form_redirects.spec.js` in Firefox, which must be installed. CI sets it. |
 
 ## The database is persistent — and that is load-bearing
 

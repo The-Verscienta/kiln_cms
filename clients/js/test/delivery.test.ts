@@ -234,6 +234,32 @@ describe("form and submitForm", () => {
     expect(result.discarded).toEqual(["details"]);
   });
 
+  it("submitForm returns redirect_url as the server sent it, and never follows it", async () => {
+    // A path belongs to the app's own site, and any address is the app's to
+    // check, so what arrives is returned untouched and only ever read.
+    for (const redirect_url of [
+      "/thanks?x=1#y",
+      "https://partner.example/thanks",
+      "//evil.example",
+      "javascript:alert(1)",
+    ]) {
+      const stub = stubFetch({ body: { ok: true, message: "Thanks!", redirect_url } });
+      const result = await client(stub).submitForm("contact", { email: "a@example.com" });
+      const returned: string | undefined = result.redirect_url;
+      expect(returned).toBe(redirect_url);
+      expect(result).toEqual({ ok: true, message: "Thanks!", redirect_url });
+      expect(stub.calls).toHaveLength(1);
+      expect(stub.calls[0]!.url.pathname).toBe("/api/forms/contact");
+    }
+  });
+
+  it("submitForm has no redirect_url from an older server, or a form without one", async () => {
+    const stub = stubFetch({ body: { ok: true, message: "Thanks!" } });
+    const result = await client(stub).submitForm("contact", { email: "a@example.com" });
+    expect(result.redirect_url).toBeUndefined();
+    expect("redirect_url" in result).toBe(false);
+  });
+
   it("submitForm sends a checkboxes answer as a JSON array", async () => {
     const stub = stubFetch({ body: { ok: true, message: "Thanks!" } });
     await client(stub).submitForm("contact", { tags: ["a", "b"], stars: 4 });

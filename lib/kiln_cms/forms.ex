@@ -52,8 +52,8 @@ defmodule KilnCMS.Forms do
   A visitor has no actor, so everything the pipeline does past the policy-
   checked `get_active/2` runs as `system/0` (#1659): a `KilnCMS.SystemActor`
   admitted by name to `Form`'s `read`, `FormField`'s `for_form`,
-  `FormSubmission`'s `create` and `for_delivery` and `SiteEmbedSettings`'
-  `read` — see `docs/policy-matrix.md`, "The system actor". It cannot edit or
+  `FormSubmission`'s `create` and `for_delivery`, and `SiteEmbedSettings`' and
+  `SiteFormRedirects`' `read` — see `docs/policy-matrix.md`, "The system actor". It cannot edit or
   delete a form, and reads a submission back only by the id a mail job
   names; it cannot list, re-mark or delete one.
   """

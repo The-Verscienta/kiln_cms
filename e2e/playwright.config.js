@@ -54,11 +54,12 @@ module.exports = defineConfig({
   },
   // Use Playwright's bundled Chromium (no system Chrome required).
   //
-  // WebKit runs two specs, not the suite: `focus_trap.spec.js` is about where
+  // WebKit runs three specs, not the suite: `focus_trap.spec.js` is about where
   // `document.activeElement` lands, and Safari not focusing a `<button>` on
   // click is the case that motivated #1046 — a Chromium-only run would leave
   // the reported symptom untested; `csp.spec.js` is about how the engine
-  // matches a CSP source (see its project below). The rest of the journeys are
+  // matches a CSP source (see its project below), and
+  // `form_redirects.spec.js` (see its). The rest of the journeys are
   // engine-agnostic and doubling their runtime buys nothing.
   projects: [
     {
@@ -78,6 +79,26 @@ module.exports = defineConfig({
       testMatch: /csp\.spec\.js/,
       use: { browserName: "webkit", viewport: { width: 1280, height: 900 } },
     },
+    // `form_redirects.spec.js` (#2264) is about what each engine does after a
+    // form's POST: whether `form-action 'self'` blocks the way on, and what
+    // Back does. They differ, so it runs on all three.
+    {
+      name: "webkit-form-redirects",
+      testMatch: /form_redirects\.spec\.js/,
+      use: { browserName: "webkit", viewport: { width: 1280, height: 900 } },
+    },
+    // Firefox only when it's asked for, so a machine or CI job that hasn't
+    // installed it has no project that needs it. To run it:
+    // `npx playwright install firefox`, then set `E2E_FIREFOX=1`.
+    ...(process.env.E2E_FIREFOX
+      ? [
+          {
+            name: "firefox-form-redirects",
+            testMatch: /form_redirects\.spec\.js/,
+            use: { browserName: "firefox", viewport: { width: 1280, height: 900 } },
+          },
+        ]
+      : []),
   ],
   webServer,
 });

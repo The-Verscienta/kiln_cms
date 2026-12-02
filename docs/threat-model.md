@@ -1238,6 +1238,45 @@ see [bot-budgets.md](bot-budgets.md).
   human-verification check (#2249). A submission without a pass is held in
   Spam rather than refused, so a script gets nothing acted on; see
   [Human verification](#human-verification-2249).
+- **Redirects to other sites** (#2264): a form must not become an open
+  redirect. `KilnCMS.Forms.Redirect` checks `Form.redirect_url` on save, and
+  again after the entry is stored, against the form's current redirect and
+  its site's current list. Nothing the visitor enters can choose the address.
+  The request's host and port decide only between a `303` to a path and a
+  page that goes to the full address.
+  - **Who decides:** each site's admins list up to 16 exact origins for their
+    own forms (`CMS.SiteFormRedirects`). There are no wildcards, and an empty
+    list means this site only. No operator setting limits the list, so an
+    admin, or anyone using an admin's account, can send that site's visitors
+    to any HTTPS site that passes the checks. The `:forms` system actor can
+    only read the list. A list that can't be read is never treated as empty.
+    Kiln decides whether a site is listed only after checking that the
+    person saving may change the form, so someone who may not can't use
+    the answer to learn the list.
+  - **What's refused:** text Kiln can't read in one clear way, and encoded
+    slashes everywhere, even in a query. The rules are strict, so that a
+    browser has little room to read an address differently, but Punycode
+    handling hasn't been compared with real browsers. Full addresses need HTTPS, except on the same machine in development, test and e2e builds. A
+    full address on the form's own site must also pass the path checks, so
+    `https://own.example//other` is refused.
+  - **The Continue page:** it leads to a full address, and its content
+    security policy still has `form-action 'self'`. It's a `200` page with a
+    checked `Refresh` header, a link and the address. It needs no script.
+  - **Embeds and JSON:** embeds never move by themselves. JSON returns only
+    the checked text, and a client that follows it must check it first
+    ([API guide](api.md#where-to-send-the-visitor-next)).
+  - **If a check fails:** the entry stays stored, the visitor gets the normal
+    success message, and a warning is logged with the form ID and a reason,
+    but no answers or URL. An error outside the redirect check isn't covered.
+  - **What remains:** Kiln can't control a listed site or its own redirects.
+    Removing a site stops new redirects from the next check, but can't change
+    a page already shown. If a `303` leads to a page that then goes to another
+    origin, a browser may block that last step because of `form-action`. The
+    visitor then stays on the form and might send it again. Going Back can
+    also send a form again in some browsers, so **don't rely on redirects
+    to prevent duplicate entries**. See
+    [what was tested](forms.md#what-the-back-button-does) and
+    [ADR 0100](decisions/0100-a-form-leaves-its-site-through-a-200-page-with-refresh-and-only-for-exact-origins-its-admins-list.md).
 
 ### Preview
 - **Token as credential** — `/preview/:token` verifies a signed token and then

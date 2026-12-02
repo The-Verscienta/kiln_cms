@@ -2139,10 +2139,25 @@ msgstr "Un champ flexible ne peut pas changer de type, ni l'inverse. Ajoutez un 
 msgid "A form built under Forms, e.g. a contact or sign-up form"
 msgstr "Un formulaire créé dans Formulaires, p. ex. de contact ou d’inscription"
 
+#: lib/kiln_cms_web/live/form_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "A form can send visitors to another page after they submit it (its Confirmations tab). Pages on other sites are allowed only if you list their site here. Removing a site stops redirects to it at once, and visitors see the success message instead."
+msgstr "Un formulaire peut envoyer les visiteurs vers une autre page après l'envoi (onglet Confirmations). Les pages d'autres sites ne sont autorisées que si vous ajoutez leur site à cette liste. Si vous retirez un site, les redirections vers celui-ci s'arrêtent aussitôt et les visiteurs voient le message de réussite."
+
+#: lib/kiln_cms_web/form_redirect_messages.ex
+#, elixir-autogen, elixir-format
+msgid "A form can't redirect to its own address. Choose another page."
+msgstr "Un formulaire ne peut pas rediriger vers sa propre adresse. Choisissez une autre page."
+
 #: lib/kiln_cms_web/live/experiments_live.ex
 #, elixir-autogen, elixir-format
 msgid "A form is submitted"
 msgstr "Un formulaire est envoyé"
+
+#: lib/kiln_cms_web/form_redirect_messages.ex
+#, elixir-autogen, elixir-format
+msgid "A full address must start with https://."
+msgstr "Une adresse complète doit commencer par https://."
 
 #: lib/kiln_cms_web/live/experiments_live.ex
 #, elixir-autogen, elixir-format
@@ -2302,6 +2317,21 @@ msgstr "Une phrase secrète est définie. Laissez vide pour la conserver."
 #, elixir-autogen, elixir-format
 msgid "A password that has appeared in a breach is among the first an attacker tries. Refusing one for administrators closes that door."
 msgstr "Un mot de passe apparu dans une fuite est parmi les premiers qu'un attaquant essaie. Le refuser aux administrateurs ferme cette porte."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "A path is used exactly as you write it. Without a language at the start, published pages open in the site's default language. Some other pages, such as membership, use the visitor's saved language."
+msgstr "Le chemin est utilisé tel que vous l'écrivez. S'il ne commence pas par une langue, les pages publiées s'ouvrent dans la langue par défaut du site. D'autres pages, comme celle des abonnements, utilisent la langue enregistrée du visiteur."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "A path on this site, like /thanks, or a full https:// address on this site or one listed in Form settings. Leave blank to show only the success message."
+msgstr "Un chemin de ce site, comme /thanks, ou une adresse https:// complète de ce site ou d'un site de la liste des Paramètres des formulaires. Laissez vide pour afficher uniquement le message de réussite."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "A path opens on the address the visitor is using. To always open this site's main address, enter it in full, starting with %{url}. If this site has other addresses, list them in Form settings to use them in full."
+msgstr "Un chemin s'ouvre à l'adresse que le visiteur utilise. Pour toujours ouvrir l'adresse principale de ce site, saisissez-la en entier, en commençant par %{url}. Si ce site a d'autres adresses, ajoutez-les à la liste des Paramètres des formulaires pour pouvoir les utiliser en entier."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -4084,6 +4114,11 @@ msgstr "Une icône d'application doit peser moins de %{max} Mo ; celle-ci est pl
 #, elixir-autogen, elixir-format
 msgid "An editor can write and edit content, manage media and use the editing tools, but cannot change site settings."
 msgstr "Un éditeur peut rédiger et modifier du contenu, gérer les médias et utiliser les outils d’édition, mais ne peut pas modifier les réglages du site."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "An embedded form shows the success message and a link instead. If the address can't be used, for example because its site was removed from the list or this site's address changed, visitors see the success message."
+msgstr "Un formulaire intégré affiche plutôt le message de réussite et un lien. Si l'adresse ne peut pas être utilisée, par exemple parce que son site a été retiré de la liste ou que l'adresse de ce site a changé, les visiteurs voient le message de réussite."
 
 #: lib/kiln_cms_web/live/translations_live.ex
 #, elixir-autogen, elixir-format
@@ -7107,6 +7142,8 @@ msgid "Contents"
 msgstr "Contenu"
 
 #: lib/kiln_cms_web/components/content_editor/advisory_panel_components.ex
+#: lib/kiln_cms_web/controllers/form_controller.ex
+#: lib/kiln_cms_web/controllers/form_html.ex
 #: lib/kiln_cms_web/live/setup_live.ex
 #: lib/kiln_cms_web/live/two_factor_setup_live.ex
 #, elixir-autogen, elixir-format
@@ -7502,6 +7539,11 @@ msgstr "Duplication de ce formulaire impossible."
 #, elixir-autogen, elixir-format
 msgid "Couldn't duplicate “%{form}”, so nothing was created. Fix the field “%{field}” in this form and try again: %{reason}"
 msgstr "Impossible de dupliquer « %{form} », rien n’a donc été créé. Corrigez le champ « %{field} » de ce formulaire, puis réessayez : %{reason}"
+
+#: lib/kiln_cms_web/live/form_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't duplicate “%{form}”, so nothing was created. Its redirect can't be copied: %{reason}"
+msgstr "Impossible de dupliquer « %{form} », rien n’a donc été créé. Sa redirection ne peut pas être copiée : %{reason}"
 
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
@@ -9206,6 +9248,11 @@ msgstr "Domaines"
 msgid "Don't allow it"
 msgstr "Ne pas l’autoriser"
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Don't use a path, or a full address on this site, that redirects to a different host or port. Some browsers block that after the entry is saved, and the visitor may send the form again. Enter the final address in full instead, and list its site in Form settings unless it's this site's main address."
+msgstr "N'utilisez pas un chemin, ni une adresse complète de ce site, qui redirige vers un autre hôte ou port. Certains navigateurs le bloquent après l'enregistrement de la réponse, et le visiteur risque de renvoyer le formulaire. Saisissez plutôt l'adresse finale complète et ajoutez son site à la liste des Paramètres des formulaires, sauf s'il s'agit de l'adresse principale de ce site."
+
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
 msgid "Done selecting"
@@ -10193,6 +10240,11 @@ msgstr "Saisissez un nombre inférieur ou égal à %{max}."
 #, elixir-autogen, elixir-format
 msgid "Enter a number."
 msgstr "Saisissez un nombre."
+
+#: lib/kiln_cms_web/form_redirect_messages.ex
+#, elixir-autogen, elixir-format
+msgid "Enter a path on this site that starts with one / (like /thanks), or a full address that starts with https://. Encode spaces and accented letters, and leave out quotes, backslashes, encoded slashes (%2F) and dot segments like /../."
+msgstr "Saisissez un chemin de ce site qui commence par un seul / (comme /thanks) ou une adresse complète qui commence par https://. Encodez les espaces et les lettres accentuées, et n'utilisez ni guillemets, ni barres obliques inverses, ni barres obliques encodées (%2F), ni segments de points comme /../."
 
 #: lib/kiln_cms_web/live/redirect_live.ex
 #, elixir-autogen, elixir-format
@@ -11509,6 +11561,7 @@ msgstr "Aperçu du formulaire"
 msgid "Form sections"
 msgstr "Sections du formulaire"
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
 #: lib/kiln_cms_web/live/form_live.ex
 #: lib/kiln_cms_web/live/form_settings_live.ex
 #, elixir-autogen, elixir-format
@@ -12658,6 +12711,11 @@ msgstr "Si le service de fuites est injoignable, le mot de passe est accepté : 
 #, elixir-autogen, elixir-format
 msgid "If the check doesn't load, you can still send this form — it will be reviewed before it's acted on."
 msgstr "Si la vérification ne se charge pas, vous pouvez quand même envoyer ce formulaire : il sera examiné avant d'être traité."
+
+#: lib/kiln_cms_web/controllers/form_controller.ex
+#, elixir-autogen, elixir-format
+msgid "If the link doesn't open, copy this address into your browser:"
+msgstr "Si le lien ne s'ouvre pas, copiez cette adresse dans votre navigateur :"
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
@@ -14134,6 +14192,11 @@ msgstr "Les liens restent valables %{days} jours. Un renvoi envoie un nouveau li
 #, elixir-autogen, elixir-format
 msgid "List"
 msgstr "Liste"
+
+#: lib/kiln_cms_web/live/form_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "List only sites you trust. A listed site decides what visitors see there, and can have its own redirects that send them somewhere else."
+msgstr "N'ajoutez que des sites de confiance. Chaque site de la liste décide de ce que les visiteurs y voient et peut avoir ses propres redirections qui les envoient ailleurs."
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
@@ -17203,6 +17266,11 @@ msgstr "L'un des codes que vous avez enregistrés en activant l'authentification
 
 #: lib/kiln_cms_web/live/form_settings_live.ex
 #, elixir-autogen, elixir-format
+msgid "One per line, up to 16: https:// and the host, with a port only if it isn't 443. Each one matches exactly, so www.example.com and example.com are different sites. No wildcards. Paths and this site's main address are always allowed. To use this site's other addresses in full, list them."
+msgstr "Un par ligne, 16 au maximum : https:// et l'hôte, avec le port uniquement s'il n'est pas 443. Chacun doit correspondre exactement : www.example.com et example.com sont donc deux sites différents. Les caractères génériques ne sont pas acceptés. Les chemins et l'adresse principale de ce site sont toujours autorisés. Pour utiliser les autres adresses de ce site en entier, ajoutez-les à la liste."
+
+#: lib/kiln_cms_web/live/form_settings_live.ex
+#, elixir-autogen, elixir-format
 msgid "One per line. %{count} keyword saved."
 msgid_plural "One per line. %{count} keywords saved."
 msgstr[0] "Un par ligne. %{count} mot-clé enregistré."
@@ -17779,6 +17847,11 @@ msgstr "Autres robots et scripts"
 #, elixir-autogen, elixir-format
 msgid "Other fields, such as media and rich text, are edited in the full editor."
 msgstr "Les autres champs, comme les médias et le texte enrichi, se modifient dans l'éditeur complet."
+
+#: lib/kiln_cms_web/live/form_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Other sites forms may redirect to"
+msgstr "Autres sites vers lesquels les formulaires peuvent rediriger"
 
 #: lib/kiln_cms_web/components/scope_pickers.ex
 #, elixir-autogen, elixir-format
@@ -19423,6 +19496,11 @@ msgstr "Renvoyer"
 msgid "Redelivery queued."
 msgstr "Renvoi mis en file d'attente."
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Redirect after submission (optional)"
+msgstr "Redirection après l'envoi (facultatif)"
+
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #: lib/kiln_cms_web/live/redirect_live.ex
 #, elixir-autogen, elixir-format
@@ -19433,6 +19511,16 @@ msgstr "Redirection supprimée."
 #, elixir-autogen, elixir-format
 msgid "Redirect from %{path} created."
 msgstr "Redirection depuis %{path} créée."
+
+#: lib/kiln_cms_web/live/form_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Redirect sites could not be saved."
+msgstr "Les sites de redirection n'ont pas pu être enregistrés."
+
+#: lib/kiln_cms_web/live/form_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Redirect sites saved."
+msgstr "Sites de redirection enregistrés."
 
 #: lib/kiln_cms_web/console_nav.ex
 #: lib/kiln_cms_web/controllers/page_html.ex
@@ -24313,6 +24401,11 @@ msgstr "Cette adresse est déjà invitée — renvoyez l’invitation depuis Inv
 msgid "That address is on the mail suppression list, so the invitation would not arrive. Clear it under Mail first."
 msgstr "Cette adresse figure sur la liste de suppression des e-mails, l’invitation n’arriverait donc pas. Retirez-la d’abord dans E-mail."
 
+#: lib/kiln_cms_web/form_redirect_messages.ex
+#, elixir-autogen, elixir-format
+msgid "That address isn't on this site, and its site isn't on the list in Form settings. Add its site there first, or use a path on this site."
+msgstr "Cette adresse n'est pas sur ce site et son site ne figure pas dans la liste des Paramètres des formulaires. Ajoutez-le d'abord à cette liste ou utilisez un chemin de ce site."
+
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
 msgid "That backup already finished."
@@ -25396,6 +25489,11 @@ msgstr "La limite est atteinte. Retirez-en un pour en connecter un autre."
 msgid "The list can hold at most %{max} entries."
 msgstr "La liste peut contenir au plus %{max} entrées."
 
+#: lib/kiln_cms_web/form_redirect_messages.ex
+#, elixir-autogen, elixir-format
+msgid "The list of allowed redirect sites couldn't be read, so this address couldn't be checked. Nothing was saved. Try again."
+msgstr "La liste des sites de redirection autorisés n'a pas pu être lue : cette adresse n'a donc pas pu être vérifiée. Rien n'a été enregistré. Réessayez."
+
 #: lib/kiln_cms_web/live/instance_security_log_live.ex
 #: lib/kiln_cms_web/live/security_log_live.ex
 #, elixir-autogen, elixir-format
@@ -25628,6 +25726,11 @@ msgstr "Le mot de passe enregistré est illisible. Saisissez-le de nouveau."
 #, elixir-autogen, elixir-format
 msgid "The saved private key can't be read. Rotate it."
 msgstr "La clé privée enregistrée est illisible. Renouvelez-la."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "The saved redirect isn't being used, so visitors see the success message. Check that its site is this site's main address or is listed in Form settings, or enter a different redirect."
+msgstr "La redirection enregistrée n'est pas utilisée : les visiteurs voient donc le message de réussite. Vérifiez que son site est l'adresse principale de ce site ou figure dans la liste des Paramètres des formulaires, ou saisissez une autre redirection."
 
 #: lib/kiln_cms_web/live/site_storage_live.ex
 #, elixir-autogen, elixir-format
@@ -26634,6 +26737,11 @@ msgstr "Ce lien n'est plus valide"
 msgid "This link reached a different server than the page that made it. Download the file on the server that has it, or route /editor/backups to one server."
 msgstr "Ce lien a atteint un autre serveur que celui de la page qui l'a créé. Téléchargez le fichier sur le serveur qui l'a, ou dirigez /editor/backups vers un seul serveur."
 
+#: lib/kiln_cms_web/live/form_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "This list couldn't be read, so it can't be changed right now. Reload the page to try again. Redirects to other sites are off until it can be read."
+msgstr "Cette liste n'a pas pu être lue et ne peut donc pas être modifiée pour le moment. Rechargez la page pour réessayer. Les redirections vers d'autres sites sont désactivées tant qu'elle ne peut pas être lue."
+
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
 msgid "This list doesn't include your current address, %{ip}. Add it, or a range that contains it, so you aren't locked out."
@@ -26746,6 +26854,11 @@ msgstr "Cet enregistrement n'est pas accepté par %{field} ; les enregistrements
 #, elixir-autogen, elixir-format
 msgid "This record was updated by someone else. Please reload and try again."
 msgstr "Cet enregistrement a été modifié par quelqu’un d’autre. Rechargez et réessayez."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "This redirect leaves this site. The other site decides what visitors see there, and can send them somewhere else."
+msgstr "Cette redirection mène hors de ce site. L'autre site décide de ce que les visiteurs y voient et peut les envoyer ailleurs."
 
 #: lib/kiln_cms_web/live/calendar_live.ex
 #: lib/kiln_cms_web/live/release_live.ex
@@ -29110,6 +29223,11 @@ msgstr "Où vont les sauvegardes"
 msgid "Where each %{type} sits. Drag to reorder; indent to nest."
 msgstr "Où se situe chaque %{type}. Glissez pour réordonner ; indentez pour imbriquer."
 
+#: lib/kiln_cms_web/live/form_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Where forms may redirect"
+msgstr "Où les formulaires peuvent rediriger"
+
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
 msgid "Where in-app backups are copied after they finish, one destination after another. Cron backups (scripts/backup.sh) copy only to BACKUP_RCLONE_REMOTE."
@@ -29978,6 +30096,16 @@ msgstr "Vous aurez aussi un brouillon de page d'accueil à rédiger. Une fois pu
 #, elixir-autogen, elixir-format
 msgid "You're already a member of %{site} as %{tier}; nothing changed."
 msgstr "Vous êtes déjà membre de %{site} en tant que %{tier} ; rien n’a changé."
+
+#: lib/kiln_cms_web/controllers/form_html.ex
+#, elixir-autogen, elixir-format
+msgid "You're being taken to another page. If it doesn't open, use this link:"
+msgstr "Vous allez être redirigé vers une autre page. Si elle ne s'ouvre pas, utilisez ce lien :"
+
+#: lib/kiln_cms_web/controllers/form_html.ex
+#, elixir-autogen, elixir-format
+msgid "You're being taken to another site. If it doesn't open, use this link:"
+msgstr "Vous allez être redirigé vers un autre site. S'il ne s'ouvre pas, utilisez ce lien :"
 
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
@@ -32942,6 +33070,16 @@ msgstr "— Sans groupe —"
 #, elixir-autogen, elixir-format
 msgid "— create the %{locale} translation of %{title}"
 msgstr "— créer la traduction %{locale} de %{title}"
+
+#: lib/kiln_cms_web/form_redirect_messages.ex
+#, elixir-autogen, elixir-format
+msgid "“%{entry}” is on the list more than once."
+msgstr "« %{entry} » figure plusieurs fois dans la liste."
+
+#: lib/kiln_cms_web/form_redirect_messages.ex
+#, elixir-autogen, elixir-format
+msgid "“%{entry}” isn't an exact site address. Use https:// and the host (like https://example.com), with a port only if it isn't 443, and nothing after it. Wildcards aren't allowed."
+msgstr "« %{entry} » n'est pas une adresse de site exacte. Utilisez https:// et l'hôte (comme https://example.com), avec le port uniquement s'il n'est pas 443, et rien après. Les caractères génériques ne sont pas acceptés."
 
 #: lib/kiln_cms_web/components/seo_components.ex
 #, elixir-autogen, elixir-format
