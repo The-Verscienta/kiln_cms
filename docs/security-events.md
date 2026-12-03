@@ -206,8 +206,8 @@ a type may carry only the keys below; anything else is dropped.
 
 | Type (CSV `type`) | Label on the page | Written when | `metadata` keys |
 |---|---|---|---|
-| `sign_in` | Sign-in | A sign-in completed, every factor passed | `method` |
-| `sign_in_failed` | Failed sign-in | A wrong password, a wrong second-factor code or a passkey refused at the code prompt, or a password sign-in refused by [human verification](human-verification.md) (a token that did not pass, or the provider down past the point where sign-ins are let through). Sampled: see below. Also an administrator's correct password refused at sign-in because it is in a known breach and a site they administer [checks at sign-in](account-administration.md#check-administrator-passwords-at-sign-in) under Block (reason `breached_password`): not sampled, and written to that site's log, or to the request's site when the deciding sites can't be read (#3438) | `method`, `reason` |
+| `sign_in` | Sign-in | A sign-in completed, every factor passed | `method`, `second_factor` |
+| `sign_in_failed` | Failed sign-in | A wrong password, a wrong second-factor code or a passkey refused at the code prompt, or a password sign-in refused by [human verification](human-verification.md) (a token that did not pass, or the provider down past the point where sign-ins are let through). Sampled: see below. Also an administrator's correct password refused at sign-in because it is in a known breach and a site they administer [checks at sign-in](account-administration.md#check-administrator-passwords-at-sign-in) under Block (reason `breached_password`): not sampled, and written to that site's log, or to the request's site when the deciding sites can't be read (#3438) | `method`, `reason`, `second_factor` |
 | `sign_in_locked` | Sign-in locked out | A throttle refused an attempt. First refusal per subject and scope each 15 minutes | `method`, `scope` |
 | `second_factor_enrolled` | Second factor added | An authenticator app was confirmed | `kind`, `proof` (see below) |
 | `second_factor_removed` | Second factor removed | Two-factor sign-in was turned off, or removed when an invitation, a password reset or a magic link took over an unconfirmed account (see below) | `kind`, `via` |
@@ -269,6 +269,21 @@ with no token, records nothing: it is not a failed attempt. `scope` is `account`
 `settings`. `change` is `created`, `updated` or `removed`; `provider` is
 `site_oidc` or `site_sso_domain`. `setting` is the settings resource's short
 name, for example `site_mail_relay`; it names the setting and never its value.
+
+`second_factor` (#2826) records which second factor the second-factor prompt
+dealt with: `totp`, `passkey` or `recovery`. On `sign_in` it is the factor the
+sign-in actually passed, taken from the verified account, so it is exact:
+`recovery` is a spent recovery code (which also writes `recovery_code_used`),
+`totp` an authenticator code, `passkey` a passkey step-up. On `sign_in_failed`
+it names the channel the refused step came through, not the factor the person
+meant to use: the code form is one field, so a wrong recovery code is recorded
+as `totp` — it cannot be told apart from a wrong authenticator code at the
+prompt — and only a refused passkey step-up is `passkey`. The key is absent on
+a one-factor sign-in, and on any `sign_in_failed` that was not at the
+second-factor prompt (a wrong password, a human-verification refusal, a
+breached password). The page shows it as a sub-line under the event
+("Authenticator app", "Passkey" or "Recovery code"); like all metadata it is
+not in the CSV, whose columns are unchanged.
 
 The role events carry what the [security alerts](security-alerts.md) need to
 tell a new site admin from a new platform admin (#2245):

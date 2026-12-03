@@ -173,8 +173,9 @@ defmodule KilnCMSWeb.ApiAuthController do
       conn,
       :forbidden,
       "password_reset_required",
-      "This account's password appears in a known data breach. A reset link has been emailed; " <>
-        "choose a new password, then sign in again."
+      gettext(
+        "This account's password appears in a known data breach. A reset link has been emailed; choose a new password, then sign in again."
+      )
     )
   end
 
@@ -196,15 +197,15 @@ defmodule KilnCMSWeb.ApiAuthController do
     |> ApiError.send(
       :service_unavailable,
       "challenge_unavailable",
-      "Human verification is unavailable right now. Try again shortly."
+      gettext("Human verification is unavailable right now. Try again shortly.")
     )
   end
 
   defp challenge_refused(conn, %ChallengeRequired{reason: reason}) do
     {code, detail} =
       case reason do
-        :failed -> {"challenge_failed", "The human-verification token was not accepted."}
-        _required -> {"challenge_required", "Complete a human-verification challenge."}
+        :failed -> {"challenge_failed", gettext("The human-verification token was not accepted.")}
+        _required -> {"challenge_required", gettext("Complete a human-verification challenge.")}
       end
 
     ApiError.send(conn, :unauthorized, code, detail, meta: challenge_meta())
@@ -269,7 +270,7 @@ defmodule KilnCMSWeb.ApiAuthController do
           conn,
           :unauthorized,
           "pending_expired",
-          "Sign-in is no longer pending. Start again."
+          gettext("Sign-in is no longer pending. Start again.")
         )
 
       # Not the same answer (#743). Something could not be *recorded*, which is
@@ -288,7 +289,7 @@ defmodule KilnCMSWeb.ApiAuthController do
           conn,
           :service_unavailable,
           "sign_in_unavailable",
-          "Sign-in could not be completed right now. Try again in a moment."
+          gettext("Sign-in could not be completed right now. Try again in a moment.")
         )
 
       # Alerting the owner is `SecondFactor.check/2`'s job, shared with the
@@ -310,7 +311,7 @@ defmodule KilnCMSWeb.ApiAuthController do
         |> ApiError.send(
           :too_many_requests,
           "too_many_attempts",
-          "Too many attempts. Try again later."
+          gettext("Too many attempts. Try again later.")
         )
 
       # `:invalid` from `SecondFactor.check/2` — and a catch-all, because that
@@ -319,7 +320,7 @@ defmodule KilnCMSWeb.ApiAuthController do
       # `{:error, reason}` is a one-line change that would otherwise turn an
       # unauthenticated route into a `WithClauseError` 500 instead of a 401.
       _ ->
-        ApiError.send(conn, :unauthorized, "invalid_code", "That code isn't valid")
+        ApiError.send(conn, :unauthorized, "invalid_code", gettext("That code isn't valid"))
     end
   end
 
@@ -366,7 +367,9 @@ defmodule KilnCMSWeb.ApiAuthController do
       conn,
       :forbidden,
       "second_factor_required",
-      "This site requires two-step sign-in for your account. Set it up in a browser, then sign in again.",
+      gettext(
+        "This site requires two-step sign-in for your account. Set it up in a browser, then sign in again."
+      ),
       meta: meta
     )
   end
@@ -447,14 +450,26 @@ defmodule KilnCMSWeb.ApiAuthController do
   # zeros make it intermittent, which is worse: `"012345"` stays a string.)
   defp require_params(named) do
     case Enum.filter(named, fn {_name, value} -> is_nil(value) end) do
-      [] -> :ok
-      [{name, _}] -> {:missing, "#{name} is required"}
-      missing -> {:missing, Enum.map_join(missing, " and ", &elem(&1, 0)) <> " are required"}
+      [] ->
+        :ok
+
+      [{name, _}] ->
+        {:missing, gettext("%{name} is required", name: name)}
+
+      missing ->
+        {:missing,
+         gettext("%{names} are required", names: Enum.map_join(missing, " and ", &elem(&1, 0)))}
     end
   end
 
   defp unauthorized(conn),
-    do: ApiError.send(conn, :unauthorized, "invalid_credentials", "Invalid email or password")
+    do:
+      ApiError.send(
+        conn,
+        :unauthorized,
+        "invalid_credentials",
+        gettext("Invalid email or password")
+      )
 
   defp missing_params(conn, detail),
     do: ApiError.send(conn, :unprocessable_entity, "missing_parameters", detail)

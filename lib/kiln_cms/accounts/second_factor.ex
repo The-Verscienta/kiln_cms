@@ -83,7 +83,7 @@ defmodule KilnCMS.Accounts.SecondFactor do
     # what a recovery code's use is attributed to. Without it nothing is.
     context = Keyword.get(opts, :context, %{})
 
-    charged(user, context, fn -> verify(user, code, context) end)
+    charged(user, context, :totp, fn -> verify(user, code, context) end)
   end
 
   @doc """
@@ -104,7 +104,7 @@ defmodule KilnCMS.Accounts.SecondFactor do
   def check_passkey(user, {%Wax.Challenge{} = challenge, payload}, opts \\ []) do
     context = Keyword.get(opts, :context, %{})
 
-    charged(user, context, fn ->
+    charged(user, context, :passkey, fn ->
       case WebAuthn.verify_step_up(challenge, payload, user) do
         {:ok, verified} -> {:ok, mark(verified, :passkey)}
         {:error, _reason} -> :invalid
@@ -113,11 +113,14 @@ defmodule KilnCMS.Accounts.SecondFactor do
   end
 
   # Charge, then run `verify`, then audit and forgive — or refuse with the
-  # owner alerted. The one place either factor's order is written.
-  defp charged(user, context, verify) do
+  # owner alerted. The one place either factor's order is written. `factor`
+  # (`:totp` or `:passkey`) labels a refusal by the channel it came through
+  # (#2826): the code form is one opaque field, so a failed recovery-code
+  # attempt is honestly recorded as `"totp"`.
+  defp charged(user, context, factor, verify) do
     case AccountThrottle.consume_second_factor(user.id) do
       :allow ->
-        verify.() |> audit_failure(user, context) |> forgive_on_success()
+        verify.() |> audit_failure(user, context, factor) |> forgive_on_success()
 
       {:deny, retry_after_ms} ->
         SignInAlert.second_factor_locked(user)
@@ -126,12 +129,12 @@ defmodule KilnCMS.Accounts.SecondFactor do
     end
   end
 
-  defp audit_failure(:invalid, user, context) do
-    AuthEvents.second_factor_failed(context, user)
+  defp audit_failure(:invalid, user, context, factor) do
+    AuthEvents.second_factor_failed(context, user, factor)
     :invalid
   end
 
-  defp audit_failure(verified, _user, _context), do: verified
+  defp audit_failure(verified, _user, _context, _factor), do: verified
 
   # Someone whose authenticator was a minute out of sync, or who fumbled a
   # recovery code, has now proved they hold the factor; carrying those failures

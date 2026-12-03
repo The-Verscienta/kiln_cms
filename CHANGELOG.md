@@ -57,6 +57,15 @@ else.
 
 ## [Unreleased]
 
+### Changed
+
+- **The security log now records which second factor a sign-in passed, or which one a refusal came through — TOTP, passkey or recovery code — as a `second_factor` metadata key and a sub-line on the page.**
+  No migration, no CSV or API change; a refused recovery code reads as `totp`, since the code form can't tell it from a wrong authenticator code.
+  ([#3567](https://github.com/The-Verscienta/kiln_cms/pull/3567) · [long form](docs/changelog/unreleased.md#second-factor-sign-in-log))
+- **Headless sign-in error `detail` strings now go through gettext, with Spanish and French, for a caller that opts into a locale with an `/es` or `/fr` path prefix.**
+  The machine `code` values are unchanged and the default English response is byte-identical; alert emails stay English.
+  ([#3567](https://github.com/The-Verscienta/kiln_cms/pull/3567) · [long form](docs/changelog/unreleased.md#headless-sign-in-error-locale))
+
 ### Security
 
 - **A runtime policy check in `ash` could decide on attributes it was not given, after a narrowed `select` or on an update or destroy; upgraded `ash` 3.38.1 → 3.39.1 to clear it (GHSA-85xv-49qm-66hh / CVE-2026-135701, high).** ([#3568](https://github.com/The-Verscienta/kiln_cms/pull/3568))
