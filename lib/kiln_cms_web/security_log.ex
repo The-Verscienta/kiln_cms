@@ -240,4 +240,15 @@ defmodule KilnCMSWeb.SecurityLog do
   @spec type_options(scope()) :: [{String.t(), String.t()}]
   def type_options(scope \\ :site),
     do: Enum.map(types(scope), &{type_label(&1), Atom.to_string(&1)})
+
+  @doc """
+  The label for a `second_factor` metadata value (#2826): which second factor a
+  sign-in passed, or which channel a refused one came through. `nil` for a value
+  this release does not know.
+  """
+  @spec second_factor_label(String.t() | nil) :: String.t() | nil
+  def second_factor_label("totp"), do: gettext("Authenticator app")
+  def second_factor_label("passkey"), do: gettext("Passkey")
+  def second_factor_label("recovery"), do: gettext("Recovery code")
+  def second_factor_label(_other), do: nil
 end
