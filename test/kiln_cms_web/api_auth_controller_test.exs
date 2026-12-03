@@ -172,6 +172,48 @@ defmodule KilnCMSWeb.ApiAuthControllerTest do
     end
   end
 
+  # #3506 part 1 (API half): the error `detail` strings go through gettext, so a
+  # caller that opts into a locale (via the `/es` or `/fr` path prefix that
+  # SetLocale strips) gets the message in that locale. The machine `code` is
+  # unchanged. The mail-body localization is tracked separately (ADR 0029).
+  describe "localized error details (#3506)" do
+    test "the invalid-credentials detail renders in the request's locale", %{conn: conn} do
+      user = seed_user(:admin)
+      body = %{email: to_string(user.email), password: "wrong-password"}
+
+      es =
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> post("/es/api/auth/sign_in", body)
+
+      assert %{"errors" => [%{"detail" => detail_es, "code" => "invalid_credentials"}]} =
+               json_response(es, 401)
+
+      assert detail_es == "Correo electrónico o contraseña no válidos"
+
+      fr =
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> post("/fr/api/auth/sign_in", body)
+
+      assert %{"errors" => [%{"detail" => "E-mail ou mot de passe invalide"}]} =
+               json_response(fr, 401)
+    end
+
+    test "the invalid-code verify detail localizes too", %{conn: conn} do
+      {user, _secret} = seed_totp_user()
+      pending = begin_two_factor(conn, user)
+
+      conn =
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> post("/es/api/auth/sign_in/verify", %{pending_token: pending, code: "000000"})
+
+      assert %{"errors" => [%{"detail" => "Ese código no es válido", "code" => "invalid_code"}]} =
+               json_response(conn, 401)
+    end
+  end
+
   describe "two-factor accounts: the password alone (#726)" do
     test "does not issue a token — 200 with a pending token, not 201", %{conn: conn} do
       {user, _secret} = seed_totp_user()

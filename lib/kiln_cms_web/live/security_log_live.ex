@@ -294,6 +294,11 @@ defmodule KilnCMSWeb.SecurityLogLive do
                 }>
                   {SecurityLog.type_label(event.type)}
                 </.badge>
+                <% second_factor_label =
+                  SecurityLog.second_factor_label(event.metadata["second_factor"]) %>
+                <div :if={second_factor_label} class="mt-1 text-xs text-base-content/70">
+                  {second_factor_label}
+                </div>
               </td>
               <td class="py-2 pr-3 break-all">{event.actor_label || "-"}</td>
               <td class="py-2 pr-3 break-all text-base-content/70">{target_text(event) || "-"}</td>

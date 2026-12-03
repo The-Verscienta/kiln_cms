@@ -86,8 +86,13 @@ defmodule KilnCMS.Security.Event do
   # The only metadata keys each type may carry. None names a person: who is in
   # `actor_*` / `target_*`, which erasure knows how to scrub.
   @metadata_keys %{
-    sign_in: ~w(method),
-    sign_in_failed: ~w(method reason),
+    # `second_factor` (#2826): which second factor the sign-in passed —
+    # "totp", "passkey" or "recovery". Absent for a one-factor sign-in.
+    sign_in: ~w(method second_factor),
+    # `second_factor` (#2826): which channel the refused step came through —
+    # "totp" (the code form, recovery codes included) or "passkey". Absent
+    # when the failure was not at the second-factor prompt.
+    sign_in_failed: ~w(method reason second_factor),
     sign_in_locked: ~w(method scope),
     # `proof` (#2247): how an enrolment that the site required was vouched
     # for — "email", "email_skipped_no_relay", "not_required" or

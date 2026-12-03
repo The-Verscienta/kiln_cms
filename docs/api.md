@@ -412,6 +412,11 @@ Notes:
   `invalid_code`, `too_many_attempts`. A parameter you supplied with the wrong
   JSON type is not reported as missing — send `code` as a **string**, since a
   leading zero makes the integer form fail only some of the time.
+- Key off the `code`, not the `detail`. The `code` is stable; the `detail` is a
+  human sentence that is localized (#3506). It is English by default, and comes
+  back in Spanish or French if you prefix the request path with the locale —
+  `POST /es/api/auth/sign_in`, `/fr/api/auth/sign_in/verify`. A request with no
+  such prefix is byte-identical to before.
 - For unattended server-to-server use prefer an **API key** over a user
   password. Keys carry no second factor by design, so they are unaffected by
   any of the above.

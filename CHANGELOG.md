@@ -57,6 +57,16 @@ else.
 
 ## [Unreleased]
 
+### Changed
+
+- **The security log now records which second factor a sign-in passed, or which one a refusal came through — TOTP, passkey or recovery code — as a `second_factor` metadata key and a sub-line on the page.**
+  No migration, no CSV or API change; a refused recovery code reads as `totp`, since the code form can't tell it from a wrong authenticator code.
+  ([#3567](https://github.com/The-Verscienta/kiln_cms/pull/3567) · [long form](docs/changelog/unreleased.md#second-factor-sign-in-log))
+- **Headless sign-in error `detail` strings now go through gettext, with Spanish and French, for a caller that opts into a locale with an `/es` or `/fr` path prefix.**
+  The machine `code` values are unchanged and the default English response is byte-identical; alert emails stay English.
+  ([#3567](https://github.com/The-Verscienta/kiln_cms/pull/3567) · [long form](docs/changelog/unreleased.md#headless-sign-in-error-locale))
+
+
 ### Fixed
 
 - **Scanner guard: an automatic IP-block rule is now told apart by its actor-set `source`, not the "Automatic:" note, so an admin rule merely noted "Automatic:" no longer counts toward the guard's rule cap or shows as automatic on `/editor/ip-blocks`.** The console marks scanner-guard rules with an **Automatic** badge and states their refusals are logged but raise no security alert, and `kiln_cms.ip_block.refused.count` is now tagged by the matched rule's `source`.
