@@ -57,6 +57,12 @@ else.
 
 ## [Unreleased]
 
+### Security
+
+- **A runtime policy check in `ash` could decide on attributes it was not given, after a narrowed `select` or on an update or destroy; upgraded `ash` 3.38.1 → 3.39.1 to clear it (GHSA-85xv-49qm-66hh / CVE-2026-135701, high).** ([#3568](https://github.com/The-Verscienta/kiln_cms/pull/3568))
+- **`forbid_if` and `authorize_unless` in `ash` could allow exactly the records a runtime check should forbid; cleared by the same 3.39.1 bump (GHSA-82c8-2w33-xggc / CVE-2026-126333, high).** ([#3568](https://github.com/The-Verscienta/kiln_cms/pull/3568))
+- **Atomic bulk update and destroy in `ash` could skip the read policies of related records in the filter, disclosing them through which rows change; cleared by the same 3.39.1 bump (GHSA-hg4m-9gg5-r5hj / CVE-2026-137159, medium).** ([#3568](https://github.com/The-Verscienta/kiln_cms/pull/3568))
+
 ## [1.14.1] - 2026-12-02
 
 Long form: [docs/changelog/v1.14.1.md](docs/changelog/v1.14.1.md) —
