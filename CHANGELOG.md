@@ -67,7 +67,7 @@ else.
   ([#3567](https://github.com/The-Verscienta/kiln_cms/pull/3567) · [long form](docs/changelog/unreleased.md#headless-sign-in-error-locale))
 - **Docs: after a restore because of a break-in, or after removing someone's access, keep the site closed for 24 hours if any node ran v1.13.x or earlier.**
   Collaborative-editing tokens those releases created aren't tied to a session and are accepted for up to 24 hours (#2490); ending sessions or changing `TOKEN_SIGNING_SECRET` doesn't stop them. A routine restore needs no wait.
-  ([#PRWAIT](https://github.com/The-Verscienta/kiln_cms/pull/PRWAIT) · [long form](docs/changelog/unreleased.md#restore-reopen-wait))
+  ([#3569](https://github.com/The-Verscienta/kiln_cms/pull/3569) · [long form](docs/changelog/unreleased.md#restore-reopen-wait))
 
 ## [1.14.1] - 2026-12-02
 
