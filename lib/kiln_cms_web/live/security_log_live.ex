@@ -296,7 +296,7 @@ defmodule KilnCMSWeb.SecurityLogLive do
                 </.badge>
                 <% second_factor_label =
                   SecurityLog.second_factor_label(event.metadata["second_factor"]) %>
-                <div :if={second_factor_label} class="mt-1 text-xs text-base-content/60">
+                <div :if={second_factor_label} class="mt-1 text-xs text-base-content/70">
                   {second_factor_label}
                 </div>
               </td>

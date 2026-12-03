@@ -72,7 +72,7 @@ defmodule KilnCMS.Security.AuthEvents do
   A sign-in completed (every factor). `source` is the conn it completed on.
 
   When the verified record carries a `:second_factor_method` (stamped by
-  `KilnCMS.Accounts.SecondFactor.mark/2` — `:totp`, `:passkey` or `:recovery`),
+  `KilnCMS.Accounts.SecondFactor` — `:totp`, `:passkey` or `:recovery`),
   the exact factor is recorded under the `second_factor` metadata key (#2826).
   A one-factor sign-in has no such metadata, so the key is absent. Labeling is a
   property of this function, so all three second-factor doors get it with no
