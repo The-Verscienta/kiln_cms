@@ -4932,6 +4932,11 @@ msgstr "Desactivado automáticamente tras %{count} entregas fallidas"
 msgid "Auto-fills each entry's multi-segment canonical URL. Same tokens plus [slug]; segments that expand empty drop out. Blank = flat URLs."
 msgstr "Rellena automáticamente la URL canónica de varios segmentos de cada entrada. Los mismos tokens más [slug]; los segmentos que se expanden vacíos se descartan. En blanco = URL planas."
 
+#: lib/kiln_cms_web/live/ip_block_live.ex
+#, elixir-autogen, elixir-format
+msgid "Automatic"
+msgstr "Automático"
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "Automatically (open when it holds a value)"
@@ -20499,6 +20504,11 @@ msgstr "Las peticiones o las cookies pueden viajar por HTTP sin cifrar."
 #, elixir-autogen, elixir-format
 msgid "Requests that don't say what they are, and claimed search engines proven not to be them or not on their published list."
 msgstr "Solicitudes que no dicen qué son, y supuestos buscadores que se ha comprobado que no lo son o que no están en su lista publicada."
+
+#: lib/kiln_cms_web/live/ip_block_live.ex
+#, elixir-autogen, elixir-format
+msgid "Requests these automatic rules refuse are logged but raise no security alert."
+msgstr "Las solicitudes que estas reglas automáticas rechazan se registran, pero no generan ninguna alerta de seguridad."
 
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format

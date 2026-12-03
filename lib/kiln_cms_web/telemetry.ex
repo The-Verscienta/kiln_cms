@@ -257,10 +257,11 @@ defmodule KilnCMSWeb.Telemetry do
             "it to the known surface names."
       ),
       counter("kiln_cms.ip_block.refused.count",
-        tags: [:surface],
+        tags: [:surface, :source],
         description:
           "Requests and socket connects refused by an operator's IP block list " <>
-            "(#2242), tagged http / live / gql / collab / bridge. The address is " <>
+            "(#2242), tagged http / live / gql / collab / bridge and by the matched " <>
+            "rule's source (admin / scanner_guard, #3499). The address is " <>
             "deliberately not a tag or a log field."
       ),
       counter("kiln_cms.security.api_key_trip.count",
