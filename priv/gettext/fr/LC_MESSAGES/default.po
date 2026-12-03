@@ -1111,6 +1111,11 @@ msgstr "de %{min} à %{max}"
 msgid "%{min} to %{max} characters."
 msgstr "De %{min} à %{max} caractères."
 
+#: lib/kiln_cms_web/controllers/api_auth_controller.ex
+#, elixir-autogen, elixir-format
+msgid "%{names} are required"
+msgstr "%{names} sont requis"
+
 #: lib/kiln_cms_web/components/block_discussion_components.ex
 #, elixir-autogen, elixir-format
 msgid "%{names} are typing…"
@@ -1216,6 +1221,11 @@ msgstr "%{name} n’est pas publié sur Hex en version %{version}."
 #, elixir-autogen, elixir-format
 msgid "%{name} is on this block"
 msgstr "%{name} est sur ce bloc"
+
+#: lib/kiln_cms_web/controllers/api_auth_controller.ex
+#, elixir-autogen, elixir-format
+msgid "%{name} is required"
+msgstr "%{name} est requis"
 
 #: lib/kiln_cms_web/live/content_editor/shared.ex
 #, elixir-autogen, elixir-format
@@ -4887,6 +4897,7 @@ msgid "Authentication code"
 msgstr "Code d'authentification"
 
 #: lib/kiln_cms_web/live/two_factor_setup_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Authenticator app"
 msgstr "Application d'authentification"
@@ -6713,6 +6724,11 @@ msgstr "Comparé aux %{count} premières étiquettes par nom."
 #, elixir-autogen, elixir-format
 msgid "Compared with"
 msgstr "Comparé à"
+
+#: lib/kiln_cms_web/controllers/api_auth_controller.ex
+#, elixir-autogen, elixir-format
+msgid "Complete a human-verification challenge."
+msgstr "Complétez un défi de vérification humaine."
 
 #: lib/kiln_cms_web/components/block_discussion_components.ex
 #, elixir-autogen, elixir-format
@@ -12704,6 +12720,11 @@ msgstr "Vérification humaine"
 msgid "Human verification is turned off (KILN_CHALLENGE_DISABLED)."
 msgstr "La vérification humaine est désactivée (KILN_CHALLENGE_DISABLED)."
 
+#: lib/kiln_cms_web/controllers/api_auth_controller.ex
+#, elixir-autogen, elixir-format
+msgid "Human verification is unavailable right now. Try again shortly."
+msgstr "La vérification humaine est indisponible pour le moment. Réessayez dans un instant."
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Human verification isn't available on this deployment. Ask the operator to configure it."
@@ -13318,6 +13339,11 @@ msgstr "Interne"
 #, elixir-autogen, elixir-format
 msgid "Internal links"
 msgstr "Liens internes"
+
+#: lib/kiln_cms_web/controllers/api_auth_controller.ex
+#, elixir-autogen, elixir-format
+msgid "Invalid email or password"
+msgstr "E-mail ou mot de passe invalide"
 
 #: lib/kiln_cms_web/live/invite_live.ex
 #, elixir-autogen, elixir-format
@@ -18190,6 +18216,11 @@ msgstr "A passé la vérification humaine."
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
+msgid "Passkey"
+msgstr "Clé d'accès"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
 msgid "Passkey added"
 msgstr "Clé d'accès ajoutée"
 
@@ -19595,6 +19626,7 @@ msgid "Records keep pointing at it and show it as missing until someone edits th
 msgstr "Les enregistrements continuent d’y renvoyer et l’affichent comme manquant jusqu’à ce que quelqu’un les modifie."
 
 #: lib/kiln_cms_web/controllers/two_factor_html/new.html.heex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Recovery code"
 msgstr "Code de récupération"
@@ -22960,10 +22992,16 @@ msgstr "Connexion"
 msgid "Sign-in & access"
 msgstr "Connexion et accès"
 
+#: lib/kiln_cms_web/controllers/api_auth_controller.ex
 #: lib/kiln_cms_web/controllers/two_factor_controller.ex
 #, elixir-autogen, elixir-format
 msgid "Sign-in could not be completed right now. Try again in a moment."
 msgstr "La connexion n’a pas pu être finalisée pour le moment. Réessayez dans un instant."
+
+#: lib/kiln_cms_web/controllers/api_auth_controller.ex
+#, elixir-autogen, elixir-format
+msgid "Sign-in is no longer pending. Start again."
+msgstr "La connexion n'est plus en attente. Recommencez."
 
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
@@ -24615,6 +24653,11 @@ msgstr "Cette catégorie n'existe pas, donc rien n'a été recherché."
 msgid "That code has expired. Send a new one."
 msgstr "Ce code a expiré. Envoyez-en un nouveau."
 
+#: lib/kiln_cms_web/controllers/api_auth_controller.ex
+#, elixir-autogen, elixir-format
+msgid "That code isn't valid"
+msgstr "Ce code n'est pas valide"
+
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "That code isn't valid — 2FA is still on."
@@ -25516,6 +25559,11 @@ msgstr "La vérification humaine a échoué. Recommencez-la."
 #, elixir-autogen, elixir-format
 msgid "The human-verification check is unavailable right now. Try again in a moment."
 msgstr "La vérification humaine est indisponible pour le moment. Réessayez dans un instant."
+
+#: lib/kiln_cms_web/controllers/api_auth_controller.ex
+#, elixir-autogen, elixir-format
+msgid "The human-verification token was not accepted."
+msgstr "Le jeton de vérification humaine n'a pas été accepté."
 
 #: lib/kiln_cms_web/live/branding_live.ex
 #, elixir-autogen, elixir-format
@@ -26432,6 +26480,11 @@ msgstr "Ce compte a été effacé le %{when}. Il n'y reste rien de personnel."
 msgid "This account was erased. It holds no tier here and cannot be given one; the row is kept as a record until you remove it."
 msgstr "Ce compte a été effacé. Il n'a aucun niveau ici et ne peut pas en recevoir ; la ligne est conservée comme trace jusqu'à ce que vous la supprimiez."
 
+#: lib/kiln_cms_web/controllers/api_auth_controller.ex
+#, elixir-autogen, elixir-format
+msgid "This account's password appears in a known data breach. A reset link has been emailed; choose a new password, then sign in again."
+msgstr "Le mot de passe de ce compte figure dans une fuite de données connue. Un lien de réinitialisation a été envoyé par e-mail ; choisissez un nouveau mot de passe, puis reconnectez-vous."
+
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
 msgid "This account's registration on this site has not been approved, so it reads nothing gated here yet. The ticked audiences are saved on its registration and apply once it is approved."
@@ -27291,6 +27344,11 @@ msgstr "Ce site n’autorise la connexion et sa console d’administration que d
 msgid "This site publishes its content over two headless API surfaces — GraphQL and JSON:API — plus a rendered-artifact endpoint for full page bodies. Anonymous requests read published content; a bearer token unlocks drafts."
 msgstr "Ce site publie son contenu via deux surfaces d'API headless — GraphQL et JSON:API — auxquelles s'ajoute un point de terminaison d'artefacts rendus pour les corps de page complets. Les requêtes anonymes lisent le contenu publié ; un jeton bearer donne accès aux brouillons."
 
+#: lib/kiln_cms_web/controllers/api_auth_controller.ex
+#, elixir-autogen, elixir-format
+msgid "This site requires two-step sign-in for your account. Set it up in a browser, then sign in again."
+msgstr "Ce site exige la connexion en deux étapes pour votre compte. Configurez-la dans un navigateur, puis reconnectez-vous."
+
 #: lib/kiln_cms_web/live/two_factor_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "This site requires two-step sign-in for your role. Set it up to continue."
@@ -27706,6 +27764,11 @@ msgstr "Trop de tentatives depuis cette adresse — réessayez dans un instant."
 #, elixir-autogen, elixir-format
 msgid "Too many attempts — try again in %{seconds} seconds."
 msgstr "Trop de tentatives — réessayez dans %{seconds} secondes."
+
+#: lib/kiln_cms_web/controllers/api_auth_controller.ex
+#, elixir-autogen, elixir-format
+msgid "Too many attempts. Try again later."
+msgstr "Trop de tentatives. Réessayez plus tard."
 
 #: lib/kiln_cms_web/controllers/two_factor_controller.ex
 #, elixir-autogen, elixir-format
