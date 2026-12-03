@@ -57,6 +57,11 @@ else.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Scanner guard: an automatic IP-block rule is now told apart by its actor-set `source`, not the "Automatic:" note, so an admin rule merely noted "Automatic:" no longer counts toward the guard's rule cap or shows as automatic on `/editor/ip-blocks`.** The console marks scanner-guard rules with an **Automatic** badge and states their refusals are logged but raise no security alert, and `kiln_cms.ip_block.refused.count` is now tagged by the matched rule's `source`.
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#scanner-guard-automatic-by-source))
+
 ## [1.14.1] - 2026-12-02
 
 Long form: [docs/changelog/v1.14.1.md](docs/changelog/v1.14.1.md) —
