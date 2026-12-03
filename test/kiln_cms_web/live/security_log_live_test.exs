@@ -286,6 +286,57 @@ defmodule KilnCMSWeb.SecurityLogLiveTest do
     end
   end
 
+  # Assertions are scoped to the event's own row: the type-filter dropdown
+  # carries labels like "Passkey added" and "Recovery code used", so a
+  # whole-page match would be met whether or not the sub-line rendered.
+  describe "second-factor sub-line (#2826)" do
+    test "a failed sign-in labeled passkey shows Passkey", %{conn: conn, org: org} do
+      event =
+        record!(org, %{
+          type: :sign_in_failed,
+          actor_label: "sf-fail@example.com",
+          metadata: %{
+            "method" => "second_factor",
+            "reason" => "invalid_code",
+            "second_factor" => "passkey"
+          }
+        })
+
+      {:ok, lv, _html} = admin_conn(conn, org) |> live(~p"/editor/security-log")
+
+      row = lv |> element("#security-event-#{event.id}") |> render()
+      assert row =~ "sf-fail@example.com"
+      assert row =~ "Passkey"
+    end
+
+    test "a sign-in labeled recovery shows Recovery code", %{conn: conn, org: org} do
+      event =
+        record!(org, %{
+          type: :sign_in,
+          actor_label: "sf-ok@example.com",
+          metadata: %{"method" => "password", "second_factor" => "recovery"}
+        })
+
+      {:ok, lv, _html} = admin_conn(conn, org) |> live(~p"/editor/security-log")
+
+      row = lv |> element("#security-event-#{event.id}") |> render()
+      assert row =~ "sf-ok@example.com"
+      assert row =~ "Recovery code"
+    end
+
+    test "a sign-in with no second factor shows no sub-line", %{conn: conn, org: org} do
+      event = record!(org, %{type: :sign_in, actor_label: "one-factor@example.com"})
+
+      {:ok, lv, _html} = admin_conn(conn, org) |> live(~p"/editor/security-log")
+
+      row = lv |> element("#security-event-#{event.id}") |> render()
+      assert row =~ "one-factor@example.com"
+      refute row =~ "Authenticator app"
+      refute row =~ "Recovery code"
+      refute row =~ "Passkey"
+    end
+  end
+
   describe "retention" do
     test "shows the window and saves a new one", %{conn: conn, org: org} do
       {:ok, lv, html} = admin_conn(conn, org) |> live(~p"/editor/security-log")

@@ -259,9 +259,9 @@ defmodule KilnCMSWeb.TwoFactorPasskeyTest do
       assert get_session(done, :passkey_step_up_nonce) == nil
 
       # One sign-in, by the first factor's method, and the session says a
-      # second factor was verified.
+      # second factor was verified. The second factor was a passkey (#2826).
       assert [event] = sign_in_events(user)
-      assert event.metadata == %{"method" => "magic_link"}
+      assert event.metadata == %{"method" => "magic_link", "second_factor" => "passkey"}
 
       assert %{method: "magic_link", second_factor_at: %DateTime{}} =
                SignInMarker.read(get_session(done))
@@ -336,6 +336,8 @@ defmodule KilnCMSWeb.TwoFactorPasskeyTest do
 
       assert [event] = failed_events(user)
       assert event.metadata["method"] == "second_factor"
+      # A refused step-up is labeled by its channel (#2826).
+      assert event.metadata["second_factor"] == "passkey"
     end
 
     test "a challenge minted for one pending account does not complete another's", %{

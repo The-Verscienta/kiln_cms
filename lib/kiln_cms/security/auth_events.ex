@@ -68,15 +68,36 @@ defmodule KilnCMS.Security.AuthEvents do
   def method({strategy, _phase}) when is_atom(strategy), do: Atom.to_string(strategy)
   def method(_other), do: "other"
 
-  @doc "A sign-in completed (every factor). `source` is the conn it completed on."
+  @doc """
+  A sign-in completed (every factor). `source` is the conn it completed on.
+
+  When the verified record carries a `:second_factor_method` (stamped by
+  `KilnCMS.Accounts.SecondFactor.mark/2` — `:totp`, `:passkey` or `:recovery`),
+  the exact factor is recorded under the `second_factor` metadata key (#2826).
+  A one-factor sign-in has no such metadata, so the key is absent. Labeling is a
+  property of this function, so all three second-factor doors get it with no
+  call-site change.
+  """
   @spec signed_in(Plug.Conn.t(), Accounts.User.t(), String.t()) :: :ok
   def signed_in(%Plug.Conn{} = conn, user, method) do
     safe(:sign_in, fn ->
       Recorder.record_after_commit(
         :sign_in,
-        [user: user, metadata: %{"method" => method}] ++ opts(context(conn))
+        [user: user, metadata: sign_in_metadata(user, method)] ++ opts(context(conn))
       )
     end)
+  end
+
+  defp sign_in_metadata(user, method) do
+    base = %{"method" => method}
+
+    case Ash.Resource.get_metadata(user, :second_factor_method) do
+      factor when factor in [:totp, :passkey, :recovery] ->
+        Map.put(base, "second_factor", to_string(factor))
+
+      _none ->
+        base
+    end
   end
 
   @doc """
@@ -183,16 +204,26 @@ defmodule KilnCMS.Security.AuthEvents do
 
   @doc """
   A refused second factor for `user` (a TOTP or recovery code that did not
-  verify). The account is known here, a signed pending token named it.
+  verify, or a passkey step-up that did not). The account is known here, a
+  signed pending token named it.
+
+  `factor` names the channel the refusal came through (#2826): `:totp` for the
+  code form (recovery codes share that field, so a failed recovery attempt is
+  recorded as `"totp"`) or `:passkey` for the step-up. Recorded under the
+  `second_factor` metadata key.
   """
-  @spec second_factor_failed(map(), Accounts.User.t()) :: :ok
-  def second_factor_failed(context, user) do
+  @spec second_factor_failed(map(), Accounts.User.t(), :totp | :passkey) :: :ok
+  def second_factor_failed(context, user, factor) do
     safe(:sign_in_failed, fn ->
       Recorder.record_sampled(
         :sign_in_failed,
         [
           user: fn -> member_of(user, context[Recorder.tenant_key()]) end,
-          metadata: %{"method" => "second_factor", "reason" => "invalid_code"}
+          metadata: %{
+            "method" => "second_factor",
+            "reason" => "invalid_code",
+            "second_factor" => to_string(factor)
+          }
         ] ++ opts(context)
       )
     end)

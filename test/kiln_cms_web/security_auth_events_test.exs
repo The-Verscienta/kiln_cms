@@ -127,7 +127,8 @@ defmodule KilnCMSWeb.SecurityAuthEventsTest do
       assert json_response(second, 201)["token"]
       assert [event] = events(:sign_in, ip)
       assert event.actor_id == user.id
-      assert event.metadata == %{"method" => "password"}
+      # The second factor passed was the authenticator app (#2826).
+      assert event.metadata == %{"method" => "password", "second_factor" => "totp"}
     end
 
     test "a wrong password is not a sign-in", %{conn: conn} do
@@ -189,7 +190,8 @@ defmodule KilnCMSWeb.SecurityAuthEventsTest do
       assert redirected_to(conn)
       assert [event] = events(:sign_in, ip_of(conn))
       assert event.actor_id == user.id
-      assert event.metadata == %{"method" => "magic_link"}
+      # First factor magic_link, second factor the authenticator app (#2826).
+      assert event.metadata == %{"method" => "magic_link", "second_factor" => "totp"}
       assert get_session(conn, :sign_in_method) == nil
     end
 
@@ -402,7 +404,7 @@ defmodule KilnCMSWeb.SecurityAuthEventsTest do
       user = seed_user() |> member_of_org!(site_b)
       ip = unique_ip()
 
-      AuthEvents.second_factor_failed(ctx(ip), user)
+      AuthEvents.second_factor_failed(ctx(ip), user, :totp)
 
       assert [event] = events(:sign_in_failed, ip)
       assert event.actor_id == nil
@@ -449,7 +451,7 @@ defmodule KilnCMSWeb.SecurityAuthEventsTest do
   end
 
   describe "second factor" do
-    test "a refused code is a failed sign-in against the account" do
+    test "a refused code is a failed sign-in against the account, labeled totp" do
       {user, _secret} = TwoFactorFixtures.enabled_user(role: :editor)
       ip = unique_ip()
 
@@ -457,7 +459,33 @@ defmodule KilnCMSWeb.SecurityAuthEventsTest do
 
       assert [event] = events(:sign_in_failed, ip)
       assert event.actor_id == user.id
-      assert event.metadata == %{"method" => "second_factor", "reason" => "invalid_code"}
+      # The code form is the TOTP channel, even for a fumbled recovery code.
+      assert event.metadata == %{
+               "method" => "second_factor",
+               "reason" => "invalid_code",
+               "second_factor" => "totp"
+             }
+    end
+
+    test "a refused passkey step-up is a failed sign-in labeled passkey (#2826)" do
+      {user, _secret} = TwoFactorFixtures.enabled_user(role: :editor)
+      {:ok, _} = enroll(user, "ev-passkey-#{uniq()}")
+      ip = unique_ip()
+
+      # An empty payload cannot verify; the channel is still a passkey.
+      assert :invalid =
+               SecondFactor.check_passkey(user, {struct(Wax.Challenge, %{}), %{}},
+                 context: ctx(ip)
+               )
+
+      assert [event] = events(:sign_in_failed, ip)
+      assert event.actor_id == user.id
+
+      assert event.metadata == %{
+               "method" => "second_factor",
+               "reason" => "invalid_code",
+               "second_factor" => "passkey"
+             }
     end
 
     test "a correct code records no failure" do
@@ -499,6 +527,44 @@ defmodule KilnCMSWeb.SecurityAuthEventsTest do
 
       assert {:ok, _} = SecondFactor.check(user, code)
       assert events_for(user) == []
+    end
+  end
+
+  describe "signed_in second-factor label (#2826)" do
+    test "a TOTP sign-in records second_factor totp" do
+      {user, secret} = TwoFactorFixtures.enabled_user(role: :editor)
+      ip = unique_ip()
+      {:ok, verified} = SecondFactor.check(user, TwoFactorFixtures.current_code(secret))
+
+      assert :ok = AuthEvents.signed_in(org_request_conn(ip), verified, "password")
+
+      assert [event] = events(:sign_in, ip)
+      assert event.actor_id == user.id
+      assert event.metadata == %{"method" => "password", "second_factor" => "totp"}
+    end
+
+    test "a recovery-code sign-in records second_factor recovery" do
+      {user, _secret} = TwoFactorFixtures.enabled_user(role: :editor)
+      {user, [code | _]} = TwoFactorFixtures.with_recovery_codes(user)
+      ip = unique_ip()
+      {:ok, verified} = SecondFactor.check(user, code)
+
+      assert :ok = AuthEvents.signed_in(org_request_conn(ip), verified, "password")
+
+      assert [event] = events(:sign_in, ip)
+      assert event.actor_id == user.id
+      assert event.metadata == %{"method" => "password", "second_factor" => "recovery"}
+    end
+
+    test "a one-factor sign-in records no second_factor key" do
+      user = seed_user()
+      ip = unique_ip()
+
+      assert :ok = AuthEvents.signed_in(org_request_conn(ip), user, "password")
+
+      assert [event] = events(:sign_in, ip)
+      assert event.metadata == %{"method" => "password"}
+      refute Map.has_key?(event.metadata, "second_factor")
     end
   end
 
