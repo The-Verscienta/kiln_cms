@@ -160,7 +160,6 @@ defmodule KilnCMS.Security.ScannerGuard do
   @claim_bucket "scanner_404_claim"
 
   @note "Automatic: scanner 404s"
-  @note_prefix "Automatic:"
 
   @recent_sign_in_hours 24
 
@@ -516,13 +515,12 @@ defmodule KilnCMS.Security.ScannerGuard do
 
   defp at_cap?(ctx) do
     now = DateTime.utc_now()
-    prefix = @note_prefix
     cap = max_auto_rules()
 
     query =
       CMS.IpBlockRule
       |> Ash.Query.filter(
-        not is_nil(expires_at) and expires_at > ^now and string_starts_with(note, ^prefix)
+        not is_nil(expires_at) and expires_at > ^now and source == ^:scanner_guard
       )
       |> Ash.Query.select([:id])
       |> Ash.Query.limit(cap)
