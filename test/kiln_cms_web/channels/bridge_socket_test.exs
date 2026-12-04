@@ -35,6 +35,22 @@ defmodule KilnCMSWeb.BridgeSocketTest do
     Ash.Resource.get_metadata(k, :plaintext_api_key)
   end
 
+  # The minted `%ApiKey{}` record alongside its one-time plaintext: the record
+  # is what a test writes to directly (`Ash.Seed.update!`) to expire or revoke
+  # the key without running an action, and the plaintext is what connects.
+  defp api_key_for(owner) do
+    k =
+      Accounts.mint_api_key!(
+        owner.id,
+        "bs",
+        DateTime.add(DateTime.utc_now(), 30, :day),
+        %{access: :read},
+        actor: user(:admin)
+      )
+
+    {k, Ash.Resource.get_metadata(k, :plaintext_api_key)}
+  end
+
   defp draft(admin) do
     KilnCMS.CMS.create_post!(
       %{title: "Draft", slug: "bs-#{System.unique_integer([:positive])}"},
@@ -438,6 +454,75 @@ defmodule KilnCMSWeb.BridgeSocketTest do
 
       assert_receive :reauthorize, 1_000
       assert {:stop, :normal, _state} = BridgeSocket.handle_info(:reauthorize, state)
+    end
+
+    test "a stream stops when its own API key EXPIRES mid-socket, with nothing evicting (#3521)" do
+      # Expiry fires no action and so no `SessionEviction` — nothing broadcasts.
+      # `Ash.Seed.update!` writes `expires_at` straight to the row, exactly as a
+      # key that simply ran out its clock would. The owner is unchanged and could
+      # still read the draft, so only re-verifying the KEY (not just the user)
+      # catches this: it is the headline of #3521.
+      admin = user(:admin)
+      post = draft(admin)
+      {record, plaintext} = api_key_for(admin)
+
+      assert {:ok, state} =
+               BridgeSocket.connect(%{
+                 params: %{"type" => "post", "id" => post.id, "api_key" => plaintext}
+               })
+
+      assert {:ok, state} = BridgeSocket.init(state)
+
+      Ash.Seed.update!(record, %{expires_at: DateTime.add(DateTime.utc_now(), -1, :minute)})
+
+      assert_receive :reauthorize, 1_000
+      assert {:stop, :normal, _state} = BridgeSocket.handle_info(:reauthorize, state)
+    end
+
+    test "a stream stops when its own API key is revoked by a path that broadcasts nothing (#3521)" do
+      # A `revoked_at` written straight to the row bypasses the `:revoke` action,
+      # so `Changes.EvictSessions` never fires and no "disconnect" reaches this
+      # process — the subscription from `init/1` would hear it if one did. The
+      # periodic re-check is the only thing that closes the stream.
+      admin = user(:admin)
+      post = draft(admin)
+      {record, plaintext} = api_key_for(admin)
+
+      assert {:ok, state} =
+               BridgeSocket.connect(%{
+                 params: %{"type" => "post", "id" => post.id, "api_key" => plaintext}
+               })
+
+      assert {:ok, state} = BridgeSocket.init(state)
+
+      Ash.Seed.update!(record, %{revoked_at: DateTime.utc_now()})
+
+      assert_receive :reauthorize, 1_000
+      assert {:stop, :normal, _state} = BridgeSocket.handle_info(:reauthorize, state)
+
+      # Nothing evicted: no broadcast was the whole point of using a direct write.
+      refute_received %Phoenix.Socket.Broadcast{event: "disconnect"}
+    end
+
+    test "a still-valid API key whose :valid needs the owner loaded is NOT closed (#3521)" do
+      # The re-check re-reads the key and requires `:valid` — a calculation that
+      # reads `user.anonymized_at`. If `Accounts.get_api_key(load: [:valid])` did
+      # not auto-load that relationship a genuinely valid key would be wrongly
+      # refused and the stream wrongly closed. This proves it does: an unchanged,
+      # unexpired, unrevoked key on a non-erased owner survives the tick.
+      admin = user(:admin)
+      post = draft(admin)
+      {_record, plaintext} = api_key_for(admin)
+
+      assert {:ok, state} =
+               BridgeSocket.connect(%{
+                 params: %{"type" => "post", "id" => post.id, "api_key" => plaintext}
+               })
+
+      assert {:ok, state} = BridgeSocket.init(state)
+
+      assert_receive :reauthorize, 1_000
+      assert {:ok, _state} = BridgeSocket.handle_info(:reauthorize, state)
     end
   end
 

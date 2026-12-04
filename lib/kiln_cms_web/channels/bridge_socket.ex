@@ -65,15 +65,31 @@ defmodule KilnCMSWeb.BridgeSocket do
   entirely outside eviction's reach: a document that stops being public keeps
   streaming to whoever was already watching.
 
-  The plaintext API key is deliberately **not** kept in the socket state to be
-  re-verified. Revocation is the one grant change on this surface that *is*
-  wired to eviction (`KilnCMS.Accounts.ApiKey`'s `:revoke`), so re-checking it
-  here buys little — and a crash report prints a transport's state, which would
-  put a live credential in the logs. The credential *metadata* is carried across
-  the reload instead, so the key's own scope (`using_api_key?` and the `ApiKey`
-  record that `Checks.ApiKeyWithoutWriteAccess` reads) means the same thing on
-  the re-check as it did at connect, rather than the reloaded struct quietly
-  presenting as a session actor.
+  The plaintext API key is deliberately **not** kept in the socket state: a
+  crash report prints a transport's state, which would put a live credential in
+  the logs. The credential *metadata* is carried across the reload instead, so
+  the key's own scope (`using_api_key?` and the connect-time `ApiKey` record
+  that `Checks.ApiKeyWithoutWriteAccess` reads) means the same thing on the
+  re-check as it did at connect, rather than the reloaded struct quietly
+  presenting as a session actor — and the record's `id` is what the re-check
+  re-reads the key by, never plaintext.
+
+  That re-read is why the key, not just its owner, is re-verified on every tick.
+  Revoking a key *is* wired to eviction — `KilnCMS.Accounts.ApiKey`'s `:revoke`
+  broadcasts `"disconnect"` after commit, and `:rotate` runs its own eviction
+  after its commit — so a key dropped through either action normally has its
+  sockets closed the moment it happens. What those paths miss, and the re-check
+  now closes within one interval, is a key that goes invalid with **no**
+  broadcast behind it: plain **expiry**, which runs no action and so fires no
+  eviction at all; a `revoked_at` written straight to the row by a seed, a
+  migration or a bare `Ash.update` that runs no action; and an eviction
+  broadcast lost crossing nodes. On each tick the key is re-read fresh by id and
+  run through the same `:valid` calculation `User.valid_api_keys` filters
+  sign-in on (revoked, expired, owner erased, or scoped beyond this release),
+  and the connection closes the moment it stops being valid — the bridge
+  counterpart of the `/ws/gql` row re-read (#3463). `reload_actor/1` carrying
+  the stale connect-time struct forward is exactly why re-reading the row is
+  necessary rather than reading `expires_at`/`revoked_at` off what we hold.
 
   A **preview-token** connection has no actor to reload and no grant eviction
   could revoke, so its re-check is the token itself: it is verified again on
@@ -93,6 +109,7 @@ defmodule KilnCMSWeb.BridgeSocket do
   require Logger
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.ApiKey
   alias KilnCMS.Accounts.SessionEviction
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.PreviewGrant
@@ -392,6 +409,7 @@ defmodule KilnCMSWeb.BridgeSocket do
 
   defp reauthorize(state) do
     with {:ok, actor} <- SocketReauth.reload_actor(state.actor),
+         :ok <- verify_api_key(actor),
          ct when not is_nil(ct) <- ContentTypes.get(state.type, state.org),
          :ok <- authorize_read(ct, state.id, actor, state.org) do
       {:ok,
@@ -400,4 +418,33 @@ defmodule KilnCMSWeb.BridgeSocket do
       _refused -> :error
     end
   end
+
+  # Re-verify the API key that opened the socket, if it was opened with one.
+  # `reload_actor/1` reloads the owning USER but carries the connect-time
+  # `%ApiKey{}` struct forward unchanged, so its `expires_at`/`revoked_at` are
+  # as stale as the moment of connect: a key that lapses or is revoked mid-stream
+  # would otherwise keep streaming drafts until the client reconnects. The bridge
+  # counterpart of the `/ws/gql` row re-read (#3463).
+  #
+  # Only the key's *id* is read from the carried metadata (never plaintext); the
+  # row is re-read fresh and run through the same `:valid` calculation
+  # `User.valid_api_keys` filters sign-in on — revoked, expired, owner erased, or
+  # scoped beyond this release. A gone, invalid or unknown key is `:error`, which
+  # closes the connection within one `SocketReauth.interval_ms/0`.
+  #
+  # A non-key actor (anonymous `nil`, or a session actor that never presented a
+  # key) has nothing to re-verify here — the document read in `reauthorize/1`
+  # still governs it — so the catch-all returns `:ok`.
+  defp verify_api_key(%{__metadata__: %{using_api_key?: true, api_key: %ApiKey{id: id}}}) do
+    # load: [:valid] — the `:valid` calc reads `user.anonymized_at`, which Ash
+    # auto-loads as the calculation's own dependency; authorize?: false is the
+    # same system re-read `reload_actor/1` does of the user row, by an id that
+    # came from the verified connect, not the client.
+    case Accounts.get_api_key(id, authorize?: false, not_found_error?: false, load: [:valid]) do
+      {:ok, %ApiKey{valid: true}} -> :ok
+      _gone_or_invalid -> :error
+    end
+  end
+
+  defp verify_api_key(_non_key_actor), do: :ok
 end
