@@ -47,6 +47,9 @@ defmodule KilnCMS.Security.Cidr do
   @bits %{inet: 32, inet6: 128}
   # The network an address or range is shown as (`truncate/1`, `truncate_range/1`).
   @display_prefix %{inet: 24, inet6: 48}
+  # The network a sighting's cap groups a client by (`network_block/1`, #3504):
+  # wider than `@display_prefix`, so one spoofer's whole `/16` is one network.
+  @network_prefix %{inet: 16, inet6: 48}
 
   # ::ffff:0:0/96 as a network integer.
   @mapped_net 0xFFFF <<< 32
@@ -253,6 +256,48 @@ defmodule KilnCMS.Security.Cidr do
   end
 
   def truncate(_), do: nil
+
+  @doc """
+  The network a sighting's per-network cap groups `ip` into (#3504): its
+  `/16` for IPv4 (an IPv4-mapped address folded to IPv4 first) and its `/48`
+  for IPv6, as canonical text. `nil` for anything that is not an address, so
+  a caller can pass an event's stored `ip` (a string, or `nil`) straight in.
+
+  Wider than `truncate/1`'s `/24`: the cap is meant to bound how many
+  sightings one *network* can create, so a spoofer rotating through a whole
+  `/16` is one network here, not 256. Every public address `truncate/1`
+  turns into a network also yields one here (never `nil`), so the cap sees
+  every client the sighting store counts.
+
+      iex> KilnCMS.Security.Cidr.network_block("203.0.113.7")
+      "203.0.0.0/16"
+
+      iex> KilnCMS.Security.Cidr.network_block("2001:db8:1:2::7")
+      "2001:db8:1::/48"
+
+      iex> KilnCMS.Security.Cidr.network_block("::ffff:203.0.113.7")
+      "203.0.0.0/16"
+
+      iex> KilnCMS.Security.Cidr.network_block("not an ip")
+      nil
+  """
+  @spec network_block(ip() | String.t() | nil) :: String.t() | nil
+  def network_block(ip) when is_binary(ip) do
+    case parse_address(String.trim(ip)) do
+      {:ok, tuple} -> network_block(tuple)
+      _ -> nil
+    end
+  end
+
+  def network_block(ip) when is_tuple(ip) do
+    case :inet.is_ip_address(ip) and address_forms(ip) do
+      [{:inet, int} | _] -> format(mask({:inet, int, @network_prefix.inet}))
+      [{:inet6, int}] -> format(mask({:inet6, int, @network_prefix.inet6}))
+      _none -> nil
+    end
+  end
+
+  def network_block(_), do: nil
 
   @doc """
   A range as an alert shows it without naming one host (#2245): a rule

@@ -7,7 +7,7 @@ defmodule KilnCMS.Security.CrawlerSightingStore do
 
   ## One statement, and why it is raw SQL
 
-  `record/3` is a single upsert that records a sighting and reads it back:
+  `record/5` is a single upsert that records a sighting and reads it back:
 
       INSERT ... ON CONFLICT (key_hash, engine)
         DO UPDATE SET expires_at = <now + ttl>
@@ -24,15 +24,37 @@ defmodule KilnCMS.Security.CrawlerSightingStore do
       refresh (`CrawlerVerification`'s node-local cache absorbs the rest):
       one round trip, no changeset.
 
+  ## The per-network cap (#3504)
+
+  One network (an IPv4 `/16` or an IPv6 `/48`,
+  `KilnCMS.Security.Cidr.network_block/1`) can hold at most `cap` **live**
+  rows per engine. Its `network_hash` reaches the table the same way the
+  client key does — `KilnCMS.Keys.ClientDigest.digest/1` of the network's
+  CIDR string, never the network in the clear. A new client in a network
+  already at its cap does not get a fresh `first_seen_at`: it inherits the
+  **earliest live** `first_seen_at` of that network and engine, so the
+  network is counted once *it* (not each address) is past grace, and a
+  spoofer who fills a `/16` cannot make every further address restart the
+  grace clock. The count and the earliest are read-only subqueries inside
+  the one `INSERT` — no second statement and no second write.
+
+  The cap is **best-effort**, not exact. The count is read under `READ
+  COMMITTED`, so a burst of inserts into one network that race each other
+  can each see the same pre-burst count and all take the fresh-`first_seen`
+  branch: a simultaneous burst can admit up to about one extra fresh row per
+  in-flight connection before the network settles at its cap. This errs
+  open (toward *not* over-counting a network), in keeping with everything
+  else here, and never under-counts a genuine spoofer past grace.
+
   ## Never inside a transaction
 
   A sighting recorded inside a transaction would vanish with its rollback, so
-  `record/3` answers `{:unavailable, :in_transaction}` there rather than
+  `record/5` answers `{:unavailable, :in_transaction}` there rather than
   write. The caller treats that like any other unavailable store.
 
   ## When the database cannot answer
 
-  `record/3` answers `{:unavailable, reason}`, and never raises, for no
+  `record/5` answers `{:unavailable, reason}`, and never raises, for no
   connection, no sandbox owner (tests), a timeout or Postgres refusing the
   statement (the table missing during a rolling deploy among them). What
   that means for the guard is the caller's policy, and so are the error log
@@ -62,11 +84,32 @@ defmodule KilnCMS.Security.CrawlerSightingStore do
   @prune_batch 10_000
   @prune_max_batches 100
 
+  # The default cap `record/4` applies, mirroring the `:listing_network_cap`
+  # default in `KilnCMS.CrawlerVerification`; the request path passes it
+  # through `record/5` explicitly.
+  @default_network_cap 256
+
+  # $1 key_hash, $2 engine, $3 ttl_ms, $4 network_hash, $5 cap.
+  #
+  # The inserted `first_seen_at` is the database clock now, UNLESS this
+  # network already holds `cap` or more LIVE rows for this engine, in which
+  # case the new row inherits the network's earliest live `first_seen_at`
+  # (or now, if somehow none is live) so it is counted on the network's
+  # clock, not its own. The count and the min are read-only subqueries: one
+  # statement, one write. On conflict a live row keeps its own
+  # `first_seen_at`; a lapsed one re-enters and inherits the computed value.
   @record_sql """
-  INSERT INTO crawler_sightings AS s (key_hash, engine, first_seen_at, expires_at)
-  SELECT $1::bytea, $2::text, n.at, n.at + $3::bigint * interval '1 millisecond'
+  INSERT INTO crawler_sightings AS s (key_hash, network_hash, engine, first_seen_at, expires_at)
+  SELECT $1::bytea, $4::bytea, $2::text,
+    CASE WHEN (SELECT count(*) FROM crawler_sightings c
+               WHERE c.network_hash = $4 AND c.engine = $2 AND c.expires_at > n.at) >= $5::int
+         THEN COALESCE((SELECT min(c.first_seen_at) FROM crawler_sightings c
+                        WHERE c.network_hash = $4 AND c.engine = $2 AND c.expires_at > n.at), n.at)
+         ELSE n.at END,
+    n.at + $3::bigint * interval '1 millisecond'
   FROM (SELECT clock_timestamp() AT TIME ZONE 'UTC' AS at) AS n
   ON CONFLICT (key_hash, engine) DO UPDATE SET
+    network_hash = EXCLUDED.network_hash,
     first_seen_at = CASE WHEN s.expires_at < EXCLUDED.first_seen_at
                          THEN EXCLUDED.first_seen_at ELSE s.first_seen_at END,
     expires_at = EXCLUDED.expires_at
@@ -74,28 +117,52 @@ defmodule KilnCMS.Security.CrawlerSightingStore do
   """
 
   @doc """
-  Records that `engine`'s claim from client `key` was seen now, unless a live
+  Records that `engine`'s claim from client `key` (in network `network_key`,
+  an IPv4 `/16` or IPv6 `/48` string, or `nil`) was seen now, unless a live
   sighting exists, and answers the first sighting as `{:ok, unix_ms}` (wall
   clock, milliseconds). Moves the sighting's expiry to `ttl_ms` from now
   either way.
 
+  `cap` bounds how many live rows one network may create per engine
+  (`record/4` applies `#{@default_network_cap}`): a client in a network
+  already at its cap inherits the network's earliest live `first_seen_at`
+  rather than starting a fresh grace clock. See the moduledoc; the cap is
+  best-effort under concurrency. A `nil` `network_key` is counted against no
+  network (it matches no other row), so it always gets a fresh sighting.
+
   `{:unavailable, reason}` when the database cannot answer or inside a
   transaction; never raises.
   """
-  @spec record(String.t(), atom(), pos_integer()) :: {:ok, integer()} | {:unavailable, term()}
-  def record(key, engine, ttl_ms)
-      when is_binary(key) and is_atom(engine) and is_integer(ttl_ms) and ttl_ms > 0 do
+  @spec record(String.t(), String.t() | nil, atom(), pos_integer(), pos_integer()) ::
+          {:ok, integer()} | {:unavailable, term()}
+  def record(key, network_key, engine, ttl_ms, cap \\ @default_network_cap)
+      when is_binary(key) and (is_binary(network_key) or is_nil(network_key)) and is_atom(engine) and
+             is_integer(ttl_ms) and ttl_ms > 0 and is_integer(cap) and cap > 0 do
     if Repo.in_transaction?(),
       do: {:unavailable, :in_transaction},
-      else: shared_record(key_hash(key), Atom.to_string(engine), ttl_ms)
+      else:
+        shared_record(
+          key_hash(key),
+          network_hash(network_key),
+          Atom.to_string(engine),
+          ttl_ms,
+          cap
+        )
   end
 
-  defp shared_record(hash, engine, ttl_ms) do
-    case shared(fn -> Repo.query!(@record_sql, [hash, engine, ttl_ms], timeout: @timeout) end) do
+  defp shared_record(hash, network_hash, engine, ttl_ms, cap) do
+    case shared(fn ->
+           Repo.query!(@record_sql, [hash, engine, ttl_ms, network_hash, cap], timeout: @timeout)
+         end) do
       {:ok, %{rows: [[first_seen_ms]]}} -> {:ok, first_seen_ms}
       {:unavailable, _reason} = unavailable -> unavailable
     end
   end
+
+  # A network key is stored as the same HMAC as a client key; `nil` stays
+  # `nil` (no network, counted against nothing).
+  defp network_hash(nil), do: nil
+  defp network_hash(network_key) when is_binary(network_key), do: key_hash(network_key)
 
   @doc """
   Deletes every sighting past its `expires_at`. Returns how many went.
@@ -122,21 +189,23 @@ defmodule KilnCMS.Security.CrawlerSightingStore do
   end
 
   @doc false
-  # Test seam: date `engine`'s sighting of `key` at `first_seen_ms` (wall
-  # clock), lapsing `ttl_ms` from now (a negative one: already lapsed),
-  # replacing any sighting there is.
-  @spec put(String.t(), atom(), integer(), integer()) :: :ok
-  def put(key, engine, first_seen_ms, ttl_ms) do
+  # Test seam: date `engine`'s sighting of `key` (in network `network_key`,
+  # or `nil`) at `first_seen_ms` (wall clock), lapsing `ttl_ms` from now (a
+  # negative one: already lapsed), replacing any sighting there is. Setting
+  # `network_hash` lets a test age a network's earliest live row (#3504).
+  @spec put(String.t(), String.t() | nil, atom(), integer(), integer()) :: :ok
+  def put(key, network_key, engine, first_seen_ms, ttl_ms) do
     Repo.query!(
       """
-      INSERT INTO crawler_sightings AS s (key_hash, engine, first_seen_at, expires_at)
-      VALUES ($1::bytea, $2::text,
+      INSERT INTO crawler_sightings AS s (key_hash, network_hash, engine, first_seen_at, expires_at)
+      VALUES ($1::bytea, $5::bytea, $2::text,
               'epoch'::timestamp + $3::bigint * interval '1 millisecond',
               (clock_timestamp() AT TIME ZONE 'UTC') + $4::bigint * interval '1 millisecond')
       ON CONFLICT (key_hash, engine) DO UPDATE SET
+        network_hash = EXCLUDED.network_hash,
         first_seen_at = EXCLUDED.first_seen_at, expires_at = EXCLUDED.expires_at
       """,
-      [key_hash(key), Atom.to_string(engine), first_seen_ms, ttl_ms]
+      [key_hash(key), Atom.to_string(engine), first_seen_ms, ttl_ms, network_hash(network_key)]
     )
 
     :ok

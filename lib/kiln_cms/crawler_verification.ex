@@ -162,6 +162,20 @@ defmodule KilnCMS.CrawlerVerification do
   Each question moves the row's expiry to `:listing_ttl_ms` (48 h) on; a
   client idle longer starts again, as does one the prune has removed.
 
+  One network cannot create first sightings without bound (#3504). The
+  upsert caps the live rows per network — an IPv4 `/16` or an IPv6 `/48`
+  (`KilnCMS.Security.Cidr.network_block/1`) — per engine at
+  `:listing_network_cap` (256): a client in a network already at its cap
+  inherits that network's earliest live sighting instead of starting a fresh
+  grace clock. So a spoofer who fills a `/16` cannot make every further
+  address of it restart the grace, and the network is still counted once its
+  earliest sighting is past grace. The cap is best-effort under concurrency
+  and errs toward not over-counting a network; see
+  `KilnCMS.Security.CrawlerSightingStore`. The cost: a genuine crawler
+  address a list does not name yet, inside a network a spoofer has filled, is
+  counted on the network's clock rather than its own — one of the residuals
+  ADR 0095 records.
+
   Each node keeps a read-through copy in a cache of its own
   (`:max_listing_entries`, 100,000 clients, least-recently-written first),
   so a busy client costs one database statement per `:listing_refresh_ms`
@@ -235,6 +249,9 @@ defmodule KilnCMS.CrawlerVerification do
       sighting's expiry on
     * `:listing_retry_ms` (30 s): how long a node waits before asking the
       database about a client again after it could not answer
+    * `:listing_network_cap` (256): the most live sightings one network (an
+      IPv4 `/16`, an IPv6 `/48`) may create per engine; a client past it
+      inherits the network's earliest live sighting (#3504)
     * `:max_entries` (50,000), `:max_verified_entries` (10,000),
       `:max_network_marks` (10,000), `:max_listing_entries` (100,000),
       `:max_concurrency` (16): read once, by
@@ -319,7 +336,8 @@ defmodule KilnCMS.CrawlerVerification do
     listing_grace_ms: :timer.hours(24),
     listing_ttl_ms: :timer.hours(48),
     listing_refresh_ms: :timer.minutes(5),
-    listing_retry_ms: :timer.seconds(30)
+    listing_retry_ms: :timer.seconds(30),
+    listing_network_cap: 256
   ]
 
   # Error reasons named in telemetry; anything else is `:other`, so a metric
@@ -482,7 +500,14 @@ defmodule KilnCMS.CrawlerVerification do
         :ok
 
       key ->
-        CrawlerSightingStore.put(store_key(key), engine, at_ms, config[:listing_ttl_ms])
+        CrawlerSightingStore.put(
+          store_key(key),
+          network_store_key(normalize_ip(ip)),
+          engine,
+          at_ms,
+          config[:listing_ttl_ms]
+        )
+
         Cachex.del(listing_cache(config), {engine, key})
     end
 
@@ -648,7 +673,7 @@ defmodule KilnCMS.CrawlerVerification do
 
   Never waits on DNS. A cache hit is one cache read; a miss, or a copy older
   than `:listing_refresh_ms`, adds one database statement
-  (`KilnCMS.Security.CrawlerSightingStore.record/3`) and a cache write. When
+  (`KilnCMS.Security.CrawlerSightingStore.record/5`) and a cache write. When
   the database cannot answer, the cached copy decides if there is one, else
   `false`, and the database is not asked about the client again for
   `:listing_retry_ms`. `false` with verification off, for anything that is
@@ -670,7 +695,7 @@ defmodule KilnCMS.CrawlerVerification do
     with true <- config[:enabled] == true,
          key when not is_nil(key) <- listing_key(ip),
          :out <- Ranges.lookup(engine, ip, ranges),
-         {:ok, first_seen} <- sighting(engine, key, now, config),
+         {:ok, first_seen} <- sighting(engine, key, ip, now, config),
          age when is_integer(age) <- Ranges.age_ms(engine, now: now) do
       system_now = Keyword.get(config, :system_now, System.system_time(:millisecond))
       system_now - age >= first_seen + config[:listing_grace_ms]
@@ -690,20 +715,26 @@ defmodule KilnCMS.CrawlerVerification do
   # 404 of every listed claim through one process: two misses racing each
   # other both ask the database, whose upsert gives both the same answer. A
   # cache that cannot answer is no sighting at all.
-  defp sighting(engine, key, now, config) do
+  defp sighting(engine, key, ip, now, config) do
     cache = listing_cache(config)
     cache_key = {engine, key}
 
     case Cachex.get(cache, cache_key) do
       {:ok, {:unknown, retry_at}} when now < retry_at -> :error
       {:ok, {first_seen, refresh_at}} when now < refresh_at -> {:ok, first_seen}
-      {:ok, cached} -> refresh_sighting(cache, cache_key, cached, now, config)
+      {:ok, cached} -> refresh_sighting(cache, cache_key, ip, cached, now, config)
       {:error, _reason} -> :error
     end
   end
 
-  defp refresh_sighting(cache, {engine, key} = cache_key, cached, now, config) do
-    case CrawlerSightingStore.record(store_key(key), engine, config[:listing_ttl_ms]) do
+  defp refresh_sighting(cache, {engine, key} = cache_key, ip, cached, now, config) do
+    case CrawlerSightingStore.record(
+           store_key(key),
+           network_store_key(ip),
+           engine,
+           config[:listing_ttl_ms],
+           config[:listing_network_cap]
+         ) do
       {:ok, first_seen} ->
         Cachex.put(cache, cache_key, {first_seen, now + config[:listing_refresh_ms]},
           expire: config[:listing_ttl_ms]
@@ -780,6 +811,19 @@ defmodule KilnCMS.CrawlerVerification do
 
   defp store_key({:inet6, a, b, c, d}),
     do: "inet6:#{:inet.ntoa({a, b, c, d, 0, 0, 0, 0})}/64"
+
+  # The string `CrawlerSightingStore` hashes for a client's network (#3504):
+  # the client's `/16` (IPv4) or `/48` (IPv6) in CIDR form, taken from the
+  # original address (not the already-truncated `listing_key/1`), prefixed
+  # like `store_key/1`. The per-network cap groups by this. `nil` for
+  # anything that is not an address, which counts against no network. Never
+  # stored as is.
+  defp network_store_key(ip) do
+    case Cidr.network_block(ip) do
+      nil -> nil
+      block -> "#{if tuple_size(ip) == 4, do: "inet", else: "inet6"}:#{block}"
+    end
+  end
 
   # ---- check/3 --------------------------------------------------------------
 
