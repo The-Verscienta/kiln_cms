@@ -68,11 +68,17 @@ else.
 - **Docs: after a restore because of a break-in, or after removing someone's access, keep the site closed for 24 hours if any node ran v1.13.x or earlier.**
   Collaborative-editing tokens those releases created aren't tied to a session and are accepted for up to 24 hours (#2490); ending sessions or changing `TOKEN_SIGNING_SECRET` doesn't stop them. A routine restore needs no wait.
   ([#3569](https://github.com/The-Verscienta/kiln_cms/pull/3569) · [long form](docs/changelog/unreleased.md#restore-reopen-wait))
+- **The security log now records a `socket_session_ended` event ("Signed-out socket closed") when the periodic re-check closes a `/ws/gql` subscription socket because its bearer sign-in ended — revoked, deleted or expired.**
+  Sampled and jti-less: target type `session`, no target id, `surface: "gql"`. The "session activity could not be read" warning is now capped to one line per node per database outage. No migration.
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#socket-session-ended-event))
 
 ### Fixed
 
 - **Scanner guard: an automatic IP-block rule is now told apart by its actor-set `source`, not the "Automatic:" note, so an admin rule merely noted "Automatic:" no longer counts toward the guard's rule cap or shows as automatic on `/editor/ip-blocks`.** The console marks scanner-guard rules with an **Automatic** badge and states their refusals are logged but raise no security alert, and `kiln_cms.ip_block.refused.count` is now tagged by the matched rule's `source`.
   ([#3570](https://github.com/The-Verscienta/kiln_cms/pull/3570) · [long form](docs/changelog/unreleased.md#scanner-guard-automatic-by-source))
+- **A visual-editing bridge (`/ws/bridge`) connection opened with an API key now stops streaming drafts within one re-check interval when the key expires or is revoked by a path that broadcasts nothing; the re-check re-verifies the key by id each interval instead of trusting the connect-time record.**
+  Revoking or rotating a key through its normal action still closes its sockets at once. Resolves the [#3521](https://github.com/The-Verscienta/kiln_cms/issues/3521) known issue from 1.14.0. No migration.
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#bridge-socket-reverify-api-key))
 
 ### Security
 
@@ -230,7 +236,7 @@ What's new, with examples and migration steps: [docs/whats-new/v1.14.md](docs/wh
   ([#3550](https://github.com/The-Verscienta/kiln_cms/issues/3550))
 
 - **A visual-editing bridge connection keeps streaming draft updates after the API key that opened it expires.** Affects `/ws/bridge` connections opened with an expiring editor key; revoking a key closes them, and any new connection is refused. Revoke a key instead of letting it expire if open connections must stop at once.
-  ([#3521](https://github.com/The-Verscienta/kiln_cms/issues/3521))
+  Fixed in [Unreleased]. ([#3521](https://github.com/The-Verscienta/kiln_cms/issues/3521))
 
 - **On a multi-node deployment, a document's API artifact, sync, feeds and newsletters can show its previous body for up to an hour after an edit.** Only nodes that served the document before the edit are affected; unpublished documents are never served. Run `mix kiln.refire_all` or restart the nodes if it matters sooner.
   ([#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433))
