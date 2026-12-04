@@ -29,13 +29,15 @@ defmodule KilnCMS.CountedReadTest do
     Backups.run_history(actor: actor, authorize_with: :error, page: [limit: 1, count: count?])
   end
 
-  # The upstream defect itself. When this starts failing, Ash accepts
-  # AshPostgres's `{:error, :no_rollback, _}` from `run_aggregate_query/3`,
-  # and `KilnCMS.CountedRead` can be retired.
-  test "canary: the count of a refused read still raises Ash.Error.Framework upstream" do
-    assert_raise Ash.Error.Framework, ~r/run_aggregate_query/, fn ->
-      history(Backups.system(), true)
-    end
+  # The upstream defect is fixed as of ash 3.39.1 (the bump that cleared
+  # GHSA-82c8-2w33-xggc / CVE-2026-126333): Ash now accepts AshPostgres's
+  # `{:error, :no_rollback, _}` from `run_aggregate_query/3`, so the count of a
+  # refused read returns the refusal as `{:error, %Ash.Error.Forbidden{}}`
+  # instead of raising `Ash.Error.Framework`. `KilnCMS.CountedRead` is now a
+  # redundant safety wrapper and can be retired (follow-up). This guards the
+  # fixed behavior.
+  test "the count of a refused read is Forbidden upstream, not a raise" do
+    assert {:error, %Ash.Error.Forbidden{}} = history(Backups.system(), true)
   end
 
   test "a refused count-paginated read is Forbidden, not a raise" do
@@ -53,11 +55,21 @@ defmodule KilnCMS.CountedReadTest do
              CountedRead.read(&history(platform_admin(), &1))
   end
 
-  # A refusal that only the counted rows reach: the uncounted read has no
-  # error to give, so the count's own error comes back, as an error.
+  # The module's fallback branch: a count that still fails with the pre-3.39
+  # `run_aggregate_query` Framework error (synthesized here, since ash 3.39.1 no
+  # longer produces it) while the uncounted read succeeds. The count has no
+  # answer, so its own error comes back, as an error rather than a raise.
   test "the count's error is returned when the uncounted read succeeds" do
+    count_error = %Ash.Error.Framework{
+      errors: [
+        %Ash.Error.Framework.InvalidReturnType{
+          message: "Invalid value returned from AshPostgres.DataLayer.run_aggregate_query/3"
+        }
+      ]
+    }
+
     read = fn
-      true -> history(Backups.system(), true)
+      true -> {:error, count_error}
       false -> {:ok, :uncounted_page}
     end
 
