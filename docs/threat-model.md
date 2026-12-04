@@ -1158,15 +1158,27 @@ see [bot-budgets.md](bot-budgets.md).
   (48 hours from the client's last miss, then the hourly prune). No action
   reads it, no API exposes it, and the staging scrub purges it. Rotating the
   secret restarts every sighting's grace once, toward exemption.
-- **Residual: the sighting table has no row cap.** One row per distinct
-  client outside the list and engine, kept 48 hours from its last miss. A
-  holder of an IPv4 `/16` could write 65,536 rows, and a `/48` holder the
-  same if a list ever carried the engine's IPv6 ranges. Each node's cached
-  copies are capped at 100,000 clients (`:max_listing_entries`); the table
-  is bounded only by the prune, which deletes up to a million lapsed rows an
-  hour in batches of 10,000. A cap per network is
-  [#3504](https://github.com/The-Verscienta/kiln_cms/issues/3504), waiting on
-  an owner decision.
+- **Residual: the sighting table is capped per network, not per row.** One
+  row per distinct client outside the list and engine, kept 48 hours from its
+  last miss, but the upsert caps the **live** rows one network — an IPv4
+  `/16` or an IPv6 `/48` — can create per engine at `:listing_network_cap`
+  (256, #3504): a client in a network already at its cap inherits the
+  network's earliest live sighting rather than a fresh grace clock, so a
+  holder of an IPv4 `/16` no longer writes 65,536 rows that each restart the
+  grace. The cap is best-effort under `READ COMMITTED` — a simultaneous burst
+  into one network can admit up to about one extra fresh row per in-flight
+  connection before it settles at the cap — and errs open (toward not
+  over-counting a network). The network reaches the table only as an HMAC
+  (a nullable `network_hash` column), and a row written before #3504 carries
+  a `NULL` network, is counted against none, and self-heals within the
+  ≤48-hour TTL as it is rewritten. The cost: a genuine, as-yet-unlisted
+  crawler address inside a spoofer-filled network is counted on the network's
+  clock, not its own. Each node's cached copies are still capped at 100,000
+  clients (`:max_listing_entries`); the table is otherwise bounded by the
+  prune, which deletes up to a million lapsed rows an hour in batches of
+  10,000.
+  [ADR 0095](decisions/0095-a-search-engine-claim-nothing-can-prove-counts-toward-the-404-guard-only-on-evidence-a-real-crawler-cannot-produce.md)
+  records the cap (owner decision (b)).
 - **Outbound HTTPS to four vendors (#2586).** One node per cluster fetches
   `developers.google.com`, `www.bing.com`, `search.developer.apple.com` and
   `duckduckgo.com` every 6 hours, and a node with no fresh list queues a fetch

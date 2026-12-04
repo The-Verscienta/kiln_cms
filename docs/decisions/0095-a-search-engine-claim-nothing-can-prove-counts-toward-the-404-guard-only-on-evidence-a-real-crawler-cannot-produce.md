@@ -14,7 +14,11 @@
   [ADR 0054](0054-in-crawler-verification-a-silence-the-claimant-controls-counts-against-it-and-one-the-vendor-controls-does-not.md).
   Amended 2026-11-30 by
   [#3503](https://github.com/The-Verscienta/kiln_cms/issues/3503): the claim
-  tally covers IPv4 too (see "Amendment (2026-11-30, #3503)").
+  tally covers IPv4 too (see "Amendment (2026-11-30, #3503)"). Amended
+  2026-12-03 by
+  [#3504](https://github.com/The-Verscienta/kiln_cms/issues/3504): the
+  sighting table now caps the live rows one network can create (see
+  "Amendment (2026-12-03, #3504)").
 - **References** — [#2852](https://github.com/The-Verscienta/kiln_cms/issues/2852)
   (DuckDuckBot outside its published list) and
   [#3450](https://github.com/The-Verscienta/kiln_cms/issues/3450) (DuckDuckBot
@@ -26,7 +30,8 @@
   the stored sighting by an HMAC
   ([ADR 0096](0096-client-keys-are-hmacd-under-a-key-derived-from-secret-key-base.md));
   [#3504](https://github.com/The-Verscienta/kiln_cms/issues/3504), a cap on
-  the rows one network can create, held for an owner decision;
+  the rows one network can create, now decided (see "Amendment (2026-12-03,
+  #3504)");
   [ADR 0054](0054-in-crawler-verification-a-silence-the-claimant-controls-counts-against-it-and-one-the-vendor-controls-does-not.md)
   for whose silence counts.
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md),
@@ -175,8 +180,9 @@ made `threshold` of them in the window.**
   list, for at least 48 hours; a holder of an IPv4 `/16` could write 65,536
   rows, and so could a `/48` holder if a list ever carried IPv6 ranges for the
   engine. The hourly prune deletes lapsed rows in batches. A cap per network
-  is [#3504](https://github.com/The-Verscienta/kiln_cms/issues/3504), waiting
-  on an owner decision.
+  is now in place
+  ([#3504](https://github.com/The-Verscienta/kiln_cms/issues/3504); see
+  "Amendment (2026-12-03, #3504)").
 - **Residual: the stored key is pseudonymous to whoever holds
   `SECRET_KEY_BASE`.** `key_hash` is an HMAC-SHA256 of the client's address
   (or `/64`) under a key derived from `SECRET_KEY_BASE`
@@ -225,3 +231,51 @@ and kept the tally's reading as built.
   than `2 × threshold` misses in one window from one IPv4 address is blocked,
   sooner if it also makes misses that count. The block expires, and an admin
   can remove it.
+
+## Amendment (2026-12-03, #3504): the sighting table caps the rows one network can create
+
+As first recorded, the table had no cap: one row per distinct client outside
+the list and engine, for at least 48 hours, so a holder of an IPv4 `/16` could
+write up to 65,536 rows, and a `/48` holder the same if a list ever carried
+the engine's IPv6 ranges — restarting the grace on each address. A cap per
+network was left for an owner decision. The owner chose option (b) (#3504):
+bound the **live** rows one network can create, and count an over-cap network
+on one clock rather than refuse it.
+
+- **A network is an IPv4 `/16` or an IPv6 `/48`**
+  (`KilnCMS.Security.Cidr.network_block/1`) — wider than the `/24` and `/48`
+  the rest of crawler verification counts a client by, so a spoofer rotating
+  through a whole `/16` is one network here, not 256. An IPv4-mapped address
+  folds to its IPv4 `/16`.
+- **At most `:listing_network_cap` live rows per network and engine (default
+  256).** The cap lives inside the single upsert that records a sighting
+  (`KilnCMS.Security.CrawlerSightingStore.record/5`): a client in a network
+  that already holds the cap of live rows for the engine does not start a
+  fresh grace clock — it inherits the network's **earliest live**
+  `first_seen_at`. So the network is counted once *it* (its earliest
+  sighting), not each address, is past grace, and a spoofer who fills a `/16`
+  cannot make every further address of it restart the grace. A re-entering
+  lapsed client is never handed a fresh clock either. The count and the
+  earliest are read-only subqueries in the one `INSERT`: no second statement,
+  no second write.
+- **The network reaches the table only as an HMAC.** A nullable `network_hash`
+  column holds `KilnCMS.Keys.ClientDigest.digest/1` of the network's CIDR
+  string
+  ([ADR 0096](0096-client-keys-are-hmacd-under-a-key-derived-from-secret-key-base.md)),
+  never the `/16` or `/48` in the clear, and a covering index
+  (`crawler_sightings_network_live_index`) backs the cap's count and min. The
+  migration is expand-safe (a nullable column and an index): rolling the pin
+  back is still safe, and a row a release before #3504 wrote carries `NULL`,
+  is counted against no network, and self-heals within the ≤48-hour TTL as it
+  is rewritten.
+- **The cap is best-effort under concurrency.** The count is read under `READ
+  COMMITTED`, so a simultaneous burst into one network can each see the same
+  pre-burst count and admit up to about one extra fresh row per in-flight
+  connection before the network settles at its cap. This errs open (toward
+  not over-counting a network) and never under-counts a genuine spoofer past
+  grace.
+- **The cost.** A genuine crawler address a list does not name yet, inside a
+  network a spoofer has filled, is counted on the network's earliest-live
+  clock rather than its own, so it can cross the grace sooner than it would
+  alone. The rate limiter still charges it only as no user agent, and an
+  admin can remove any block.
