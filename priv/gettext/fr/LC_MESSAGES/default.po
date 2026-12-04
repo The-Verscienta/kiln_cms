@@ -23110,6 +23110,11 @@ msgstr "Déconnecté de toutes les sessions."
 msgid "Signed out of that session."
 msgstr "Cette session a été fermée."
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Signed-out socket closed"
+msgstr "Connexion fermée après déconnexion"
+
 #: lib/kiln_cms_web/live/federation_live.ex
 #, elixir-autogen, elixir-format
 msgid "Signing key"

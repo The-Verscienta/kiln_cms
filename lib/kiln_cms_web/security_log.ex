@@ -180,6 +180,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def type_label(:org_setting_changed), do: gettext("Site setting changed")
   def type_label(:ip_auto_blocked), do: gettext("Address blocked automatically")
   def type_label(:session_idle_expired), do: gettext("Signed out after inactivity")
+  def type_label(:socket_session_ended), do: gettext("Signed-out socket closed")
   def type_label(:all_sessions_revoked), do: gettext("Everyone signed out")
 
   def type_label(:all_sessions_revoked_by_platform),
