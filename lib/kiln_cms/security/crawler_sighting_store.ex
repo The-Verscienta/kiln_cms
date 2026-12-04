@@ -97,7 +97,10 @@ defmodule KilnCMS.Security.CrawlerSightingStore do
   # (or now, if somehow none is live) so it is counted on the network's
   # clock, not its own. The count and the min are read-only subqueries: one
   # statement, one write. On conflict a live row keeps its own
-  # `first_seen_at`; a lapsed one re-enters and inherits the computed value.
+  # `first_seen_at`. A lapsed row re-entering takes the computed value only
+  # when it is newer than the row's own (older) `first_seen_at`; since a lapsed
+  # row's `first_seen_at` is always past its TTL, this path never hands out a
+  # fresh grace clock — it only ever errs toward counting.
   @record_sql """
   INSERT INTO crawler_sightings AS s (key_hash, network_hash, engine, first_seen_at, expires_at)
   SELECT $1::bytea, $4::bytea, $2::text,

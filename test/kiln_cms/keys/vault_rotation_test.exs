@@ -127,6 +127,8 @@ defmodule KilnCMS.Keys.VaultRotationTest do
         "an HMAC of a throttle key (KilnCMS.Keys.ClientDigest), not ciphertext",
       {KilnCMS.Security.CrawlerSighting, :key_hash} =>
         "an HMAC of a crawler claim's client address (KilnCMS.Keys.ClientDigest), not ciphertext",
+      {KilnCMS.Security.CrawlerSighting, :network_hash} =>
+        "an HMAC of the claim's client network (KilnCMS.Keys.ClientDigest), not ciphertext",
       {KilnCMS.Accounts.User, :legacy_totp_secret} =>
         "the plaintext column from before the TOTP secrets were encrypted, emptied by the backfill",
       {KilnCMS.Accounts.User, :legacy_totp_pending_secret} =>

@@ -157,6 +157,30 @@ defmodule KilnCMS.Security.CrawlerSightingStoreTest do
       assert over < wall() - :timer.hours(29)
     end
 
+    test "a lapsed existing client re-entering a capped network gets no fresh grace" do
+      a = 198
+      b = 51
+      net = v4_network(a, b)
+      old = wall() - :timer.hours(30)
+
+      # Fill the network to its cap (3) with live rows: an aged earliest + two fresh.
+      Store.put(v4_client(a, b, 0), net, :duckduckgo, old, @ttl)
+      assert {:ok, _} = Store.record(v4_client(a, b, 1), net, :duckduckgo, @ttl, 3)
+      assert {:ok, _} = Store.record(v4_client(a, b, 2), net, :duckduckgo, @ttl, 3)
+
+      # An existing client in the network whose own sighting has lapsed (not yet pruned).
+      reentrant = v4_client(a, b, 9)
+      Store.put(reentrant, net, :duckduckgo, wall() - :timer.hours(10), -1_000)
+
+      # It re-records against the still-capped network (3 live) via ON CONFLICT.
+      assert {:ok, back} = Store.record(reentrant, net, :duckduckgo, @ttl, 3)
+
+      # It is never handed a fresh grace clock: it keeps its own (old) first_seen
+      # or inherits the network's earliest — never ~now — so a re-entering address
+      # cannot multiply a network's grace past the cap.
+      assert back < wall() - :timer.hours(1)
+    end
+
     test "distinct networks and distinct engines are independent (no cross-bleed)" do
       net = v4_network(203, 0)
       old = wall() - :timer.hours(30)
