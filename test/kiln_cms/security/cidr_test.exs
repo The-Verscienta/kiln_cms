@@ -328,6 +328,47 @@ defmodule KilnCMS.Security.CidrTest do
     end
   end
 
+  describe "network_block/1 (#3504)" do
+    test "IPv4 to its /16, IPv6 to its /48" do
+      assert Cidr.network_block("203.0.113.77") == "203.0.0.0/16"
+      assert Cidr.network_block({198, 51, 100, 9}) == "198.51.0.0/16"
+      assert Cidr.network_block("2001:db8:abcd:12::1") == "2001:db8:abcd::/48"
+      assert Cidr.network_block({0x2001, 0xDB8, 1, 2, 3, 4, 5, 6}) == "2001:db8:1::/48"
+    end
+
+    test "an IPv4-mapped address is grouped as the IPv4 it carries" do
+      assert Cidr.network_block("::ffff:203.0.113.77") == "203.0.0.0/16"
+      assert Cidr.network_block({0, 0, 0, 0, 0, 0xFFFF, 0xCB00, 0x714D}) == "203.0.0.0/16"
+    end
+
+    test "anything that is not an address is nil" do
+      assert Cidr.network_block(nil) == nil
+      assert Cidr.network_block("") == nil
+      assert Cidr.network_block("203.0.0.0/16") == nil
+      assert Cidr.network_block("010.0.0.1") == nil
+      assert Cidr.network_block({300, 0, 0, 1}) == nil
+      assert Cidr.network_block({1, 2}) == nil
+      assert Cidr.network_block(42) == nil
+    end
+
+    # Load-bearing for the per-network cap: every public address the sighting
+    # store counts must land in some network, or a client would escape it.
+    test "every public address yields a non-nil network" do
+      for ip <- [
+            {66, 249, 66, 1},
+            {203, 0, 113, 7},
+            {172, 32, 0, 1},
+            {223, 255, 255, 255},
+            {0x2001, 0x4860, 0x4801, 1, 0, 0, 0, 1},
+            {0x2001, 0xDB8, 0, 0, 0, 0, 0, 1},
+            {0, 0, 0, 0, 0, 0xFFFF, 0x42F9, 0x4201}
+          ] do
+        assert Cidr.public_unicast?(ip), inspect(ip)
+        assert Cidr.network_block(ip) != nil, inspect(ip)
+      end
+    end
+  end
+
   describe "truncate_range/1 (#2245)" do
     test "a host or narrow IPv4 rule widens to its /24" do
       assert Cidr.truncate_range("203.0.113.7") == "203.0.113.0/24"

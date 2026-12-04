@@ -23,6 +23,12 @@ defmodule KilnCMS.Security.CrawlerSighting do
       an IPv6 address's `/64`) under a key derived from `secret_key_base`
       (`KilnCMS.Keys.ClientDigest`, #3501). No address is ever written in the
       clear, nor as a plain hash a dump could be reversed from.
+    * `network_hash`: the same HMAC of the client's *network* (an IPv4 `/16`
+      or an IPv6 `/48`, `KilnCMS.Security.Cidr.network_block/1`, #3504), so
+      the upsert can cap how many live rows one network may create without
+      naming the network in the clear. Nullable: rows a release before #3504
+      wrote carry `NULL` and are not counted toward any cap until they lapse
+      (≤ 48 h) and are rewritten.
     * `engine`: which engine's list the client is outside (`"duckduckgo"`),
       a constant chosen by the code.
     * `first_seen_at`: the first sighting, by the **database's** clock, so
@@ -55,6 +61,11 @@ defmodule KilnCMS.Security.CrawlerSighting do
     custom_indexes do
       # The prune's scan.
       index [:expires_at], name: "crawler_sightings_expires_at_index"
+
+      # The per-network cap's count/min of live rows (#3504): one network's
+      # live sightings for one engine, ordered by expiry.
+      index [:network_hash, :engine, :expires_at],
+        name: "crawler_sightings_network_live_index"
     end
   end
 
@@ -103,6 +114,13 @@ defmodule KilnCMS.Security.CrawlerSighting do
     attribute :key_hash, :binary do
       primary_key? true
       allow_nil? false
+      public? false
+    end
+
+    attribute :network_hash, :binary do
+      # Nullable: expand-safe. A row written before #3504 has no network, and
+      # is simply not counted toward any cap until it lapses and is rewritten.
+      allow_nil? true
       public? false
     end
 

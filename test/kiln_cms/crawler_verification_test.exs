@@ -1080,7 +1080,7 @@ defmodule KilnCMS.CrawlerVerificationTest do
 
       # The database moves the sighting back a day behind this node's back.
       {a, b, c, d} = ip
-      CrawlerSightingStore.put("inet:#{a}.#{b}.#{c}.#{d}", :duckduckgo, wall - grace, 60_000)
+      CrawlerSightingStore.put("inet:#{a}.#{b}.#{c}.#{d}", nil, :duckduckgo, wall - grace, 60_000)
 
       refute CrawlerVerification.listing_overdue?(:duckduckgo, ip, at)
 
@@ -1211,7 +1211,7 @@ defmodule KilnCMS.CrawlerVerificationTest do
 
       # The database moves the sighting back behind this node's back.
       {a, b, c, d} = ip
-      CrawlerSightingStore.put("inet:#{a}.#{b}.#{c}.#{d}", :duckduckgo, wall - grace, 60_000)
+      CrawlerSightingStore.put("inet:#{a}.#{b}.#{c}.#{d}", nil, :duckduckgo, wall - grace, 60_000)
 
       # `:listing_refresh_ms` and `:listing_retry_ms`, by default.
       refresh = :timer.minutes(5)
