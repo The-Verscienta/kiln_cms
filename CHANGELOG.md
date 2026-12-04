@@ -70,7 +70,7 @@ else.
   ([#3569](https://github.com/The-Verscienta/kiln_cms/pull/3569) · [long form](docs/changelog/unreleased.md#restore-reopen-wait))
 - **The security log now records a `socket_session_ended` event ("Signed-out socket closed") when the periodic re-check closes a `/ws/gql` subscription socket because its bearer sign-in ended — revoked, deleted or expired.**
   Sampled and jti-less: target type `session`, no target id, `surface: "gql"`. The "session activity could not be read" warning is now capped to one line per node per database outage. No migration.
-  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#socket-session-ended-event))
+  ([#3572](https://github.com/The-Verscienta/kiln_cms/pull/3572) · [long form](docs/changelog/unreleased.md#socket-session-ended-event))
 
 ### Fixed
 
@@ -78,7 +78,7 @@ else.
   ([#3570](https://github.com/The-Verscienta/kiln_cms/pull/3570) · [long form](docs/changelog/unreleased.md#scanner-guard-automatic-by-source))
 - **A visual-editing bridge (`/ws/bridge`) connection opened with an API key now stops streaming drafts within one re-check interval when the key expires or is revoked by a path that broadcasts nothing; the re-check re-verifies the key by id each interval instead of trusting the connect-time record.**
   Revoking or rotating a key through its normal action still closes its sockets at once. Resolves the [#3521](https://github.com/The-Verscienta/kiln_cms/issues/3521) known issue from 1.14.0. No migration.
-  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#bridge-socket-reverify-api-key))
+  ([#3572](https://github.com/The-Verscienta/kiln_cms/pull/3572) · [long form](docs/changelog/unreleased.md#bridge-socket-reverify-api-key))
 
 ### Security
 
