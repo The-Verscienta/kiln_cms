@@ -736,9 +736,10 @@ An admin (#2242) can refuse an address or range per site from `/editor/ip-blocks
 - **Who can edit.** Organization admins only, every action including the read; no
   API surface exposes it, so a leaked API key cannot lock a site out.
 - **No address in logs.** The refusal counter `kiln_cms.ip_block.refused.count`
-  carries the surface only. The sampled `ip_block_refused` security event and the
-  site's `blocked_ip` alert (#2245) carry the matched rule and the surface, with
-  no IP address or user agent. The client network is used only as a sampling
+  carries the surface and the matched rule's `source` (`admin` or
+  `scanner_guard`, #3499), never the address. The sampled `ip_block_refused`
+  security event and the site's `blocked_ip` alert (#2245) carry the matched
+  rule, the surface and the source, with no IP address or user agent. The client network is used only as a sampling
   key, held in memory for one window and hashed in the throttle table.
 - **An alert, without a flood.** A refusal reaches the database only after
   in-memory gates (one per client network per site per 15-minute window, at most

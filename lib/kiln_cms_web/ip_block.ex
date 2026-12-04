@@ -35,10 +35,20 @@ defmodule KilnCMSWeb.IpBlock do
     defexception message: "LiveView root join refused", plug_status: 403
   end
 
-  @doc "Emits the refusal counter (`kiln_cms.ip_block.refused.count`). No address."
-  @spec count_refusal(atom()) :: :ok
-  def count_refusal(surface),
-    do: :telemetry.execute([:kiln_cms, :ip_block, :refused], %{count: 1}, %{surface: surface})
+  @doc """
+  Emits the refusal counter (`kiln_cms.ip_block.refused.count`). No address.
+
+  The metadata carries the `surface` the refusal happened on and the matched
+  rule's `source` (`:admin` or `:scanner_guard`, see `KilnCMS.CMS.IpBlockRule`),
+  so automatic blocks can be told apart from operator ones.
+  """
+  @spec count_refusal(atom(), atom() | nil) :: :ok
+  def count_refusal(surface, source \\ nil),
+    do:
+      :telemetry.execute([:kiln_cms, :ip_block, :refused], %{count: 1}, %{
+        surface: surface,
+        source: source
+      })
 
   @doc """
   `:ok` to let a socket connect go on, `:error` to refuse it.
@@ -50,7 +60,7 @@ defmodule KilnCMSWeb.IpBlock do
   def check_connect(surface, connect_info) when is_map(connect_info) do
     case blocked_connect(connect_info) do
       {:blocked, org_id, ip, rule, source} ->
-        count_refusal(surface)
+        count_refusal(surface, source)
 
         KilnCMS.Security.BlockedIpAlert.note(org_id, ip, rule, source, surface)
 
