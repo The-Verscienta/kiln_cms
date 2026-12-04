@@ -173,6 +173,29 @@ defmodule KilnCMSWeb.SessionBoundSocketsTest do
     |> Enum.filter(&(&1.type == type))
   end
 
+  # The jti must appear nowhere in a recorded close: not as a target id, not in
+  # any metadata value, not in the actor label.
+  defp jti_in_event?(event, jti) do
+    metadata_values = event.metadata |> Map.values() |> Enum.map(&to_string/1)
+    jti in metadata_values or event.target_id == jti or event.actor_label == jti
+  end
+
+  defp attach_telemetry(event) do
+    test_pid = self()
+    handler = "sbs-telemetry-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach(
+      handler,
+      event,
+      fn e, measurements, metadata, _config ->
+        send(test_pid, {:telemetry, e, measurements, metadata})
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+  end
+
   # --- every per-session sign-out drops the collab connection ---------------
 
   describe "/ws/collab: each per-session sign-out drops the connection" do
@@ -679,18 +702,19 @@ defmodule KilnCMSWeb.SessionBoundSocketsTest do
     end
 
     # The interval is 50 ms here, so a tick that has not come in 500 ms is one
-    # that was never armed, or armed at the 30 s default.
+    # that was never armed, or armed at the 30 s default. The fourth element is
+    # the emit context the close records its security event from (#3519).
     defmacrop assert_tick(jti) do
       quote do
         jti = unquote(jti)
-        assert_receive {:kiln_session_recheck, ^jti, _warned?} = tick, 500
+        assert_receive {:kiln_session_recheck, ^jti, _warned?, _emit} = tick, 500
         tick
       end
     end
 
     defmacrop refute_tick do
       quote do
-        refute_receive {:kiln_session_recheck, _jti, _warned?}, 200
+        refute_receive {:kiln_session_recheck, _jti, _warned?, _emit}, 200
       end
     end
 
@@ -713,9 +737,10 @@ defmodule KilnCMSWeb.SessionBoundSocketsTest do
       on_exit(fn -> :telemetry.detach(handler) end)
     end
 
-    test "a token revoked silently closes the socket at the next tick" do
+    test "a token revoked silently closes the socket at the next tick, recording the close" do
       site = org("sbs-recheck-revoked")
-      jwt = Fixtures.jwt(editor(site))
+      user = editor(site)
+      jwt = Fixtures.jwt(user)
       jti = jti_of(jwt)
       state = open_transport!(site, jwt)
 
@@ -724,8 +749,23 @@ defmodule KilnCMSWeb.SessionBoundSocketsTest do
 
       tick = assert_tick(jti)
 
+      # The close records the session's end to the connecting site's log: the
+      # tenant on the carried emit is that site, never nil — a nil tenant would
+      # make the record a silent `:skipped`.
+      {:kiln_session_recheck, ^jti, _warned?, emit} = tick
+      assert emit.tenant == site.id
+
       assert {:stop, {:shutdown, :disconnected}, _state} =
                GraphqlSocket.handle_info(tick, state)
+
+      # One sampled, jti-less event for this site: it names the session only as
+      # `target_type: "session"`, with no target id and no jti anywhere.
+      assert [event] = events(site, :socket_session_ended)
+      assert event.metadata == %{"surface" => "gql"}
+      assert event.target_type == "session"
+      assert event.target_id == nil
+      assert event.actor_id == user.id
+      refute jti_in_event?(event, jti)
     end
 
     test "a token past its expires_at closes the socket" do
@@ -741,6 +781,8 @@ defmodule KilnCMSWeb.SessionBoundSocketsTest do
 
       assert {:stop, {:shutdown, :disconnected}, _state} =
                GraphqlSocket.handle_info(assert_tick(jti), state)
+
+      assert [%{metadata: %{"surface" => "gql"}}] = events(site, :socket_session_ended)
     end
 
     test "a deleted token row closes the socket" do
@@ -753,6 +795,32 @@ defmodule KilnCMSWeb.SessionBoundSocketsTest do
 
       assert {:stop, {:shutdown, :disconnected}, _state} =
                GraphqlSocket.handle_info(assert_tick(jti), state)
+
+      assert [%{metadata: %{"surface" => "gql"}}] = events(site, :socket_session_ended)
+    end
+
+    test "the close events are sampled per site: the excess is dropped and counted" do
+      site = org("sbs-recheck-cap")
+      user = editor(site)
+      attach_telemetry([:kiln_cms, :security, :event_sampled_out])
+
+      # The per-IP cap defaults to five, and these connects carry no address,
+      # so every close shares the one bucket for the site: the sixth is dropped
+      # rather than filling the log, and counted on the sampled-out telemetry.
+      for _ <- 1..6 do
+        jwt = Fixtures.jwt(user)
+        jti = jti_of(jwt)
+        state = open_transport!(site, jwt)
+        revoke_silently!(jti)
+
+        assert {:stop, {:shutdown, :disconnected}, _state} =
+                 GraphqlSocket.handle_info(assert_tick(jti), state)
+      end
+
+      assert length(events(site, :socket_session_ended)) == 5
+
+      assert_received {:telemetry, [:kiln_cms, :security, :event_sampled_out], %{count: 1},
+                       %{type: :socket_session_ended}}
     end
 
     test "a live token keeps the socket open and re-arms, past the site's own rules" do
@@ -764,7 +832,7 @@ defmodule KilnCMSWeb.SessionBoundSocketsTest do
       state = open_transport!(site, jwt)
 
       # The first tick lands in the second half of the interval, never sooner.
-      refute_receive {:kiln_session_recheck, ^jti, _warned?}, 20
+      refute_receive {:kiln_session_recheck, ^jti, _warned?, _emit}, 20
       assert {:ok, state} = GraphqlSocket.handle_info(assert_tick(jti), state)
 
       # A headless JWT is bound to no site: idle by the site's clock and older
@@ -775,6 +843,9 @@ defmodule KilnCMSWeb.SessionBoundSocketsTest do
 
       assert {:ok, _state} = GraphqlSocket.handle_info(assert_tick(jti), state)
       assert row(jti).purpose == "user"
+
+      # A socket kept open records nothing: the event is for a close.
+      assert events(site, :socket_session_ended) == []
     end
 
     test "an anonymous socket, and a bad bearer the flag lets through, arm no re-check" do

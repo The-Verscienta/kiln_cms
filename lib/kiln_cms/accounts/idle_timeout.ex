@@ -353,6 +353,11 @@ defmodule KilnCMS.Accounts.IdleTimeout do
   A row that cannot be read is logged as a warning and answers `:error`.
   `warn?: false` leaves the warning out, for a caller that reads the same row
   on a timer and has already said so once (`KilnCMSWeb.GraphqlSocket`).
+
+  The warning is capped per node (#3519): a node-wide latch logs it on the
+  first unreadable read and stays silent until a read succeeds again, so a
+  database outage costs one line rather than one per read. A later outage,
+  after a recovery, logs afresh.
   """
   @spec read(String.t(), Policy.t(), keyword()) :: {:ok, Token.t() | nil} | :error
   def read(jti, %Policy{changed_at: floor}, opts \\ []) do
@@ -366,6 +371,9 @@ defmodule KilnCMS.Accounts.IdleTimeout do
            load: [idle_seconds: %{floor: floor}]
          ) do
       {:ok, row} ->
+        # A read that reached the database — a row, or none — clears the latch,
+        # so a genuinely new outage warns again.
+        clear_unreadable_latch()
         {:ok, row}
 
       {:error, error} ->
@@ -375,12 +383,53 @@ defmodule KilnCMS.Accounts.IdleTimeout do
     error -> unreadable(Keyword.get(opts, :warn?, true), Exception.message(error))
   end
 
-  defp unreadable(true, reason) do
-    Logger.warning("Session activity could not be read: #{reason}")
+  # The warning is gated on a node-wide latch (`:atomics`), not on `warn?`
+  # alone: the first unreadable read on the node logs, and every later one
+  # stays silent until a read succeeds. `compare_exchange/4` makes winning the
+  # edge atomic, so two processes failing at once log at most once.
+  defp unreadable(warn?, reason) do
+    if warn? and claim_unreadable_latch(),
+      do: Logger.warning("Session activity could not be read: #{reason}")
+
     :error
   end
 
-  defp unreadable(false, _reason), do: :error
+  # A one-element atomics array, created once and kept in `:persistent_term`:
+  # the term never changes after that, so the global GC a `persistent_term`
+  # write forces is paid once at first use, not on every toggle. The toggles
+  # are atomic writes to the array, which cost nothing node-wide.
+  @unreadable_latch {__MODULE__, :session_activity_unreadable}
+
+  defp unreadable_latch do
+    case :persistent_term.get(@unreadable_latch, nil) do
+      nil ->
+        :persistent_term.put(@unreadable_latch, :atomics.new(1, signed: false))
+        :persistent_term.get(@unreadable_latch)
+
+      ref ->
+        ref
+    end
+  end
+
+  # `true` only for the process that moves the latch from clear (0) to set (1):
+  # the first unreadable read of an outage. A set latch is left as it is (no
+  # write).
+  defp claim_unreadable_latch do
+    :atomics.compare_exchange(unreadable_latch(), 1, 0, 1) == :ok
+  end
+
+  # Clear the latch (1 -> 0) if it is set; a clear latch is left as it is, so a
+  # successful read on the hot path writes nothing once an outage is over.
+  defp clear_unreadable_latch do
+    :atomics.compare_exchange(unreadable_latch(), 1, 1, 0)
+    :ok
+  end
+
+  @doc false
+  # Reset the node-wide warning latch. For tests, which share the node's
+  # `:persistent_term`; not called in app code.
+  @spec reset_unreadable_latch() :: :ok
+  def reset_unreadable_latch, do: :atomics.put(unreadable_latch(), 1, 0)
 
   # --- acting on a verdict -----------------------------------------------------
 

@@ -80,7 +80,12 @@ defmodule KilnCMS.Security.Event do
     :second_factor_policy_changed,
     # An account held until it sets up the second factor its site requires
     # (#2247). Recorded at the sign-in doors only, once per sign-in.
-    :second_factor_required
+    :second_factor_required,
+    # A socket re-check closed a signed-in socket because its sign-in had
+    # ended — revoked, deleted or expired — with no idle timeout involved
+    # (#3519). Sampled: anyone can trigger it by reconnecting with a dead
+    # token. No jti and no target id.
+    :socket_session_ended
   ]
 
   # The only metadata keys each type may carry. None names a person: who is in
@@ -149,7 +154,9 @@ defmodule KilnCMS.Security.Event do
     second_factor_policy_changed: ~w(required_for grace_days previous_required_for change via),
     # `surface`: "browser", "api", "live" or "socket". `reason`: "not_enrolled",
     # "passkey_host" or "headless_passkey".
-    second_factor_required: ~w(tier surface reason)
+    second_factor_required: ~w(tier surface reason),
+    # `surface`: which socket re-check closed it — "gql" today.
+    socket_session_ended: ~w(surface)
   }
 
   @max_metadata_keys 8
