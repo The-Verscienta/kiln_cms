@@ -301,6 +301,10 @@ defmodule KilnCMSWeb.GraphqlSocket do
   end
 
   defp resolve_user(user_id) do
+    # authorize?: false — a system read of the connecting account's own row by
+    # the user id captured at the verified connect (not from the client), done
+    # only to label the security event's actor and resolve its erasure state;
+    # the id came from a live sign-in.
     case Accounts.get_user(user_id, authorize?: false, not_found_error?: false) do
       {:ok, user} -> user
       _not_found_or_error -> nil

@@ -436,10 +436,11 @@ defmodule KilnCMSWeb.BridgeSocket do
   # key) has nothing to re-verify here — the document read in `reauthorize/1`
   # still governs it — so the catch-all returns `:ok`.
   defp verify_api_key(%{__metadata__: %{using_api_key?: true, api_key: %ApiKey{id: id}}}) do
-    # load: [:valid] — the `:valid` calc reads `user.anonymized_at`, which Ash
-    # auto-loads as the calculation's own dependency; authorize?: false is the
-    # same system re-read `reload_actor/1` does of the user row, by an id that
-    # came from the verified connect, not the client.
+    # authorize?: false — a system re-read of the key's own row by the id carried
+    # from the verified connect (not from the client), the same bypass
+    # `reload_actor/1` uses for the user row; the row is then gated by its own
+    # `:valid` calc. `load: [:valid]` pulls that calc, whose `user.anonymized_at`
+    # dependency Ash auto-loads.
     case Accounts.get_api_key(id, authorize?: false, not_found_error?: false, load: [:valid]) do
       {:ok, %ApiKey{valid: true}} -> :ok
       _gone_or_invalid -> :error
