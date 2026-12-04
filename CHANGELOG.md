@@ -65,12 +65,20 @@ else.
 - **Headless sign-in error `detail` strings now go through gettext, with Spanish and French, for a caller that opts into a locale with an `/es` or `/fr` path prefix.**
   The machine `code` values are unchanged and the default English response is byte-identical; alert emails stay English.
   ([#3567](https://github.com/The-Verscienta/kiln_cms/pull/3567) · [long form](docs/changelog/unreleased.md#headless-sign-in-error-locale))
-
+- **Docs: after a restore because of a break-in, or after removing someone's access, keep the site closed for 24 hours if any node ran v1.13.x or earlier.**
+  Collaborative-editing tokens those releases created aren't tied to a session and are accepted for up to 24 hours (#2490); ending sessions or changing `TOKEN_SIGNING_SECRET` doesn't stop them. A routine restore needs no wait.
+  ([#3569](https://github.com/The-Verscienta/kiln_cms/pull/3569) · [long form](docs/changelog/unreleased.md#restore-reopen-wait))
 
 ### Fixed
 
 - **Scanner guard: an automatic IP-block rule is now told apart by its actor-set `source`, not the "Automatic:" note, so an admin rule merely noted "Automatic:" no longer counts toward the guard's rule cap or shows as automatic on `/editor/ip-blocks`.** The console marks scanner-guard rules with an **Automatic** badge and states their refusals are logged but raise no security alert, and `kiln_cms.ip_block.refused.count` is now tagged by the matched rule's `source`.
   ([#3570](https://github.com/The-Verscienta/kiln_cms/pull/3570) · [long form](docs/changelog/unreleased.md#scanner-guard-automatic-by-source))
+
+### Security
+
+- **A runtime policy check in `ash` could decide on attributes it was not given, after a narrowed `select` or on an update or destroy; upgraded `ash` 3.38.1 → 3.39.1 to clear it (GHSA-85xv-49qm-66hh / CVE-2026-135701, high).** ([#3568](https://github.com/The-Verscienta/kiln_cms/pull/3568))
+- **`forbid_if` and `authorize_unless` in `ash` could allow exactly the records a runtime check should forbid; cleared by the same 3.39.1 bump (GHSA-82c8-2w33-xggc / CVE-2026-126333, high).** ([#3568](https://github.com/The-Verscienta/kiln_cms/pull/3568))
+- **Atomic bulk update and destroy in `ash` could skip the read policies of related records in the filter, disclosing them through which rows change; cleared by the same 3.39.1 bump (GHSA-hg4m-9gg5-r5hj / CVE-2026-137159, medium).** ([#3568](https://github.com/The-Verscienta/kiln_cms/pull/3568))
 
 ## [1.14.1] - 2026-12-02
 

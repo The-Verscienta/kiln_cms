@@ -21,6 +21,10 @@ carries the reasoning.
   - **Not localized.** The sign-in **alert emails** (`KilnCMS.Accounts.SignInAlert`) stay English, by [ADR 0029](../decisions/0029-security-alert-email-stays-english-until-accounts-store-a-locale.md): the request's locale is often the attacker's, not the account owner's, and a per-recipient locale would need a stored preference. Localizing them is a separate, ADR-superseding change.
   - **The breached-password verify-step behavior is unchanged.** [ADR 0085](../decisions/0085-an-administrators-password-answers-to-the-strictest-policy-of-every-site-they-administer-and-is-checked-at-sign-in-only-where-a-site-asks.md)'s rule still stands — a warn verdict is issued even if the site moved Warn→Block between the two steps — and this change does not re-read that policy at verify.
 
+<a id="restore-reopen-wait"></a>
+
+- **When to wait 24 hours before reopening after a database restore.** [Rolling back after a database restore](../releasing.md#rolling-back-after-a-database-restore) now says: if you restore because of a break-in, or after taking someone's access away, and any node ran v1.13.x or earlier, keep the site closed until 24 hours after the last of those nodes stopped. Collaborative-editing tokens those releases created aren't tied to a session, and this release still accepts them for up to a day (#2490). They're signed with `SECRET_KEY_BASE`, which a restore keeps, so ending sessions or changing `TOKEN_SIGNING_SECRET` doesn't stop them. A routine restore, or a site where every node already ran v1.14.0 or later, needs no wait. Docs only; no code change.
+
 ## Fixed
 
 <a id="scanner-guard-automatic-by-source"></a>
