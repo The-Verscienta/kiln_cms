@@ -10,7 +10,8 @@ defmodule KilnCMSWeb.Plugs.IpBlock do
 
   The refusal is an empty body and no detail: it does not say a list exists, which
   rule matched, or why. Nothing logs the address. Every refusal counts on the
-  `kiln_cms.ip_block.refused.count` counter (tag `surface: :http`), and is noted
+  `kiln_cms.ip_block.refused.count` counter (tags `surface: :http` and the
+  matched rule's `source`), and is noted
   for the site's `blocked_ip` alert (`KilnCMS.Security.BlockedIpAlert`, which
   records one sampled audit event per client network per alert window,
   without the address).
@@ -41,7 +42,7 @@ defmodule KilnCMSWeb.Plugs.IpBlock do
   def call(%Plug.Conn{assigns: %{current_org: org}, remote_ip: ip} = conn, _opts) do
     case KilnCMS.Security.IpBlocklist.match(org, ip) do
       {:blocked, rule, source} ->
-        KilnCMSWeb.IpBlock.count_refusal(:http)
+        KilnCMSWeb.IpBlock.count_refusal(:http, source)
 
         KilnCMS.Security.BlockedIpAlert.note(org.id, ip, rule, source, :http)
 
