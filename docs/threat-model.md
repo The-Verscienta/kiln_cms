@@ -2047,8 +2047,13 @@ Configured at `/editor/sessions`.
   and closes as the sign-out broadcast closes it once the row is gone, no
   longer a `"user"` row or past its `expires_at` (#3463), so a socket that
   only holds subscriptions ends within one interval of a revocation no
-  broadcast reached, or of its JWT expiring. A headless JWT, bound to no site,
-  is untouched by idle expiry and sign out everyone, as before. Why:
+  broadcast reached, or of its JWT expiring. That silent close now records a
+  `socket_session_ended` security event in the site's log (#3519): sampled
+  (anyone can trigger it by reconnecting with a dead token, so it is capped per
+  address per window), written after the socket is closed, with no jti and no
+  target id — the event names the session only by `target_type: "session"`. A
+  headless JWT, bound to no site, is untouched by idle expiry and sign out
+  everyone, as before. Why:
   [ADR 0087](decisions/0087-a-socket-opened-from-a-sign-in-lives-no-longer-than-that-sign-in.md).
 - **Cost.** Every signed-in browser request and LiveView mount reads the
   session's token row by primary key, whether or not the site has a timeout,
@@ -2078,8 +2083,9 @@ Configured at `/editor/sessions`.
   a node on the older release has no re-check at all until that node drains
   and the client reconnects to a newer one; (d) a token row that cannot be
   read fails open on both sockets, as on every other door (the `/ws/gql`
-  re-check keeps the socket, re-arms, and logs one warning per socket per
-  outage); (e) a
+  re-check keeps the socket, re-arms, and — since #3519 — logs one warning per
+  node per outage, a node-wide latch that re-arms once a read succeeds again,
+  rather than one per socket); (e) a
   collab connect refused by the admin allowlist has already run the session
   check, so it can expire an idle session, as a page load from the same
   address would. (3) A LiveView that rejoins after a network drop or a deploy
@@ -4145,7 +4151,17 @@ because other files cite them by number.
     backoff and rejoins, and every rejoin runs the full `join/3`, refused while
     the grant is narrowed and admitted once it is restored. `BridgeSocket` does
     the same for its read on the same timer (no update count: it accepts no
-    writes; and as a raw transport its stop *is* the socket closing). The
+    writes; and as a raw transport its stop *is* the socket closing). A socket
+    opened with an API key also has that **key** re-verified each interval
+    (#3521): `reload_actor/1` reloads the owning user but carries the
+    connect-time `%ApiKey{}` struct forward unchanged, so the re-check re-reads
+    the key fresh by id and runs it through the same `:valid` calculation
+    sign-in filters on — revoked, expired, owner erased, or scoped beyond this
+    release. Revoking or rotating a key is already wired to eviction and closes
+    its sockets at once; the re-read is what closes a key that goes invalid with
+    no broadcast behind it — plain expiry, a `revoked_at` written straight to
+    the row, or an eviction broadcast lost crossing nodes — within one interval,
+    the bridge counterpart of the `/ws/gql` row re-read (#3463). The
     reload is the mechanism: re-running the policies against the actor struct
     the socket connected with would answer from the same stale role, scopes and
     audiences forever.

@@ -82,8 +82,9 @@ Give it a **preview token**. Don't give it an API key.
   revokes it, and in the browser anyone can read it from the page source. Use
   it only where no server can mint tokens, such as a static edit-mode build,
   and never in the public site. Once the key is revoked or expires, the bridge
-  stops working altogether, published documents included: its next live-socket
-  connect is refused and `fetchPreview` gets `401` (#2870). Replace the key, or remove
+  stops working altogether, published documents included: any open live socket
+  closes within one re-check interval (#3521), its next live-socket connect is
+  refused, and `fetchPreview` gets `401` (#2870). Replace the key, or remove
   `data-kiln-api-key` to read published content only.
 
 When both are configured, the bridge sends only the token.
@@ -267,10 +268,16 @@ elements, where there's no text to encode), annotate elements yourself from the
     can't read the document. Anonymous sees published documents only.
 
   The server closes the connection when its periodic re-check (every 30
-  seconds) refuses, including when a token expires or the document leaves the
-  watcher's reach. It closes at once when the key is revoked, or when an
-  account-wide change reaches the key's owner (signed out everywhere, a role
-  or membership changed). `bridge.js` reconnects after each close, and that
+  seconds) refuses: when a preview token expires, when the document leaves the
+  watcher's reach, or — for an `api_key` connection — when the key itself is no
+  longer valid. The re-check re-reads the key fresh by id each interval and
+  runs it through the same validity check sign-in uses (#3521), so a key that
+  **expires** mid-stream, or is revoked by a path that broadcasts nothing (a
+  `revoked_at` written straight to the row, or an eviction broadcast lost
+  crossing nodes), stops streaming within one interval. Revoking or rotating a
+  key through its normal action closes its connections **at once**, as does any
+  account-wide change that reaches the key's owner (signed out everywhere, a
+  role or membership changed). `bridge.js` reconnects after each close, and that
   connect runs every check above again.
 - **Deep-link:** `/editor/site/:type/:slug?focus=<block_id>` (in-context editor,
   block-level). Locale variants share a slug, so the bridge also passes

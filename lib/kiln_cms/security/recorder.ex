@@ -28,7 +28,8 @@ defmodule KilnCMS.Security.Recorder do
       `[:kiln_cms, :security, :event_failed]` telemetry event.
     * `record_sampled/2` - best-effort, for `:sign_in_failed`,
       `:admin_access_refused` (#2248), `:sign_in_unlock_refused` (#2250),
-      `:ip_block_refused` and `:api_key_rate_limited` (#2245), which anyone
+      `:ip_block_refused` and `:api_key_rate_limited` (#2245) and
+      `:socket_session_ended` (#3519), which anyone
       can trigger: a per-tenant,
       per-IP cap (`KilnCMS.Accounts.ThrottleStore`) keeps a flood from filling
       the log. Excess is dropped and counted on
@@ -101,7 +102,8 @@ defmodule KilnCMS.Security.Recorder do
     admin_access_refused: "security_admin_access_refused",
     sign_in_unlock_refused: "security_sign_in_unlock_refused",
     ip_block_refused: "security_ip_block_refused",
-    api_key_rate_limited: "security_api_key_rate_limited"
+    api_key_rate_limited: "security_api_key_rate_limited",
+    socket_session_ended: "security_socket_session_ended"
   }
 
   @typedoc "The request facts an event records."
@@ -249,9 +251,10 @@ defmodule KilnCMS.Security.Recorder do
 
   @doc """
   Best-effort record with a per-IP cap for `:sign_in_failed`,
-  `:admin_access_refused`, `:sign_in_unlock_refused`, `:ip_block_refused` and
-  `:api_key_rate_limited`. Every other type (`:sign_in_locked` in particular)
-  is recorded as `record_after_commit/2` does, never sampled away.
+  `:admin_access_refused`, `:sign_in_unlock_refused`, `:ip_block_refused`,
+  `:api_key_rate_limited` and `:socket_session_ended`. Every other type
+  (`:sign_in_locked` in particular) is recorded as `record_after_commit/2`
+  does, never sampled away.
 
   Extra options: `:limit` (events per window per IP, default
   #{@default_sample_limit}), `:scale` (window in ms, default 15 minutes) and

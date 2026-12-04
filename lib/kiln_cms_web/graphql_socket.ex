@@ -45,8 +45,10 @@ defmodule KilnCMSWeb.GraphqlSocket do
 
   require Logger
 
+  alias KilnCMS.Accounts
   alias KilnCMS.Accounts.SessionEviction
   alias KilnCMS.Accounts.TwoFactorRequirement
+  alias KilnCMS.Security.Recorder
   alias KilnCMSWeb.BearerAuth
   alias KilnCMSWeb.GraphqlLimits.SocketDocumentBudget
   alias KilnCMSWeb.GraphqlLimits.SocketSession
@@ -78,7 +80,7 @@ defmodule KilnCMSWeb.GraphqlSocket do
     # (#563).
     case KilnCMSWeb.Tenant.fetch_org_from_connect_info(connect_info) do
       {:ok, org} ->
-        with {:ok, context} <- actor_context(params, org.id) do
+        with {:ok, context} <- actor_context(params, org.id, connect_info) do
           {:ok, put_context(socket, context, org.id, connect_info)}
         end
 
@@ -137,14 +139,14 @@ defmodule KilnCMSWeb.GraphqlSocket do
   #
   # A verified account its site holds for a second factor (#2247) is refused
   # too; in its grace period the socket is closed at the deadline.
-  defp actor_context(params, org_id) do
+  defp actor_context(params, org_id, connect_info) do
     case BearerAuth.token_from_params(params) do
       nil ->
         {:ok, BearerAuth.graphql_context(nil)}
 
       token ->
         case BearerAuth.verify_token(token) do
-          {:ok, user, jti} -> signed_in_context(user, jti, org_id)
+          {:ok, user, jti} -> signed_in_context(user, jti, org_id, connect_info)
           :error -> unverified_bearer(token)
         end
     end
@@ -156,17 +158,17 @@ defmodule KilnCMSWeb.GraphqlSocket do
       else: {:ok, BearerAuth.graphql_context(nil)}
   end
 
-  defp signed_in_context(user, jti, org_id) do
+  defp signed_in_context(user, jti, org_id, connect_info) do
     case bearer_status(user, org_id) do
       :refused ->
         :error
 
       {:grace, deadline} ->
         close_at(deadline)
-        {:ok, session_context(user, jti)}
+        {:ok, session_context(user, jti, org_id, connect_info)}
 
       _not_held ->
-        {:ok, session_context(user, jti)}
+        {:ok, session_context(user, jti, org_id, connect_info)}
     end
   end
 
@@ -186,9 +188,16 @@ defmodule KilnCMSWeb.GraphqlSocket do
   # `KilnCMSWeb.CollabSocket` on why a refused connect must leave none. The
   # re-check timer is armed in the same process for the same reason, so a
   # refused or anonymous connect arms none and costs no reads.
-  defp session_context(user, jti) do
+  defp session_context(user, jti, org_id, connect_info) do
     KilnCMSWeb.Endpoint.subscribe(SessionEviction.session_socket_topic(jti))
-    schedule_recheck(jti, first_recheck_ms(), false)
+
+    # Captured at connect so the re-check can record the close as a security
+    # event (#3519). The user is carried by id, not as a struct: the fresh row
+    # is resolved at emit, so an account anonymized mid-socket is not logged
+    # with a stale email. No jti travels here — it would leak the session id
+    # into the event, which names the session only as `target_type: "session"`.
+    emit = %{tenant: org_id, user_id: user.id, request: Recorder.request_context(connect_info)}
+    schedule_recheck(jti, first_recheck_ms(), false, emit)
 
     user
     |> BearerAuth.graphql_context()
@@ -248,29 +257,59 @@ defmodule KilnCMSWeb.GraphqlSocket do
   #
   # The jti rides in the message because the socket's own state is
   # `Phoenix.Socket`'s private tuple; a jti authenticates nothing on its own.
+  # Alongside it rides `emit` — the tenant, the connect-time user id and the
+  # request context — captured at connect so the close can be recorded as a
+  # security event (#3519); it carries no jti.
   @recheck :kiln_session_recheck
 
   @impl true
-  def handle_info({@recheck, jti, warned?}, state) when is_binary(jti) and is_boolean(warned?) do
+  def handle_info({@recheck, jti, warned?, emit}, state)
+      when is_binary(jti) and is_boolean(warned?) and is_map(emit) do
     case SocketSession.verdict(jti, warn?: not warned?) do
       :signed_out ->
         Logger.info("Closing a /ws/gql socket: its bearer's sign-in has ended")
+        record_session_ended(emit)
         {:stop, {:shutdown, :disconnected}, state}
 
       :live ->
-        schedule_recheck(jti, KilnCMSWeb.SocketReauth.interval_ms(), false)
+        schedule_recheck(jti, KilnCMSWeb.SocketReauth.interval_ms(), false, emit)
         {:ok, state}
 
       :unreadable ->
-        schedule_recheck(jti, KilnCMSWeb.SocketReauth.interval_ms(), true)
+        schedule_recheck(jti, KilnCMSWeb.SocketReauth.interval_ms(), true, emit)
         {:ok, state}
     end
   end
 
   def handle_info(message, state), do: super(message, state)
 
-  defp schedule_recheck(jti, wait, warned?),
-    do: Process.send_after(self(), {@recheck, jti, warned?}, wait)
+  defp schedule_recheck(jti, wait, warned?, emit),
+    do: Process.send_after(self(), {@recheck, jti, warned?, emit}, wait)
+
+  # Sampled (attacker-triggerable: reconnect with a dead token), jti-less, and
+  # with the user resolved fresh at emit so an account anonymized mid-socket is
+  # not logged with its old email. Runs in the socket process, outside any
+  # transaction — `record_sampled/2` needs that for its per-IP cap.
+  defp record_session_ended(%{tenant: org_id, user_id: user_id, request: request}) do
+    Recorder.record_sampled(:socket_session_ended,
+      tenant: org_id,
+      user: fn -> resolve_user(user_id) end,
+      target_type: "session",
+      metadata: %{"surface" => "gql"},
+      request: request
+    )
+  end
+
+  defp resolve_user(user_id) do
+    # authorize?: false — a system read of the connecting account's own row by
+    # the user id captured at the verified connect (not from the client), done
+    # only to label the security event's actor and resolve its erasure state;
+    # the id came from a live sign-in.
+    case Accounts.get_user(user_id, authorize?: false, not_found_error?: false) do
+      {:ok, user} -> user
+      _not_found_or_error -> nil
+    end
+  end
 
   # The first tick lands somewhere in the second half of the interval, so
   # sockets opened together (a deploy's reconnect wave) do not all read at

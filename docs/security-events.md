@@ -225,6 +225,7 @@ a type may carry only the keys below; anything else is dropped.
 | `org_setting_changed` | Site setting changed | Any other site-level setting, or a blocked-address rule, was saved or removed | `setting` (the field-definition import adds `created`, `updated`, `deleted`, `prune`, `data_loss`) |
 | `ip_auto_blocked` | Address blocked automatically | The [scanner guard](ip-blocking.md#block-scanners-automatically) temporarily blocked an address for racking up 404s or probing bait paths. The address is the event's IP; there is no acting person | `reason`, `count`, `window_minutes`, `block_minutes` |
 | `session_idle_expired` | Signed out after inactivity | A browser session (with its remember-me cookie) was signed out by the site's [idle timeout](account-administration.md#sign-people-out-when-idle). The person is the account signed out | `timeout_minutes`, `tier`, `surface` |
+| `socket_session_ended` | Signed-out socket closed | A `/ws/gql` subscription socket was closed by the periodic re-check because the bearer JWT it opened with is no longer a live sign-in — revoked, deleted or expired, with no idle timeout involved. The person is the account the ended sign-in belonged to; the target is the session (target type `session`, no target id). Sampled: see below | `surface` |
 | `all_sessions_revoked` | Everyone signed out | An admin used [Sign out everyone](account-administration.md#sign-everyone-out); the target is the site (target type `organization`) | `count`, `except_self` |
 | `all_sessions_revoked_by_platform` | Everyone signed out on every site | A platform admin's [Sign everyone out on every site](account-administration.md#sign-everyone-out-on-every-site) reached this site: something signed out was bound to it (#3487). One per site reached, written after the sign-out commits, best effort. No person, no IP address and no user agent: who ran it is in the [instance log](#the-instance-log)'s `all_sessions_revoked_everywhere`, which only platform admins read. The target is the site (target type `organization`). Raises no security alert | `count` (this site's browser sessions and app tokens signed out; `0` when only a remember-me cookie or a two-factor hold was) |
 | `admin_access_refused` | Refused outside the admin allowlist | A request, page connection or collaboration connect from an address the site's [admin allowlist](admin-allowlist.md) does not list was refused. No person (the gate runs before anyone is known); the address is the event's IP. Sampled: see below | `surface` |
@@ -352,6 +353,8 @@ open). A `collab` event carries no IP address or user agent. For `all_sessions_r
 signed out (remember-me cookies and two-factor holds are not counted) and
 `except_self` is `true` when the admin kept their own browser. Saving the idle
 timeout itself is `org_setting_changed` with `setting` `site_session_policy`.
+For `socket_session_ended`, `surface` names which socket re-check closed it:
+`gql` today, for a `/ws/gql` subscription socket.
 For `all_sessions_revoked_everywhere`, `count` is the number of browser
 sessions and headless app tokens signed out on every site (remember-me cookies
 and two-factor holds are not counted) and `except_self` is `true` when the
@@ -503,7 +506,10 @@ opening `/sign-in`, so it is capped the same way, at **5 per address per 15
 minutes** on each site, with its own counter (a flood of one cannot use up the
 other's budget). Anyone can post made-up unlock links, so
 `sign_in_unlock_refused` is capped the same way again, at **5 per address per
-15 minutes** on each site, with a counter of its own. An IPv6 address counts as
+15 minutes** on each site, with a counter of its own. Anyone can open a
+`/ws/gql` subscription with a dead bearer and make the re-check close it, so
+`socket_session_ended` is capped the same way too, at **5 per address per 15
+minutes** on each site, with a counter of its own. An IPv6 address counts as
 its `/64`, because one client can rotate through its whole prefix.
 Anyone on a site's block list can cause `ip_block_refused` with every
 request, so it is thinned out twice. First in memory, on each server, with no
@@ -605,7 +611,7 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 | `org_setting_changed` | `lib/kiln_cms/cms/org_settings.ex`: the `use KilnCMS.CMS.OrgSettings` macro adds `Changes.RecordOrgSetting` to every write of every settings resource, and `CMS.IpBlockRule` `:create`, `:destroy` (`lib/kiln_cms/cms/ip_block_rule.ex`) | in txn; names the setting, never a value. The retention setting itself is one of them |
 | `ip_auto_blocked` | `lib/kiln_cms/security/scanner_guard.ex`, after the guard's `CMS.IpBlockRule` `:create` succeeds, via `Recorder.record_after_commit/2` | outside the transaction, off the request path; skipped when the guard is off, the cap is reached or a recent sign-in from the address exists |
 | `session_idle_expired` | `lib/kiln_cms/accounts/idle_timeout.ex`: `check/3`, once the expiring UPDATE matched the row (a racing tab that kept the session awake records nothing). Reached from `KilnCMSWeb.Plugs.IdleTimeout` (requests, remember-me), `KilnCMSWeb.IdleSession` (open pages) and, through `check_row/3`, `KilnCMSWeb.CollabSocket.session_refused?/3` (the collab connect and `KilnCMSWeb.CollabChannel`'s re-check) | after commit; tenant is the site the request was on; target type `session`, no target id |
-| `all_sessions_revoked` | `lib/kiln_cms/accounts/sign_out_all.ex`: `run/3`, the `:sign_out_all` action of `CMS.SiteSessionPolicy` | in txn, with the revocation and the watermark: if the event cannot be written nothing is signed out |
+| `socket_session_ended` | `lib/kiln_cms_web/graphql_socket.ex`: `record_session_ended/1`, when the signed-in socket's own re-check (`SocketSession.verdict/2`) returns `:signed_out` and closes the socket | sampled, after commit, in the socket process (outside any transaction); tenant is the site the socket connected to; the user id is captured at connect and the row resolved fresh at emit (an account anonymized mid-socket is not logged with a stale email); target type `session`, no target id; no jti (it would leak the session id into an event that names the session only by type); `surface: "gql"` |
 | `admin_access_refused` | `KilnCMSWeb.AdminAllowlist.record_refusal/4`, called from `lib/kiln_cms_web/plugs/admin_allowlist.ex` (`surface` `http` or `api`) and from `lib/kiln_cms_web/admin_allowlist.ex`: the LiveView `on_mount` (`live`) and `check_connect/2`, from the collab socket's `connect/3` in `lib/kiln_cms_web/channels/collab_socket.ex` (`collab`) | sampled, after commit; only for an address not on the list, never for a list that could not be read |
 | `admin_allowlist_changed` | `lib/kiln_cms/cms/changes/record_admin_allowlist_change.ex`, on `CMS.SiteAdminAllowlist` `:save` and `:update` (the `audit: {:change, ...}` option of `use KilnCMS.CMS.OrgSettings`) | in txn; only when the actor is a user. The previous list is read in the same transaction; if it cannot be read the save fails |
 | `admin_allowlist_overridden` | `lib/kiln_cms/cms/changes/operator_override_admin_allowlist.ex`, on `CMS.SiteAdminAllowlist` `:operator_override`, run by `KilnCMS.Release.admin_allowlist/1` | in txn: if the event cannot be written the list does not change |
