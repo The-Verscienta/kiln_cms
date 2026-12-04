@@ -120,8 +120,9 @@ operator task. The admin console has no switch for it.
    your proxy: request `/wp-login.php` six times with a plain client such as
    `curl` (a script sends no browser headers, which the guard requires), then
    open `/editor/ip-blocks`. Under **Current blocks** you see your address (an
-   IPv6 address as its `/64`) with the note **Automatic: scanner 404s** and an
-   expiry an hour away. Further requests from it get the empty `403`.
+   IPv6 address as its `/64`) with an **Automatic** badge, the note
+   **Automatic: scanner 404s** and an expiry an hour away. Further requests
+   from it get the empty `403`.
    Admins can also see **Address blocked automatically** in the
    [security log](security-events.md).
 4. Remove your test block: select **Remove** beside it.
@@ -291,15 +292,25 @@ can sign in is not a scanner.
   expiry, so it shows on `/editor/ip-blocks`, takes effect like any other (see
   "How fast a change takes effect") and ends by itself after
   `KILN_SCANNER_BLOCKING_BLOCK_MINUTES`.
+- The console knows a rule is automatic from its actor-set `source`
+  (`scanner_guard`), not from the note: the note is only a label, and an admin
+  who types the same "Automatic:" words gets an ordinary rule, not an automatic
+  one (#3499). An automatic rule's row carries an **Automatic** badge, the
+  explanation that it was added after repeated 404s, and a line that
+  **requests these automatic rules refuse are logged but raise no security
+  alert**.
 - **A false positive heals itself** when the block expires. To lift it sooner,
   select **Remove** beside it, or use the lock-out commands below.
 - A trip is claimed once per block window. If the guard decides not to block
   (the cap, a recent sign-in, a database error), it does **not** try again for
   that address until the window rolls over.
 - At most **300** automatic rules per site are active at once (`max_auto_rules`
-  in `config :kiln_cms, :scanner_blocking`; not an environment variable). At the
-  cap a new trip is skipped and a warning without any address is logged: the
-  guard never removes a rule, because it is not allowed to.
+  in `config :kiln_cms, :scanner_blocking`; not an environment variable). Only
+  rules the guard added count toward this cap — it is measured by the actor-set
+  `source`, so an admin's own rule that happens to carry the "Automatic:" note
+  no longer fills a slot (#3499). At the cap a new trip is skipped and a warning
+  without any address is logged: the guard never removes a rule, because it is
+  not allowed to.
 - Counting is off the request path and **fails open**: if the counter is
   dropped under load or the database fails, the 404 renders and nothing is
   blocked. Counters live in the shared throttle table, so limits hold across
@@ -412,10 +423,11 @@ never blocked.
   let through and a warning without any address is logged. Nothing is cached from
   a failed read, so the next request tries again.
 - **No address is logged.** Every refusal counts on the
-  `kiln_cms.ip_block.refused.count` counter, tagged by surface (see
+  `kiln_cms.ip_block.refused.count` counter, tagged by surface and by the
+  matched rule's `source` (`admin` or `scanner_guard`, #3499; see
   [Observability](observability.md#blocked-addresses)), and a sample of them is
-  written to the security log as `ip_block_refused` with the rule and surface
-  only. Neither carries the address, nor does the `blocked_ip` alert
+  written to the security log as `ip_block_refused` with the rule, surface and
+  source only. Neither carries the address, nor does the `blocked_ip` alert
   ([ADR 0026](decisions/0026-the-ip-block-list-fails-open-and-covers-dynamic-routes-only.md),
   amended for the security event).
 - **Automatic rules share the list.** They carry an expiry, so they follow the

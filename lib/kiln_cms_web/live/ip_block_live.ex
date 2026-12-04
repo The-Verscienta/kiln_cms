@@ -196,9 +196,10 @@ defmodule KilnCMSWeb.IpBlockLive do
 
   defp blank_to_nil(_other), do: nil
 
-  # The scanner guard's rules (#2253) carry its fixed note; an admin could type the
-  # same words, which only earns their rule an explanation that happens to fit.
-  defp automatic?(rule), do: rule.note == KilnCMS.Security.ScannerGuard.note()
+  # The scanner guard's rules (#2253) are marked by their actor-set `source`
+  # (#2810/#3498), not their note: an admin who types the same words does not get
+  # the explanation, and a guard rule is recognised even if its note is edited.
+  defp automatic?(rule), do: rule.source == :scanner_guard
 
   defp blank_form, do: to_form(%{"cidr" => "", "note" => "", "expires_at" => ""}, as: :rule)
 
@@ -393,6 +394,7 @@ defmodule KilnCMSWeb.IpBlockLive do
             <div class="min-w-0">
               <p class="flex items-center gap-2">
                 <span class="font-mono text-sm">{rule.cidr}</span>
+                <.badge :if={automatic?(rule)} variant="outline">{gettext("Automatic")}</.badge>
                 <.badge :if={expired?(rule)} variant="outline">{gettext("Expired")}</.badge>
               </p>
               <p :if={rule.note} class="mt-0.5 truncate text-sm text-base-content/70">
@@ -404,6 +406,9 @@ defmodule KilnCMSWeb.IpBlockLive do
               <p :if={automatic?(rule)} class="mt-0.5 text-xs text-base-content/70">
                 {gettext(
                   "Added automatically after repeated 404s or probes of paths like /wp-login.php. It expires by itself; Remove it to lift it sooner."
+                )}
+                {gettext(
+                  "Requests these automatic rules refuse are logged but raise no security alert."
                 )}
               </p>
             </div>
