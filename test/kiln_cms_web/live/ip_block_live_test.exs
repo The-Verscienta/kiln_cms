@@ -86,25 +86,44 @@ defmodule KilnCMSWeb.IpBlockLiveTest do
       assert rules(ctx.org) == []
     end
 
-    test "explains a rule the scanner guard added, and only that one (#2253)", ctx do
+    # #3499: an automatic rule is recognised by its actor-set `source`
+    # (:scanner_guard), not its note. An admin who types the guard's exact note
+    # still gets an ordinary rule: no badge, no explanation.
+    test "marks a scanner-guard rule by source, and an admin \"Automatic:\" note does not", ctx do
+      automatic =
+        Ash.Seed.seed!(CMS.IpBlockRule, %{
+          cidr: "203.0.113.7/32",
+          org_id: ctx.org.id,
+          source: :scanner_guard,
+          note: KilnCMS.Security.ScannerGuard.note()
+        })
+
+      # Same words, but typed by an admin: source is :admin, so not automatic.
+      manual =
+        Ash.Seed.seed!(CMS.IpBlockRule, %{
+          cidr: "198.51.100.0/24",
+          org_id: ctx.org.id,
+          source: :admin,
+          note: KilnCMS.Security.ScannerGuard.note()
+        })
+
       {lv, _admin} = mount_as_admin(ctx)
 
-      for {cidr, note} <- [
-            {"203.0.113.7/32", KilnCMS.Security.ScannerGuard.note()},
-            {"198.51.100.0/24", "scraper"}
-          ] do
-        lv |> form("#ip-block-form", rule: %{cidr: cidr, note: note}) |> render_submit()
-      end
-
-      [automatic, manual] =
-        rules(ctx.org) |> Enum.sort_by(&(&1.note != KilnCMS.Security.ScannerGuard.note()))
-
-      html = render(lv)
       hint = "Added automatically after repeated 404s"
+      logged = "logged but raise no security alert"
 
-      assert lv |> element("#ip-block-#{automatic.id}") |> render() =~ hint
-      refute lv |> element("#ip-block-#{manual.id}") |> render() =~ hint
-      assert html =~ hint
+      # The scanner-guard rule's own row: the Automatic badge, the explanation,
+      # and the logged-not-alerted line.
+      assert has_element?(lv, "#ip-block-#{automatic.id} span", "Automatic")
+      automatic_row = lv |> element("#ip-block-#{automatic.id}") |> render()
+      assert automatic_row =~ hint
+      assert automatic_row =~ logged
+
+      # The admin rule's row: no badge, no explanation, even with the same note.
+      refute has_element?(lv, "#ip-block-#{manual.id} span", "Automatic")
+      manual_row = lv |> element("#ip-block-#{manual.id}") |> render()
+      refute manual_row =~ hint
+      refute manual_row =~ logged
     end
 
     test "a malformed range is reported and nothing is stored", ctx do

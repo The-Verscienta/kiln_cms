@@ -66,12 +66,16 @@ else.
   The machine `code` values are unchanged and the default English response is byte-identical; alert emails stay English.
   ([#3567](https://github.com/The-Verscienta/kiln_cms/pull/3567) · [long form](docs/changelog/unreleased.md#headless-sign-in-error-locale))
 
+### Fixed
+
+- **Scanner guard: an automatic IP-block rule is now told apart by its actor-set `source`, not the "Automatic:" note, so an admin rule merely noted "Automatic:" no longer counts toward the guard's rule cap or shows as automatic on `/editor/ip-blocks`.** The console marks scanner-guard rules with an **Automatic** badge and states their refusals are logged but raise no security alert, and `kiln_cms.ip_block.refused.count` is now tagged by the matched rule's `source`.
+  ([#3570](https://github.com/The-Verscienta/kiln_cms/pull/3570) · [long form](docs/changelog/unreleased.md#scanner-guard-automatic-by-source))
+
 ### Security
 
 - **The crawler-sighting table now caps the live rows one network (an IPv4 /16 or IPv6 /48) can create per engine at 256, so a spoofer can't fill it one address at a time; an over-cap client inherits the network's earliest grace clock instead of a fresh one.**
   Expand-safe migration (a nullable `network_hash` column and an index), no action needed; the cap is best-effort under concurrency and errs open.
   ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#crawler-sighting-network-cap))
-
 ## [1.14.1] - 2026-12-02
 
 Long form: [docs/changelog/v1.14.1.md](docs/changelog/v1.14.1.md) —

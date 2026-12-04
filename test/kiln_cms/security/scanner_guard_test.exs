@@ -1516,6 +1516,40 @@ defmodule KilnCMS.Security.ScannerGuardTest do
       miss(4)
       assert IpBlocklist.blocked?(org_id(), @ip)
     end
+
+    # #3499: the cap is classified by the actor-set `source`, not the note. An
+    # admin rule carrying the guard's exact note is :admin, so it must not
+    # consume a cap slot; only live :scanner_guard rules count.
+    test "counts live :scanner_guard rules, not an admin rule with the guard's note" do
+      Application.put_env(:kiln_cms, :scanner_blocking,
+        enabled: true,
+        threshold: 3,
+        max_auto_rules: 2
+      )
+
+      # One live scanner-guard rule, and one live admin rule that types the
+      # guard's exact note. By note alone both would fill the cap of 2; by
+      # source only the scanner-guard rule does, so the trip still blocks.
+      guard_rule!("198.51.100.1/32", 600)
+
+      CMS.create_ip_block_rule!(
+        %{
+          cidr: "198.51.100.2/32",
+          note: ScannerGuard.note(),
+          expires_at: DateTime.add(DateTime.utc_now(), 600, :second),
+          confirm_self_block: true
+        },
+        actor: admin(),
+        tenant: org_id()
+      )
+
+      miss(4)
+
+      assert IpBlocklist.blocked?(org_id(), @ip)
+      by_source = Enum.group_by(rules(), & &1.source)
+      assert length(Map.fetch!(by_source, :scanner_guard)) == 2
+      assert [%{cidr: "198.51.100.2/32"}] = Map.fetch!(by_source, :admin)
+    end
   end
 
   describe "failure" do
