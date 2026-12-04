@@ -66,6 +66,12 @@ else.
   The machine `code` values are unchanged and the default English response is byte-identical; alert emails stay English.
   ([#3567](https://github.com/The-Verscienta/kiln_cms/pull/3567) · [long form](docs/changelog/unreleased.md#headless-sign-in-error-locale))
 
+### Security
+
+- **The crawler-sighting table now caps the live rows one network (an IPv4 /16 or IPv6 /48) can create per engine at 256, so a spoofer can't fill it one address at a time; an over-cap client inherits the network's earliest grace clock instead of a fresh one.**
+  Expand-safe migration (a nullable `network_hash` column and an index), no action needed; the cap is best-effort under concurrency and errs open.
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#crawler-sighting-network-cap))
+
 ## [1.14.1] - 2026-12-02
 
 Long form: [docs/changelog/v1.14.1.md](docs/changelog/v1.14.1.md) —
