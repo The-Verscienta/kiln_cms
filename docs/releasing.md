@@ -1647,6 +1647,16 @@ Keep using this release's `scripts/restore.sh` for restores, whichever
 release the app runs. For a restore made with another copy, stop every node
 and run `restore.sh end-access` on that database before reopening.
 
+**After a break-in, or after removing someone's access, wait 24 hours if a
+node ran v1.13.x or earlier.** Collaborative-editing tokens created by those
+releases aren't tied to a session, and this release still accepts them for up
+to 24 hours after they were created (#2490). Ending sessions doesn't stop
+them, and neither does a new `TOKEN_SIGNING_SECRET`: they're signed with
+`SECRET_KEY_BASE`, which a restore keeps. So if you restore because of a
+break-in, or after taking someone's access away, keep the site closed until
+24 hours after the last node of v1.13.x or earlier stopped. You don't need to
+wait for a routine restore, or if every node already ran this release.
+
 ### What zero-downtime does and does not cover
 
 The policy makes the **schema** safe for two releases at once. Kiln's boot
