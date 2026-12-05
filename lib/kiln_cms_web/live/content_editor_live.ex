@@ -380,6 +380,9 @@ defmodule KilnCMSWeb.ContentEditorLive do
     # A live document's settings edited since the last Save
     # (docs/working-copy.md) — its text autosaves, its settings do not.
     |> assign(:settings_dirty?, false)
+    # Refused saves so far: the Custom fields tab set reselects the tab
+    # holding the error after each one (#2653).
+    |> assign(:cf_error_attempt, 0)
     |> assign(:inline_dirty, %{})
     # The records open in a reference field's record cards, whose collab
     # topics this session listens on so a card hears of a trash (#3582,
@@ -6367,7 +6370,10 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # A refused save whose problem is the slug or path alias: those inputs are in
   # Settings → URL, off screen while the writer is on the canvas, so "fix the
   # errors below" would send them hunting. Jump to the field and say where it is.
+  # Every refused save also bumps `cf_error_attempt` (#2653).
   defp flash_save_errors(socket) do
+    socket = update(socket, :cf_error_attempt, &(&1 + 1))
+
     case url_error_field(socket.assigns.form) do
       nil ->
         put_flash(socket, :error, gettext("Please fix the errors below."))
@@ -9084,6 +9090,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
               broken_references={@broken_references}
               record={@record}
               reverse_fields={@reverse_fields}
+              error_attempt={@cf_error_attempt}
             />
           </div>
 

@@ -10068,7 +10068,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
-msgid "Editors see fields with the same section under one collapsible heading."
+msgid "Editors see fields with the same section together, under one heading or tab. Choose how each section is shown in the type's Sections panel, below its fields."
 msgstr ""
 
 #: lib/kiln_cms_web/live/setup_live.ex
@@ -12306,6 +12306,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/type_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "Has an excerpt (for listings and feeds)"
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/custom_fields_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Has errors"
 msgstr ""
 
 #: lib/kiln_cms_web/live/social_live.ex
