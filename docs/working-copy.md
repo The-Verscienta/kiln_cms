@@ -431,8 +431,10 @@ What can go wrong:
   banner above the form pauses saving; your unsaved text stays in the form.
   Copy anything you need, choose **Reload latest**, then restore again from
   the reloaded history. If the document was moved to the trash meanwhile, the
-  message is *This content was moved to the trash or deleted.* and the banner
-  offers **Back to content** instead.
+  editor normally shows *This content was moved to the trash or deleted.* as
+  soon as it happens (#2529); a restore clicked before that notice arrives
+  gets the same message. Either way the banner offers **Back to content**
+  instead ([trash.md](trash.md#if-someone-is-still-editing-it)).
 
 A restore also counts as a save for every other open editor: a tab that
 loaded the document before the restore gets the same banner on its next save

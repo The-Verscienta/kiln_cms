@@ -1619,8 +1619,9 @@ defmodule KilnCMSWeb.EditorLive do
 
   # What the user is about to do, spelled out with its consequence. The delete
   # copy tells the truth about soft-delete (audit U-M1): items go to the trash,
-  # restorable for 30 days — the old "This can't be undone" scared editors off
-  # a recoverable action.
+  # restorable for the configured retention (`ContentTrash.retention_days/0`,
+  # the same number the single-item prompts show) — the old "This can't be
+  # undone" scared editors off a recoverable action.
   defp bulk_confirm_prompt("publish", n),
     do:
       gettext("Publish %{count} selected item(s)? They go live on the site immediately.",
@@ -1653,8 +1654,9 @@ defmodule KilnCMSWeb.EditorLive do
   defp bulk_confirm_prompt("delete", n),
     do:
       gettext(
-        "Move %{count} selected item(s) to trash? Admins can restore them from Trash for 30 days.",
-        count: n
+        "Move %{count} selected item(s) to trash? Admins can restore them from Trash for %{days} days.",
+        count: n,
+        days: ContentTrash.retention_days()
       )
 
   defp bulk_flash("delete", ok, skipped) do

@@ -49,12 +49,20 @@ changing this content's state.*, nothing is trashed, and your changes stay on
 screen. Click **Save draft**, then **Move to trash** again, and the trashed
 copy keeps them for a restore (#2336).
 
+An admin also sees a **Restore from Trash** link in the same **Trash**
+section, under **Move to trash**. It opens the Trash page (`/editor/trash`;
+see [Restore a document](#restore-a-document)). The link is drawn only for
+someone the restore policy allows, which today is the same admins who may
+trash (#2336).
+
 ### Several at once
 
 1. In the content list, tick the rows to remove. The bulk bar appears in the
    list header.
 2. Click **Delete**. A confirmation strip appears: *Move N selected item(s) to
-   trash? Admins can restore them from Trash for 30 days.*
+   trash? Admins can restore them from Trash for 30 days.* The number of days
+   is the configured retention period, as in the single-document prompt
+   (#2335).
 3. Click **Delete** in the strip. The flash says how many moved and how many
    were skipped, for example *Moved 3 item(s) to trash, 1 skipped*. A ticked
    row that someone else trashed or deleted after your list loaded is counted
@@ -173,12 +181,17 @@ trash. Either way, a refused click says what happened (see
   the edits with **Save draft** (or reload after a conflict) and try again.
   Nothing was trashed.
 - *Someone else already moved this to the trash or deleted it.* (editor) You
-  clicked **Move to trash** on a document another admin had already trashed
-  or deleted since you opened it. Nothing more was done, and the editor takes
-  you back to the content list.
+  clicked **Move to trash** on a document someone had already trashed or
+  deleted since you opened it, including from the editor's own "moved to the
+  trash" state. Nothing more was done, and the editor takes you back to the
+  content list.
 - *This content was moved to the trash or deleted.* (any editor) Someone
   trashed or permanently deleted the document while you had it open. See
   [If someone is still editing it](#if-someone-is-still-editing-it).
+- *This content was restored from the trash.* (any editor) The document came
+  back while your editor still showed it as trashed. Saving stays paused until
+  you reload; see
+  [If it is restored while you have it open](#if-it-is-restored-while-you-have-it-open).
 - *Someone else already restored that item.* (Trash page) You clicked
   **Restore** or **Delete permanently** on a document another admin restored
   after your Trash page loaded. Nothing more was done: a second restore would
@@ -220,34 +233,80 @@ editor, the in-context editor, the Presentation console, the API, MCP and
 background jobs. A live document trashed under an open editor stays off the
 site: **Publish changes** cannot put it back.
 
-The other editor finds out the next time it tries to write: an autosave after
-they type, **Save**, a workflow button such as **Publish changes**, or
-**Reload latest** on a save conflict. Until then their screen looks as it did.
-When it happens:
+Every content editor, in-context editor and Presentation console open on the
+document finds out at once, without anyone typing or saving (#2529). It
+doesn't matter where the trash or permanent delete happened: another editor's
+**Move to trash**, the content list's row menu or bulk **Delete**, the Trash
+page, a JSON:API `DELETE` or GraphQL `delete…` mutation, an account removal
+that trashes the person's content, or the background jobs that sweep untitled
+drafts and purge the trash. When it happens:
 
 1. The flash reads *This content was moved to the trash or deleted.* and a
    banner says *This content was moved to the trash or deleted, so your
-   changes can't be saved. Copy anything you need before leaving.*
+   changes can't be saved. Copy anything you need before leaving.* In the
+   Presentation console the same message sits above **Save** in the edit pane.
 2. The text they typed stays on screen. Autosave stops and **Save** stays
    disabled. The banner offers **Back to content** (the content list) instead
    of **Reload latest**, since there is no saved version to reload.
-3. They copy what they need and click **Back to content**.
+3. They copy what they need and click **Back to content**. Clicking **Move to
+   trash** instead says *Someone else already moved this to the trash or
+   deleted it.* and also goes to the content list.
 
 To get the document back, an admin restores it from Trash (see
-[Restore a document](#restore-a-document)). The edits made after the trash
-were never saved, so paste them in again after the restore.
+[Restore a document](#restore-a-document)).
+
+Two cases still wait for the next write, as every case used to: an
+inline reference card (a linked record edited inside its parent's editor)
+learns of its record's trash only when it saves, and so does an editor whose
+notice never arrived, because the document was trashed by a direct database
+update rather than through Kiln, or the message was lost between two nodes. An
+autosave, **Save**, a workflow button such as **Publish changes** or **Reload
+latest** then shows the same message and banner.
+
+### If it is restored while you have it open
+
+An editor that is showing the document as trashed notices a restore too, and
+turns into an offer to reload:
+
+1. The flash reads *This content was restored from the trash.* and the banner
+   (in the Presentation console, the note above **Save**) says *This content
+   was restored from the trash. Reload to keep editing. Copy anything you
+   typed since it was trashed first: Reload replaces it.*
+2. Saving stays paused: autosave doesn't run and **Save** stays disabled. The
+   form still holds what was on screen when the document went, which may not
+   be what came back, and saving it would overwrite the restored document.
+3. Copy anything you typed since the trash, then click **Reload latest** (the
+   content editor and the in-context editor) or **Reload** (the Presentation
+   console). The content editor asks *Reload and discard your unsaved
+   changes?* first. The restored document loads and saving works again.
+4. Paste back what you copied.
+
+An editor that never showed the document as trashed (it missed the notice)
+doesn't react to the restore.
+
+With the collaborative-editing prototype switched on (`:collab_prototype`,
+off in production builds), rich-text blocks also sync through a shared room
+that saves to the document on its own, outside the form's autosave. That room
+is not paused by the steps above, so rich text typed into an editor after the
+trash can still reach the restored document.
 
 ## For operators
 
 - The retention period is `config :kiln_cms, :trash, retention_days: 30`,
-  read at compile time: change it in `config/config.exs` and rebuild. The
-  prompts above show the configured number, except the bulk prompt, which
-  always says 30 days.
+  read at compile time: change it in `config/config.exs` and rebuild. Every
+  prompt above, the bulk one included since #2335, shows the configured
+  number.
 - Trashing fires the `<type>.deleted` webhook with a tombstone payload, and
   restoring fires `<type>.restored` (see [webhooks.md](webhooks.md)). Between
   the two, the document sends nothing: no `updated`, `unpublished` or
   `archived` from an editor or job still holding it, no second `deleted` and
   no second `restored`.
+- The "moved to the trash" and "restored" notices to open editors travel over
+  `Phoenix.PubSub`, the same way collaborative editing's block updates do
+  (#2529). On a multi-node deployment an editor hears a trash made on another
+  node only if the nodes are clustered (`DNS_CLUSTER_QUERY`). A notice that
+  doesn't arrive costs only promptness: the editor finds out on its next
+  write, and nothing it writes lands on the trashed document.
 - No migration or environment variable is involved.
 
 ## For developers
@@ -268,6 +327,34 @@ were never saved, so paste them in again after the restore.
   the Settings-tab note, the flashes and `retention_days/0`.
 - Over the API, the same soft delete is `DELETE` on the record
   ([json-api.md](json-api.md)).
+- `KilnCMS.CMS.Changes.BroadcastContentLifecycle` announces
+  `{:content_lifecycle, event, id}`, with `event` one of `:trashed`, `:purged`
+  or `:restored`, on `KilnCMS.Collab.topic(kind, id)` (#2529). It is attached
+  to the `:destroy`, `:purge` and `:restore` actions of every resource built
+  with `use KilnCMS.CMS.Content`, so every surface that runs those actions
+  sends it, once per record, bulk paths included. `kind` is
+  `KilnCMS.Firing.Engine.public_type/1`: the compiled type's name (`"page"`),
+  or a dynamic entry's type definition name, archived types included. It is
+  sent from `after_transaction` through `KilnCMS.AfterCommit.run/1`, so a
+  refused or rolled-back write sends nothing.
+
+  The message carries no record. A receiver re-reads the document with its
+  own actor and acts on what it finds, which also copes with a trash and a
+  restore arriving out of order. To hear it from your own LiveView:
+
+  ```elixir
+  if connected?(socket), do: KilnCMS.Collab.subscribe(ct.type, record.id)
+
+  def handle_info({:content_lifecycle, :trashed, id}, socket), do: ...
+  # The topic also carries typing indicators, block ops and thread/task
+  # changes, so keep a catch-all clause.
+  def handle_info(_collab_traffic, socket), do: {:noreply, socket}
+  ```
+
+  The content editor (`KilnCMSWeb.ContentEditor.Session`),
+  `KilnCMSWeb.InContextEditLive` and `KilnCMSWeb.PresentationLive` subscribe.
+  An action that trashes by some other route (raw SQL) sends nothing, and
+  `KilnCMS.CMS.Changes.RefuseTrashed` remains the guarantee that no write lands.
 - A trashed row takes no update. `KilnCMS.CMS.Changes.RefuseTrashed` is
   registered `on: [:update]` in the `changes` block of every resource built
   with `use KilnCMS.CMS.Content`, so it covers every update action, including

@@ -15024,8 +15024,8 @@ msgstr[1] "Déplacer %{count} éléments sélectionnés vers la corbeille ?"
 
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
-msgid "Move %{count} selected item(s) to trash? Admins can restore them from Trash for 30 days."
-msgstr "Déplacer %{count} élément(s) sélectionné(s) vers la corbeille ? Les administrateurs peuvent les restaurer depuis la corbeille pendant 30 jours."
+msgid "Move %{count} selected item(s) to trash? Admins can restore them from Trash for %{days} days."
+msgstr "Déplacer %{count} élément(s) sélectionné(s) vers la corbeille ? Les administrateurs peuvent les restaurer depuis la corbeille pendant %{days} jours."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -20685,6 +20685,11 @@ msgstr "Variantes responsives"
 #, elixir-autogen, elixir-format
 msgid "Restore"
 msgstr "Restaurer"
+
+#: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
+#, elixir-autogen, elixir-format
+msgid "Restore from Trash"
+msgstr "Restaurer depuis la corbeille"
 
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #, elixir-autogen, elixir-format
@@ -26689,6 +26694,20 @@ msgstr "Ce contenu a été placé dans la corbeille ou supprimé : vos modificat
 #, elixir-autogen, elixir-format
 msgid "This content was moved to the trash or deleted."
 msgstr "Ce contenu a été placé dans la corbeille ou supprimé."
+
+#: lib/kiln_cms_web/live/content_editor/session.ex
+#: lib/kiln_cms_web/live/in_context_edit_live.ex
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "This content was restored from the trash."
+msgstr "Ce contenu a été restauré depuis la corbeille."
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#: lib/kiln_cms_web/live/in_context_edit_live.ex
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "This content was restored from the trash. Reload to keep editing. Copy anything you typed since it was trashed first: Reload replaces it."
+msgstr "Ce contenu a été restauré depuis la corbeille. Rechargez pour continuer à modifier. Copiez d’abord ce que vous avez saisi depuis sa mise à la corbeille : Recharger le remplace."
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format

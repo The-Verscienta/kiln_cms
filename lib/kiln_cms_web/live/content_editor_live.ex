@@ -426,6 +426,9 @@ defmodule KilnCMSWeb.ContentEditorLive do
     # Set, with `:conflict`, when the record was trashed or deleted while open
     # (#2332): there is nothing to reload, so saving stays paused for good.
     |> assign(:gone, false)
+    # Set when a gone record came back from the trash (#2529): the banner
+    # offers "Reload latest" instead of "Back to content".
+    |> assign(:restored, false)
     # Bumped on server-driven form replacement (conflict reload, version
     # restore) so rich-text blocks remount and reload TipTap from the new
     # content — `phx-update="ignore"` otherwise keeps the stale editor (#135).
@@ -1062,6 +1065,16 @@ defmodule KilnCMSWeb.ContentEditorLive do
     |> assign(
       :may_trash?,
       ContentTypes.can_destroy?(socket.assigns.kind, record, socket.assigns.actor,
+        tenant: record.org_id
+      )
+    )
+    # Only OFFERS the Trash section's Restore from Trash link (#2336). Asks the
+    # restore policy, not the destroy one behind `@may_trash?`: today both are
+    # admin-only, but they are separate policies and the link is a way to
+    # restore. Not `@can_restore?`, which is version restore.
+    |> assign(
+      :may_open_trash?,
+      ContentTypes.can_restore?(socket.assigns.kind, record, socket.assigns.actor,
         tenant: record.org_id
       )
     )
@@ -4143,6 +4156,18 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # way a workflow transition settles them (`settle_before_workflow/1`): the
   # trash is restorable, and what comes back should be what was on screen. A
   # save that fails stops the trash and says why.
+  #
+  # An editor already in the gone state (#2529: told by the broadcast, or by a
+  # refused write) has `save_state: :unsaved`, so settling would refuse with
+  # "Save your changes…". What was asked for is done; say so and leave, as the
+  # stale branch of `move_to_trash/1` does. No write, so no policy to ask.
+  def handle_event("move_to_trash", _params, %{assigns: %{gone: true}} = socket) do
+    {:noreply,
+     socket
+     |> put_flash(:info, gettext("Someone else already moved this to the trash or deleted it."))
+     |> push_navigate(to: ~p"/editor")}
+  end
+
   def handle_event("move_to_trash", _params, socket) do
     %{kind: kind, record: record, actor: actor} = socket.assigns
 
@@ -5924,6 +5949,9 @@ defmodule KilnCMSWeb.ContentEditorLive do
     case ContentTrash.trash(kind, record, actor, record.org_id) do
       :ok ->
         socket
+        # Our own `{:content_lifecycle, :trashed, _}` echo is ignored by a
+        # gone session (#2529), so it can't swap this flash for the banner's.
+        |> assign(:gone, true)
         |> put_flash(:info, ContentTrash.moved(record))
         |> push_navigate(to: ~p"/editor")
 
@@ -6539,6 +6567,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
         |> assign_record(record)
         |> reset_editors()
         |> assign(:conflict, false)
+        |> assign(:restored, false)
         |> assign(:save_state, :saved)
         |> assign(:settings_dirty?, false)
 
@@ -8100,7 +8129,12 @@ defmodule KilnCMSWeb.ContentEditorLive do
             "This content was moved to the trash or deleted, so your changes can't be saved. Copy anything you need before leaving."
           )}
         </span>
-        <span :if={!@gone} class="flex-1">
+        <span :if={@restored} id="edit-conflict-restored" class="flex-1">
+          {gettext(
+            "This content was restored from the trash. Reload to keep editing. Copy anything you typed since it was trashed first: Reload replaces it."
+          )}
+        </span>
+        <span :if={!@gone and !@restored} class="flex-1">
           {gettext(
             "Someone else saved changes to this content. Saving is paused so you don't overwrite their work."
           )}
@@ -9073,6 +9107,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
               cursors={@cursors}
               may_write?={@may_write?}
               may_trash?={@may_trash?}
+              may_open_trash?={@may_open_trash?}
               may_suggest_seo?={@may_suggest_seo?}
               conflict={@conflict}
               editor_version={@editor_version}

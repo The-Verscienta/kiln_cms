@@ -15024,8 +15024,8 @@ msgstr[1] "¿Mover %{count} elementos seleccionados a la papelera?"
 
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
-msgid "Move %{count} selected item(s) to trash? Admins can restore them from Trash for 30 days."
-msgstr "¿Mover %{count} elemento(s) seleccionado(s) a la papelera? Los administradores pueden restaurarlos desde la papelera durante 30 días."
+msgid "Move %{count} selected item(s) to trash? Admins can restore them from Trash for %{days} days."
+msgstr "¿Mover %{count} elemento(s) seleccionado(s) a la papelera? Los administradores pueden restaurarlos desde la papelera durante %{days} días."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -20685,6 +20685,11 @@ msgstr "Variantes responsivas"
 #, elixir-autogen, elixir-format
 msgid "Restore"
 msgstr "Restaurar"
+
+#: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
+#, elixir-autogen, elixir-format
+msgid "Restore from Trash"
+msgstr "Restaurar desde la papelera"
 
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #, elixir-autogen, elixir-format
@@ -26689,6 +26694,20 @@ msgstr "Este contenido se movió a la papelera o se eliminó, así que tus cambi
 #, elixir-autogen, elixir-format
 msgid "This content was moved to the trash or deleted."
 msgstr "Este contenido se movió a la papelera o se eliminó."
+
+#: lib/kiln_cms_web/live/content_editor/session.ex
+#: lib/kiln_cms_web/live/in_context_edit_live.ex
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "This content was restored from the trash."
+msgstr "Este contenido se restauró desde la papelera."
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#: lib/kiln_cms_web/live/in_context_edit_live.ex
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "This content was restored from the trash. Reload to keep editing. Copy anything you typed since it was trashed first: Reload replaces it."
+msgstr "Este contenido se restauró desde la papelera. Recarga para seguir editando. Antes, copia lo que hayas escrito desde que se movió a la papelera: Recargar lo reemplaza."
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
