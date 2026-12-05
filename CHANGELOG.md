@@ -61,7 +61,7 @@ else.
 
 - **If you publish security notices to kilncms.dev, add a custom field named `affected`, type JSON, to the `security_notice` content type before the next publish run.**
   The publish script (`scripts/publish/security.exs`) now writes a structured per-package range field and `System.halt(1)`s the whole run — policy page and every notice — until the field exists. Downstream sites that only read the notices feed need do nothing.
-  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#security-notice-affected-field))
+  ([#3573](https://github.com/The-Verscienta/kiln_cms/pull/3573) · [long form](docs/changelog/unreleased.md#security-notice-affected-field))
 
 ### Changed
 
@@ -87,7 +87,7 @@ else.
   ([#3572](https://github.com/The-Verscienta/kiln_cms/pull/3572) · [long form](docs/changelog/unreleased.md#bridge-socket-reverify-api-key))
 - **Plugin health now matches a multi-package security notice against each plugin's own version range, via a new structured `affected` field, so an affected plugin reads as affected instead of "unknown" on System → Plugins.**
   Notices without the field (Hex advisories, entries published before it) keep the legacy joined-string behavior. No migration; the feed's `package`/`affected_versions` are unchanged, so readers are unaffected.
-  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#plugin-health-per-package-match))
+  ([#3573](https://github.com/The-Verscienta/kiln_cms/pull/3573) · [long form](docs/changelog/unreleased.md#plugin-health-per-package-match))
 
 ### Security
 
