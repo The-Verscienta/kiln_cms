@@ -266,9 +266,12 @@ needs every dimension to have answered positively.
 - **A truncated notices list is a failure.** The feed is read at 100 a page,
   for at most five pages, on its own origin; a `next` link past either limit
   makes the answer unknown, since the unread page could hold the notice.
-- **A notice naming several packages** is published with their ranges joined
-  and no record of which range is whose. Outside every range is "not
-  affected"; inside one is unknown, not a match.
+- **A notice naming several packages** is published with a structured
+  `affected` field (#2566) pairing each package with its own range, so each
+  plugin is matched against its own range alone. The joined `affected_versions`
+  string is kept alongside it; a notice published before the structured field
+  existed has only that, and the old limit stands for it — outside every range
+  is "not affected", inside one is unknown, not a match.
 - **Git and path plugins** can't be verified (no registry checksum), but their
   notices and SDK requirement are checked. The posture line passes them with a
   note; System shows **Can't verify**. Staleness has no source for them and

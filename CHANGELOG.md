@@ -57,6 +57,12 @@ else.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **If you publish security notices to kilncms.dev, add a custom field named `affected`, type JSON, to the `security_notice` content type before the next publish run.**
+  The publish script (`scripts/publish/security.exs`) now writes a structured per-package range field and `System.halt(1)`s the whole run — policy page and every notice — until the field exists. Downstream sites that only read the notices feed need do nothing.
+  ([#3573](https://github.com/The-Verscienta/kiln_cms/pull/3573) · [long form](docs/changelog/unreleased.md#security-notice-affected-field))
+
 ### Changed
 
 - **The security log now records which second factor a sign-in passed, or which one a refusal came through — TOTP, passkey or recovery code — as a `second_factor` metadata key and a sub-line on the page.**
@@ -79,6 +85,9 @@ else.
 - **A visual-editing bridge (`/ws/bridge`) connection opened with an API key now stops streaming drafts within one re-check interval when the key expires or is revoked by a path that broadcasts nothing; the re-check re-verifies the key by id each interval instead of trusting the connect-time record.**
   Revoking or rotating a key through its normal action still closes its sockets at once. Resolves the [#3521](https://github.com/The-Verscienta/kiln_cms/issues/3521) known issue from 1.14.0. No migration.
   ([#3572](https://github.com/The-Verscienta/kiln_cms/pull/3572) · [long form](docs/changelog/unreleased.md#bridge-socket-reverify-api-key))
+- **Plugin health now matches a multi-package security notice against each plugin's own version range, via a new structured `affected` field, so an affected plugin reads as affected instead of "unknown" on System → Plugins.**
+  Notices without the field (Hex advisories, entries published before it) keep the legacy joined-string behavior. No migration; the feed's `package`/`affected_versions` are unchanged, so readers are unaffected.
+  ([#3573](https://github.com/The-Verscienta/kiln_cms/pull/3573) · [long form](docs/changelog/unreleased.md#plugin-health-per-package-match))
 
 ### Security
 
