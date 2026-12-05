@@ -79,10 +79,10 @@ else.
   ([#3572](https://github.com/The-Verscienta/kiln_cms/pull/3572) · [long form](docs/changelog/unreleased.md#socket-session-ended-event))
 - **Form builder: a condition that tests a dropdown, radio or checkbox-group option you've since removed or retyped is now flagged, on the preview, in its Conditional logic and after the options save; the save itself is never refused and the stored rule is unchanged.**
   The "Condition names a removed field" badge now reads "Condition can't apply: the field is always shown", and the Conditional logic section warns that condition values are public. No migration, no API change.
-  ([long form](docs/changelog/unreleased.md#form-condition-gone-option))
+  ([#3584](https://github.com/The-Verscienta/kiln_cms/pull/3584) · [long form](docs/changelog/unreleased.md#form-condition-gone-option))
 - **Form Entries tab: on a form that sends mail, a note now says that marking an entry spam, or deleting it, before its notification or confirmation email is sent cancels that email.**
   The behavior is unchanged since #2992; "Mark as reviewed" cancels nothing.
-  ([long form](docs/changelog/unreleased.md#form-entries-mail-hint))
+  ([#3584](https://github.com/The-Verscienta/kiln_cms/pull/3584) · [long form](docs/changelog/unreleased.md#form-entries-mail-hint))
 
 - **Open editors now learn at once when their document is trashed, deleted permanently or restored, from any surface, instead of on their next write; a restore turns a "moved to the trash" editor into a Reload offer, with saving paused until Reload.**
   The content editor's Settings tab also gains a **Restore from Trash** link to `/editor/trash` for admins. No migration, config or API change.
@@ -103,10 +103,10 @@ else.
   ([#3576](https://github.com/The-Verscienta/kiln_cms/pull/3576) · [long form](docs/changelog/unreleased.md#console-row-delete-labels))
 - **Form builder: after a field rename, the panel now says how many entries keep the old key, only when some do, and the line clears on the next save that changes something.**
   It used to say "Entries already received keep the old key" on any form with entries, and kept saying it. Counted by key name, so spam entries and those of a deleted field of the same name count too.
-  ([long form](docs/changelog/unreleased.md#form-rename-entries-count))
+  ([#3584](https://github.com/The-Verscienta/kiln_cms/pull/3584) · [long form](docs/changelog/unreleased.md#form-rename-entries-count))
 - **Form builder and form settings: error messages no longer end in "..", start with "Error returned from", or join several errors with "; ".**
   Both pages now use the consoles' shared formatter. The builder's preview also says a drag saves the order as you drop.
-  ([long form](docs/changelog/unreleased.md#form-console-error-messages))
+  ([#3584](https://github.com/The-Verscienta/kiln_cms/pull/3584) · [long form](docs/changelog/unreleased.md#form-console-error-messages))
 
 - **The Team page's row summaries and the member form's "Currently inherited" hint now name content types by the labels the pickers use ("Page", "Custom content types (all of them)") instead of stored keys such as `entry`; a key the site has no type for reads "(not found)".**
   Display only; stored scopes are unchanged.
