@@ -316,11 +316,12 @@ You need the **admin** role: the Forms pages are admin-only.
    does not hold up the other inputs: a label you change meanwhile still
    saves. Selecting another field or closing the panel discards the refused
    value and shows what is stored.
-5. If you renamed a field on a form that has received entries, the panel also
-   says *Entries already received keep the old key “email”.* (with the old
-   name). Kiln does not rewrite stored submissions: entries received before
-   the rename are keyed by the old name, and entries from now on by the new
-   one.
+5. If entries already received carry the field's old name, the panel also
+   says how many, for example *3 entries already received keep the old key
+   “email”.* (*1 entry already received keeps …* for one). Kiln does not
+   rewrite stored submissions: entries received before the rename are keyed
+   by the old name, and entries from now on by the new one. The hint under
+   **Machine name** links to this section (**How renaming works**).
 6. If the **Confirmations** subject or body used the field's old token, the
    panel also says *The autoresponder now uses [field:full_name] where it used
    [field:string].* (with the two names). Kiln has rewritten the template in
@@ -329,11 +330,31 @@ You need the **admin** role: the Forms pages are admin-only.
 
 For example, renaming `string` to `full_name` on a contact form that has two
 entries and an autoresponder subject of `Thanks, [field:string]!`: the preview
-shows `full_name` under the field, the panel says *Saved.*, *Entries already
-received keep the old key “string”.* and *The autoresponder now uses
+shows `full_name` under the field, the panel says *Saved.*, *2 entries
+already received keep the old key “string”.* and *The autoresponder now uses
 [field:full_name] where it used [field:string].*, the **Confirmations** tab
 shows `Thanks, [field:full_name]!`, and the next submission is stored as
 `{"full_name": "…"}` while the two earlier ones stay `{"string": "…"}`.
+
+How the entries line is worked out:
+
+- **Counted by key, not by field.** The count is every entry of this form
+  whose stored data has the old name as a key. Entries marked **Spam** count
+  too, and so do entries left by an earlier field of the same name that was
+  deleted. Entries received before the field existed don't carry its key, so
+  they are not counted, and a form whose entries never had the key gets no
+  entries line at all.
+- **No count, no line.** If the count can't be read, the line is left out
+  rather than shown without it.
+- **Renaming back.** Renaming `full_name` back to `string` counts the entries
+  that carry `full_name`. If none were received under that name, there is no
+  entries line; the two earlier entries are under `string` again, the name
+  the field now has.
+- **How long it stays.** The lines stay in the panel until the next save of
+  this field that changes something, a change to its **Conditional logic**
+  included, or until you select another field. A save that changes nothing
+  (pressing Enter on a value already stored) or one that is refused leaves
+  them in place.
 
 ### Read entries after a rename
 
@@ -460,7 +481,9 @@ form. You need the **admin** role.
    right, with a drag handle (arrows, labeled **Reorder field** and the
    field's label), a copy icon (**Duplicate field**) and a trash icon.
 2. To move the field, drag it by the handle to its new place and drop it.
-   The new order is saved as you drop, with no message.
+   The new order is saved as you drop, with no message. Once the form has
+   two or more fields, the preview says so under the fields: *Drag a field
+   by its arrows to reorder; the order saves as you drop.*
 3. To copy the field, click the copy icon. The copy appears right after the
    original, with the same label and settings and the next free machine name
    (`email_2` for `email`, then `email_3`), and its settings open in **Field
@@ -578,7 +601,12 @@ no field can be named `locale` again.
 | The autoresponder uses [field:email]: remove it from the Confirmations template first. | Shown when you delete a field: the autoresponder is on and its subject or body uses this field's token. See [Delete a field the autoresponder uses](#delete-a-field-the-autoresponder-uses). |
 
 An error that belongs to no input in the panel, such as a permission error,
-shows as a message at the corner of the screen instead.
+shows as a message at the corner of the screen instead. A refused change to
+a field says *You don't have permission to edit form fields.*, and a refused
+change to the form's own settings in the builder (its **General**,
+**Notifications**, **Confirmations** or **Embed** tab) *You don't have
+permission to change this form.* When one save is refused for several
+reasons, the message gives each as its own sentence, one after another.
 
 ## Show or hide a field based on an earlier answer
 
@@ -600,7 +628,9 @@ You need the **admin** role: the Forms pages are admin-only.
    **Conditional logic** section. On the form's first field it says
    *Conditions use the answers to earlier fields. Add a field above this one
    first.* A **Hidden field** has no such section, because the visitor never
-   sees it.
+   sees it. On any later field the section also says *Anyone can read these
+   values in the page's source, so never test for a secret.* (see **Values
+   are public** under [How a condition is applied](#how-a-condition-is-applied)).
 3. Click **Add a condition**. One row appears and is saved straight away,
    testing the first field of the form with **is** and, as its value, that
    field's first option (a dropdown, radio buttons or a checkbox group),
@@ -671,12 +701,40 @@ cases (`test/support/fixtures/form_visibility_cases.json`, and
   **Required**: one that names a field that is gone or no longer above it
   (left by an older release, or written outside the builder), or one a newer
   release wrote with an action this release does not know. The preview
-  marks such a field **Condition names a removed field**. For a field that
+  marks such a field **Condition can't apply: the field is always shown**.
+  For a field that
   is gone or below, its **Conditional logic** section says *This condition
   names a field that isn't before this one any more, so the field is always
   shown.*; for an action this release doesn't know, *This condition was set
   up outside the builder and can't be edited here.* Click **Remove
   condition** and add it again.
+- **A test on an option that's gone is flagged, not changed.** Editing a
+  dropdown's, radio buttons' or checkbox group's **Options — one per line**
+  always saves, even when a later field's condition tests an option you
+  removed or retyped (retyping `Other` as `Something else` is a remove and
+  an add). The stored condition is left as it was, so it now tests a value
+  no visitor can pick: **is** `Other` never holds and **is not** `Other`
+  always holds, and so do **contains** and **doesn't contain** `Other` when
+  no remaining option contains the text. The builder flags each of these
+  the same way, in three places:
+  - after the save, under **Field settings** of the field you edited: *The
+    conditions of “Details” test “Other”, which this field no longer
+    offers.* Each save of the options works this out again, so typing
+    `Other` back takes the line away;
+  - on the preview, the field with the condition shows **Condition tests an
+    option that's gone** in place of **Shown when…** (or **Hidden when…**);
+  - in that field's **Conditional logic**: *“Topic” no longer has the option
+    “Other”, so this test can't match it. Choose another value or remove the
+    test.* The row's value menu keeps the old value selected, shown as
+    **Other (removed)**, so changing another part of the row doesn't
+    quietly swap in the first option.
+
+  The check compares values the way the public form does. **is**, **is
+  not** and `in` match an option exactly, apart from spaces at either end
+  (`other` does not match `Other`); **contains** and **doesn't contain**,
+  and `starts_with` and `ends_with` from code, ignore case, so **contains**
+  `oth` still matches `Other` and is not flagged. A condition that can't
+  apply at all gets only the badge above, not this one.
 - **One level in the builder.** A condition written outside the builder (from
   code) can also use `in` (one of a list), `starts_with` and `ends_with`,
   and nest `all` and `any` up to 3 levels and 10 parts (tests and groups
@@ -686,7 +744,7 @@ cases (`test/support/fixtures/form_visibility_cases.json`, and
 - **Values are public.** The values a condition compares with are in the
   public page's HTML and in `GET /api/forms/<slug>`, so anyone can read them.
   Never put a secret in one, such as a discount code the visitor has to
-  type to reveal a field.
+  type to reveal a field. The **Conditional logic** section says so too.
 
 The condition has its own **Action** rather than reusing the `visible_when`
 rule of custom fields, because the rule engine has no "not": a hide rule
@@ -1519,6 +1577,16 @@ spam/reviewed individually or in bulk, and exports a CSV
 `:spam` rows are pruned after `spam_retention_days` (config, default 30) by a
 nightly job; `:new`/`:reviewed` rows are kept indefinitely, same as before
 this feature.
+
+Marking an entry spam can also stop its mail. The notification and the
+confirmation are sent by jobs that read the entry when they run
+([Side effects](#side-effects)), so an entry you **Mark as spam**, or
+delete, before its email is sent gets no notification and no confirmation.
+**Mark as reviewed** cancels nothing. On a form that sends mail (it has a
+notification address or the autoresponder on) and has entries, the
+**Entries** tab says so above the list: *Marking an entry spam, or deleting
+it, before its notification or confirmation email is sent cancels that
+email.* An email already sent can't be called back.
 
 A third-party provider (Akismet-style) plugs in as a `Kiln.Forms.SpamCheck`
 module, declared from the plugin's `spam_checks/0` callback — see

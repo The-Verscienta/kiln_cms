@@ -88,6 +88,93 @@ defmodule KilnCMS.Forms.LogicTest do
     end
   end
 
+  describe "missing_options/2" do
+    defp topic(options, type \\ :select),
+      do: %{name: "topic", field_type: type, options: options}
+
+    defp shown_when(rule), do: %{name: "details", condition: %{action: :show, rule: rule}}
+
+    defp missing(rule, targets), do: Logic.missing_options(shown_when(rule), targets)
+
+    test "a value the choice field no longer offers is missing" do
+      before = topic(["Sales", "Other"])
+      now = topic(["Sales"])
+
+      assert missing(leaf("topic", "eq", "Other"), [before]) == []
+      assert missing(leaf("topic", "eq", "Other"), [now]) == [{now, "Other"}]
+    end
+
+    test "a retyped option is missing until the rule tests the new text" do
+      now = topic(["Sales", "Something else"])
+
+      assert missing(leaf("topic", "eq", "Other"), [now]) == [{now, "Other"}]
+      assert missing(leaf("topic", "eq", "Something else"), [now]) == []
+    end
+
+    test "eq keeps case, as the runtime does, so a case-only change is missing" do
+      now = topic(["Sales", "other"])
+      assert missing(leaf("topic", "eq", "Other"), [now]) == [{now, "Other"}]
+    end
+
+    test "neq on a gone option is flagged too: it now always holds" do
+      now = topic(["Sales"])
+      assert missing(leaf("topic", "neq", "Other"), [now]) == [{now, "Other"}]
+    end
+
+    test "a number matches an option by value" do
+      now = topic(["1", "2"], :radio)
+      assert missing(leaf("topic", "eq", 2), [now]) == []
+      assert missing(leaf("topic", "eq", "2.0"), [now]) == []
+      assert missing(leaf("topic", "eq", 3), [now]) == [{now, 3}]
+    end
+
+    test "each value of an in list is checked, and only the gone ones named" do
+      now = topic(["Sales", "Support"], :checkboxes)
+
+      assert missing(leaf("topic", "in", ["Sales", "Other", "Press"]), [now]) ==
+               [{now, "Other"}, {now, "Press"}]
+
+      assert missing(leaf("topic", "in", ["Sales", "Support"]), [now]) == []
+    end
+
+    test "a text operator is flagged only when no option satisfies it, case ignored" do
+      now = topic(["Sales", "Other enquiry"])
+
+      assert missing(leaf("topic", "contains", "ENQUIRY"), [now]) == []
+      assert missing(leaf("topic", "starts_with", "other"), [now]) == []
+      assert missing(leaf("topic", "ends_with", "sales"), [now]) == []
+      assert missing(leaf("topic", "contains", "press"), [now]) == [{now, "press"}]
+      assert missing(leaf("topic", "starts_with", "Enquiry"), [now]) == [{now, "Enquiry"}]
+      assert missing(leaf("topic", "ends_with", "Other"), [now]) == [{now, "Other"}]
+      assert missing(leaf("topic", "not_contains", "press"), [now]) == [{now, "press"}]
+      assert missing(leaf("topic", "not_contains", "sal"), [now]) == []
+    end
+
+    test "every leaf of an all/any group is checked, in rule order" do
+      now = topic(["Sales"])
+      rule = %{"any" => [leaf("topic", "eq", "Gone"), %{"all" => [leaf("topic", "eq", "Old")]}]}
+      assert missing(rule, [now]) == [{now, "Gone"}, {now, "Old"}]
+    end
+
+    test "empty tests and non-choice targets are not this check's concern" do
+      now = topic(["Sales"])
+      text = %{name: "topic", field_type: :string, options: ["Sales"]}
+
+      assert missing(leaf("topic", "not_empty", nil), [now]) == []
+      assert missing(leaf("topic", "eq", "Other"), [text]) == []
+    end
+
+    test "a condition this release can't apply names nothing" do
+      now = topic(["Sales"])
+
+      # It names a field that is not before this one.
+      assert missing(%{"all" => [leaf("topic"), leaf("gone")]}, [now]) == []
+      # Its action is one this release doesn't know.
+      unknown = %{name: "details", condition: %{action: "pulse", rule: leaf("topic")}}
+      assert Logic.missing_options(unknown, [now]) == []
+    end
+  end
+
   # --- the submission pipeline --------------------------------------------------
 
   defp admin do

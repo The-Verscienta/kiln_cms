@@ -17,6 +17,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
   use KilnCMSWeb, :live_view
 
   alias KilnCMS.CMS
+  alias KilnCMS.CMS.Conditions
   alias KilnCMS.CMS.FormField
   alias KilnCMS.Forms.Autoresponder
   alias KilnCMS.Forms.DateLimits
@@ -173,7 +174,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
           {:noreply, socket |> reload_fields() |> select_field(field.id)}
 
         {:error, error} ->
-          {:noreply, put_flash(socket, :error, error_message(error))}
+          {:noreply, put_flash(socket, :error, field_error_message(error))}
       end
     else
       {:noreply, socket}
@@ -251,7 +252,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
          # A refusal (the autoresponder still names the field, #2343) must
          # say why the field is still there.
          {:error, error} <- CMS.destroy_form_field(field, actor_opts(socket)) do
-      {:noreply, put_flash(socket, :error, error_message(error))}
+      {:noreply, put_flash(socket, :error, field_error_message(error))}
     else
       _deleted_or_unknown ->
         socket = reload_fields(socket)
@@ -292,7 +293,13 @@ defmodule KilnCMSWeb.FormBuilderLive do
          socket
          |> keep_embed_draft(params)
          |> keep_confirmations_draft(params, redirect_error)
-         |> put_flash(:error, redirect_error || error_message(error))}
+         |> put_flash(
+           :error,
+           redirect_error ||
+             ash_error_message(error,
+               forbidden: gettext("You don't have permission to change this form.")
+             )
+         )}
     end
   end
 
@@ -593,7 +600,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
          |> select_field(copy.id)}
 
       {:error, error} ->
-        {:noreply, put_flash(socket, :error, error_message(error))}
+        {:noreply, put_flash(socket, :error, field_error_message(error))}
     end
   end
 
@@ -625,6 +632,9 @@ defmodule KilnCMSWeb.FormBuilderLive do
         |> assign_condition(field.id)
         |> assign(:field_errors, Map.delete(socket.assigns.field_errors, "condition"))
         |> assign(:condition_status, gettext("Saved."))
+        # A later change to the field: what an earlier rename meant is no
+        # longer the news.
+        |> assign(:field_notices, [])
 
       {:error, error} ->
         {slotted, unslotted} = Map.split(input_errors(error), ["condition"])
@@ -636,7 +646,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
           |> assign(:field_errors, Map.merge(socket.assigns.field_errors, slotted))
 
         if slotted == %{} or unslotted != %{},
-          do: put_flash(socket, :error, error_message(error)),
+          do: put_flash(socket, :error, field_error_message(error)),
           else: socket
     end
   end
@@ -697,10 +707,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
       gettext(
         "Couldn't save the new order, so nothing was moved. Fix the field “%{name}” and try again: %{reason}",
         name: field.name,
-        reason:
-          ash_error_message(error,
-            forbidden: gettext("You don't have permission to edit form fields.")
-          )
+        reason: field_error_message(error)
       )
     )
   end
@@ -810,9 +817,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
     # Inline error messages, by input key.
     |> assign(:field_errors, %{})
     # The panel's status line ("Saved.") and, after a rename, what it meant
-    # for the form's entries and its autoresponder (one line each).
+    # for the form's entries and its autoresponder (one line each). The
+    # notices stay until the next save that changes something.
     |> assign(:field_status, nil)
-    |> assign(:rename_notice, [])
+    |> assign(:field_notices, [])
     |> assign_condition(id)
   end
 
@@ -865,6 +873,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
         |> assign(:field_errors, drop_keys(socket.assigns.field_errors, cleared))
         |> note_saved(field, updated, keys)
         |> reload_fields()
+        |> note_missing_options(field, updated, keys)
         |> then(&if("field_type" in keys, do: assign_condition(&1, field.id), else: &1))
 
       {:error, error} ->
@@ -886,7 +895,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
         # An error no input shows (a policy refusal, or an attribute without
         # an error slot such as width) must not vanish: say it in the flash.
         if slotted == %{} or unslotted != %{},
-          do: put_flash(socket, :error, error_message(error)),
+          do: put_flash(socket, :error, field_error_message(error)),
           else: socket
     end
   end
@@ -895,7 +904,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp drop_keys(map, keys), do: Map.drop(map, keys)
 
   # Only a save that changed something says "Saved." — a debounce that sent
-  # the value already stored is not news.
+  # the value already stored is not news, and leaves the notices of an
+  # earlier rename in place. A save that changed something else clears them.
   defp note_saved(socket, field, updated, keys) do
     changed? =
       Enum.any?(keys, fn key ->
@@ -913,7 +923,9 @@ defmodule KilnCMSWeb.FormBuilderLive do
         |> note_rename(field.name, updated.name, updated)
 
       true ->
-        assign(socket, :field_status, gettext("Saved."))
+        socket
+        |> assign(:field_status, gettext("Saved."))
+        |> assign(:field_notices, [])
     end
   end
 
@@ -924,12 +936,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
   # show — and on its next save write back — a token for a field that no
   # longer exists.
   defp note_rename(socket, old_name, new_name, updated) do
-    opts = Keyword.put(actor_opts(socket), :load, [:submission_count])
-
-    case CMS.get_form(socket.assigns.form.id, opts) do
+    case CMS.get_form(socket.assigns.form.id, actor_opts(socket)) do
       {:ok, form} ->
         notices = [
-          entries_notice(form, old_name),
+          entries_notice(socket, form.id, old_name),
           autoresponder_notice(socket.assigns.form, form, old_name, new_name),
           conditions_notice(updated, new_name)
         ]
@@ -939,23 +949,32 @@ defmodule KilnCMSWeb.FormBuilderLive do
         socket
         |> assign(:form, form)
         |> clear_confirmations_draft()
-        |> assign(:rename_notice, Enum.reject(notices, &is_nil/1))
+        |> assign(:field_notices, Enum.reject(notices, &is_nil/1))
 
       {:error, _error} ->
-        assign(socket, :rename_notice, [])
+        assign(socket, :field_notices, [])
     end
   end
 
   # Entries already received are keyed by the name they were submitted under;
-  # a rename does not rewrite them. Only on a form that has entries to strand.
-  defp entries_notice(%{submission_count: count}, old_name)
-       when is_integer(count) and count > 0 do
-    # No count: `submission_count` includes entries received before this
-    # field existed, which never carried the old key.
-    gettext("Entries already received keep the old key “%{old}”.", old: old_name)
-  end
+  # a rename does not rewrite them. Said only when entries carry the old key
+  # (#2345), counted by key name, so spam and the entries of a deleted field
+  # of the same name count too. No line when the count is refused: the claim
+  # is never made without it.
+  defp entries_notice(socket, form_id, old_name) do
+    case CMS.count_form_submissions_with_key(form_id, old_name, actor_opts(socket)) do
+      {:ok, count} when is_integer(count) and count > 0 ->
+        ngettext(
+          "%{count} entry already received keeps the old key “%{old}”.",
+          "%{count} entries already received keep the old key “%{old}”.",
+          count,
+          old: old_name
+        )
 
-  defp entries_notice(_form, _old_name), do: nil
+      _none_or_refused ->
+        nil
+    end
+  end
 
   # The conditions a rename carried along (#2262,
   # `Changes.RewriteConditionReferences`), by the labels of their fields.
@@ -971,6 +990,40 @@ defmodule KilnCMSWeb.FormBuilderLive do
         nil
     end
   end
+
+  # Options that changed so that later fields' conditions test values this
+  # field no longer offers (#3484). The save is never refused for it: the
+  # options save as they are typed, and retyping one is a remove and an add.
+  # Each options save that changed them says it afresh (`note_saved/4` has
+  # just cleared the notices), so retyping the option back takes it away.
+  defp note_missing_options(socket, field, updated, keys) do
+    if "options" in keys and updated.options != field.options,
+      do: add_notice(socket, missing_options_notice(socket.assigns.fields, updated)),
+      else: socket
+  end
+
+  defp missing_options_notice(fields, updated) do
+    missing =
+      for dependent <- Logic.sort(fields),
+          {target, value} <-
+            Logic.missing_options(dependent, condition_targets(dependent, fields)),
+          target.id == updated.id,
+          do: {dependent.label, to_string(value)}
+
+    if missing != [] do
+      gettext("The conditions of %{fields} test %{options}, which this field no longer offers.",
+        fields: missing |> Enum.map(&elem(&1, 0)) |> quoted_list(),
+        options: missing |> Enum.map(&elem(&1, 1)) |> quoted_list()
+      )
+    end
+  end
+
+  defp add_notice(socket, nil), do: socket
+
+  defp add_notice(socket, notice),
+    do: assign(socket, :field_notices, socket.assigns.field_notices ++ [notice])
+
+  defp quoted_list(items), do: items |> Enum.uniq() |> Enum.map_join(", ", &"“#{&1}”")
 
   # Whether or not the form has entries: told by the template itself changing.
   defp autoresponder_notice(before, form, old_name, new_name) do
@@ -1070,23 +1123,13 @@ defmodule KilnCMSWeb.FormBuilderLive do
     {current, orphaned}
   end
 
-  defp error_message(%{errors: errors}) when is_list(errors) and errors != [] do
-    errors
-    |> Enum.map_join("; ", fn
-      # Splode interpolates an error's `vars` into its `%{…}` placeholders only
-      # inside `Exception.message/1` — reading `.message` off the struct hands
-      # the admin the raw template. That is how a refused CSP origin arrived as
-      # a literal "%{value} is not an allowed CSP source", telling them a list
-      # was wrong without telling them which entry (#648). `Exception.message/1`
-      # names the field itself, so the prefix below is not repeated here.
-      %{__exception__: true} = error -> Exception.message(error)
-      %{field: field, message: message} when not is_nil(field) -> "#{field} #{message}"
-      %{message: message} when is_binary(message) -> message
-      other -> inspect(other)
-    end)
+  # A field write the builder refuses: the shared formatter (#3275) with the
+  # builder's own sentence for a policy refusal.
+  defp field_error_message(error) do
+    ash_error_message(error,
+      forbidden: gettext("You don't have permission to edit form fields.")
+    )
   end
-
-  defp error_message(_error), do: gettext("Something went wrong.")
 
   defp autoresponder_token_hint(form, fields) do
     Autoresponder.definitions(fields, form.name || "", false)
@@ -1116,9 +1159,11 @@ defmodule KilnCMSWeb.FormBuilderLive do
     """
   end
 
-  # A conditional field's canvas card says so (#2262), and a rule that can't
-  # apply (it names a field that is gone, or one now after it) is flagged:
-  # the public form shows that field always.
+  # A conditional field's canvas card says so (#2262). A rule that can't
+  # apply (it names a field that is gone or now after it, or its action is
+  # one this release doesn't know) is flagged: the public form shows that
+  # field always. So is one that tests an option its field no longer offers
+  # (#3484): that test is now always false (`neq`: always true).
   attr :field, :map, required: true
   attr :fields, :list, required: true
 
@@ -1126,16 +1171,18 @@ defmodule KilnCMSWeb.FormBuilderLive do
     stored = Logic.stored(assigns.field)
     targets = condition_targets(assigns.field, assigns.fields)
     earlier = MapSet.new(targets, & &1.name)
+    applies? = stored != nil and Logic.effective(assigns.field, earlier) != nil
 
     assigns =
       assign(assigns,
         stored: stored,
-        applies?: stored != nil and Logic.effective(assigns.field, earlier) != nil
+        applies?: applies?,
+        gone?: applies? and Logic.missing_options(assigns.field, targets) != []
       )
 
     ~H"""
     <p
-      :if={@applies?}
+      :if={@applies? and !@gone?}
       id={"canvas-field-condition-#{@field.id}"}
       class="mt-1 flex items-center gap-1 text-xs font-medium text-base-content/70"
     >
@@ -1148,7 +1195,15 @@ defmodule KilnCMSWeb.FormBuilderLive do
       class="mt-1 flex items-center gap-1 text-xs font-medium text-warning-ink"
     >
       <.icon name="hero-exclamation-triangle" class="size-3.5 shrink-0" />
-      {gettext("Condition names a removed field")}
+      {gettext("Condition can't apply: the field is always shown")}
+    </p>
+    <p
+      :if={@gone?}
+      id={"canvas-field-condition-#{@field.id}"}
+      class="mt-1 flex items-center gap-1 text-xs font-medium text-warning-ink"
+    >
+      <.icon name="hero-exclamation-triangle" class="size-3.5 shrink-0" />
+      {gettext("Condition tests an option that's gone")}
     </p>
     """
   end
@@ -1166,7 +1221,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
     assigns =
       assign(assigns,
         dangling?: FormConditionsBuilder.dangling?(assigns.field, assigns.targets),
-        present?: FormConditionsBuilder.present?(assigns.state)
+        present?: FormConditionsBuilder.present?(assigns.state),
+        missing: Logic.missing_options(assigns.field, assigns.targets)
       )
 
     ~H"""
@@ -1191,6 +1247,24 @@ defmodule KilnCMSWeb.FormBuilderLive do
         <.icon name="hero-plus" class="size-4" />
         {gettext("Add a condition")}
       </button>
+
+      <p :if={@targets != []} id="fs-condition-public-hint" class="text-xs text-base-content/70">
+        {gettext("Anyone can read these values in the page's source, so never test for a secret.")}
+      </p>
+
+      <div :if={@missing != []} id="fs-condition-options-note" class="space-y-1">
+        <p
+          :for={{target, value} <- @missing}
+          class="flex items-start gap-1 text-xs text-warning-ink"
+        >
+          <.icon name="hero-exclamation-triangle" class="mt-px size-4 shrink-0" />
+          {gettext(
+            "%{field} no longer has the option %{option}, so this test can't match it. Choose another value or remove the test.",
+            field: "“#{target.label}”",
+            option: "“#{value}”"
+          )}
+        </p>
+      </div>
 
       <div :if={@state.nested? or @dangling?} id="fs-condition-note" class="space-y-2">
         <p class="flex items-start gap-1 text-xs text-warning-ink">
@@ -1319,12 +1393,29 @@ defmodule KilnCMSWeb.FormBuilderLive do
   end
 
   # A condition row's value: the target's options for a choice field,
-  # Checked/Unchecked for a checkbox, else free text.
+  # Checked/Unchecked for a checkbox, else free text. A stored value the
+  # choice field no longer offers (#3484) stays selected, marked removed, so
+  # the next change to the rule doesn't quietly swap in the first option.
   attr :index, :integer, required: true
   attr :row, :map, required: true
   attr :target, :map, default: nil
 
   defp condition_value(assigns) do
+    value = assigns.row["value"]
+    options = (assigns.target && assigns.target.options) || []
+
+    # `unlisted?`: no option has exactly this value, so the select needs one
+    # of its own to keep it. `removed?`: no option matches it the way the
+    # runtime and `Logic.missing_options/2` compare (trimmed, numbers by
+    # value), so it is labelled gone; a stored " Other" is kept, not flagged.
+    unlisted? = assigns.target != nil and value not in [nil, ""] and value not in options
+
+    assigns =
+      assign(assigns,
+        unlisted?: unlisted?,
+        removed?: unlisted? and not Enum.any?(options, &Conditions.value_matches?(&1, value))
+      )
+
     ~H"""
     <label for={"fs-condition-value-#{@index}"} class="sr-only">{gettext("Value")}</label>
     <%= cond do %>
@@ -1344,6 +1435,11 @@ defmodule KilnCMSWeb.FormBuilderLive do
           name={"condition[rows][#{@index}][value]"}
           class="field-select w-full"
         >
+          <option :if={@unlisted?} value={@row["value"]} selected>
+            {if @removed?,
+              do: gettext("%{option} (removed)", option: @row["value"]),
+              else: @row["value"]}
+          </option>
           <option :for={opt <- @target.options} value={opt} selected={opt == @row["value"]}>
             {opt}
           </option>
@@ -1575,6 +1671,15 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 </div>
               </div>
 
+              <%!-- Nothing else says a drop is a save (#3275). --%>
+              <p
+                :if={length(@fields) > 1}
+                id="canvas-drag-hint"
+                class="mt-2 text-xs text-base-content/70"
+              >
+                {gettext("Drag a field by its arrows to reorder; the order saves as you drop.")}
+              </p>
+
               <div :if={@fields != []} class="mt-4">
                 <button
                   type="button"
@@ -1661,6 +1766,16 @@ defmodule KilnCMSWeb.FormBuilderLive do
                       {gettext(
                         "Keys this field's value in submissions. Entries already received keep the old key: the Entries tab and CSV export show it as a renamed field; API clients and webhooks use the new name from now on. The autoresponder's [field:…] tokens follow the rename."
                       )}
+                      <a
+                        id="fs-name-docs"
+                        href={docs_url("forms.md#edit-and-rename-form-fields")}
+                        target="_blank"
+                        rel="noopener"
+                        class="link inline-flex items-center gap-1 text-primary-ink"
+                      >
+                        {gettext("How renaming works")}
+                        <.icon name="hero-arrow-top-right-on-square" class="size-3" />
+                      </a>
                     </p>
                   </div>
 
@@ -1995,7 +2110,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                       class="min-w-0 text-xs text-base-content/70"
                     >
                       <span :if={@field_status} class="text-success-ink">{@field_status}</span>
-                      <span :for={notice <- @rename_notice} class="block">{notice}</span>
+                      <span :for={notice <- @field_notices} class="block">{notice}</span>
                     </p>
                   </div>
                 </form>
@@ -2459,6 +2574,22 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 <.icon name="hero-arrow-down-tray" class="size-3.5" />{gettext("Export CSV")}
               </a>
             </div>
+
+            <%!-- The mail jobs re-read the entry when they run and skip a spam or
+                 deleted one (#2992); "Mark as reviewed" cancels nothing (#3027). --%>
+            <p
+              :if={@submissions != [] and (@form.notify_email || @form.autoresponder_enabled)}
+              id="entries-mail-hint"
+              role="note"
+              class="flex items-start gap-1.5 text-xs text-base-content/70"
+            >
+              <.icon name="hero-envelope" class="mt-px size-3.5 shrink-0" />
+              <span>
+                {gettext(
+                  "Marking an entry spam, or deleting it, before its notification or confirmation email is sent cancels that email."
+                )}
+              </span>
+            </p>
 
             <div
               :if={MapSet.size(@selected_submissions) > 0}
