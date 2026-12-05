@@ -50,6 +50,14 @@ carries the reasoning.
   - **For developers.** `KilnCMS.CMS.Changes.BroadcastContentLifecycle`, attached to the `:destroy`, `:purge` and `:restore` actions of every `use KilnCMS.CMS.Content` resource, sends `{:content_lifecycle, :trashed | :purged | :restored, id}` on `KilnCMS.Collab.topic(kind, id)` after commit (`KilnCMS.AfterCommit.run/1`), with `kind` from `KilnCMS.Firing.Engine.public_type/1`. The message carries no record; receivers re-read with their own actor. `KilnCMSWeb.InContextEditLive` and `KilnCMSWeb.PresentationLive` now subscribe to the collab topic. A LiveView of your own subscribed to that topic sees this new message and needs a catch-all `handle_info/2` ([trash.md](../trash.md#for-developers)).
   - **Upgrade.** No migration, environment variable or API change. Rolling the pin back is safe: editors go back to learning on their next write.
 
+<a id="newsletter-subscriber-search"></a>
+
+- **The newsletter subscriber list can be searched and paged (#3008).** The **Subscribers** list on **Newsletter** (`/editor/newsletter`) showed the 100 most recently added subscribers and nothing else, so on a larger list an admin could not reach an older address at all, for example to remove a person who asked to be deleted. See [Find a subscriber](../newsletter.md#find-a-subscriber).
+  - **Paged.** The list shows the newest 50; **Load more** adds the next 50 and disappears when there are no more. The **Subscribers** heading still counts every confirmed subscriber on the site, counted in the database.
+  - **Search.** A **Search subscribers by email** box narrows the list as you type to addresses containing the text, in any case, across every subscriber on the site, not only the loaded pages; **Load more** pages through the matches. When nothing matches, the page says *No subscribers match “…”.* Adding, confirming or removing a subscriber reloads the list from its first page and keeps the search.
+  - **For developers.** A new read action, `KilnCMS.Newsletter.Subscriber` `:admin_list`, with code interface `KilnCMS.Newsletter.search_subscribers/2`: an optional `query` (up to 255 characters), sorted newest first, keyset-paged with a default page of 50. It adds no policy: the blanket policy admits site admins and refuses everyone else, the `:newsletter` system actor included, as a filtered read (an empty page; `authorize_with: :error` gives `Ash.Error.Forbidden`). See the [policy matrix](../policy-matrix.md). It is not exposed through JSON:API, GraphQL or MCP.
+  - **Upgrade.** No migration, environment variable or API change. Rolling the pin back is safe; the list goes back to the newest 100.
+
 ## Fixed
 
 <a id="scanner-guard-automatic-by-source"></a>
@@ -96,6 +104,13 @@ carries the reasoning.
 <a id="bulk-trash-prompt-retention"></a>
 
 - **The bulk Delete prompt states the configured trash retention (#2335, #3580).** Ticking rows in the content list and clicking **Delete** asked *Move N selected item(s) to trash? Admins can restore them from Trash for 30 days.* whatever `config :kiln_cms, :trash, retention_days` was set to, while the single-document prompts already showed the configured number. The bulk prompt now reads the same value (`KilnCMSWeb.ContentTrash.retention_days/0`). Spanish and French carry the new wording. A site on the default of 30 sees no difference.
+
+<a id="newsletter-delete-labels"></a>
+
+- **The newsletter's delete buttons are named, and their confirms say what happens (#3577, #3008).** Both are icon-only trash buttons on **Newsletter** (`/editor/newsletter`). The segment's had no accessible name, so a screen reader announced only "button", and the subscriber's said nothing about which address it removed. They are now labelled **Delete segment** *name* and **Remove subscriber** *address*. Their confirms used to ask only "Delete this segment?" and "Remove this subscriber?":
+  - **Segment:** *Delete this segment? Campaigns can no longer target it; its subscribers stay subscribed.* Deleting removes the segment's memberships, not the subscribers. Past campaigns stay in the history with their counts, no longer naming the segment. A segment maintained by a membership tier still can't be deleted by hand. See [Delete a segment](../newsletter.md#delete-a-segment).
+  - **Subscriber:** *Remove this subscriber? They get no more mail and would have to sign up and confirm again.* Removing is a hard delete: no more mail, a delivery already queued to the address is canceled when it comes to run, past campaigns keep only their counts, and the address must sign up and confirm again to be mailed. See [Remove a subscriber by hand](../newsletter.md#remove-a-subscriber-by-hand).
+  - Spanish and French carry the new wording. The `phx-click` events are unchanged. No migration.
 
 ## Security
 

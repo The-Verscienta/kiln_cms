@@ -1714,6 +1714,19 @@ board; editors, viewers and anonymous callers get nothing. Creating a
 campaign (`Newsletter.send_as_newsletter/2`) runs under that policy as the
 sender (#1655) — the console's tier check is UX, not the gate.
 
+`Newsletter.Subscriber`, the console's searchable list (#3008):
+
+| Action | admin | editor | viewer | anonymous | `:newsletter` system actor |
+|--------|:-----:|:------:|:------:|:---------:|:--------------------------:|
+| `admin_list` (`Newsletter.search_subscribers/2`) | ✅ | 🔎 nothing | 🔎 nothing | 🔎 nothing | 🔎 nothing |
+
+`admin_list` adds no policy of its own. The blanket policy admits `OrgAdmin`,
+and its `forbid_unless` refuses the system actor any action it does not name,
+this one included; the member's self bypass does not name it either. A refusal
+is a filtered read, so the console shows an empty list rather than an error;
+`authorize_with: :error` turns it into `Ash.Error.Forbidden`. The system
+actor's grants in [The system actor](#the-system-actor) are unchanged.
+
 The public newsletter flows (`subscribe`, `confirm`, `unsubscribe`) run as the
 **system** behind signed-token checks. The send pipeline runs as the
 **system actor** (`Newsletter.system/0`; see [The system actor](#the-system-actor)),

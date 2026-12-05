@@ -76,6 +76,81 @@ KilnCMS.Newsletter.send_as_newsletter(post,
 The call validates, records a `NewsletterSend`, and enqueues the fan-out worker;
 delivery happens asynchronously.
 
+## Find a subscriber
+
+You need the admin tier on the site: a site admin, or a platform admin. The
+page is admin-only, and so is the list behind it.
+
+1. Open **Newsletter** (`/editor/newsletter`). Under **Subscribers** you see
+   the 50 most recently added subscribers, newest first.
+2. To see older ones, click **Load more** under the list. It adds the next
+   50 and goes away once there are no more.
+3. To find one address, type any part of it in **Search subscribers by
+   email**. The list narrows as you type: `ada`, `ADA` and `@example.org` all
+   find `Ada@Example.org`. The search covers every subscriber on the site, not
+   only the ones already shown, and **Load more** pages through the matches
+   the same way.
+4. To list everyone again, clear the search box.
+
+If nothing matches, the page says *No subscribers match “…”.* with what you
+typed. The search box takes up to 255 characters.
+
+Adding, confirming or removing a subscriber reloads the list from its first
+page and keeps your search.
+
+For code, the same list is `KilnCMS.Newsletter.search_subscribers/2` (the
+`:admin_list` read action on `KilnCMS.Newsletter.Subscriber`): an optional
+`query`, newest first, keyset-paged with 50 to a page by default. It is not
+exposed through JSON:API or GraphQL.
+
+```elixir
+{:ok, %{results: subscribers, more?: more?}} =
+  KilnCMS.Newsletter.search_subscribers("example.org",
+    actor: admin,
+    tenant: org,
+    page: [limit: 50]
+  )
+
+# The next page starts after the last row of this one.
+KilnCMS.Newsletter.search_subscribers("example.org",
+  actor: admin,
+  tenant: org,
+  page: [limit: 50, after: List.last(subscribers).__metadata__.keyset]
+)
+```
+
+Only a site admin is admitted. An editor, a viewer, an anonymous caller and the
+newsletter system actor (`Newsletter.system/0`) get an empty page, not an
+error; pass `authorize_with: :error` to get `Ash.Error.Forbidden` instead. A
+call with no `tenant` is refused.
+
+## Delete a segment
+
+You need the admin tier on the site.
+
+1. Open **Newsletter** (`/editor/newsletter`). Under **Segments**, find the
+   segment's row.
+2. Click the trash icon on that row (screen readers announce it as **Delete
+   segment** and the segment's name).
+3. Confirm **Delete this segment? Campaigns can no longer target it; its
+   subscribers stay subscribed.** You see "Segment deleted." and the row is
+   gone.
+
+What deleting does:
+
+- Its memberships go with it. The subscribers themselves stay on the list,
+  with the same status, and still get campaigns sent to every confirmed
+  subscriber or to another segment they are in.
+- The segment is gone from the send form's segment picker.
+- Campaigns already sent to it stay in the campaign history with their
+  counts, but no longer name the segment: their **Segment** column reads
+  **All**, the same as a campaign sent to every confirmed subscriber.
+
+A segment maintained by a membership tier (see
+[Member-only newsletters](#member-only-newsletters-phase-2)) can't be deleted
+by hand. The page shows "Couldn't delete that segment." and the segment stays.
+It goes away with its tier.
+
 ## Delivery pipeline
 
 1. `KilnCMS.Newsletter.SendWorker` (queue `:newsletter`) resolves the confirmed
@@ -93,7 +168,7 @@ On `/editor/newsletter`, the campaign history table has a **Sent** column,
 shown as `sent_count/total_recipients`, and a **Failed** column
 (`failed_count`). The **Subscribers** heading counts every confirmed
 subscriber on the site, not only those in the list below it, which shows the
-newest 100.
+newest 50 and loads 50 more each time you click **Load more**.
 
 Each recipient lands in one of the two counts once delivery is settled:
 
@@ -295,11 +370,21 @@ You need the admin tier on the site the subscriber is on: a site admin, or a
 platform admin.
 
 1. On that site, open **Newsletter** (`/editor/newsletter`).
-2. Under **Subscribers**, find the address. The list shows the 100 most
-   recently added subscribers.
-3. Click the trash icon on its row, and confirm **Remove this subscriber?**.
-   You see "Subscriber removed." and the row is gone, with its segment
-   memberships.
+2. Under **Subscribers**, type the address, or any part of it, in **Search
+   subscribers by email**. The search covers every subscriber on the site,
+   not only the newest 50 shown (see [Find a subscriber](#find-a-subscriber)).
+3. Click the trash icon on its row (screen readers announce it as **Remove
+   subscriber** and the address), and confirm **Remove this subscriber? They
+   get no more mail and would have to sign up and confirm again.** You see
+   "Subscriber removed." and the row is gone, with its segment memberships.
+
+Removing deletes the row; it is not an unsubscribe:
+
+- The address gets no more mail from this site. A campaign delivery already
+  queued for it is canceled when it comes to run.
+- Past campaigns keep only their counts, which name nobody.
+- To get newsletters again, the person has to sign up and confirm again, as
+  if new.
 
 If you see "Couldn't remove that subscriber." instead, the row was already
 gone (reload the page) or your account is not an admin of this site.
