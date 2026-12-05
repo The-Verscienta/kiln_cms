@@ -72,6 +72,8 @@ defmodule KilnCMS.CMS.ReferenceSelection do
   and the read policy decides the rest.
   """
 
+  use Gettext, backend: KilnCMSWeb.Gettext
+
   import Ash.Expr
 
   alias KilnCMS.Accounts.User
@@ -162,21 +164,23 @@ defmodule KilnCMS.CMS.ReferenceSelection do
   defp stringify(value), do: value
 
   @doc """
-  `:ok`, or `{:error, reason}` with a short English reason naming the first
-  thing wrong with the shape of `selection`. The reason is for the admin; the
-  caller wraps it. Says nothing about whether names, types, tags or categories
-  exist (`Validations.ReferenceSelection` checks those) nor about `create`.
+  `:ok`, or `{:error, reason}` with a reason naming the first thing wrong with
+  the shape of `selection`. The reason is a whole sentence, translated into the
+  current Gettext locale, that names the key it is about and reads on its own
+  as the message of an error on `selection`. Says nothing about whether names,
+  types, tags or categories exist (`Validations.ReferenceSelection` checks
+  those) nor about `create`.
   """
   @spec check_shape(term()) :: :ok | {:error, String.t()}
   def check_shape(selection) do
     case normalize(selection) do
-      nil -> {:error, "is empty"}
+      nil -> {:error, gettext("the selection can't be empty")}
       %{} = map -> shape(map)
     end
   end
 
   defp shape(map) do
-    with :ok <- known_keys(map, @top_keys, "the selection"),
+    with :ok <- known_top_keys(map),
          :ok <- states_shape(Map.get(map, "states")),
          :ok <- owner_shape(Map.get(map, "owner")),
          :ok <- sort_shape(Map.get(map, "sort")),
@@ -192,7 +196,8 @@ defmodule KilnCMS.CMS.ReferenceSelection do
   defp create_shape(%{"type" => type} = create) when is_binary(type) and map_size(create) == 1,
     do: :ok
 
-  defp create_shape(_other), do: {:error, "create must be {\"type\": a target type name}"}
+  defp create_shape(_other),
+    do: {:error, gettext("create must be {\"type\": a target type name}")}
 
   defp add_new_shape(nil, _create), do: :ok
   defp add_new_shape(true, _create), do: :ok
@@ -200,14 +205,33 @@ defmodule KilnCMS.CMS.ReferenceSelection do
   defp add_new_shape(false, nil), do: :ok
 
   defp add_new_shape(false, _create),
-    do: {:error, "create needs add_new: a field that may not add new records can't create them"}
+    do:
+      {:error,
+       gettext("create needs add_new: a field that may not add new records can't create them")}
 
-  defp add_new_shape(_other, _create), do: {:error, "add_new must be true or false"}
+  defp add_new_shape(_other, _create), do: {:error, gettext("add_new must be true or false")}
 
-  defp known_keys(map, allowed, what) do
-    case Map.keys(map) -- allowed do
-      [] -> :ok
-      [key | _] -> {:error, "has an unknown key #{inspect(key)} in #{what}"}
+  defp known_top_keys(map) do
+    case Map.keys(map) -- @top_keys do
+      [] ->
+        :ok
+
+      [key | _] ->
+        {:error, gettext("the selection has an unknown key, %{key}", key: inspect(key))}
+    end
+  end
+
+  defp known_type_keys(entry, type) do
+    case Map.keys(entry) -- @type_keys do
+      [] ->
+        :ok
+
+      [key | _] ->
+        {:error,
+         gettext("the conditions for %{type} have an unknown key, %{key}",
+           type: type,
+           key: inspect(key)
+         )}
     end
   end
 
@@ -215,36 +239,44 @@ defmodule KilnCMS.CMS.ReferenceSelection do
 
   defp states_shape(states) when is_list(states) do
     cond do
-      states != Enum.uniq(states) -> {:error, "lists a state twice"}
-      Enum.all?(states, &(&1 in @states)) -> :ok
-      true -> {:error, "states must be among #{Enum.join(@states, ", ")}"}
+      states != Enum.uniq(states) ->
+        {:error, gettext("states can't list a state twice")}
+
+      Enum.all?(states, &(&1 in @states)) ->
+        :ok
+
+      true ->
+        {:error, gettext("states must be among %{list}", list: Enum.join(@states, ", "))}
     end
   end
 
-  defp states_shape(_other), do: {:error, "states must be a list"}
+  defp states_shape(_other), do: {:error, gettext("states must be a list")}
 
   defp owner_shape(nil), do: :ok
   defp owner_shape("self"), do: :ok
-  defp owner_shape(_other), do: {:error, "owner can only be \"self\""}
+  defp owner_shape(_other), do: {:error, gettext("owner can only be \"self\"")}
 
   defp sort_shape(nil), do: :ok
   defp sort_shape(sort) when sort in @sorts, do: :ok
-  defp sort_shape(_other), do: {:error, "sort must be one of #{Enum.join(@sorts, ", ")}"}
+
+  defp sort_shape(_other),
+    do: {:error, gettext("sort must be one of %{list}", list: Enum.join(@sorts, ", "))}
 
   defp filters_shape(nil), do: :ok
-  defp filters_shape([]), do: {:error, "filters is empty"}
+  defp filters_shape([]), do: {:error, gettext("filters can't be empty")}
 
   defp filters_shape(filters) when is_list(filters) do
     cond do
       not Enum.all?(filters, &(&1 in @filters)) -> bad_filters()
-      filters != Enum.uniq(filters) -> {:error, "lists a filter twice"}
+      filters != Enum.uniq(filters) -> {:error, gettext("filters can't list a filter twice")}
       true -> :ok
     end
   end
 
   defp filters_shape(_other), do: bad_filters()
 
-  defp bad_filters, do: {:error, "filters must be a list among #{Enum.join(@filters, ", ")}"}
+  defp bad_filters,
+    do: {:error, gettext("filters must be a list among %{list}", list: Enum.join(@filters, ", "))}
 
   defp by_type_shape(nil), do: :ok
 
@@ -257,42 +289,52 @@ defmodule KilnCMS.CMS.ReferenceSelection do
     end)
   end
 
-  defp by_type_shape(_other), do: {:error, "by_type must be an object keyed by type name"}
+  defp by_type_shape(_other),
+    do: {:error, gettext("by_type must be an object keyed by type name")}
 
   defp type_entry_shape(type, %{} = entry) do
-    with :ok <- known_keys(entry, @type_keys, "the conditions for #{type}"),
-         :ok <- id_list_shape(Map.get(entry, "tags_any"), "tags_any"),
+    with :ok <- known_type_keys(entry, type),
+         :ok <- tags_any_shape(Map.get(entry, "tags_any")),
          :ok <- category_shape(Map.get(entry, "category")) do
       fields_shape(Map.get(entry, "fields"))
     end
   end
 
   defp type_entry_shape(type, _other),
-    do: {:error, "the conditions for #{type} must be an object"}
+    do: {:error, gettext("the conditions for %{type} must be an object", type: type)}
 
-  defp id_list_shape(nil, _key), do: :ok
+  defp tags_any_shape(nil), do: :ok
 
-  defp id_list_shape(ids, key) when is_list(ids) do
+  defp tags_any_shape(ids) when is_list(ids) do
     cond do
-      ids == [] -> {:error, "#{key} is empty"}
-      length(ids) > @max_ids -> {:error, "#{key} lists more than #{@max_ids} ids"}
-      not Enum.all?(ids, &uuid?/1) -> {:error, "#{key} must be a list of ids"}
-      true -> :ok
+      ids == [] ->
+        {:error, gettext("tags_any can't be empty")}
+
+      length(ids) > @max_ids ->
+        {:error, gettext("tags_any can't list more than %{max} ids", max: @max_ids)}
+
+      not Enum.all?(ids, &uuid?/1) ->
+        bad_tags_any()
+
+      true ->
+        :ok
     end
   end
 
-  defp id_list_shape(_other, key), do: {:error, "#{key} must be a list of ids"}
+  defp tags_any_shape(_other), do: bad_tags_any()
+
+  defp bad_tags_any, do: {:error, gettext("tags_any must be a list of ids")}
 
   defp category_shape(nil), do: :ok
   defp category_shape(id) when is_binary(id), do: if(uuid?(id), do: :ok, else: bad_category())
   defp category_shape(_other), do: bad_category()
 
-  defp bad_category, do: {:error, "category must be one category id"}
+  defp bad_category, do: {:error, gettext("category must be one category id")}
 
   defp fields_shape(nil), do: :ok
 
   defp fields_shape(fields) when is_map(fields) and map_size(fields) > @max_fields,
-    do: {:error, "names more than #{@max_fields} fields"}
+    do: {:error, gettext("fields can't name more than %{max} fields", max: @max_fields)}
 
   defp fields_shape(fields) when is_map(fields) and map_size(fields) > 0 do
     Enum.find_value(fields, :ok, fn {name, value} ->
@@ -303,25 +345,48 @@ defmodule KilnCMS.CMS.ReferenceSelection do
     end)
   end
 
-  defp fields_shape(_other), do: {:error, "fields must be an object of field name and value"}
+  defp fields_shape(_other),
+    do: {:error, gettext("fields must be an object of field name and value")}
 
   defp field_value_shape(name, %{"in" => values} = condition) when map_size(condition) == 1 do
     cond do
-      not is_list(values) or values == [] -> {:error, "#{name}: in needs a list of values"}
-      length(values) > @max_in -> {:error, "#{name}: in lists more than #{@max_in} values"}
-      Enum.all?(values, &scalar?/1) -> :ok
-      true -> {:error, "#{name}: in takes plain values"}
+      not is_list(values) or values == [] ->
+        {:error, gettext("the in condition on %{name} needs a list of values", name: name)}
+
+      length(values) > @max_in ->
+        {:error,
+         gettext("the in condition on %{name} can't list more than %{max} values",
+           name: name,
+           max: @max_in
+         )}
+
+      Enum.all?(values, &scalar?/1) ->
+        :ok
+
+      true ->
+        {:error, gettext("the in condition on %{name} takes plain values only", name: name)}
     end
   end
 
-  defp field_value_shape(name, %{"not_eq" => value} = condition) when map_size(condition) == 1,
-    do: if(scalar?(value), do: :ok, else: {:error, "#{name}: not_eq takes one plain value"})
+  defp field_value_shape(name, %{"not_eq" => value} = condition) when map_size(condition) == 1 do
+    if scalar?(value),
+      do: :ok,
+      else: {:error, gettext("the not_eq condition on %{name} takes one plain value", name: name)}
+  end
 
   defp field_value_shape(name, %{}),
-    do: {:error, "#{name} takes a value, {\"in\": [...]} or {\"not_eq\": value}"}
+    do:
+      {:error,
+       gettext(
+         "the condition on %{name} must be a plain value, an in list or a not_eq value",
+         name: name
+       )}
 
-  defp field_value_shape(name, value),
-    do: if(scalar?(value), do: :ok, else: {:error, "#{name} takes a plain value"})
+  defp field_value_shape(name, value) do
+    if scalar?(value),
+      do: :ok,
+      else: {:error, gettext("the condition on %{name} must be a plain value", name: name)}
+  end
 
   defp scalar?(value), do: is_binary(value) or is_number(value) or is_boolean(value)
 
@@ -483,6 +548,53 @@ defmodule KilnCMS.CMS.ReferenceSelection do
       %{"filters" => filters} when is_list(filters) -> Enum.filter(@filters, &(&1 in filters))
       _other -> []
     end
+  end
+
+  @doc """
+  What the picker's category and tag filter selects (#3224) can offer for a
+  field linking to `targets`, given its `selection`. The picker builds its
+  options from it and the fields admin warns from it (#3306), so the two
+  always agree:
+
+    * `"tag"` is `{:only, ids}` when **every** target's `by_type` entry names
+      `tags_any`: the union of those ids, the only tags worth offering.
+      Otherwise `:all`, every tag of the site.
+    * `"category"` is `:pinned` when every target's entry names a `category`:
+      there is nothing to narrow, so the picker shows no category select.
+      Otherwise `:all`.
+
+  Pure: it reads nothing. The picker passes `live/3`'s result, so a deleted
+  tag or category is already gone; the admin passes the selection it is
+  editing.
+  """
+  @spec filter_option_scope(term(), [String.t()]) :: %{
+          String.t() => :all | :pinned | {:only, [String.t()]}
+        }
+  def filter_option_scope(selection, targets) do
+    entries =
+      case normalize(selection) do
+        %{"by_type" => %{} = by_type} -> Enum.map(targets, &scope_entry(by_type, &1))
+        _none -> Enum.map(targets, fn _type -> %{} end)
+      end
+
+    %{"category" => category_scope(entries), "tag" => tag_scope(entries)}
+  end
+
+  defp scope_entry(by_type, type) do
+    case Map.get(by_type, type) do
+      %{} = entry -> entry
+      _none -> %{}
+    end
+  end
+
+  defp category_scope(entries) do
+    if Enum.all?(entries, &is_binary(Map.get(&1, "category"))), do: :pinned, else: :all
+  end
+
+  defp tag_scope(entries) do
+    if entries != [] and Enum.all?(entries, &match?([_ | _], Map.get(&1, "tags_any"))),
+      do: {:only, entries |> Enum.flat_map(& &1["tags_any"]) |> Enum.uniq()},
+      else: :all
   end
 
   @doc """
