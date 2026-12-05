@@ -147,7 +147,7 @@ else.
   ([#3595](https://github.com/The-Verscienta/kiln_cms/pull/3595) · [long form](docs/changelog/unreleased.md#custom-fields-error-tab))
 - **Content editor: an editor refused a content type now lands on the access-denied page, which names the type and who can add it to their content types, instead of a passing message on the dashboard.**
   No migration, no API change.
-  ([long form](docs/changelog/unreleased.md#access-denied-content-type))
+  ([#3597](https://github.com/The-Verscienta/kiln_cms/pull/3597) · [long form](docs/changelog/unreleased.md#access-denied-content-type))
 
 ### Security
 
