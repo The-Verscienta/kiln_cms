@@ -2458,6 +2458,11 @@ msgstr "Un point de restauration (kiln-<stamp>.keep) protège tous les fichiers 
 msgid "A regular expression the whole value must match."
 msgstr "Une expression régulière à laquelle la valeur entière doit correspondre."
 
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "A related record was moved to the trash or deleted, so this record was not saved. Copy anything you need from it, close it, then save again."
+msgstr "Un enregistrement lié a été mis à la corbeille ou supprimé, cet enregistrement n’a donc pas été enregistré. Copiez-en ce dont vous avez besoin, fermez-le, puis enregistrez à nouveau."
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "A relationship"
@@ -15253,6 +15258,11 @@ msgstr "Bloc déplacé à la position %{pos} sur %{count}"
 msgid "Moved this record in “%{title}”."
 msgstr "Cet enregistrement a été déplacé dans « %{title} »."
 
+#: lib/kiln_cms_web/components/content_editor/reference_inline.ex
+#, elixir-autogen, elixir-format
+msgid "Moved to the trash or deleted"
+msgstr "Mis à la corbeille ou supprimé"
+
 #: lib/kiln_cms_web/live/calendar_live.ex
 #, elixir-autogen, elixir-format
 msgid "Moved “%{title}” to %{date}."
@@ -20098,6 +20108,13 @@ msgid "Reload this record"
 msgstr "Recharger cet enregistrement"
 
 #: lib/kiln_cms_web/components/content_editor/chrome_components.ex
+#: lib/kiln_cms_web/live/in_context_edit_live.ex
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "Reload to keep editing; saving is paused after a restore."
+msgstr "Rechargez pour continuer à modifier ; l’enregistrement est suspendu après une restauration."
+
+#: lib/kiln_cms_web/components/content_editor/chrome_components.ex
 #, elixir-autogen, elixir-format
 msgid "Reload to resolve the edit conflict before saving."
 msgstr "Rechargez pour résoudre le conflit d'édition avant d'enregistrer."
@@ -20783,6 +20800,11 @@ msgstr "Restaurer cette version ?"
 #, elixir-autogen, elixir-format
 msgid "Restored %{name}."
 msgstr "%{name} restauré."
+
+#: lib/kiln_cms_web/components/content_editor/reference_inline.ex
+#, elixir-autogen, elixir-format
+msgid "Restored from the trash"
+msgstr "Restauré depuis la corbeille"
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
@@ -25999,6 +26021,11 @@ msgstr "L'inscription n'a pas pu être mise à jour."
 msgid "The registration settings could not be saved."
 msgstr "Les réglages d'inscription n'ont pas pu être enregistrés."
 
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "The related record “%{title}” was moved to the trash or deleted, so this record was not saved. Copy anything you need from it, close it, then save again."
+msgstr "L’enregistrement lié « %{title} » a été mis à la corbeille ou supprimé, cet enregistrement n’a donc pas été enregistré. Copiez-en ce dont vous avez besoin, fermez-le, puis enregistrez à nouveau."
+
 #: lib/kiln_cms_web/components/compliance_components.ex
 #, elixir-autogen, elixir-format
 msgid "The required disclaimer is missing. Add it verbatim: “%{disclaimer}”"
@@ -27206,6 +27233,16 @@ msgstr "Cet enregistrement ne peut plus être ouvert ici. Il a peut-être été 
 #, elixir-autogen, elixir-format
 msgid "This record isn't one %{field} accepts, so %{type} records can't connect to it."
 msgstr "Cet enregistrement n'est pas accepté par %{field} ; les enregistrements %{type} ne peuvent donc pas s'y connecter."
+
+#: lib/kiln_cms_web/components/content_editor/reference_inline.ex
+#, elixir-autogen, elixir-format
+msgid "This record was moved to the trash or deleted, so your changes to it can't be saved. Copy anything you need before closing it."
+msgstr "Cet enregistrement a été mis à la corbeille ou supprimé, vos modifications ne peuvent donc pas être enregistrées. Copiez ce dont vous avez besoin avant de le fermer."
+
+#: lib/kiln_cms_web/components/content_editor/reference_inline.ex
+#, elixir-autogen, elixir-format
+msgid "This record was restored from the trash. Reload it to keep editing. Copy anything you typed first: Reload replaces it."
+msgstr "Cet enregistrement a été restauré depuis la corbeille. Rechargez-le pour continuer à modifier. Copiez d’abord ce que vous avez saisi : Recharger le remplace."
 
 #: lib/kiln_cms_web/components/content_editor/reverse_field.ex
 #, elixir-autogen, elixir-format

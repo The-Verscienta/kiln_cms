@@ -279,6 +279,46 @@ message and the confirmation as a request you will confirm. If you offer
 only a few fixed times, use a **Dropdown** or **Radio buttons** listing
 them instead of **Time**: the server then accepts nothing else.
 
+## Save changes on the settings tabs
+
+The form's own settings live on four tabs of the builder: **General** (name,
+address, submit button, time zone, human verification), **Notifications**,
+**Confirmations** (success message, redirect, autoresponder) and **Embed**.
+Unlike a field, which saves as you edit it, each of these tabs saves only when
+you click its **Save** button. You need the **admin** role.
+
+1. Open **Forms** (`/editor/forms`) and click the form's name. The builder
+   opens on its **Fields** tab.
+2. Click **General**, **Notifications**, **Confirmations** or **Embed**. The
+   inputs show the stored settings.
+3. Change what you need. The builder keeps what you type while you stay on
+   the page: switch to another tab and back, close a message, or have a save
+   refused, and the inputs still show your values, not the stored ones.
+4. Click **Save** on that tab. The message *Saved.* appears, and the inputs
+   now show what was stored.
+
+**Save stores the tab you are on, and nothing else.** If you changed values on
+two tabs, open each one and click its **Save**. Until then, the other tab's
+inputs keep showing your unsaved values, which look the same as saved ones.
+
+Unsaved values are lost in these cases:
+
+- **You reload the page or leave it.** The builder does not warn you first,
+  so save each tab before you go.
+- **You rename a field.** Kiln rewrites the field's tokens in the stored
+  autoresponder **Subject** and **Body** (see
+  [Autoresponder tokens follow a rename](#autoresponder-tokens-follow-a-rename)),
+  and the **Confirmations** tab then shows that rewritten template. Unsaved
+  text in **Subject** and **Body** is discarded, because it could still hold
+  the old name's token and saving it would bring that token back. Unsaved
+  **Success message**, **Redirect after submission (optional)** and **Email
+  the submitter a confirmation** values, and the other tabs, are kept.
+
+When a save is refused, nothing on that tab is saved and the message says
+why. Fix the value it names and click **Save** again; the rest of what you
+typed is still there. See [Redirect errors you can see](#redirect-errors-you-can-see)
+for the **Confirmations** tab's redirect messages.
+
 ## Edit and rename form fields
 
 Each field has a **label**, which visitors see, and a **machine name**, the
@@ -412,7 +452,10 @@ confirmation email from then on, because no field has that name any more.
   names a current field.
 
 The builder reloads the **Confirmations** tab with the rewritten template, so
-a later save there does not write the old token back.
+a later save there does not write the old token back. For the same reason, a
+rename discards any **Subject** or **Body** text you typed there and haven't
+saved; the tab's other unsaved values stay. See
+[Save changes on the settings tabs](#save-changes-on-the-settings-tabs).
 
 ### What a rename does not carry over
 

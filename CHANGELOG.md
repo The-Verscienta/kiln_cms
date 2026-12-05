@@ -90,6 +90,9 @@ else.
 - **Open editors now learn at once when their document is trashed, deleted permanently or restored, from any surface, instead of on their next write; a restore turns a "moved to the trash" editor into a Reload offer, with saving paused until Reload.**
   The content editor's Settings tab also gains a **Restore from Trash** link to `/editor/trash` for admins. No migration, config or API change.
   ([#3580](https://github.com/The-Verscienta/kiln_cms/pull/3580) · [long form](docs/changelog/unreleased.md#editors-learn-of-trash-at-once))
+- **An open inline reference card now learns at once when its record is trashed, deleted permanently or restored elsewhere, instead of on its next save; a restored editor's disabled Save now says "Reload to keep editing; saving is paused after a restore."**
+  No migration, config or API change.
+  ([#3592](https://github.com/The-Verscienta/kiln_cms/pull/3592) · [long form](docs/changelog/unreleased.md#inline-card-lifecycle))
 - **Newsletter: the subscriber list now shows the newest 50 with a Load more button, instead of a fixed newest 100, and a Search subscribers by email box finds any part of an address, ignoring case, across the whole list.**
   Admin-only, through a new `:admin_list` read (`Newsletter.search_subscribers/2`); no migration, config or API change.
   ([#3585](https://github.com/The-Verscienta/kiln_cms/pull/3585) · [long form](docs/changelog/unreleased.md#newsletter-subscriber-search))
@@ -133,6 +136,9 @@ else.
 - **Newsletter: a campaign queued to a segment that is deleted, by hand or with its membership tier, before the campaign goes out is now failed and mails nobody; before this fix it went to every confirmed subscriber, so admins may want to check their campaign history.**
   The history names such a campaign's segment "(deleted segment)" and says why it failed; a tier's segment shows "Follows its membership tier" instead of a delete button, and removing an unsubscribed row warns the address could be mailed again. No new status; two nullable columns, rollback-safe.
   ([#3593](https://github.com/The-Verscienta/kiln_cms/pull/3593) · [long form](docs/changelog/unreleased.md#newsletter-deleted-segment-fails-campaign))
+
+- **Form builder: values typed on the General, Notifications, Confirmations and Embed tabs are kept until you save them. Before, closing a message could quietly put them back to their stored values, and the next Save stored the old values and still said "Saved."** Check settings saved that way.
+  ([#3589](https://github.com/The-Verscienta/kiln_cms/pull/3589) · [long form](docs/changelog/unreleased.md#form-builder-settings-drafts))
 
 ### Security
 

@@ -102,7 +102,11 @@ that counting as a major.
   `KilnCMSWeb.AshJsonApiRouter` — LiveViews, components, the component kit's
   class names, and the `/editor/...` admin paths themselves.
 - **`KilnCMS.*` internals not named above** — changes, calculations, workers,
-  firing internals, and anything marked `@doc false`. 1.9 and the releases
+  firing internals, and anything marked `@doc false`. The messages broadcast on
+  `KilnCMS.Collab.topic/2` (listed in the `KilnCMS.Collab` moduledoc) are
+  among them: a release may add one, as #2529 added
+  `{:content_lifecycle, event, id}`, so an overlay LiveView that
+  subscribes must end its `handle_info/2` with a catch-all clause. 1.9 and the releases
   after it changed several that overlay code calls, each listed under Breaking
   in its changelog:
   - `restore_<type>_version` filters on the record's `lock_version` and

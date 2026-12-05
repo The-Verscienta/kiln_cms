@@ -412,10 +412,16 @@ defmodule KilnCMSWeb.PresentationLiveTest do
       # Save stays off until the reload: the pane's edit would overwrite what
       # came back.
       assert has_element?(lv, ~s(button[phx-click="save"][disabled]))
+      # And says why (#3583).
+      assert has_element?(
+               lv,
+               ~s(button[phx-click="save"][title="Reload to keep editing; saving is paused after a restore."])
+             )
 
       lv |> element(~s(button[phx-click="reload"])) |> render_click()
 
       refute has_element?(lv, "#presentation-restored")
+      refute has_element?(lv, ~s(button[phx-click="save"][title]))
       refute has_element?(lv, ~s(button[phx-click="reload"]))
       assert [title, _, _, nil] = row(post)
       assert title == post.title
