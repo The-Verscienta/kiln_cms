@@ -99,7 +99,7 @@ else.
   ([#3571](https://github.com/The-Verscienta/kiln_cms/pull/3571) · [long form](docs/changelog/unreleased.md#crawler-sighting-network-cap))
 - **Accounts held after a database restore: a held staff account can't sign in by any route until a standing platform admin approves it on Accounts, which emails a link to set a new password (covers the old passwords, passkeys and roles the GHSA-pqfq-cxvh-5563 fix left open).**
   Takes effect with the `restore.sh` change that writes the hold, in the same release; no migration. New instance-log event `restore_hold_approved`.
-  ([long form](docs/changelog/unreleased.md#restore-holds-staff-accounts))
+  ([#3575](https://github.com/The-Verscienta/kiln_cms/pull/3575) · [long form](docs/changelog/unreleased.md#restore-holds-staff-accounts))
 ## [1.14.1] - 2026-12-02
 
 Long form: [docs/changelog/v1.14.1.md](docs/changelog/v1.14.1.md) —
