@@ -332,26 +332,75 @@ defmodule Kiln.Plugins.Health.Evaluate do
 
     case Enum.filter(notices, &names_any?(&1, candidates)) do
       [] -> {:ok, []}
-      named -> match_versions(named, installed.version)
+      named -> match_versions(named, installed.version, candidates)
     end
   end
 
   # A notice that names the plugin but cannot be placed against its version —
   # the range is unreadable, or the installed version is — makes the answer
   # unknown. It is not listed as matched: "might apply" is not "applies".
-  defp match_versions(named, version) do
+  defp match_versions(named, version, candidates) do
     case parse_version(version) do
-      {:ok, version} -> Enum.reduce(named, {:ok, []}, &match_notice(&1, version, &2))
-      :error -> {:unknown, []}
+      {:ok, version} ->
+        Enum.reduce(named, {:ok, []}, &match_notice(&1, version, &2, candidates))
+
+      :error ->
+        {:unknown, []}
     end
   end
 
-  # A notice naming several packages carries their ranges joined, with no
-  # record of which range is whose (`scripts/publish/security.exs`). Outside
-  # every range is still a sound "not affected"; inside one may be another
-  # package's range, so it is unknown rather than a match — a patched plugin
-  # must not fail on the core's range.
-  defp match_notice(notice, version, {state, matched}) do
+  # A notice reaches here only once `names_any?/2` has placed one of its
+  # `packages` on this plugin. How its version range is read depends on the
+  # shape the publisher wrote:
+  #
+  #   * `affected_ranges` present (#2566) — the notice pairs each package with
+  #     its own range, so this plugin is judged against its own ranges alone.
+  #     A patched plugin no longer goes unknown on another package's range.
+  #   * `affected_ranges` nil — an older feed entry or a Hex notice, whose
+  #     packages' ranges are joined into one string with no record of which is
+  #     whose. The legacy reading stands.
+  defp match_notice(notice, version, acc, candidates) do
+    case notice.affected_ranges do
+      nil -> legacy_match(notice, version, acc)
+      ranges -> structured_match(ranges, notice, version, acc, candidates)
+    end
+  end
+
+  # This plugin's own ranges, from the structured field. The fail-direction is
+  # safe: a match is reported only on a range that parsed and covers the
+  # version; "not affected" is reported only when every one of this plugin's
+  # ranges parsed and none covered it. Anything less certain — an empty set
+  # (named in the joined `packages` list but absent from the structured one),
+  # or any unparseable range (the `"unknown"` sentinel included) — is unknown,
+  # never clean.
+  defp structured_match(ranges, notice, version, {state, matched}, candidates) do
+    mine =
+      for %{package: package, range: range} <- ranges,
+          is_binary(package),
+          String.downcase(package) in candidates,
+          do: range
+
+    parses = Enum.map(mine, &parse_affected/1)
+
+    requirements =
+      Enum.flat_map(parses, fn
+        {:ok, reqs} -> reqs
+        :error -> []
+      end)
+
+    cond do
+      affected?(version, requirements) -> {state, matched ++ [notice]}
+      mine != [] and Enum.all?(parses, &match?({:ok, _}, &1)) -> {state, matched}
+      true -> {:unknown, matched}
+    end
+  end
+
+  # A pre-structured notice naming several packages carries their ranges
+  # joined, with no record of which range is whose
+  # (`scripts/publish/security.exs`). Outside every range is still a sound "not
+  # affected"; inside one may be another package's range, so it is unknown
+  # rather than a match — a patched plugin must not fail on the core's range.
+  defp legacy_match(notice, version, {state, matched}) do
     case {parse_affected(notice.affected), notice.packages} do
       {:error, _packages} ->
         {:unknown, matched}

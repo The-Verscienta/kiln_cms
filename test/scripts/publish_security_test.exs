@@ -50,6 +50,13 @@ defmodule KilnCMS.Scripts.PublishSecurityTest do
       assert notice.severity == "high"
       assert notice.package == "kiln_cms"
       assert notice.affected_versions == ">= 1.3.0, < 1.3.2; >= 1.2.0, < 1.2.4"
+      # The structured counterpart keeps each range paired with its package,
+      # in order, including the same package named twice.
+      assert notice.affected_packages == [
+               %{package: "kiln_cms", range: ">= 1.3.0, < 1.3.2"},
+               %{package: "kiln_cms", range: ">= 1.2.0, < 1.2.4"}
+             ]
+
       assert notice.patched_versions == "1.3.2; 1.2.4"
       assert notice.published_on == "2026-10-20"
       assert notice.advisory_url == @advisory["html_url"]
@@ -74,6 +81,9 @@ defmodule KilnCMS.Scripts.PublishSecurityTest do
 
       assert notice.package == "kiln_cms"
       assert notice.affected_versions == "unknown"
+      # The structured field is the core with an unknown range, never empty, so
+      # it flows through the matcher to :unknown exactly as "unknown" does.
+      assert notice.affected_packages == [%{package: "kiln_cms", range: "unknown"}]
       assert notice.patched_versions == "unknown"
       assert notice.cve_id == nil
     end
@@ -83,13 +93,27 @@ defmodule KilnCMS.Scripts.PublishSecurityTest do
       unnamed = Map.delete(core, "package")
       named = put_in(plugin, ["package", "name"], "kiln_seo")
 
-      assert {:ok, %{package: "kiln_cms, kiln_seo"}} =
+      assert {:ok, notice} =
                PublishSecurity.notice(%{@advisory | "vulnerabilities" => [unnamed, named]})
+
+      assert notice.package == "kiln_cms, kiln_seo"
+      # Each package keeps its own range, in the advisory's order.
+      assert notice.affected_packages == [
+               %{package: "kiln_cms", range: ">= 1.3.0, < 1.3.2"},
+               %{package: "kiln_seo", range: ">= 1.2.0, < 1.2.4"}
+             ]
 
       blank = put_in(core, ["package", "name"], " ")
 
-      assert {:ok, %{package: "kiln_seo, kiln_cms"}} =
+      assert {:ok, reordered} =
                PublishSecurity.notice(%{@advisory | "vulnerabilities" => [named, blank]})
+
+      assert reordered.package == "kiln_seo, kiln_cms"
+
+      assert reordered.affected_packages == [
+               %{package: "kiln_seo", range: ">= 1.2.0, < 1.2.4"},
+               %{package: "kiln_cms", range: ">= 1.3.0, < 1.3.2"}
+             ]
     end
 
     test "severity is the repository API's vocabulary; anything else is unknown" do
@@ -126,6 +150,10 @@ defmodule KilnCMS.Scripts.PublishSecurityTest do
                "custom_fields" => %{
                  "package" => "kiln_cms",
                  "affected_versions" => ">= 1.3.0, < 1.3.2; >= 1.2.0, < 1.2.4",
+                 "affected" => [
+                   %{package: "kiln_cms", range: ">= 1.3.0, < 1.3.2"},
+                   %{package: "kiln_cms", range: ">= 1.2.0, < 1.2.4"}
+                 ],
                  "patched_versions" => "1.3.2; 1.2.4",
                  "severity" => "high",
                  "advisory_id" => "GHSA-6983-jfq8-485w",
@@ -243,6 +271,7 @@ defmodule KilnCMS.Scripts.PublishSecurityTest do
     @all_fields [
       package: "string",
       affected_versions: "string",
+      affected: "json",
       patched_versions: "string",
       severity: "string",
       advisory_id: "string",
@@ -268,6 +297,20 @@ defmodule KilnCMS.Scripts.PublishSecurityTest do
       assert message =~ "`published_on` is a string field; make it date"
       assert message =~ "`cve_id` is missing"
       refute message =~ "`package`"
+    end
+
+    test "the structured affected field is required, as json" do
+      assert {:error, message} =
+               PublishSecurity.check_type(
+                 type_body(Keyword.drop(@all_fields, [:affected])),
+                 "security_notice"
+               )
+
+      assert message =~ "`affected` is missing"
+
+      wrong = type_body(Keyword.put(@all_fields, :affected, "string"))
+      assert {:error, message} = PublishSecurity.check_type(wrong, "security_notice")
+      assert message =~ "`affected` is a string field; make it json"
     end
   end
 end

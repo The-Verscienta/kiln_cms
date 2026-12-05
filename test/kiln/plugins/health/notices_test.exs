@@ -138,6 +138,52 @@ defmodule Kiln.Plugins.Health.NoticesTest do
              }
     end
 
+    test "reads the structured affected field into per-package ranges" do
+      [notice] =
+        Notices.parse_entries([
+          entry("e1", %{
+            "package" => "kiln_cms, kiln_x",
+            "affected_versions" => ">= 1.3.0, < 1.3.2; < 1.1.0",
+            "affected" => [
+              %{"package" => "kiln_cms", "range" => ">= 1.3.0, < 1.3.2"},
+              %{"package" => "kiln_x", "range" => "< 1.1.0"}
+            ]
+          })
+        ])
+
+      assert notice.affected_ranges == [
+               %{package: "kiln_cms", range: ">= 1.3.0, < 1.3.2"},
+               %{package: "kiln_x", range: "< 1.1.0"}
+             ]
+
+      # The joined strings still populate for readers that predate the field.
+      assert notice.packages == ["kiln_cms", "kiln_x"]
+      assert notice.affected == ">= 1.3.0, < 1.3.2; < 1.1.0"
+    end
+
+    test "a structured entry drops a rangeless package to the unknown sentinel" do
+      [notice] =
+        Notices.parse_entries([
+          entry("e1", %{
+            "package" => "kiln_cms",
+            "affected" => [%{"package" => "kiln_cms", "range" => "  "}, %{"range" => "< 2.0.0"}]
+          })
+        ])
+
+      # A blank range becomes "unknown"; an item with no package is dropped.
+      assert notice.affected_ranges == [%{package: "kiln_cms", range: "unknown"}]
+    end
+
+    test "an entry with no structured affected field has nil ranges" do
+      [notice] =
+        Notices.parse_entries([
+          entry("e1", %{"package" => "kiln_cms", "affected_versions" => ">= 1.0.0, < 1.3.2"})
+        ])
+
+      assert notice.affected_ranges == nil
+      assert notice.affected == ">= 1.0.0, < 1.3.2"
+    end
+
     test "keeps patched_versions as published; absent or blank is nil" do
       [patched, unknown, blank, absent] =
         Notices.parse_entries([

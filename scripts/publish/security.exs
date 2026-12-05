@@ -41,6 +41,12 @@ defmodule PublishSecurity do
       note: "e.g. >= 1.0.0, < 1.3.2"
     },
     %{
+      name: "affected",
+      types: ["json"],
+      label: "Affected packages",
+      note: "per-package ranges; structured counterpart of affected_versions"
+    },
+    %{
       name: "patched_versions",
       types: ["string"],
       label: "Patched versions",
@@ -164,6 +170,7 @@ defmodule PublishSecurity do
          severity: severity(advisory["severity"]),
          package: package(vulnerabilities),
          affected_versions: join_ranges(vulnerabilities, "vulnerable_version_range"),
+         affected_packages: affected_packages(vulnerabilities),
          patched_versions: join_ranges(vulnerabilities, "patched_versions"),
          published_on: date,
          advisory_url: advisory["html_url"] || "#{@repo_url}/security/advisories/#{ghsa}",
@@ -239,6 +246,28 @@ defmodule PublishSecurity do
     end
   end
 
+  # One `%{package:, range:}` per vulnerability, in the advisory's order, so a
+  # multi-package notice keeps each package paired with its own range — what
+  # the joined `package`/`affected_versions` strings cannot. A LIST, not a map:
+  # an advisory may name the same package twice with two ranges (the matcher
+  # unions a package's ranges), and a map would drop one. The package is
+  # resolved as `package/1` resolves it (unnamed vulnerability → the core); a
+  # blank range becomes the literal `"unknown"` sentinel `join_ranges/1` writes,
+  # so it flows through the matcher's `parse_affected` to `:unknown`.
+  #
+  # An advisory with no vulnerabilities is the core's with an unknown range, so
+  # the structured and joined-string paths resolve identically for that case.
+  defp affected_packages([]), do: [%{package: @core_package, range: "unknown"}]
+
+  defp affected_packages(vulnerabilities) do
+    Enum.map(vulnerabilities, fn vulnerability ->
+      %{
+        package: presence(get_in(vulnerability, ["package", "name"])) || @core_package,
+        range: presence(vulnerability["vulnerable_version_range"]) || "unknown"
+      }
+    end)
+  end
+
   @doc """
   The advisory's description (Markdown, with GitHub's CRLFs) as HTML. Its
   links are absolute already; a relative one is resolved against the
@@ -270,6 +299,7 @@ defmodule PublishSecurity do
         "custom_fields" => %{
           "package" => "kiln_cms",
           "affected_versions" => ">= 1.0.0, < 1.3.2",
+          "affected" => [%{package: "kiln_cms", range: ">= 1.0.0, < 1.3.2"}],
           "patched_versions" => "1.3.2",
           "severity" => "high",
           "advisory_id" => "GHSA-…",
@@ -288,6 +318,7 @@ defmodule PublishSecurity do
       %{
         "package" => notice.package,
         "affected_versions" => notice.affected_versions,
+        "affected" => notice.affected_packages,
         "patched_versions" => notice.patched_versions,
         "severity" => notice.severity,
         "advisory_id" => notice.advisory_id,
