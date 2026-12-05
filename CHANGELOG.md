@@ -124,6 +124,9 @@ else.
   ([#3588](https://github.com/The-Verscienta/kiln_cms/pull/3588) · [long form](docs/changelog/unreleased.md#reference-selection-shape-messages))
 - **The fields admin's "too many tags" warning under "Let editors narrow the search by" now follows what the picker offers: none when every target type names its tags, a new one when those named tags exceed 500, and a note when every target type pins a category.**
   ([#3588](https://github.com/The-Verscienta/kiln_cms/pull/3588) · [long form](docs/changelog/unreleased.md#selection-filter-warnings-follow-picker))
+- **A saved view that lost a locale, content type, sort or consent kind is now marked and says so when opened, as a lost field already did, and Save view stays offered while it is current to keep what is left as a new view.**
+  The original view is unchanged; a deleted category or tag is still not a loss. No migration, no API change.
+  ([#3591](https://github.com/The-Verscienta/kiln_cms/pull/3591) · [long form](docs/changelog/unreleased.md#saved-view-losses))
 
 ### Security
 

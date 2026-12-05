@@ -349,6 +349,26 @@ defmodule KilnCMSWeb.EditorLiveFiltersTest do
       refute Filters.lossy?(nil, ctx())
     end
 
+    test "narrowed_less? is a loss other than a field (#3278)" do
+      narrowed_less? = &Filters.narrowed_less?(&1, ctx())
+
+      assert narrowed_less?.(%{"locale" => "zz"})
+      assert narrowed_less?.(%{"type" => "gone"})
+      assert narrowed_less?.(%{"sort" => "nonsense"})
+      assert narrowed_less?.(%{"status" => "draft", "consent_missing" => "nope"})
+      # A gone type takes its field condition with it: both kinds of loss.
+      assert narrowed_less?.(%{"type" => "gone", "cf" => "price:gte:1"})
+      assert Filters.stale?(%{"type" => "gone", "cf" => "price:gte:1"}, ctx())
+
+      # A lost field condition or field sort is `stale?/2`'s alone.
+      refute narrowed_less?.(%{"type" => "post", "cf" => "ghost:eq:1"})
+      refute narrowed_less?.(%{"type" => "post", "sort" => "field:ghost"})
+      refute narrowed_less?.(%{"type" => "post", "sort" => "-field:ghost"})
+      refute narrowed_less?.(%{"category" => Ecto.UUID.generate()})
+      refute narrowed_less?.(%{"status" => "draft", "locale" => "en", "sort" => "title"})
+      refute Filters.narrowed_less?(nil, ctx())
+    end
+
     test "the lookup is asked only when cf or a field sort needs it" do
       ctx = %{types: ["post"], locales: ["en"], fields: fn _ -> flunk("read definitions") end}
       Filters.parse(%{"type" => "post", "q" => "x", "sort" => "title"}, ctx)

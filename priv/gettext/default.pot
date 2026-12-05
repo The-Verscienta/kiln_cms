@@ -21511,6 +21511,11 @@ msgstr ""
 msgid "Save secret"
 msgstr ""
 
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Save the corrected filters as a new view"
+msgstr ""
+
 #: lib/kiln_cms_web/live/billing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Save tier"
@@ -26380,7 +26385,17 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
+msgid "The view “%{name}” named a field that no longer applies and something else that no longer exists, so both were left out."
+msgstr ""
+
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
 msgid "The view “%{name}” named a field that no longer applies, so that condition was left out."
+msgstr ""
+
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "The view “%{name}” named something that no longer exists, so it was left out."
 msgstr ""
 
 #: lib/kiln_cms_web/live/task_live.ex
@@ -27628,6 +27643,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "This view names a field that no longer applies."
+msgstr ""
+
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "This view names something that no longer exists."
 msgstr ""
 
 #: lib/kiln_cms_web/live/content_editor_live.ex

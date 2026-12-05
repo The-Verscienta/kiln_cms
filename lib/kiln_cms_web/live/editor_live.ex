@@ -99,6 +99,9 @@ defmodule KilnCMSWeb.EditorLive do
      # Views that lost something on that re-read, and the URL's own params:
      # such a view is recognized only by its stored params (#2785).
      |> assign(:lossy_views, MapSet.new())
+     # Views that lost something other than a field (#3278): a locale, type,
+     # sort or consent kind the list no longer offers.
+     |> assign(:narrowed_views, MapSet.new())
      |> assign(:url_params, %{})
      # The add-a-condition form's draft: the field and op picked and the value
      # typed so far. Held server-side so the value control can follow the field.
@@ -126,8 +129,9 @@ defmodule KilnCMSWeb.EditorLive do
   end
 
   # Each saved view's link, which views name a field condition that no longer
-  # applies (a field deleted or made private since the view was saved), and
-  # which lost anything at all on a re-read (`Filters.lossy?/2`). A view that
+  # applies (a field deleted or made private since the view was saved), which
+  # lost something else (`Filters.narrowed_less?/2`), and which lost anything
+  # at all on a re-read (`Filters.lossy?/2`, either of the two). A view that
   # lost nothing links to its params as the list would apply them today; a
   # lossy one links to what it stored, so opening it is told apart from the
   # list its re-read params happen to equal (`view_on_screen?/3`). A view with
@@ -153,11 +157,13 @@ defmodule KilnCMSWeb.EditorLive do
           into: MapSet.new(),
           do: view.id
 
-    lossy =
+    narrowed =
       for view <- socket.assigns.saved_views,
-          view.id in stale or Filters.lossy?(view.params, ctx),
+          Filters.narrowed_less?(view.params, ctx),
           into: MapSet.new(),
           do: view.id
+
+    lossy = MapSet.union(stale, narrowed)
 
     params =
       Map.new(socket.assigns.saved_views, fn view ->
@@ -169,6 +175,7 @@ defmodule KilnCMSWeb.EditorLive do
     socket
     |> assign(:saved_view_params, params)
     |> assign(:stale_views, stale)
+    |> assign(:narrowed_views, narrowed)
     |> assign(:lossy_views, lossy)
   end
 
@@ -806,7 +813,8 @@ defmodule KilnCMSWeb.EditorLive do
          socket
          |> assign(:saving_view?, false)
          |> load_saved_views()
-         |> put_flash(:info, gettext("Saved the view “%{name}”.", name: view.name))}
+         |> put_flash(:info, gettext("Saved the view “%{name}”.", name: view.name))
+         |> show_saved_copy(attrs.params)}
 
       {:error, error} ->
         {:noreply, put_flash(socket, :error, view_error(error))}
@@ -1322,26 +1330,49 @@ defmodule KilnCMSWeb.EditorLive do
 
   defp field_filter_error(:invalid), do: gettext("That field filter is not valid here.")
 
-  # Opening a saved view whose field conditions no longer apply is said out
-  # loud: the list narrows less than the view was saved to, never silently.
-  # Only opening that view says it (a stale view is lossy, so that is its own
-  # stored URL), not every list its re-read params happen to equal.
+  # A corrected copy of a lossy view was saved from that view's own stored URL
+  # (#3278). Moving to what the copy applies makes the copy the view on
+  # screen; the lossy view stays as it was, current only by its own link.
+  defp show_saved_copy(%{assigns: %{url_params: url_params}} = socket, params)
+       when url_params != params,
+       do: push_patch(socket, to: params_path(params))
+
+  defp show_saved_copy(socket, _params), do: socket
+
+  # Opening a saved view that lost something on a re-read is said out loud:
+  # the list narrows less than the view was saved to, never silently. Only
+  # opening that view says it (a lossy view is recognized by its own stored
+  # URL), not every list its re-read params happen to equal. A lost field
+  # keeps its own sentence (#2785); anything else lost gets one that covers
+  # it, and a view that lost both gets one message naming both (#3278).
   defp flash_stale_view(socket) do
-    %{filters: filters, saved_views: views, stale_views: stale} = socket.assigns
+    %{filters: filters, saved_views: views, lossy_views: lossy} = socket.assigns
     current = Filters.to_params(filters)
 
-    case Enum.find(views, &(&1.id in stale and view_on_screen?(&1, socket.assigns, current))) do
-      nil ->
-        socket
+    case Enum.find(views, &(&1.id in lossy and view_on_screen?(&1, socket.assigns, current))) do
+      nil -> socket
+      view -> put_flash(socket, :info, lossy_view_message(view, socket.assigns))
+    end
+  end
 
-      view ->
-        put_flash(
-          socket,
-          :info,
-          gettext(
-            "The view “%{name}” named a field that no longer applies, so that condition was left out.",
-            name: view.name
-          )
+  defp lossy_view_message(view, %{stale_views: stale, narrowed_views: narrowed}) do
+    case {view.id in stale, view.id in narrowed} do
+      {true, false} ->
+        gettext(
+          "The view “%{name}” named a field that no longer applies, so that condition was left out.",
+          name: view.name
+        )
+
+      {false, true} ->
+        gettext(
+          "The view “%{name}” named something that no longer exists, so it was left out.",
+          name: view.name
+        )
+
+      {true, true} ->
+        gettext(
+          "The view “%{name}” named a field that no longer applies and something else that no longer exists, so both were left out.",
+          name: view.name
         )
     end
   end
@@ -1380,6 +1411,14 @@ defmodule KilnCMSWeb.EditorLive do
   end
 
   defp list_path(filters), do: params_path(Filters.to_params(filters))
+
+  # The warning on a lossy view's pill: a lost field says so (#2785), any
+  # other loss is named generally (#3278).
+  defp lossy_view_mark(view, stale) do
+    if view.id in stale,
+      do: gettext("This view names a field that no longer applies."),
+      else: gettext("This view names something that no longer exists.")
+  end
 
   defp params_path(params) when params == %{}, do: ~p"/editor"
   defp params_path(params), do: ~p"/editor?#{params}"
@@ -1866,22 +1905,27 @@ defmodule KilnCMSWeb.EditorLive do
                 <span :if={view.shared} class="sr-only">{gettext("Shared:")}</span>
                 {view.name}
                 <span
-                  :if={view.id in @stale_views}
+                  :if={view.id in @lossy_views}
                   id={"view-stale-#{view.id}"}
-                  title={gettext("This view names a field that no longer applies.")}
+                  title={lossy_view_mark(view, @stale_views)}
                 >
                   <.icon name="hero-exclamation-triangle" class="size-3.5 text-warning-ink" />
-                  <span class="sr-only">
-                    {gettext("This view names a field that no longer applies.")}
-                  </span>
+                  <span class="sr-only">{lossy_view_mark(view, @stale_views)}</span>
                 </span>
               </.link>
             </li>
-            <li :if={@filtering? and is_nil(@active_view_id) and not @saving_view?}>
+            <%!-- A lossy view on screen shows what is left of it, which is
+                  not saved anywhere yet: Save view keeps it as a new view
+                  and leaves the lossy one as it was (#3278). --%>
+            <li :if={
+              @filtering? and not @saving_view? and
+                (is_nil(@active_view_id) or @active_view_lossy?)
+            }>
               <button
                 type="button"
                 id="save-view"
                 phx-click="open_save_view"
+                title={@active_view_lossy? && gettext("Save the corrected filters as a new view")}
                 class="btn btn-sm btn-ghost text-primary-ink"
               >
                 <.icon name="hero-bookmark" class="size-4" />
@@ -3140,6 +3184,7 @@ defmodule KilnCMSWeb.EditorLive do
     |> assign(:filter_ctx, ctx)
     |> assign(:default_views, defaults)
     |> assign(:active_saved_view, active_saved)
+    |> assign(:active_view_lossy?, active_saved != nil and active_saved.id in assigns.lossy_views)
     |> assign(:active_view_id, (active_default || active_saved || %{id: nil}).id)
     |> assign(:stats, stats(assigns.overview, ctx, current))
     |> assign(:chips, chips(assigns))

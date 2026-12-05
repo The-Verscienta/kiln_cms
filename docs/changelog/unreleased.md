@@ -157,6 +157,14 @@ carries the reasoning.
 
   Spanish and French carry the new wording. The picker's own behavior is unchanged. No migration, config or API change.
 
+<a id="saved-view-losses"></a>
+
+- **A saved view that lost something says so, whatever it lost, and what is left of it can be saved as a new view (#3278).** A saved view on the content list (`/editor`) is a stored set of filters, and some of what it names can go away after it is saved. Since #2785 the list has applied only what still exists, but only a lost field condition or field sort was marked and announced; a view that lost a locale no longer configured, a content type that is gone, or a sort or consent kind the list no longer offers opened without a word, narrowing less than it was saved to. And while such a view was current, **Save view** was hidden, so keeping the corrected filters meant changing one by hand first.
+  - **Every loss is marked.** The warning icon now appears on the pill of any view that lost something. Its tooltip says which kind: *This view names a field that no longer applies.* for a field, *This view names something that no longer exists.* for anything else.
+  - **Opening the view says so once.** A field loss keeps its message, *The view “…” named a field that no longer applies, so that condition was left out.* Any other loss shows *The view “…” named something that no longer exists, so it was left out.* A view that lost both gets one message naming both. As before, the message appears only when the view is opened from its own pill, not on another list that happens to show the same rows.
+  - **Save view saves a corrected copy.** While a view that lost something is current, **Save view** is offered, with the tooltip *Save the corrected filters as a new view*. Saving creates a new view from what is left and moves the list to it; the original view is unchanged, and can be renamed or deleted from its bar. If nothing is left of the view, **Save view** is not offered. A view that lost nothing still hides **Save view** while it is current.
+  - **Unchanged.** A deleted category or tag is still not a loss: the view keeps its id and its chip reads *Category: a deleted category*. Stored views are not rewritten. No migration, no API change. See [Saved views](../extending-content.md#filter-and-sort-the-content-list-by-custom-fields) in the content-list guide.
+
 ## Security
 
 <a id="crawler-sighting-network-cap"></a>
