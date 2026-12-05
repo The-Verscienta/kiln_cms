@@ -255,13 +255,41 @@ drafts and purge the trash. When it happens:
 To get the document back, an admin restores it from Trash (see
 [Restore a document](#restore-a-document)).
 
-Two cases still wait for the next write, as every case used to: an
-inline reference card (a linked record edited inside its parent's editor)
-learns of its record's trash only when it saves, and so does an editor whose
-notice never arrived, because the document was trashed by a direct database
-update rather than through Kiln, or the message was lost between two nodes. An
+An editor whose notice never arrived still finds out on its next write, as
+every editor used to: the document was trashed by a direct database update
+rather than through Kiln, or the message was lost between two nodes. An
 autosave, **Save**, a workflow button such as **Publish changes** or **Reload
 latest** then shows the same message and banner.
+
+### If a record open in a card is trashed
+
+A reference field set to *Let editors edit the related record here* opens a
+linked record in a card inside its parent's editor. That card finds out at
+once too, when its record is trashed, deleted permanently or restored
+somewhere else (#3582):
+
+1. The card's status reads **Moved to the trash or deleted**, and a note in
+   the card says *This record was moved to the trash or deleted, so your
+   changes to it can't be saved. Copy anything you need before closing it.*
+2. The card's fields turn read-only and its **Save** and **Discard changes**
+   buttons go away. What was typed into it stays on screen to copy, the title
+   included. The card no longer counts as unsaved, so it can be closed, and
+   the parent's **Save** no longer waits on it. The parent document itself is
+   not affected.
+3. If an admin restores the record while the card is still open, the status
+   reads **Restored from the trash** and the note says *This record was
+   restored from the trash. Reload it to keep editing. Copy anything you
+   typed first: Reload replaces it.* Copy what you need, then click **Reload
+   this record**: the card reads the record again and can be edited.
+
+The card checks the record again before it changes state, as the editors do,
+so a notice it can't confirm does nothing. Cases that still wait for the
+card's next save, which then shows **Changed by someone else** (see
+[Edit related records in place](extending-content.md#edit-related-records-in-place)):
+
+- a card in a new document that hasn't been saved yet;
+- a trash made by a direct database update, or whose notice was lost between
+  two nodes.
 
 ### If it is restored while you have it open
 
@@ -272,9 +300,11 @@ turns into an offer to reload:
    (in the Presentation console, the note above **Save**) says *This content
    was restored from the trash. Reload to keep editing. Copy anything you
    typed since it was trashed first: Reload replaces it.*
-2. Saving stays paused: autosave doesn't run and **Save** stays disabled. The
-   form still holds what was on screen when the document went, which may not
-   be what came back, and saving it would overwrite the restored document.
+2. Saving stays paused: autosave doesn't run and **Save** stays disabled.
+   Hovering it shows *Reload to keep editing; saving is paused after a
+   restore.* The form still holds what was on screen when the document went,
+   which may not be what came back, and saving it would overwrite the
+   restored document.
 3. Copy anything you typed since the trash, then click **Reload latest** (the
    content editor and the in-context editor) or **Reload** (the Presentation
    console). The content editor asks *Reload and discard your unsaved
@@ -353,6 +383,11 @@ trash can still reach the restored document.
 
   The content editor (`KilnCMSWeb.ContentEditor.Session`),
   `KilnCMSWeb.InContextEditLive` and `KilnCMSWeb.PresentationLive` subscribe.
+  The content editor also subscribes to the topic of each record open in an
+  inline reference card while the card is open, and hands that record's
+  message to the card (`KilnCMSWeb.ContentEditor.InlineLifecycle`, #3582).
+  So the content editor receives this message, and the rest of the collab
+  traffic, for records other than its own.
   An action that trashes by some other route (raw SQL) sends nothing, and
   `KilnCMS.CMS.Changes.RefuseTrashed` remains the guarantee that no write lands.
 - A trashed row takes no update. `KilnCMS.CMS.Changes.RefuseTrashed` is
