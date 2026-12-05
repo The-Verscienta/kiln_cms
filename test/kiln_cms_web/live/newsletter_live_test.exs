@@ -20,7 +20,6 @@ defmodule KilnCMSWeb.NewsletterLiveTest do
   alias KilnCMS.Accounts.User
   alias KilnCMS.Newsletter
   alias KilnCMS.Newsletter.Segment
-  alias KilnCMS.Newsletter.Subscriber
 
   @password "password123456"
 
@@ -70,17 +69,26 @@ defmodule KilnCMSWeb.NewsletterLiveTest do
 
   # `email` is an `Ash.CiString`, so compare it as a plain string.
   defp subscribers(ctx) do
-    Subscriber
-    |> Ash.read!(actor: ctx.actor, tenant: ctx.org)
+    [actor: ctx.actor, tenant: ctx.org]
+    |> Newsletter.list_subscribers!()
     |> Enum.map(&%{id: &1.id, email: to_string(&1.email), status: &1.status})
     |> Enum.sort_by(& &1.email)
   end
 
   defp subscriber!(ctx, email, attrs \\ %{}) do
-    Subscriber
-    |> Ash.Changeset.for_create(:subscribe, Map.merge(%{email: email}, attrs))
-    |> Ash.create!(actor: ctx.actor, tenant: ctx.org)
+    %{email: email}
+    |> Map.merge(attrs)
+    |> Newsletter.subscribe!(actor: ctx.actor, tenant: ctx.org)
   end
+
+  # Rows in the rendered list: each has exactly one remove button.
+  defp listed(view),
+    do:
+      view
+      |> render()
+      |> String.split(~s(phx-click="remove_subscriber"))
+      |> length()
+      |> Kernel.-(1)
 
   defp confirmed!(ctx) do
     ctx
@@ -130,12 +138,25 @@ defmodule KilnCMSWeb.NewsletterLiveTest do
     test "delete removes the segment", %{conn: conn} = ctx do
       {:ok, view, _html} = live(conn, ~p"/editor/newsletter")
       view |> form("#segment-form", segment: %{name: "Gone", slug: "gone"}) |> render_submit()
-      [segment] = segments(ctx)
 
-      html = view |> element("button[phx-value-id='#{segment.id}']") |> render_click()
+      # Found by its accessible name (#3577): the button is an icon alone.
+      html = view |> element("button[aria-label='Delete segment Gone']") |> render_click()
 
       assert html =~ "Segment deleted."
       assert segments(ctx) == []
+    end
+
+    # #3577: the confirm says what deleting means, from what the code does —
+    # memberships go with the segment (on_delete: :delete), subscribers stay,
+    # and a campaign can no longer pick it.
+    test "the delete confirm names the consequence", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/editor/newsletter")
+      view |> form("#segment-form", segment: %{name: "Weekly", slug: "weekly"}) |> render_submit()
+
+      button = view |> element("button[aria-label='Delete segment Weekly']") |> render()
+
+      assert button =~
+               "Delete this segment? Campaigns can no longer target it; its subscribers stay subscribed."
     end
 
     test "deleting a segment that is already gone says so, and does not crash", %{conn: conn} do
@@ -201,6 +222,23 @@ defmodule KilnCMSWeb.NewsletterLiveTest do
       assert subscribers(ctx) == []
     end
 
+    # #3008, #3577: the remove button is an icon alone, so it is named by the
+    # address it removes, and its confirm says what removing means: the row is
+    # deleted, so no more mail, and the address has to opt in again.
+    test "the remove button is named by the address, and its confirm names the consequence",
+         %{conn: conn} = ctx do
+      subscriber = subscriber!(ctx, "named@example.com")
+      {:ok, view, _html} = live(conn, ~p"/editor/newsletter")
+
+      button = element(view, "button[aria-label='Remove subscriber named@example.com']")
+
+      assert render(button) =~
+               "Remove this subscriber? They get no more mail and would have to sign up and confirm again."
+
+      assert render_click(button) =~ "Subscriber removed."
+      refute Enum.any?(subscribers(ctx), &(&1.id == subscriber.id))
+    end
+
     test "an id that is not a subscriber here is refused, not obeyed", %{conn: conn} = ctx do
       subscriber = subscriber!(ctx, "kept@example.com")
       {:ok, view, _html} = live(conn, ~p"/editor/newsletter")
@@ -245,6 +283,70 @@ defmodule KilnCMSWeb.NewsletterLiveTest do
       {:ok, _view, html} = live(conn, ~p"/editor/newsletter")
 
       assert html =~ "(1 confirmed)"
+    end
+  end
+
+  # #3008: the list was the newest 100 with no way past them.
+  describe "searching and paging the subscriber list" do
+    test "shows 50 at a time, and Load more adds the next until there are none",
+         %{conn: conn} = ctx do
+      for n <- 1..120, do: subscriber!(ctx, "nl-page-#{n}@example.com")
+
+      {:ok, view, _html} = live(conn, ~p"/editor/newsletter")
+      assert listed(view) == 50
+
+      view |> element("#subscribers-more") |> render_click()
+      assert listed(view) == 100
+
+      view |> element("#subscribers-more") |> render_click()
+      assert listed(view) == 120
+      refute has_element?(view, "#subscribers-more")
+    end
+
+    test "a search finds a match older than the first page, and only matches",
+         %{conn: conn} = ctx do
+      subscriber!(ctx, "Needle.Reader@example.com")
+      for n <- 1..60, do: subscriber!(ctx, "nl-hay-#{n}@example.com")
+
+      {:ok, view, html} = live(conn, ~p"/editor/newsletter")
+      refute html =~ "Needle.Reader@example.com"
+
+      html = view |> form("#subscriber-search", query: "needle.READ") |> render_change()
+
+      assert html =~ "Needle.Reader@example.com"
+      assert listed(view) == 1
+      refute has_element?(view, "#subscribers-more")
+
+      # Clearing the search brings the whole list back, first page first.
+      view |> form("#subscriber-search", query: "") |> render_change()
+      assert listed(view) == 50
+    end
+
+    test "a search that matches nobody says so", %{conn: conn} = ctx do
+      subscriber!(ctx, "someone@example.com")
+      {:ok, view, _html} = live(conn, ~p"/editor/newsletter")
+
+      view |> form("#subscriber-search", query: "zzz") |> render_change()
+
+      assert has_element?(view, "#subscribers-no-match", "No subscribers match “zzz”.")
+      assert listed(view) == 0
+    end
+
+    test "removing a subscriber keeps the search", %{conn: conn} = ctx do
+      subscriber!(ctx, "keep-a@example.com")
+      gone = subscriber!(ctx, "keep-b@example.com")
+      subscriber!(ctx, "other@example.com")
+      {:ok, view, _html} = live(conn, ~p"/editor/newsletter")
+
+      view |> form("#subscriber-search", query: "keep") |> render_change()
+
+      html =
+        view |> element("button[aria-label='Remove subscriber #{gone.email}']") |> render_click()
+
+      assert html =~ "Subscriber removed."
+      assert html =~ "keep-a@example.com"
+      refute html =~ "other@example.com"
+      assert listed(view) == 1
     end
   end
 
