@@ -135,7 +135,7 @@ else.
   ([#3589](https://github.com/The-Verscienta/kiln_cms/pull/3589) · [long form](docs/changelog/unreleased.md#form-builder-settings-drafts))
 - **Content editor: after a refused save, the Custom fields panel switches to the first tab holding an error, even when you had picked another tab, and its error marks say "Has errors" to screen readers and on hover.**
   The fields admin's Section hint now mentions tabs and fieldsets, not only collapsible headings. No migration, no API change.
-  ([long form](docs/changelog/unreleased.md#custom-fields-error-tab))
+  ([#3595](https://github.com/The-Verscienta/kiln_cms/pull/3595) · [long form](docs/changelog/unreleased.md#custom-fields-error-tab))
 
 ### Security
 
