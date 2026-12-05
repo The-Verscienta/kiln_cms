@@ -1146,35 +1146,28 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
     %{definition: definition, tenant: tenant, filter_options: options} = socket.assigns
     targets = definition |> target_types(tenant) |> Enum.map(&to_string(&1.type))
 
-    entries =
-      case ReferenceSelection.live(Map.get(definition, :selection), targets, tenant) do
-        %{"by_type" => %{} = by_type} -> Enum.map(targets, &Map.get(by_type, &1, %{}))
-        _none -> Enum.map(targets, fn _type -> %{} end)
-      end
+    # The same rule the fields admin warns from (#3306).
+    scope =
+      definition
+      |> Map.get(:selection)
+      |> ReferenceSelection.live(targets, tenant)
+      |> ReferenceSelection.filter_option_scope(targets)
 
-    categories = category_choices(options.categories, entries, socket.assigns)
-    tags = tag_choices(options.tags, entries, socket.assigns)
+    categories = category_choices(options.categories, scope["category"], socket.assigns)
+    tags = tag_choices(options.tags, scope["tag"], socket.assigns)
 
     assign(socket, :filter_options, %{options | categories: categories, tags: tags})
   end
 
-  defp category_choices(:pending, entries, assigns) do
-    # Every type already pins one category: there is nothing to narrow.
-    if Enum.all?(entries, &Map.has_key?(&1, "category")),
-      do: [],
-      else: category_options(assigns)
-  end
+  # Every type already pins one category: there is nothing to narrow.
+  defp category_choices(:pending, :pinned, _assigns), do: []
+  defp category_choices(:pending, :all, assigns), do: category_options(assigns)
+  defp category_choices(loaded, _scope, _assigns), do: loaded
 
-  defp category_choices(loaded, _entries, _assigns), do: loaded
-
-  defp tag_choices(:pending, entries, assigns) do
-    # Every type names its tags: those are the only ones worth offering.
-    if entries != [] and Enum.all?(entries, &Map.has_key?(&1, "tags_any")),
-      do: tag_options(assigns, entries |> Enum.flat_map(& &1["tags_any"]) |> Enum.uniq()),
-      else: tag_options(assigns, :all)
-  end
-
-  defp tag_choices(loaded, _entries, _assigns), do: loaded
+  # Every type names its tags: those are the only ones worth offering.
+  defp tag_choices(:pending, {:only, ids}, assigns), do: tag_options(assigns, ids)
+  defp tag_choices(:pending, :all, assigns), do: tag_options(assigns, :all)
+  defp tag_choices(loaded, _scope, _assigns), do: loaded
 
   defp category_options(%{actor: actor, tenant: tenant}) do
     cap = ReferenceSelection.filter_option_cap()
