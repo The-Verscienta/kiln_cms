@@ -10796,6 +10796,11 @@ msgstr ""
 msgid "Every signed-in account, readers included."
 msgstr ""
 
+#: lib/kiln_cms_web/components/field_selection_components.ex
+#, elixir-autogen, elixir-format
+msgid "Every target type already pins a category, so this filter has nothing to narrow."
+msgstr ""
+
 #: lib/kiln_cms_web/live/organize_live.ex
 #, elixir-autogen, elixir-format
 msgid "Every term is in use."
@@ -26243,6 +26248,11 @@ msgstr ""
 msgid "The stored items couldn't be counted. Any that exist are removed permanently, and this can't be undone."
 msgstr ""
 
+#: lib/kiln_cms_web/components/field_selection_components.ex
+#, elixir-autogen, elixir-format
+msgid "The target types name more than %{count} tags between them, so the picker will not show the tag select."
+msgstr ""
+
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "The target's blocks are inlined where this block sits. Editing the target updates every page that embeds it; an unpublished or restricted target renders nothing."
@@ -30922,6 +30932,11 @@ msgstr ""
 msgid "actor"
 msgstr ""
 
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "add_new must be true or false"
+msgstr ""
+
 #: lib/kiln_cms_web/live/code_injection_live.ex
 #, elixir-autogen, elixir-format
 msgid "added just before </body>"
@@ -31124,6 +31139,11 @@ msgstr ""
 msgid "by title"
 msgstr ""
 
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "by_type must be an object keyed by type name"
+msgstr ""
+
 #: lib/kiln_cms_web/components/scope_pickers.ex
 #, elixir-autogen, elixir-format
 msgid "can read: %{grants}"
@@ -31253,6 +31273,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/taxonomy_live.ex
 #, elixir-autogen, elixir-format
 msgid "category"
+msgstr ""
+
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "category must be one category id"
 msgstr ""
 
 #: lib/kiln_cms_web/live/mail_settings_live.ex
@@ -31450,6 +31475,16 @@ msgstr ""
 #: lib/kiln_cms_web/live/automation_live/wording.ex
 #, elixir-autogen, elixir-format
 msgid "create a task for the author"
+msgstr ""
+
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "create must be {\"type\": a target type name}"
+msgstr ""
+
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "create needs add_new: a field that may not add new records can't create them"
 msgstr ""
 
 #: lib/kiln_cms_web/field_selection.ex
@@ -31718,6 +31753,16 @@ msgstr ""
 msgid "failing since %{at}"
 msgstr ""
 
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "fields can't name more than %{max} fields"
+msgstr ""
+
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "fields must be an object of field name and value"
+msgstr ""
+
 #: lib/kiln_cms_web/components/scope_pickers.ex
 #, elixir-autogen, elixir-format
 msgid "fields: %{grants}"
@@ -31728,6 +31773,21 @@ msgstr ""
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
 msgid "file is too large for its type"
+msgstr ""
+
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "filters can't be empty"
+msgstr ""
+
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "filters can't list a filter twice"
+msgstr ""
+
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "filters must be a list among %{list}"
 msgstr ""
 
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
@@ -32015,11 +32075,6 @@ msgstr ""
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "is not empty"
-msgstr ""
-
-#: lib/kiln_cms/cms/validations/reference_selection.ex
-#, elixir-autogen, elixir-format
-msgid "is not valid: it %{reason}"
 msgstr ""
 
 #: lib/kiln_cms_web/components/conditions_builder_components.ex
@@ -32673,6 +32728,11 @@ msgid_plural "over %{count} hours"
 msgstr[0] ""
 msgstr[1] ""
 
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "owner can only be \"self\""
+msgstr ""
+
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
 msgid "partly pruned (retention)"
@@ -33025,6 +33085,11 @@ msgstr ""
 msgid "skipped"
 msgstr ""
 
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "sort must be one of %{list}"
+msgstr ""
+
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
 msgid "source format only"
@@ -33033,6 +33098,21 @@ msgstr ""
 #: lib/kiln_cms_web/components/conditions_builder_components.ex
 #, elixir-autogen, elixir-format
 msgid "starts with"
+msgstr ""
+
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "states can't list a state twice"
+msgstr ""
+
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "states must be a list"
+msgstr ""
+
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "states must be among %{list}"
 msgstr ""
 
 #: lib/kiln_cms_web/live/governance_live.ex
@@ -33075,6 +33155,21 @@ msgstr ""
 msgid "tags, open"
 msgstr ""
 
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "tags_any can't be empty"
+msgstr ""
+
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "tags_any can't list more than %{max} ids"
+msgstr ""
+
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "tags_any must be a list of ids"
+msgstr ""
+
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
 msgid "tampered"
@@ -33108,6 +33203,26 @@ msgstr ""
 #: lib/kiln_cms_web/live/translations_live.ex
 #, elixir-autogen, elixir-format
 msgid "the XML could not be parsed"
+msgstr ""
+
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "the condition on %{name} must be a plain value"
+msgstr ""
+
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "the condition on %{name} must be a plain value, an in list or a not_eq value"
+msgstr ""
+
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "the conditions for %{type} have an unknown key, %{key}"
+msgstr ""
+
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "the conditions for %{type} must be an object"
 msgstr ""
 
 #: lib/kiln_cms/cms/validations/form_field_condition.ex
@@ -33145,9 +33260,29 @@ msgstr ""
 msgid "the id of the page reaching which converts"
 msgstr ""
 
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "the in condition on %{name} can't list more than %{max} values"
+msgstr ""
+
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "the in condition on %{name} needs a list of values"
+msgstr ""
+
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "the in condition on %{name} takes plain values only"
+msgstr ""
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "the linked record"
+msgstr ""
+
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "the not_eq condition on %{name} takes one plain value"
 msgstr ""
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
@@ -33158,6 +33293,16 @@ msgstr ""
 #: lib/kiln_cms_web/controllers/page_html/developers.html.heex
 #, elixir-autogen, elixir-format
 msgid "the rendered artifact: full block body, pre-compiled and CDN-cacheable."
+msgstr ""
+
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "the selection can't be empty"
+msgstr ""
+
+#: lib/kiln_cms/cms/reference_selection.ex
+#, elixir-autogen, elixir-format
+msgid "the selection has an unknown key, %{key}"
 msgstr ""
 
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex

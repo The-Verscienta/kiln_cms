@@ -2213,8 +2213,20 @@ field and every write path apply it (#2285). You need the admin role.
    editor can look through one category or tag while picking (see
    [Narrow a reference search by type, category or tag](#narrow-a-reference-search-by-type-category-or-tag)).
    It filters nothing: what the field accepts stays as the conditions below
-   say. If the site has more than 500 categories (or tags), a warning under
-   the box says the picker will not show that select.
+   say. Under a ticked box, the step tells you what the picker will actually
+   offer, by the same rule the picker uses:
+   - If the select would list more than 500 categories (or tags), a warning
+     says the picker will not show it: *This site has more than 500 tags, so
+     the picker will not show the tag select.*
+   - When **every** linked type names its tags in **Tagged with any of**
+     (step 6), the picker offers only those tags, so the site's tag count
+     doesn't matter. The warning then shows only if the named tags add up to
+     more than 500 between them: *The target types name more than 500 tags
+     between them, so the picker will not show the tag select.*
+   - When **every** linked type pins a category in **In category**, the
+     picker shows no category select, and a note under **Category** says
+     *Every target type already pins a category, so this filter has nothing
+     to narrow.*
 6. For each linked type, under **Only *Type* records that match**, optionally
    choose tags in **Tagged with any of**, a category in **In category**, and a
    condition per custom field: **equals**, **is one of** or **is not**, then a
@@ -2348,15 +2360,30 @@ What to know before relying on it:
   drops it with the field.
 
 Errors you can hit when writing the setting. In the fields admin they show
-under the step; from code they are errors on `selection`:
+under the step; from code they are errors on `selection`. They are
+translated into the current locale (in the fields admin, the admin's
+language: English, Spanish or French); the table gives the English text. A malformed setting reports only the first
+problem found, top-level keys before `by_type`:
 
 | Message | Meaning |
 |---|---|
 | `is only for a reference field` | The field is not a top-level reference: another type, or a link or group sub-field. |
-| `is not valid: it …` | The shape is wrong: an unknown key, a state outside the four, an `owner` other than `"self"`, a `sort` other than `recent` or `title`, a bad `filters`, more than 50 tag ids, more than 10 field conditions, or more than 50 values in an `in`. The rest of the message names which. For `filters` it is one of the three below. |
-| `… filters is empty` | `filters` is `[]`. Leave the key out (in the admin, untick both boxes) to show no editor filters. |
-| `… lists a filter twice` | `filters` names `category` or `tag` more than once. |
-| `… filters must be a list among category, tag` | `filters` is not a list, or names something else (`"tags"`, `"type"`). The type select needs no setting. |
+| `the selection has an unknown key, "<key>"` | A top-level key other than `states`, `owner`, `sort`, `filters`, `by_type`, `create` or `add_new`. |
+| `states must be a list`, `states must be among draft, in_review, published, archived`, `states can't list a state twice` | `states` is not a list of the four states, or names one twice. |
+| `owner can only be "self"` | `owner` is set to something other than `"self"`. |
+| `sort must be one of recent, title` | `sort` is something else. |
+| `filters can't be empty` | `filters` is `[]`. Leave the key out (in the admin, untick both boxes) to show no editor filters. |
+| `filters can't list a filter twice` | `filters` names `category` or `tag` more than once. |
+| `filters must be a list among category, tag` | `filters` is not a list, or names something else (`"tags"`, `"type"`). The type select needs no setting. |
+| `by_type must be an object keyed by type name`, `the conditions for <type> must be an object` | `by_type`, or one type's entry in it, is not an object. |
+| `the conditions for <type> have an unknown key, "<key>"` | A type's entry has a key other than `tags_any`, `category` or `fields`. |
+| `tags_any can't be empty`, `tags_any can't list more than 50 ids`, `tags_any must be a list of ids` | `tags_any` is `[]`, too long, or holds something that is not a tag id. |
+| `category must be one category id` | `category` is a list or not an id. |
+| `fields can't name more than 10 fields`, `fields must be an object of field name and value` | Too many field conditions for one type, or `fields` is not a non-empty object. |
+| `the in condition on <field> needs a list of values`, `… can't list more than 50 values`, `… takes plain values only` | An `{"in": [...]}` condition is empty, too long, or holds a list or an object. |
+| `the not_eq condition on <field> takes one plain value` | A `{"not_eq": value}` condition holds a list or an object. |
+| `the condition on <field> must be a plain value, an in list or a not_eq value`, `the condition on <field> must be a plain value` | A field condition is an object other than `in` or `not_eq`, or a list. |
+| `create must be {"type": a target type name}`, `create needs add_new: a field that may not add new records can't create them`, `add_new must be true or false` | The `create` or `add_new` key is malformed, or `create` is set with `"add_new": false`. |
 | `names <type>, which is not one of this field's target types` | A `by_type` key is a type the field does not link to. Narrowing the field's targets while a condition names a type that leaves them is refused the same way. |
 | `names <type> to create, which is not one of this field's target types` | `create.type` is a type the field does not link to. |
 | `names a tag for <type> that does not exist on this site` | A `tags_any` id is not one of this site's tags (`category` says "a category"). |

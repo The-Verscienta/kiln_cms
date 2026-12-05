@@ -70,13 +70,12 @@ defmodule KilnCMS.CMS.Validations.ReferenceSelection do
     end
   end
 
+  # The reason is already a whole, translated sentence naming the key it is
+  # about, so it is the message as it stands (#3308).
   defp check_shape(selection) do
     case ReferenceSelection.check_shape(selection) do
-      :ok ->
-        :ok
-
-      {:error, reason} ->
-        error(:selection, gettext("is not valid: it %{reason}", reason: reason))
+      :ok -> :ok
+      {:error, reason} -> error(:selection, reason)
     end
   end
 

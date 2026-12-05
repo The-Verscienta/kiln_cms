@@ -119,6 +119,11 @@ else.
   ([#3580](https://github.com/The-Verscienta/kiln_cms/pull/3580) · [long form](docs/changelog/unreleased.md#bulk-trash-prompt-retention))
 - **Newsletter: the segment and subscriber delete buttons are named for screen readers ("Delete segment <name>", "Remove subscriber <address>"), and their confirms now say what happens: a segment's subscribers stay subscribed; a removed subscriber gets no more mail and must sign up and confirm again.**
   ([#3585](https://github.com/The-Verscienta/kiln_cms/pull/3585) · [long form](docs/changelog/unreleased.md#newsletter-delete-labels))
+- **A malformed reference-field `selection` is now refused with a whole, translated sentence naming the key, such as "filters can't be empty", instead of "is not valid: it filters is empty" in English only.**
+  The error text changed (it was never a contract); code that matched "is not valid: it" should match on the error's field instead.
+  ([#3588](https://github.com/The-Verscienta/kiln_cms/pull/3588) · [long form](docs/changelog/unreleased.md#reference-selection-shape-messages))
+- **The fields admin's "too many tags" warning under "Let editors narrow the search by" now follows what the picker offers: none when every target type names its tags, a new one when those named tags exceed 500, and a note when every target type pins a category.**
+  ([#3588](https://github.com/The-Verscienta/kiln_cms/pull/3588) · [long form](docs/changelog/unreleased.md#selection-filter-warnings-follow-picker))
 - **A saved view that lost a locale, content type, sort or consent kind is now marked and says so when opened, as a lost field already did, and Save view stays offered while it is current to keep what is left as a new view.**
   The original view is unchanged; a deleted category or tag is still not a loss. No migration, no API change.
   ([#3591](https://github.com/The-Verscienta/kiln_cms/pull/3591) · [long form](docs/changelog/unreleased.md#saved-view-losses))
