@@ -36,7 +36,7 @@ lib/kiln_cms_web/live/experiments_live.ex 1
 lib/kiln_cms_web/live/federation_live.ex 6
 lib/kiln_cms_web/live/feed_settings_live.ex 6
 lib/kiln_cms_web/live/field_definition_live.ex 52
-lib/kiln_cms_web/live/form_builder_live.ex 26
+lib/kiln_cms_web/live/form_builder_live.ex 17
 lib/kiln_cms_web/live/form_settings_live.ex 6
 lib/kiln_cms_web/live/funnel_builder_live.ex 4
 lib/kiln_cms_web/live/funnel_live.ex 2

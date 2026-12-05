@@ -133,6 +133,9 @@ else.
 
 - **Form builder: values typed on the General, Notifications, Confirmations and Embed tabs are kept until you save them. Before, closing a message could quietly put them back to their stored values, and the next Save stored the old values and still said "Saved."** Check settings saved that way.
   ([#3589](https://github.com/The-Verscienta/kiln_cms/pull/3589) · [long form](docs/changelog/unreleased.md#form-builder-settings-drafts))
+- **Form builder: a settings tab with unsaved values is marked with a dot, leaving the page asks first, a field rename rewrites unsaved autoresponder text instead of discarding it, and Save refuses to write over a setting another admin changed meanwhile.**
+  The refused tab keeps your typed values and says which settings moved; a second Save writes. No migration.
+  ([long form](docs/changelog/unreleased.md#form-builder-draft-cues))
 
 ### Security
 
