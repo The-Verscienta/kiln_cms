@@ -31,6 +31,8 @@ defmodule KilnCMSWeb.FieldSelectionComponents do
   def selection_step(assigns) do
     selection = assigns.form[:selection].value
     view = FieldSelection.view(selection)
+    # What the picker's filter selects would offer: the same rule it renders by.
+    scope = ReferenceSelection.filter_option_scope(selection, assigns.targets)
 
     lookup = %{
       tags: Map.new(assigns.catalog.tags, fn {id, name} -> {id, name} end),
@@ -48,7 +50,8 @@ defmodule KilnCMSWeb.FieldSelectionComponents do
         states: ReferenceSelection.states(),
         filter_names: ReferenceSelection.filter_names(),
         filter_cap: ReferenceSelection.filter_option_cap(),
-        too_many: Map.get(assigns.catalog, :too_many, %{}),
+        over_cap: over_cap(scope, Map.get(assigns.catalog, :too_many, %{})),
+        category_pinned?: scope["category"] == :pinned,
         create_problems:
           Map.new(assigns.targets, &{&1, ReferenceSelection.create_problem(selection, &1)}),
         sentence: FieldSelection.sentence(selection, assigns.targets, lookup),
@@ -162,12 +165,20 @@ defmodule KilnCMSWeb.FieldSelectionComponents do
         </p>
         <p
           :for={name <- @filter_names}
-          :if={name in @view.filters and Map.get(@too_many, name, false)}
+          :if={name in @view.filters and Map.get(@over_cap, name)}
           id={"#{@id}-filter-#{name}-too-many"}
           class="mt-1 flex items-center gap-1.5 text-xs text-warning-ink"
         >
           <.icon name="hero-exclamation-triangle" class="size-4 shrink-0" />
-          {too_many_text(name, @filter_cap)}
+          {too_many_text(Map.get(@over_cap, name), @filter_cap)}
+        </p>
+        <p
+          :if={"category" in @view.filters and @category_pinned?}
+          id={"#{@id}-filter-category-pinned"}
+          class="mt-1 flex items-center gap-1.5 text-xs text-base-content/70"
+        >
+          <.icon name="hero-information-circle" class="size-4 shrink-0" />
+          {gettext("Every target type already pins a category, so this filter has nothing to narrow.")}
         </p>
       </fieldset>
 
@@ -382,6 +393,31 @@ defmodule KilnCMSWeb.FieldSelectionComponents do
 
   defp filter_text("category"), do: gettext("Category")
   defp filter_text("tag"), do: gettext("Tag")
+
+  # Which filters the picker would not render because they would list more
+  # than the cap (#3306), by the picker's own option rule (`scope`): the
+  # filter's name when it would list every category or tag of a site that has
+  # too many, `:named` when the tags the target types name are too many
+  # between them. A category every target pins is never over the cap: there
+  # is nothing to list, and the step says so instead.
+  defp over_cap(scope, too_many) do
+    cap = ReferenceSelection.filter_option_cap()
+
+    Map.new(ReferenceSelection.filter_names(), fn name ->
+      {name, over_cap(name, Map.get(scope, name), too_many, cap)}
+    end)
+  end
+
+  defp over_cap(name, :all, too_many, _cap), do: if(Map.get(too_many, name, false), do: name)
+  defp over_cap(_name, {:only, ids}, _too_many, cap), do: if(length(ids) > cap, do: :named)
+  defp over_cap(_name, :pinned, _too_many, _cap), do: nil
+
+  defp too_many_text(:named, cap),
+    do:
+      gettext(
+        "The target types name more than %{count} tags between them, so the picker will not show the tag select.",
+        count: cap
+      )
 
   defp too_many_text("category", cap),
     do:
