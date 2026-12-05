@@ -69,7 +69,7 @@ carries the reasoning.
 
 <a id="console-row-delete-labels"></a>
 
-- **Labelled Delete on console rows with two or more text actions (#2329).** The design rule from #2328 ([Label the destructive action beside text actions](../design-language.md)) says a delete that sits beside two or more text buttons must be a labelled `btn-danger` button, because a faint icon-only trash button goes unseen there. Two rows broke the rule and now follow it, the same way the webhook row did in #2328:
+- **Labelled Delete on console rows with two or more text actions (#2329, #3576).** The design rule from #2328 ([Label the destructive action beside text actions](../design-language.md)) says a delete that sits beside two or more text buttons must be a labelled `btn-danger` button, because a faint icon-only trash button goes unseen there. Two rows broke the rule and now follow it, the same way the webhook row did in #2328:
   - **Automation rules** (`/editor/automation`): next to Disable/Enable and Edit. Its confirm used to say only "Delete this rule?" and now names the consequence: "Its actions stop running on content events."
   - **Search synonyms** (`/editor/search-synonyms`, admins only): next to Edit and Turn off/Turn on. Its confirm already named the consequence.
   - **Rows left icon-only, as the rule allows:** funnels, redirects, newsletter segments and menus (delete is the only action); forms (every action is an icon); taxonomy terms, newsletter subscribers, menu items, team members and custom roles (at most one text action). Button ids, `phx-click` events and `aria-label`s are unchanged, so tests or scripts that target them still match.

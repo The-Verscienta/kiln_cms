@@ -90,7 +90,7 @@ else.
   ([#3573](https://github.com/The-Verscienta/kiln_cms/pull/3573) · [long form](docs/changelog/unreleased.md#plugin-health-per-package-match))
 - **Automation rules and search synonym rows now show a labelled red Delete button instead of a faint trash icon, since each sits beside two text actions; deleting an automation rule now says its actions stop running.**
   The other console rows the audit covered keep their icon-only delete, which the design rule allows.
-  ([long form](docs/changelog/unreleased.md#console-row-delete-labels))
+  ([#3576](https://github.com/The-Verscienta/kiln_cms/pull/3576) · [long form](docs/changelog/unreleased.md#console-row-delete-labels))
 
 ### Security
 
