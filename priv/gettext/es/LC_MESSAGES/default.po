@@ -10068,8 +10068,8 @@ msgstr "Los editores publican su propio trabajo. Enviar a revisión sigue dispon
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
-msgid "Editors see fields with the same section under one collapsible heading."
-msgstr "Los editores ven los campos de una misma sección bajo un único encabezado plegable."
+msgid "Editors see fields with the same section together, under one heading or tab. Choose how each section is shown in the type's Sections panel, below its fields."
+msgstr "Los editores ven juntos los campos de una misma sección, bajo un solo encabezado o pestaña. Elige cómo se muestra cada sección en el panel Secciones del tipo, debajo de sus campos."
 
 #: lib/kiln_cms_web/live/setup_live.ex
 #, elixir-autogen, elixir-format
@@ -12307,6 +12307,11 @@ msgstr "Tiene extracto"
 #, elixir-autogen, elixir-format
 msgid "Has an excerpt (for listings and feeds)"
 msgstr "Tiene extracto (para listados y feeds)"
+
+#: lib/kiln_cms_web/components/content_editor/custom_fields_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Has errors"
+msgstr "Tiene errores"
 
 #: lib/kiln_cms_web/live/social_live.ex
 #, elixir-autogen, elixir-format

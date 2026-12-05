@@ -212,6 +212,13 @@ carries the reasoning.
   - Hint text on the **Notifications**, **Confirmations** and **Embed** tabs is darker, meeting the console's muted-text contrast floor.
   - Spanish and French carry the new wording. See [Save changes on the settings tabs](../forms.md#save-changes-on-the-settings-tabs). No migration, no API change; rolling the pin back is safe.
 
+<a id="custom-fields-error-tab"></a>
+
+- **A refused save shows the Custom fields tab that holds the error (#2653).** On first render the **Custom fields** panel selects the first tab with an error, but once you had clicked a tab that choice was kept through the re-render after a refused save, so you could stay on a tab with no errors and see only a small mark on another tab. Now every refused save switches to the first tab holding an error. Focus does not move.
+  - The red mark on a tab, accordion heading or fieldset legend with an error now has a name: screen readers announce *Has errors* and pointers get it as a tooltip (tabs used to say *Needs attention*).
+  - On the fields admin, the **Section** hint reads *Editors see fields with the same section together, under one heading or tab. Choose how each section is shown in the type's Sections panel, below its fields.* It used to describe only accordions.
+  - See [Lay out custom fields as tabs, fieldsets or columns](../extending-content.md#lay-out-custom-fields-as-tabs-fieldsets-or-columns). No migration, no API change; rolling the pin back is safe.
+
 <a id="console-hints-rail-and-task-mail"></a>
 
 - **Two console hints reach the people who missed them (#2378, #3039).**

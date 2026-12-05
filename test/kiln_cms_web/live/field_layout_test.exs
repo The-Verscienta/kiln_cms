@@ -287,8 +287,69 @@ defmodule KilnCMSWeb.FieldLayoutTest do
       refute "hidden" in classes(lv, "#cf-section-3-panel")
       assert "hidden" in classes(lv, "#cf-section-1-panel")
       assert has_element?(lv, "#cf-section-3-tab .hero-exclamation-circle")
-      assert has_element?(lv, "#cf-section-3-tab .sr-only", "Needs attention")
+      assert has_element?(lv, "#cf-section-3-tab .sr-only", "Has errors")
+      assert ["Has errors"] = attr(lv, "#cf-section-3-tab [title]", "title")
       refute has_element?(lv, "#cf-section-1-tab .hero-exclamation-circle")
+    end
+
+    test "each refused save mounts a fresh marker that selects the first tab with an error",
+         ctx do
+      {lv, _page} = open(build_conn(), ctx.admin, ctx.admin, %{"fl_dose" => "3 g"})
+      refute has_element?(lv, "#cf-tabs [id^=cf-tabs-reveal]")
+
+      # The writer has since clicked another tab: client state the re-render
+      # keeps, so the marker's `phx-mounted` is what moves them.
+      refuse = fn ->
+        lv
+        |> form("#page-editor", %{"form" => %{"custom_fields" => %{"fl_dose" => ""}}})
+        |> render_submit()
+      end
+
+      refuse.()
+      assert [mounted] = attr(lv, "#cf-tabs-reveal-1", "phx-mounted")
+      assert mounted =~ "#cf-section-3-panel"
+      assert mounted =~ "#cf-section-3-tab"
+      refute mounted =~ "#cf-section-1-panel"
+
+      # A second refused save gets a new id, so LiveView mounts it again.
+      refuse.()
+      refute has_element?(lv, "#cf-tabs-reveal-1")
+      assert [_] = attr(lv, "#cf-tabs-reveal-2", "phx-mounted")
+    end
+
+    test "a refused save with no custom-field error selects no tab", ctx do
+      {lv, _page} = open(build_conn(), ctx.admin, ctx.admin, %{"fl_dose" => "3 g"})
+
+      lv
+      |> form("#page-editor", %{"form" => %{"title" => ""}})
+      |> render_submit()
+
+      assert has_element?(lv, "#cf-tabs-reveal-1")
+      assert [] = attr(lv, "#cf-tabs-reveal-1", "phx-mounted")
+    end
+  end
+
+  describe "error marks" do
+    test "an accordion heading and a fieldset legend name their error icon" do
+      admin = user(:admin)
+      field!(admin, "latin", 0, "Identity", %{required: true})
+      field!(admin, "fl_dose", 1, "Dosing", %{required: true})
+      layout!(admin, "Dosing", %{display: :fieldset})
+
+      {lv, _page} =
+        open(build_conn(), admin, admin, %{"latin" => "Panax", "fl_dose" => "3 g"})
+
+      lv
+      |> form("#page-editor", %{
+        "form" => %{"custom_fields" => %{"latin" => "", "fl_dose" => ""}}
+      })
+      |> render_submit()
+
+      for heading <- ["#cf-section-0-toggle", "#cf-section-1-heading"] do
+        assert has_element?(lv, "#{heading} .hero-exclamation-circle")
+        assert has_element?(lv, "#{heading} .sr-only", "Has errors")
+        assert ["Has errors"] = attr(lv, "#{heading} [title]", "title")
+      end
     end
   end
 
