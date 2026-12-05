@@ -84,6 +84,10 @@ else.
   The behavior is unchanged since #2992; "Mark as reviewed" cancels nothing.
   ([long form](docs/changelog/unreleased.md#form-entries-mail-hint))
 
+- **Open editors now learn at once when their document is trashed, deleted permanently or restored, from any surface, instead of on their next write; a restore turns a "moved to the trash" editor into a Reload offer, with saving paused until Reload.**
+  The content editor's Settings tab also gains a **Restore from Trash** link to `/editor/trash` for admins. No migration, config or API change.
+  ([#3580](https://github.com/The-Verscienta/kiln_cms/pull/3580) · [long form](docs/changelog/unreleased.md#editors-learn-of-trash-at-once))
+
 ### Fixed
 
 - **Scanner guard: an automatic IP-block rule is now told apart by its actor-set `source`, not the "Automatic:" note, so an admin rule merely noted "Automatic:" no longer counts toward the guard's rule cap or shows as automatic on `/editor/ip-blocks`.** The console marks scanner-guard rules with an **Automatic** badge and states their refusals are logged but raise no security alert, and `kiln_cms.ip_block.refused.count` is now tagged by the matched rule's `source`.
@@ -103,6 +107,13 @@ else.
 - **Form builder and form settings: error messages no longer end in "..", start with "Error returned from", or join several errors with "; ".**
   Both pages now use the consoles' shared formatter. The builder's preview also says a drag saves the order as you drop.
   ([long form](docs/changelog/unreleased.md#form-console-error-messages))
+
+- **The Team page's row summaries and the member form's "Currently inherited" hint now name content types by the labels the pickers use ("Page", "Custom content types (all of them)") instead of stored keys such as `entry`; a key the site has no type for reads "(not found)".**
+  Display only; stored scopes are unchanged.
+  ([#3578](https://github.com/The-Verscienta/kiln_cms/pull/3578) · [long form](docs/changelog/unreleased.md#team-scope-type-labels))
+
+- **The content list's bulk Delete prompt now shows the configured trash retention (`config :kiln_cms, :trash, retention_days`) instead of always saying 30 days.**
+  ([#3580](https://github.com/The-Verscienta/kiln_cms/pull/3580) · [long form](docs/changelog/unreleased.md#bulk-trash-prompt-retention))
 
 ### Security
 

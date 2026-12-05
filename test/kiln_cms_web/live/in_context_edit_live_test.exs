@@ -749,7 +749,8 @@ defmodule KilnCMSWeb.InContextEditLiveTest do
 
   # #2332: a write from a page someone moved to the trash while it was open is
   # refused, and the bar says the content is gone rather than offering a
-  # Reload that has nothing to load.
+  # Reload that has nothing to load. Since #2529 the page hears the trash
+  # itself; the write path is the fallback for a trash it never heard of.
   describe "the record is moved to the trash while open" do
     @gone "This content was moved to the trash or deleted"
 
@@ -764,9 +765,23 @@ defmodule KilnCMSWeb.InContextEditLiveTest do
       row
     end
 
+    # Straight to the row, so no `{:content_lifecycle, :trashed, _}` reaches
+    # the page (#2529): what the write tests pin is the write-time fallback.
+    defp trash_unannounced!(page) do
+      page.id
+      |> CMS.get_page!(authorize?: false, tenant: page.org_id)
+      |> Ash.Seed.update!(%{archived_at: DateTime.utc_now()})
+    end
+
+    # Through the code interface, as the bulk bar or the API would (#2529).
     defp trash!(page) do
       admin = authed_user(:admin)
       CMS.destroy_page!(CMS.get_page!(page.id, actor: admin), actor: admin)
+    end
+
+    defp restore!(page) do
+      [trashed] = CMS.list_trashed_pages!(authorize?: false, query: [filter: [id: page.id]])
+      CMS.restore_page!(trashed, actor: authed_user(:admin))
     end
 
     defp assert_gone_bar(lv) do
@@ -784,7 +799,7 @@ defmodule KilnCMSWeb.InContextEditLiveTest do
       {:ok, lv, _html} = conn |> log_in(editor) |> live(~p"/editor/site/page/#{page.slug}")
 
       render_hook(lv, "update_block", %{"id" => ids.heading, "value" => "After the trash"})
-      trash!(page)
+      trash_unannounced!(page)
       before = row(page)
 
       send(lv.pid, :autosave)
@@ -812,13 +827,67 @@ defmodule KilnCMSWeb.InContextEditLiveTest do
       lv |> element("#in-context-edit-bar button", "Save") |> render_click()
       assert has_element?(lv, "#in-context-conflict button", "Reload latest")
 
-      trash!(page)
+      trash_unannounced!(page)
 
       html = lv |> element("#in-context-conflict button", "Reload latest") |> render_click()
 
       assert Process.alive?(lv.pid)
       assert_gone_bar(lv)
       refute html =~ "Reloaded the latest version."
+    end
+
+    test "a trash from anywhere shows the gone bar with no further event", %{conn: conn} do
+      editor = authed_user(:editor)
+      {page, ids} = page_with_blocks(editor)
+
+      {:ok, lv, _html} = conn |> log_in(editor) |> live(~p"/editor/site/page/#{page.slug}")
+
+      render_hook(lv, "update_block", %{"id" => ids.heading, "value" => "Typed"})
+      assert :sys.get_state(lv.pid).socket.assigns.autosave_timer
+
+      trash!(page)
+      render(lv)
+
+      assert_gone_bar(lv)
+      assert :sys.get_state(lv.pid).socket.assigns.autosave_timer == nil
+    end
+
+    test "a restore turns the gone bar into a reload offer", %{conn: conn} do
+      editor = authed_user(:editor)
+      {page, ids} = page_with_blocks(editor)
+
+      {:ok, lv, _html} = conn |> log_in(editor) |> live(~p"/editor/site/page/#{page.slug}")
+
+      trash!(page)
+      render(lv)
+      assert_gone_bar(lv)
+      before = row(page)
+
+      restore!(page)
+      render(lv)
+
+      assert has_element?(
+               lv,
+               "#in-context-conflict #in-context-restored",
+               "This content was restored from the trash"
+             )
+
+      refute has_element?(lv, "#in-context-conflict", @gone)
+      # Nor does the gone state's error flash linger beside the restored one.
+      refute render(lv) =~ @gone
+      assert has_element?(lv, "#in-context-conflict button", "Reload latest")
+      assert has_element?(lv, ~s(#in-context-edit-bar button[phx-click="save"][disabled]))
+
+      # No autosave over what came back.
+      render_hook(lv, "update_block", %{"id" => ids.heading, "value" => "Typed after"})
+      assert :sys.get_state(lv.pid).socket.assigns.autosave_timer == nil
+
+      lv |> element("#in-context-conflict button", "Reload latest") |> render_click()
+
+      refute has_element?(lv, "#in-context-conflict")
+      refute has_element?(lv, ~s(#in-context-edit-bar button[phx-click="save"][disabled]))
+      assert Enum.at(row(page), 0) == Enum.at(before, 0)
+      assert Enum.at(row(page), 4) == nil
     end
   end
 
