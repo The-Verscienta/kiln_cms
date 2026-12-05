@@ -80,7 +80,7 @@ else.
 
 - **Open editors now learn at once when their document is trashed, deleted permanently or restored, from any surface, instead of on their next write; a restore turns a "moved to the trash" editor into a Reload offer, with saving paused until Reload.**
   The content editor's Settings tab also gains a **Restore from Trash** link to `/editor/trash` for admins. No migration, config or API change.
-  ([long form](docs/changelog/unreleased.md#editors-learn-of-trash-at-once))
+  ([#3580](https://github.com/The-Verscienta/kiln_cms/pull/3580) · [long form](docs/changelog/unreleased.md#editors-learn-of-trash-at-once))
 
 ### Fixed
 
@@ -97,7 +97,7 @@ else.
   ([#3576](https://github.com/The-Verscienta/kiln_cms/pull/3576) · [long form](docs/changelog/unreleased.md#console-row-delete-labels))
 
 - **The content list's bulk Delete prompt now shows the configured trash retention (`config :kiln_cms, :trash, retention_days`) instead of always saying 30 days.**
-  ([long form](docs/changelog/unreleased.md#bulk-trash-prompt-retention))
+  ([#3580](https://github.com/The-Verscienta/kiln_cms/pull/3580) · [long form](docs/changelog/unreleased.md#bulk-trash-prompt-retention))
 
 ### Security
 
