@@ -1168,24 +1168,31 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
       assert reload(form).name == "topic"
     end
 
-    test "renaming a field with entries says they keep the old key, and Entries flags it",
+    # `count` submissions of `form` whose data carries `key`.
+    defp entries!(form, count, key, opts \\ []) do
+      for n <- 1..count//1 do
+        CMS.create_form_submission!(
+          %{form_id: form.id, data: %{key => "value #{n}"}},
+          Keyword.put(opts, :authorize?, false)
+        )
+      end
+    end
+
+    defp status(lv), do: lv |> element("#field-settings-status") |> render()
+
+    test "renaming a field with entries counts those that keep the old key, and Entries flags it",
          %{conn: conn} do
       {form, [field], lv, _html} =
         builder(conn, authed_user(:admin), %{}, [
           %{name: "string", label: "Single line text", field_type: :string}
         ])
 
-      for value <- ["Ada", "Grace"] do
-        CMS.create_form_submission!(%{form_id: form.id, data: %{"string" => value}},
-          authorize?: false
-        )
-      end
+      entries!(form, 3, "string")
 
       selector = open_settings(lv, field)
       change(lv, selector, field, %{"name" => "name"}, "name")
 
-      assert lv |> element("#field-settings-status") |> render() =~
-               "Entries already received keep the old key “string”."
+      assert status(lv) =~ "3 entries already received keep the old key “string”."
 
       CMS.create_form_submission!(%{form_id: form.id, data: %{"name" => "Linus"}},
         authorize?: false
@@ -1207,8 +1214,158 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
       end
 
       html = render(lv)
-      assert html =~ "Ada"
+      assert html =~ "value 1"
       assert html =~ "Linus"
+    end
+
+    test "entries received before the field existed are not said to keep its old key (#2345)",
+         %{conn: conn} do
+      {form, [field], lv, _html} =
+        builder(conn, authed_user(:admin), %{}, [
+          %{name: "string", label: "Single line text", field_type: :string}
+        ])
+
+      entries!(form, 2, "message")
+
+      selector = open_settings(lv, field)
+      change(lv, selector, field, %{"name" => "name"}, "name")
+
+      assert status(lv) =~ "Saved."
+      refute status(lv) =~ "already received"
+    end
+
+    test "one entry under the old key is counted in the singular (#2345)", %{conn: conn} do
+      {form, [field], lv, _html} =
+        builder(conn, authed_user(:admin), %{}, [
+          %{name: "string", label: "Single line text", field_type: :string}
+        ])
+
+      entries!(form, 1, "string")
+      entries!(form, 1, "message")
+
+      selector = open_settings(lv, field)
+      change(lv, selector, field, %{"name" => "name"}, "name")
+
+      assert status(lv) =~ "1 entry already received keeps the old key “string”."
+    end
+
+    test "the next save that changes something clears the notice; one that changes nothing keeps it (#2345)",
+         %{conn: conn} do
+      {form, [field], lv, _html} =
+        builder(conn, authed_user(:admin), %{}, [
+          %{name: "string", label: "Single line text", field_type: :string}
+        ])
+
+      entries!(form, 1, "string")
+
+      selector = open_settings(lv, field)
+      renamed = %{field | name: "name"}
+      change(lv, selector, field, %{"name" => "name"}, "name")
+      assert status(lv) =~ "1 entry already received"
+
+      # A debounce resending the name already stored is not a change.
+      change(lv, selector, renamed, %{}, "name")
+      assert status(lv) =~ "1 entry already received keeps the old key “string”."
+
+      change(lv, selector, renamed, %{"label" => "Your name"}, "label")
+      assert reload(form).label == "Your name"
+      assert status(lv) =~ "Saved."
+      refute status(lv) =~ "already received"
+    end
+
+    test "renaming back says nothing about entries under the name it leaves (#2345)",
+         %{conn: conn} do
+      {form, [field], lv, _html} =
+        builder(conn, authed_user(:admin), %{}, [
+          %{name: "string", label: "Single line text", field_type: :string}
+        ])
+
+      entries!(form, 2, "string")
+
+      selector = open_settings(lv, field)
+      change(lv, selector, field, %{"name" => "name"}, "name")
+      assert status(lv) =~ "2 entries already received keep the old key “string”."
+
+      change(lv, selector, %{field | name: "name"}, %{"name" => "string"}, "name")
+      assert reload(form).name == "string"
+      assert status(lv) =~ "Saved."
+      refute status(lv) =~ "already received"
+    end
+
+    test "a refused save keeps the notice (#2345)", %{conn: conn} do
+      org = KilnCMS.OrgFixtures.org("fb-rename-refused")
+      user = authed_user(:editor)
+
+      membership =
+        Ash.Seed.seed!(KilnCMS.Accounts.OrgMembership, %{
+          user_id: user.id,
+          organization_id: org.id,
+          role: :admin
+        })
+
+      form =
+        CMS.create_form!(%{name: "Contact", slug: "fb-rr-#{System.unique_integer([:positive])}"},
+          actor: user,
+          tenant: org
+        )
+
+      field =
+        CMS.create_form_field!(
+          %{form_id: form.id, name: "string", label: "Text", field_type: :string},
+          actor: user,
+          tenant: org
+        )
+
+      entries!(form, 1, "string", tenant: org)
+
+      {:ok, lv, _html} =
+        conn |> org_conn(org) |> log_in(user) |> live(~p"/editor/forms/#{form.id}")
+
+      selector = open_settings(lv, field)
+      change(lv, selector, field, %{"name" => "name"}, "name")
+      assert status(lv) =~ "1 entry already received keeps the old key “string”."
+
+      Ash.Seed.update!(membership, %{role: :editor})
+
+      html = change(lv, selector, %{field | name: "name"}, %{"label" => "Your name"}, "label")
+      assert html =~ "You don&#39;t have permission to edit form fields."
+      assert status(lv) =~ "1 entry already received keeps the old key “string”."
+    end
+
+    test "a condition save clears the notice (#2345)", %{conn: conn} do
+      {form, [_topic, field], lv, _html} =
+        builder(conn, authed_user(:admin), %{}, [
+          %{name: "topic", label: "Topic", field_type: :select, options: ["a", "b"], position: 0},
+          %{name: "string", label: "Text", field_type: :string, position: 1}
+        ])
+
+      entries!(form, 1, "string")
+
+      selector = open_settings(lv, field)
+      change(lv, selector, field, %{"name" => "name"}, "name")
+      assert status(lv) =~ "1 entry already received"
+
+      lv |> element("#field-condition-#{field.id} button", "Add a condition") |> render_click()
+
+      assert Enum.find(CMS.form_fields_for!(form.id, authorize?: false), &(&1.id == field.id)).condition
+      refute status(lv) =~ "already received"
+    end
+
+    test "the machine-name hint links to how renaming works (#2345)", %{conn: conn} do
+      {_form, [field], lv, _html} =
+        builder(conn, authed_user(:admin), %{}, [
+          %{name: "string", label: "Text", field_type: :string}
+        ])
+
+      open_settings(lv, field)
+      link = lv |> element("#fs-name-hint a#fs-name-docs") |> render()
+
+      assert link =~
+               ~s(href="#{KilnCMSWeb.CoreComponents.docs_url("forms.md#edit-and-rename-form-fields")}")
+
+      assert link =~ ~s(target="_blank")
+      assert link =~ ~s(rel="noopener")
+      assert link =~ "How renaming works"
     end
 
     test "an editor cannot update a form field", %{conn: _conn} do

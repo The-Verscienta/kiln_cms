@@ -244,6 +244,13 @@ msgid_plural "%{count} endpoints given up on"
 msgstr[0] "%{count} endpoint abandonné"
 msgstr[1] "%{count} endpoints abandonnés"
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} entry already received keeps the old key “%{old}”."
+msgid_plural "%{count} entries already received keep the old key “%{old}”."
+msgstr[0] "%{count} entrée déjà reçue conserve l'ancienne clé « %{old} »."
+msgstr[1] "%{count} entrées déjà reçues conservent l'ancienne clé « %{old} »."
+
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} failed sign-ins in %{minutes} minutes on this site. Off by default."
@@ -10449,11 +10456,6 @@ msgstr "Envois"
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
-msgid "Entries already received keep the old key “%{old}”."
-msgstr "Les entrées déjà reçues conservent l'ancienne clé « %{old} »."
-
-#: lib/kiln_cms_web/live/form_builder_live.ex
-#, elixir-autogen, elixir-format
 msgid "Entries appear here as soon as someone submits this form."
 msgstr "Les entrées apparaissent ici dès que quelqu'un envoie ce formulaire."
 
@@ -12686,6 +12688,11 @@ msgstr "La fréquence de répétition d'un événement, par exemple chaque mardi
 #, elixir-autogen, elixir-format
 msgid "How provenance works"
 msgstr "Fonctionnement de la provenance"
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "How renaming works"
+msgstr "Comment fonctionne le renommage"
 
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format

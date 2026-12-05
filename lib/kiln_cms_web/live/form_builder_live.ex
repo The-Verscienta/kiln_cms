@@ -631,6 +631,9 @@ defmodule KilnCMSWeb.FormBuilderLive do
         |> assign_condition(field.id)
         |> assign(:field_errors, Map.delete(socket.assigns.field_errors, "condition"))
         |> assign(:condition_status, gettext("Saved."))
+        # A later change to the field: what an earlier rename meant is no
+        # longer the news.
+        |> assign(:field_notices, [])
 
       {:error, error} ->
         {slotted, unslotted} = Map.split(input_errors(error), ["condition"])
@@ -813,9 +816,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
     # Inline error messages, by input key.
     |> assign(:field_errors, %{})
     # The panel's status line ("Saved.") and, after a rename, what it meant
-    # for the form's entries and its autoresponder (one line each).
+    # for the form's entries and its autoresponder (one line each). The
+    # notices stay until the next save that changes something.
     |> assign(:field_status, nil)
-    |> assign(:rename_notice, [])
+    |> assign(:field_notices, [])
     |> assign_condition(id)
   end
 
@@ -898,7 +902,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp drop_keys(map, keys), do: Map.drop(map, keys)
 
   # Only a save that changed something says "Saved." — a debounce that sent
-  # the value already stored is not news.
+  # the value already stored is not news, and leaves the notices of an
+  # earlier rename in place. A save that changed something else clears them.
   defp note_saved(socket, field, updated, keys) do
     changed? =
       Enum.any?(keys, fn key ->
@@ -916,7 +921,9 @@ defmodule KilnCMSWeb.FormBuilderLive do
         |> note_rename(field.name, updated.name, updated)
 
       true ->
-        assign(socket, :field_status, gettext("Saved."))
+        socket
+        |> assign(:field_status, gettext("Saved."))
+        |> assign(:field_notices, [])
     end
   end
 
@@ -927,12 +934,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
   # show — and on its next save write back — a token for a field that no
   # longer exists.
   defp note_rename(socket, old_name, new_name, updated) do
-    opts = Keyword.put(actor_opts(socket), :load, [:submission_count])
-
-    case CMS.get_form(socket.assigns.form.id, opts) do
+    case CMS.get_form(socket.assigns.form.id, actor_opts(socket)) do
       {:ok, form} ->
         notices = [
-          entries_notice(form, old_name),
+          entries_notice(socket, form.id, old_name),
           autoresponder_notice(socket.assigns.form, form, old_name, new_name),
           conditions_notice(updated, new_name)
         ]
@@ -942,23 +947,32 @@ defmodule KilnCMSWeb.FormBuilderLive do
         socket
         |> assign(:form, form)
         |> clear_confirmations_draft()
-        |> assign(:rename_notice, Enum.reject(notices, &is_nil/1))
+        |> assign(:field_notices, Enum.reject(notices, &is_nil/1))
 
       {:error, _error} ->
-        assign(socket, :rename_notice, [])
+        assign(socket, :field_notices, [])
     end
   end
 
   # Entries already received are keyed by the name they were submitted under;
-  # a rename does not rewrite them. Only on a form that has entries to strand.
-  defp entries_notice(%{submission_count: count}, old_name)
-       when is_integer(count) and count > 0 do
-    # No count: `submission_count` includes entries received before this
-    # field existed, which never carried the old key.
-    gettext("Entries already received keep the old key “%{old}”.", old: old_name)
-  end
+  # a rename does not rewrite them. Said only when entries carry the old key
+  # (#2345), counted by key name, so spam and the entries of a deleted field
+  # of the same name count too. No line when the count is refused: the claim
+  # is never made without it.
+  defp entries_notice(socket, form_id, old_name) do
+    case CMS.count_form_submissions_with_key(form_id, old_name, actor_opts(socket)) do
+      {:ok, count} when is_integer(count) and count > 0 ->
+        ngettext(
+          "%{count} entry already received keeps the old key “%{old}”.",
+          "%{count} entries already received keep the old key “%{old}”.",
+          count,
+          old: old_name
+        )
 
-  defp entries_notice(_form, _old_name), do: nil
+      _none_or_refused ->
+        nil
+    end
+  end
 
   # The conditions a rename carried along (#2262,
   # `Changes.RewriteConditionReferences`), by the labels of their fields.
@@ -1663,6 +1677,16 @@ defmodule KilnCMSWeb.FormBuilderLive do
                       {gettext(
                         "Keys this field's value in submissions. Entries already received keep the old key: the Entries tab and CSV export show it as a renamed field; API clients and webhooks use the new name from now on. The autoresponder's [field:…] tokens follow the rename."
                       )}
+                      <a
+                        id="fs-name-docs"
+                        href={docs_url("forms.md#edit-and-rename-form-fields")}
+                        target="_blank"
+                        rel="noopener"
+                        class="link inline-flex items-center gap-1 text-primary-ink"
+                      >
+                        {gettext("How renaming works")}
+                        <.icon name="hero-arrow-top-right-on-square" class="size-3" />
+                      </a>
                     </p>
                   </div>
 
@@ -1997,7 +2021,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                       class="min-w-0 text-xs text-base-content/70"
                     >
                       <span :if={@field_status} class="text-success-ink">{@field_status}</span>
-                      <span :for={notice <- @rename_notice} class="block">{notice}</span>
+                      <span :for={notice <- @field_notices} class="block">{notice}</span>
                     </p>
                   </div>
                 </form>
