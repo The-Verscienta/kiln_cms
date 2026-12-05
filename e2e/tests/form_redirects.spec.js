@@ -119,18 +119,18 @@ async function saveRedirectSites(page, text) {
 }
 
 // Open a builder tab, fill it in, save it, and wait for this save's own
-// "Saved.". An older message is dismissed BEFORE anything is typed: dismissing
-// it patches the page, which puts every unfocused input back to its stored
-// value, and the save would then store that and still say "Saved.".
+// "Saved.". An older message is dismissed AFTER typing, so its "Saved." can't
+// pass for this one. Dismissing it patches the page, which must keep what was
+// typed (#3552).
 async function saveTab(page, tab, fill) {
   const flash = page.locator("#flash-info");
   await page.locator(`#form-builder-tab-${tab}`).click();
   await expect(page.locator(`#form-builder-tab-${tab}`)).toHaveAttribute("aria-selected", "true");
+  await fill();
   if (await flash.isVisible()) {
     await flash.click();
     await expect(flash).toBeHidden();
   }
-  await fill();
   await page.locator('form[phx-submit="save_form"] button[type="submit"]').click();
   await expect(flash).toContainText("Saved.");
 }
@@ -296,6 +296,32 @@ test.describe("form redirects (#2264)", () => {
 
   test.afterEach(async ({ page }) => {
     await saveRedirectSites(page, previous);
+  });
+
+  // Dismissing a message patches the page. Before #3552 that put unfocused
+  // inputs back to their stored values, and the next save stored those.
+  test("values typed after a save survive dismissing its message, and are saved", async ({
+    page,
+  }) => {
+    await newForm(page);
+    const flash = page.locator("#flash-info");
+    await expect(flash).toContainText("Saved.");
+
+    await page.fill("#cf-success", "Thanks again");
+    await page.fill("#cf-redirect", "/typed");
+    await flash.click();
+    await expect(flash).toBeHidden();
+    await expect(page.locator("#cf-success")).toHaveValue("Thanks again");
+    await expect(page.locator("#cf-redirect")).toHaveValue("/typed");
+
+    await page.locator('#form-confirmations button[type="submit"]').click();
+    await expect(flash).toContainText("Saved.");
+
+    await page.reload();
+    await waitForLiveConnected(page);
+    await page.locator("#form-builder-tab-confirmations").click();
+    await expect(page.locator("#cf-success")).toHaveValue("Thanks again");
+    await expect(page.locator("#cf-redirect")).toHaveValue("/typed");
   });
 
   test("a path: goes there by itself, and Back returns to the form", async ({

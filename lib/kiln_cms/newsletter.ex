@@ -28,6 +28,7 @@ defmodule KilnCMS.Newsletter do
     resource KilnCMS.Newsletter.Subscriber do
       define :subscribe, action: :subscribe
       define :list_subscribers, action: :read
+      define :search_subscribers, action: :admin_list, args: [{:optional, :query}]
       define :get_subscriber, action: :read, get_by: [:id]
       define :subscriber_by_unsubscribe_token, action: :by_unsubscribe_token, args: [:token]
       define :subscriber_by_confirm_token, action: :by_confirm_token, args: [:token]
@@ -40,6 +41,7 @@ defmodule KilnCMS.Newsletter do
       define :subscribers_for_user, action: :for_user, args: [:user_id]
       # System-only (`system/0`) — erasure, see `forget_member/1`.
       define :forget_member_subscriber, action: :forget_member
+      define :destroy_subscriber, action: :destroy
     end
 
     resource KilnCMS.Newsletter.Segment do
@@ -67,6 +69,8 @@ defmodule KilnCMS.Newsletter do
       define :mark_sending, action: :mark_sending
       define :mark_sent, action: :mark_sent
       define :mark_failed, action: :mark_failed
+      # System-only (`system/0`) — the fan-out found the segment deleted (#3586).
+      define :mark_segment_gone, action: :mark_segment_gone
       define :record_sent, action: :record_sent
       define :record_failed, action: :record_failed
     end
@@ -82,8 +86,9 @@ defmodule KilnCMS.Newsletter do
   with billing; erasure (`forget_member/1`) deletes an erased account's
   linked rows, and the data-subject export reads them. Each resource admits
   it by action name (see `docs/policy-matrix.md`, "The system actor"): on
-  `NewsletterSend` the read and the fan-out bookkeeping, never `destroy` or
-  `mark_failed`; on `Subscriber` the reads (`read`, `confirmed`),
+  `NewsletterSend` the read and the fan-out bookkeeping (including
+  `mark_segment_gone`, failing a campaign whose segment was deleted before it
+  went out), never `destroy` or `mark_failed`; on `Subscriber` the reads (`read`, `confirmed`),
   `link_member` and `forget_member`, never a consent change. Deleting a
   member's rows is wider than a consent change, and is admitted only because
   the account it was linked to has been erased: `forget_member` is the one
@@ -246,18 +251,22 @@ defmodule KilnCMS.Newsletter do
       # the automation dedupe would then permanently block as :already_sent.
       # Notifications are collected and emitted after commit (the Ash idiom
       # for actions inside a wrapping transaction).
-      KilnCMS.Repo.transaction(fn -> create_and_enqueue(document, opts, automation) end)
+      KilnCMS.Repo.transaction(fn -> create_and_enqueue(document, segment, opts, automation) end)
       |> settle_transaction()
     end
   end
 
-  defp create_and_enqueue(document, opts, automation) do
+  defp create_and_enqueue(document, segment, opts, automation) do
     create_send(
       %{
         content_type: to_string(Firing.Engine.document_type(document)),
         content_id: document.id,
         subject: opts[:subject] || document.title,
         segment_id: opts[:segment_id],
+        # The segment as the sender read it in `resolve_segment/3`. The name
+        # outlives the segment, so the fan-out can tell a deleted segment from
+        # "every subscriber" (#3586).
+        segment_name: segment && segment.name,
         # Matched, not dereferenced: a `SystemActor` has no `:id` (#1402).
         sent_by_id: actor_id(opts[:actor]),
         # Automation provenance + dedupe key (#376) — nil for manual sends.

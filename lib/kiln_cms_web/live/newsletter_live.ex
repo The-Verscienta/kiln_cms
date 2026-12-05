@@ -12,6 +12,9 @@ defmodule KilnCMSWeb.NewsletterLive do
   alias KilnCMS.Newsletter.Segment
   alias KilnCMS.Newsletter.Subscriber
 
+  # Subscribers shown per page of the list (#3008); "Load more" adds the next.
+  @subscriber_page_size 50
+
   @impl true
   def mount(_params, _session, socket) do
     actor = socket.assigns.current_user
@@ -24,6 +27,7 @@ defmodule KilnCMSWeb.NewsletterLive do
      |> assign(:segment_form, segment_form(actor, org))
      |> assign(:subscriber_form, subscriber_form(actor, org))
      |> assign(:send_params, %{"post_id" => "", "segment_id" => "", "subject" => ""})
+     |> assign(:subscriber_query, "")
      |> load_segments()
      |> load_subscribers()
      |> load_posts()
@@ -58,15 +62,23 @@ defmodule KilnCMSWeb.NewsletterLive do
 
     socket =
       with {:ok, segment} <- Newsletter.get_segment(id, actor: socket.assigns.actor, tenant: org),
+           :ok <- refuse_managed(segment),
            :ok <- Newsletter.destroy_segment(segment, actor: socket.assigns.actor, tenant: org) do
         socket
         |> forget_segment(id)
         |> load_segments()
         |> load_posts()
         |> load_recipients()
+        # Its campaigns now read "(deleted segment)" (#3587).
+        |> load_sends()
         |> put_flash(:info, gettext("Segment deleted."))
       else
-        _ -> put_flash(socket, :error, gettext("Couldn't delete that segment."))
+        # The page hides the button for these; a stale page can still send it.
+        {:error, :managed} ->
+          put_flash(socket, :error, managed_segment_note())
+
+        _ ->
+          put_flash(socket, :error, gettext("Couldn't delete that segment."))
       end
 
     {:noreply, socket}
@@ -127,7 +139,8 @@ defmodule KilnCMSWeb.NewsletterLive do
     socket =
       with {:ok, subscriber} <-
              Newsletter.get_subscriber(id, actor: socket.assigns.actor, tenant: org),
-           :ok <- Ash.destroy(subscriber, actor: socket.assigns.actor, tenant: org) do
+           :ok <-
+             Newsletter.destroy_subscriber(subscriber, actor: socket.assigns.actor, tenant: org) do
         socket
         |> load_subscribers()
         |> load_recipients()
@@ -137,6 +150,19 @@ defmodule KilnCMSWeb.NewsletterLive do
       end
 
     {:noreply, socket}
+  end
+
+  # Search and paging read through `:admin_list` as the signed-in actor, so the
+  # policy decides on every event: a refused read shows an empty list.
+  def handle_event("search_subscribers", %{"query" => query}, socket) when is_binary(query) do
+    {:noreply,
+     socket
+     |> assign(:subscriber_query, String.trim(query))
+     |> load_subscribers()}
+  end
+
+  def handle_event("more_subscribers", _params, socket) do
+    {:noreply, load_subscriber_page(socket)}
   end
 
   # --- send ------------------------------------------------------------------
@@ -250,23 +276,43 @@ defmodule KilnCMSWeb.NewsletterLive do
     )
   end
 
+  # The list from its first page, for the current search (#3008). Called on
+  # mount, on a search, and after every add, confirm or remove.
   defp load_subscribers(socket) do
-    subscribers =
-      Subscriber
-      |> Ash.Query.sort(inserted_at: :desc)
-      |> Ash.Query.limit(100)
-      |> Ash.read!(actor: socket.assigns.actor, tenant: socket.assigns.current_org)
-
     socket
-    |> assign(:subscribers, subscribers)
+    |> assign(:subscribers, [])
+    |> assign(:subscribers_more?, false)
+    |> load_subscriber_page()
     |> assign(:confirmed_count, confirmed_count(socket))
   end
 
-  # Counted in the database, not from the list above (#2764): the list is a
-  # 100-row display window, so a site with more subscribers than that showed
-  # only the confirmed ones among its newest 100. Same actor and site as the
-  # list. A failed count shows zero rather than failing the page, as the nav
-  # badges do.
+  # One more page, appended: keyset from the last subscriber shown. A refused
+  # or failed read keeps what is shown and offers no more.
+  defp load_subscriber_page(socket) do
+    %{actor: actor, current_org: org, subscribers: shown, subscriber_query: query} =
+      socket.assigns
+
+    page =
+      case List.last(shown) do
+        nil -> [limit: @subscriber_page_size]
+        last -> [limit: @subscriber_page_size, after: last.__metadata__.keyset]
+      end
+
+    case Newsletter.search_subscribers(presence(query), actor: actor, tenant: org, page: page) do
+      {:ok, %{results: results, more?: more?}} ->
+        socket
+        |> assign(:subscribers, shown ++ results)
+        |> assign(:subscribers_more?, more?)
+
+      {:error, _error} ->
+        assign(socket, :subscribers_more?, false)
+    end
+  end
+
+  # Counted in the database, not from the list above (#2764): the list is
+  # paged, so counting it would show only the confirmed ones among the pages
+  # loaded so far. Same actor and site as the list. A failed count shows zero
+  # rather than failing the page, as the nav badges do.
   defp confirmed_count(socket) do
     %{actor: actor, current_org: org} = socket.assigns
 
@@ -310,12 +356,18 @@ defmodule KilnCMSWeb.NewsletterLive do
     # refused.
     sendable = sendable_audiences(socket)
 
-    posts =
+    query =
       KilnCMS.CMS.Post
       |> Ash.Query.filter(state == :published and audience in ^sendable)
       |> Ash.Query.sort(published_at: :desc)
       |> Ash.Query.limit(100)
-      |> Ash.read!(actor: socket.assigns.actor, tenant: socket.assigns.current_org)
+
+    posts =
+      KilnCMS.CMS.list_posts!(
+        query: query,
+        actor: socket.assigns.actor,
+        tenant: socket.assigns.current_org
+      )
 
     assign(socket, :posts, posts)
   end
@@ -355,6 +407,48 @@ defmodule KilnCMSWeb.NewsletterLive do
     |> AshPhoenix.Form.for_create(:subscribe, actor: actor, tenant: org, as: "subscriber")
     |> to_form()
   end
+
+  # A tier-backed segment is refused by the resource
+  # (`Validations.SegmentNotManaged`); naming the reason here only turns that
+  # refusal into a message the admin can act on.
+  defp refuse_managed(%{managed_by: :tier}), do: {:error, :managed}
+  defp refuse_managed(_segment), do: :ok
+
+  defp managed_segment_note,
+    do: gettext("This segment follows its membership tier and can't be deleted here.")
+
+  # Removing an opt-out record removes what keeps the address from being
+  # mailed again, which is the opposite of what "remove" means for a live
+  # subscriber (#3587).
+  defp remove_confirm(%{status: :unsubscribed}),
+    do:
+      gettext(
+        "Remove this opt-out record? This address could then be added and mailed again. To keep them from being mailed, leave them unsubscribed."
+      )
+
+  defp remove_confirm(_subscriber),
+    do:
+      gettext(
+        "Remove this subscriber? They get no more mail and would have to sign up and confirm again."
+      )
+
+  # Who a campaign was for (#3587). The name recorded at send time outlives
+  # the segment; a campaign with neither went to every confirmed subscriber.
+  defp audience_label(%{segment: %{name: name}}), do: name
+
+  defp audience_label(%{segment_name: name}) when is_binary(name),
+    do: gettext("%{name} (deleted segment)", name: name)
+
+  defp audience_label(_send), do: gettext("All")
+
+  # Why a campaign failed, from the stable code the send pipeline stores.
+  defp failure_note(%{status: :failed, failure_reason: "segment_deleted"}),
+    do: gettext("Not sent: its segment was deleted.")
+
+  defp failure_note(%{status: :failed, failure_reason: "segment_deleted_partway"}),
+    do: gettext("Stopped part-way: its segment was deleted.")
+
+  defp failure_note(_send), do: nil
 
   # The send form must not keep targeting a segment that is gone.
   defp forget_segment(%{assigns: %{send_params: %{"segment_id" => id} = params}} = socket, id),
@@ -490,11 +584,26 @@ defmodule KilnCMSWeb.NewsletterLive do
                   <span class="text-sm font-medium">{segment.name}</span>
                   <code class="ml-2 text-xs text-base-content/60">{segment.slug}</code>
                 </div>
+                <span
+                  :if={segment.managed_by == :tier}
+                  id={"segment-#{segment.id}-managed"}
+                  class="text-xs text-base-content/70"
+                  title={managed_segment_note()}
+                >
+                  <span aria-hidden="true">{gettext("Follows its membership tier")}</span>
+                  <span class="sr-only">{managed_segment_note()}</span>
+                </span>
                 <button
+                  :if={segment.managed_by != :tier}
                   type="button"
                   phx-click="delete_segment"
                   phx-value-id={segment.id}
-                  data-confirm={gettext("Delete this segment?")}
+                  data-confirm={
+                    gettext(
+                      "Delete this segment? Campaigns can no longer target it; its subscribers stay subscribed. A campaign queued to it that hasn't gone out yet won't be sent."
+                    )
+                  }
+                  aria-label={gettext("Delete segment %{name}", name: segment.name)}
                   class="btn btn-sm btn-ghost text-base-content/60 hover:text-error"
                 >
                   <.icon name="hero-trash" class="size-4" />
@@ -518,6 +627,32 @@ defmodule KilnCMSWeb.NewsletterLive do
               <.input field={@subscriber_form[:name]} label={gettext("Name (optional)")} />
               <.button type="submit" variant="primary">{gettext("Add subscriber")}</.button>
             </.form>
+
+            <form
+              id="subscriber-search"
+              phx-change="search_subscribers"
+              phx-submit="search_subscribers"
+              role="search"
+            >
+              <.input
+                id="subscriber-search-query"
+                name="query"
+                value={@subscriber_query}
+                type="search"
+                label={gettext("Search subscribers by email")}
+                maxlength={KilnCMS.Limits.identifier()}
+                autocomplete="off"
+                phx-debounce="300"
+              />
+            </form>
+
+            <p
+              :if={@subscribers == [] and @subscriber_query != ""}
+              id="subscribers-no-match"
+              class="text-sm text-base-content/70"
+            >
+              {gettext("No subscribers match “%{query}”.", query: @subscriber_query)}
+            </p>
 
             <ul :if={@subscribers != []} class="card divide-y divide-base-content/10 overflow-hidden">
               <li
@@ -549,7 +684,10 @@ defmodule KilnCMSWeb.NewsletterLive do
                     type="button"
                     phx-click="remove_subscriber"
                     phx-value-id={subscriber.id}
-                    data-confirm={gettext("Remove this subscriber?")}
+                    data-confirm={remove_confirm(subscriber)}
+                    aria-label={
+                      gettext("Remove subscriber %{email}", email: to_string(subscriber.email))
+                    }
                     class="btn btn-sm btn-ghost text-base-content/60 hover:text-error"
                   >
                     <.icon name="hero-trash" class="size-4" />
@@ -557,6 +695,17 @@ defmodule KilnCMSWeb.NewsletterLive do
                 </div>
               </li>
             </ul>
+
+            <.button
+              :if={@subscribers_more?}
+              id="subscribers-more"
+              type="button"
+              variant="ghost"
+              size="sm"
+              phx-click="more_subscribers"
+            >
+              {gettext("Load more")}
+            </.button>
           </div>
         </section>
 
@@ -585,15 +734,22 @@ defmodule KilnCMSWeb.NewsletterLive do
                 </tr>
               </thead>
               <tbody>
-                <tr :for={send <- @sends}>
+                <tr :for={send <- @sends} id={"newsletter-send-#{send.id}"}>
                   <td class="whitespace-nowrap text-base-content/70">
                     {Calendar.strftime(send.inserted_at, "%Y-%m-%d %H:%M")}
                   </td>
                   <td class="max-w-56 truncate">{send.subject}</td>
-                  <td class="text-base-content/70">
-                    {(send.segment && send.segment.name) || gettext("All")}
+                  <td class="text-base-content/70">{audience_label(send)}</td>
+                  <td>
+                    {send.status}
+                    <p
+                      :if={failure_note(send)}
+                      id={"newsletter-send-#{send.id}-failure"}
+                      class="text-xs text-base-content/70"
+                    >
+                      {failure_note(send)}
+                    </p>
                   </td>
-                  <td>{send.status}</td>
                   <td>{send.sent_count}/{send.total_recipients}</td>
                   <td>{send.failed_count}</td>
                 </tr>

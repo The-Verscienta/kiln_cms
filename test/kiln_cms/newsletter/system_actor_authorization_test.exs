@@ -170,6 +170,35 @@ defmodule KilnCMS.Newsletter.SystemActorAuthorizationTest do
       assert reload(send).status == :pending
     end
 
+    # #3586: `mark_segment_gone` is the one failure the send pipeline may
+    # record, and only on a campaign that has not gone out. It is no general
+    # way to fail a campaign.
+    test "...and may fail one for its deleted segment only before it went out" do
+      %{send: send} = campaign()
+      system = Newsletter.system()
+      opts = [actor: system, tenant: send.org_id]
+
+      {:ok, sent} = Newsletter.mark_sent(send, opts)
+
+      assert {:error, %Ash.Error.Invalid{}} = Newsletter.mark_segment_gone(sent, opts)
+
+      sent = reload(sent)
+      assert sent.status == :sent
+      assert sent.failure_reason == nil
+
+      assert {:error, %Ash.Error.Forbidden{}} = Newsletter.mark_failed(sent, opts)
+      assert reload(sent).status == :sent
+    end
+
+    test "a person below admin cannot mark a campaign's segment gone" do
+      %{send: send} = campaign()
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Newsletter.mark_segment_gone(send, actor: user(:editor), tenant: send.org_id)
+
+      assert reload(send).status == :pending
+    end
+
     test "a person below admin gets none of it" do
       %{send: send} = campaign()
       editor = user(:editor)
@@ -415,7 +444,14 @@ defmodule KilnCMS.Newsletter.SystemActorAuthorizationTest do
   # automation (which opens a campaign) and the send pipeline (which works it)
   # are two actors, not one. Every other label is refused everything.
   describe "each subsystem gets only its own newsletter actions (#1747)" do
-    @send_pipeline [:read, :mark_sending, :mark_sent, :record_sent, :record_failed]
+    @send_pipeline [
+      :read,
+      :mark_sending,
+      :mark_sent,
+      :mark_segment_gone,
+      :record_sent,
+      :record_failed
+    ]
     @outsiders [:automation, :mail, :billing, :notifications, :operator]
 
     defp can?(subject, label, org_id),

@@ -593,7 +593,9 @@ defmodule KilnCMSWeb.BillingLive do
                       phx-value-id={tier.id}
                       class="btn btn-ghost btn-sm text-error"
                       data-confirm={
-                        gettext("Delete this tier? Retiring it is usually safer than deleting.")
+                        gettext(
+                          "Delete this tier? Retiring it is usually safer than deleting. A newsletter campaign queued to its segment that hasn't gone out yet won't be sent."
+                        )
                       }
                     >
                       {gettext("Delete")}

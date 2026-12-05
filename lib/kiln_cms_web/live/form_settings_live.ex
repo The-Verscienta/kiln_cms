@@ -285,23 +285,14 @@ defmodule KilnCMSWeb.FormSettingsLive do
   defp keyword_count(%{keywords: keywords}) when is_list(keywords), do: length(keywords)
   defp keyword_count(_row), do: 0
 
-  # Same shape as `FeedSettingsLive.error_message/1`: a Forbidden gets a plain
-  # sentence, anything else its Ash errors rendered through
-  # `Exception.message/1` — which is what interpolates an error's `vars` into
-  # its `%{…}` placeholders (a `CspOrigins` or `EmbedCeiling` refusal names
-  # the offending entry that way).
-  defp error_message(%Ash.Error.Forbidden{}, _fallback),
-    do: gettext("You don't have permission to change this site's form settings.")
-
+  # The shared formatter (#1080, #3275): a Forbidden gets a plain sentence,
+  # anything else its Ash errors through `Exception.message/1`, which names
+  # the offending entry of a `CspOrigins` or `EmbedCeiling` refusal.
   defp error_message(error, fallback) do
-    error
-    |> Ash.Error.to_error_class()
-    |> Map.get(:errors, [])
-    |> Enum.map_join(" ", &Exception.message/1)
-    |> case do
-      "" -> fallback
-      message -> message
-    end
+    ash_error_message(error,
+      forbidden: gettext("You don't have permission to change this site's form settings."),
+      fallback: fallback
+    )
   end
 
   # ── render ─────────────────────────────────────────────────────────────────

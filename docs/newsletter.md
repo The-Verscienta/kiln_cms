@@ -76,16 +76,138 @@ KilnCMS.Newsletter.send_as_newsletter(post,
 The call validates, records a `NewsletterSend`, and enqueues the fan-out worker;
 delivery happens asynchronously.
 
+## Find a subscriber
+
+You need the admin tier on the site: a site admin, or a platform admin. The
+page is admin-only, and so is the list behind it.
+
+1. Open **Newsletter** (`/editor/newsletter`). Under **Subscribers** you see
+   the 50 most recently added subscribers, newest first.
+2. To see older ones, click **Load more** under the list. It adds the next
+   50 and goes away once there are no more.
+3. To find one address, type any part of it in **Search subscribers by
+   email**. The list narrows as you type: `ada`, `ADA` and `@example.org` all
+   find `Ada@Example.org`. The search covers every subscriber on the site, not
+   only the ones already shown, and **Load more** pages through the matches
+   the same way.
+4. To list everyone again, clear the search box.
+
+If nothing matches, the page says *No subscribers match “…”.* with what you
+typed. The search box takes up to 255 characters.
+
+Adding, confirming or removing a subscriber reloads the list from its first
+page and keeps your search.
+
+For code, the same list is `KilnCMS.Newsletter.search_subscribers/2` (the
+`:admin_list` read action on `KilnCMS.Newsletter.Subscriber`): an optional
+`query`, newest first, keyset-paged with 50 to a page by default. It is not
+exposed through JSON:API or GraphQL.
+
+```elixir
+{:ok, %{results: subscribers, more?: more?}} =
+  KilnCMS.Newsletter.search_subscribers("example.org",
+    actor: admin,
+    tenant: org,
+    page: [limit: 50]
+  )
+
+# The next page starts after the last row of this one.
+KilnCMS.Newsletter.search_subscribers("example.org",
+  actor: admin,
+  tenant: org,
+  page: [limit: 50, after: List.last(subscribers).__metadata__.keyset]
+)
+```
+
+Only a site admin is admitted. An editor, a viewer, an anonymous caller and the
+newsletter system actor (`Newsletter.system/0`) get an empty page, not an
+error; pass `authorize_with: :error` to get `Ash.Error.Forbidden` instead. A
+call with no `tenant` is refused.
+
+## Delete a segment
+
+You need the admin tier on the site.
+
+1. Open **Newsletter** (`/editor/newsletter`). Under **Segments**, find the
+   segment's row.
+2. Click the trash icon on that row (screen readers announce it as **Delete
+   segment** and the segment's name).
+3. Confirm **Delete this segment? Campaigns can no longer target it; its
+   subscribers stay subscribed. A campaign queued to it that hasn't gone out
+   yet won't be sent.** You see "Segment deleted." and the row is gone.
+
+What deleting does:
+
+- Its memberships go with it. The subscribers themselves stay on the list,
+  with the same status, and still get campaigns sent to every confirmed
+  subscriber or to another segment they are in.
+- The segment is gone from the send form's segment picker.
+- A campaign queued to it that hasn't gone out yet is not sent. It is marked
+  `failed` in the campaign history and mails nobody; it never falls back to
+  every confirmed subscriber (#3586). See
+  [Read the campaign history](#read-the-campaign-history).
+- Campaigns already sent to it stay in the campaign history with their
+  counts, and their **Segment** column reads *name* **(deleted segment)**.
+  A campaign sent before this fix recorded no segment name, so once its
+  segment is gone it reads **All**, the same as a campaign sent to every
+  confirmed subscriber.
+
+A segment maintained by a membership tier (see
+[Member-only newsletters](#member-only-newsletters-phase-2)) can't be deleted
+by hand. Its row has no delete button; it reads **Follows its membership
+tier** instead (screen readers hear "This segment follows its membership tier
+and can't be deleted here."). It goes away with its tier: deleting the tier on
+**Billing** (`/editor/billing`) asks **Delete this tier? Retiring it is
+usually safer than deleting. A newsletter campaign queued to its segment that
+hasn't gone out yet won't be sent.**, and a campaign queued to the tier's
+segment is then failed the same way.
+
+Right after upgrading to a release with this fix, let campaigns that were
+already queued go out before deleting a segment or a tier: a campaign queued
+before the upgrade has no segment name recorded, and is still sent to every
+confirmed subscriber if its segment is deleted first. Wait until no campaign
+in the history reads `pending`.
+
 ## Delivery pipeline
 
 1. `KilnCMS.Newsletter.SendWorker` (queue `:newsletter`) resolves the confirmed
    subscribers for the segment, stamps `total_recipients`, and enqueues one
-   `MailWorker` per recipient.
+   `MailWorker` per recipient. A campaign records its segment's name when it
+   is sent (`segment_name`); if the worker finds the name but the segment has
+   been deleted, it marks the campaign `failed` through `:mark_segment_gone`,
+   with `failure_reason` `"segment_deleted"`, and resolves nobody. If a
+   retried fan-out had already queued part of the segment's mail, that mail
+   still goes out and the reason is `"segment_deleted_partway"`.
 2. `KilnCMS.Newsletter.MailWorker` (queue `:newsletter`) rebuilds the email from
    the fired `:web` artifact, adds the `List-Unsubscribe` / `List-Unsubscribe-Post`
    headers (RFC 8058 one-click) and footer, and delivers via
    `KilnCMS.Mail.deliver_for_worker/2`. It skips a subscriber who unsubscribed —
    or whose address hard-bounced — between fan-out and delivery.
+
+### Read the campaign history
+
+On `/editor/newsletter`, the campaign history table lists the 25 most recent
+campaigns, newest first, with **When**, **Subject**, **Segment**, **Status**,
+**Sent** and **Failed** columns. The **Segment** column reads:
+
+- the segment's name, while the segment exists;
+- *name* **(deleted segment)**, when the segment has since been deleted;
+- **All**, for a campaign sent to every confirmed subscriber, and for a
+  campaign sent before this fix whose segment has since been deleted.
+
+**Status** is `pending` until the fan-out runs, then `sending` and `sent`
+(fully queued for delivery). A `failed` campaign whose segment was deleted
+says why under its status:
+
+- **Not sent: its segment was deleted.** Nobody was mailed.
+- **Stopped part-way: its segment was deleted.** The fan-out had queued part
+  of the segment's mail before it stopped, and that mail still goes out; the
+  **Sent** and **Failed** columns count it.
+
+Before this fix, a campaign whose segment was deleted before it went out was
+sent to every confirmed subscriber, and its row reads **All**. If you deleted a
+segment or a membership tier while a campaign to it was waiting, compare the
+**Sent** total of that campaign with the size of the segment you meant.
 
 ### Read a campaign's counts
 
@@ -93,7 +215,7 @@ On `/editor/newsletter`, the campaign history table has a **Sent** column,
 shown as `sent_count/total_recipients`, and a **Failed** column
 (`failed_count`). The **Subscribers** heading counts every confirmed
 subscriber on the site, not only those in the list below it, which shows the
-newest 100.
+newest 50 and loads 50 more each time you click **Load more**.
 
 Each recipient lands in one of the two counts once delivery is settled:
 
@@ -295,11 +417,28 @@ You need the admin tier on the site the subscriber is on: a site admin, or a
 platform admin.
 
 1. On that site, open **Newsletter** (`/editor/newsletter`).
-2. Under **Subscribers**, find the address. The list shows the 100 most
-   recently added subscribers.
-3. Click the trash icon on its row, and confirm **Remove this subscriber?**.
-   You see "Subscriber removed." and the row is gone, with its segment
-   memberships.
+2. Under **Subscribers**, type the address, or any part of it, in **Search
+   subscribers by email**. The search covers every subscriber on the site,
+   not only the newest 50 shown (see [Find a subscriber](#find-a-subscriber)).
+3. Click the trash icon on its row (screen readers announce it as **Remove
+   subscriber** and the address), and confirm **Remove this subscriber? They
+   get no more mail and would have to sign up and confirm again.** You see
+   "Subscriber removed." and the row is gone, with its segment memberships.
+
+An `unsubscribed` row asks something else instead: **Remove this opt-out
+record? This address could then be added and mailed again. To keep them from
+being mailed, leave them unsubscribed.** That row is the record that the
+person opted out. Once it is gone, the address can be added to the list again
+and mailed, so leave it in place unless the person asked for their data to be
+deleted.
+
+Removing deletes the row; it is not an unsubscribe:
+
+- The address gets no more mail from this site. A campaign delivery already
+  queued for it is canceled when it comes to run.
+- Past campaigns keep only their counts, which name nobody.
+- To get newsletters again, the person has to sign up and confirm again, as
+  if new.
 
 If you see "Couldn't remove that subscriber." instead, the row was already
 gone (reload the page) or your account is not an admin of this site.

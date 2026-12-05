@@ -276,6 +276,14 @@ defmodule KilnCMSWeb.MoveToTrashTest do
       assert lv |> element("#inspector-trash") |> render() =~
                "Moving this to trash removes it from the content list."
 
+      # The section says admins can restore, and shows where (#2336).
+      assert has_element?(
+               lv,
+               ~s(#inspector-trash a#inspector-open-trash[href="/editor/trash"])
+             )
+
+      assert lv |> element("#inspector-open-trash") |> render() =~ "Restore from Trash"
+
       assert {:error, {:live_redirect, %{to: "/editor"}}} =
                result = lv |> element("#inspector-move-to-trash") |> render_click()
 
@@ -370,6 +378,8 @@ defmodule KilnCMSWeb.MoveToTrashTest do
 
       refute has_element?(lv, "#inspector-trash")
       refute has_element?(lv, ~s(button[phx-click="move_to_trash"]))
+      # Nor the way to the trash: restoring is admin-only too (#2336).
+      refute has_element?(lv, "#inspector-open-trash")
 
       assert render_click(lv, "move_to_trash", %{}) =~
                "You don&#39;t have permission to do that."

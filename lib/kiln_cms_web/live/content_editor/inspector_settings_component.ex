@@ -923,7 +923,11 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
       <%!-- Move to trash (#2137) — last, after everything that edits the
               document. Drawn only for someone the destroy policy allows;
               `move_to_trash` asks the policy again. `type="button"` matters:
-              this panel renders inside the editor's form. --%>
+              this panel renders inside the editor's form. The Restore from
+              Trash link (#2336) is a link, not a button, for the same reason,
+              and needs the restore policy too (`@may_open_trash?`); it sits
+              inside this section, so someone who may restore but not trash
+              never sees it. --%>
       <.inspector_section :if={@may_trash?} id="inspector-trash" title={gettext("Trash")}>
         <p class="text-xs text-base-content/60">{ContentTrash.explanation(@record)}</p>
         <button
@@ -936,6 +940,14 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
           <.icon name="hero-trash" class="size-4" />
           {gettext("Move to trash")}
         </button>
+        <.link
+          :if={@may_open_trash?}
+          id="inspector-open-trash"
+          navigate={~p"/editor/trash"}
+          class="btn-link text-xs"
+        >
+          {gettext("Restore from Trash")}
+        </.link>
       </.inspector_section>
     </div>
     """

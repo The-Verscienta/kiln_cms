@@ -62,6 +62,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   alias KilnCMSWeb.ContentEditor.FieldEvents
   alias KilnCMSWeb.ContentEditor.FlexibleItems
   alias KilnCMSWeb.ContentEditor.GroupRows
+  alias KilnCMSWeb.ContentEditor.InlineLifecycle
   alias KilnCMSWeb.ContentEditor.InlineTerms
   alias KilnCMSWeb.ContentEditor.NewDraft
   alias KilnCMSWeb.ContentEditor.ReferenceValues
@@ -379,7 +380,14 @@ defmodule KilnCMSWeb.ContentEditorLive do
     # A live document's settings edited since the last Save
     # (docs/working-copy.md) — its text autosaves, its settings do not.
     |> assign(:settings_dirty?, false)
+    # Refused saves so far: the Custom fields tab set reselects the tab
+    # holding the error after each one (#2653).
+    |> assign(:cf_error_attempt, 0)
     |> assign(:inline_dirty, %{})
+    # The records open in a reference field's record cards, whose collab
+    # topics this session listens on so a card hears of a trash (#3582,
+    # `InlineLifecycle`): card id => %{picker:, topic:, record_id:}.
+    |> assign(:inline_watch, %{})
     |> assign(:cascade, nil)
     # The lost-update guard's question (#1815): the keys the live page changed
     # after the draft was saved, and what the editor chose for each, while the
@@ -426,6 +434,9 @@ defmodule KilnCMSWeb.ContentEditorLive do
     # Set, with `:conflict`, when the record was trashed or deleted while open
     # (#2332): there is nothing to reload, so saving stays paused for good.
     |> assign(:gone, false)
+    # Set when a gone record came back from the trash (#2529): the banner
+    # offers "Reload latest" instead of "Back to content".
+    |> assign(:restored, false)
     # Bumped on server-driven form replacement (conflict reload, version
     # restore) so rich-text blocks remount and reload TipTap from the new
     # content — `phx-update="ignore"` otherwise keeps the stale editor (#135).
@@ -807,6 +818,32 @@ defmodule KilnCMSWeb.ContentEditorLive do
     {:noreply, assign(socket, :inline_dirty, dirty)}
   end
 
+  # A record card read its record (#3582): listen on that record's collab
+  # topic while the card is open, so a trash elsewhere reaches the card.
+  def handle_info(
+        {KilnCMSWeb.ContentEditor.ReferenceInline, {:watch, picker_id, card_id, kind, record_id}},
+        socket
+      )
+      when is_binary(picker_id) and is_binary(card_id) and is_binary(kind) do
+    {:noreply, InlineLifecycle.watch(socket, picker_id, card_id, kind, record_id)}
+  end
+
+  # A picker's open cards changed (#3582): a closed card stops listening.
+  # Above the `{op, name, arg}` clause below, which this would otherwise match.
+  def handle_info(
+        {KilnCMSWeb.ContentEditor.ReferencePicker, {:inline_open, picker_id, card_ids}},
+        socket
+      )
+      when is_binary(picker_id) and is_list(card_ids),
+      do: {:noreply, InlineLifecycle.open(socket, picker_id, card_ids)}
+
+  # A record open in a card was trashed, purged or restored (#3582).
+  # `Session` takes the ones about this document; any that reach here name
+  # another record, and only a card open on it hears of it.
+  def handle_info({:content_lifecycle, event, id}, socket)
+      when event in [:trashed, :purged, :restored],
+      do: {:noreply, InlineLifecycle.route(socket, event, id)}
+
   # A card answered the cascade (I3): the next one goes, or, with every card
   # saved, the Save or workflow step that was waiting goes. The first failure
   # stops it, and the parent is not written.
@@ -820,6 +857,10 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
       :error ->
         {:noreply, fail_cascade(socket, cascade, title)}
+
+      # The card's record was trashed or deleted before its turn (#3582).
+      :gone ->
+        {:noreply, fail_cascade_gone(socket, title)}
     end
   end
 
@@ -854,6 +895,12 @@ defmodule KilnCMSWeb.ContentEditorLive do
         socket
       ),
       do: {:noreply, socket}
+
+  # Last. The editor listens on topics it does not own: the collab topic of
+  # every record open in a card (#3582), whose message set may grow
+  # (`KilnCMS.Collab`). A message nothing above expects is dropped rather than
+  # taking the editor down with a `FunctionClauseError`.
+  def handle_info(_message, socket), do: {:noreply, socket}
 
   # Drafting results. Note the double wrap: `start_async` wraps the function's
   # own return, so a successful generation arrives as `{:ok, {_version, {:ok, _}}}`.
@@ -1062,6 +1109,16 @@ defmodule KilnCMSWeb.ContentEditorLive do
     |> assign(
       :may_trash?,
       ContentTypes.can_destroy?(socket.assigns.kind, record, socket.assigns.actor,
+        tenant: record.org_id
+      )
+    )
+    # Only OFFERS the Trash section's Restore from Trash link (#2336). Asks the
+    # restore policy, not the destroy one behind `@may_trash?`: today both are
+    # admin-only, but they are separate policies and the link is a way to
+    # restore. Not `@can_restore?`, which is version restore.
+    |> assign(
+      :may_open_trash?,
+      ContentTypes.can_restore?(socket.assigns.kind, record, socket.assigns.actor,
         tenant: record.org_id
       )
     )
@@ -4143,6 +4200,18 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # way a workflow transition settles them (`settle_before_workflow/1`): the
   # trash is restorable, and what comes back should be what was on screen. A
   # save that fails stops the trash and says why.
+  #
+  # An editor already in the gone state (#2529: told by the broadcast, or by a
+  # refused write) has `save_state: :unsaved`, so settling would refuse with
+  # "Save your changes…". What was asked for is done; say so and leave, as the
+  # stale branch of `move_to_trash/1` does. No write, so no policy to ask.
+  def handle_event("move_to_trash", _params, %{assigns: %{gone: true}} = socket) do
+    {:noreply,
+     socket
+     |> put_flash(:info, gettext("Someone else already moved this to the trash or deleted it."))
+     |> push_navigate(to: ~p"/editor")}
+  end
+
   def handle_event("move_to_trash", _params, socket) do
     %{kind: kind, record: record, actor: actor} = socket.assigns
 
@@ -5924,6 +5993,9 @@ defmodule KilnCMSWeb.ContentEditorLive do
     case ContentTrash.trash(kind, record, actor, record.org_id) do
       :ok ->
         socket
+        # Our own `{:content_lifecycle, :trashed, _}` echo is ignored by a
+        # gone session (#2529), so it can't swap this flash for the banner's.
+        |> assign(:gone, true)
         |> put_flash(:info, ContentTrash.moved(record))
         |> push_navigate(to: ~p"/editor")
 
@@ -6053,6 +6125,26 @@ defmodule KilnCMSWeb.ContentEditorLive do
     socket
     |> assign(:cascade, nil)
     |> put_flash(:error, cascade_message(cascade.saved, title))
+  end
+
+  # "Fix it below" would send the person to a card that can't save: its
+  # record went to the trash (#3582). What they can do is close it.
+  defp fail_cascade_gone(socket, title) do
+    message =
+      if is_binary(title) and title != "",
+        do:
+          gettext(
+            "The related record “%{title}” was moved to the trash or deleted, so this record was not saved. Copy anything you need from it, close it, then save again.",
+            title: title
+          ),
+        else:
+          gettext(
+            "A related record was moved to the trash or deleted, so this record was not saved. Copy anything you need from it, close it, then save again."
+          )
+
+    socket
+    |> assign(:cascade, nil)
+    |> put_flash(:error, message)
   end
 
   defp cascade_message(0, title) when is_binary(title) and title != "" do
@@ -6278,7 +6370,10 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # A refused save whose problem is the slug or path alias: those inputs are in
   # Settings → URL, off screen while the writer is on the canvas, so "fix the
   # errors below" would send them hunting. Jump to the field and say where it is.
+  # Every refused save also bumps `cf_error_attempt` (#2653).
   defp flash_save_errors(socket) do
+    socket = update(socket, :cf_error_attempt, &(&1 + 1))
+
     case url_error_field(socket.assigns.form) do
       nil ->
         put_flash(socket, :error, gettext("Please fix the errors below."))
@@ -6539,6 +6634,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
         |> assign_record(record)
         |> reset_editors()
         |> assign(:conflict, false)
+        |> assign(:restored, false)
         |> assign(:save_state, :saved)
         |> assign(:settings_dirty?, false)
 
@@ -8100,7 +8196,12 @@ defmodule KilnCMSWeb.ContentEditorLive do
             "This content was moved to the trash or deleted, so your changes can't be saved. Copy anything you need before leaving."
           )}
         </span>
-        <span :if={!@gone} class="flex-1">
+        <span :if={@restored} id="edit-conflict-restored" class="flex-1">
+          {gettext(
+            "This content was restored from the trash. Reload to keep editing. Copy anything you typed since it was trashed first: Reload replaces it."
+          )}
+        </span>
+        <span :if={!@gone and !@restored} class="flex-1">
           {gettext(
             "Someone else saved changes to this content. Saving is paused so you don't overwrite their work."
           )}
@@ -8331,6 +8432,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
           editors_can_publish={@editors_can_publish}
           conflict={@conflict}
           gone={@gone}
+          restored={@restored}
           editors={@editors}
           actor={@actor}
           word_count={@seo_body_stats.word_count}
@@ -8988,6 +9090,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
               broken_references={@broken_references}
               record={@record}
               reverse_fields={@reverse_fields}
+              error_attempt={@cf_error_attempt}
             />
           </div>
 
@@ -9073,6 +9176,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
               cursors={@cursors}
               may_write?={@may_write?}
               may_trash?={@may_trash?}
+              may_open_trash?={@may_open_trash?}
               may_suggest_seo?={@may_suggest_seo?}
               conflict={@conflict}
               editor_version={@editor_version}

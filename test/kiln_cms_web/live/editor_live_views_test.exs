@@ -462,6 +462,9 @@ defmodule KilnCMSWeb.EditorLiveViewsTest do
       assert has_element?(lv, view_bar(view))
       refute has_element?(lv, "#view-stale-#{view.id}")
       refute html =~ "named a field"
+      refute html =~ "named something"
+      # It is already saved: no Save view while it is on screen.
+      refute has_element?(lv, "#save-view")
     end
 
     test "a view saved with no params is the plain list", %{conn: conn} do
@@ -498,9 +501,12 @@ defmodule KilnCMSWeb.EditorLiveViewsTest do
       assert has_element?(lv, "#view-#{view.id}[aria-current=page]")
       refute has_element?(lv, "#view-all[aria-current=page]")
       assert has_element?(lv, view_bar(view))
-      # Not a field: no stale mark and no message.
-      refute has_element?(lv, "#view-stale-#{view.id}")
+      # Not a field, but still a loss (#3278): marked, and said.
+      assert has_element?(lv, "#view-stale-#{view.id}")
       refute render(lv) =~ "named a field"
+      assert render(lv) =~ "The view “Zed” named something that no longer exists"
+      # Nothing is left of it to save.
+      refute has_element?(lv, "#save-view")
     end
 
     test "a lossy view opened by its URL is current even when another view sorts first", %{
@@ -527,6 +533,111 @@ defmodule KilnCMSWeb.EditorLiveViewsTest do
       refute has_element?(lv, "#view-#{drafts.id}[aria-current=page]")
       assert has_element?(lv, view_bar(zed))
       refute has_element?(lv, view_bar(drafts))
+    end
+  end
+
+  # #3278: a view that lost something other than a field says so when it is
+  # opened, and what is left of it can be saved as a new view.
+  describe "a view that lost something other than a field" do
+    @non_field_losses [
+      {"locale", %{"locale" => "zz"}},
+      {"content type", %{"type" => "gone"}},
+      {"sort", %{"sort" => "nonsense"}},
+      {"consent kind", %{"consent_missing" => "nope"}}
+    ]
+
+    for {loss, lost} <- @non_field_losses do
+      test "a lost #{loss} is marked, said when opened, and offers Save view", %{conn: conn} do
+        editor = authed_user(:editor)
+        params = Map.put(unquote(Macro.escape(lost)), "status", "draft")
+
+        view =
+          CMS.create_saved_view!(%{name: "Lossy", params: params},
+            actor: editor,
+            tenant: Accounts.default_org_id()
+          )
+
+        {:ok, lv, html} = conn |> log_in(editor) |> live(~p"/editor")
+        # Marked on its pill wherever the list is, said only when opened.
+        assert has_element?(
+                 lv,
+                 "#view-stale-#{view.id}[title='This view names something that no longer exists.']"
+               )
+
+        refute html =~ "named something"
+
+        lv |> element("#view-#{view.id}") |> render_click()
+        assert_patch(lv)
+
+        html = render(lv)
+
+        assert html =~
+                 "The view “Lossy” named something that no longer exists, so it was left out."
+
+        refute html =~ "named a field"
+        assert has_element?(lv, "#view-#{view.id}[aria-current=page]")
+
+        assert has_element?(
+                 lv,
+                 "#save-view[title='Save the corrected filters as a new view']",
+                 "Save view"
+               )
+      end
+    end
+
+    test "Save view keeps what is left as a new view and leaves the lossy one", %{conn: conn} do
+      editor = authed_user(:editor)
+      opts = [actor: editor, tenant: Accounts.default_org_id()]
+      stored = %{"status" => "draft", "locale" => "zz", "sort" => "title"}
+      lossy = CMS.create_saved_view!(%{name: "Lossy", params: stored}, opts)
+
+      {:ok, lv, _html} = conn |> log_in(editor) |> live(~p"/editor")
+      lv |> element("#view-#{lossy.id}") |> render_click()
+      assert_patch(lv)
+
+      lv |> element("#save-view") |> render_click()
+      lv |> form("#save-view-form", %{name: "Corrected"}) |> render_submit()
+
+      assert assert_patch(lv) == ~p"/editor?sort=title&status=draft"
+      assert render(lv) =~ "Saved the view “Corrected”."
+
+      [copy] = CMS.list_saved_views!(opts) |> Enum.reject(&(&1.id == lossy.id))
+      assert copy.name == "Corrected"
+      assert copy.params == %{"status" => "draft", "sort" => "title"}
+      # The lossy view is unchanged, and no longer the one on screen.
+      assert CMS.get_saved_view!(lossy.id, opts).params == stored
+
+      assert has_element?(lv, "#view-#{copy.id}[aria-current=page]")
+      refute has_element?(lv, "#view-#{lossy.id}[aria-current=page]")
+      refute has_element?(lv, "#view-stale-#{copy.id}")
+      refute has_element?(lv, "#save-view")
+    end
+
+    test "a view that lost a field and something else says both in one message", %{conn: conn} do
+      editor = authed_user(:editor)
+
+      view =
+        CMS.create_saved_view!(
+          %{
+            name: "Both",
+            params: %{"status" => "draft", "type" => "gone", "cf" => "ghost:eq:1"}
+          },
+          actor: editor,
+          tenant: Accounts.default_org_id()
+        )
+
+      {:ok, lv, _html} = conn |> log_in(editor) |> live(~p"/editor")
+
+      assert has_element?(
+               lv,
+               "#view-stale-#{view.id}[title='This view names a field that no longer applies.']"
+             )
+
+      lv |> element("#view-#{view.id}") |> render_click()
+      assert_patch(lv)
+
+      assert render(lv) =~
+               "The view “Both” named a field that no longer applies and something else that no longer exists, so both were left out."
     end
   end
 end

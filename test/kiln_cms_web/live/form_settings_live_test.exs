@@ -173,6 +173,9 @@ defmodule KilnCMSWeb.FormSettingsLiveTest do
       # `%{value}` template.
       assert html =~ "nope"
       refute html =~ "%{value}"
+      # `CspOrigins` ends its message in "." and Ash adds another (#3275).
+      assert html =~ "the policy this list extends."
+      refute html =~ "the policy this list extends.."
       assert {:ok, []} = CMS.list_site_embed_settings(actor: user, tenant: org)
       # The typed value is kept so the admin can fix it rather than retype it.
       assert has_element?(lv, ~s(#embed-default-origins[value="https://ok.test, nope"]))

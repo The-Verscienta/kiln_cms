@@ -62,6 +62,9 @@ else.
 - **If you publish security notices to kilncms.dev, add a custom field named `affected`, type JSON, to the `security_notice` content type before the next publish run.**
   The publish script (`scripts/publish/security.exs`) now writes a structured per-package range field and `System.halt(1)`s the whole run — policy page and every notice — until the field exists. Downstream sites that only read the notices feed need do nothing.
   ([#3573](https://github.com/The-Verscienta/kiln_cms/pull/3573) · [long form](docs/changelog/unreleased.md#security-notice-affected-field))
+- **Newsletter: right after upgrading, let campaigns already queued go out (drain the `:newsletter` queue) before you delete a newsletter segment or a membership tier.**
+  Campaigns queued before the upgrade don't record their segment's name, so one whose segment is deleted before it goes out still reaches every confirmed subscriber. The migration adds two nullable columns and is safe to roll back.
+  ([#3593](https://github.com/The-Verscienta/kiln_cms/pull/3593) · [long form](docs/changelog/unreleased.md#newsletter-segment-delete-after-upgrade))
 
 ### Changed
 
@@ -77,6 +80,22 @@ else.
 - **The security log now records a `socket_session_ended` event ("Signed-out socket closed") when the periodic re-check closes a `/ws/gql` subscription socket because its bearer sign-in ended — revoked, deleted or expired.**
   Sampled and jti-less: target type `session`, no target id, `surface: "gql"`. The "session activity could not be read" warning is now capped to one line per node per database outage. No migration.
   ([#3572](https://github.com/The-Verscienta/kiln_cms/pull/3572) · [long form](docs/changelog/unreleased.md#socket-session-ended-event))
+- **Form builder: a condition that tests a dropdown, radio or checkbox-group option you've since removed or retyped is now flagged, on the preview, in its Conditional logic and after the options save; the save itself is never refused and the stored rule is unchanged.**
+  The "Condition names a removed field" badge now reads "Condition can't apply: the field is always shown", and the Conditional logic section warns that condition values are public. No migration, no API change.
+  ([#3584](https://github.com/The-Verscienta/kiln_cms/pull/3584) · [long form](docs/changelog/unreleased.md#form-condition-gone-option))
+- **Form Entries tab: on a form that sends mail, a note now says that marking an entry spam, or deleting it, before its notification or confirmation email is sent cancels that email.**
+  The behavior is unchanged since #2992; "Mark as reviewed" cancels nothing.
+  ([#3584](https://github.com/The-Verscienta/kiln_cms/pull/3584) · [long form](docs/changelog/unreleased.md#form-entries-mail-hint))
+
+- **Open editors now learn at once when their document is trashed, deleted permanently or restored, from any surface, instead of on their next write; a restore turns a "moved to the trash" editor into a Reload offer, with saving paused until Reload.**
+  The content editor's Settings tab also gains a **Restore from Trash** link to `/editor/trash` for admins. No migration, config or API change.
+  ([#3580](https://github.com/The-Verscienta/kiln_cms/pull/3580) · [long form](docs/changelog/unreleased.md#editors-learn-of-trash-at-once))
+- **An open inline reference card now learns at once when its record is trashed, deleted permanently or restored elsewhere, instead of on its next save; a restored editor's disabled Save now says "Reload to keep editing; saving is paused after a restore."**
+  No migration, config or API change.
+  ([#3592](https://github.com/The-Verscienta/kiln_cms/pull/3592) · [long form](docs/changelog/unreleased.md#inline-card-lifecycle))
+- **Newsletter: the subscriber list now shows the newest 50 with a Load more button, instead of a fixed newest 100, and a Search subscribers by email box finds any part of an address, ignoring case, across the whole list.**
+  Admin-only, through a new `:admin_list` read (`Newsletter.search_subscribers/2`); no migration, config or API change.
+  ([#3585](https://github.com/The-Verscienta/kiln_cms/pull/3585) · [long form](docs/changelog/unreleased.md#newsletter-subscriber-search))
 
 ### Fixed
 
@@ -88,12 +107,56 @@ else.
 - **Plugin health now matches a multi-package security notice against each plugin's own version range, via a new structured `affected` field, so an affected plugin reads as affected instead of "unknown" on System → Plugins.**
   Notices without the field (Hex advisories, entries published before it) keep the legacy joined-string behavior. No migration; the feed's `package`/`affected_versions` are unchanged, so readers are unaffected.
   ([#3573](https://github.com/The-Verscienta/kiln_cms/pull/3573) · [long form](docs/changelog/unreleased.md#plugin-health-per-package-match))
+- **Automation rules and search synonym rows now show a labelled red Delete button instead of a faint trash icon, since each sits beside two text actions; deleting an automation rule now says its actions stop running.**
+  The other console rows the audit covered keep their icon-only delete, which the design rule allows.
+  ([#3576](https://github.com/The-Verscienta/kiln_cms/pull/3576) · [long form](docs/changelog/unreleased.md#console-row-delete-labels))
+- **Form builder: after a field rename, the panel now says how many entries keep the old key, only when some do, and the line clears on the next save that changes something.**
+  It used to say "Entries already received keep the old key" on any form with entries, and kept saying it. Counted by key name, so spam entries and those of a deleted field of the same name count too.
+  ([#3584](https://github.com/The-Verscienta/kiln_cms/pull/3584) · [long form](docs/changelog/unreleased.md#form-rename-entries-count))
+- **Form builder and form settings: error messages no longer end in "..", start with "Error returned from", or join several errors with "; ".**
+  Both pages now use the consoles' shared formatter. The builder's preview also says a drag saves the order as you drop.
+  ([#3584](https://github.com/The-Verscienta/kiln_cms/pull/3584) · [long form](docs/changelog/unreleased.md#form-console-error-messages))
+
+- **The Team page's row summaries and the member form's "Currently inherited" hint now name content types by the labels the pickers use ("Page", "Custom content types (all of them)") instead of stored keys such as `entry`; a key the site has no type for reads "(not found)".**
+  Display only; stored scopes are unchanged.
+  ([#3578](https://github.com/The-Verscienta/kiln_cms/pull/3578) · [long form](docs/changelog/unreleased.md#team-scope-type-labels))
+
+- **The content list's bulk Delete prompt now shows the configured trash retention (`config :kiln_cms, :trash, retention_days`) instead of always saying 30 days.**
+  ([#3580](https://github.com/The-Verscienta/kiln_cms/pull/3580) · [long form](docs/changelog/unreleased.md#bulk-trash-prompt-retention))
+- **Newsletter: the segment and subscriber delete buttons are named for screen readers ("Delete segment <name>", "Remove subscriber <address>"), and their confirms now say what happens: a segment's subscribers stay subscribed; a removed subscriber gets no more mail and must sign up and confirm again.**
+  ([#3585](https://github.com/The-Verscienta/kiln_cms/pull/3585) · [long form](docs/changelog/unreleased.md#newsletter-delete-labels))
+- **A malformed reference-field `selection` is now refused with a whole, translated sentence naming the key, such as "filters can't be empty", instead of "is not valid: it filters is empty" in English only.**
+  The error text changed (it was never a contract); code that matched "is not valid: it" should match on the error's field instead.
+  ([#3588](https://github.com/The-Verscienta/kiln_cms/pull/3588) · [long form](docs/changelog/unreleased.md#reference-selection-shape-messages))
+- **The fields admin's "too many tags" warning under "Let editors narrow the search by" now follows what the picker offers: none when every target type names its tags, a new one when those named tags exceed 500, and a note when every target type pins a category.**
+  ([#3588](https://github.com/The-Verscienta/kiln_cms/pull/3588) · [long form](docs/changelog/unreleased.md#selection-filter-warnings-follow-picker))
+- **A saved view that lost a locale, content type, sort or consent kind is now marked and says so when opened, as a lost field already did, and Save view stays offered while it is current to keep what is left as a new view.**
+  The original view is unchanged; a deleted category or tag is still not a loss. No migration, no API change.
+  ([#3591](https://github.com/The-Verscienta/kiln_cms/pull/3591) · [long form](docs/changelog/unreleased.md#saved-view-losses))
+- **Newsletter: a campaign queued to a segment that is deleted, by hand or with its membership tier, before the campaign goes out is now failed and mails nobody; before this fix it went to every confirmed subscriber, so admins may want to check their campaign history.**
+  The history names such a campaign's segment "(deleted segment)" and says why it failed; a tier's segment shows "Follows its membership tier" instead of a delete button, and removing an unsubscribed row warns the address could be mailed again. No new status; two nullable columns, rollback-safe.
+  ([#3593](https://github.com/The-Verscienta/kiln_cms/pull/3593) · [long form](docs/changelog/unreleased.md#newsletter-deleted-segment-fails-campaign))
+
+- **Form builder: values typed on the General, Notifications, Confirmations and Embed tabs are kept until you save them. Before, closing a message could quietly put them back to their stored values, and the next Save stored the old values and still said "Saved."** Check settings saved that way.
+  ([#3589](https://github.com/The-Verscienta/kiln_cms/pull/3589) · [long form](docs/changelog/unreleased.md#form-builder-settings-drafts))
+- **Form builder: a settings tab with unsaved values is marked with a dot, leaving the page asks first, a field rename rewrites unsaved autoresponder text instead of discarding it, and Save refuses to write over a setting another admin changed meanwhile.**
+  The refused tab keeps your typed values and says which settings moved; a second Save writes. No migration.
+  ([#3594](https://github.com/The-Verscienta/kiln_cms/pull/3594) · [long form](docs/changelog/unreleased.md#form-builder-draft-cues))
+- **Content editor: after a refused save, the Custom fields panel switches to the first tab holding an error, even when you had picked another tab, and its error marks say "Has errors" to screen readers and on hover.**
+  The fields admin's Section hint now mentions tabs and fieldsets, not only collapsible headings. No migration, no API change.
+  ([#3595](https://github.com/The-Verscienta/kiln_cms/pull/3595) · [long form](docs/changelog/unreleased.md#custom-fields-error-tab))
+- **Console: with the sidebar collapsed to the rail, the Configure link's tooltip says which screens Essentials hides under it, and screen readers hear it as the link's description. Your settings' Email notifications section says task assignments and the daily task digest are always sent.**
+  No migration, no API change.
+  ([#3596](https://github.com/The-Verscienta/kiln_cms/pull/3596) · [long form](docs/changelog/unreleased.md#console-hints-rail-and-task-mail))
 
 ### Security
 
 - **A runtime policy check in `ash` could decide on attributes it was not given, after a narrowed `select` or on an update or destroy; upgraded `ash` 3.38.1 → 3.39.1 to clear it (GHSA-85xv-49qm-66hh / CVE-2026-135701, high).** ([#3568](https://github.com/The-Verscienta/kiln_cms/pull/3568))
 - **`forbid_if` and `authorize_unless` in `ash` could allow exactly the records a runtime check should forbid; cleared by the same 3.39.1 bump (GHSA-82c8-2w33-xggc / CVE-2026-126333, high).** ([#3568](https://github.com/The-Verscienta/kiln_cms/pull/3568))
 - **Atomic bulk update and destroy in `ash` could skip the read policies of related records in the filter, disclosing them through which rows change; cleared by the same 3.39.1 bump (GHSA-hg4m-9gg5-r5hj / CVE-2026-137159, medium).** ([#3568](https://github.com/The-Verscienta/kiln_cms/pull/3568))
+- **`ash_authentication` could store plaintext API keys in its audit-log entries; upgraded `ash_authentication` 5.0.0-rc.16 → 5.0.0-rc.19 to clear it (GHSA-m7jx-358r-4v58 / CVE-2026-139967, medium). The bump pulls `assent` 0.3.2 → 0.4.0, which wraps HTTP-adapter errors differently; the site-SSO adapter now unwraps that wrapper so a refused provider URL still reports its SSRF reason.** ([#3574](https://github.com/The-Verscienta/kiln_cms/pull/3574))
+- **`yaml_elixir` allowed exponential alias expansion in `YamlElixir.Mapper`, so a crafted YAML document could exhaust memory; upgraded `yaml_elixir` 2.12.2 → 2.13.0 to clear it (GHSA-598v-rvxm-fcp8 / CVE-2026-140436, medium).** ([#3574](https://github.com/The-Verscienta/kiln_cms/pull/3574))
+- **`ash_sql` read a tenant-scoped aggregate in the enclosing query's tenant, leaking rows across tenants; upgraded `ash_sql` 0.8.7 → 0.9.2 to clear it (GHSA-3496-vm79-25q9 / CVE-2026-128360, low).** ([#3574](https://github.com/The-Verscienta/kiln_cms/pull/3574))
 - **The crawler-sighting table now caps the live rows one network (an IPv4 /16 or IPv6 /48) can create per engine at 256, so a spoofer can't fill it one address at a time; an over-cap client inherits the network's earliest grace clock instead of a fresh one.**
   Expand-safe migration (a nullable `network_hash` column and an index), no action needed; the cap is best-effort under concurrency and errs open.
   ([#3571](https://github.com/The-Verscienta/kiln_cms/pull/3571) · [long form](docs/changelog/unreleased.md#crawler-sighting-network-cap))

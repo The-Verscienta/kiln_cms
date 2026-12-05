@@ -149,6 +149,29 @@ defmodule KilnCMS.Newsletter.Subscriber do
              )
     end
 
+    # The console's subscriber list (#3008): newest first, keyset-paged, and
+    # narrowed to addresses containing `query` when one is given. `:ci_string`
+    # on both sides makes the match case-insensitive. Admin-only: the blanket
+    # policy admits `OrgAdmin`, and its `forbid_unless` refuses the newsletter
+    # system actor (and everyone else) for any action it does not name, this
+    # one included. The self bypass does not name it either.
+    read :admin_list do
+      argument :query, :ci_string do
+        allow_nil? true
+        constraints max_length: KilnCMS.Limits.identifier()
+      end
+
+      filter expr(is_nil(^arg(:query)) or contains(email, ^arg(:query)))
+
+      prepare build(sort: [inserted_at: :desc, id: :desc])
+
+      pagination keyset?: true,
+                 offset?: false,
+                 countable: false,
+                 required?: false,
+                 default_limit: 50
+    end
+
     # Public token lookups (confirm/unsubscribe links). Non-identity fields, so
     # they're explicit filtered reads rather than `get_by`.
     #

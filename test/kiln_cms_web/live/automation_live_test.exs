@@ -909,6 +909,13 @@ defmodule KilnCMSWeb.AutomationLiveTest do
       view |> element("#rule-#{rule.id} button", "Disable") |> render_click()
       assert {:ok, %{enabled: false}} = Automation.get_rule(rule.id, authorize?: false)
 
+      # #2329: beside Enable and Edit, Delete is a labelled button, not a bare icon.
+      assert has_element?(
+               view,
+               "#rule-#{rule.id} button.btn-danger[aria-label='Delete rule']",
+               "Delete"
+             )
+
       view |> element("#rule-#{rule.id} button[aria-label='Delete rule']") |> render_click()
       assert Automation.list_rules!(authorize?: false) == []
     end

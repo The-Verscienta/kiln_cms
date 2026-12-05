@@ -2825,6 +2825,8 @@ defmodule KilnCMS.CMS.Content do
           # document. A tombstone, not the body: a trashed draft was never
           # delivered, and its content is not a default subscriber's business.
           change {KilnCMS.CMS.Changes.NotifyWebhooks, event: "deleted", payload: :tombstone}
+          # Open editors hear it now rather than on their next write (#2529).
+          change {KilnCMS.CMS.Changes.BroadcastContentLifecycle, event: :trashed}
         end
 
         create :create do
@@ -3819,6 +3821,9 @@ defmodule KilnCMS.CMS.Content do
           # tombstone, for the reason `deleted` does.
           change {KilnCMS.CMS.Changes.NotifyWebhooks,
                   event: "restored", payload: :full_when_published}
+
+          # A gone editor turns into a reload offer (#2529).
+          change {KilnCMS.CMS.Changes.BroadcastContentLifecycle, event: :restored}
         end
 
         # Permanent hard delete (bypasses archival). Used by "Empty trash" and the
@@ -3837,6 +3842,8 @@ defmodule KilnCMS.CMS.Content do
           # `:restrict` refuses the purge, `:clear` takes this record out of
           # every referrer's value. `:keep` leaves the broken reference.
           change KilnCMS.CMS.Changes.ApplyTargetDeleteRules
+          # An editor still open on the trashed row goes to the gone state (#2529).
+          change {KilnCMS.CMS.Changes.BroadcastContentLifecycle, event: :purged}
         end
 
         # Internal (R5): takes a purged record out of this record's
@@ -4577,6 +4584,12 @@ defmodule KilnCMS.CMS.Content do
         end
 
         # Trash browsing and restore are admin-only too (mirrors delete).
+        #
+        # The editor inspector's "Restore from Trash" link (#2336) asks
+        # `ContentTypes.can_restore?` on its own, inside the Trash section that
+        # `may_trash?` (the destroy policy above) gates. Both are admin-only
+        # today, so no actor may trash but not restore. If these two policies
+        # ever split, add that actor's test to `move_to_trash_test.exs` (#3583).
         policy action([:trashed, :restore]) do
           forbid_if always()
         end

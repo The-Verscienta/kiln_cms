@@ -57,6 +57,7 @@ defmodule KilnCMS.Forms.Logic do
   @ordered_types [:integer, :number, :rating, :date]
   @text_types [:string, :text, :email, :phone, :url, :select, :radio, :checkboxes, :hidden]
   @in_types [:select, :radio, :checkboxes, :integer, :rating]
+  @choice_types [:select, :radio, :checkboxes]
 
   @doc "Whether this release knows `field`'s type."
   @spec known?(map()) :: boolean()
@@ -214,6 +215,66 @@ defmodule KilnCMS.Forms.Logic do
         []
     end
   end
+
+  @doc """
+  The values `field`'s condition tests that a choice field it names no
+  longer offers (#3484), as `[{target, value}]` in rule order: one for each
+  test on a select, radio or checkboxes field among `targets` that no
+  current option can satisfy. `eq` and `neq` compare by
+  `Conditions.value_matches?/2` (case kept), `in` checks each of its values
+  that way, and a text operator matches as the runtime does (case ignored;
+  `not_contains` is read as `contains`). Such a test is always false, or for
+  `neq` and `not_contains` always true.
+
+  `[]` when the condition is one this release doesn't apply (`effective/2`,
+  with `targets` as the fields before `field`): the field is then always
+  shown, and that is the warning that counts.
+  """
+  @spec missing_options(map(), [map()]) :: [{map(), term()}]
+  def missing_options(field, targets) do
+    case effective(field, MapSet.new(targets, & &1.name)) do
+      %{rule: rule} ->
+        by_name = Map.new(targets, &{&1.name, &1})
+
+        for %{"field" => name} = leaf <- value_leaves(rule),
+            target = Map.fetch!(by_name, name),
+            target.field_type in @choice_types,
+            value <- missing_values(leaf, target.options || []),
+            do: {target, value}
+
+      nil ->
+        []
+    end
+  end
+
+  defp value_leaves(%{"all" => children}), do: Enum.flat_map(children, &value_leaves/1)
+  defp value_leaves(%{"any" => children}), do: Enum.flat_map(children, &value_leaves/1)
+  defp value_leaves(%{"field" => _} = leaf), do: [leaf]
+
+  defp missing_values(%{"op" => op, "value" => value}, options) when op in ["eq", "neq"],
+    do: if(offered?(options, value), do: [], else: [value])
+
+  defp missing_values(%{"op" => "in", "value" => values}, options),
+    do: Enum.reject(values, &offered?(options, &1))
+
+  defp missing_values(%{"op" => op, "value" => value}, options) when is_binary(op) do
+    if op in Conditions.text_ops() do
+      test = %{"field" => "option", "op" => positive(op), "value" => value}
+
+      if Enum.any?(options, &Conditions.evaluate(test, %{"option" => &1})),
+        do: [],
+        else: [value]
+    else
+      []
+    end
+  end
+
+  defp missing_values(_leaf, _options), do: []
+
+  defp offered?(options, value), do: Enum.any?(options, &Conditions.value_matches?(&1, value))
+
+  defp positive("not_contains"), do: "contains"
+  defp positive(op), do: op
 
   @doc "`fields` in form order: `position`, then `name`."
   @spec sort([map()]) :: [map()]
