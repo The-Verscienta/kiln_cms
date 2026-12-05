@@ -64,7 +64,7 @@ else.
   ([#3573](https://github.com/The-Verscienta/kiln_cms/pull/3573) · [long form](docs/changelog/unreleased.md#security-notice-affected-field))
 - **Newsletter: right after upgrading, let campaigns already queued go out (drain the `:newsletter` queue) before you delete a newsletter segment or a membership tier.**
   Campaigns queued before the upgrade don't record their segment's name, so one whose segment is deleted before it goes out still reaches every confirmed subscriber. The migration adds two nullable columns and is safe to roll back.
-  ([long form](docs/changelog/unreleased.md#newsletter-segment-delete-after-upgrade))
+  ([#3593](https://github.com/The-Verscienta/kiln_cms/pull/3593) · [long form](docs/changelog/unreleased.md#newsletter-segment-delete-after-upgrade))
 
 ### Changed
 
@@ -132,7 +132,7 @@ else.
   ([#3591](https://github.com/The-Verscienta/kiln_cms/pull/3591) · [long form](docs/changelog/unreleased.md#saved-view-losses))
 - **Newsletter: a campaign queued to a segment that is deleted, by hand or with its membership tier, before the campaign goes out is now failed and mails nobody; before this fix it went to every confirmed subscriber, so admins may want to check their campaign history.**
   The history names such a campaign's segment "(deleted segment)" and says why it failed; a tier's segment shows "Follows its membership tier" instead of a delete button, and removing an unsubscribed row warns the address could be mailed again. No new status; two nullable columns, rollback-safe.
-  ([long form](docs/changelog/unreleased.md#newsletter-deleted-segment-fails-campaign))
+  ([#3593](https://github.com/The-Verscienta/kiln_cms/pull/3593) · [long form](docs/changelog/unreleased.md#newsletter-deleted-segment-fails-campaign))
 
 ### Security
 
