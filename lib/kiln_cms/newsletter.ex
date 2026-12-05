@@ -28,6 +28,7 @@ defmodule KilnCMS.Newsletter do
     resource KilnCMS.Newsletter.Subscriber do
       define :subscribe, action: :subscribe
       define :list_subscribers, action: :read
+      define :search_subscribers, action: :admin_list, args: [{:optional, :query}]
       define :get_subscriber, action: :read, get_by: [:id]
       define :subscriber_by_unsubscribe_token, action: :by_unsubscribe_token, args: [:token]
       define :subscriber_by_confirm_token, action: :by_confirm_token, args: [:token]
@@ -40,6 +41,7 @@ defmodule KilnCMS.Newsletter do
       define :subscribers_for_user, action: :for_user, args: [:user_id]
       # System-only (`system/0`) — erasure, see `forget_member/1`.
       define :forget_member_subscriber, action: :forget_member
+      define :destroy_subscriber, action: :destroy
     end
 
     resource KilnCMS.Newsletter.Segment do

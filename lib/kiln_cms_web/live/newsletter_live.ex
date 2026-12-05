@@ -12,6 +12,9 @@ defmodule KilnCMSWeb.NewsletterLive do
   alias KilnCMS.Newsletter.Segment
   alias KilnCMS.Newsletter.Subscriber
 
+  # Subscribers shown per page of the list (#3008); "Load more" adds the next.
+  @subscriber_page_size 50
+
   @impl true
   def mount(_params, _session, socket) do
     actor = socket.assigns.current_user
@@ -24,6 +27,7 @@ defmodule KilnCMSWeb.NewsletterLive do
      |> assign(:segment_form, segment_form(actor, org))
      |> assign(:subscriber_form, subscriber_form(actor, org))
      |> assign(:send_params, %{"post_id" => "", "segment_id" => "", "subject" => ""})
+     |> assign(:subscriber_query, "")
      |> load_segments()
      |> load_subscribers()
      |> load_posts()
@@ -127,7 +131,8 @@ defmodule KilnCMSWeb.NewsletterLive do
     socket =
       with {:ok, subscriber} <-
              Newsletter.get_subscriber(id, actor: socket.assigns.actor, tenant: org),
-           :ok <- Ash.destroy(subscriber, actor: socket.assigns.actor, tenant: org) do
+           :ok <-
+             Newsletter.destroy_subscriber(subscriber, actor: socket.assigns.actor, tenant: org) do
         socket
         |> load_subscribers()
         |> load_recipients()
@@ -137,6 +142,19 @@ defmodule KilnCMSWeb.NewsletterLive do
       end
 
     {:noreply, socket}
+  end
+
+  # Search and paging read through `:admin_list` as the signed-in actor, so the
+  # policy decides on every event: a refused read shows an empty list.
+  def handle_event("search_subscribers", %{"query" => query}, socket) when is_binary(query) do
+    {:noreply,
+     socket
+     |> assign(:subscriber_query, String.trim(query))
+     |> load_subscribers()}
+  end
+
+  def handle_event("more_subscribers", _params, socket) do
+    {:noreply, load_subscriber_page(socket)}
   end
 
   # --- send ------------------------------------------------------------------
@@ -250,23 +268,43 @@ defmodule KilnCMSWeb.NewsletterLive do
     )
   end
 
+  # The list from its first page, for the current search (#3008). Called on
+  # mount, on a search, and after every add, confirm or remove.
   defp load_subscribers(socket) do
-    subscribers =
-      Subscriber
-      |> Ash.Query.sort(inserted_at: :desc)
-      |> Ash.Query.limit(100)
-      |> Ash.read!(actor: socket.assigns.actor, tenant: socket.assigns.current_org)
-
     socket
-    |> assign(:subscribers, subscribers)
+    |> assign(:subscribers, [])
+    |> assign(:subscribers_more?, false)
+    |> load_subscriber_page()
     |> assign(:confirmed_count, confirmed_count(socket))
   end
 
-  # Counted in the database, not from the list above (#2764): the list is a
-  # 100-row display window, so a site with more subscribers than that showed
-  # only the confirmed ones among its newest 100. Same actor and site as the
-  # list. A failed count shows zero rather than failing the page, as the nav
-  # badges do.
+  # One more page, appended: keyset from the last subscriber shown. A refused
+  # or failed read keeps what is shown and offers no more.
+  defp load_subscriber_page(socket) do
+    %{actor: actor, current_org: org, subscribers: shown, subscriber_query: query} =
+      socket.assigns
+
+    page =
+      case List.last(shown) do
+        nil -> [limit: @subscriber_page_size]
+        last -> [limit: @subscriber_page_size, after: last.__metadata__.keyset]
+      end
+
+    case Newsletter.search_subscribers(presence(query), actor: actor, tenant: org, page: page) do
+      {:ok, %{results: results, more?: more?}} ->
+        socket
+        |> assign(:subscribers, shown ++ results)
+        |> assign(:subscribers_more?, more?)
+
+      {:error, _error} ->
+        assign(socket, :subscribers_more?, false)
+    end
+  end
+
+  # Counted in the database, not from the list above (#2764): the list is
+  # paged, so counting it would show only the confirmed ones among the pages
+  # loaded so far. Same actor and site as the list. A failed count shows zero
+  # rather than failing the page, as the nav badges do.
   defp confirmed_count(socket) do
     %{actor: actor, current_org: org} = socket.assigns
 
@@ -494,7 +532,12 @@ defmodule KilnCMSWeb.NewsletterLive do
                   type="button"
                   phx-click="delete_segment"
                   phx-value-id={segment.id}
-                  data-confirm={gettext("Delete this segment?")}
+                  data-confirm={
+                    gettext(
+                      "Delete this segment? Campaigns can no longer target it; its subscribers stay subscribed."
+                    )
+                  }
+                  aria-label={gettext("Delete segment %{name}", name: segment.name)}
                   class="btn btn-sm btn-ghost text-base-content/60 hover:text-error"
                 >
                   <.icon name="hero-trash" class="size-4" />
@@ -518,6 +561,32 @@ defmodule KilnCMSWeb.NewsletterLive do
               <.input field={@subscriber_form[:name]} label={gettext("Name (optional)")} />
               <.button type="submit" variant="primary">{gettext("Add subscriber")}</.button>
             </.form>
+
+            <form
+              id="subscriber-search"
+              phx-change="search_subscribers"
+              phx-submit="search_subscribers"
+              role="search"
+            >
+              <.input
+                id="subscriber-search-query"
+                name="query"
+                value={@subscriber_query}
+                type="search"
+                label={gettext("Search subscribers by email")}
+                maxlength={KilnCMS.Limits.identifier()}
+                autocomplete="off"
+                phx-debounce="300"
+              />
+            </form>
+
+            <p
+              :if={@subscribers == [] and @subscriber_query != ""}
+              id="subscribers-no-match"
+              class="text-sm text-base-content/70"
+            >
+              {gettext("No subscribers match “%{query}”.", query: @subscriber_query)}
+            </p>
 
             <ul :if={@subscribers != []} class="card divide-y divide-base-content/10 overflow-hidden">
               <li
@@ -549,7 +618,14 @@ defmodule KilnCMSWeb.NewsletterLive do
                     type="button"
                     phx-click="remove_subscriber"
                     phx-value-id={subscriber.id}
-                    data-confirm={gettext("Remove this subscriber?")}
+                    data-confirm={
+                      gettext(
+                        "Remove this subscriber? They get no more mail and would have to sign up and confirm again."
+                      )
+                    }
+                    aria-label={
+                      gettext("Remove subscriber %{email}", email: to_string(subscriber.email))
+                    }
                     class="btn btn-sm btn-ghost text-base-content/60 hover:text-error"
                   >
                     <.icon name="hero-trash" class="size-4" />
@@ -557,6 +633,17 @@ defmodule KilnCMSWeb.NewsletterLive do
                 </div>
               </li>
             </ul>
+
+            <.button
+              :if={@subscribers_more?}
+              id="subscribers-more"
+              type="button"
+              variant="ghost"
+              size="sm"
+              phx-click="more_subscribers"
+            >
+              {gettext("Load more")}
+            </.button>
           </div>
         </section>
 
