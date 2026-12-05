@@ -55,6 +55,7 @@
 #
 #     package            — string
 #     affected_versions  — string
+#     affected           — json   (per-package ranges; counterpart of affected_versions)
 #     patched_versions   — string
 #     severity           — string
 #     advisory_id        — string
