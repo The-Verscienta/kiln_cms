@@ -69,7 +69,7 @@ carries the reasoning.
 
 <a id="team-scope-type-labels"></a>
 
-- **Team page scope summaries use the pickers' type labels (#2350).** Since #2141, `/editor/team` edits a custom role's or member's content-type scope with pickers, but each row's summary still printed the stored keys, for example `edit: post, entry`. An operator can't guess that `entry` stands for every custom content type. The row summaries for members and custom roles now use the same words the picker checkboxes show:
+- **Team page scope summaries use the pickers' type labels (#2350, #3578).** Since #2141, `/editor/team` edits a custom role's or member's content-type scope with pickers, but each row's summary still printed the stored keys, for example `edit: post, entry`. An operator can't guess that `entry` stands for every custom content type. The row summaries for members and custom roles now use the same words the picker checkboxes show:
   - A built-in type reads as its label ("Page", "Post").
   - `entry` reads as "Custom content types (all of them)", the picker's own option for the group every custom type answers to.
   - Any other stored key reads as "<key> (not found)". That includes a custom type's own name, which the type axes don't match (the picker already lists it under "Not found on this site"). Such a key allows nothing.

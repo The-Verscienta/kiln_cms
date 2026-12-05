@@ -90,7 +90,7 @@ else.
   ([#3573](https://github.com/The-Verscienta/kiln_cms/pull/3573) · [long form](docs/changelog/unreleased.md#plugin-health-per-package-match))
 - **The Team page's row summaries and the member form's "Currently inherited" hint now name content types by the labels the pickers use ("Page", "Custom content types (all of them)") instead of stored keys such as `entry`; a key the site has no type for reads "(not found)".**
   Display only; stored scopes are unchanged.
-  ([long form](docs/changelog/unreleased.md#team-scope-type-labels))
+  ([#3578](https://github.com/The-Verscienta/kiln_cms/pull/3578) · [long form](docs/changelog/unreleased.md#team-scope-type-labels))
 
 ### Security
 
