@@ -219,6 +219,13 @@ carries the reasoning.
   - On the fields admin, the **Section** hint reads *Editors see fields with the same section together, under one heading or tab. Choose how each section is shown in the type's Sections panel, below its fields.* It used to describe only accordions.
   - See [Lay out custom fields as tabs, fieldsets or columns](../extending-content.md#lay-out-custom-fields-as-tabs-fieldsets-or-columns). No migration, no API change; rolling the pin back is safe.
 
+<a id="access-denied-content-type"></a>
+
+- **A refused content type gets the access-denied page (#2371).** An editor who opened **New** for a content type they haven't been given, or whose create was refused because they lost it meanwhile, got a few seconds of *You can't create (type) content.* on the dashboard. They now land on `/access-denied` (403), which says *You can't create (type) content on (site)*, explains that editors write only the types they have been given, and asks the person who administers this installation to add it under **Team** (for a custom type, the **Custom content types (all of them)** choice). Someone below editor gets the existing *This page needs editor access* page.
+  - The page reads the type from the link but checks it against the viewer's own access: an editor who can create that type, an admin, or a platform admin sees the generic copy, and only a type that exists on the site is named.
+  - Tests now mount every platform-admin-only console page as a site admin who isn't a platform admin and check each sends them to the access-denied page (#2373).
+  - See [When someone is turned away from a console page](../account-administration.md#when-someone-is-turned-away-from-a-console-page). No migration, no API change; rolling the pin back is safe.
+
 ## Security
 
 <a id="crawler-sighting-network-cap"></a>

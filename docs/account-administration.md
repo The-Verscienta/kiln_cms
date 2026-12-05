@@ -175,10 +175,19 @@ whom to ask:
 - "To get access, ask an admin of (site) to change your role." (or "... to give
   your account a role.", or, for a platform admin page, "ask the person who
   administers this installation.").
+- An editor who opens **New** for a content type they haven't been given lands
+  on the same page with the heading "You can't create (type) content on
+  (site)" and "Editors write only the content types they have been given, and
+  (type) isn't one of yours." It asks the person who administers this
+  installation to add the type to the content types they may edit, under
+  **Team**. For a custom type it names the **Custom content types (all of
+  them)** choice, which covers every custom type. A link to this page for a
+  type the editor can already create shows the generic copy instead.
 
 To let them in, raise their tier on **Team** or their platform role on
-**Accounts** ([See which role applies now](#see-which-role-applies-now)). They
-reload the page they wanted; nothing else needs clearing.
+**Accounts** ([See which role applies now](#see-which-role-applies-now)); for a
+missing content type, tick it under **Content types they may edit** on
+**Team**. They reload the page they wanted; nothing else needs clearing.
 
 `access-denied` is a reserved root slug. A page slugged `access-denied`, or a
 path alias under `/access-denied`, made before the upgrade that added this

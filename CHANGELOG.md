@@ -145,6 +145,9 @@ else.
 - **Content editor: after a refused save, the Custom fields panel switches to the first tab holding an error, even when you had picked another tab, and its error marks say "Has errors" to screen readers and on hover.**
   The fields admin's Section hint now mentions tabs and fieldsets, not only collapsible headings. No migration, no API change.
   ([#3595](https://github.com/The-Verscienta/kiln_cms/pull/3595) · [long form](docs/changelog/unreleased.md#custom-fields-error-tab))
+- **Content editor: an editor refused a content type now lands on the access-denied page, which names the type and who can add it to their content types, instead of a passing message on the dashboard.**
+  No migration, no API change.
+  ([long form](docs/changelog/unreleased.md#access-denied-content-type))
 
 ### Security
 

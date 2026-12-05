@@ -155,15 +155,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
            |> assign_new_draft(content_type)
            |> assign(:new_publish_date, new_publish_date(params, actor, org))}
         else
-          {:ok,
-           socket
-           |> put_flash(
-             :error,
-             gettext("You can't create %{type} content.",
-               type: String.downcase(content_type.label)
-             )
-           )
-           |> push_navigate(to: ~p"/editor")}
+          {:ok, push_navigate(socket, to: authoring_refused_path(actor, org, content_type))}
         end
     end
   end
@@ -190,6 +182,17 @@ defmodule KilnCMSWeb.ContentEditorLive do
         :second_factor_verified?,
         KilnCMSWeb.SecondFactorGate.session_verified?(session)
       )
+
+  # Where a writer refused a type lands (#2371): the access-denied page, which
+  # stays on screen and says what is missing. An editor holds the role and
+  # lacks the type's grant (`editable_types`), so the page names the type and
+  # where that grant is set; anyone below editor lacks the role first.
+  defp authoring_refused_path(actor, org, content_type) do
+    case Scoping.effective_tier(actor, org.id) do
+      :editor -> KilnCMSWeb.AccessDenied.path({:type, to_string(content_type.type)})
+      _tier -> KilnCMSWeb.AccessDenied.path(:editor)
+    end
+  end
 
   # No URL state of its own: the one patch this view makes is the unsaved
   # editor becoming the saved one (`materialize_draft/1`), which has already
@@ -254,11 +257,20 @@ defmodule KilnCMSWeb.ContentEditorLive do
          |> mount_record(kind, record, %{})
          |> push_patch(to: ~p"/editor/content/#{kind}/#{record.id}", replace: true)}
 
+      # The grant or role can change between mount and the first commit. When
+      # that is why the create was refused, say so the way mount would have;
+      # a refusal `may_author?/3` cannot explain keeps the generic flash.
       {:error, %Ash.Error.Forbidden{}} ->
-        {:noreply,
-         socket
-         |> put_flash(:error, gettext("You can't create this content."))
-         |> push_navigate(to: ~p"/editor")}
+        content_type = socket.assigns.content_type
+
+        if NewDraft.may_author?(actor, org.id, content_type) do
+          {:noreply,
+           socket
+           |> put_flash(:error, gettext("You can't create this content."))
+           |> push_navigate(to: ~p"/editor")}
+        else
+          {:noreply, push_navigate(socket, to: authoring_refused_path(actor, org, content_type))}
+        end
 
       {:error, invalid} ->
         # The flash cannot say why, so the log must: without this line a
