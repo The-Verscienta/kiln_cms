@@ -299,6 +299,107 @@ defmodule Kiln.Plugins.Health.EvaluateTest do
     end
   end
 
+  # #2566: the publisher now pairs each package with its own range in the
+  # structured `affected` field, so a notice naming several packages is judged
+  # against this plugin's range alone — no longer the blanket "unknown" the
+  # joined string forced. `affected` below is set so the legacy path, were it
+  # taken, would answer unknown, proving the structured path is what decides.
+  describe "advisories — structured per-package ranges" do
+    defp structured do
+      notice(
+        packages: ["kiln_cms", "kiln_x"],
+        affected: ">= 1.0.0, < 1.3.2; < 1.1.0",
+        affected_ranges: [
+          %{package: "kiln_cms", range: "< 1.3.2"},
+          %{package: "kiln_x", range: "< 1.1.0"}
+        ]
+      )
+    end
+
+    defp plugin(package, version) do
+      installed(package: package, app: String.to_atom(package), version: version)
+    end
+
+    test "a plugin inside its own range is a real match, not unknown" do
+      status = evaluate_one(plugin("kiln_x", "1.0.0"), hex_ok(), {:ok, [structured()]})
+
+      assert status.advisories == {:ok, [structured()]}
+      assert status.overall == :fail
+    end
+
+    test "a plugin outside its own range is clean, even though another's covers it" do
+      # kiln_x 1.2.0 is outside `< 1.1.0`; the core's `< 1.3.2` would cover it,
+      # but that is the core's range, not kiln_x's.
+      assert evaluate_one(plugin("kiln_x", "1.2.0"), hex_ok(), {:ok, [structured()]}).advisories ==
+               {:ok, []}
+    end
+
+    test "the other package in the same notice is matched against its own range" do
+      assert evaluate_one(plugin("kiln_cms", "1.3.1"), hex_ok(), {:ok, [structured()]}).advisories ==
+               {:ok, [structured()]}
+
+      assert evaluate_one(plugin("kiln_cms", "1.4.0"), hex_ok(), {:ok, [structured()]}).advisories ==
+               {:ok, []}
+    end
+
+    test "a notice whose structured ranges name only other packages does not apply" do
+      # jason is named by neither packages nor ranges: a kiln_cms+kiln_x notice
+      # must not make an unrelated plugin unknown. This is the whole point.
+      unrelated =
+        notice(packages: ["kiln_cms", "kiln_x"], affected_ranges: structured().affected_ranges)
+
+      assert evaluate_one(installed(), hex_ok(), {:ok, [unrelated]}).advisories == {:ok, []}
+    end
+
+    test "named in the joined list but absent from the structured one is unknown, not clean" do
+      # A data inconsistency: `packages` names jason, the structured field does
+      # not. Reading the empty set as "in no range" would wrongly clear it.
+      inconsistent =
+        notice(packages: ["jason"], affected_ranges: [%{package: "kiln_x", range: "< 2.0.0"}])
+
+      status = evaluate_one(installed(), hex_ok(), {:ok, [inconsistent]})
+      assert status.advisories == {:unknown, []}
+      assert status.overall == :unknown
+    end
+
+    test "a named plugin with only unparseable ranges is unknown, never clean" do
+      garbled =
+        notice(packages: ["jason"], affected_ranges: [%{package: "jason", range: "unknown"}])
+
+      status = evaluate_one(installed(), hex_ok(), {:ok, [garbled]})
+      assert {:unknown, []} = status.advisories
+      assert status.overall == :unknown
+    end
+
+    test "a notice with nil ranges keeps the legacy joined-string reading" do
+      legacy =
+        notice(
+          packages: ["kiln_cms", "jason"],
+          affected: ">= 1.0.0, < 1.5.0; < 1.1.0",
+          affected_ranges: nil
+        )
+
+      status = evaluate_one(installed(), hex_ok(), {:ok, [legacy]})
+      assert status.advisories == {:unknown, []}
+      assert status.overall == :unknown
+    end
+
+    test "a structured notice still de-duplicates against the same Hex advisory" do
+      rel = release(%{"security_advisories" => [hex_advisory(%{})]})
+
+      kiln =
+        notice(
+          id: "KILN-1",
+          aliases: ["CVE-2026-0001"],
+          packages: ["jason"],
+          affected_ranges: [%{package: "jason", range: ">= 1.0.0, < 2.0.0"}]
+        )
+
+      assert {:ok, [%Notice{source: :hex}]} =
+               evaluate_one(installed(), hex_ok(rel), {:ok, [kiln]}).advisories
+    end
+  end
+
   # #2522: `affected_versions` alone decides; `patched_versions` is display
   # text. The publisher lists only lines that have a fix, so reading it as a
   # verdict would clear an unfixed newer line or a regression range.

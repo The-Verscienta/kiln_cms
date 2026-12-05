@@ -9,6 +9,12 @@ defmodule Kiln.Plugins.Health.Notice do
       or the literal `"unknown"`), matched by
       `Kiln.Plugins.Health.Evaluate.affected?/2`. The feed publishes
       first-party advisories only (The-Verscienta/kiln_cms and its plugins).
+      `affected_ranges` is the structured counterpart (#2566): a list of
+      `%{package:, range:}` pairing each package with its own range, so a
+      notice naming several packages no longer loses which range is whose.
+      It is `nil` for a Hex notice and for a kilncms.dev entry published
+      before the structured field existed; the matcher falls back to
+      `affected` then.
     * `:hex` — an advisory Hex lists on the installed *release*, so it already
       applies to that version; `affected` is kept for display only.
 
@@ -24,6 +30,7 @@ defmodule Kiln.Plugins.Health.Notice do
     :id,
     :title,
     :affected,
+    :affected_ranges,
     :patched,
     :url,
     :source,
@@ -34,12 +41,15 @@ defmodule Kiln.Plugins.Health.Notice do
 
   @type severity :: :low | :medium | :high | :critical | :unknown
 
+  @type affected_range :: %{package: String.t(), range: String.t()}
+
   @type t :: %__MODULE__{
           id: String.t(),
           title: String.t() | nil,
           packages: [String.t()],
           aliases: [String.t()],
           affected: String.t() | nil,
+          affected_ranges: [affected_range()] | nil,
           patched: String.t() | nil,
           severity: severity(),
           url: String.t() | nil,
