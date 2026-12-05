@@ -4,8 +4,9 @@ defmodule KilnCMSWeb.FormBuilderDraftsTest do
   yet (#3552). A re-render (dismissing a message, switching tabs, a refused
   save) shows the typed value rather than the stored one, so the next save
   stores what was typed. Each tab still saves only what it shows, a save drops
-  only the values it submitted, and a field rename drops only the values that
-  can hold its old tokens.
+  only the values it submitted, and a field rename rewrites the unsaved values
+  that hold its old tokens (#3590). A tab with unsaved text is marked, and a
+  save refuses a setting someone else changed since the page read it.
   """
   use KilnCMSWeb.ConnCase, async: true
 
@@ -235,7 +236,7 @@ defmodule KilnCMSWeb.FormBuilderDraftsTest do
       Map.put(ctx, :lv, lv)
     end
 
-    test "discards only the unsaved subject and body, which hold its old token", %{
+    test "rewrites the unsaved subject and body to its new token, and says so", %{
       lv: lv,
       fields: [field],
       form: form
@@ -244,33 +245,147 @@ defmodule KilnCMSWeb.FormBuilderDraftsTest do
       type(lv, "#form-confirmations", "success_message", "Typed thanks")
       type(lv, "#form-confirmations", "redirect_url", "/typed")
       type(lv, "#form-confirmations", "autoresponder_subject", "Typed, [field:email]")
-      type(lv, "#form-confirmations", "autoresponder_body", "Typed body, [field:email]")
 
-      tab(lv, "fields")
+      type(
+        lv,
+        "#form-confirmations",
+        "autoresponder_body",
+        "Typed body, [field:email]"
+      )
 
-      lv
-      |> element(~s(button[phx-click="select_field"][phx-value-id="#{field.id}"]))
-      |> render_click()
-
-      lv
-      |> form("#field-settings-#{field.id}", %{
-        field: %{"label" => "Email", "name" => "address", "field_type" => "email"}
-      })
-      |> render_change(%{"_target" => ["field", "name"]})
+      html = rename(lv, field, "address")
+      assert html =~ "Your unsaved autoresponder text now uses [field:address]."
 
       tab(lv, "confirmations")
       assert has_element?(lv, ~s(#cf-success[value="Typed thanks"]))
       assert has_element?(lv, ~s(#cf-redirect[value="/typed"]))
-      assert has_element?(lv, ~s(#cf-ar-subject[value="Thanks, [field:address]!"]))
+      assert has_element?(lv, ~s(#cf-ar-subject[value="Typed, [field:address]"]))
       body = lv |> element("#cf-ar-body") |> render()
-      assert body =~ "[field:address]"
-      refute body =~ "Typed body"
+      assert body =~ "Typed body, [field:address]"
 
+      # The rename's own rewrite of the stored template is not someone else's
+      # change: the save goes through.
       assert save(lv, "#form-confirmations") =~ "Saved."
       saved = stored(form)
       assert saved.success_message == "Typed thanks"
       assert saved.redirect_url == "/typed"
-      assert saved.autoresponder_subject == "Thanks, [field:address]!"
+      assert saved.autoresponder_subject == "Typed, [field:address]"
+      assert saved.autoresponder_body == "Typed body, [field:address]"
+    end
+
+    test "says nothing about unsaved text when none holds a token", %{lv: lv, fields: [field]} do
+      tab(lv, "confirmations")
+      type(lv, "#form-confirmations", "success_message", "Typed thanks")
+
+      html = rename(lv, field, "address")
+      assert html =~ "The autoresponder now uses [field:address]"
+      refute html =~ "Your unsaved autoresponder text"
+    end
+  end
+
+  defp rename(lv, field, name) do
+    tab(lv, "fields")
+
+    lv
+    |> element(~s(button[phx-click="select_field"][phx-value-id="#{field.id}"]))
+    |> render_click()
+
+    lv
+    |> form("#field-settings-#{field.id}", %{
+      field: %{"label" => field.label, "name" => name, "field_type" => "email"}
+    })
+    |> render_change(%{"_target" => ["field", "name"]})
+  end
+
+  describe "the unsaved cue (#3590)" do
+    test "a tab with unsaved text is marked until it is saved", %{conn: conn} do
+      %{lv: lv} = builder(conn)
+      refute has_element?(lv, "#form-builder-tab-notifications-unsaved")
+      assert has_element?(lv, ~s(#form-builder[phx-hook="UnsavedGuard"][data-dirty="false"]))
+
+      tab(lv, "notifications")
+      type(lv, "#form-notifications", "notify_email", "typed@example.com")
+
+      assert lv |> element("#form-builder-tab-notifications-unsaved") |> render() =~
+               "Unsaved changes"
+
+      refute has_element?(lv, "#form-builder-tab-general-unsaved")
+      assert has_element?(lv, ~s(#form-builder[data-dirty="true"]))
+
+      assert save(lv, "#form-notifications") =~ "Saved."
+      refute has_element?(lv, "#form-builder-tab-notifications-unsaved")
+      assert has_element?(lv, ~s(#form-builder[data-dirty="false"]))
+    end
+
+    test "typing the stored value back is not an unsaved change", %{conn: conn} do
+      %{lv: lv} = builder(conn)
+      tab(lv, "general")
+
+      type(lv, "#form-general", "name", "Typed name")
+      assert has_element?(lv, "#form-builder-tab-general-unsaved")
+
+      type(lv, "#form-general", "name", "Contact")
+      refute has_element?(lv, "#form-builder-tab-general-unsaved")
+      assert has_element?(lv, ~s(#form-builder[data-dirty="false"]))
+    end
+  end
+
+  describe "a setting another admin changed meanwhile (#3590)" do
+    test "the save is refused, the typed value stays, and a second save writes it", %{
+      conn: conn
+    } do
+      %{form: form, lv: lv} = builder(conn, %{notify_email: "old@example.com"})
+      other = authed_user(:admin)
+
+      tab(lv, "notifications")
+      type(lv, "#form-notifications", "notify_email", "mine@example.com")
+      CMS.update_form!(stored(form), %{notify_email: "theirs@example.com"}, actor: other)
+
+      html = save(lv, "#form-notifications")
+      refute html =~ "Saved."
+
+      assert lv |> element("#form-notifications-conflict") |> render() =~
+               "Another admin changed “Notify email” after you started editing."
+
+      assert stored(form).notify_email == "theirs@example.com"
+      assert has_element?(lv, ~s(#nf-email[value="mine@example.com"]))
+
+      assert save(lv, "#form-notifications") =~ "Saved."
+      assert stored(form).notify_email == "mine@example.com"
+      refute has_element?(lv, "#form-notifications-conflict")
+    end
+
+    test "an input not typed in shows their value rather than writing over it", %{conn: conn} do
+      %{form: form, lv: lv} = builder(conn, %{success_message: "Old thanks"})
+      other = authed_user(:admin)
+
+      tab(lv, "confirmations")
+      type(lv, "#form-confirmations", "redirect_url", "/typed")
+      CMS.update_form!(stored(form), %{success_message: "Their thanks"}, actor: other)
+
+      refute save(lv, "#form-confirmations") =~ "Saved."
+      assert has_element?(lv, "#form-confirmations-conflict")
+      assert has_element?(lv, ~s(#cf-success[value="Their thanks"]))
+      assert has_element?(lv, ~s(#cf-redirect[value="/typed"]))
+
+      assert save(lv, "#form-confirmations") =~ "Saved."
+      saved = stored(form)
+      assert saved.success_message == "Their thanks"
+      assert saved.redirect_url == "/typed"
+    end
+
+    test "a change to another tab's setting does not refuse this tab's save", %{conn: conn} do
+      %{form: form, lv: lv} = builder(conn)
+      other = authed_user(:admin)
+
+      tab(lv, "general")
+      type(lv, "#form-general", "submit_label", "Typed label")
+      CMS.update_form!(stored(form), %{notify_email: "theirs@example.com"}, actor: other)
+
+      assert save(lv, "#form-general") =~ "Saved."
+      saved = stored(form)
+      assert saved.submit_label == "Typed label"
+      assert saved.notify_email == "theirs@example.com"
     end
   end
 end

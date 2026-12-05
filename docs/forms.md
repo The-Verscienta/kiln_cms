@@ -291,33 +291,59 @@ you click its **Save** button. You need the **admin** role.
    opens on its **Fields** tab.
 2. Click **General**, **Notifications**, **Confirmations** or **Embed**. The
    inputs show the stored settings.
-3. Change what you need. The builder keeps what you type while you stay on
-   the page: switch to another tab and back, close a message, or have a save
+3. Change what you need. A small dot appears after the tab's name in the tab
+   bar while the tab holds a value you haven't saved (screen readers hear
+   "Unsaved changes"). The builder keeps what you type while you stay on the
+   page: switch to another tab and back, close a message, or have a save
    refused, and the inputs still show your values, not the stored ones.
-4. Click **Save** on that tab. The message *Saved.* appears, and the inputs
-   now show what was stored.
+   Typing a value back to what is stored clears the dot.
+4. Click **Save** on that tab. The message *Saved.* appears, the dot goes,
+   and the inputs now show what was stored.
 
 **Save stores the tab you are on, and nothing else.** If you changed values on
-two tabs, open each one and click its **Save**. Until then, the other tab's
-inputs keep showing your unsaved values, which look the same as saved ones.
+two tabs, each tab shows its own dot; open each one and click its **Save**.
+Saving one tab leaves the other tab's unsaved values, and its dot, as they
+are.
 
-Unsaved values are lost in these cases:
+**Leaving the page asks first.** While any tab holds an unsaved value,
+reloading or closing the browser tab brings up the browser's own "leave
+site?" prompt, and clicking a link within Kiln, such as **← All forms**, asks
+*You have unsaved changes. Leave without saving?* Confirm and every unsaved
+value is lost; cancel to stay and save.
 
-- **You reload the page or leave it.** The builder does not warn you first,
-  so save each tab before you go.
-- **You rename a field.** Kiln rewrites the field's tokens in the stored
-  autoresponder **Subject** and **Body** (see
-  [Autoresponder tokens follow a rename](#autoresponder-tokens-follow-a-rename)),
-  and the **Confirmations** tab then shows that rewritten template. Unsaved
-  text in **Subject** and **Body** is discarded, because it could still hold
-  the old name's token and saving it would bring that token back. Unsaved
-  **Success message**, **Redirect after submission (optional)** and **Email
-  the submitter a confirmation** values, and the other tabs, are kept.
+**Renaming a field keeps your unsaved autoresponder text.** Kiln rewrites the
+field's tokens in the stored autoresponder **Subject** and **Body** (see
+[Autoresponder tokens follow a rename](#autoresponder-tokens-follow-a-rename)),
+and it rewrites the same tokens in any **Subject** or **Body** text you typed
+and haven't saved. When it changed unsaved text, the rename's notice adds
+*Your unsaved autoresponder text now uses [field:<new name>].* Your other
+unsaved values are kept as they are.
 
 When a save is refused, nothing on that tab is saved and the message says
 why. Fix the value it names and click **Save** again; the rest of what you
 typed is still there. See [Redirect errors you can see](#redirect-errors-you-can-see)
 for the **Confirmations** tab's redirect messages.
+
+### When another admin saved the same settings
+
+The builder does not show another admin's saves while you have it open.
+Instead, **Save** reads the form again first and compares each setting the
+tab submits with what your page started from: for a value you typed, the
+stored value when you began typing it; for one you didn't touch, the value
+the input shows. If any of them changed since, nothing on the tab is saved,
+so your **Save** never writes over someone else's change unseen.
+
+1. Click **Save**. Instead of *Saved.*, a red line above the button says
+   which settings moved, for example *Another admin changed “Notify email”
+   after you started editing. Check your changes and save again.*
+2. Look at the tab. A setting you typed in still shows your value. A setting
+   you didn't touch now shows the other admin's value.
+3. Decide what should be stored and click **Save** again. This time the tab
+   saves, the red line goes, and *Saved.* appears.
+
+Only the settings on the tab you save are compared. Another admin changing
+the **Notifications** address does not refuse a save on **General**, and your
+save there leaves their address in place.
 
 ## Edit and rename form fields
 
@@ -453,8 +479,11 @@ confirmation email from then on, because no field has that name any more.
 
 The builder reloads the **Confirmations** tab with the rewritten template, so
 a later save there does not write the old token back. For the same reason, a
-rename discards any **Subject** or **Body** text you typed there and haven't
-saved; the tab's other unsaved values stay. See
+rename rewrites the tokens in any **Subject** or **Body** text you typed there
+and haven't saved, and keeps that text; the notice then also says *Your
+unsaved autoresponder text now uses [field:<new name>].* The rename's own
+rewrite of the template does not count as another admin's change, so the
+next **Save** on that tab goes through. See
 [Save changes on the settings tabs](#save-changes-on-the-settings-tabs).
 
 ### What a rename does not carry over
