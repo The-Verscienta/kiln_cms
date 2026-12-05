@@ -291,6 +291,22 @@ defmodule KilnCMSWeb.BillingLiveTest do
       refute html =~ "Doomed"
     end
 
+    # #3586: deleting a tier deletes its newsletter segment, and a campaign
+    # queued to that segment then fails instead of going out.
+    test "the delete confirm says a campaign queued to its segment won't be sent",
+         %{conn: conn} do
+      tier = tier!(%{name: "Confirmed"})
+      conn = log_in(conn, authed_user(:admin))
+      {:ok, view, _html} = live(conn, ~p"/editor/billing")
+
+      button =
+        view |> element("button[phx-click='delete_tier'][phx-value-id='#{tier.id}']") |> render()
+
+      assert button =~
+               "Delete this tier? Retiring it is usually safer than deleting. " <>
+                 "A newsletter campaign queued to its segment that hasn&#39;t gone out yet won&#39;t be sent."
+    end
+
     # The edit form stayed bound to the deleted tier, so its next save could
     # only fail (#2786). It goes back to adding a tier; another tier's open
     # edit is left alone.

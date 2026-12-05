@@ -1153,6 +1153,11 @@ msgstr "%{name} (%{size})"
 msgid "%{name} (copy)"
 msgstr "%{name} (copie)"
 
+#: lib/kiln_cms_web/live/newsletter_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{name} (deleted segment)"
+msgstr "%{name} (segment supprimé)"
+
 #: lib/kiln_cms_web/components/scope_pickers.ex
 #, elixir-autogen, elixir-format
 msgid "%{name} (not found)"
@@ -8911,8 +8916,8 @@ msgstr[1] "Supprimer cette planification ? Ses réglages de conservation cessent
 
 #: lib/kiln_cms_web/live/newsletter_live.ex
 #, elixir-autogen, elixir-format
-msgid "Delete this segment? Campaigns can no longer target it; its subscribers stay subscribed."
-msgstr "Supprimer ce segment ? Les campagnes ne pourront plus le cibler ; ses abonnés restent abonnés."
+msgid "Delete this segment? Campaigns can no longer target it; its subscribers stay subscribed. A campaign queued to it that hasn't gone out yet won't be sent."
+msgstr "Supprimer ce segment ? Les campagnes ne pourront plus le cibler ; ses abonnés restent abonnés. Une campagne en file d'attente pour lui qui n'est pas encore partie ne sera pas envoyée."
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -8921,8 +8926,8 @@ msgstr "Supprimer cette soumission ?"
 
 #: lib/kiln_cms_web/live/billing_live.ex
 #, elixir-autogen, elixir-format
-msgid "Delete this tier? Retiring it is usually safer than deleting."
-msgstr "Supprimer ce niveau ? Le retirer est généralement plus sûr que le supprimer."
+msgid "Delete this tier? Retiring it is usually safer than deleting. A newsletter campaign queued to its segment that hasn't gone out yet won't be sent."
+msgstr "Supprimer ce niveau ? Le retirer est généralement plus sûr que le supprimer. Une campagne de newsletter en file d'attente pour son segment qui n'est pas encore partie ne sera pas envoyée."
 
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
@@ -11617,6 +11622,11 @@ msgstr "Abonné supprimé."
 #, elixir-autogen, elixir-format
 msgid "Followers"
 msgstr "Abonnés"
+
+#: lib/kiln_cms_web/live/newsletter_live.ex
+#, elixir-autogen, elixir-format
+msgid "Follows its membership tier"
+msgstr "Suit son niveau d'adhésion"
 
 #: lib/kiln_cms_web/components/layouts.ex
 #, elixir-autogen, elixir-format
@@ -16840,6 +16850,11 @@ msgstr "Pas encore enregistré. Le brouillon est créé dès que vous lui donnez
 msgid "Not saved: another admin changed this schedule"
 msgstr "Non enregistré : un autre administrateur a modifié cette planification"
 
+#: lib/kiln_cms_web/live/newsletter_live.ex
+#, elixir-autogen, elixir-format
+msgid "Not sent: its segment was deleted."
+msgstr "Non envoyée : son segment a été supprimé."
+
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
 msgid "Not set"
@@ -20310,6 +20325,11 @@ msgstr "Retirer ce membre du site ?"
 #, elixir-autogen, elixir-format
 msgid "Remove this new block"
 msgstr "Retirer ce nouveau bloc"
+
+#: lib/kiln_cms_web/live/newsletter_live.ex
+#, elixir-autogen, elixir-format
+msgid "Remove this opt-out record? This address could then be added and mailed again. To keep them from being mailed, leave them unsubscribed."
+msgstr "Supprimer cet enregistrement de désinscription ? Cette adresse pourrait alors être ajoutée et recevoir des envois à nouveau. Pour qu'elle ne reçoive plus d'envois, laissez-la désinscrite."
 
 #: lib/kiln_cms_web/live/settings_live.ex
 #: lib/kiln_cms_web/live/two_factor_setup_live.ex
@@ -23905,6 +23925,11 @@ msgstr "Arrêter ce renvoi ? Ce qui a déjà été envoyé reste enregistré. Un
 msgid "Stop using this bucket for new uploads? Files already in it stay there and are still read from it."
 msgstr "Ne plus utiliser ce bucket pour les nouveaux téléversements ? Les fichiers qu’il contient y restent et y sont toujours lus."
 
+#: lib/kiln_cms_web/live/newsletter_live.ex
+#, elixir-autogen, elixir-format
+msgid "Stopped part-way: its segment was deleted."
+msgstr "Arrêtée en cours : son segment a été supprimé."
+
 #: lib/kiln_cms_web/live/site_storage_live.ex
 #, elixir-autogen, elixir-format
 msgid "Store this site's new uploads in this bucket"
@@ -27303,6 +27328,11 @@ msgstr "Ce security.txt expire dans moins de 30 jours."
 #, elixir-autogen, elixir-format
 msgid "This security.txt has expired."
 msgstr "Ce security.txt a expiré."
+
+#: lib/kiln_cms_web/live/newsletter_live.ex
+#, elixir-autogen, elixir-format
+msgid "This segment follows its membership tier and can't be deleted here."
+msgstr "Ce segment suit son niveau d'adhésion et ne peut pas être supprimé ici."
 
 #: lib/kiln_cms_web/live/newsletter_live.ex
 #, elixir-autogen, elixir-format
