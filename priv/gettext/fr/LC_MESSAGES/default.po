@@ -24409,6 +24409,11 @@ msgstr "Tâche"
 msgid "Task assigned"
 msgstr "Tâche attribuée"
 
+#: lib/kiln_cms_web/live/settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Task assignments and the daily task digest are always sent."
+msgstr "Les attributions de tâches et le récapitulatif quotidien des tâches sont toujours envoyés."
+
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Task created on this block."

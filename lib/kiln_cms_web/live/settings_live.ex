@@ -1313,8 +1313,13 @@ defmodule KilnCMSWeb.SettingsLive do
 
             <section id="settings-email-notifications" class="card card-pad max-w-xl scroll-mt-24">
               <h2 class="mb-1 text-lg font-medium">{gettext("Email notifications")}</h2>
-              <p class="mb-4 text-sm text-base-content/60">
+              <p class="mb-4 text-sm text-base-content/70">
                 {gettext("All notifications are on by default. Uncheck any you'd rather not receive.")}
+                <%!-- Task mail has no preference: `KilnCMS.Notifications.Tasks`
+                      and `TaskDigestWorker` skip only an erased account (#3039). --%>
+                <span id="settings-task-mail-note">
+                  {gettext("Task assignments and the daily task digest are always sent.")}
+                </span>
               </p>
 
               <.form

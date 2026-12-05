@@ -1199,6 +1199,7 @@ defmodule KilnCMSWeb.Layouts do
       |> assign(:pinned, nav.pinned)
       |> assign(:configure_groups, nav.configure_groups)
       |> assign(:plugin, nav.plugin)
+      |> assign_essentials_hint()
 
     ~H"""
     <.side_link :for={i <- @author} item={i} active={@active} user={@current_user} org={@current_org} />
@@ -1207,22 +1208,28 @@ defmodule KilnCMSWeb.Layouts do
           thing you came to change. In Essentials, `@pinned` (Your settings, and
           a hidden current page) rides in the same block. --%>
     <div :if={@hub || @pinned != []} class="mt-5" data-nav-pinned>
-      <.side_link :if={@hub} item={@hub} active={@active} user={@current_user} org={@current_org} />
+      <%!-- The hint below is `.side-text`, so the collapsed rail hides it: the
+          hub's rail tooltip carries it instead, and screen readers get it as
+          the link's description either way (#2378). --%>
+      <.side_link
+        :if={@hub}
+        item={@hub}
+        active={@active}
+        user={@current_user}
+        org={@current_org}
+        tip={@essentials_hint && "#{@hub.label}: #{@essentials_hint}"}
+        described_by={@essentials_hint && "nav-essentials-hint"}
+      />
       <%!-- Essentials hides the screens an admin reaches only through Configure
           (Forms, Webhooks, API keys, Trash…). Say so, and say how to get them
           all in the sidebar (#2144). Drawn as `.side-text` so the collapsed
           rail hides it like every other label. --%>
       <p
-        :if={@hub && @hidden_screens != []}
+        :if={@essentials_hint}
         id="nav-essentials-hint"
         class="side-text mt-1 px-3 text-xs leading-5 text-base-content/70"
       >
-        {ngettext(
-          "%{screens} is under Configure. Use Show all tools to list every screen here.",
-          "%{screens} are under Configure. Use Show all tools to list every screen here.",
-          length(@hidden_screens),
-          screens: KilnCMSWeb.ListFormat.to_sentence(@hidden_screens)
-        )}
+        {@essentials_hint}
       </p>
       <.side_link
         :for={i <- @pinned}
@@ -1271,11 +1278,34 @@ defmodule KilnCMSWeb.Layouts do
     """
   end
 
+  # Essentials hides the screens an admin reaches only through Configure
+  # (#2144); this says which, or nil when nothing is hidden or there is no hub.
+  defp assign_essentials_hint(%{hub: hub, hidden_screens: [_ | _] = screens} = assigns)
+       when not is_nil(hub) do
+    hint =
+      ngettext(
+        "%{screens} is under Configure. Use Show all tools to list every screen here.",
+        "%{screens} are under Configure. Use Show all tools to list every screen here.",
+        length(screens),
+        screens: KilnCMSWeb.ListFormat.to_sentence(screens)
+      )
+
+    assign(assigns, :essentials_hint, hint)
+  end
+
+  defp assign_essentials_hint(assigns), do: assign(assigns, :essentials_hint, nil)
+
   attr :item, :map, required: true
   attr :active, :atom, default: nil
   attr :class, :string, default: nil
   attr :user, :map, default: nil, doc: "the viewer — only a badged item needs it"
   attr :org, :any, default: nil
+
+  attr :tip, :string,
+    default: nil,
+    doc: "the rail tooltip, when it should say more than the label"
+
+  attr :described_by, :string, default: nil, doc: "id of text that describes the link"
 
   # An item carrying `badge:` (see `KilnCMSWeb.ConsoleNav`) draws a count
   # beside its label. It is a LiveComponent that counts once per page, not on
@@ -1286,7 +1316,8 @@ defmodule KilnCMSWeb.Layouts do
       navigate={@item.path}
       class={["side-link", @class]}
       aria-current={@item.key && @item.key == @active && "page"}
-      data-side-tip={@item.label}
+      aria-describedby={@described_by}
+      data-side-tip={@tip || @item.label}
     >
       <.icon name={@item.icon} class="side-icon size-5 shrink-0" />
       <span class="side-text truncate">{@item.label}</span>

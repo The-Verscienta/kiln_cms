@@ -409,6 +409,28 @@ defmodule KilnCMSWeb.ConsoleNavTest do
       refute html =~ "API keys"
     end
 
+    test "the hub link carries the hint in its rail tooltip and as its description (#2378)",
+         %{conn: conn} do
+      {:ok, lv, _html} = conn |> log_in(authed_user(:admin)) |> live(~p"/editor")
+
+      hub = lv |> element(~s(aside [data-nav-pinned] a[href="/editor/configure"])) |> render()
+
+      assert hub =~ ~s(aria-describedby="nav-essentials-hint")
+
+      assert hub =~
+               ~s(data-side-tip="Configure: Forms, Webhooks, API keys and Trash are under Configure.)
+    end
+
+    test "with nothing hidden the hub link has only its label as tooltip (#2378)", %{conn: conn} do
+      admin = with_preset(authed_user(:admin), :everything)
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor")
+
+      hub = lv |> element(~s(aside [data-nav-pinned] a[href="/editor/configure"])) |> render()
+
+      assert hub =~ ~s(data-side-tip="Configure")
+      refute hub =~ "aria-describedby"
+    end
+
     test "an editor has no Configure hub, so essentials shows no hint (#2144)", %{conn: conn} do
       {:ok, lv, _html} = conn |> log_in(authed_user(:editor)) |> live(~p"/editor")
 

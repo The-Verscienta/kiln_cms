@@ -212,6 +212,13 @@ carries the reasoning.
   - Hint text on the **Notifications**, **Confirmations** and **Embed** tabs is darker, meeting the console's muted-text contrast floor.
   - Spanish and French carry the new wording. See [Save changes on the settings tabs](../forms.md#save-changes-on-the-settings-tabs). No migration, no API change; rolling the pin back is safe.
 
+<a id="console-hints-rail-and-task-mail"></a>
+
+- **Two console hints reach the people who missed them (#2378, #3039).**
+  - **Collapsed sidebar:** on the Essentials preset, the line under **Configure** that names the screens it hides (*Forms, Webhooks, API keys and Trash are under Configure. Use Show all tools to list every screen here.*) was hidden with the other labels when the sidebar was collapsed to the rail, and the **Configure** tooltip said only *Configure*. The tooltip now reads *Configure: …* followed by that sentence, wrapping instead of running off the screen, and the link carries the sentence as its description for screen readers, expanded or not.
+  - **Task mail:** **Your settings → Email notifications** lists the workflow and comment emails you can turn off, but task mail has no setting. The section now says *Task assignments and the daily task digest are always sent.*
+  - No migration, no API change; rolling the pin back is safe.
+
 ## Security
 
 <a id="crawler-sighting-network-cap"></a>
