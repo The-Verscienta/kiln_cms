@@ -406,6 +406,8 @@ defmodule KilnCMSWeb.PresentationLiveTest do
              )
 
       refute has_element?(lv, "#presentation-gone")
+      # Nor does the gone state's error flash linger beside the restored one.
+      refute render(lv) =~ @gone
       assert has_element?(lv, ~s(button[phx-click="reload"]))
       # Save stays off until the reload: the pane's edit would overwrite what
       # came back.

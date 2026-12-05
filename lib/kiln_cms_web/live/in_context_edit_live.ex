@@ -529,6 +529,8 @@ defmodule KilnCMSWeb.InContextEditLive do
   # stays disabled until "Reload latest" clears both flags.
   defp flag_restored(socket) do
     socket
+    # The gone state's "moved to the trash" error would sit beside this info.
+    |> clear_flash(:error)
     |> assign(:gone, false)
     |> assign(:conflict, true)
     |> assign(:restored, true)

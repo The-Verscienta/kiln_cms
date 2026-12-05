@@ -48,7 +48,7 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   """
 
   import Phoenix.Component, only: [assign: 3]
-  import Phoenix.LiveView, only: [attach_hook: 4, push_event: 3, put_flash: 3]
+  import Phoenix.LiveView, only: [attach_hook: 4, clear_flash: 2, push_event: 3, put_flash: 3]
   import KilnCMSWeb.ContentEditor.Preview, only: [broadcast_preview: 1, refresh_preview: 1]
 
   import KilnCMSWeb.ContentEditor.Shared,
@@ -517,6 +517,8 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   # clears both flags). Their unsaved text stays to copy until then.
   def flag_restored(socket) do
     socket
+    # The gone state's "moved to the trash" error would sit beside this info.
+    |> clear_flash(:error)
     |> assign(:gone, false)
     |> assign(:conflict, true)
     |> assign(:restored, true)

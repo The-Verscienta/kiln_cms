@@ -1068,10 +1068,10 @@ defmodule KilnCMSWeb.ContentEditorLive do
         tenant: record.org_id
       )
     )
-    # Only OFFERS the Trash section's Restore from Trash link (#2336). The
-    # restore policy, not the destroy one behind `@may_trash?`: an editor may
-    # trash but only an admin restores. Not `@can_restore?`, which is version
-    # restore.
+    # Only OFFERS the Trash section's Restore from Trash link (#2336). Asks the
+    # restore policy, not the destroy one behind `@may_trash?`: today both are
+    # admin-only, but they are separate policies and the link is a way to
+    # restore. Not `@can_restore?`, which is version restore.
     |> assign(
       :may_open_trash?,
       ContentTypes.can_restore?(socket.assigns.kind, record, socket.assigns.actor,

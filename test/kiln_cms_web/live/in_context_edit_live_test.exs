@@ -873,6 +873,8 @@ defmodule KilnCMSWeb.InContextEditLiveTest do
              )
 
       refute has_element?(lv, "#in-context-conflict", @gone)
+      # Nor does the gone state's error flash linger beside the restored one.
+      refute render(lv) =~ @gone
       assert has_element?(lv, "#in-context-conflict button", "Reload latest")
       assert has_element?(lv, ~s(#in-context-edit-bar button[phx-click="save"][disabled]))
 

@@ -479,6 +479,8 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
       render(lv)
 
       assert has_element?(lv, "#edit-conflict #edit-conflict-restored", @restored)
+      # Nor does the gone state's error flash linger beside the restored one.
+      refute render(lv) =~ @gone
       refute has_element?(lv, "#edit-conflict", @gone)
       refute has_element?(lv, "#edit-conflict", "Someone else saved changes")
       refute has_element?(lv, "#edit-conflict a", "Back to content")
@@ -508,6 +510,11 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
       lv = open(conn, admin, page)
 
       trash!(page, admin)
+      # Let the editor take the trash before the restore: a restore that
+      # commits first makes its re-read find the row, and it never goes gone.
+      render(lv)
+      assert_gone_banner(lv)
+
       CMS.restore_page!(in_trash(page), actor: admin)
       render(lv)
       assert has_element?(lv, "#edit-conflict-restored")
