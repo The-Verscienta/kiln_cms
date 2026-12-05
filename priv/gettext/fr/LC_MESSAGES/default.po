@@ -971,6 +971,11 @@ msgstr "%{field} est privé ; un champ public ne peut pas le copier"
 msgid "%{field} itself copies another field"
 msgstr "%{field} copie déjà un autre champ"
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{field} no longer has the option %{option}, so this test can't match it. Choose another value or remove the test."
+msgstr "%{field} n’a plus l’option %{option} : ce test ne peut donc plus correspondre. Choisissez une autre valeur ou retirez le test."
+
 #: lib/kiln_cms_web/components/content_editor/reverse_field.ex
 #, elixir-autogen, elixir-format
 msgid "%{field} pages"
@@ -1303,6 +1308,11 @@ msgstr "%{n} inchangées"
 #, elixir-autogen, elixir-format
 msgid "%{n} unit(s) matched nothing: %{ids}"
 msgstr "%{n} unité(s) sans correspondance : %{ids}"
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{option} (removed)"
+msgstr "%{option} (supprimée)"
 
 #: lib/kiln_cms_web/components/advisory_components.ex
 #, elixir-autogen, elixir-format
@@ -4393,6 +4403,11 @@ msgstr "N'importe quelle valeur"
 msgid "Anyone"
 msgstr "N’importe qui"
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Anyone can read these values in the page's source, so never test for a secret."
+msgstr "N’importe qui peut lire ces valeurs dans le code source de la page : ne testez jamais un secret."
+
 #: lib/kiln_cms/security/posture/checks/exposed_endpoints.ex
 #, elixir-autogen, elixir-format
 msgid "Anyone who can reach the metrics port can read it."
@@ -6836,8 +6851,13 @@ msgstr "Condition %{n}"
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
-msgid "Condition names a removed field"
-msgstr "La condition cite un champ supprimé"
+msgid "Condition can't apply: the field is always shown"
+msgstr "La condition ne peut pas s’appliquer : le champ est toujours affiché"
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Condition tests an option that's gone"
+msgstr "La condition teste une option qui n’existe plus"
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -25306,6 +25326,11 @@ msgstr "Le vocabulaire d'affirmations auquel se réfère le panneau de l'éditeu
 #, elixir-autogen, elixir-format
 msgid "The command reports new migrations and any required upgrade steps before it changes the pin. It does not deploy."
 msgstr "La commande signale les nouvelles migrations et les étapes de mise à niveau requises avant de modifier la référence. Elle ne déploie pas."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "The conditions of %{fields} test %{options}, which this field no longer offers."
+msgstr "Les conditions de %{fields} testent %{options}, que ce champ ne propose plus."
 
 #: lib/kiln_cms_web/live/billing_live.ex
 #, elixir-autogen, elixir-format

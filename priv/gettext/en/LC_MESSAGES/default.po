@@ -971,6 +971,11 @@ msgstr ""
 msgid "%{field} itself copies another field"
 msgstr ""
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{field} no longer has the option %{option}, so this test can't match it. Choose another value or remove the test."
+msgstr ""
+
 #: lib/kiln_cms_web/components/content_editor/reverse_field.ex
 #, elixir-autogen, elixir-format
 msgid "%{field} pages"
@@ -1302,6 +1307,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/translations_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{n} unit(s) matched nothing: %{ids}"
+msgstr ""
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{option} (removed)"
 msgstr ""
 
 #: lib/kiln_cms_web/components/advisory_components.ex
@@ -4393,6 +4403,11 @@ msgstr ""
 msgid "Anyone"
 msgstr ""
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Anyone can read these values in the page's source, so never test for a secret."
+msgstr ""
+
 #: lib/kiln_cms/security/posture/checks/exposed_endpoints.ex
 #, elixir-autogen, elixir-format
 msgid "Anyone who can reach the metrics port can read it."
@@ -6836,7 +6851,12 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
-msgid "Condition names a removed field"
+msgid "Condition can't apply: the field is always shown"
+msgstr ""
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Condition tests an option that's gone"
 msgstr ""
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
@@ -25305,6 +25325,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
 msgid "The command reports new migrations and any required upgrade steps before it changes the pin. It does not deploy."
+msgstr ""
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "The conditions of %{fields} test %{options}, which this field no longer offers."
 msgstr ""
 
 #: lib/kiln_cms_web/live/billing_live.ex

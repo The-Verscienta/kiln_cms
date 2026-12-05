@@ -872,6 +872,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
         |> assign(:field_errors, drop_keys(socket.assigns.field_errors, cleared))
         |> note_saved(field, updated, keys)
         |> reload_fields()
+        |> note_missing_options(field, updated, keys)
         |> then(&if("field_type" in keys, do: assign_condition(&1, field.id), else: &1))
 
       {:error, error} ->
@@ -988,6 +989,40 @@ defmodule KilnCMSWeb.FormBuilderLive do
         nil
     end
   end
+
+  # Options that changed so that later fields' conditions test values this
+  # field no longer offers (#3484). The save is never refused for it: the
+  # options save as they are typed, and retyping one is a remove and an add.
+  # Each options save that changed them says it afresh (`note_saved/4` has
+  # just cleared the notices), so retyping the option back takes it away.
+  defp note_missing_options(socket, field, updated, keys) do
+    if "options" in keys and updated.options != field.options,
+      do: add_notice(socket, missing_options_notice(socket.assigns.fields, updated)),
+      else: socket
+  end
+
+  defp missing_options_notice(fields, updated) do
+    missing =
+      for dependent <- Logic.sort(fields),
+          {target, value} <-
+            Logic.missing_options(dependent, condition_targets(dependent, fields)),
+          target.id == updated.id,
+          do: {dependent.label, to_string(value)}
+
+    if missing != [] do
+      gettext("The conditions of %{fields} test %{options}, which this field no longer offers.",
+        fields: missing |> Enum.map(&elem(&1, 0)) |> quoted_list(),
+        options: missing |> Enum.map(&elem(&1, 1)) |> quoted_list()
+      )
+    end
+  end
+
+  defp add_notice(socket, nil), do: socket
+
+  defp add_notice(socket, notice),
+    do: assign(socket, :field_notices, socket.assigns.field_notices ++ [notice])
+
+  defp quoted_list(items), do: items |> Enum.uniq() |> Enum.map_join(", ", &"“#{&1}”")
 
   # Whether or not the form has entries: told by the template itself changing.
   defp autoresponder_notice(before, form, old_name, new_name) do
@@ -1123,9 +1158,11 @@ defmodule KilnCMSWeb.FormBuilderLive do
     """
   end
 
-  # A conditional field's canvas card says so (#2262), and a rule that can't
-  # apply (it names a field that is gone, or one now after it) is flagged:
-  # the public form shows that field always.
+  # A conditional field's canvas card says so (#2262). A rule that can't
+  # apply (it names a field that is gone or now after it, or its action is
+  # one this release doesn't know) is flagged: the public form shows that
+  # field always. So is one that tests an option its field no longer offers
+  # (#3484): that test is now always false (`neq`: always true).
   attr :field, :map, required: true
   attr :fields, :list, required: true
 
@@ -1133,16 +1170,18 @@ defmodule KilnCMSWeb.FormBuilderLive do
     stored = Logic.stored(assigns.field)
     targets = condition_targets(assigns.field, assigns.fields)
     earlier = MapSet.new(targets, & &1.name)
+    applies? = stored != nil and Logic.effective(assigns.field, earlier) != nil
 
     assigns =
       assign(assigns,
         stored: stored,
-        applies?: stored != nil and Logic.effective(assigns.field, earlier) != nil
+        applies?: applies?,
+        gone?: applies? and Logic.missing_options(assigns.field, targets) != []
       )
 
     ~H"""
     <p
-      :if={@applies?}
+      :if={@applies? and !@gone?}
       id={"canvas-field-condition-#{@field.id}"}
       class="mt-1 flex items-center gap-1 text-xs font-medium text-base-content/70"
     >
@@ -1155,7 +1194,15 @@ defmodule KilnCMSWeb.FormBuilderLive do
       class="mt-1 flex items-center gap-1 text-xs font-medium text-warning-ink"
     >
       <.icon name="hero-exclamation-triangle" class="size-3.5 shrink-0" />
-      {gettext("Condition names a removed field")}
+      {gettext("Condition can't apply: the field is always shown")}
+    </p>
+    <p
+      :if={@gone?}
+      id={"canvas-field-condition-#{@field.id}"}
+      class="mt-1 flex items-center gap-1 text-xs font-medium text-warning-ink"
+    >
+      <.icon name="hero-exclamation-triangle" class="size-3.5 shrink-0" />
+      {gettext("Condition tests an option that's gone")}
     </p>
     """
   end
@@ -1173,7 +1220,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
     assigns =
       assign(assigns,
         dangling?: FormConditionsBuilder.dangling?(assigns.field, assigns.targets),
-        present?: FormConditionsBuilder.present?(assigns.state)
+        present?: FormConditionsBuilder.present?(assigns.state),
+        missing: Logic.missing_options(assigns.field, assigns.targets)
       )
 
     ~H"""
@@ -1198,6 +1246,24 @@ defmodule KilnCMSWeb.FormBuilderLive do
         <.icon name="hero-plus" class="size-4" />
         {gettext("Add a condition")}
       </button>
+
+      <p :if={@targets != []} id="fs-condition-public-hint" class="text-xs text-base-content/70">
+        {gettext("Anyone can read these values in the page's source, so never test for a secret.")}
+      </p>
+
+      <div :if={@missing != []} id="fs-condition-options-note" class="space-y-1">
+        <p
+          :for={{target, value} <- @missing}
+          class="flex items-start gap-1 text-xs text-warning-ink"
+        >
+          <.icon name="hero-exclamation-triangle" class="mt-px size-4 shrink-0" />
+          {gettext(
+            "%{field} no longer has the option %{option}, so this test can't match it. Choose another value or remove the test.",
+            field: "“#{target.label}”",
+            option: "“#{value}”"
+          )}
+        </p>
+      </div>
 
       <div :if={@state.nested? or @dangling?} id="fs-condition-note" class="space-y-2">
         <p class="flex items-start gap-1 text-xs text-warning-ink">
@@ -1326,12 +1392,21 @@ defmodule KilnCMSWeb.FormBuilderLive do
   end
 
   # A condition row's value: the target's options for a choice field,
-  # Checked/Unchecked for a checkbox, else free text.
+  # Checked/Unchecked for a checkbox, else free text. A stored value the
+  # choice field no longer offers (#3484) stays selected, marked removed, so
+  # the next change to the rule doesn't quietly swap in the first option.
   attr :index, :integer, required: true
   attr :row, :map, required: true
   attr :target, :map, default: nil
 
   defp condition_value(assigns) do
+    assigns =
+      assign(assigns,
+        removed?:
+          assigns.target != nil and assigns.row["value"] not in [nil, ""] and
+            assigns.row["value"] not in (assigns.target.options || [])
+      )
+
     ~H"""
     <label for={"fs-condition-value-#{@index}"} class="sr-only">{gettext("Value")}</label>
     <%= cond do %>
@@ -1351,6 +1426,9 @@ defmodule KilnCMSWeb.FormBuilderLive do
           name={"condition[rows][#{@index}][value]"}
           class="field-select w-full"
         >
+          <option :if={@removed?} value={@row["value"]} selected>
+            {gettext("%{option} (removed)", option: @row["value"])}
+          </option>
           <option :for={opt <- @target.options} value={opt} selected={opt == @row["value"]}>
             {opt}
           </option>
