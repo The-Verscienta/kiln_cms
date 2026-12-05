@@ -89,7 +89,7 @@ else.
   ([#3580](https://github.com/The-Verscienta/kiln_cms/pull/3580) · [long form](docs/changelog/unreleased.md#editors-learn-of-trash-at-once))
 - **An open inline reference card now learns at once when its record is trashed, deleted permanently or restored elsewhere, instead of on its next save; a restored editor's disabled Save now says "Reload to keep editing; saving is paused after a restore."**
   No migration, config or API change.
-  ([long form](docs/changelog/unreleased.md#inline-card-lifecycle))
+  ([#3592](https://github.com/The-Verscienta/kiln_cms/pull/3592) · [long form](docs/changelog/unreleased.md#inline-card-lifecycle))
 - **Newsletter: the subscriber list now shows the newest 50 with a Load more button, instead of a fixed newest 100, and a Search subscribers by email box finds any part of an address, ignoring case, across the whole list.**
   Admin-only, through a new `:admin_list` read (`Newsletter.search_subscribers/2`); no migration, config or API change.
   ([#3585](https://github.com/The-Verscienta/kiln_cms/pull/3585) · [long form](docs/changelog/unreleased.md#newsletter-subscriber-search))
