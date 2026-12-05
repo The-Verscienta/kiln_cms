@@ -8,6 +8,14 @@ defmodule KilnCMS.Newsletter.NewsletterSend do
   the fan-out worker sets `:sending` (stamping `total_recipients`) and, once
   every per-recipient job is enqueued, `:sent` (i.e. fully dispatched — actual
   delivery outcomes accrue in `sent_count`/`failed_count` as the mail jobs run).
+
+  A campaign that targets a segment records the segment's name at create
+  (`segment_name`), so the campaign still knows it was aimed at a segment if
+  that segment is later deleted and the foreign key is nilified (#3586). The
+  fan-out reads `segment_id: nil` with a `segment_name` as "its segment is
+  gone" and fails the campaign (`:mark_segment_gone`) rather than resolving
+  `nil` as every confirmed subscriber.
+
   Created under the sender's own authorization — an admin of the document's
   org, or the automation system actor (#1655); the fan-out bookkeeping is
   written by the send pipeline as the system. Admin-only to read.
@@ -44,10 +52,16 @@ defmodule KilnCMS.Newsletter.NewsletterSend do
         :content_id,
         :subject,
         :segment_id,
+        :segment_name,
         :sent_by_id,
         :automation_rule_id,
         :content_published_at
       ]
+
+      # The name is the marker that this campaign targeted a segment (#3586):
+      # once the segment is deleted its id is nilified, and without the name
+      # the fan-out could not tell the campaign from one sent to everyone.
+      validate present(:segment_name), where: present(:segment_id)
     end
 
     # Fan-out started: record how many recipients resolved.
@@ -65,6 +79,31 @@ defmodule KilnCMS.Newsletter.NewsletterSend do
 
     update :mark_failed do
       accept []
+      change set_attribute(:status, :failed)
+    end
+
+    # The fan-out found the campaign's segment deleted (#3586): fail it rather
+    # than resolve `nil` as every confirmed subscriber. A compare-and-swap on
+    # the from-states (ADR 0074), so it never rewrites a campaign that went out
+    # or was already failed. A `:sending` campaign was retried after part of
+    # its fan-out had already been queued, so it records that some of its
+    # segment may have been mailed.
+    update :mark_segment_gone do
+      accept []
+      require_atomic? true
+      change filter(expr(status in [:pending, :sending]))
+
+      change atomic_update(
+               :failure_reason,
+               expr(
+                 if status == :sending do
+                   "segment_deleted_partway"
+                 else
+                   "segment_deleted"
+                 end
+               )
+             )
+
       change set_attribute(:status, :failed)
     end
 
@@ -96,16 +135,18 @@ defmodule KilnCMS.Newsletter.NewsletterSend do
       # `KilnCMS.Newsletter.system/0` (`:newsletter`, #1659): it re-reads the
       # campaign it was enqueued for and keeps its bookkeeping (`mark_sending`,
       # `mark_sent`, and the per-recipient `record_sent` / `record_failed`
-      # counters). Each subsystem gets only its own actions (#1747): the
-      # automation cannot read or rewrite the ledger, and the send pipeline
-      # cannot open a campaign. Neither may `destroy` a campaign (the record of
-      # what went out, and the automation dedupe key) nor `mark_failed` one;
-      # those stay admin acts.
+      # counters), and fails a campaign whose segment was deleted before it
+      # went out (`mark_segment_gone`, #3586). Each subsystem gets only its own
+      # actions (#1747): the automation cannot read or rewrite the ledger, and
+      # the send pipeline cannot open a campaign. Neither may `destroy` a campaign (the record of
+      # what went out, and the automation dedupe key) nor `mark_failed` one
+      # for any other reason; those stay admin acts.
       forbid_unless action([
                       :create,
                       :read,
                       :mark_sending,
                       :mark_sent,
+                      :mark_segment_gone,
                       :record_sent,
                       :record_failed
                     ])
@@ -114,7 +155,14 @@ defmodule KilnCMS.Newsletter.NewsletterSend do
 
       authorize_if {KilnCMS.Checks.SystemActor,
                     subsystem: :newsletter,
-                    action: [:read, :mark_sending, :mark_sent, :record_sent, :record_failed]}
+                    action: [
+                      :read,
+                      :mark_sending,
+                      :mark_sent,
+                      :mark_segment_gone,
+                      :record_sent,
+                      :record_failed
+                    ]}
     end
   end
 
@@ -166,6 +214,22 @@ defmodule KilnCMS.Newsletter.NewsletterSend do
     attribute :sent_by_id, :uuid, public?: true
 
     attribute :sent_at, :utc_datetime_usec, public?: true
+
+    # The targeted segment's name, stamped at create by `send_as_newsletter/2`
+    # (#3586). Outlives the segment, so the history can still name it and the
+    # fan-out can tell "segment deleted" from "every subscriber". Nil for a
+    # campaign to everyone, and for campaigns created before this column.
+    attribute :segment_name, :string,
+      public?: true,
+      constraints: [max_length: KilnCMS.Limits.line()]
+
+    # Why a `:failed` campaign failed, as a stable code the console renders:
+    # `"segment_deleted"` (nobody was mailed) or `"segment_deleted_partway"`
+    # (a retried fan-out had already queued part of the segment). Nil
+    # otherwise.
+    attribute :failure_reason, :string,
+      public?: true,
+      constraints: [max_length: KilnCMS.Limits.identifier()]
 
     # Automation provenance + double-send guard (#376): when a campaign is
     # fired by an automation rule, it records the rule and the exact publish

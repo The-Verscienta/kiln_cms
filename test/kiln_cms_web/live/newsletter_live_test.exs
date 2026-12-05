@@ -96,6 +96,25 @@ defmodule KilnCMSWeb.NewsletterLiveTest do
     |> Newsletter.confirm_subscriber!(actor: ctx.actor, tenant: ctx.org)
   end
 
+  # A membership tier and the segment billing maintains for it.
+  defp tier_segment!(ctx) do
+    n = System.unique_integer([:positive])
+
+    tier =
+      KilnCMS.Billing.create_tier!(
+        %{
+          name: "Supporters #{n}",
+          slug: "supporters-#{n}",
+          audience: hd(KilnCMS.CMS.Audiences.gated()),
+          provider_price_id: "price_#{n}"
+        },
+        actor: ctx.actor,
+        tenant: ctx.org
+      )
+
+    Enum.find(segments(ctx), &(&1.tier_id == tier.id))
+  end
+
   describe "segments" do
     test "a submitted segment is created and listed", %{conn: conn} = ctx do
       {:ok, view, _html} = live(conn, ~p"/editor/newsletter")
@@ -148,7 +167,8 @@ defmodule KilnCMSWeb.NewsletterLiveTest do
 
     # #3577: the confirm says what deleting means, from what the code does —
     # memberships go with the segment (on_delete: :delete), subscribers stay,
-    # and a campaign can no longer pick it.
+    # and a campaign can no longer pick it. #3586: a campaign already queued to
+    # it fails instead of going out.
     test "the delete confirm names the consequence", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/editor/newsletter")
       view |> form("#segment-form", segment: %{name: "Weekly", slug: "weekly"}) |> render_submit()
@@ -156,7 +176,34 @@ defmodule KilnCMSWeb.NewsletterLiveTest do
       button = view |> element("button[aria-label='Delete segment Weekly']") |> render()
 
       assert button =~
-               "Delete this segment? Campaigns can no longer target it; its subscribers stay subscribed."
+               "Delete this segment? Campaigns can no longer target it; its subscribers stay subscribed. " <>
+                 "A campaign queued to it that hasn&#39;t gone out yet won&#39;t be sent."
+    end
+
+    # #3587: a tier-backed segment can't be deleted by hand, so it is not
+    # offered a delete button, and says why.
+    test "a tier-managed segment has no delete button, and says it follows its tier",
+         %{conn: conn} = ctx do
+      segment = tier_segment!(ctx)
+      {:ok, view, html} = live(conn, ~p"/editor/newsletter")
+
+      assert html =~ segment.name
+      refute has_element?(view, "button[aria-label='Delete segment #{segment.name}']")
+
+      note = view |> element("#segment-#{segment.id}-managed") |> render()
+      assert note =~ "Follows its membership tier"
+      assert note =~ "This segment follows its membership tier and can&#39;t be deleted here."
+    end
+
+    test "a stale page that still sends the delete is refused with the reason",
+         %{conn: conn} = ctx do
+      segment = tier_segment!(ctx)
+      {:ok, view, _html} = live(conn, ~p"/editor/newsletter")
+
+      html = render_click(view, "delete_segment", %{"id" => segment.id})
+
+      assert html =~ "This segment follows its membership tier and can&#39;t be deleted here."
+      assert Enum.any?(segments(ctx), &(&1.id == segment.id))
     end
 
     test "deleting a segment that is already gone says so, and does not crash", %{conn: conn} do
@@ -237,6 +284,25 @@ defmodule KilnCMSWeb.NewsletterLiveTest do
 
       assert render_click(button) =~ "Subscriber removed."
       refute Enum.any?(subscribers(ctx), &(&1.id == subscriber.id))
+    end
+
+    # #3587: removing an unsubscribed row removes the opt-out itself, so its
+    # confirm says the address could be mailed again.
+    test "an unsubscribed row's confirm says removing it lifts the opt-out",
+         %{conn: conn} = ctx do
+      ctx
+      |> subscriber!("opted-out@example.com")
+      |> Newsletter.unsubscribe_subscriber!(actor: ctx.actor, tenant: ctx.org)
+
+      {:ok, view, _html} = live(conn, ~p"/editor/newsletter")
+
+      button = view |> element("button[aria-label='Remove subscriber opted-out@example.com']")
+
+      assert render(button) =~
+               "Remove this opt-out record? This address could then be added and mailed again. " <>
+                 "To keep them from being mailed, leave them unsubscribed."
+
+      refute render(button) =~ "Remove this subscriber?"
     end
 
     test "an id that is not a subscriber here is refused, not obeyed", %{conn: conn} = ctx do
@@ -397,7 +463,7 @@ defmodule KilnCMSWeb.NewsletterLiveTest do
       refute html =~ "No campaigns yet."
 
       assert [%{content_id: content_id}] =
-               Ash.read!(KilnCMS.Newsletter.NewsletterSend, actor: ctx.actor, tenant: ctx.org)
+               Newsletter.list_sends!(actor: ctx.actor, tenant: ctx.org)
 
       assert content_id == post.id
     end
@@ -438,7 +504,7 @@ defmodule KilnCMSWeb.NewsletterLiveTest do
       # taken at their word. Pinned because the opposite is the natural guess,
       # and the difference is two copies in every subscriber's inbox.
       assert [_first, _second] =
-               Ash.read!(KilnCMS.Newsletter.NewsletterSend, actor: ctx.actor, tenant: ctx.org)
+               Newsletter.list_sends!(actor: ctx.actor, tenant: ctx.org)
     end
 
     # #1775: an audience with nobody confirmed in it cannot be sent to.
@@ -458,7 +524,7 @@ defmodule KilnCMSWeb.NewsletterLiveTest do
         |> render_submit()
 
       assert html =~ "the audience has no confirmed subscribers"
-      assert Ash.read!(KilnCMS.Newsletter.NewsletterSend, actor: ctx.actor, tenant: ctx.org) == []
+      assert Newsletter.list_sends!(actor: ctx.actor, tenant: ctx.org) == []
 
       # Confirming someone from the list enables it.
       view
@@ -507,7 +573,133 @@ defmodule KilnCMSWeb.NewsletterLiveTest do
         })
 
       assert html =~ "Choose a published post to send."
-      assert Ash.read!(KilnCMS.Newsletter.NewsletterSend, actor: ctx.actor, tenant: ctx.org) == []
+      assert Newsletter.list_sends!(actor: ctx.actor, tenant: ctx.org) == []
+    end
+  end
+
+  # #3586/#3587: the history names who a campaign was for even after its
+  # segment is gone, and says why a campaign whose segment was deleted failed.
+  describe "campaign history" do
+    defp segment_with_member!(ctx, name) do
+      n = System.unique_integer([:positive])
+
+      segment =
+        Newsletter.create_segment!(%{name: name, slug: "nl-hist-#{n}"},
+          actor: ctx.actor,
+          tenant: ctx.org
+        )
+
+      member = confirmed!(ctx)
+
+      Newsletter.add_to_segment!(%{segment_id: segment.id, subscriber_id: member.id},
+        actor: ctx.actor,
+        tenant: ctx.org
+      )
+
+      segment
+    end
+
+    defp queue!(ctx, post, segment) do
+      {:ok, send} =
+        Newsletter.send_as_newsletter(post, segment_id: segment && segment.id, actor: ctx.actor)
+
+      send
+    end
+
+    defp fan_out(send),
+      do:
+        Oban.Testing.perform_job(
+          Newsletter.SendWorker,
+          %{"newsletter_send_id" => send.id, "org_id" => send.org_id},
+          repo: KilnCMS.Repo
+        )
+
+    defp row(view, send), do: view |> element("#newsletter-send-#{send.id}") |> render()
+
+    test "a campaign names its live segment, a deleted one, or All", %{conn: conn} = ctx do
+      post = fired_post(ctx)
+      live_segment = segment_with_member!(ctx, "Live readers")
+      gone_segment = segment_with_member!(ctx, "Old readers")
+
+      to_live = queue!(ctx, post, live_segment)
+      to_gone = queue!(ctx, post, gone_segment)
+      to_all = queue!(ctx, post, nil)
+
+      :ok = Newsletter.destroy_segment(gone_segment, actor: ctx.actor, tenant: ctx.org)
+
+      {:ok, view, _html} = live(conn, ~p"/editor/newsletter")
+
+      assert row(view, to_live) =~ "Live readers"
+      refute row(view, to_live) =~ "deleted segment"
+      assert row(view, to_gone) =~ "Old readers (deleted segment)"
+      assert row(view, to_all) =~ "All"
+      refute row(view, to_all) =~ "deleted segment"
+    end
+
+    test "a campaign failed by its deleted segment says it was not sent", %{conn: conn} = ctx do
+      post = fired_post(ctx)
+      segment = segment_with_member!(ctx, "Gone before fan-out")
+      send = queue!(ctx, post, segment)
+
+      :ok = Newsletter.destroy_segment(segment, actor: ctx.actor, tenant: ctx.org)
+      assert {:cancel, _} = fan_out(send)
+
+      {:ok, view, _html} = live(conn, ~p"/editor/newsletter")
+
+      assert has_element?(
+               view,
+               "#newsletter-send-#{send.id}-failure",
+               "Not sent: its segment was deleted."
+             )
+    end
+
+    test "deleting a segment on the page relabels its campaigns without a remount",
+         %{conn: conn} = ctx do
+      post = fired_post(ctx)
+      segment = segment_with_member!(ctx, "Relabeled")
+      send = queue!(ctx, post, segment)
+
+      {:ok, view, _html} = live(conn, ~p"/editor/newsletter")
+      refute row(view, send) =~ "deleted segment"
+
+      view |> element("button[aria-label='Delete segment Relabeled']") |> render_click()
+
+      assert row(view, send) =~ "Relabeled (deleted segment)"
+    end
+
+    test "a campaign stopped part-way by its deleted segment says so", %{conn: conn} = ctx do
+      post = fired_post(ctx)
+      segment = segment_with_member!(ctx, "Gone mid fan-out")
+      send = queue!(ctx, post, segment)
+
+      # A fan-out that crashed after `mark_sending`, retried after the delete.
+      {:ok, _} =
+        Newsletter.mark_sending(send, %{total_recipients: 1},
+          actor: Newsletter.system(),
+          tenant: send.org_id
+        )
+
+      :ok = Newsletter.destroy_segment(segment, actor: ctx.actor, tenant: ctx.org)
+      assert {:cancel, _} = fan_out(send)
+
+      {:ok, view, _html} = live(conn, ~p"/editor/newsletter")
+
+      assert has_element?(
+               view,
+               "#newsletter-send-#{send.id}-failure",
+               "Stopped part-way: its segment was deleted."
+             )
+    end
+
+    test "a sent campaign shows no failure line", %{conn: conn} = ctx do
+      post = fired_post(ctx)
+      segment = segment_with_member!(ctx, "Still here")
+      send = queue!(ctx, post, segment)
+      assert :ok = fan_out(send)
+
+      {:ok, view, _html} = live(conn, ~p"/editor/newsletter")
+
+      refute has_element?(view, "#newsletter-send-#{send.id}-failure")
     end
   end
 
