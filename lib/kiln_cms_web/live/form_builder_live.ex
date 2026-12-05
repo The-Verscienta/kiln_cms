@@ -173,7 +173,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
           {:noreply, socket |> reload_fields() |> select_field(field.id)}
 
         {:error, error} ->
-          {:noreply, put_flash(socket, :error, error_message(error))}
+          {:noreply, put_flash(socket, :error, field_error_message(error))}
       end
     else
       {:noreply, socket}
@@ -251,7 +251,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
          # A refusal (the autoresponder still names the field, #2343) must
          # say why the field is still there.
          {:error, error} <- CMS.destroy_form_field(field, actor_opts(socket)) do
-      {:noreply, put_flash(socket, :error, error_message(error))}
+      {:noreply, put_flash(socket, :error, field_error_message(error))}
     else
       _deleted_or_unknown ->
         socket = reload_fields(socket)
@@ -292,7 +292,13 @@ defmodule KilnCMSWeb.FormBuilderLive do
          socket
          |> keep_embed_draft(params)
          |> keep_confirmations_draft(params, redirect_error)
-         |> put_flash(:error, redirect_error || error_message(error))}
+         |> put_flash(
+           :error,
+           redirect_error ||
+             ash_error_message(error,
+               forbidden: gettext("You don't have permission to change this form.")
+             )
+         )}
     end
   end
 
@@ -593,7 +599,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
          |> select_field(copy.id)}
 
       {:error, error} ->
-        {:noreply, put_flash(socket, :error, error_message(error))}
+        {:noreply, put_flash(socket, :error, field_error_message(error))}
     end
   end
 
@@ -636,7 +642,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
           |> assign(:field_errors, Map.merge(socket.assigns.field_errors, slotted))
 
         if slotted == %{} or unslotted != %{},
-          do: put_flash(socket, :error, error_message(error)),
+          do: put_flash(socket, :error, field_error_message(error)),
           else: socket
     end
   end
@@ -697,10 +703,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
       gettext(
         "Couldn't save the new order, so nothing was moved. Fix the field “%{name}” and try again: %{reason}",
         name: field.name,
-        reason:
-          ash_error_message(error,
-            forbidden: gettext("You don't have permission to edit form fields.")
-          )
+        reason: field_error_message(error)
       )
     )
   end
@@ -886,7 +889,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
         # An error no input shows (a policy refusal, or an attribute without
         # an error slot such as width) must not vanish: say it in the flash.
         if slotted == %{} or unslotted != %{},
-          do: put_flash(socket, :error, error_message(error)),
+          do: put_flash(socket, :error, field_error_message(error)),
           else: socket
     end
   end
@@ -1070,23 +1073,13 @@ defmodule KilnCMSWeb.FormBuilderLive do
     {current, orphaned}
   end
 
-  defp error_message(%{errors: errors}) when is_list(errors) and errors != [] do
-    errors
-    |> Enum.map_join("; ", fn
-      # Splode interpolates an error's `vars` into its `%{…}` placeholders only
-      # inside `Exception.message/1` — reading `.message` off the struct hands
-      # the admin the raw template. That is how a refused CSP origin arrived as
-      # a literal "%{value} is not an allowed CSP source", telling them a list
-      # was wrong without telling them which entry (#648). `Exception.message/1`
-      # names the field itself, so the prefix below is not repeated here.
-      %{__exception__: true} = error -> Exception.message(error)
-      %{field: field, message: message} when not is_nil(field) -> "#{field} #{message}"
-      %{message: message} when is_binary(message) -> message
-      other -> inspect(other)
-    end)
+  # A field write the builder refuses: the shared formatter (#3275) with the
+  # builder's own sentence for a policy refusal.
+  defp field_error_message(error) do
+    ash_error_message(error,
+      forbidden: gettext("You don't have permission to edit form fields.")
+    )
   end
-
-  defp error_message(_error), do: gettext("Something went wrong.")
 
   defp autoresponder_token_hint(form, fields) do
     Autoresponder.definitions(fields, form.name || "", false)
@@ -1574,6 +1567,15 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   <.condition_badge field={field} fields={@fields} />
                 </div>
               </div>
+
+              <%!-- Nothing else says a drop is a save (#3275). --%>
+              <p
+                :if={length(@fields) > 1}
+                id="canvas-drag-hint"
+                class="mt-2 text-xs text-base-content/60"
+              >
+                {gettext("Drag a field by its arrows to reorder; the order saves as you drop.")}
+              </p>
 
               <div :if={@fields != []} class="mt-4">
                 <button
@@ -2459,6 +2461,22 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 <.icon name="hero-arrow-down-tray" class="size-3.5" />{gettext("Export CSV")}
               </a>
             </div>
+
+            <%!-- The mail jobs re-read the entry when they run and skip a spam or
+                 deleted one (#2992); "Mark as reviewed" cancels nothing (#3027). --%>
+            <p
+              :if={@submissions != [] and (@form.notify_email || @form.autoresponder_enabled)}
+              id="entries-mail-hint"
+              role="note"
+              class="flex items-start gap-1.5 text-xs text-base-content/60"
+            >
+              <.icon name="hero-envelope" class="mt-px size-3.5 shrink-0" />
+              <span>
+                {gettext(
+                  "Marking an entry spam, or deleting it, before its notification or confirmation email is sent cancels that email."
+                )}
+              </span>
+            </p>
 
             <div
               :if={MapSet.size(@selected_submissions) > 0}

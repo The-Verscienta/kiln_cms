@@ -1513,4 +1513,133 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
       refute has_element?(lv, "#fs-default[aria-describedby]")
     end
   end
+
+  describe "messages and hints (#3275)" do
+    test "a refused embed origin is one sentence naming it, ending in a single period",
+         %{conn: conn} do
+      {form, [], lv, _html} = builder(conn, authed_user(:admin))
+      lv |> element(~s(#form-builder-tabs button[phx-value-tab="embed"])) |> render_click()
+
+      lv
+      |> form(~s(section form[phx-submit="save_form"]), %{
+        "form" => %{"embed_mode" => "list", "embed_origins" => "https://ok.test, *"}
+      })
+      |> render_submit()
+
+      flash = lv |> element("#flash-error") |> render()
+
+      assert flash =~ "&quot;*&quot; is not an allowed CSP source."
+      assert flash =~ "the policy this list extends."
+      refute flash =~ "the policy this list extends.."
+      # The shared formatter: no "; " join and no Splode bread crumbs.
+      [_, text] = Regex.run(~r{<p>(.*?)</p>}s, flash)
+      refute text |> String.replace(["&quot;", "&#39;"], "'") =~ "; "
+      refute flash =~ "Error returned from"
+      assert CMS.get_form!(form.id, authorize?: false).embed_origins == nil
+    end
+
+    test "a refused field write says the admin may not edit form fields", %{conn: conn} do
+      org = KilnCMS.OrgFixtures.org("fb-demoted")
+      user = authed_user(:editor)
+
+      membership =
+        Ash.Seed.seed!(KilnCMS.Accounts.OrgMembership, %{
+          user_id: user.id,
+          organization_id: org.id,
+          role: :admin
+        })
+
+      form =
+        CMS.create_form!(%{name: "Contact", slug: "fb-dm-#{System.unique_integer([:positive])}"},
+          actor: user,
+          tenant: org
+        )
+
+      {:ok, lv, _html} =
+        conn |> org_conn(org) |> log_in(user) |> live(~p"/editor/forms/#{form.id}")
+
+      Ash.Seed.update!(membership, %{role: :editor})
+
+      html =
+        lv
+        |> element(~s(button[phx-click="add_field"][phx-value-type="string"]))
+        |> render_click()
+
+      assert html =~ "You don&#39;t have permission to edit form fields."
+      assert CMS.form_fields_for!(form.id, authorize?: false, tenant: org) == []
+    end
+
+    test "the canvas says a drop saves the order, once there are two fields to order",
+         %{conn: conn} do
+      admin = authed_user(:admin)
+      {_form, [], lv, _html} = builder(conn, admin)
+      refute has_element?(lv, "#canvas-drag-hint")
+
+      {_form, [_one], lv, _html} =
+        builder(conn, admin, %{}, [%{name: "one", label: "One", position: 0}])
+
+      refute has_element?(lv, "#canvas-drag-hint")
+
+      {_form, [_one, _two], lv, _html} =
+        builder(conn, admin, %{}, [
+          %{name: "one", label: "One", position: 0},
+          %{name: "two", label: "Two", position: 1}
+        ])
+
+      assert lv |> element("#canvas-drag-hint") |> render() =~
+               "Drag a field by its arrows to reorder; the order saves as you drop."
+    end
+  end
+
+  describe "the Entries mail hint (#3027)" do
+    defp entries(lv) do
+      lv |> element(~s(#form-builder-tabs button[phx-value-tab="entries"])) |> render_click()
+    end
+
+    defp submit!(form) do
+      CMS.create_form_submission!(%{form_id: form.id, data: %{"message" => "Hi"}},
+        authorize?: false
+      )
+    end
+
+    test "says marking spam or deleting cancels pending mail on a form that sends it",
+         %{conn: conn} do
+      admin = authed_user(:admin)
+      slug = "fb-#{System.unique_integer([:positive])}"
+
+      form =
+        CMS.create_form!(%{name: "Contact", slug: slug, notify_email: "team@example.com"},
+          actor: admin
+        )
+
+      submit!(form)
+
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/forms/#{form.id}")
+      entries(lv)
+
+      hint = lv |> element("#entries-mail-hint") |> render()
+      assert hint =~ ~s(role="note")
+
+      assert hint =~
+               "Marking an entry spam, or deleting it, before its notification or " <>
+                 "confirmation email is sent cancels that email."
+    end
+
+    test "is not shown on a form that sends no mail", %{conn: conn} do
+      {form, [], lv, _html} = builder(conn, authed_user(:admin))
+      submit!(form)
+      entries(lv)
+
+      refute has_element?(lv, "#entries-mail-hint")
+    end
+
+    test "is not shown before there are entries", %{conn: conn} do
+      {_form, [], lv, _html} =
+        builder(conn, authed_user(:admin), %{notify_email: "team@example.com"})
+
+      entries(lv)
+
+      refute has_element?(lv, "#entries-mail-hint")
+    end
+  end
 end
