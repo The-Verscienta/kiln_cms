@@ -17,6 +17,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
   use KilnCMSWeb, :live_view
 
   alias KilnCMS.CMS
+  alias KilnCMS.CMS.Conditions
   alias KilnCMS.CMS.FormField
   alias KilnCMS.Forms.Autoresponder
   alias KilnCMS.Forms.DateLimits
@@ -1400,11 +1401,19 @@ defmodule KilnCMSWeb.FormBuilderLive do
   attr :target, :map, default: nil
 
   defp condition_value(assigns) do
+    value = assigns.row["value"]
+    options = (assigns.target && assigns.target.options) || []
+
+    # `unlisted?`: no option has exactly this value, so the select needs one
+    # of its own to keep it. `removed?`: no option matches it the way the
+    # runtime and `Logic.missing_options/2` compare (trimmed, numbers by
+    # value), so it is labelled gone; a stored " Other" is kept, not flagged.
+    unlisted? = assigns.target != nil and value not in [nil, ""] and value not in options
+
     assigns =
       assign(assigns,
-        removed?:
-          assigns.target != nil and assigns.row["value"] not in [nil, ""] and
-            assigns.row["value"] not in (assigns.target.options || [])
+        unlisted?: unlisted?,
+        removed?: unlisted? and not Enum.any?(options, &Conditions.value_matches?(&1, value))
       )
 
     ~H"""
@@ -1426,8 +1435,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
           name={"condition[rows][#{@index}][value]"}
           class="field-select w-full"
         >
-          <option :if={@removed?} value={@row["value"]} selected>
-            {gettext("%{option} (removed)", option: @row["value"])}
+          <option :if={@unlisted?} value={@row["value"]} selected>
+            {if @removed?,
+              do: gettext("%{option} (removed)", option: @row["value"]),
+              else: @row["value"]}
           </option>
           <option :for={opt <- @target.options} value={opt} selected={opt == @row["value"]}>
             {opt}
@@ -1664,7 +1675,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
               <p
                 :if={length(@fields) > 1}
                 id="canvas-drag-hint"
-                class="mt-2 text-xs text-base-content/60"
+                class="mt-2 text-xs text-base-content/70"
               >
                 {gettext("Drag a field by its arrows to reorder; the order saves as you drop.")}
               </p>
@@ -2570,7 +2581,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
               :if={@submissions != [] and (@form.notify_email || @form.autoresponder_enabled)}
               id="entries-mail-hint"
               role="note"
-              class="flex items-start gap-1.5 text-xs text-base-content/60"
+              class="flex items-start gap-1.5 text-xs text-base-content/70"
             >
               <.icon name="hero-envelope" class="mt-px size-3.5 shrink-0" />
               <span>

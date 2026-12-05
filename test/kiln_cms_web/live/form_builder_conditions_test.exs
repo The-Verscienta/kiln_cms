@@ -285,6 +285,27 @@ defmodule KilnCMSWeb.FormBuilderConditionsTest do
     refute has_element?(lv, "#fs-condition-options-note")
   end
 
+  test "a stored value the runtime matches to an option is kept, not marked removed", %{
+    form: form,
+    admin: admin,
+    details: details
+  } do
+    # Written outside the builder: the runtime trims it, so it matches "Other".
+    KilnCMS.Repo.query!("UPDATE form_fields SET condition = $1 WHERE id = $2", [
+      %{"action" => "show", "rule" => %{"field" => "topic", "op" => "eq", "value" => " Other"}},
+      Ecto.UUID.dump!(details.id)
+    ])
+
+    {:ok, lv, _html} = live(lv_conn(admin), ~p"/editor/forms/#{form.id}")
+    refute has_element?(lv, "#canvas-field-condition-#{details.id}", "an option that's gone")
+
+    html = select(lv, details)
+    refute has_element?(lv, "#fs-condition-options-note")
+    refute html =~ "(removed)"
+    # Kept as its own selected entry, so the next change doesn't swap it.
+    assert has_element?(lv, ~s|#fs-condition-value-0 option[value=" Other"][selected]|)
+  end
+
   describe "a condition testing an option that's gone (#3484)" do
     setup %{admin: admin, details: details} do
       CMS.update_form_field!(
