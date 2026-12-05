@@ -121,7 +121,7 @@ else.
   ([#3585](https://github.com/The-Verscienta/kiln_cms/pull/3585) · [long form](docs/changelog/unreleased.md#newsletter-delete-labels))
 - **A saved view that lost a locale, content type, sort or consent kind is now marked and says so when opened, as a lost field already did, and Save view stays offered while it is current to keep what is left as a new view.**
   The original view is unchanged; a deleted category or tag is still not a loss. No migration, no API change.
-  ([long form](docs/changelog/unreleased.md#saved-view-losses))
+  ([#3591](https://github.com/The-Verscienta/kiln_cms/pull/3591) · [long form](docs/changelog/unreleased.md#saved-view-losses))
 
 ### Security
 
