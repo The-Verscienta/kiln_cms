@@ -78,6 +78,10 @@ else.
   Sampled and jti-less: target type `session`, no target id, `surface: "gql"`. The "session activity could not be read" warning is now capped to one line per node per database outage. No migration.
   ([#3572](https://github.com/The-Verscienta/kiln_cms/pull/3572) · [long form](docs/changelog/unreleased.md#socket-session-ended-event))
 
+- **Open editors now learn at once when their document is trashed, deleted permanently or restored, from any surface, instead of on their next write; a restore turns a "moved to the trash" editor into a Reload offer, with saving paused until Reload.**
+  The content editor's Settings tab also gains a **Restore from Trash** link to `/editor/trash` for admins. No migration, config or API change.
+  ([long form](docs/changelog/unreleased.md#editors-learn-of-trash-at-once))
+
 ### Fixed
 
 - **Scanner guard: an automatic IP-block rule is now told apart by its actor-set `source`, not the "Automatic:" note, so an admin rule merely noted "Automatic:" no longer counts toward the guard's rule cap or shows as automatic on `/editor/ip-blocks`.** The console marks scanner-guard rules with an **Automatic** badge and states their refusals are logged but raise no security alert, and `kiln_cms.ip_block.refused.count` is now tagged by the matched rule's `source`.
@@ -88,6 +92,9 @@ else.
 - **Plugin health now matches a multi-package security notice against each plugin's own version range, via a new structured `affected` field, so an affected plugin reads as affected instead of "unknown" on System → Plugins.**
   Notices without the field (Hex advisories, entries published before it) keep the legacy joined-string behavior. No migration; the feed's `package`/`affected_versions` are unchanged, so readers are unaffected.
   ([#3573](https://github.com/The-Verscienta/kiln_cms/pull/3573) · [long form](docs/changelog/unreleased.md#plugin-health-per-package-match))
+
+- **The content list's bulk Delete prompt now shows the configured trash retention (`config :kiln_cms, :trash, retention_days`) instead of always saying 30 days.**
+  ([long form](docs/changelog/unreleased.md#bulk-trash-prompt-retention))
 
 ### Security
 
