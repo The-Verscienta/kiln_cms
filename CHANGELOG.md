@@ -144,7 +144,7 @@ else.
   ([#3594](https://github.com/The-Verscienta/kiln_cms/pull/3594) · [long form](docs/changelog/unreleased.md#form-builder-draft-cues))
 - **Console: with the sidebar collapsed to the rail, the Configure link's tooltip says which screens Essentials hides under it, and screen readers hear it as the link's description. Your settings' Email notifications section says task assignments and the daily task digest are always sent.**
   No migration, no API change.
-  ([long form](docs/changelog/unreleased.md#console-hints-rail-and-task-mail))
+  ([#3596](https://github.com/The-Verscienta/kiln_cms/pull/3596) · [long form](docs/changelog/unreleased.md#console-hints-rail-and-task-mail))
 
 ### Security
 
