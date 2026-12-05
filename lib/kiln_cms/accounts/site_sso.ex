@@ -209,7 +209,7 @@ defmodule KilnCMS.Accounts.SiteSso do
 
     case OIDC.callback(config, params) do
       {:ok, %{user: claims}} when is_map(claims) -> {:ok, claims}
-      {:error, reason} -> {:error, {:provider, reason}}
+      {:error, reason} -> {:error, {:provider, unwrap_http_error(reason)}}
     end
   rescue
     # Assent raises on some malformed provider answers (a JWKS entry JOSE
@@ -356,6 +356,15 @@ defmodule KilnCMS.Accounts.SiteSso do
   end
 
   defp blank_to_nil(_value), do: nil
+
+  # Assent 0.4 funnels an HTTP adapter's `{:error, reason}` through a
+  # `ServerUnreachableError` whose `Inspect` and `message/1` deliberately omit
+  # the `:reason` field. Our adapter uses that channel to report a refused URL
+  # (`KilnCMS.SafeFetch`'s SSRF guard — e.g. a private or link-local `jwks_uri`),
+  # so recover the underlying reason to keep the specific cause in the error and
+  # in the operator's log rather than an opaque "server is unreachable".
+  defp unwrap_http_error(%Assent.HTTPAdapter.ServerUnreachableError{reason: reason}), do: reason
+  defp unwrap_http_error(reason), do: reason
 
   defp format(reason) when is_binary(reason), do: reason
   defp format(%{__exception__: true} = exception), do: Exception.message(exception)
