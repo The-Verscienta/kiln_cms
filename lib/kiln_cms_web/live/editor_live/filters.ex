@@ -378,11 +378,9 @@ defmodule KilnCMSWeb.EditorLive.Filters do
 
   @doc """
   Whether reading the view `params` today lost anything it named: it is
-  `stale?/2`, or a key it set to something other than the default (a locale
-  no longer configured, a type gone, a built-in sort or consent kind no
-  longer offered) parses back to nothing or to the default.
+  `stale?/2` (a field lost), or `narrowed_less?/2` (anything else lost).
 
-  `stale?/2` decides the warning and the message; this decides how a view is
+  Those two decide the warning and the message; this decides how a view is
   recognized. A lossy view's re-read params can equal a list it never was
   (the plain list, or one that filters on what is left), so it is the view
   on screen only when the URL is its own stored params (#2785).
@@ -394,19 +392,31 @@ defmodule KilnCMSWeb.EditorLive.Filters do
 
   def lossy?(_params, _ctx), do: false
 
-  # `cf` is left to `stale?/2` (`dropped_conditions/2`), which knows a
-  # condition from a malformed segment. A category or tag that is gone keeps
-  # its id, so it is not a loss.
-  defp narrowed_less?(params, ctx) do
+  @doc """
+  Whether reading the view `params` today lost something other than a field:
+  a key it set to something other than the default (a locale no longer
+  configured, a type gone, a built-in sort or consent kind no longer offered)
+  parses back to nothing or to the default. A `lossy?/2` view that is not
+  `stale?/2` lost only this; one can lose both (#3278).
+  """
+  @spec narrowed_less?(map(), map()) :: boolean()
+  # `cf` and a field sort are left to `stale?/2` (`dropped_conditions/2`
+  # knows a condition from a malformed segment). A category or tag that is
+  # gone keeps its id, so it is not a loss.
+  def narrowed_less?(params, ctx) when is_map(params) do
     parsed = parse(params, ctx)
 
     params
     |> SavedView.clean_params()
     |> Enum.any?(fn {key, value} ->
       default = Map.get(@defaults, key)
-      key != "cf" and value != default and Map.get(parsed, key) in [nil, "", default]
+
+      key != "cf" and not (key == "sort" and field_sort_param?(value)) and value != default and
+        Map.get(parsed, key) in [nil, "", default]
     end)
   end
+
+  def narrowed_less?(_params, _ctx), do: false
 
   @doc """
   Whether `params` ask for something only a type's field definitions can

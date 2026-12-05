@@ -21490,6 +21490,11 @@ msgstr "Enregistrer la planification"
 msgid "Save secret"
 msgstr "Enregistrer le secret"
 
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Save the corrected filters as a new view"
+msgstr "Enregistrer les filtres corrigés comme une nouvelle vue"
+
 #: lib/kiln_cms_web/live/billing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Save tier"
@@ -26349,8 +26354,18 @@ msgstr "Les valeurs que ce groupe réunit — une largeur, une hauteur, un poids
 
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
+msgid "The view “%{name}” named a field that no longer applies and something else that no longer exists, so both were left out."
+msgstr "La vue « %{name} » nommait un champ qui ne s'applique plus et un autre élément qui n'existe plus ; les deux ont été ignorés."
+
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
 msgid "The view “%{name}” named a field that no longer applies, so that condition was left out."
 msgstr "La vue « %{name} » nommait un champ qui n'existe plus ; cette condition a été ignorée."
+
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "The view “%{name}” named something that no longer exists, so it was left out."
+msgstr "La vue « %{name} » nommait un élément qui n'existe plus ; il a été ignoré."
 
 #: lib/kiln_cms_web/live/task_live.ex
 #, elixir-autogen, elixir-format
@@ -27598,6 +27613,11 @@ msgstr "Cette valeur n’est pas valide."
 #, elixir-autogen, elixir-format
 msgid "This view names a field that no longer applies."
 msgstr "Cette vue nomme un champ qui n'existe plus."
+
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "This view names something that no longer exists."
+msgstr "Cette vue nomme un élément qui n'existe plus."
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
