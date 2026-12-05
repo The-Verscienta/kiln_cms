@@ -67,6 +67,13 @@ carries the reasoning.
   - **Legacy entries are unchanged.** A notice with no structured field — a Hex advisory, or a kilncms.dev entry published before `affected` existed — has `affected_ranges: nil`, and the matcher falls back to the old joined-string reading (`legacy_match/3`): outside every range is "not affected", inside one is "unknown". So the correctness improvement applies as notices are (re)published with the new field; older notices behave exactly as before.
   - **No migration, no API change for readers.** The new `affected` field is an additive, nullable custom field on the `security_notice` type (see the Upgrade notes above for the one-time setup the publisher needs). The notices feed keeps `package` and `affected_versions` unchanged, so a client or an older Kiln reading the feed is unaffected.
 
+<a id="console-row-delete-labels"></a>
+
+- **Labelled Delete on console rows with two or more text actions (#2329, #3576).** The design rule from #2328 ([Label the destructive action beside text actions](../design-language.md)) says a delete that sits beside two or more text buttons must be a labelled `btn-danger` button, because a faint icon-only trash button goes unseen there. Two rows broke the rule and now follow it, the same way the webhook row did in #2328:
+  - **Automation rules** (`/editor/automation`): next to Disable/Enable and Edit. Its confirm used to say only "Delete this rule?" and now names the consequence: "Its actions stop running on content events."
+  - **Search synonyms** (`/editor/search-synonyms`, admins only): next to Edit and Turn off/Turn on. Its confirm already named the consequence.
+  - **Rows left icon-only, as the rule allows:** funnels, redirects, newsletter segments and menus (delete is the only action); forms (every action is an icon); taxonomy terms, newsletter subscribers, menu items, team members and custom roles (at most one text action). Button ids, `phx-click` events and `aria-label`s are unchanged, so tests or scripts that target them still match.
+
 <a id="team-scope-type-labels"></a>
 
 - **Team page scope summaries use the pickers' type labels (#2350, #3578).** Since #2141, `/editor/team` edits a custom role's or member's content-type scope with pickers, but each row's summary still printed the stored keys, for example `edit: post, entry`. An operator can't guess that `entry` stands for every custom content type. The row summaries for members and custom roles now use the same words the picker checkboxes show:
