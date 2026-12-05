@@ -100,7 +100,8 @@ defmodule KilnCMSWeb.ScopePickers do
       choices: choices,
       stale: seen -- known,
       dynamic_labels: Enum.map(assigns.catalog.dynamic, & &1.label),
-      inherited: inherited_types(assigns.inherited, axis),
+      # By the picker's labels, like the row summaries (#2350), not the stored keys.
+      inherited: inherited_types(assigns.inherited, axis, assigns.catalog),
       error: Map.get(assigns.errors, axis),
       field_errors: form_errors(assigns.form, axis)
     }
@@ -733,13 +734,15 @@ defmodule KilnCMSWeb.ScopePickers do
 
   # What an unset member axis falls through to: the custom role's list when it
   # has one, else the account's (first non-empty wins, as in `Scoping`).
-  defp inherited_types(nil, _axis), do: nil
+  defp inherited_types(nil, _axis, _catalog), do: nil
 
-  defp inherited_types(%{} = inherited, axis) do
-    Enum.find_value([inherited[:role], inherited[:user]], [], fn
+  defp inherited_types(%{} = inherited, axis, catalog) do
+    [inherited[:role], inherited[:user]]
+    |> Enum.find_value([], fn
       %{} = source -> non_empty(Map.get(source, axis))
       _ -> nil
     end)
+    |> types_summary(catalog)
   end
 
   defp non_empty([_ | _] = list), do: list
@@ -761,6 +764,20 @@ defmodule KilnCMSWeb.ScopePickers do
   defp grant_text(nil), do: gettext("no restriction")
   defp grant_text([]), do: gettext("no fields")
   defp grant_text(fields), do: Enum.join(fields, ", ")
+
+  @doc """
+  A type axis's stored keys in words, for a role or member row: each key by the
+  label its picker offers (`"entry"` as the custom-types group), and a key this
+  site has no type for — a custom type's own name included — as "(not found)".
+  """
+  @spec types_summary([String.t()], map()) :: [String.t()]
+  def types_summary(types, catalog) do
+    labels = Map.new(type_choices(catalog, ["entry"]), fn {label, value} -> {value, label} end)
+
+    Enum.map(types, fn type ->
+      Map.get_lazy(labels, type, fn -> gettext("%{name} (not found)", name: type) end)
+    end)
+  end
 
   @doc """
   A field-grants map in words, for a role or member row: each type by its label

@@ -96,6 +96,10 @@ else.
   The other console rows the audit covered keep their icon-only delete, which the design rule allows.
   ([#3576](https://github.com/The-Verscienta/kiln_cms/pull/3576) · [long form](docs/changelog/unreleased.md#console-row-delete-labels))
 
+- **The Team page's row summaries and the member form's "Currently inherited" hint now name content types by the labels the pickers use ("Page", "Custom content types (all of them)") instead of stored keys such as `entry`; a key the site has no type for reads "(not found)".**
+  Display only; stored scopes are unchanged.
+  ([#3578](https://github.com/The-Verscienta/kiln_cms/pull/3578) · [long form](docs/changelog/unreleased.md#team-scope-type-labels))
+
 - **The content list's bulk Delete prompt now shows the configured trash retention (`config :kiln_cms, :trash, retention_days`) instead of always saying 30 days.**
   ([#3580](https://github.com/The-Verscienta/kiln_cms/pull/3580) · [long form](docs/changelog/unreleased.md#bulk-trash-prompt-retention))
 

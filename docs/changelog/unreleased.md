@@ -84,6 +84,15 @@ carries the reasoning.
   - **Search synonyms** (`/editor/search-synonyms`, admins only): next to Edit and Turn off/Turn on. Its confirm already named the consequence.
   - **Rows left icon-only, as the rule allows:** funnels, redirects, newsletter segments and menus (delete is the only action); forms (every action is an icon); taxonomy terms, newsletter subscribers, menu items, team members and custom roles (at most one text action). Button ids, `phx-click` events and `aria-label`s are unchanged, so tests or scripts that target them still match.
 
+<a id="team-scope-type-labels"></a>
+
+- **Team page scope summaries use the pickers' type labels (#2350, #3578).** Since #2141, `/editor/team` edits a custom role's or member's content-type scope with pickers, but each row's summary still printed the stored keys, for example `edit: post, entry`. An operator can't guess that `entry` stands for every custom content type. The row summaries for members and custom roles now use the same words the picker checkboxes show:
+  - A built-in type reads as its label ("Page", "Post").
+  - `entry` reads as "Custom content types (all of them)", the picker's own option for the group every custom type answers to.
+  - Any other stored key reads as "<key> (not found)". That includes a custom type's own name, which the type axes don't match (the picker already lists it under "Not found on this site"). Such a key allows nothing.
+  - The member edit form's "Currently inherited: …" hint for the type axes uses the same labels.
+  - Display only: no stored value, policy or API output changes.
+
 <a id="bulk-trash-prompt-retention"></a>
 
 - **The bulk Delete prompt states the configured trash retention (#2335, #3580).** Ticking rows in the content list and clicking **Delete** asked *Move N selected item(s) to trash? Admins can restore them from Trash for 30 days.* whatever `config :kiln_cms, :trash, retention_days` was set to, while the single-document prompts already showed the configured number. The bulk prompt now reads the same value (`KilnCMSWeb.ContentTrash.retention_days/0`). Spanish and French carry the new wording. A site on the default of 30 sees no difference.
