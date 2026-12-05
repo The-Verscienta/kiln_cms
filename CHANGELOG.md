@@ -115,6 +115,9 @@ else.
 - **The content list's bulk Delete prompt now shows the configured trash retention (`config :kiln_cms, :trash, retention_days`) instead of always saying 30 days.**
   ([#3580](https://github.com/The-Verscienta/kiln_cms/pull/3580) · [long form](docs/changelog/unreleased.md#bulk-trash-prompt-retention))
 
+- **Form builder: values typed on the General, Notifications, Confirmations and Embed tabs are kept until you save them. Before, closing a message could quietly put them back to their stored values, and the next Save stored the old values and still said "Saved."** Check settings saved that way.
+  ([long form](docs/changelog/unreleased.md#form-builder-settings-drafts))
+
 ### Security
 
 - **A runtime policy check in `ash` could decide on attributes it was not given, after a narrowed `select` or on an update or destroy; upgraded `ash` 3.38.1 → 3.39.1 to clear it (GHSA-85xv-49qm-66hh / CVE-2026-135701, high).** ([#3568](https://github.com/The-Verscienta/kiln_cms/pull/3568))
