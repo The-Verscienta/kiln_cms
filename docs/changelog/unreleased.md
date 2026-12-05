@@ -67,6 +67,15 @@ carries the reasoning.
   - **Legacy entries are unchanged.** A notice with no structured field — a Hex advisory, or a kilncms.dev entry published before `affected` existed — has `affected_ranges: nil`, and the matcher falls back to the old joined-string reading (`legacy_match/3`): outside every range is "not affected", inside one is "unknown". So the correctness improvement applies as notices are (re)published with the new field; older notices behave exactly as before.
   - **No migration, no API change for readers.** The new `affected` field is an additive, nullable custom field on the `security_notice` type (see the Upgrade notes above for the one-time setup the publisher needs). The notices feed keeps `package` and `affected_versions` unchanged, so a client or an older Kiln reading the feed is unaffected.
 
+<a id="team-scope-type-labels"></a>
+
+- **Team page scope summaries use the pickers' type labels (#2350).** Since #2141, `/editor/team` edits a custom role's or member's content-type scope with pickers, but each row's summary still printed the stored keys, for example `edit: post, entry`. An operator can't guess that `entry` stands for every custom content type. The row summaries for members and custom roles now use the same words the picker checkboxes show:
+  - A built-in type reads as its label ("Page", "Post").
+  - `entry` reads as "Custom content types (all of them)", the picker's own option for the group every custom type answers to.
+  - Any other stored key reads as "<key> (not found)". That includes a custom type's own name, which the type axes don't match (the picker already lists it under "Not found on this site"). Such a key allows nothing.
+  - The member edit form's "Currently inherited: …" hint for the type axes uses the same labels.
+  - Display only: no stored value, policy or API output changes.
+
 ## Security
 
 <a id="crawler-sighting-network-cap"></a>

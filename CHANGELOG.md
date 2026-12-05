@@ -88,6 +88,9 @@ else.
 - **Plugin health now matches a multi-package security notice against each plugin's own version range, via a new structured `affected` field, so an affected plugin reads as affected instead of "unknown" on System → Plugins.**
   Notices without the field (Hex advisories, entries published before it) keep the legacy joined-string behavior. No migration; the feed's `package`/`affected_versions` are unchanged, so readers are unaffected.
   ([#3573](https://github.com/The-Verscienta/kiln_cms/pull/3573) · [long form](docs/changelog/unreleased.md#plugin-health-per-package-match))
+- **The Team page's row summaries and the member form's "Currently inherited" hint now name content types by the labels the pickers use ("Page", "Custom content types (all of them)") instead of stored keys such as `entry`; a key the site has no type for reads "(not found)".**
+  Display only; stored scopes are unchanged.
+  ([long form](docs/changelog/unreleased.md#team-scope-type-labels))
 
 ### Security
 

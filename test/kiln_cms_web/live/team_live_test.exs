@@ -798,6 +798,33 @@ defmodule KilnCMSWeb.TeamLiveTest do
       assert html =~ "Custom fields (all of them)"
     end
 
+    test "row summaries show type axes by their picker labels (#2350)",
+         %{conn: conn, admin: admin} do
+      recipe = dynamic_type!(admin, "Recipe")
+      types = ["page", "entry", "nosuchtype"]
+
+      role =
+        create_role!(%{name: "Mixed", editable_types: types, readable_types: [recipe.name]})
+
+      colleague = authed_user(:editor)
+
+      membership =
+        create_membership!(%{user_id: colleague.id, role: :editor, editable_types: types})
+
+      {:ok, view, _html} = live(conn, ~p"/editor/team")
+
+      for row <- ["#role-#{role.id}", "#member-#{membership.id}"] do
+        text = row_text(view, row)
+
+        assert text =~ "edit: Page, Custom content types (all of them), nosuchtype (not found)"
+        refute text =~ "edit: page"
+        refute text =~ ~r/\bentry\b/
+      end
+
+      # A custom type's own name matches nothing on a type axis, as in the picker.
+      assert row_text(view, "#role-#{role.id}") =~ "read: #{recipe.name} (not found)"
+    end
+
     test "the member form inherits, and a member's No fields stores []", %{conn: conn} do
       role = create_role!(%{name: "Posts", editable_types: ["post"]})
       colleague = authed_user(:editor)
@@ -809,7 +836,7 @@ defmodule KilnCMSWeb.TeamLiveTest do
       html = view |> element("#member-#{membership.id} button", "Edit") |> render_click()
 
       assert html =~ "Inherit (custom role, then account)"
-      assert html =~ "Currently inherited: post"
+      assert html =~ "Currently inherited: Post"
 
       post = grant_index(html, "#edit-member-#{membership.id}", "post")
 
@@ -841,16 +868,16 @@ defmodule KilnCMSWeb.TeamLiveTest do
         |> form("#edit-member-#{membership.id}", %{"member" => %{"role_id" => pages.id}})
         |> render_change()
 
-      assert html =~ "Currently inherited: page"
-      refute html =~ "Currently inherited: post"
+      assert html =~ "Currently inherited: Page"
+      refute html =~ "Currently inherited: Post"
 
       html =
         view
         |> form("#edit-member-#{membership.id}", %{"member" => %{"role_id" => ""}})
         |> render_change()
 
-      refute html =~ "Currently inherited: post"
-      refute html =~ "Currently inherited: page"
+      refute html =~ "Currently inherited: Post"
+      refute html =~ "Currently inherited: Page"
     end
 
     test "a create_role push without a role map does not crash the page", %{conn: conn} do
@@ -984,6 +1011,9 @@ defmodule KilnCMSWeb.TeamLiveTest do
   defp unique_slug, do: "team-#{System.unique_integer([:positive])}"
 
   defp scope(record), do: {record.editable_types, record.readable_types, record.field_grants}
+
+  defp row_text(view, selector),
+    do: view |> element(selector) |> render() |> LazyHTML.from_fragment() |> LazyHTML.text()
 
   # Grant rows post by position; the key rides in a hidden `grant_type` input.
   defp grant_index(html, form, key) do
