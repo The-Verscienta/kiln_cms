@@ -1848,10 +1848,12 @@ some custom fields; nothing about the stored values changes.
    **Save**. Two half-width fields, or three third-width ones, share a row
    within their section; on a small screen each takes the full row.
 6. Open a document of the type in the editor. The **Custom fields** panel
-   shows the layout: the tab set with the first tab selected (or the first
-   tab holding an error, after a refused save), fieldsets open, accordions
-   opening as you set them, narrow fields side by side. Editors see the same
-   layout; they cannot change it.
+   shows the layout: the tab set with the first tab selected, fieldsets open,
+   accordions opening as you set them, narrow fields side by side. Editors see
+   the same layout; they cannot change it. After a refused save the tab set
+   switches to the first tab holding an error, even if you had picked another
+   tab. A tab, accordion heading or fieldset legend holding an error shows a
+   red mark; hover it, or listen with a screen reader, for "Has errors".
 
 In the tab set, the keyboard works like any WAI-ARIA tab list: **Tab** moves
 onto the selected tab, **Left** and **Right** move to the previous or next

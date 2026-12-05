@@ -3813,7 +3813,11 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
         list={@list_id}
         autocomplete="off"
         placeholder={gettext("e.g. Identity, Safety")}
-        hint={gettext("Editors see fields with the same section under one collapsible heading.")}
+        hint={
+          gettext(
+            "Editors see fields with the same section together, under one heading or tab. Choose how each section is shown in the type's Sections panel, below its fields."
+          )
+        }
       />
       <datalist id={@list_id}>
         <option :for={name <- @names} value={name} />

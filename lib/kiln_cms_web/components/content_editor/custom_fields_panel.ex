@@ -49,6 +49,9 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
   attr :broken_references, :list, required: true
   attr :record, :any, default: nil
   attr :reverse_fields, :list, default: []
+  # Bumped by the editor on every refused save, so the tab set can reselect
+  # the tab holding the error (`field_tabs/1`).
+  attr :error_attempt, :integer, default: 0
   # Names of the top-level fields the editor's role may read but not change
   # (`KilnCMS.CMS.HiddenFields.console_access/4`, #2281).
   attr :read_only, :list, default: []
@@ -157,6 +160,7 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
           <.field_tabs
             :let={tab}
             :if={group.display == :tabs}
+            error_attempt={@error_attempt}
             tabs={Enum.map(group.tabs, &Map.put(&1, :errors, errors?(@form, &1.definitions)))}
           >
             <.field_rows definitions={tab.definitions} {row_assigns(assigns)} />
@@ -431,7 +435,7 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
             class="size-4 shrink-0 text-base-content/40 transition-transform duration-150 group-aria-expanded:rotate-90"
           />
           <span class="min-w-0 flex-1 truncate">{@title}</span>
-          <.icon :if={@errors} name="hero-exclamation-circle" class="size-4 shrink-0 text-error" />
+          <.error_mark :if={@errors} />
           <span class="shrink-0 text-xs font-normal tabular-nums text-base-content/50">
             {gettext("%{filled} of %{count} filled",
               filled: @filled,
@@ -448,6 +452,17 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
         {render_slot(@inner_block)}
       </div>
     </section>
+    """
+  end
+
+  # The error icon on a section heading, fieldset legend or tab, with a name
+  # for screen readers and a tooltip for pointers (#2653).
+  defp error_mark(assigns) do
+    ~H"""
+    <span class="inline-flex shrink-0 items-center" title={gettext("Has errors")}>
+      <.icon name="hero-exclamation-circle" class="size-4 text-error" />
+      <span class="sr-only">{gettext("Has errors")}</span>
+    </span>
     """
   end
 
@@ -484,7 +499,7 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
         class="flex items-center gap-2 px-1 text-sm font-medium"
       >
         {@title}
-        <.icon :if={@errors} name="hero-exclamation-circle" class="size-4 shrink-0 text-error" />
+        <.error_mark :if={@errors} />
       </legend>
       <div class="space-y-4">
         {render_slot(@inner_block)}
@@ -495,6 +510,7 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
 
   # `[%{name, definitions, index, errors}]`, in group order.
   attr :tabs, :list, required: true
+  attr :error_attempt, :integer, default: 0
   slot :inner_block, required: true
 
   # The type's `:tab` sections as one tab set (#2280), at the place of the
@@ -507,12 +523,30 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
   # The server selects the first tab holding an error, else the first. A
   # required input in a hidden panel would block the save with nothing on
   # screen to say why; assets/js/reveal_invalid_field.js selects its tab.
+  #
+  # Once the writer has picked a tab, that choice is client state and outlives
+  # the re-render after a refused save (#2653). So each refused save
+  # (`error_attempt`) renders a marker with a fresh id: LiveView mounts it,
+  # and its `phx-mounted` selects the first tab holding an error. It stays in
+  # the DOM until the next refused save, so errors that come and go while the
+  # writer types never remount it and never move them off their tab.
   defp field_tabs(assigns) do
-    selected = Enum.find(assigns.tabs, hd(assigns.tabs), & &1.errors).index
-    assigns = assign(assigns, :selected, selected)
+    errored = Enum.find(assigns.tabs, & &1.errors)
+    selected = (errored || hd(assigns.tabs)).index
+
+    assigns =
+      assigns
+      |> assign(:selected, selected)
+      |> assign(:reveal, errored && select_tab(errored.index))
 
     ~H"""
     <div id="cf-tabs" class="rounded-lg border border-base-content/10 bg-base-200/20">
+      <span
+        :if={@error_attempt > 0}
+        id={"cf-tabs-reveal-#{@error_attempt}"}
+        hidden
+        phx-mounted={@reveal}
+      />
       <div class="border-b border-base-content/10 p-2">
         <div
           id="cf-tabs-list"
@@ -533,8 +567,7 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
             phx-click={select_tab(tab.index)}
           >
             <span>{tab.name}</span>
-            <.icon :if={tab.errors} name="hero-exclamation-circle" class="size-4 text-error" />
-            <span :if={tab.errors} class="sr-only">{gettext("Needs attention")}</span>
+            <.error_mark :if={tab.errors} />
           </button>
         </div>
       </div>
