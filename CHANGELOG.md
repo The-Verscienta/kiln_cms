@@ -114,6 +114,9 @@ else.
 
 - **The content list's bulk Delete prompt now shows the configured trash retention (`config :kiln_cms, :trash, retention_days`) instead of always saying 30 days.**
   ([#3580](https://github.com/The-Verscienta/kiln_cms/pull/3580) · [long form](docs/changelog/unreleased.md#bulk-trash-prompt-retention))
+- **A saved view that lost a locale, content type, sort or consent kind is now marked and says so when opened, as a lost field already did, and Save view stays offered while it is current to keep what is left as a new view.**
+  The original view is unchanged; a deleted category or tag is still not a loss. No migration, no API change.
+  ([long form](docs/changelog/unreleased.md#saved-view-losses))
 
 ### Security
 

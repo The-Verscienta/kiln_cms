@@ -970,32 +970,56 @@ than 1000 records match, rather than an exact figure: a field condition scans
 the site's records of that type, and the count stops early. Without conditions
 the count is exact, and a field sort alone does not change it.
 
-**Saved views.** A view stores its conditions. If a field in a view has since
-deleted, made private to you, or retyped so a stored value no longer fits (or
-its sort field is gone), the view shows a warning icon (*This view names a field that
-no longer applies.*) and opening it says *The view "…" named a field that no
-longer applies, so that condition was left out.* The remaining conditions still
-apply.
+**Saved views.** A view stores its conditions, and a view can name things
+that later go away. When a view names something the list no longer has, the
+list applies what still exists and leaves the rest out, and says so rather
+than narrowing less than the view was saved to without a word. A view has
+lost something when it names:
 
-That message shows only when you open that view from its pill, not on other
-lists that happen to show the same rows. The same goes for any view that lost
-something it named: a field condition or field sort as above, a locale no
-longer configured, a content type that is gone, or a sort the list no longer
-offers. Such a view's link keeps what it was saved with, and the list applies
-what still exists, so:
+- a field condition or field sort whose field has since been deleted, made
+  private to you, or retyped so a stored value no longer fits;
+- a locale no longer configured;
+- a content type that is gone;
+- a sort or consent kind the list no longer offers.
 
-- It is marked as the current view (and, if you may change it, its
-  **Rename** / **Delete view** bar appears) only when you opened it by its
-  own link, even if another view, or
-  the plain list, would match what is left of it. While it is current, **Save
-  view** is hidden, as for any current view.
-- Opening the plain list, or filtering by hand to the conditions it still
-  has, does not show its message or its bar.
-- Only a lost field condition or field sort shows the message; a view that
-  lost a locale, type or sort opens without one.
+Such a view shows a warning icon on its pill. Hover it to see which kind of
+loss: *This view names a field that no longer applies.* for a field, *This
+view names something that no longer exists.* for anything else. Opening the
+view says so once, at the top of the list:
 
-To tidy up, open the view and use **Delete view**. A deleted category or tag is not a loss: the view keeps
-its id and still matches as before.
+| The view lost | Message |
+| --- | --- |
+| a field condition or field sort | *The view “…” named a field that no longer applies, so that condition was left out.* |
+| anything else in the list above | *The view “…” named something that no longer exists, so it was left out.* |
+| both | *The view “…” named a field that no longer applies and something else that no longer exists, so both were left out.* |
+
+The remaining conditions still apply. A deleted category or tag is not a
+loss: the view keeps its id, its chip reads *Category: a deleted category*
+(or *Tag: a deleted tag*), and it matches as before.
+
+The message shows only when you open that view from its pill, not on other
+lists that happen to show the same rows. Such a view's link keeps what it was
+saved with, so it is marked as the current view (and, if you may change it,
+its **Rename** / **Delete view** bar appears) only when you opened it by its
+own link, even if another view, or the plain list, would match what is left
+of it. Opening the plain list, or filtering by hand to the conditions it
+still has, does not show its message or its bar.
+
+To keep what is left of a view that lost something:
+
+1. Click the view's pill (the one with the warning icon). The list applies
+   what still exists, and the message above appears.
+2. Click **Save view**. Unlike for other views, it is offered while this view
+   is current; its tooltip reads *Save the corrected filters as a new view*.
+   If nothing is left of the view (no filter, condition or sort beyond the
+   defaults), there is nothing to save and **Save view** is not offered.
+3. Enter a **View name** and click **Save view**. *Saved the view “…”.*
+   appears, a new pill joins the view bar, and the list moves to it: the new
+   view is now the current one, with no warning icon.
+4. The original view is unchanged and still carries its warning. To tidy
+   up, open it and use **Rename** or **Delete view** in its bar. That bar
+   appears only on a view you may change: your own private view, or any view
+   if you are an admin. Editors cannot change a shared view.
 
 **What can go wrong.** When you click a download in the list, a refusal sends you back
 to the list (with the same filters, except what the refusal was about) and shows the
