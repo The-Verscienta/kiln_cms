@@ -8774,6 +8774,11 @@ msgstr ""
 msgid "Delete rule"
 msgstr ""
 
+#: lib/kiln_cms_web/live/newsletter_live.ex
+#, elixir-autogen, elixir-format
+msgid "Delete segment %{name}"
+msgstr ""
+
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format, fuzzy
 msgid "Delete selected"
@@ -8906,7 +8911,7 @@ msgstr[1] ""
 
 #: lib/kiln_cms_web/live/newsletter_live.ex
 #, elixir-autogen, elixir-format
-msgid "Delete this segment?"
+msgid "Delete this segment? Campaigns can no longer target it; its subscribers stay subscribed."
 msgstr ""
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
@@ -14447,6 +14452,7 @@ msgstr ""
 #: lib/kiln_cms_web/live/editor_live.ex
 #: lib/kiln_cms_web/live/instance_security_log_live.ex
 #: lib/kiln_cms_web/live/media_live.ex
+#: lib/kiln_cms_web/live/newsletter_live.ex
 #: lib/kiln_cms_web/live/registrations_live.ex
 #: lib/kiln_cms_web/live/security_log_live.ex
 #: lib/kiln_cms_web/live/trash_live.ex
@@ -16466,6 +16472,11 @@ msgstr "No stored items use it."
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "No submissions yet"
+msgstr ""
+
+#: lib/kiln_cms_web/live/newsletter_live.ex
+#, elixir-autogen, elixir-format
+msgid "No subscribers match “%{query}”."
 msgstr ""
 
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
@@ -20235,6 +20246,11 @@ msgstr ""
 msgid "Remove step %{title}"
 msgstr ""
 
+#: lib/kiln_cms_web/live/newsletter_live.ex
+#, elixir-autogen, elixir-format
+msgid "Remove subscriber %{email}"
+msgstr ""
+
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format, fuzzy
 msgid "Remove tag"
@@ -20358,7 +20374,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/newsletter_live.ex
 #, elixir-autogen, elixir-format
-msgid "Remove this subscriber?"
+msgid "Remove this subscriber? They get no more mail and would have to sign up and confirm again."
 msgstr ""
 
 #: lib/kiln_cms_web/live/experiment_live.ex
@@ -21934,6 +21950,11 @@ msgstr ""
 #: lib/kiln_cms_web/controllers/content_html/search.html.heex
 #, elixir-autogen, elixir-format
 msgid "Search published content…"
+msgstr ""
+
+#: lib/kiln_cms_web/live/newsletter_live.ex
+#, elixir-autogen, elixir-format
+msgid "Search subscribers by email"
 msgstr ""
 
 #: lib/kiln_cms_web/console_nav.ex
