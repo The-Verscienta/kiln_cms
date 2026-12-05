@@ -262,6 +262,14 @@ defmodule KilnCMS.CMS.Conditions do
   def empty?(value) when is_list(value), do: Enum.all?(value, &empty?/1)
   def empty?(_value), do: false
 
+  @doc """
+  Whether `actual` equals `expected` as `eq` tests it: numbers by value,
+  anything else by its trimmed text, case kept. An empty `actual` equals
+  nothing, and a list equals `expected` when one of its members does.
+  """
+  @spec value_matches?(term(), term()) :: boolean()
+  def value_matches?(actual, expected), do: matches?(actual, expected)
+
   # An empty actual value equals nothing; a list holds its members.
   defp matches?(actual, expected) when is_list(actual),
     do: Enum.any?(actual, &matches?(&1, expected))

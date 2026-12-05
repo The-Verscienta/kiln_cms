@@ -253,12 +253,220 @@ defmodule KilnCMSWeb.FormBuilderConditionsTest do
     assert has_element?(
              lv,
              "#canvas-field-condition-#{details.id}",
-             "Condition names a removed field"
+             "Condition can't apply: the field is always shown"
            )
 
     select(lv, details)
     assert has_element?(lv, "#fs-condition-note")
     lv |> element("#field-condition-#{details.id} button", "Remove condition") |> render_click()
     assert stored(details).condition == nil
+  end
+
+  test "a condition whose action this release doesn't know is flagged as not applying", %{
+    form: form,
+    admin: admin,
+    details: details
+  } do
+    KilnCMS.Repo.query!("UPDATE form_fields SET condition = $1 WHERE id = $2", [
+      %{"action" => "pulse", "rule" => %{"field" => "topic", "op" => "eq", "value" => "Gone"}},
+      Ecto.UUID.dump!(details.id)
+    ])
+
+    {:ok, lv, _html} = live(lv_conn(admin), ~p"/editor/forms/#{form.id}")
+
+    assert has_element?(
+             lv,
+             "#canvas-field-condition-#{details.id}",
+             "Condition can't apply: the field is always shown"
+           )
+
+    # The option warning is for a rule that applies; this one never does.
+    select(lv, details)
+    refute has_element?(lv, "#fs-condition-options-note")
+  end
+
+  test "a stored value the runtime matches to an option is kept, not marked removed", %{
+    form: form,
+    admin: admin,
+    details: details
+  } do
+    # Written outside the builder: the runtime trims it, so it matches "Other".
+    KilnCMS.Repo.query!("UPDATE form_fields SET condition = $1 WHERE id = $2", [
+      %{"action" => "show", "rule" => %{"field" => "topic", "op" => "eq", "value" => " Other"}},
+      Ecto.UUID.dump!(details.id)
+    ])
+
+    {:ok, lv, _html} = live(lv_conn(admin), ~p"/editor/forms/#{form.id}")
+    refute has_element?(lv, "#canvas-field-condition-#{details.id}", "an option that's gone")
+
+    html = select(lv, details)
+    refute has_element?(lv, "#fs-condition-options-note")
+    refute html =~ "(removed)"
+    # Kept as its own selected entry, so the next change doesn't swap it.
+    assert has_element?(lv, ~s|#fs-condition-value-0 option[value=" Other"][selected]|)
+  end
+
+  describe "a condition testing an option that's gone (#3484)" do
+    setup %{admin: admin, details: details} do
+      CMS.update_form_field!(
+        details,
+        %{
+          condition: %{
+            action: :show,
+            rule: %{"field" => "topic", "op" => "eq", "value" => "Other"}
+          }
+        },
+        actor: admin
+      )
+
+      :ok
+    end
+
+    # Selecting a field starts its notices afresh, so a second save in the
+    # same panel must not select it again.
+    defp set_options(lv, topic, options) do
+      unless has_element?(lv, "#field-settings-#{topic.id}"), do: select(lv, topic)
+
+      lv
+      |> form("#field-settings-#{topic.id}", %{
+        "field" => %{"options" => Enum.join(options, "\n")}
+      })
+      |> render_change(%{"_target" => ["field", "options"]})
+    end
+
+    @gone_notice "The conditions of “Details” test “Other”, which this field no longer offers."
+
+    test "removing the option warns on the canvas, in the panel and after the save", %{
+      lv: lv,
+      topic: topic,
+      details: details
+    } do
+      html = set_options(lv, topic, ["Sales"])
+
+      # The save is not refused, and the dependent's rule is not rewritten.
+      assert stored(topic).options == ["Sales"]
+      assert html =~ @gone_notice
+
+      assert stored(details).condition.rule == %{
+               "field" => "topic",
+               "op" => "eq",
+               "value" => "Other"
+             }
+
+      assert has_element?(
+               lv,
+               "#canvas-field-condition-#{details.id}",
+               "Condition tests an option that's gone"
+             )
+
+      select(lv, details)
+
+      assert has_element?(
+               lv,
+               "#fs-condition-options-note",
+               "“Topic” no longer has the option “Other”, so this test can't match it."
+             )
+
+      assert has_element?(
+               lv,
+               ~s(#fs-condition-value-0 option[value="Other"][selected]),
+               "Other (removed)"
+             )
+
+      # A change elsewhere in the rule sends the removed value back as it is.
+      lv
+      |> form("#field-condition-form-#{details.id}", %{"condition" => %{"action" => "hide"}})
+      |> render_change()
+
+      assert stored(details).condition.action == :hide
+      assert stored(details).condition.rule["value"] == "Other"
+    end
+
+    test "putting the option back takes the warnings away", %{
+      lv: lv,
+      topic: topic,
+      details: details
+    } do
+      assert set_options(lv, topic, ["Sales"]) =~ @gone_notice
+
+      html = set_options(lv, topic, ["Sales", "Other"])
+
+      refute html =~ "no longer offers"
+      assert has_element?(lv, "#canvas-field-condition-#{details.id}", "Shown when…")
+      select(lv, details)
+      refute has_element?(lv, "#fs-condition-options-note")
+      refute render(lv) =~ "(removed)"
+    end
+
+    test "a retyped option warns the same, until the rule tests the new text", %{
+      lv: lv,
+      topic: topic,
+      details: details
+    } do
+      html = set_options(lv, topic, ["Sales", "Something else"])
+      assert html =~ @gone_notice
+
+      assert has_element?(
+               lv,
+               "#canvas-field-condition-#{details.id}",
+               "Condition tests an option that's gone"
+             )
+
+      select(lv, details)
+
+      lv
+      |> form("#field-condition-form-#{details.id}", %{
+        "condition" => %{"rows" => %{"0" => %{"value" => "Something else"}}}
+      })
+      |> render_change()
+
+      assert stored(details).condition.rule["value"] == "Something else"
+      refute has_element?(lv, "#fs-condition-options-note")
+      assert has_element?(lv, "#canvas-field-condition-#{details.id}", "Shown when…")
+    end
+
+    test "a rule that tests the gone option with neq is warned too", %{
+      admin: admin,
+      form: form,
+      topic: topic,
+      details: details
+    } do
+      CMS.update_form_field!(
+        stored(details),
+        %{
+          condition: %{
+            action: :show,
+            rule: %{"field" => "topic", "op" => "neq", "value" => "Other"}
+          }
+        },
+        actor: admin
+      )
+
+      {:ok, lv, _html} = live(lv_conn(admin), ~p"/editor/forms/#{form.id}")
+      assert set_options(lv, topic, ["Sales"]) =~ @gone_notice
+
+      assert has_element?(
+               lv,
+               "#canvas-field-condition-#{details.id}",
+               "Condition tests an option that's gone"
+             )
+    end
+  end
+
+  test "the panel says condition values are public, once there is a field to test", %{
+    lv: lv,
+    topic: topic,
+    details: details
+  } do
+    select(lv, topic)
+    refute has_element?(lv, "#fs-condition-public-hint")
+
+    select(lv, details)
+
+    assert has_element?(
+             lv,
+             "#fs-condition-public-hint",
+             "Anyone can read these values in the page's source, so never test for a secret."
+           )
   end
 end

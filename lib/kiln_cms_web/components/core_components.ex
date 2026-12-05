@@ -1331,7 +1331,9 @@ defmodule KilnCMSWeb.CoreComponents do
   `%{value}` template — the exact bug #648 fixed in one of the others. Now one
   copy: every error is rendered through `Exception.message/1`, which is what
   Splode interpolates `vars` in (reading `.message` off the struct hands back
-  the raw template — see FormBuilderLive's private `error_message/1`).
+  the raw template, which is how a refused CSP origin once reached the admin as
+  a literal `%{value}`). `FormBuilderLive` and `FormSettingsLive` use it too
+  (#3275), so no console keeps a private formatter that can drift from it.
 
   Options:
 
@@ -1353,7 +1355,7 @@ defmodule KilnCMSWeb.CoreComponents do
     error
     |> Ash.Error.to_error_class()
     |> Map.get(:errors, [])
-    |> Enum.map_join(" ", &(&1 |> without_bread_crumbs() |> Exception.message()))
+    |> Enum.map_join(" ", &(&1 |> without_bread_crumbs() |> Exception.message() |> sentence()))
     |> case do
       "" -> Keyword.get_lazy(opts, :fallback, fn -> gettext("The change could not be saved.") end)
       message -> message
@@ -1365,6 +1367,13 @@ defmodule KilnCMSWeb.CoreComponents do
   # admin can act on (#2717: a create's refusal reached the flash with them).
   defp without_bread_crumbs(%{bread_crumbs: [_ | _]} = error), do: %{error | bread_crumbs: []}
   defp without_bread_crumbs(error), do: error
+
+  # Ash's InvalidAttribute renders "field: message." and a validation's own
+  # message may already end in "." (CspOrigins does), so the flash ended in
+  # ".." (#3275). Collapse a doubled period ending a line (a "Value: …" line
+  # may follow it); an ellipsis is left alone.
+  defp sentence(message),
+    do: Regex.replace(~r/(?<!\.)\.\.$/m, String.trim(message), ".")
 
   @docs_base "https://github.com/The-Verscienta/kiln_cms/blob/main/docs/"
 
