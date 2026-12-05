@@ -145,6 +145,9 @@ else.
 - **Content editor: after a refused save, the Custom fields panel switches to the first tab holding an error, even when you had picked another tab, and its error marks say "Has errors" to screen readers and on hover.**
   The fields admin's Section hint now mentions tabs and fieldsets, not only collapsible headings. No migration, no API change.
   ([#3595](https://github.com/The-Verscienta/kiln_cms/pull/3595) · [long form](docs/changelog/unreleased.md#custom-fields-error-tab))
+- **Console: with the sidebar collapsed to the rail, the Configure link's tooltip says which screens Essentials hides under it, and screen readers hear it as the link's description. Your settings' Email notifications section says task assignments and the daily task digest are always sent.**
+  No migration, no API change.
+  ([#3596](https://github.com/The-Verscienta/kiln_cms/pull/3596) · [long form](docs/changelog/unreleased.md#console-hints-rail-and-task-mail))
 
 ### Security
 

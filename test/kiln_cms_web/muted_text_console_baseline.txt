@@ -59,7 +59,7 @@ lib/kiln_cms_web/live/safety_fields_live.ex 4
 lib/kiln_cms_web/live/search_palette_live.ex 7
 lib/kiln_cms_web/live/search_synonym_live.ex 7
 lib/kiln_cms_web/live/security_txt_live.ex 4
-lib/kiln_cms_web/live/settings_live.ex 21
+lib/kiln_cms_web/live/settings_live.ex 20
 lib/kiln_cms_web/live/site_mail_live.ex 6
 lib/kiln_cms_web/live/slug_regen_live.ex 3
 lib/kiln_cms_web/live/social_live.ex 4

@@ -81,6 +81,14 @@ defmodule KilnCMSWeb.SettingsLiveTest do
       assert html =~ "Review requested"
     end
 
+    test "says task mail has no preference (#3039)", %{conn: conn} do
+      {:ok, lv, _html} = conn |> log_in(authed_user(:editor)) |> live(~p"/editor/settings")
+
+      assert lv
+             |> element("#settings-email-notifications #settings-task-mail-note")
+             |> render() =~ "Task assignments and the daily task digest are always sent."
+    end
+
     test "offers a self-service data export link (#212)", %{conn: conn} do
       {:ok, _lv, html} = conn |> log_in(authed_user(:editor)) |> live(~p"/editor/settings")
       assert html =~ "Export my data"

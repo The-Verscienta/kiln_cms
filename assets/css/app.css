@@ -1019,7 +1019,10 @@
     color: var(--color-neutral-content);
     font-size: 0.8rem;
     font-weight: 500;
-    white-space: nowrap;
+    /* As wide as a label needs, so a label stays on one line; a longer tip
+       (the Configure hub's Essentials hint, #2378) wraps at 18rem. */
+    width: max-content;
+    max-width: 18rem;
     pointer-events: none;
     box-shadow: 0 4px 12px rgb(0 0 0 / 0.2);
   }
