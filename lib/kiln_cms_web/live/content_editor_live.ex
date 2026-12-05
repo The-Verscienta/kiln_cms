@@ -62,6 +62,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   alias KilnCMSWeb.ContentEditor.FieldEvents
   alias KilnCMSWeb.ContentEditor.FlexibleItems
   alias KilnCMSWeb.ContentEditor.GroupRows
+  alias KilnCMSWeb.ContentEditor.InlineLifecycle
   alias KilnCMSWeb.ContentEditor.InlineTerms
   alias KilnCMSWeb.ContentEditor.NewDraft
   alias KilnCMSWeb.ContentEditor.ReferenceValues
@@ -380,6 +381,10 @@ defmodule KilnCMSWeb.ContentEditorLive do
     # (docs/working-copy.md) — its text autosaves, its settings do not.
     |> assign(:settings_dirty?, false)
     |> assign(:inline_dirty, %{})
+    # The records open in a reference field's record cards, whose collab
+    # topics this session listens on so a card hears of a trash (#3582,
+    # `InlineLifecycle`): card id => %{picker:, topic:, record_id:}.
+    |> assign(:inline_watch, %{})
     |> assign(:cascade, nil)
     # The lost-update guard's question (#1815): the keys the live page changed
     # after the draft was saved, and what the editor chose for each, while the
@@ -809,6 +814,32 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
     {:noreply, assign(socket, :inline_dirty, dirty)}
   end
+
+  # A record card read its record (#3582): listen on that record's collab
+  # topic while the card is open, so a trash elsewhere reaches the card.
+  def handle_info(
+        {KilnCMSWeb.ContentEditor.ReferenceInline, {:watch, picker_id, card_id, kind, record_id}},
+        socket
+      )
+      when is_binary(picker_id) and is_binary(card_id) and is_binary(kind) do
+    {:noreply, InlineLifecycle.watch(socket, picker_id, card_id, kind, record_id)}
+  end
+
+  # A picker's open cards changed (#3582): a closed card stops listening.
+  # Above the `{op, name, arg}` clause below, which this would otherwise match.
+  def handle_info(
+        {KilnCMSWeb.ContentEditor.ReferencePicker, {:inline_open, picker_id, card_ids}},
+        socket
+      )
+      when is_binary(picker_id) and is_list(card_ids),
+      do: {:noreply, InlineLifecycle.open(socket, picker_id, card_ids)}
+
+  # A record open in a card was trashed, purged or restored (#3582).
+  # `Session` takes the ones about this document; any that reach here name
+  # another record, and only a card open on it hears of it.
+  def handle_info({:content_lifecycle, event, id}, socket)
+      when event in [:trashed, :purged, :restored],
+      do: {:noreply, InlineLifecycle.route(socket, event, id)}
 
   # A card answered the cascade (I3): the next one goes, or, with every card
   # saved, the Save or workflow step that was waiting goes. The first failure
@@ -8365,6 +8396,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
           editors_can_publish={@editors_can_publish}
           conflict={@conflict}
           gone={@gone}
+          restored={@restored}
           editors={@editors}
           actor={@actor}
           word_count={@seo_body_stats.word_count}

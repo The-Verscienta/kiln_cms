@@ -112,6 +112,13 @@ defmodule KilnCMSWeb.ReferenceInlineSaveTest do
   defp chip(lv, field, page),
     do: lv |> element("#cf-ref-#{field}-#{page.id}-inline-chip") |> render()
 
+  # Archived without the `:destroy` action, so no editor is told (#3582).
+  defp trash_unannounced!(page),
+    do:
+      Ash.Seed.update!(CMS.get_page!(page.id, authorize?: false, tenant: page.org_id), %{
+        archived_at: DateTime.utc_now()
+      })
+
   defp page!(admin, attrs \\ %{}) do
     CMS.create_page!(
       Map.merge(
@@ -308,6 +315,9 @@ defmodule KilnCMSWeb.ReferenceInlineSaveTest do
       assert row.title == published.title
     end
 
+    # Unannounced: a trash through the action tells the open card at once
+    # (#3582, `reference_inline_lifecycle_test.exs`). One that skips it, or
+    # whose message is lost, is still found by the save.
     test "a child trashed after the card opened is refused on save", ctx do
       field!(ctx.admin, "ris_trashed")
       page = page!(ctx.admin)
@@ -316,7 +326,7 @@ defmodule KilnCMSWeb.ReferenceInlineSaveTest do
       open_card(lv, "ris_trashed", page)
       edit(lv, "ris_trashed", page, %{"title" => "Mine"})
 
-      CMS.destroy_page!(CMS.get_page!(page.id, actor: ctx.admin), actor: ctx.admin)
+      trash_unannounced!(page)
       html = save(lv, "ris_trashed", page)
 
       assert html =~ "can no longer be opened here"
@@ -547,7 +557,7 @@ defmodule KilnCMSWeb.ReferenceInlineSaveTest do
     open_card(lv, "ris_stuck", page)
     edit(lv, "ris_stuck", page, %{"title" => "Typed"})
 
-    CMS.destroy_page!(CMS.get_page!(page.id, actor: ctx.admin), actor: ctx.admin)
+    trash_unannounced!(page)
     assert save(lv, "ris_stuck", page) =~ "can no longer be opened here"
 
     refute open_card(lv, "ris_stuck", page) =~ "can no longer be opened here"

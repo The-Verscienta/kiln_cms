@@ -877,6 +877,11 @@ defmodule KilnCMSWeb.InContextEditLiveTest do
       refute render(lv) =~ @gone
       assert has_element?(lv, "#in-context-conflict button", "Reload latest")
       assert has_element?(lv, ~s(#in-context-edit-bar button[phx-click="save"][disabled]))
+      # And says why (#3583).
+      assert has_element?(
+               lv,
+               ~s(#in-context-edit-bar button[phx-click="save"][title="Reload to keep editing; saving is paused after a restore."])
+             )
 
       # No autosave over what came back.
       render_hook(lv, "update_block", %{"id" => ids.heading, "value" => "Typed after"})
@@ -886,6 +891,7 @@ defmodule KilnCMSWeb.InContextEditLiveTest do
 
       refute has_element?(lv, "#in-context-conflict")
       refute has_element?(lv, ~s(#in-context-edit-bar button[phx-click="save"][disabled]))
+      refute has_element?(lv, ~s(#in-context-edit-bar button[phx-click="save"][title]))
       assert Enum.at(row(page), 0) == Enum.at(before, 0)
       assert Enum.at(row(page), 4) == nil
     end

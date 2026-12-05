@@ -43,6 +43,13 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
       editor.
     * **Errors stay on the card.** The child's validation errors render under
       the child's inputs; the parent's errors are untouched.
+    * **A trash elsewhere reaches an open card** (#3582). While the card is
+      open the editor listens on the record's collab topic
+      (`KilnCMSWeb.ContentEditor.InlineLifecycle`). A trash or purge the
+      card's own re-read confirms puts it in the `:gone` state: no save, its
+      values kept to copy, and nothing unsaved holding the row open. A
+      restore the re-read confirms turns a gone card into a reload offer
+      (`:restored`), the way the editor's own gone and restored states work.
 
   The card's inputs sit inside the editor's `<form>`, so they are named under
   `_kiln_inline[<field>][<row key>]`, carry their own `phx-change`, and are
@@ -58,6 +65,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.HiddenFields
   alias KilnCMS.CMS.WorkingCopy
+  alias KilnCMS.Firing.Engine
   alias KilnCMS.I18n.FieldLocalization
   alias KilnCMSWeb.ContentEditor.PlainField
 
@@ -157,6 +165,29 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
     {:ok, socket}
   end
 
+  # The record was trashed or purged somewhere else (#3582): the editor heard
+  # it on the record's collab topic (`InlineLifecycle`). The message is only
+  # a cue, as it is for the editor: the card re-reads its record as the actor,
+  # and only a read that finds nothing makes it gone. No write either way.
+  def update(%{lifecycle: event}, socket) when event in [:trashed, :purged] do
+    if socket.assigns.loaded? and socket.assigns.status not in [:gone, :refused] and
+         gone?(socket),
+       do: {:ok, gone(socket)},
+       else: {:ok, socket}
+  end
+
+  # Restored (#3582): a gone card whose re-read finds the record again becomes
+  # a reload offer. No reload of its own, so what was typed stays to copy.
+  def update(%{lifecycle: :restored}, %{assigns: %{status: :gone}} = socket) do
+    %{ct: ct, record: record, actor: actor, tenant: tenant} = socket.assigns
+
+    if match?({:ok, _}, read(ct, record.id, actor, tenant)),
+      do: {:ok, assign(socket, :status, :restored)},
+      else: {:ok, socket}
+  end
+
+  def update(%{lifecycle: :restored}, socket), do: {:ok, socket}
+
   def update(assigns, socket) do
     socket = assign(socket, assigns)
 
@@ -170,11 +201,44 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
 
     with {:ok, record} <- read(ct, id, actor, tenant),
          true <- can_write?(ct, record, actor, tenant) do
+      watch(socket, record)
       socket |> assign(:loaded?, true) |> seed(record, :clean)
     else
       _refused -> socket |> assign(:loaded?, true) |> refuse()
     end
   end
+
+  # Asks the editor to listen on the record's collab topic while this card is
+  # open (#3582). The topic is built from the record just read as the actor,
+  # with the kind the broadcast itself uses, so a dynamic entry's card hears
+  # it on its type's name.
+  defp watch(socket, record) do
+    send(
+      self(),
+      {__MODULE__,
+       {:watch, socket.assigns.picker_id, socket.assigns.id, Engine.public_type(record),
+        record.id}}
+    )
+  end
+
+  # Whether the record is gone for this actor: a read that succeeds and finds
+  # nothing. A failed read decides nothing.
+  defp gone?(socket) do
+    %{ct: ct, record: record, actor: actor, tenant: tenant} = socket.assigns
+
+    ContentTypes.list!(ct,
+      actor: actor,
+      tenant: tenant,
+      query: [filter: [id: record.id], limit: 1]
+    ) == []
+  rescue
+    _error -> false
+  end
+
+  # Trashed or purged under the card: nothing here can be saved. The values
+  # stay on screen to copy, and nothing unsaved holds the row open any more,
+  # so the card can be closed and the parent's Save does not wait on it.
+  defp gone(socket), do: socket |> assign(:status, :gone) |> notify_dirty(false)
 
   # (Re)seeds every assign from `record`, a fresh read.
   defp seed(socket, record, status) do
@@ -302,7 +366,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
 
   # An editing card is one that is open, loaded and still connected.
   defp editing?(socket) do
-    socket.assigns.loaded? and socket.assigns.status not in [:refused, :stale] and
+    socket.assigns.loaded? and socket.assigns.status not in [:refused, :stale, :gone, :restored] and
       socket.assigns.connected? and socket.assigns.locked? != true
   end
 
@@ -654,11 +718,16 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
       |> assign(:published?, record.state == :published)
       |> assign(:pending?, record.state == :published and WorkingCopy.pending?(record))
       |> assign(:draft?, record.state == :draft)
-      |> assign(:current_title, view.title)
+      # Gone or restored, the read-only title is what was typed, to copy.
+      |> assign(
+        :current_title,
+        if(assigns.status in [:gone, :restored], do: assigns.values["title"], else: view.title)
+      )
       |> assign(:error_count, error_count(assigns.errors))
       |> assign(
         :editing?,
-        assigns.status != :stale and assigns.connected? and assigns.locked? != true
+        assigns.status not in [:stale, :gone, :restored] and assigns.connected? and
+          assigns.locked? != true
       )
 
     ~H"""
@@ -702,6 +771,39 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
       >
         <span>
           {gettext("Someone changed this record since you opened it. Nothing was overwritten.")}
+        </span>
+        <button
+          type="button"
+          phx-click="reload"
+          phx-target={@myself}
+          data-inline-reload
+          class="btn btn-sm"
+        >
+          {gettext("Reload this record")}
+        </button>
+      </div>
+
+      <div
+        :if={@status == :gone}
+        id={"#{@dom_id}-gone"}
+        role="alert"
+        class="rounded-md border border-warning/50 bg-warning/10 p-2 text-sm"
+      >
+        {gettext(
+          "This record was moved to the trash or deleted, so your changes to it can't be saved. Copy anything you need before closing it."
+        )}
+      </div>
+
+      <div
+        :if={@status == :restored}
+        id={"#{@dom_id}-restored"}
+        role="status"
+        class="flex flex-wrap items-center gap-2 rounded-md border border-warning/50 bg-warning/10 p-2 text-sm"
+      >
+        <span>
+          {gettext(
+            "This record was restored from the trash. Reload it to keep editing. Copy anything you typed first: Reload replaces it."
+          )}
         </span>
         <button
           type="button"
@@ -833,7 +935,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
           data-inline-chip
           class={[
             "text-xs font-medium",
-            @status == :dirty && "text-warning-ink",
+            @status in [:dirty, :gone, :restored] && "text-warning-ink",
             @status in [:saved, :saved_copy] && "text-success-ink",
             @status in [:error, :stale] && "text-error"
           ]}
@@ -850,6 +952,8 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
   defp chip(:saved_copy), do: gettext("Saved to the working copy")
   defp chip(:error), do: gettext("Error")
   defp chip(:stale), do: gettext("Changed by someone else")
+  defp chip(:gone), do: gettext("Moved to the trash or deleted")
+  defp chip(:restored), do: gettext("Restored from the trash")
   defp chip(_clean), do: ""
 
   defp error_count(errors), do: errors |> Map.values() |> List.flatten() |> length()
