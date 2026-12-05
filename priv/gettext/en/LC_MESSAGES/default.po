@@ -15022,7 +15022,7 @@ msgstr[1] ""
 
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
-msgid "Move %{count} selected item(s) to trash? Admins can restore them from Trash for 30 days."
+msgid "Move %{count} selected item(s) to trash? Admins can restore them from Trash for %{days} days."
 msgstr ""
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
@@ -20682,6 +20682,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/type_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "Restore"
+msgstr ""
+
+#: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
+#, elixir-autogen, elixir-format
+msgid "Restore from Trash"
 msgstr ""
 
 #: lib/kiln_cms_web/components/version_diff_components.ex

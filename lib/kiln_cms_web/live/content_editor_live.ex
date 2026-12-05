@@ -1065,6 +1065,16 @@ defmodule KilnCMSWeb.ContentEditorLive do
         tenant: record.org_id
       )
     )
+    # Only OFFERS the Trash section's Restore from Trash link (#2336). The
+    # restore policy, not the destroy one behind `@may_trash?`: an editor may
+    # trash but only an admin restores. Not `@can_restore?`, which is version
+    # restore.
+    |> assign(
+      :may_open_trash?,
+      ContentTypes.can_restore?(socket.assigns.kind, record, socket.assigns.actor,
+        tenant: record.org_id
+      )
+    )
     # Only OFFERS the Copy preview link action; `share_preview` asks again.
     |> assign(:may_share_preview?, PreviewToken.mintable?(record, socket.assigns.actor))
     # Recomputed alongside `may_write?` and for the same reason: a reload that
@@ -9073,6 +9083,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
               cursors={@cursors}
               may_write?={@may_write?}
               may_trash?={@may_trash?}
+              may_open_trash?={@may_open_trash?}
               may_suggest_seo?={@may_suggest_seo?}
               conflict={@conflict}
               editor_version={@editor_version}
