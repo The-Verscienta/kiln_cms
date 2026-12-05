@@ -65,6 +65,14 @@ carries the reasoning.
 
 - **The form Entries tab says that spam-marking or deleting an entry cancels its pending email (#3027).** Since #2992 the notification and confirmation jobs read the stored entry when they run, so an entry marked spam or deleted before then sends neither. Nothing on the Entries tab said so, and an admin triaging a burst of spam had no way to know that acting quickly also stopped the mail. On a form with entries that sends mail (a notification address, or the autoresponder on), the tab now shows: *Marking an entry spam, or deleting it, before its notification or confirmation email is sent cancels that email.* **Mark as reviewed** cancels nothing, and an email already sent can't be recalled. No behavior change; see [Spam moderation](../forms.md#spam-moderation-477).
 
+<a id="newsletter-subscriber-search"></a>
+
+- **The newsletter subscriber list can be searched and paged (#3008).** The **Subscribers** list on **Newsletter** (`/editor/newsletter`) showed the 100 most recently added subscribers and nothing else, so on a larger list an admin could not reach an older address at all, for example to remove a person who asked to be deleted. See [Find a subscriber](../newsletter.md#find-a-subscriber).
+  - **Paged.** The list shows the newest 50; **Load more** adds the next 50 and disappears when there are no more. The **Subscribers** heading still counts every confirmed subscriber on the site, counted in the database.
+  - **Search.** A **Search subscribers by email** box narrows the list as you type to addresses containing the text, in any case, across every subscriber on the site, not only the loaded pages; **Load more** pages through the matches. When nothing matches, the page says *No subscribers match “…”.* Adding, confirming or removing a subscriber reloads the list from its first page and keeps the search.
+  - **For developers.** A new read action, `KilnCMS.Newsletter.Subscriber` `:admin_list`, with code interface `KilnCMS.Newsletter.search_subscribers/2`: an optional `query` (up to 255 characters), sorted newest first, keyset-paged with a default page of 50. It adds no policy: the blanket policy admits site admins and refuses everyone else, the `:newsletter` system actor included, as a filtered read (an empty page; `authorize_with: :error` gives `Ash.Error.Forbidden`). See the [policy matrix](../policy-matrix.md). It is not exposed through JSON:API, GraphQL or MCP.
+  - **Upgrade.** No migration, environment variable or API change. Rolling the pin back is safe; the list goes back to the newest 100.
+
 ## Fixed
 
 <a id="scanner-guard-automatic-by-source"></a>
@@ -124,6 +132,13 @@ carries the reasoning.
 
 - **Error messages on the form builder and form settings pages read as sentences (#3275).** The builder kept its own private error formatter, and the form settings page (`/editor/forms/settings`) a copy of the shared one, and the two drifted from the other consoles: a refused embed origin ended in a doubled period (Ash's "field: message." around a validation message that already ended in one), several errors were joined with "; ", and some messages began with Ash's "Error returned from" trail. Both pages now go through the consoles' shared `ash_error_message/2`, which also gained the fix for the doubled period everywhere it is used (an ellipsis is left alone). Several errors are joined with a space, one sentence each. A refused field change says *You don't have permission to edit form fields.*, a refused change to the form's own settings in the builder *You don't have permission to change this form.*, and a refused change on the form settings page *You don't have permission to change this site's form settings.*
 - **The builder's preview says that a drag saves the order.** With two or more fields, a line under them reads *Drag a field by its arrows to reorder; the order saves as you drop.*, since nothing else says a drop is a save. See [Reorder fields and copy a field](../forms.md#reorder-fields-and-copy-a-field).
+
+<a id="newsletter-delete-labels"></a>
+
+- **The newsletter's delete buttons are named, and their confirms say what happens (#3577, #3008).** Both are icon-only trash buttons on **Newsletter** (`/editor/newsletter`). The segment's had no accessible name, so a screen reader announced only "button", and the subscriber's said nothing about which address it removed. They are now labelled **Delete segment** *name* and **Remove subscriber** *address*. Their confirms used to ask only "Delete this segment?" and "Remove this subscriber?":
+  - **Segment:** *Delete this segment? Campaigns can no longer target it; its subscribers stay subscribed.* Deleting removes the segment's memberships, not the subscribers. Past campaigns stay in the history with their counts, no longer naming the segment. A segment maintained by a membership tier still can't be deleted by hand. See [Delete a segment](../newsletter.md#delete-a-segment).
+  - **Subscriber:** *Remove this subscriber? They get no more mail and would have to sign up and confirm again.* Removing is a hard delete: no more mail, a delivery already queued to the address is canceled when it comes to run, past campaigns keep only their counts, and the address must sign up and confirm again to be mailed. See [Remove a subscriber by hand](../newsletter.md#remove-a-subscriber-by-hand).
+  - Spanish and French carry the new wording. The `phx-click` events are unchanged. No migration.
 
 <a id="saved-view-losses"></a>
 

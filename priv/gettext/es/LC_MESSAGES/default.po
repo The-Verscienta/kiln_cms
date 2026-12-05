@@ -8774,6 +8774,11 @@ msgstr "Eliminar rol %{name}"
 msgid "Delete rule"
 msgstr "Eliminar regla"
 
+#: lib/kiln_cms_web/live/newsletter_live.ex
+#, elixir-autogen, elixir-format
+msgid "Delete segment %{name}"
+msgstr "Eliminar segmento %{name}"
+
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
 msgid "Delete selected"
@@ -8906,8 +8911,8 @@ msgstr[1] "¿Eliminar esta programación? Sus ajustes de conservación dejan de 
 
 #: lib/kiln_cms_web/live/newsletter_live.ex
 #, elixir-autogen, elixir-format
-msgid "Delete this segment?"
-msgstr "¿Eliminar este segmento?"
+msgid "Delete this segment? Campaigns can no longer target it; its subscribers stay subscribed."
+msgstr "¿Eliminar este segmento? Las campañas ya no podrán dirigirse a él; sus suscriptores siguen suscritos."
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -14442,6 +14447,7 @@ msgstr "En directo: las líneas nuevas aparecen al terminar cada paso."
 #: lib/kiln_cms_web/live/editor_live.ex
 #: lib/kiln_cms_web/live/instance_security_log_live.ex
 #: lib/kiln_cms_web/live/media_live.ex
+#: lib/kiln_cms_web/live/newsletter_live.ex
 #: lib/kiln_cms_web/live/registrations_live.ex
 #: lib/kiln_cms_web/live/security_log_live.ex
 #: lib/kiln_cms_web/live/trash_live.ex
@@ -16462,6 +16468,11 @@ msgstr "Ningún elemento almacenado lo usa."
 #, elixir-autogen, elixir-format
 msgid "No submissions yet"
 msgstr "Aún no hay envíos"
+
+#: lib/kiln_cms_web/live/newsletter_live.ex
+#, elixir-autogen, elixir-format
+msgid "No subscribers match “%{query}”."
+msgstr "Ningún suscriptor coincide con “%{query}”."
 
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #: lib/kiln_cms_web/live/presentation_live.ex
@@ -20230,6 +20241,11 @@ msgstr "Eliminar security.txt"
 msgid "Remove step %{title}"
 msgstr "Eliminar paso %{title}"
 
+#: lib/kiln_cms_web/live/newsletter_live.ex
+#, elixir-autogen, elixir-format
+msgid "Remove subscriber %{email}"
+msgstr "Eliminar suscriptor %{email}"
+
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
 msgid "Remove tag"
@@ -20353,8 +20369,8 @@ msgstr "¿Quitar este paso del embudo?"
 
 #: lib/kiln_cms_web/live/newsletter_live.ex
 #, elixir-autogen, elixir-format
-msgid "Remove this subscriber?"
-msgstr "¿Eliminar este suscriptor?"
+msgid "Remove this subscriber? They get no more mail and would have to sign up and confirm again."
+msgstr "¿Eliminar este suscriptor? No recibirá más correos y tendría que volver a suscribirse y confirmar."
 
 #: lib/kiln_cms_web/live/experiment_live.ex
 #, elixir-autogen, elixir-format
@@ -21935,6 +21951,11 @@ msgstr "Buscar contenido publicado"
 #, elixir-autogen, elixir-format
 msgid "Search published content…"
 msgstr "Buscar contenido publicado…"
+
+#: lib/kiln_cms_web/live/newsletter_live.ex
+#, elixir-autogen, elixir-format
+msgid "Search subscribers by email"
+msgstr "Buscar suscriptores por correo electrónico"
 
 #: lib/kiln_cms_web/console_nav.ex
 #: lib/kiln_cms_web/live/search_synonym_live.ex
