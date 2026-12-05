@@ -612,6 +612,7 @@ defmodule KilnCMSWeb.PresentationLive do
         type="button"
         phx-click="save"
         disabled={@save_state == :saved or @gone or @restored}
+        title={@restored && gettext("Reload to keep editing; saving is paused after a restore.")}
         class="btn btn-sm btn-primary ml-auto"
       >
         {gettext("Save")}

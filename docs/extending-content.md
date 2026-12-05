@@ -2645,6 +2645,14 @@ What the editor can see go wrong:
   opened it. Nothing was overwritten.* The record was saved, published,
   unpublished or trashed since the card read it. Choose **Reload this
   record**; your edits in the card are dropped.
+- **Moved to the trash or deleted**, with *This record was moved to the trash
+  or deleted, so your changes to it can't be saved. Copy anything you need
+  before closing it.* Someone trashed or permanently deleted the record while
+  the card was open; the card hears of it at once, without a save (#3582).
+  Its fields turn read-only and keep what was typed; close the card when you
+  have copied it. If an admin then restores the record, the card shows
+  **Restored from the trash** and offers **Reload this record**. Details:
+  [If a record open in a card is trashed](trash.md#if-a-record-open-in-a-card-is-trashed).
 - *is only for a reference field of the record itself*, on saving the field:
   the option was set on a sub-field.
 

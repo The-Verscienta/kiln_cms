@@ -2453,6 +2453,11 @@ msgstr "Un punto de recuperación (kiln-<stamp>.keep) protege de la retención t
 msgid "A regular expression the whole value must match."
 msgstr "Una expresión regular con la que debe coincidir todo el valor."
 
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "A related record was moved to the trash or deleted, so this record was not saved. Copy anything you need from it, close it, then save again."
+msgstr "Un registro relacionado se movió a la papelera o se eliminó, así que este registro no se guardó. Copia lo que necesites de él, ciérralo y vuelve a guardar."
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "A relationship"
@@ -15243,6 +15248,11 @@ msgstr "Bloque movido a la posición %{pos} de %{count}"
 msgid "Moved this record in “%{title}”."
 msgstr "Se movió este registro en «%{title}»."
 
+#: lib/kiln_cms_web/components/content_editor/reference_inline.ex
+#, elixir-autogen, elixir-format
+msgid "Moved to the trash or deleted"
+msgstr "Movido a la papelera o eliminado"
+
 #: lib/kiln_cms_web/live/calendar_live.ex
 #, elixir-autogen, elixir-format
 msgid "Moved “%{title}” to %{date}."
@@ -20083,6 +20093,13 @@ msgid "Reload this record"
 msgstr "Recargar este registro"
 
 #: lib/kiln_cms_web/components/content_editor/chrome_components.ex
+#: lib/kiln_cms_web/live/in_context_edit_live.ex
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "Reload to keep editing; saving is paused after a restore."
+msgstr "Recarga para seguir editando; el guardado queda en pausa tras una restauración."
+
+#: lib/kiln_cms_web/components/content_editor/chrome_components.ex
 #, elixir-autogen, elixir-format
 msgid "Reload to resolve the edit conflict before saving."
 msgstr "Recargue para resolver el conflicto de edición antes de guardar."
@@ -20763,6 +20780,11 @@ msgstr "¿Restaurar esta versión?"
 #, elixir-autogen, elixir-format
 msgid "Restored %{name}."
 msgstr "Se restauró %{name}."
+
+#: lib/kiln_cms_web/components/content_editor/reference_inline.ex
+#, elixir-autogen, elixir-format
+msgid "Restored from the trash"
+msgstr "Restaurado desde la papelera"
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
@@ -25974,6 +25996,11 @@ msgstr "No se pudo actualizar el registro."
 msgid "The registration settings could not be saved."
 msgstr "No se pudieron guardar los ajustes de registro."
 
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "The related record “%{title}” was moved to the trash or deleted, so this record was not saved. Copy anything you need from it, close it, then save again."
+msgstr "El registro relacionado «%{title}» se movió a la papelera o se eliminó, así que este registro no se guardó. Copia lo que necesites de él, ciérralo y vuelve a guardar."
+
 #: lib/kiln_cms_web/components/compliance_components.ex
 #, elixir-autogen, elixir-format
 msgid "The required disclaimer is missing. Add it verbatim: “%{disclaimer}”"
@@ -27181,6 +27208,16 @@ msgstr "Este registro ya no se puede abrir aquí. Puede que se haya eliminado o 
 #, elixir-autogen, elixir-format
 msgid "This record isn't one %{field} accepts, so %{type} records can't connect to it."
 msgstr "Este registro no es uno de los que acepta %{field}, así que los registros %{type} no pueden conectarse a él."
+
+#: lib/kiln_cms_web/components/content_editor/reference_inline.ex
+#, elixir-autogen, elixir-format
+msgid "This record was moved to the trash or deleted, so your changes to it can't be saved. Copy anything you need before closing it."
+msgstr "Este registro se movió a la papelera o se eliminó, así que tus cambios no se pueden guardar. Copia lo que necesites antes de cerrarlo."
+
+#: lib/kiln_cms_web/components/content_editor/reference_inline.ex
+#, elixir-autogen, elixir-format
+msgid "This record was restored from the trash. Reload it to keep editing. Copy anything you typed first: Reload replaces it."
+msgstr "Este registro se restauró desde la papelera. Recárgalo para seguir editando. Antes, copia lo que hayas escrito: Recargar lo reemplaza."
 
 #: lib/kiln_cms_web/components/content_editor/reverse_field.ex
 #, elixir-autogen, elixir-format

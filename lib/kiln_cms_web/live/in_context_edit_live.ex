@@ -854,6 +854,7 @@ defmodule KilnCMSWeb.InContextEditLive do
           type="button"
           phx-click="save"
           disabled={@conflict}
+          title={@restored && gettext("Reload to keep editing; saving is paused after a restore.")}
           class="btn btn-sm btn-primary disabled:opacity-50"
         >
           {gettext("Save")}

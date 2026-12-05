@@ -214,6 +214,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
      |> assign(:inline_open, %{})
      |> assign(:inline_dirty, %{})
      |> assign(:inline_reported, nil)
+     |> assign(:inline_open_reported, nil)
      |> assign(:expand_new, nil)
      |> assign(:announcement, "")}
   end
@@ -331,6 +332,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
     |> update(:inline_dirty, &Map.take(&1, keys))
     |> expand_created(keys)
     |> report_dirty()
+    |> report_open()
   end
 
   defp assign_inline(socket), do: socket
@@ -406,6 +408,27 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   end
 
   defp report_dirty(socket), do: socket
+
+  # The editor listens on the collab topic of every record open in a card, so
+  # a trash elsewhere reaches the card (#3582, `InlineLifecycle`). It learns
+  # which of this picker's cards are still open, the whole set and only when
+  # it changed, and stops listening for the rest.
+  defp report_open(%{assigns: %{rows: true, definition: %{edit_inline: true}}} = socket) do
+    %{inline_open: open, inline_open_reported: reported, id: id} = socket.assigns
+    cards = open |> Map.keys() |> Enum.map(&card_id(id, &1)) |> Enum.sort()
+
+    if cards == reported do
+      socket
+    else
+      send(self(), {__MODULE__, {:inline_open, id, cards}})
+      assign(socket, :inline_open_reported, cards)
+    end
+  end
+
+  defp report_open(socket), do: socket
+
+  # The live component id of the card on row `key`.
+  defp card_id(picker_id, key), do: "#{picker_id}-inline-#{key}"
 
   # A row whose card has unsaved edits cannot leave the field: removing or
   # replacing it would unmount the card and drop what was typed.
@@ -666,7 +689,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
          )}
 
       Map.has_key?(open, key) ->
-        {:noreply, assign(socket, :inline_open, Map.delete(open, key))}
+        {:noreply, socket |> assign(:inline_open, Map.delete(open, key)) |> report_open()}
 
       key not in ids or Map.get(decided, key) != true ->
         {:noreply, socket}
@@ -676,7 +699,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
          assign(socket, :announcement, gettext("Close a record before opening another."))}
 
       true ->
-        {:noreply, open_card(socket, key)}
+        {:noreply, socket |> open_card(key) |> report_open()}
     end
   end
 
@@ -1625,7 +1648,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
             <.live_component
               :if={Map.has_key?(@inline_open, item.id)}
               module={ReferenceInline}
-              id={"#{@id}-inline-#{item.id}"}
+              id={card_id(@id, item.id)}
               dom_id={row_id}
               picker_id={@id}
               field={@definition.name}

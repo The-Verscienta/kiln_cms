@@ -4584,6 +4584,12 @@ defmodule KilnCMS.CMS.Content do
         end
 
         # Trash browsing and restore are admin-only too (mirrors delete).
+        #
+        # The editor inspector's "Restore from Trash" link (#2336) asks
+        # `ContentTypes.can_restore?` on its own, inside the Trash section that
+        # `may_trash?` (the destroy policy above) gates. Both are admin-only
+        # today, so no actor may trash but not restore. If these two policies
+        # ever split, add that actor's test to `move_to_trash_test.exs` (#3583).
         policy action([:trashed, :restore]) do
           forbid_if always()
         end

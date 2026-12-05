@@ -38,6 +38,10 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   offer (`flag_restored/1`). A message that never arrives still leaves the
   next refused write to find out (#2332).
 
+  The same message about another record, one open in a record card
+  (#3582), passes through to the LiveView, which hands it to the card
+  (`KilnCMSWeb.ContentEditor.InlineLifecycle`).
+
   The record lifecycle stays in the LiveView: actually persisting an autosave
   and taking in a peer's save — a rebuild for an idle session, a hold (and a
   conflict, for unsaved text) otherwise — re-enter it through
@@ -262,6 +266,13 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   # `FunctionClauseError`; ignored here the same way `{:preview_update, _}`
   # already is.
   defp info({:preview_switch, _id}, socket), do: {:halt, socket}
+
+  # About another record: one open in a reference field's record card, whose
+  # topic this session also listens on while the card is open (#3582). The
+  # LiveView hands it to that card (`InlineLifecycle.route/3`).
+  defp info({:content_lifecycle, _event, id}, %{assigns: %{record: %{id: own}}} = socket)
+       when id != own,
+       do: {:cont, socket}
 
   # The document was trashed or purged somewhere — another tab, the bulk bar,
   # the API, a background sweep (#2529, `Changes.BroadcastContentLifecycle`).

@@ -489,6 +489,12 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
       # the content is gone.
       assert has_element?(lv, ~s(button[type="submit"][disabled]))
       refute has_element?(lv, ~s(button[type="submit"][title*="moved to the trash"]))
+      # Its own tooltip says why, not the edit-conflict one (#3583).
+      assert has_element?(
+               lv,
+               ~s(button[type="submit"][title="Reload to keep editing; saving is paused after a restore."])
+             )
+
       # The typed text is still there to copy, and typing more schedules no
       # autosave over what came back.
       assert has_element?(lv, ~s(input[name="form[title]"][value="My words"]))
@@ -500,6 +506,12 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
 
       refute has_element?(lv, "#edit-conflict")
       refute has_element?(lv, ~s(button[type="submit"][disabled]))
+
+      refute has_element?(
+               lv,
+               ~s(button[type="submit"][title="Reload to keep editing; saving is paused after a restore."])
+             )
+
       assert has_element?(lv, ~s(input[name="form[title]"][value="Comes back"]))
       assert %{title: "Comes back", archived_at: nil} = row(page)
     end
