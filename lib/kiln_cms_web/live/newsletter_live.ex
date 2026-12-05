@@ -62,15 +62,23 @@ defmodule KilnCMSWeb.NewsletterLive do
 
     socket =
       with {:ok, segment} <- Newsletter.get_segment(id, actor: socket.assigns.actor, tenant: org),
+           :ok <- refuse_managed(segment),
            :ok <- Newsletter.destroy_segment(segment, actor: socket.assigns.actor, tenant: org) do
         socket
         |> forget_segment(id)
         |> load_segments()
         |> load_posts()
         |> load_recipients()
+        # Its campaigns now read "(deleted segment)" (#3587).
+        |> load_sends()
         |> put_flash(:info, gettext("Segment deleted."))
       else
-        _ -> put_flash(socket, :error, gettext("Couldn't delete that segment."))
+        # The page hides the button for these; a stale page can still send it.
+        {:error, :managed} ->
+          put_flash(socket, :error, managed_segment_note())
+
+        _ ->
+          put_flash(socket, :error, gettext("Couldn't delete that segment."))
       end
 
     {:noreply, socket}
@@ -348,12 +356,18 @@ defmodule KilnCMSWeb.NewsletterLive do
     # refused.
     sendable = sendable_audiences(socket)
 
-    posts =
+    query =
       KilnCMS.CMS.Post
       |> Ash.Query.filter(state == :published and audience in ^sendable)
       |> Ash.Query.sort(published_at: :desc)
       |> Ash.Query.limit(100)
-      |> Ash.read!(actor: socket.assigns.actor, tenant: socket.assigns.current_org)
+
+    posts =
+      KilnCMS.CMS.list_posts!(
+        query: query,
+        actor: socket.assigns.actor,
+        tenant: socket.assigns.current_org
+      )
 
     assign(socket, :posts, posts)
   end
@@ -393,6 +407,48 @@ defmodule KilnCMSWeb.NewsletterLive do
     |> AshPhoenix.Form.for_create(:subscribe, actor: actor, tenant: org, as: "subscriber")
     |> to_form()
   end
+
+  # A tier-backed segment is refused by the resource
+  # (`Validations.SegmentNotManaged`); naming the reason here only turns that
+  # refusal into a message the admin can act on.
+  defp refuse_managed(%{managed_by: :tier}), do: {:error, :managed}
+  defp refuse_managed(_segment), do: :ok
+
+  defp managed_segment_note,
+    do: gettext("This segment follows its membership tier and can't be deleted here.")
+
+  # Removing an opt-out record removes what keeps the address from being
+  # mailed again, which is the opposite of what "remove" means for a live
+  # subscriber (#3587).
+  defp remove_confirm(%{status: :unsubscribed}),
+    do:
+      gettext(
+        "Remove this opt-out record? This address could then be added and mailed again. To keep them from being mailed, leave them unsubscribed."
+      )
+
+  defp remove_confirm(_subscriber),
+    do:
+      gettext(
+        "Remove this subscriber? They get no more mail and would have to sign up and confirm again."
+      )
+
+  # Who a campaign was for (#3587). The name recorded at send time outlives
+  # the segment; a campaign with neither went to every confirmed subscriber.
+  defp audience_label(%{segment: %{name: name}}), do: name
+
+  defp audience_label(%{segment_name: name}) when is_binary(name),
+    do: gettext("%{name} (deleted segment)", name: name)
+
+  defp audience_label(_send), do: gettext("All")
+
+  # Why a campaign failed, from the stable code the send pipeline stores.
+  defp failure_note(%{status: :failed, failure_reason: "segment_deleted"}),
+    do: gettext("Not sent: its segment was deleted.")
+
+  defp failure_note(%{status: :failed, failure_reason: "segment_deleted_partway"}),
+    do: gettext("Stopped part-way: its segment was deleted.")
+
+  defp failure_note(_send), do: nil
 
   # The send form must not keep targeting a segment that is gone.
   defp forget_segment(%{assigns: %{send_params: %{"segment_id" => id} = params}} = socket, id),
@@ -528,13 +584,23 @@ defmodule KilnCMSWeb.NewsletterLive do
                   <span class="text-sm font-medium">{segment.name}</span>
                   <code class="ml-2 text-xs text-base-content/60">{segment.slug}</code>
                 </div>
+                <span
+                  :if={segment.managed_by == :tier}
+                  id={"segment-#{segment.id}-managed"}
+                  class="text-xs text-base-content/70"
+                  title={managed_segment_note()}
+                >
+                  <span aria-hidden="true">{gettext("Follows its membership tier")}</span>
+                  <span class="sr-only">{managed_segment_note()}</span>
+                </span>
                 <button
+                  :if={segment.managed_by != :tier}
                   type="button"
                   phx-click="delete_segment"
                   phx-value-id={segment.id}
                   data-confirm={
                     gettext(
-                      "Delete this segment? Campaigns can no longer target it; its subscribers stay subscribed."
+                      "Delete this segment? Campaigns can no longer target it; its subscribers stay subscribed. A campaign queued to it that hasn't gone out yet won't be sent."
                     )
                   }
                   aria-label={gettext("Delete segment %{name}", name: segment.name)}
@@ -618,11 +684,7 @@ defmodule KilnCMSWeb.NewsletterLive do
                     type="button"
                     phx-click="remove_subscriber"
                     phx-value-id={subscriber.id}
-                    data-confirm={
-                      gettext(
-                        "Remove this subscriber? They get no more mail and would have to sign up and confirm again."
-                      )
-                    }
+                    data-confirm={remove_confirm(subscriber)}
                     aria-label={
                       gettext("Remove subscriber %{email}", email: to_string(subscriber.email))
                     }
@@ -672,15 +734,22 @@ defmodule KilnCMSWeb.NewsletterLive do
                 </tr>
               </thead>
               <tbody>
-                <tr :for={send <- @sends}>
+                <tr :for={send <- @sends} id={"newsletter-send-#{send.id}"}>
                   <td class="whitespace-nowrap text-base-content/70">
                     {Calendar.strftime(send.inserted_at, "%Y-%m-%d %H:%M")}
                   </td>
                   <td class="max-w-56 truncate">{send.subject}</td>
-                  <td class="text-base-content/70">
-                    {(send.segment && send.segment.name) || gettext("All")}
+                  <td class="text-base-content/70">{audience_label(send)}</td>
+                  <td>
+                    {send.status}
+                    <p
+                      :if={failure_note(send)}
+                      id={"newsletter-send-#{send.id}-failure"}
+                      class="text-xs text-base-content/70"
+                    >
+                      {failure_note(send)}
+                    </p>
                   </td>
-                  <td>{send.status}</td>
                   <td>{send.sent_count}/{send.total_recipients}</td>
                   <td>{send.failed_count}</td>
                 </tr>

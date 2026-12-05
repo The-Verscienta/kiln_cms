@@ -133,8 +133,8 @@ You need the admin tier on the site.
 2. Click the trash icon on that row (screen readers announce it as **Delete
    segment** and the segment's name).
 3. Confirm **Delete this segment? Campaigns can no longer target it; its
-   subscribers stay subscribed.** You see "Segment deleted." and the row is
-   gone.
+   subscribers stay subscribed. A campaign queued to it that hasn't gone out
+   yet won't be sent.** You see "Segment deleted." and the row is gone.
 
 What deleting does:
 
@@ -142,25 +142,72 @@ What deleting does:
   with the same status, and still get campaigns sent to every confirmed
   subscriber or to another segment they are in.
 - The segment is gone from the send form's segment picker.
+- A campaign queued to it that hasn't gone out yet is not sent. It is marked
+  `failed` in the campaign history and mails nobody; it never falls back to
+  every confirmed subscriber (#3586). See
+  [Read the campaign history](#read-the-campaign-history).
 - Campaigns already sent to it stay in the campaign history with their
-  counts, but no longer name the segment: their **Segment** column reads
-  **All**, the same as a campaign sent to every confirmed subscriber.
+  counts, and their **Segment** column reads *name* **(deleted segment)**.
+  A campaign sent before this fix recorded no segment name, so once its
+  segment is gone it reads **All**, the same as a campaign sent to every
+  confirmed subscriber.
 
 A segment maintained by a membership tier (see
 [Member-only newsletters](#member-only-newsletters-phase-2)) can't be deleted
-by hand. The page shows "Couldn't delete that segment." and the segment stays.
-It goes away with its tier.
+by hand. Its row has no delete button; it reads **Follows its membership
+tier** instead (screen readers hear "This segment follows its membership tier
+and can't be deleted here."). It goes away with its tier: deleting the tier on
+**Billing** (`/editor/billing`) asks **Delete this tier? Retiring it is
+usually safer than deleting. A newsletter campaign queued to its segment that
+hasn't gone out yet won't be sent.**, and a campaign queued to the tier's
+segment is then failed the same way.
+
+Right after upgrading to a release with this fix, let campaigns that were
+already queued go out before deleting a segment or a tier: a campaign queued
+before the upgrade has no segment name recorded, and is still sent to every
+confirmed subscriber if its segment is deleted first. Wait until no campaign
+in the history reads `pending`.
 
 ## Delivery pipeline
 
 1. `KilnCMS.Newsletter.SendWorker` (queue `:newsletter`) resolves the confirmed
    subscribers for the segment, stamps `total_recipients`, and enqueues one
-   `MailWorker` per recipient.
+   `MailWorker` per recipient. A campaign records its segment's name when it
+   is sent (`segment_name`); if the worker finds the name but the segment has
+   been deleted, it marks the campaign `failed` through `:mark_segment_gone`,
+   with `failure_reason` `"segment_deleted"`, and resolves nobody. If a
+   retried fan-out had already queued part of the segment's mail, that mail
+   still goes out and the reason is `"segment_deleted_partway"`.
 2. `KilnCMS.Newsletter.MailWorker` (queue `:newsletter`) rebuilds the email from
    the fired `:web` artifact, adds the `List-Unsubscribe` / `List-Unsubscribe-Post`
    headers (RFC 8058 one-click) and footer, and delivers via
    `KilnCMS.Mail.deliver_for_worker/2`. It skips a subscriber who unsubscribed —
    or whose address hard-bounced — between fan-out and delivery.
+
+### Read the campaign history
+
+On `/editor/newsletter`, the campaign history table lists the 25 most recent
+campaigns, newest first, with **When**, **Subject**, **Segment**, **Status**,
+**Sent** and **Failed** columns. The **Segment** column reads:
+
+- the segment's name, while the segment exists;
+- *name* **(deleted segment)**, when the segment has since been deleted;
+- **All**, for a campaign sent to every confirmed subscriber, and for a
+  campaign sent before this fix whose segment has since been deleted.
+
+**Status** is `pending` until the fan-out runs, then `sending` and `sent`
+(fully queued for delivery). A `failed` campaign whose segment was deleted
+says why under its status:
+
+- **Not sent: its segment was deleted.** Nobody was mailed.
+- **Stopped part-way: its segment was deleted.** The fan-out had queued part
+  of the segment's mail before it stopped, and that mail still goes out; the
+  **Sent** and **Failed** columns count it.
+
+Before this fix, a campaign whose segment was deleted before it went out was
+sent to every confirmed subscriber, and its row reads **All**. If you deleted a
+segment or a membership tier while a campaign to it was waiting, compare the
+**Sent** total of that campaign with the size of the segment you meant.
 
 ### Read a campaign's counts
 
@@ -377,6 +424,13 @@ platform admin.
    subscriber** and the address), and confirm **Remove this subscriber? They
    get no more mail and would have to sign up and confirm again.** You see
    "Subscriber removed." and the row is gone, with its segment memberships.
+
+An `unsubscribed` row asks something else instead: **Remove this opt-out
+record? This address could then be added and mailed again. To keep them from
+being mailed, leave them unsubscribed.** That row is the record that the
+person opted out. Once it is gone, the address can be added to the list again
+and mailed, so leave it in place unless the person asked for their data to be
+deleted.
 
 Removing deletes the row; it is not an unsubscribe:
 

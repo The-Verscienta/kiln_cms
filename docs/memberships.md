@@ -107,6 +107,11 @@ create a new one instead, which also keeps the audit trail honest.
 
 Retiring a tier stops new sign-ups; it does not revoke existing members.
 
+Deleting a tier (**Delete** on its row at `/editor/billing`) also deletes the
+newsletter segment that follows it. A newsletter campaign queued to that
+segment that hasn't gone out yet is then not sent, rather than going to every
+subscriber (see [Delete a segment](newsletter.md#delete-a-segment)).
+
 ### 3. Gating content
 
 Set a post or page's **audience** to a gated value in the content editor. The
