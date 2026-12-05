@@ -155,7 +155,15 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
       if socket.assigns.status == :dirty and editing?(socket), do: save(socket), else: socket
 
     status = socket.assigns.status
-    outcome = if status in [:clean, :saved, :saved_copy], do: :ok, else: :error
+
+    # A card that went gone before its turn (#3582) can't be fixed and saved
+    # again, so it says so rather than reporting an ordinary failure.
+    outcome =
+      cond do
+        status in [:clean, :saved, :saved_copy] -> :ok
+        status == :gone -> :gone
+        true -> :error
+      end
 
     send(
       self(),

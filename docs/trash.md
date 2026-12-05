@@ -386,8 +386,9 @@ trash can still reach the restored document.
   The content editor also subscribes to the topic of each record open in an
   inline reference card while the card is open, and hands that record's
   message to the card (`KilnCMSWeb.ContentEditor.InlineLifecycle`, #3582).
-  So the content editor receives this message, and the rest of the collab
-  traffic, for records other than its own.
+  That subscription delivers only this message: a PubSub `:sender` filter
+  drops the record's other collab traffic (typing, block ops, thread and task
+  changes), so none of it reaches the parent editor.
   An action that trashes by some other route (raw SQL) sends nothing, and
   `KilnCMS.CMS.Changes.RefuseTrashed` remains the guarantee that no write lands.
 - A trashed row takes no update. `KilnCMS.CMS.Changes.RefuseTrashed` is

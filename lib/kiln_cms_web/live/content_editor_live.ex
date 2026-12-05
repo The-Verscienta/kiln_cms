@@ -854,6 +854,10 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
       :error ->
         {:noreply, fail_cascade(socket, cascade, title)}
+
+      # The card's record was trashed or deleted before its turn (#3582).
+      :gone ->
+        {:noreply, fail_cascade_gone(socket, title)}
     end
   end
 
@@ -888,6 +892,12 @@ defmodule KilnCMSWeb.ContentEditorLive do
         socket
       ),
       do: {:noreply, socket}
+
+  # Last. The editor listens on topics it does not own: the collab topic of
+  # every record open in a card (#3582), whose message set may grow
+  # (`KilnCMS.Collab`). A message nothing above expects is dropped rather than
+  # taking the editor down with a `FunctionClauseError`.
+  def handle_info(_message, socket), do: {:noreply, socket}
 
   # Drafting results. Note the double wrap: `start_async` wraps the function's
   # own return, so a successful generation arrives as `{:ok, {_version, {:ok, _}}}`.
@@ -6112,6 +6122,26 @@ defmodule KilnCMSWeb.ContentEditorLive do
     socket
     |> assign(:cascade, nil)
     |> put_flash(:error, cascade_message(cascade.saved, title))
+  end
+
+  # "Fix it below" would send the person to a card that can't save: its
+  # record went to the trash (#3582). What they can do is close it.
+  defp fail_cascade_gone(socket, title) do
+    message =
+      if is_binary(title) and title != "",
+        do:
+          gettext(
+            "The related record “%{title}” was moved to the trash or deleted, so this record was not saved. Copy anything you need from it, close it, then save again.",
+            title: title
+          ),
+        else:
+          gettext(
+            "A related record was moved to the trash or deleted, so this record was not saved. Copy anything you need from it, close it, then save again."
+          )
+
+    socket
+    |> assign(:cascade, nil)
+    |> put_flash(:error, message)
   end
 
   defp cascade_message(0, title) when is_binary(title) and title != "" do

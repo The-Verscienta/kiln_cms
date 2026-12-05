@@ -2453,6 +2453,11 @@ msgstr "Un point de restauration (kiln-<stamp>.keep) protège tous les fichiers 
 msgid "A regular expression the whole value must match."
 msgstr "Une expression régulière à laquelle la valeur entière doit correspondre."
 
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "A related record was moved to the trash or deleted, so this record was not saved. Copy anything you need from it, close it, then save again."
+msgstr "Un enregistrement lié a été mis à la corbeille ou supprimé, cet enregistrement n’a donc pas été enregistré. Copiez-en ce dont vous avez besoin, fermez-le, puis enregistrez à nouveau."
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "A relationship"
@@ -25980,6 +25985,11 @@ msgstr "L'inscription n'a pas pu être mise à jour."
 #, elixir-autogen, elixir-format
 msgid "The registration settings could not be saved."
 msgstr "Les réglages d'inscription n'ont pas pu être enregistrés."
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "The related record “%{title}” was moved to the trash or deleted, so this record was not saved. Copy anything you need from it, close it, then save again."
+msgstr "L’enregistrement lié « %{title} » a été mis à la corbeille ou supprimé, cet enregistrement n’a donc pas été enregistré. Copiez-en ce dont vous avez besoin, fermez-le, puis enregistrez à nouveau."
 
 #: lib/kiln_cms_web/components/compliance_components.ex
 #, elixir-autogen, elixir-format

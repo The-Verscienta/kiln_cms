@@ -20,27 +20,37 @@ defmodule KilnCMSWeb.ContentEditor.InlineLifecycle do
     * A topic no open card needs is unsubscribed. Two cards open on one
       record share one subscription. The editor's own topic is never added
       here, so it is never taken away either.
+    * A newly watched record gets one `:trashed` cue right away: a trash
+      that committed between the card's read and the subscription broadcast
+      to nobody here. The card re-reads, so a false cue costs one read.
 
   `{:content_lifecycle, event, id}` for a watched record reaches every card
   open on it as `send_update(ReferenceInline, lifecycle: event)`. The card
   re-reads its record and decides from that, as the editor does.
 
-  The rest of a record's collab traffic arrives too, and is handled as it is
-  for the editor's own topic (`KilnCMS.Collab` lists it):
-  `KilnCMSWeb.ContentEditor.Session` drops block ops, a typing indicator names
-  a block id that is not on this page and expires, and a thread or task change
-  reloads this document's own lists, which is one wasted read.
+  Nothing else on a watched record's topic reaches the editor. The
+  subscription carries this module as its `Phoenix.PubSub.Sender`, which
+  delivers `{:content_lifecycle, _, _}` and drops the rest of the topic's
+  traffic (`KilnCMS.Collab` lists it). PubSub messages do not say which topic
+  they came on, and the editor's own handlers would take another record's
+  traffic for its own: a typing indicator on a translation open in a card
+  names the very block ids this document has, and would light them up.
 
   An unsaved new document watches nothing: it has no record, so the session
   passes collab traffic straight to the LiveView, which only expects its own
   document's. Such a card still learns of a trash on its next save.
   """
 
+  @behaviour Phoenix.PubSub.Sender
+
   import Phoenix.Component, only: [assign: 3]
   import Phoenix.LiveView, only: [connected?: 1, send_update: 2]
 
   alias KilnCMS.Collab
   alias KilnCMSWeb.ContentEditor.ReferenceInline
+
+  # Every watch subscription is made with this sender (`send/4` below).
+  @sender {__MODULE__, :inline_watch}
 
   @doc """
   Starts watching `record_id` for the card `card_id` of picker `picker_id`.
@@ -63,7 +73,14 @@ defmodule KilnCMSWeb.ContentEditor.InlineLifecycle do
       socket
     else
       entry = %{picker: picker_id, topic: topic, record_id: record_id}
-      resubscribe(socket, Map.put(watched, card_id, entry))
+      new? = not MapSet.member?(topics(watched), topic)
+      socket = resubscribe(socket, Map.put(watched, card_id, entry))
+
+      # A trash that committed after the card's read and before this
+      # subscription broadcast to nobody here, so ask the card to look once.
+      if new?, do: send_update(ReferenceInline, id: card_id, lifecycle: :trashed)
+
+      socket
     end
   end
 
@@ -101,11 +118,31 @@ defmodule KilnCMSWeb.ContentEditor.InlineLifecycle do
     before = topics(socket.assigns.inline_watch)
     now = topics(watched)
 
-    Enum.each(MapSet.difference(now, before), &Phoenix.PubSub.subscribe(KilnCMS.PubSub, &1))
-    Enum.each(MapSet.difference(before, now), &Phoenix.PubSub.unsubscribe(KilnCMS.PubSub, &1))
+    Enum.each(
+      MapSet.difference(now, before),
+      &Phoenix.PubSub.subscribe(KilnCMS.PubSub, &1, sender: @sender)
+    )
+
+    Enum.each(
+      MapSet.difference(before, now),
+      &Phoenix.PubSub.unsubscribe_sender(KilnCMS.PubSub, &1, @sender)
+    )
 
     assign(socket, :inline_watch, watched)
   end
 
   defp topics(watched), do: MapSet.new(Map.values(watched), & &1.topic)
+
+  # ── the subscription's sender ─────────────────────────────────────────────
+
+  @doc false
+  # Delivers a watched record's lifecycle message and nothing else from its
+  # topic (see the moduledoc).
+  @impl Phoenix.PubSub.Sender
+  def send(pid, :inline_watch, {:content_lifecycle, _event, _id} = message, state) do
+    Kernel.send(pid, message)
+    state
+  end
+
+  def send(_pid, :inline_watch, _other, state), do: state
 end

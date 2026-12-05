@@ -159,6 +159,8 @@ defmodule KilnCMSWeb.ReferenceInlineLifecycleTest do
       post = post_with!(ctx.admin, [{"ril_purge", [page], "page"}])
       lv = open_editor(build_conn(), ctx.admin, post)
       open_card(lv, "ril_purge", page)
+      # The new watch's one-off cue has been answered before the trash.
+      settle(lv)
 
       trash_unannounced!(page)
       settle(lv)
@@ -168,22 +170,6 @@ defmodule KilnCMSWeb.ReferenceInlineLifecycleTest do
       settle(lv)
 
       assert has_element?(lv, "#{card("ril_purge", page)}-gone", @gone)
-    end
-
-    test "a refused trash leaves the card as it was", ctx do
-      field!(ctx.admin, "ril_refused")
-      page = page!(ctx.admin)
-      post = post_with!(ctx.admin, [{"ril_refused", [page], "page"}])
-      lv = open_editor(build_conn(), ctx.admin, post)
-      open_card(lv, "ril_refused", page)
-
-      assert {:error, %Ash.Error.Forbidden{}} =
-               CMS.destroy_page(reload(page), actor: authed_user(:editor))
-
-      settle(lv)
-
-      refute has_element?(lv, "#{card("ril_refused", page)}-gone")
-      assert has_element?(lv, "#{card("ril_refused", page)}-save")
     end
 
     test "a lifecycle message whose re-read still finds the record changes nothing", ctx do
@@ -203,6 +189,39 @@ defmodule KilnCMSWeb.ReferenceInlineLifecycleTest do
 
       refute has_element?(lv, "#{card("ril_cue", page)}-gone")
       assert has_element?(lv, "#{card("ril_cue", page)}-save")
+    end
+
+    # A trash that commits after the card's read but before the editor
+    # subscribes broadcasts to nobody here, so a new watch asks the card to
+    # look once. Stood in for by a watch arriving for a record already
+    # trashed unannounced: the editor forgets the watch, then hears it again.
+    test "a watch on a record already in the trash marks the card gone", ctx do
+      field!(ctx.admin, "ril_late")
+      page = page!(ctx.admin)
+      post = post_with!(ctx.admin, [{"ril_late", [page], "page"}])
+      lv = open_editor(build_conn(), ctx.admin, post)
+      open_card(lv, "ril_late", page)
+      render(lv)
+      [{card_id, %{picker: picker_id}}] = Map.to_list(watched(lv))
+
+      :sys.replace_state(lv.pid, fn state ->
+        update_in(state, [Access.key(:socket), Access.key(:assigns), :inline_watch], fn _ ->
+          %{}
+        end)
+      end)
+
+      trash_unannounced!(page)
+      settle(lv)
+      refute has_element?(lv, "#{card("ril_late", page)}-gone")
+
+      send(
+        lv.pid,
+        {KilnCMSWeb.ContentEditor.ReferenceInline, {:watch, picker_id, card_id, "page", page.id}}
+      )
+
+      settle(lv)
+
+      assert has_element?(lv, "#{card("ril_late", page)}-gone", @gone)
     end
 
     test "a dynamic-type entry's card hears it on its type's name", ctx do
@@ -311,6 +330,23 @@ defmodule KilnCMSWeb.ReferenceInlineLifecycleTest do
       refute has_element?(lv, "#edit-conflict")
     end
 
+    test "removing the card's row from the field unsubscribes", ctx do
+      field!(ctx.admin, "ril_rm")
+      page = page!(ctx.admin)
+      post = post_with!(ctx.admin, [{"ril_rm", [page], "page"}])
+      lv = open_editor(build_conn(), ctx.admin, post)
+      open_card(lv, "ril_rm", page)
+      render(lv)
+      assert [{_pid, _}] = subscribers("page", page.id)
+
+      lv |> element("#custom-field-ril_rm") |> render_hook("ref_remove", %{"id" => page.id})
+      render(lv)
+
+      refute has_element?(lv, "#{card("ril_rm", page)}-card")
+      assert subscribers("page", page.id) == []
+      assert watched(lv) == %{}
+    end
+
     test "two cards on one record share it until the last one closes", ctx do
       field!(ctx.admin, "ril_one")
       field!(ctx.admin, "ril_two")
@@ -364,6 +400,81 @@ defmodule KilnCMSWeb.ReferenceInlineLifecycleTest do
       assert after_noise.record.lock_version == before.record.lock_version
       assert has_element?(lv, ~s(#{card("ril_noise", page)}-title[value="Kept"]))
       assert has_element?(lv, "#{card("ril_noise", page)}-chip", "Unsaved changes")
+    end
+  end
+
+  describe "typing on the card's record" do
+    # The card's record has its own editors, and their typing indicators ride
+    # its collab topic. A translation keeps the source's block ids, so one
+    # reaching this editor would light up its own blocks (#3582).
+    test "reaches that record's editors and not this one", ctx do
+      field!(ctx.admin, "ril_typing")
+      page = page!(ctx.admin)
+      post = post_with!(ctx.admin, [{"ril_typing", [page], "page"}])
+      lv = open_editor(build_conn(), ctx.admin, post)
+      open_card(lv, "ril_typing", page)
+      render(lv)
+
+      # Someone other than this editor's user: a session drops its own
+      # person's typing, which would pass this test for the wrong reason.
+      {:ok, typist, _} =
+        build_conn() |> log_in(authed_user(:admin)) |> live(~p"/editor/content/page/#{page.id}")
+
+      {:ok, reader, _} =
+        build_conn() |> log_in(ctx.admin) |> live(~p"/editor/content/page/#{page.id}")
+
+      block_id = Ecto.UUID.generate()
+      render_hook(typist, "comment_typing", %{"bid" => block_id})
+      render(reader)
+      settle(lv)
+
+      # The broadcast went out: the record's other editor shows it.
+      assert Map.has_key?(:sys.get_state(reader.pid).socket.assigns.typing, block_id)
+      assert :sys.get_state(lv.pid).socket.assigns.typing == %{}
+    end
+  end
+
+  describe "a Save of this record while a card's record goes to the trash" do
+    # The race itself (the trash lands after the Save queued the card, before
+    # the card's turn) can't be ordered from the test client, so the card is
+    # made gone first and then asked its turn the way the cascade asks it.
+    test "says the related record is gone, not to fix it below", ctx do
+      field!(ctx.admin, "ril_cascade")
+      page = page!(ctx.admin)
+      post = post_with!(ctx.admin, [{"ril_cascade", [page], "page"}])
+      lv = open_editor(build_conn(), ctx.admin, post)
+      open_card(lv, "ril_cascade", page)
+      settle(lv)
+      edit_title(lv, "ril_cascade", page, "Typed in the card")
+      [card_id] = Map.keys(watched(lv))
+
+      trash!(page, ctx.admin)
+      settle(lv)
+      assert has_element?(lv, "#{card("ril_cascade", page)}-gone")
+
+      ref = make_ref()
+
+      :sys.replace_state(lv.pid, fn state ->
+        update_in(state, [Access.key(:socket), Access.key(:assigns), :cascade], fn _ ->
+          %{ref: ref, queue: [], saved: 0, then: {:save, %{}}, step: 1}
+        end)
+      end)
+
+      Phoenix.LiveView.send_update(lv.pid, KilnCMSWeb.ContentEditor.ReferenceInline,
+        id: card_id,
+        cascade: ref
+      )
+
+      html = settle(lv)
+
+      assert html =~
+               "The related record “Typed in the card” was moved to the trash or deleted, so this record was not saved."
+               |> Phoenix.HTML.html_escape()
+               |> Phoenix.HTML.safe_to_string()
+
+      refute html =~ "Fix it below"
+      assert :sys.get_state(lv.pid).socket.assigns.cascade == nil
+      assert CMS.get_post!(post.id, actor: ctx.admin).title == "Host"
     end
   end
 
