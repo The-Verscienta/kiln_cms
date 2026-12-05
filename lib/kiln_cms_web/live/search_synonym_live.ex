@@ -344,9 +344,10 @@ defmodule KilnCMSWeb.SearchSynonymLive do
                   phx-value-id={rule.id}
                   data-confirm={gettext("Delete this rule? Search stops using it at once.")}
                   aria-label={gettext("Delete rule")}
-                  class="btn btn-sm btn-ghost text-base-content/60 hover:text-error"
+                  class="btn btn-sm btn-danger"
                 >
                   <.icon name="hero-trash" class="size-4" />
+                  {gettext("Delete")}
                 </button>
               </td>
             </tr>

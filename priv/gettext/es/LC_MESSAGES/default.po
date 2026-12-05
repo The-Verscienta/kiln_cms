@@ -8611,6 +8611,7 @@ msgstr "Campos definidos"
 msgid "Defined types"
 msgstr "Tipos definidos"
 
+#: lib/kiln_cms_web/live/automation_live.ex
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #: lib/kiln_cms_web/live/billing_live.ex
@@ -8621,6 +8622,7 @@ msgstr "Tipos definidos"
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #: lib/kiln_cms_web/live/media_live.ex
 #: lib/kiln_cms_web/live/release_live.ex
+#: lib/kiln_cms_web/live/search_synonym_live.ex
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
 msgid "Delete"
@@ -8853,8 +8855,8 @@ msgstr "¿Eliminar este rol? Los miembros conservan su nivel y su alcance direct
 
 #: lib/kiln_cms_web/live/automation_live.ex
 #, elixir-autogen, elixir-format
-msgid "Delete this rule?"
-msgstr "¿Eliminar esta regla?"
+msgid "Delete this rule? Its actions stop running on content events."
+msgstr "¿Eliminar esta regla? Sus acciones dejarán de ejecutarse con los eventos de contenido."
 
 #: lib/kiln_cms_web/live/search_synonym_live.ex
 #, elixir-autogen, elixir-format
