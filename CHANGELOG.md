@@ -139,6 +139,9 @@ else.
 
 - **Form builder: values typed on the General, Notifications, Confirmations and Embed tabs are kept until you save them. Before, closing a message could quietly put them back to their stored values, and the next Save stored the old values and still said "Saved."** Check settings saved that way.
   ([#3589](https://github.com/The-Verscienta/kiln_cms/pull/3589) · [long form](docs/changelog/unreleased.md#form-builder-settings-drafts))
+- **Form builder: a settings tab with unsaved values is marked with a dot, leaving the page asks first, a field rename rewrites unsaved autoresponder text instead of discarding it, and Save refuses to write over a setting another admin changed meanwhile.**
+  The refused tab keeps your typed values and says which settings moved; a second Save writes. No migration.
+  ([#3594](https://github.com/The-Verscienta/kiln_cms/pull/3594) · [long form](docs/changelog/unreleased.md#form-builder-draft-cues))
 - **Content editor: after a refused save, the Custom fields panel switches to the first tab holding an error, even when you had picked another tab, and its error marks say "Has errors" to screen readers and on hover.**
   The fields admin's Section hint now mentions tabs and fieldsets, not only collapsible headings. No migration, no API change.
   ([#3595](https://github.com/The-Verscienta/kiln_cms/pull/3595) · [long form](docs/changelog/unreleased.md#custom-fields-error-tab))

@@ -3138,6 +3138,7 @@ msgstr "Activation de votre abonnement…"
 #: lib/kiln_cms_web/live/account_live.ex
 #: lib/kiln_cms_web/live/api_key_live.ex
 #: lib/kiln_cms_web/live/billing_live.ex
+#: lib/kiln_cms_web/live/form_builder_live.ex
 #: lib/kiln_cms_web/live/funnel_builder_live.ex
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
@@ -4286,6 +4287,11 @@ msgstr "Annoncez le contenu publié sur Bluesky ou Mastodon. Connectez un compte
 #, elixir-autogen, elixir-format
 msgid "Announcements appear here after content is published."
 msgstr "Les annonces apparaissent ici après la publication de contenu."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Another admin changed %{fields} after you started editing. Check your changes and save again."
+msgstr "Un autre administrateur a modifié %{fields} après le début de votre modification. Vérifiez vos changements et enregistrez à nouveau."
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
@@ -12780,6 +12786,7 @@ msgid "How your name appears to readers and to the people you work with."
 msgstr "La façon dont votre nom apparaît aux lecteurs et aux personnes avec qui vous travaillez."
 
 #: lib/kiln_cms/security/posture/checks/human_verification.ex
+#: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Human verification"
 msgstr "Vérification humaine"
@@ -28555,6 +28562,7 @@ msgstr "Portée non reconnue (%{scope})"
 
 #: lib/kiln_cms_web/components/content_editor/chrome_components.ex
 #: lib/kiln_cms_web/components/content_editor/reference_inline.ex
+#: lib/kiln_cms_web/live/form_builder_live.ex
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #: lib/kiln_cms_web/live/presentation_live.ex
 #, elixir-autogen, elixir-format
@@ -30460,6 +30468,7 @@ msgid "You have already signed in another way, but have not confirmed your accou
 msgstr "Vous vous êtes déjà connecté d'une autre manière, mais vous n'avez pas confirmé votre compte. Vous pouvez confirmer votre compte à l'aide du lien que nous vous avons envoyé, ou en réinitialisant votre mot de passe."
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
+#: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "You have unsaved changes. Leave without saving?"
 msgstr "Vous avez des modifications non enregistrées. Quitter sans enregistrer ?"
@@ -30853,6 +30862,11 @@ msgstr "Votre site n'a pas encore de page d'accueil."
 #, elixir-autogen, elixir-format
 msgid "Your site is ready — sign in with the account you just created. A draft home page is waiting for you."
 msgstr "Votre site est prêt — connectez-vous avec le compte que vous venez de créer. Un brouillon de page d'accueil vous attend."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Your unsaved autoresponder text now uses [field:%{new}]."
+msgstr "Votre texte de réponse automatique non enregistré utilise désormais [field:%{new}]."
 
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
