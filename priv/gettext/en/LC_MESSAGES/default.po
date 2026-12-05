@@ -1153,6 +1153,11 @@ msgstr ""
 msgid "%{name} (copy)"
 msgstr ""
 
+#: lib/kiln_cms_web/live/newsletter_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{name} (deleted segment)"
+msgstr ""
+
 #: lib/kiln_cms_web/components/scope_pickers.ex
 #, elixir-autogen, elixir-format
 msgid "%{name} (not found)"
@@ -8916,7 +8921,7 @@ msgstr[1] ""
 
 #: lib/kiln_cms_web/live/newsletter_live.ex
 #, elixir-autogen, elixir-format
-msgid "Delete this segment? Campaigns can no longer target it; its subscribers stay subscribed."
+msgid "Delete this segment? Campaigns can no longer target it; its subscribers stay subscribed. A campaign queued to it that hasn't gone out yet won't be sent."
 msgstr ""
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
@@ -8926,7 +8931,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/billing_live.ex
 #, elixir-autogen, elixir-format
-msgid "Delete this tier? Retiring it is usually safer than deleting."
+msgid "Delete this tier? Retiring it is usually safer than deleting. A newsletter campaign queued to its segment that hasn't gone out yet won't be sent."
 msgstr ""
 
 #: lib/kiln_cms_web/live/webhook_live.ex
@@ -11621,6 +11626,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/federation_live.ex
 #, elixir-autogen, elixir-format
 msgid "Followers"
+msgstr ""
+
+#: lib/kiln_cms_web/live/newsletter_live.ex
+#, elixir-autogen, elixir-format
+msgid "Follows its membership tier"
 msgstr ""
 
 #: lib/kiln_cms_web/components/layouts.ex
@@ -16855,6 +16865,11 @@ msgstr ""
 msgid "Not saved: another admin changed this schedule"
 msgstr ""
 
+#: lib/kiln_cms_web/live/newsletter_live.ex
+#, elixir-autogen, elixir-format
+msgid "Not sent: its segment was deleted."
+msgstr ""
+
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
 msgid "Not set"
@@ -20331,6 +20346,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #, elixir-autogen, elixir-format
 msgid "Remove this new block"
+msgstr ""
+
+#: lib/kiln_cms_web/live/newsletter_live.ex
+#, elixir-autogen, elixir-format
+msgid "Remove this opt-out record? This address could then be added and mailed again. To keep them from being mailed, leave them unsubscribed."
 msgstr ""
 
 #: lib/kiln_cms_web/live/settings_live.ex
@@ -23932,6 +23952,11 @@ msgstr ""
 msgid "Stop using this bucket for new uploads? Files already in it stay there and are still read from it."
 msgstr ""
 
+#: lib/kiln_cms_web/live/newsletter_live.ex
+#, elixir-autogen, elixir-format
+msgid "Stopped part-way: its segment was deleted."
+msgstr ""
+
 #: lib/kiln_cms_web/live/site_storage_live.ex
 #, elixir-autogen, elixir-format
 msgid "Store this site's new uploads in this bucket"
@@ -27344,6 +27369,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/security_txt_live.ex
 #, elixir-autogen, elixir-format
 msgid "This security.txt has expired."
+msgstr ""
+
+#: lib/kiln_cms_web/live/newsletter_live.ex
+#, elixir-autogen, elixir-format
+msgid "This segment follows its membership tier and can't be deleted here."
 msgstr ""
 
 #: lib/kiln_cms_web/live/newsletter_live.ex
