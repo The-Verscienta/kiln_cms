@@ -850,9 +850,23 @@ by name; see [The system actor](#the-system-actor).
 | read | ✅ all | 🔎 own record | 🔎 filtered out | ❌ |
 | `change_password` | ✅ | ✅ (own) | ❌ | ❌ |
 | `manage_access`, `grant_temporary_role`, `send_password_reset` | ✅ | ❌ | ❌ | ❌ |
+| `approve_restore_hold` | ✅ standing admin only; refuses an erased account | ❌ | ❌ | ❌ |
+| `restore_held_accounts` (read) | ✅ (admin bypass only) | ❌ | ❌ | ❌ |
 | `anonymize` | ✅ | ❌ | ❌ | ❌ (⚙️ system actor, `:registrations`, guarded) |
 | `expire_role_grant` | ✅ | ❌ | ❌ | ❌ (⚙️ AshOban sweep) |
 | auth flows (sign-in, register, reset) | ✅ | ✅ | ✅ | ✅ (AshAuthentication bypass) |
+
+Auth flows refuse an account held after a database restore
+(`KilnCMS.Accounts.RestoreHold`) at every door: each sign-in read, the stored
+session token, SSO, a site's single sign-on, reset and magic-link mail, an
+invitation's accept, and every update that could set a password. Its token
+loads fail too, because `:get_by_subject` filters held accounts out.
+
+`:approve_restore_hold` carries `Validations.StandingAdminOnly`, like
+`:manage_access`. It confers access, so it is deliberately **not** in
+`ConsoleOrigin.power_reducing/0`, and it is refused while the console shares
+an origin. `:restore_held_accounts` is `forbid_if always()` for everyone, so
+only the admin bypass admits it, the same as `:legacy_audience_accounts`.
 
 "admin" throughout this section is `KilnCMS.Accounts.Checks.PlatformAdmin`: the
 **effective** platform role, which counts a temporary admin grant only until it
@@ -889,7 +903,8 @@ everyone, admins included:
 
 `NotLastAdmin` sits on `:manage_access` and `:anonymize` as a **validation**, not
 a policy: admins bypass `User`'s policies wholesale, so a `forbid_if` would never
-fire, and the refusal has to carry a sentence.
+fire, and the refusal has to carry a sentence. It requires one other standing
+admin who can sign in: not erased and not held after a restore.
 
 **Demo mode** (`KILN_DEMO_RESET=confirm`) narrows the self-service column:
 `change_password` and the TOTP actions (`setup_totp`, `confirm_totp`,

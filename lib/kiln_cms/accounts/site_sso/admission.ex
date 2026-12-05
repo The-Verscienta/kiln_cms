@@ -80,6 +80,7 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
 
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.RegistrationPolicy
+  alias KilnCMS.Accounts.RestoreHold
   alias KilnCMS.Accounts.RoleGrant
   alias KilnCMS.Accounts.SiteSso.DomainCheck
   alias KilnCMS.AfterCommit
@@ -95,6 +96,7 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
           | :domain_check_failed
           | :access_elsewhere
           | :unconfirmed_account
+          | :restore_held
           | :registration_disabled
           | :registration_settings_unavailable
           | :sign_in_failed
@@ -176,6 +178,10 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
     do: "the account has access on another site or on the whole deployment"
 
   def describe_refusal(:unconfirmed_account), do: "the account's email was never confirmed"
+
+  def describe_refusal(:restore_held),
+    do: "the account is held after a restore until an administrator approves it"
+
   def describe_refusal(:registration_disabled), do: "open registration is off"
 
   def describe_refusal(:registration_settings_unavailable),
@@ -223,7 +229,8 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
     case Accounts.get_user_by_email(email, authorize?: false) do
       {:ok, %Accounts.User{} = user} ->
         with :ok <- isolated(user, org_id),
-             :ok <- confirmed(user) do
+             :ok <- confirmed(user),
+             :ok <- not_held(user) do
           {:ok, user}
         end
 
@@ -234,6 +241,13 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
 
   defp confirmed(%{confirmed_at: %DateTime{}}), do: :ok
   defp confirmed(_user), do: {:error, :unconfirmed_account}
+
+  # Held after a restore (`KilnCMS.Accounts.RestoreHold`) until a platform
+  # admin approves it. The session read refuses a held account too
+  # (`Preparations.RefuseRestoreHeld`); refused here first, by name, so the
+  # sign-in page can say why.
+  defp not_held(user),
+    do: if(RestoreHold.held?(user), do: {:error, :restore_held}, else: :ok)
 
   defp provision(org_id, email, claims, write_context) do
     if Application.get_env(:kiln_cms, :registration_enabled, true),

@@ -59,6 +59,7 @@ defmodule KilnCMSWeb.CollabSocket do
 
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.IdleTimeout
+  alias KilnCMS.Accounts.RestoreHold
   alias KilnCMS.Accounts.SessionEviction
   alias KilnCMS.Accounts.Token
 
@@ -248,7 +249,13 @@ defmodule KilnCMSWeb.CollabSocket do
     # authorize?: false — pre-auth — this read IS what produces the actor, so no
     # actor exists yet, and `User`'s read policy is admin-or-self anyway. The id
     # comes from a verified `Phoenix.Token`, not from the client.
-    Accounts.get_user(user_id, authorize?: false)
+    case Accounts.get_user(user_id, authorize?: false) do
+      # An account held after a restore (`KilnCMS.Accounts.RestoreHold`) holds
+      # no session to collaborate from, and its legacy collab token, signed
+      # for a day without a session row behind it, must not stand in for one.
+      {:ok, %{} = user} -> if RestoreHold.held?(user), do: :error, else: {:ok, user}
+      other -> other
+    end
   end
 
   defp fetch_actor(_other), do: :error

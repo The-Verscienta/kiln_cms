@@ -53,6 +53,9 @@ defmodule KilnCMSWeb.AuthController do
         |> put_session(:sign_in_method, AuthEvents.method(activity))
         |> redirect(to: ~p"/sign-in/verify")
 
+      {:refuse, :restore_held} ->
+        refuse_held(conn, activity, user, token)
+
       {:refuse, reason} ->
         refuse_first_factor(conn, user, token, reason)
 
@@ -87,6 +90,30 @@ defmodule KilnCMSWeb.AuthController do
           "Sign in there, or add an authenticator app.",
         host: URI.parse(KilnCMSWeb.Endpoint.url()).host
       )
+    )
+    |> redirect(to: ~p"/sign-in")
+  end
+
+  # An account held after a restore (`KilnCMS.Accounts.RestoreHold`). A
+  # backstop: every first factor refuses a held account before it mints a
+  # token, so this is reached only through a door that missed it. The token is
+  # revoked and the remember-me cookie withdrawn, as above; only someone who
+  # passed the first factor learns why.
+  defp refuse_held(conn, activity, user, token) do
+    revoke_first_factor(token)
+
+    AuthEvents.sign_in_failed(
+      AuthEvents.context(conn),
+      to_string(user.email),
+      AuthEvents.method(activity),
+      "restore_held"
+    )
+
+    conn
+    |> withhold_remember_me()
+    |> put_flash(
+      :error,
+      gettext("This account can't sign in until an administrator approves it.")
     )
     |> redirect(to: ~p"/sign-in")
   end

@@ -20,6 +20,14 @@ defmodule KilnCMS.Accounts.Changes.RegisterWithSso do
       first SSO sign-in to one replaces its password and forgets every
       credential it held (`User.:take_over_by_sso`), as a magic-link sign-in
       does.
+    * **A held account is refused.** An account held after a restore
+      (`KilnCMS.Accounts.RestoreHold`) is not signed in until a platform admin
+      approves it. Decided on the row the upsert matched, which is known only
+      after the write (the provider's linked identity may name another row
+      than the email does), in an `after_action` that runs before the
+      identity link and the session token are written: the refusal rolls the
+      upsert back and mints nothing. A takeover of a held unconfirmed account
+      is refused by `User.:take_over_by_sso` itself.
     * **Invite-only respected.** When `:registration_enabled` is false, SSO
       only signs in *known* accounts — matched by an already-linked provider
       identity (`iss`/`sub`) **or** by email — so an identity-linked employee
@@ -32,6 +40,8 @@ defmodule KilnCMS.Accounts.Changes.RegisterWithSso do
 
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.Errors.AlreadyConfirmed
+  alias KilnCMS.Accounts.Errors.RestoreHeld
+  alias KilnCMS.Accounts.RestoreHold
   alias KilnCMS.Security.Recorder
 
   @impl true
@@ -62,6 +72,7 @@ defmodule KilnCMS.Accounts.Changes.RegisterWithSso do
           |> maybe_unusable_password(known?)
           |> maybe_set_name(info)
           |> Ash.Changeset.before_transaction(&take_over_unconfirmed(&1, email))
+          |> Ash.Changeset.after_action(&refuse_held/2)
         else
           Ash.Changeset.add_error(changeset,
             field: :email,
@@ -101,6 +112,15 @@ defmodule KilnCMS.Accounts.Changes.RegisterWithSso do
       {:error, error} ->
         Ash.Changeset.add_error(changeset, error)
     end
+  end
+
+  # The row the upsert matched, as the write returned it. Declared on the
+  # action above `IdentityChange` and `GenerateTokenChange`, so this
+  # `after_action` runs before either.
+  defp refuse_held(_changeset, record) do
+    if RestoreHold.held?(record),
+      do: {:error, RestoreHeld.exception(field: :email)},
+      else: {:ok, record}
   end
 
   # Confirmed between the read and the lock: nothing to take over.

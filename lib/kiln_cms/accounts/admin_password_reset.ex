@@ -14,7 +14,9 @@ defmodule KilnCMS.Accounts.AdminPasswordReset do
 
     * `{:ok, :sent}` — a reset token was minted and the mail enqueued;
     * `{:error, %Ash.Error.Invalid{}}` — the account cannot be reset this way
-      (an erased account, or one with no password identity), named as such.
+      (an erased account, one with no password identity, or one held after a
+      restore, which `:approve_restore_hold` sends its link instead), named as
+      such.
 
   ## The per-address mail budget still applies
 
@@ -37,7 +39,9 @@ defmodule KilnCMS.Accounts.AdminPasswordReset do
 
   require Logger
 
+  alias KilnCMS.Accounts.Errors.RestoreHeld
   alias KilnCMS.Accounts.PasswordResetMail
+  alias KilnCMS.Accounts.RestoreHold
   alias KilnCMS.Accounts.User
 
   @impl true
@@ -71,6 +75,9 @@ defmodule KilnCMS.Accounts.AdminPasswordReset do
       {:error, :erased} ->
         invalid(:user_id, "this account has been erased and cannot be reset")
 
+      {:error, :restore_held} ->
+        {:error, Ash.Error.Invalid.exception(errors: [RestoreHeld.exception(field: :user_id)])}
+
       {:error, {:enqueue, error}} ->
         Logger.error("Admin-initiated password reset could not be enqueued: #{inspect(error)}")
         invalid(:user_id, "the reset email could not be queued — check the mail settings")
@@ -91,10 +98,18 @@ defmodule KilnCMS.Accounts.AdminPasswordReset do
   # (`KilnCMS.Accounts.Changes.AnonymizeUser`) and its email is a non-routable
   # tombstone, so a reset link would be mail to `@deleted.invalid` offering to set
   # credentials on an account that must never sign in again.
-  defp resettable(%User{anonymized_at: nil}), do: :ok
-
-  defp resettable(%User{}),
+  #
+  # An account held after a restore (`KilnCMS.Accounts.RestoreHold`) is not
+  # sent one either: the link would set a password with no approval. Approving
+  # it (`User.:approve_restore_hold`) sends the link.
+  defp resettable(%User{anonymized_at: %DateTime{}}),
     do: invalid(:user_id, "this account has been erased and cannot be reset")
+
+  defp resettable(%User{} = user) do
+    if RestoreHold.held?(user),
+      do: {:error, Ash.Error.Invalid.exception(errors: [RestoreHeld.exception(field: :user_id)])},
+      else: :ok
+  end
 
   defp invalid(field, message) do
     {:error,

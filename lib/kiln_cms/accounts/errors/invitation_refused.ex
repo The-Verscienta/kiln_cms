@@ -19,6 +19,8 @@ defmodule KilnCMS.Accounts.Errors.InvitationRefused do
       (`OrgMembership.:raise_role_by_invitation`, #2452). Never shown as an
       error: `KilnCMS.Accounts.Invitations.grant_membership/4` reads it as
       "already a member".
+    * `:restore_held` — the invitee's account is held after a restore
+      (`KilnCMS.Accounts.RestoreHold`) until a platform admin approves it.
 
   `:invalid`-class, on a field, so `AshPhoenix.Form` and the console's flash
   render it. `in?/2` lets a caller pick out one reason.
@@ -39,6 +41,9 @@ defmodule KilnCMS.Accounts.Errors.InvitationRefused do
 
   def message(%{reason: :not_higher}),
     do: "already holds this tier or a higher one on this site"
+
+  def message(%{reason: :restore_held}),
+    do: "belongs to an account held after a restore: ask an administrator to approve it first"
 
   def message(_error), do: "this invitation is no longer valid"
 

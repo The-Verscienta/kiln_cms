@@ -203,6 +203,15 @@ defmodule KilnCMSWeb.InviteLive do
           InvitationRefused.in?(error, :invalid) ->
             invalid(socket)
 
+          InvitationRefused.in?(error, :restore_held) ->
+            assign(
+              socket,
+              :error,
+              gettext(
+                "Your account is on hold after this site was restored from a backup. Ask an administrator to approve it, then open this invitation again."
+              )
+            )
+
           true ->
             Logger.warning(
               "Accepting an invitation failed: #{Exception.message(Ash.Error.to_error_class(error))}"

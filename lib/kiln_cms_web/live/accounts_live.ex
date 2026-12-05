@@ -42,6 +42,15 @@ defmodule KilnCMSWeb.AccountsLive do
   them until it is approved, and a save writes exactly the ticked boxes — so the
   boxes must start from the stored set, or saving the panel unchanged clears it
   (#2783).
+
+  ## Accounts held after a restore
+
+  A database restore holds every staff account but the admin the operator
+  kept (`KilnCMS.Accounts.RestoreHold`). The register says how many wait and
+  filters to them ("Held after a restore"); each one's page explains the hold
+  and carries the approval (`User.:approve_restore_hold`), which emails the
+  account a link to set a new password. "Send password reset" is off while an
+  account is held: the approval sends the link.
   """
   use KilnCMSWeb, :live_view
 
@@ -49,6 +58,7 @@ defmodule KilnCMSWeb.AccountsLive do
 
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.AccountRemoval
+  alias KilnCMS.Accounts.RestoreHold
   alias KilnCMS.Accounts.RoleGrant
   alias KilnCMS.Accounts.SessionEviction
   alias KilnCMS.Accounts.SignOutEveryone
@@ -67,19 +77,22 @@ defmodule KilnCMSWeb.AccountsLive do
   # authentication resource's primary read to count.
   @per_page 25
 
-  @statuses ~w(all unconfirmed temporary erased)
+  @statuses ~w(all unconfirmed temporary erased held)
 
   # The events that act on the account being viewed. On the register
   # (`live_action: :index`) there is no account, and a client can push any event
   # name — so these get one early no-op clause instead of dereferencing `nil`.
   @account_events ~w(save_access save_audiences grant_role revoke_grant send_password_reset
-                     sign_out_everywhere confirm_removal cancel_removal remove_account)
+                     sign_out_everywhere confirm_removal cancel_removal remove_account
+                     approve_restore_hold)
 
   # The writes refused while the console shares an origin (ADR 0093,
   # `ConsoleOriginComponents.gate_events/2`). `revoke_grant` is not one: ending a
   # grant only takes power away (`KilnCMS.Accounts.ConsoleOrigin.power_reducing/0`).
+  # `approve_restore_hold` lets an account back in, so it is one of them.
   @origin_gated_events ~w(save_access save_audiences grant_role send_password_reset
-                          sign_out_everywhere confirm_removal remove_account)
+                          sign_out_everywhere confirm_removal remove_account
+                          approve_restore_hold)
 
   @impl true
   def mount(_params, _session, socket) do
@@ -116,6 +129,7 @@ defmodule KilnCMSWeb.AccountsLive do
     |> assign(:status, status(Params.string(params, "status")))
     |> assign(:page, Params.integer(params, "page", 1, 1..100_000))
     |> load_accounts()
+    |> assign_held_count()
   end
 
   defp apply_action(socket, :show, %{"id" => id}) do
@@ -125,6 +139,7 @@ defmodule KilnCMSWeb.AccountsLive do
         |> assign(:page_title, to_string(user.email))
         |> assign(:account, user)
         |> assign(:removing, nil)
+        |> assign_can_approve(user)
         |> assign(
           :can_sign_out_everyone?,
           Accounts.can_sign_out_everyone_on_every_site?(socket.assigns.actor, %{
@@ -292,6 +307,25 @@ defmodule KilnCMSWeb.AccountsLive do
     end
   end
 
+  # Lets an account a restore held back in, and emails it a link to set a new
+  # password. The action re-checks everything on the row (standing platform
+  # admin, held, not erased); a mail that could not go out leaves the approval
+  # standing, and the flash says so.
+  def handle_event("approve_restore_hold", _params, socket) do
+    %{actor: actor, account: account} = socket.assigns
+
+    case Accounts.approve_restore_hold(account,
+           actor: actor,
+           context: socket.assigns.security_context
+         ) do
+      {:ok, user} ->
+        {:noreply, reload_account(socket, approved_message(user))}
+
+      {:error, error} ->
+        {:noreply, put_flash(socket, :error, ash_error_message(error))}
+    end
+  end
+
   # Revoking the stored tokens ends every browser session on the account's next
   # request; the eviction drops the sockets that are connected right now. Both,
   # because either alone leaves the account signed in somewhere — see the
@@ -400,6 +434,37 @@ defmodule KilnCMSWeb.AccountsLive do
   defp status_filter("temporary"),
     do: Ash.Expr.expr(not is_nil(granted_role) and granted_role_expires_at > now())
 
+  defp status_filter("held"), do: Ash.Expr.expr(restore_held? and is_nil(anonymized_at))
+
+  # How many accounts wait for approval after a restore, for the notice above
+  # the register. One counted page of the held read, as the actor.
+  defp assign_held_count(socket) do
+    count =
+      case Accounts.list_restore_held_accounts(
+             actor: socket.assigns.actor,
+             page: [limit: 1, count: true]
+           ) do
+        {:ok, %{count: count}} when is_integer(count) -> count
+        _unreadable -> 0
+      end
+
+    assign(socket, :held_count, count)
+  end
+
+  # `can_approve_restore_hold?/2` asks the policies only; the action's
+  # `StandingAdminOnly` validation also refuses a temporary admin, whose
+  # standing `role` is not `:admin`, so the button is hidden from one too.
+  defp assign_can_approve(socket, user) do
+    actor = socket.assigns.actor
+
+    assign(
+      socket,
+      :can_approve_restore_hold?,
+      RestoreHold.held?(user) and is_nil(user.anonymized_at) and actor.role == :admin and
+        Accounts.can_approve_restore_hold?(actor, user)
+    )
+  end
+
   defp fetch_account(socket, id) do
     case Accounts.get_user(id, actor: socket.assigns.actor) do
       {:ok, %{} = user} -> {:ok, user}
@@ -455,6 +520,7 @@ defmodule KilnCMSWeb.AccountsLive do
         socket
         |> assign(:account, user)
         |> assign(:removing, nil)
+        |> assign_can_approve(user)
         |> load_detail(user)
         |> put_flash(:info, message)
 
@@ -475,6 +541,26 @@ defmodule KilnCMSWeb.AccountsLive do
 
   defp status(status) when status in @statuses, do: status
   defp status(_other), do: "all"
+
+  defp approved_message(user) do
+    case Ash.Resource.get_metadata(user, :mail) do
+      :sent ->
+        gettext("Approved. %{email} was emailed a link to set a new password.",
+          email: user.email
+        )
+
+      :over_budget ->
+        gettext(
+          "Approved, but %{email} has been sent too many password links in the last hour. Send a password reset later.",
+          email: user.email
+        )
+
+      _failed ->
+        gettext(
+          "Approved, but the password link could not be emailed. Send a password reset once the mail settings work."
+        )
+    end
+  end
 
   # The audience checkboxes arrive as `%{"audience_member" => "true", ...}` —
   # only the checked ones are submitted, so the absent ones are the removals.
@@ -555,7 +641,8 @@ defmodule KilnCMSWeb.AccountsLive do
       {gettext("Any status"), "all"},
       {gettext("Email not confirmed"), "unconfirmed"},
       {gettext("Temporary role"), "temporary"},
-      {gettext("Erased"), "erased"}
+      {gettext("Erased"), "erased"},
+      {gettext("Held after a restore"), "held"}
     ]
   end
 
@@ -602,6 +689,29 @@ defmodule KilnCMSWeb.AccountsLive do
             "Everyone registered on this instance. Roles here are the platform role; per-site tiers live on each site's team page."
           )}
         </p>
+      </div>
+
+      <div
+        :if={@held_count > 0 and @status != "held"}
+        id="restore-held-notice"
+        class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/40 bg-warning/10 p-4 text-sm text-warning-ink"
+      >
+        <p class="flex items-start gap-2">
+          <.icon name="hero-shield-exclamation" class="mt-0.5 size-5 shrink-0" />
+          <span>
+            {ngettext(
+              "1 account is held after a database restore and can't sign in until you approve it.",
+              "%{count} accounts are held after a database restore and can't sign in until you approve them.",
+              @held_count
+            )}
+          </span>
+        </p>
+        <.link
+          patch={~p"/editor/accounts?#{%{status: "held"}}"}
+          class="btn btn-sm btn-default shrink-0"
+        >
+          {gettext("Review them")}
+        </.link>
       </div>
 
       <form phx-change="filter" phx-submit="filter" id="account-filters" class="card card-pad">
@@ -723,6 +833,7 @@ defmodule KilnCMSWeb.AccountsLive do
         </dl>
       </section>
 
+      <.restore_hold_panel :if={restore_held?(@account)} {assigns} />
       <.access_panel {assigns} />
       <.audiences_panel {assigns} />
       <.temporary_role_panel {assigns} />
@@ -741,6 +852,59 @@ defmodule KilnCMSWeb.AccountsLive do
       <dt class="text-base-content/60">{@label}</dt>
       <dd>{@value}</dd>
     </div>
+    """
+  end
+
+  # A database restore held this account (`KilnCMS.Accounts.RestoreHold`).
+  # What the hold took, what approving gives back, and the levers to narrow
+  # the account first, which are the panels below.
+  defp restore_hold_panel(assigns) do
+    assigns = assign(assigns, :held_since, RestoreHold.held_since(assigns.account))
+
+    ~H"""
+    <section
+      id="restore-hold"
+      class="card card-pad space-y-4 border border-warning/40 bg-warning/5"
+      aria-labelledby="restore-hold-heading"
+    >
+      <div class="space-y-1">
+        <h2 id="restore-hold-heading" class="flex items-center gap-2 text-lg font-medium">
+          <.icon name="hero-shield-exclamation" class="size-5 text-warning-ink" />
+          {gettext("Held after a restore")}
+        </h2>
+        <p :if={@held_since} class="text-sm text-base-content/70">
+          {gettext("Held since %{when}.", when: format_datetime(@held_since))}
+        </p>
+      </div>
+      <p class="text-sm">
+        {gettext(
+          "The site was restored from a backup, so this account's password and passkeys were removed and it can't sign in. Its role, sites and two-step verification are as the backup had them."
+        )}
+      </p>
+      <p class="text-sm text-base-content/70">
+        {gettext(
+          "If it should no longer have this access, change its role, remove it from sites or delete it below first. Approving lets it sign in again: it is emailed a link to set a new password, and its authenticator app still works."
+        )}
+      </p>
+      <button
+        :if={@can_approve_restore_hold?}
+        type="button"
+        id="approve-restore-hold"
+        phx-click="approve_restore_hold"
+        data-confirm={
+          gettext("Let %{email} sign in again and email a link to set a new password?",
+            email: @account.email
+          )
+        }
+        disabled={@origin_refusal != nil}
+        class="btn btn-sm btn-primary disabled:opacity-40"
+      >
+        {gettext("Approve and email a password link")}
+      </button>
+      <p :if={not @can_approve_restore_hold?} class="text-xs text-base-content/70">
+        {gettext("Only a standing platform admin can approve a held account.")}
+      </p>
+    </section>
     """
   end
 
@@ -973,13 +1137,16 @@ defmodule KilnCMSWeb.AccountsLive do
   # unconfirmed; what waits on confirmation is a site's own single sign-on
   # (`KilnCMS.Accounts.SiteSso.Admission`, rule 4) admitting into it.
   defp account_status(assigns) do
+    assigns = assign(assigns, :held?, restore_held?(assigns.user))
+
     ~H"""
     <div
-      :if={is_nil(@user.confirmed_at) or not is_nil(@user.anonymized_at) or @totp? or @you?}
+      :if={is_nil(@user.confirmed_at) or not is_nil(@user.anonymized_at) or @totp? or @you? or @held?}
       id={@id}
       class="space-y-0.5"
     >
       <p class="flex flex-wrap items-center gap-1" aria-label={gettext("Account status")}>
+        <.badge :if={@held?} variant="warning">{gettext("Held after restore")}</.badge>
         <.badge :if={is_nil(@user.confirmed_at)} variant="outline">
           {gettext("Email not confirmed")}
         </.badge>
@@ -1005,7 +1172,9 @@ defmodule KilnCMSWeb.AccountsLive do
         <button
           type="button"
           phx-click="send_password_reset"
-          disabled={not is_nil(@account.anonymized_at) or @origin_refusal != nil}
+          disabled={
+            not is_nil(@account.anonymized_at) or restore_held?(@account) or @origin_refusal != nil
+          }
           class="btn btn-sm btn-default disabled:opacity-40"
         >
           {gettext("Send password reset")}
@@ -1138,6 +1307,9 @@ defmodule KilnCMSWeb.AccountsLive do
   # or erase themselves — but it is also where the surprises live, so say so. The
   # last-admin guard (`KilnCMS.Accounts.Validations.NotLastAdmin`) is what stops
   # the one version of this that has no way back.
+  # Held after a restore and not erased: an erased account is never approved.
+  defp restore_held?(user), do: RestoreHold.held?(user) and is_nil(user.anonymized_at)
+
   defp own_account?(%{account: %{id: id}, current_user: %{id: id}}), do: true
   defp own_account?(_assigns), do: false
 

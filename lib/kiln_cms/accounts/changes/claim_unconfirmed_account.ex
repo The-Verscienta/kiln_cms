@@ -44,6 +44,7 @@ defmodule KilnCMS.Accounts.Changes.ClaimUnconfirmedAccount do
 
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.Errors.AlreadyConfirmed
+  alias KilnCMS.Accounts.RestoreHold
   alias KilnCMS.Accounts.User
 
   @impl true
@@ -64,7 +65,7 @@ defmodule KilnCMS.Accounts.Changes.ClaimUnconfirmedAccount do
         %{changeset | data: struct(changeset.data, Map.take(row, [:hashed_password, :name]))}
         |> Ash.Changeset.force_change_attributes(%{
           confirmed_at: DateTime.utc_now(),
-          hashed_password: unusable_hash(),
+          hashed_password: RestoreHold.unusable_hash(),
           name: nil
         })
 
@@ -88,11 +89,5 @@ defmodule KilnCMS.Accounts.Changes.ClaimUnconfirmedAccount do
       not_found_error?: false,
       query: Ash.Query.lock(User, "FOR NO KEY UPDATE")
     )
-  end
-
-  # A bcrypt hash of 32 random bytes nobody is told: the account has a valid
-  # `hashed_password` (the column is NOT NULL) that no password matches.
-  defp unusable_hash do
-    32 |> :crypto.strong_rand_bytes() |> Base.encode64() |> Bcrypt.hash_pwd_salt()
   end
 end
