@@ -102,6 +102,11 @@ else.
 
 - **The content list's bulk Delete prompt now shows the configured trash retention (`config :kiln_cms, :trash, retention_days`) instead of always saying 30 days.**
   ([#3580](https://github.com/The-Verscienta/kiln_cms/pull/3580) · [long form](docs/changelog/unreleased.md#bulk-trash-prompt-retention))
+- **A malformed reference-field `selection` is now refused with a whole, translated sentence naming the key, such as "filters can't be empty", instead of "is not valid: it filters is empty" in English only.**
+  The error text changed (it was never a contract); code that matched "is not valid: it" should match on the error's field instead.
+  ([long form](docs/changelog/unreleased.md#reference-selection-shape-messages))
+- **The fields admin's "too many tags" warning under "Let editors narrow the search by" now follows what the picker offers: none when every target type names its tags, a new one when those named tags exceed 500, and a note when every target type pins a category.**
+  ([long form](docs/changelog/unreleased.md#selection-filter-warnings-follow-picker))
 
 ### Security
 
