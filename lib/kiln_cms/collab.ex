@@ -25,6 +25,11 @@ defmodule KilnCMS.Collab do
   / `Task.content_type`) — they interpolate to the same topic, which is what
   lets `Changes.BroadcastComment` and `Changes.BroadcastTaskBlock` reach the
   editors from a resource action without knowing the atom.
+
+  `Changes.BroadcastContentLifecycle` sends `{:content_lifecycle, event, id}`
+  here when the document is trashed, purged or restored, with
+  `KilnCMS.Firing.Engine.public_type/1` as `type`: a dynamic entry's topic is
+  its type definition's name, the `kind` its editors subscribe with.
   """
   @spec topic(atom() | String.t(), term()) :: String.t()
   def topic(type, id), do: "#{@topic_prefix}:#{type}:#{id}"

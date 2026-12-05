@@ -26693,6 +26693,20 @@ msgstr "Este contenido se movió a la papelera o se eliminó, así que tus cambi
 msgid "This content was moved to the trash or deleted."
 msgstr "Este contenido se movió a la papelera o se eliminó."
 
+#: lib/kiln_cms_web/live/content_editor/session.ex
+#: lib/kiln_cms_web/live/in_context_edit_live.ex
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "This content was restored from the trash."
+msgstr "Este contenido se restauró desde la papelera."
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#: lib/kiln_cms_web/live/in_context_edit_live.ex
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "This content was restored from the trash. Reload to keep editing. Copy anything you typed since it was trashed first: Reload replaces it."
+msgstr "Este contenido se restauró desde la papelera. Recarga para seguir editando. Antes, copia lo que hayas escrito desde que se movió a la papelera: Recargar lo reemplaza."
+
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "This content was saved elsewhere while you were offline. A text block reloaded the saved version; the edits you made to it since were not applied."

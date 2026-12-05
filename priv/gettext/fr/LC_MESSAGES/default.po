@@ -26693,6 +26693,20 @@ msgstr "Ce contenu a été placé dans la corbeille ou supprimé : vos modificat
 msgid "This content was moved to the trash or deleted."
 msgstr "Ce contenu a été placé dans la corbeille ou supprimé."
 
+#: lib/kiln_cms_web/live/content_editor/session.ex
+#: lib/kiln_cms_web/live/in_context_edit_live.ex
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "This content was restored from the trash."
+msgstr "Ce contenu a été restauré depuis la corbeille."
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#: lib/kiln_cms_web/live/in_context_edit_live.ex
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "This content was restored from the trash. Reload to keep editing. Copy anything you typed since it was trashed first: Reload replaces it."
+msgstr "Ce contenu a été restauré depuis la corbeille. Rechargez pour continuer à modifier. Copiez d’abord ce que vous avez saisi depuis sa mise à la corbeille : Recharger le remplace."
+
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "This content was saved elsewhere while you were offline. A text block reloaded the saved version; the edits you made to it since were not applied."

@@ -21,6 +21,7 @@ defmodule KilnCMSWeb.PresentationLive do
 
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.TypedBlocks
+  alias KilnCMS.Collab
   alias KilnCMSWeb.InlineEditing
   alias KilnCMSWeb.Presentation
   alias KilnCMSWeb.PreviewLive
@@ -46,6 +47,11 @@ defmodule KilnCMSWeb.PresentationLive do
            {may_write?(record, actor, socket.assigns.current_org), ct, record} do
       same_origin? = Presentation.same_origin_preview?(socket.host_uri)
 
+      # Trash, purge and restore of this record, from anywhere (#2529,
+      # `Changes.BroadcastContentLifecycle`). The rest of the collab topic's
+      # traffic falls to the catch-all `handle_info/2`.
+      if connected?(socket), do: Collab.subscribe(ct.type, record.id)
+
       {:ok,
        socket
        # Decided once, re-asserted at the write — see `save` below.
@@ -66,6 +72,9 @@ defmodule KilnCMSWeb.PresentationLive do
        # Set, with `:conflict`, when the record was trashed or deleted while
        # open (#2332): nothing to reload, so saving stays paused.
        |> assign(:gone, false)
+       # Set when a gone record came back from the trash (#2529): the pane
+       # offers "Reload" again, and Save stays off until it is taken.
+       |> assign(:restored, false)
        |> assign(:region_version, 0)
        |> assign_record(record)}
     else
@@ -142,6 +151,7 @@ defmodule KilnCMSWeb.PresentationLive do
          |> update(:region_version, &(&1 + 1))
          |> assign(:save_state, :saved)
          |> assign(:conflict, false)
+         |> assign(:restored, false)
          |> broadcast_preview()
          |> push_event("presentation:refresh", %{})
          |> put_flash(:info, gettext("Saved."))}
@@ -271,6 +281,7 @@ defmodule KilnCMSWeb.PresentationLive do
          |> assign_record(record)
          |> update(:region_version, &(&1 + 1))
          |> assign(:conflict, false)
+         |> assign(:restored, false)
          |> assign(:save_state, :saved)
          |> assign(:editing, nil)}
 
@@ -302,9 +313,46 @@ defmodule KilnCMSWeb.PresentationLive do
     socket
     |> assign(:conflict, true)
     |> assign(:gone, true)
+    |> assign(:restored, false)
     |> assign(:save_state, :unsaved)
     |> put_flash(:error, gettext("This content was moved to the trash or deleted."))
   end
+
+  # A gone record came back from the trash (#2529). Still in conflict, and
+  # Save stays off, until "Reload" re-reads it: the pane's edits were made
+  # against what went, and a save would overwrite what came back.
+  defp flag_restored(socket) do
+    socket
+    |> assign(:gone, false)
+    |> assign(:conflict, true)
+    |> assign(:restored, true)
+    |> assign(:save_state, :unsaved)
+    |> put_flash(:info, gettext("This content was restored from the trash."))
+  end
+
+  # Trashed or purged anywhere (#2529). Only a cue: the record is re-read with
+  # this console's actor, and only a read that finds nothing makes it gone.
+  @impl true
+  def handle_info({:content_lifecycle, event, id}, socket) when event in [:trashed, :purged] do
+    if id == socket.assigns.record.id and not socket.assigns.gone and fetch(socket) == :gone,
+      do: {:noreply, flag_gone(socket)},
+      else: {:noreply, socket}
+  end
+
+  # Restored (#2529): a gone console whose re-read finds the row again becomes
+  # a reload offer. No reload of its own; the edits stay to copy.
+  def handle_info({:content_lifecycle, :restored, id}, socket) do
+    with true <- id == socket.assigns.record.id and socket.assigns.gone,
+         {:ok, _record} <- fetch(socket) do
+      {:noreply, flag_restored(socket)}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  # The rest of the collab topic's traffic (typing indicators, block ops,
+  # thread and task changes) is for the block editor.
+  def handle_info(_collab_traffic, socket), do: {:noreply, socket}
 
   defp open_edit_field(%{"block" => block_id} = payload, socket) when is_binary(block_id) do
     case Enum.find(socket.assigns.blocks, &(&1.id == block_id and &1.field != nil)) do
@@ -483,7 +531,12 @@ defmodule KilnCMSWeb.PresentationLive do
                 />
               </form>
             </div>
-            <.save_footer conflict={@conflict} gone={@gone} save_state={@save_state} />
+            <.save_footer
+              conflict={@conflict}
+              gone={@gone}
+              restored={@restored}
+              save_state={@save_state}
+            />
           </div>
 
           <div :if={is_map(@editing)} class="flex min-h-0 flex-1 flex-col">
@@ -505,7 +558,12 @@ defmodule KilnCMSWeb.PresentationLive do
               <.edit_region block={@editing} version={@region_version} />
             </div>
 
-            <.save_footer conflict={@conflict} gone={@gone} save_state={@save_state} />
+            <.save_footer
+              conflict={@conflict}
+              gone={@gone}
+              restored={@restored}
+              save_state={@save_state}
+            />
           </div>
         </aside>
       </div>
@@ -529,6 +587,16 @@ defmodule KilnCMSWeb.PresentationLive do
         {gettext("Back to content")}
       </.link>
     </div>
+    <div
+      :if={@restored}
+      id="presentation-restored"
+      role="status"
+      class="border-t border-warning/50 bg-warning/10 px-4 py-3 text-sm"
+    >
+      {gettext(
+        "This content was restored from the trash. Reload to keep editing. Copy anything you typed since it was trashed first: Reload replaces it."
+      )}
+    </div>
     <div class="flex items-center justify-between gap-2 border-t border-base-300 px-4 py-3">
       <button
         :if={@conflict and not @gone}
@@ -541,7 +609,7 @@ defmodule KilnCMSWeb.PresentationLive do
       <button
         type="button"
         phx-click="save"
-        disabled={@save_state == :saved or @gone}
+        disabled={@save_state == :saved or @gone or @restored}
         class="btn btn-sm btn-primary ml-auto"
       >
         {gettext("Save")}

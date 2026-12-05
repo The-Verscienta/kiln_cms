@@ -27,6 +27,17 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   the taker gets `{:lock_granted, _, field}`, and a taker with nothing of its
   own in flight reloads the record so the flushed text is what it edits.
 
+  ## Trash, purge and restore
+
+  `{:content_lifecycle, event, id}` arrives on the collab topic when the
+  document is trashed, purged or restored anywhere
+  (`KilnCMS.CMS.Changes.BroadcastContentLifecycle`, #2529). The message is
+  only a cue: the record is re-read with this session's actor. A trash or
+  purge it can confirm puts the editor into the gone state (`flag_gone/1`)
+  without waiting for a write; a restore turns a gone editor into a reload
+  offer (`flag_restored/1`). A message that never arrives still leaves the
+  next refused write to find out (#2332).
+
   The record lifecycle stays in the LiveView: actually persisting an autosave
   and taking in a peer's save — a rebuild for an idle session, a hold (and a
   conflict, for unsaved text) otherwise — re-enter it through
@@ -252,6 +263,36 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   # already is.
   defp info({:preview_switch, _id}, socket), do: {:halt, socket}
 
+  # The document was trashed or purged somewhere — another tab, the bulk bar,
+  # the API, a background sweep (#2529, `Changes.BroadcastContentLifecycle`).
+  # The message carries no row, so it is only a cue: the record is re-read
+  # with this session's own actor, and only a read that finds nothing puts the
+  # editor into the gone state. A restore that overtook the message leaves it
+  # as it was. A session already gone (its own trash included) ignores it.
+  defp info({:content_lifecycle, event, id}, socket) when event in [:trashed, :purged] do
+    %{record: record, gone: gone} = socket.assigns
+
+    if id == record.id and not gone and ContentEditorLive.gone?(socket),
+      do: {:halt, flag_gone(socket)},
+      else: {:halt, socket}
+  end
+
+  # The document came back from the trash (#2529). Only a gone session
+  # reacts, and only once its re-read finds the row: it becomes a reload
+  # offer (the banner's "Reload latest", which asks before discarding). No
+  # reload of its own, which would throw away what the person typed, and no
+  # resumed autosave, whose saves would overwrite the restored document.
+  defp info({:content_lifecycle, :restored, id}, socket) do
+    %{kind: kind, record: record, actor: actor, current_org: org, gone: gone} = socket.assigns
+
+    with true <- id == record.id and gone,
+         {:ok, _record} <- ContentEditorLive.fetch(kind, id, actor, org) do
+      {:halt, flag_restored(socket)}
+    else
+      _ -> {:halt, socket}
+    end
+  end
+
   # Not ours — the LiveView's own `handle_info` heads (discussions, comment
   # reloads) take it from here.
   defp info(_message, socket), do: {:cont, socket}
@@ -353,8 +394,11 @@ defmodule KilnCMSWeb.ContentEditor.Session do
 
     cond do
       # The record is gone (#2332): nothing here can be saved, so no autosave
-      # is scheduled to be refused again. The edit stays in the form.
-      socket.assigns.gone ->
+      # is scheduled to be refused again. The edit stays in the form. Nor
+      # once it is restored (#2529), until "Reload latest": the restore may
+      # not have moved the lock version, and an autosave of this form would
+      # then overwrite what came back.
+      socket.assigns.gone or socket.assigns.restored ->
         assign(socket, :save_state, :unsaved)
 
       published?(socket) and scope == :settings ->
@@ -404,6 +448,10 @@ defmodule KilnCMSWeb.ContentEditor.Session do
 
   # A timer scheduled before the record went (#2332): there is no row to save to.
   defp perform_autosave(%{assigns: %{gone: true}} = socket),
+    do: assign(socket, :autosave_timer, nil)
+
+  # Nor to a restored one before "Reload latest" (#2529, see `mark_dirty/2`).
+  defp perform_autosave(%{assigns: %{restored: true}} = socket),
     do: assign(socket, :autosave_timer, nil)
 
   defp perform_autosave(%{assigns: %{save_state: :pending}} = socket) do
@@ -457,8 +505,23 @@ defmodule KilnCMSWeb.ContentEditor.Session do
     |> cancel_autosave_timer()
     |> assign(:conflict, true)
     |> assign(:gone, true)
+    |> assign(:restored, false)
     |> assign(:save_state, :unsaved)
     |> put_flash(:error, gettext("This content was moved to the trash or deleted."))
+  end
+
+  # A gone record came back from the trash while this session had it open
+  # (#2529). Out of the gone state, but still in conflict: the form holds what
+  # was on screen when it went, which may not be what was restored, so saving
+  # stays paused until the person takes "Reload latest" (`reload_latest/1`
+  # clears both flags). Their unsaved text stays to copy until then.
+  def flag_restored(socket) do
+    socket
+    |> assign(:gone, false)
+    |> assign(:conflict, true)
+    |> assign(:restored, true)
+    |> assign(:save_state, :unsaved)
+    |> put_flash(:info, gettext("This content was restored from the trash."))
   end
 
   # True when a failed submit was rejected by the optimistic lock (the record

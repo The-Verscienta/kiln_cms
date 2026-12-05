@@ -5,9 +5,11 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
   with a Reload that recovers the latest version.
 
   When someone moves the record to the trash (or purges it) while it is open,
-  every write is refused (#2332) and the banner says so instead: no Reload,
-  since there is nothing to reload, the typed text kept to copy, and a way
-  back to the content list.
+  the banner says so instead: no Reload, since there is nothing to reload, the
+  typed text kept to copy, and a way back to the content list. The editor
+  hears it from the trash itself (#2529); a trash it never heard of is found
+  by the next write, which is refused (#2332). A restore turns the banner
+  into a reload offer.
   """
   use KilnCMSWeb.ConnCase, async: true
 
@@ -19,6 +21,7 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
 
   alias KilnCMS.Accounts.User
   alias KilnCMS.CMS
+  alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.Firing.FireWorker
 
   @password "password123456"
@@ -167,6 +170,8 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
     assert CMS.get_page!(page.id, actor: editor).title == "Changed elsewhere"
   end
 
+  # Trashed without the broadcast reaching the editor (see
+  # `trash_unannounced!/1`): the next write is what finds out.
   describe "the record is moved to the trash while open (#2332)" do
     @gone "This content was moved to the trash or deleted"
 
@@ -190,7 +195,11 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
       }
     end
 
-    defp trash!(page, actor), do: CMS.destroy_page!(reload(page), actor: actor)
+    # Straight to the row, so no `{:content_lifecycle, :trashed, _}` reaches
+    # the editor (#2529): a broadcast lost between nodes, or a trash outside
+    # the action. What these tests pin is the write-time fallback (#2332).
+    defp trash_unannounced!(page),
+      do: Ash.Seed.update!(reload(page), %{archived_at: DateTime.utc_now()})
 
     defp open(conn, user, page) do
       {:ok, lv, _html} = conn |> log_in(user) |> live(~p"/editor/content/page/#{page.id}")
@@ -219,7 +228,7 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
       lv = open(conn, admin, page)
 
       type_title(lv, "Typed after the trash")
-      trash!(page, admin)
+      trash_unannounced!(page)
       before = row(page)
 
       send(lv.pid, :autosave)
@@ -250,7 +259,7 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
       lv |> form("#page-editor") |> render_submit()
       assert has_element?(lv, "#edit-conflict button", "Reload latest")
 
-      trash!(page, admin)
+      trash_unannounced!(page)
 
       html = lv |> element("#edit-conflict button", "Reload latest") |> render_click()
 
@@ -275,7 +284,7 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
       render(lv)
       assert row(page).working_title == "Working copy title"
 
-      trash!(page, admin)
+      trash_unannounced!(page)
       KilnCMS.DataCase.drain_oban()
       before = row(page)
 
@@ -292,7 +301,7 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
       page = CMS.create_page!(%{title: "To publish", slug: slug()}, actor: admin)
       lv = open(conn, admin, page)
 
-      trash!(page, admin)
+      trash_unannounced!(page)
       before = row(page)
 
       render_click(lv, "workflow", %{"action" => "publish"})
@@ -306,7 +315,7 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
       page = CMS.create_page!(%{title: "Review me", slug: slug()}, actor: admin)
       lv = open(conn, admin, page)
 
-      trash!(page, admin)
+      trash_unannounced!(page)
       before = row(page)
 
       render_click(lv, "mark_reviewed", %{})
@@ -329,7 +338,7 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
       render_click(lv, "restore", %{"version_id" => first.id})
       assert has_element?(lv, "#restore-preview-dialog")
 
-      trash!(page, admin)
+      trash_unannounced!(page)
       before = row(page)
 
       render_click(lv, "confirm_restore", %{"version_id" => first.id})
@@ -346,7 +355,7 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
       page = CMS.create_page!(%{title: "Locked", slug: slug()}, actor: admin)
       lv = open(conn, admin, page)
 
-      trash!(page, admin)
+      trash_unannounced!(page)
       send(lv.pid, {:lock_granted, "editing:page:#{page.id}", "title"})
       render(lv)
 
@@ -363,7 +372,163 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
       page = CMS.create_page!(%{title: "Trash twice", slug: slug()}, actor: admin)
       lv = open(conn, admin, page)
 
+      trash_unannounced!(page)
+      before = row(page)
+
+      lv |> element("#inspector-move-to-trash") |> render_click()
+
+      assert {"/editor", flash} = assert_redirect(lv)
+      assert flash["info"] == "Someone else already moved this to the trash or deleted it."
+      assert row(page) == before
+    end
+  end
+
+  # `Changes.BroadcastContentLifecycle` tells the open editor the moment the
+  # trash, purge or restore commits. Every trash here goes through the code
+  # interface, as the bulk bar, the API or a background sweep would, and the
+  # assertions read the page with no further client event.
+  describe "trashed elsewhere, learned without a write (#2529)" do
+    @restored "This content was restored from the trash"
+
+    defp trash!(page, actor), do: CMS.destroy_page!(reload(page), actor: actor)
+
+    defp in_trash(page) do
+      [trashed] = CMS.list_trashed_pages!(authorize?: false, query: [filter: [id: page.id]])
+      trashed
+    end
+
+    defp autosave_timer(lv), do: :sys.get_state(lv.pid).socket.assigns.autosave_timer
+
+    test "a trash shows the gone banner and stops the pending autosave", %{conn: conn} do
+      admin = admin()
+      page = CMS.create_page!(%{title: "Open here", slug: slug()}, actor: admin)
+      lv = open(conn, admin, page)
+
+      type_title(lv, "Typed before the trash")
+      assert autosave_timer(lv)
+
       trash!(page, admin)
+      render(lv)
+
+      assert_gone_banner(lv)
+      assert autosave_timer(lv) == nil
+      assert has_element?(lv, ~s(input[name="form[title]"][value="Typed before the trash"]))
+      assert row(page).title == "Open here"
+    end
+
+    test "a purge of a record trashed unannounced shows the gone banner", %{conn: conn} do
+      admin = admin()
+      page = CMS.create_page!(%{title: "Purge me", slug: slug()}, actor: admin)
+      lv = open(conn, admin, page)
+
+      trash_unannounced!(page)
+      refute has_element?(lv, "#edit-conflict")
+
+      :ok = CMS.purge_page(in_trash(page), actor: admin)
+      render(lv)
+
+      assert_gone_banner(lv)
+    end
+
+    test "a dynamic-type entry's editor hears it on its type's name", %{conn: conn} do
+      admin = admin()
+
+      type =
+        CMS.create_type_definition!(
+          %{name: "gone#{System.unique_integer([:positive])}", label: "Gone"},
+          actor: admin
+        )
+
+      entry = ContentTypes.create!(type.name, %{title: "Entry", slug: slug()}, actor: admin)
+
+      {:ok, lv, _html} =
+        conn |> log_in(admin) |> live(~p"/editor/content/#{type.name}/#{entry.id}")
+
+      :ok = ContentTypes.destroy(type.name, entry, actor: admin)
+      render(lv)
+
+      assert has_element?(lv, ~s(#edit-conflict[role="alert"]), @gone)
+      assert has_element?(lv, ~s(#edit-conflict a[href="/editor"]), "Back to content")
+    end
+
+    test "a refused trash leaves the editor as it was", %{conn: conn} do
+      admin = admin()
+      page = CMS.create_page!(%{title: "Still here", slug: slug()}, actor: admin)
+      lv = open(conn, admin, page)
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               CMS.destroy_page(reload(page), actor: authed_user(:editor))
+
+      render(lv)
+
+      refute has_element?(lv, "#edit-conflict")
+      refute has_element?(lv, ~s(button[type="submit"][disabled]))
+    end
+
+    test "a restore turns the gone banner into a reload offer", %{conn: conn} do
+      admin = admin()
+      page = CMS.create_page!(%{title: "Comes back", slug: slug()}, actor: admin)
+      lv = open(conn, admin, page)
+
+      type_title(lv, "My words")
+      trash!(page, admin)
+      render(lv)
+      assert_gone_banner(lv)
+
+      CMS.restore_page!(in_trash(page), actor: admin)
+      render(lv)
+
+      assert has_element?(lv, "#edit-conflict #edit-conflict-restored", @restored)
+      refute has_element?(lv, "#edit-conflict", @gone)
+      refute has_element?(lv, "#edit-conflict", "Someone else saved changes")
+      refute has_element?(lv, "#edit-conflict a", "Back to content")
+      assert has_element?(lv, "#edit-conflict button", "Reload latest")
+      # Saving stays paused until the reload, and the tooltip no longer says
+      # the content is gone.
+      assert has_element?(lv, ~s(button[type="submit"][disabled]))
+      refute has_element?(lv, ~s(button[type="submit"][title*="moved to the trash"]))
+      # The typed text is still there to copy, and typing more schedules no
+      # autosave over what came back.
+      assert has_element?(lv, ~s(input[name="form[title]"][value="My words"]))
+      type_title(lv, "My words, more")
+      assert autosave_timer(lv) == nil
+      assert row(page).title == "Comes back"
+
+      lv |> element("#edit-conflict button", "Reload latest") |> render_click()
+
+      refute has_element?(lv, "#edit-conflict")
+      refute has_element?(lv, ~s(button[type="submit"][disabled]))
+      assert has_element?(lv, ~s(input[name="form[title]"][value="Comes back"]))
+      assert %{title: "Comes back", archived_at: nil} = row(page)
+    end
+
+    test "trashed again after a restore, the editor is gone again", %{conn: conn} do
+      admin = admin()
+      page = CMS.create_page!(%{title: "Round trip", slug: slug()}, actor: admin)
+      lv = open(conn, admin, page)
+
+      trash!(page, admin)
+      CMS.restore_page!(in_trash(page), actor: admin)
+      render(lv)
+      assert has_element?(lv, "#edit-conflict-restored")
+
+      trash!(page, admin)
+      render(lv)
+
+      assert_gone_banner(lv)
+      refute has_element?(lv, "#edit-conflict-restored")
+    end
+
+    # Gone, the editor's text is unsaved, so settling first would refuse with
+    # "Save your changes…". What was asked for is done.
+    test "Move to trash in the gone state says it is done and leaves", %{conn: conn} do
+      admin = admin()
+      page = CMS.create_page!(%{title: "Already gone", slug: slug()}, actor: admin)
+      lv = open(conn, admin, page)
+
+      trash!(page, admin)
+      render(lv)
+      assert_gone_banner(lv)
       before = row(page)
 
       lv |> element("#inspector-move-to-trash") |> render_click()

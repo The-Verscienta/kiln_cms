@@ -299,6 +299,8 @@ defmodule KilnCMSWeb.PresentationLiveTest do
   end
 
   # #2332: a post someone moved to the trash while the console had it open.
+  # Since #2529 the console hears the trash itself; the write tests trash
+  # straight to the row, so they pin the fallback for a trash it never heard of.
   describe "the record is moved to the trash while open" do
     @gone "This content was moved to the trash or deleted"
 
@@ -311,6 +313,18 @@ defmodule KilnCMSWeb.PresentationLiveTest do
         )
 
       row
+    end
+
+    # Straight to the row: no `{:content_lifecycle, :trashed, _}` (#2529).
+    defp trash_unannounced!(post) do
+      post.id
+      |> CMS.get_post!(authorize?: false, tenant: post.org_id)
+      |> Ash.Seed.update!(%{archived_at: DateTime.utc_now()})
+    end
+
+    defp in_trash(post) do
+      [trashed] = CMS.list_trashed_posts!(authorize?: false, query: [filter: [id: post.id]])
+      trashed
     end
 
     defp open_title(conn, admin, post) do
@@ -335,7 +349,7 @@ defmodule KilnCMSWeb.PresentationLiveTest do
       post = post_with_heading(admin)
       lv = open_title(conn, admin, post)
 
-      CMS.destroy_post!(post, actor: admin)
+      trash_unannounced!(post)
       before = row(post)
 
       render_hook(lv, "save", %{})
@@ -354,12 +368,55 @@ defmodule KilnCMSWeb.PresentationLiveTest do
       render_hook(lv, "save", %{})
       assert has_element?(lv, ~s(button[phx-click="reload"]))
 
-      CMS.destroy_post!(CMS.get_post!(post.id, actor: admin), actor: admin)
+      trash_unannounced!(post)
 
       lv |> element(~s(button[phx-click="reload"])) |> render_click()
 
       assert Process.alive?(lv.pid)
       assert_gone_pane(lv)
+    end
+
+    test "a trash from anywhere shows the gone pane with no further event", %{conn: conn} do
+      admin = user(:admin)
+      post = post_with_heading(admin)
+      lv = open_title(conn, admin, post)
+
+      CMS.destroy_post!(post, actor: admin)
+      render(lv)
+
+      assert_gone_pane(lv)
+    end
+
+    test "a restore turns the gone pane into a reload offer", %{conn: conn} do
+      admin = user(:admin)
+      post = post_with_heading(admin)
+      lv = open_title(conn, admin, post)
+
+      CMS.destroy_post!(post, actor: admin)
+      render(lv)
+      assert_gone_pane(lv)
+
+      CMS.restore_post!(in_trash(post), actor: admin)
+      render(lv)
+
+      assert has_element?(
+               lv,
+               "#presentation-restored",
+               "This content was restored from the trash"
+             )
+
+      refute has_element?(lv, "#presentation-gone")
+      assert has_element?(lv, ~s(button[phx-click="reload"]))
+      # Save stays off until the reload: the pane's edit would overwrite what
+      # came back.
+      assert has_element?(lv, ~s(button[phx-click="save"][disabled]))
+
+      lv |> element(~s(button[phx-click="reload"])) |> render_click()
+
+      refute has_element?(lv, "#presentation-restored")
+      refute has_element?(lv, ~s(button[phx-click="reload"]))
+      assert [title, _, _, nil] = row(post)
+      assert title == post.title
     end
   end
 
