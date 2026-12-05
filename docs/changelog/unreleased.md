@@ -150,6 +150,23 @@ carries the reasoning.
   - **Subscriber:** *Remove this subscriber? They get no more mail and would have to sign up and confirm again.* Removing is a hard delete: no more mail, a delivery already queued to the address is canceled when it comes to run, past campaigns keep only their counts, and the address must sign up and confirm again to be mailed. See [Remove a subscriber by hand](../newsletter.md#remove-a-subscriber-by-hand).
   - Spanish and French carry the new wording. The `phx-click` events are unchanged. No migration.
 
+<a id="reference-selection-shape-messages"></a>
+
+- **Reference selection errors read as sentences, in the admin's language (#3308).** A reference field's `selection` ([Limit what can be picked](../extending-content.md#limit-what-can-be-picked)) with a bad shape was refused with *is not valid: it* followed by an English fragment, so the fields admin showed messages such as *is not valid: it filters is empty* or *is not valid: it has an unknown key "x" in the selection*, untranslated on a Spanish or French console. Each shape error is now a whole sentence that names the key it is about and is translated like the rest of the step:
+  - *filters can't be empty*, *filters can't list a filter twice*, *tags_any can't be empty*, *states can't list a state twice*;
+  - *the selection has an unknown key, "x"*, *the conditions for page have an unknown key, "x"*;
+  - *the in condition on diet needs a list of values*, *the condition on diet must be a plain value, an in list or a not_eq value*.
+
+  The full list is in the errors table of the guide. JSON key names (`filters`, `tags_any`, `by_type`, …) stay literal in every language. The error is still on the `selection` attribute and still refuses the write; only its text changed. That text was never a documented contract, but code that matched on `is not valid: it` (from `KilnCMS.CMS.create_field_definition` / `update_field_definition` in a script or overlay) should match on the error's field instead. No migration, config or API change.
+
+<a id="selection-filter-warnings-follow-picker"></a>
+
+- **The fields admin's filter warnings match what the picker shows (#3306).** Under **Let editors narrow the search by** in step 6 of the fields admin, a ticked **Tag** warned *This site has more than 500 tags, so the picker will not show the tag select.* whenever the site had more than 500 tags. The picker, though, offers only the named tags when every linked type sets **Tagged with any of**, so it showed the select while the admin said it wouldn't. The admin and the picker now decide from one rule, `KilnCMS.CMS.ReferenceSelection.filter_option_scope/2`:
+  - **Tag:** when every linked type names its tags, the site's tag count no longer matters. If those named tags add up to more than 500 between them, a new warning says *The target types name more than 500 tags between them, so the picker will not show the tag select.* Otherwise the existing warning shows as before.
+  - **Category:** when every linked type pins a category, the picker shows no category select. A ticked **Category** now says so with a note, *Every target type already pins a category, so this filter has nothing to narrow.*, instead of the "more than 500 categories" warning.
+
+  Spanish and French carry the new wording. The picker's own behavior is unchanged. No migration, config or API change.
+
 ## Security
 
 <a id="crawler-sighting-network-cap"></a>
