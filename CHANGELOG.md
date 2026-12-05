@@ -77,6 +77,12 @@ else.
 - **The security log now records a `socket_session_ended` event ("Signed-out socket closed") when the periodic re-check closes a `/ws/gql` subscription socket because its bearer sign-in ended — revoked, deleted or expired.**
   Sampled and jti-less: target type `session`, no target id, `surface: "gql"`. The "session activity could not be read" warning is now capped to one line per node per database outage. No migration.
   ([#3572](https://github.com/The-Verscienta/kiln_cms/pull/3572) · [long form](docs/changelog/unreleased.md#socket-session-ended-event))
+- **Form builder: a condition that tests a dropdown, radio or checkbox-group option you've since removed or retyped is now flagged, on the preview, in its Conditional logic and after the options save; the save itself is never refused and the stored rule is unchanged.**
+  The "Condition names a removed field" badge now reads "Condition can't apply: the field is always shown", and the Conditional logic section warns that condition values are public. No migration, no API change.
+  ([long form](docs/changelog/unreleased.md#form-condition-gone-option))
+- **Form Entries tab: on a form that sends mail, a note now says that marking an entry spam, or deleting it, before its notification or confirmation email is sent cancels that email.**
+  The behavior is unchanged since #2992; "Mark as reviewed" cancels nothing.
+  ([long form](docs/changelog/unreleased.md#form-entries-mail-hint))
 
 ### Fixed
 
@@ -91,6 +97,12 @@ else.
 - **Automation rules and search synonym rows now show a labelled red Delete button instead of a faint trash icon, since each sits beside two text actions; deleting an automation rule now says its actions stop running.**
   The other console rows the audit covered keep their icon-only delete, which the design rule allows.
   ([#3576](https://github.com/The-Verscienta/kiln_cms/pull/3576) · [long form](docs/changelog/unreleased.md#console-row-delete-labels))
+- **Form builder: after a field rename, the panel now says how many entries keep the old key, only when some do, and the line clears on the next save that changes something.**
+  It used to say "Entries already received keep the old key" on any form with entries, and kept saying it. Counted by key name, so spam entries and those of a deleted field of the same name count too.
+  ([long form](docs/changelog/unreleased.md#form-rename-entries-count))
+- **Form builder and form settings: error messages no longer end in "..", start with "Error returned from", or join several errors with "; ".**
+  Both pages now use the consoles' shared formatter. The builder's preview also says a drag saves the order as you drop.
+  ([long form](docs/changelog/unreleased.md#form-console-error-messages))
 
 ### Security
 
