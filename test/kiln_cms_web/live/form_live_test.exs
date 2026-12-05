@@ -408,6 +408,8 @@ defmodule KilnCMSWeb.FormLiveTest do
 
       assert html =~ "&quot;http://insecure.test&quot; is not an allowed CSP source."
       refute html =~ "%{value}"
+      # The validation's message ends in "." and Ash adds one (#3275).
+      refute html =~ "policy this list extends.."
       refute html =~ "Form duplicated"
       assert copies_of(form) == []
     end
