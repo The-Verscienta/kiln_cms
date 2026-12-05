@@ -175,6 +175,14 @@ carries the reasoning.
   - **Save view saves a corrected copy.** While a view that lost something is current, **Save view** is offered, with the tooltip *Save the corrected filters as a new view*. Saving creates a new view from what is left and moves the list to it; the original view is unchanged, and can be renamed or deleted from its bar. If nothing is left of the view, **Save view** is not offered. A view that lost nothing still hides **Save view** while it is current.
   - **Unchanged.** A deleted category or tag is still not a loss: the view keeps its id and its chip reads *Category: a deleted category*. Stored views are not rewritten. No migration, no API change. See [Saved views](../extending-content.md#filter-and-sort-the-content-list-by-custom-fields) in the content-list guide.
 
+<a id="form-builder-settings-drafts"></a>
+
+- **The form builder's settings tabs keep what you typed until you save it (#3552).** The **General**, **Notifications**, **Confirmations** and **Embed** tabs only sent their values to the server on **Save**. Closing a message, or anything else that re-rendered the tab before then, quietly put every input you weren't typing in back to its stored value, and the next **Save** stored those old values over your changes and still said *Saved.*. Switching to another tab and back lost every unsaved value. Only a refused save already kept typed values, and only on the **Confirmations** tab (#2264) and in the **Embed** tab's list of sites (#648).
+  - **If you saved one of these tabs right after closing a message**, open the form and check that the tab holds the values you meant. A name, success message, redirect, notification address, autoresponder text or embed setting may have been put back to its previous value without any error.
+  - **Now** each tab records each input as you change it, and the inputs show those values until you save: after you switch tabs, close a message, or have a save refused. **Save** stores only the tab you are on; unsaved values on other tabs stay until you save those tabs.
+  - **Still lost:** unsaved values are gone if you reload or leave the page, and the builder does not warn you first. Renaming a field discards unsaved autoresponder **Subject** and **Body** text, because the stored template's tokens are rewritten to the new name and an unsaved copy could bring the old token back. The tab's other unsaved values (success message, redirect, the autoresponder switch) are kept.
+  - See [Save changes on the settings tabs](../forms.md#save-changes-on-the-settings-tabs). No migration, no API change; rolling the pin back is safe.
+
 ## Security
 
 <a id="crawler-sighting-network-cap"></a>

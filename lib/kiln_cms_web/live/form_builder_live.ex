@@ -83,12 +83,13 @@ defmodule KilnCMSWeb.FormBuilderLive do
          # so a stale selection can't act on rows no longer in view.
          |> assign(:status_filter, nil)
          |> assign(:selected_submissions, MapSet.new())
-         # The Embed tab's origins box as last typed, kept only while a save is
-         # being refused (#648); nil means "render what is stored".
-         |> assign(:embed_origins_draft, nil)
-         # The Confirmations tab as last submitted, kept only while its save is
-         # being refused, and why its redirect was (#2264).
-         |> assign(:confirmations_draft, %{})
+         # What the admin has typed into the settings tabs and not saved yet,
+         # by param key, as typed (#3552). Inputs render it in place of the
+         # stored value, so a re-render (dismissing a message, switching tabs,
+         # a refused save, #648, #2264) never puts the stored value back, and
+         # the next save never writes the stored value over what was typed.
+         |> assign(:form_draft, %{})
+         # Why the Confirmations tab's redirect was refused (#2264).
          |> assign(:redirect_error, nil)
          # Bumped when a reorder is refused (#2717): the canvas is keyed on it,
          # so the dragged, unsaved order the browser already shows is replaced
@@ -270,29 +271,45 @@ defmodule KilnCMSWeb.FormBuilderLive do
 
   # --- form settings -----------------------------------------------------------
 
+  # Each settings tab's `phx-change` (#3552). It saves nothing and checks
+  # nothing: it only records the one input that changed, so an input the admin
+  # hasn't touched keeps rendering what is stored. The save re-checks
+  # authorization, as before.
+  def handle_event("draft_form", %{"_target" => ["form", key], "form" => params}, socket)
+      when is_binary(key) and is_map(params) do
+    case params do
+      %{^key => value} when is_binary(value) ->
+        {:noreply, assign(socket, :form_draft, Map.put(socket.assigns.form_draft, key, value))}
+
+      _other ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("draft_form", _params, socket), do: {:noreply, socket}
+
   def handle_event("save_form", %{"form" => params}, socket) when is_map(params) do
     with {:ok, attrs} <- form_params(params),
          {:ok, form} <- CMS.update_form(socket.assigns.form, attrs, actor_opts(socket)) do
       {:noreply,
        socket
        |> assign(:form, form)
-       |> assign(:embed_origins_draft, nil)
-       |> drop_saved_confirmations_draft(params)
+       |> drop_saved_draft(params)
        |> assign_embed_policy(form)
        |> assign_redirect_status(form)
        |> assign(:page_title, form.name)
        |> put_flash(:info, gettext("Saved."))}
     else
       {:error, message} when is_binary(message) ->
-        {:noreply, socket |> keep_embed_draft(params) |> put_flash(:error, message)}
+        {:noreply, socket |> keep_draft(params) |> put_flash(:error, message)}
 
       {:error, error} ->
         redirect_error = FormRedirectMessages.redirect_error(error)
 
         {:noreply,
          socket
-         |> keep_embed_draft(params)
-         |> keep_confirmations_draft(params, redirect_error)
+         |> keep_draft(params)
+         |> note_redirect_error(params, redirect_error)
          |> put_flash(
            :error,
            redirect_error ||
@@ -421,32 +438,42 @@ defmodule KilnCMSWeb.FormBuilderLive do
 
   defp embed_origins_value(_form), do: ""
 
-  # A refused save must not empty the box. The origins are one field holding a
-  # whole list, so re-rendering the stored value would make the admin retype
-  # every entry to fix the one the error names.
-  defp keep_embed_draft(socket, %{"embed_origins" => raw}) when is_binary(raw),
-    do: assign(socket, :embed_origins_draft, raw)
-
-  defp keep_embed_draft(socket, _params), do: socket
-
-  # Only the Confirmations tab submits `redirect_url`. A refusal of any of its
-  # fields keeps all of them as typed (#2264).
-  defp keep_confirmations_draft(socket, %{"redirect_url" => _typed} = params, redirect_error) do
-    socket
-    |> assign(:confirmations_draft, Map.filter(params, fn {_key, value} -> is_binary(value) end))
-    |> assign(:redirect_error, redirect_error)
+  # A refused save keeps everything the tab submitted, as typed, so the admin
+  # fixes the value the error names instead of retyping the rest. The Embed
+  # tab's origins are a whole list in one box (#648); the Confirmations tab
+  # keeps all of its fields (#2264).
+  defp keep_draft(socket, params) do
+    typed = Map.filter(params, fn {_key, value} -> is_binary(value) end)
+    assign(socket, :form_draft, Map.merge(socket.assigns.form_draft, typed))
   end
 
-  defp keep_confirmations_draft(socket, _params, _redirect_error), do: socket
+  # Only the Confirmations tab submits `redirect_url`.
+  defp note_redirect_error(socket, %{"redirect_url" => _typed}, redirect_error),
+    do: assign(socket, :redirect_error, redirect_error)
 
-  # Another tab's save says nothing about what is still unsaved in this one.
-  defp drop_saved_confirmations_draft(socket, %{"redirect_url" => _saved}),
-    do: clear_confirmations_draft(socket)
+  defp note_redirect_error(socket, _params, _redirect_error), do: socket
 
-  defp drop_saved_confirmations_draft(socket, _params), do: socket
+  # A save drops exactly the keys it submitted. Another tab's save says nothing
+  # about what is still unsaved in that tab.
+  defp drop_saved_draft(socket, params) do
+    socket = assign(socket, :form_draft, Map.drop(socket.assigns.form_draft, Map.keys(params)))
 
-  defp clear_confirmations_draft(socket),
-    do: socket |> assign(:confirmations_draft, %{}) |> assign(:redirect_error, nil)
+    if is_map_key(params, "redirect_url"),
+      do: assign(socket, :redirect_error, nil),
+      else: socket
+  end
+
+  # The draft keys whose text can hold `[field:…]` tokens: the two settings
+  # `RewriteAutoresponderTokens` rewrites when a field is renamed. A rename
+  # discards them, because the rewritten stored template is what must show: a
+  # draft would bring back a token for a field that no longer exists, and the
+  # next save would write it. No other setting holds tokens, so every other
+  # draft stays (the success message, the redirect and its error, the
+  # autoresponder switch, and the other tabs).
+  @token_draft_keys ~w(autoresponder_subject autoresponder_body)
+
+  defp drop_token_drafts(socket),
+    do: assign(socket, :form_draft, Map.drop(socket.assigns.form_draft, @token_draft_keys))
 
   defp redirect_described_by(nil), do: "cf-redirect-help"
   defp redirect_described_by(_error), do: "cf-redirect-help cf-redirect-error"
@@ -944,11 +971,11 @@ defmodule KilnCMSWeb.FormBuilderLive do
           conditions_notice(updated, new_name)
         ]
 
-        # A kept Confirmations draft goes too: it holds the template's old
-        # tokens, for the same reason.
+        # An unsaved subject or body goes too: it holds the template's old
+        # tokens, for the same reason. See `drop_token_drafts/1`.
         socket
         |> assign(:form, form)
-        |> clear_confirmations_draft()
+        |> drop_token_drafts()
         |> assign(:field_notices, Enum.reject(notices, &is_nil/1))
 
       {:error, _error} ->
@@ -2128,13 +2155,21 @@ defmodule KilnCMSWeb.FormBuilderLive do
           </div>
 
           <section :if={@tab == :general} class="card card-pad max-w-2xl">
-            <form phx-submit="save_form" class="grid gap-3 sm:grid-cols-2">
+            <%!-- Every settings tab's inputs render `@form_draft` over what is
+                  stored, and its `phx-change` keeps that draft (#3552). --%>
+            <form
+              id="form-general"
+              phx-change="draft_form"
+              phx-submit="save_form"
+              class="grid gap-3 sm:grid-cols-2"
+            >
               <div>
                 <label for="gf-name" class="text-sm font-medium">{gettext("Name")}</label>
                 <input
                   id="gf-name"
                   name="form[name]"
-                  value={@form.name}
+                  value={shown(@form_draft, "name", @form.name)}
+                  phx-debounce="300"
                   required
                   class="field-input mt-1"
                 />
@@ -2144,7 +2179,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 <input
                   id="gf-slug"
                   name="form[slug]"
-                  value={@form.slug}
+                  value={shown(@form_draft, "slug", @form.slug)}
+                  phx-debounce="300"
                   required
                   class="field-input mt-1"
                 />
@@ -2155,8 +2191,9 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   id="gf-description"
                   name="form[description]"
                   rows="2"
+                  phx-debounce="300"
                   class="field-input mt-1"
-                >{@form.description}</textarea>
+                >{shown(@form_draft, "description", @form.description)}</textarea>
               </div>
               <div>
                 <label for="gf-submit-label" class="text-sm font-medium">
@@ -2165,8 +2202,9 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 <input
                   id="gf-submit-label"
                   name="form[submit_label]"
-                  value={@form.submit_label}
+                  value={shown(@form_draft, "submit_label", @form.submit_label)}
                   placeholder={gettext("Submit")}
+                  phx-debounce="300"
                   class="field-input mt-1"
                 />
               </div>
@@ -2176,7 +2214,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   type="checkbox"
                   name="form[active]"
                   value="true"
-                  checked={@form.active}
+                  checked={shown(@form_draft, "active", to_string(@form.active)) == "true"}
                   class="size-4 rounded border border-base-content/30 accent-primary"
                 />
                 {gettext("Active (accepting submissions)")}
@@ -2186,8 +2224,9 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 <input
                   id="gf-time-zone"
                   name="form[time_zone]"
-                  value={@form.time_zone}
+                  value={shown(@form_draft, "time_zone", @form.time_zone)}
                   list="gf-time-zones"
+                  phx-debounce="300"
                   placeholder={KilnCMS.Events.default_time_zone()}
                   autocomplete="off"
                   aria-describedby="gf-time-zone-help"
@@ -2224,7 +2263,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     type="checkbox"
                     name="form[challenge]"
                     value="always"
-                    checked={@form.challenge == :always}
+                    checked={shown(@form_draft, "challenge", to_string(@form.challenge)) == "always"}
                     disabled={!@challenge_available and @form.challenge != :always}
                     aria-describedby="gf-challenge-help"
                     class="size-4 rounded border border-base-content/30 accent-primary"
@@ -2257,13 +2296,19 @@ defmodule KilnCMSWeb.FormBuilderLive do
           </section>
 
           <section :if={@tab == :notifications} class="card card-pad max-w-2xl">
-            <form phx-submit="save_form" class="space-y-3">
+            <form
+              id="form-notifications"
+              phx-change="draft_form"
+              phx-submit="save_form"
+              class="space-y-3"
+            >
               <div>
                 <label for="nf-email" class="text-sm font-medium">{gettext("Notify email")}</label>
                 <input
                   id="nf-email"
                   name="form[notify_email]"
-                  value={@form.notify_email}
+                  value={shown(@form_draft, "notify_email", @form.notify_email)}
+                  phx-debounce="300"
                   placeholder="team@example.com"
                   class="field-input mt-1"
                 />
@@ -2276,13 +2321,19 @@ defmodule KilnCMSWeb.FormBuilderLive do
           </section>
 
           <section :if={@tab == :confirmations} class="card card-pad max-w-2xl">
-            <form id="form-confirmations" phx-submit="save_form" class="space-y-3">
+            <form
+              id="form-confirmations"
+              phx-change="draft_form"
+              phx-submit="save_form"
+              class="space-y-3"
+            >
               <div>
                 <label for="cf-success" class="text-sm font-medium">{gettext("Success message")}</label>
                 <input
                   id="cf-success"
                   name="form[success_message]"
-                  value={shown(@confirmations_draft, "success_message", @form.success_message)}
+                  value={shown(@form_draft, "success_message", @form.success_message)}
+                  phx-debounce="300"
                   class="field-input mt-1"
                 />
                 <p class="mt-1 text-xs text-base-content/60">
@@ -2304,7 +2355,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   autocomplete="off"
                   spellcheck="false"
                   name="form[redirect_url]"
-                  value={shown(@confirmations_draft, "redirect_url", @form.redirect_url)}
+                  value={shown(@form_draft, "redirect_url", @form.redirect_url)}
+                  phx-debounce="300"
                   placeholder="/thanks"
                   aria-invalid={@redirect_error && "true"}
                   aria-describedby={redirect_described_by(@redirect_error)}
@@ -2380,7 +2432,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   value="true"
                   checked={
                     shown(
-                      @confirmations_draft,
+                      @form_draft,
                       "autoresponder_enabled",
                       to_string(@form.autoresponder_enabled)
                     ) == "true"
@@ -2398,10 +2450,9 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 <input
                   id="cf-ar-subject"
                   name="form[autoresponder_subject]"
-                  value={
-                    shown(@confirmations_draft, "autoresponder_subject", @form.autoresponder_subject)
-                  }
+                  value={shown(@form_draft, "autoresponder_subject", @form.autoresponder_subject)}
                   placeholder={gettext("Thanks for reaching out, [field:name]!")}
+                  phx-debounce="300"
                   class="field-input mt-1"
                 />
               </div>
@@ -2411,8 +2462,9 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   id="cf-ar-body"
                   name="form[autoresponder_body]"
                   rows="4"
+                  phx-debounce="300"
                   class="field-input mt-1"
-                >{shown(@confirmations_draft, "autoresponder_body", @form.autoresponder_body)}</textarea>
+                >{shown(@form_draft, "autoresponder_body", @form.autoresponder_body)}</textarea>
               </div>
               <p class="text-xs text-base-content/60">
                 {gettext("Available tokens: %{tokens}",
@@ -2475,7 +2527,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
 
             <hr class="border-t border-base-content/10" />
 
-            <form phx-submit="save_form" class="space-y-3">
+            <form id="form-embed" phx-change="draft_form" phx-submit="save_form" class="space-y-3">
               <fieldset class="space-y-1">
                 <legend class="text-sm font-medium">{gettext("Who may embed this form")}</legend>
                 <p class="text-xs text-base-content/60">
@@ -2497,7 +2549,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     type="radio"
                     name="form[embed_mode]"
                     value="inherit"
-                    checked={embed_mode(@form) == "inherit"}
+                    checked={shown(@form_draft, "embed_mode", embed_mode(@form)) == "inherit"}
                     class="size-4 accent-primary"
                   />
                   {gettext("Use this site's default")}
@@ -2508,7 +2560,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     type="radio"
                     name="form[embed_mode]"
                     value="closed"
-                    checked={embed_mode(@form) == "closed"}
+                    checked={shown(@form_draft, "embed_mode", embed_mode(@form)) == "closed"}
                     class="size-4 accent-primary"
                   />
                   {gettext("This site only")}
@@ -2519,7 +2571,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     type="radio"
                     name="form[embed_mode]"
                     value="list"
-                    checked={embed_mode(@form) == "list"}
+                    checked={shown(@form_draft, "embed_mode", embed_mode(@form)) == "list"}
                     class="size-4 accent-primary"
                   />
                   {gettext("Only these sites:")}
@@ -2529,7 +2581,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
               <input
                 id="cf-embed-origins"
                 name="form[embed_origins]"
-                value={@embed_origins_draft || embed_origins_value(@form)}
+                value={shown(@form_draft, "embed_origins", embed_origins_value(@form))}
+                phx-debounce="300"
                 aria-label={gettext("Sites allowed to embed this form")}
                 placeholder="https://example.com, https://blog.example.com"
                 class="field-input font-mono text-xs"
