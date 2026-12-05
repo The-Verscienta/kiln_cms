@@ -219,6 +219,13 @@ carries the reasoning.
   - On the fields admin, the **Section** hint reads *Editors see fields with the same section together, under one heading or tab. Choose how each section is shown in the type's Sections panel, below its fields.* It used to describe only accordions.
   - See [Lay out custom fields as tabs, fieldsets or columns](../extending-content.md#lay-out-custom-fields-as-tabs-fieldsets-or-columns). No migration, no API change; rolling the pin back is safe.
 
+<a id="console-hints-rail-and-task-mail"></a>
+
+- **Two console hints reach the people who missed them (#2378, #3039).**
+  - **Collapsed sidebar:** on the Essentials preset, the line under **Configure** that names the screens it hides (*Forms, Webhooks, API keys and Trash are under Configure. Use Show all tools to list every screen here.*) was hidden with the other labels when the sidebar was collapsed to the rail, and the **Configure** tooltip said only *Configure*. The tooltip now reads *Configure: …* followed by that sentence, wrapping instead of running off the screen, and the link carries the sentence as its description for screen readers, expanded or not.
+  - **Task mail:** **Your settings → Email notifications** lists the workflow and comment emails you can turn off, but task mail has no setting. The section now says *Task assignments and the daily task digest are always sent.*
+  - No migration, no API change; rolling the pin back is safe.
+
 <a id="access-denied-content-type"></a>
 
 - **A refused content type gets the access-denied page (#2371).** An editor who opened **New** for a content type they haven't been given, or whose create was refused because they lost it meanwhile, got a few seconds of *You can't create (type) content.* on the dashboard. They now land on `/access-denied` (403), which says *You can't create (type) content on (site)*, explains that editors write only the types they have been given, and asks the person who administers this installation to add it under **Team** (for a custom type, the **Custom content types (all of them)** choice). Someone below editor gets the existing *This page needs editor access* page.
