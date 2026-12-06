@@ -153,7 +153,7 @@ else.
   ([#3597](https://github.com/The-Verscienta/kiln_cms/pull/3597) · [long form](docs/changelog/unreleased.md#access-denied-content-type))
 - **Backups: the note that turns downloads off now follows the organization count while the page is open, so a second organization hides the Download menus without a reload, and it says when Kiln can't tell yet how many organizations there are.**
   Downloads stay refused exactly as before; only the page's display and wording change. No migration, no API change.
-  ([long form](docs/changelog/unreleased.md#backup-download-note-follows-org-count))
+  ([#3599](https://github.com/The-Verscienta/kiln_cms/pull/3599) · [long form](docs/changelog/unreleased.md#backup-download-note-follows-org-count))
 
 ### Security
 
