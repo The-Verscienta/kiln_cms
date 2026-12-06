@@ -199,39 +199,9 @@ defmodule KilnCMS.Scripts.RestoreHoldTest do
   end
 
   defp account_sql(schema, account) do
-    cols = [
-      {"id", lit(id(account.name))},
-      {"email", lit(email(account.name))},
-      {"hashed_password", lit(hash(account))},
-      {"role", lit(Map.get(account, :role, "viewer"))}
-    ]
-
     cols =
-      cols ++
-        if schema in [:mid, :current] do
-          [
-            {"audiences", array(Map.get(account, :audiences, []))},
-            {"anonymized_at", if(account[:anonymized], do: "now()", else: "NULL")}
-          ]
-        else
-          []
-        end
-
-    cols =
-      cols ++
-        if schema == :current do
-          grant_cols(account[:grant]) ++
-            [
-              {"editable_types", array(if(account[:narrowed], do: ["page"], else: []))},
-              {"field_grants",
-               if(account[:narrowed], do: ~s('{"post": ["title"]}'), else: "'{}'")},
-              {"totp_secret", "'\\x#{Base.encode16(account.name)}'"},
-              {"totp_confirmed_at", "'2026-01-01 00:00:00'"},
-              {"totp_recovery_hashes", array(["r-#{account.name}"])}
-            ]
-        else
-          []
-        end
+      base_user_cols(account) ++
+        mid_user_cols(schema, account) ++ current_user_cols(schema, account)
 
     user = insert("users", cols)
 
@@ -254,6 +224,37 @@ defmodule KilnCMS.Scripts.RestoreHoldTest do
 
     [user | membership] ++ passkey
   end
+
+  defp base_user_cols(account) do
+    [
+      {"id", lit(id(account.name))},
+      {"email", lit(email(account.name))},
+      {"hashed_password", lit(hash(account))},
+      {"role", lit(Map.get(account, :role, "viewer"))}
+    ]
+  end
+
+  defp mid_user_cols(:old, _account), do: []
+
+  defp mid_user_cols(_schema, account) do
+    [
+      {"audiences", array(Map.get(account, :audiences, []))},
+      {"anonymized_at", if(account[:anonymized], do: "now()", else: "NULL")}
+    ]
+  end
+
+  defp current_user_cols(:current, account) do
+    grant_cols(account[:grant]) ++
+      [
+        {"editable_types", array(if(account[:narrowed], do: ["page"], else: []))},
+        {"field_grants", if(account[:narrowed], do: ~s('{"post": ["title"]}'), else: "'{}'")},
+        {"totp_secret", "'\\x#{Base.encode16(account.name)}'"},
+        {"totp_confirmed_at", "'2026-01-01 00:00:00'"},
+        {"totp_recovery_hashes", array(["r-#{account.name}"])}
+      ]
+  end
+
+  defp current_user_cols(_schema, _account), do: []
 
   defp membership_cols(schema, account, m) do
     base = [
