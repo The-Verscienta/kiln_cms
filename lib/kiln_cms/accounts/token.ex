@@ -250,6 +250,11 @@ defmodule KilnCMS.Accounts.Token do
       accept [:extra_data, :purpose]
       argument :token, :string, allow_nil?: false, sensitive?: true
       change AshAuthentication.TokenResource.StoreTokenChange
+
+      # No session or remember-me row for an account held after a restore: the
+      # backstop under every sign-in's own refusal. After the change above,
+      # which sets the subject it reads. See `KilnCMS.Accounts.RestoreHold`.
+      change KilnCMS.Accounts.Changes.RefuseRestoreHeldToken
     end
 
     # Not an AshAuthentication action (#743). `KilnCMS.Accounts.PendingSignIn`

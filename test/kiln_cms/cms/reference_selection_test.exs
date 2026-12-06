@@ -764,6 +764,125 @@ defmodule KilnCMS.CMS.ReferenceSelectionTest do
     end
   end
 
+  describe "check_shape/1 reasons (#3308)" do
+    @tag_id "6f1c1d0e-8a51-4f7e-9d0c-2b3a4c5d6e7f"
+
+    test "each reason is a sentence that names its key and stands on its own" do
+      for {selection, reason} <- [
+            {%{}, "the selection can't be empty"},
+            {%{"surprise" => 1}, ~s(the selection has an unknown key, "surprise")},
+            {%{"states" => ["draft", "draft"]}, "states can't list a state twice"},
+            {%{"states" => ["gone"]},
+             "states must be among draft, in_review, published, archived"},
+            {%{"states" => "draft"}, "states must be a list"},
+            {%{"owner" => "anyone"}, ~s(owner can only be "self")},
+            {%{"sort" => "random"}, "sort must be one of recent, title"},
+            {%{"filters" => []}, "filters can't be empty"},
+            {%{"filters" => ["tag", "tag"]}, "filters can't list a filter twice"},
+            {%{"filters" => ["type"]}, "filters must be a list among category, tag"},
+            {%{"create" => "page"}, ~s(create must be {"type": a target type name})},
+            {%{"add_new" => "no"}, "add_new must be true or false"},
+            {%{"by_type" => []}, "by_type must be an object keyed by type name"},
+            {%{"by_type" => %{"page" => 1}}, "the conditions for page must be an object"},
+            {%{"by_type" => %{"page" => %{"oops" => 1}}},
+             ~s(the conditions for page have an unknown key, "oops")},
+            {%{"by_type" => %{"page" => %{"tags_any" => []}}}, "tags_any can't be empty"},
+            {%{"by_type" => %{"page" => %{"tags_any" => List.duplicate(@tag_id, 51)}}},
+             "tags_any can't list more than 50 ids"},
+            {%{"by_type" => %{"page" => %{"tags_any" => ["nope"]}}},
+             "tags_any must be a list of ids"},
+            {%{"by_type" => %{"page" => %{"category" => "nope"}}},
+             "category must be one category id"},
+            {%{"by_type" => %{"page" => %{"fields" => Map.new(1..11, &{"f#{&1}", "x"})}}},
+             "fields can't name more than 10 fields"},
+            {%{"by_type" => %{"page" => %{"fields" => []}}},
+             "fields must be an object of field name and value"},
+            {%{"by_type" => %{"page" => %{"fields" => %{"diet" => %{"in" => []}}}}},
+             "the in condition on diet needs a list of values"},
+            {%{"by_type" => %{"page" => %{"fields" => %{"diet" => %{"in" => [[1]]}}}}},
+             "the in condition on diet takes plain values only"},
+            {%{"by_type" => %{"page" => %{"fields" => %{"diet" => %{"not_eq" => [1]}}}}},
+             "the not_eq condition on diet takes one plain value"},
+            {%{"by_type" => %{"page" => %{"fields" => %{"diet" => %{"gt" => 1}}}}},
+             "the condition on diet must be a plain value, an in list or a not_eq value"},
+            {%{"by_type" => %{"page" => %{"fields" => %{"diet" => [1]}}}},
+             "the condition on diet must be a plain value"}
+          ] do
+        assert ReferenceSelection.check_shape(selection) == {:error, reason},
+               inspect(selection)
+      end
+
+      assert {:error, "the in condition on diet can't list more than 50 values"} =
+               ReferenceSelection.check_shape(%{
+                 "by_type" => %{
+                   "page" => %{"fields" => %{"diet" => %{"in" => Enum.to_list(1..51)}}}
+                 }
+               })
+    end
+
+    test "the refusal on selection is the reason itself, with no \"it\" lead-in",
+         %{admin: admin} do
+      for selection <- [%{"filters" => []}, %{"by_type" => %{"page" => %{"tags_any" => []}}}] do
+        message = refusal(fn -> create_with(admin, selection) end)
+
+        assert message =~ "can't be empty", message
+        refute message =~ "is not valid"
+        refute message =~ " it "
+      end
+    end
+
+    test "the reasons are translated, with nothing left in English", %{admin: admin} do
+      for {locale, filters, tags_any} <- [
+            {"es", "filters no puede estar vacío", "tags_any no puede estar vacío"},
+            {"fr", "filters ne peut pas être vide", "tags_any ne peut pas être vide"}
+          ] do
+        Gettext.with_locale(KilnCMSWeb.Gettext, locale, fn ->
+          assert ReferenceSelection.check_shape(%{"filters" => []}) == {:error, filters}
+
+          assert ReferenceSelection.check_shape(%{
+                   "by_type" => %{"page" => %{"tags_any" => []}}
+                 }) == {:error, tags_any}
+
+          message = refusal(fn -> create_with(admin, %{"filters" => []}) end)
+          assert message =~ filters, message
+          refute message =~ "can't be empty"
+        end)
+      end
+    end
+  end
+
+  describe "filter_option_scope/2 (#3306)" do
+    @a "6f1c1d0e-8a51-4f7e-9d0c-2b3a4c5d6e70"
+    @b "6f1c1d0e-8a51-4f7e-9d0c-2b3a4c5d6e71"
+    @c "6f1c1d0e-8a51-4f7e-9d0c-2b3a4c5d6e72"
+
+    test "no selection offers every tag and category" do
+      assert ReferenceSelection.filter_option_scope(nil, ["page", "post"]) ==
+               %{"category" => :all, "tag" => :all}
+    end
+
+    test "tags narrow to the union only when every target names tags_any" do
+      all = %{
+        "by_type" => %{"page" => %{"tags_any" => [@a, @b]}, "post" => %{"tags_any" => [@b, @c]}}
+      }
+
+      assert ReferenceSelection.filter_option_scope(all, ["page", "post"])["tag"] ==
+               {:only, [@a, @b, @c]}
+
+      some = %{"by_type" => %{"page" => %{"tags_any" => [@a]}}}
+      assert ReferenceSelection.filter_option_scope(some, ["page", "post"])["tag"] == :all
+      assert ReferenceSelection.filter_option_scope(some, [])["tag"] == :all
+    end
+
+    test "the category is pinned only when every target names one" do
+      all = %{"by_type" => %{"page" => %{"category" => @a}, "post" => %{"category" => @b}}}
+      assert ReferenceSelection.filter_option_scope(all, ["page", "post"])["category"] == :pinned
+
+      some = %{"by_type" => %{"page" => %{"category" => @a}}}
+      assert ReferenceSelection.filter_option_scope(some, ["page", "post"])["category"] == :all
+    end
+  end
+
   describe "editor filters (#3224)" do
     test "filters is stored as given and read back in a fixed order", %{admin: admin} do
       assert {:ok, field} = create_with(admin, %{"filters" => ["tag", "category"]})
@@ -777,8 +896,8 @@ defmodule KilnCMS.CMS.ReferenceSelectionTest do
 
     test "a bad filters shape is refused", %{admin: admin} do
       for {filters, fragment} <- [
-            {[], "filters is empty"},
-            {["category", "category"], "lists a filter twice"},
+            {[], "filters can't be empty"},
+            {["category", "category"], "filters can't list a filter twice"},
             {["tags"], "filters must be a list among category, tag"},
             {["type"], "filters must be a list among category, tag"},
             {"category", "filters must be a list among category, tag"},

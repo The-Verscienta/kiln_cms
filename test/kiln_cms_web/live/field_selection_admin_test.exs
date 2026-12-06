@@ -486,6 +486,84 @@ defmodule KilnCMSWeb.FieldSelectionAdminTest do
 
       refute has_element?(lv, "#{step}-filter-tag-too-many")
     end
+
+    test "the tag warning follows the picker: no warning once every target names its tags",
+         ctx do
+      cap = KilnCMS.CMS.ReferenceSelection.filter_option_cap()
+
+      [first | _] =
+        for n <- 1..cap do
+          CMS.create_tag!(%{name: "Many #{n}", slug: "many-#{n}-#{uniq()}"}, actor: ctx.admin)
+        end
+
+      # Only one of the two targets names its tags: the picker lists every
+      # tag of the site, so the warning stays.
+      field =
+        reference!(ctx.admin, %{
+          target_type: nil,
+          target_types: ["page", "post"],
+          selection: %{
+            "filters" => ["tag"],
+            "by_type" => %{"page" => %{"tags_any" => [first.id]}}
+          }
+        })
+
+      lv = open_edit(build_conn(), ctx.admin, field)
+      step = "#edit-field-rules-#{field.id}-selection"
+
+      assert has_element?(lv, "#{step}-filter-tag-too-many")
+
+      # Both name their tags: the picker offers just those, well under the cap.
+      lv
+      |> form("#edit-field-#{field.id}",
+        field_definition: %{sel: %{by_type: %{"post" => %{tags_any: [first.id]}}}}
+      )
+      |> render_change()
+
+      refute has_element?(lv, "#{step}-filter-tag-too-many")
+    end
+
+    test "says a ticked category filter has nothing to narrow when every target pins one",
+         ctx do
+      category = CMS.create_category!(%{name: "Mains", slug: "mains-#{uniq()}"}, actor: ctx.admin)
+
+      field =
+        reference!(ctx.admin, %{
+          target_type: nil,
+          target_types: ["page", "post"],
+          selection: %{
+            "filters" => ["category"],
+            "by_type" => %{"page" => %{"category" => category.id}}
+          }
+        })
+
+      lv = open_edit(build_conn(), ctx.admin, field)
+      step = "#edit-field-rules-#{field.id}-selection"
+      note = "#{step}-filter-category-pinned"
+
+      refute has_element?(lv, note)
+
+      lv
+      |> form("#edit-field-#{field.id}",
+        field_definition: %{sel: %{by_type: %{"post" => %{category: category.id}}}}
+      )
+      |> render_change()
+
+      assert has_element?(
+               lv,
+               note,
+               "Every target type already pins a category, so this filter has nothing to narrow."
+             )
+
+      refute has_element?(lv, "#{step}-filter-category-too-many")
+
+      # Not ticked: nothing to say.
+      lv
+      |> form("#edit-field-#{field.id}", field_definition: %{sel: %{filters: []}})
+      |> render_change()
+
+      refute has_element?(lv, note)
+    end
   end
 
   describe "FieldSelection.unpack/3" do

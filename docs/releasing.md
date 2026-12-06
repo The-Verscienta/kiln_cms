@@ -608,6 +608,18 @@ reaches the site on the workflow's daily run, or straight away from "Publish
 security page" in the Actions tab. The workflow never unpublishes a notice:
 withdraw a withdrawn advisory's notice in the editor too.
 
+The script writes a structured `affected` field — a per-package range list, so
+a notice naming several packages keeps each package paired with its own range
+— alongside the joined `package`/`affected_versions` strings. Its `check_type`
+guard refuses to run until the `security_notice` type has every field it
+writes, so **the type on kilncms.dev needs a custom field named `affected` of
+type JSON** (label "Affected packages") before the next run. Without it the
+script prints the full expected field list and `System.halt(1)`s before writing
+the policy page or any notice — the whole run fails, not just the one field.
+Add it in `/editor/types` on the type named `security_notice` (or whatever
+`KILN_SECURITY_TYPE` is set to); the field is nullable and additive, so it
+changes nothing for notices already published.
+
 **What `mix kiln.update` does with a patch tag.** A plain update targets the
 highest final release, not the newest tag and not the newest on the pin's own
 line. A project pinned at `v1.0.2` after `v1.1.1` and `v1.0.3` exist is

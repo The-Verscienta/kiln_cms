@@ -162,6 +162,9 @@ defmodule KilnCMSWeb.SearchSynonymsTest do
     {:ok, lv, html} = build_conn() |> log_in(user(:admin)) |> live(~p"/editor/search-synonyms")
     assert html =~ ~s(aria-label="Delete rule")
 
+    # #2329: beside Edit and Turn off, Delete is a labelled button, not a bare icon.
+    assert has_element?(lv, ~s(button.btn-danger[aria-label="Delete rule"]), "Delete")
+
     lv |> element(~s(button[aria-label="Delete rule"])) |> render_click()
     assert CMS.list_search_synonyms!(authorize?: false) == []
   end

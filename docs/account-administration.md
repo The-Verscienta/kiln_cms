@@ -33,7 +33,8 @@ your platform-admin role authorizes none of that until `KILN_CONSOLE_HOST`
 is set:
 
 - **Off:** changing a platform role, granting a temporary role, audiences,
-  password resets, signing an account out everywhere, deleting an account,
+  password resets, approving an account held after a restore, signing an
+  account out everywhere, deleting an account,
   adding or inviting members, changing a member's tier or custom role,
   resending an invitation, and the custom roles.
 - **Still on:** on the team page, removing a member, revoking an invitation
@@ -53,7 +54,8 @@ The rest is the reason to set `KILN_CONSOLE_HOST`
 ## The register
 
 Search matches email or name; the filters narrow by **Standing role** and by
-**Status** (*Email not confirmed*, *Temporary role*, *Erased*). The role filter
+**Status** (*Email not confirmed*, *Temporary role*, *Erased*, *Held after a
+restore*). The role filter
 is the **standing** role, not the effective one: it is what an admin set, and
 hiding someone because they happen to be an admin until Friday would hide them
 from the page that ends the grant. So a standing viewer with a live admin grant
@@ -61,7 +63,7 @@ is listed under *Viewer*, even though their row's badge reads *Admin*.
 
 Each row leads with **Platform:** and one badge, the platform role that applies
 now (see [See which role applies now](#see-which-role-applies-now)). The
-account's status (*Email not confirmed*, *erased*) is a separate line of badges
+account's status (*Email not confirmed*, *erased*, *Held after restore*) is a separate line of badges
 under it, because none of it changes what the role allows.
 
 **Email not confirmed is not a sign-in block.** Password sign-in, magic links
@@ -175,10 +177,19 @@ whom to ask:
 - "To get access, ask an admin of (site) to change your role." (or "... to give
   your account a role.", or, for a platform admin page, "ask the person who
   administers this installation.").
+- An editor who opens **New** for a content type they haven't been given lands
+  on the same page with the heading "You can't create (type) content on
+  (site)" and "Editors write only the content types they have been given, and
+  (type) isn't one of yours." It asks the person who administers this
+  installation to add the type to the content types they may edit, under
+  **Team**. For a custom type it names the **Custom content types (all of
+  them)** choice, which covers every custom type. A link to this page for a
+  type the editor can already create shows the generic copy instead.
 
 To let them in, raise their tier on **Team** or their platform role on
-**Accounts** ([See which role applies now](#see-which-role-applies-now)). They
-reload the page they wanted; nothing else needs clearing.
+**Accounts** ([See which role applies now](#see-which-role-applies-now)); for a
+missing content type, tick it under **Content types they may edit** on
+**Team**. They reload the page they wanted; nothing else needs clearing.
 
 `access-denied` is a reserved root slug. A page slugged `access-denied`, or a
 path alias under `/access-denied`, made before the upgrade that added this
@@ -1321,6 +1332,104 @@ means the mail reached the queue; an enqueue failure is reported, not crashed on
 Erased accounts are refused: their password hash has no matching plaintext and
 their address is a `@deleted.invalid` tombstone.
 
+An account [held after a restore](#approve-accounts-held-after-a-restore) is
+refused too, with "is held after a restore: an administrator must approve the
+account first", and **Send password reset** is turned off on its page. A
+reset link would let it set a password nobody approved; the approval sends
+the link instead. The anonymous form sends a held account nothing, as for an
+address with no account.
+
+## Approve accounts held after a restore
+
+A database restore brings every account back as it stood when the backup was
+taken: the editor you removed since, the admin whose password leaked since.
+So a restore made with `scripts/restore.sh` holds every staff account except
+the one admin you name when you restore, and you let the others back in one by
+one. Who counts as staff, and how to name the admin you keep, is in the
+restore runbook
+([What a database restore ends, and what it does not](backups.md#what-a-database-restore-ends-and-what-it-does-not)).
+
+### What a held account can and can't do
+
+A held account has lost its password and its passkeys. Until a platform admin
+approves it, it can't sign in by any route: password, passkey, magic link,
+the instance's single sign-on, a site's own single sign-on, a remember-me
+cookie or an API key. Most of these fail exactly as they do for an address
+with no account, so the sign-in page doesn't tell a stranger that an account
+is held. Two places say why, because only the account's owner reaches them:
+
+- A site's own single sign-on, once the provider has vouched for the address:
+  "This account can't sign in until an administrator approves it."
+- An invitation's accept page: "Your account is on hold after this site was
+  restored from a backup. Ask an administrator to approve it, then open this
+  invitation again."
+
+Nothing else about the account changes. Its role, its sites and memberships,
+its temporary roles, its audiences and its authenticator app are as the
+backup had them. The hold doesn't reopen `/setup` either: the first-run wizard
+opens only when no admin row exists, and a held admin is still a row.
+
+An erased account is never held for approval: it never signs in again, so it
+isn't listed and can't be approved.
+
+### Approve a held account
+
+You need the platform admin role as your **standing** role. A temporary
+platform admin is refused, for the same reason it can't grant a role
+([Temporary roles](#temporary-roles)): approving an account gives it access.
+On an install with several sites and `KILN_CONSOLE_HOST` unset, approval is
+turned off ([While the console shares an origin](#while-the-console-shares-an-origin)).
+
+1. Open **Accounts** (`/editor/accounts`). While any account is held, a notice
+   above the filters says, for example, "3 accounts are held after a database
+   restore and can't sign in until you approve them."
+2. Click **Review them** in the notice, or pick **Held after a restore** in
+   **Status**. The list shows only held accounts, each with a **Held after
+   restore** badge.
+3. Click an account's email. A **Held after a restore** panel at the top of
+   its page says when it was held ("Held since …") and what the hold took.
+4. Decide whether the account should have its old access back. If not, narrow
+   it first with the panels below: change its role under **Platform access**,
+   remove it from sites under **Sites**, end a **Temporary role**, or
+   **Delete account…**. The hold stays on through all of these.
+5. Click **Approve and email a password link**, and confirm. The page says
+   "Approved. sam@example.com was emailed a link to set a new password." The
+   panel goes away, and the account is no longer in the held list.
+
+The person gets an email titled "Set a new password for your *site* account".
+It explains the restore, carries a password-reset link, and says the
+authenticator app still works and passkeys need adding again. The link is an
+ordinary reset link: it expires like one, and setting a password with it lets
+the person sign in. If they had two-step sign-in, it is still asked.
+
+Approving sets a password nobody knows and revokes any token the account
+still has. It changes no role, membership, grant or second factor. Each
+approval is recorded in the [instance security log](security-events.md#the-instance-log)
+as **Account approved after a restore** (`restore_hold_approved`), naming you,
+the account, and when it was held.
+
+### If the email doesn't go out
+
+The approval stands whether or not the email goes out. The page says which:
+
+- "Approved, but sam@example.com has been sent too many password links in the
+  last hour. Send a password reset later." The address had used its
+  per-address reset-mail budget.
+- "Approved, but the password link could not be emailed. Send a password
+  reset once the mail settings work." The mail couldn't be queued.
+
+In either case, use **Send password reset** on the account's page later. It
+works now, because the account is no longer held.
+
+### Errors you can hit
+
+| The page says | What it means |
+|---|---|
+| "…is not held after a restore, so there is nothing to approve" | Someone approved it already, perhaps in another tab, or it was never held. Nothing changed. |
+| "…can only be granted by a standing admin — a temporary admin cannot grant or extend a tier" | Your admin role is temporary. Ask an admin whose standing role is admin. The panel shows "Only a standing platform admin can approve a held account." in place of the button for the same reason. |
+| The console-origin notice, and the button is greyed out | The console shares an origin with your sites. Set `KILN_CONSOLE_HOST`. |
+| "…would leave this instance with no admin who can sign in. Promote someone else to admin, or approve a held one, first." | You tried to demote or delete yourself while every other admin is held. Approve another admin first ([The last admin](#the-last-admin)). |
+
 ## Lift a sign-in pause by email
 
 After 20 password attempts on one email address in 15 minutes, Kiln pauses
@@ -2168,6 +2277,16 @@ fix is a release console.
 
 A temporary admin does not count as the other one. A grant expires, so an
 instance whose only admin holds one is the same lockout, merely deferred.
+
+Nor does an admin [held after a restore](#approve-accounts-held-after-a-restore),
+or an erased one: neither can sign in. So the admin a restore kept can't
+demote or delete themselves while every other admin is held, and is told the
+change "would leave this instance with no admin who can sign in. Promote
+someone else to admin, or approve a held one, first." Approving one other
+admin is enough. Demoting or deleting a held admin is allowed, since it
+leaves the kept admin standing. `/setup` still asks only whether an admin row
+exists, held or not, so a restore that holds every admin doesn't reopen the
+first-run wizard.
 
 The guard applies to system calls too — `KilnCMS.Beta.Round` seats testers through
 `:manage_access` with no actor, and demoting the sole admin there would also flip

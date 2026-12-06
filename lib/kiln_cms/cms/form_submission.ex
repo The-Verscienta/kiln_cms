@@ -32,6 +32,8 @@ defmodule KilnCMS.CMS.FormSubmission do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshOban, AshAdmin.Resource]
 
+  require Ash.Query
+
   # Days a `:spam` row is kept before the nightly prune. Non-spam rows are
   # never pruned by this trigger.
   @spam_retention_days Application.compile_env(:kiln_cms, [:forms, :spam_retention_days], 30)
@@ -150,6 +152,34 @@ defmodule KilnCMS.CMS.FormSubmission do
       argument :id, :uuid, allow_nil?: false
       filter expr(id == ^arg(:id))
     end
+
+    # How many of one form's submissions carry `key` in their `data` (#2345):
+    # the form builder's notice after a field rename, which entries stay
+    # under the old key. Counted by key name, so entries left by a deleted
+    # field of the same name count too, and so do `:spam` rows.
+    #
+    # A generic action rather than a count over a filtered read, so a refused
+    # caller gets `{:error, %Ash.Error.Forbidden{}}` instead of a read that
+    # silently counts 0. Admin-only under the policy below: `OrgAdmin` is the
+    # one check that admits it, and `forbid_unless action([:create,
+    # :for_delivery])` refuses everyone else, the `:forms` system actor
+    # included. The count itself reads with the caller's actor and tenant.
+    action :count_with_key, :integer do
+      argument :form_id, :uuid, allow_nil?: false
+
+      argument :key, :string,
+        allow_nil?: false,
+        constraints: [max_length: KilnCMS.Limits.identifier()]
+
+      run fn input, context ->
+        form_id = input.arguments.form_id
+        key = input.arguments.key
+
+        __MODULE__
+        |> Ash.Query.filter(form_id == ^form_id and fragment("jsonb_exists(?, ?)", data, ^key))
+        |> Ash.count(Ash.Context.to_opts(context))
+      end
+    end
   end
 
   policies do
@@ -163,7 +193,8 @@ defmodule KilnCMS.CMS.FormSubmission do
     # `KilnCMS.Forms.system/0` (#1659), and the two form mail workers read the
     # one submission their job names back through `:for_delivery` (#2992).
     # Admitted to those two actions alone: the system can record a submission
-    # and read one by id, but never list, re-mark or delete one.
+    # and read one by id, but never list, re-mark, delete or count one
+    # (`:count_with_key` is admin-only).
     policy always() do
       authorize_if KilnCMS.CMS.Checks.OrgAdmin
       forbid_unless action([:create, :for_delivery])

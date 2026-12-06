@@ -14,6 +14,13 @@ defmodule KilnCMS.Accounts.User.Senders.SendPasswordResetEmail do
   It is not a bypass — the budget is still spent, exactly once — it exists so the
   admin path can refuse *truthfully* when the budget is gone, instead of this
   sender dropping the mail after the console has reported it sent.
+
+  An account held after a restore (`KilnCMS.Accounts.RestoreHold`) is sent
+  nothing, silently, as an unknown address is: a reset link would let it set
+  a password without a platform admin's approval. The request never gets
+  here for one: it looks the address up through `User.:get_unheld_by_email`,
+  which finds no held account, so no token is minted either. This is the
+  backstop for any other caller; through the strategy it is unreachable.
   """
 
   use AshAuthentication.Sender
@@ -22,10 +29,15 @@ defmodule KilnCMS.Accounts.User.Senders.SendPasswordResetEmail do
   import Swoosh.Email
 
   alias KilnCMS.Accounts.AccountThrottle
+  alias KilnCMS.Accounts.RestoreHold
   alias KilnCMS.Mail
 
   @impl true
   def send(user, token, opts) do
+    if RestoreHold.held?(user), do: :ok, else: deliver(user, token, opts)
+  end
+
+  defp deliver(user, token, opts) do
     # White-label branding (#48). Note the read-based reset path
     # (`RequestPasswordResetPreparation`) does NOT thread a tenant, so this can
     # legitimately be nil — `for_org/1` then resolves the operator default.

@@ -177,6 +177,11 @@ close it.
   announces *both* blocks, so the count leaves one pin and joins the other in
   the same moment. Loss-tolerant by design: a dropped message costs a stale
   count until the next event, never a lost comment.
+  The same topic also carries `{:content_lifecycle, event, id}` (`:trashed`,
+  `:purged`, `:restored`) from `Changes.BroadcastContentLifecycle` (#2529),
+  which the editors use to show the "moved to the trash" state, so a
+  LiveView that subscribes for the counts needs a catch-all `handle_info/2`
+  ([trash.md](trash.md#for-developers)).
 
 ## Scope & follow-ons
 

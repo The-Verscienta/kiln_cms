@@ -19,6 +19,22 @@ defmodule KilnCMS.Accounts.Validations.NotLastAdmin do
   `User`'s policies wholesale, so a `forbid_if` here would never fire, and the
   refusal needs to carry a sentence rather than a bare `Forbidden`.
 
+  ## A usable admin, not only an admin row
+
+  After a database restore, every admin but the one the operator kept is held
+  until approved (`KilnCMS.Accounts.RestoreHold`): its row still says
+  `role: :admin`, but it cannot sign in. So the other admin this guard looks
+  for must be one who can: a standing admin, not erased and not held. The kept
+  admin cannot demote or erase themselves while every other admin is held,
+  and can once they have approved one. A held admin can be demoted or erased
+  by the kept admin: that leaves the kept admin standing.
+
+  The count of admin rows alone is still what keeps `/setup` closed
+  (`KilnCMS.Accounts.Bootstrap.bootstrapped?/0`), and that must never ask
+  about holds: an instance whose admins are all held would otherwise reopen
+  the anonymous first-run wizard. Requiring a usable admin is stricter than
+  requiring a row, so this guard keeps that closed too.
+
   ## One named exemption, not "any system call"
 
   `KilnCMS.Staging.Scrub` erases *every* account on a clone of production — the
@@ -81,7 +97,8 @@ defmodule KilnCMS.Accounts.Validations.NotLastAdmin do
   def error do
     [
       field: :role,
-      message: "would leave this instance with no admin. Promote someone else to admin first."
+      message:
+        "would leave this instance with no admin who can sign in. Promote someone else to admin, or approve a held one, first."
     ]
   end
 
@@ -103,7 +120,8 @@ defmodule KilnCMS.Accounts.Validations.NotLastAdmin do
   defp demoting_an_admin?(changeset),
     do: Ash.Changeset.get_attribute(changeset, :role) != :admin
 
-  # Any *other* standing admin is enough. `granted_role` is deliberately not
+  # Any *other* usable standing admin is enough: not erased, and not held
+  # after a restore (see the moduledoc). `granted_role` is deliberately not
   # counted: a grant expires, and an instance whose only admin is an expiring one
   # is the lockout this exists to prevent, just deferred.
   defp last_admin?(id) do
@@ -111,7 +129,9 @@ defmodule KilnCMS.Accounts.Validations.NotLastAdmin do
     # instance, whatever the actor may read. A row-filtered read would hide other
     # admins and refuse a demotion that is safe. It selects ids only.
     KilnCMS.Accounts.User
-    |> Ash.Query.filter(role == :admin and id != ^id)
+    |> Ash.Query.filter(
+      role == :admin and id != ^id and is_nil(anonymized_at) and not restore_held?
+    )
     |> Ash.Query.limit(1)
     |> Ash.Query.select([:id])
     |> Ash.read!(authorize?: false)

@@ -127,6 +127,11 @@ defmodule KilnCMSWeb.SiteSsoController do
            "This account can't use this site's single sign-on. Sign in with your password or an email link instead."
          )
 
+  # Reached only once the site's provider vouched for the address, so saying
+  # why tells its owner nothing a stranger could use.
+  defp message(:restore_held),
+    do: gettext("This account can't sign in until an administrator approves it.")
+
   defp message(reason) when reason in [:no_flow, :flow_mismatch, :flow_expired],
     do: gettext("That sign-in link has expired. Start again.")
 

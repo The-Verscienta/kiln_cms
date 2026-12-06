@@ -255,7 +255,8 @@ registration email there (**New registrations**) and the email of site
 security alerts (**Security alerts**); the in-app notice is still written.
 A workflow email muted after it was queued, while it waits or retries, is not
 sent: the worker checks the preference again when it sends (#3019). Task
-mail (assignment and digest) has no preference and cannot be muted.
+mail (assignment and digest) has no preference and cannot be muted; the
+**Email notifications** section says so (#3039).
 Platform security alerts and silencing notices cannot be muted. A platform
 admin's **Backup emails** choice, like the site security alert mute, can be
 changed only by the account holder.

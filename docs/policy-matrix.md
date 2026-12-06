@@ -235,7 +235,7 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `CMS.MediaItem` | `read`, `quarantine_expired`, `record_processing`, `release_quarantine`, `adopt_into_image_backend`, and `purge_quarantined` of a **quarantined** item only | `read`, `release_quarantine`, `record_processing`, `adopt_into_image_backend`, `quarantine_expired`, `purge_quarantined`: `:media` | The media pipeline, as `Media.system/0` (#1659). `VariantWorker`, `AVWorker` and `AVStripWorker` re-read the item they were enqueued for (quarantined or gated included) with `authorize_with: :error`, so a refused read fails the job rather than reading as "gone" — which for the strip would leave the upload quarantined until the reaper deleted it. The derived fields (dimensions, duration, variants, `variant_failures`) are written through `record_processing`, never `update`, so the grant cannot gate an item or touch its tags or editor fields; the strip releases through `release_quarantine`. `QuarantineReaper` scans every site through `quarantine_expired` (a `multitenancy :bypass` read, admitted to the system actor **alone** by a policy above the admin bypass) and purges; the strip purges an upload it refuses. Both purge through `purge_quarantined` (#2610), which is the system actor's **alone** (a policy above the admin bypass) and admitted only while `quarantined == true`: a released item may be in use, and deleting it stays an admin act, through the trash's `purge`, which takes only a trashed item. The regeneration scan reads with `authorize_with: :error` too. `mix kiln.media.adopt_image_backend` (`Media.Adoption`, #1955) scans the same way and writes through `adopt_into_image_backend`, which only sets the image backend, key and URL of a row Kiln holds no file for (a row imported by URL) — never one it already stores or one a backend already holds. Not admitted: `update`, `update_metadata`, the soft `destroy`, `trashed`, `restore`, `purge`, `increment_downloads`. |
 | `CMS.Form` | `read` **only** | `read`: `:forms` | The form pipeline, as `Forms.system/0` (#1659). `NotificationWorker` and `AutoresponderWorker` re-read the form a submission was queued for, active or not, with `authorize_with: :error`: a refused read would filter to "form deleted" and the mail would silently never go out, so it fails the job instead. Building, editing or deleting a form stays admin-only. |
 | `CMS.FormField` | `for_form` **only** | `for_form`: `:forms` | The submission is validated against the form's fields; `AutoresponderWorker` and the autoresponder-template validation (`Forms.Autoresponder.definitions_for_form/4`, which a seed or template instantiation reaches with no editor session) read them too. Every one runs with `authorize_with: :error`: a refused read filtering to `[]` would accept a submission with every required field skipped and every value dropped. |
-| `CMS.FormSubmission` | `create`, `for_delivery` **only** | `create`, `for_delivery`: `:forms` | `Forms.submit/3` records a visitor's validated submission. `NotificationWorker` and `AutoresponderWorker` read back the one submission their job names through `for_delivery` (#2992), a `get?` read whose own filter is the job's id, so their jobs carry ids instead of the visitor's data; with `authorize_with: :error`, so a lost grant fails the job instead of reading as "deleted" and dropping the mail. Visitor data stays admin eyes only otherwise: the system cannot list submissions (`read`, `recent_for_form`, `for_export`), re-mark one or delete one. The retention prune is the AshOban trigger's own bypass, unchanged. |
+| `CMS.FormSubmission` | `create`, `for_delivery` **only** | `create`, `for_delivery`: `:forms` | `Forms.submit/3` records a visitor's validated submission. `NotificationWorker` and `AutoresponderWorker` read back the one submission their job names through `for_delivery` (#2992), a `get?` read whose own filter is the job's id, so their jobs carry ids instead of the visitor's data; with `authorize_with: :error`, so a lost grant fails the job instead of reading as "deleted" and dropping the mail. Visitor data stays admin eyes only otherwise: the system cannot list submissions (`read`, `recent_for_form`, `for_export`), re-mark one, delete one or count them (`count_with_key`, admin-only). The retention prune is the AshOban trigger's own bypass, unchanged. |
 | `CMS.SiteEmbedSettings` | `read` **only** | `read`: `:forms` | The embed route resolves a site's framing default on a visitor's request (`Forms.EmbedPolicy.org_default/1`). The read runs with `authorize_with: :error`, and a failure resolves to `[]` (same-origin only) — never to "no row", which would inherit the deployment's `EMBED_ORIGINS`, wider than a site default of `[]` it may be hiding. Saving the default stays an admin act. Granted through `OrgSettings`' `system_actions:` option. |
 | `CMS.SiteFormRedirects` | `read` **only** | `read`: `:forms` | Form saves and submissions read this site's allowed redirect origins as `Forms.system/0`, with `authorize_with: :error`. If the list can't be read, a save that needs it is refused. After an entry is saved, Kiln shows the normal success message instead of redirecting. Changing the list stays an admin act. Granted through `OrgSettings`' `system_actions:` option. |
 | `Accounts.ThrottleCounter` | `prune` **only** | `prune`: `:operator` | The shared auth budgets' counter table (#1619). The scheduled prune deletes closed windows; the actor is admitted so an operator or a test can run it by hand. The budgets are charged by `Accounts.ThrottleStore` in raw SQL before anyone is authenticated, so no action serves that path. `read` is forbidden to everyone, admin included: a count per key is an oracle nobody needs, even though the key is stored only as an HMAC under a key derived from `SECRET_KEY_BASE` (#3501, `Keys.ClientDigest`). |
@@ -277,7 +277,7 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `Backups.OperationHold` | `held_stamps`, `for_stamp`, `open_holds`, `by_id`, `open`, `adopt_chain`, `resolve`, `fail_backup`, `record_keep`, `start_operation`, `succeed`, `fail_operation`, `abandon` **only** | `held_stamps`, `for_stamp`, `open_holds`, `by_id`, `open`, `adopt_chain`, `resolve`, `fail_backup`, `record_keep`, `start_operation`, `succeed`, `fail_operation`, `abandon`: `:backups` | A backup taken before an editor operation (Empty trash, deleting a form with submissions), held out of retention until the operation succeeds, the hold is abandoned (nothing claimed it), or a platform admin releases it (#2228, [ADR 0099](decisions/0099-a-pre-operation-backup-is-held-by-a-row-and-a-token-owned-keep.md)). `KilnCMS.Backups.Before` opens the hold and asks for the backup, follows its chain to a verified run (`adopt_chain`, `resolve`, or `fail_backup` when the chain settles without one), saves the token of the hold's `.keep` and when the claim began, or why the claim failed (`record_keep`; the file itself is made separately, on the node that has the set), claims the hold for the operation (`start_operation`, from `ready` only) and settles it (`succeed`, `fail_operation`); `Backups.OperationHoldSweepWorker` reads the open holds (`open_holds`), follows the waiting ones' backups as above (`adopt_chain`, `resolve`, `fail_backup`), and moves the ones nothing else will: it fails one that waited too long (`fail_backup`), abandons one that was never claimed (`abandon`), and fails one whose claim didn't finish (`swept:claim`, from `ready`) or whose operation is stuck (`swept:stuck`, from `running`), both with `fail_operation`. Retention reads what holds (`held_stamps`, and `for_stamp` right before each delete) with `authorize_with: :error`, so a refused read deletes nothing. Every transition locks the row and checks its status as locked. All as `Backups.system/0`. The platform admin is refused every transition and these reads; the system actor is refused `read` (the Backups page's) and `release` (a platform admin's alone, so a person is on every `backup_hold_released` event). |
 | `Newsletter.Segment` | `read`, `for_tier`, `sync_managed` **only** | `read`: `:automation`, `:newsletter` · `for_tier`, `sync_managed`: `:newsletter` | The tier-backed lifecycle is driven by billing, not by a human: both write actions are `forbid_if always()` for everyone including admins. Managing a segment by hand stays an admin act, so the grant is narrowed inside the blanket admin policy as well — Ash ANDs policies, so both halves are needed. The "send as newsletter" automation reads the segment its rule names as the sender (`Newsletter.send_as_newsletter/2`, #1659), `read` only. |
 | `Newsletter.Subscriber` | `read`, `confirmed`, `link_member`, `forget_member` **only** | `read`, `confirmed`, `link_member`, `forget_member`: `:newsletter` | `link_member` is the one write that may set `user_id`, and it is `forbid_if always()` for everyone. `forget_member` (#2991) is erasure's delete of the rows linked to an erased account (`Newsletter.forget_member/1`, from `AnonymizeUser` and `Accounts.ErasureBackfill`): also `forbid_if always()` for everyone, admins included, and wider than a consent change, which is why only the account's erasure reaches it. `for_user`, the member's cross-site lookup, is the member's own read only: it ignores the tenant (`multitenancy :bypass`), so admins and the system actor are refused it (#2991). The send pipeline (`Newsletter.system/0`, #1659) reads a campaign's recipients (`confirmed`) and re-reads each one before delivery (`read`), both with `authorize_with: :error`: a refused list would read as "no subscribers" and mark the campaign sent having mailed nobody, and a refused re-read would cancel the recipient's unique job for good, so both log and retry. Narrowed the same way, so admin-only list management and every consent change are untouched. |
-| `Newsletter.NewsletterSend` | `create`, `read`, `mark_sending`, `mark_sent`, `record_sent`, `record_failed` **only** | `create`: `:automation` · `read`, `mark_sending`, `mark_sent`, `record_sent`, `record_failed`: `:newsletter` | The "on publish → send the newsletter" automation (`Automation.RuleWorker`) records the campaign it queues (#1655), and only that: it never reads or rewrites the ledger (dedupe is the unique index, not a read). The send pipeline (`SendWorker`, `MailWorker`, as `Newsletter.system/0`, #1659) re-reads the campaign it was enqueued for, failing closed (a refusal retries rather than cancelling as "not found"), and keeps the fan-out and per-recipient counters, but cannot open a campaign. A counter write that fails after delivery is logged, not retried, so nobody is mailed twice. `mark_failed` and `destroy` stay admin acts: the row is the record of what went out and the automation's dedupe key. Narrowed inside the blanket admin policy, with `action:` splitting the two callers. |
+| `Newsletter.NewsletterSend` | `create`, `read`, `mark_sending`, `mark_sent`, `mark_segment_gone`, `record_sent`, `record_failed` **only** | `create`: `:automation` · `read`, `mark_sending`, `mark_sent`, `mark_segment_gone`, `record_sent`, `record_failed`: `:newsletter` | The "on publish → send the newsletter" automation (`Automation.RuleWorker`) records the campaign it queues (#1655), and only that: it never reads or rewrites the ledger (dedupe is the unique index, not a read). The send pipeline (`SendWorker`, `MailWorker`, as `Newsletter.system/0`, #1659) re-reads the campaign it was enqueued for, failing closed (a refusal retries rather than cancelling as "not found"), and keeps the fan-out and per-recipient counters, but cannot open a campaign. `mark_segment_gone` (#3586) fails a `:pending` or `:sending` campaign whose segment was deleted before fan-out, and only those: it is a compare-and-swap on the status, so it cannot rewrite a campaign that went out. A counter write that fails after delivery is logged, not retried, so nobody is mailed twice. `mark_failed` and `destroy` stay admin acts: the row is the record of what went out and the automation's dedupe key. Narrowed inside the blanket admin policy, with `action:` splitting the two callers. |
 | `Newsletter.SegmentMembership` | all | `destroy`, `read`, `create`: `:newsletter` | The join row between a subscriber and a tier segment. The sync genuinely reads, creates and destroys them as entitlements change, and the row carries nothing beyond the two ids. |
 | `Federation.Follower` | all (`read`, `deliverable`, `at_inbox`, `follow`, `record_failure`, `record_success`, `destroy`) | `destroy`, `follow`, `record_failure`, `record_success`: `:federation` · `read`, `deliverable`, `at_inbox`: `:federation`, `:operator` | The follower list is kept by the system, not by a person (#1659): the inbox records a signed remote `Follow` (no Kiln user is behind it) and removes it on `Undo`, the fan-out reads who to deliver to (`deliverable`), the delivery worker keeps the failure count and drops a dead follower (a delivery to a shared inbox resolves the followers behind it with `at_inbox`, the inverse of `Follower.delivery_inbox/1`, #2753), and a block removes the followers it covers. The tenant filter still applies. |
 | `Federation.Delivery` | `read`, `create`, `settle` **only** | `read`, `create`, `settle`: `:federation` | The fan-out writes one ledger row per distinct inbox (#2753) and the inbox's `Accept` one row for its follower; the delivery worker re-reads and settles it. `destroy` is **not** admitted — the ledger is pruned by its AshOban trigger, and a system actor cannot erase the record of whether a POST went out. |
@@ -850,9 +850,23 @@ by name; see [The system actor](#the-system-actor).
 | read | ✅ all | 🔎 own record | 🔎 filtered out | ❌ |
 | `change_password` | ✅ | ✅ (own) | ❌ | ❌ |
 | `manage_access`, `grant_temporary_role`, `send_password_reset` | ✅ | ❌ | ❌ | ❌ |
+| `approve_restore_hold` | ✅ standing admin only; refuses an erased account | ❌ | ❌ | ❌ |
+| `restore_held_accounts` (read) | ✅ (admin bypass only) | ❌ | ❌ | ❌ |
 | `anonymize` | ✅ | ❌ | ❌ | ❌ (⚙️ system actor, `:registrations`, guarded) |
 | `expire_role_grant` | ✅ | ❌ | ❌ | ❌ (⚙️ AshOban sweep) |
 | auth flows (sign-in, register, reset) | ✅ | ✅ | ✅ | ✅ (AshAuthentication bypass) |
+
+Auth flows refuse an account held after a database restore
+(`KilnCMS.Accounts.RestoreHold`) at every door: each sign-in read, the stored
+session token, SSO, a site's single sign-on, reset and magic-link mail, an
+invitation's accept, and every update that could set a password. Its token
+loads fail too, because `:get_by_subject` filters held accounts out.
+
+`:approve_restore_hold` carries `Validations.StandingAdminOnly`, like
+`:manage_access`. It confers access, so it is deliberately **not** in
+`ConsoleOrigin.power_reducing/0`, and it is refused while the console shares
+an origin. `:restore_held_accounts` is `forbid_if always()` for everyone, so
+only the admin bypass admits it, the same as `:legacy_audience_accounts`.
 
 "admin" throughout this section is `KilnCMS.Accounts.Checks.PlatformAdmin`: the
 **effective** platform role, which counts a temporary admin grant only until it
@@ -889,7 +903,8 @@ everyone, admins included:
 
 `NotLastAdmin` sits on `:manage_access` and `:anonymize` as a **validation**, not
 a policy: admins bypass `User`'s policies wholesale, so a `forbid_if` would never
-fire, and the refusal has to carry a sentence.
+fire, and the refusal has to carry a sentence. It requires one other standing
+admin who can sign in: not erased and not held after a restore.
 
 **Demo mode** (`KILN_DEMO_RESET=confirm`) narrows the self-service column:
 `change_password` and the TOTP actions (`setup_totp`, `confirm_totp`,
@@ -1169,13 +1184,24 @@ filters rather than raises.
 | Action | admin | editor | viewer | anonymous |
 |--------|:-----:|:------:|:------:|:---------:|
 | read (`read`, `recent_for_form`, `for_export`, `for_delivery`), `create`, `destroy` | ✅ | ❌ | ❌ | ❌ |
+| `count_with_key` (generic action) | ✅ | ❌ | ❌ | ❌ |
 
 Submission contents are visitor-provided data, frequently PII — admin eyes only.
 The public submit path validates and then writes as the **system**
 (`Forms.system/0`), and the form mail workers read the one submission their job
 names back by id through `for_delivery` (#2992); the system is admitted to those
-two actions alone and cannot list, re-mark or delete a submission (see "The
-system actor").
+two actions alone and cannot list, re-mark, delete or count submissions (see
+"The system actor").
+
+`count_with_key` answers how many of one form's submissions carry a given key
+in their data: the form builder's notice after a field rename (#2345). It is a
+generic action rather than a count over a filtered read, so a refused caller
+gets `{:error, %Ash.Error.Forbidden{}}` instead of a read that silently counts
+0. `OrgAdmin` is the only check that admits it: an editor, a viewer, an
+anonymous caller and the `:forms` system actor are all refused. The count runs
+with the caller's actor and tenant: an admin of another org counts 0 for this
+org's form in their own tenant and is refused in this org's, and under strict
+tenancy a call without a tenant fails rather than counting.
 
 ## Redirects & branding — `Redirect`, `SiteBranding`, `SiteSecurityTxt`
 
@@ -1713,6 +1739,19 @@ single policy: `authorize_if OrgAdmin` on every action. Admin-only across the
 board; editors, viewers and anonymous callers get nothing. Creating a
 campaign (`Newsletter.send_as_newsletter/2`) runs under that policy as the
 sender (#1655) — the console's tier check is UX, not the gate.
+
+`Newsletter.Subscriber`, the console's searchable list (#3008):
+
+| Action | admin | editor | viewer | anonymous | `:newsletter` system actor |
+|--------|:-----:|:------:|:------:|:---------:|:--------------------------:|
+| `admin_list` (`Newsletter.search_subscribers/2`) | ✅ | 🔎 nothing | 🔎 nothing | 🔎 nothing | 🔎 nothing |
+
+`admin_list` adds no policy of its own. The blanket policy admits `OrgAdmin`,
+and its `forbid_unless` refuses the system actor any action it does not name,
+this one included; the member's self bypass does not name it either. A refusal
+is a filtered read, so the console shows an empty list rather than an error;
+`authorize_with: :error` turns it into `Ash.Error.Forbidden`. The system
+actor's grants in [The system actor](#the-system-actor) are unchanged.
 
 The public newsletter flows (`subscribe`, `confirm`, `unsubscribe`) run as the
 **system** behind signed-token checks. The send pipeline runs as the

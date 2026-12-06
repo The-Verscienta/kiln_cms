@@ -29,13 +29,19 @@ defmodule KilnCMSWeb.SecondFactorStepUp do
   Before the deadline, or on a site that requires nothing, a passkey-only
   account's password still completes its sign-in (owner decision 2 on #2247:
   "once enforced").
+
+  First of all, an account held after a restore (`KilnCMS.Accounts.RestoreHold`)
+  is `{:refuse, :restore_held}`, at either door, whatever it owes. A backstop:
+  every first factor refuses a held account before it mints anything, so a
+  held account reaching here means a door missed it.
   """
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.RestoreHold
   alias KilnCMS.Accounts.TwoFactorRequirement
   alias KilnCMS.Accounts.WebAuthn
 
-  @type reason :: :passkey_host | :headless_passkey
+  @type reason :: :passkey_host | :headless_passkey | :restore_held
   @type decision :: :none | :prompt | {:refuse, reason()}
 
   @doc """
@@ -48,10 +54,14 @@ defmodule KilnCMSWeb.SecondFactorStepUp do
   def decide(%Plug.Conn{} = conn, %Accounts.User{} = user, opts \\ []) do
     surface = Keyword.get(opts, :surface, :browser)
 
-    case TwoFactorRequirement.step_up(user, org_id(conn)) do
-      :totp -> :prompt
-      :passkey_only -> passkey_only(surface, conn.host)
-      :none -> :none
+    if RestoreHold.held?(user) do
+      {:refuse, :restore_held}
+    else
+      case TwoFactorRequirement.step_up(user, org_id(conn)) do
+        :totp -> :prompt
+        :passkey_only -> passkey_only(surface, conn.host)
+        :none -> :none
+      end
     end
   end
 

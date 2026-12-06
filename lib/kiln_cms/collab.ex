@@ -12,6 +12,25 @@ defmodule KilnCMS.Collab do
   `apply_op/4`; the JS prose-sync hook turns TipTap changes into
   `{:update_block, …}` ops carrying Portable Text. (Presence avatars + the client
   hook are the browser-side layer wired with the editor rewrite.)
+
+  ## What `topic/2` carries
+
+  Today a subscriber receives:
+
+    * `{:block_op, %{op: op, seq: seq, actor_id: actor_id}}` from `apply_op/4`;
+    * `{:typing, user_id, name, block_id}`, a comment composer's typing
+      indicator;
+    * `{:block_thread_changed, block_id}` and `{:block_task_changed, block_id}`
+      (`Changes.BroadcastComment`, `Changes.BroadcastTaskBlock`), `block_id`
+      `nil` for a document-level one;
+    * `{:content_lifecycle, event, id}`, `event` one of `:trashed`,
+      `:purged` or `:restored`.
+
+  This list is not a contract, and plugins and overlays get no promise about
+  it: a release may add a message, as #2529 added `:content_lifecycle`.
+  Anything that subscribes must end its `handle_info/2` with a catch-all
+  clause, or the next message it does not know takes it down with a
+  `FunctionClauseError`.
   """
   alias KilnCMS.History
 
@@ -25,6 +44,11 @@ defmodule KilnCMS.Collab do
   / `Task.content_type`) — they interpolate to the same topic, which is what
   lets `Changes.BroadcastComment` and `Changes.BroadcastTaskBlock` reach the
   editors from a resource action without knowing the atom.
+
+  `Changes.BroadcastContentLifecycle` sends `{:content_lifecycle, event, id}`
+  here when the document is trashed, purged or restored, with
+  `KilnCMS.Firing.Engine.public_type/1` as `type`: a dynamic entry's topic is
+  its type definition's name, the `kind` its editors subscribe with.
   """
   @spec topic(atom() | String.t(), term()) :: String.t()
   def topic(type, id), do: "#{@topic_prefix}:#{type}:#{id}"

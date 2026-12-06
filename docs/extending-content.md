@@ -970,32 +970,56 @@ than 1000 records match, rather than an exact figure: a field condition scans
 the site's records of that type, and the count stops early. Without conditions
 the count is exact, and a field sort alone does not change it.
 
-**Saved views.** A view stores its conditions. If a field in a view has since
-deleted, made private to you, or retyped so a stored value no longer fits (or
-its sort field is gone), the view shows a warning icon (*This view names a field that
-no longer applies.*) and opening it says *The view "…" named a field that no
-longer applies, so that condition was left out.* The remaining conditions still
-apply.
+**Saved views.** A view stores its conditions, and a view can name things
+that later go away. When a view names something the list no longer has, the
+list applies what still exists and leaves the rest out, and says so rather
+than narrowing less than the view was saved to without a word. A view has
+lost something when it names:
 
-That message shows only when you open that view from its pill, not on other
-lists that happen to show the same rows. The same goes for any view that lost
-something it named: a field condition or field sort as above, a locale no
-longer configured, a content type that is gone, or a sort the list no longer
-offers. Such a view's link keeps what it was saved with, and the list applies
-what still exists, so:
+- a field condition or field sort whose field has since been deleted, made
+  private to you, or retyped so a stored value no longer fits;
+- a locale no longer configured;
+- a content type that is gone;
+- a sort or consent kind the list no longer offers.
 
-- It is marked as the current view (and, if you may change it, its
-  **Rename** / **Delete view** bar appears) only when you opened it by its
-  own link, even if another view, or
-  the plain list, would match what is left of it. While it is current, **Save
-  view** is hidden, as for any current view.
-- Opening the plain list, or filtering by hand to the conditions it still
-  has, does not show its message or its bar.
-- Only a lost field condition or field sort shows the message; a view that
-  lost a locale, type or sort opens without one.
+Such a view shows a warning icon on its pill. Hover it to see which kind of
+loss: *This view names a field that no longer applies.* for a field, *This
+view names something that no longer exists.* for anything else. Opening the
+view says so once, at the top of the list:
 
-To tidy up, open the view and use **Delete view**. A deleted category or tag is not a loss: the view keeps
-its id and still matches as before.
+| The view lost | Message |
+| --- | --- |
+| a field condition or field sort | *The view “…” named a field that no longer applies, so that condition was left out.* |
+| anything else in the list above | *The view “…” named something that no longer exists, so it was left out.* |
+| both | *The view “…” named a field that no longer applies and something else that no longer exists, so both were left out.* |
+
+The remaining conditions still apply. A deleted category or tag is not a
+loss: the view keeps its id, its chip reads *Category: a deleted category*
+(or *Tag: a deleted tag*), and it matches as before.
+
+The message shows only when you open that view from its pill, not on other
+lists that happen to show the same rows. Such a view's link keeps what it was
+saved with, so it is marked as the current view (and, if you may change it,
+its **Rename** / **Delete view** bar appears) only when you opened it by its
+own link, even if another view, or the plain list, would match what is left
+of it. Opening the plain list, or filtering by hand to the conditions it
+still has, does not show its message or its bar.
+
+To keep what is left of a view that lost something:
+
+1. Click the view's pill (the one with the warning icon). The list applies
+   what still exists, and the message above appears.
+2. Click **Save view**. Unlike for other views, it is offered while this view
+   is current; its tooltip reads *Save the corrected filters as a new view*.
+   If nothing is left of the view (no filter, condition or sort beyond the
+   defaults), there is nothing to save and **Save view** is not offered.
+3. Enter a **View name** and click **Save view**. *Saved the view “…”.*
+   appears, a new pill joins the view bar, and the list moves to it: the new
+   view is now the current one, with no warning icon.
+4. The original view is unchanged and still carries its warning. To tidy
+   up, open it and use **Rename** or **Delete view** in its bar. That bar
+   appears only on a view you may change: your own private view, or any view
+   if you are an admin. Editors cannot change a shared view.
 
 **What can go wrong.** When you click a download in the list, a refusal sends you back
 to the list (with the same filters, except what the refusal was about) and shows the
@@ -1824,10 +1848,12 @@ some custom fields; nothing about the stored values changes.
    **Save**. Two half-width fields, or three third-width ones, share a row
    within their section; on a small screen each takes the full row.
 6. Open a document of the type in the editor. The **Custom fields** panel
-   shows the layout: the tab set with the first tab selected (or the first
-   tab holding an error, after a refused save), fieldsets open, accordions
-   opening as you set them, narrow fields side by side. Editors see the same
-   layout; they cannot change it.
+   shows the layout: the tab set with the first tab selected, fieldsets open,
+   accordions opening as you set them, narrow fields side by side. Editors see
+   the same layout; they cannot change it. After a refused save the tab set
+   switches to the first tab holding an error, even if you had picked another
+   tab. A tab, accordion heading or fieldset legend holding an error shows a
+   red mark; hover it, or listen with a screen reader, for "Has errors".
 
 In the tab set, the keyboard works like any WAI-ARIA tab list: **Tab** moves
 onto the selected tab, **Left** and **Right** move to the previous or next
@@ -2189,8 +2215,20 @@ field and every write path apply it (#2285). You need the admin role.
    editor can look through one category or tag while picking (see
    [Narrow a reference search by type, category or tag](#narrow-a-reference-search-by-type-category-or-tag)).
    It filters nothing: what the field accepts stays as the conditions below
-   say. If the site has more than 500 categories (or tags), a warning under
-   the box says the picker will not show that select.
+   say. Under a ticked box, the step tells you what the picker will actually
+   offer, by the same rule the picker uses:
+   - If the select would list more than 500 categories (or tags), a warning
+     says the picker will not show it: *This site has more than 500 tags, so
+     the picker will not show the tag select.*
+   - When **every** linked type names its tags in **Tagged with any of**
+     (step 6), the picker offers only those tags, so the site's tag count
+     doesn't matter. The warning then shows only if the named tags add up to
+     more than 500 between them: *The target types name more than 500 tags
+     between them, so the picker will not show the tag select.*
+   - When **every** linked type pins a category in **In category**, the
+     picker shows no category select, and a note under **Category** says
+     *Every target type already pins a category, so this filter has nothing
+     to narrow.*
 6. For each linked type, under **Only *Type* records that match**, optionally
    choose tags in **Tagged with any of**, a category in **In category**, and a
    condition per custom field: **equals**, **is one of** or **is not**, then a
@@ -2324,15 +2362,30 @@ What to know before relying on it:
   drops it with the field.
 
 Errors you can hit when writing the setting. In the fields admin they show
-under the step; from code they are errors on `selection`:
+under the step; from code they are errors on `selection`. They are
+translated into the current locale (in the fields admin, the admin's
+language: English, Spanish or French); the table gives the English text. A malformed setting reports only the first
+problem found, top-level keys before `by_type`:
 
 | Message | Meaning |
 |---|---|
 | `is only for a reference field` | The field is not a top-level reference: another type, or a link or group sub-field. |
-| `is not valid: it …` | The shape is wrong: an unknown key, a state outside the four, an `owner` other than `"self"`, a `sort` other than `recent` or `title`, a bad `filters`, more than 50 tag ids, more than 10 field conditions, or more than 50 values in an `in`. The rest of the message names which. For `filters` it is one of the three below. |
-| `… filters is empty` | `filters` is `[]`. Leave the key out (in the admin, untick both boxes) to show no editor filters. |
-| `… lists a filter twice` | `filters` names `category` or `tag` more than once. |
-| `… filters must be a list among category, tag` | `filters` is not a list, or names something else (`"tags"`, `"type"`). The type select needs no setting. |
+| `the selection has an unknown key, "<key>"` | A top-level key other than `states`, `owner`, `sort`, `filters`, `by_type`, `create` or `add_new`. |
+| `states must be a list`, `states must be among draft, in_review, published, archived`, `states can't list a state twice` | `states` is not a list of the four states, or names one twice. |
+| `owner can only be "self"` | `owner` is set to something other than `"self"`. |
+| `sort must be one of recent, title` | `sort` is something else. |
+| `filters can't be empty` | `filters` is `[]`. Leave the key out (in the admin, untick both boxes) to show no editor filters. |
+| `filters can't list a filter twice` | `filters` names `category` or `tag` more than once. |
+| `filters must be a list among category, tag` | `filters` is not a list, or names something else (`"tags"`, `"type"`). The type select needs no setting. |
+| `by_type must be an object keyed by type name`, `the conditions for <type> must be an object` | `by_type`, or one type's entry in it, is not an object. |
+| `the conditions for <type> have an unknown key, "<key>"` | A type's entry has a key other than `tags_any`, `category` or `fields`. |
+| `tags_any can't be empty`, `tags_any can't list more than 50 ids`, `tags_any must be a list of ids` | `tags_any` is `[]`, too long, or holds something that is not a tag id. |
+| `category must be one category id` | `category` is a list or not an id. |
+| `fields can't name more than 10 fields`, `fields must be an object of field name and value` | Too many field conditions for one type, or `fields` is not a non-empty object. |
+| `the in condition on <field> needs a list of values`, `… can't list more than 50 values`, `… takes plain values only` | An `{"in": [...]}` condition is empty, too long, or holds a list or an object. |
+| `the not_eq condition on <field> takes one plain value` | A `{"not_eq": value}` condition holds a list or an object. |
+| `the condition on <field> must be a plain value, an in list or a not_eq value`, `the condition on <field> must be a plain value` | A field condition is an object other than `in` or `not_eq`, or a list. |
+| `create must be {"type": a target type name}`, `create needs add_new: a field that may not add new records can't create them`, `add_new must be true or false` | The `create` or `add_new` key is malformed, or `create` is set with `"add_new": false`. |
 | `names <type>, which is not one of this field's target types` | A `by_type` key is a type the field does not link to. Narrowing the field's targets while a condition names a type that leaves them is refused the same way. |
 | `names <type> to create, which is not one of this field's target types` | `create.type` is a type the field does not link to. |
 | `names a tag for <type> that does not exist on this site` | A `tags_any` id is not one of this site's tags (`category` says "a category"). |
@@ -2594,6 +2647,14 @@ What the editor can see go wrong:
   opened it. Nothing was overwritten.* The record was saved, published,
   unpublished or trashed since the card read it. Choose **Reload this
   record**; your edits in the card are dropped.
+- **Moved to the trash or deleted**, with *This record was moved to the trash
+  or deleted, so your changes to it can't be saved. Copy anything you need
+  before closing it.* Someone trashed or permanently deleted the record while
+  the card was open; the card hears of it at once, without a save (#3582).
+  Its fields turn read-only and keep what was typed; close the card when you
+  have copied it. If an admin then restores the record, the card shows
+  **Restored from the trash** and offers **Reload this record**. Details:
+  [If a record open in a card is trashed](trash.md#if-a-record-open-in-a-card-is-trashed).
 - *is only for a reference field of the record itself*, on saving the field:
   the option was set on a sub-field.
 

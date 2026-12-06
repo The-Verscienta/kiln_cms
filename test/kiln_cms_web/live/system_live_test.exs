@@ -570,6 +570,32 @@ defmodule KilnCMSWeb.SystemLiveTest do
       assert plugins_panel(html) =~ "these results are unknown, not OK"
     end
 
+    # #3185: the round the page waited on ended with nothing cached (here it
+    # is killed mid-request), so the page answers the unstored unknown report
+    # and says a reload asks again, not that a source was unreachable.
+    test "a check that left nothing cached says to reload, not that a source failed",
+         %{conn: conn} do
+      enable_health()
+      blocking_stub_health()
+
+      {:ok, lv, _html} = live(conn, ~p"/editor/system")
+      assert_receive {:health_request, _path, fetcher}, 2_000
+      Eventually.eventually(fn -> is_pid(Process.whereis(Health.warmer_name())) end)
+      Process.exit(Process.whereis(Health.warmer_name()), :kill)
+      # Let any request still blocked in the stub (the notices feed) answer,
+      # rather than wait out its 5 s timeout.
+      send(fetcher, :release)
+      release_blocked_requests()
+
+      html = render_async(lv, 2000)
+      panel = plugins_panel(html)
+
+      assert panel =~ "The plugin check didn&#39;t finish in time. Reload to try again."
+      refute panel =~ "could not be reached"
+      assert health_of(html, "KilnDepFixture.Plugin") == "unknown"
+      refute html =~ ~s(data-health="ok")
+    end
+
     test "check plugins now asks again, past the cache", %{conn: conn} do
       enable_health()
       stub_health()
@@ -923,6 +949,16 @@ defmodule KilnCMSWeb.SystemLiveTest do
 
       Req.Test.json(conn, %{"data" => []})
     end)
+  end
+
+  defp release_blocked_requests do
+    receive do
+      {:health_request, _path, fetcher} ->
+        send(fetcher, :release)
+        release_blocked_requests()
+    after
+      200 -> :ok
+    end
   end
 
   defp notice(fields) do

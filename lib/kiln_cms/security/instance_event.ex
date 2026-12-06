@@ -85,7 +85,10 @@ defmodule KilnCMS.Security.InstanceEvent do
     :platform_alerts_changed,
     # A platform admin signed everyone out on every site (#2491): every
     # session, app token, remember-me cookie and held two-factor sign-in.
-    :all_sessions_revoked_everywhere
+    :all_sessions_revoked_everywhere,
+    # A platform admin approved an account a database restore held
+    # (`KilnCMS.Accounts.RestoreHold`). The target is the account.
+    :restore_hold_approved
   ]
 
   @metadata_keys %{
@@ -118,7 +121,9 @@ defmodule KilnCMS.Security.InstanceEvent do
     platform_alerts_changed: ~w(disabled_kinds),
     # `count`: the sessions and app tokens signed out; `except_self`: whether
     # the admin kept their own browser.
-    all_sessions_revoked_everywhere: ~w(count except_self)
+    all_sessions_revoked_everywhere: ~w(count except_self),
+    # `held_since`: when the restore held the account (ISO 8601, UTC).
+    restore_hold_approved: ~w(held_since)
   }
 
   # Alerts: only `backup_destination_host_key_mismatch` raises one, claimed by

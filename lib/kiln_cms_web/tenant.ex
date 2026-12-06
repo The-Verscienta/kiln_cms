@@ -530,15 +530,25 @@ defmodule KilnCMSWeb.Tenant do
   refusal on a tracked node is already the `:multi` verdict.
   """
   @spec console_origin_refusal() :: :console_shares_origin | nil
-  def console_origin_refusal do
+  def console_origin_refusal, do: refusal_for(console_origin_refusal_reason())
+
+  @doc """
+  Which half of `console_origin_refusal/0` refuses, from the same reads:
+  `:several_orgs` when there is known to be more than one organization,
+  `:org_count_unknown` when that can't be told (the count can't be read, or
+  this node hasn't counted yet), or `nil` when nothing is refused. For a
+  page's wording only; `console_origin_refusal/0` is what decides.
+  """
+  @spec console_origin_refusal_reason() :: refusal_reason()
+  def console_origin_refusal_reason do
     case refusal_console_host() do
       host when is_binary(host) ->
         nil
 
       nil ->
         case org_verdict() do
-          :single -> console_origin_refusal(nil, org_count(), :single)
-          verdict -> console_origin_refusal(nil, :unknown, verdict)
+          :single -> console_origin_refusal_reason(nil, org_count(), :single)
+          verdict -> console_origin_refusal_reason(nil, :unknown, verdict)
         end
     end
   end
@@ -603,11 +613,38 @@ defmodule KilnCMSWeb.Tenant do
           non_neg_integer() | :unknown,
           OrgCount.verdict()
         ) :: :console_shares_origin | nil
-  def console_origin_refusal(console_host, _count, _verdict) when is_binary(console_host),
+  def console_origin_refusal(console_host, count, verdict),
+    do: refusal_for(console_origin_refusal_reason(console_host, count, verdict))
+
+  @typedoc "Why `console_origin_refusal/0` refuses, or nil (`console_origin_refusal_reason/0`)."
+  @type refusal_reason :: :several_orgs | :org_count_unknown | nil
+
+  @doc """
+  The pure half of `console_origin_refusal_reason/0`, deciding exactly as
+  `console_origin_refusal/3` does: anything but a console host, or a
+  `:single` verdict with a count of at most one, refuses. A known count above
+  one or a `:multi` verdict is `:several_orgs`; everything else that refuses
+  is `:org_count_unknown`.
+  """
+  @spec console_origin_refusal_reason(
+          String.t() | nil,
+          non_neg_integer() | :unknown,
+          OrgCount.verdict()
+        ) :: refusal_reason()
+  def console_origin_refusal_reason(console_host, _count, _verdict) when is_binary(console_host),
     do: nil
 
-  def console_origin_refusal(nil, count, :single) when is_integer(count) and count <= 1, do: nil
-  def console_origin_refusal(nil, _count, _verdict), do: :console_shares_origin
+  def console_origin_refusal_reason(nil, count, :single) when is_integer(count) and count <= 1,
+    do: nil
+
+  def console_origin_refusal_reason(nil, count, :single) when is_integer(count),
+    do: :several_orgs
+
+  def console_origin_refusal_reason(nil, _count, :multi), do: :several_orgs
+  def console_origin_refusal_reason(nil, _count, _verdict), do: :org_count_unknown
+
+  defp refusal_for(nil), do: nil
+  defp refusal_for(_reason), do: :console_shares_origin
 
   # The verdict is only evidence where this node keeps it. `config/test.exs`
   # switches the tracking off, so nothing ever counts and it stays `:unknown`

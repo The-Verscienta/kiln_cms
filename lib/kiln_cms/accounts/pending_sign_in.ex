@@ -159,6 +159,7 @@ defmodule KilnCMS.Accounts.PendingSignIn do
   """
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.RestoreHold
 
   require Ash.Query
   require Logger
@@ -319,6 +320,10 @@ defmodule KilnCMS.Accounts.PendingSignIn do
          # blob is the grant, and it names exactly one account.
          user when not is_nil(user) <-
            Accounts.get_user!(user_id, authorize?: false, not_found_error?: false),
+         # Held after a restore since the first factor passed
+         # (`KilnCMS.Accounts.RestoreHold`): the exchange is over, as for an
+         # account that no longer exists.
+         false <- RestoreHold.held?(user),
          # Re-checked rather than trusted from the first step: an account that
          # removed its second factor in between has nothing to verify, and
          # honouring the blob anyway would complete a sign-in on a factor that

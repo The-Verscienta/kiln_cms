@@ -27,6 +27,9 @@ defmodule KilnCMSWeb.ContentEditor.ChromeComponents do
   attr :conflict, :boolean, required: true
   # The record was trashed or deleted while open (#2332): no reload helps.
   attr :gone, :boolean, default: false
+  # A gone record came back from the trash (#2529): still in conflict, and
+  # Save stays off until "Reload latest".
+  attr :restored, :boolean, default: false
   attr :editors, :list, required: true
   attr :actor, :any, required: true
   attr :word_count, :integer, required: true
@@ -204,6 +207,9 @@ defmodule KilnCMSWeb.ContentEditor.ChromeComponents do
               cond do
                 @gone ->
                   gettext("This content was moved to the trash or deleted, so it can't be saved.")
+
+                @restored ->
+                  gettext("Reload to keep editing; saving is paused after a restore.")
 
                 @conflict ->
                   gettext("Reload to resolve the edit conflict before saving.")

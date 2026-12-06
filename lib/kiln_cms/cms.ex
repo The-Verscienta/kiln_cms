@@ -890,6 +890,11 @@ defmodule KilnCMS.CMS do
 
       define :recent_form_submissions, action: :recent_for_form, args: [:form_id]
       define :export_form_submissions, action: :for_export, args: [:form_id]
+
+      define :count_form_submissions_with_key,
+        action: :count_with_key,
+        args: [:form_id, :key]
+
       define :mark_form_submission_spam, action: :mark_spam
       define :mark_form_submission_reviewed, action: :mark_reviewed
       define :destroy_form_submission, action: :destroy

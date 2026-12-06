@@ -5,8 +5,9 @@ defmodule KilnCMSWeb.BackupLiveDownloadTest do
   writes nothing, and pushes a one-minute link bound to this user, this
   session and this server's backup directory; it never renders a URL.
 
-  `async: false`: it changes the VM-wide `KilnCMS.Backups` env (`:dir`) and
-  `:console_host`.
+  `async: false`: it changes the VM-wide `KilnCMS.Backups` env (`:dir`),
+  `:console_host`, `:tenant_org_tracking` and the `KilnCMSWeb.Tenant.OrgCount`
+  verdict.
   """
   use KilnCMSWeb.ConnCase, async: false
 
@@ -20,6 +21,7 @@ defmodule KilnCMSWeb.BackupLiveDownloadTest do
   alias KilnCMS.Backups.{Artifact, DirId}
   alias KilnCMS.Security
   alias KilnCMSWeb.BackupDownloadToken
+  alias KilnCMSWeb.Tenant.OrgCount
 
   @password "password123456"
   @stamp "20261118-031700"
@@ -38,11 +40,19 @@ defmodule KilnCMSWeb.BackupLiveDownloadTest do
     )
 
     console = Application.get_env(:kiln_cms, :console_host)
+    tracking = Application.get_env(:kiln_cms, :tenant_org_tracking)
+    verdict = OrgCount.verdict()
     Application.delete_env(:kiln_cms, :console_host)
 
     on_exit(fn ->
       File.rm_rf!(dir)
       Application.put_env(:kiln_cms, KilnCMS.Backups, original)
+
+      if is_nil(tracking),
+        do: Application.delete_env(:kiln_cms, :tenant_org_tracking),
+        else: Application.put_env(:kiln_cms, :tenant_org_tracking, tracking)
+
+      OrgCount.put(verdict)
 
       if console,
         do: Application.put_env(:kiln_cms, :console_host, console),
@@ -150,6 +160,14 @@ defmodule KilnCMSWeb.BackupLiveDownloadTest do
       },
       actor: Backups.system()
     )
+  end
+
+  defp second_org! do
+    Ash.Seed.seed!(Accounts.Organization, %{
+      name: "Second",
+      slug: "bld-second-#{System.unique_integer([:positive])}",
+      status: :active
+    })
   end
 
   defp file_button(run, name),
@@ -273,8 +291,83 @@ defmodule KilnCMSWeb.BackupLiveDownloadTest do
       lv = conn |> log_in(authed_user(:admin)) |> live_ready()
 
       assert has_element?(lv, "#backup-download-refused", "KILN_CONSOLE_HOST")
+      assert has_element?(lv, "#backup-download-refused", "there is more than one organization")
       refute has_element?(lv, "#download-#{run.id}")
       refute has_element?(lv, ~s|[data-role="download-file"]|)
+    end
+
+    # #3473: a node that hasn't counted the organizations yet refuses too,
+    # and the note says that rather than claiming a second organization.
+    test "while the organizations can't be counted yet, the note says so", %{
+      conn: conn,
+      dir: dir
+    } do
+      run = seeded_run!(dir)
+      Application.put_env(:kiln_cms, :tenant_org_tracking, true)
+      OrgCount.put(:unknown)
+
+      lv = conn |> log_in(authed_user(:admin)) |> live_ready()
+
+      assert has_element?(
+               lv,
+               "#backup-download-refused",
+               "Kiln can't tell yet how many organizations there are"
+             )
+
+      refute has_element?(lv, "#backup-download-refused", "there is more than one organization")
+      refute has_element?(lv, "#download-#{run.id}")
+    end
+  end
+
+  # #3473: the refusal is asked again while the page is open, not only at
+  # the mount.
+  describe "a second organization after the mount" do
+    test "an organization's create hides the menus and shows the note, with no reload", %{
+      conn: conn,
+      dir: dir
+    } do
+      run = seeded_run!(dir)
+      lv = conn |> log_in(authed_user(:admin)) |> live_ready()
+      assert has_element?(lv, "#download-#{run.id}")
+      refute has_element?(lv, "#backup-download-refused")
+
+      second_org!()
+      # What `OrgCount.org_created/0` broadcasts (tracking is off in tests).
+      Phoenix.PubSub.broadcast(KilnCMS.PubSub, OrgCount.topic(), {:org_verdict, node(), :multi})
+
+      assert has_element?(lv, "#backup-download-refused", "there is more than one organization")
+      refute has_element?(lv, "#download-#{run.id}")
+      refute has_element?(lv, ~s|[data-role="download-file"]|)
+    end
+
+    test "the page's poll hides them too", %{conn: conn, dir: dir} do
+      run = seeded_run!(dir)
+      lv = conn |> log_in(authed_user(:admin)) |> live_ready()
+      assert has_element?(lv, "#download-#{run.id}")
+
+      second_org!()
+      send(lv.pid, :refresh)
+
+      assert has_element?(lv, "#backup-download-refused")
+      refute has_element?(lv, "#download-#{run.id}")
+    end
+
+    test "a refusal lifted while the page is open brings the menus back at the next poll", %{
+      conn: conn,
+      dir: dir
+    } do
+      run = seeded_run!(dir)
+      second_org!()
+      lv = conn |> log_in(authed_user(:admin)) |> live_ready()
+      assert has_element?(lv, "#backup-download-refused")
+      refute has_element?(lv, "#download-#{run.id}")
+
+      # As if KILN_CONSOLE_HOST were set, for this test's processes only.
+      KilnCMS.ConsoleOriginHelpers.declare_console_host()
+      send(lv.pid, :refresh)
+
+      refute has_element?(lv, "#backup-download-refused")
+      assert has_element?(lv, "#download-#{run.id}")
     end
   end
 

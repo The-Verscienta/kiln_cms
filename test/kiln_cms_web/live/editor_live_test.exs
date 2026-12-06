@@ -401,15 +401,41 @@ defmodule KilnCMSWeb.EditorLiveTest do
       lv |> element(~s(input[phx-value-key="page:#{page.id}"])) |> render_click()
 
       # First click only opens the guard; nothing is deleted yet. The copy is
-      # honest about soft-delete (audit U-M1): trash, restorable for 30 days.
+      # honest about soft-delete (audit U-M1): trash, restorable for the
+      # configured retention, the same number the single-item prompts show.
       confirm_html = lv |> element("button[phx-value-action='delete']") |> render_click()
-      assert confirm_html =~ "to trash"
-      assert confirm_html =~ "30 days"
+
+      assert confirm_html =~
+               "Move 1 selected item(s) to trash? Admins can restore them from Trash for " <>
+                 "#{KilnCMSWeb.ContentTrash.retention_days()} days."
+
       assert Enum.any?(CMS.list_pages!(authorize?: false), &(&1.id == page.id))
 
       # Confirming performs the delete.
       lv |> element("button[phx-click='confirm_bulk']") |> render_click()
       refute Enum.any?(CMS.list_pages!(authorize?: false), &(&1.id == page.id))
+    end
+
+    # Tests run with the default 30-day retention, so the sentence above cannot
+    # tell an interpolated number from a hard-coded one. The catalog can: the
+    # prompt's msgid carries %{days}, and the old fixed-30 msgid is gone (#2335).
+    test "the bulk delete prompt's msgid interpolates the retention" do
+      %Expo.Messages{messages: messages} = Expo.PO.parse_file!("priv/gettext/default.pot")
+
+      msgids =
+        for %Expo.Message.Singular{msgid: msgid} <- messages,
+            into: MapSet.new(),
+            do: IO.iodata_to_binary(msgid)
+
+      assert MapSet.member?(
+               msgids,
+               "Move %{count} selected item(s) to trash? Admins can restore them from Trash for %{days} days."
+             )
+
+      refute MapSet.member?(
+               msgids,
+               "Move %{count} selected item(s) to trash? Admins can restore them from Trash for 30 days."
+             )
     end
 
     test "cancelling the guard dismisses it without deleting", %{conn: conn} do

@@ -33,6 +33,7 @@ defmodule KilnCMSWeb.InContextEditLive do
 
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.TypedBlocks
+  alias KilnCMS.Collab
   alias KilnCMSWeb.BlockComponents
   alias KilnCMSWeb.BlockViews
   alias KilnCMSWeb.EditorTelemetry
@@ -99,6 +100,12 @@ defmodule KilnCMSWeb.InContextEditLive do
   defp may_write?(record, actor, org), do: Ash.can?({record, :autosave}, actor, tenant: org)
 
   defp mount_editor(socket, ct, record, actor, params) do
+    # Trash, purge and restore of this record, from anywhere (#2529,
+    # `Changes.BroadcastContentLifecycle`). The collab topic also carries
+    # typing indicators, block ops and thread/task changes, which the
+    # catch-all `handle_info/2` drops.
+    if connected?(socket), do: Collab.subscribe(ct.type, record.id)
+
     socket
     |> assign(:kind, ct.type)
     |> assign(:ct, ct)
@@ -112,6 +119,9 @@ defmodule KilnCMSWeb.InContextEditLive do
     # Set, with `:conflict`, when the record was trashed or deleted while open
     # (#2332): nothing to reload, so saving stays paused.
     |> assign(:gone, false)
+    # Set when a gone record came back from the trash (#2529): the bar offers
+    # "Reload latest" again.
+    |> assign(:restored, false)
     |> assign(:moved_announcement, nil)
     # Bumped on server-driven form replacement (save/restore/reload) so the
     # `phx-update="ignore"` editable regions remount and reload from the
@@ -343,6 +353,7 @@ defmodule KilnCMSWeb.InContextEditLive do
          |> assign(:new_block_ids, MapSet.new())
          |> assign(:add_at, nil)
          |> assign(:conflict, false)
+         |> assign(:restored, false)
          |> assign(:save_state, :saved)
          |> put_flash(:info, gettext("Reloaded the latest version."))}
 
@@ -357,10 +368,41 @@ defmodule KilnCMSWeb.InContextEditLive do
   @impl true
   def handle_info(:autosave, socket), do: {:noreply, perform_autosave(socket)}
 
+  # Trashed or purged anywhere (#2529). Only a cue: the record is re-read with
+  # this page's actor, and only a read that finds nothing makes it gone. A
+  # page already gone ignores it.
+  def handle_info({:content_lifecycle, event, id}, socket) when event in [:trashed, :purged] do
+    if id == socket.assigns.record.id and not socket.assigns.gone and
+         fetch(socket, id) == :gone,
+       do: {:noreply, flag_gone(socket)},
+       else: {:noreply, socket}
+  end
+
+  # Restored (#2529): a gone page whose re-read finds the row again becomes a
+  # reload offer. No reload of its own (the typed edits stay to copy) and no
+  # resumed autosave.
+  def handle_info({:content_lifecycle, :restored, id}, socket) do
+    with true <- id == socket.assigns.record.id and socket.assigns.gone,
+         {:ok, _record} <- fetch(socket, id) do
+      {:noreply, flag_restored(socket)}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  # The rest of the collab topic's traffic (typing indicators, block ops,
+  # thread and task changes) is for the block editor.
+  def handle_info(_collab_traffic, socket), do: {:noreply, socket}
+
   # ── save-state machine (mirrors ContentEditorLive) ──────────────────────────
 
-  # A record gone from under the page (#2332) takes no autosave.
+  # A record gone from under the page (#2332) takes no autosave, nor a restored
+  # one before "Reload latest" (#2529): an autosave of this page would
+  # overwrite what came back.
   defp mark_dirty(%{assigns: %{gone: true}} = socket), do: assign(socket, :save_state, :unsaved)
+
+  defp mark_dirty(%{assigns: %{restored: true}} = socket),
+    do: assign(socket, :save_state, :unsaved)
 
   defp mark_dirty(socket) do
     if draft?(socket) do
@@ -374,6 +416,9 @@ defmodule KilnCMSWeb.InContextEditLive do
   end
 
   defp perform_autosave(%{assigns: %{gone: true}} = socket),
+    do: assign(socket, :autosave_timer, nil)
+
+  defp perform_autosave(%{assigns: %{restored: true}} = socket),
     do: assign(socket, :autosave_timer, nil)
 
   defp perform_autosave(%{assigns: %{save_state: :saving}} = socket) do
@@ -475,8 +520,22 @@ defmodule KilnCMSWeb.InContextEditLive do
     |> cancel_autosave_timer()
     |> assign(:conflict, true)
     |> assign(:gone, true)
+    |> assign(:restored, false)
     |> assign(:save_state, :unsaved)
     |> put_flash(:error, gettext("This content was moved to the trash or deleted."))
+  end
+
+  # A gone record came back from the trash (#2529). Still in conflict, so Save
+  # stays disabled until "Reload latest" clears both flags.
+  defp flag_restored(socket) do
+    socket
+    # The gone state's "moved to the trash" error would sit beside this info.
+    |> clear_flash(:error)
+    |> assign(:gone, false)
+    |> assign(:conflict, true)
+    |> assign(:restored, true)
+    |> assign(:save_state, :unsaved)
+    |> put_flash(:info, gettext("This content was restored from the trash."))
   end
 
   defp cancel_autosave_timer(socket) do
@@ -664,6 +723,7 @@ defmodule KilnCMSWeb.InContextEditLive do
         save_state={@save_state}
         conflict={@conflict}
         gone={@gone}
+        restored={@restored}
       />
 
       <article
@@ -764,6 +824,7 @@ defmodule KilnCMSWeb.InContextEditLive do
   attr :save_state, :atom, required: true
   attr :conflict, :boolean, required: true
   attr :gone, :boolean, required: true
+  attr :restored, :boolean, required: true
 
   defp edit_bar(assigns) do
     ~H"""
@@ -793,6 +854,7 @@ defmodule KilnCMSWeb.InContextEditLive do
           type="button"
           phx-click="save"
           disabled={@conflict}
+          title={@restored && gettext("Reload to keep editing; saving is paused after a restore.")}
           class="btn btn-sm btn-primary disabled:opacity-50"
         >
           {gettext("Save")}
@@ -829,7 +891,12 @@ defmodule KilnCMSWeb.InContextEditLive do
             {gettext("Back to content")}
           </.link>
         <% else %>
-          {gettext("Someone else saved changes to this content.")}
+          <span :if={@restored} id="in-context-restored">
+            {gettext(
+              "This content was restored from the trash. Reload to keep editing. Copy anything you typed since it was trashed first: Reload replaces it."
+            )}
+          </span>
+          <span :if={!@restored}>{gettext("Someone else saved changes to this content.")}</span>
           <button type="button" phx-click="reload" class="btn-link ml-2 font-medium underline">
             {gettext("Reload latest")}
           </button>

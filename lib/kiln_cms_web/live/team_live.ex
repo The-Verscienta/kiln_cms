@@ -796,8 +796,8 @@ defmodule KilnCMSWeb.TeamLive do
 
   defp scope_summary(record, catalog) do
     [
-      scope_part(gettext("edit"), record.editable_types),
-      scope_part(gettext("read"), record.readable_types),
+      scope_part(gettext("edit"), record.editable_types, catalog),
+      scope_part(gettext("read"), record.readable_types, catalog),
       ScopePickers.grants_summary(record.field_grants, catalog),
       ScopePickers.read_grants_summary(record.field_read_grants, catalog)
     ]
@@ -805,8 +805,10 @@ defmodule KilnCMSWeb.TeamLive do
     |> Enum.join(" · ")
   end
 
-  defp scope_part(_label, types) when types in [nil, []], do: nil
-  defp scope_part(label, types), do: "#{label}: #{Enum.join(types, ", ")}"
+  defp scope_part(_label, types, _catalog) when types in [nil, []], do: nil
+
+  defp scope_part(label, types, catalog),
+    do: "#{label}: #{Enum.join(ScopePickers.types_summary(types, catalog), ", ")}"
 
   # --- render ----------------------------------------------------------------
 

@@ -157,6 +157,7 @@ defmodule Kiln.Plugins.Health.Notices do
             title: present(get_in(e, ["attributes", "title"])),
             packages: packages,
             affected: present(fields["affected_versions"]),
+            affected_ranges: affected_ranges(fields["affected"]),
             patched: present(fields["patched_versions"]),
             severity: Map.get(@severities, downcase(fields["severity"]), :unknown),
             url: http_url(fields["advisory_url"]),
@@ -174,6 +175,28 @@ defmodule Kiln.Plugins.Health.Notices do
     |> Enum.map(&String.trim/1)
     |> Enum.reject(&(&1 == ""))
   end
+
+  # The structured `affected` field (#2566): a JSON list of per-package ranges
+  # the publishing script writes alongside the joined `affected_versions`
+  # string. Each item's `package` and `range` arrive as JSON string keys. An
+  # item with no package names nothing to match and is dropped; a blank range
+  # becomes the `"unknown"` sentinel, so it resolves the way the joined string's
+  # `"unknown"` does. A missing field (older feed entries, Hex notices) is
+  # `nil`, which the matcher reads as "fall back to the joined string".
+  defp affected_ranges(items) when is_list(items) do
+    Enum.flat_map(items, fn
+      %{} = item ->
+        case present(item["package"]) do
+          nil -> []
+          package -> [%{package: package, range: present(item["range"]) || "unknown"}]
+        end
+
+      _other ->
+        []
+    end)
+  end
+
+  defp affected_ranges(_items), do: nil
 
   @doc """
   The advisories Hex lists on one release document, for `package`. Withdrawn

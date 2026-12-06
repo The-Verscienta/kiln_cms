@@ -6501,10 +6501,16 @@ the server." A click on any of these is answered "That's off while the console
 shares its address with your organizations' sites. Set KILN_CONSOLE_HOST to
 turn it back on." The check happens at the click and again in the server's
 own action, so a second organization added while a page is open is enough.
+The Backups page also re-checks while it is open: when an organization is
+created, and on each refresh during a running backup. The Download menus then
+give way to the note without a reload, and come back on the next re-check when
+the refusal clears.
 
 It is also on while a server can't tell how many organizations there are (the
-count can't be read, or the server hasn't counted yet). A single-organization
-install with `KILN_CONSOLE_HOST` unset is not affected.
+count can't be read, or the server hasn't counted yet). The Backups page then
+says "…(KILN_CONSOLE_HOST is unset and Kiln can't tell yet how many
+organizations there are)…" instead. A single-organization install with
+`KILN_CONSOLE_HOST` unset is not affected.
 
 What still works:
 

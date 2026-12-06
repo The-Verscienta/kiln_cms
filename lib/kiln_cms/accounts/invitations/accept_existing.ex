@@ -42,6 +42,7 @@ defmodule KilnCMS.Accounts.Invitations.AcceptExisting do
   alias KilnCMS.Accounts.Errors.InvitationRefused
   alias KilnCMS.Accounts.Invitation
   alias KilnCMS.Accounts.Invitations
+  alias KilnCMS.Accounts.RestoreHold
   alias KilnCMS.AfterCommit
   alias KilnCMS.Security.Recorder
 
@@ -98,9 +99,22 @@ defmodule KilnCMS.Accounts.Invitations.AcceptExisting do
     # authorize?: false — a system read of the account the invited address
     # holds; the token just proved the address, and nothing read is returned.
     case Accounts.get_user_by_email(invitation.email, authorize?: false, not_found_error?: false) do
-      {:ok, %Accounts.User{confirmed_at: %DateTime{}, anonymized_at: nil} = user} -> {:ok, user}
-      _none_or_unconfirmed -> invalid()
+      {:ok, %Accounts.User{confirmed_at: %DateTime{}, anonymized_at: nil} = user} ->
+        not_held(user)
+
+      _none_or_unconfirmed ->
+        invalid()
     end
+  end
+
+  # Held after a restore (`KilnCMS.Accounts.RestoreHold`): joining would add a
+  # membership to an account a platform admin has not let back in. Refused by
+  # name, so the page can tell the invitee to ask for the approval; only the
+  # holder of the mailed token learns it.
+  defp not_held(user) do
+    if RestoreHold.held?(user),
+      do: {:error, InvitationRefused.exception(field: :token, reason: :restore_held)},
+      else: {:ok, user}
   end
 
   defp consume(invitation) do

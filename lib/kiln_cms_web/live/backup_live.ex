@@ -187,8 +187,12 @@ defmodule KilnCMSWeb.BackupLive do
   sent. A page with no session jti mints nothing.
 
   While the console shares an origin with several organizations' sites
-  (`Backups.download_refusal/0`), one note replaces every Download control,
-  and says that Back up now, Resume and Re-send are off too: each click asks
+  (`Backups.download_refusal/0`), or while that can't be told yet, one note
+  replaces every Download control, and says that Back up now, Resume and
+  Re-send are off too. The refusal is asked again on every poll and progress
+  re-read, and when an organization is created (`KilnCMSWeb.Tenant.OrgCount`'s
+  broadcast), so the controls and the note follow it without a reload
+  (#3473). Each click asks
   `Backups.console_origin_refusal/1` again and is refused with a flash, and
   the request itself refuses as well (threat model, residual 16). Cancel is
   never refused. A row pinned to another server's backup directory says so
@@ -223,6 +227,7 @@ defmodule KilnCMSWeb.BackupLive do
   alias KilnCMS.Types.UnknownAtom
   alias KilnCMSWeb.BackupDownloadToken
   alias KilnCMSWeb.Params
+  alias KilnCMSWeb.Tenant.OrgCount
 
   require Ash.Query
 
@@ -270,7 +275,12 @@ defmodule KilnCMSWeb.BackupLive do
   @impl true
   def mount(_params, _session, socket) do
     if KilnCMSWeb.LiveUserAuth.platform_admin?(socket) do
-      if connected?(socket), do: Progress.subscribe()
+      if connected?(socket) do
+        Progress.subscribe()
+        # A second organization's create broadcasts here (#3473): the
+        # Download controls and the note follow it without a reload.
+        Phoenix.PubSub.subscribe(KilnCMS.PubSub, OrgCount.topic())
+      end
 
       {:ok,
        socket
@@ -291,7 +301,7 @@ defmodule KilnCMSWeb.BackupLive do
        |> assign(:holds_unread?, false)
        |> assign(:disk, @idle_disk)
        |> assign(:dir_id, nil)
-       |> assign(:downloads, Backups.download_refusal())
+       |> assign_downloads()
        |> assign(:status, nil)
        |> assign(:status_loading?, false)
        |> assign(:status_failed?, false)
@@ -507,7 +517,10 @@ defmodule KilnCMSWeb.BackupLive do
 
       reason ->
         {:noreply,
-         socket |> assign(:downloads, reason) |> put_flash(:error, console_origin_flash())}
+         socket
+         |> assign_downloads()
+         |> assign(:downloads, reason)
+         |> put_flash(:error, console_origin_flash())}
     end
   end
 
@@ -993,6 +1006,7 @@ defmodule KilnCMSWeb.BackupLive do
         socket
         |> assign(:poll_timer, nil)
         |> assign(:polls_left, socket.assigns.polls_left - 1)
+        |> assign_downloads()
         |> load_status()
         |> load_in_flight()
         |> load_history()
@@ -1031,7 +1045,7 @@ defmodule KilnCMSWeb.BackupLive do
       socket =
         socket
         |> assign(:progress_ref, nil)
-        |> assign(:downloads, Backups.download_refusal())
+        |> assign_downloads()
         |> fresh_budget_unless_polling()
         |> load_status()
         |> load_in_flight()
@@ -1045,6 +1059,17 @@ defmodule KilnCMSWeb.BackupLive do
   end
 
   def handle_info({:progress_refresh, _stale}, socket), do: {:noreply, socket}
+
+  # `KilnCMSWeb.Tenant.OrgCount`'s broadcast that an organization was created
+  # (#3473). Its verdict is not trusted here: the refusal is asked again,
+  # which counts the organizations itself while this node's verdict is still
+  # `:single`, so a message that beats this node's own record still hides
+  # the Download controls.
+  def handle_info({:org_verdict, _from, _verdict}, socket) do
+    if KilnCMSWeb.LiveUserAuth.platform_admin?(socket),
+      do: {:noreply, assign_downloads(socket)},
+      else: {:noreply, socket}
+  end
 
   # A disk read that hasn't answered in time (#2417): the page says so and
   # keeps what it knew. The read itself is left to finish; no other starts
@@ -1458,6 +1483,20 @@ defmodule KilnCMSWeb.BackupLive do
     end
   end
 
+  # Whether the Download controls show (`:downloads`, `Backups.download_refusal/0`)
+  # and which wording the note takes (`:downloads_reason`), from one read so the
+  # two never disagree: the refusal is non-nil exactly when the reason is.
+  # Asked at the mount, on every poll and progress re-read, and on an
+  # organization's create, so a second organization hides the controls without
+  # a reload (#3473).
+  defp assign_downloads(socket) do
+    reason = Backups.download_refusal_reason()
+
+    socket
+    |> assign(:downloads, if(reason, do: :console_shares_origin))
+    |> assign(:downloads_reason, reason)
+  end
+
   # The database poll is the source of truth and the fallback: progress
   # messages (#3489) only reach nodes clustered with the one that sent them,
   # and only make the page re-read sooner. One timer at a time, and only
@@ -1852,6 +1891,7 @@ defmodule KilnCMSWeb.BackupLive do
           :if={@downloads == :console_shares_origin}
           id="backup-download-refused"
           page={:backups}
+          reason={@downloads_reason}
         />
 
         <.holds_unread :if={@holds_unread?} />
