@@ -107,18 +107,24 @@ defmodule KilnCMSWeb.RestoredAccessRoundTripTest do
     path
   end
 
-  defp restore!(dump, db) do
+  # By default the accounts keep their credentials (`RESTORE_KEEP_ACCOUNTS=1`):
+  # the first test is about stored access. `keep_admin:` restores with the
+  # hold on, keeping that address's account.
+  defp restore!(dump, db, opts \\ []) do
+    hold =
+      case opts[:keep_admin] do
+        nil -> [{"RESTORE_KEEP_ADMIN", nil}, {"RESTORE_KEEP_ACCOUNTS", "1"}]
+        email -> [{"RESTORE_KEEP_ADMIN", email}, {"RESTORE_KEEP_ACCOUNTS", nil}]
+      end
+
     System.cmd("bash", [@script, "db", dump],
-      env: [
-        {"RESTORE_DATABASE_URL", ScratchDatabase.url(db)},
-        {"RESTORE_CONFIRM", "yes"},
-        {"RESTORE_REQUIRE_CHECKSUM", nil},
-        # This test is about stored access: the accounts it signs in with
-        # keep their passwords. Holding them is restore_hold_test's subject.
-        {"RESTORE_KEEP_ADMIN", nil},
-        {"RESTORE_KEEP_ACCOUNTS", "1"},
-        {"PGPASSWORD", nil}
-      ],
+      env:
+        [
+          {"RESTORE_DATABASE_URL", ScratchDatabase.url(db)},
+          {"RESTORE_CONFIRM", "yes"},
+          {"RESTORE_REQUIRE_CHECKSUM", nil},
+          {"PGPASSWORD", nil}
+        ] ++ hold,
       stderr_to_stdout: true
     )
   end
@@ -273,22 +279,20 @@ defmodule KilnCMSWeb.RestoredAccessRoundTripTest do
     )
   end
 
-  # --- the scenario -----------------------------------------------------------
-
-  test "after a restore, credentials from before and after the backup are refused, " <>
-         "and new ones work" do
-    # Nothing here may reach the test database: with the sandbox back in
-    # manual mode, this process and anything it spawns has no connection of
-    # the default repo, so a stray use of it fails the test instead of
-    # writing beside it. Every query goes through a scratch repo.
+  # Nothing here may reach the test database: with the sandbox back in
+  # manual mode, this process and anything it spawns has no connection of
+  # the default repo, so a stray use of it fails the test instead of
+  # writing beside it. Every query goes through a scratch repo.
+  #
+  # `Application.put_env` (this module is sync for it too): with
+  # `KilnCMS.Cache` off, a lookup is computed in the calling process, on its
+  # scratch repo, instead of in a cache process that would use the default
+  # repo. Returns a scratch directory.
+  defp isolate! do
     Ecto.Adapters.SQL.Sandbox.mode(Repo, :manual)
     cold_caches()
     on_exit(&cold_caches/0)
 
-    # `Application.put_env` (this module is sync for it too): with
-    # `KilnCMS.Cache` off, a lookup is computed in the calling process, on its
-    # scratch repo, instead of in a cache process that would use the default
-    # repo.
     cache_env = Application.get_env(:kiln_cms, KilnCMS.Cache, [])
     Application.put_env(:kiln_cms, KilnCMS.Cache, Keyword.put(cache_env, :enabled, false))
     on_exit(fn -> Application.put_env(:kiln_cms, KilnCMS.Cache, cache_env) end)
@@ -296,6 +300,14 @@ defmodule KilnCMSWeb.RestoredAccessRoundTripTest do
     tmp = Path.join(System.tmp_dir!(), "kiln_round_trip_#{System.unique_integer([:positive])}")
     File.mkdir_p!(tmp)
     on_exit(fn -> File.rm_rf!(tmp) end)
+    tmp
+  end
+
+  # --- the scenarios ----------------------------------------------------------
+
+  test "after a restore, credentials from before and after the backup are refused, " <>
+         "and new ones work" do
+    tmp = isolate!()
 
     src = ScratchDatabase.create!("rtsrc")
     src_repo = start_repo!(src)
@@ -431,5 +443,77 @@ defmodule KilnCMSWeb.RestoredAccessRoundTripTest do
     end)
 
     assert out =~ "\nKILN_RESTORE_ACCESS_STATUS=ended-and-checked-accounts-kept\n"
+  end
+
+  test "with the hold on, the kept admin signs in, held staff wait for approval, " <>
+         "and members are untouched" do
+    tmp = isolate!()
+
+    src = ScratchDatabase.create!("rhsrc")
+    src_repo = start_repo!(src)
+    migrate!(src_repo)
+
+    seeded =
+      with_repo(src_repo, fn ->
+        %{
+          keeper: seed_user(:admin),
+          other_admin: seed_user(:admin),
+          editor: seed_user(:editor),
+          viewer: seed_user(:viewer)
+        }
+      end)
+
+    dump = pg_dump!(src, Path.join(tmp, "kiln-db-20261201-000000.dump"))
+
+    dst = ScratchDatabase.create!("rhdst")
+    {out, status} = restore!(dump, dst, keep_admin: to_string(seeded.keeper.email))
+    assert status == 0, out
+    assert out =~ "\nKILN_RESTORE_ACCESS_STATUS=ended-held-and-checked\n"
+    # The address reaches psql through its environment, never the output.
+    refute out =~ to_string(seeded.keeper.email)
+
+    dst_repo = start_repo!(dst)
+
+    with_repo(dst_repo, fn ->
+      keeper = Ash.get!(User, seeded.keeper.id, authorize?: false)
+      editor = Ash.get!(User, seeded.editor.id, authorize?: false)
+
+      # Before approval: the kept admin and the member sign in with the
+      # passwords from the backup; the held staff do not.
+      results = %{
+        keeper: signs_in_with?(seeded.keeper, @password),
+        viewer: signs_in_with?(seeded.viewer, @password),
+        other_admin: signs_in_with?(seeded.other_admin, @password),
+        editor: signs_in_with?(seeded.editor, @password)
+      }
+
+      assert results == %{keeper: true, viewer: true, other_admin: false, editor: false}
+
+      # The kept admin reaches the console with a session issued here.
+      assert browser_status(session_token(keeper)) == 200
+
+      held =
+        [actor: keeper, page: false]
+        |> Accounts.list_restore_held_accounts!()
+        |> Enum.map(& &1.id)
+        |> Enum.sort()
+
+      assert held == Enum.sort([seeded.other_admin.id, seeded.editor.id])
+
+      # Approval lets the editor back in through a new password, never the old
+      # one, and leaves the other held admin held.
+      {:ok, _approved} = Accounts.approve_restore_hold(editor, actor: keeper)
+      refute signs_in_with?(seeded.editor, @password)
+
+      approved = Ash.get!(User, seeded.editor.id, authorize?: false)
+      assert signed_in?(reset_through_form(reset_token(approved)))
+      assert signs_in_with?(seeded.editor, @new_password)
+
+      assert [actor: keeper, page: false]
+             |> Accounts.list_restore_held_accounts!()
+             |> Enum.map(& &1.id) == [seeded.other_admin.id]
+
+      refute signs_in_with?(seeded.other_admin, @password)
+    end)
   end
 end

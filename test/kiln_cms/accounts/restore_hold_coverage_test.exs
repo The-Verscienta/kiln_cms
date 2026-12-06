@@ -20,6 +20,7 @@ defmodule KilnCMS.Accounts.RestoreHoldCoverageTest do
 
   alias KilnCMS.Accounts.OrgMembership
   alias KilnCMS.Accounts.Passkey
+  alias KilnCMS.Accounts.RestoreHold
   alias KilnCMS.Accounts.Role
   alias KilnCMS.Accounts.User
   alias KilnCMS.Accounts.UserIdentity
@@ -28,11 +29,6 @@ defmodule KilnCMS.Accounts.RestoreHoldCoverageTest do
   @script Path.expand("../../../scripts/restore.sh", __DIR__)
   @migrations Path.expand("../../../priv/repo/migrations", __DIR__)
   @hashed_password_migration "20260621222539"
-
-  # The prefix of the sentinel the hold writes. The app's
-  # `KilnCMS.Accounts.RestoreHold` must use the same one; pin it against that
-  # module once it exists on this branch.
-  @sentinel_prefix "!kiln-restore-held:"
 
   # :grants_access — gives a tier or read access, so the staff rule reads it.
   # :read_by_hold — not access itself, but the hold reads it (who an account
@@ -224,10 +220,16 @@ defmodule KilnCMS.Accounts.RestoreHoldCoverageTest do
   end
 
   test "the sentinel prefix in restore.sh is the one the app reads" do
-    assert File.read!(@script) =~ "\nHOLD_PREFIX='#{@sentinel_prefix}'\n"
-    # A held hash must never pass for bcrypt, nor be longer than bcrypt reads.
-    assert byte_size(@sentinel_prefix <> "20261205T120000Z") <= 60
-    refute String.starts_with?(@sentinel_prefix, "$")
+    prefix = RestoreHold.prefix()
+    assert File.read!(@script) =~ "\nHOLD_PREFIX='#{prefix}'\n"
+
+    # The stamp restore.sh writes is one the app parses back, and the whole
+    # sentinel never passes for bcrypt nor is longer than bcrypt reads.
+    sentinel = prefix <> "20261205T120000Z"
+    assert RestoreHold.held?(sentinel)
+    assert RestoreHold.held_since(sentinel) == ~U[2026-12-05 12:00:00Z]
+    assert byte_size(sentinel) <= RestoreHold.max_bytes()
+    refute String.starts_with?(prefix, "$")
   end
 
   test "no migration after the one that created users.hashed_password touches it" do
