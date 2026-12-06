@@ -7,7 +7,7 @@ defmodule KilnCMS.Scripts.RestoreAccessTest do
   is live, whatever the load returned. `end-access` does the same alone.
 
   Pinned here: every exit code and when the status line
-  `KILN_RESTORE_ACCESS_STATUS=ended-and-checked` appears (only after the
+  `KILN_RESTORE_ACCESS_STATUS=ended-held-and-checked` appears (only after the
   check passed, last, never in a warning); which rows change and which never
   do; what the preflight refuses with nothing changed; that a closed or
   broken stdout or stderr, or a signal, never skips the cleanup and the
@@ -29,9 +29,11 @@ defmodule KilnCMS.Scripts.RestoreAccessTest do
   @moduletag timeout: 300_000
 
   @script Path.expand("../../scripts/restore.sh", __DIR__)
-  @line "KILN_RESTORE_ACCESS_STATUS=ended-and-checked"
+  @line "KILN_RESTORE_ACCESS_STATUS=ended-held-and-checked"
   # Row data that must never be printed.
   @marker "rowdata-marker-7f3a"
+  # The kept admin every run names (row data too: never printed).
+  @keeper "keeper-#{@marker}@example.com"
 
   unless System.find_executable("bash"), do: @moduletag(skip: "needs bash on PATH")
 
@@ -64,7 +66,7 @@ defmodule KilnCMS.Scripts.RestoreAccessTest do
     CREATE TABLE invitations (id uuid PRIMARY KEY, email text NOT NULL, token_hash bytea,
       expires_at timestamp NOT NULL, accepted_at timestamp)
     """,
-    "CREATE TABLE users (id uuid PRIMARY KEY, email text)",
+    "CREATE TABLE users (id uuid PRIMARY KEY, email text NOT NULL, hashed_password text NOT NULL, role text NOT NULL)",
     "CREATE TABLE pages (id int)",
     "CREATE TABLE posts (id int)",
     "CREATE TABLE media_items (id int)",
@@ -102,7 +104,12 @@ defmodule KilnCMS.Scripts.RestoreAccessTest do
       ('00000000-0000-0000-0000-00000000000b', 'b@example.com', '\\x0b', (now() AT TIME ZONE 'utc') - interval '30 minutes', NULL),
       ('00000000-0000-0000-0000-00000000000c', 'c@example.com', '\\x0c', '2026-01-01 00:00:00', NULL)
     """,
-    "INSERT INTO users VALUES ('00000000-0000-0000-0000-0000000000aa', '#{@marker}@example.com')"
+    """
+    INSERT INTO users VALUES
+      ('00000000-0000-0000-0000-0000000000aa', '#{@marker}@example.com', '$2b$member', 'viewer'),
+      ('00000000-0000-0000-0000-0000000000ab', '#{@keeper}', '$2b$keeper', 'admin'),
+      ('00000000-0000-0000-0000-0000000000ac', 'editor-#{@marker}@example.com', '$2b$editor', 'editor')
+    """
   ]
 
   defp shells do
@@ -216,6 +223,8 @@ defmodule KilnCMS.Scripts.RestoreAccessTest do
         {"RESTORE_DATABASE_URL", url},
         {"RESTORE_CONFIRM", "yes"},
         {"RESTORE_REQUIRE_CHECKSUM", nil},
+        {"RESTORE_KEEP_ADMIN", @keeper},
+        {"RESTORE_KEEP_ACCOUNTS", nil},
         {"PGPASSWORD", nil}
       ] ++ Keyword.get(opts, :env, [])
 
@@ -272,6 +281,14 @@ defmodule KilnCMS.Scripts.RestoreAccessTest do
         assert_no_row_data(out <> err)
 
         assert live(dst) == {0, 0, 0}
+
+        # The editor is held; the kept admin and the member are not.
+        assert rows(
+                 dst,
+                 "SELECT role, starts_with(hashed_password, '!kiln-restore-held:') FROM users ORDER BY role"
+               ) == [["admin", false], ["editor", true], ["viewer", false]]
+
+        assert out =~ "held: 1 accounts"
 
         # Nothing is deleted, and spent and earlier revocations stay as they were.
         assert rows(dst, "SELECT jti, purpose, revoked_reason FROM tokens ORDER BY jti") == [

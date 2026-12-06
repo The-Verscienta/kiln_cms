@@ -113,6 +113,10 @@ defmodule KilnCMSWeb.RestoredAccessRoundTripTest do
         {"RESTORE_DATABASE_URL", ScratchDatabase.url(db)},
         {"RESTORE_CONFIRM", "yes"},
         {"RESTORE_REQUIRE_CHECKSUM", nil},
+        # This test is about stored access: the accounts it signs in with
+        # keep their passwords. Holding them is restore_hold_test's subject.
+        {"RESTORE_KEEP_ADMIN", nil},
+        {"RESTORE_KEEP_ACCOUNTS", "1"},
         {"PGPASSWORD", nil}
       ],
       stderr_to_stdout: true
@@ -426,6 +430,6 @@ defmodule KilnCMSWeb.RestoredAccessRoundTripTest do
       assert signed_in?(token_sign_in(sign_in_token(issued.user)))
     end)
 
-    assert out =~ "\nKILN_RESTORE_ACCESS_STATUS=ended-and-checked\n"
+    assert out =~ "\nKILN_RESTORE_ACCESS_STATUS=ended-and-checked-accounts-kept\n"
   end
 end

@@ -29,6 +29,8 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
 
   @script Path.expand("../../scripts/restore.sh", __DIR__)
   @no_checksum "WARNING: no checksum found for this database dump"
+  # The kept admin every run names, unless a test says otherwise.
+  @keeper "keeper-marker-4c1d@kiln.test"
 
   unless System.find_executable("bash"), do: @moduletag(skip: "needs bash on PATH")
 
@@ -184,25 +186,30 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
   end
 
   describe "ending the access a restore brings back" do
-    @line "KILN_RESTORE_ACCESS_STATUS=ended-and-checked"
+    @line "KILN_RESTORE_ACCESS_STATUS=ended-held-and-checked"
 
-    test "after the load: each table in its own transaction, then a separate check", ctx do
+    test "after the load: each table in its own transaction, the hold, then a separate check",
+         ctx do
       for command <- ["db", "drill"] do
         File.rm(ctx.log)
         assert {out, 0} = restore(ctx, [command, ctx.dump], drill_url()), command
 
-        sql = for ["psql", _pw | args] <- calls(ctx), do: Enum.find(args, &(&1 =~ "<"))
-
-        assert Enum.take(sql, 7) == [
+        assert Enum.take(sql_calls(ctx), 11) == [
                  "<current_database>",
                  "<inventory>",
                  "<end:tokens>",
                  "<end:api_keys>",
                  "<end:invitations>",
+                 "<accounts>",
+                 "<keeper>",
+                 "<hold>",
                  "<inventory>",
+                 "<accounts>",
                  "<check>"
                ],
                command
+
+        assert out =~ "held: 2 accounts", command
 
         # The load sits between the connection check and the cleanup.
         tools = Enum.map(calls(ctx), &hd/1)
@@ -423,6 +430,374 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
     end
   end
 
+  describe "holding staff accounts" do
+    @held "KILN_RESTORE_ACCESS_STATUS=ended-held-and-checked"
+    @kept "KILN_RESTORE_ACCESS_STATUS=ended-and-checked-accounts-kept"
+
+    test "the kept admin's address reaches psql through its environment only, never argv",
+         ctx do
+      for command <- ["db", "drill"] do
+        File.rm(ctx.log)
+        File.rm(ctx.log <> ".sql")
+        assert {out, 0} = restore(ctx, [command, ctx.dump], drill_url()), command
+        refute out =~ @keeper, command
+        refute out =~ "keeper-marker", command
+
+        # In no argument of any tool, nor as a psql variable on the command line.
+        for [_tool, _pw | args] <- calls(ctx), arg <- args do
+          refute arg =~ "keeper-marker", command
+          refute arg =~ "keep=", command
+        end
+
+        # The lookup, the hold and the check read it with \getenv, from stdin.
+        lines = sql_log(ctx.log)
+        assert lines != [], command
+
+        for line <- lines, line =~ ":'keep'" do
+          assert String.starts_with?(line, "\\getenv keep KILN_RESTORE_KEEP_ADMIN "), command
+          refute line =~ "keeper-marker", command
+        end
+
+        assert Enum.any?(lines, &(&1 =~ "kiln-restore:hold")), command
+        # The stub saw the whole address in KILN_RESTORE_KEEP_ADMIN: the
+        # lookup's keep_bytes matched, or the run would have stopped at 3.
+        assert out =~ "keeper=1", command
+      end
+    end
+
+    test "a psql older than 15 is refused before anything changes, when a kept admin is named",
+         ctx do
+      for command <- ["db", "drill"] do
+        File.rm(ctx.log)
+
+        {out, 1} =
+          restore(ctx, [command, ctx.dump], drill_url(), [{"STUB_PSQL_VERSION", "14.11"}])
+
+        assert out =~ "psql 14 is too old: RESTORE_KEEP_ADMIN needs psql 15 or later", command
+        assert out =~ "nothing was restored or ended", command
+        refute File.exists?(ctx.log), command
+      end
+
+      {out, 1} =
+        restore(ctx, ["end-access"], drill_url(), [{"STUB_PSQL_VERSION", "13.2"}])
+
+      assert out =~ "psql 13 is too old"
+      assert out =~ "nothing was ended"
+
+      # Nothing to look up: an older psql still does.
+      for extra <- [
+            [{"RESTORE_KEEP_ADMIN", nil}, {"RESTORE_KEEP_ACCOUNTS", "1"}],
+            [{"RESTORE_KEEP_ADMIN", nil}]
+          ] do
+        command = if extra == [{"RESTORE_KEEP_ADMIN", nil}], do: "drill", else: "db"
+
+        {_out, 0} =
+          restore(ctx, [command, ctx.dump], drill_url(), [{"STUB_PSQL_VERSION", "14.11"} | extra])
+      end
+    end
+
+    test "the hold transaction asserts the kept admin, then holds and deletes passkeys", ctx do
+      assert {_out, 0} = restore(ctx, ["db", ctx.dump], drill_url())
+      [hold] = ctx.log |> sql_log() |> Enum.filter(&(&1 =~ "kiln-restore:hold"))
+
+      assert hold =~ "BEGIN ISOLATION LEVEL READ COMMITTED"
+      assert hold =~ "LOCK TABLE public.users IN SHARE ROW EXCLUSIVE MODE"
+      assert hold =~ "LOCK TABLE public.passkeys IN SHARE ROW EXCLUSIVE MODE"
+      assert hold =~ "SELECT 1 / (SELECT CASE WHEN pg_catalog.count(*) = 1 THEN 1 ELSE 0 END"
+      assert hold =~ "UPDATE public.users u SET hashed_password = '!kiln-restore-held:'"
+      assert hold =~ "DELETE FROM public.passkeys p USING public.users u"
+      assert hold =~ ~r/COMMIT;\s*\z/
+      # The assertion comes before the update it guards.
+      {assert_at, _} = :binary.match(hold, "SELECT 1 /")
+      {update_at, _} = :binary.match(hold, "UPDATE public.users")
+      assert assert_at < update_at
+    end
+
+    test "RESTORE_KEEP_ACCOUNTS=1: nothing held, its own status line, a banner on both streams",
+         ctx do
+      for command <- ["db", "drill"] do
+        File.rm(ctx.log)
+
+        {out, 0} =
+          restore(ctx, [command, ctx.dump], drill_url(), [
+            {"RESTORE_KEEP_ADMIN", nil},
+            {"RESTORE_KEEP_ACCOUNTS", "1"}
+          ])
+
+        assert out |> String.trim_trailing() |> String.split("\n") |> List.last() == @kept,
+               command
+
+        refute out =~ @held
+        refute out =~ "KILN_RESTORE_ACCESS_STATUS=ended-and-checked\n"
+        refute Enum.any?(sql_calls(ctx), &(&1 in ["<accounts>", "<keeper>", "<hold>"])), command
+        # Before the restore and again at the end.
+        assert length(String.split(out, "ACCOUNTS NOT HELD")) >= 3, command
+      end
+
+      for stream <- [:stdout, :stderr] do
+        {out, 0} =
+          restore_split(ctx, ["db", ctx.dump], [
+            {"RESTORE_KEEP_ADMIN", nil},
+            {"RESTORE_KEEP_ACCOUNTS", "1"}
+          ])
+
+        assert out[stream] =~ "ACCOUNTS NOT HELD", inspect(stream)
+      end
+    end
+
+    test "refused before any tool runs: missing, malformed or contradictory variables", ctx do
+      for {command, extra, message} <- [
+            {"db", [{"RESTORE_KEEP_ADMIN", nil}], "RESTORE_KEEP_ADMIN is required"},
+            {"db", [{"RESTORE_KEEP_ADMIN", ""}], "RESTORE_KEEP_ADMIN is required"},
+            {"db", [{"RESTORE_KEEP_ADMIN", "no-at-sign"}], "not an address this script accepts"},
+            {"db", [{"RESTORE_KEEP_ADMIN", "a@b@kiln.test"}], "not an address"},
+            {"db", [{"RESTORE_KEEP_ADMIN", "a b@kiln.test"}], "not an address"},
+            {"db", [{"RESTORE_KEEP_ADMIN", "a'b@kiln.test"}], "not an address"},
+            {"db", [{"RESTORE_KEEP_ADMIN", "é@kiln.test"}], "not an address"},
+            {"db", [{"RESTORE_KEEP_ADMIN", String.duplicate("a", 250) <> "@k.te"}],
+             "not an address"},
+            {"db", [{"RESTORE_KEEP_ACCOUNTS", "yes"}], "RESTORE_KEEP_ACCOUNTS accepts only 1"},
+            {"db", [{"RESTORE_KEEP_ACCOUNTS", "1"}], "contradict each other"},
+            {"drill", [{"RESTORE_KEEP_ACCOUNTS", "1"}], "contradict each other"},
+            {"end-access", [{"RESTORE_KEEP_ADMIN", nil}], "RESTORE_KEEP_ADMIN is required"},
+            {"end-access", [{"RESTORE_KEEP_ACCOUNTS", "true"}], "accepts only 1"}
+          ] do
+        File.rm(ctx.log)
+        args = if command == "end-access", do: [command], else: [command, ctx.dump]
+        {out, status} = restore(ctx, args, drill_url(), extra)
+
+        assert status == 1, inspect({command, extra})
+        assert out =~ message, inspect({command, extra})
+        assert out =~ "nothing was", inspect({command, extra})
+        refute File.exists?(ctx.log), inspect({command, extra})
+
+        for {_k, v} <- extra, is_binary(v) and v != "" and v != "1" do
+          refute out =~ v, inspect({command, extra})
+        end
+      end
+    end
+
+    test "a 254-byte address is accepted", ctx do
+      keeper = String.duplicate("a", 249) <> "@k.te"
+      assert byte_size(keeper) == 254
+
+      assert {_out, 0} =
+               restore(ctx, ["db", ctx.dump], drill_url(), [{"RESTORE_KEEP_ADMIN", keeper}])
+    end
+
+    test "no usable kept admin: exit 5, access ended and checked, nothing held", ctx do
+      for {command, result, reason} <- [
+            {"db", "addr=0 keeper=0", "no account has that address"},
+            {"db", "addr=1 keeper=0", "is not a standing admin"},
+            {"drill", "addr=2 keeper=2", "more than one account"}
+          ] do
+        File.rm(ctx.log)
+        keeper = "keep_bytes=#{byte_size(@keeper)} #{result}"
+        {out, 5} = restore(ctx, [command, ctx.dump], drill_url(), [{"STUB_PSQL_KEEPER", keeper}])
+
+        assert out =~ "NO ACCOUNT WAS HELD", command
+        assert out =~ reason, command
+        assert out =~ "end-access", command
+        refute out =~ "KILN_RESTORE_ACCESS_STATUS", command
+        refute out =~ @keeper, command
+        refute "<hold>" in sql_calls(ctx), command
+        assert List.last(sql_calls(ctx)) == "<check>", command
+      end
+    end
+
+    test "exit 3 beats exit 5: a failed cleanup with no kept admin", ctx do
+      {out, 3} =
+        restore(ctx, ["db", ctx.dump], drill_url(), [
+          {"STUB_PSQL_KEEPER", "keep_bytes=#{byte_size(@keeper)} addr=0 keeper=0"},
+          {"STUB_PSQL_FAIL", "end:api_keys"}
+        ])
+
+      assert out =~ "OLD ACCESS MAY STILL WORK"
+      refute out =~ "NO ACCOUNT WAS HELD"
+    end
+
+    test "a hold, inventory or lookup that fails, or a check that finds unheld staff: exit 3",
+         ctx do
+      for extra <- [
+            [{"STUB_PSQL_FAIL", "hold"}],
+            [{"STUB_PSQL_FAIL", "accounts"}],
+            [{"STUB_PSQL_FAIL", "keeper"}],
+            # The address did not reach the server: \getenv found no value.
+            [{"STUB_PSQL_KEEPER", "keep_bytes=0 addr=0 keeper=0"}],
+            [{"STUB_PSQL_ACCOUNTS", "users=r"}],
+            [
+              {"STUB_PSQL_CHECK",
+               "tokens=0 api_keys=0 invitations=0 migration=1 unheld_staff=1 held_passkeys=0 keeper=1 held=2"}
+            ],
+            [
+              {"STUB_PSQL_CHECK",
+               "tokens=0 api_keys=0 invitations=0 migration=1 unheld_staff=0 held_passkeys=1 keeper=1 held=2"}
+            ],
+            [
+              {"STUB_PSQL_CHECK",
+               "tokens=0 api_keys=0 invitations=0 migration=1 unheld_staff=0 held_passkeys=0 keeper=0 held=2"}
+            ],
+            [
+              {"STUB_PSQL_CHECK",
+               "tokens=0 api_keys=0 invitations=0 migration=1 unheld_staff=0 held_passkeys=0 keeper=1"}
+            ],
+            [{"STUB_PSQL_CHECK", "tokens=0 api_keys=0 invitations=0 migration=1"}]
+          ] do
+        File.rm(ctx.log)
+        {out, 3} = restore(ctx, ["db", ctx.dump], drill_url(), extra)
+        assert out =~ "OLD ACCESS MAY STILL WORK", inspect(extra)
+        assert out =~ "staff accounts may not be held", inspect(extra)
+        assert out =~ "RESTORE_KEEP_ADMIN=<an admin's email>", inspect(extra)
+        refute out =~ "KILN_RESTORE_ACCESS_STATUS", inspect(extra)
+        refute out =~ @keeper, inspect(extra)
+      end
+    end
+
+    test "a users table missing is named as not a Kiln database", ctx do
+      {out, 3} =
+        restore(ctx, ["db", ctx.dump], drill_url(), [
+          {"STUB_PSQL_ACCOUNTS", String.replace(RestoreStubs.accounts(), "users=r", "users=-")}
+        ])
+
+      assert out =~ "public.users is missing: this does not look like a Kiln database"
+    end
+
+    test "account tables the hold cannot use: exit 3, and the way out is the opt-out", ctx do
+      accounts = RestoreStubs.accounts()
+
+      for {from, to, message} <- [
+            {"users.role=ok", "users.role=bad", "users.role is missing or not of the type"},
+            {"users=r", "users=v", "public.users is not a table"},
+            {"passkeys.user_id=ok", "passkeys.user_id=-", "passkeys.user_id is missing"},
+            # Created by a recorded migration, then lost.
+            {"passkeys=r passkeys.user_id=ok", "passkeys=- passkeys.user_id=-",
+             "public.passkeys is missing, but schema_migrations records"}
+          ] do
+        extra = [{"STUB_PSQL_ACCOUNTS", String.replace(accounts, from, to)}]
+        {out, 3} = restore(ctx, ["db", ctx.dump], drill_url(), extra)
+
+        assert out =~ message, to
+        assert out =~ "OLD ACCESS MAY STILL WORK", to
+        assert out =~ "end-access would refuse", to
+        assert out =~ "RESTORE_KEEP_ACCOUNTS=1 ", to
+        assert out =~ "review every account by hand", to
+        refute out =~ "RESTORE_KEEP_ADMIN=<an admin's email>", to
+        refute out =~ "KILN_RESTORE_ACCESS_STATUS", to
+      end
+    end
+
+    test "no passkeys table in a dump from before passkeys is no failure", ctx do
+      accounts =
+        RestoreStubs.accounts()
+        |> String.replace("passkeys=r passkeys.user_id=ok", "passkeys=- passkeys.user_id=-")
+        |> String.replace("passkeys_migration=1", "passkeys_migration=0")
+
+      for accounts <- [
+            accounts,
+            String.replace(accounts, "passkeys_migration=0", "passkeys_migration=-")
+          ] do
+        {out, 0} =
+          restore(ctx, ["db", ctx.dump], drill_url(), [{"STUB_PSQL_ACCOUNTS", accounts}])
+
+        assert out =~ "KILN_RESTORE_ACCESS_STATUS=ended-held-and-checked", accounts
+      end
+    end
+
+    test "a drill without a kept admin holds every staff account and checks keeper=none", ctx do
+      {out, 0} = restore(ctx, ["drill", ctx.dump], drill_url(), [{"RESTORE_KEEP_ADMIN", nil}])
+
+      assert out |> String.trim_trailing() |> String.split("\n") |> List.last() == @held
+      assert out =~ "keeper=none"
+      assert out =~ "Its staff accounts were held too"
+      refute "<keeper>" in sql_calls(ctx)
+      assert "<hold>" in sql_calls(ctx)
+      [hold] = ctx.log |> sql_log() |> Enum.filter(&(&1 =~ "kiln-restore:hold"))
+      refute hold =~ ":'keep'"
+      refute hold =~ "SELECT 1 /"
+    end
+
+    test "end-access looks the kept admin up before the prompt; no match ends nothing", ctx do
+      for {extra, message} <- [
+            {[{"STUB_PSQL_KEEPER", "keep_bytes=#{byte_size(@keeper)} addr=0 keeper=0"}],
+             "names no usable standing admin"},
+            {[{"STUB_PSQL_FAIL", "keeper"}], "could not look up the admin"},
+            {[{"STUB_PSQL_ACCOUNTS", "users=r"}], "cannot be held"}
+          ] do
+        File.rm(ctx.log)
+
+        {out, 1} =
+          restore(
+            ctx,
+            ["end-access"],
+            drill_url(),
+            extra,
+            "bash",
+            nil,
+            "END ALL ACCESS IN kiln_drill\n"
+          )
+
+        assert out =~ message, inspect(extra)
+        assert out =~ "nothing was ended", inspect(extra)
+        refute out =~ "Type END ALL ACCESS", inspect(extra)
+        refute "<end:tokens>" in sql_calls(ctx), inspect(extra)
+      end
+    end
+
+    test "end-access holds, says a rerun holds approved staff again, and prints the line", ctx do
+      {out, 0} =
+        restore(
+          ctx,
+          ["end-access"],
+          drill_url(),
+          [],
+          "bash",
+          nil,
+          "END ALL ACCESS IN kiln_drill\n"
+        )
+
+      assert out =~ "It also holds every staff account but the admin RESTORE_KEEP_ADMIN names"
+      assert out =~ "running end-access again holds every staff account again"
+      assert out |> String.trim_trailing() |> String.split("\n") |> List.last() == @held
+
+      assert Enum.drop_while(sql_calls(ctx), &(&1 != "<end:tokens>")) == [
+               "<end:tokens>",
+               "<end:api_keys>",
+               "<end:invitations>",
+               "<accounts>",
+               "<keeper>",
+               "<hold>",
+               "<inventory>",
+               "<accounts>",
+               "<check>"
+             ]
+    end
+
+    test "end-access with RESTORE_KEEP_ACCOUNTS=1: banner before the prompt, the kept line",
+         ctx do
+      {out, 0} =
+        restore(
+          ctx,
+          ["end-access"],
+          drill_url(),
+          [{"RESTORE_KEEP_ADMIN", nil}, {"RESTORE_KEEP_ACCOUNTS", "1"}],
+          "bash",
+          nil,
+          "END ALL ACCESS IN kiln_drill\n"
+        )
+
+      [before_prompt | _] = String.split(out, "Type END ALL ACCESS")
+      assert before_prompt =~ "ACCOUNTS NOT HELD"
+      assert out |> String.trim_trailing() |> String.split("\n") |> List.last() == @kept
+      refute "<hold>" in sql_calls(ctx)
+    end
+
+    test "the usage names both variables", ctx do
+      {out, 1} = restore(ctx, ["nonsense"], drill_url())
+      assert out =~ "RESTORE_KEEP_ADMIN"
+      assert out =~ "RESTORE_KEEP_ACCOUNTS=1"
+    end
+  end
+
   describe "the dump's checksum sidecar (#2877)" do
     if !(System.find_executable("sha256sum") || System.find_executable("shasum")),
       do: @describetag(skip: "needs sha256sum or shasum on PATH")
@@ -623,6 +998,8 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
       {"RESTORE_DATABASE_URL", url},
       {"RESTORE_CONFIRM", "yes"},
       {"RESTORE_REQUIRE_CHECKSUM", nil},
+      {"RESTORE_KEEP_ADMIN", @keeper},
+      {"RESTORE_KEEP_ACCOUNTS", nil},
       {"PGPASSWORD", nil},
       {"PGSSLMODE", nil},
       {"PGSSLROOTCERT", nil},
@@ -633,6 +1010,31 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
   # The load, not the `--list` the preflight runs first.
   defp load_call(ctx) do
     Enum.find(calls(ctx), fn call -> hd(call) == "pg_restore" and "--list" not in call end)
+  end
+
+  # The SQL the script sent psql on stdin, one statement list per call.
+  defp sql_log(log), do: (log <> ".sql") |> File.read!() |> String.split("\n", trim: true)
+
+  # As restore/4, with stdout and stderr apart.
+  defp restore_split(ctx, args, extra) do
+    err = Path.join(ctx.tmp, "stderr-#{System.unique_integer([:positive])}")
+
+    env =
+      Enum.reduce(extra, env(ctx, drill_url()), fn {k, v}, acc ->
+        List.keystore(acc, k, 0, {k, v})
+      end)
+
+    {out, status} =
+      System.cmd("/bin/sh", ["-c", ~s(exec "$0" "$@" 2> "$KILN_ERR"), "bash", @script | args],
+        env: [{"KILN_ERR", err} | env]
+      )
+
+    {%{stdout: out, stderr: File.read!(err)}, status}
+  end
+
+  # The name of the SQL each psql call ran, in order.
+  defp sql_calls(ctx) do
+    for ["psql", _pw | args] <- calls(ctx), do: Enum.find(args, &(&1 =~ "<"))
   end
 
   # A drill's row counts, after the access check.
@@ -652,6 +1054,8 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
         {"RESTORE_DATABASE_URL", url},
         {"RESTORE_CONFIRM", "yes"},
         {"RESTORE_REQUIRE_CHECKSUM", nil},
+        {"RESTORE_KEEP_ADMIN", @keeper},
+        {"RESTORE_KEEP_ACCOUNTS", nil},
         {"PGPASSWORD", nil},
         {"PGSSLMODE", nil},
         {"PGSSLROOTCERT", nil},
