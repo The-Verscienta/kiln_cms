@@ -151,6 +151,9 @@ else.
 - **Content editor: an editor refused a content type now lands on the access-denied page, which names the type and who can add it to their content types, instead of a passing message on the dashboard.**
   No migration, no API change.
   ([#3597](https://github.com/The-Verscienta/kiln_cms/pull/3597) · [long form](docs/changelog/unreleased.md#access-denied-content-type))
+- **System: when the plugin check didn't finish before the page stopped waiting and nothing was kept, System now says "The plugin check didn't finish in time. Reload to try again." instead of reporting that Hex or the notices feed could not be reached.**
+  The Security posture check's wording is unchanged. No migration, no API change.
+  ([#3598](https://github.com/The-Verscienta/kiln_cms/pull/3598) · [long form](docs/changelog/unreleased.md#plugin-check-timeout-line))
 
 ### Security
 

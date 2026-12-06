@@ -354,7 +354,9 @@ defmodule Kiln.Plugins.Health do
 
   # What a caller answers when the round it waited on left nothing cached:
   # every remote source as not answered, so each plugin reads unknown, never
-  # OK. Never stored: the next caller asks again.
+  # OK. Never stored: the next caller asks again. It is the only `:partial`
+  # report with `checked_at: nil` (a stored round always has a time), which
+  # is how System tells "didn't finish in time" from "couldn't reach" (#3185).
   defp unknown_report(installed, now) do
     hex = Map.new(hex_targets(installed), &{&1.package, {:error, :timeout}})
     fetched = %{hex: hex, notices: {:error, :timeout}}
