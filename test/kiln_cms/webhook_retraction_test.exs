@@ -242,6 +242,31 @@ defmodule KilnCMS.WebhookRetractionTest do
                "/editor/governance/page/#{page.id}"
     end
 
+    # A restore can bring back an admin whose access was removed after the
+    # backup: until approved, a held admin is told nothing.
+    test "not to an admin held after a restore", %{admin: admin, page: page} do
+      held =
+        Ash.Seed.seed!(KilnCMS.Accounts.User, %{
+          email: "retract-held-#{System.unique_integer([:positive])}@example.com",
+          hashed_password: KilnCMS.Accounts.RestoreHold.sentinel(DateTime.utc_now()),
+          confirmed_at: DateTime.utc_now(),
+          role: :admin
+        })
+
+      stub_status(500)
+      CMS.unpublish_page!(page, %{}, actor: admin)
+      ExUnit.CaptureLog.capture_log(fn -> drain_with_retries() end)
+
+      org = KilnCMS.Accounts.default_org_id()
+
+      lost? = fn user ->
+        user |> Notifications.recent(org, 10) |> Enum.any?(&(&1.event == :retraction_lost))
+      end
+
+      assert lost?.(admin)
+      refute lost?.(held)
+    end
+
     test "as a row on the document's governance trail, until a replay gets through", %{
       admin: admin,
       page: page,

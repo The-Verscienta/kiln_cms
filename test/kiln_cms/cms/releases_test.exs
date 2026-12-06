@@ -543,6 +543,29 @@ defmodule KilnCMS.CMS.ReleasesTest do
       assert reload_page(ok_page).state == :draft
     end
 
+    # `triggered_by` is attribution, not authority: the go-live's writes run
+    # as the system, so a restore that brings back a claimed release (its job
+    # included) whose admin is held now still ships it, attributed to them.
+    test "a release triggered by an admin held after a restore still goes live" do
+      admin = user(:admin)
+      rel = release(admin)
+      p = page()
+      {:ok, _} = add(rel, p, admin)
+
+      {:ok, claimed} = CMS.start_release(rel, %{}, actor: admin)
+
+      Ash.Seed.update!(admin, %{
+        hashed_password: KilnCMS.Accounts.RestoreHold.sentinel(DateTime.utc_now())
+      })
+
+      KilnCMS.DataCase.drain_oban()
+
+      published = reload(claimed)
+      assert published.state == :published
+      assert published.triggered_by_id == admin.id
+      assert reload_page(p).state == :published
+    end
+
     test "a scheduled release goes live on the minute cron" do
       admin = user(:admin)
       rel = release(admin)

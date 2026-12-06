@@ -82,6 +82,44 @@ defmodule KilnCMSWeb.SlugRegenLiveTest do
     assert render(lv) =~ "Done:"
   end
 
+  # The worker checks the admin again when it runs; a run it refuses must not
+  # leave the page showing "Applying renames…" for good.
+  test "a run the worker refuses leaves the running state, with nothing renamed", %{conn: conn} do
+    admin = authed_user(:admin)
+    page = CMS.create_page!(%{title: "A Regen Refused Guide"}, actor: admin)
+    CMS.update_page!(page, %{title: "Renamed Regen Refused Guide"}, actor: admin)
+
+    {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/slugs")
+
+    lv
+    |> form("#slug-regen-options", %{"kind" => "page", "include_pinned" => "true"})
+    |> render_change()
+
+    assert lv |> element(~s{button[phx-click="apply"]}) |> render_click() =~ "Applying renames"
+
+    # Demoted while the job waits.
+    Ash.Seed.update!(admin, %{role: :editor})
+    KilnCMS.DataCase.drain_oban()
+
+    html = render(lv)
+    refute html =~ "Applying renames"
+    assert html =~ "Slug regeneration was canceled before renaming anything"
+    assert CMS.get_page!(page.id, actor: authed_user(:admin)).slug == "regen-refused-guide"
+  end
+
+  # A database error reading the account is no verdict on it: the page says
+  # to try again, not that the account lost its rights.
+  test "a run the worker could not check says to try again", %{conn: conn} do
+    admin = authed_user(:admin)
+    {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/slugs")
+
+    send(lv.pid, {:slug_regen_canceled, :actor_unreadable})
+
+    html = render(lv)
+    assert html =~ "Slug regeneration could not start, and nothing was renamed. Try again."
+    refute html =~ "can no longer run it here"
+  end
+
   # #1160. `SlugRegenerationWorker.enqueue/4` takes the actor but authorizes
   # nothing, so the mount guard is the only thing in front of it — and a mount
   # guard runs once. Called directly because a refused mount leaves no socket to

@@ -9,7 +9,8 @@ defmodule KilnCMS.Webhooks.RetractionLost do
   surfaced in two places:
 
     * **a console notice** — a `:retraction_lost` in-app notification to every
-      admin of the document's site (`KilnCMS.Accounts.Scoping.users_with_tier/2`),
+      admin of the document's site (`KilnCMS.Accounts.Scoping.recipients_with_tier/2`:
+      not an account held after a database restore),
       which the bell and `/editor/inbox` show and which links to the
       document's governance trail. Not subject to a per-user preference: this
       is the one delivery the site promised would not be dropped, and muting
@@ -48,7 +49,7 @@ defmodule KilnCMS.Webhooks.RetractionLost do
 
       {:ok, subject} ->
         delivery.org_id
-        |> Scoping.users_with_tier([:admin])
+        |> Scoping.recipients_with_tier([:admin])
         |> Enum.each(&notify(&1, subject, delivery, reason))
 
       :error ->

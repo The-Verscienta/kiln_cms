@@ -499,19 +499,30 @@ defmodule KilnCMS.Accounts do
   `{:skip, reason}` when nothing is to be sent to it, or `{:error, error}`
   when it could not be read.
 
-  An account erased since (`:erased`), gone (`:no_account`) or holding no
-  address (`:no_address`) is skipped. A mail job can wait hours for a retry,
-  so the workers that send account mail ask this when they run, not only the
-  code that queued them. Preferences are not this function's business:
-  `KilnCMS.Notifications.mail_recipient/2` adds them for the mail they govern.
+  An account erased since (`:erased`), gone (`:no_account`), holding no
+  address (`:no_address`) or held after a database restore (`:held`,
+  `KilnCMS.Accounts.RestoreHold`) is skipped. A mail job can wait hours for a
+  retry, so the workers that send account mail ask this when they run, not
+  only the code that queued them. Preferences are not this function's
+  business: `KilnCMS.Notifications.mail_recipient/2` adds them for the mail
+  they govern.
+
+  A held account's mail is dropped, not deferred: a restore brings back
+  `oban_jobs` as they stood in the backup, so a queued mail to a held account
+  (a reset link, a notice) was meant for whoever the account was then. The
+  mail its approval sends (`:restore_approved`) goes after the hold is
+  lifted, so it is not skipped.
   """
   @spec mail_recipient(KilnCMS.Accounts.User.t() | String.t()) ::
           {:ok, KilnCMS.Accounts.User.t()}
-          | {:skip, :erased | :no_account | :no_address}
+          | {:skip, :erased | :no_account | :no_address | :held}
           | {:error, term()}
   def mail_recipient(%KilnCMS.Accounts.User{anonymized_at: %DateTime{}}), do: {:skip, :erased}
   def mail_recipient(%KilnCMS.Accounts.User{email: nil}), do: {:skip, :no_address}
-  def mail_recipient(%KilnCMS.Accounts.User{} = user), do: {:ok, user}
+
+  def mail_recipient(%KilnCMS.Accounts.User{} = user) do
+    if KilnCMS.Accounts.RestoreHold.held?(user), do: {:skip, :held}, else: {:ok, user}
+  end
 
   def mail_recipient(user_id) when is_binary(user_id) do
     # authorize?: false — an `Accounts.User` read (self-only policy) of the one

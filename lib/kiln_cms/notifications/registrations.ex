@@ -37,7 +37,8 @@ defmodule KilnCMS.Notifications.Registrations do
   `recipient?/2`: an account whose tier on the site is admin **without** a
   temporary platform grant — a standing platform admin, or a member whose
   active membership there is admin — and that has not been erased. The roster
-  is `KilnCMS.Accounts.Scoping.users_with_tier/2`, narrowed by this. A
+  is `KilnCMS.Accounts.Scoping.recipients_with_tier/2`, which leaves out an
+  account held after a database restore, narrowed by this. A
   temporary platform admin is left out: it may not decide registrations
   (`StandingAdminOnly`), and a notice it cannot act on is noise.
 
@@ -120,7 +121,7 @@ defmodule KilnCMS.Notifications.Registrations do
   @spec recipients(Accounts.Organization.t() | Ash.UUID.t() | nil) :: [Accounts.User.t()]
   def recipients(org) do
     org
-    |> Scoping.users_with_tier([:admin])
+    |> Scoping.recipients_with_tier([:admin])
     |> Enum.filter(&recipient?(&1, org))
   end
 

@@ -70,9 +70,42 @@ defmodule KilnCMS.Push.Worker do
            not_found_error?: false
          ) do
       {:ok, nil} -> :ok
-      {:ok, subscription} -> deliver(subscription, payload)
+      {:ok, subscription} -> deliver_to_owner(subscription, payload)
       # A read failure is infrastructure, not a dead device — let Oban retry.
       {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # The subscription's owner is asked about when the push goes, not only when
+  # it was queued: a restore brings back `oban_jobs` as they stood in the
+  # backup, so a queued push can name an account held since
+  # (`KilnCMS.Accounts.RestoreHold`), and one can wait out a retry while its
+  # owner is erased. Either is sent nothing and the row is left alone (an
+  # approval lets the device back in). The log names the job's subscription
+  # and the reason, never the device or the account.
+  defp deliver_to_owner(subscription, payload) do
+    case owner(subscription.user_id) do
+      :ok ->
+        deliver(subscription, payload)
+
+      {:skip, reason} ->
+        Logger.info("Push to subscription #{subscription.id} not sent: #{reason}")
+        :ok
+
+      {:error, error} ->
+        {:error, error}
+    end
+  end
+
+  defp owner(user_id) do
+    # authorize?: false — an `Accounts.User` read (self-only policy) of the one
+    # account the subscription belongs to, only to decide whether the push
+    # still goes; nothing of the row leaves this function.
+    case Accounts.get_user(user_id, authorize?: false, not_found_error?: false) do
+      {:ok, nil} -> {:skip, :no_account}
+      {:ok, %{anonymized_at: %DateTime{}}} -> {:skip, :erased}
+      {:ok, user} -> if Accounts.RestoreHold.held?(user), do: {:skip, :held}, else: :ok
+      {:error, error} -> {:error, error}
     end
   end
 
