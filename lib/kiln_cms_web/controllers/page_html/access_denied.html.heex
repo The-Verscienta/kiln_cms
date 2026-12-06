@@ -14,10 +14,10 @@
       {gettext("Access denied")}
     </p>
     <h1 id="access-denied-heading" class="mt-3 text-2xl font-semibold tracking-tight text-balance">
-      {denied_heading(@needs)}
+      {denied_heading(@needs, @content_type, @site_name)}
     </h1>
     <p class="mt-3 text-base leading-7 text-base-content/70">
-      {denied_intro(@needs)}
+      {denied_intro(@needs, @content_type)}
     </p>
 
     <div
@@ -56,18 +56,19 @@
     </p>
 
     <p id="access-denied-ask" class="mt-6 text-sm leading-6 text-base-content/70">
-      <%= if @needs == :platform do %>
-        {gettext("To get access, ask the person who administers this installation.")}
-      <% else %>
-        <%= if @viewer_role == :none do %>
+      <%= cond do %>
+        <% @needs == :platform -> %>
+          {gettext("To get access, ask the person who administers this installation.")}
+        <% @needs == :type -> %>
+          {type_grant_ask(@content_type)}
+        <% @viewer_role == :none -> %>
           {gettext("To get access, ask an admin of %{site} to give your account a role.",
             site: @site_name
           )}
-        <% else %>
+        <% true -> %>
           {gettext("To get access, ask an admin of %{site} to change your role.",
             site: @site_name
           )}
-        <% end %>
       <% end %>
     </p>
 

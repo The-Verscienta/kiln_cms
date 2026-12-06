@@ -10081,6 +10081,11 @@ msgstr ""
 msgid "Editors submit their work for review, and an admin publishes it."
 msgstr ""
 
+#: lib/kiln_cms_web/controllers/page_html.ex
+#, elixir-autogen, elixir-format
+msgid "Editors write only the content types they have been given, and %{type} isn't one of yours."
+msgstr ""
+
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
 msgid "Edits keep the previous file for already-published content."
@@ -27907,6 +27912,16 @@ msgstr ""
 msgid "To get access, ask an admin of %{site} to give your account a role."
 msgstr ""
 
+#: lib/kiln_cms_web/controllers/page_html.ex
+#, elixir-autogen, elixir-format
+msgid "To get access, ask the person who administers this installation to add %{type} to the content types you may edit, under Team."
+msgstr ""
+
+#: lib/kiln_cms_web/controllers/page_html.ex
+#, elixir-autogen, elixir-format
+msgid "To get access, ask the person who administers this installation to add Custom content types (all of them), which covers %{type}, to the content types you may edit, under Team."
+msgstr ""
+
 #: lib/kiln_cms_web/controllers/page_html/access_denied.html.heex
 #, elixir-autogen, elixir-format
 msgid "To get access, ask the person who administers this installation."
@@ -30162,9 +30177,9 @@ msgstr ""
 msgid "You can't change “%{title}”."
 msgstr ""
 
-#: lib/kiln_cms_web/live/content_editor_live.ex
+#: lib/kiln_cms_web/controllers/page_html.ex
 #, elixir-autogen, elixir-format
-msgid "You can't create %{type} content."
+msgid "You can't create %{type} content on %{site}"
 msgstr ""
 
 #: lib/kiln_cms_web/live/content_editor_live.ex

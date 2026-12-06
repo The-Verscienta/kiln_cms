@@ -226,6 +226,13 @@ carries the reasoning.
   - **Task mail:** **Your settings → Email notifications** lists the workflow and comment emails you can turn off, but task mail has no setting. The section now says *Task assignments and the daily task digest are always sent.*
   - No migration, no API change; rolling the pin back is safe.
 
+<a id="access-denied-content-type"></a>
+
+- **A refused content type gets the access-denied page (#2371).** An editor who opened **New** for a content type they haven't been given, or whose create was refused because they lost it meanwhile, got a few seconds of *You can't create (type) content.* on the dashboard. They now land on `/access-denied` (403), which says *You can't create (type) content on (site)*, explains that editors write only the types they have been given, and asks the person who administers this installation to add it under **Team** (for a custom type, the **Custom content types (all of them)** choice). Someone below editor gets the existing *This page needs editor access* page.
+  - The page reads the type from the link but checks it against the viewer's own access: an editor who can create that type, an admin, or a platform admin sees the generic copy, and only a type that exists on the site is named.
+  - Tests now mount every platform-admin-only console page as a site admin who isn't a platform admin and check each sends them to the access-denied page (#2373).
+  - See [When someone is turned away from a console page](../account-administration.md#when-someone-is-turned-away-from-a-console-page). No migration, no API change; rolling the pin back is safe.
+
 <a id="plugin-check-timeout-line"></a>
 
 - **System tells a plugin check that ran out of time from one that couldn't reach its sources (#3185).** System waits up to 90 seconds for this server's shared plugin check. When that check had stored nothing by then, the page showed every remote plugin as **Unknown** under *Hex or the notices feed could not be reached; these results are unknown, not OK.*, the same line as a failed request, though nothing failed yet and nothing was kept. It now says *The plugin check didn't finish in time. Reload to try again.* A failed or partial check keeps the old line. The plugin-health check on Security posture is unchanged.

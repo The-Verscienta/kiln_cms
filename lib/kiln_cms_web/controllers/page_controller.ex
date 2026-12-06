@@ -53,9 +53,24 @@ defmodule KilnCMSWeb.PageController do
   # from the session here, not taken from the URL, so the page cannot be made to
   # say something false about someone by a crafted link. No `from`/return path is
   # accepted at all, which leaves nothing to reflect or to redirect to.
+  #
+  # `needs=type&type=…` (#2371) is an editor refused a content type by its
+  # per-type grant. The type is resolved against this site's content types and
+  # only the resolved type's label is rendered; an unknown or missing type is
+  # generic copy, like an unknown `needs`.
   def access_denied(conn, params) do
     current_org = KilnCMSWeb.Tenant.current_org(conn)
     user = conn.assigns[:current_user]
+    viewer_role = viewer_role(user, current_org)
+
+    {needs, content_type} =
+      denied_needs(
+        KilnCMSWeb.AccessDenied.parse(params["needs"]),
+        params["type"],
+        viewer_role,
+        user,
+        current_org
+      )
 
     conn
     |> put_status(:forbidden)
@@ -65,12 +80,34 @@ defmodule KilnCMSWeb.PageController do
       current_scope: nil,
       current_user: user,
       current_org: current_org,
-      needs: KilnCMSWeb.AccessDenied.parse(params["needs"]),
-      viewer_role: viewer_role(user, current_org),
+      needs: needs,
+      content_type: content_type,
+      viewer_role: viewer_role,
       site_name: KilnCMS.Branding.for_org(current_org).site_name,
       page_title: gettext("Access denied")
     )
   end
+
+  # The type variant is about an editor's grant, so it is only told to an
+  # editor who really lacks it: a crafted link must not tell an editor who
+  # holds the grant (or is unrestricted) that they don't. Anyone below editor
+  # lacks the role before any grant, which is what the editor variant says; an
+  # admin may author every type, so a link naming one is stale and gets
+  # generic copy.
+  defp denied_needs(:type, type, :editor, user, org) when is_binary(type) do
+    with %{} = content_type <- KilnCMS.CMS.ContentTypes.get(type, org),
+         false <- KilnCMSWeb.ContentEditor.NewDraft.may_author?(user, org.id, content_type) do
+      {:type, content_type}
+    else
+      _known_and_allowed_or_unknown -> {nil, nil}
+    end
+  end
+
+  defp denied_needs(:type, _type, role, _user, _org) when role in [nil, :none, :viewer],
+    do: {:editor, nil}
+
+  defp denied_needs(:type, _type, _role, _user, _org), do: {nil, nil}
+  defp denied_needs(needs, _type, _role, _user, _org), do: {needs, nil}
 
   # `nil` for a signed-out visitor; otherwise the strongest role the viewer holds
   # on THIS site (`:platform` for a platform admin, who can open everything).
