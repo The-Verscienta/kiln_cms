@@ -51,8 +51,8 @@ data or capability:
 > value stops browser session cookies from decrypting, but the sign-in
 > tokens and API keys stored in the database are signed or hashed
 > independently of it and are not ended, so it is no way to secure a
-> restored database: `restore.sh db` ends the stored access itself ([what a restore ends](#what-a-database-restore-ends-and-what-it-does-not)),
-> and the restored accounts still need a review before you reopen. Replacing
+> restored database: `restore.sh db` ends the stored access and holds the staff accounts itself ([what a restore ends](#what-a-database-restore-ends-and-what-it-does-not)),
+> and the held accounts need approving before you reopen. Replacing
 > it deliberately is its own procedure, with its own losses — the
 > `SECRET_KEY_BASE` section of [`secrets-rotation.md`](secrets-rotation.md).
 
@@ -7194,7 +7194,7 @@ application's own database, in order:
    the line below names the backup, and the boot fails as it always has:
 
    ```text
-   Migrations FAILED. The database as it was before them is backup 20261128-091500: BACKUP_DIR/db/kiln-db-20261128-091500.dump, kept by BACKUP_DIR/db/kiln-20261128-091500.keep. Restore it with scripts/restore.sh db (docs/backups.md, "Restore runbook"); delete the .keep to release it once neither a restore nor a backup hold needs it (the Backups page shows the holds).
+   Migrations FAILED. The database as it was before them is backup 20261128-091500: BACKUP_DIR/db/kiln-db-20261128-091500.dump, kept by BACKUP_DIR/db/kiln-20261128-091500.keep. Restore it with RESTORE_KEEP_ADMIN=<an admin's email> scripts/restore.sh db, or RESTORE_KEEP_ACCOUNTS=1 for a routine rollback (docs/backups.md, "Restore runbook"); delete the .keep to release it once neither a restore nor a backup hold needs it (the Backups page shows the holds).
    ```
 
 The lines go to the deploy log (standard output). The backup reaches
@@ -7611,12 +7611,19 @@ prints first: until you do, a prune can delete the backup.
 
    ```bash
    RESTORE_DATABASE_URL="postgres://kiln@db/kiln_prod_restored" \
+   RESTORE_KEEP_ACCOUNTS=1 \
      ./scripts/restore.sh db /var/backups/kiln/db/kiln-db-20261128-091500.dump
    ```
 
    Like every database restore, it ends the sessions, sign-in links, API
    keys and invitations stored in the target, so everyone signs in again
-   afterwards. The restore runbook below covers the checksum check, what
+   afterwards. `RESTORE_KEEP_ACCOUNTS=1` leaves the accounts as they were:
+   this is a routine rollback, and a previous image older than the hold
+   must not serve a database whose accounts are held
+   ([Restore without holding accounts](#restore-without-holding-accounts)).
+   If the previous image already has the hold, or you have reason to
+   distrust the accounts, use `RESTORE_KEEP_ADMIN=<an admin's email>`
+   instead. The restore runbook below covers the checksum check, what
    `restore.sh` asks before it overwrites, its exit codes and the account
    review. Before you start the previous image, read
    [Rolling back after a database restore](releasing.md#rolling-back-after-a-database-restore).
@@ -8058,13 +8065,34 @@ backups are. Work from the copy you kept outside Kiln
    Then:
    ```bash
    RESTORE_DATABASE_URL=postgres://…/kiln_prod \
+   RESTORE_KEEP_ADMIN=you@example.com \
      ./scripts/restore.sh db kiln-db-<stamp>.dump
    ```
+   `RESTORE_KEEP_ADMIN` is the email of one platform admin in the backup
+   whose account you trust: it stays usable, and every other staff account
+   is held until that admin approves it
+   ([who is held](#what-a-database-restore-ends-and-what-it-does-not)). The
+   account's own role must be admin: a temporary admin grant, or admin of a
+   site only, does not count. `db` refuses to start without it, unless you
+   set `RESTORE_KEEP_ACCOUNTS=1` instead, which holds nobody and is only for
+   a routine restore ([below](#restore-without-holding-accounts)).
+   `RESTORE_KEEP_ADMIN` needs `psql` 15 or later on the host.
+
    Expect `==> Verifying checksum from kiln-db-<stamp>.sha256` and
    `kiln-db-<stamp>.dump: OK` first (#2877), then the prompt to type the
-   database name, then a banner saying not to serve the database yet, then
+   database name (it says that every staff account but the one you named
+   will be held), then a banner saying not to serve the database yet, then
    `==> pg_restore kiln-db-<stamp>.dump → kiln_prod`, then the lines that end
-   and check the stored access. The checksum check runs before the prompt and
+   the stored access, `==> Holding staff accounts (every one but the kept
+   admin)`, and the check, which ends with a count:
+
+   ```text
+   ==> Checking that none is left
+       checked: tokens=0 api_keys=0 invitations=0 migration=1 unheld_staff=0 held_passkeys=0 keeper=1
+       held: 4 accounts
+   ```
+
+   The checksum check runs before the prompt and
    before anything touches the database, so a damaged dump stops there with
    "nothing was restored". The dump must keep its `kiln-db-<stamp>.dump`
    name, and a symlink to it must too: the sidecar is looked for next to the
@@ -8076,7 +8104,9 @@ backups are. Work from the copy you kept outside Kiln
    since an older one may refuse a newer dump's format.
 
    **Carry on only when the script exits 0 and its last line is exactly
-   `KILN_RESTORE_ACCESS_STATUS=ended-and-checked`.** Any other result means
+   `KILN_RESTORE_ACCESS_STATUS=ended-held-and-checked`** (or, with
+   `RESTORE_KEEP_ACCOUNTS=1`, `KILN_RESTORE_ACCESS_STATUS=ended-and-checked-accounts-kept`).
+   Any other result means
    the database must not be served yet:
    [Exit codes and the status line](#exit-codes-and-the-status-line) says
    what each one means and what to do. What else can go wrong is under
@@ -8096,7 +8126,10 @@ backups are. Work from the copy you kept outside Kiln
 5. **Recreate the app in Coolify** from the env snapshot — **the same
    `SECRET_KEY_BASE`** (see above), `DATABASE_URL`, storage/OIDC/SMTP vars —
    and deploy. Boot runs `bin/migrate`, which also catches the dump up to a
-   newer image's schema.
+   newer image's schema. Deploy the release whose `restore.sh` you used, or
+   a later one: a release older than the hold (v1.14.1 or earlier) would let
+   held accounts back in by sign-in link and single sign-on
+   ([Rolling back after a database restore](releasing.md#rolling-back-after-a-database-restore)).
    The restored database holds the in-app backup schedules as they were when
    the dump was taken, and each enabled one fires its latest window within a
    minute of the app starting
@@ -8105,8 +8138,9 @@ backups are. Work from the copy you kept outside Kiln
    is unwanted.
 6. **Verify** (the same checks the drill runs, plus app-level), with the
    site still closed to the public:
-   - [review the restored accounts](#review-the-restored-accounts-before-reopening)
-     before anyone else can sign in
+   - sign in as the admin you kept, and
+     [approve the held accounts](#approve-the-held-accounts-before-reopening)
+     you trust before anyone else can sign in
    - sign in; content list renders; a published page serves publicly
    - media renders (an image URL resolves)
    - `/editor/mail` still shows the DKIM key (proves `SECRET_KEY_BASE` matched)
@@ -8154,33 +8188,71 @@ URL's ([#3329](https://github.com/The-Verscienta/kiln_cms/issues/3329)).
 
 After the load, whatever it returned, `restore.sh db` (and `drill`) ends the
 stored access in the target, one table at a time, each in its own
-transaction:
+transaction, and then, unless `RESTORE_KEEP_ACCOUNTS=1`, holds the staff
+accounts in a transaction of its own:
 
 | Table | What changes | What stays |
 |---|---|---|
 | `tokens` | Every row whose purpose is not already `revocation` is marked `revocation`: browser sessions, API bearer tokens, remember-me cookies, password-reset, magic-link, confirmation and unlock links, the short-lived sign-in token, held two-factor sign-ins, and any purpose a plugin uses | Every row. Earlier revocations and the records of spent two-factor sign-ins are unchanged |
 | `api_keys` | Every key not yet revoked is revoked, at the time of the restore (UTC) | Every row, its hash, scope, expiry and rotation history; earlier revocations keep their time |
 | `invitations` | Every invitation still open, or expired less than an hour ago, gets an expiry a day in the past | Every row. Inviting the same address again sends a new link |
+| `users` | Each staff account except the admin `RESTORE_KEEP_ADMIN` names is **held**: its password hash is replaced with `!kiln-restore-held:<UTC time>`, which no password matches | Every row. Role, temporary grants, audiences, authenticator app, recovery codes and every other column. An account already held in the backup keeps its hold and its time |
+| `passkeys` | Every passkey of a held account is deleted | Every other account's passkeys |
 
-Nothing is deleted. Only `public.tokens`, `public.api_keys` and
-`public.invitations` are touched; a table of the same name in another schema
-is not Kiln's and is left alone. A dump from before API keys or invitations
-existed has no such table, and the script reports it as absent. If
-`public.tokens` is missing, the target is not a Kiln database: the other
-two are still ended, and the run fails.
+The three access tables lose no row; the held accounts' passkeys are the
+only rows deleted. Only these tables in the `public` schema are touched; a
+table of the same name in another schema is not Kiln's and is left alone. A
+dump from before API keys, invitations or passkeys existed has no such
+table, and the script reports it as absent. If `public.tokens` is missing,
+the target is not a Kiln database: the other two are still ended, and the
+run fails. No table, column or extension is created.
+
+**Who is held.** An account is staff, and so held, when any of these is
+true of it in the restored database:
+
+- its own role is admin or editor;
+- it has a temporary admin or editor grant that has not expired;
+- it has an active site membership whose role, or unexpired temporary
+  grant, is admin or editor;
+- it has an active site membership with a read audience other than
+  `public` that no membership tier in any site's billing claims. Audiences a
+  tier claims are what paying subscribers get, and holding every subscriber
+  after each restore would lock out the readers;
+- it has no membership but has audiences on the account itself (the legacy
+  column, which the app moves onto a membership after each deploy), under
+  the same rule.
+
+Erased accounts are not held. A membership that isn't active (a
+registration awaiting approval, or a rejected one) doesn't count, since it
+grants nothing. Editable types, field grants and
+custom roles don't count either: they only narrow what an editor tier
+allows. A dump from an older release that lacks some of these columns is
+held by the ones it has.
+
+The one account `RESTORE_KEEP_ADMIN` names is not held. It must be exactly
+one account with that email (compared without regard to case) whose own
+role is admin, that is not erased, and that was not already held in the
+backup.
+
+A held account can't sign in by any route until a platform admin approves
+it; its roles and memberships stay as they were, so `/setup` stays closed.
+What that means in the console is in
+[Approve accounts held after a restore](account-administration.md#approve-accounts-held-after-a-restore).
 
 A separate check then connects again and confirms that every table Kiln
-needs is there, that its first authentication migration is recorded, and
-that nothing in the three tables is still live. It prints only counts, never
-a row.
+needs is there, that its first authentication migration is recorded, that
+nothing in the three access tables is still live, that no staff account but
+the kept admin is unheld, that no held account has a passkey left, and that
+the kept admin is still exactly one usable admin. It prints only counts,
+never a row: not even the kept admin's email.
 
-**It does not change the accounts.** Passwords, passkeys, authenticator
-apps, recovery codes, single sign-on links, roles, memberships and grants
-come back from the backup as they were. Anyone who could sign in at the
-moment of the backup can sign in again afterwards, so
-[review them](#review-the-restored-accounts-before-reopening) before the
-site is reopened. Plugin and overlay tables are not touched either: review
-any credentials they store.
+**What it still doesn't change.** Authenticator apps, recovery codes, single
+sign-on links, roles, memberships and grants come back from the backup as
+they were, for held accounts too. Accounts that aren't staff, such as
+subscribers whose audiences come from a membership tier, keep their
+passwords and passkeys. Plugin and overlay tables are not touched
+either: review any credentials they store
+([Approve the held accounts before reopening](#approve-the-held-accounts-before-reopening)).
 
 Every connection the script makes uses `--no-password`: a password that the
 URL, `PGPASSWORD` or `~/.pgpass` doesn't supply is an error before anything
@@ -8192,20 +8264,38 @@ transaction pooler or a replica.
 
 ### Exit codes and the status line
 
-Success is **exit 0 and, as the last line on stdout, exactly**
-`KILN_RESTORE_ACCESS_STATUS=ended-and-checked`. The line is printed only
-after the check has passed, and never in a warning or a prompt, so automation
-can require both. A log that lacks the line is a run that did not succeed,
-whatever else it says.
+Success is **exit 0 and, as the last line on stdout, exactly one of these**:
+
+| Status line | Meaning |
+|---|---|
+| `KILN_RESTORE_ACCESS_STATUS=ended-held-and-checked` | Old access ended, every staff account but the kept admin held, and both checked |
+| `KILN_RESTORE_ACCESS_STATUS=ended-and-checked-accounts-kept` | Old access ended and checked, with `RESTORE_KEEP_ACCOUNTS=1`: no account was held |
+
+The line is printed only after the check has passed, and never in a warning
+or a prompt, so automation can require both. A log that lacks the line is a
+run that did not succeed, whatever else it says.
+
+The earlier value, `ended-and-checked`, is retired and never printed, so
+automation that compares the whole line fails until it is updated rather
+than passing a restore it no longer describes. Compare the exact line, not
+a prefix: `ended-and-checked-accounts-kept` starts with the old value, and a
+prefix match would take a restore that held nobody for one that did. If
+your automation runs restores that should hold accounts, accept only
+`ended-held-and-checked`.
 
 | Exit | Meaning | What to do |
 |---|---|---|
-| 0 | Restored; old access ended and checked | Carry on with the runbook |
-| 1 | Refused, or interrupted by a signal, before anything changed: nothing was restored or ended (a bad dump or sidecar, a URL the script can't read, a connection that failed or reached another database, a confirmation that didn't match, Ctrl-C at the prompt) | Fix what the message says and run it again |
+| 0 | Restored; old access ended and checked, and the staff accounts held unless `RESTORE_KEEP_ACCOUNTS=1` | Carry on with the runbook |
+| 1 | Refused, or interrupted by a signal, before anything changed: nothing was restored or ended (a bad dump or sidecar, a URL the script can't read, `RESTORE_KEEP_ADMIN` missing or malformed, a `psql` older than 15, a connection that failed or reached another database, a confirmation that didn't match, Ctrl-C at the prompt) | Fix what the message says and run it again |
 | 2 | Old access ended and checked, but `pg_restore` reported errors (for `drill`, or a sanity check failed): data may be missing | Don't serve it. Restore again into a new, empty database; to see the errors, see below |
-| 3 | **Old access may still work**: the cleanup or its check failed or did not run | Don't serve it. Keep every Kiln server stopped, make sure no `pg_restore` is still running, then run `end-access` |
+| 3 | **Old access may still work, or accounts may not be held**: the cleanup, the hold, or their check failed or did not run | Don't serve it. Keep every Kiln server stopped, make sure no `pg_restore` is still running, then run `end-access` with `RESTORE_KEEP_ADMIN`. If the message says the account tables are not in a shape the script can hold, `end-access` would refuse the same way: run it with `RESTORE_KEEP_ACCOUNTS=1` and review every account by hand |
 | 4 | Old access ended and checked, but the status line could not be written (stdout was closed or its reader went away) | Run `end-access` to confirm, or run the restore again with its output kept |
-| 128+N | Interrupted by signal N (130 for Ctrl-C, 143 for `kill`, 129 for a hangup) after the load (for `end-access`, the cleanup) had started, and the cleanup and its check still ran and passed. For `db` and `drill` the restore is incomplete | Don't serve it: restore again into a new database. After `end-access`, the access is ended |
+| 5 | Old access ended and checked, but `RESTORE_KEEP_ADMIN` names no usable admin in the restored database, so **no account was held**: the backup's passwords and passkeys still work. The message says why: no account has that address, the account is not an admin by its own role (or is erased, or was already held in the backup), or more than one account matches | Don't serve it. Run `end-access` with `RESTORE_KEEP_ADMIN` naming an admin who is in this database, or restore again. Nothing was held, so a typo never locks out the admin you meant |
+| 128+N | Interrupted by signal N (130 for Ctrl-C, 143 for `kill`, 129 for a hangup) after the load (for `end-access`, the cleanup) had started, and the cleanup, the hold and the check still ran and passed. For `db` and `drill` the restore is incomplete | Don't serve it: restore again into a new database. After `end-access`, the access is ended, and the accounts held unless `RESTORE_KEEP_ACCOUNTS=1` |
+
+When more than one applies, the exit is the first of 3, 5, 128+N and 2: a
+run that may have left access working always says so, and one that held
+nobody says so before it reports a signal or a load error.
 
 After `kill -9`, or a lost host, there is no final message at all: the
 banner the script printed before the load is the last word. Treat the
@@ -8226,19 +8316,27 @@ under `tmux` or `nohup`.
 ### End the access in a database restored another way
 
 `restore.sh end-access` ends and checks the stored access in
-`RESTORE_DATABASE_URL` without restoring anything: the same cleanup and the
-same check as `db`. Use it for:
+`RESTORE_DATABASE_URL` and holds its staff accounts, without restoring
+anything: the same cleanup, hold and check as `db`, with the same
+`RESTORE_KEEP_ADMIN` (or `RESTORE_KEEP_ACCOUNTS=1`). Use it for:
 
 - a database restored another way: a provider or volume snapshot, a
   point-in-time recovery, a plain `pg_restore`, or an older copy of
   `restore.sh`. Give the copy an endpoint no Kiln server uses, run
   `end-access`, then switch;
-- a `restore.sh db` that exited 3, or was killed;
+- a `restore.sh db` that exited 3 or 5, or was killed;
 - rows of the three tables copied into a live database by hand.
 
 ```bash
-RESTORE_DATABASE_URL=postgres://…/kiln_prod ./scripts/restore.sh end-access
+RESTORE_DATABASE_URL=postgres://…/kiln_prod \
+RESTORE_KEEP_ADMIN=you@example.com \
+  ./scripts/restore.sh end-access
 ```
+
+It looks the kept admin up before it asks for anything. If
+`RESTORE_KEEP_ADMIN` names no usable admin in that database, or the
+account tables are in a shape it can't hold, it stops with exit 1 and
+"nothing was ended".
 
 It ends **all** current access in that database, including any issued since
 it was restored, so run it with every Kiln server stopped. It asks you to
@@ -8246,34 +8344,103 @@ type `END ALL ACCESS IN <database>`, with the database name the server
 reports; `RESTORE_CONFIRM=yes` is not accepted, and for a script you can pipe
 the phrase in on stdin. It refuses while a `pg_restore` is connected to the
 database, but it can't see every one, so check your own processes too. With
-nothing live it changes nothing and still checks. Its status line means
-the access ended, not that the data is complete. It is never run
-automatically, at boot or during an upgrade.
+nothing live and every staff account already held, it changes nothing and
+still checks. Its status line means the access ended and the accounts were
+held, not that the data is complete. It is never run automatically, at
+boot or during an upgrade.
 
-### Review the restored accounts before reopening
+**Running it again holds every staff account again**, including the ones
+you approved since the restore: each approval set a new password, which is
+no longer the hold, so the account is staff and unheld once more. Approve
+them again afterwards. Accounts still held keep their original hold time.
 
-Admins sign in again with the password or passkey, and the authenticator
-app, from the backup. That proves they held that access when the backup was
-taken, not that they should still have it. With the site still closed:
+### Approve the held accounts before reopening
 
-1. **Make sure a trusted admin exists before the app starts.** `/setup`
-   opens whenever no user has the `admin` role. If no trustworthy admin is
-   in the restored database, don't start or expose the site.
-2. **Every admin and editor:** password and passkeys (including ones removed
-   since the backup), authenticator app, recovery codes, role, memberships,
-   custom roles, audiences and temporary grants.
-3. **People removed, suspended or erased since the backup:** make sure they
-   can't sign in with a password, passkey, reset email or single sign-on, and
+<a id="review-the-restored-accounts-before-reopening"></a>
+
+After `restore.sh db` (or `end-access`) exits 0 with
+`KILN_RESTORE_ACCESS_STATUS=ended-held-and-checked`, only the admin you
+named in `RESTORE_KEEP_ADMIN` can sign in among the staff, with the
+password or passkey and authenticator app the backup had. Everyone else
+with an admin or editor role, or a read audience no membership tier
+claims, is held. With the site
+still closed:
+
+1. **Start the app on this release or a later one**, never an older one
+   ([why](releasing.md#rolling-back-after-a-database-restore)), and sign in
+   as the kept admin.
+2. **Open Accounts** (`/editor/accounts`). A notice counts the held
+   accounts; **Review them**, or **Status** → **Held after a restore**,
+   lists them.
+3. **For each held account, decide whether it should have its access
+   back.** Check its role, sites, temporary roles and audiences against
+   what you know changed since the backup. Demote it, remove it from a
+   site, or delete it first if it should have less; the hold stays on
+   through all of these.
+4. **Approve the ones you trust** with **Approve and email a password
+   link**. The person gets a link to set a new password; their
+   authenticator app still works, and they add their passkeys again. The
+   steps, and what to do when the email doesn't go out, are in
+   [Approve accounts held after a restore](account-administration.md#approve-accounts-held-after-a-restore).
+   Leave held anyone removed, suspended or erased since the backup, and
    repeat any erasure from its own records.
-4. **Single sign-on:** providers, client secrets, verified domains and
-   identity links.
-5. **API keys and invitations:** all of them are now revoked or expired.
+5. **Single sign-on:** providers, client secrets, verified domains and
+   identity links. A held account's identity links are kept, and work again
+   once it is approved.
+6. **API keys and invitations:** all of them are now revoked or expired.
    Issue new keys only after checking their owner and scope, and resend only
    the invitations still wanted.
-6. **Plugins and overlays:** their own users, tokens, keys and jobs.
+7. **Plugins and overlays:** their own users, tokens, keys and jobs. The
+   hold covers Kiln's own sign-in only.
 
 Then start every node on the release you mean to serve, check that a new
 session, API key and invitation work, take a new backup, and reopen.
+
+The kept admin's own account came back from the backup too: if it may have
+been compromised since, change its password and review its passkeys and
+authenticator app first.
+
+### Restore without holding accounts
+
+`RESTORE_KEEP_ACCOUNTS=1` in place of `RESTORE_KEEP_ADMIN` restores, ends
+the stored access and checks it, but holds no account:
+
+```bash
+RESTORE_DATABASE_URL=postgres://…/kiln_prod_restored \
+RESTORE_KEEP_ACCOUNTS=1 \
+  ./scripts/restore.sh db kiln-db-<stamp>.dump
+```
+
+Use it only for a **routine** restore: no break-in, and no access taken
+away since the backup was made. Rolling back a failed upgrade is the usual
+case, and the one that needs it, because a database with holds must not be
+served by a release older than the hold
+([Rolling back after a database restore](releasing.md#rolling-back-after-a-database-restore)).
+
+The script prints this banner on both stdout and stderr before the
+confirmation prompt (in `drill`, before the load) and again at the end:
+
+```text
+################################################################
+# ACCOUNTS NOT HELD (RESTORE_KEEP_ACCOUNTS=1): passwords, passkeys,
+# roles and memberships from the backup work as they did. Use this
+# only for a routine restore: no break-in and no access removed
+# since the backup.
+################################################################
+```
+
+Success is `KILN_RESTORE_ACCESS_STATUS=ended-and-checked-accounts-kept`.
+Everyone who could sign in when the backup was taken can sign in again, so
+review the accounts by hand before reopening: every admin and editor's
+password and passkeys (including ones removed since the backup), their
+authenticator app, recovery codes, role, memberships, custom roles,
+audiences and temporary grants, and anyone removed, suspended or erased
+since the backup. `/setup` opens whenever no user has the `admin` role, so
+if no trustworthy admin is in the restored database, don't start or expose
+the site.
+
+`RESTORE_KEEP_ACCOUNTS` accepts only `1`, and not together with
+`RESTORE_KEEP_ADMIN`. It works the same way for `drill` and `end-access`.
 
 ### What can go wrong when restoring a dump
 
@@ -8299,7 +8466,20 @@ line, name exactly the dump and nothing else, and match its bytes
 | `RESTORE_DATABASE_URL names '…' but the server connected to another database — nothing was restored or ended` | The URL's database and the one the server reports differ, for example through a query parameter or a pooler. Use a direct URL that names the database once. |
 | `cannot tell which database RESTORE_DATABASE_URL names` | A `key=value` string without one plain `dbname=`, or a URL without a database. |
 | `pg_restore reported errors (exit N)` (exit 2) | The access was ended and checked, but data may be missing. See [Exit codes](#exit-codes-and-the-status-line). |
-| `OLD ACCESS MAY STILL WORK. DO NOT SERVE THIS DATABASE.` (exit 3) | The cleanup or the check failed: a table locked for over a minute, a trigger or a row-level security policy that refused the update, a lost connection. The message above it names the table. Fix it, then run `end-access`. |
+| `OLD ACCESS MAY STILL WORK. DO NOT SERVE THIS DATABASE.` (exit 3) | The cleanup, the hold or the check failed: a table locked for over a minute, a trigger or a row-level security policy that refused the update, a lost connection. The message above it names the table. Fix it, then run `end-access`. |
+| `RESTORE_KEEP_ADMIN is required: the email of an admin in the restored database, … — nothing was restored or ended` | `db` and `end-access` need one of `RESTORE_KEEP_ADMIN` or `RESTORE_KEEP_ACCOUNTS=1`. Name an admin you trust who is in the backup (step 3 of the runbook above). |
+| `RESTORE_KEEP_ADMIN is not an address this script accepts: … — nothing was restored or ended` | The value must be printable ASCII, at most 254 bytes, with exactly one `@` and no space, quote or backslash. The script never prints the address it was given. |
+| `RESTORE_KEEP_ADMIN and RESTORE_KEEP_ACCOUNTS=1 contradict each other: set one of them` | Unset one. |
+| `RESTORE_KEEP_ACCOUNTS accepts only 1` | Any other value, `yes` or `true` included, is refused. |
+| `psql 14 is too old: RESTORE_KEEP_ADMIN needs psql 15 or later (for \getenv)` | The script hands the address to `psql` through its environment, read with `\getenv`, which `psql` 15 added; this keeps the address out of every command line and out of the SQL text. Install a newer client (the server can be older), or use `RESTORE_KEEP_ACCOUNTS=1` for a routine restore. Nothing was changed. |
+| `RESTORE_KEEP_ADMIN names no usable standing admin in <database>: no account has that address` (exit 5 from `db` and `drill`; exit 1 and "nothing was ended" from `end-access`) | No account in the restored database has that email. Check the address, and that it was in the backup. |
+| `…: the account with that address is not a standing admin, is erased, or was already held in the backup` | The account's own role isn't admin (a temporary admin grant or a site admin role doesn't count), it was erased, or the backup was taken while it was held. Name another admin. |
+| `…: more than one account matches that address` | More than one admin account has that email, differing only in case. Name another admin. |
+| `NO ACCOUNT WAS HELD. DO NOT SERVE THIS DATABASE.` (exit 5) | The banner after one of the three messages above. The stored access was ended and checked; run `end-access` with an admin who is in the database. |
+| `public.users is missing: this does not look like a Kiln database` (exit 3) | The target has no `users` table to hold. |
+| `<table>.<column> is missing or not of the type this script expects`, or `… is not of the type this script expects` (exit 3) | An account table has a column the hold needs missing, or one it reads in an unexpected type, for example after a hand-made schema change. No account was held. `end-access` refuses the same way, so run it with `RESTORE_KEEP_ACCOUNTS=1` and review the accounts by hand. |
+| `public.passkeys is missing, but schema_migrations records the migration that created it` (exit 3) | The database once had passkeys and the table is gone, so their rows may be somewhere the script can't delete them. Restore again from an intact dump. |
+| `the address in RESTORE_KEEP_ADMIN did not reach the server intact (psql's \getenv found no value)` (exit 3) | The `psql` used did not pass the address on, so nothing was held (from `end-access`: exit 1, nothing was ended). Check which `psql` is first on `PATH`. |
 
 To check a dump by hand, from the directory that holds both files:
 `sha256sum --strict -c kiln-db-<stamp>.sha256` (`shasum -a 256 --strict -c`
@@ -8409,8 +8589,19 @@ ends and checks its stored access exactly as `restore.sh db` does, and then
 sanity-checks core tables (`users`, `pages`, `posts`,
 `media_items`, `schema_migrations`). The sessions, sign-in links, API keys
 and invitations in the drill database are therefore ended on purpose, as in
-a real restore. A drill succeeds with exit 0 and the same
-`KILN_RESTORE_ACCESS_STATUS=ended-and-checked` last line; the
+a real restore.
+
+A drill also holds the staff accounts, as a real restore does, so a dump
+whose account tables the hold can't handle fails in the drill rather than in
+an emergency. `RESTORE_KEEP_ADMIN` is optional here: without it every staff
+account is held, admins included (roles are untouched, so `/setup` stays
+closed). Set it to the admin you would name in a real restore to rehearse
+that too: an address that names no usable admin gives exit 5, as `db`
+would. `RESTORE_KEEP_ACCOUNTS=1` holds nobody, as in `db`.
+
+A drill succeeds with exit 0 and the same
+`KILN_RESTORE_ACCESS_STATUS=ended-held-and-checked` last line
+(`…=ended-and-checked-accounts-kept` with `RESTORE_KEEP_ACCOUNTS=1`); the
 [exit codes](#exit-codes-and-the-status-line) are the same, with a failed
 sanity check as exit 2. A drill tests the real restore, not whether an
 archive can be restored unchanged. To go further and boot a real instance
@@ -8480,6 +8671,8 @@ The app reads them in production only.
 | `RCLONE_CONFIG`, `RCLONE_CONFIG_<NAME>_*`, `RCLONE_RETRIES` | rclone | read by `rclone` itself, which inherits the environment of whichever path runs it: the named remote's configuration file or settings, and rclone's retry count (default 3). Kiln does not read them. `kiln_offsite` is reserved ([above](#off-site-credentials-stay-out-of-the-rclone-command-line-2690)) |
 | `RESTORE_DATABASE_URL` | restore | target DB for `db`/`drill`/`end-access`: `postgres://`, `postgresql://` or `ecto://`; the password reaches `pg_restore`/`psql` as `PGPASSWORD` only, and a `key=value` string with a password, or a URL with `sslpassword`, is refused. A `key=value` string must name its database with one plain `dbname=`. Every connection uses `--no-password`. Put `sslmode=` in it to require TLS |
 | `RESTORE_MEDIA_DIR` | restore | target uploads root for `media` |
+| `RESTORE_KEEP_ADMIN` | restore | the email of the one platform admin whose account is **not** held. Required for `db` and `end-access` unless `RESTORE_KEEP_ACCOUNTS=1`; optional for `drill`. It must name exactly one account whose own role is admin (not a temporary grant), that is not erased and was not already held in the backup; otherwise `db` and `drill` hold nobody and exit 5, and `end-access` refuses before it changes anything. Printable ASCII, at most 254 bytes, one `@`, no space, quote or backslash. Never printed, and never put on a command line or into SQL text: it reaches `psql` through its environment, so it needs `psql` 15 or later ([who is held](#what-a-database-restore-ends-and-what-it-does-not)) |
+| `RESTORE_KEEP_ACCOUNTS=1` | restore | `db`, `drill` and `end-access`: hold no account, and print a warning banner before and after. Only `1` is accepted, and not together with `RESTORE_KEEP_ADMIN`. For a routine restore only, such as rolling back to an older release ([details](#restore-without-holding-accounts)) |
 | `RESTORE_CONFIRM=yes` | restore | `db`: skip the interactive confirmation. `end-access` never accepts it: it reads its phrase from stdin |
 | `RESTORE_REQUIRE_CHECKSUM=1` | restore | `db`, `drill` and `media`: abort when there is no checksum sidecar (default: warn and continue for a dump, or a legacy single archive, with none). `db` and `drill` read it since #2877 ([details](#what-can-go-wrong-when-restoring-a-dump)) |
 | `RESTORE_ALLOW_PARTS_WITHOUT_CHECKSUM=1` | restore | `media`: restore a `.partNN` set that has no sidecar (default: refuse, since a set without one is most likely from a killed run) |

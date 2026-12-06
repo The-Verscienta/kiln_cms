@@ -1659,6 +1659,34 @@ Keep using this release's `scripts/restore.sh` for restores, whichever
 release the app runs. For a restore made with another copy, stop every node
 and run `restore.sh end-access` on that database before reopening.
 
+**Never serve a database with held accounts from a release older than the
+hold (v1.14.1 or earlier).** `restore.sh db`, `drill` and `end-access` hold
+every staff account but one admin by writing a marker into its password hash
+and deleting its passkeys
+([what a restore ends](backups.md#what-a-database-restore-ends-and-what-it-does-not)).
+An older release refuses a held account's password, because the marker is
+not a password hash, and finds no passkey, but nothing else: it still
+accepts the account's magic links, password-reset links and single sign-on,
+so a held editor or admin can sign in through any of those. It has no page
+to approve a held account either. A held account's wrong password also
+fails faster there than a real one does, which tells anyone timing the
+sign-in page that the account is held. So to roll back to an older release
+around a restore:
+
+1. Restore with `RESTORE_KEEP_ACCOUNTS=1` in place of `RESTORE_KEEP_ADMIN`
+   ([Restore without holding accounts](backups.md#restore-without-holding-accounts)),
+   with this release's `restore.sh`. Expect
+   `KILN_RESTORE_ACCESS_STATUS=ended-and-checked-accounts-kept`.
+2. Review the accounts by hand before reopening, as that section lists:
+   nothing was held, so everyone who could sign in at the time of the backup
+   can sign in again.
+
+A database this release already served after a held restore still has its
+unapproved accounts held. Approve or delete them on this release before you
+roll back. If you can't, restore again with `RESTORE_KEEP_ACCOUNTS=1`.
+`end-access` with `RESTORE_KEEP_ACCOUNTS=1` doesn't lift a hold: it holds
+nobody new, and leaves held accounts held.
+
 **After a break-in, or after removing someone's access, wait 24 hours if a
 node ran v1.13.x or earlier.** Collaborative-editing tokens created by those
 releases aren't tied to a session, and this release still accepts them for up
