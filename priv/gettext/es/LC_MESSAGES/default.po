@@ -23573,6 +23573,11 @@ msgstr "Regeneración de slugs"
 
 #: lib/kiln_cms_web/live/slug_regen_live.ex
 #, elixir-autogen, elixir-format
+msgid "Slug regeneration could not start, and nothing was renamed. Try again."
+msgstr "La regeneración de slugs no pudo empezar y no se renombró nada. Inténtalo de nuevo."
+
+#: lib/kiln_cms_web/live/slug_regen_live.ex
+#, elixir-autogen, elixir-format
 msgid "Slug regeneration finished: %{changed} renamed."
 msgstr "Regeneración de slugs finalizada: %{changed} renombrados."
 

@@ -61,7 +61,8 @@ defmodule KilnCMS.Notifications do
   An erased account (`anonymized_at` set) is never a recipient on any
   channel (#2774): `wants?/2` refuses it first, whatever its preferences say,
   and the rosters it would be found on leave it out
-  (`KilnCMS.Accounts.Scoping.users_with_tier/2`). The task mail paths that
+  (`KilnCMS.Accounts.Scoping.users_with_tier/2`,
+  `KilnCMS.Accounts.Scoping.recipients_with_tier/2`). The task mail paths that
   do not go through `wants?/2` (`KilnCMS.Notifications.Tasks`,
   `KilnCMS.Notifications.TaskDigestWorker`) skip it themselves.
 

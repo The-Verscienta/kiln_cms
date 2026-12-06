@@ -124,6 +124,19 @@ defmodule KilnCMSWeb.SlugRegenLive do
      )}
   end
 
+  # The job could not read the account that queued it (a database error):
+  # nothing was renamed, and running it again may well work.
+  def handle_info({:slug_regen_canceled, :actor_unreadable}, socket) do
+    {:noreply,
+     socket
+     |> assign(:running?, false)
+     |> assign(:progress, nil)
+     |> put_flash(
+       :error,
+       gettext("Slug regeneration could not start, and nothing was renamed. Try again.")
+     )}
+  end
+
   # The job refused to run for the account that queued it
   # (`SlugRegenerationWorker`, "The admin is checked again when the job runs"):
   # nothing was renamed, so the preview stays up. The reason is not shown:

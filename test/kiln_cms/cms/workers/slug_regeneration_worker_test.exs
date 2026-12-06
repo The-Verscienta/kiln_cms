@@ -5,7 +5,10 @@ defmodule KilnCMS.CMS.Workers.SlugRegenerationWorkerTest do
   can outlive its admin's standing (a restore brings back `oban_jobs` as they
   stood in the backup; an admin can be demoted or erased while it waits).
   """
-  use KilnCMS.DataCase, async: true
+  # Not async: it subscribes to `slug_regen:<org>` on the default org, which the
+  # SlugRegenLive tests' drained jobs broadcast on too (and its own cancels would
+  # reach their mounted pages).
+  use KilnCMS.DataCase, async: false
 
   import KilnCMS.OrgFixtures
 

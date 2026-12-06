@@ -61,7 +61,7 @@ defmodule KilnCMS.CMS.Workers.SlugRegenerationWorker do
         # The job does not retry (`max_attempts: 1`), so the page is told it
         # is over. The error's module only: an Ash error can quote the query.
         broadcast(org_id, {:slug_regen_canceled, :actor_unreadable})
-        {:error, "could not read the account that started the run: #{inspect(error.__struct__)}"}
+        {:error, "could not read the account that started the run: #{error_tag(error)}"}
     end
   end
 
@@ -111,4 +111,6 @@ defmodule KilnCMS.CMS.Workers.SlugRegenerationWorker do
       true -> {:ok, user}
     end
   end
+
+  defp error_tag(%{__struct__: module}), do: inspect(module)
 end
