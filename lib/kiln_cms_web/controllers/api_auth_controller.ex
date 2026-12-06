@@ -143,6 +143,7 @@ defmodule KilnCMSWeb.ApiAuthController do
       case KilnCMSWeb.SecondFactorStepUp.decide(conn, user, surface: :api) do
         :prompt -> two_factor_required(conn, user)
         {:refuse, :headless_passkey} -> second_factor_refused(conn, user, "passkey_only")
+        {:refuse, :restore_held} -> restore_held(conn, user)
         :none -> first_factor_only(conn, user)
       end
     else
@@ -177,6 +178,23 @@ defmodule KilnCMSWeb.ApiAuthController do
         "This account's password appears in a known data breach. A reset link has been emailed; choose a new password, then sign in again."
       )
     )
+  end
+
+  # An account held after a restore (`KilnCMS.Accounts.RestoreHold`): a
+  # backstop, since the password of a held account never verifies. The token
+  # the action minted is revoked, and the answer is the wrong-password one,
+  # so this door adds no error code to the API.
+  defp restore_held(conn, user) do
+    KilnCMSWeb.AuthController.revoke_first_factor(user.__metadata__[:token])
+
+    AuthEvents.sign_in_failed(
+      AuthEvents.context(conn),
+      to_string(user.email),
+      "password",
+      "restore_held"
+    )
+
+    unauthorized(conn)
   end
 
   # Only a string is a token; anything else is sent on as absent, which the

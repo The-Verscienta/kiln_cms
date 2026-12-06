@@ -26,6 +26,7 @@ defmodule KilnCMSWeb.SocketReauth do
   require Logger
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.RestoreHold
 
   # 30s, chosen from measurement rather than taste — `priv/bench/socket_reauth.exs`
   # times the check against the per-message work a room already does, and
@@ -95,11 +96,17 @@ defmodule KilnCMSWeb.SocketReauth do
     # `User`'s read policy is admin-or-self, and the fresh struct is then run
     # through the real policies by every caller.
     case Accounts.get_user(id, authorize?: false) do
+      # An account held after a restore since the socket connected
+      # (`KilnCMS.Accounts.RestoreHold`) is no actor any more, as a deleted one
+      # is not.
+      {:ok, %{} = actor} ->
+        if RestoreHold.held?(actor), do: :error, else: {:ok, carry_credential(actor, metadata)}
+
       # The struct match matters for the same reason it does at connect: an
       # interface declaring `not_found_error?: false` hands back `{:ok, nil}`,
       # and a nil actor reads published content rather than nothing.
-      {:ok, %{} = actor} -> {:ok, carry_credential(actor, metadata)}
-      _gone -> :error
+      _gone ->
+        :error
     end
   rescue
     error ->

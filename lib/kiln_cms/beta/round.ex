@@ -129,14 +129,18 @@ defmodule KilnCMS.Beta.Round do
     # seats: the second `seat/4` overwrites the role the first just set, and the
     # publisher — resolved from the stale seat map — is then an :editor, so the
     # first publish fails Forbidden halfway through the round.
+    if shape == :authoring and facilitator_email in tester_emails do
+      raise ArgumentError,
+            "the facilitator email #{facilitator_email} is also a tester email — " <>
+              "one account can't hold both seats"
+    end
+
+    refuse_held_seats!(
+      if(shape == :authoring, do: [facilitator_email], else: []) ++ tester_emails
+    )
+
     facilitator =
       if shape == :authoring do
-        if facilitator_email in tester_emails do
-          raise ArgumentError,
-                "the facilitator email #{facilitator_email} is also a tester email — " <>
-                  "one account can't hold both seats"
-        end
-
         [seat(facilitator_email, :admin, true, reset?)]
       else
         []
@@ -149,6 +153,31 @@ defmodule KilnCMS.Beta.Round do
   end
 
   # --- seats ----------------------------------------------------------------
+
+  # An account held after a restore (`KilnCMS.Accounts.RestoreHold`) can't hold
+  # a seat: it can't sign in, and `--reset-passwords` would write a password
+  # over the hold, letting it back in without a platform admin's approval.
+  # Checked for every seat before any seat is written, so a refusal leaves
+  # nothing half-done: no role changed and no password reset whose new value
+  # is never shown.
+  defp refuse_held_seats!(emails) do
+    held =
+      Enum.filter(emails, fn email ->
+        # authorize?: false — the same system existence check `seat/4` makes;
+        # only the hold is read, and nothing read leaves here but the address
+        # the operator passed in.
+        case Accounts.get_user_by_email(email, not_found_error?: false, authorize?: false) do
+          {:ok, %User{} = user} -> KilnCMS.Accounts.RestoreHold.held?(user)
+          _no_account -> false
+        end
+      end)
+
+    if held != [] do
+      raise ArgumentError,
+            "held after a restore: #{Enum.join(held, ", ")} — approve these accounts " <>
+              "in the console (Accounts) before giving them a seat"
+    end
+  end
 
   # Roles can't be set through `register_with_password` (it always defaults to
   # :viewer so self-registration can't escalate) and beta seats must be

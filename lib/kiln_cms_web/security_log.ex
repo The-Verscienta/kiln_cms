@@ -223,6 +223,8 @@ defmodule KilnCMSWeb.SecurityLog do
   def type_label(:all_sessions_revoked_everywhere),
     do: gettext("Everyone signed out on every site")
 
+  def type_label(:restore_hold_approved), do: gettext("Account approved after a restore")
+
   def type_label(:api_key_reuse_detected), do: gettext("Rotated API key used again")
   def type_label(:ip_block_refused), do: gettext("Blocked address refused")
   def type_label(:api_key_rate_limited), do: gettext("API key hit a rate limit")

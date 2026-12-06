@@ -411,6 +411,15 @@ its role moves to the seat's tier and the handout says so. That's the right
 behaviour for an internal tester who already signs in, but it means an operator
 round can hand somebody `:admin`; put the role back when the round ends.
 
+**An account held after a database restore can't take a seat.** If any
+address you pass belongs to an account
+[held after a restore](account-administration.md#approve-accounts-held-after-a-restore),
+the task stops before it changes any seat, with "held after a restore:
+*address* — approve these accounts in the console (Accounts) before giving
+them a seat". `--reset-passwords` would otherwise write a password over the
+hold and let the account in without anyone approving it. Approve the account,
+then run the task again.
+
 **Every seat's role is in the security log.** Whether it is new or adopted, a
 seat gets its tier through the same role change an admin makes on
 **Accounts**, so the default site's **Security log** (`/editor/security-log`)

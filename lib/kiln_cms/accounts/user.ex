@@ -25,6 +25,10 @@ defmodule KilnCMS.Accounts.User do
                         Application.compile_env(:kiln_cms, :secure_session_cookie, false)
                       )
 
+  # What restore.sh writes into a held account's `hashed_password`
+  # (`KilnCMS.Accounts.RestoreHold`), for the `restore_held?` calculation.
+  @restore_held_prefix KilnCMS.Accounts.RestoreHold.prefix()
+
   authentication do
     add_ons do
       # NOT what revokes tokens on a password change (#734): both password
@@ -113,6 +117,9 @@ defmodule KilnCMS.Accounts.User do
         # complete sign-in, so email link-scanners can't consume the one-time
         # token.
         require_interaction? true
+        # An account held after a restore is not found, as an unknown address
+        # is not: no link is minted or mailed. See `:get_unheld_by_email`.
+        lookup_action_name :get_unheld_by_email
         sender KilnCMS.Accounts.User.Senders.SendMagicLink
       end
 
@@ -241,6 +248,25 @@ defmodule KilnCMS.Accounts.User do
       argument :subject, :string, allow_nil?: false
       get? true
       prepare AshAuthentication.Preparations.FilterBySubject
+
+      # An account held after a restore (`KilnCMS.Accounts.RestoreHold`) is not
+      # found by its tokens. A backstop: restore.sh revoked every token, and
+      # each sign-in refuses a held account before it mints one. But every
+      # token-borne request loads its user here (the session plug, bearer
+      # auth, the sockets and their re-check, the reset and confirmation
+      # links), so a token that survived anyway authenticates nothing.
+      filter expr(not restore_held?)
+    end
+
+    # Accounts held after a restore, waiting for a platform admin's approval
+    # (`:approve_restore_hold`). Erased accounts are left out: they never sign
+    # in again, so there is nothing to approve. The accounts console lists and
+    # counts these; the policy below admits platform admins only.
+    read :restore_held_accounts do
+      description "Accounts held after a database restore, waiting for approval."
+      filter expr(restore_held? and is_nil(anonymized_at))
+      pagination keyset?: true, required?: false, countable: true
+      prepare build(sort: [email: :asc])
     end
 
     # The accounts that read gated content through the `User.audiences`
@@ -287,6 +313,10 @@ defmodule KilnCMS.Accounts.User do
       description "Authenticate a request presenting a valid API key."
       argument :api_key, :string, allow_nil?: false, sensitive?: true
       prepare AshAuthentication.Strategy.ApiKey.SignInPreparation
+
+      # A held account's key signs in as nothing; `valid_api_keys` filters it
+      # out as well. See `KilnCMS.Accounts.RestoreHold`.
+      prepare KilnCMS.Accounts.Preparations.RefuseRestoreHeld
     end
 
     # Set the public display name (used as the JSON-LD author byline). A user can
@@ -517,6 +547,48 @@ defmodule KilnCMS.Accounts.User do
       change KilnCMS.Accounts.Changes.BustAuthorPayloads
     end
 
+    # Lift the hold a database restore put on a staff account
+    # (`KilnCMS.Accounts.RestoreHold`): the account gets a password nobody
+    # knows and is emailed a link to set its own. Nothing else changes: role,
+    # memberships, grants and the authenticator app are as the restore left
+    # them. Confers access, so it is a standing platform admin's alone, and it
+    # is not on `KilnCMS.Accounts.ConsoleOrigin.power_reducing/0`. See
+    # `Changes.ApproveRestoreHold`.
+    update :approve_restore_hold do
+      description "Approve an account held after a database restore, and email it a password link."
+      accept []
+      require_atomic? false
+
+      # A temporary admin must not let accounts back in: the grant would
+      # outlive itself in every account it approved.
+      validate KilnCMS.Accounts.Validations.StandingAdminOnly
+
+      change KilnCMS.Accounts.Changes.ApproveRestoreHold
+
+      # Defensive: restore.sh revoked every token, and a held account can mint
+      # none, so there should be nothing here to revoke.
+      change KilnCMS.Accounts.Changes.RevokeAllTokens
+
+      # The instance log, in the transaction: who approved whom, and since when
+      # the account had been held.
+      change {KilnCMS.Security.Changes.Record,
+              type: :restore_hold_approved,
+              scope: :instance,
+              target: fn record, _changeset -> {"user", record.id} end,
+              metadata: fn _record, changeset ->
+                case KilnCMS.Accounts.RestoreHold.held_since(changeset.data) do
+                  %DateTime{} = at -> %{"held_since" => DateTime.to_iso8601(at)}
+                  nil -> %{}
+                end
+              end}
+
+      metadata :mail, :atom do
+        description "The password-link mail: `:sent`, `:over_budget` or `:failed`. The approval stands either way."
+        constraints one_of: [:sent, :over_budget, :failed]
+        allow_nil? true
+      end
+    end
+
     update :change_password do
       # Use this action to allow users to change their password by providing
       # their current password and a new password.
@@ -612,6 +684,12 @@ defmodule KilnCMS.Accounts.User do
         sensitive? true
       end
 
+      # An account held after a restore fails its password as any wrong one
+      # does (its `hashed_password` is no bcrypt hash), in the same time: this
+      # pads the fast refusal with a bcrypt round. Its `after_action` must run
+      # before `SignInPreparation`'s, so it stays above it. See the module.
+      prepare {KilnCMS.Accounts.Preparations.RefuseRestoreHeld, pad_timing?: true}
+
       # validates the provided email and password and generates a token
       prepare AshAuthentication.Strategy.Password.SignInPreparation
 
@@ -679,6 +757,10 @@ defmodule KilnCMS.Accounts.User do
         description "Whether to issue a long-lived remember-me token."
         allow_nil? true
       end
+
+      # An account held after a restore since the password passed mints
+      # nothing (`KilnCMS.Accounts.RestoreHold`).
+      prepare KilnCMS.Accounts.Preparations.RefuseRestoreHeld
 
       # validates the provided sign in token and generates a token
       prepare AshAuthentication.Strategy.Password.SignInWithTokenPreparation
@@ -866,12 +948,25 @@ defmodule KilnCMS.Accounts.User do
       # per-address budget (#724), because this form submits over `/live` too.
       # A generic action has no `prepare`/`change` hook, so the charge wraps the
       # run rather than sitting beside it.
-      run {KilnCMS.Accounts.ThrottledPasswordResetRequest, action: :get_by_email}
+      run {KilnCMS.Accounts.ThrottledPasswordResetRequest, action: :get_unheld_by_email}
     end
 
     read :get_by_email do
       description "Looks up a user by their email"
       get_by :email
+    end
+
+    # The address lookup behind the two anonymous credential-mail requests
+    # (`:request_password_reset_token`, `:request_magic_link`): an account held
+    # after a restore (`KilnCMS.Accounts.RestoreHold`) is not found, so the
+    # request ends exactly as it does for an address with no account, before
+    # any token is minted. Minting one would be refused by
+    # `Changes.RefuseRestoreHeldToken`, and the reset request logs that refusal
+    # with the address it was asked about.
+    read :get_unheld_by_email do
+      description "Looks up a user by their email, unless the account is held after a restore"
+      get_by :email
+      prepare KilnCMS.Accounts.Preparations.RefuseRestoreHeld
     end
 
     # The emailed link that lifts a sign-in pause (#2250). Both system-only:
@@ -910,6 +1005,9 @@ defmodule KilnCMS.Accounts.User do
       argument :user_id, :uuid, allow_nil?: false
       get? true
       filter expr(id == ^arg(:user_id))
+      # A held account mints no session (`KilnCMS.Accounts.RestoreHold`).
+      # restore.sh deleted its passkeys too; this covers one registered since.
+      prepare KilnCMS.Accounts.Preparations.RefuseRestoreHeld
       prepare KilnCMS.Accounts.Preparations.PasskeySessionToken
     end
 
@@ -928,7 +1026,32 @@ defmodule KilnCMS.Accounts.User do
       # An identity provider a site chose is not a stronger proof than the
       # password the per-account budget protects, so unlike a passkey it does
       # not forgive that budget.
+      prepare KilnCMS.Accounts.Preparations.RefuseRestoreHeld
       prepare {KilnCMS.Accounts.Preparations.PasskeySessionToken, forgive_throttle?: false}
+    end
+
+    # The remember-me cookie's sign-in, declared here rather than generated
+    # (`RememberMe.Transformer` builds it only when it is missing) so an account
+    # held after a restore is refused before its session is minted. The
+    # library loads the cookie's subject itself, not through
+    # `:get_by_subject`. Otherwise as generated.
+    read :sign_in_with_remember_me do
+      description "Attempt to sign in using a remember me token."
+      get? true
+
+      argument :token, :string do
+        description "The remember me token for authenticating"
+        allow_nil? false
+        sensitive? true
+      end
+
+      prepare KilnCMS.Accounts.Preparations.RefuseRestoreHeld
+      prepare AshAuthentication.Strategy.RememberMe.SignInPreparation
+
+      metadata :token, :string do
+        description "A JWT that can be used to authenticate the user."
+        allow_nil? false
+      end
     end
 
     create :register_with_site_sso do
@@ -1130,6 +1253,10 @@ defmodule KilnCMS.Accounts.User do
         allow_nil? false
       end
 
+      # A held account is not found (`KilnCMS.Accounts.RestoreHold`): the
+      # library filters by the token's subject itself, not through
+      # `:get_by_subject`, so this read needs its own refusal.
+      prepare KilnCMS.Accounts.Preparations.RefuseRestoreHeld
       prepare KilnCMS.Accounts.Preparations.ClaimUnconfirmedAccount
       prepare AshAuthentication.Strategy.MagicLink.SignInPreparation
 
@@ -1643,11 +1770,15 @@ defmodule KilnCMS.Accounts.User do
     # `Validations.StandingAdminOnly`, because a *temporary* admin passes this.
     # `:expire_role_grant` is reached by the sweep through the AshOban bypass at
     # the top, and by an admin through the `PlatformAdmin` bypass.
+    #
+    # `:approve_restore_hold` lets an account held after a restore back in, so it
+    # is the same lever again, and carries `StandingAdminOnly` too.
     policy action([
              :manage_access,
              :grant_temporary_role,
              :revoke_temporary_role,
-             :send_password_reset
+             :send_password_reset,
+             :approve_restore_hold
            ]) do
       authorize_if KilnCMS.Accounts.Checks.PlatformAdmin
     end
@@ -1669,6 +1800,12 @@ defmodule KilnCMS.Accounts.User do
 
     # The same operator report shape as `:legacy_audience_accounts`.
     policy action(:account_wide_audience_accounts) do
+      forbid_if always()
+    end
+
+    # Accounts held after a restore: the admin bypass above admits a platform
+    # admin, and no one else may list them.
+    policy action(:restore_held_accounts) do
       forbid_if always()
     end
   end
@@ -1706,7 +1843,31 @@ defmodule KilnCMS.Accounts.User do
           :take_over_by_sso,
           :manage_access,
           :grant_temporary_role,
-          :revoke_temporary_role
+          :revoke_temporary_role,
+          # An erased account is not approved after a restore: it never signs
+          # in again (`Changes.ApproveRestoreHold` refuses it on the row too).
+          :approve_restore_hold
+        ])
+      ]
+
+    # Nothing but the approval and an erasure may write a new password onto an
+    # account held after a restore: the hold IS its `hashed_password`, so any
+    # other write would lift it unapproved. These are the updates that could;
+    # the drift test in `test/kiln_cms/accounts/restore_hold_doors_test.exs`
+    # fails when another one appears. After `LockAccount`, so an erased
+    # account is refused as erased first. See `Changes.RefuseRestoreHeld`.
+    change KilnCMS.Accounts.Changes.RefuseRestoreHeld,
+      on: [:update],
+      where: [
+        action_is([
+          :change_password,
+          :reset_password_with_token,
+          :accept_invitation_with_password,
+          :take_over_by_magic_link,
+          :take_over_by_sso,
+          :confirm_new_user,
+          :setup_totp,
+          :confirm_totp
         ])
       ]
   end
@@ -2050,9 +2211,14 @@ defmodule KilnCMS.Accounts.User do
     # do not refuse reads for an unknown scope. No log line: the key is simply
     # not found, and logging it would cost an extra read on the
     # unauthenticated path.
+    #
+    # Nor does the key of an account held after a restore
+    # (`KilnCMS.Accounts.RestoreHold`): restore.sh revoked every key, and this
+    # refuses one minted since, the same indistinguishable way.
     has_many :valid_api_keys, KilnCMS.Accounts.ApiKey do
       filter expr(
                is_nil(revoked_at) and expires_at > now() and is_nil(user.anonymized_at) and
+                 not user.restore_held? and
                  access in ^KilnCMS.Accounts.ApiKey.Scope.known()
              )
     end
@@ -2063,6 +2229,15 @@ defmodule KilnCMS.Accounts.User do
     has_many :org_memberships, KilnCMS.Accounts.OrgMembership do
       destination_attribute :user_id
     end
+  end
+
+  calculations do
+    # Held after a database restore, until a platform admin approves the
+    # account (`KilnCMS.Accounts.RestoreHold`): restore.sh writes a sentinel
+    # into `hashed_password`. Not public, like the hash itself.
+    calculate :restore_held?,
+              :boolean,
+              expr(fragment("starts_with(?, ?)", hashed_password, ^@restore_held_prefix))
   end
 
   aggregates do

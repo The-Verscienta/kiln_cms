@@ -12,6 +12,14 @@ defmodule KilnCMS.Accounts.User.Senders.SendMagicLink do
   rather than on the action because the sender is the outbound boundary every
   entry point passes through, and it is the mail, not the request, that costs
   the recipient something.
+
+  An account held after a restore (`KilnCMS.Accounts.RestoreHold`) is sent
+  nothing, silently, as an unknown address is: the link would sign it in
+  without a platform admin's approval. The request never gets here for one:
+  the strategy looks the address up through `User.:get_unheld_by_email`,
+  finds no account, and with registration off mints and sends nothing. This
+  is the backstop for any other caller; through the strategy it is
+  unreachable.
   """
   use AshAuthentication.Sender
   use KilnCMSWeb, :verified_routes
@@ -19,10 +27,19 @@ defmodule KilnCMS.Accounts.User.Senders.SendMagicLink do
   import Swoosh.Email
 
   alias KilnCMS.Accounts.AccountThrottle
+  alias KilnCMS.Accounts.RestoreHold
   alias KilnCMS.Mail
 
   @impl true
   def send(user_or_email, token, opts) do
+    if held_account?(user_or_email), do: :ok, else: deliver(user_or_email, token, opts)
+  end
+
+  # Only an account can be held; a bare address has no password to hold.
+  defp held_account?(%{hashed_password: _} = user), do: RestoreHold.held?(user)
+  defp held_account?(_email), do: false
+
+  defp deliver(user_or_email, token, opts) do
     # White-label branding (#48): AshAuthentication threads the request's tenant
     # through `opts`, so a sign-in link from `acme.example.com` says "Acme".
     # `for_org/1` resolves a missing tenant to the operator default.
