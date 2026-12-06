@@ -67,13 +67,13 @@ else.
   ([#3593](https://github.com/The-Verscienta/kiln_cms/pull/3593) · [long form](docs/changelog/unreleased.md#newsletter-segment-delete-after-upgrade))
 - **Never serve a database whose accounts `restore.sh` held from v1.14.1 or earlier; to roll back to an older release around a restore, restore with `RESTORE_KEEP_ACCOUNTS=1` and review the accounts by hand.**
   An older release refuses a held account's password and passkeys but still accepts its magic links, reset links and single sign-on, and has no page to approve it.
-  ([long form](docs/changelog/unreleased.md#held-database-needs-this-release))
+  ([#3600](https://github.com/The-Verscienta/kiln_cms/pull/3600) · [long form](docs/changelog/unreleased.md#held-database-needs-this-release))
 
 ### Breaking
 
 - **`scripts/restore.sh db` and `end-access` refuse to run without `RESTORE_KEEP_ADMIN=<an admin's email>` (every other staff account is held) or `RESTORE_KEEP_ACCOUNTS=1` (none is), and the success line `KILN_RESTORE_ACCESS_STATUS=ended-and-checked` is retired.**
   Success is now exactly `…=ended-held-and-checked` or `…=ended-and-checked-accounts-kept`; new exit 5 means nothing was held. `RESTORE_KEEP_ADMIN` needs psql 15 or later. Update restore scripts and automation.
-  ([long form](docs/changelog/unreleased.md#restore-keep-admin-required))
+  ([#3600](https://github.com/The-Verscienta/kiln_cms/pull/3600) · [long form](docs/changelog/unreleased.md#restore-keep-admin-required))
 
 ### Changed
 
@@ -180,7 +180,7 @@ else.
   ([#3571](https://github.com/The-Verscienta/kiln_cms/pull/3571) · [long form](docs/changelog/unreleased.md#crawler-sighting-network-cap))
 - **Accounts held after a database restore: `restore.sh` holds every staff account but one admin you name, and a held account can't sign in by any route until a standing platform admin approves it on Accounts, which emails a link to set a new password (covers the old passwords, passkeys and roles the GHSA-pqfq-cxvh-5563 fix left open).**
   No migration; `restore.sh`'s new required variable is under Breaking. New instance-log event `restore_hold_approved`.
-  ([#3575](https://github.com/The-Verscienta/kiln_cms/pull/3575) · [long form](docs/changelog/unreleased.md#restore-holds-staff-accounts))
+  ([#3575](https://github.com/The-Verscienta/kiln_cms/pull/3575) · [#3600](https://github.com/The-Verscienta/kiln_cms/pull/3600) · [long form](docs/changelog/unreleased.md#restore-holds-staff-accounts))
 ## [1.14.1] - 2026-12-02
 
 Long form: [docs/changelog/v1.14.1.md](docs/changelog/v1.14.1.md) —
