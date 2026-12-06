@@ -150,6 +150,31 @@ minute) already slows. Sustained drops mean a flood from many addresses, or
 tasks running slowly because the database is; check both before anything
 else.
 
+## Sessions refused for held accounts
+
+After a database restore, staff accounts are held until a platform admin
+approves them
+([Approve accounts held after a restore](account-administration.md#approve-accounts-held-after-a-restore)).
+Every sign-in door refuses a held account before it mints a session. Under
+them is one backstop: storing a session token (`Token.:store_token`) refuses
+one for a held account. Each refusal there emits
+`[:kiln_cms, :accounts, :restore_hold, :token_refused]`, with no measurements
+and one metadata key, `purpose`: `"user"` (a session, or a password-reset
+token, which AshAuthentication mints with the same purpose) or
+`"remember_me"`. No subject and no address.
+
+The event is not in `KilnCMSWeb.Telemetry.metrics/0`; attach a `:telemetry`
+handler to count it. **Any occurrence is worth an alert.** The sign-in still
+fails, so nobody got in, but it means a door that should have refused the
+held account first did not, most likely a sign-in path that doesn't know
+about holds. Report it with the time and `purpose`.
+
+A second event, `[:kiln_cms, :accounts, :restore_hold, :timing_pad]` (no
+measurements, no metadata), fires each time a password sign-in for a held
+account is padded to take as long as a real password check. It counts
+password attempts on held accounts, and is expected while people try their
+old passwords after a restore.
+
 A request whose task fails logs `Sign-in unlock request failed: <error
 module>` or `Sign-in unlock request exited`, at `warning`, and never the
 address. A mailed link, a redeemed one and a refused one are recorded in the

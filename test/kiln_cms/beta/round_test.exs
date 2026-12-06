@@ -259,6 +259,49 @@ defmodule KilnCMS.Beta.RoundTest do
       assert user(tester.email).hashed_password != hash_before
     end
 
+    # The hold a restore puts on an account is its `hashed_password`; a reset
+    # would lift it without a platform admin's approval. Checked for every
+    # seat before any is written: the seat ahead of the held one keeps its
+    # password, so no reset happens whose new value is never shown.
+    test "--reset-passwords refuses a held seat before touching any seat" do
+      round = label()
+      [first, second] = Round.run(round: round, testers: 2, seed?: false).testers
+      first_hash = user(first.email).hashed_password
+
+      held =
+        Ash.Seed.update!(user(second.email), %{
+          hashed_password: KilnCMS.Accounts.RestoreHold.sentinel(~U[2026-12-01 09:30:15Z])
+        })
+
+      assert_raise ArgumentError, ~r/held after a restore: #{Regex.escape(second.email)}/, fn ->
+        Round.run(round: round, testers: 2, seed?: false, reset_passwords?: true)
+      end
+
+      assert user(first.email).hashed_password == first_hash
+      assert user(second.email).hashed_password == held.hashed_password
+    end
+
+    test "a held account is refused a seat before any role changes" do
+      round = label()
+      [first, second] = Round.run(round: round, testers: 2, seed?: false).testers
+
+      Ash.Seed.update!(user(second.email), %{
+        hashed_password: KilnCMS.Accounts.RestoreHold.sentinel(~U[2026-12-01 09:30:15Z])
+      })
+
+      # The operator shape would raise the first seat to :admin.
+      assert_raise ArgumentError, ~r/held after a restore/, fn ->
+        Round.run(
+          shape: :operator,
+          round: round,
+          emails: [first.email, second.email],
+          seed?: false
+        )
+      end
+
+      assert user(first.email).role == :editor
+    end
+
     test "--reset-passwords actually revokes the old credential's sessions" do
       # The reason to reset is that the old password leaked, so the tokens
       # minted under it have to die too. `Ash.Seed.update!` writes the hash

@@ -86,10 +86,14 @@ defmodule KilnCMS.Accounts.AccountLock do
 
   import Ecto.Query, only: [from: 2]
 
+  alias KilnCMS.Accounts.RestoreHold
   alias KilnCMS.Repo
 
-  @typedoc "The account's state as read under the lock."
-  @type state :: %{confirmed?: boolean(), erased?: boolean()}
+  @typedoc """
+  The account's state as read under the lock. `held?`: held after a restore
+  (`KilnCMS.Accounts.RestoreHold`).
+  """
+  @type state :: %{confirmed?: boolean(), erased?: boolean(), held?: boolean()}
 
   @doc """
   Take the user row `FOR KEY SHARE` for the rest of the transaction. `:ok`
@@ -104,6 +108,14 @@ defmodule KilnCMS.Accounts.AccountLock do
       {:error, :not_found} -> {:error, :not_found}
     end
   end
+
+  @doc """
+  `share/1`'s lock, returning the account's state as it stands once the lock
+  is held rather than a verdict on it. For `Changes.RefuseRestoreHeld`, which
+  refuses a held account where `share/1` refuses an erased one.
+  """
+  @spec share_state(Ash.UUID.t()) :: {:ok, state()} | {:error, :not_found}
+  def share_state(user_id), do: lock(user_id, :key_share)
 
   @doc """
   Take the user row `FOR UPDATE` for the rest of the transaction, and return
@@ -191,7 +203,11 @@ defmodule KilnCMS.Accounts.AccountLock do
   defp row(user_id) do
     from(u in "users",
       where: u.id == type(^user_id, Ecto.UUID),
-      select: %{confirmed?: not is_nil(u.confirmed_at), erased?: not is_nil(u.anonymized_at)}
+      select: %{
+        confirmed?: not is_nil(u.confirmed_at),
+        erased?: not is_nil(u.anonymized_at),
+        held?: fragment("starts_with(?, ?)", u.hashed_password, ^RestoreHold.prefix())
+      }
     )
   end
 end

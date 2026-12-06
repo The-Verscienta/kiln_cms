@@ -245,6 +245,7 @@ defmodule KilnCMS.Accounts do
       define :list_users, action: :read
       define :get_user, action: :read, get_by: [:id]
       define :get_user_by_email, action: :get_by_email, args: [:email]
+      define :get_unheld_user_by_email, action: :get_unheld_by_email, args: [:email]
       # Accounts left on the `User.audiences` fallback 1.0 removed (#1543) — the
       # post-deploy safety net and the `mix kiln.deprecations` report;
       # system-only, pass `authorize?: false`.
@@ -252,6 +253,10 @@ defmodule KilnCMS.Accounts do
       # Accounts whose account-wide audiences may sit on no site membership —
       # the `mix kiln.deprecations` report; system-only, pass `authorize?: false`.
       define :list_account_wide_audience_accounts, action: :account_wide_audience_accounts
+      # Accounts held after a database restore (`KilnCMS.Accounts.RestoreHold`),
+      # waiting for approval — platform admins only; pass `actor:`. Keyset-paged
+      # and countable: `page: [limit: 1, count: true]` for the count alone.
+      define :list_restore_held_accounts, action: :restore_held_accounts
       define :update_notification_prefs, action: :update_notification_prefs
       # The display name (the public byline) — self, or an admin; pass `actor:`.
       define :update_profile, action: :update_profile
@@ -277,6 +282,9 @@ defmodule KilnCMS.Accounts do
       # Passkey sign-in completion (#331) — system-only (`authorize?: false`
       # from the ceremony after Wax verification; see the action + preparation).
       define :complete_passkey_sign_in, action: :sign_in_with_passkey, args: [:user_id]
+      # The remember-me cookie's sign-in, as `AshAuthentication.Plug` runs it:
+      # system-only, the cookie's token is the credential.
+      define :sign_in_with_remember_me, action: :sign_in_with_remember_me, args: [:token]
       # A site's own identity provider (#1561) — both system-only
       # (`authorize?: false` from `KilnCMS.Accounts.SiteSso.Admission`, after
       # the ID token, the verified domain and the cross-site rule all passed).
@@ -313,6 +321,10 @@ defmodule KilnCMS.Accounts do
       # (admin-only). Answers `{:ok, :sent}` or a named error — unlike the
       # anonymous `:request_password_reset_token`, which cannot.
       define :send_user_password_reset, action: :send_password_reset, args: [:user_id]
+      # Let an account held after a restore back in and email it a link to set
+      # a new password (standing platform admin only; pass `actor:`). The
+      # record's `:mail` metadata says whether the mail went.
+      define :approve_restore_hold, action: :approve_restore_hold
       # Revoke every stored token for an account (AshAuthentication's
       # `log_out_everywhere` add-on). Signs the account out of every browser on
       # its next request; pair it with `KilnCMS.Accounts.SessionEviction.evict/2`

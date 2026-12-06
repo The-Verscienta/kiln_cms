@@ -1756,6 +1756,13 @@ msgstr[1] "+%{count} más"
 msgid "0 keeps them forever."
 msgstr "0 los conserva para siempre."
 
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "1 account is held after a database restore and can't sign in until you approve it."
+msgid_plural "%{count} accounts are held after a database restore and can't sign in until you approve them."
+msgstr[0] "%{count} cuenta está retenida tras restaurar la base de datos y no puede iniciar sesión hasta que la apruebes."
+msgstr[1] "%{count} cuentas están retenidas tras restaurar la base de datos y no pueden iniciar sesión hasta que las apruebes."
+
 #: lib/kiln_cms_web/live/site_push_live.ex
 #, elixir-autogen, elixir-format
 msgid "1 device is subscribed with it."
@@ -3038,6 +3045,11 @@ msgstr "Acordeón: un encabezado que se abre y se cierra"
 #, elixir-autogen, elixir-format
 msgid "Account"
 msgstr "Cuenta"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Account approved after a restore"
+msgstr "Cuenta aprobada tras una restauración"
 
 #: lib/kiln_cms_web/live/social_live.ex
 #, elixir-autogen, elixir-format
@@ -4544,6 +4556,11 @@ msgstr "Aprobar"
 msgid "Approve & publish"
 msgstr "Aprobar y publicar"
 
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Approve and email a password link"
+msgstr "Aprobar y enviar un enlace para la contraseña"
+
 #: lib/kiln_cms_web/console_nav.ex
 #, elixir-autogen, elixir-format
 msgid "Approve or reject people who sign up on this site."
@@ -4553,6 +4570,21 @@ msgstr "Aprueba o rechaza a quienes se registran en este sitio."
 #, elixir-autogen, elixir-format
 msgid "Approved %{email}. They can now read this site as a viewer. We'll email them."
 msgstr "%{email} aprobado. Ahora puede leer este sitio como lector. Le avisaremos por correo electrónico."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Approved, but %{email} has been sent too many password links in the last hour. Send a password reset later."
+msgstr "Aprobada, pero a %{email} se le han enviado demasiados enlaces de contraseña en la última hora. Envía un restablecimiento de contraseña más tarde."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Approved, but the password link could not be emailed. Send a password reset once the mail settings work."
+msgstr "Aprobada, pero no se pudo enviar el enlace de contraseña. Envía un restablecimiento de contraseña cuando funcione la configuración del correo."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Approved. %{email} was emailed a link to set a new password."
+msgstr "Aprobada. Se envió a %{email} un enlace para establecer una contraseña nueva."
 
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
@@ -12404,6 +12436,16 @@ msgstr "El estado indica si el contenido publicado necesita una revisión. Está
 msgid "Held"
 msgstr "Retenido"
 
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Held after a restore"
+msgstr "Retenida tras una restauración"
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Held after restore"
+msgstr "Retenida tras restaurar"
+
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Held before an editor operation"
@@ -12418,6 +12460,11 @@ msgstr "Guardadas en el servicio"
 #, elixir-autogen, elixir-format
 msgid "Held for two-step sign-in setup"
 msgstr "Retenido hasta configurar el inicio de sesión en dos pasos"
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Held since %{when}."
+msgstr "Retenida desde %{when}."
 
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
 #, elixir-autogen, elixir-format
@@ -12886,6 +12933,11 @@ msgstr "Si cron tiene BACKUP_PING_URL configurada, cron la llama tras sus propia
 #, elixir-autogen, elixir-format
 msgid "If host cron prunes this backup directory, its scripts/backup.sh must be from this release: an older copy deletes the backups these settings keep."
 msgstr "Si el cron del host poda este directorio de copias, su scripts/backup.sh debe ser de esta versión: una copia anterior borra las copias que estos ajustes conservan."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "If it should no longer have this access, change its role, remove it from sites or delete it below first. Approving lets it sign in again: it is emailed a link to set a new password, and its authenticator app still works."
+msgstr "Si ya no debe tener este acceso, cambia su rol, quítala de los sitios o elimínala abajo primero. Al aprobarla podrá volver a iniciar sesión: recibirá por correo un enlace para establecer una contraseña nueva, y su aplicación de autenticación sigue funcionando."
 
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
@@ -14248,6 +14300,11 @@ msgstr "Deje este campo vacío"
 #, elixir-autogen, elixir-format
 msgid "Less than"
 msgstr "Menor que"
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Let %{email} sign in again and email a link to set a new password?"
+msgstr "¿Permitir que %{email} vuelva a iniciar sesión y enviarle un enlace para establecer una contraseña nueva?"
 
 #: lib/kiln_cms_web/components/field_selection_components.ex
 #, elixir-autogen, elixir-format
@@ -17633,6 +17690,11 @@ msgstr "Solo un administrador de la plataforma puede descargar los registros de 
 #, elixir-autogen, elixir-format
 msgid "Only a platform admin can re-send a backup."
 msgstr "Solo un administrador de la plataforma puede reenviar una copia de seguridad."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Only a standing platform admin can approve a held account."
+msgstr "Solo un administrador permanente de la plataforma puede aprobar una cuenta retenida."
 
 #: lib/kiln_cms_web/controllers/page_html.ex
 #, elixir-autogen, elixir-format
@@ -21021,6 +21083,11 @@ msgstr "Aquí llegan las solicitudes de revisión, los comentarios, las mencione
 #, elixir-autogen, elixir-format
 msgid "Review tags"
 msgstr "Revisar etiquetas"
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Review them"
+msgstr "Revisarlas"
 
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
@@ -25973,6 +26040,11 @@ msgstr "El proveedor de pagos, y los niveles que los lectores pueden comprar."
 msgid "The platform alert settings could not be saved."
 msgstr "No se pudo guardar la configuración de alertas de la plataforma."
 
+#: lib/kiln_cms_web/live/system_live.ex
+#, elixir-autogen, elixir-format
+msgid "The plugin check didn't finish in time. Reload to try again."
+msgstr "La comprobación de plugins no terminó a tiempo. Recarga para intentarlo de nuevo."
+
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
 #, elixir-autogen, elixir-format
 msgid "The preferred URL, if this content is reachable at more than one address."
@@ -26230,6 +26302,11 @@ msgstr "El sitio tiene una lista de redes permitidas, pero el interruptor del op
 #, elixir-autogen, elixir-format
 msgid "The site tier governs this member's capability on THIS site (platform admins always retain access); custom roles and scopes refine it."
 msgstr "El nivel del sitio determina la capacidad de este miembro en ESTE sitio (los administradores de la plataforma siempre conservan el acceso); los roles personalizados y los alcances lo refinan."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "The site was restored from a backup, so this account's password and passkeys were removed and it can't sign in. Its role, sites and two-step verification are as the backup had them."
+msgstr "El sitio se restauró desde una copia de seguridad, así que se quitaron la contraseña y las llaves de acceso de esta cuenta y no puede iniciar sesión. Su rol, sus sitios y su verificación en dos pasos están como en la copia."
 
 #: lib/kiln_cms/security/posture/checks/admin_allowlist.ex
 #, elixir-autogen, elixir-format
@@ -26648,6 +26725,12 @@ msgstr "Esta cuenta no pertenece a ningún sitio, así que se autoriza solo por 
 #, elixir-autogen, elixir-format
 msgid "This account belongs to other sites but not this one, so it reads nothing gated here. Saving adds it to this site as a viewer."
 msgstr "Esta cuenta pertenece a otros sitios pero no a este, así que aquí no lee nada restringido. Al guardar se añade a este sitio como lector."
+
+#: lib/kiln_cms_web/controllers/auth_controller.ex
+#: lib/kiln_cms_web/controllers/site_sso_controller.ex
+#, elixir-autogen, elixir-format
+msgid "This account can't sign in until an administrator approves it."
+msgstr "Esta cuenta no puede iniciar sesión hasta que un administrador la apruebe."
 
 #: lib/kiln_cms_web/controllers/site_sso_controller.ex
 #, elixir-autogen, elixir-format
@@ -30686,6 +30769,11 @@ msgstr "Su acceso a esta consola termina el %{when}."
 #, elixir-autogen, elixir-format
 msgid "Your account"
 msgstr "Tu cuenta"
+
+#: lib/kiln_cms_web/live/invite_live.ex
+#, elixir-autogen, elixir-format
+msgid "Your account is on hold after this site was restored from a backup. Ask an administrator to approve it, then open this invitation again."
+msgstr "Tu cuenta está retenida porque este sitio se restauró desde una copia de seguridad. Pide a un administrador que la apruebe y vuelve a abrir esta invitación."
 
 #: lib/kiln_cms_web/live/invite_live.ex
 #, elixir-autogen, elixir-format

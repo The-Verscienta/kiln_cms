@@ -151,6 +151,9 @@ else.
 - **Content editor: an editor refused a content type now lands on the access-denied page, which names the type and who can add it to their content types, instead of a passing message on the dashboard.**
   No migration, no API change.
   ([#3597](https://github.com/The-Verscienta/kiln_cms/pull/3597) · [long form](docs/changelog/unreleased.md#access-denied-content-type))
+- **System: when the plugin check didn't finish before the page stopped waiting and nothing was kept, System now says "The plugin check didn't finish in time. Reload to try again." instead of reporting that Hex or the notices feed could not be reached.**
+  The Security posture check's wording is unchanged. No migration, no API change.
+  ([#3598](https://github.com/The-Verscienta/kiln_cms/pull/3598) · [long form](docs/changelog/unreleased.md#plugin-check-timeout-line))
 - **Backups: the note that turns downloads off now follows the organization count while the page is open, so a second organization hides the Download menus without a reload, and it says when Kiln can't tell yet how many organizations there are.**
   Downloads stay refused exactly as before; only the page's display and wording change. No migration, no API change.
   ([#3599](https://github.com/The-Verscienta/kiln_cms/pull/3599) · [long form](docs/changelog/unreleased.md#backup-download-note-follows-org-count))
@@ -166,6 +169,9 @@ else.
 - **The crawler-sighting table now caps the live rows one network (an IPv4 /16 or IPv6 /48) can create per engine at 256, so a spoofer can't fill it one address at a time; an over-cap client inherits the network's earliest grace clock instead of a fresh one.**
   Expand-safe migration (a nullable `network_hash` column and an index), no action needed; the cap is best-effort under concurrency and errs open.
   ([#3571](https://github.com/The-Verscienta/kiln_cms/pull/3571) · [long form](docs/changelog/unreleased.md#crawler-sighting-network-cap))
+- **Accounts held after a database restore: a held staff account can't sign in by any route until a standing platform admin approves it on Accounts, which emails a link to set a new password (covers the old passwords, passkeys and roles the GHSA-pqfq-cxvh-5563 fix left open).**
+  Takes effect with the `restore.sh` change that writes the hold, in the same release; no migration. New instance-log event `restore_hold_approved`.
+  ([#3575](https://github.com/The-Verscienta/kiln_cms/pull/3575) · [long form](docs/changelog/unreleased.md#restore-holds-staff-accounts))
 ## [1.14.1] - 2026-12-02
 
 Long form: [docs/changelog/v1.14.1.md](docs/changelog/v1.14.1.md) —

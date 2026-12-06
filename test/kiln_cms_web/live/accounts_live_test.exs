@@ -958,4 +958,89 @@ defmodule KilnCMSWeb.AccountsLiveTest do
       assert has_element?(view, "#account-status", "A site's own single sign-on won't sign in")
     end
   end
+
+  describe "accounts held after a restore" do
+    setup %{conn: conn} do
+      admin = authed_user(:admin)
+
+      held =
+        Ash.Seed.update!(seeded(:editor), %{
+          hashed_password: KilnCMS.Accounts.RestoreHold.sentinel(~U[2026-12-01 09:30:15Z])
+        })
+
+      on_exit(fn -> KilnCMS.Accounts.AccountThrottle.reset(to_string(held.email)) end)
+      %{conn: log_in(conn, admin), admin: admin, held: held}
+    end
+
+    test "the register says how many, filters to them, and badges each", %{
+      conn: conn,
+      held: held
+    } do
+      free = seeded(:editor)
+      {:ok, view, html} = live(conn, ~p"/editor/accounts")
+
+      assert html =~ "1 account is held after a database restore"
+
+      html = view |> element("#restore-held-notice a", "Review them") |> render_click()
+
+      assert html =~ to_string(held.email)
+      refute html =~ to_string(free.email)
+      assert html =~ "Held after restore"
+      refute has_element?(view, "#restore-held-notice")
+    end
+
+    test "approving lifts the hold and says the link was emailed", %{conn: conn, held: held} do
+      {:ok, view, html} = live(conn, ~p"/editor/accounts/#{held.id}")
+
+      assert html =~ "Held since"
+      assert has_element?(view, ~s(button[phx-click="send_password_reset"][disabled]))
+
+      html = view |> element("#approve-restore-hold") |> render_click()
+
+      assert html =~ "was emailed a link to set a new password"
+      refute KilnCMS.Accounts.RestoreHold.held?(reread(held))
+      refute has_element?(view, "#restore-hold")
+    end
+
+    test "a temporary admin is told only a standing admin can approve", %{held: held} do
+      temp =
+        seeded(:editor, %{
+          granted_role: :admin,
+          granted_role_expires_at: in_hours(1)
+        })
+
+      strategy = AshAuthentication.Info.strategy!(User, :password)
+
+      {:ok, signed_in} =
+        AshAuthentication.Strategy.action(
+          strategy,
+          :sign_in,
+          %{"email" => to_string(temp.email), "password" => @password},
+          []
+        )
+
+      {:ok, view, html} = live(log_in(build_conn(), signed_in), ~p"/editor/accounts/#{held.id}")
+
+      assert html =~ "Only a standing platform admin can approve a held account."
+      refute has_element?(view, "#approve-restore-hold")
+
+      # A pushed event is re-checked, not trusted to the hidden button.
+      assert render_hook(view, "approve_restore_hold", %{}) =~ "standing admin"
+      assert KilnCMS.Accounts.RestoreHold.held?(reread(held))
+    end
+
+    test "a console sharing its origin with a site refuses the approval", %{
+      conn: conn,
+      held: held
+    } do
+      # Opened first: while the console shares its origin, a platform admin
+      # reads no account's page at all. A site created since is refused at
+      # the event.
+      {:ok, view, _html} = live(conn, ~p"/editor/accounts/#{held.id}")
+      seed_org()
+
+      assert render_hook(view, "approve_restore_hold", %{}) =~ "KILN_CONSOLE_HOST"
+      assert KilnCMS.Accounts.RestoreHold.held?(reread(held))
+    end
+  end
 end
