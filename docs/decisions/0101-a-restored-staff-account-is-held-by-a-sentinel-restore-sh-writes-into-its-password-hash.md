@@ -151,6 +151,37 @@ The hard part is where the hold lives. It has to:
 - The staff rule is maintained in SQL as well as Elixir, and a new column
   that grants access must be taught to `restore.sh` in the same pull request.
 
+## Addendum: background work and the hold
+
+- **A held account keeps its tier, so background work checks the hold
+  itself.** A restore brings back `oban_jobs` as they stood in the backup,
+  and those jobs run once the app starts. The hold is checked where a held
+  account is a recipient or the subject of the work: the notice and alert
+  rosters (`KilnCMS.Accounts.Scoping.recipients_with_tier/2`,
+  `platform_admins/0`, `site_member_admins/1`), the mention roster, queued
+  mail (`KilnCMS.Accounts.mail_recipient/1` skips it as `:held`, and the
+  mail is dropped, not deferred), queued pushes, and a rule task's
+  assignee. It is also checked in the one job that acts as a user:
+  `KilnCMS.CMS.Workers.SlugRegenerationWorker` cancels a run whose admin is
+  held, erased or no longer admin of the site.
+- **Not by giving a held account no tier.** Changing
+  `Scoping.effective_tier/2` would show held accounts as having no access on
+  the accounts console, where the approver needs to see their roles; fail a
+  release a held admin started that touches a block field limited to some
+  editors, because the release's writes carry that admin as their actor and
+  `Changes.EnforceBlockFieldPolicy` exempts admins by tier; refuse edits to
+  a task assigned to a held account (`Validations.AssigneeIsEditor`); and
+  drop held people from `:user` fields.
+  It is also the demotion the owner rejected ("hold, not demote"). So
+  `Scoping.users_with_tier/2` is unchanged (pickers and validation), and
+  `recipients_with_tier/2` is that roster less held accounts (who to
+  notify). A release a held admin started still goes live, attributed to
+  them.
+- **`restore.sh` needs `psql` 15 or later when it keeps an admin.** It
+  passes the kept admin's address to `psql` in the environment and reads it
+  with `\getenv`, so the address never appears on a command line or in SQL
+  text.
+
 ## When to revisit
 
 - If `restore.sh` stops supporting dumps from before some migration, a real

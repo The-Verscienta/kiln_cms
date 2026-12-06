@@ -8262,6 +8262,67 @@ anything the script checks that the server it reached reports exactly the
 database the URL names. Use a direct connection to the primary, not a
 transaction pooler or a replica.
 
+### Background work restored with the database
+
+The job queue (`oban_jobs`) is a table like any other, so a restore brings
+back every job that was waiting when the backup was taken, along with the
+content and release schedules. All of it runs as soon as the app starts,
+even while the site is still closed to the public. A held account keeps its
+role, so the hold is checked again where it matters: whenever a job is about
+to reach a held account, or to act as one.
+
+**What a held account no longer gets**, until a platform admin approves it:
+
+- **Mail.** Mail queued for a held account (a password-reset link, a
+  notification, a task reminder, a backup report) is dropped when its job
+  runs, not kept for later: it was written for whoever had the account when
+  the backup was made. The job completes, and doesn't show as a delivery
+  failure on `/editor/mail`. The email the approval sends goes out after the
+  hold is lifted, so it is delivered.
+- **Push notifications.** A queued push to a held account's devices is not
+  sent. The devices stay registered, and get pushes again once the account
+  is approved.
+- **In-app notices and mentions.** No bell or inbox entries. A held account
+  isn't suggested when someone types `@` in a comment, and a mention of it
+  notifies nobody.
+- **Notices sent to a list of admins.** Review requests, new registrations,
+  webhook failing or switched-off notices (bell and email), lost retraction
+  notices, security alerts, reused API key alerts and backup reports all
+  leave held accounts out. A site whose own admins are all held sends its
+  security alerts to the platform admins, as a site with no admins of its
+  own does.
+- **Tasks from automation rules.** A `create_task` rule passes over a held
+  author and assigns the task to the rule's configured assignee instead. If
+  that account is held too, or isn't an editor on the site, no task is
+  created.
+
+**A queued slug regeneration is canceled.** A run started on **Slugs**
+(`/editor/slugs`) goes ahead only if the admin who started it still exists,
+is not erased or held, and is still an admin of that site. Otherwise it
+renames nothing, and the page shows "Slug regeneration was canceled before
+renaming anything: the account that started it can no longer run it here."
+Start it again as an admin who can sign in. "Slug regeneration could not
+start, and nothing was renamed. Try again." means the job couldn't read the
+account (a database error), not that the account was refused.
+
+**What is not changed:**
+
+- **A held account keeps its roles.** Accounts (`/editor/accounts`) still
+  shows them, and the account can still be chosen in a person (`:user`)
+  field and in the task assignee pickers. It just can't sign in, or be
+  notified, until it is approved.
+- **Releases a held admin scheduled still go live**, attributed to that
+  admin. Who started a release is a record of who did it, not permission to
+  publish.
+- **Restored schedules fire as restored.** Content scheduled to publish,
+  unpublish or archive, and releases scheduled to go live, whose time has
+  passed go ahead within a minute of the app starting. Nothing holds them
+  back after a restore. Backup schedules work the same way
+  ([Restoring the database brings back the schedules](#restoring-the-database-brings-back-the-schedules)).
+- **An automation rule that sends mail to a typed address still sends it**
+  (`send_email` with a literal `to`). The address is not tied to an account,
+  so there is no hold to check.
+
 ### Exit codes and the status line
 
 Success is **exit 0 and, as the last line on stdout, exactly one of these**:
@@ -8368,7 +8429,10 @@ still closed:
 
 1. **Start the app on this release or a later one**, never an older one
    ([why](releasing.md#rolling-back-after-a-database-restore)), and sign in
-   as the kept admin.
+   as the kept admin. The jobs and schedules the backup had start running
+   now: held accounts are sent nothing meanwhile, but overdue scheduled
+   content and releases go live within a minute
+   ([Background work restored with the database](#background-work-restored-with-the-database)).
 2. **Open Accounts** (`/editor/accounts`). A notice counts the held
    accounts; **Review them**, or **Status** → **Held after a restore**,
    lists them.
