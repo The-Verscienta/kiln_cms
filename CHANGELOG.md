@@ -154,6 +154,9 @@ else.
 - **System: when the plugin check didn't finish before the page stopped waiting and nothing was kept, System now says "The plugin check didn't finish in time. Reload to try again." instead of reporting that Hex or the notices feed could not be reached.**
   The Security posture check's wording is unchanged. No migration, no API change.
   ([#3598](https://github.com/The-Verscienta/kiln_cms/pull/3598) · [long form](docs/changelog/unreleased.md#plugin-check-timeout-line))
+- **Backups: the note that turns downloads off now follows the organization count while the page is open, so a second organization hides the Download menus without a reload, and it says when Kiln can't tell yet how many organizations there are.**
+  Downloads stay refused exactly as before; only the page's display and wording change. No migration, no API change.
+  ([#3599](https://github.com/The-Verscienta/kiln_cms/pull/3599) · [long form](docs/changelog/unreleased.md#backup-download-note-follows-org-count))
 
 ### Security
 

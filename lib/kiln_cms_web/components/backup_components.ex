@@ -371,9 +371,16 @@ defmodule KilnCMSWeb.BackupComponents do
   what is off on that page, why, and how to lift it. `page` picks the
   sentence: `:backups` (downloads, Back up now, Resume, Re-send) or
   `:destinations` (adding, changing, testing and trusting destinations).
+  On `:backups`, `reason` (`KilnCMS.Backups.download_refusal_reason/0`) picks
+  the why: `:org_count_unknown` says Kiln can't tell yet how many
+  organizations there are; anything else says there is more than one.
   """
   attr :id, :string, required: true
   attr :page, :atom, required: true, values: [:backups, :destinations]
+
+  attr :reason, :atom,
+    default: :several_orgs,
+    doc: "`KilnCMS.Backups.download_refusal_reason/0`, on the `:backups` page"
 
   def console_origin_note(assigns) do
     ~H"""
@@ -381,7 +388,7 @@ defmodule KilnCMSWeb.BackupComponents do
       id={@id}
       class="rounded-lg border border-warning/30 bg-warning/10 p-3 text-sm text-warning-ink"
     >
-      {console_origin_sentence(@page)}
+      {console_origin_sentence(@page, @reason)}
       <a
         href={docs_url("code-injection.md")}
         target="_blank"
@@ -396,13 +403,19 @@ defmodule KilnCMSWeb.BackupComponents do
     """
   end
 
-  defp console_origin_sentence(:backups),
+  defp console_origin_sentence(:backups, :org_count_unknown),
+    do:
+      gettext(
+        "Downloads, Back up now, Resume and Re-send are off: the console shares its address with your organizations' sites (KILN_CONSOLE_HOST is unset and Kiln can't tell yet how many organizations there are), so a site's injected code could use them. Scheduled backups still run. Set KILN_CONSOLE_HOST, or use bin/backup on the server."
+      )
+
+  defp console_origin_sentence(:backups, _several_orgs),
     do:
       gettext(
         "Downloads, Back up now, Resume and Re-send are off: the console shares its address with your organizations' sites (KILN_CONSOLE_HOST is unset and there is more than one organization), so a site's injected code could use them. Scheduled backups still run. Set KILN_CONSOLE_HOST, or use bin/backup on the server."
       )
 
-  defp console_origin_sentence(:destinations),
+  defp console_origin_sentence(:destinations, _reason),
     do:
       gettext(
         "Adding, editing, enabling, testing and trusting destinations is off: the console shares its address with your organizations' sites (KILN_CONSOLE_HOST is unset and there is more than one organization), so a site's injected code could send your backups somewhere of its choosing. Set KILN_CONSOLE_HOST to turn it back on. Deleting a destination still works."
