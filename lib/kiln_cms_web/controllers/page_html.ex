@@ -10,7 +10,46 @@ defmodule KilnCMSWeb.PageHTML do
 
   # The access-denied page (#2143). `needs` is the whitelisted
   # `KilnCMSWeb.AccessDenied` value or nil; the viewer's role is `nil`
-  # (signed out), `:viewer`, `:editor`, `:admin` or `:platform`.
+  # (signed out), `:none`, `:viewer`, `:editor`, `:admin` or `:platform`.
+  # For `:type` (#2371) `content_type` is the resolved descriptor, and only its
+  # label is shown.
+  defp denied_heading(:type, content_type, site),
+    do:
+      gettext("You can't create %{type} content on %{site}",
+        type: type_label(content_type),
+        site: site
+      )
+
+  defp denied_heading(needs, _content_type, _site), do: denied_heading(needs)
+
+  defp denied_intro(:type, content_type),
+    do:
+      gettext(
+        "Editors write only the content types they have been given, and %{type} isn't one of yours.",
+        type: type_label(content_type)
+      )
+
+  defp denied_intro(needs, _content_type), do: denied_intro(needs)
+
+  # Per-type grants are set on Team, which only a platform admin can open
+  # (`KilnCMSWeb.TeamLive`). Every custom type is one choice there, stored as
+  # `"entry"` (`KilnCMSWeb.ScopePickers`), so a custom type's ask names that
+  # choice rather than the type.
+  defp type_grant_ask(%{source: :dynamic} = content_type),
+    do:
+      gettext(
+        "To get access, ask the person who administers this installation to add Custom content types (all of them), which covers %{type}, to the content types you may edit, under Team.",
+        type: type_label(content_type)
+      )
+
+  defp type_grant_ask(content_type),
+    do:
+      gettext(
+        "To get access, ask the person who administers this installation to add %{type} to the content types you may edit, under Team.",
+        type: type_label(content_type)
+      )
+
+  defp type_label(%{label: label}), do: String.downcase(label)
   defp needs_label(:editor), do: gettext("editor")
   defp needs_label(:admin), do: gettext("admin")
   defp needs_label(:platform), do: gettext("platform admin")

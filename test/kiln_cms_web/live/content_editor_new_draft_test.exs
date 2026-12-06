@@ -261,11 +261,98 @@ defmodule KilnCMSWeb.ContentEditorNewDraftTest do
     refute html =~ ~s{phx-value-kind="page"}
     _ = index
 
-    assert {:error, {:live_redirect, %{to: "/editor", flash: flash}}} =
+    # To the access-denied page naming the type and the grant (#2371), not a
+    # toast on the content list.
+    assert {:error, {:live_redirect, %{to: to} = redirect}} =
              live(conn, ~p"/editor/content/page/new")
 
-    assert flash["error"] =~ "can't create"
+    assert to == KilnCMSWeb.AccessDenied.path({:type, "page"})
+    assert redirect.flash == %{}
     assert pages(authed_user(:admin)) == []
+
+    html = conn |> get(to) |> html_response(403)
+    assert html =~ "You can&#39;t create page content on"
+    assert html =~ "to add page to the content types you may edit, under Team."
+  end
+
+  test "an admin is not refused a type", %{conn: conn} do
+    conn = log_in(conn, authed_user(:admin, %{editable_types: ["post"]}))
+    assert {:ok, _lv, _html} = live(conn, ~p"/editor/content/page/new")
+  end
+
+  test "a viewer is told the editor role is missing, not a grant", %{conn: conn} do
+    conn = log_in(conn, authed_user(:viewer))
+
+    assert {:error, {:redirect, %{to: to}}} = live(conn, ~p"/editor/content/page/new")
+    assert to == KilnCMSWeb.AccessDenied.path(:editor)
+  end
+
+  describe "a grant that changes before the first commit (#2371)" do
+    # A membership on this site replaces the account-level scope the writer
+    # mounted with, so the create the first keystroke makes is refused.
+    defp restrict_on_site(user, role, editable_types) do
+      Ash.Seed.seed!(KilnCMS.Accounts.OrgMembership, %{
+        user_id: user.id,
+        organization_id: KilnCMS.Accounts.default_org_id(),
+        role: role,
+        editable_types: editable_types
+      })
+    end
+
+    test "an editor who lost the type lands on the type's access-denied page",
+         %{conn: conn, editor: editor} do
+      {:ok, lv, _html} = live(conn, ~p"/editor/content/page/new")
+      restrict_on_site(editor, :editor, ["post"])
+
+      type_title(lv, "Too late")
+
+      assert_redirect(lv, KilnCMSWeb.AccessDenied.path({:type, "page"}))
+      assert pages(authed_user(:admin)) == []
+    end
+
+    test "a writer demoted below editor lands on the editor page",
+         %{conn: conn, editor: editor} do
+      {:ok, lv, _html} = live(conn, ~p"/editor/content/page/new")
+      restrict_on_site(editor, :viewer, [])
+
+      type_title(lv, "Too late")
+
+      assert_redirect(lv, KilnCMSWeb.AccessDenied.path(:editor))
+      assert pages(authed_user(:admin)) == []
+    end
+
+    # A refusal the type grant cannot explain: the writer may still author
+    # pages, but the site stopped letting editors publish after the editor
+    # opened with a publish date, so the create carrying it is refused. The
+    # access-denied page would say something false, so the generic flash stays.
+    test "a refusal the grant does not explain keeps the generic flash",
+         %{editor: editor} do
+      settings = fn value ->
+        {:ok, _} =
+          KilnCMS.CMS.EditorialSettings.save(%{editors_can_publish: value},
+            actor: authed_user(:admin),
+            tenant: KilnCMS.Accounts.default_org_id()
+          )
+      end
+
+      settings.(true)
+
+      {:ok, lv, _html} =
+        live(log_in(build_conn(), editor), new_page_path(DateTime.to_iso8601(in_days(4))))
+
+      settings.(false)
+
+      assert KilnCMSWeb.ContentEditor.NewDraft.may_author?(
+               editor,
+               KilnCMS.Accounts.default_org_id(),
+               ContentTypes.get("page")
+             )
+
+      type_title(lv, "Too late")
+
+      assert {"/editor", %{"error" => "You can't create this content."}} = assert_redirect(lv)
+      assert pages(authed_user(:admin)) == []
+    end
   end
 
   test "an unknown type goes back to the content list", %{conn: conn} do

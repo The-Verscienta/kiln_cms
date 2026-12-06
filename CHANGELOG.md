@@ -148,6 +148,9 @@ else.
 - **Console: with the sidebar collapsed to the rail, the Configure link's tooltip says which screens Essentials hides under it, and screen readers hear it as the link's description. Your settings' Email notifications section says task assignments and the daily task digest are always sent.**
   No migration, no API change.
   ([#3596](https://github.com/The-Verscienta/kiln_cms/pull/3596) · [long form](docs/changelog/unreleased.md#console-hints-rail-and-task-mail))
+- **Content editor: an editor refused a content type now lands on the access-denied page, which names the type and who can add it to their content types, instead of a passing message on the dashboard.**
+  No migration, no API change.
+  ([#3597](https://github.com/The-Verscienta/kiln_cms/pull/3597) · [long form](docs/changelog/unreleased.md#access-denied-content-type))
 
 ### Security
 

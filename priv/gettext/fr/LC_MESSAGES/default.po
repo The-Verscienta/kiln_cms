@@ -10081,6 +10081,11 @@ msgstr "Les éditeurs envoient en relecture, et un administrateur publie."
 msgid "Editors submit their work for review, and an admin publishes it."
 msgstr "Les éditeurs envoient leur travail en relecture, et un administrateur le publie."
 
+#: lib/kiln_cms_web/controllers/page_html.ex
+#, elixir-autogen, elixir-format
+msgid "Editors write only the content types they have been given, and %{type} isn't one of yours."
+msgstr "Les éditeurs ne rédigent que les types de contenu qui leur ont été attribués, et %{type} n’en fait pas partie."
+
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
 msgid "Edits keep the previous file for already-published content."
@@ -27902,6 +27907,16 @@ msgstr "Pour obtenir l’accès, demandez à un administrateur de %{site} de mod
 msgid "To get access, ask an admin of %{site} to give your account a role."
 msgstr "Pour obtenir l’accès, demandez à un administrateur de %{site} d’attribuer un rôle à votre compte."
 
+#: lib/kiln_cms_web/controllers/page_html.ex
+#, elixir-autogen, elixir-format
+msgid "To get access, ask the person who administers this installation to add %{type} to the content types you may edit, under Team."
+msgstr "Pour obtenir l’accès, demandez à la personne qui administre cette installation d’ajouter %{type} aux types de contenu que vous pouvez modifier, dans Équipe."
+
+#: lib/kiln_cms_web/controllers/page_html.ex
+#, elixir-autogen, elixir-format
+msgid "To get access, ask the person who administers this installation to add Custom content types (all of them), which covers %{type}, to the content types you may edit, under Team."
+msgstr "Pour obtenir l’accès, demandez à la personne qui administre cette installation d’ajouter Types de contenu personnalisés (tous), qui couvre %{type}, aux types de contenu que vous pouvez modifier, dans Équipe."
+
 #: lib/kiln_cms_web/controllers/page_html/access_denied.html.heex
 #, elixir-autogen, elixir-format
 msgid "To get access, ask the person who administers this installation."
@@ -30157,10 +30172,10 @@ msgstr "Vous ne pouvez pas modifier cet enregistrement."
 msgid "You can't change “%{title}”."
 msgstr "Vous ne pouvez pas modifier « %{title} »."
 
-#: lib/kiln_cms_web/live/content_editor_live.ex
+#: lib/kiln_cms_web/controllers/page_html.ex
 #, elixir-autogen, elixir-format
-msgid "You can't create %{type} content."
-msgstr "Vous ne pouvez pas créer de contenu %{type}."
+msgid "You can't create %{type} content on %{site}"
+msgstr "Vous ne pouvez pas créer de contenu de type %{type} sur %{site}"
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
