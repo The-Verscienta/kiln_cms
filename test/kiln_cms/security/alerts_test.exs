@@ -42,6 +42,12 @@ defmodule KilnCMS.Security.AlertsTest do
     )
   end
 
+  defp hold!(user),
+    do:
+      Ash.Seed.update!(user, %{
+        hashed_password: Accounts.RestoreHold.sentinel(DateTime.utc_now())
+      })
+
   defp later, do: DateTime.add(DateTime.utc_now(), 2, :hour)
   defp earlier, do: DateTime.add(DateTime.utc_now(), -2, :hour)
 
@@ -470,6 +476,29 @@ defmodule KilnCMS.Security.AlertsTest do
 
       assert MapSet.subset?(ids([standing, temporary]), got)
       assert MapSet.disjoint?(ids([lapsed, erased, editor]), got)
+    end
+
+    # A held account keeps its role, but cannot sign in to act on an alert, and
+    # a restore can bring back an admin whose access was removed since.
+    test "accounts held after a restore are on neither roster; an approved one is" do
+      org = org("alerts-held")
+      held_member = hold!(user(:viewer))
+      member!(held_member, org.id, :admin)
+      held_platform = hold!(user(:admin))
+      approved = user(:admin, %{hashed_password: Accounts.RestoreHold.unusable_hash()})
+
+      # Every member admin held: the site has none to alert, so its alerts go
+      # to the platform admins, as for a site that never had one.
+      refute Alerts.member_admins?(org.id)
+      got = ids(Alerts.site_recipients(org.id))
+      assert got == ids(Alerts.platform_recipients())
+      assert approved.id in got
+      refute held_platform.id in got
+      refute held_member.id in got
+
+      kept = user(:viewer)
+      member!(kept, org.id, :admin)
+      assert ids(Alerts.site_recipients(org.id)) == ids([kept])
     end
 
     test "member_admin_anywhere?/1" do

@@ -23576,6 +23576,11 @@ msgstr ""
 msgid "Slug regeneration finished: %{changed} renamed."
 msgstr ""
 
+#: lib/kiln_cms_web/live/slug_regen_live.ex
+#, elixir-autogen, elixir-format
+msgid "Slug regeneration was canceled before renaming anything: the account that started it can no longer run it here."
+msgstr ""
+
 #: lib/kiln_cms_web/console_nav.ex
 #: lib/kiln_cms_web/live/slug_regen_live.ex
 #, elixir-autogen, elixir-format

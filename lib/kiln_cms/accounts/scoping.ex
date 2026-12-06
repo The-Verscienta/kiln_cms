@@ -503,6 +503,27 @@ defmodule KilnCMS.Accounts.Scoping do
   end
 
   @doc """
+  `users_with_tier/2` less the accounts held after a database restore
+  (`KilnCMS.Accounts.RestoreHold`): who to **notify**. A held account keeps
+  its tier, so it stays on `users_with_tier/2` (the people a `:user` field may
+  name, the assignee picker, the second-factor rosters), but it cannot sign in,
+  and a restore can bring back an account whose access was removed after the
+  backup: nothing is sent to it until a platform admin approves it.
+
+  A system read, as `users_with_tier/2` is.
+  """
+  @spec recipients_with_tier(struct() | String.t() | nil, [:admin | :editor | :viewer]) ::
+          [struct()]
+  def recipients_with_tier(org, tiers) when is_list(tiers) do
+    # authorize?: false — the roster read of `users_with_tier/2`, narrowed to
+    # the accounts not held; the same reason holds (#1402).
+    org
+    |> users_with_tier_query(tiers)
+    |> Ash.Query.filter(not restore_held?)
+    |> Ash.read!(authorize?: false)
+  end
+
+  @doc """
   `users_with_tier/2` as a query, not yet run, for a caller that narrows it
   further (the Security posture page's second-factor check, #2252). Reading it
   is the caller's system read to justify, as `users_with_tier/2` does.
@@ -545,15 +566,21 @@ defmodule KilnCMS.Accounts.Scoping do
   @doc """
   Every **platform admin**: an account whose `User.role` is `:admin`, standing
   or by a live temporary grant (`RoleGrant.expression/1`), that has not been
-  erased. Who is told about a deployment-wide security event (#2245) and a
-  reused API key: they are the people who can act on one.
+  erased or held after a database restore (`KilnCMS.Accounts.RestoreHold`).
+  Who is told about a deployment-wide security event (#2245), a reused API key
+  and a backup's report: they are the people who can act on one. A held
+  account keeps its role but cannot sign in to act, and a restore can bring
+  back an admin whose access was removed after the backup.
 
   A system read, as `users_with_tier/2` is: a roster is about other people.
   """
   @spec platform_admins() :: [struct()]
   def platform_admins do
     admin = RoleGrant.expression([:admin])
-    query = Ash.Query.filter(Accounts.User, ^admin and is_nil(anonymized_at))
+
+    query =
+      Ash.Query.filter(Accounts.User, ^admin and is_nil(anonymized_at) and not restore_held?)
+
     # authorize?: false — a roster of who to alert, never returned to a caller;
     # User's read policy is self-only, as for users_with_tier/2.
     Accounts.list_users!(authorize?: false, query: query)
@@ -562,9 +589,10 @@ defmodule KilnCMS.Accounts.Scoping do
   @doc """
   The **member admins** of `org`: accounts holding an `:active` membership
   there whose effective tier on it is `:admin` (standing or by a live grant on
-  the membership), and which are neither platform admins nor erased. The
-  site's own administrators, and who a site-level security alert (#2245) goes
-  to.
+  the membership), and which are neither platform admins, erased, nor held
+  after a database restore (`KilnCMS.Accounts.RestoreHold`, as for
+  `platform_admins/0`). The site's own administrators, and who a site-level
+  security alert (#2245) goes to.
 
   Literal on purpose: a platform admin is admin on every site but is not
   listed here (they get the platform's alerts instead), and a site whose only
@@ -582,7 +610,7 @@ defmodule KilnCMS.Accounts.Scoping do
     query =
       Ash.Query.filter(
         Accounts.User,
-        is_nil(anonymized_at) and not (^admin) and
+        is_nil(anonymized_at) and not restore_held? and not (^admin) and
           exists(org_memberships, organization_id == ^org_id and status == :active and ^admin)
       )
 

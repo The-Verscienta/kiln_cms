@@ -412,13 +412,22 @@ defmodule KilnCMS.Automation.RuleWorker do
   # `AssigneeIsEditor` makes at the write, so an author who passes here is not
   # then refused there (and an org-granted editor who is a global viewer is not
   # skipped over).
+  #
+  # An account held after a database restore (`KilnCMS.Accounts.RestoreHold`)
+  # keeps its tier, so `AssigneeIsEditor` would accept it, but it can't sign in
+  # to work the task: it is passed over here, and the rule's next candidate
+  # gets the task.
   defp editor?(id, org_id) do
     # authorize?: false — a tenant-less by-id lookup of one global `User` row,
     # of which only a boolean leaves; `User` reads are self-only, and a system
     # grant there would cover every account on the deployment.
     case Ash.get(KilnCMS.Accounts.User, id, authorize?: false) do
-      {:ok, user} -> KilnCMS.Accounts.Scoping.effective_tier(user, org_id) in [:editor, :admin]
-      _ -> false
+      {:ok, user} ->
+        not KilnCMS.Accounts.RestoreHold.held?(user) and
+          KilnCMS.Accounts.Scoping.effective_tier(user, org_id) in [:editor, :admin]
+
+      _ ->
+        false
     end
   end
 

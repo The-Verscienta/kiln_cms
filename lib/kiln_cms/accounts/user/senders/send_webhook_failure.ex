@@ -11,6 +11,10 @@ defmodule KilnCMS.Accounts.User.Senders.SendWebhookFailure do
   `/editor/webhooks` on the site's own host, where the error and the
   deliveries are.
 
+  Queued for the admin's account (`user_id:`), so `KilnCMS.Mail.DeliveryWorker`
+  checks when it sends that the account is still mailable: not erased, and
+  not held after a database restore (`KilnCMS.Accounts.mail_recipient/1`).
+
   Best effort: a mail that cannot be queued is logged and the notice stands.
   """
   require Logger
@@ -37,7 +41,7 @@ defmodule KilnCMS.Accounts.User.Senders.SendWebhookFailure do
     |> to(to_string(admin.email))
     |> subject(subject_line(event, site))
     |> html_body(body(event, escape(site), escape(url), failures, link, settings))
-    |> Mail.enqueue!(org_id: org.id)
+    |> Mail.enqueue!(org_id: org.id, user_id: admin.id)
 
     :ok
   rescue

@@ -307,6 +307,51 @@ defmodule KilnCMS.CMS.HealthSweepTest do
       assert task.assignee_id == fallback.id
     end
 
+    # An account held after a restore keeps its editor tier, but cannot sign in
+    # to work the task, so the rule passes it over for its next candidate.
+    test "passes over an author held after a restore for the rule's assignee" do
+      admin = user(:admin)
+      fallback = user(:editor)
+
+      author =
+        Ash.Seed.update!(user(:editor), %{
+          hashed_password: KilnCMS.Accounts.RestoreHold.sentinel(DateTime.utc_now())
+        })
+
+      stale = overdue_page(admin)
+
+      stale
+      |> Ash.Changeset.for_update(:reassign_author, %{author_id: author.id})
+      |> Ash.update!(authorize?: false)
+
+      task_rule!(admin, %{"assignee_id" => fallback.id})
+      sweep_and_drain!()
+
+      assert [task] = lifecycle_tasks(stale.id, admin)
+      assert task.assignee_id == fallback.id
+    end
+
+    test "gives a held rule assignee no task" do
+      admin = user(:admin)
+      viewer = user(:viewer)
+
+      held =
+        Ash.Seed.update!(user(:editor), %{
+          hashed_password: KilnCMS.Accounts.RestoreHold.sentinel(DateTime.utc_now())
+        })
+
+      stale = overdue_page(admin)
+
+      stale
+      |> Ash.Changeset.for_update(:reassign_author, %{author_id: viewer.id})
+      |> Ash.update!(authorize?: false)
+
+      task_rule!(admin, %{"assignee_id" => held.id})
+      capture_log(fn -> sweep_and_drain!() end)
+
+      assert [] = lifecycle_tasks(stale.id, admin)
+    end
+
     test "creates nothing, and does not crash, when no assignee can be found" do
       admin = user(:admin)
       viewer = user(:viewer)

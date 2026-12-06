@@ -61,6 +61,15 @@ defmodule KilnCMS.PushTest do
     subscription
   end
 
+  defp stub_recording do
+    test_pid = self()
+
+    Req.Test.stub(KilnCMS.Push, fn conn ->
+      send(test_pid, :push_requested)
+      Plug.Conn.send_resp(conn, 201, "")
+    end)
+  end
+
   defp stub(status, body \\ "") do
     Req.Test.stub(KilnCMS.Push, fn conn -> Plug.Conn.send_resp(conn, status, body) end)
   end
@@ -334,6 +343,51 @@ defmodule KilnCMS.PushTest do
 
       assert {:error, {:rate_limited, 429}} = run(subscription)
       assert {:ok, %{}} = reload(subscription)
+    end
+
+    # A restore brings back `oban_jobs` as they stood in the backup: a queued
+    # push can name an account held since (`RestoreHold`), and one can wait
+    # out a retry while its owner is erased. Neither reaches the push service,
+    # and the row stays for when the account is approved.
+    test "an owner held after a restore is sent nothing, and the device is kept" do
+      actor = user()
+      subscription = subscribe(actor)
+
+      Ash.Seed.update!(actor, %{
+        hashed_password: KilnCMS.Accounts.RestoreHold.sentinel(DateTime.utc_now())
+      })
+
+      stub_recording()
+
+      assert :ok = run(subscription)
+      refute_received :push_requested
+      assert {:ok, %{last_delivered_at: nil}} = reload(subscription)
+    end
+
+    test "an owner erased since is sent nothing" do
+      actor = user()
+      subscription = subscribe(actor)
+      Ash.Seed.update!(actor, %{anonymized_at: DateTime.utc_now()})
+      stub_recording()
+
+      assert :ok = run(subscription)
+      refute_received :push_requested
+      assert {:ok, %{last_delivered_at: nil}} = reload(subscription)
+    end
+
+    test "an owner held then approved is sent the push again" do
+      actor = user()
+      subscription = subscribe(actor)
+
+      Ash.Seed.update!(actor, %{
+        hashed_password: KilnCMS.Accounts.RestoreHold.unusable_hash()
+      })
+
+      stub_recording()
+
+      assert :ok = run(subscription)
+      assert_received :push_requested
+      assert {:ok, %{last_delivered_at: %DateTime{}}} = reload(subscription)
     end
 
     test "a subscription deleted before the job runs is not an error" do

@@ -58,7 +58,8 @@ defmodule KilnCMSWeb.SlugRegenLive do
   end
 
   # Re-checked here, not only in `mount/3` (#1160). `SlugRegenerationWorker.enqueue/4`
-  # takes the actor but authorizes nothing — it records `actor_id` on the job —
+  # takes the actor but authorizes nothing — it records `actor_id` on the job,
+  # which re-checks that the account is still an admin here when it runs —
   # so unlike every other handler on this page there is no Ash policy behind the
   # mount guard to catch a mistake in it. The guard currently holds only because
   # `mount/3` refuses with `push_navigate`, which ends the LiveView; rendering a
@@ -120,6 +121,23 @@ defmodule KilnCMSWeb.SlugRegenLive do
      |> put_flash(
        :info,
        gettext("Slug regeneration finished: %{changed} renamed.", changed: summary.changed)
+     )}
+  end
+
+  # The job refused to run for the account that queued it
+  # (`SlugRegenerationWorker`, "The admin is checked again when the job runs"):
+  # nothing was renamed, so the preview stays up. The reason is not shown:
+  # every admin on the page hears this, and it is about one account.
+  def handle_info({:slug_regen_canceled, _reason}, socket) do
+    {:noreply,
+     socket
+     |> assign(:running?, false)
+     |> assign(:progress, nil)
+     |> put_flash(
+       :error,
+       gettext(
+         "Slug regeneration was canceled before renaming anything: the account that started it can no longer run it here."
+       )
      )}
   end
 

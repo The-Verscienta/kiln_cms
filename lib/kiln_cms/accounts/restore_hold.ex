@@ -39,6 +39,16 @@ defmodule KilnCMS.Accounts.RestoreHold do
   admin row exists, and must never ask whether it is held), and an approved
   account keeps its authenticator app.
 
+  A held account keeps its tier, so background work that restored jobs or
+  rows bring back checks the hold where the account is a recipient or the
+  one acting: the notice and alert rosters
+  (`KilnCMS.Accounts.Scoping.recipients_with_tier/2`, `platform_admins/0`,
+  `site_member_admins/1`), the mention roster, queued mail
+  (`KilnCMS.Accounts.mail_recipient/1`), queued pushes, a rule's task
+  assignee, and a queued slug regeneration, which runs as the admin who
+  queued it. A release's `triggered_by` is attribution only, so a release a
+  held admin started still goes live.
+
   ## Older releases
 
   An older release refuses the held password (bcrypt) and finds no passkey

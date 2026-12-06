@@ -71,7 +71,8 @@ defmodule KilnCMS.CMS.SlugRegeneration do
 
     reduce(kind, tenant, opts, fn ct, record, change ->
       # authorize?: false — a bulk admin/operator tool: the admin was checked
-      # when the run was enqueued (`SlugRegenLive`, #1160), and the mix task is
+      # when the run was enqueued (`SlugRegenLive`, #1160) and again when the
+      # job ran (`Workers.SlugRegenerationWorker`), and the mix task is
       # an operator at the host's shell, which has no actor at all. `actor:` is
       # attribution for the version history only.
       #

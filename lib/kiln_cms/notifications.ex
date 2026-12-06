@@ -15,9 +15,10 @@ defmodule KilnCMS.Notifications do
       *of the content's org* are notified so someone can approve it: members
       whose tier there is `:admin`, plus platform admins, plus (on the default
       org) membership-less accounts whose global role is `:admin` —
-      `KilnCMS.Accounts.Scoping.users_with_tier/2`, the inverse of the
-      `effective_tier/2` the approve action itself authorizes against. The
-      submitter is skipped if they are themselves one of them.
+      `KilnCMS.Accounts.Scoping.recipients_with_tier/2`, the inverse of the
+      `effective_tier/2` the approve action itself authorizes against, less
+      accounts held after a restore. The submitter is skipped if they are
+      themselves one of them.
     * `:published` — content went live; the author is notified. This also covers
       scheduled publishing, where there is no acting user.
     * `:returned_to_draft` — an admin sent reviewed content back to the author.
@@ -63,6 +64,12 @@ defmodule KilnCMS.Notifications do
   (`KilnCMS.Accounts.Scoping.users_with_tier/2`). The task mail paths that
   do not go through `wants?/2` (`KilnCMS.Notifications.Tasks`,
   `KilnCMS.Notifications.TaskDigestWorker`) skip it themselves.
+
+  An account held after a database restore (`KilnCMS.Accounts.RestoreHold`)
+  is no recipient either, on any channel, until a platform admin approves it:
+  `wants?/2` refuses it, and so does `mail_recipient/2` when a mail job runs
+  (through `KilnCMS.Accounts.mail_recipient/1`). It keeps its tier, so it
+  stays an admin to `entitled/3`; the account check comes first.
 
   Mail takes that decision twice (#3019): once when the job is queued, and
   again when it runs (`mail_recipient/2`), because a mail job can wait hours
@@ -509,9 +516,10 @@ defmodule KilnCMS.Notifications do
     # an org's admins are members whose tier comes from their membership, and
     # a global-role query mails platform operators while the site's own
     # approvers never hear about it.
+    # Not an account held after a restore (`Scoping.recipients_with_tier/2`).
     record
     |> Map.get(:org_id)
-    |> Scoping.users_with_tier([:admin])
+    |> Scoping.recipients_with_tier([:admin])
     |> Enum.reject(&same_user?(&1, actor))
     |> Enum.filter(&wants?(&1, :submitted_for_review))
     |> notify(:submitted_for_review, record, actor)
@@ -1197,12 +1205,22 @@ defmodule KilnCMS.Notifications do
   # to its default (on), and its address is a tombstone, so without this an
   # author or thread participant erased since would still get an inbox row
   # and a mail job.
+  #
+  # Nor does an account held after a database restore
+  # (`KilnCMS.Accounts.RestoreHold`): it keeps its tier, but it cannot sign in
+  # to read an inbox row, and a restore can bring back an account whose access
+  # was removed after the backup. So a held account is no recipient, and not on
+  # the mention roster (`on_mention_roster?/4`), until it is approved.
   defp wants?(%{anonymized_at: %DateTime{}}, _event), do: false
-  defp wants?(%{notify_on_review_request: enabled?}, :submitted_for_review), do: enabled?
-  defp wants?(%{notify_on_publish: enabled?}, :published), do: enabled?
-  defp wants?(%{notify_on_return_to_draft: enabled?}, :returned_to_draft), do: enabled?
-  defp wants?(%{notify_on_comment: enabled?}, :comment), do: enabled?
-  defp wants?(_user, _event), do: true
+
+  defp wants?(user, event),
+    do: not KilnCMS.Accounts.RestoreHold.held?(user) and prefers?(user, event)
+
+  defp prefers?(%{notify_on_review_request: enabled?}, :submitted_for_review), do: enabled?
+  defp prefers?(%{notify_on_publish: enabled?}, :published), do: enabled?
+  defp prefers?(%{notify_on_return_to_draft: enabled?}, :returned_to_draft), do: enabled?
+  defp prefers?(%{notify_on_comment: enabled?}, :comment), do: enabled?
+  defp prefers?(_user, _event), do: true
 
   @doc """
   Whether a queued notification mail may still go to `user` (an account or
@@ -1212,8 +1230,9 @@ defmodule KilnCMS.Notifications do
 
   The same decision `dispatch/3` and `dispatch_comment/4` took when the job
   was queued, taken again, because a job can wait hours for a retry: an
-  account erased since (#2774) is skipped, whatever its preferences now say,
-  and so is one with no address left or one that turned `preference` off
+  account erased since (#2774) or held after a database restore
+  (`KilnCMS.Accounts.RestoreHold`) is skipped, whatever its preferences now
+  say, and so is one with no address left or one that turned `preference` off
   since (`nil`: no preference governs the mail, as for task mail). It only
   narrows: a recipient the enqueue left out is never added here.
   """

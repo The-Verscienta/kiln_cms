@@ -170,6 +170,20 @@ defmodule KilnCMS.Mail.AccountMailErasureTest do
       assert job.args["user_id"] == person.id
     end
 
+    test "a webhook failure notice", %{site: site} do
+      person = user(:admin)
+
+      assert_named(person, fn ->
+        Senders.SendWebhookFailure.deliver(
+          person,
+          site,
+          :webhook_failing,
+          "https://hooks.example.com/***",
+          3
+        )
+      end)
+    end
+
     test "the sign-in unlock", %{site: site} do
       person = user()
       assert_named(person, fn -> Senders.SendSignInUnlock.deliver(person, "tok", site) end)
@@ -319,6 +333,33 @@ defmodule KilnCMS.Mail.AccountMailErasureTest do
       refute Map.has_key?(row.args, "to")
       assert message_gone?(row.args)
       assert Mail.recent_delivery_failures() == []
+    end
+
+    # A restore brings back `oban_jobs` as they stood in the backup, so a mail
+    # queued then (a reset link, a notice) can name an account held since.
+    test "an account held after a restore is sent nothing, and the job completes" do
+      person =
+        user(:editor, %{
+          hashed_password: Accounts.RestoreHold.sentinel(DateTime.utc_now())
+        })
+
+      job = queue_for!(person)
+      drain()
+
+      assert sent_to(emails(), address(person)) == []
+      row = row(job.id)
+      assert row.state == "completed"
+      assert message_gone?(row.args)
+      assert Mail.recent_delivery_failures() == []
+    end
+
+    test "an account approved since its hold is mailed again" do
+      person = user(:editor, %{hashed_password: Accounts.RestoreHold.unusable_hash()})
+      job = queue_for!(person)
+      drain()
+
+      assert [_mail] = sent_to(emails(), address(person))
+      assert row(job.id).state == "completed"
     end
 
     test "an account that no longer holds the address is sent nothing" do

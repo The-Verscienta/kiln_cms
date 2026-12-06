@@ -17,8 +17,9 @@ defmodule KilnCMS.Mail.DeliveryWorker do
 
   A job can wait hours for a retry, and the account it was queued for can be
   erased meanwhile. Account mail names its account (`"user_id"`), and is sent
-  only while that account still exists, is not erased, and holds the address
-  the job is addressed to (`KilnCMS.Accounts.mail_recipient/1`). Otherwise the
+  only while that account still exists, is not erased or held after a
+  database restore, and holds the address the job is addressed to
+  (`KilnCMS.Accounts.mail_recipient/1`). Otherwise the
   job drops its recipient and message (`KilnCMS.Mail.forget_message/1`) and
   completes: nothing went wrong, so it is not a delivery failure on
   /editor/mail. A job erasure withheld (`KilnCMS.Mail.withhold_pending/2`,
