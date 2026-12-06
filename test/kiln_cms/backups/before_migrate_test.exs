@@ -1018,6 +1018,9 @@ defmodule KilnCMS.Backups.Before.MigrateTest do
 
         refute out =~ if(kind == :hold, do: "`echo", else: "`touch"), name
         assert out =~ "once neither a restore nor a backup hold needs it", name
+        # restore.sh db refuses without one of these.
+        assert out =~ "RESTORE_KEEP_ADMIN=<an admin's email> scripts/restore.sh db", name
+        assert out =~ "RESTORE_KEEP_ACCOUNTS=1 for a routine rollback", name
 
         adopted = File.read!(keep)
 

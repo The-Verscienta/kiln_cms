@@ -131,7 +131,7 @@ image. That machine needs:
 | Tool | Used for | Notes |
 |---|---|---|
 | bash 3.2 or later | Both scripts | |
-| `pg_dump`, `pg_restore`, `psql`, `createdb`, `dropdb` (the Postgres client package) | `db`, `all`, `restore.sh db` and `drill` | **At least the server's major version**, as in the image, whose client is 18. To restore a dump the app took, 18 or newer: `pg_restore` may refuse a dump written by a newer `pg_dump` |
+| `pg_dump`, `pg_restore`, `psql`, `createdb`, `dropdb` (the Postgres client package) | `db`, `all`, `restore.sh db` and `drill` | **At least the server's major version**, as in the image, whose client is 18. To restore a dump the app took, 18 or newer: `pg_restore` may refuse a dump written by a newer `pg_dump`. `restore.sh` with `RESTORE_KEEP_ADMIN` also needs `psql` 15 or later, whatever the server's version, and refuses an older one before it changes anything ([backups.md](backups.md#environment-reference)) |
 | GNU tar or bsdtar | Media parts | busybox tar is refused before any media part is written: it cannot read the NUL-separated file list each part is built from. In `backup.sh all` the database dump runs first, so it is kept and verified, and `manifest.json` records the refusal |
 | `gzip`, `stat` (GNU or BSD), `xargs`, `mktemp`, `head` | Media parts | Standard on Debian, Ubuntu and macOS |
 | `sha256sum`, or `shasum` on macOS | Checksum sidecars, `verify`, `restore.sh media`, `db` and `drill` | |

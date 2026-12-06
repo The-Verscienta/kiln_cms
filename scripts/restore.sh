@@ -9,8 +9,12 @@
 #   ./scripts/restore.sh drill <dump>    # the same restore into a throwaway DB
 #                                        # + sanity checks
 #   ./scripts/restore.sh end-access      # end the stored access in
-#                                        # RESTORE_DATABASE_URL and check it,
-#                                        # without restoring anything
+#                                        # RESTORE_DATABASE_URL, hold its staff
+#                                        # accounts and check both, without
+#                                        # restoring anything
+#
+# `db` and `end-access` need RESTORE_KEEP_ADMIN=<an admin's email> (or
+# RESTORE_KEEP_ACCOUNTS=1); see "Holding staff accounts" below.
 #
 # Environment:
 #   RESTORE_DATABASE_URL  target database (required for `db`/`drill`/
@@ -25,6 +29,24 @@
 #                         PGPASSWORD or ~/.pgpass does not supply is an error,
 #                         never a prompt
 #   RESTORE_MEDIA_DIR     target uploads root (required for `media`)
+#   RESTORE_KEEP_ADMIN    `db` and `end-access` (required, unless
+#                         RESTORE_KEEP_ACCOUNTS=1) and `drill` (optional): the
+#                         email of the one admin whose account is NOT held. It
+#                         must name exactly one account in the restored
+#                         database whose standing role is admin (a temporary
+#                         grant does not count), that is not erased and that
+#                         was not already held in the backup. Printable
+#                         ASCII, at most 254 bytes, exactly one @, no space,
+#                         quote or backslash. It reaches psql only through its
+#                         environment (KILN_RESTORE_KEEP_ADMIN, read with
+#                         `\getenv` into :'keep' by SQL sent on stdin): never
+#                         in any command line, never inside SQL text, and it
+#                         is never printed. Needs psql 15 or later; an older
+#                         one is refused before anything changes
+#   RESTORE_KEEP_ACCOUNTS=1  `db`, `drill` and `end-access`: hold no account.
+#                         Only `1` is accepted, and not together with
+#                         RESTORE_KEEP_ADMIN. For a routine restore only: no
+#                         break-in, and no access removed since the backup
 #   RESTORE_CONFIRM=yes   `db`: skip the interactive confirmation (for scripted
 #                         restores). Never accepted by `end-access`
 #   RESTORE_REQUIRE_CHECKSUM=1  `db`, `drill` and `media`: abort when no
@@ -78,10 +100,30 @@
 # and other sign-in token is marked revoked, every API key is revoked, and
 # every pending invitation is expired. Rows are kept; nothing is deleted. Each
 # of the three tables (public.tokens, public.api_keys, public.invitations) is
-# ended in a transaction of its own. A separate check, on new connections,
-# then confirms that none of them is live. Passwords, passkeys, second
-# factors, roles and other account data from the backup are NOT changed:
-# review them before the site is reopened (docs/backups.md).
+# ended in a transaction of its own. Then the staff accounts are held (below),
+# and a separate check, on new connections, confirms that none of the stored
+# access is live and that every staff account but the kept admin is held.
+#
+# Holding staff accounts. Unless RESTORE_KEEP_ACCOUNTS=1, `db`, `drill` and
+# `end-access` hold every staff account except the one RESTORE_KEEP_ADMIN
+# names, in one transaction of its own, after the three above (a failed hold
+# never undoes them): the account's password hash is replaced with the
+# sentinel `!kiln-restore-held:<UTC time>`, which is no bcrypt hash, so no
+# password matches it on any release, and its passkeys are deleted. Second
+# factors, roles, memberships, SSO links and every other column are kept, and
+# no schema is created. An account is staff when its own role, or a temporary
+# grant that has not expired, is admin or editor; when an active membership's
+# role or live grant is admin or editor; or when it holds a read audience that
+# no billing tier claims (on an active membership, or the legacy column of an
+# account without memberships). Erased accounts are not staff, and an account
+# already held in the backup stays held. Columns a dump from an older release
+# lacks are left out of that rule. The transaction itself refuses to hold
+# anything unless the kept admin is exactly one row. Kiln refuses a held
+# account at every sign-in until an administrator approves it in the console
+# (/editor/accounts); an older release refuses only its password and
+# passkeys, so never serve a held database with one. `end-access` holds every
+# staff account again, including any approved since the restore. `drill`
+# holds too, with or without RESTORE_KEEP_ADMIN.
 #
 # Before anything is changed, the dump is listed and the target is connected
 # to, and the database the server reports must be the one the URL names. If
@@ -100,26 +142,43 @@
 # connected to the database. It checks access, not whether the data is
 # complete.
 #
-# Success is exit 0 AND this exact line on stdout, printed only once the
-# check has passed (and, for `drill`, its sanity checks):
-#   KILN_RESTORE_ACCESS_STATUS=ended-and-checked
+# Success is exit 0 AND one of these exact lines on stdout, printed only once
+# the check has passed (and, for `drill`, its sanity checks):
+#   KILN_RESTORE_ACCESS_STATUS=ended-held-and-checked
+#       old access ended, staff accounts held, both checked
+#   KILN_RESTORE_ACCESS_STATUS=ended-and-checked-accounts-kept
+#       old access ended and checked; RESTORE_KEEP_ACCOUNTS=1, nothing held
+# The earlier value `ended-and-checked` is retired and never printed.
+# Automation that compares the whole line fails closed until it is updated,
+# but one that matches a prefix still takes `ended-and-checked-accounts-kept`
+# (a restore that held nothing) for success: compare the exact line, and tell
+# the two values apart.
 # Exit codes:
-#   0  restored (or, for `end-access`, ended); old access ended and checked
+#   0  restored (or, for `end-access`, ended); old access ended and checked,
+#      and the accounts held unless RESTORE_KEEP_ACCOUNTS=1
 #   1  refused, or interrupted by a signal, before any change: nothing was
 #      restored or ended
 #   2  old access ended and checked, but the restore reported errors (or a
 #      drill sanity check failed): do not serve the database
-#   3  old access MAY STILL WORK: the cleanup or its check failed or did not
-#      run. Do not serve the database; run `end-access`
+#   3  old access MAY STILL WORK, or accounts may not be held: the cleanup,
+#      the hold or their check failed or did not run. Do not serve the
+#      database; run `end-access`
 #   4  old access ended and checked, but the status line could not be written
+#   5  old access ended and checked, but RESTORE_KEEP_ADMIN names no usable
+#      standing admin in the restored database, so NO account was held: old
+#      passwords and passkeys still work. Do not serve the database; run
+#      `end-access` with RESTORE_KEEP_ADMIN naming an admin in it, or
+#      restore again. Nothing was held, so a typo never locks out the admin
+#      you meant
 #   128+N  interrupted by signal N after the load (or, for `end-access`, the
-#      cleanup) had started, and the cleanup and its check still ran and
-#      passed. For `db` and `drill` the restore is incomplete. When they did
-#      not pass, the exit is 3 instead
+#      cleanup) had started, and the cleanup, the hold and the check still
+#      ran and passed. For `db` and `drill` the restore is incomplete
+# When several apply, 3 wins, then 5, then 128+N, then 2.
 # Status messages are best-effort: closed or broken output never stops the
 # cleanup or the check. No line of pg_restore's or psql's error output is
 # printed, only how many there were, since an error can quote a row of the
-# dump.
+# dump. The account hold prints counts only: no email, the kept admin's
+# included, and no other row.
 
 # A closed stdout or stderr is reopened on /dev/null before anything else, so
 # no file or connection this script opens later can land on descriptor 1 or
@@ -141,11 +200,22 @@ set -euo pipefail
 # `$(cd -- … && pwd -P)` would then capture as part of the path.
 unset CDPATH
 
-# none → pending (the load may have brought old access back) → ended | unsafe
+# none → pending (the load may have brought old access back) → ended |
+# unsafe | no_keeper (ended and checked, but nothing held: exit 5)
 ACCESS_STATE=none
 SIGNALED=""
 LOAD_RC=0
 ACCESS_OK=0
+
+# The account hold, from parse_account_env: HOLD=1 holds every staff account
+# but the kept admin, HOLD=0 is RESTORE_KEEP_ACCOUNTS=1. KEEP_ADMIN is the
+# kept admin's address, empty in a drill without one. HOLD_STATE is what the
+# hold did: "" (not run), held, no_keeper (nothing held: no usable kept
+# admin) or failed.
+HOLD=1
+KEEP_ADMIN=""
+HOLD_STATE=""
+KEEPER_REASON=""
 
 trap 'on_exit' EXIT
 
@@ -182,7 +252,8 @@ NOTHING_CHANGED="nothing was restored or ended"
 #     running tool is waited for, and the cleanup and its check still run.
 #     A second signal can still interrupt the tool doing the cleanup; the
 #     exit code then says access may still work (3);
-#   * once the check has passed: exit 128+N.
+#   * once the check has passed: exit 128+N, or 5 when no account was held
+#     for want of the kept admin.
 on_signal() {
   case "$ACCESS_STATE" in
     pending) [ -n "$SIGNALED" ] || SIGNALED="$1" ;;
@@ -191,6 +262,7 @@ on_signal() {
       exit $((128 + $1))
       ;;
     unsafe) exit 3 ;;
+    no_keeper) exit 5 ;;
     *)
       warn "error: interrupted (signal $1) — ${NOTHING_CHANGED}"
       exit 1
@@ -227,6 +299,36 @@ on_exit() {
 }
 
 access_may_still_work() {
+  # The accounts are in a shape the hold cannot use: end-access would refuse
+  # the same way, so it is not the way out.
+  if [ "$HOLD" = 1 ] && [ "$ACCT_SHAPE_BAD" = 1 ]; then
+    say_both "" \
+      "################################################################" \
+      "# OLD ACCESS MAY STILL WORK. DO NOT SERVE THIS DATABASE." \
+      "# Its account tables are not in a shape this script can hold" \
+      "# (see the error above), so no account was held: staff passwords" \
+      "# and passkeys from the backup still work. end-access would refuse" \
+      "# for the same reason. Keep every Kiln server stopped, make sure no" \
+      "# pg_restore is still running, then end the stored access without" \
+      "# holding accounts:" \
+      "#   RESTORE_KEEP_ACCOUNTS=1 $0 end-access" \
+      "# and review every account by hand before serving the database." \
+      "################################################################"
+    return 0
+  fi
+  if [ "$HOLD" = 1 ]; then
+    say_both "" \
+      "################################################################" \
+      "# OLD ACCESS MAY STILL WORK. DO NOT SERVE THIS DATABASE." \
+      "# Stored sessions, sign-in links, API keys or invitations from the" \
+      "# backup (or from before the restore) may still be usable, and" \
+      "# staff accounts may not be held: their passwords and passkeys" \
+      "# from the backup may still work. Keep every Kiln server stopped," \
+      "# make sure no pg_restore is still running, then run:" \
+      "#   RESTORE_KEEP_ADMIN=<an admin's email> $0 end-access" \
+      "################################################################"
+    return 0
+  fi
   say_both "" \
     "################################################################" \
     "# OLD ACCESS MAY STILL WORK. DO NOT SERVE THIS DATABASE." \
@@ -234,6 +336,31 @@ access_may_still_work() {
     "# backup (or from before the restore) may still be usable. Keep" \
     "# every Kiln server stopped, make sure no pg_restore is still" \
     "# running, then run: $0 end-access" \
+    "################################################################"
+}
+
+# Exit 5: the stored access was ended and checked, but no account was held.
+accounts_not_held() {
+  say_both "" \
+    "################################################################" \
+    "# NO ACCOUNT WAS HELD. DO NOT SERVE THIS DATABASE." \
+    "# Sessions, sign-in links, API keys and invitations were ended and" \
+    "# checked, but RESTORE_KEEP_ADMIN names no usable standing admin" \
+    "# in ${TARGET_DB}: ${KEEPER_REASON}." \
+    "# Old passwords and passkeys from the backup still work. Run:" \
+    "#   RESTORE_KEEP_ADMIN=<an admin in this database> $0 end-access" \
+    "# or restore again." \
+    "################################################################"
+}
+
+# RESTORE_KEEP_ACCOUNTS=1: printed before the confirmation and at the end.
+accounts_kept_banner() {
+  say_both "" \
+    "################################################################" \
+    "# ACCOUNTS NOT HELD (RESTORE_KEEP_ACCOUNTS=1): passwords, passkeys," \
+    "# roles and memberships from the backup work as they did. Use this" \
+    "# only for a routine restore: no break-in and no access removed" \
+    "# since the backup." \
     "################################################################"
 }
 
@@ -580,6 +707,66 @@ query_sql() {
   return "$rc"
 }
 
+# The account SQL, which may read the kept admin's address. The SQL goes to
+# psql on stdin (`-f -`), and the address never reaches argv or SQL text: it
+# is exported as KILN_RESTORE_KEEP_ADMIN, in the subshell of that one psql
+# only, and the script's first line, `\getenv keep KILN_RESTORE_KEEP_ADMIN`
+# (psql 15 or later, checked up front by check_psql_version), makes it the
+# psql variable `keep`, which the SQL reads as :'keep' (psql quotes it as a
+# literal). psql interpolates variables only in what it reads, not in `-c`
+# text. A drill without a kept admin exports nothing and reads nothing.
+keep_tool() {
+  (
+    # shellcheck disable=SC2030,SC2031 # meant for this subshell only
+    if [ -n "$KEEP_ADMIN" ]; then export KILN_RESTORE_KEEP_ADMIN="$KEEP_ADMIN"; fi
+    pg_tool "$@"
+  )
+}
+
+# $1 = SQL. Sets KEEP_SQL to it, after the \getenv line when there is an
+# address to read.
+keep_sql() {
+  KEEP_SQL="$1"
+  if [ -n "$KEEP_ADMIN" ]; then
+    KEEP_SQL="\\getenv keep KILN_RESTORE_KEEP_ADMIN"$'\n'"$1"
+  fi
+}
+
+# $1 = SQL. Output discarded, errors sanitized.
+run_sql_keep() {
+  local rc=0
+  keep_sql "$1"
+  keep_tool "${PSQL[@]}" -f - <<<"$KEEP_SQL" 2>&1 >/dev/null |
+    sanitize_errors || rc=${PIPESTATUS[0]}
+  return "$rc"
+}
+
+# As run_sql_keep, but prints what the SQL returns; call it only inside $(…).
+query_sql_keep() {
+  local rc
+  keep_sql "$1"
+  {
+    keep_tool "${PSQL[@]}" -f - <<<"$KEEP_SQL" 2>&1 1>&5 | sanitize_errors
+    rc=${PIPESTATUS[0]}
+  } 5>&1
+  return "$rc"
+}
+
+# \getenv needs psql 15 or later. Refuses (exit 1, before any change) when a
+# kept admin is to be looked up and the psql on PATH is older, or does not
+# say which it is.
+check_psql_version() {
+  local out major re='^psql \(PostgreSQL\) ([0-9]+)'
+  [ "$HOLD" = 1 ] && [ -n "$KEEP_ADMIN" ] || return 0
+  out="$(psql --version 2>/dev/null)" || out=""
+  if ! [[ "$out" =~ $re ]]; then
+    die "could not tell which psql is installed (psql --version); RESTORE_KEEP_ADMIN needs psql 15 or later — ${NOTHING_CHANGED}"
+  fi
+  major="${BASH_REMATCH[1]}"
+  [ "$major" -ge 15 ] ||
+    die "psql ${major} is too old: RESTORE_KEEP_ADMIN needs psql 15 or later (for \\getenv) — ${NOTHING_CHANGED}"
+}
+
 # The SQL that ends stored access and checks it. Fixed text: nothing from the
 # database or the environment is ever put into it. Each table is ended in its
 # own READ COMMITTED transaction, so a failure on one cannot undo another,
@@ -655,6 +842,370 @@ table_state() {
   esac
 }
 
+# --- Holding staff accounts ----------------------------------------------------
+#
+# The rule for who is staff repeats, in SQL, what the app decides in
+# KilnCMS.Accounts.Scoping and RoleGrant (the tier on the user, its live
+# grant, an active membership's tier or live grant, and read audiences no
+# billing tier claims, as KilnCMS.Billing.Entitlements defines "claimed"). Two
+# tests keep them in step: test/kiln_cms/accounts/restore_hold_coverage_test.exs
+# classifies every attribute of the account resources and fails until a new
+# one that grants access is named here, and test/scripts/restore_hold_test.exs
+# runs this SQL against old, mid and current schemas. Scopes, field grants and
+# custom roles only narrow a tier, so they are not part of the rule.
+#
+# Every fragment is fixed text, chosen by which columns the restored database
+# has (read_account_inventory): nothing from the database or the environment
+# is put into it. The kept admin's address reaches it only as :'keep'.
+
+# Held = the password hash starts with this. The app's
+# KilnCMS.Accounts.RestoreHold has the same prefix (a test pins the two).
+HOLD_PREFIX='!kiln-restore-held:'
+
+# $1 = variable to set, $2 = table, $3 = column, $4 = a condition on its type
+# (a.atttypid). As sql_column: `ok`, `bad`, or `-` when there is no column.
+sql_column_where() {
+  printf -v "$1" '%s' "coalesce((SELECT CASE WHEN $4 THEN 'ok' ELSE 'bad' END FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.$2') AND a.attname = '$3' AND a.attnum > 0 AND NOT a.attisdropped), '-')"
+}
+
+ACCT_UUID="a.atttypid = 'pg_catalog.uuid'::pg_catalog.regtype"
+ACCT_TEXT="a.atttypid IN (${SQL_TEXT_TYPES})"
+ACCT_TEXTS="a.atttypid IN ('pg_catalog._text'::pg_catalog.regtype, 'pg_catalog._varchar'::pg_catalog.regtype)"
+ACCT_TS="a.atttypid = ${SQL_TS_TYPE}"
+# citext lives in whichever schema its extension was created in.
+ACCT_EMAIL="(${ACCT_TEXT} OR EXISTS (SELECT 1 FROM pg_catalog.pg_type t WHERE t.oid = a.atttypid AND t.typname = 'citext'))"
+
+SQL_ACCOUNTS=""
+ACCT_RE=""
+ACCT_VARS=""
+# $1 = label, $2 = variable it is read into, $3 = table, $4 = column (none:
+# the table's relkind), $5 = the condition on the column's type.
+acct_field() {
+  local af_frag af_sep=""
+  if [ -z "${4:-}" ]; then
+    sql_relkind af_frag "$3"
+  else
+    sql_column_where af_frag "$3" "$4" "$5"
+  fi
+  if [ -n "$SQL_ACCOUNTS" ]; then
+    af_sep=" || ' ' || "
+    ACCT_RE+=" "
+    ACCT_VARS+=" "
+  fi
+  SQL_ACCOUNTS+="${af_sep}'$1=' || ${af_frag}"
+  ACCT_RE+="${1//./[.]}=([a-z-]+)"
+  ACCT_VARS+="$2"
+}
+
+acct_field users A_USERS users
+acct_field users.id A_U_ID users id "$ACCT_UUID"
+acct_field users.email A_U_EMAIL users email "$ACCT_EMAIL"
+acct_field users.hashed_password A_U_HASH users hashed_password "$ACCT_TEXT"
+acct_field users.role A_U_ROLE users role "$ACCT_TEXT"
+acct_field users.granted_role A_U_GRANT users granted_role "$ACCT_TEXT"
+acct_field users.granted_role_expires_at A_U_GRANT_EXP users granted_role_expires_at "$ACCT_TS"
+acct_field users.audiences A_U_AUD users audiences "$ACCT_TEXTS"
+acct_field users.anonymized_at A_U_ANON users anonymized_at "$ACCT_TS"
+acct_field org_memberships A_M org_memberships
+acct_field org_memberships.user_id A_M_USER org_memberships user_id "$ACCT_UUID"
+acct_field org_memberships.role A_M_ROLE org_memberships role "$ACCT_TEXT"
+acct_field org_memberships.granted_role A_M_GRANT org_memberships granted_role "$ACCT_TEXT"
+acct_field org_memberships.granted_role_expires_at A_M_GRANT_EXP org_memberships granted_role_expires_at "$ACCT_TS"
+acct_field org_memberships.audiences A_M_AUD org_memberships audiences "$ACCT_TEXTS"
+acct_field org_memberships.status A_M_STATUS org_memberships status "$ACCT_TEXT"
+acct_field passkeys A_P passkeys
+acct_field passkeys.user_id A_P_USER passkeys user_id "$ACCT_UUID"
+acct_field billing_membership_tiers A_B billing_membership_tiers
+acct_field billing_membership_tiers.audience A_B_AUD billing_membership_tiers audience "$ACCT_TEXT"
+# Whether schema_migrations records the migration that created `passkeys`:
+# then a missing table is damage, not a dump from before passkeys. Read only
+# when schema_migrations is a table (read_inventory's HAS_MIGRATIONS), since
+# naming a missing table fails the whole query.
+PASSKEYS_MIGRATION=20260719171435
+SQL_ACCOUNTS_MIG="' passkeys_migration=' || (SELECT pg_catalog.count(*) FROM public.schema_migrations WHERE version = ${PASSKEYS_MIGRATION})::text"
+SQL_ACCOUNTS_NO_MIG="' passkeys_migration=-'"
+ACCT_RE="^${ACCT_RE} passkeys_migration=([0-9]+|-)\$"
+ACCT_VARS+=" A_P_MIG"
+# Set by read_account_inventory: what it read (`-` until then), and what that
+# means for the rule (yes/no).
+A_USERS=- A_U_ID=- A_U_EMAIL=- A_U_HASH=- A_U_ROLE=- A_U_GRANT=- A_U_GRANT_EXP=-
+A_U_AUD=- A_U_ANON=- A_M=- A_M_USER=- A_M_ROLE=- A_M_GRANT=- A_M_GRANT_EXP=-
+A_M_AUD=- A_M_STATUS=- A_P=- A_P_USER=- A_B=- A_B_AUD=- A_P_MIG=-
+# 1 once the account tables were read and found in a shape the hold cannot
+# use: `end-access` would refuse the same way (access_may_still_work says so).
+ACCT_SHAPE_BAD=0
+U_GRANT=no U_GRANT_EXP=no U_AUD=no U_ANON=no
+M=no M_GRANT=no M_GRANT_EXP=no M_AUD=no M_STATUS=no P=no B=no
+ACCT_HELD="" ACCT_STAFF="" ACCT_KEEPER=""
+
+# $1 = relkind, $2 = the table's name, $3 = variable set to yes/no.
+acct_table() {
+  case "$1" in
+    r | p) printf -v "$3" '%s' yes ;;
+    -) printf -v "$3" '%s' no ;;
+    *)
+      warn "error: $2 is not a table this script can safely update"
+      return 1
+      ;;
+  esac
+}
+
+# $1 = column state, $2 = its name: a column the hold cannot do without.
+acct_need() {
+  [ "$1" = ok ] && return 0
+  warn "error: $2 is missing or not of the type this script expects"
+  return 1
+}
+
+# $1 = column state, $2 = its name, $3 = variable set to yes/no. A column the
+# rule leaves out when it is missing, but never reads in a type it does not
+# expect.
+acct_may() {
+  case "$1" in
+    ok) printf -v "$3" '%s' yes ;;
+    -) printf -v "$3" '%s' no ;;
+    *)
+      warn "error: $2 is not of the type this script expects"
+      return 1
+      ;;
+  esac
+}
+
+# Reads which account tables and columns the target has, on a new connection,
+# and builds the SQL for them (build_account_sql). Returns 1, saying why, when
+# the accounts cannot be held: no users table, a column the hold needs is
+# missing, or any column it would read has another type (ACCT_SHAPE_BAD=1
+# then). Call it after read_inventory, which says whether schema_migrations
+# can be read.
+read_account_inventory() {
+  local out var i=1 sql mig="$SQL_ACCOUNTS_NO_MIG"
+  [ "$HAS_MIGRATIONS" != yes ] || mig="$SQL_ACCOUNTS_MIG"
+  sql="/* kiln-restore:accounts */ ${SQL_SESSION} SELECT ${SQL_ACCOUNTS} || ${mig};"
+  if ! out="$(query_sql "$sql")"; then
+    warn "error: could not read the target's account tables"
+    return 1
+  fi
+  if ! [[ "$out" =~ $ACCT_RE ]]; then
+    warn "error: reading the target's account tables returned an unexpected result"
+    return 1
+  fi
+  for var in $ACCT_VARS; do
+    printf -v "$var" '%s' "${BASH_REMATCH[$i]}"
+    i=$((i + 1))
+  done
+  if ! account_shape_usable; then
+    ACCT_SHAPE_BAD=1
+    return 1
+  fi
+  build_account_sql
+  return 0
+}
+
+# Whether the tables read_account_inventory found are ones the hold can use,
+# saying why not. Sets the yes/no flags build_account_sql reads.
+account_shape_usable() {
+  case "$A_USERS" in
+    r | p) ;;
+    -)
+      warn "error: public.users is missing: this does not look like a Kiln database"
+      return 1
+      ;;
+    *)
+      warn "error: public.users is not a table this script can safely update"
+      return 1
+      ;;
+  esac
+  acct_need "$A_U_ID" users.id || return 1
+  acct_need "$A_U_EMAIL" users.email || return 1
+  acct_need "$A_U_HASH" users.hashed_password || return 1
+  acct_need "$A_U_ROLE" users.role || return 1
+  acct_may "$A_U_GRANT" users.granted_role U_GRANT || return 1
+  acct_may "$A_U_GRANT_EXP" users.granted_role_expires_at U_GRANT_EXP || return 1
+  acct_may "$A_U_AUD" users.audiences U_AUD || return 1
+  acct_may "$A_U_ANON" users.anonymized_at U_ANON || return 1
+  acct_table "$A_M" public.org_memberships M || return 1
+  M_GRANT=no
+  M_GRANT_EXP=no
+  M_AUD=no
+  M_STATUS=no
+  if [ "$M" = yes ]; then
+    acct_need "$A_M_USER" org_memberships.user_id || return 1
+    acct_need "$A_M_ROLE" org_memberships.role || return 1
+    acct_may "$A_M_GRANT" org_memberships.granted_role M_GRANT || return 1
+    acct_may "$A_M_GRANT_EXP" org_memberships.granted_role_expires_at M_GRANT_EXP || return 1
+    acct_may "$A_M_AUD" org_memberships.audiences M_AUD || return 1
+    acct_may "$A_M_STATUS" org_memberships.status M_STATUS || return 1
+  fi
+  acct_table "$A_P" public.passkeys P || return 1
+  if [ "$P" = yes ]; then acct_need "$A_P_USER" passkeys.user_id || return 1; fi
+  # Absent is fine only in a dump from before passkeys: a database whose
+  # migrations created the table and lost it may hold passkeys elsewhere.
+  case "$P:$A_P_MIG" in
+    no:- | no:0) ;;
+    no:*)
+      warn "error: public.passkeys is missing, but schema_migrations records the migration that created it (${PASSKEYS_MIGRATION})"
+      return 1
+      ;;
+  esac
+  acct_table "$A_B" public.billing_membership_tiers B || return 1
+  if [ "$B" = yes ]; then acct_need "$A_B_AUD" billing_membership_tiers.audience || return 1; fi
+  return 0
+}
+
+# $1 = variable to set, $2 = an array of audiences: true when it holds one
+# that grants read access: any audience but `public` that no billing tier, in
+# any org, claims. Without the billing table every audience but `public`
+# counts.
+sql_unclaimed_audience() {
+  local ua_claimed=""
+  if [ "$B" = yes ]; then
+    ua_claimed=" AND NOT EXISTS (SELECT 1 FROM public.billing_membership_tiers t WHERE t.audience::text = a.audience::text)"
+  fi
+  # `public` is what everyone reads (KilnCMS.CMS.Audiences.gated/0 leaves it
+  # out): holding it grants nothing.
+  printf -v "$1" '%s' "EXISTS (SELECT 1 FROM pg_catalog.unnest($2) AS a(audience) WHERE a.audience IS NOT NULL AND a.audience::text <> 'public'${ua_claimed})"
+}
+
+# $1 = variable to set, $2 = the row's alias, $3 = whether it has
+# granted_role, $4 = whether it has granted_role_expires_at. A tier that is
+# admin or editor, by its role or by a grant that has not expired (any such
+# grant when the dump has no expiry column).
+# Locals of this and the other `printf -v` helpers are prefixed: one named
+# like the caller's variable would take the value instead.
+sql_staff_tier() {
+  local st_tier="$2.role::text IN ('admin', 'editor')" st_grant
+  if [ "$3" = yes ]; then
+    st_grant="$2.granted_role::text IN ('admin', 'editor')"
+    [ "$4" = no ] || st_grant+=" AND $2.granted_role_expires_at > ${SQL_NOW}"
+    st_tier+=" OR (${st_grant})"
+  fi
+  printf -v "$1" '%s' "$st_tier"
+}
+
+# Sets ACCT_HELD, ACCT_STAFF and ACCT_KEEPER, conditions on a row `u` of
+# public.users, from the flags read_account_inventory set.
+build_account_sql() {
+  local tier m_cond aud anon=""
+  ACCT_HELD="coalesce(pg_catalog.starts_with(u.hashed_password::text, '${HOLD_PREFIX}'), false)"
+  sql_staff_tier tier u "$U_GRANT" "$U_GRANT_EXP"
+  ACCT_STAFF="$tier"
+  if [ "$M" = yes ]; then
+    sql_staff_tier m_cond m "$M_GRANT" "$M_GRANT_EXP"
+    if [ "$M_AUD" = yes ]; then
+      sql_unclaimed_audience aud m.audiences
+      m_cond+=" OR ${aud}"
+    fi
+    # A registration awaiting approval, or rejected, grants nothing.
+    if [ "$M_STATUS" = yes ]; then
+      ACCT_STAFF+=" OR EXISTS (SELECT 1 FROM public.org_memberships m WHERE m.user_id = u.id AND m.status::text = 'active' AND (${m_cond}))"
+    else
+      ACCT_STAFF+=" OR EXISTS (SELECT 1 FROM public.org_memberships m WHERE m.user_id = u.id AND (${m_cond}))"
+    fi
+  fi
+  # The legacy column counts only on an account with no membership, which the
+  # app moves onto one after each deploy; before memberships it was live.
+  if [ "$U_AUD" = yes ]; then
+    sql_unclaimed_audience aud u.audiences
+    if [ "$M" = yes ]; then
+      aud+=" AND NOT EXISTS (SELECT 1 FROM public.org_memberships m WHERE m.user_id = u.id)"
+    fi
+    ACCT_STAFF+=" OR (${aud})"
+  fi
+  ACCT_STAFF="(${ACCT_STAFF})"
+  # An erased account reads and writes nothing.
+  if [ "$U_ANON" = yes ]; then
+    anon=" AND u.anonymized_at IS NULL"
+    ACCT_STAFF="(u.anonymized_at IS NULL AND ${ACCT_STAFF})"
+  fi
+  if [ -n "$KEEP_ADMIN" ]; then
+    # coalesce: a NULL in the row must make it "not the kept admin", never
+    # NULL, which `NOT` would keep NULL and so leave a staff row unheld.
+    ACCT_KEEPER="coalesce(pg_catalog.lower(u.email::text) = pg_catalog.lower(:'keep'::text) AND u.role::text = 'admin'${anon} AND NOT ${ACCT_HELD}, false)"
+  else
+    ACCT_KEEPER="false"
+  fi
+}
+
+# Looks the kept admin up on a new connection. Returns 0 when exactly one
+# account is a usable standing admin, 1 when none is (KEEPER_REASON says
+# why, without the address), and 2 when the lookup could not run, or the
+# address did not reach the server intact.
+check_keeper() {
+  local out LC_ALL=C
+  local re='^keep_bytes=([0-9]+) addr=([0-9]+) keeper=([0-9]+)$'
+  local sql="/* kiln-restore:keeper */ ${SQL_SESSION} SELECT 'keep_bytes=' || pg_catalog.octet_length(:'keep'::text)::text || ' addr=' || (SELECT pg_catalog.count(*) FROM public.users u WHERE pg_catalog.lower(u.email::text) = pg_catalog.lower(:'keep'::text))::text || ' keeper=' || (SELECT pg_catalog.count(*) FROM public.users u WHERE ${ACCT_KEEPER})::text;"
+  KEEPER_REASON=""
+  if ! out="$(query_sql_keep "$sql")"; then
+    warn "error: could not look up the admin RESTORE_KEEP_ADMIN names"
+    return 2
+  fi
+  if ! [[ "$out" =~ $re ]]; then
+    warn "error: looking up the admin RESTORE_KEEP_ADMIN names returned an unexpected result"
+    return 2
+  fi
+  if [ "${BASH_REMATCH[1]}" != "${#KEEP_ADMIN}" ]; then
+    warn "error: the address in RESTORE_KEEP_ADMIN did not reach the server intact (psql's \\getenv found no value)"
+    return 2
+  fi
+  case "${BASH_REMATCH[2]}:${BASH_REMATCH[3]}" in
+    *:1) return 0 ;;
+    0:*) KEEPER_REASON="no account has that address" ;;
+    *:0) KEEPER_REASON="the account with that address is not a standing admin, is erased, or was already held in the backup" ;;
+    *) KEEPER_REASON="more than one account matches that address" ;;
+  esac
+  return 1
+}
+
+# Holds every staff account but the kept admin, in one transaction of its own:
+# the password hash becomes the sentinel and the held accounts' passkeys are
+# deleted. Accounts already held keep their sentinel. With a kept admin, the
+# transaction first makes sure it is still exactly one row, and aborts with a
+# division by zero otherwise (the count is a subquery, so the planner cannot
+# fold it into a constant). Sets HOLD_STATE.
+hold_accounts() {
+  local sql rc=0
+  say "==> Holding staff accounts (every one but the kept admin)"
+  if ! read_account_inventory; then
+    warn "error: no account was held"
+    HOLD_STATE=failed
+    return 0
+  fi
+  if [ -n "$KEEP_ADMIN" ]; then
+    check_keeper || rc=$?
+    case "$rc" in
+      0) ;;
+      1)
+        warn "error: RESTORE_KEEP_ADMIN names no usable standing admin in ${TARGET_DB}: ${KEEPER_REASON}. No account was held."
+        HOLD_STATE=no_keeper
+        return 0
+        ;;
+      *)
+        warn "error: no account was held"
+        HOLD_STATE=failed
+        return 0
+        ;;
+    esac
+  fi
+  sql="/* kiln-restore:hold */ ${SQL_SESSION} ${SQL_BEGIN} LOCK TABLE public.users IN SHARE ROW EXCLUSIVE MODE;"
+  [ "$M" = no ] || sql+=" LOCK TABLE public.org_memberships IN SHARE MODE;"
+  [ "$B" = no ] || sql+=" LOCK TABLE public.billing_membership_tiers IN SHARE MODE;"
+  [ "$P" = no ] || sql+=" LOCK TABLE public.passkeys IN SHARE ROW EXCLUSIVE MODE;"
+  if [ -n "$KEEP_ADMIN" ]; then
+    sql+=" SELECT 1 / (SELECT CASE WHEN pg_catalog.count(*) = 1 THEN 1 ELSE 0 END FROM public.users u WHERE ${ACCT_KEEPER});"
+  fi
+  sql+=" UPDATE public.users u SET hashed_password = '${HOLD_PREFIX}' || pg_catalog.to_char(${SQL_NOW}, 'YYYYMMDD\"T\"HH24MISS\"Z\"') WHERE ${ACCT_STAFF} AND NOT ${ACCT_KEEPER} AND NOT ${ACCT_HELD};"
+  [ "$P" = no ] || sql+=" DELETE FROM public.passkeys p USING public.users u WHERE p.user_id = u.id AND ${ACCT_HELD};"
+  sql+=" COMMIT;"
+  if run_sql_keep "$sql"; then
+    say "    held: staff accounts' passwords and passkeys"
+    HOLD_STATE=held
+  else
+    warn "error: could not hold the staff accounts; none was held"
+    HOLD_STATE=failed
+  fi
+  return 0
+}
+
 # Ends stored access in every table that can safely be updated, each in its
 # own transaction, and tries all three even when one fails. Returns 0 only if
 # every table Kiln needs was there in a usable shape and every update
@@ -701,7 +1252,7 @@ end_table() {
 # its migration is recorded, and nothing in them is live. Prints the counts
 # (never a row) and returns 0 only on the exact expected result.
 check_access() {
-  local sql out expected
+  local sql out expected held_re
   if ! read_inventory; then
     warn "error: the access check could not read the target's tables"
     return 1
@@ -727,54 +1278,108 @@ check_access() {
     sql+=" || ' invitations=absent'"
     expected+=" invitations=absent"
   fi
-  sql+=" || ' migration=' || (SELECT pg_catalog.count(*) FROM public.schema_migrations WHERE version = 20260621222514)::text;"
+  sql+=" || ' migration=' || (SELECT pg_catalog.count(*) FROM public.schema_migrations WHERE version = 20260621222514)::text"
   expected+=" migration=1"
-  if ! out="$(query_sql "$sql")"; then
-    warn "error: the access check could not run"
-    return 1
+  # Once accounts were held, the check also reads them again, from a fresh
+  # inventory: no staff account but the kept admin is left unheld, no held
+  # account has a passkey, and the kept admin is still exactly one usable
+  # standing admin. `held=` is a count of every held account, printed apart.
+  if [ "$HOLD_STATE" = held ]; then
+    if ! read_account_inventory; then
+      warn "error: the access check could not read the target's account tables"
+      return 1
+    fi
+    sql+=" || ' unheld_staff=' || (SELECT pg_catalog.count(*) FROM public.users u WHERE ${ACCT_STAFF} AND NOT ${ACCT_KEEPER} AND NOT ${ACCT_HELD})::text"
+    expected+=" unheld_staff=0"
+    if [ "$P" = yes ]; then
+      sql+=" || ' held_passkeys=' || (SELECT pg_catalog.count(*) FROM public.passkeys p JOIN public.users u ON u.id = p.user_id WHERE ${ACCT_HELD})::text"
+      expected+=" held_passkeys=0"
+    else
+      sql+=" || ' held_passkeys=absent'"
+      expected+=" held_passkeys=absent"
+    fi
+    if [ -n "$KEEP_ADMIN" ]; then
+      sql+=" || ' keeper=' || (SELECT pg_catalog.count(*) FROM public.users u WHERE ${ACCT_KEEPER})::text"
+      expected+=" keeper=1"
+    else
+      sql+=" || ' keeper=none'"
+      expected+=" keeper=none"
+    fi
+    sql+=" || ' held=' || (SELECT pg_catalog.count(*) FROM public.users u WHERE ${ACCT_HELD})::text;"
+    if ! out="$(query_sql_keep "$sql")"; then
+      warn "error: the access check could not run"
+      return 1
+    fi
+    held_re="^${expected} held=([0-9]+)\$"
+  else
+    sql+=";"
+    if ! out="$(query_sql "$sql")"; then
+      warn "error: the access check could not run"
+      return 1
+    fi
+    held_re="^${expected}\$"
   fi
-  if [ "$out" != "$expected" ]; then
+  if ! [[ "$out" =~ $held_re ]]; then
     case "$out" in
-      "tokens="*) warn "error: the access check found live access: ${out}" ;;
+      "tokens="*) warn "error: the access check found live access or unheld accounts: ${out}" ;;
       *) warn "error: the access check returned an unexpected result" ;;
     esac
     return 1
   fi
-  say "    checked: ${out}"
+  say "    checked: ${expected}"
+  if [ "$HOLD_STATE" = held ]; then say "    held: ${BASH_REMATCH[1]} accounts"; fi
   return 0
 }
 
-# Ends access, then checks it on new connections. Sets ACCESS_OK=1 only when
-# both succeeded.
+# Ends access, holds the staff accounts (unless RESTORE_KEEP_ACCOUNTS=1),
+# then checks both on new connections. Sets ACCESS_OK=1 only when all of it
+# succeeded, or when the hold was skipped for want of a kept admin
+# (HOLD_STATE=no_keeper, exit 5) and the rest succeeded.
 end_and_check_access() {
   local ended=0
   ACCESS_OK=0
+  HOLD_STATE=""
   say "==> Ending stored access (sessions, sign-in links, API keys, invitations)"
   end_access || ended=1
+  if [ "$HOLD" = 1 ]; then hold_accounts; fi
   say "==> Checking that none is left"
-  if check_access && [ "$ended" = 0 ]; then ACCESS_OK=1; fi
+  if check_access && [ "$ended" = 0 ] && [ "$HOLD_STATE" != failed ]; then ACCESS_OK=1; fi
 }
 
 # Prints the success line, or exits 4 when it cannot be written: automation
 # that sees exit 0 must also be able to see the line.
 print_access_status() {
+  local status="ended-held-and-checked"
+  [ "$HOLD" = 1 ] || status="ended-and-checked-accounts-kept"
   if [ "$STDOUT_LOST" = 0 ] &&
-    (printf '%s\n' "KILN_RESTORE_ACCESS_STATUS=ended-and-checked" 2>/dev/null); then
+    (printf '%s\n' "KILN_RESTORE_ACCESS_STATUS=${status}" 2>/dev/null); then
     return 0
   fi
   warn "error: old access was ended and checked, but this script's status line could not be written"
   exit 4
 }
 
-# Sets the final state after a restore's cleanup and check, and exits on
-# every outcome but success. "May still work" (3) takes priority over all.
-finish_restore() {
+# After the cleanup, the hold and the check: exits 3 when old access may
+# still work or the accounts may not be held, then 5 when nothing was held
+# for want of the kept admin. Otherwise sets ACCESS_STATE=ended and returns.
+finish_access() {
   if [ "$ACCESS_OK" != 1 ]; then
     ACCESS_STATE=unsafe
     access_may_still_work
     exit 3
   fi
+  if [ "$HOLD_STATE" = no_keeper ]; then
+    ACCESS_STATE=no_keeper
+    accounts_not_held
+    exit 5
+  fi
   ACCESS_STATE=ended
+}
+
+# Sets the final state after a restore's cleanup, hold and check, and exits on
+# every outcome but success: 3, then 5, then 128+N, then 2.
+finish_restore() {
+  finish_access
   if [ -n "$SIGNALED" ]; then
     say_both "" "Interrupted (signal ${SIGNALED}). Old access was ended and checked, but the" \
       "restore is incomplete. Do not serve this database: restore again into a new one."
@@ -808,10 +1413,16 @@ preflight_dump() {
 
 confirm() {
   local reply=""
+  if [ "$HOLD" = 0 ]; then accounts_kept_banner; fi
   if [ "${RESTORE_CONFIRM:-}" != "yes" ]; then
     warn "About to RESTORE OVER database '${TARGET_DB}' — existing objects will be dropped." \
       "Every session, sign-in link, API key and invitation in it will then be ended, even if" \
       "the restore reports errors. Stop every Kiln server and worker using it first."
+    if [ "$HOLD" = 1 ]; then
+      warn "Every staff account in it except the admin RESTORE_KEEP_ADMIN names will then be" \
+        "held: its password stops working and its passkeys are deleted until an" \
+        "administrator approves it. Roles, memberships and second factors are kept."
+    fi
     warn "Type the database name to continue: "
     read -r reply || true
     [ "$reply" = "$TARGET_DB" ] || die "confirmation did not match — nothing was restored or ended"
@@ -837,18 +1448,55 @@ do_restore() {
   end_and_check_access
 }
 
-# Common to db, drill and end-access: the URL, split and named.
+# $1 = an address. Compared byte by byte (LC_ALL=C), so a character outside
+# printable ASCII is refused, whatever the locale.
+valid_keep_address() {
+  local LC_ALL=C
+  [ "${#1}" -le 254 ] || return 1
+  case "$1" in
+    *[!!-~]* | *[\'\"\\]* | *@*@*) return 1 ;;
+    ?*@?*) return 0 ;;
+  esac
+  return 1
+}
+
+# $1 = the command. Reads RESTORE_KEEP_ADMIN and RESTORE_KEEP_ACCOUNTS before
+# anything is changed, and refuses (exit 1) on a value it cannot use. Never
+# prints the address, even a refused one.
+parse_account_env() {
+  local keep="${RESTORE_KEEP_ADMIN:-}" opt="${RESTORE_KEEP_ACCOUNTS:-}"
+  if [ -n "$opt" ]; then
+    [ "$opt" = 1 ] || die "RESTORE_KEEP_ACCOUNTS accepts only 1 — ${NOTHING_CHANGED}"
+    [ -z "$keep" ] ||
+      die "RESTORE_KEEP_ADMIN and RESTORE_KEEP_ACCOUNTS=1 contradict each other: set one of them — ${NOTHING_CHANGED}"
+    HOLD=0
+    return 0
+  fi
+  HOLD=1
+  if [ -z "$keep" ]; then
+    [ "$1" = drill ] && return 0
+    die "RESTORE_KEEP_ADMIN is required: the email of an admin in the restored database, whose account stays usable while every other staff account is held. Or set RESTORE_KEEP_ACCOUNTS=1 to hold none, for a routine restore only (docs/backups.md) — ${NOTHING_CHANGED}"
+  fi
+  valid_keep_address "$keep" ||
+    die "RESTORE_KEEP_ADMIN is not an address this script accepts: printable ASCII, at most 254 bytes, exactly one @, no space, quote or backslash — ${NOTHING_CHANGED}"
+  KEEP_ADMIN="$keep"
+}
+
+# Common to db, drill and end-access ($1): the URL, split and named, and the
+# account variables.
 setup_target() {
   trap_signals
   require RESTORE_DATABASE_URL
   pg_conn_split "$RESTORE_DATABASE_URL"
   [ -z "$PG_CONN_ERROR" ] || die "RESTORE_DATABASE_URL $PG_CONN_ERROR"
   target_db_name "$RESTORE_DATABASE_URL"
+  parse_account_env "$1"
+  check_psql_version
   psql_args
 }
 
 cmd_db() {
-  setup_target
+  setup_target db
   local dump="${1:-}"
   [ -n "$dump" ] || die "usage: $0 db <dump-file>"
   [ -f "$dump" ] || die "no such file: $dump"
@@ -857,18 +1505,32 @@ cmd_db() {
   confirm
   do_restore "$dump"
   finish_restore
-  say "" \
-    "==> Restore complete, and the stored access it brought back has been ended." \
-    "    Before serving from this database:" \
-    "    * review the accounts it restored: passwords, passkeys, second factors," \
-    "      roles and memberships came back from the backup unchanged" \
-    "    * boot with the SAME SECRET_KEY_BASE the backup was taken under —" \
+  if [ "$HOLD" = 1 ]; then
+    say "" \
+      "==> Restore complete: the stored access it brought back has been ended, and" \
+      "    every staff account but the admin RESTORE_KEEP_ADMIN names is held." \
+      "    Before serving from this database:" \
+      "    * serve it only with this release of Kiln or a later one: an older" \
+      "      release refuses a held account's password and passkeys but not its" \
+      "      sign-in links or SSO (docs/backups.md)" \
+      "    * sign in as the kept admin and approve the held accounts you trust" \
+      "      (/editor/accounts): each is emailed a link to set a new password;" \
+      "      roles, memberships and second factors came back from the backup"
+  else
+    say "" \
+      "==> Restore complete, and the stored access it brought back has been ended." \
+      "    Before serving from this database:" \
+      "    * review the accounts it restored: passwords, passkeys, second factors," \
+      "      roles and memberships came back from the backup unchanged"
+  fi
+  say "    * boot with the SAME SECRET_KEY_BASE the backup was taken under —" \
     "      database-stored keys (e.g. the DKIM private key) are encrypted with a" \
     "      key derived from it and are unrecoverable under a new one" \
     "    * run migrations if the code is newer than the dump (bin/migrate)" \
     "    * restore/point media storage (restore.sh media, or the S3 bucket)" \
     "    * issue new API keys and resend invitations where they are still wanted" \
     "    See docs/backups.md → \"Restore runbook\"."
+  [ "$HOLD" = 1 ] || accounts_kept_banner
   print_access_status
 }
 
@@ -876,8 +1538,8 @@ cmd_db() {
 # restore made another way, or one that stopped before its check passed.
 cmd_end_access() {
   NOTHING_CHANGED="nothing was ended"
-  setup_target
-  local got active counts reply="" phrase
+  setup_target end-access
+  local got active counts reply="" phrase krc
   if ! got="$(query_sql "SELECT pg_catalog.current_database()")"; then
     die "could not connect to ${PG_CONN_DISPLAY_URL:-the target} with --no-password: put the password in RESTORE_DATABASE_URL, PGPASSWORD or ~/.pgpass — nothing was ended"
   fi
@@ -893,30 +1555,55 @@ cmd_end_access() {
   else
     counts="the tables could not be read"
   fi
+  # The kept admin is looked up before the prompt: with no usable one,
+  # nothing is ended or held.
+  if [ "$HOLD" = 1 ]; then
+    read_account_inventory ||
+      die "the accounts in ${TARGET_DB} cannot be held (see above): set RESTORE_KEEP_ACCOUNTS=1 to end the stored access without holding them — nothing was ended"
+    krc=0
+    check_keeper || krc=$?
+    case "$krc" in
+      0) ;;
+      1) die "RESTORE_KEEP_ADMIN names no usable standing admin in ${TARGET_DB}: ${KEEPER_REASON} — nothing was ended" ;;
+      *) die "could not look up the admin RESTORE_KEEP_ADMIN names — nothing was ended" ;;
+    esac
+  fi
   phrase="END ALL ACCESS IN ${TARGET_DB}"
   warn "This ends ALL stored access in database '${TARGET_DB}' (${counts}):" \
     "every session, sign-in link and remember-me token, every API key and every" \
-    "pending invitation, including any issued since it was restored. Passwords," \
-    "passkeys and roles are not changed. Stop every Kiln server using it first," \
-    "and check that no pg_restore is still running (this script can't see them all)." \
+    "pending invitation, including any issued since it was restored."
+  if [ "$HOLD" = 1 ]; then
+    warn "It also holds every staff account but the admin RESTORE_KEEP_ADMIN names," \
+      "including any approved since the restore: their passwords stop working and" \
+      "their passkeys are deleted until an administrator approves them. Roles," \
+      "memberships and second factors are not changed."
+  else
+    accounts_kept_banner
+    warn "Passwords, passkeys and roles are not changed."
+  fi
+  warn "Stop every Kiln server using it first, and check that no pg_restore is" \
+    "still running (this script can't see them all)." \
     "Type ${phrase} to continue: "
   read -r reply || true
   [ "$reply" = "$phrase" ] || die "confirmation did not match — nothing was ended"
 
   ACCESS_STATE=pending
   end_and_check_access
-  if [ "$ACCESS_OK" != 1 ]; then
-    ACCESS_STATE=unsafe
-    access_may_still_work
-    exit 3
-  fi
-  ACCESS_STATE=ended
+  finish_access
   if [ -n "$SIGNALED" ]; then
     say_both "" "Interrupted (signal ${SIGNALED}). Old access was ended and checked."
     exit $((128 + SIGNALED))
   fi
-  say "" "==> Old access ended and checked. This checks access only, not whether the" \
-    "    data is complete; review the accounts before reopening (docs/backups.md)."
+  if [ "$HOLD" = 1 ]; then
+    say "" "==> Old access ended, and every staff account but the kept admin held; both" \
+      "    checked. This checks access only, not whether the data is complete." \
+      "    Approve the held accounts you trust in /editor/accounts before reopening;" \
+      "    running end-access again holds every staff account again (docs/backups.md)."
+  else
+    say "" "==> Old access ended and checked. This checks access only, not whether the" \
+      "    data is complete; review the accounts before reopening (docs/backups.md)."
+    accounts_kept_banner
+  fi
   print_access_status
 }
 
@@ -1256,7 +1943,7 @@ cmd_media() {
 }
 
 cmd_drill() {
-  setup_target
+  setup_target drill
   local dump="${1:-}"
   [ -n "$dump" ] || die "usage: $0 drill <dump-file>"
   [ -f "$dump" ] || die "no such file: $dump"
@@ -1268,6 +1955,7 @@ cmd_drill() {
 
   verify_dump "$dump"
   preflight_dump "$dump"
+  if [ "$HOLD" = 0 ]; then accounts_kept_banner; fi
   do_restore "$dump"
   finish_restore
 
@@ -1292,13 +1980,17 @@ cmd_drill() {
 
   say "" \
     "==> Drill restore looks sane. Its stored access (sessions, sign-in links, API" \
-    "    keys, invitations) was ended on purpose, as in a real restore." \
-    "    * To poke at it with a real instance, scrub it first (it holds prod PII):" \
+    "    keys, invitations) was ended on purpose, as in a real restore."
+  if [ "$HOLD" = 1 ]; then
+    say "    Its staff accounts were held too, as in a real restore."
+  fi
+  say "    * To poke at it with a real instance, scrub it first (it holds prod PII):" \
     "        STAGING_DATABASE_URL=\"${PG_CONN_DISPLAY_URL}\" ./scripts/staging.sh scrub" \
     "      (password not shown: put it back in the URL, or export PGPASSWORD)" \
     "    * Tear down when done:" \
     "        dropdb ${TARGET_DB}" \
     "    Record the drill (date, backup file, outcome) per docs/backups.md."
+  [ "$HOLD" = 1 ] || accounts_kept_banner
   print_access_status
 }
 
@@ -1307,5 +1999,5 @@ case "${1:-}" in
   media) shift; cmd_media "$@" ;;
   drill) shift; cmd_drill "$@" ;;
   end-access) shift; cmd_end_access "$@" ;;
-  *) die "usage: $0 {db|drill} <dump> | media <archive|part|stamp-prefix>... | end-access" ;;
+  *) die "usage: $0 {db|drill} <dump> | media <archive|part|stamp-prefix>... | end-access (db and end-access need RESTORE_KEEP_ADMIN=<an admin's email> or RESTORE_KEEP_ACCOUNTS=1)" ;;
 esac

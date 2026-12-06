@@ -409,8 +409,12 @@ unless this URL sets `sslmode`
 (a URL it `curl`s after a successful run; the app never requests it, and an in-app schedule has a [ping URL](backups.md#ping-an-outside-check-after-each-scheduled-backup) of its own), `BACKUP_TRIGGER` (the label in the
 manifest, default `cron`) and `TMPDIR` (where it builds the media file lists
 and records the program it is running, default `/tmp`). `scripts/restore.sh` reads `RESTORE_DATABASE_URL`,
-`RESTORE_MEDIA_DIR`, `RESTORE_CONFIRM`, `RESTORE_REQUIRE_CHECKSUM` and
-`RESTORE_ALLOW_PARTS_WITHOUT_CHECKSUM`. None of them is read by the app; see
+`RESTORE_MEDIA_DIR`, `RESTORE_KEEP_ADMIN`, `RESTORE_KEEP_ACCOUNTS`,
+`RESTORE_CONFIRM`, `RESTORE_REQUIRE_CHECKSUM` and
+`RESTORE_ALLOW_PARTS_WITHOUT_CHECKSUM`. `restore.sh db` and `end-access` refuse
+to run without either `RESTORE_KEEP_ADMIN` (the email of the one admin whose
+account is not held after the restore) or `RESTORE_KEEP_ACCOUNTS=1` (hold
+nobody, for a routine restore). None of them is read by the app; see
 [backups.md](backups.md#environment-reference) for each one.
 
 **Read by `rclone`, not by Kiln.** With `BACKUP_RCLONE_REMOTE` set, the

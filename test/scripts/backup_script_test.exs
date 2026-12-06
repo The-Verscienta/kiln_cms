@@ -134,6 +134,8 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
         {"RESTORE_DATABASE_URL", "postgres://kiln@db/kiln_restore"},
         {"RESTORE_CONFIRM", "yes"},
         {"RESTORE_REQUIRE_CHECKSUM", "1"},
+        {"RESTORE_KEEP_ADMIN", "admin@kiln.test"},
+        {"RESTORE_KEEP_ACCOUNTS", nil},
         {"PATH", ctx.bin <> ":" <> System.get_env("PATH")}
       ]
 
@@ -146,7 +148,7 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
       assert out =~ "==> Verifying checksum from #{Path.basename(dump, ".dump")}.sha256"
       assert out =~ "#{Path.basename(dump)}: OK"
       assert out =~ "Restore complete"
-      assert out =~ "KILN_RESTORE_ACCESS_STATUS=ended-and-checked"
+      assert out =~ "\nKILN_RESTORE_ACCESS_STATUS=ended-held-and-checked\n"
     end
 
     test "no .partial is left behind", ctx do

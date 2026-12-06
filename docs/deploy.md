@@ -470,7 +470,7 @@ are worth repeating here:
   A new value stops browser session cookies from decrypting, but the sign-in
   tokens and API keys stored in the database are signed or hashed
   independently of it and are not ended, so don't use it to secure a restored
-  database: `restore.sh db` ends the access stored in it, and the restored accounts need a review before you
+  database: `restore.sh db` ends the access stored in it and holds its staff accounts, which need approving before you
   reopen (see *Restore runbook* in [backups.md](backups.md)).
 - **The client tools must be at least the server's major version.** `pg_dump`
   refuses a server newer than itself but dumps any older one. The image ships
@@ -859,10 +859,14 @@ the pin with `mix kiln.update`, which prints those sections before it does —
 copy of `scripts/backup.sh` or `scripts/restore.sh` kept on a host for cron
 or for restores. Replace each with the release's copy when you upgrade. A
 current `restore.sh` run with no arguments prints a usage line that names
-`end-access`; it ends the stored access in the database it restores, and its
-success is
+`end-access`; it ends the stored access in the database it restores and
+holds its staff accounts. `restore.sh db` and `end-access` now refuse to run
+without `RESTORE_KEEP_ADMIN=<an admin's email>` (or `RESTORE_KEEP_ACCOUNTS=1`
+for a routine restore), so update any script that calls them. Success is
 exit 0 plus the line
-`KILN_RESTORE_ACCESS_STATUS=ended-and-checked`
+`KILN_RESTORE_ACCESS_STATUS=ended-held-and-checked`, or
+`KILN_RESTORE_ACCESS_STATUS=ended-and-checked-accounts-kept` when nothing was
+held; the earlier `ended-and-checked` is no longer printed
 ([restore runbook](backups.md#exit-codes-and-the-status-line)).
 
 **Your own Oban `queues:` list.** A deployment that builds Oban's `queues:`

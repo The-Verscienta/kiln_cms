@@ -324,7 +324,9 @@ defmodule KilnCMS.Backups.Before.Migrate do
   end
 
   defp restore_note,
-    do: "Restore it with scripts/restore.sh db (docs/backups.md, \"Restore runbook\"); "
+    do:
+      "Restore it with RESTORE_KEEP_ADMIN=<an admin's email> scripts/restore.sh db, or " <>
+        "RESTORE_KEEP_ACCOUNTS=1 for a routine rollback (docs/backups.md, \"Restore runbook\"); "
 
   # Either makes an operator's `.keep`, or makes the one there the
   # operator's (if the app can read it): Kiln then never deletes it. A
