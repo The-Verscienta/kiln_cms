@@ -731,6 +731,12 @@ defmodule KilnCMSWeb.SystemLive do
   defp health_state_text(%Report{state: :nothing_to_check}),
     do: gettext("No dependency plugins to check.")
 
+  # The shared round left nothing cached before this page stopped waiting
+  # (`Health.check/1`'s unknown report, the only `:partial` with no
+  # `checked_at`): nothing was kept, and a reload asks again (#3185).
+  defp health_state_text(%Report{state: :partial, checked_at: nil}),
+    do: gettext("The plugin check didn't finish in time. Reload to try again.")
+
   defp health_state_text(%Report{state: :partial}),
     do:
       gettext("Hex or the notices feed could not be reached; these results are unknown, not OK.")

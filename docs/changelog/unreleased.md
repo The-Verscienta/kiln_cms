@@ -226,6 +226,11 @@ carries the reasoning.
   - **Task mail:** **Your settings → Email notifications** lists the workflow and comment emails you can turn off, but task mail has no setting. The section now says *Task assignments and the daily task digest are always sent.*
   - No migration, no API change; rolling the pin back is safe.
 
+<a id="plugin-check-timeout-line"></a>
+
+- **System tells a plugin check that ran out of time from one that couldn't reach its sources (#3185).** System waits up to 90 seconds for this server's shared plugin check. When that check had stored nothing by then, the page showed every remote plugin as **Unknown** under *Hex or the notices feed could not be reached; these results are unknown, not OK.*, the same line as a failed request, though nothing failed yet and nothing was kept. It now says *The plugin check didn't finish in time. Reload to try again.* A failed or partial check keeps the old line. The plugin-health check on Security posture is unchanged.
+  - See the troubleshooting table in [Security posture](../security-posture.md). No migration, no API change; rolling the pin back is safe.
+
 ## Security
 
 <a id="crawler-sighting-network-cap"></a>

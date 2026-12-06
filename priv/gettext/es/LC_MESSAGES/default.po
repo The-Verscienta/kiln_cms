@@ -25963,6 +25963,11 @@ msgstr "El proveedor de pagos, y los niveles que los lectores pueden comprar."
 msgid "The platform alert settings could not be saved."
 msgstr "No se pudo guardar la configuración de alertas de la plataforma."
 
+#: lib/kiln_cms_web/live/system_live.ex
+#, elixir-autogen, elixir-format
+msgid "The plugin check didn't finish in time. Reload to try again."
+msgstr "La comprobación de plugins no terminó a tiempo. Recarga para intentarlo de nuevo."
+
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
 #, elixir-autogen, elixir-format
 msgid "The preferred URL, if this content is reachable at more than one address."

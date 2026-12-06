@@ -148,6 +148,9 @@ else.
 - **Console: with the sidebar collapsed to the rail, the Configure link's tooltip says which screens Essentials hides under it, and screen readers hear it as the link's description. Your settings' Email notifications section says task assignments and the daily task digest are always sent.**
   No migration, no API change.
   ([#3596](https://github.com/The-Verscienta/kiln_cms/pull/3596) · [long form](docs/changelog/unreleased.md#console-hints-rail-and-task-mail))
+- **System: when the plugin check didn't finish before the page stopped waiting and nothing was kept, System now says "The plugin check didn't finish in time. Reload to try again." instead of reporting that Hex or the notices feed could not be reached.**
+  The Security posture check's wording is unchanged. No migration, no API change.
+  ([long form](docs/changelog/unreleased.md#plugin-check-timeout-line))
 
 ### Security
 
