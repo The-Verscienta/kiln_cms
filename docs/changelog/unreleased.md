@@ -233,6 +233,12 @@ carries the reasoning.
   - Tests now mount every platform-admin-only console page as a site admin who isn't a platform admin and check each sends them to the access-denied page (#2373).
   - See [When someone is turned away from a console page](../account-administration.md#when-someone-is-turned-away-from-a-console-page). No migration, no API change; rolling the pin back is safe.
 
+<a id="backup-download-note-follows-org-count"></a>
+
+- **The Backups page's download note follows the organization count (#3473).** With `KILN_CONSOLE_HOST` unset, downloads, **Back up now**, **Resume** and **Re-send** are off once there is more than one organization, and the page says so in place of its Download menus. The page decided that once, when it opened: an organization created while it was open left the menus showing, and only the click and the server refused. The page now re-checks when an organization is created and on each refresh during a running backup, so the menus give way to the note without a reload, and come back when the refusal clears.
+  - When the server can't tell yet how many organizations there are (the count can't be read, or it hasn't counted yet), the note now says *…KILN_CONSOLE_HOST is unset and Kiln can't tell yet how many organizations there are…* instead of claiming there is more than one.
+  - What is refused is unchanged: the click and the server action still decide. See [Backups](../backups.md). No migration, no API change; rolling the pin back is safe.
+
 ## Security
 
 <a id="crawler-sighting-network-cap"></a>

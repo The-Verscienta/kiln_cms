@@ -9491,6 +9491,11 @@ msgstr ""
 
 #: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
+msgid "Downloads, Back up now, Resume and Re-send are off: the console shares its address with your organizations' sites (KILN_CONSOLE_HOST is unset and Kiln can't tell yet how many organizations there are), so a site's injected code could use them. Scheduled backups still run. Set KILN_CONSOLE_HOST, or use bin/backup on the server."
+msgstr ""
+
+#: lib/kiln_cms_web/components/backup_components.ex
+#, elixir-autogen, elixir-format
 msgid "Downloads, Back up now, Resume and Re-send are off: the console shares its address with your organizations' sites (KILN_CONSOLE_HOST is unset and there is more than one organization), so a site's injected code could use them. Scheduled backups still run. Set KILN_CONSOLE_HOST, or use bin/backup on the server."
 msgstr ""
 

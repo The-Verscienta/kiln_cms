@@ -2793,6 +2793,17 @@ defmodule KilnCMS.Backups do
   def download_refusal, do: KilnCMS.Backups.Run.Actions.Download.origin_refusal()
 
   @doc """
+  Why `download_refusal/0` refuses, from the same reads, for the History
+  page's note: `:several_orgs` when there is known to be more than one
+  organization, `:org_count_unknown` when that can't be told yet, or nil
+  when downloads are allowed (#3473). It decides nothing:
+  `download_refusal/0` is non-nil exactly when this is.
+  """
+  @spec download_refusal_reason() :: :several_orgs | :org_count_unknown | nil
+  def download_refusal_reason,
+    do: KilnCMS.Backups.Run.Actions.Download.origin_refusal_reason()
+
+  @doc """
   Why `actor` is refused a browser-reachable backup write on this node right
   now, or nil (threat model, residual 16): `:console_shares_origin` while
   the console shares an origin with several organizations' sites, or that

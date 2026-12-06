@@ -106,6 +106,13 @@ defmodule KilnCMS.Backups.Run.Actions.Download do
   @spec origin_refusal() :: :console_shares_origin | nil
   def origin_refusal, do: Tenant.console_origin_refusal()
 
+  @doc """
+  Which half of `origin_refusal/0` refuses, from the same reads, for a
+  page's wording: `KilnCMSWeb.Tenant.console_origin_refusal_reason/0`.
+  """
+  @spec origin_refusal_reason() :: Tenant.refusal_reason()
+  def origin_refusal_reason, do: Tenant.console_origin_refusal_reason()
+
   @doc "The pure half of `origin_refusal/0`: `KilnCMSWeb.Tenant.console_origin_refusal/3`."
   @spec origin_refusal(String.t() | nil, non_neg_integer() | :unknown, OrgCount.verdict()) ::
           :console_shares_origin | nil

@@ -9491,6 +9491,11 @@ msgstr "Les téléchargements sont désactivés tant que la console partage son 
 
 #: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
+msgid "Downloads, Back up now, Resume and Re-send are off: the console shares its address with your organizations' sites (KILN_CONSOLE_HOST is unset and Kiln can't tell yet how many organizations there are), so a site's injected code could use them. Scheduled backups still run. Set KILN_CONSOLE_HOST, or use bin/backup on the server."
+msgstr "Les téléchargements, Sauvegarder maintenant, Reprendre et Renvoyer sont désactivés : la console partage son adresse avec les sites de vos organisations (KILN_CONSOLE_HOST n'est pas défini et Kiln ne sait pas encore combien il y a d'organisations), donc le code injecté d'un site pourrait les utiliser. Les sauvegardes planifiées continuent de s'exécuter. Définissez KILN_CONSOLE_HOST ou utilisez bin/backup sur le serveur."
+
+#: lib/kiln_cms_web/components/backup_components.ex
+#, elixir-autogen, elixir-format
 msgid "Downloads, Back up now, Resume and Re-send are off: the console shares its address with your organizations' sites (KILN_CONSOLE_HOST is unset and there is more than one organization), so a site's injected code could use them. Scheduled backups still run. Set KILN_CONSOLE_HOST, or use bin/backup on the server."
 msgstr "Les téléchargements, Sauvegarder maintenant, Reprendre et Renvoyer sont désactivés : la console partage son adresse avec les sites de vos organisations (KILN_CONSOLE_HOST n'est pas défini et il y a plus d'une organisation), donc le code injecté d'un site pourrait les utiliser. Les sauvegardes planifiées continuent de s'exécuter. Définissez KILN_CONSOLE_HOST ou utilisez bin/backup sur le serveur."
 

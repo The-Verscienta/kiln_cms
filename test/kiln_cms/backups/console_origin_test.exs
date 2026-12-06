@@ -181,6 +181,34 @@ defmodule KilnCMS.Backups.ConsoleOriginTest do
       end
     end
 
+    # #3473: the reason only words the refusal; it refuses exactly when the
+    # rule does, and names a known count apart from one that can't be told.
+    test "its reason refuses exactly when it does, and tells several organizations from unknown" do
+      for host <- [nil, "console.example.test"],
+          count <- [0, 1, 2, :unknown],
+          verdict <- [:single, :multi, :unknown] do
+        refused? = Tenant.console_origin_refusal(host, count, verdict) != nil
+        assert Tenant.console_origin_refusal_reason(host, count, verdict) != nil == refused?
+      end
+
+      assert Tenant.console_origin_refusal_reason(nil, 2, :single) == :several_orgs
+      assert Tenant.console_origin_refusal_reason(nil, 1, :multi) == :several_orgs
+      assert Tenant.console_origin_refusal_reason(nil, :unknown, :multi) == :several_orgs
+      assert Tenant.console_origin_refusal_reason(nil, :unknown, :single) == :org_count_unknown
+      assert Tenant.console_origin_refusal_reason(nil, 1, :unknown) == :org_count_unknown
+    end
+
+    test "the download's reason follows the organizations and the node's verdict" do
+      assert Backups.download_refusal_reason() == nil
+      second_org!()
+      assert Backups.download_refusal_reason() == :several_orgs
+
+      Application.put_env(:kiln_cms, :tenant_org_tracking, true)
+      OrgCount.put(:unknown)
+      assert Backups.download_refusal_reason() == :org_count_unknown
+      assert Backups.download_refusal() == :console_shares_origin
+    end
+
     test "the download's rule is this one", %{admin: admin} do
       assert Backups.download_refusal() == nil
       second_org!()
