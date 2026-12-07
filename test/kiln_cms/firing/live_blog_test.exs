@@ -156,6 +156,23 @@ defmodule KilnCMS.Firing.LiveBlogTest do
     assert Enum.map(LiveBlog.updates(story), & &1.title) == ["Public"]
   end
 
+  # #3358: the write path stores lower case; a value written around it (raw
+  # SQL, a restored backup) may name the story in upper case. Its edge is
+  # the same one, so the update is still found.
+  test "an update naming its story in upper case is still an update", ctx do
+    story = story!(ctx)
+    update = update!(ctx, story, "Shouting")
+    snapshot = Map.update!(update.custom_fields["story"], "id", &String.upcase/1)
+
+    Ecto.Adapters.SQL.query!(
+      KilnCMS.Repo,
+      "UPDATE entries SET custom_fields = $1 WHERE id = $2",
+      [%{"story" => snapshot}, Ecto.UUID.dump!(update.id)]
+    )
+
+    assert Enum.map(LiveBlog.updates(story), & &1.title) == ["Shouting"]
+  end
+
   test "the update list is capped, keeping the newest", ctx do
     story = story!(ctx)
     for i <- 1..3, do: update!(ctx, story, "Update #{i}")

@@ -22,12 +22,14 @@ defmodule KilnCMS.Firing.LiveBlog do
   schedule. A `LiveStory` type with a `live_update` type whose `story`
   reference is labelled "Updates" is the whole setup.
 
-  The updates are read from the source records' **live** values, not from the
-  `content_links` edges: only a record that is `:published`, public
-  (`audience: :public`) and not passphrase-locked is fired. A members-only
-  update must not leak its body through a public story's artifact. The read
-  runs on the fire path, which has no request actor, so it is tenant-scoped
-  and filtered to exactly that rather than authorized.
+  The updates are the sources of the story's `content_links` edges through
+  that field (`KilnCMS.CMS.ContentLinks`), which mirror each source's **live**
+  value and match its id in any case. Of those, only a record that is
+  `:published`, public (`audience: :public`) and not passphrase-locked is
+  fired. A members-only update must not leak its body through a public
+  story's artifact. The read runs on the fire path, which has no request
+  actor: the edges are read as the cms bookkeeping, and the sources
+  tenant-scoped and filtered to exactly that rather than authorized.
 
   An update that is unpublished drops out the next time the story fires.
   """
@@ -35,6 +37,8 @@ defmodule KilnCMS.Firing.LiveBlog do
   import Ash.Expr, only: [expr: 1]
 
   alias KilnCMS.Blocks
+  alias KilnCMS.CMS
+  alias KilnCMS.CMS.Bookkeeping
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.FieldTypes.DatetimeRange
   alias KilnCMS.CMS.ReverseFields
@@ -84,6 +88,28 @@ defmodule KilnCMS.Firing.LiveBlog do
   def updates(_document), do: []
 
   defp read_updates(stream, story_id, org_id) do
+    case source_ids(stream, story_id, org_id) do
+      [] -> []
+      ids -> read_sources(stream, ids, org_id)
+    end
+  end
+
+  # The records whose live value of the stream's field points at the story:
+  # its inbound edges, read as the cms bookkeeping and failing closed, as
+  # `ContentLinks` reads them for a cap.
+  defp source_ids(stream, story_id, org_id) do
+    story_id
+    |> CMS.list_references_to!(%{field: stream.field, source_type: stream.source_type},
+      actor: Bookkeeping.system(),
+      authorize_with: :error,
+      tenant: org_id,
+      query: [select: [:id, :source_id]]
+    )
+    |> Enum.map(& &1.source_id)
+    |> Enum.uniq()
+  end
+
+  defp read_sources(stream, ids, org_id) do
     ContentTypes.list!(stream.source_type,
       # authorize?: false — fire path, no request actor; tenant-scoped and
       # filtered to published, public, unlocked records only (moduledoc).
@@ -92,31 +118,13 @@ defmodule KilnCMS.Firing.LiveBlog do
       query: [
         filter:
           expr(
-            state == :published and audience == :public and is_nil(access_password_hash) and
-              ^points_at(stream.field, story_id, stream.definition.multiple)
+            id in ^ids and state == :published and audience == :public and
+              is_nil(access_password_hash)
           ),
         sort: [published_at: :desc, id: :desc],
         limit: max_updates()
       ]
     )
-  end
-
-  # Whether the live value of `field` points at `id` — jsonb containment on
-  # the stored reference snapshot(s), the same test `ReverseFields` applies to
-  # a working copy.
-  defp points_at(field, id, true) do
-    expr(
-      fragment(
-        "((? -> ?) @> jsonb_build_array(jsonb_build_object('id', ?::text)))",
-        custom_fields,
-        ^field,
-        ^id
-      )
-    )
-  end
-
-  defp points_at(field, id, _single) do
-    expr(fragment("((? -> ?) @> jsonb_build_object('id', ?::text))", custom_fields, ^field, ^id))
   end
 
   defp update_node(update) do

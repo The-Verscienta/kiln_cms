@@ -52,9 +52,7 @@ defmodule KilnCMS.CMS.ContentLinks.Backfill do
   The prune errs toward keeping: an edge stays while its source row still
   holds its target's id, as uuid text, under its field, in either shape and
   in any case, whatever the field definitions say. A bug in the prune deletes
-  data, so it never joins the definitions and never compares positions. The
-  one edge it deletes although the write path would keep it is one for a raw
-  16-byte id (see below).
+  data, so it never joins the definitions and never compares positions.
 
   A reference inside a group row or a flexible item (#2282) has an edge keyed
   by its dotted definition path (`visits.doctor`). The backfill neither writes
@@ -69,11 +67,6 @@ defmodule KilnCMS.CMS.ContentLinks.Backfill do
       no `"type"`; the write path also consults `target_types`, a later
       column. Snapshots carry `"type"` anyway, and realign leaves
       `target_type` alone, so the next changing save settles it.
-    * Any 16-byte string passes `Ecto.UUID.cast/1` as a raw id, so the write
-      path writes an edge for one. This backfill reads only the 36-character
-      text form: it writes no such edge, and its prune deletes one, since it
-      never matches the text compare; the record's next changing save writes
-      it back. Follow-up #3356.
     * It does not check a field's `max_sources` cap.
 
   ## Why SQL, not Ash
