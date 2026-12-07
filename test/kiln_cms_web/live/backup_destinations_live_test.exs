@@ -513,6 +513,36 @@ defmodule KilnCMSWeb.BackupDestinationsLiveTest do
       assert has_element?(lv, "#destination-form-panel", "BACKUP_S3_PRIVATE_HOSTS")
       assert all_destinations() == []
     end
+
+    test "an endpoint that names a bucket is refused with the service endpoint to use (#3141)",
+         %{conn: conn} do
+      lv = mount(conn)
+      lv |> element("#destination-new") |> render_click()
+      lv |> element("#destination-kind-s3") |> render_click()
+
+      lv
+      |> form("#destination-form",
+        destination: %{
+          name: "Bucket URL",
+          settings: %{
+            endpoint: "https://kiln.s3.us-west-004.backblazeb2.com",
+            region: "us-west-004",
+            bucket: "site"
+          },
+          secrets: %{access_key_id: @key_id, secret_access_key: @s3_secret}
+        }
+      )
+      |> render_submit()
+
+      assert has_element?(
+               lv,
+               "#destination-form-panel",
+               "the endpoint names a bucket (kiln): use the service endpoint " <>
+                 "(https://s3.us-west-004.backblazeb2.com)"
+             )
+
+      assert all_destinations() == []
+    end
   end
 
   describe "editing" do

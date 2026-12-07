@@ -310,7 +310,8 @@ defmodule KilnCMSWeb.FormController do
   # admin's success message and the translated heading, via `h/1`) — no
   # request data lands in the markup raw. The on-site pages are HEEx.
   # sobelow_skip ["XSS.HTML"]
-  def submit(conn, %{"slug" => slug} = params) do
+  def submit(conn, %{"slug" => slug}) do
+    params = submission_params(conn)
     embedded? = embedded?(params)
 
     # Deployment-wide policy up front, the form's over the top of it once known.
@@ -529,8 +530,18 @@ defmodule KilnCMSWeb.FormController do
     if Forms.fill_time_ms(token), do: token
   end
 
+  # What a submission is read from: the request body alone (#3273). Phoenix
+  # merges the path's `slug` over the body's, so a field named `slug` read
+  # from the merged params got the form's slug in place of the visitor's
+  # answer. Every value a submission carries (the fields, the honeypot, the
+  # language, the challenge token, the embed marker) travels in the body: the
+  # rendered form, the embed and both client libraries post it there.
+  defp submission_params(conn), do: conn.body_params
+
   # Headless (JSON) submission.
-  def submit_json(conn, %{"slug" => slug} = params) do
+  def submit_json(conn, %{"slug" => slug}) do
+    params = submission_params(conn)
+
     case run(conn, slug, params) do
       :not_found ->
         ApiError.send(conn, :not_found, "not_found", "Form not found.")

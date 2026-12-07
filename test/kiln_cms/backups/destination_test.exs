@@ -502,6 +502,116 @@ defmodule KilnCMS.Backups.DestinationTest do
              )
     end
 
+    # #3141: an endpoint that is a bucket's own name writes into that
+    # bucket (path-style) or into `<bucket setting>.<bucket>` (virtual-hosted).
+    test "an endpoint naming a bucket overlaps the service endpoint's form of either reading" do
+      # The issue's pair: bucket kiln through its host, and bucket kiln named
+      # in the bucket setting, its key under the first one's bucket setting.
+      hosted =
+        Destination.location(
+          s3(%{"endpoint" => "https://kiln.s3.amazonaws.com", "bucket" => "site"})
+        )
+
+      path_style =
+        Destination.location(
+          s3(%{"endpoint" => "https://s3.amazonaws.com", "bucket" => "kiln", "prefix" => "site"})
+        )
+
+      assert Destination.overlap?(hosted, path_style)
+      assert Destination.overlap?(path_style, hosted)
+      assert Destination.possible_overlap?(hosted, path_style)
+
+      # Inside it, or holding it, too.
+      inner =
+        Destination.location(
+          s3(%{
+            "endpoint" => "https://s3.amazonaws.com",
+            "bucket" => "kiln",
+            "prefix" => "site/a"
+          })
+        )
+
+      whole =
+        Destination.location(s3(%{"endpoint" => "https://s3.amazonaws.com", "bucket" => "kiln"}))
+
+      assert Destination.overlap?(hosted, inner)
+      assert Destination.overlap?(whole, hosted)
+
+      # Virtual-hosted on top of the host's bucket: `site.kiln`.
+      dotted =
+        Destination.location(
+          s3(%{"endpoint" => "https://s3.amazonaws.com", "bucket" => "site.kiln"})
+        )
+
+      assert Destination.overlap?(hosted, dotted)
+
+      # Side by side under the host's bucket: no overlap.
+      beside =
+        Destination.location(
+          s3(%{"endpoint" => "https://s3.amazonaws.com", "bucket" => "kiln", "prefix" => "other"})
+        )
+
+      refute Destination.overlap?(hosted, beside)
+      refute Destination.possible_overlap?(hosted, beside)
+    end
+
+    test "an endpoint naming a bucket on another host of the store possibly overlaps" do
+      regional_hosted =
+        Destination.location(
+          s3(%{"endpoint" => "https://kiln.s3-eu-west-1.amazonaws.com", "bucket" => "site"})
+        )
+
+      regional =
+        Destination.location(
+          s3(%{
+            "endpoint" => "https://s3.eu-west-1.amazonaws.com",
+            "bucket" => "kiln",
+            "prefix" => "site"
+          })
+        )
+
+      # s3-eu-west-1 and s3.eu-west-1 are two names: not an exact overlap.
+      refute Destination.overlap?(regional_hosted, regional)
+      assert Destination.possible_overlap?(regional_hosted, regional)
+      assert Destination.possible_overlap?(regional, regional_hosted)
+
+      # The same service host and port: exact.
+      dualstack =
+        Destination.location(
+          s3(%{
+            "endpoint" => "https://kiln.s3.dualstack.us-east-1.amazonaws.com",
+            "bucket" => "site"
+          })
+        )
+
+      assert Destination.overlap?(
+               dualstack,
+               Destination.location(
+                 s3(%{
+                   "endpoint" => "https://s3.dualstack.us-east-1.amazonaws.com",
+                   "bucket" => "kiln",
+                   "prefix" => "site/a"
+                 })
+               )
+             )
+
+      # Two stored rows naming the same bucket host overlap as before.
+      assert Destination.overlap?(dualstack, dualstack)
+    end
+
+    test "a host of no known store is read as it stands" do
+      nas =
+        Destination.location(s3(%{"endpoint" => "https://kiln.s3.home.arpa", "bucket" => "site"}))
+
+      other =
+        Destination.location(
+          s3(%{"endpoint" => "https://s3.home.arpa", "bucket" => "kiln", "prefix" => "site"})
+        )
+
+      refute Destination.overlap?(nas, other)
+      refute Destination.possible_overlap?(nas, other)
+    end
+
     test "a different bucket, or prefixes side by side, is no possible overlap" do
       site = Destination.location(s3(%{"prefix" => "site"}))
       elsewhere = "https://s3.us-east-1.amazonaws.com"
