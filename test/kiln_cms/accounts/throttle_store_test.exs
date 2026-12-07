@@ -333,11 +333,17 @@ defmodule KilnCMS.Accounts.ThrottleStorePeerTest do
   Outside the sandbox by necessity — a peer's pool cannot join this node's
   sandbox transaction — so every row these tests write is committed, keyed on
   values minted here, and deleted again in `on_exit`.
+
+  Every window the peers charge is pinned (`pin_windows/2`), so no window
+  boundary falls inside a test. The `:auth` bucket's window is a minute, and a
+  boundary between the last allowed charge and the check that expects a
+  refusal puts that check in a new, empty window, which admits it (#2884).
   """
   use ExUnit.Case, async: false
 
   alias KilnCMS.Accounts.AccountThrottle
   alias KilnCMS.Accounts.ThrottleStore
+  alias KilnCMS.Test.BudgetWindow
 
   @moduletag timeout: 120_000
 
@@ -348,7 +354,9 @@ defmodule KilnCMS.Accounts.ThrottleStorePeerTest do
       |> Keyword.merge(pool: DBConnection.ConnectionPool, pool_size: 4, log: false)
 
     nodes = for _ <- 1..2, do: start_node(repo_config)
-    %{nodes: nodes, repo_config: repo_config}
+    window = fresh_window(hd(nodes))
+    Enum.each(nodes, &pin_windows(&1, window))
+    %{nodes: nodes, repo_config: repo_config, window: window}
   end
 
   test "the second-factor budget holds across two nodes", %{nodes: [a, b] = nodes} do
@@ -405,6 +413,7 @@ defmodule KilnCMS.Accounts.ThrottleStorePeerTest do
     for _ <- 1..(limit - half),
         do: assert(call(b, KilnCMSWeb.RateLimit, :check, [:auth, ip]) == :allow)
 
+    assert_counted_in_database!(nodes)
     assert {:deny, _} = call(a, KilnCMSWeb.RateLimit, :check, [:auth, ip])
     assert {:deny, _} = call(b, KilnCMSWeb.RateLimit, :check, [:auth, ip])
   end
@@ -459,9 +468,11 @@ defmodule KilnCMS.Accounts.ThrottleStorePeerTest do
   # the secret, not by accident.
   test "a node on another secret_key_base counts on rows of its own", %{
     nodes: [a | _] = nodes,
-    repo_config: repo_config
+    repo_config: repo_config,
+    window: window
   } do
     other = start_node(repo_config, KilnCMS.Keys.Vault.secret_key_base() <> "-rotated")
+    pin_windows(other, window)
     ip = "peer-secret-#{System.unique_integer([:positive])}"
     on_exit(fn -> forget(nodes, "ip:auth", ip) end)
     on_exit(fn -> forget([other], "ip:auth", ip) end)
@@ -505,6 +516,51 @@ defmodule KilnCMS.Accounts.ThrottleStorePeerTest do
     end
 
     peer
+  end
+
+  # A window length whose current window opened under a second ago by the
+  # database clock, the one `ThrottleStore` indexes windows by (see
+  # `KilnCMS.ChallengeFixtures.pin_windows!/1`). Read through a peer: this
+  # node's own Repo is the sandbox, and this module never checks it out.
+  defp fresh_window(peer) do
+    %{rows: [[now]]} =
+      call(peer, KilnCMS.Repo, :query!, [
+        "SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint"
+      ])
+
+    BudgetWindow.fresh_window_ms(0, now)
+  end
+
+  # Only the windows: the budgets stay the shipped ones, which the tests read
+  # from `defaults/0`. The peers load no config, so there is nothing to merge
+  # into or restore; each peer stops with the module.
+  defp pin_windows(peer, window) do
+    {limit, _scale} = KilnCMSWeb.RateLimit.default_limits()[:auth]
+
+    :ok =
+      call(peer, Application, :put_env, [
+        :kiln_cms,
+        AccountThrottle,
+        [window: window, second_factor_window: window, mail_window: window]
+      ])
+
+    :ok =
+      call(peer, Application, :put_env, [
+        :kiln_cms,
+        KilnCMSWeb.RateLimit,
+        [limits: %{auth: {limit, window}}]
+      ])
+  end
+
+  # Every charge so far reached the shared table: nothing was counted in a
+  # peer's node-local fallback, which only a database error writes to. A
+  # fallback splits a budget per node, so without this a slow database would
+  # fail the test as an unexplained `:allow`.
+  defp assert_counted_in_database!(nodes) do
+    for peer <- nodes do
+      assert call(peer, :ets, :info, [ThrottleStore.Local, :size]) == 0,
+             "peer #{inspect(peer)} counted in its node-local fallback: the database did not answer"
+    end
   end
 
   defp stop_node(peer) do
