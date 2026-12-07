@@ -588,13 +588,17 @@ jobs:
   # and is reliably green on main.
   #   - build, test, coverage, dialyzer, plugin_sdk
   #   - docs (`mix docs`, the committed API specs, the publishers; the
-  #     security-page publisher reads GitHub's REST API, so an API outage can
-  #     turn it red, the one network dependency accepted here),
+  #     security-page publisher's dry run reads GitHub's REST API and renders
+  #     SECURITY.md alone, with a notice, when that API is down: #2803),
   #     strict_tenancy (the only `mix ash.codegen --check` drift gate, plus the
   #     strict suite), overlay_drift, client, client-js, and ml (the only job
-  #     that compiles the KILN_ML shape; on a mix.lock bump it re-downloads
-  #     the XLA archive from GitHub, the #2462 failure class, accepted because
-  #     nothing else catches a break in that shape).
+  #     that compiles the KILN_ML shape).
+  #
+  # A mix.lock bump misses every job's _build cache, and the dependency
+  # compile then downloads precompiled NIFs, vix's libvips and, in ml, the
+  # XLA archive from GitHub's release CDN (the #2462 failure class). Each of
+  # those compiles runs under rel/docker/retry_download.sh, which waits out
+  # a 504 window and retries only a failed download (#2804).
   #
   # Visible on the PR but NOT required, each for a recorded reason:
   #   - e2e: failed in about 6 of the last 100 ci.yml runs (2026-11, counting
@@ -803,6 +807,11 @@ jobs:
       - name: Install dependencies
         run: mix deps.get
 
+      # A cold _build downloads NIFs and libvips from GitHub's release CDN;
+      # see the same step in .github/actions/setup-mix (#2804).
+      - name: Compile dependencies (retrying a failed download)
+        run: sh rel/docker/retry_download.sh mix deps.loadpaths
+
       # `--warnings-as-errors` is the entire point: without it ExDoc prints
       # broken references and still exits 0.
       - name: Build documentation
@@ -883,8 +892,11 @@ jobs:
       # And the security-page publisher (#1873): SECURITY.md rendered, and the
       # repository's published advisories read from the GitHub API (the
       # token only lifts the anonymous rate limit), through its own Req client
-      # with Req's default retry. Unit tested in
-      # test/scripts/publish_security_test.exs.
+      # with Req's default retry. When the API is still down after that (no
+      # answer, a 5xx, or a 403/429 rate limit) the dry run prints a notice
+      # and renders SECURITY.md without the notices, so an outage cannot turn
+      # this required job red (#2803); the real publish still fails on it.
+      # Unit tested in test/scripts/publish_security_test.exs.
       - name: Check the security-page publisher can still read SECURITY.md and the advisories
         timeout-minutes: 5
         env:
@@ -1191,8 +1203,13 @@ jobs:
       # the potentially-cold dep build lands in the cached _build BEFORE
       # Playwright starts. Otherwise this compile runs inside the webServer
       # command below, whose 300s startup budget a cold e2e compile blows.
+      # That cold dep build downloads NIFs and libvips from GitHub's release
+      # CDN, so it runs under retry_download.sh; see the same step in
+      # .github/actions/setup-mix (#2804).
       - name: Compile app (MIX_ENV=e2e)
-        run: MIX_ENV=e2e mix compile
+        run: |
+          MIX_ENV=e2e sh rel/docker/retry_download.sh mix deps.loadpaths
+          MIX_ENV=e2e mix compile
 
       # Playwright's webServer builds assets, sets up the kiln_cms_e2e DB +
       # demo seeds (mix e2e.setup), then serves (PHX_SERVER=true). With the app
@@ -1323,6 +1340,11 @@ jobs:
           mix local.hex --force
           mix local.rebar --force
           mix deps.get
+
+      # A cold _build downloads NIFs and libvips from GitHub's release CDN;
+      # see the same step in .github/actions/setup-mix (#2804).
+      - name: Compile dependencies (retrying a failed download)
+        run: sh rel/docker/retry_download.sh mix deps.loadpaths
 
       - name: Check for migration/snapshot drift (strict build)
         # Snapshots are generated from the strict build — the canonical prod
@@ -1474,9 +1496,13 @@ jobs:
         # NIF from source; the 110 MB XLA archive stays cached. The plain
         # `deps.compile` first, because exla's compile needs xla's modules and
         # `deps.compile exla` alone does not build them on a cold _build_ml.
+        # It is also where a cold cache downloads the NIFs, libvips and the
+        # XLA archive from GitHub's release CDN, so it runs under
+        # retry_download.sh (#2804); the forced exla rebuild after it reads
+        # the archive that one left in ~/.cache/xla.
         if: steps.ml-cache.outputs.cache-hit != 'true'
         run: |
-          mix deps.compile
+          sh rel/docker/retry_download.sh mix deps.compile
           EXLA_FORCE_REBUILD=true mix deps.compile exla --force
 
       - name: Compile (warnings as errors)
@@ -1593,6 +1619,12 @@ jobs:
         run: |
           cp projects/example/project.exs config/project.exs
           cp -R projects/example/priv/. priv/
+
+      # After the activation, so the deps compile against the config codegen
+      # loads. A cold _build downloads NIFs and libvips from GitHub's release
+      # CDN; see the same step in .github/actions/setup-mix (#2804).
+      - name: Compile dependencies (retrying a failed download)
+        run: sh rel/docker/retry_download.sh mix deps.loadpaths
 
       - name: Check for migration/snapshot drift (overlay build)
         run: mix ash.codegen --check
@@ -1832,6 +1864,11 @@ jobs:
 
       - name: Install dependencies
         run: mix deps.get
+
+      # A cold _build downloads NIFs and libvips from GitHub's release CDN;
+      # see the same step in .github/actions/setup-mix (#2804).
+      - name: Compile dependencies (retrying a failed download)
+        run: sh rel/docker/retry_download.sh mix deps.loadpaths
 
       - name: Run the qpdf-tagged tests
         run: mix test test/kiln_cms/document_processor_test.exs --only qpdf

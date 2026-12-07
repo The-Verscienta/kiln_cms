@@ -23,6 +23,10 @@
 # `--advisories FILE` reads the advisories from a file holding what
 # `GET /repos/:repo/security-advisories` returns, instead of asking GitHub.
 #
+# With `--dry-run` (CI's check), a GitHub API that cannot be reached, answers
+# 5xx, or rate-limits with a 403 or 429 is a `::notice::`, and the page is
+# rendered with no notices (#2803). A real publish still fails on it.
+#
 # ## What is published
 #
 #   - The page `security` (/security): .github/SECURITY.md — the reporting

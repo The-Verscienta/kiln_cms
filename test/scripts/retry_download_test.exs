@@ -8,7 +8,7 @@ defmodule KilnCMS.Scripts.RetryDownloadTest do
   exits with a scripted status, counting its runs in a file. The positive
   cases print the messages the real fetchers print (rustler_precompiled's "couldn't
   fetch NIF from", tailwind's "Couldn't fetch https://", vix's MatchError on an
-  httpc 504 tuple); the negative ones are compile failures whose output holds
+  httpc 504 tuple, xla's "failed to download the XLA archive"); the negative ones are compile failures whose output holds
   a 504-looking number, a `:closed`, or a real 504 far above the last 40 lines.
 
   Runs under dash where it is installed (the builder's `/bin/sh`, which has no
@@ -52,6 +52,19 @@ defmodule KilnCMS.Scripts.RetryDownloadTest do
       build_scripts/precompiler.exs:142: Vix.LibvipsPrecompiled.fetch!/2
   make: *** [Makefile:58: priv/precompiled_libvips] Error 1
   could not compile dependency :vix, "mix compile" failed.
+  """
+
+  # exla's compile asks xla for the archive (CI's `ml` job on a cold cache,
+  # #2804). The message carries the status, not a "Gateway Time-out".
+  @xla_504 """
+  ==> exla
+
+  10:12:03.551 [info] Downloading a precompiled XLA archive for target x86_64-linux-gnu-cpu
+  ** (RuntimeError) failed to download the XLA archive from https://github.com/elixir-nx/xla/releases/download/v0.10.0/xla_extension-0.10.0-x86_64-linux-gnu-cpu.tar.gz, reason: got HTTP status 504
+      (xla 0.10.0) lib/xla.ex:213: XLA.download_precompiled!/1
+      (xla 0.10.0) lib/xla.ex:58: XLA.archive_path!/0
+      mix.exs:133: EXLA.MixProject.compile/1
+  could not compile dependency :exla, "mix compile" failed.
   """
 
   @compile_error """
@@ -109,6 +122,14 @@ defmodule KilnCMS.Scripts.RetryDownloadTest do
 
     test "is recognized in vix's MatchError on the libvips tarball", ctx do
       script!(ctx, 1, @vix_504, 1)
+      script!(ctx, :default, "", 0)
+
+      assert {_out, 0} = run(ctx)
+      assert attempts(ctx) == 2
+    end
+
+    test "is recognized in xla's message on the XLA archive", ctx do
+      script!(ctx, 1, @xla_504, 1)
       script!(ctx, :default, "", 0)
 
       assert {_out, 0} = run(ctx)

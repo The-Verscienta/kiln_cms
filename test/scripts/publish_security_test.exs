@@ -11,6 +11,8 @@ defmodule KilnCMS.Scripts.PublishSecurityTest do
   """
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureIO
+
   # The shape `GET /repos/:repo/security-advisories` returns, trimmed to what
   # the script reads (GitHub's description comes with CRLF line ends).
   @advisory %{
@@ -248,6 +250,95 @@ defmodule KilnCMS.Scripts.PublishSecurityTest do
                }
              ] =
                attrs["block_tree"]
+    end
+  end
+
+  # The required `docs` job dry-runs this script, so a GitHub outage must not
+  # turn it red; a real publish must still stop (#2803). GitHub is stubbed
+  # with a Req plug, and Req's retry is off so a 5xx fails at once.
+  describe "reading the advisories from GitHub" do
+    defp github(plug) do
+      fn -> PublishSecurity.fetch_advisories(nil, plug: plug, retry: false) end
+    end
+
+    defp answering(status, body \\ ~s({"message":"stub"})) do
+      github(fn conn -> Plug.Conn.send_resp(conn, status, body) end)
+    end
+
+    defp unreachable, do: github(&Req.Test.transport_error(&1, :econnrefused))
+
+    defp read(opts, fetch) do
+      with_io(fn -> PublishSecurity.read_advisories(opts, fetch) end)
+    end
+
+    test "a dry run renders SECURITY.md with a notice when GitHub cannot be reached" do
+      out = Path.join(System.tmp_dir!(), "kiln_security_#{System.unique_integer([:positive])}")
+      on_exit(fn -> File.rm_rf!(out) end)
+
+      log =
+        capture_io(fn ->
+          PublishSecurity.main(["--dry-run", "--out", out], fetch: unreachable())
+        end)
+
+      assert log =~ "::notice::GitHub's advisory API did not answer"
+      assert log =~ "connection refused"
+      assert log =~ "0 notice(s) to publish"
+
+      html = File.read!(Path.join(out, "security.html"))
+      assert html =~ "<h2>Reporting a vulnerability</h2>"
+      assert html =~ "No security notices have been published."
+    end
+
+    test "a dry run outlives a 5xx, a 403 and a 429, each with a notice" do
+      for status <- [500, 502, 503, 504, 403, 429] do
+        assert {{:ok, []}, log} = read([dry_run: true], answering(status))
+        assert log =~ "::notice::"
+        assert log =~ "→ #{status}"
+      end
+    end
+
+    test "a real publish still fails on the same answers" do
+      for fetch <- [unreachable(), answering(503), answering(403), answering(429)] do
+        assert {{:error, message}, log} = read([], fetch)
+        assert message =~ "could not read the advisories"
+        refute log =~ "::notice::"
+      end
+    end
+
+    test "a dry run still fails on an answer that is not an outage" do
+      assert {{:error, message}, _log} = read([dry_run: true], answering(404))
+      assert message =~ "404"
+
+      assert {{:error, message}, _log} =
+               read([dry_run: true], answering(200, ~s({"not":"a list"})))
+
+      assert message =~ "200"
+    end
+
+    test "a dry run with GitHub up reads its advisories" do
+      body = Jason.encode!([@advisory])
+
+      assert {{:ok, [%{"ghsa_id" => "GHSA-6983-jfq8-485w"}]}, log} =
+               read(
+                 [dry_run: true],
+                 github(fn conn ->
+                   conn
+                   |> Plug.Conn.put_resp_content_type("application/json")
+                   |> Plug.Conn.send_resp(200, body)
+                 end)
+               )
+
+      refute log =~ "::notice::"
+    end
+
+    test "a dry run whose SECURITY.md cannot be read still fails, outage or not" do
+      missing = Path.join(System.tmp_dir!(), "kiln_no_security_#{System.unique_integer()}.md")
+
+      assert_raise File.Error, ~r/no such file/, fn ->
+        capture_io(fn ->
+          PublishSecurity.main(["--dry-run"], fetch: unreachable(), policy_source: missing)
+        end)
+      end
     end
   end
 
