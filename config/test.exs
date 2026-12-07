@@ -512,6 +512,12 @@ config :kiln_cms, KilnCMS.Accounts.SignInUnlock, async: false
 # timing bounds leave room for it (budget 3 s + grace 1 s, under 6 s).
 config :kiln_cms, KilnCMS.Search, query_budget: 10_000, cut_grace: 1_000
 
+# A JSON field's schema check has a 1 s deadline in production. On a loaded
+# runner even a tiny check can miss it, and a write test then gets "took too
+# long" instead of the schema's own message (#3475, #3617). Tests of the
+# deadline itself pass `deadline_ms:` to `FieldSchema.validate/3`.
+config :kiln_cms, KilnCMS.CMS.FieldSchema, deadline_ms: 30_000
+
 # Crawler verification (#2254) is on, like production, but asks
 # `KilnCMS.Test.StubCrawlerResolver` instead of DNS: every address has no PTR
 # record unless a test plants one, so nothing reaches the network. Tests that
