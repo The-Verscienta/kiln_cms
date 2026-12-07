@@ -13,12 +13,14 @@ defmodule KilnCMS.Security.FailedSignInAlertTest do
   import KilnCMS.OrgFixtures
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.ThrottleStore
   alias KilnCMS.CMS
   alias KilnCMS.Notifications.Notification
   alias KilnCMS.Repo
   alias KilnCMS.Security
   alias KilnCMS.Security.Alerts
   alias KilnCMS.Security.Recorder
+  alias KilnCMS.Test.BudgetWindow
   alias KilnCMS.Test.SecurityAlerts
 
   @moduletag :capture_log
@@ -48,6 +50,8 @@ defmodule KilnCMS.Security.FailedSignInAlertTest do
   end
 
   defp window, do: KilnCMS.Test.BudgetWindow.fresh_window_ms()
+
+  defp unboxed(fun), do: Ecto.Adapters.SQL.Sandbox.unboxed_run(Repo, fun)
 
   defp enable!(ctx) do
     CMS.save_site_security_alerts!(%{disabled_kinds: []}, actor: ctx.admin, tenant: ctx.org.id)
@@ -159,14 +163,43 @@ defmodule KilnCMS.Security.FailedSignInAlertTest do
     assert Alerts.failed_sign_in_total(ctx.org.id, alert["window_index"]) == 40
   end
 
+  # Outside the sandbox, on the real pool. Inside it, all forty share the
+  # test's one connection, and on a loaded host its ownership proxy drops a
+  # waiter queued past `queue_target * 2` (a `DBConnection.ConnectionError`).
+  # The tally reads that as the store not answering and counts on this node's
+  # fallback, which reaches the threshold on its own: one run alerted from the
+  # fallback with 36 of the 40 there, and the shared total read 4. Here every
+  # charge has a connection of its own and the shards' row locks are really
+  # contended, which is the case the threshold has to survive.
   test "charges arriving together: exactly one is the threshold", ctx do
     enable!(ctx)
     threshold = Alerts.failed_sign_in_threshold()
+    org_id = ctx.org.id
+
+    # The burst's processes cannot see the sandbox, so they could not read
+    # the site's settings and would count as "unreadable". Reading them once
+    # here caches them, and the burst reads the cache. This charge lands in a
+    # window of its own, so the total below is the burst's alone.
+    Alerts.charge_failed_sign_in(org_id, window_ms: BudgetWindow.fresh_window_ms(1))
+
+    on_exit(fn ->
+      # Committed rows: delete them. 64 keys cover any shard count the tally uses.
+      hashes = Enum.map(ThrottleStore.sharded_keys(org_id, 64), &ThrottleStore.key_hash/1)
+
+      unboxed(fn ->
+        Repo.query!(
+          "DELETE FROM throttle_counters WHERE bucket = $1 AND key_hash = ANY($2::bytea[])",
+          [Alerts.failed_sign_in_bucket(), hashes]
+        )
+      end)
+    end)
 
     results =
       1..40
-      |> Enum.map(fn _ -> Task.async(fn -> Alerts.charge_failed_sign_in(ctx.org.id) end) end)
-      |> Task.await_many(10_000)
+      |> Enum.map(fn _ ->
+        Task.async(fn -> unboxed(fn -> Alerts.charge_failed_sign_in(org_id) end) end)
+      end)
+      |> Task.await_many(30_000)
 
     assert [{:threshold, idx, count}] = Enum.filter(results, &match?({:threshold, _, _}, &1))
     assert count >= threshold
