@@ -163,6 +163,27 @@ defmodule KilnCMS.Accounts.AccountThrottleTest do
       user!(address)
       on_exit(fn -> AccountThrottle.reset(address) end)
 
+      # A window no run straddles (see `ThrottleStoreTest`): the fifteen-minute
+      # one closes on the quarter hour, and a burst across it is two budgets.
+      window = :timer.hours(24 * 365 * 100)
+      config = Application.get_env(:kiln_cms, AccountThrottle)
+      Application.put_env(:kiln_cms, AccountThrottle, Keyword.put(config, :window, window))
+
+      # Spend the node-local fallback's copy of this budget first. The burst
+      # reaches the database through the test's one sandbox connection, and on
+      # a loaded host its ownership proxy drops a waiter queued past
+      # `queue_target * 2` with a `DBConnection.ConnectionError`. `ThrottleStore`
+      # reads that as the store not answering and charges the fallback, which
+      # admits its own budget: 6 allowed against 3, half of them never counted
+      # in the shared table. The fallback is `ThrottleStoreFallbackTest`'s
+      # subject; here only the shared statement may admit anyone.
+      ThrottleStore.Local.hit(
+        {"signin", ThrottleStore.key_hash(AccountThrottle.digest(address))},
+        window,
+        @budget,
+        @budget
+      )
+
       # A check followed by a separate increment would let every one of these
       # read "under budget" and proceed — the exact shape of a distributed
       # credential-stuffing burst. `consume/1` is one atomic operation.

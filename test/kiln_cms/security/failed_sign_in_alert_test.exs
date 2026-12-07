@@ -13,12 +13,14 @@ defmodule KilnCMS.Security.FailedSignInAlertTest do
   import KilnCMS.OrgFixtures
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.ThrottleStore
   alias KilnCMS.CMS
   alias KilnCMS.Notifications.Notification
   alias KilnCMS.Repo
   alias KilnCMS.Security
   alias KilnCMS.Security.Alerts
   alias KilnCMS.Security.Recorder
+  alias KilnCMS.Test.BudgetWindow
   alias KilnCMS.Test.SecurityAlerts
 
   @moduletag :capture_log
@@ -48,6 +50,8 @@ defmodule KilnCMS.Security.FailedSignInAlertTest do
   end
 
   defp window, do: KilnCMS.Test.BudgetWindow.fresh_window_ms()
+
+  defp unboxed(fun), do: Ecto.Adapters.SQL.Sandbox.unboxed_run(Repo, fun)
 
   defp enable!(ctx) do
     CMS.save_site_security_alerts!(%{disabled_kinds: []}, actor: ctx.admin, tenant: ctx.org.id)
@@ -134,39 +138,43 @@ defmodule KilnCMS.Security.FailedSignInAlertTest do
     assert scope == ctx.org.id
   end
 
-  # #2639: the tally is sharded, so attempts arriving together can each read a
-  # total at or past the threshold. One of them alerts on this node; the rest
-  # are counted and sampled like any other.
-  test "forty at once alert once, and only one of them is recorded unsampled", ctx do
-    enable!(ctx)
-
-    1..40
-    |> Enum.map(fn _ ->
-      Task.async(fn ->
-        Recorder.record_sampled(:sign_in_failed,
-          tenant: ctx.org.id,
-          request: %{ip: "198.51.100.9"}
-        )
-      end)
-    end)
-    |> Task.await_many(10_000)
-
-    assert [alert] = alerts()
-    assert alert["threshold_count"] >= Alerts.failed_sign_in_threshold()
-    # Five sampled for the one address, plus the attempt that alerted.
-    assert length(recorded(ctx.org.id)) == 6
-
-    assert Alerts.failed_sign_in_total(ctx.org.id, alert["window_index"]) == 40
-  end
-
+  # Outside the sandbox, on the real pool. Inside it, all forty share the
+  # test's one connection, and on a loaded host its ownership proxy drops a
+  # waiter queued past `queue_target * 2` (a `DBConnection.ConnectionError`).
+  # The tally reads that as the store not answering and counts on this node's
+  # fallback, which reaches the threshold on its own: one run alerted from the
+  # fallback with 36 of the 40 there, and the shared total read 4. Here every
+  # charge has a connection of its own and the shards' row locks are really
+  # contended, which is the case the threshold has to survive.
   test "charges arriving together: exactly one is the threshold", ctx do
     enable!(ctx)
     threshold = Alerts.failed_sign_in_threshold()
+    org_id = ctx.org.id
+
+    # The burst's processes cannot see the sandbox, so they could not read
+    # the site's settings and would count as "unreadable". Reading them once
+    # here caches them, and the burst reads the cache. This charge lands in a
+    # window of its own, so the total below is the burst's alone.
+    Alerts.charge_failed_sign_in(org_id, window_ms: BudgetWindow.fresh_window_ms(1))
+
+    on_exit(fn ->
+      # Committed rows: delete them. 64 keys cover any shard count the tally uses.
+      hashes = Enum.map(ThrottleStore.sharded_keys(org_id, 64), &ThrottleStore.key_hash/1)
+
+      unboxed(fn ->
+        Repo.query!(
+          "DELETE FROM throttle_counters WHERE bucket = $1 AND key_hash = ANY($2::bytea[])",
+          [Alerts.failed_sign_in_bucket(), hashes]
+        )
+      end)
+    end)
 
     results =
       1..40
-      |> Enum.map(fn _ -> Task.async(fn -> Alerts.charge_failed_sign_in(ctx.org.id) end) end)
-      |> Task.await_many(10_000)
+      |> Enum.map(fn _ ->
+        Task.async(fn -> unboxed(fn -> Alerts.charge_failed_sign_in(org_id) end) end)
+      end)
+      |> Task.await_many(30_000)
 
     assert [{:threshold, idx, count}] = Enum.filter(results, &match?({:threshold, _, _}, &1))
     assert count >= threshold
@@ -210,6 +218,158 @@ defmodule KilnCMS.Security.FailedSignInAlertTest do
              ctx.org.id,
              div(System.system_time(:millisecond), window())
            ) == nil
+  end
+end
+
+defmodule KilnCMS.Security.FailedSignInBurstTest do
+  @moduledoc """
+  Forty failed sign-ins on one site at the same moment (#2639), through
+  `Recorder.record_sampled/2`: one alert, one attempt recorded unsampled, and
+  all forty in the tally.
+
+  Outside the sandbox (`Ecto.Adapters.SQL.Sandbox.unboxed_run/2`), on real
+  connections whose writes commit, in a site of its own that is deleted again
+  on exit, as the race tests do. Inside the sandbox all forty share the test's
+  one connection, and on a loaded host its ownership proxy drops a waiter
+  queued past `queue_target * 2`: the tally then counts on this node's
+  fallback, the sampler admits from its own, and an event write is "not
+  recorded", so the counts this asserts measure the host. Here each attempt
+  has a connection of its own and the row locks are really contended.
+
+  Sync: alerts are turned on and the window length is set
+  (`Application.put_env`).
+  """
+  use ExUnit.Case, async: false
+
+  alias Ecto.Adapters.SQL.Sandbox
+  alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.ThrottleStore
+  alias KilnCMS.CMS
+  alias KilnCMS.Repo
+  alias KilnCMS.Security
+  alias KilnCMS.Security.Alerts
+  alias KilnCMS.Security.Recorder
+  alias KilnCMS.Test.BudgetWindow
+  alias KilnCMS.Test.SecurityAlerts
+
+  @moduletag :capture_log
+
+  @ip "198.51.100.9"
+
+  defp unboxed(fun), do: Sandbox.unboxed_run(Repo, fun)
+
+  setup do
+    SecurityAlerts.enable()
+    Application.put_env(:kiln_cms, :security_alert_window_ms, BudgetWindow.fresh_window_ms())
+    on_exit(fn -> Application.delete_env(:kiln_cms, :security_alert_window_ms) end)
+
+    {org, admin} =
+      unboxed(fn ->
+        org =
+          Ash.Seed.seed!(Accounts.Organization, %{
+            name: "burst",
+            slug: "fsi-burst-#{System.unique_integer([:positive])}",
+            status: :active
+          })
+
+        admin =
+          Ash.Seed.seed!(Accounts.User, %{
+            email: "fsi-burst-#{System.unique_integer([:positive])}@example.com",
+            hashed_password: Bcrypt.hash_pwd_salt("password123456"),
+            confirmed_at: DateTime.utc_now(),
+            role: :viewer
+          })
+
+        Ash.Seed.seed!(Accounts.OrgMembership, %{
+          organization_id: org.id,
+          user_id: admin.id,
+          role: :admin
+        })
+
+        {org, admin}
+      end)
+
+    on_exit(fn -> unboxed(fn -> delete_site(org.id, admin.id) end) end)
+
+    unboxed(fn ->
+      CMS.save_site_security_alerts!(%{disabled_kinds: []}, actor: admin, tenant: org.id)
+    end)
+
+    %{org: org}
+  end
+
+  test "forty at once alert once, and only one of them is recorded unsampled", %{org: org} do
+    # The tally is sharded, so attempts arriving together can each read a
+    # total at or past the threshold. One of them alerts on this node; the
+    # rest are counted and sampled like any other.
+    1..40
+    |> Enum.map(fn _ ->
+      Task.async(fn ->
+        unboxed(fn ->
+          Recorder.record_sampled(:sign_in_failed, tenant: org.id, request: %{ip: @ip})
+        end)
+      end)
+    end)
+    |> Task.await_many(30_000)
+
+    {alerts, recorded} =
+      unboxed(fn ->
+        alerts =
+          Enum.filter(
+            SecurityAlerts.dispatches(),
+            &(&1["kind"] == "failed_sign_ins" and &1["scope"] == org.id)
+          )
+
+        # authorize?: false — reading the log back in a test.
+        recorded =
+          Security.list_events!(tenant: org.id, authorize?: false)
+          |> Enum.filter(&(&1.type == :sign_in_failed))
+
+        {alerts, recorded}
+      end)
+
+    assert [alert] = alerts
+    assert alert["threshold_count"] >= Alerts.failed_sign_in_threshold()
+    # Five sampled for the one address, plus the attempt that alerted.
+    assert length(recorded) == 6
+
+    assert unboxed(fn -> Alerts.failed_sign_in_total(org.id, alert["window_index"]) end) == 40
+  end
+
+  defp delete_site(org_id, user_id) do
+    {:ok, org_uuid} = Ecto.UUID.dump(org_id)
+    {:ok, user_uuid} = Ecto.UUID.dump(user_id)
+
+    # The tally's shards (64 covers any shard count) and the sampler's key.
+    keys = ["#{org_id}:#{@ip}" | ThrottleStore.sharded_keys(org_id, 64)]
+
+    Repo.query!("DELETE FROM throttle_counters WHERE key_hash = ANY($1::bytea[])", [
+      Enum.map(keys, &ThrottleStore.key_hash/1)
+    ])
+
+    %{rows: tables} =
+      Repo.query!("""
+      SELECT table_name FROM information_schema.columns
+      WHERE column_name = 'org_id' AND table_schema = 'public'
+      """)
+
+    sweep(Enum.map(tables, &hd/1), org_uuid, 10)
+    Repo.query!("DELETE FROM org_memberships WHERE organization_id = $1", [org_uuid])
+    Repo.query!("DELETE FROM organizations WHERE id = $1", [org_uuid])
+    Repo.query("DELETE FROM users WHERE id = $1", [user_uuid])
+  end
+
+  # Tables reference each other, so a delete can fail until another has gone.
+  defp sweep([], _uuid, _passes), do: :ok
+  defp sweep(_tables, _uuid, 0), do: :ok
+
+  defp sweep(tables, uuid, passes) do
+    left =
+      Enum.reject(tables, fn table ->
+        match?({:ok, _}, Repo.query(~s(DELETE FROM "#{table}" WHERE org_id = $1), [uuid]))
+      end)
+
+    sweep(left, uuid, passes - 1)
   end
 end
 
