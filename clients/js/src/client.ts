@@ -1299,6 +1299,11 @@ export class KilnClient {
    * partial `data` on it). Sends the API key when one is configured but does
    * not require one — the published-content queries are anonymous.
    *
+   * A 2xx body that is not a GraphQL response — not a JSON object, or one with
+   * neither a `data` object (or `null`) nor a non-empty `errors` list (`{}`,
+   * `[]`, `{"data": 1}`, `{"errors": []}`) — throws `KilnUnexpectedBodyError`.
+   * `{"data": null}` with no errors resolves `{}`.
+   *
    *     const { postBySlug } = await kiln.graphql<{ postBySlug: { title: string } }>(
    *       `query ($slug: String!, $locale: String!) { postBySlug(slug: $slug, locale: $locale) { title } }`,
    *       { slug: "hello-world", locale: "en" },
@@ -1323,6 +1328,7 @@ export class KilnClient {
         accept: "application/json",
         contentType: "application/json",
         body: payload,
+        shape: isGraphQLResponse,
       })) as GraphQLResponse<TData>;
     } catch (error) {
       // Absinthe refuses an unparseable document with a 400 whose body is
@@ -1573,6 +1579,15 @@ function isResolveResult(body: unknown): boolean {
 // `/api/search` answers `results` even for an empty query.
 function isHybridSearchResult(body: unknown): boolean {
   return isObject(body) && isObject(body.results);
+}
+
+// A GraphQL response: a top-level `errors` list with at least one error
+// object, or a `data` that is an object or `null` (`{"data": null}` resolves
+// `{}`). `{"errors": []}` with no `data` is neither.
+function isGraphQLResponse(body: unknown): boolean {
+  if (!isObject(body)) return false;
+  if (graphqlErrors(body).length > 0) return true;
+  return "data" in body && (body.data === null || isObject(body.data));
 }
 
 // Present, not exactly these: a later server may add a key.

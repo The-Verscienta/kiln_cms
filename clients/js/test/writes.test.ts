@@ -458,6 +458,31 @@ describe("graphql", () => {
     expect(error.retryAfter).toBe(5);
   });
 
+  it('resolves {"data": null} with no errors to {}', async () => {
+    const stub = stubFetch({ body: { data: null } });
+    expect(await client(stub).graphql("{ a }")).toEqual({});
+  });
+
+  it("a top-level errors list without data is still a KilnGraphQLError, not a wrong shape", async () => {
+    const stub = stubFetch({ body: { errors: [{ message: "boom" }] } });
+    const error = (await caught(client(stub).graphql("{ a }"))) as KilnGraphQLError;
+    expect(error).toBeInstanceOf(KilnGraphQLError);
+    expect(error.status).toBe(200);
+    expect(error.data).toBeNull();
+  });
+
+  it("an errors list beside a data of the wrong shape is still a KilnGraphQLError", async () => {
+    const stub = stubFetch({ body: { data: [], errors: [{ message: "boom" }] } });
+    const error = (await caught(client(stub).graphql("{ a }"))) as KilnGraphQLError;
+    expect(error).toBeInstanceOf(KilnGraphQLError);
+    expect(error.data).toEqual([]);
+  });
+
+  it("an errors list of no error objects beside valid data reads the data", async () => {
+    const stub = stubFetch({ body: { data: { a: 1 }, errors: [null] } });
+    expect(await client(stub).graphql("{ a }")).toEqual({ a: 1 });
+  });
+
   it("mutation payload errors are data, not a throw", async () => {
     // Ash reports a refused mutation inside the payload; the helper must not
     // invent a failure the caller did not ask it to detect.

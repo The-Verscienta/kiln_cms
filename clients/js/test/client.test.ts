@@ -795,6 +795,19 @@ describe("transport", () => {
     ["schemaComponents", (kiln) => kiln.schemaComponents(), notAnObject],
     ["artifact", (kiln) => kiln.artifact("post", "hello"), notAnObject],
     ["preview", (kiln) => kiln.preview("tok"), notAnObject],
+    [
+      "graphql",
+      (kiln) => kiln.graphql("{ listPosts { id } }"),
+      [
+        "null",
+        "{}",
+        "[]",
+        '{"errors": []}',
+        '{"data": 1}',
+        '{"data": []}',
+        '{"errors": [null]}',
+      ],
+    ],
   ];
 
   for (const [name, call, bodies] of wrongShapeReads) {
