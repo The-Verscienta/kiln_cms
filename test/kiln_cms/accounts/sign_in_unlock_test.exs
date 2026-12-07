@@ -45,8 +45,13 @@ defmodule KilnCMS.Accounts.SignInUnlockTest do
     # Most tests pause an account and then ask for its unlock mail, and the
     # pause holds only in the window it was spent in: a quarter hour between
     # `pause!/1` and the request leaves nothing paused, so nothing is mailed
-    # (#2937). The mail budget's hourly window is pinned for the same reason.
-    pin_windows!([:account, :mail])
+    # (#2937). The mail budget's hourly window is pinned for the same reason,
+    # and so is the second-factor budget's: a test that spends it and then
+    # expects a code refused is admitted in the next window (#3322).
+    #
+    # The before/after counts of "clears the sign-in counter and nothing else"
+    # need no pin: `ThrottleStore.spent/2` sums every window of a key.
+    pin_windows!([:account, :mail, :second_factor])
   end
 
   defp email, do: "unlock-#{System.unique_integer([:positive])}@example.com"

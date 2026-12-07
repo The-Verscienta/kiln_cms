@@ -47,6 +47,30 @@ defmodule KilnCMS.Challenge.GateTest do
 
   defp ip_window, do: Challenge.threshold(:ip_window)
 
+  # The gate's `[:kiln_cms, :challenge, :decision]` events, sent to this test.
+  # The handler runs in the process that decides, which is this one.
+  defp attach_decisions do
+    id = "gate-test-#{System.unique_integer([:positive])}"
+    test = self()
+
+    :telemetry.attach(
+      id,
+      [:kiln_cms, :challenge, :decision],
+      fn _event, _measurements, metadata, _config -> send(test, {:gate_decision, metadata}) end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(id) end)
+  end
+
+  defp decisions do
+    receive do
+      {:gate_decision, metadata} -> [metadata | decisions()]
+    after
+      0 -> []
+    end
+  end
+
   setup do
     pin_windows!([:account, :ip, :registration])
   end
@@ -263,8 +287,22 @@ defmodule KilnCMS.Challenge.GateTest do
       assert Gate.sign_in(context(client_ip()), address, "host:localhost") == :ok
     end
 
+    # Answered `:ok` once, with every window pinned, and passed every rerun
+    # (#3322). The message names the path a recurrence took: the gate's
+    # decision is `:not_required` when the account axis read as unspent,
+    # `:passed` when the host was accepted, `:fail_open` when the provider
+    # read as down.
     test "a host the deployment does not serve is refused", %{address: address} do
-      assert Gate.sign_in(context(client_ip()), address, "wrong-host") == {:refuse, :failed}
+      attach_decisions()
+      verdict = Gate.sign_in(context(client_ip()), address, "wrong-host")
+
+      assert verdict == {:refuse, :failed}, """
+      expected {:refuse, :failed}, got #{inspect(verdict)}
+      gate decisions: #{inspect(decisions())}
+      outage?: #{Challenge.outage?()}
+      evil.example.net allowed?: #{Challenge.hostname_allowed?("evil.example.net")}
+      free attempts counted: #{ThrottleStore.spent("challenge:free_signin", AccountThrottle.digest(address))}
+      """
     end
 
     test "the operator can list hostnames of their own", %{address: address} do
