@@ -4223,8 +4223,12 @@ there ([ADR 0064](decisions/0064-retention-on-a-backup-destination-deletes-only-
 For the same reason a new destination may not be, contain or sit inside
 `BACKUP_RCLONE_REMOTE` or another destination. That check compares rclone
 remote names and paths, and S3 endpoints, buckets and prefixes, so an rclone
-`alias` remote, or two names for the same bucket, can't be caught: don't
-point two destinations at one place.
+`alias` remote, or one bucket reached through two host names, can't be
+caught: don't point two destinations at one place. An S3 endpoint that is a
+bucket's own address on a known store, such as
+`https://kiln.s3.amazonaws.com`, is refused for a new destination, and one
+stored before that refusal (#3141) is compared as each place it may write
+([Retention on an S3 bucket](#retention-on-an-s3-bucket)).
 
 Every add, change, delete and Test is in the
 [instance security log](security-events.md#the-instance-log)
@@ -4321,7 +4325,7 @@ they stopped ([Resumable uploads](#resumable-uploads)).
    | Field | What it takes |
    |---|---|
    | **Name** | Required, unique, at most 80 characters, for example `Offsite S3`. |
-   | **Endpoint** | The store's URL, scheme and host only (a port is allowed, a path is not): `https://s3.us-east-1.amazonaws.com`. Must be `https://` unless `BACKUP_S3_PRIVATE_HOSTS` lists the host. |
+   | **Endpoint** | The store's service URL, scheme and host only (a port is allowed, a path is not): `https://s3.us-east-1.amazonaws.com`. Not a bucket's own address such as `https://kiln-backups.s3.us-east-1.amazonaws.com`: the bucket goes in **Bucket** ([Settings for each provider](#settings-for-each-provider)). Must be `https://` unless `BACKUP_S3_PRIVATE_HOSTS` lists the host. |
    | **Region** | The bucket's region, lowercase letters, digits and `-`: `us-east-1`, `auto` for R2. |
    | **Bucket** | The bucket's name, 3 to 63 lowercase letters, digits, dots and hyphens. |
    | **Prefix** | Optional. A folder in the bucket to keep the backups under, for example `kiln/site`. Slashes at either end are dropped; no `.` or `..` segment. |
@@ -4408,6 +4412,15 @@ bucket only (below).
 <a id="settings-for-each-provider"></a>
 
 #### Settings for each provider
+
+The endpoint is the store's service endpoint, never a bucket's own address
+with the bucket's name in front of the host. On the stores Kiln knows to
+address a bucket that way (AWS S3 in all its endpoint forms, including the
+China regions, Cloudflare R2, Backblaze B2, Wasabi, Scaleway, OVHcloud,
+Akamai (Linode) Object Storage, DigitalOcean Spaces and Google Cloud
+Storage), such an endpoint is refused on save with the service endpoint to
+use instead. An endpoint on any other host, such as a MinIO or Garage you
+run, is never refused, whatever its name.
 
 | Provider | Endpoint | Region | Path style |
 |---|---|---|---|
@@ -4592,6 +4605,19 @@ limits:
   "another S3 destination uses a bucket of the same name; the app can't
   tell whether it is the same store". Give the two separate prefixes, or
   untick retention on both and use a lifecycle rule.
+- **An endpoint that names a bucket is read as every place it may write.**
+  A destination saved before such endpoints were refused (#3141), with
+  the endpoint `https://kiln.s3.amazonaws.com`, the **Bucket** `site` and
+  the **Prefix** `a`, writes into the bucket `kiln` under `site/a/` with
+  **Path style** ticked, and into the bucket `site.kiln` under `a/` with
+  it unticked. The overlap check takes both, and the destination overlaps
+  another one if either does: retention on both is skipped with "it
+  overlaps another backup destination" (on the same service host and
+  port), or the "bucket of the same name" line above (on another host of
+  the store). Disabling either destination, or unticking its retention,
+  doesn't clear it, since the files are still there. Delete one of the two;
+  to keep the one with a bucket in its endpoint, move it
+  ([Move a destination off an endpoint that names its bucket](#move-a-destination-off-an-endpoint-that-names-its-bucket)).
 - **A versioned bucket keeps what retention deletes.** A delete there adds a
   delete marker and keeps the old version, which still costs storage. Add a
   lifecycle rule that expires noncurrent versions, or use a bucket without
@@ -4618,7 +4644,8 @@ When saving:
 | "the region must be lowercase letters, digits and hyphens, e.g. us-east-1 or auto" | As it says. |
 | "the prefix must be folder names of letters, digits, dots, hyphens and underscores, separated by /" | No spaces or other characters, no `.` or `..` folder. |
 | "the access key id must not contain spaces" | Usually a paste with a space in it. |
-| "this is, contains or is inside another destination; choose a place of its own" | Another S3 destination has this bucket on this endpoint with a prefix inside or around this one. |
+| "the endpoint names a bucket (kiln-backups): use the service endpoint (https://s3.us-east-1.amazonaws.com) and put the bucket in the bucket field" | The endpoint is a bucket's own address on a known store. Enter the endpoint it names, and the bucket in **Bucket** ([Settings for each provider](#settings-for-each-provider)). |
+| "this is, contains or is inside another destination; choose a place of its own" | Another S3 destination has this bucket on this endpoint with a prefix inside or around this one, or writes there through an endpoint that names the bucket ([Retention on an S3 bucket](#retention-on-an-s3-bucket)). |
 
 On a Test or a backup (on a Test, after the step: "checking the bucket: …"):
 
@@ -4626,7 +4653,7 @@ On a Test or a backup (on a Test, after the step: "checking the bucket: …"):
 |---|---|
 | "the store refused access (AccessDenied); check the key's permissions", "the store refused to read the file (AccessDenied); …" | The key lacks a permission ([above](#give-the-key-only-what-it-needs)), often `s3:ListBucket`, or the bucket's own policy refuses it. |
 | "the store doesn't know the access key id (InvalidAccessKeyId)", "the store refused the secret access key (SignatureDoesNotMatch)" | Re-enter both keys on **Edit**. |
-| "the bucket does not exist (NoSuchBucket)", "the bucket does not exist" | Check **Bucket** and the endpoint (an R2 bucket is under its account's endpoint). |
+| "the bucket does not exist (NoSuchBucket)", "the bucket does not exist" | Check **Bucket** and the endpoint (an R2 bucket is under its account's endpoint). On a destination saved before #3141 whose endpoint names a bucket (`https://kiln.s3.amazonaws.com`), the bucket Kiln checks is not the one in **Bucket**: move it to the service endpoint ([below](#move-a-destination-off-an-endpoint-that-names-its-bucket)). |
 | "the bucket is in the region eu-west-1; set the region (and endpoint) to match", "the bucket is in another region or behind another endpoint; …", "the store refused the request's region (AuthorizationHeaderMalformed); check the region" | The region, or the endpoint, is not the bucket's. |
 | "this server's clock is more than 5 minutes off the store's (RequestTimeTooSkewed); fix the clock (NTP)" | Fix the server's clock; no retry helps. |
 | "the endpoint answered with a redirect (HTTP 302); check the endpoint" | The endpoint is not the store's S3 API (a web console's address, say). Kiln never follows a redirect. |
@@ -4636,6 +4663,64 @@ On a Test or a backup (on a Test, after the step: "checking the bucket: …"):
 | "kiln-media-20261117-031700.part01.tar.gz is larger than the 5 TiB an S3 object can hold" | S3 holds no larger object, so this file can't go to an S3 destination; nothing was sent. |
 | "the file read back doesn't match its sha256; it was not kept" | A read from the store didn't match the object's `x-amz-meta-kiln-sha256`. |
 | "… timed out after 30 s" (a Test) | The store didn't answer in time, or its retries ran past the Test's 30 seconds. |
+
+<a id="move-a-destination-off-an-endpoint-that-names-its-bucket"></a>
+
+#### Move a destination off an endpoint that names its bucket
+
+A destination saved before #3141 may have a bucket's own address as its
+endpoint, for example `https://kiln.s3.amazonaws.com`. It keeps working,
+but its row may read **Not pruned:** "it overlaps another destination"
+([Retention on an S3 bucket](#retention-on-an-s3-bucket)), and a new
+destination with such an endpoint is refused. To give it the store's
+service endpoint, as a platform admin:
+
+1. Open **Backups** (`/editor/backups`), choose the **Destinations** tab and
+   click **Edit** on the destination. Write down its **Name**,
+   **Endpoint**, **Region**, **Bucket**, **Prefix**, whether **Path
+   style** is ticked, and whether **Delete its old backups (retention)**
+   is. You'll need its access key and secret too: they are never shown
+   again, so have them from your store. Click **Cancel**. The location
+   fields can't be edited, which is why this takes a delete.
+2. Work out where it writes now. Split the endpoint's host into the bucket
+   in front and the service host behind it: `kiln` and `s3.amazonaws.com`.
+   With the **Bucket** `site` and the **Prefix** `a`:
+
+   | Path style | Where its backups are | The new destination's Endpoint, Bucket, Prefix |
+   |---|---|---|
+   | ticked | the bucket `kiln`, under `site/a/` | `https://s3.amazonaws.com`, `kiln`, `site/a` |
+   | unticked | the bucket `site.kiln`, under `a/` | `https://s3.amazonaws.com`, `site.kiln`, `a` |
+
+   For AWS you can use the bucket region's endpoint instead
+   (`https://s3.eu-west-1.amazonaws.com`, [Settings for each provider](#settings-for-each-provider)).
+   To start afresh somewhere else, choose any other bucket or prefix.
+3. Click **Delete** on the row. The browser asks "Delete the destination
+   Offsite S3? Backups stop being sent to it; the files already there stay,
+   and are no longer pruned." Confirm, and the page says "Destination
+   deleted." Delete it, don't only disable it: a disabled destination's
+   files are still there, so a new one at the same place would still be refused.
+4. Click **Add a destination**, pick **S3-compatible storage**, and enter
+   the settings from step 2, the same region and **Path style**, the
+   keys, and the name it had if you like (a deleted destination's name is
+   free again). Click **Save destination**. The page says "Destination
+   added." and the row reads, for the first line of the table,
+   `s3://kiln/site/a (s3.amazonaws.com)`.
+5. Click **Test** on the row and wait for "Offsite S3: the test passed (on
+   kiln@node1).". The next backup is sent there.
+
+**The backups the old destination sent stay in the bucket, and nothing
+prunes them.** Retention deletes only what a destination itself sent
+([Retention on a destination](#retention-on-a-destination)), and the new
+destination is another one, even at the same place. Delete them by hand,
+or with a lifecycle rule on their prefix, once newer backups have reached
+the new destination.
+
+What can go wrong:
+
+| Message | Meaning |
+|---|---|
+| "this is, contains or is inside another destination; choose a place of its own" | The old destination is still there, perhaps disabled, or another destination writes at the same place. Delete it first. |
+| "the endpoint names a bucket (kiln): use the service endpoint (https://s3.amazonaws.com) and put the bucket in the bucket field" | The endpoint still has the bucket in front of the host. Enter the service endpoint it names. |
 
 ### Back up to an SFTP server
 
