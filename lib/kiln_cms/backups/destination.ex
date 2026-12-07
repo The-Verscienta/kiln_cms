@@ -439,16 +439,20 @@ defmodule KilnCMS.Backups.Destination do
   compared by whole path segments. Two destinations that overlap would see
   each other's files, and retention on one could delete what the other was
   sent (critic change 2), so a new destination must overlap none. An
-  `:unknown` location overlaps nothing that can be told.
+  `:unknown` location overlaps nothing that can be told. An S3 location
+  whose endpoint host is itself a bucket's name on a known store is read
+  as each place it may write, and overlaps if any of them does (#3141).
   """
   @spec overlap?(location(), location()) :: boolean()
   def overlap?({:rclone, name, a}, {:rclone, name, b}), do: nested?(a, b)
   def overlap?({:local, a}, {:local, b}), do: nested?(a, b)
 
-  # The same store (host and port) and bucket, one prefix inside the other.
-  # An S3 location is never compared with an rclone remote, which may name
-  # the same bucket under any name: retention treats that pair as unknown.
-  def overlap?({:s3, host, port, bucket, a}, {:s3, host, port, bucket, b}), do: nested?(a, b)
+  # The same store (host and port) and bucket, one prefix inside the other,
+  # in any reading of either (`s3_readings/1`, #3141). An S3 location is
+  # never compared with an rclone remote, which may name the same bucket
+  # under any name: retention treats that pair as unknown.
+  def overlap?({:s3, _, _, _, _} = a, {:s3, _, _, _, _} = b),
+    do: any_reading?(a, b, &same_s3_place?/2)
 
   # The same server, port and login, one path inside the other (#2222).
   def overlap?({:sftp, host, port, user, a}, {:sftp, host, port, user, b}), do: nested?(a, b)
@@ -457,7 +461,8 @@ defmodule KilnCMS.Backups.Destination do
   @doc """
   Whether two locations may be the same place though `overlap?/2` can't
   show it (#3088): two S3 locations naming a bucket of the same name, one
-  prefix inside the other, whatever their endpoint host or port; two SFTP
+  prefix inside the other, whatever their endpoint host or port, in any
+  reading `overlap?/2` makes of them (#3141); two SFTP
   locations one path inside the other, whatever their host, port or user
   (#2222). One bucket
   answers to many hosts (AWS's global and regional endpoints, an R2
@@ -471,8 +476,8 @@ defmodule KilnCMS.Backups.Destination do
   carries.
   """
   @spec possible_overlap?(location(), location()) :: boolean()
-  def possible_overlap?({:s3, _host_a, _port_a, bucket, a}, {:s3, _host_b, _port_b, bucket, b}),
-    do: nested?(a, b)
+  def possible_overlap?({:s3, _, _, _, _} = a, {:s3, _, _, _, _} = b),
+    do: any_reading?(a, b, &same_s3_bucket?/2)
 
   # One SFTP server answers to many names and logins (a NAS by name and by
   # IP, two users on one disk), so two SFTP paths one inside the other may
@@ -486,6 +491,43 @@ defmodule KilnCMS.Backups.Destination do
   def possible_overlap?(a, b), do: overlap?(a, b)
 
   defp nested?(a, b), do: List.starts_with?(a, b) or List.starts_with?(b, a)
+
+  defp same_s3_place?({:s3, host, port, bucket, a}, {:s3, host, port, bucket, b}),
+    do: nested?(a, b)
+
+  defp same_s3_place?(_a, _b), do: false
+
+  defp same_s3_bucket?({:s3, _host_a, _port_a, bucket, a}, {:s3, _host_b, _port_b, bucket, b}),
+    do: nested?(a, b)
+
+  defp same_s3_bucket?(_a, _b), do: false
+
+  defp any_reading?(a, b, same?) do
+    readings = s3_readings(b)
+    Enum.any?(s3_readings(a), fn a -> Enum.any?(readings, &same?.(a, &1)) end)
+  end
+
+  # Where an S3 location may write (#3141). An endpoint whose host is a
+  # bucket's own name on a known store (`S3.Endpoint.bucket_in_host/1`)
+  # writes into that bucket, under a key starting with the bucket setting,
+  # when path-style; and into `<bucket setting>.<that bucket>` on the
+  # service host when virtual-hosted. Both are read, with the location as
+  # stored, whatever `path_style` says: a location doesn't carry it, and
+  # reading both can only find more overlaps. Created before #3141; a new
+  # destination with such an endpoint is refused.
+  defp s3_readings({:s3, host, port, bucket, prefix} = location) do
+    case S3.Endpoint.bucket_in_host(host) do
+      {:ok, host_bucket, service} when bucket != "" ->
+        [
+          location,
+          {:s3, service, port, host_bucket, [bucket | prefix]},
+          {:s3, service, port, bucket <> "." <> host_bucket, prefix}
+        ]
+
+      _none ->
+        [location]
+    end
+  end
 
   @doc """
   The key a send to `entry` is recorded against (the `"sent"` map of a

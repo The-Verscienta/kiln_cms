@@ -17,12 +17,15 @@ defmodule KilnCMS.Backups.DestinationConfig.Validations.AdapterSettings do
     7. at most `DestinationConfig.max_enabled/0` destinations are enabled
        (decision E8), counted again under a lock inside the transaction
        (`Changes.EnabledCap`, #2952);
-    8. on create, it neither is, contains nor sits inside the env remote or
+    8. on create, an S3 destination's endpoint is a store's service
+       endpoint, not a bucket's own name on it
+       (`KilnCMS.Backups.Destination.S3.Endpoint.bucket_in_host/1`, #3141);
+    9. on create, it neither is, contains nor sits inside the env remote or
        another destination (`Destination.overlap?/2`);
-    9. the adapter's own `validate/1` accepts it, run through
+   10. the adapter's own `validate/1` accepts it, run through
        `Destination.call/4` (bounded, isolated, its error scrubbed of the
        secrets);
-   10. for an S3 destination (#2221), its endpoint resolves only to
+   11. for an S3 destination (#2221), its endpoint resolves only to
        addresses it may reach (`KilnCMS.Backups.Destination.S3.Endpoint.pin/2`),
        and for an SFTP destination (#2222) its host does
        (`KilnCMS.Backups.Destination.Sftp.Target.pin/2`): `validate/1` stays
@@ -92,6 +95,7 @@ defmodule KilnCMS.Backups.DestinationConfig.Validations.AdapterSettings do
          {:ok, config} <- with_secrets(changeset, config),
          :ok <- required(config, fields),
          :ok <- cap(changeset),
+         :ok <- no_bucket_in_host(changeset, config),
          :ok <- no_overlap(changeset, config),
          :ok <- adapter_valid(config) do
       reachable(config)
@@ -268,6 +272,29 @@ defmodule KilnCMS.Backups.DestinationConfig.Validations.AdapterSettings do
   # Counted again inside the transaction, under a lock (`Changes.EnabledCap`):
   # this early count spares an over-the-cap save the adapter's `validate/1`.
   defp cap(changeset), do: EnabledCap.check(changeset)
+
+  # Create only (#3141): a destination stored before is still read, written
+  # and edited (its location can't change), and `Destination.overlap?/2`
+  # reads its endpoint both ways. Not in `S3.Endpoint.parse/2` or the
+  # adapter's `validate/1`, which every call and update run.
+  defp no_bucket_in_host(%{action_type: :create}, %Config{kind: "s3"} = config) do
+    with {:s3, host, _port, _bucket, _prefix} <- Destination.location(config),
+         {:ok, bucket, service} <- S3.Endpoint.bucket_in_host(host) do
+      error(
+        :settings,
+        dgettext_noop(
+          "errors",
+          "the endpoint names a bucket (%{bucket}): use the service endpoint (https://%{service}) and put the bucket in the bucket field"
+        ),
+        bucket: bucket,
+        service: service
+      )
+    else
+      _none -> :ok
+    end
+  end
+
+  defp no_bucket_in_host(_changeset, _config), do: :ok
 
   defp no_overlap(%{action_type: :create}, config) do
     case Destination.location(config) do

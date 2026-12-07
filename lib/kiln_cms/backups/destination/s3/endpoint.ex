@@ -257,4 +257,73 @@ defmodule KilnCMS.Backups.Destination.S3.Endpoint do
   """
   @spec prefix(String.t() | nil) :: {:ok, [String.t()]} | {:error, String.t()}
   def prefix(prefix), do: RemotePath.segments(prefix, "the prefix")
+
+  ## A bucket in the endpoint's host (#3141)
+
+  # A region as AWS names one: us-east-1, eu-west-2, us-gov-west-1, cn-north-1.
+  @aws_region "[a-z]{2}(?:-[a-z]+)+-[0-9]+"
+
+  # The service hosts of the stores known to address a bucket as a name in
+  # front of them (virtual-hosted style), each matched as a whole host. A
+  # host in front of none of them names no bucket that can be told: a MinIO
+  # or a NAS may be called anything, `s3` label or not.
+  @service_hosts [
+    # AWS: s3, s3.<region>, s3.dualstack.<region>, s3-fips.<region>,
+    # s3-fips.dualstack.<region>, the legacy s3-<region> and s3-external-1,
+    # and s3-accelerate (dualstack or not), in China under amazonaws.com.cn.
+    ~r/\As3(?:-fips)?(?:\.dualstack)?\.#{@aws_region}\.amazonaws\.com(?:\.cn)?\z/,
+    ~r/\As3-(?:#{@aws_region}|external-1)\.amazonaws\.com(?:\.cn)?\z/,
+    ~r/\As3(?:-accelerate(?:\.dualstack)?)?\.amazonaws\.com(?:\.cn)?\z/,
+    # Backblaze B2: s3.<region>.backblazeb2.com.
+    ~r/\As3\.[a-z0-9-]+\.backblazeb2\.com\z/,
+    # Wasabi: s3.wasabisys.com and s3.<region>.wasabisys.com.
+    ~r/\As3(?:\.[a-z0-9-]+)?\.wasabisys\.com\z/,
+    # Scaleway: s3.<region>.scw.cloud.
+    ~r/\As3\.[a-z0-9-]+\.scw\.cloud\z/,
+    # OVHcloud: s3.<region>.io.cloud.ovh.net and s3.<region>.perf.cloud.ovh.net.
+    ~r/\As3\.[a-z0-9-]+\.(?:io|perf)\.cloud\.ovh\.net\z/,
+    # Akamai (Linode): <cluster>.linodeobjects.com, e.g. us-ord-1.
+    ~r/\A[a-z]{2}-[a-z]+-[0-9]+\.linodeobjects\.com\z/,
+    # DigitalOcean Spaces: <region>.digitaloceanspaces.com, e.g. nyc3 (and
+    # not the cdn host, which serves no S3 API).
+    ~r/\A[a-z]+[0-9]+\.digitaloceanspaces\.com\z/,
+    # Google Cloud Storage's XML API.
+    ~r/\Astorage\.googleapis\.com\z/,
+    # Cloudflare R2: <account id>.r2.cloudflarestorage.com, and in front of
+    # a jurisdiction (eu, fedramp) under it.
+    ~r/\A[0-9a-f]{32}(?:\.(?:eu|fedramp))?\.r2\.cloudflarestorage\.com\z/
+  ]
+
+  @doc """
+  Whether `host` (an endpoint's, lowercased) is a bucket's own name on a
+  known store: `{:ok, bucket, service_host}` when it is `<bucket>.<service
+  host>` for one of the service hosts above, `:none` otherwise. The bucket
+  is everything in front of the shortest service host that matches, dots
+  and all, as the store reads it. A host of no known store is never one
+  (`:none`), whatever its labels: a MinIO may be called `s3.nas.home.arpa`.
+
+  An endpoint that is such a host addresses its bucket through the host,
+  not the bucket setting: path-style, it writes into `<bucket>` under a
+  key starting with the bucket setting; virtual-hosted, into
+  `<bucket setting>.<bucket>`. A new destination with one is refused
+  (`KilnCMS.Backups.DestinationConfig.Validations.AdapterSettings`), and
+  `KilnCMS.Backups.Destination.overlap?/2` reads a stored one both ways.
+  """
+  @spec bucket_in_host(String.t()) :: {:ok, String.t(), String.t()} | :none
+  def bucket_in_host(host) when is_binary(host) do
+    labels = String.split(host, ".")
+
+    # The bucket is never empty, so it has at least one label: try the
+    # shortest service host first, the longest bucket.
+    (length(labels) - 1)..1//-1
+    |> Enum.find_value(:none, fn at ->
+      {bucket, service} = Enum.split(labels, at)
+      service = Enum.join(service, ".")
+
+      if "" not in bucket and Enum.any?(@service_hosts, &Regex.match?(&1, service)),
+        do: {:ok, Enum.join(bucket, "."), service}
+    end)
+  end
+
+  def bucket_in_host(_host), do: :none
 end
