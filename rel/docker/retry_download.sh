@@ -2,8 +2,10 @@
 # Run a build command, and run it again when it failed on a release-asset
 # download (#2462). Used by the Dockerfile around the steps that fetch from
 # GitHub's release CDN: `mix deps.compile` (the precompiled NIFs of y_ex,
-# lazy_html, vix and tokenizers, and vix's libvips tarball) and the
-# tailwind/esbuild installers.
+# lazy_html, vix and tokenizers, vix's libvips tarball, and with KILN_ML the
+# XLA archive) and the tailwind/esbuild installers. CI's runner jobs wrap
+# their dependency compile in it too (#2804): a mix.lock bump misses their
+# _build cache, and they fetch the same assets.
 #
 #   retry_download.sh mix deps.compile
 #
@@ -60,14 +62,17 @@ trap 'rm -rf "$work"' EXIT
 # elixir_make and rustler_precompiled print "couldn't fetch NIF from <url>"
 # (rustler_precompiled inside its "Error while downloading precompiled NIF",
 # which is not matched on its own: it also wraps a checksum mismatch, which
-# no retry clears), tailwind and esbuild print "Couldn't fetch https://...", and vix's libvips
-# download dies on a MatchError carrying httpc's `{~c"HTTP/1.1", 504, ...}`.
+# no retry clears), tailwind and esbuild print "Couldn't fetch https://...", vix's libvips
+# download dies on a MatchError carrying httpc's `{~c"HTTP/1.1", 504, ...}`,
+# and xla raises "failed to download the XLA archive from <url>" (its
+# checksum mismatch is a different message, and is not retried).
 download_failure() {
   grep -Eq "Error happened while installing [A-Za-z0-9_]+ from precompiled binary" "$work/log" \
     && return 0
   tail -n 40 "$work/log" | grep -Eiq \
     -e "couldn't fetch NIF from" \
     -e "couldn't fetch https?://" \
+    -e "failed to download the XLA archive from" \
     -e '\{~?c?"HTTP/1\.[01]", ?50[234]' \
     -e 'Gateway Time-?out' \
     -e 'Bad Gateway' \

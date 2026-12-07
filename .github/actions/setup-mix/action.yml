@@ -125,6 +125,19 @@ runs:
       shell: bash
       run: mix deps.get
 
+    # A cache miss (every mix.lock bump) compiles the deps, which downloads
+    # the precompiled NIFs (y_ex, lazy_html, vix) and vix's libvips tarball
+    # from GitHub's release CDN with only the fetchers' few-second retries.
+    # retry_download.sh re-runs this step when it failed on one of those
+    # downloads, waiting 15, 30, 60, then 120 s; any other failure fails at
+    # once (#2804). On a warm cache `deps.loadpaths` finds every dep compiled
+    # and returns in about a second. It runs whatever `compile` says, since
+    # the dialyzer job (`none`) compiles the same deps later. The project's
+    # own compile below stays unwrapped: it downloads nothing.
+    - name: Compile dependencies (retrying a failed download)
+      shell: bash
+      run: sh rel/docker/retry_download.sh mix deps.loadpaths
+
     - name: Compile
       if: inputs.compile == 'plain'
       shell: bash
