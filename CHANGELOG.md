@@ -71,7 +71,7 @@ else.
 
 - **Backups: an S3 destination whose endpoint names a bucket (`https://kiln.s3.amazonaws.com`) is now checked for overlap as each place it may write, so it and a destination it shares that bucket with may stop pruning until you delete one.**
   Backups, restores and edits keep working, and nothing is re-sent. No migration; rolling back is safe.
-  ([#PR](https://github.com/The-Verscienta/kiln_cms/pull/PR) · [long form](docs/changelog/unreleased.md#backup-s3-bucket-in-endpoint-upgrade))
+  ([#3618](https://github.com/The-Verscienta/kiln_cms/pull/3618) · [long form](docs/changelog/unreleased.md#backup-s3-bucket-in-endpoint-upgrade))
 
 ### Breaking
 
@@ -174,7 +174,7 @@ else.
   ([#3599](https://github.com/The-Verscienta/kiln_cms/pull/3599) · [long form](docs/changelog/unreleased.md#backup-download-note-follows-org-count))
 - **Backups: a new S3 destination whose endpoint is a bucket's own address on a known store (AWS, R2, B2, Wasabi, Scaleway, OVHcloud, Linode, Spaces, GCS) is refused with the service endpoint to use, so two destinations on one bucket can no longer prune each other's backups.**
   Other hosts, such as a MinIO, are never refused; destinations stored before keep working.
-  ([#PR](https://github.com/The-Verscienta/kiln_cms/pull/PR) · [long form](docs/changelog/unreleased.md#backup-s3-bucket-in-endpoint))
+  ([#3618](https://github.com/The-Verscienta/kiln_cms/pull/3618) · [long form](docs/changelog/unreleased.md#backup-s3-bucket-in-endpoint))
 
 ### Security
 
