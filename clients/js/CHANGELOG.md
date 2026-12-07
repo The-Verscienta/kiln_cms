@@ -67,12 +67,43 @@ tagged `client-js-vX.Y.Z` in the
   A document with no resources, `{"data": []}`, is still a valid empty
   result, and `one()` still resolves `null` on it. Writes are unchanged: a
   content or media write answered `200 {}` still throws `KilnError` with
-  `code: "empty_response"`, and `graphql()`, `mintPreview()` and
-  `submitForm()` check no shape.
+  `code: "empty_response"`, and `mintPreview()` and `submitForm()` check no
+  shape. `graphql()` checks its own (kiln_cms#3176, below).
 
   To migrate: code that treated an empty list or `null` from a `{}` answer
   as "no results" now gets the error; catch `KilnUnexpectedBodyError` and
   treat it as a broken answer, not an empty one.
+
+- **A 2xx `graphql()` answer that is not a GraphQL response throws
+  `KilnUnexpectedBodyError` (kiln_cms#3176).** `graphql()` resolved `{}` for
+  any 2xx JSON body without a top-level `errors` array, so `{}`, `null`,
+  `[]`, `{"data": 1}` or `{"errors": []}` passed for an empty answer, and a
+  query whose fields were all missing looked like one whose results were
+  empty. A 2xx body must now be an object with either a top-level `errors`
+  array holding at least one error object, or a `data` that is an object or
+  `null`. Anything else throws `KilnUnexpectedBodyError` with
+  `code: "unexpected_body"`, the 2xx `status`, `url`, the raw text (its first
+  1 KiB) in `body` and no `cause`; its message ends "with a JSON body of the
+  wrong shape".
+
+  Unchanged: `{"data": null}` with no errors still resolves `{}`, and a
+  top-level `errors` array with at least one object still throws
+  `KilnGraphQLError`, whatever `data` holds. Entries in `errors` that are
+  not objects are ignored, so `{"data": {…}, "errors": [null]}` resolves the
+  data and `{"errors": [null]}` alone is the wrong shape.
+
+  To migrate: code that read `{}` from `graphql()` as "nothing found" on one
+  of these bodies now gets the error; catch `KilnUnexpectedBodyError` and
+  treat it as a broken answer, not an empty one.
+
+- **`verifyWebhook()` without Web Crypto rejects with `KilnConfigError`
+  (kiln_cms#3152).** In a runtime without `globalThis.crypto.subtle` it
+  rejected with a plain `Error`; it now rejects with `KilnConfigError`,
+  `code: "webcrypto_unavailable"`, the code the signed image builders
+  already use for the same condition. The message is unchanged and the error
+  is still `instanceof Error`. A malformed or expired signature header still
+  resolves `{ ok: false }` before Web Crypto is needed, so it doesn't reject
+  in that runtime.
 
 - **`KilnUnexpectedBodyError`'s constructor takes an optional fifth
   parameter, `wrongShape` (default `false`).** It only changes the message,
@@ -135,6 +166,21 @@ invocation`, so every request failed as a `KilnNetworkError` unless a
   key first.
 
 ### Added
+
+- **`KilnArgumentError`, for an invalid argument or option (kiln_cms#3152).**
+  The image-transform builders threw a plain `Error` on an invalid option;
+  they now throw the new exported `KilnArgumentError`, a `KilnError` with
+  `code: "invalid_argument"`. That covers `imageUrl()`, `imageSrcset()`,
+  `signedImageUrl()` and `signedImageSrcset()` on the client, and the
+  exported `transformPath()`, `transformSrcset()`, `signedTransformPath()`,
+  `signedTransformSrcset()` and `snapTransformSize()`; the signed ones
+  reject with it rather than throw. It is raised for an empty `media.id`, a
+  `width`, `height`, `quality`, `dpr` or `widths[]`/`sizes[]` entry out of
+  range, an unknown `fit`, `crop` or `format`, a malformed `aspectRatio`,
+  `height` together with `aspectRatio`, or an empty `sizes` ladder. The
+  messages are unchanged and the error is still `instanceof Error`, so a
+  `catch` that handles `Error` keeps working; branch on
+  `instanceof KilnArgumentError` or `code` instead of the message.
 
 - **`FormField.limits` and the `FormFieldLimits` type.** They hold the limits
   of a `date`, `time` or `datetime` field: no past dates, the earliest and

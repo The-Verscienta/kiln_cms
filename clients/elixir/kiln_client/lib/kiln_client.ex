@@ -1381,10 +1381,12 @@ defmodule KilnClient do
   anonymous. Options: `:api_key`, `:operation_name`, `:req`.
 
   A 2xx body that is not a GraphQL response (not a JSON object, or one with
-  neither a `data` map (or `null`) nor a non-empty `errors` list: `{}`, `[]`,
-  `null`, `{"data": 1}`, `{"errors": []}`) is `{:error, %KilnClient.Error{reason:
-  :unexpected_body}}` with the decoded body in `:body`. `{"data": null}` with
-  no errors is `{:ok, %{}}`.
+  neither a `data` map (or `null`) nor an `errors` list holding at least one
+  map: `{}`, `[]`, `null`, `{"data": 1}`, `{"errors": []}`, `{"errors":
+  [null]}`) is `{:error, %KilnClient.Error{reason: :unexpected_body}}` with
+  the decoded body in `:body`. `{"data": null}` with no errors is
+  `{:ok, %{}}`. Entries of `errors` that aren't maps are skipped: `:errors`
+  holds the maps, and `:code` is the first one's.
 
   Ash mutations report a refused write *inside* `data` — the payload's own
   `errors` field, with `result: nil` — not as a top-level error, so select

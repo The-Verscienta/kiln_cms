@@ -489,7 +489,11 @@ operationName?}` to `/gql` (`operation_name:` option), sends the API key when
 there is one (the published-content queries need none), and returns
 `{:ok, data}` — or `{:error, %KilnClient.Error{reason: :graphql}}` with the
 `errors` and any partial `data` when the response carries a top-level `errors`
-array. No codegen. Ash **mutations** report a refused write inside `data` —
+list with at least one error map (entries that aren't maps are skipped, and
+`:code` is the first map's). `{"data": null}` with no errors is `{:ok, %{}}`.
+Any other 2xx body (`{}`, `null`, `[]`, `{"data": 1}`, `{"errors": []}`) is
+not an answer to the query, and is
+`{:error, %KilnClient.Error{reason: :unexpected_body}}`. No codegen. Ash **mutations** report a refused write inside `data` —
 the payload's own `errors` field next to `result: nil` — so select
 `errors { message code }` on mutations and check it.
 
@@ -510,7 +514,7 @@ writes alike. Branch on `:reason`:
 | `:transport` | no response (DNS, refused, TLS, timeout); the exception is in `:exception` |
 | `:graphql` | `/gql` answered with top-level `errors` |
 | `:storage_refused` | a direct upload's `PUT` to object storage answered non-2xx (e.g. a stale presigned URL); the store's raw body is in `:body` |
-| `:unexpected_body` | a 2xx whose body isn't the expected shape: JSON of the wrong shape for the call, such as `null`, `{}` or a list where a document was promised, a JSON:API read whose `data` is missing or not resources, or a media write with no `data` resource (the decoded body is in `:body`); a body that isn't JSON at all, such as a captive portal's or a CDN's HTML page (its first 1 KiB is in `:body`); or an empty body (`body: ""`), which no read sends and only `delete/3` accepts as success. A read carries the 2xx in `:status`. `{"data": []}` is not the wrong shape: it is an empty result |
+| `:unexpected_body` | a 2xx whose body isn't the expected shape: JSON of the wrong shape for the call, such as `null`, `{}` or a list where a document was promised, a JSON:API read whose `data` is missing or not resources, a `graphql/3` answer with neither a `data` map (or `null`) nor an error map in `errors`, or a media write with no `data` resource (the decoded body is in `:body`); a body that isn't JSON at all, such as a captive portal's or a CDN's HTML page (its first 1 KiB is in `:body`); or an empty body (`body: ""`), which no read sends and only `delete/3` accepts as success. A read carries the 2xx in `:status`. `{"data": []}` is not the wrong shape: it is an empty result |
 | `:http` | any other status |
 
 Every error also carries `:status`, `:code` (the first error's) and `:errors`

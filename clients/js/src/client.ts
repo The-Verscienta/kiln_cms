@@ -1300,8 +1300,9 @@ export class KilnClient {
    * not require one — the published-content queries are anonymous.
    *
    * A 2xx body that is not a GraphQL response — not a JSON object, or one with
-   * neither a `data` object (or `null`) nor a non-empty `errors` list (`{}`,
-   * `[]`, `{"data": 1}`, `{"errors": []}`) — throws `KilnUnexpectedBodyError`.
+   * neither a `data` object (or `null`) nor an `errors` list holding an error
+   * object (`{}`, `[]`, `{"data": 1}`, `{"errors": []}`, `{"errors": [null]}`)
+   * — throws `KilnUnexpectedBodyError`.
    * `{"data": null}` with no errors resolves `{}`.
    *
    *     const { postBySlug } = await kiln.graphql<{ postBySlug: { title: string } }>(

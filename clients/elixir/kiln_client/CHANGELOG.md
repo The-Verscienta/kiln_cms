@@ -104,14 +104,33 @@ tagged `kiln_client-vX.Y.Z` in the
   `sync/1` and `release/2` already returned for `null` or `{}`
   (kiln_cms#3129) now carry `:status` too. Writes are unchanged: a `create/3`,
   `update/4` or transition answered `200 {}` is still `reason: :http, code:
-  "empty_response"`, and `graphql/3`, `mint_preview/3` and `submit_form/3`
-  check no shape.
+  "empty_response"`, and `mint_preview/3` and `submit_form/3` check no shape.
+  `graphql/3` checks its own (kiln_cms#3176, below).
 
   To migrate: a caller that matched `{:ok, nil}` from `revision/4` or
   `sync_page/2`, or treated an empty list from a `{}` answer as "no
   results", now gets the error instead; match `{:error,
   %KilnClient.Error{reason: :unexpected_body}}` and treat it as a broken
   answer, not an empty one.
+
+- **A 2xx `graphql/3` answer that is not a GraphQL response is
+  `:unexpected_body` (kiln_cms#3176).** `graphql/3` returned `{:ok, %{}}` for
+  any 2xx JSON body without a top-level `"errors"` list, so `{}`, `null`,
+  `[]`, `{"data": 1}` or `{"errors": []}` passed for an empty answer. A 2xx
+  body must now be a map with either an `"errors"` list holding at least one
+  map, or a `"data"` that is a map or `nil`. Anything else returns
+  `{:error, %KilnClient.Error{reason: :unexpected_body}}` with the 2xx in
+  `:status`, the decoded body in `:body`, `method: :post` and
+  `path: "/gql"`, and logs a warning ending "with a JSON body of the wrong
+  shape", as the other reads do (kiln_cms#3151).
+
+  Unchanged: `{"data": null}` with no errors is still `{:ok, %{}}`, and an
+  `"errors"` list with at least one map is still `reason: :graphql`, whatever
+  `"data"` holds. The JavaScript client makes the same change.
+
+  To migrate: code that read `{:ok, %{}}` as "nothing found" on one of these
+  bodies now gets the error; match `{:error, %KilnClient.Error{reason:
+  :unexpected_body}}` and treat it as a broken answer, not an empty one.
 
 ### Added
 
@@ -163,6 +182,16 @@ tagged `kiln_client-vX.Y.Z` in the
   only: no code change.
 
 ### Fixed
+
+- **A GraphQL `"errors"` list skips entries that aren't maps
+  (kiln_cms#3176).** `graphql/3` took `:code` from the list's first entry and
+  kept the whole list in `:errors`, so `{"errors": [null, {"code":
+  "forbidden", …}]}` gave `code: nil`. It now keeps only the error maps, as
+  the JavaScript client does: `:errors` holds the maps and `:code` comes
+  from the first of them. A list with no map at all is no longer an error
+  list: beside a `"data"` map (or `null`) the call returns `{:ok, data}`, and
+  without one it is `:unexpected_body` (above). A 400 answer whose list
+  holds no map keeps it as it was.
 
 - **A 2xx answer that isn't JSON is an error (kiln_cms#2735).** A captive
   portal, a CDN error page or a proxy answering `200 text/html` in Kiln's
