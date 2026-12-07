@@ -30,7 +30,7 @@
  * matches as `immutable` for a year; without one, it is cached for minutes.
  */
 
-import { KilnConfigError } from "./errors.js";
+import { KilnArgumentError, KilnConfigError } from "./errors.js";
 
 // ── types ───────────────────────────────────────────────────────────────────
 
@@ -131,8 +131,9 @@ export function snapTransformSize(
  *     transformPath(media, { width: 800, aspectRatio: "16:9", format: "auto" });
  *     // → "/media/<id>/t/w_828,ar_16:9,fm_auto,v_4b87b277"
  *
- * Throws on an invalid option (a non-integer width, a quality out of range, an
- * unknown enum value, `height` together with `aspectRatio`).
+ * Throws `KilnArgumentError` (code `invalid_argument`) on an invalid option (a
+ * non-integer width, a quality out of range, an unknown enum value, `height`
+ * together with `aspectRatio`). Every builder here does the same.
  */
 export function transformPath(media: TransformMedia, options: TransformOptions = {}): string {
   return pathFor(media, canonicalOps(media, options, true));
@@ -147,7 +148,8 @@ export function transformPath(media: TransformMedia, options: TransformOptions =
  *
  * Async because it signs with WebCrypto (`globalThis.crypto.subtle`). Rejects
  * with `KilnConfigError` when `key` is empty (`missing_image_transform_key`)
- * or the runtime has no WebCrypto (`webcrypto_unavailable`).
+ * or the runtime has no WebCrypto (`webcrypto_unavailable`), and with
+ * `KilnArgumentError` on an invalid option.
  */
 export async function signedTransformPath(
   media: TransformMedia,
@@ -243,7 +245,7 @@ const FORMATS: readonly TransformFormat[] = ["auto", "jpg", "png", "webp", "avif
 // each only when given — the exact string the server's signature covers.
 function canonicalOps(media: TransformMedia, options: TransformOptions, snap: boolean): string {
   if (typeof media.id !== "string" || media.id === "") {
-    throw new Error("Kiln image transform: media.id must be a non-empty string.");
+    throw new KilnArgumentError("Kiln image transform: media.id must be a non-empty string.");
   }
 
   const sizes = options.sizes ?? DEFAULT_TRANSFORM_SIZES;
@@ -258,10 +260,10 @@ function canonicalOps(media: TransformMedia, options: TransformOptions, snap: bo
   const ar = options.aspectRatio === undefined ? undefined : ratio(options.aspectRatio);
 
   if (h !== undefined && ar !== undefined) {
-    throw new Error("Kiln image transform: pass height or aspectRatio, not both.");
+    throw new KilnArgumentError("Kiln image transform: pass height or aspectRatio, not both.");
   }
   if (options.dpr !== undefined && !([1, 2, 3] as unknown[]).includes(options.dpr)) {
-    throw new Error(
+    throw new KilnArgumentError(
       `Kiln image transform: dpr must be 1, 2 or 3 (got ${String(options.dpr)}).`,
     );
   }
@@ -271,7 +273,9 @@ function canonicalOps(media: TransformMedia, options: TransformOptions, snap: bo
   if (options.quality !== undefined) {
     positiveInteger("quality", options.quality);
     if (options.quality > 100) {
-      throw new Error(`Kiln image transform: quality must be 1-100 (got ${options.quality}).`);
+      throw new KilnArgumentError(
+        `Kiln image transform: quality must be 1-100 (got ${options.quality}).`,
+      );
     }
   }
 
@@ -308,7 +312,7 @@ function ratio(value: string | readonly [number, number]): string {
       : [...value];
   const [a, b] = parts;
   if (parts.length !== 2 || !ratioSide(a) || !ratioSide(b)) {
-    throw new Error(
+    throw new KilnArgumentError(
       `Kiln image transform: aspectRatio must be "a:b" or [a, b] with integers 1-99 (got ${JSON.stringify(value)}).`,
     );
   }
@@ -331,7 +335,7 @@ function ratioParts(value: string | readonly [number, number]): [number, number]
 
 function positiveInteger(key: string, value: unknown): void {
   if (!Number.isInteger(value) || (value as number) < 1) {
-    throw new Error(
+    throw new KilnArgumentError(
       `Kiln image transform: ${key} must be a positive integer (got ${String(value)}).`,
     );
   }
@@ -339,14 +343,15 @@ function positiveInteger(key: string, value: unknown): void {
 
 function oneOf(key: string, value: unknown, allowed: readonly string[]): void {
   if (value !== undefined && !allowed.includes(value as string)) {
-    throw new Error(
+    throw new KilnArgumentError(
       `Kiln image transform: ${key} must be one of ${allowed.join(", ")} (got ${String(value)}).`,
     );
   }
 }
 
 function checkLadder(sizes: readonly number[]): number[] {
-  if (sizes.length === 0) throw new Error("Kiln image transform: sizes must not be empty.");
+  if (sizes.length === 0)
+    throw new KilnArgumentError("Kiln image transform: sizes must not be empty.");
   sizes.forEach((size) => positiveInteger("sizes[]", size));
   return [...sizes].sort((a, b) => a - b);
 }

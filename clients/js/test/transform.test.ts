@@ -8,6 +8,7 @@ import {
   createClient,
   DEFAULT_TRANSFORM_SIZES,
   isKilnError,
+  KilnArgumentError,
   KilnConfigError,
   signedTransformPath,
   signedTransformSrcset,
@@ -139,6 +140,13 @@ describe("transform builders", () => {
     expect(() => transformSrcset(photo, { widths: [-1] })).toThrow(/widths\[\] must be/);
   });
 
+  it("throws KilnArgumentError invalid_argument from snapTransformSize on an empty ladder", () => {
+    expectArgumentError(
+      caught(() => snapTransformSize(800, [])),
+      "Kiln image transform: sizes must not be empty.",
+    );
+  });
+
   it("rejects signing without a key", async () => {
     await expect(signedTransformPath(photo, { width: 800 }, "")).rejects.toThrow(/signing key/);
   });
@@ -267,3 +275,206 @@ describe("KilnClient image helpers", () => {
     }
   });
 });
+
+/**
+ * Every invalid option is a `KilnArgumentError` (code `invalid_argument`),
+ * whichever builder reaches it — the standalone exports and the client's
+ * helpers, unsigned and signed — with the message the plain `Error` carried
+ * before.
+ */
+describe("invalid options throw KilnArgumentError invalid_argument", () => {
+  const photo = media("photo");
+  const origin = "https://cms.example.com";
+  const key = vectors.signing_key;
+  const kiln = createClient({ baseUrl: origin, imageTransformKey: key });
+  const prefix = "Kiln image transform: ";
+
+  interface Case {
+    name: string;
+    media?: TransformMedia;
+    options: TransformOptions & TransformSrcsetOptions;
+    message: string;
+    // `width` and `height` are not srcset options (a srcset sets each
+    // candidate's width itself); signed builders never snap, so they never
+    // read the `sizes` ladder for a single path.
+    srcset?: boolean;
+    signedPath?: boolean;
+  }
+
+  const cases: Case[] = [
+    {
+      name: "an empty media.id",
+      media: { ...photo, id: "" },
+      options: { width: 800 },
+      message: "media.id must be a non-empty string.",
+    },
+    {
+      name: "a fractional width",
+      options: { width: 800.5 },
+      message: "width must be a positive integer (got 800.5).",
+      srcset: false,
+    },
+    {
+      name: "a zero width",
+      options: { width: 0 },
+      message: "width must be a positive integer (got 0).",
+      srcset: false,
+    },
+    {
+      name: "a negative height",
+      options: { height: -5 },
+      message: "height must be a positive integer (got -5).",
+      srcset: false,
+    },
+    {
+      name: "height with aspectRatio",
+      options: { height: 300, aspectRatio: "1:1" },
+      message: "pass height or aspectRatio, not both.",
+      srcset: false,
+    },
+    {
+      name: "quality over 100",
+      options: { quality: 101 },
+      message: "quality must be 1-100 (got 101).",
+    },
+    {
+      name: "quality 0",
+      options: { quality: 0 },
+      message: "quality must be a positive integer (got 0).",
+    },
+    { name: "dpr 4", options: { dpr: 4 as 1 }, message: "dpr must be 1, 2 or 3 (got 4)." },
+    {
+      name: "an unknown fit",
+      options: { fit: "fill" as "cover" },
+      message: "fit must be one of cover, contain (got fill).",
+    },
+    {
+      name: "an unknown crop",
+      options: { crop: "middle" as "top" },
+      message: "crop must be one of focal, center, top, bottom, left, right (got middle).",
+    },
+    {
+      name: "an unknown format",
+      options: { format: "gif" as "png" },
+      message: "format must be one of auto, jpg, png, webp, avif (got gif).",
+    },
+    {
+      name: "a malformed aspectRatio string",
+      options: { aspectRatio: "16x9" },
+      message: 'aspectRatio must be "a:b" or [a, b] with integers 1-99 (got "16x9").',
+    },
+    {
+      name: "an out-of-range aspectRatio tuple",
+      options: { aspectRatio: [100, 1] },
+      message: 'aspectRatio must be "a:b" or [a, b] with integers 1-99 (got [100,1]).',
+    },
+    {
+      name: "an empty sizes ladder",
+      options: { width: 800, sizes: [] },
+      message: "sizes must not be empty.",
+      signedPath: false,
+    },
+    {
+      name: "a non-positive rung in sizes",
+      options: { width: 800, sizes: [0] },
+      message: "sizes[] must be a positive integer (got 0).",
+      signedPath: false,
+    },
+  ];
+
+  for (const c of cases) {
+    const item = c.media ?? photo;
+    const message = prefix + c.message;
+
+    it(`${c.name}: transformPath and imageUrl`, () => {
+      expectArgumentError(
+        caught(() => transformPath(item, c.options)),
+        message,
+      );
+      expectArgumentError(
+        caught(() => kiln.imageUrl(item, c.options)),
+        message,
+      );
+    });
+
+    if (c.signedPath !== false) {
+      it(`${c.name}: signedTransformPath and signedImageUrl`, async () => {
+        expectArgumentError(
+          await rejection(signedTransformPath(item, c.options, key)),
+          message,
+        );
+        expectArgumentError(await rejection(kiln.signedImageUrl(item, c.options)), message);
+      });
+    }
+
+    if (c.srcset !== false) {
+      it(`${c.name}: transformSrcset, imageSrcset and their signed twins`, async () => {
+        expectArgumentError(
+          caught(() => transformSrcset(item, c.options)),
+          message,
+        );
+        expectArgumentError(
+          caught(() => kiln.imageSrcset(item, c.options)),
+          message,
+        );
+        expectArgumentError(
+          await rejection(signedTransformSrcset(item, c.options, key)),
+          message,
+        );
+        expectArgumentError(await rejection(kiln.signedImageSrcset(item, c.options)), message);
+      });
+    }
+  }
+
+  it("a negative srcset width, signed or not", async () => {
+    const message = prefix + "widths[] must be a positive integer (got -1).";
+
+    expectArgumentError(
+      caught(() => transformSrcset(photo, { widths: [-1] })),
+      message,
+    );
+    expectArgumentError(
+      caught(() => kiln.imageSrcset(photo, { widths: [-1] })),
+      message,
+    );
+    expectArgumentError(
+      await rejection(signedTransformSrcset(photo, { widths: [-1] }, key)),
+      message,
+    );
+    expectArgumentError(
+      await rejection(kiln.signedImageSrcset(photo, { widths: [-1] })),
+      message,
+    );
+  });
+
+  it("is still an Error, so a caller catching Error keeps catching it", () => {
+    const error = caught(() => transformPath(photo, { width: 0 }));
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).name).toBe("KilnArgumentError");
+  });
+});
+
+function caught(call: () => unknown): unknown {
+  try {
+    call();
+  } catch (error) {
+    return error;
+  }
+  throw new Error("expected the call to throw");
+}
+
+async function rejection(promise: Promise<unknown>): Promise<unknown> {
+  return promise.then(
+    () => {
+      throw new Error("expected the promise to reject");
+    },
+    (error: unknown) => error,
+  );
+}
+
+function expectArgumentError(error: unknown, message: string): void {
+  expect(error).toBeInstanceOf(KilnArgumentError);
+  expect(isKilnError(error)).toBe(true);
+  expect((error as KilnArgumentError).code).toBe("invalid_argument");
+  expect((error as KilnArgumentError).message).toBe(message);
+}

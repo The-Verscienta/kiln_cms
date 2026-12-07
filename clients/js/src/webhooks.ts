@@ -10,6 +10,8 @@
  * Bun, Cloudflare Workers and browsers.
  */
 
+import { KilnConfigError } from "./errors.js";
+
 /** The header carrying the timestamped signature. */
 export const WEBHOOK_SIGNATURE_HEADER = "x-kilncms-webhook-signature";
 /** The header echoing the body's `delivery_id`. */
@@ -70,6 +72,10 @@ export interface VerifyWebhookOptions {
  * if (!result.ok) return new Response(result.reason, { status: 400 });
  * const delivery = JSON.parse(raw) as WebhookDelivery;
  * ```
+ *
+ * Rejects with `KilnConfigError` (code `webcrypto_unavailable`) in a runtime
+ * without `globalThis.crypto.subtle`; a malformed or expired header resolves
+ * `{ ok: false }` without needing it.
  */
 export async function verifyWebhook(
   secret: string,
@@ -121,7 +127,12 @@ function concat(prefix: string, body: string | Uint8Array): Uint8Array<ArrayBuff
 
 async function hmacHex(secret: string, data: Uint8Array<ArrayBuffer>): Promise<string> {
   const subtle = globalThis.crypto?.subtle;
-  if (!subtle) throw new Error("verifyWebhook needs Web Crypto (globalThis.crypto.subtle)");
+  if (!subtle) {
+    throw new KilnConfigError(
+      "verifyWebhook needs Web Crypto (globalThis.crypto.subtle)",
+      "webcrypto_unavailable",
+    );
+  }
 
   const key = await subtle.importKey(
     "raw",
