@@ -20,10 +20,12 @@ defmodule KilnCMS.ChallengeFixtures do
   # the application env module and key that set its length. `:account` is
   # also the sign-in pause's window, and `:mail` (not a gate axis) is
   # `AccountThrottle`'s per-address mail budget window, which the sign-in
-  # unlock tests pin too (#2937).
+  # unlock tests pin too (#2937), as they do `:second_factor`, the window of
+  # the second-factor code budget (#3322).
   @windows %{
     account: {KilnCMS.Accounts.AccountThrottle, :window},
     mail: {KilnCMS.Accounts.AccountThrottle, :mail_window},
+    second_factor: {KilnCMS.Accounts.AccountThrottle, :second_factor_window},
     ip: {KilnCMS.Challenge, :ip_window},
     registration: {KilnCMS.Challenge, :registration_window}
   }
@@ -82,8 +84,8 @@ defmodule KilnCMS.ChallengeFixtures do
 
   @doc """
   Pin the `ThrottleStore` window behind each of `axes` (`:account`, `:mail`,
-  `:ip`, `:registration`) so that no window boundary falls inside this test,
-  and restore the configuration on exit.
+  `:second_factor`, `:ip`, `:registration`) so that no window boundary falls
+  inside this test, and restore the configuration on exit.
 
   Each axis counts its free attempts in a fixed window aligned to the epoch by
   the database clock: the account axis in `AccountThrottle`'s (15 minutes),
@@ -117,7 +119,7 @@ defmodule KilnCMS.ChallengeFixtures do
   from the same `setup` as `enable!/1`, or before a test spends anything. A
   window length passed to `enable!/1` after this wins over the pin.
   """
-  @spec pin_windows!([:account | :mail | :ip | :registration]) :: :ok
+  @spec pin_windows!([:account | :mail | :second_factor | :ip | :registration]) :: :ok
   def pin_windows!(axes) when is_list(axes) and axes != [] do
     window = BudgetWindow.fresh_window_ms(0, db_now_ms())
 
