@@ -48,18 +48,31 @@ defmodule KilnCMS.Accounts.ThrottleStoreTest do
       assert {:allow, 1} = ThrottleStore.hit(bucket(), "a", @window, 1)
     end
 
+    # Outside the sandbox, on the real pool, so each hit has a connection of
+    # its own and the row lock is really contended. Inside it, all thirty
+    # share the test's one connection, and on a loaded host its ownership
+    # proxy drops a waiter queued past `queue_target * 2`: `hit/5` reads that
+    # as the store not answering and charges the node-local fallback, which
+    # admits from a budget of its own. The rows commit, so they are deleted.
     test "a simultaneous burst admits exactly the budget" do
       b = bucket()
+      unboxed = &Ecto.Adapters.SQL.Sandbox.unboxed_run(Repo, &1)
+
+      on_exit(fn ->
+        unboxed.(fn -> Repo.query!("DELETE FROM throttle_counters WHERE bucket = $1", [b]) end)
+      end)
 
       allowed =
         1..30
-        |> Task.async_stream(fn _ -> ThrottleStore.hit(b, "burst", @window, 7) end,
-          max_concurrency: 30
+        |> Task.async_stream(
+          fn _ -> unboxed.(fn -> ThrottleStore.hit(b, "burst", @window, 7) end) end,
+          max_concurrency: 30,
+          timeout: 30_000
         )
         |> Enum.count(&match?({:ok, {:allow, _}}, &1))
 
       assert allowed == 7
-      assert ThrottleStore.spent(b, "burst") == 30
+      assert unboxed.(fn -> ThrottleStore.spent(b, "burst") end) == 30
     end
 
     test "the next window starts from zero" do

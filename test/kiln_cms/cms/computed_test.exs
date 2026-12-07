@@ -384,20 +384,24 @@ defmodule KilnCMS.CMS.ComputedTest do
     # The pattern is the author's. `Calendar.strftime/2` refuses a padding
     # width over 1024 (Elixir 1.20), so a pattern cannot ask for gigabytes of
     # padding; this pins that the refusal is what a formula sees, at once.
+    #
+    # The refusal is the proof: it is raised while the pattern is read, before
+    # any padding is built, so the formula ends `{:raised, ...}` with nothing
+    # padded. The clock is only a backstop for an Elixir that pads instead of
+    # refusing (ten billion digits would not finish in ten seconds); a 1 s
+    # budget measured the host, failing at 1.89 s under a loaded suite.
     test "a format_date pattern cannot request unbounded padding" do
       ctx = %{fields: %{"from" => "2026-02-27"}}
+      source = ~s|{{ format_date(from, "%09999999999d") }}|
 
-      {micros, result} =
-        :timer.tc(fn ->
-          try do
-            eval(~s|{{ format_date(from, "%09999999999d") }}|, ctx)
-          rescue
-            error in ArgumentError -> {:refused, Exception.message(error)}
-          end
-        end)
+      {micros, result} = :timer.tc(fn -> Computed.evaluate_checked(source, context(ctx)) end)
 
-      assert micros < 1_000_000
-      refute is_binary(result) and byte_size(result) > 2_000
+      assert {:error, {:raised, message}} = result
+      assert message =~ "width must be at most"
+      assert micros < 10_000_000
+
+      # And `evaluate/2`, which every write goes through, blanks it.
+      assert eval(source, ctx) == nil
     end
   end
 
