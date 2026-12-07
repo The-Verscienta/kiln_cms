@@ -701,8 +701,15 @@ defmodule KilnCMS.Backups.HeartbeatTest do
       end
 
       # A failed test must not leave a blocked read to the next one.
-      on_exit(fn -> Enum.each(readers(), &Process.exit(&1, :kill)) end)
+      on_exit(&stop_readers/0)
       put_backups_env(dir_id_reader: reader, dir_id_timeout_ms: timeout_ms)
+    end
+
+    # Through the supervisor, so a read is gone from its count when this
+    # returns: a `Process.exit/2` alone can leave the next test's tick to
+    # find the readers full.
+    defp stop_readers do
+      Enum.each(readers(), &Task.Supervisor.terminate_child(KilnCMS.Backups.DirIdReaders, &1))
     end
 
     defp put_backups_env(opts) do
@@ -962,16 +969,21 @@ defmodule KilnCMS.Backups.HeartbeatTest do
     end
 
     test "an error in the id read is logged and the beat still goes out", %{state: state} do
-      # Waiting on the read raises (an invalid `after` timeout).
-      put_backups_env(dir_id_reader: fn _dir, _ensure? -> {:error, :enoent} end)
-      put_backups_env(dir_id_timeout_ms: :not_a_timeout)
-      on_exit(fn -> Enum.each(readers(), &Process.exit(&1, :kill)) end)
+      # Waiting on the read raises (an invalid `after` timeout). Only while
+      # no answer is waiting: an answer already in the mailbox matches before
+      # the timeout is looked at, and the tick beats with no error to log
+      # (#3454). So the read never answers.
+      blocking_reader!(:not_a_timeout)
+      # The tick starts its own read, not the "readers full" path (#3336).
+      assert readers() == []
 
       {state, log} = with_log([level: :warning], fn -> Heartbeat.tick(state) end)
 
+      assert_receive {:reader, _reader}
       assert %{beat_ok?: true} = state
       assert beat_of("this@node").dir_id == nil
       assert log =~ "the backup-directory id read failed, beating with no id"
+      assert log =~ ":timeout_value"
     end
 
     test "with the readers full, a tick starts none and beats with no id", %{state: state} do
