@@ -119,6 +119,12 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="site-storage-non-aws-region"></a>
+
+- **Site storage profiles work with S3-compatible regions AWS doesn't have (#3085).** `KilnCMS.Storage.SiteProfiles` built a profile's ExAws config from AWS's S3 defaults *for the profile's region*, and ExAws raises for a region shaped like an AWS one it doesn't know ("s3 not supported in region us-west-004 for partition aws"). So a Backblaze B2 (`us-west-004`) or Wasabi (`us-central-1`) profile could never be used: every upload was refused as "storage settings could not be read", and saving the region with a blank endpoint raised instead of answering "is required for region …". Cloudflare R2's `auto` was unaffected (ExAws answers no host for regions outside its partitions).
+  - **The fix.** The config now starts from ExAws's region-independent S3 defaults: the host was always the profile's own endpoint, so there is no region-to-host lookup to make. The blank-endpoint check treats the raise as "AWS has no such region". Every credential key is still set explicitly, so nothing ExAws would resolve at request time (an env var, an instance role) can stand in for the profile's keys.
+  - No migration and nothing to configure: an existing B2 or Wasabi profile starts working on upgrade.
+
 <a id="scanner-guard-automatic-by-source"></a>
 
 - **The scanner guard tells its own rules apart by their actor-set `source`, not by the "Automatic:" note (#3499).** The guard's automatic rules carry a fixed note, "Automatic: scanner 404s", and are created as the `:scanner_guard` system actor, which stamps `IpBlockRule.source` (`:scanner_guard`, added in v1.14.0 for #2810). `source` is `writable? false` and set from the actor, so it can't be typed; the note is just free text any admin can enter. Two places still classified a rule by that note, where an admin could copy the words and be mistaken for the guard:

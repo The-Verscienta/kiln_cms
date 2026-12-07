@@ -329,7 +329,7 @@ defmodule KilnCMS.Storage.SiteProfiles do
   @spec target(String.t() | nil, String.t()) ::
           {:ok, {String.t(), String.t(), pos_integer()}} | :error
   def target(endpoint, region) when endpoint in [nil, ""] do
-    case ExAws.Config.Defaults.host(:s3, region) do
+    case aws_host(region) do
       host when is_binary(host) -> {:ok, {"https://", host, 443}}
       _none -> :error
     end
@@ -343,6 +343,16 @@ defmodule KilnCMS.Storage.SiteProfiles do
       _invalid ->
         :error
     end
+  end
+
+  # AWS's S3 host for `region`, or `nil`. ExAws answers `nil` for a region
+  # outside its partitions (`auto`) but raises for one shaped like an AWS
+  # region it doesn't have (B2's `us-west-004`, Wasabi's `us-central-1`,
+  # #3085): both mean "AWS has no such region".
+  defp aws_host(region) do
+    ExAws.Config.Defaults.host(:s3, region)
+  rescue
+    RuntimeError -> nil
   end
 
   # The site's `SiteStorage` row, `nil` when it has none, `:error` when it could
@@ -404,9 +414,12 @@ defmodule KilnCMS.Storage.SiteProfiles do
   # key is set here (the token explicitly to nil), so nothing that ExAws would
   # otherwise resolve at request time — an env var, an instance role — can
   # stand in for a value the profile does not have. See the moduledoc.
+  # `defaults/1`, not `get/2`: the host is the profile's, so there is no
+  # region-to-host lookup to make, and that lookup raises for a region AWS
+  # doesn't have (`us-west-004`, #3085).
   defp config(row, secret, {scheme, host, port, pinned}) do
     :s3
-    |> ExAws.Config.Defaults.get(row.region)
+    |> ExAws.Config.Defaults.defaults()
     |> Map.merge(%{
       access_key_id: row.access_key_id,
       secret_access_key: secret,
