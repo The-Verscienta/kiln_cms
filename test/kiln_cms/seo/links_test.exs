@@ -68,6 +68,18 @@ defmodule KilnCMS.Seo.LinksTest do
     })
   end
 
+  # Search's sections one at a time (#3310, as #3149 did for
+  # `QueryBudgetTest`). At the default 2, two section tasks wait on this
+  # test's one sandbox connection through its ownership proxy, and a loaded
+  # host drops a waiter queued past `queue_target * 2`: a
+  # `DBConnection.ConnectionError` ("dropped from queue"), not a wrong
+  # suggestion. At 1 the sweep runs in the test's process. Fan-out is
+  # `GlobalSectionsTest`'s subject, not this file's.
+  setup do
+    set_search(section_concurrency: 1)
+    :ok
+  end
+
   describe "the semantic leg" do
     setup do
       semantic_on()

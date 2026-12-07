@@ -11,13 +11,26 @@ defmodule KilnCMS.Search.EvalIntegrationTest do
   collide with any other test's, and so a wrong-tenant read would show up as
   a miss rather than a pass.
   """
-  use KilnCMS.DataCase, async: true
+  # async: false — sets the global `KilnCMS.Search` app env below.
+  use KilnCMS.DataCase, async: false
 
   import KilnCMS.TypedFixtures
 
   alias KilnCMS.CMS
   alias KilnCMS.Search.Eval
   alias KilnCMS.Search.Eval.Retriever
+
+  # Sections one at a time (#3310, as #3149). At the default 2, two section
+  # tasks wait on this test's one sandbox connection through its ownership
+  # proxy, and a loaded host drops a waiter queued past `queue_target * 2`:
+  # a `DBConnection.ConnectionError`, not a wrong result. Fan-out is
+  # `GlobalSectionsTest`'s subject, not this file's.
+  setup do
+    original = Application.get_env(:kiln_cms, KilnCMS.Search, [])
+    on_exit(fn -> Application.put_env(:kiln_cms, KilnCMS.Search, original) end)
+    Application.put_env(:kiln_cms, KilnCMS.Search, Keyword.put(original, :section_concurrency, 1))
+    :ok
+  end
 
   defp admin do
     Ash.Seed.seed!(KilnCMS.Accounts.User, %{
