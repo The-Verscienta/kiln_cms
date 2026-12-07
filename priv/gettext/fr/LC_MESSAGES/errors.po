@@ -261,6 +261,11 @@ msgid_plural "should have at most %{count} item(s)"
 msgstr[0] "doit avoir au plus %{count} élément"
 msgstr[1] "doit avoir au plus %{count} éléments"
 
+#: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
+#, elixir-autogen, elixir-format
+msgid "the endpoint names a bucket (%{bucket}): use the service endpoint (https://%{service}) and put the bucket in the bucket field"
+msgstr "l'endpoint désigne un bucket (%{bucket}) : utilisez l'endpoint du service (https://%{service}) et indiquez le bucket dans le champ du bucket"
+
 #: lib/kiln_cms/backups/destination_config/changes/enabled_cap.ex
 #: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
 #, elixir-autogen, elixir-format
