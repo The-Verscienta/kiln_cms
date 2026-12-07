@@ -89,41 +89,82 @@ defmodule PublishSecurity do
   A token GitHub refuses with a 401 or 403 (revoked, or scoped away from
   the endpoint) is dropped and the request made again without it: the
   published list never needed it.
+
+  `{:ok, advisories}`, or `{:error, {status, message}}`: `status` is the
+  HTTP status GitHub answered with, or nil when it could not be reached.
+  `req_options` go to `Req.new/1` (the tests pass a `plug:`).
   """
-  def fetch_advisories(token \\ System.get_env("GITHUB_TOKEN")) do
+  def fetch_advisories(token \\ System.get_env("GITHUB_TOKEN"), req_options \\ []) do
     path = "/repos/#{@repo}/security-advisories"
-    anonymous = fn -> fetch_pages(github([]), path, 1, []) end
+    anonymous = fn -> fetch_pages(github([], req_options), path, 1, []) end
 
-    result =
-      if token in [nil, ""] do
-        anonymous.()
-      else
-        case fetch_pages(github([{"authorization", "Bearer " <> token}]), path, 1, []) do
-          {:error, {status, _message}} when status in [401, 403] ->
-            IO.puts("  note  GitHub refused the token (#{status}); reading without it")
-            anonymous.()
+    if token in [nil, ""] do
+      anonymous.()
+    else
+      authorized = github([{"authorization", "Bearer " <> token}], req_options)
 
-          result ->
-            result
-        end
+      case fetch_pages(authorized, path, 1, []) do
+        {:error, {status, _message}} when status in [401, 403] ->
+          IO.puts("  note  GitHub refused the token (#{status}); reading without it")
+          anonymous.()
+
+        result ->
+          result
       end
-
-    case result do
-      {:error, {_status, message}} -> {:error, message}
-      ok -> ok
     end
   end
 
-  defp github(auth) do
-    Req.new(
+  defp github(auth, req_options) do
+    [
       base_url: "https://api.github.com",
       headers:
         [
           {"accept", "application/vnd.github+json"},
           {"x-github-api-version", "2022-11-28"}
         ] ++ auth
-    )
+    ]
+    |> Keyword.merge(req_options)
+    |> Req.new()
   end
+
+  @doc """
+  The advisories to publish: `{:ok, list}` or `{:error, message}`. From
+  `--advisories FILE` when given, else from GitHub through `fetch`.
+
+  A dry run outlives a GitHub outage (#2803). CI runs one in a required job
+  to prove SECURITY.md still renders, and an API that cannot be reached,
+  answers 5xx, or refuses with a 403 or 429 (its rate limits) says nothing
+  about that file. So a dry run prints a `::notice::` and goes on with no
+  advisories. Any other answer is still an error, and so is every failure in
+  a real publish, which would otherwise rebuild the page with no notices.
+  """
+  def read_advisories(opts, fetch \\ &fetch_advisories/0) do
+    case opts[:advisories] do
+      nil -> from_github(opts[:dry_run] == true, fetch.())
+      path -> path |> File.read!() |> Jason.decode() |> advisory_list()
+    end
+  end
+
+  defp from_github(true = _dry_run?, {:error, {status, message}})
+       when is_nil(status) or status in [403, 429] or status in 500..599 do
+    IO.puts(
+      "::notice::GitHub's advisory API did not answer (#{message}); this dry run renders " <>
+        "#{@policy_source} without the notices. A real publish fails here."
+    )
+
+    {:ok, []}
+  end
+
+  defp from_github(_dry_run?, {:error, {_status, message}}), do: advisory_list({:error, message})
+  defp from_github(_dry_run?, result), do: advisory_list(result)
+
+  defp advisory_list({:ok, list}) when is_list(list), do: {:ok, list}
+
+  defp advisory_list({:ok, other}),
+    do: {:error, "expected a JSON list of advisories, got #{inspect(other)}"}
+
+  defp advisory_list({:error, message}),
+    do: {:error, "could not read the advisories: #{inspect(message)}"}
 
   # 100 a page, and every page until a short one: the project will not have
   # hundreds, but a silently truncated list would drop the oldest notices.
@@ -534,23 +575,21 @@ defmodule PublishSecurity do
 
   @switches [advisories: :string, dry_run: :boolean, out: :string]
 
-  def main(argv) do
+  # `overrides` are for the tests: `:fetch` stands in for `fetch_advisories/0`,
+  # `:policy_source` for .github/SECURITY.md.
+  def main(argv, overrides \\ []) do
     {opts, rest} = OptionParser.parse!(argv, strict: @switches)
     if rest != [], do: usage!("unexpected arguments: #{Enum.join(rest, " ")}")
 
     advisories =
-      case opts[:advisories] do
-        nil -> fetch_advisories()
-        path -> path |> File.read!() |> Jason.decode()
-      end
-      |> case do
-        {:ok, list} when is_list(list) -> list
-        {:ok, other} -> fail!("expected a JSON list of advisories, got #{inspect(other)}")
-        {:error, message} -> fail!("could not read the advisories: #{inspect(message)}")
+      case read_advisories(opts, Keyword.get(overrides, :fetch, &fetch_advisories/0)) do
+        {:ok, list} -> list
+        {:error, message} -> fail!(message)
       end
 
     notices = advisories |> Enum.flat_map(&notice_or_skip/1) |> sort_notices()
-    policy_html = @policy_source |> File.read!() |> render_policy()
+    policy_source = Keyword.get(overrides, :policy_source, @policy_source)
+    policy_html = policy_source |> File.read!() |> render_policy(policy_source)
     IO.puts("#{length(notices)} notice(s) to publish")
 
     if opts[:dry_run],
