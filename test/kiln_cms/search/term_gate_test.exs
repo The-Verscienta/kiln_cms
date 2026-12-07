@@ -80,7 +80,12 @@ defmodule KilnCMS.Search.TermGateTest do
     # every other suite in the window shares. Spent there, other suites' corpora
     # go part-embedded and their pinned rankings move. The generous limit keeps
     # this one's corpus whole across the file's tests.
+    # `section_concurrency: 1`: sections one at a time (#3310, as #3149). At
+    # 2, two section tasks wait on this test's one sandbox connection, and a
+    # loaded host drops one past `queue_target * 2`. Fan-out is
+    # `GlobalSectionsTest`'s subject, not this file's.
     put_search_env(
+      section_concurrency: 1,
       semantic: true,
       embedder: NearEmbedder,
       embedding_per_org_limit: {1_000_000, :timer.hours(1)}

@@ -10,6 +10,16 @@ defmodule KilnCMS.Search.MultitenancySearchTest do
   alias KilnCMS.CMS
   alias KilnCMS.Search
 
+  # Sections one at a time (#3310, as #3149): at 2, two section tasks wait on
+  # this test's one sandbox connection, and a loaded host drops one past
+  # `queue_target * 2`. Fan-out is `GlobalSectionsTest`'s subject, not this.
+  setup do
+    original = Application.get_env(:kiln_cms, KilnCMS.Search, [])
+    on_exit(fn -> Application.put_env(:kiln_cms, KilnCMS.Search, original) end)
+    Application.put_env(:kiln_cms, KilnCMS.Search, Keyword.put(original, :section_concurrency, 1))
+    :ok
+  end
+
   defp admin do
     Ash.Seed.seed!(KilnCMS.Accounts.User, %{
       email: "mts-#{System.unique_integer([:positive])}@example.com",

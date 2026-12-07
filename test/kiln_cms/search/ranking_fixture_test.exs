@@ -89,7 +89,12 @@ defmodule KilnCMS.Search.RankingFixtureTest do
     original = Application.get_env(:kiln_cms, KilnCMS.Search, [])
     on_exit(fn -> Application.put_env(:kiln_cms, KilnCMS.Search, original) end)
 
+    # `section_concurrency: 1`: sections one at a time (#3310, as #3149). At
+    # 2, two section tasks wait on this test's one sandbox connection, and a
+    # loaded host drops one past `queue_target * 2`. Fan-out is
+    # `GlobalSectionsTest`'s subject, not this file's.
     put_search_env(
+      section_concurrency: 1,
       semantic: true,
       embedder: BagOfWordsEmbedder,
       semantic_max_distance: 0.8,
