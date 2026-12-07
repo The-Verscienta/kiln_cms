@@ -1444,7 +1444,16 @@ defmodule KilnClient do
   defp graphql_data?(%{"data" => data}) when is_map(data) or is_nil(data), do: true
   defp graphql_data?(_body), do: false
 
-  defp graphql_error(%{"errors" => [_ | _] = errors} = body, status) do
+  # Error objects only, as the JS client's `graphqlErrors()` keeps them, so
+  # `[nil, %{"code" => "forbidden"}]` reads its code from the object. The 400
+  # path can still carry a list with no object at all; that list stays as is.
+  defp graphql_error(%{"errors" => [_ | _] = all} = body, status) do
+    errors =
+      case Enum.filter(all, &is_map/1) do
+        [] -> all
+        objects -> objects
+      end
+
     first = hd(errors)
 
     code =
