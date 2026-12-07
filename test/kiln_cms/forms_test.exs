@@ -466,6 +466,24 @@ defmodule KilnCMS.FormsTest do
     end
   end
 
+  describe "the :locale opt (#3274)" do
+    test "is recorded when the attribute accepts it" do
+      form = form!([%{name: "email", label: "Email", field_type: :email}])
+
+      assert {:ok, submission} = Forms.submit(form, %{"email" => "a@b.co"}, locale: "fr")
+      assert submission.locale == "fr"
+    end
+
+    test "over the attribute's length limit, is recorded as nil and the submission stored" do
+      form = form!([%{name: "email", label: "Email", field_type: :email}])
+      too_long = String.duplicate("x", KilnCMS.Limits.identifier() + 1)
+
+      assert {:ok, submission} = Forms.submit(form, %{"email" => "a@b.co"}, locale: too_long)
+      assert submission.locale == nil
+      assert submission.data == %{"email" => "a@b.co"}
+    end
+  end
+
   defp reasons_for(submission) do
     context =
       Kiln.Forms.SpamCheck.Context.new(submission.data,

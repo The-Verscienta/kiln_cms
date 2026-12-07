@@ -112,6 +112,12 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="form-submission-body-params"></a>
+
+- **A form field named `slug` receives the visitor's answer (#3273).** `FormController.submit/2` and `submit_json/2` are routed as `POST /forms/:slug` and `POST /api/forms/:slug`, and Phoenix merges path params over body params, so a field with the machine name `slug` always got the form's own slug: it was stored as the answer, or a validation error was reported against the wrong value. This is the same class as `website` (#2267) and `locale` (#2716). Instead of reserving another field name, both endpoints now read the submission from the request body (`conn.body_params`) and take the slug from the path alone.
+  - **Headless clients:** every value a submission carries (the fields, the honeypot, `locale`, the human-verification token, the embed marker) was already posted in the body by the rendered form, the embed script and both client libraries. Values sent in the **query string** of a submission POST are no longer read; send them in the body, as [docs/forms.md](../forms.md) describes. The embed page's `?locale=` (a GET) is unaffected.
+- **An over-long or invalid `locale` no longer turns a submission into a 500 (#3274).** The submission's `locale` came straight from the request into a create whose attribute allows at most 255 characters, so any longer value raised and every public form answered 500 (bounded only by the `:form` rate limit). The value is now checked against the attribute's own type and constraints, and one that would be refused, or that contains a control character, is recorded as no language; the submission itself is stored and answered normally. A language the site doesn't serve (say `de-AT`) is still recorded as sent, since a headless front end may serve its own.
+
 <a id="site-storage-non-aws-region"></a>
 
 - **Site storage profiles work with S3-compatible regions AWS doesn't have (#3085).** `KilnCMS.Storage.SiteProfiles` built a profile's ExAws config from AWS's S3 defaults *for the profile's region*, and ExAws raises for a region shaped like an AWS one it doesn't know ("s3 not supported in region us-west-004 for partition aws"). So a Backblaze B2 (`us-west-004`) or Wasabi (`us-central-1`) profile could never be used: every upload was refused as "storage settings could not be read", and saving the region with a blank endpoint raised instead of answering "is required for region …". Cloudflare R2's `auto` was unaffected (ExAws answers no host for regions outside its partitions).
