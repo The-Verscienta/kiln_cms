@@ -145,12 +145,32 @@ defmodule KilnCMSWeb.PreviewLiveTest do
     render_hook(bob, "cursor", %{"x" => 0.1, "y" => 0.1})
     assert render(alice) =~ "remote-cursor"
 
+    # Wait on Bob's leave itself, not on a window for it (#3291): every
+    # Presence diff in the VM goes through one queue, so on a loaded suite the
+    # diff can take longer than any render-polling budget. The bound only
+    # matters if the leave never comes.
+    presence_topic = KilnCMSWeb.Presence.preview_topic("page", page.id)
+    Phoenix.PubSub.subscribe(KilnCMS.PubSub, presence_topic)
+
+    [bob_key] =
+      for %{key: key, name: "Bob"} <- KilnCMSWeb.Presence.preview_viewers("page", page.id),
+          do: key
+
     # Bob closes his window.
     ref = Process.monitor(bob.pid)
     GenServer.stop(bob.pid)
     assert_receive {:DOWN, ^ref, :process, _, _}
 
-    # Alice sees the presence drop and Bob's cursor removed (via a leave diff).
+    assert_receive %Phoenix.Socket.Broadcast{
+                     topic: ^presence_topic,
+                     event: "presence_diff",
+                     payload: %{leaves: %{^bob_key => _}}
+                   },
+                   30_000
+
+    # Alice sees the presence drop and Bob's cursor removed (via that leave
+    # diff). It was sent to her in the same broadcast, so this poll only
+    # covers her handling it.
     html = eventually(alice, "Bob", false)
     refute html =~ "remote-cursor"
     refute html =~ "2 viewing"

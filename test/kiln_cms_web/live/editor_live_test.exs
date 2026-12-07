@@ -1873,16 +1873,29 @@ defmodule KilnCMSWeb.EditorLiveTest do
       |> element(~s(button[phx-click="ask_takeover"][phx-value-field="title"]))
       |> render_click()
 
+      # Every wait below is on a message, never on the clock (#2798): a
+      # generous bound costs nothing once the message is there, and a loaded
+      # suite only ever makes the transfer later.
+      flush_ms = Application.fetch_env!(:kiln_cms, FieldLock)[:flush_ms]
+      asked_at = System.monotonic_time(:millisecond)
       refute render_click(lv, "confirm_takeover", %{}) =~ "takeover-dialog"
 
       # The holder was asked to flush — and ignores it.
-      assert_receive {:holder, ^holder, {:lock_flush, ^topic, "title"}}, 1_000
-      assert %{"title" => %{pid: ^holder}} = FieldLock.locks(topic)
+      assert_receive {:holder, ^holder, {:lock_flush, ^topic, "title"}}, 5_000
 
-      # `flush_ms` is 400 in test config: the lock stops waiting on its own.
-      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^lv_pid}}}, 2_000
-      assert_receive {:holder, ^holder, {:lock_taken, ^topic, "title", _by}}, 1_000
-      assert_push_event(lv, "lock_granted", %{field: "title"}, 1_000)
+      # The lock stops waiting on its own, and not before the flush timeout
+      # ran out. (Asserting the holder still has the field at some moment in
+      # between would race that timeout on a loaded scheduler.)
+      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^lv_pid}}}, flush_ms + 5_000
+      assert System.monotonic_time(:millisecond) - asked_at >= flush_ms
+      assert_receive {:holder, ^holder, {:lock_taken, ^topic, "title", _by}}, 5_000
+
+      # The lock sent `lock_granted` to the LiveView before it broadcast the
+      # lock map just received, so it is in the LiveView's mailbox: `render/1`
+      # returns only after the LiveView has handled it (and its reload of the
+      # record) and the push has reached this process.
+      render(lv)
+      assert_push_event(lv, "lock_granted", %{field: "title"}, 0)
 
       unlocked = render(lv)
       refute unlocked =~ "ring-warning"
