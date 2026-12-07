@@ -103,22 +103,30 @@ defmodule KilnCMS.CMS.FieldPaletteAndSchemaTest do
     end
   end
 
+  # Tests that read a schema error's wording pass this instead of the real
+  # 1-second deadline. On a loaded machine even a tiny check can miss that
+  # one, and then the deadline's message comes back instead of the schema's
+  # (#3475, #3559). Only the deadline tests below use a tight deadline.
+  @no_deadline 30_000
+
   describe "FieldSchema" do
     test "validates against draft 2020-12 with readable messages" do
-      assert FieldSchema.validate(%{"id" => 5}, @schema) == :ok
+      assert FieldSchema.validate(%{"id" => 5}, @schema, deadline_ms: @no_deadline) == :ok
 
-      assert {:error, [message]} = FieldSchema.validate(%{"id" => 1}, @schema)
+      assert {:error, [message]} =
+               FieldSchema.validate(%{"id" => 1}, @schema, deadline_ms: @no_deadline)
+
       assert message =~ "/id"
       assert message =~ "minimum"
 
-      assert {:error, [message]} = FieldSchema.validate(%{}, @schema)
+      assert {:error, [message]} = FieldSchema.validate(%{}, @schema, deadline_ms: @no_deadline)
       assert message =~ "required"
     end
 
     test "reports at most five problems" do
       schema = %{"type" => "object", "additionalProperties" => false}
       value = Map.new(1..20, &{"k#{&1}", 1})
-      assert {:error, messages} = FieldSchema.validate(value, schema)
+      assert {:error, messages} = FieldSchema.validate(value, schema, deadline_ms: @no_deadline)
       assert length(messages) <= 5
     end
 
@@ -176,22 +184,31 @@ defmodule KilnCMS.CMS.FieldPaletteAndSchemaTest do
 
     # #3063: a cold or busy node can take longer than the deadline to build a
     # schema. The deadline is for the value check, so a slow build must not
-    # refuse a valid value. The stand-in builder sleeps four times the
-    # deadline, so a build inside the deadline could not pass. The deadline is
-    # 250 ms, not tighter: the value check itself has to fit in it on a loaded
-    # CI runner, where 50 ms was missed (#3425, twice in a row).
+    # refuse a valid value. The stand-in builder sleeps past the deadline, so
+    # a build inside the deadline could not pass. The deadline itself is
+    # generous because the value check has to fit in it on a loaded machine:
+    # 50 ms was missed on CI (#3425) and 250 ms in a loaded local suite
+    # (#3475). The two calls run side by side, so the test waits for one
+    # sleep, not two.
     test "a slow schema build does not count against the deadline" do
+      deadline_ms = 3_000
+
       slow_build = fn schema ->
-        Process.sleep(1_000)
+        Process.sleep(deadline_ms + 500)
         JSV.build(schema, default_meta: FieldSchema.draft())
       end
 
-      assert FieldSchema.validate(%{"id" => 5}, @schema, build: slow_build, deadline_ms: 250) ==
-               :ok
+      validate = fn value ->
+        Task.async(fn ->
+          FieldSchema.validate(value, @schema, build: slow_build, deadline_ms: deadline_ms)
+        end)
+      end
 
-      assert {:error, [message]} =
-               FieldSchema.validate(%{"id" => 1}, @schema, build: slow_build, deadline_ms: 250)
+      valid = validate.(%{"id" => 5})
+      invalid = validate.(%{"id" => 1})
 
+      assert Task.await(valid, 15_000) == :ok
+      assert {:error, [message]} = Task.await(invalid, 15_000)
       assert message =~ "minimum"
     end
 
