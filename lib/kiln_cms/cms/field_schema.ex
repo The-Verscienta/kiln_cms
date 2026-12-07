@@ -31,6 +31,13 @@ defmodule KilnCMS.CMS.FieldSchema do
       schema limits above, so a slow build (a cold or busy node) never
       refuses a valid value (#3063).
 
+  The default deadline comes from
+  `config :kiln_cms, KilnCMS.CMS.FieldSchema, deadline_ms: ...`, read on every
+  check, and is 1,000 ms when unset. It is a test knob, not an operator
+  setting: `config/test.exs` raises it so a loaded test machine does not turn a
+  schema's own message into the deadline's (#3617). Tests of the deadline
+  itself pass `deadline_ms:` to `validate/3`.
+
   Failures are readable sentences naming the JSON Pointer of the offending
   value (`/dosage: value 1 is lower than minimum 3`), at most five of them.
   """
@@ -90,17 +97,24 @@ defmodule KilnCMS.CMS.FieldSchema do
   a raise.
 
   The schema is built before the deadline starts; the deadline bounds only
-  the check of `value`. `opts` exist for tests: `:deadline_ms` (default
-  #{@deadline_ms}) and `:build`, a function standing in for the builder.
+  the check of `value`. `opts` exist for tests: `:deadline_ms` (default: the
+  configured `:deadline_ms`, else #{@deadline_ms}) and `:build`, a function
+  standing in for the builder.
   """
   @spec validate(term(), map(), keyword()) :: :ok | {:error, [String.t()]}
   def validate(value, %{} = schema, opts \\ []) do
     build = Keyword.get(opts, :build, &build/1)
 
     case build.(schema) do
-      {:ok, root} -> check(value, root, Keyword.get(opts, :deadline_ms, @deadline_ms))
+      {:ok, root} -> check(value, root, Keyword.get_lazy(opts, :deadline_ms, &deadline_ms/0))
       {:error, message} -> {:error, [message]}
     end
+  end
+
+  defp deadline_ms do
+    :kiln_cms
+    |> Application.get_env(__MODULE__, [])
+    |> Keyword.get(:deadline_ms, @deadline_ms)
   end
 
   defp check(value, root, deadline_ms) do

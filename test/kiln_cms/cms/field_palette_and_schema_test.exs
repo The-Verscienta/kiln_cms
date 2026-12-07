@@ -106,7 +106,9 @@ defmodule KilnCMS.CMS.FieldPaletteAndSchemaTest do
   # Tests that read a schema error's wording pass this instead of the real
   # 1-second deadline. On a loaded machine even a tiny check can miss that
   # one, and then the deadline's message comes back instead of the schema's
-  # (#3475, #3559). Only the deadline tests below use a tight deadline.
+  # (#3475, #3559). Only the deadline tests below use a tight deadline. A
+  # check on the write path cannot take the option; it gets the test env's
+  # raised default instead (`config/test.exs`, #3617).
   @no_deadline 30_000
 
   describe "FieldSchema" do
@@ -174,12 +176,18 @@ defmodule KilnCMS.CMS.FieldPaletteAndSchemaTest do
       assert {:error, _} = FieldSchema.check_schema("string")
     end
 
+    # The test env raises the default deadline (#3617), so this passes the
+    # production one. The bound leaves a loaded machine room to reap the
+    # task; a check left to run to completion would take far longer.
     test "an expensive check fails with a message instead of hanging" do
+      deadline_ms = 1_000
       schema = %{"type" => "string", "pattern" => "^(a+)+$"}
       value = String.duplicate("a", 40) <> "!"
       started = System.monotonic_time(:millisecond)
-      assert {:error, [_ | _]} = FieldSchema.validate(%{"v" => value} |> Map.fetch!("v"), schema)
-      assert System.monotonic_time(:millisecond) - started < 4_000
+
+      assert {:error, [_ | _]} = FieldSchema.validate(value, schema, deadline_ms: deadline_ms)
+
+      assert System.monotonic_time(:millisecond) - started < deadline_ms + 9_000
     end
 
     # #3063: a cold or busy node can take longer than the deadline to build a
