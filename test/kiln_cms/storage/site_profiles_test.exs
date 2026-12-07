@@ -262,6 +262,14 @@ defmodule KilnCMS.Storage.SiteProfilesTest do
       assert {:error, error} = save(org, %{endpoint: "", region: "auto"})
       assert Exception.message(error) =~ "endpoint"
 
+      # Shaped like AWS regions, which ExAws raises on rather than answering (#3085).
+      for region <- ["us-west-004", "us-central-1"] do
+        assert {:error, error} = save(org, %{endpoint: "", region: region})
+        assert Exception.message(error) =~ "is required for region #{region}"
+      end
+
+      assert SiteProfiles.target(nil, "us-west-004") == :error
+
       assert {:ok, _row} = save(org, %{endpoint: "", region: "eu-west-1"})
       assert {:ok, profile} = SiteProfiles.for_upload(org.id)
       assert profile.config.host =~ "amazonaws.com"
@@ -290,6 +298,23 @@ defmodule KilnCMS.Storage.SiteProfilesTest do
       end
 
       assert Map.fetch!(config, :security_token) == nil
+    end
+
+    # #3085: ExAws raises for a region shaped like an AWS one that AWS doesn't
+    # have, and R2's `auto` is outside its partitions altogether.
+    test "a non-AWS provider's region works with its endpoint", %{org: org} do
+      for region <- ["auto", "us-west-004", "us-central-1"] do
+        save!(org, %{region: region})
+        assert {:ok, %{config: config}} = SiteProfiles.for_upload(org.id), region
+
+        assert %{host: "s3.site.example", scheme: "https://", region: ^region} = config
+
+        for {key, value} <- config do
+          refute lazy?(value), "#{region}: #{key} is left to ExAws to resolve: #{inspect(value)}"
+        end
+
+        assert Map.fetch!(config, :security_token) == nil
+      end
     end
   end
 
