@@ -108,6 +108,8 @@ else.
 
 ### Fixed
 
+- **A site storage profile for an S3-compatible provider whose region AWS doesn't have (Backblaze B2 `us-west-004`, Wasabi `us-central-1`) now works.** Uploads to it were refused as unreadable settings, and saving such a region with no endpoint failed with an error instead of asking for the endpoint.
+  ([#3614](https://github.com/The-Verscienta/kiln_cms/pull/3614) · [long form](docs/changelog/unreleased.md#site-storage-non-aws-region))
 - **Scanner guard: an automatic IP-block rule is now told apart by its actor-set `source`, not the "Automatic:" note, so an admin rule merely noted "Automatic:" no longer counts toward the guard's rule cap or shows as automatic on `/editor/ip-blocks`.** The console marks scanner-guard rules with an **Automatic** badge and states their refusals are logged but raise no security alert, and `kiln_cms.ip_block.refused.count` is now tagged by the matched rule's `source`.
   ([#3570](https://github.com/The-Verscienta/kiln_cms/pull/3570) · [long form](docs/changelog/unreleased.md#scanner-guard-automatic-by-source))
 - **A visual-editing bridge (`/ws/bridge`) connection opened with an API key now stops streaming drafts within one re-check interval when the key expires or is revoked by a path that broadcasts nothing; the re-check re-verifies the key by id each interval instead of trusting the connect-time record.**
