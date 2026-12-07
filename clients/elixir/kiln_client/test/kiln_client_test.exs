@@ -758,7 +758,19 @@ defmodule KilnClientTest do
       {"form/2", "/api/forms/contact", ["null", "[]"], quote(do: KilnClient.form("contact"))},
       {"restore_revision/4", "/api/content/post/p1/revisions/v1/restore",
        ["null", "{}", "[]", ~s({"data":[]})],
-       quote(do: KilnClient.restore_revision("post", "p1", "v1", api_key: "kiln_writer")), :post}
+       quote(do: KilnClient.restore_revision("post", "p1", "v1", api_key: "kiln_writer")), :post},
+      # #3176: neither a `data` map (or null) nor an error object.
+      {"graphql/3", "/gql",
+       [
+         "null",
+         "{}",
+         "[]",
+         ~s({"errors":[]}),
+         ~s({"data":1}),
+         ~s({"data":[]}),
+         ~s({"data":"x"}),
+         ~s({"errors":[null]})
+       ], quote(do: KilnClient.graphql("{ a }")), :post}
     ]
 
     for read <- @reads do

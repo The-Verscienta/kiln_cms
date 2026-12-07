@@ -20,9 +20,12 @@
  *     │                            `null` where a document was due) — not an
  *     │                            HTTP error
  *     ├─ KilnGraphQLError          `/gql` answered with `errors`
- *     └─ KilnConfigError           refused client-side: the client lacks what the
- *                                  call needs (a write with no API key, a signed
- *                                  image URL with no transform key, no WebCrypto)
+ *     ├─ KilnConfigError           refused client-side: the client lacks what the
+ *     │                            call needs (a write with no API key, a signed
+ *     │                            image URL with no transform key, no WebCrypto)
+ *     └─ KilnArgumentError         refused client-side: an argument or option is
+ *                                  invalid (an image-transform width that is not
+ *                                  a positive integer, an unknown `fit`…)
  *
  * Aborts are the one thing deliberately *not* wrapped: a caller's own
  * `AbortSignal` (or the client's timeout) rejects with the platform's
@@ -216,9 +219,11 @@ export class KilnNetworkError extends KilnError {
  *
  * So is valid JSON of the wrong shape on a read that promises one (`null` or
  * `{}` where a JSON:API document, a sync page or a `{data: …}` envelope was
- * due): the message says "a JSON body of the wrong shape", `body` is the raw
- * text, and there is no `cause`. Before, those resolved an empty list,
- * `null` or a bogus record, or crashed with a `TypeError`.
+ * due), and a `graphql` answer with neither a `data` object (or `null`) nor a
+ * non-empty `errors` list (`{}`, `{"errors": []}`): the message says "a JSON
+ * body of the wrong shape", `body` is the raw text, and there is no `cause`.
+ * Before, those resolved an empty list, `null`, `{}` or a bogus record, or
+ * crashed with a `TypeError`.
  */
 export class KilnUnexpectedBodyError extends KilnError {
   declare readonly status: number;
@@ -287,13 +292,31 @@ export class KilnGraphQLError extends KilnError {
  * call. `code` names what is missing: `missing_api_key` (a write with no
  * `apiKey`), `missing_image_transform_key` (a signed image URL with no
  * `imageTransformKey`, or an empty key passed to a signed builder),
- * `webcrypto_unavailable` (signing in a runtime without
- * `globalThis.crypto.subtle`).
+ * `webcrypto_unavailable` (signing an image URL, or `verifyWebhook`, in a
+ * runtime without `globalThis.crypto.subtle`).
  */
 export class KilnConfigError extends KilnError {
   constructor(message: string, code: string) {
     super(message, { code });
     this.name = "KilnConfigError";
+  }
+}
+
+/**
+ * Refused before any request was sent — an argument or option the caller
+ * passed is invalid: the image-transform builders (`transformPath`,
+ * `transformSrcset`, their signed twins, `snapTransformSize` and the client's
+ * `imageUrl`/`imageSrcset`/`signedImageUrl`/`signedImageSrcset`) reject an
+ * empty `media.id`, a width, height or quality out of range, an unknown
+ * `fit`/`crop`/`format`, a malformed `aspectRatio`, `height` together with
+ * `aspectRatio`, or an empty `sizes` ladder. `code` is `invalid_argument`;
+ * `message` names the offending option. It is a `KilnError`, so a caller
+ * catching `Error` still catches it.
+ */
+export class KilnArgumentError extends KilnError {
+  constructor(message: string, code = "invalid_argument") {
+    super(message, { code });
+    this.name = "KilnArgumentError";
   }
 }
 

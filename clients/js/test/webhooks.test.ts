@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { verifyWebhook } from "../src/index.js";
+import { isKilnError, KilnConfigError, verifyWebhook } from "../src/index.js";
 
 // The same vector `KilnCMS.WebhooksTest` and the Elixir client assert, so the
 // three implementations cannot drift apart unnoticed.
@@ -56,5 +56,35 @@ describe("verifyWebhook", () => {
         reason: "malformed",
       });
     }
+  });
+
+  describe("without Web Crypto", () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it("rejects with KilnConfigError webcrypto_unavailable", async () => {
+      vi.stubGlobal("crypto", undefined);
+
+      const error = await verifyWebhook(secret, body, header, { now }).catch(
+        (caught: unknown) => caught,
+      );
+
+      expect(error).toBeInstanceOf(KilnConfigError);
+      expect(isKilnError(error)).toBe(true);
+      expect((error as KilnConfigError).code).toBe("webcrypto_unavailable");
+      expect((error as KilnConfigError).message).toBe(
+        "verifyWebhook needs Web Crypto (globalThis.crypto.subtle)",
+      );
+    });
+
+    it("still answers a malformed header without it", async () => {
+      vi.stubGlobal("crypto", undefined);
+
+      expect(await verifyWebhook(secret, body, "nonsense", { now })).toEqual({
+        ok: false,
+        reason: "malformed",
+      });
+    });
   });
 });

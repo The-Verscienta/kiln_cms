@@ -1,5 +1,6 @@
 export { createClient, KilnClient, type KilnClientOptions } from "./client.js";
 export {
+  KilnArgumentError,
   KilnAuthError,
   KilnConfigError,
   KilnConflictError,

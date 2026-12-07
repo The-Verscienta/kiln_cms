@@ -584,6 +584,31 @@ defmodule KilnClientWriteTest do
                KilnClient.graphql("{ a }")
     end
 
+    test ~s({"data": null} with no errors is an empty result) do
+      stub(200, %{"data" => nil})
+      assert {:ok, %{}} = KilnClient.graphql("{ a }")
+    end
+
+    test "an errors list beside a data of the wrong shape is still :graphql" do
+      stub(200, %{"data" => [], "errors" => [%{"message" => "boom"}]})
+
+      assert {:error, %Error{reason: :graphql, status: 200, data: []}} =
+               KilnClient.graphql("{ a }")
+    end
+
+    test ~s({"data": {}} with an error list of no error objects reads the data) do
+      stub(200, %{"data" => %{"a" => 1}, "errors" => [nil]})
+      assert {:ok, %{"a" => 1}} = KilnClient.graphql("{ a }")
+    end
+
+    test "a non-object entry in the errors list is skipped, as the JS client does" do
+      stub(200, %{"errors" => [nil, %{"message" => "x", "code" => "forbidden"}]})
+
+      assert {:error,
+              %Error{reason: :graphql, code: "forbidden", errors: [%{"code" => "forbidden"}]}} =
+               KilnClient.graphql("{ a }")
+    end
+
     test "mutation payload errors are data, not an error" do
       # Ash reports a refused mutation inside the payload; the helper must not
       # invent a failure the caller did not ask it to detect.

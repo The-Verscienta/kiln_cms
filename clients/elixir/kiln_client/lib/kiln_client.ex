@@ -1380,6 +1380,14 @@ defmodule KilnClient do
   is one, but does not require it — the published-content queries are
   anonymous. Options: `:api_key`, `:operation_name`, `:req`.
 
+  A 2xx body that is not a GraphQL response (not a JSON object, or one with
+  neither a `data` map (or `null`) nor an `errors` list holding at least one
+  map: `{}`, `[]`, `null`, `{"data": 1}`, `{"errors": []}`, `{"errors":
+  [null]}`) is `{:error, %KilnClient.Error{reason: :unexpected_body}}` with
+  the decoded body in `:body`. `{"data": null}` with no errors is
+  `{:ok, %{}}`. Entries of `errors` that aren't maps are skipped: `:errors`
+  holds the maps, and `:code` is the first one's.
+
   Ash mutations report a refused write *inside* `data` — the payload's own
   `errors` field, with `result: nil` — not as a top-level error, so select
   `errors { message code }` on mutations and check it.
@@ -1411,14 +1419,43 @@ defmodule KilnClient do
       # Absinthe refuses an unparseable document with a 400 whose body is
       # still GraphQL-shaped; surface it as the GraphQL error it is.
       {:ok, %Req.Response{status: 400, body: %{"errors" => [_ | _]} = body}} ->
-        graphql_result(body, 400)
+        graphql_error(body, 400)
 
       other ->
         to_error(other, :post, "/gql")
     end
   end
 
-  defp graphql_result(%{"errors" => [_ | _] = errors} = body, status) do
+  # A 2xx GraphQL response is a top-level `errors` list with at least one
+  # error object, or a `data` that is a map or `nil` (`{"data": null}` reads
+  # as `%{}`). Anything else (`{}`, `[]`, `null`, `{"data": 1}`,
+  # `{"errors": []}`) is not an answer to the query.
+  defp graphql_result(body, status) do
+    cond do
+      graphql_errors?(body) -> graphql_error(body, status)
+      graphql_data?(body) -> {:ok, body["data"] || %{}}
+      true -> wrong_shape(status, body, :post, "/gql")
+    end
+  end
+
+  defp graphql_errors?(%{"errors" => errors}) when is_list(errors),
+    do: Enum.any?(errors, &is_map/1)
+
+  defp graphql_errors?(_body), do: false
+
+  defp graphql_data?(%{"data" => data}) when is_map(data) or is_nil(data), do: true
+  defp graphql_data?(_body), do: false
+
+  # Error objects only, as the JS client's `graphqlErrors()` keeps them, so
+  # `[nil, %{"code" => "forbidden"}]` reads its code from the object. The 400
+  # path can still carry a list with no object at all; that list stays as is.
+  defp graphql_error(%{"errors" => [_ | _] = all} = body, status) do
+    errors =
+      case Enum.filter(all, &is_map/1) do
+        [] -> all
+        objects -> objects
+      end
+
     first = hd(errors)
 
     code =
@@ -1437,8 +1474,6 @@ defmodule KilnClient do
      }}
   end
 
-  defp graphql_result(%{"data" => data}, _status), do: {:ok, data || %{}}
-  defp graphql_result(_body, _status), do: {:ok, %{}}
   @doc "Browser-facing Kiln base URL (media `url`s are absolute, so this is rarely needed)."
   @spec public_url() :: String.t()
   def public_url do
