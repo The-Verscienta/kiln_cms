@@ -186,11 +186,13 @@ defmodule KilnCMS.CMS.ReverseFields do
   # Whether the working copy's value of `field` holds an item with this id,
   # in any case (`ReferenceSnapshots.canonical_id/1`): an object element of a
   # list, or a single value's object. Built in SQL so the id stays a plain
-  # text parameter; a value of the other shape holds nothing, as before.
+  # text parameter; a value of the other shape holds nothing, as before. The
+  # list form is a CASE, not an AND: Postgres does not promise to test the
+  # type first, and `jsonb_array_elements` raises on an object.
   defp holds(field, id, true) do
     expr(
       fragment(
-        "(jsonb_typeof(? -> 'custom_fields' -> ?) = 'array' AND EXISTS (SELECT 1 FROM jsonb_array_elements(? -> 'custom_fields' -> ?) AS e WHERE jsonb_typeof(e) = 'object' AND lower(e ->> 'id') = lower(?::text)))",
+        "(CASE WHEN jsonb_typeof(? -> 'custom_fields' -> ?) = 'array' THEN EXISTS (SELECT 1 FROM jsonb_array_elements(? -> 'custom_fields' -> ?) AS e WHERE jsonb_typeof(e) = 'object' AND lower(e ->> 'id') = lower(?::text)) ELSE false END)",
         working_fields,
         ^field,
         working_fields,

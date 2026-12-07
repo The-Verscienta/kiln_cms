@@ -272,6 +272,20 @@ defmodule KilnCMS.CMS.ReverseWritesTest do
       assert %{pending: :add, link: %{position: 1}} =
                rows(ctx.target, ctx.reverse, ctx.admin)[source.id]
     end
+
+    # A list field's held value may be a lone object (stored before the field
+    # became `multiple`, or written around the write path): the probe for a
+    # list reads it as holding nothing rather than raising.
+    test "a held lone object under a list field is read without raising", ctx do
+      source = post!(ctx.admin, "Bread", %{ctx.field => [ctx.other.id]}, publish: true)
+      assert {:ok, _} = ReverseFields.connect(ctx.target, ctx.reverse, source, actor: ctx.admin)
+
+      working = reload(source).working_fields
+      lone = %{"id" => ctx.target.id, "type" => "page"}
+      write_raw!(source, "working_fields", put_in(working, ["custom_fields", ctx.field], lone))
+
+      refute Map.has_key?(rows(ctx.target, ctx.reverse, ctx.admin), source.id)
+    end
   end
 
   test "a lock conflict fails that source only", ctx do
