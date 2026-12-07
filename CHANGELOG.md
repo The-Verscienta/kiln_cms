@@ -69,6 +69,10 @@ else.
   An older release refuses a held account's password and passkeys but still accepts its magic links, reset links and single sign-on, and has no page to approve it.
   ([#3600](https://github.com/The-Verscienta/kiln_cms/pull/3600) · [long form](docs/changelog/unreleased.md#held-database-needs-this-release))
 
+- **Backups: an S3 destination whose endpoint names a bucket (`https://kiln.s3.amazonaws.com`) is now checked for overlap as each place it may write, so it and a destination it shares that bucket with may stop pruning until you delete one.**
+  Backups, restores and edits keep working, and nothing is re-sent. No migration; rolling back is safe.
+  ([#PR](https://github.com/The-Verscienta/kiln_cms/pull/PR) · [long form](docs/changelog/unreleased.md#backup-s3-bucket-in-endpoint-upgrade))
+
 ### Breaking
 
 - **`scripts/restore.sh db` and `end-access` refuse to run without `RESTORE_KEEP_ADMIN=<an admin's email>` (every other staff account is held) or `RESTORE_KEEP_ACCOUNTS=1` (none is), and the success line `KILN_RESTORE_ACCESS_STATUS=ended-and-checked` is retired.**
@@ -166,6 +170,9 @@ else.
 - **Backups: the note that turns downloads off now follows the organization count while the page is open, so a second organization hides the Download menus without a reload, and it says when Kiln can't tell yet how many organizations there are.**
   Downloads stay refused exactly as before; only the page's display and wording change. No migration, no API change.
   ([#3599](https://github.com/The-Verscienta/kiln_cms/pull/3599) · [long form](docs/changelog/unreleased.md#backup-download-note-follows-org-count))
+- **Backups: a new S3 destination whose endpoint is a bucket's own address on a known store (AWS, R2, B2, Wasabi, Scaleway, OVHcloud, Linode, Spaces, GCS) is refused with the service endpoint to use, so two destinations on one bucket can no longer prune each other's backups.**
+  Other hosts, such as a MinIO, are never refused; destinations stored before keep working.
+  ([#PR](https://github.com/The-Verscienta/kiln_cms/pull/PR) · [long form](docs/changelog/unreleased.md#backup-s3-bucket-in-endpoint))
 
 ### Security
 
