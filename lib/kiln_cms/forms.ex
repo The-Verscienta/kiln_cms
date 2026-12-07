@@ -290,7 +290,8 @@ defmodule KilnCMS.Forms do
       a refused human-verification token is reported under
       `challenge_field/0`.
 
-  `opts`: `:locale` (recorded on the submission) and `:remote_ip` (handed to
+  `opts`: `:locale` (recorded on the submission, or nil when the attribute
+  would refuse it, such as one over its length limit) and `:remote_ip` (handed to
   the verification provider only when the operator turned `send_remote_ip`
   on; never stored). `:now` (a `DateTime`, for tests) is when the
   submission arrived, which a field's `no_past` limit compares with
@@ -450,7 +451,7 @@ defmodule KilnCMS.Forms do
         %{
           form_id: form.id,
           data: data,
-          locale: Keyword.get(opts, :locale),
+          locale: recorded_locale(Keyword.get(opts, :locale)),
           fill_time_ms: fill_time_ms(Map.get(params, @rendered_at_field)),
           challenge: Keyword.get(opts, :challenge)
         },
@@ -470,6 +471,27 @@ defmodule KilnCMS.Forms do
     end
 
     submission
+  end
+
+  # The submission's language as the request gave it, or nil when the
+  # `locale` attribute would refuse it (#3274). `:locale` comes straight from
+  # the request, and a value over the attribute's `max_length` made the create
+  # raise, so the whole submission was a 500. Checked against the attribute's
+  # own type and constraints, so the two cannot drift. A value with a control
+  # character is no language tag either, and is dropped the same way. A
+  # language Kiln does not serve is kept, as before: a headless front end may
+  # serve its own.
+  defp recorded_locale(locale) do
+    %{type: type, constraints: constraints} =
+      Ash.Resource.Info.attribute(KilnCMS.CMS.FormSubmission, :locale)
+
+    with false <- is_binary(locale) and String.match?(locale, ~r/[[:cntrl:]]/u),
+         {:ok, cast} <- Ash.Type.cast_input(type, locale, constraints),
+         {:ok, valid} <- Ash.Type.apply_constraints(type, cast, constraints) do
+      valid
+    else
+      _refused -> nil
+    end
   end
 
   # A/B experiments (#499). The rendered page injected the variant it served as a
