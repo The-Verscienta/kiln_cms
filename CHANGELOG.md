@@ -131,6 +131,9 @@ else.
 
 ### Fixed
 
+- **`scripts/restore.sh` creates the database, and the drill's teardown hint drops it, on the server `RESTORE_DATABASE_URL` names.**
+  Both used libpq's default server before, so a restore to another host left a stray empty database locally and the printed `dropdb` pointed there. The drill's throwaway-name check now ignores case.
+  ([#3705](https://github.com/The-Verscienta/kiln_cms/pull/3705) · [long form](docs/changelog/unreleased.md#restore-target-server))
 - **Comping a member who is already comped no longer re-sends `membership.activated`, and `canceled_at` is the latest cancellation.**
   A comp now records the status the membership really had (`previous_status: "canceled"` for a canceled member), and a member who lapses twice reports the second date.
   ([#3702](https://github.com/The-Verscienta/kiln_cms/pull/3702) · [long form](docs/changelog/unreleased.md#membership-comp-transitions))

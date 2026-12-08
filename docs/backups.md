@@ -8265,9 +8265,12 @@ stop those connections, so:
   database is gone whatever happens next: the script ends the access in
   whatever is there, even if the load fails before it has written anything.
 
-For a server elsewhere, create the new database there yourself:
-`restore.sh`'s own `createdb` runs against libpq's default server, not the
-URL's ([#3329](https://github.com/The-Verscienta/kiln_cms/issues/3329)).
+`restore.sh` creates the database on the server the URL names, connecting
+through its `postgres` database and then `template1`, with the password passed
+only in `PGPASSWORD`. A role without `CREATEDB` skips that step: create the
+database on that server yourself first. Releases up to 1.14 ran `createdb`
+against libpq's default server instead
+([#3329](https://github.com/The-Verscienta/kiln_cms/issues/3329)).
 
 ### What a database restore ends, and what it does not
 
@@ -8761,14 +8764,17 @@ staging tooling exists precisely for "serve a prod clone safely" —
 `STAGING_DATABASE_URL=… ./scripts/staging.sh down`, which drops it on the
 server the URL names.
 
-The two scripts check the name against different lists. The drill takes a
-name containing `drill`, `staging`, `scratch` or `tmp`; the scrub and
+The two scripts check the name against different lists, both in any case.
+The drill takes a name containing `drill`, `staging`, `scratch` or `tmp`; the scrub and
 `staging.sh up` and `down` take one containing `staging`, `preview`,
 `ephemeral`, `tmp` or `scratch`, in any case. A name like
 `kiln_drill_scratch` passes both. A plain `kiln_drill` passes the drill but
 is refused by the scrub and `down` unless you set `KILN_STAGING_FORCE=true`.
-The drill's own closing hint, `dropdb <name>`, connects to libpq's default
-server rather than the URL's
+The drill's closing hint drops the database on the server
+`RESTORE_DATABASE_URL` names:
+`dropdb --maintenance-db='<the URL without its password>&dbname=postgres' -- '<name>'`,
+with the password exported as `PGPASSWORD`. Releases up to 1.14 printed a bare
+`dropdb <name>`, which connects to libpq's default server
 ([#3329](https://github.com/The-Verscienta/kiln_cms/issues/3329)).
 
 `bin/backup preflight <stamp>` checks a backup in `BACKUP_DIR` before a
