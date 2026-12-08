@@ -356,7 +356,7 @@ defmodule KilnCMS.Blocks.PortableText do
   defp blocks_from_node(%{"type" => "table"} = node, key) do
     rows =
       node["content"]
-      |> List.wrap()
+      |> node_children()
       |> Enum.filter(&(&1["type"] == "tableRow"))
       |> Enum.map(&table_row_from/1)
 
@@ -376,12 +376,12 @@ defmodule KilnCMS.Blocks.PortableText do
   # TipTap: bulletList > listItem[] > (paragraph + optional nested list).
   # PT: one block per item with `listItem` + `level`; nesting via level.
   defp list_items(%{"content" => items}, kind, level, key) do
-    Enum.reduce(List.wrap(items), {[], key}, fn item, {acc, key} ->
+    Enum.reduce(node_children(items), {[], key}, fn item, {acc, key} ->
       # Several paragraphs in one item keep a line break between them, as in
       # a blockquote.
       inline =
         item["content"]
-        |> List.wrap()
+        |> node_children()
         |> Enum.filter(&(&1["type"] == "paragraph"))
         |> Enum.map(&(&1["content"] || []))
         |> Enum.reject(&(&1 == []))
@@ -397,7 +397,7 @@ defmodule KilnCMS.Blocks.PortableText do
 
       {nested, key} =
         item["content"]
-        |> List.wrap()
+        |> node_children()
         |> Enum.filter(&(&1["type"] in ["bulletList", "orderedList"]))
         |> Enum.reduce({[], key + 1}, fn sub, {sub_acc, key} ->
           {emitted, key} = list_items(sub, list_kind(sub["type"]), level + 1, key)
@@ -413,12 +413,18 @@ defmodule KilnCMS.Blocks.PortableText do
   defp table_row_from(row) do
     cells =
       row["content"]
-      |> List.wrap()
+      |> node_children()
       |> Enum.filter(&(&1["type"] in ["tableCell", "tableHeader"]))
       |> Enum.map(&table_cell_from/1)
 
     %{"cells" => cells}
   end
+
+  # A container's child nodes, keeping only maps. The editor's JSON arrives
+  # through a client-controlled hidden input, so an entry under a list, list
+  # item, table or row may be a string or a number, and `entry["type"]` on
+  # one raises (#3390).
+  defp node_children(content), do: content |> List.wrap() |> Enum.filter(&is_map/1)
 
   # Cell content is block-level in TipTap (`block+`); PT cells store flat
   # spans. Paragraphs contribute their inline content directly and every other

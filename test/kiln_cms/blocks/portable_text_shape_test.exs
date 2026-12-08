@@ -93,6 +93,67 @@ defmodule KilnCMS.Blocks.PortableTextShapeTest do
         end
       end
     end
+
+    # Fails on the code before #3390: list and table walkers read `entry["type"]`
+    # and `entry["content"]` on every entry, and a string or number raised.
+    @junk ["x", 1, nil, ["x"]]
+
+    test "a list keeps its map items and skips the rest" do
+      for type <- ["bulletList", "orderedList"], junk <- @junk do
+        list = %{"type" => type, "content" => [junk, list_item(para("one")), junk]}
+
+        assert [%{"listItem" => _, "level" => 1} = item] = PortableText.from_tiptap(doc([list]))
+        assert PortableText.to_plain_text([item]) == "one"
+
+        assert [] = PortableText.from_tiptap(doc([%{"type" => type, "content" => junk}]))
+      end
+    end
+
+    test "a list item keeps its paragraphs and nested lists and skips the rest" do
+      for junk <- @junk do
+        item = %{
+          "type" => "listItem",
+          "content" => [junk, para("one"), junk, bullet_list([list_item(para("two"))])]
+        }
+
+        assert [first, nested] = PortableText.from_tiptap(doc([bullet_list([item])]))
+        assert PortableText.to_plain_text([first]) == "one"
+        assert %{"level" => 2} = nested
+        assert PortableText.to_plain_text([nested]) == "two"
+
+        assert [%{"children" => []}] =
+                 PortableText.from_tiptap(
+                   doc([bullet_list([%{"type" => "listItem", "content" => junk}])])
+                 )
+      end
+    end
+
+    test "a table keeps its map rows and cells and skips the rest" do
+      cell = %{"type" => "tableCell", "content" => [para("cell")]}
+
+      for junk <- @junk do
+        row = %{"type" => "tableRow", "content" => [junk, cell, junk]}
+        table = %{"type" => "table", "content" => [junk, row, junk]}
+
+        assert [%{"_type" => "table", "rows" => [%{"cells" => [pt_cell]}]}] =
+                 PortableText.from_tiptap(doc([table]))
+
+        assert [%{"text" => "cell"}] = pt_cell["children"]
+
+        assert [%{"_type" => "table", "rows" => []}] =
+                 PortableText.from_tiptap(doc([%{"type" => "table", "content" => junk}]))
+
+        assert [%{"_type" => "table", "rows" => [%{"cells" => []}]}] =
+                 PortableText.from_tiptap(
+                   doc([
+                     %{
+                       "type" => "table",
+                       "content" => [%{"type" => "tableRow", "content" => junk}]
+                     }
+                   ])
+                 )
+      end
+    end
   end
 
   defp assert_kept(_output, nil), do: :ok
