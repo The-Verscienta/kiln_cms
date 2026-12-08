@@ -17,7 +17,7 @@ defmodule KilnCMSWeb.SocketJoinBudgetTest do
   """
   use ExUnit.Case, async: false
 
-  import KilnCMS.RateLimitHelpers, only: [client_address: 0, spent: 2]
+  import KilnCMS.RateLimitHelpers, only: [client_address: 0]
 
   alias KilnCMS.RateLimitHelpers
   alias KilnCMS.Test.BudgetWindow
@@ -94,10 +94,27 @@ defmodule KilnCMSWeb.SocketJoinBudgetTest do
       # window charge it too (a bare `connect/2` has no address), so a lowered
       # limit here would see their spend as its own. Assert the DELTA on that
       # key instead — the charge landed on the shared bucket, and did not crash.
-      before = spent(:gql_join, "unknown")
+      #
+      # Only the current window's row is read (#3637). `spent/2` sums every
+      # row for the key, closed windows included, and Hammer's cleaner deletes
+      # a closed one whenever it ticks, so a sum taken on either side of a
+      # tick could drop by a window other files wrote. The window is a fresh
+      # one, so no boundary falls between the reads; the limit stays at the
+      # test-env ceiling, so the shared spend in it is never refused.
+      {limit, _scale} = Map.fetch!(RateLimit.limits(), :gql_join)
+      scale = BudgetWindow.fresh_window_ms()
+      RateLimitHelpers.put_limit(:gql_join, limit, scale)
+      key = "gql_join:" <> RateLimit.client_key(nil)
+
+      # A closed window on the same key, and a clean between the two reads:
+      # the shape that made the summed delta read short.
+      :ets.insert(RateLimit, {{key, 0}, 5, 1})
+      before = RateLimit.get(key, scale)
+      Hammer.ETS.FixWindow.clean(%{table: RateLimit})
+      assert :ets.lookup(RateLimit, {key, 0}) == []
 
       assert :ok = SocketJoinBudget.charge(:gql_join, %{})
-      assert spent(:gql_join, "unknown") == before + 1
+      assert RateLimit.get(key, scale) == before + 1
     end
   end
 end
