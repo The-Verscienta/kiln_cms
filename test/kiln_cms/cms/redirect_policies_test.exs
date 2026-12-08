@@ -32,17 +32,17 @@ defmodule KilnCMS.CMS.RedirectPoliciesTest do
   defp page, do: Ash.Seed.seed!(Page, %{title: "T", slug: "rp-pg-#{uniq()}", state: :published})
   defp post, do: Ash.Seed.seed!(Post, %{title: "T", slug: "rp-po-#{uniq()}", state: :published})
 
+  # Seeded, not created: the orphans below (a target that is gone, a type
+  # that is no longer registered) are rows `Redirect.create` refuses today,
+  # but that a site can still hold once their target goes away.
   defp redirect(target_type, target) do
-    CMS.create_redirect!(
-      %{
-        path: "/retired-#{uniq()}",
-        locale: "en",
-        target_type: target_type,
-        target_id: target.id
-      },
-      authorize?: false,
-      tenant: target.org_id
-    )
+    Ash.Seed.seed!(KilnCMS.CMS.Redirect, %{
+      path: "/retired-#{uniq()}",
+      locale: "en",
+      target_type: target_type,
+      target_id: target.id,
+      org_id: target.org_id
+    })
   end
 
   defp destroy(redirect, actor) do

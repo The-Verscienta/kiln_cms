@@ -150,7 +150,9 @@ The first is kept.
 
 **Redirects are built from the permalink's path**, not the whole URL — the old
 host is by definition not this one. An old home page (`/`) is skipped: pointing
-the new site's root at one imported post would break it.
+the new site's root at one imported post would break it. So is a permalink that
+is already the imported record's new address (a page that was `/about/` and is
+`/about` here): a redirect there would point at itself.
 
 **Publication dates are restored.** `published_at` is not an authored field —
 the `:publish` transition stamps `utc_now` — so the importer puts the source
@@ -227,7 +229,8 @@ decisions:
   one, because the report cannot show a decision the parser made.
 - **Internal `#tags` are skipped.** Public tags become tags; no category is set.
 - **Redirects come from `/{slug}/`**, Ghost's default permalink. A custom
-  `routes.yaml` structure needs its redirects added by hand.
+  `routes.yaml` structure needs its redirects added by hand, on the
+  **Redirects** page or [over the API](json-api.md#managing-redirects).
 - **The file is read whole,** and files over 128 MB are refused up front.
 
 Members, comments, tiers, offers and code injection are not imported; see

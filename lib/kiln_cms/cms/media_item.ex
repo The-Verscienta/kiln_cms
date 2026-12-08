@@ -178,7 +178,7 @@ defmodule KilnCMS.CMS.MediaItem do
   @create_accept @writable_fields ++ [:quarantined, :storage_profile_id, :image_backend]
 
   actions do
-    # Not atomic: the `BustMediaCache` after-action runs an in-BEAM side effect.
+    # Not atomic: the `BustMediaCache` after-commit hook runs an in-BEAM side effect.
     destroy :destroy, primary?: true, require_atomic?: false
 
     default_accept @writable_fields ++ [:audience]
@@ -236,7 +236,7 @@ defmodule KilnCMS.CMS.MediaItem do
         end
     end
 
-    # Not atomic: the `BustMediaCache` after-action runs an in-BEAM side effect
+    # Not atomic: the `BustMediaCache` after-commit hook runs an in-BEAM side effect
     # (and `manage_relationship` can't run atomically either).
     update :update do
       primary? true
@@ -419,7 +419,7 @@ defmodule KilnCMS.CMS.MediaItem do
     # Permanent hard delete (bypasses archival). The caller is responsible for
     # removing the storage blobs; admin-only via the destroy policy.
     destroy :purge do
-      # Not atomic: the `BustMediaCache` after-action runs an in-BEAM side effect.
+      # Not atomic: the `BustMediaCache` after-commit hook runs an in-BEAM side effect.
       require_atomic? false
       # Only a row still in the trash (#2531, #2610). AshArchival leaves
       # `:purge` unfiltered, so a held struct whose row someone restored
@@ -436,7 +436,7 @@ defmodule KilnCMS.CMS.MediaItem do
     # whose quarantine was released meanwhile is a `StaleRecord`, not a
     # deleted library item. System-only, by a policy above the admin bypass.
     destroy :purge_quarantined do
-      # Not atomic: the `BustMediaCache` after-action runs an in-BEAM side effect.
+      # Not atomic: the `BustMediaCache` after-commit hook runs an in-BEAM side effect.
       require_atomic? false
       change filter(expr(quarantined == true))
     end

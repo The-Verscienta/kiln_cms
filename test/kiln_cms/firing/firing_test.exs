@@ -551,6 +551,44 @@ defmodule KilnCMS.Firing.FiringTest do
     end
   end
 
+  # #3433: a fire's write-through put warms this node only, and an unpublish
+  # evicted this node only, so every other node served the old body for up to
+  # the TTL. The other nodes are told through `ClusterBust`; this pins that
+  # the engine sends it (`KilnCMS.Firing.CacheTest` pins what a node does with
+  # it).
+  describe "on every node (#3433)" do
+    defp assert_bust_for(id) do
+      assert_receive {:bust_cache_keys, cache, keys}, 2_000
+      assert cache == Cache.cache_name()
+
+      if Enum.any?(keys, &(id in Tuple.to_list(&1))),
+        do: :ok,
+        else: assert_bust_for(id)
+    end
+
+    test "a fire tells the other nodes to evict, and keeps its own bodies" do
+      actor = admin()
+      org = KilnCMS.Accounts.default_org_id()
+      Phoenix.PubSub.subscribe(KilnCMS.PubSub, KilnCMS.Cache.ClusterBust.topic())
+
+      page = published_page(actor)
+
+      assert_bust_for(page.id)
+      _ = :sys.get_state(KilnCMS.Cache.ClusterBust)
+      assert {:ok, _body} = Cache.get(org, :page, page.id, :web)
+    end
+
+    test "an unpublish tells the other nodes to evict" do
+      actor = admin()
+      page = published_page(actor)
+      Phoenix.PubSub.subscribe(KilnCMS.PubSub, KilnCMS.Cache.ClusterBust.topic())
+
+      CMS.unpublish_page!(page, actor: actor)
+
+      assert_bust_for(page.id)
+    end
+  end
+
   describe "archive (#879)" do
     test "archiving a published record clears its version and purges artifacts" do
       actor = admin()

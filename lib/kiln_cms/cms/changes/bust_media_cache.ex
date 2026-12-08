@@ -34,16 +34,26 @@ defmodule KilnCMS.CMS.Changes.BustMediaCache do
     if changeset.context[:skip_media_cache_bust] do
       changeset
     else
-      Ash.Changeset.after_action(changeset, fn _changeset, record ->
-        bust()
-        {:ok, record}
-      end)
+      Ash.Changeset.after_transaction(changeset, &bust_after_commit/2)
     end
+  end
+
+  # After the commit, through `KilnCMS.AfterCommit` (#3432): busted inside the
+  # transaction, a delivery read between the bust and the commit re-caches the
+  # page with the media as it was, for the cache's full TTL. A write run inside
+  # a transaction it did not open has its bust held until that one commits,
+  # and dropped if it rolls back.
+  # A failed write changed nothing, so there is nothing to invalidate.
+  defp bust_after_commit(_changeset, {:error, _error} = result), do: result
+
+  defp bust_after_commit(_changeset, result) do
+    KilnCMS.AfterCommit.run(&bust/0)
+    result
   end
 
   @doc """
   What a media write must bust — the single home for that knowledge, called
-  by the after_action above and by every `skip_media_cache_bust` caller's
+  by the after-commit hook above and by every `skip_media_cache_bust` caller's
   compensating post-loop clear (so a future change to the invalidation
   strategy lands in one place).
   """

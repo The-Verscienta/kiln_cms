@@ -55,6 +55,18 @@ carries the reasoning.
   - **What to do.** Replace any copy of `scripts/restore.sh` kept on a host with this release's; add `RESTORE_KEEP_ADMIN` (or `RESTORE_KEEP_ACCOUNTS=1`) to restore runbooks and scripts; update anything that checks the status line; make sure the host's `psql` is 15 or later. The pre-migrate backup's "Migrations FAILED" boot line now prints both forms of the command.
   - **Rolling back.** An older `restore.sh` ignores both variables and holds nobody; see [above](#held-database-needs-this-release) for serving a held database.
 
+## Added
+
+<a id="redirect-api"></a>
+
+- **Redirects can be managed over the JSON:API and GraphQL (#3671).** Until now an API client could only list them (`GET /api/json/redirects`); adding or removing one meant the **Redirects** page. A site migrating from another CMS, or a build pipeline that owns its URLs, had no way to carry its old addresses in.
+  - **Routes.** `GET /api/json/redirects/:id`, `POST /api/json/redirects` and `DELETE /api/json/redirects/:id`; over GraphQL, the queries `redirects` and `redirect(id:)` and the mutations `createRedirect(input:)` and `destroyRedirect(id:)`. Reads stay world-readable. Guides: [json-api.md](../json-api.md#managing-redirects), [headless-graphql-api.md](../headless-graphql-api.md#redirects).
+  - **Who may write.** Creating stays admin-only, as it was on the page, and a key must be `:read_write`: a `:read` or `:draft_write` key is refused before the role is consulted. Deleting is a hard delete, and no key may hard-delete anything (`KilnCMS.Accounts.ApiKey`), so `DELETE` and `destroyRedirect` take an admin's JWT. The content editor's per-record delete, for anyone who may edit the target (`Checks.WritesRedirectTarget`), stays on the page: both APIs delete in bulk, authorized before the row is loaded, and that check needs the row. It now refuses such a request instead of raising. A `locale` sent as `null` takes the default, `en`, as if left out.
+  - **Upsert.** A create on a path that already redirects in that locale repoints it, as the slug-change hook always has.
+  - **One set of rules for every writer.** The checks the Redirects page ran in the LiveView now live on the resource (`KilnCMS.CMS.Changes.CheckRedirect`), so the API cannot write a row the page would refuse. The path is trimmed and loses trailing slashes; it must start with `/` and may not be the root or carry a query string or fragment (a request path never has one, so such a row could never match). The target must be a record of `target_type` in the same site, and the redirect may not sit at the target's own address. The target lookup runs after authorization, so a caller who may not create redirects learns nothing about which ids exist.
+  - **What changes for existing writers.** The slug-change hook already met these rules. The WordPress importer used to write a redirect from a page's old permalink even when the page kept that address (`/about` to the imported `/about`); delivery never followed such a row, and the importer now counts it as skipped in its report, on a dry run too.
+  - **Rolling back.** Safe. No migration; rows written over the API are ordinary redirect rows.
+
 ## Changed
 
 <a id="second-factor-sign-in-log"></a>
@@ -129,6 +141,20 @@ carries the reasoning.
 <a id="health-summary-worst-first"></a>
 
 - **The content health list keeps each type's worst records (#3353).** `KilnCMS.CMS.HealthSummary` reads at most 500 records per content type for the governance dashboard. The read had no order, so for a type with more than 500 expired, overdue, due or due-soon records the list could miss the most overdue ones. It now sorts in the query before the limit, in the order the list shows them: expired, overdue, due, due soon, then the earliest due date first. The counts and the "truncated" flag are unchanged.
+
+<a id="media-bust-after-commit"></a>
+
+- **The media cache bust waits for the write to commit (#3432).** `KilnCMS.CMS.Changes.BustMediaCache` cleared the published-content cache in an `after_action` hook, inside the media write's transaction. A delivery request that missed the cache between that bust and the commit read the old data and stored it, so a page could serve the old media for the content cache's TTL (60 minutes) on that node.
+  - The bust now runs after the commit, through `KilnCMS.AfterCommit`. A write that fails or rolls back does not bust.
+  - Bulk deletes, imports and the upload batch already bust once after their loop, outside any transaction; they are unchanged.
+
+<a id="firing-cache-cluster-evict"></a>
+
+- **A re-fire or an unpublish evicts the compiled artifact on every node (#3433).** `KilnCMS.Firing.Cache` keeps each document's compiled bodies for 60 minutes. Eviction and the write-through after a fire were local to the node that did the work, so on a multi-node deployment the other nodes kept serving the old body (on `/api/content/…`, the live pages and sync) for up to an hour.
+  - `evict/3` (unpublish, purge) now goes through `KilnCMS.Cache.ClusterBust`, which deletes here and tells every other node.
+  - After a fire, the other nodes drop their copy and refill from the database on the next read; this node keeps the bodies it just stored. This also runs when a later surface of the fire fails, since the earlier ones are already saved.
+  - The message is the one older releases already handle, so a rolling deploy is safe.
+  - Still to do: a read that refills the firing cache while a fire commits can store the old body on that node. That part stays open on #3433.
 
 <a id="delivery-worker-send-time-suppression"></a>
 

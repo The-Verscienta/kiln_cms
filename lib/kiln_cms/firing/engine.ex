@@ -492,10 +492,22 @@ defmodule KilnCMS.Firing.Engine do
   defp persist(document, type, org_id, artifacts) do
     fired_at = DateTime.utc_now()
 
-    # One key resolution for every surface's manifest, not one per signature.
-    KilnCMS.Provenance.KeyRegistry.with_cache(fn ->
-      Enum.each(@surfaces, &persist_surface(document, type, org_id, artifacts, &1, fired_at))
-    end)
+    try do
+      # One key resolution for every surface's manifest, not one per signature.
+      KilnCMS.Provenance.KeyRegistry.with_cache(fn ->
+        Enum.each(@surfaces, &persist_surface(document, type, org_id, artifacts, &1, fired_at))
+      end)
+    after
+      # Each surface's `Cache.put` above warmed this node only; every other
+      # node may still hold the bodies this fire replaced (#3433). They evict
+      # and refill from the table rather than receive the bodies. In `after`:
+      # each upsert commits on its own, so a raise on a later surface leaves
+      # the earlier ones replaced, and the other nodes must still drop them.
+      # After the commit when there is an outer one, as in `purge/3`: evicted
+      # before it, a reader there re-caches the artifact this fire has not yet
+      # made visible.
+      KilnCMS.AfterCommit.run(fn -> Cache.evict_elsewhere(org_id, type, document.id) end)
+    end
 
     Phoenix.PubSub.broadcast(KilnCMS.PubSub, "firing", {:fired, type, document.id})
   end
