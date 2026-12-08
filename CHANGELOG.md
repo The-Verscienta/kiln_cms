@@ -118,8 +118,7 @@ else.
 
 - **`GET /api/sync` no longer answers `503 artifact_compiling` for a whole page while one document on it is compiling: it serves the rest, names the document in a new `pending` list, and the cursor carries it until it has fired.**
   A document with a queued fire but a stored artifact is served its last good artifact. Additive: a client that ignores `pending` still gets the document one request later; `503` remains for a page with more than 25 unfired documents.
-  ([long form](docs/changelog/unreleased.md#sync-pending-documents))
-
+  ([#3657](https://github.com/The-Verscienta/kiln_cms/pull/3657) · [long form](docs/changelog/unreleased.md#sync-pending-documents))
 - **The hourly event-occurrence sweep no longer stops at 200 events it can't update, leaving every event behind them showing a past date.**
   Each event it can't update is still logged and retried on the next run. The warning "could not be advanced; leaving them for the next run" is gone.
   ([#3654](https://github.com/The-Verscienta/kiln_cms/pull/3654) · [long form](docs/changelog/unreleased.md#events-sweep-keyset))
