@@ -118,10 +118,10 @@ else.
 
 - **Editing, uploading or deleting a media item no longer risks a page being cached with the old media for up to an hour.**
   The delivery cache is cleared after the change is saved, not just before.
-  ([#3432](https://github.com/The-Verscienta/kiln_cms/issues/3432) · [long form](docs/changelog/unreleased.md#media-bust-after-commit))
+  ([#3669](https://github.com/The-Verscienta/kiln_cms/pull/3669) · [long form](docs/changelog/unreleased.md#media-bust-after-commit))
 - **On a multi-node deployment, re-firing or unpublishing a document now evicts its compiled artifact on every node, not only the one that did the work.**
   The other nodes served the old body for up to an hour. They now drop it and refill from the database.
-  ([#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433) · [long form](docs/changelog/unreleased.md#firing-cache-cluster-evict))
+  ([#3669](https://github.com/The-Verscienta/kiln_cms/pull/3669) · [long form](docs/changelog/unreleased.md#firing-cache-cluster-evict))
 - **`GET /api/sync` no longer answers `503 artifact_compiling` for a whole page while one document on it is compiling: it serves the rest, names the document in a new `pending` list, and the cursor carries it until it has fired.**
   A document with a queued fire but a stored artifact is served its last good artifact. Additive: a client that ignores `pending` still gets the document one request later; `503` remains for a page with more than 25 unfired documents.
   ([#3657](https://github.com/The-Verscienta/kiln_cms/pull/3657) · [long form](docs/changelog/unreleased.md#sync-pending-documents))
@@ -390,7 +390,7 @@ What's new, with examples and migration steps: [docs/whats-new/v1.14.md](docs/wh
   Fixed in [Unreleased]. ([#3521](https://github.com/The-Verscienta/kiln_cms/issues/3521))
 
 - **On a multi-node deployment, a document's API artifact, sync, feeds and newsletters can show its previous body for up to an hour after an edit.** Only nodes that served the document before the edit are affected; unpublished documents are never served. Run `mix kiln.refire_all` or restart the nodes if it matters sooner.
-  ([#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433))
+  ([#3669](https://github.com/The-Verscienta/kiln_cms/pull/3669))
 
 - **WordPress, Ghost and envelope imports drop an image that shares its paragraph with text or another image, alt text included.** Affects HTML imports; images alone in their paragraph import as image blocks. Check imported pages for missing inline images and add them as image blocks.
   ([#3407](https://github.com/The-Verscienta/kiln_cms/issues/3407))
