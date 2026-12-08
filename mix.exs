@@ -793,7 +793,7 @@ defmodule KilnCMS.MixProject do
       {:ash_oban, "~> 0.8"},
       {:bcrypt_elixir, "~> 3.0"},
       {:picosat_elixir, "~> 0.2"},
-      {:ash_authentication, "~> 5.0.0-rc.16"},
+      {:ash_authentication, "~> 5.0.0-rc.21"},
       {:ash_authentication_phoenix, "~> 3.0.0-rc.11"},
       # 2.0.6 is the first that delivers subscription pushes on Phoenix >= 1.8.16
       # (absinthe_phoenix#113): older ones subscribe with fastlane metadata, which
@@ -836,7 +836,7 @@ defmodule KilnCMS.MixProject do
       {:ex_doc, "~> 0.34", only: :dev, runtime: false},
       {:ash_phoenix, "~> 2.0"},
       {:ash_postgres, "~> 2.0"},
-      {:ash, "~> 3.38 and >= 3.38.1"},
+      {:ash, "~> 3.40"},
       # The compile-time plugin contract (`Kiln.Plugin`, `Kiln.Block`,
       # `Kiln.FieldType`, …) lives in its own package so a plugin can depend on
       # it without depending on the core, and so ship as a Hex, git or path

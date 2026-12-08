@@ -67,10 +67,11 @@ defmodule KilnCMS.Firing.SyncExposureBackfill do
 
   defp walk(org_id, position, seen) do
     case Sync.page(org_id, nil, position, limit: @page, bodies: false, commit_lag: 0) do
-      {:ok, items, next, true} ->
+      # Never pending: a page without bodies reads no artifact.
+      {:ok, items, next, true, []} ->
         walk(org_id, next, seen + length(items))
 
-      {:ok, items, _next, false} ->
+      {:ok, items, _next, false, []} ->
         seen + length(items)
 
       :unavailable ->

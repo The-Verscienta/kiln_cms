@@ -62,6 +62,30 @@ defmodule KilnCMS.Firing.Sync do
   replaces, a tombstone of something absent is a no-op), and a client applies
   them in order.
 
+  ## A document whose artifact is not ready
+
+  An upsert carries the document's stored artifact, whatever version it was
+  fired from: a document whose new fire is still queued (published edits
+  waiting their turn, a re-fire) keeps serving its last good artifact until
+  that fire lands, as delivery does. Only a document with
+  **no** stored artifact at all (published a moment ago, republished after an
+  unpublish purged it, or never fired) cannot be served.
+
+  Such a document is **pending**, not a reason to refuse the page. A fire is
+  queued for it (`FireWorker.enqueue_backfill/1`, #1621), it is left out of
+  `items`, and the page answers with it in `pending`. The position moves on,
+  and the pending document travels with it (the controller signs both into
+  the cursor): every later page re-checks what it carries first and serves each one, as an ordinary upsert,
+  once its artifact exists — or as a tombstone if it stopped being public. So
+  one slow fire cannot stall a mirror, and a client that never looks at
+  `pending` still receives the document, one poll later than the rest.
+
+  A cursor carries at most `max_pending` documents (default 25, config `config :kiln_cms, KilnCMS.Firing.Sync, max_pending: n`),
+  because it travels in a signed cursor on a URL. A page that would carry more
+  is refused whole as `:backfilling`, as every page with a miss was before:
+  fires are queued for all of its misses and the same request succeeds once
+  enough of them have run.
+
   ## What it does not see
 
   A change that writes no version: re-firing a document whose *fragment*
@@ -82,6 +106,7 @@ defmodule KilnCMS.Firing.Sync do
   alias KilnCMS.SystemActor
 
   @default_commit_lag_seconds 10
+  @default_max_pending 25
 
   # The fields an upsert needs, and nothing else — above all not `blocks`: the
   # body a caller gets is the fired artifact, never the editable tree.
@@ -119,8 +144,14 @@ defmodule KilnCMS.Firing.Sync do
   """
   @type item :: map()
 
+  @typedoc """
+  A document a page could not serve yet: the key a position carries it by
+  (`{storage resource name, id}`) and what the response says about it.
+  """
+  @type pending :: {{String.t(), Ash.UUID.t()}, map()}
+
   @type result ::
-          {:ok, [item()], position(), boolean()}
+          {:ok, [item()], position(), boolean(), [pending()]}
           | {:error, :unknown_type}
           | :backfilling
           | :unavailable
@@ -132,24 +163,26 @@ defmodule KilnCMS.Firing.Sync do
   @doc """
   One page of a sync.
 
-  Returns `{:ok, items, next_position, has_more?}`. With `has_more?` true the
-  caller should ask again straight away; with it false, `next_position` is the
-  one to store and poll from later.
+  Returns `{:ok, items, next_position, has_more?, pending}`. With `has_more?`
+  true the caller should ask again straight away; with it false,
+  `next_position` is the one to store and poll from later. `pending` is what
+  the next request must pass back as the `:pending` option, with
+  `next_position` (see "A document whose artifact is not ready").
 
   `type` scopes the sync to one content type (compiled or dynamic) or, when
   `nil`, covers every type the org has. It must stay the same for every page
   and delta of one sync — the positions assume it.
 
-  `:backfilling` means a document on this page has no fired artifact yet (a
-  just-published document while its async fire runs, or one published before
-  firing existed and never fired): a firing job is queued for **every** such
-  document on the page, and the same position succeeds on a retry once they
-  have run. The position never moves past a document that was not served. `:unavailable` is a database
-  outage.
+  A document on the page with no stored artifact yet is queued for firing and
+  returned in `pending` instead of `items`. `:backfilling` means the page has
+  more such documents than the position may carry: a firing job is queued for
+  **every** one of them, and the same position (with the same `:pending`)
+  succeeds on a retry once they have run. `:unavailable` is a database outage.
 
   Options: `:limit` (items per page), `:surface` (the artifact surface to
-  embed, default `:json`), `:bodies` (default `true`), `:now` and
-  `:commit_lag` (seconds).
+  embed, default `:json`), `:bodies` (default `true`), `:pending` (the keys
+  the previous page returned in `pending`, default `[]`), `:max_pending`,
+  `:now` and `:commit_lag` (seconds).
 
   `bodies: false` answers upserts without `artifact`, `latest_edit_severity`
   and `latest_edit_at`: no artifact is read and none is queued, so the page is
@@ -167,10 +200,21 @@ defmodule KilnCMS.Firing.Sync do
         bodies?: Keyword.get(opts, :bodies, true),
         live_definitions: live_definitions(org_id),
         now: Keyword.get(opts, :now) || DateTime.utc_now(),
-        lag: Keyword.get(opts, :commit_lag) || commit_lag_seconds()
+        lag: Keyword.get(opts, :commit_lag) || commit_lag_seconds(),
+        room: 0
       }
 
-      run(scopes, position, ctx)
+      cap = Keyword.get(opts, :max_pending) || max_pending()
+      carried = Keyword.get(opts, :pending, [])
+
+      # What earlier pages could not serve comes first, then the page itself
+      # with whatever room in the position is left.
+      with {:ok, settled, still} <-
+             settle(scopes, carried, %{ctx | room: max(cap, length(carried))}),
+           {:ok, items, next, more?, fresh} <-
+             run(scopes, position, %{ctx | room: cap - length(still)}) do
+        {:ok, settled ++ items, next, more?, Enum.uniq_by(still ++ fresh, &elem(&1, 0))}
+      end
     end
   rescue
     e ->
@@ -189,6 +233,42 @@ defmodule KilnCMS.Firing.Sync do
     |> Keyword.get(:commit_lag_seconds, @default_commit_lag_seconds)
   end
 
+  @doc """
+  How many pending documents a position may carry (config
+  `config :kiln_cms, KilnCMS.Firing.Sync, max_pending: n`, default 25). See
+  "A document whose artifact is not ready".
+  """
+  @spec max_pending() :: non_neg_integer()
+  def max_pending do
+    :kiln_cms
+    |> Application.get_env(__MODULE__, [])
+    |> Keyword.get(:max_pending, @default_max_pending)
+  end
+
+  # ── Pending documents from earlier pages ─────────────────────────────────
+
+  # Each carried document classified by its current state, exactly as a delta
+  # classifies a changed one: an upsert once its artifact exists, a tombstone
+  # if it stopped being public (its id was disclosed by the page that marked
+  # it pending), still pending otherwise. A key naming a storage resource
+  # outside this sync's scopes (a type removed since) is dropped.
+  defp settle(_scopes, [], _ctx), do: {:ok, [], []}
+
+  defp settle(scopes, carried, ctx) do
+    by_name = Map.new(scopes, &{&1.name, &1})
+
+    carried
+    |> Enum.flat_map(fn {name, id} ->
+      case by_name do
+        %{^name => scope} -> [{scope, id}]
+        _gone -> []
+      end
+    end)
+    |> Enum.uniq_by(fn {scope, id} -> {scope.name, id} end)
+    |> Enum.sort_by(fn {scope, id} -> {scope.name, id} end)
+    |> classify(ctx)
+  end
+
   # ── Initial snapshot ─────────────────────────────────────────────────────
 
   defp run(scopes, {:initial, started_at, after_key}, ctx) do
@@ -197,7 +277,7 @@ defmodule KilnCMS.Firing.Sync do
         visible(scope, ctx, after_id: after_id, limit: n)
       end)
 
-    with {:ok, items} <- upserts(records, ctx) do
+    with {:ok, items, pending} <- upserts(records, ctx) do
       record_exposures(records, ctx)
 
       next =
@@ -205,7 +285,7 @@ defmodule KilnCMS.Firing.Sync do
           do: {:initial, started_at, next_after},
           else: {:delta, lagged(started_at, ctx.lag), nil, nil}
 
-      {:ok, items, next, more?}
+      {:ok, items, next, more?, pending}
     end
   end
 
@@ -218,7 +298,7 @@ defmodule KilnCMS.Firing.Sync do
     if DateTime.compare(until, since) == :gt do
       run(scopes, {:delta, since, until, after_key}, ctx)
     else
-      {:ok, [], {:delta, since, nil, nil}, false}
+      {:ok, [], {:delta, since, nil, nil}, false, []}
     end
   end
 
@@ -230,13 +310,13 @@ defmodule KilnCMS.Firing.Sync do
         |> Enum.map(&{scope, &1})
       end)
 
-    with {:ok, items} <- classify(ids_by_scope, ctx) do
+    with {:ok, items, pending} <- classify(ids_by_scope, ctx) do
       next =
         if more?,
           do: {:delta, since, until, next_after},
           else: {:delta, until, nil, nil}
 
-      {:ok, items, next, more?}
+      {:ok, items, next, more?, pending}
     end
   end
 
@@ -449,11 +529,14 @@ defmodule KilnCMS.Firing.Sync do
 
     records = Enum.flat_map(chunks, & &1.records)
 
-    with {:ok, upserts} <- upserts(records, ctx) do
+    with {:ok, upserts, pending} <- upserts(records, ctx) do
+      # Pending documents too: their ids are disclosed in `pending`, so a
+      # later tombstone may name them.
       record_exposures(records, ctx)
       upserts_by_id = Map.new(upserts, &{&1.id, &1})
 
-      # Back in id order, so a page reads the way the keyset walked it.
+      # Back in id order, so a page reads the way the keyset walked it. A
+      # pending document is visible, so it has no exposure here and drops out.
       items =
         Enum.flat_map(chunks, fn %{ids: ids, exposures: exposures} ->
           Enum.flat_map(ids, fn id ->
@@ -465,7 +548,7 @@ defmodule KilnCMS.Firing.Sync do
           end)
         end)
 
-      {:ok, items}
+      {:ok, items, pending}
     end
   end
 
@@ -487,22 +570,23 @@ defmodule KilnCMS.Firing.Sync do
 
   # ── Items ────────────────────────────────────────────────────────────────
 
-  # Every record's artifact — or, if any is missing, a fire queued for EVERY
-  # missing one on the page and `:backfilling` for the page (#1621).
+  # Every record's artifact as an upsert, and every record without one as
+  # pending — with a fire queued for EVERY missing one on the page at once
+  # (#1621), so a page of k never-fired documents costs one round trip, not k.
   #
-  # All or nothing, deliberately. Serving the hits and leaving the misses out
-  # would hand back a cursor past documents the client never received; nothing
-  # would send them again until they next changed — a hole in the mirror no
-  # later delta repairs. Answering with only the hits *before* the first miss
-  # would keep the cursor honest, but then a page of k never-fired documents
-  # costs up to k round trips again, which is the bug. So the page is refused
-  # whole, the cursor does not move, and one retry after the fires land serves
-  # all of it.
+  # A miss is never simply left out: serving the hits and dropping the misses
+  # would hand back a cursor past documents the client never received, and
+  # nothing would send them again until they next changed — a hole in the
+  # mirror no later delta repairs. The position carries the misses instead
+  # (`settle/3`), which keeps the mirror whole without holding the whole page
+  # back for one slow fire. Only a page with more misses than the position has
+  # room for is refused whole (`:backfilling`): the cursor does not move, and a
+  # retry after the fires land serves it.
   #
   # An outage answers `:unavailable` for the page: there is no queue to write
   # to either.
   defp upserts(records, %{bodies?: false} = ctx),
-    do: {:ok, Enum.map(records, &identity(&1, ctx))}
+    do: {:ok, Enum.map(records, &identity(&1, ctx)), []}
 
   defp upserts(records, ctx) do
     case artifacts(records, ctx) do
@@ -510,29 +594,29 @@ defmodule KilnCMS.Firing.Sync do
         :unavailable
 
       bodies ->
-        case Enum.reject(records, &Map.has_key?(bodies, &1.id)) do
-          [] ->
-            edits = LatestEdit.for_records(records)
+        {served, misses} = Enum.split_with(records, &Map.has_key?(bodies, &1.id))
 
-            {:ok,
-             Enum.map(records, &upsert(&1, Map.fetch!(bodies, &1.id), Map.get(edits, &1.id), ctx))}
+        misses
+        |> Enum.map(&{&1.org_id, Engine.document_type(&1), &1.id})
+        |> FireWorker.enqueue_backfill()
 
-          misses ->
-            misses
-            |> Enum.map(&{&1.org_id, Engine.document_type(&1), &1.id})
-            |> FireWorker.enqueue_backfill()
+        if length(misses) > ctx.room do
+          :backfilling
+        else
+          edits = LatestEdit.for_records(served)
 
-            :backfilling
+          {:ok,
+           Enum.map(served, &upsert(&1, Map.fetch!(bodies, &1.id), Map.get(edits, &1.id), ctx)),
+           Enum.map(misses, &pending(&1, ctx))}
         end
     end
   end
 
   # The page's artifact bodies by document id, cache first, as delivery reads
   # them. A published document with no artifact yet is absent, so `upserts/2`
-  # queues it for firing with the rest of the page's misses and the whole page
-  # is retried — the alternative, an upsert without a body, is a copy the
-  # client can't use and won't be told about again until the document next
-  # changes.
+  # queues it for firing with the rest of the page's misses and marks it
+  # pending — the alternative, an upsert without a body, is a copy the client
+  # can't use and won't be told about again until the document next changes.
   #
   # Two things keep a page cheap (#1713). A cached body comes back already
   # encoded (`Cache.get_json/4`) and goes into the response as a
@@ -620,6 +704,14 @@ defmodule KilnCMS.Firing.Sync do
       published_at: record.published_at,
       updated_at: record.updated_at
     }
+  end
+
+  # Keyed the way `resume_from/2` names a scope: the storage resource's name.
+  # What the response says is only what an upsert would: the document is
+  # public, just not fired yet.
+  defp pending(record, ctx) do
+    {{inspect(record.__struct__), record.id},
+     %{type: type_name(record, ctx), id: record.id, slug: record.slug, locale: record.locale}}
   end
 
   defp tombstone(exposure),
