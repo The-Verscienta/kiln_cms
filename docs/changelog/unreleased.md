@@ -126,6 +126,10 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="health-summary-worst-first"></a>
+
+- **The content health list keeps each type's worst records (#3353).** `KilnCMS.CMS.HealthSummary` reads at most 500 records per content type for the governance dashboard. The read had no order, so for a type with more than 500 expired, overdue, due or due-soon records the list could miss the most overdue ones. It now sorts in the query before the limit, in the order the list shows them: expired, overdue, due, due soon, then the earliest due date first. The counts and the "truncated" flag are unchanged.
+
 <a id="sync-pending-documents"></a>
 
 - **One compiling document no longer stalls `GET /api/sync`.** The sync API answered `503 artifact_compiling` for the **whole page** while any document on it had no fired artifact, and kept the cursor where it was (#1621's all-or-nothing rule, which kept a mirror from skipping a document). In production a firing backlog left one document's fire queued for hours, and every client streaming `/api/sync` retried the same page for as long — no other change on the site reached any of them.

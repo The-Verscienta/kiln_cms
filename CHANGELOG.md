@@ -116,6 +116,9 @@ else.
 
 ### Fixed
 
+- **The governance dashboard's content health list shows the most overdue records first, even when a content type has more than 500 records needing attention.**
+  It read 500 per type in no particular order, so the worst ones could be left out.
+  ([#3353](https://github.com/The-Verscienta/kiln_cms/issues/3353) · [long form](docs/changelog/unreleased.md#health-summary-worst-first))
 - **`GET /api/sync` no longer answers `503 artifact_compiling` for a whole page while one document on it is compiling: it serves the rest, names the document in a new `pending` list, and the cursor carries it until it has fired.**
   A document with a queued fire but a stored artifact is served its last good artifact. Additive: a client that ignores `pending` still gets the document one request later; `503` remains for a page with more than 25 unfired documents.
   ([#3657](https://github.com/The-Verscienta/kiln_cms/pull/3657) · [long form](docs/changelog/unreleased.md#sync-pending-documents))
