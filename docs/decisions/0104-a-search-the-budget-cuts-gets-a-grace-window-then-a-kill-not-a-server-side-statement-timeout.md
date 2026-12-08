@@ -6,7 +6,7 @@
   and [#3162](https://github.com/The-Verscienta/kiln_cms/pull/3162), the grace
   window; [#3163](https://github.com/The-Verscienta/kiln_cms/issues/3163),
   which asked for this record; #2166, which introduced the budget; #1712, the
-  pool starvation that rules out holding a checkout. `KilnCMS.Search.Budget.run/3`,
+  pool starvation that rules out holding a checkout. `run/3` in `lib/kiln_cms/search/budget.ex`,
   `KilnCMS.Search.cut_grace/0`, `KilnCMS.Search.query_budget/0`. The guides
   are [Search and the pool](../performance.md#search-and-the-pool) and
   [Search budget cuts](../observability.md#search-budget-cuts).
@@ -39,7 +39,7 @@ own.
 
 ## Decision
 
-- **Grace, then kill.** `KilnCMS.Search.Budget.run/3` takes a `:grace`
+- **Grace, then kill.** `run/3` in `lib/kiln_cms/search/budget.ex` takes a `:grace`
   option (0 by default, so the module stays generic). Once the deadline
   passes it starts nothing new and gives the sections still running `grace`
   more milliseconds to return on their own. A section that returns in time
