@@ -282,6 +282,123 @@ defmodule Mix.Tasks.Kiln.ChangelogCondenseTest do
     assert archive =~ "Each user picks one."
   end
 
+  # A known issue still open at the next release is carried forward as the
+  # summary the earlier release wrote, linking that release's archive (#3404).
+  defp carried_forward_changelog(link) do
+    """
+    ## [0.9.0] - 2026-09-20
+
+    ### Known issues
+
+    - **The media grid flickers in Safari 18.**
+      ([#42](https://github.com/The-Verscienta/kiln_cms/issues/42) · [long form](#{link}))
+
+    ### Fixed
+
+    - **A fix.** ([#43](https://github.com/The-Verscienta/kiln_cms/pull/43))
+
+    ## [0.8.0] - 2026-09-01
+
+    ### Known issues
+
+    - **The media grid flickers in Safari 18.**
+      ([#42](https://github.com/The-Verscienta/kiln_cms/issues/42) · [long form](docs/changelog/v0.8.0.md#media-grid-flicker))
+    """
+  end
+
+  defp write_v080_archive!(dir) do
+    File.mkdir_p!(Path.join(dir, "docs/changelog"))
+
+    File.write!(Path.join(dir, "docs/changelog/v0.8.0.md"), """
+    # KilnCMS 0.8.0 — full release notes
+
+    ## Known issues
+
+    <a id="media-grid-flicker"></a>
+
+    - **The media grid flickers in Safari 18.** It redraws on every scroll
+      event; turn off smooth scrolling until the fix ships.
+    """)
+  end
+
+  describe "a condensed entry whose long form is in another archive file" do
+    test "is read from the file its link names, and keeps that link", %{tmp_dir: dir} do
+      write_changelog!(
+        dir,
+        carried_forward_changelog("docs/changelog/v0.8.0.md#media-grid-flicker")
+      )
+
+      write_v080_archive!(dir)
+
+      condense!(dir)
+      first = snapshot(dir)
+      condense!(dir)
+
+      assert snapshot(dir) == first
+      check!(dir)
+
+      [section_090, _section_080] = String.split(read!(dir, "CHANGELOG.md"), "## [0.8.0]")
+      assert section_090 =~ "[long form](docs/changelog/v0.8.0.md#media-grid-flicker)"
+      refute section_090 =~ "v0.9.0.md#media-grid-flicker"
+      assert read!(dir, "docs/changelog/v0.8.0.md") =~ "turn off smooth scrolling"
+      refute read!(dir, "docs/changelog/v0.9.0.md") =~ "media-grid-flicker"
+    end
+
+    test "stops when the named file lacks the anchor", %{tmp_dir: dir} do
+      write_changelog!(dir, carried_forward_changelog("docs/changelog/v0.8.0.md#no-such-issue"))
+      write_v080_archive!(dir)
+      before = snapshot(dir)
+
+      assert_raise Mix.Error, ~r/already condensed, but its long form/, fn -> condense!(dir) end
+      assert snapshot(dir) == before
+    end
+
+    test "stops when the named file does not exist", %{tmp_dir: dir} do
+      write_changelog!(
+        dir,
+        carried_forward_changelog("docs/changelog/v0.7.0.md#media-grid-flicker")
+      )
+
+      write_v080_archive!(dir)
+      before = snapshot(dir)
+
+      assert_raise Mix.Error, ~r/already condensed, but its long form/, fn -> condense!(dir) end
+      assert snapshot(dir) == before
+    end
+
+    # `docs/releasing.md` renames `unreleased.md` by hand at the cut, which
+    # leaves every summary linking a file that is gone; its blocks are in the
+    # release's own archive now, and the links follow them there.
+    test "falls back to the release's archive when the named file was renamed away",
+         %{tmp_dir: dir} do
+      write_changelog!(dir, """
+      ## [0.9.0] - 2026-09-20
+
+      ### Fixed
+
+      - **Widget export writes one file per locale.**
+        ([#44](https://github.com/The-Verscienta/kiln_cms/pull/44) · [long form](docs/changelog/unreleased.md#widget-export))
+      """)
+
+      write_archive!(dir, """
+      ## Fixed
+
+      <a id="widget-export"></a>
+
+      - **Widget export writes one file per locale.** So a translator can take
+        one without the others.
+      """)
+
+      condense!(dir)
+
+      assert read!(dir, "CHANGELOG.md") =~
+               "[long form](docs/changelog/v0.9.0.md#widget-export)"
+
+      assert read!(dir, "docs/changelog/v0.9.0.md") =~ "So a translator can take"
+      check!(dir)
+    end
+  end
+
   # With no pull request to link, a summary still has to link somewhere, or
   # `--check` fails what `--condense` wrote.
   test "an entry with no reference links its long form", %{tmp_dir: dir} do
