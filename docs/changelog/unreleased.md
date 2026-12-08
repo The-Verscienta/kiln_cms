@@ -126,6 +126,12 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="poster-temp-cleanup"></a>
+
+- **A failed video poster frame removes its temp file (#3319).** To take a poster frame from an uploaded video, `KilnCMS.AVProcessor.poster/2` has ffmpeg write a JPEG to a temporary `kiln-poster-<uuid>.jpg`. Only the case where ffmpeg exited cleanly but wrote no frame removed that file. When ffmpeg failed, hit its two-minute deadline or raised, the file stayed in the temp directory, and failed posters piled up over time.
+  - The file is now removed on every outcome but a poster, which the media worker stores and removes as before.
+  - After a timeout the removal waits 250 ms, so it comes after the deadline kill of ffmpeg rather than racing a last write.
+
 <a id="events-sweep-keyset"></a>
 
 - **The occurrence sweep moves past events it can't update (#3352).** Every hour, `KilnCMS.Events.Sweep` advances `next_occurrence_at` for events whose stored occurrence has passed, oldest first, 200 at a time. Each pass re-read the same front batch, so an event whose write failed stayed at the front. A pass that updated nothing ended the run. With 200 or more such events at the front, every run stopped there, and the events behind them kept a past date in listings and feeds.

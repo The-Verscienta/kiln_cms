@@ -116,6 +116,9 @@ else.
 
 ### Fixed
 
+- **A video poster frame that fails or times out no longer leaves its `kiln-poster-*.jpg` file in the temp directory.**
+  Only the "no frame" outcome removed it before, so failed posters piled up there. No configuration change.
+  ([#3319](https://github.com/The-Verscienta/kiln_cms/issues/3319) · [long form](docs/changelog/unreleased.md#poster-temp-cleanup))
 - **The hourly event-occurrence sweep no longer stops at 200 events it can't update, leaving every event behind them showing a past date.**
   Each event it can't update is still logged and retried on the next run. The warning "could not be advanced; leaving them for the next run" is gone.
   ([#3654](https://github.com/The-Verscienta/kiln_cms/pull/3654) · [long form](docs/changelog/unreleased.md#events-sweep-keyset))
