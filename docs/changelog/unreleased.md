@@ -147,6 +147,10 @@ carries the reasoning.
   - On a multi-node deployment two nodes can still start jobs for the same document at the same moment; that overlap was there before too.
   - The re-fire worker for referencing documents and the static export are unchanged.
 
+<a id="health-summary-worst-first"></a>
+
+- **The content health list keeps each type's worst records (#3353).** `KilnCMS.CMS.HealthSummary` reads at most 500 records per content type for the governance dashboard. The read had no order, so for a type with more than 500 expired, overdue, due or due-soon records the list could miss the most overdue ones. It now sorts in the query before the limit, in the order the list shows them: expired, overdue, due, due soon, then the earliest due date first. The counts and the "truncated" flag are unchanged.
+
 <a id="media-bust-after-commit"></a>
 
 - **The media cache bust waits for the write to commit (#3432).** `KilnCMS.CMS.Changes.BustMediaCache` cleared the published-content cache in an `after_action` hook, inside the media write's transaction. A delivery request that missed the cache between that bust and the commit read the old data and stored it, so a page could serve the old media for the content cache's TTL (60 minutes) on that node.

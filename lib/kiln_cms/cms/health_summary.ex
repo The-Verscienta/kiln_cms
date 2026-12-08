@@ -35,12 +35,14 @@ defmodule KilnCMS.CMS.HealthSummary do
   """
   import Ash.Expr
 
+  require Ash.Sort
   require Logger
 
   alias KilnCMS.CMS.ContentTypes
 
   # Everything that is not `:fresh`, worst first — the order the dashboard
   # lists them in, and the order that makes `worst/1` a plain `Enum.take`.
+  # `worst_first/0` spells the same order out in SQL; change both together.
   @unhealthy [:expired, :overdue, :due, :due_soon]
 
   # Per type, per call. Well past what a dashboard can usefully show, and the
@@ -130,6 +132,30 @@ defmodule KilnCMS.CMS.HealthSummary do
 
   defp row_count(rows, ct), do: Enum.count(rows, &(&1.type == ct.type))
 
+  # `sort_key/1`, in SQL, so the per-type limit keeps a type's worst rows rather
+  # than whichever ones Postgres reached first (#3353). `health` cannot be sorted
+  # on directly: an atom compares as text (`due` < `due_soon` < `expired` …),
+  # so the state becomes its rank in `@unhealthy`. NULL `due_at` first, as there.
+  #
+  # The sort makes Postgres rank every unhealthy row of the type before it
+  # returns 500, where an unsorted read could stop at the 500th. That set is the
+  # problem list, already filtered; no index can serve it, because `health`
+  # depends on `now()`.
+  defp worst_first do
+    [
+      {Ash.Sort.expr_sort(
+         cond do
+           health == :expired -> 0
+           health == :overdue -> 1
+           health == :due -> 2
+           true -> 3
+         end,
+         :integer
+       ), :asc},
+      {:due_at, :asc_nils_first}
+    ]
+  end
+
   defp unhealthy_rows(ct, org_id, actor) do
     ct
     |> ContentTypes.list!(
@@ -137,6 +163,7 @@ defmodule KilnCMS.CMS.HealthSummary do
       tenant: org_id,
       query: [
         filter: expr(health in ^@unhealthy),
+        sort: worst_first(),
         select: [:id, :title],
         load: [:health, :due_at],
         limit: @per_type_limit
