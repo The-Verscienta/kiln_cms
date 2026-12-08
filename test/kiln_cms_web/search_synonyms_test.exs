@@ -5,12 +5,25 @@ defmodule KilnCMSWeb.SearchSynonymsTest do
   (which reports `also_searched`), the `/mcp` `search_content` tool, and
   `/api/ask` retrieval.
   """
-  use KilnCMSWeb.ConnCase, async: true
+  # async: false — sets the global `KilnCMS.Search` app env below.
+  use KilnCMSWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
 
   alias KilnCMS.Accounts.User
   alias KilnCMS.CMS
+
+  # Sections one at a time (#3310, as #3149). At the default 2, two section
+  # tasks wait on this test's one sandbox connection through its ownership
+  # proxy, and a loaded host drops a waiter queued past `queue_target * 2`:
+  # a `DBConnection.ConnectionError`, not a wrong result. Fan-out is
+  # `GlobalSectionsTest`'s subject, not this file's.
+  setup do
+    original = Application.get_env(:kiln_cms, KilnCMS.Search, [])
+    on_exit(fn -> Application.put_env(:kiln_cms, KilnCMS.Search, original) end)
+    Application.put_env(:kiln_cms, KilnCMS.Search, Keyword.put(original, :section_concurrency, 1))
+    :ok
+  end
 
   @password "password123456"
 

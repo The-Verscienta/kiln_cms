@@ -8,8 +8,9 @@ defmodule KilnCMSWeb.LiveJoinBudgetTest do
   and because the Hammer ETS table is one per node.
 
   Each test uses an address of its own (`RateLimitHelpers.client_conn/1`), so
-  what one spends another never sees; the bucket is a fixed one-minute window,
-  so a fresh address is the only reliable reset.
+  what one spends another never sees, and a window of its own
+  (`KilnCMS.Test.BudgetWindow.fresh_window_ms/0`), so no clock boundary falls
+  between the joins it counts.
   """
   use KilnCMSWeb.ConnCase, async: false
 
@@ -17,6 +18,7 @@ defmodule KilnCMSWeb.LiveJoinBudgetTest do
   import Phoenix.LiveViewTest
 
   alias KilnCMS.RateLimitHelpers
+  alias KilnCMS.Test.BudgetWindow
   alias KilnCMSWeb.LiveJoinBudget
   alias KilnCMSWeb.RateLimit
 
@@ -26,7 +28,15 @@ defmodule KilnCMSWeb.LiveJoinBudgetTest do
     RateLimitHelpers.restore_limits_on_exit()
   end
 
-  defp put_live_join_limit(limit), do: RateLimitHelpers.put_limit(:live_join, limit)
+  # A window that opened as the test started, not the shipped one minute
+  # (#3468). Hammer's windows are clock-aligned (`div(now, scale)`), so at a
+  # one-minute scale the joins a test counts straddle a minute boundary
+  # whenever the wall clock crosses one mid-test: the joins before it are
+  # counted in the closing window, the ones after in a fresh one, and the join
+  # that should be refused is allowed. A loaded runner, where four `/live`
+  # mounts take seconds, makes that likely enough to see in CI.
+  defp put_live_join_limit(limit),
+    do: RateLimitHelpers.put_limit(:live_join, limit, BudgetWindow.fresh_window_ms())
 
   # A public, anonymous-reachable LiveView root — the highest-volume surface.
   @path "/sign-in"

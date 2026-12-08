@@ -66,7 +66,18 @@ defmodule KilnCMS.Search.RerankTest do
       Application.put_env(:kiln_cms, KilnCMS.Ask, original_ask)
     end)
 
-    put_search_env(semantic: true, embedder: StubEmbedder, rerank: true, reranker: BoostReranker)
+    # `section_concurrency: 1`: sections one at a time (#3310, as #3149). At
+    # 2, two section tasks wait on this test's one sandbox connection, and a
+    # loaded host drops one past `queue_target * 2`. Fan-out is
+    # `GlobalSectionsTest`'s subject, not this file's.
+    put_search_env(
+      semantic: true,
+      embedder: StubEmbedder,
+      rerank: true,
+      reranker: BoostReranker,
+      section_concurrency: 1
+    )
+
     # Exact scans: the fused order these tests compare against the reranked
     # one includes the semantic leg, which an approximate HNSW walk can leave
     # a seeded record out of (see `KilnCMS.DataCase.exact_vector_scans!/0`).

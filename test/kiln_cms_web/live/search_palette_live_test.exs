@@ -3,7 +3,8 @@ defmodule KilnCMSWeb.SearchPaletteLiveTest do
   Phase E (#10): the editor search palette (`/editor/search`) runs a global
   search and links to where results are edited, and records each query.
   """
-  use KilnCMSWeb.ConnCase, async: true
+  # async: false — sets the global `KilnCMS.Search` app env below.
+  use KilnCMSWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
 
@@ -13,6 +14,19 @@ defmodule KilnCMSWeb.SearchPaletteLiveTest do
   alias KilnCMS.Search
 
   @password "password123456"
+
+  # The palette's sweep runs its sections one at a time (#3558, as #3149 and
+  # #3310). At the default 2, two section tasks wait on this test's one
+  # sandbox connection through its ownership proxy, and a loaded host drops a
+  # waiter queued past `queue_target * 2`; the `DBConnection.ConnectionError`
+  # then takes the LiveView down. At 1 the sweep runs in the LiveView's own
+  # process. Fan-out is `GlobalSectionsTest`'s subject, not this file's.
+  setup do
+    original = Application.get_env(:kiln_cms, KilnCMS.Search, [])
+    on_exit(fn -> Application.put_env(:kiln_cms, KilnCMS.Search, original) end)
+    Application.put_env(:kiln_cms, KilnCMS.Search, Keyword.put(original, :section_concurrency, 1))
+    :ok
+  end
 
   defp authed_user(role) do
     email = "palette-#{System.unique_integer([:positive])}@example.com"
