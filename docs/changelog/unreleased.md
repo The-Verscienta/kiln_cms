@@ -138,6 +138,13 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="newsletter-skipped-count"></a>
+
+- **Newsletter campaigns count skipped recipients and bound a hung last attempt (#3366, #3365).** Since 1.13 every newsletter recipient ends in **Sent** or **Failed**, except one group: a subscriber who unsubscribed, was erased, or whose address was suppressed after a hard bounce between the campaign's fan-out and their delivery was skipped and counted nowhere, so **Sent** plus **Failed** stayed short of the total with no explanation.
+  - `KilnCMS.Newsletter.NewsletterSend` has a new `skipped_count` (default 0), incremented atomically for each such skip, and the campaign history on `/editor/newsletter` has a **Skipped** column. For a campaign fanned out once, **Sent**, **Failed** and **Skipped** add up to the total once retries are done. Campaigns sent before the upgrade show 0 skipped.
+  - The last of a recipient's eight attempts runs under its own 60-second bound. When the instance's shared task supervisor was full, that attempt ran unbounded instead, so a relay that never answered left the job to Oban's timeout and the recipient uncounted. The bound no longer depends on the shared supervisor: a hung last attempt is always ended and counted as failed.
+  - **Migration:** one additive column, `newsletter_sends.skipped_count` (`bigint NOT NULL DEFAULT 0`). Safe to roll back: an older release ignores it.
+
 <a id="content-cache-fill-guard"></a>
 
 - **Content-cache fills that straddle a save are no longer stored (#3431).** `KilnCMS.Cache` holds published pages and payloads (60 minutes) and most per-site settings: the admin allowlist, session and two-step policies (60 s), branding, code injection, feeds, `security.txt`, language fallbacks, bot budgets and others (5 min). A miss read the database and then stored the answer unconditionally. When a save committed and cleared the key between that read and that store, the old value went back into the cache for its full lifetime.

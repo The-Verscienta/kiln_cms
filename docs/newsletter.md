@@ -24,7 +24,8 @@ newsletters — sending gated content to paying members — arrived with Phase 2
   `audience` as a label; it is **not** an access boundary. Membership lives in a
   join table, not in `KilnCMS.CMS.Audiences` (which is a compile-time read-axis).
 - **Campaign ledger** (`KilnCMS.Newsletter.NewsletterSend`) — one row per send,
-  with per-recipient `sent_count` / `failed_count`, viewable in the admin.
+  with per-recipient `sent_count` / `failed_count` / `skipped_count`, viewable in
+  the admin.
 - **Delivery** — the email body is the immutable, already-fired `:web` artifact
   of the post (the same output public delivery serves, never the live tree).
   Sending reuses the mail pipeline's DKIM signing, permanent-bounce suppression,
@@ -181,14 +182,15 @@ in the history reads `pending`.
 2. `KilnCMS.Newsletter.MailWorker` (queue `:newsletter`) rebuilds the email from
    the fired `:web` artifact, adds the `List-Unsubscribe` / `List-Unsubscribe-Post`
    headers (RFC 8058 one-click) and footer, and delivers via
-   `KilnCMS.Mail.deliver_for_worker/2`. It skips a subscriber who unsubscribed —
-   or whose address hard-bounced — between fan-out and delivery.
+   `KilnCMS.Mail.deliver_for_worker/2`. It skips a subscriber who unsubscribed,
+   was erased, or whose address hard-bounced between fan-out and delivery, and
+   counts the skip in `skipped_count`.
 
 ### Read the campaign history
 
 On `/editor/newsletter`, the campaign history table lists the 25 most recent
 campaigns, newest first, with **When**, **Subject**, **Segment**, **Status**,
-**Sent** and **Failed** columns. The **Segment** column reads:
+**Sent**, **Failed** and **Skipped** columns. The **Segment** column reads:
 
 - the segment's name, while the segment exists;
 - *name* **(deleted segment)**, when the segment has since been deleted;
@@ -212,12 +214,12 @@ segment or a membership tier while a campaign to it was waiting, compare the
 ### Read a campaign's counts
 
 On `/editor/newsletter`, the campaign history table has a **Sent** column,
-shown as `sent_count/total_recipients`, and a **Failed** column
-(`failed_count`). The **Subscribers** heading counts every confirmed
+shown as `sent_count/total_recipients`, a **Failed** column
+(`failed_count`) and a **Skipped** column (`skipped_count`). The **Subscribers** heading counts every confirmed
 subscriber on the site, not only those in the list below it, which shows the
 newest 50 and loads 50 more each time you click **Load more**.
 
-Each recipient lands in one of the two counts once delivery is settled:
+Each recipient lands in one of the three counts once delivery is settled:
 
 - **Sent**: the relay accepted the message.
 - **Failed**: the relay rejected it permanently; or the post has no fired
@@ -228,16 +230,22 @@ Each recipient lands in one of the two counts once delivery is settled:
   warning, `Newsletter.MailWorker gave up after 8 attempts: (reason)`, naming
   the campaign and subscriber ids, and the job ends cancelled with the same
   reason.
+- **Skipped**: the subscriber unsubscribed, was erased, or had their address
+  suppressed after a hard bounce between fan-out and their delivery. They were
+  not mailed, and it is not a failure.
 
-Earlier attempts retry without moving either count, so **Sent** plus
-**Failed** can sit below the total while retries are still pending. Once they
-are done, the only gap left is subscribers skipped because they unsubscribed,
-hard-bounced or were erased between fan-out and their delivery. Those are
-counted in neither column.
+Earlier attempts retry without moving any count, so the three can sit below
+the total while retries are still pending. Once they are done, **Sent**,
+**Failed** and **Skipped** add up to the total for a campaign that was fanned
+out once. If the fan-out itself was retried, the total is re-read from the
+subscriber list on the retry, so read the counts as a tally rather than an
+exact sum (#3685).
 
 Before 1.13, a recipient whose every attempt failed transiently was counted
-nowhere, so a campaign could stay short of its total for good (#2755).
-Campaigns sent before the upgrade keep their old counts.
+nowhere, so a campaign could stay short of its total for good (#2755). Before
+the release that added **Skipped** (#3366), skipped recipients were counted
+nowhere either: campaigns sent before that upgrade show 0 skipped and keep
+their old gap. Campaigns sent before an upgrade keep their old counts.
 
 Newsletter delivery runs on a **dedicated `:newsletter` Oban queue** so a large
 blast can't starve transactional `:mail` (auth, workflow notices). This raises
