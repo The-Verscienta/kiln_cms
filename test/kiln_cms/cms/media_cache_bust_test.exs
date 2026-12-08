@@ -13,8 +13,11 @@ defmodule KilnCMS.CMS.MediaCacheBustTest do
   """
   use KilnCMS.DataCase, async: false
 
+  alias KilnCMS.AfterCommit
   alias KilnCMS.Cache
+  alias KilnCMS.CMS
   alias KilnCMS.CMS.MediaItem
+  alias KilnCMS.Repo
 
   defp media! do
     Ash.Seed.seed!(MediaItem, %{
@@ -164,6 +167,106 @@ defmodule KilnCMS.CMS.MediaCacheBustTest do
     assert {0, 1} = KilnCMS.Media.Bulk.delete([a], actor: viewer)
 
     refute busted?(s)
+  end
+
+  # #3432: the bust runs after the commit, never inside the transaction. Busted
+  # there, a delivery read between the bust and the commit re-caches the page
+  # with the media as it was, for the full TTL. Wrapped in
+  # `AfterCommit.deferring/1`, as `KilnCMS.CMS.BustAfterCommitTest` does, so
+  # "inside the transaction" is observable: the entry a reader there cached
+  # survives until the commit, and is gone after it.
+  describe "after the commit (#3432)" do
+    setup do
+      admin =
+        Ash.Seed.seed!(KilnCMS.Accounts.User, %{
+          email: "media-bac-#{System.unique_integer([:positive])}@example.com",
+          hashed_password: Bcrypt.hash_pwd_salt("password123456"),
+          confirmed_at: DateTime.utc_now(),
+          role: :admin
+        })
+
+      %{admin: admin}
+    end
+
+    defp cached(s, fallback),
+      do:
+        Cache.fetch_published(KilnCMS.Accounts.default_org_id(), "page", s, "en", fn ->
+          fallback
+        end)
+
+    defp straddle(write) do
+      s = prime()
+
+      {:ok, :inside} =
+        AfterCommit.deferring(fn ->
+          Repo.transaction(fn ->
+            write.()
+            # A delivery read between the write and its commit: still the
+            # entry from before, not a re-cache of the pre-write data.
+            assert :v1 = cached(s, :read_inside)
+            :inside
+          end)
+        end)
+
+      s
+    end
+
+    test "an alt-text edit busts once the transaction commits", %{admin: admin} do
+      media = media!()
+
+      s =
+        straddle(fn ->
+          CMS.update_media_item!(media, %{alt: "Edited inside"},
+            actor: admin,
+            context: AfterCommit.context()
+          )
+        end)
+
+      assert busted?(s)
+    end
+
+    test "a create busts once the transaction commits", %{admin: admin} do
+      s =
+        straddle(fn ->
+          CMS.create_media_item!(
+            %{filename: "inside-#{System.unique_integer([:positive])}.png"},
+            actor: admin,
+            context: AfterCommit.context()
+          )
+        end)
+
+      assert busted?(s)
+    end
+
+    test "a destroy busts once the transaction commits", %{admin: admin} do
+      media = media!()
+
+      s =
+        straddle(fn ->
+          CMS.destroy_media_item!(media, actor: admin, context: AfterCommit.context())
+        end)
+
+      assert busted?(s)
+    end
+
+    test "a write that rolls back does not bust", %{admin: admin} do
+      media = media!()
+      s = prime()
+
+      {:error, :rolled_back} =
+        AfterCommit.deferring(fn ->
+          Repo.transaction(fn ->
+            CMS.update_media_item!(media, %{alt: "Never committed"},
+              actor: admin,
+              context: AfterCommit.context()
+            )
+
+            Repo.rollback(:rolled_back)
+          end)
+        end)
+
+      refute busted?(s)
+    end
   end
 
   # The create-side twin (#1316 review): a batch upload/import defers its

@@ -76,10 +76,10 @@ defmodule KilnCMS.Cache.FillGuard do
 
     * `KilnCMS.Cache` (settings and published content) fills through
       `Cachex.fetch/4` and is still exposed to this race: #3431.
-    * `KilnCMS.Firing.Cache` artifact bodies, which also evict node-locally
-      only: #3433.
-    * `KilnCMS.CMS.Changes.BustMediaCache` busts before the commit, which no
-      guard here can order: #3432.
+    * `KilnCMS.Firing.Cache` artifact bodies: evicted on every node
+      (`KilnCMS.Cache.ClusterBust`), but with a plain delete and no marks,
+      since its fills still store with a plain put (#3433). The marks go on
+      together with its fill guarding.
 
   ## Rules for callers
 

@@ -138,6 +138,20 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="media-bust-after-commit"></a>
+
+- **The media cache bust waits for the write to commit (#3432).** `KilnCMS.CMS.Changes.BustMediaCache` cleared the published-content cache in an `after_action` hook, inside the media write's transaction. A delivery request that missed the cache between that bust and the commit read the old data and stored it, so a page could serve the old media for the content cache's TTL (60 minutes) on that node.
+  - The bust now runs after the commit, through `KilnCMS.AfterCommit`. A write that fails or rolls back does not bust.
+  - Bulk deletes, imports and the upload batch already bust once after their loop, outside any transaction; they are unchanged.
+
+<a id="firing-cache-cluster-evict"></a>
+
+- **A re-fire or an unpublish evicts the compiled artifact on every node (#3433).** `KilnCMS.Firing.Cache` keeps each document's compiled bodies for 60 minutes. Eviction and the write-through after a fire were local to the node that did the work, so on a multi-node deployment the other nodes kept serving the old body (on `/api/content/…`, the live pages and sync) for up to an hour.
+  - `evict/3` (unpublish, purge) now goes through `KilnCMS.Cache.ClusterBust`, which deletes here and tells every other node.
+  - After a fire, the other nodes drop their copy and refill from the database on the next read; this node keeps the bodies it just stored. This also runs when a later surface of the fire fails, since the earlier ones are already saved.
+  - The message is the one older releases already handle, so a rolling deploy is safe.
+  - Still to do: a read that refills the firing cache while a fire commits can store the old body on that node. That part stays open on #3433.
+
 <a id="delivery-worker-send-time-suppression"></a>
 
 - **Account and invitation mail is checked against the suppression lists at send time (#3446).** `KilnCMS.Mail.DeliveryWorker` sends account mail (sign-in links, password resets, notices) and invitations. Only `Mail.enqueue!/2` checked the suppression lists, so an address suppressed while its job waited or retried (a hard bounce recorded meanwhile) was still mailed. Workflow, task, newsletter, form and automation mail already checked at send.

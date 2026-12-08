@@ -122,6 +122,12 @@ else.
 
 ### Fixed
 
+- **Editing, uploading or deleting a media item no longer risks a page being cached with the old media for up to an hour.**
+  The delivery cache is cleared after the change is saved, not just before.
+  ([#3669](https://github.com/The-Verscienta/kiln_cms/pull/3669) · [long form](docs/changelog/unreleased.md#media-bust-after-commit))
+- **On a multi-node deployment, re-firing or unpublishing a document now evicts its compiled artifact on every node, not only the one that did the work.**
+  The other nodes served the old body for up to an hour. They now drop it and refill from the database.
+  ([#3669](https://github.com/The-Verscienta/kiln_cms/pull/3669) · [long form](docs/changelog/unreleased.md#firing-cache-cluster-evict))
 - **Account and invitation mail checks the suppression lists again when it is sent, so an address that hard-bounces while its mail waits or retries is not mailed.**
   A skipped job completes without being listed as a delivery failure. No kind of mail is exempt, as at enqueue.
   ([#3667](https://github.com/The-Verscienta/kiln_cms/pull/3667) · [long form](docs/changelog/unreleased.md#delivery-worker-send-time-suppression))

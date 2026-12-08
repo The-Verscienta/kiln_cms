@@ -26,8 +26,26 @@ defmodule KilnCMS.Firing.Cache do
   the same encoding, which the artifact API's body-digest `ETag` relies on
   (#2463): a fire's map may carry atom keys or `DateTime`s, and a map of more
   than 32 keys encodes in an order that depends on what its keys are.
+
+  ## Every node (#3433)
+
+  The cache is per node. An eviction (`evict/3`, on unpublish) reaches every
+  node through `KilnCMS.Cache.ClusterBust.broadcast_in/2`, and a fire's
+  write-through `put/5` is followed by `evict_elsewhere/3`, so no other node
+  goes on serving the body the fire replaced until the TTL. Best effort, as
+  `ClusterBust` says: a node that misses the message waits out the TTL.
+
+  The read-through fills (`KilnCMS.Firing.Engine.read/4`, `Firing.Delivery`,
+  `Firing.Sync`) still store with a plain put, not through
+  `KilnCMS.Cache.FillGuard`, so a fill that read before a re-fire's commit can
+  still store the old body after that re-fire's eviction, on its own node.
+  Until they do, an eviction is a plain delete on every node, with no
+  `FillGuard` bust marks (which would protect nothing), and the cache runs
+  without `transactions: true`. Both go on together with fill guarding.
   """
   import Cachex.Spec, only: [hook: 1]
+
+  alias KilnCMS.Cache.ClusterBust
 
   @cache :kiln_cms_firing_cache
   @surfaces KilnCMS.Firing.Surfaces.all()
@@ -112,15 +130,33 @@ defmodule KilnCMS.Firing.Cache do
     end
   end
 
-  @doc "Evict every surface for a document (on unpublish or re-fire)."
+  @doc """
+  Evict every surface for a document (on unpublish), on this node now and on
+  every other node.
+  """
   @spec evict(Ash.UUID.t(), atom(), Ash.UUID.t()) :: :ok
   def evict(org_id, document_type, document_id) do
-    Enum.each(@surfaces, fn surface ->
-      Cachex.del(@cache, key(org_id, document_type, document_id, surface))
-      Cachex.del(@cache, json_key(org_id, document_type, document_id, surface))
-    end)
+    ClusterBust.broadcast_in(@cache, keys(org_id, document_type, document_id))
+  end
 
-    :ok
+  @doc """
+  Evict every surface for a document on every node but this one: after a
+  fire, whose `put/5` has just stored the new bodies here. The other nodes
+  refill from the artifact table on their next read.
+  """
+  @spec evict_elsewhere(Ash.UUID.t(), atom(), Ash.UUID.t()) :: :ok
+  def evict_elsewhere(org_id, document_type, document_id) do
+    ClusterBust.broadcast_in_elsewhere(@cache, keys(org_id, document_type, document_id))
+  end
+
+  # Both entries of every surface: the body and its JSON.
+  defp keys(org_id, document_type, document_id) do
+    Enum.flat_map(@surfaces, fn surface ->
+      [
+        key(org_id, document_type, document_id, surface),
+        json_key(org_id, document_type, document_id, surface)
+      ]
+    end)
   end
 
   # The body as a JSON round trip gives it back, and its encoding. A body that
