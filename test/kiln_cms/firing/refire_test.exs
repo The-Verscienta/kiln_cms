@@ -79,7 +79,7 @@ defmodule KilnCMS.Firing.RefireTest do
     assert [%{args: %{"refire" => true, "id" => id}}] = all_enqueued(worker: FireWorker)
     assert id == herb.id
 
-    Oban.drain_queue(queue: :firing, with_recursion: true)
+    Oban.drain_queue(queue: :firing, with_recursion: true, with_limit: 1)
 
     assert html(herb.id) =~ "avoid in pregnancy"
     # The dependent re-fired through the reference graph, inlining the new body.
@@ -109,7 +109,7 @@ defmodule KilnCMS.Firing.RefireTest do
     draft = page(%{state: :draft, blocks: heading("Draft")})
 
     assert Firing.refire!("page", [draft.id], actor: overlay(), tenant: org_id()) == 1
-    Oban.drain_queue(queue: :firing, with_recursion: true)
+    Oban.drain_queue(queue: :firing, with_recursion: true, with_limit: 1)
 
     refute_enqueued(worker: PurgeWorker)
     assert Firing.artifacts_for!(:page, draft.id, authorize?: false, tenant: org_id()) == []

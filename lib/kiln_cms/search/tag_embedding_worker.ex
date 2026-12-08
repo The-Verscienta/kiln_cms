@@ -14,16 +14,29 @@ defmodule KilnCMS.Search.TagEmbeddingWorker do
     queue: :search,
     max_attempts: 3,
     unique: [
-      period: 60,
+      # `:infinity`, not a window (#3360): Oban measures the period from the
+      # waiting job's `inserted_at`, and a snooze does not reset it, so a job
+      # waiting behind a long run stopped absorbing enqueues after 60 s.
+      # `states` limits the check to jobs that have not started.
+      period: :infinity,
       keys: [:org_id, :tag_id],
-      states: [:scheduled, :available, :executing, :retryable, :suspended]
+      # Only jobs that have not read the tag yet (#3360). A duplicate of one of
+      # these loses nothing: it reads the name when it runs. An `:executing`
+      # job has already read it, so a rename that lands while it embeds must
+      # queue its own job, or the tag ranks by its old name. The queued job
+      # waits for the running one (`KilnCMS.Jobs.OneAtATime`).
+      states: [:scheduled, :available, :retryable, :suspended]
     ]
 
   alias KilnCMS.Search
   alias KilnCMS.Search.VectorCache
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"org_id" => org_id, "tag_id" => tag_id}}) do
+  def perform(%Oban.Job{} = job) do
+    with :ok <- KilnCMS.Jobs.OneAtATime.wait_turn(__MODULE__, job), do: run(job)
+  end
+
+  defp run(%Oban.Job{args: %{"org_id" => org_id, "tag_id" => tag_id}}) do
     if Search.semantic?() do
       # Taxonomy is world-readable (published content references it), so the
       # tag read needs no bypass at all — an actorless authorized read returns

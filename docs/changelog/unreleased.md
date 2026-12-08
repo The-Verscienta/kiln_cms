@@ -138,6 +138,15 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="jobs-one-at-a-time"></a>
+
+- **A change made while its job runs is queued, not dropped (#3360).** Eight background workers counted a job that was already running as a duplicate of a new one: the fire worker, Meilisearch indexing, the three embedding workers, shared-field sync, the locale-chain re-fire and oEmbed resolution. Each reads the current record when it runs, so a change saved during a run was dropped, and the result stayed stale until the next change. A second publish during a fire, for example, left the old artifact in place.
+  - A new job for the same document now queues behind a running one, and at most one waits.
+  - Jobs for the same document run one at a time: a job that starts while an older one for the same document is running waits a few seconds and tries again, without using up its attempts. A job left running by a stopped node stops holding the document after the worker's timeout, or 15 minutes.
+  - A cache miss (an artifact or sync read of a document not fired yet) is still absorbed by a fire that is already running, so busy read paths do not queue extra fires.
+  - On a multi-node deployment two nodes can still start jobs for the same document at the same moment; that overlap was there before too.
+  - The re-fire worker for referencing documents and the static export are unchanged.
+
 <a id="health-summary-worst-first"></a>
 
 - **The content health list keeps each type's worst records (#3353).** `KilnCMS.CMS.HealthSummary` reads at most 500 records per content type for the governance dashboard. The read had no order, so for a type with more than 500 expired, overdue, due or due-soon records the list could miss the most overdue ones. It now sorts in the query before the limit, in the order the list shows them: expired, overdue, due, due soon, then the earliest due date first. The counts and the "truncated" flag are unchanged.

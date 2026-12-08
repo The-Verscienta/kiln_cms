@@ -20,9 +20,19 @@ defmodule KilnCMS.I18n.RefireInheritingWorker do
     queue: :firing,
     max_attempts: 3,
     unique: [
-      period: 60,
+      # `:infinity`, not a window (#3360): Oban measures the period from the
+      # waiting job's `inserted_at`, and a snooze does not reset it, so a job
+      # waiting behind a long run stopped absorbing enqueues after 60 s.
+      # `states` limits the check to jobs that have not started.
+      period: :infinity,
       keys: [:org_id],
-      states: [:scheduled, :available, :executing, :retryable, :suspended]
+      # Only jobs that have not started (#3360). A running job may already have
+      # queued fires that ran on the old chain, so a chain saved while it runs
+      # must queue its own job, or those translations keep the old fallback
+      # values. The fires it queues dedupe per document, so a second run only
+      # repeats the ones that have already started. The queued job waits for
+      # the running one (`KilnCMS.Jobs.OneAtATime`).
+      states: [:scheduled, :available, :retryable, :suspended]
     ]
 
   alias KilnCMS.CMS
@@ -36,12 +46,17 @@ defmodule KilnCMS.I18n.RefireInheritingWorker do
   def enqueue(org_id), do: %{"org_id" => org_id} |> new() |> Oban.insert()
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"org_id" => org_id}}) do
+  def perform(%Oban.Job{} = job) do
+    with :ok <- KilnCMS.Jobs.OneAtATime.wait_turn(__MODULE__, job), do: run(job)
+  end
+
+  defp run(%Oban.Job{args: %{"org_id" => org_id}}) do
     org_id
     |> ContentTypes.all_for_org()
     |> Enum.filter(&FieldLocalization.inherits?(&1.resource, definitions(&1, org_id)))
     |> Enum.flat_map(&published_translations(&1, org_id))
-    |> FireWorker.enqueue_backfill()
+    # A change: a fire already running may have read the old chain.
+    |> FireWorker.enqueue_backfill(change: true)
 
     :ok
   end

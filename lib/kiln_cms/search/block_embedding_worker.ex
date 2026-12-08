@@ -9,21 +9,35 @@ defmodule KilnCMS.Search.BlockEmbeddingWorker do
     queue: :search,
     max_attempts: 3,
     unique: [
-      period: 60,
+      # `:infinity`, not a window (#3360): Oban measures the period from the
+      # waiting job's `inserted_at`, and a snooze does not reset it, so a job
+      # waiting behind a long run stopped absorbing enqueues after 60 s.
+      # `states` limits the check to jobs that have not started.
+      period: :infinity,
       # `:org_id` in the dedup key so the same doc in two orgs re-indexes
       # separately (epic #336).
       # `:force` too: a forced re-embed (`mix kiln.embed_all --blocks`) must not
       # be swallowed by an ordinary fire-path job for the same document, which
       # would skip every block whose text is unchanged.
       keys: [:org_id, :type, :id, :force],
-      states: [:scheduled, :available, :executing, :retryable, :suspended]
+      # Only jobs that have not read the document yet (#3360). A duplicate of
+      # one of these loses nothing: it loads the blocks when it runs. An
+      # `:executing` job has already loaded them, so a fire that lands while it
+      # embeds must queue its own job, or the block vectors keep the older text.
+      # The queued job waits for the running one (`KilnCMS.Jobs.OneAtATime`),
+      # so the two never overlap and the newer read writes last.
+      states: [:scheduled, :available, :retryable, :suspended]
     ]
 
   alias KilnCMS.{CMS, Search}
   alias KilnCMS.Search.BlockIndexer
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"org_id" => org_id, "type" => type, "id" => id} = args}) do
+  def perform(%Oban.Job{} = job) do
+    with :ok <- KilnCMS.Jobs.OneAtATime.wait_turn(__MODULE__, job), do: run(job)
+  end
+
+  defp run(%Oban.Job{args: %{"org_id" => org_id, "type" => type, "id" => id} = args}) do
     if Search.semantic?() do
       org_id |> load(type, id) |> reindex(force: args["force"] == true)
     else
@@ -33,8 +47,8 @@ defmodule KilnCMS.Search.BlockEmbeddingWorker do
 
   # Back-compat (epic #336): default the sole org for a job enqueued before
   # multi-tenancy (no `"org_id"`) instead of crashing across the deploy boundary.
-  def perform(%Oban.Job{args: %{"type" => _, "id" => _} = args} = job) do
-    perform(%{job | args: Map.put(args, "org_id", KilnCMS.Accounts.default_org_id())})
+  defp run(%Oban.Job{args: %{"type" => _, "id" => _} = args} = job) do
+    run(%{job | args: Map.put(args, "org_id", KilnCMS.Accounts.default_org_id())})
   end
 
   # `"entry"` is the storage key every dynamic content type (D17) fires under.
