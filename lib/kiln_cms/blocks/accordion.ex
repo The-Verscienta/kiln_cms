@@ -32,6 +32,8 @@ defmodule KilnCMS.Blocks.Accordion do
   """
   use Kiln.Block
 
+  alias KilnCMS.Blocks.Text
+
   block :accordion do
     # Optional section heading rendered above the panels.
     field :title, :string
@@ -65,9 +67,8 @@ defmodule KilnCMS.Blocks.Accordion do
       end)
 
     title =
-      case block.title do
+      case Text.optional(block.title) do
         nil -> []
-        "" -> []
         title -> ["<h2>", esc(title), "</h2>"]
       end
 
@@ -103,7 +104,7 @@ defmodule KilnCMS.Blocks.Accordion do
   @impl Kiln.Block.Renderer
   def search_text(block) do
     text = block |> pairs() |> Enum.map_join(" ", fn {t, c} -> String.trim("#{t} #{c}") end)
-    String.trim("#{block.title || ""} #{text}")
+    String.trim("#{Text.optional(block.title)} #{text}")
   end
 
   # The `:llm` surface. Headings rather than `faq`'s `###` Q-shape, because these
@@ -111,9 +112,8 @@ defmodule KilnCMS.Blocks.Accordion do
   # document outline, not a Q&A pair it can lift as a snippet.
   def to_markdown(block) do
     title =
-      case block.title do
+      case Text.optional(block.title) do
         nil -> []
-        "" -> []
         title -> ["## " <> title]
       end
 
