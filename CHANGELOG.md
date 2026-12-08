@@ -124,7 +124,7 @@ else.
 
 - **A publish, edit, tag rename, pasted embed URL or locale-chain change made while its background job was running is no longer dropped as a duplicate.**
   Artifacts, search indexes, embeddings, shared fields and oEmbed cards no longer stay stale until the next change. Jobs for the same document now run one after another.
-  ([#3360](https://github.com/The-Verscienta/kiln_cms/issues/3360) · [long form](docs/changelog/unreleased.md#jobs-one-at-a-time))
+  ([#3676](https://github.com/The-Verscienta/kiln_cms/pull/3676) · [long form](docs/changelog/unreleased.md#jobs-one-at-a-time))
 - **Editing, uploading or deleting a media item no longer risks a page being cached with the old media for up to an hour.**
   The delivery cache is cleared after the change is saved, not just before.
   ([#3669](https://github.com/The-Verscienta/kiln_cms/pull/3669) · [long form](docs/changelog/unreleased.md#media-bust-after-commit))
