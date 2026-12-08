@@ -163,6 +163,24 @@ defmodule KilnCMSWeb.MediaDirectUploadTest do
     end)
   end
 
+  # ExAws's own retry of a 5xx sleeps up to seconds between its ten attempts.
+  # The env is read per request, and the module is `async: false`.
+  defp fast_ex_aws_retries do
+    original = Application.get_env(:ex_aws, :retries)
+
+    on_exit(fn ->
+      if original,
+        do: Application.put_env(:ex_aws, :retries, original),
+        else: Application.delete_env(:ex_aws, :retries)
+    end)
+
+    Application.put_env(:ex_aws, :retries,
+      max_attempts: 2,
+      base_backoff_in_ms: 1,
+      max_backoff_in_ms: 1
+    )
+  end
+
   defp user(role) do
     Ash.Seed.seed!(KilnCMS.Accounts.User, %{
       email: "direct-#{role}-#{System.unique_integer([:positive])}@example.com",
@@ -447,6 +465,91 @@ defmodule KilnCMSWeb.MediaDirectUploadTest do
       fake_s3(ctx.bucket, ctx.hooks)
       assert complete(ctx, data["token"]) |> json_response(201)
       assert media_count(ctx) == 1
+    end
+
+    test "a store that fails the size probe answers a retryable 503, and the token still completes",
+         ctx do
+      # ExAws retries a 5xx itself; two quick attempts keep the test fast and
+      # still send the failure through that retry.
+      fast_ex_aws_retries()
+      %{data: data, path: path} = begin(ctx, @png)
+      put_object(ctx.bucket, path, @png)
+      original = cleanup_job(path)
+
+      # Every probe fails until the flag flips, however many attempts ExAws makes.
+      {:ok, failing?} = Agent.start_link(fn -> true end)
+
+      Req.Test.stub(KilnCMS.Storage.S3, fn conn ->
+        if Plug.Conn.get_req_header(conn, "range") == ["bytes=0-0"] and Agent.get(failing?, & &1),
+          do: Plug.Conn.send_resp(conn, 500, ""),
+          else: s3_request(conn, ctx.bucket, ctx.hooks)
+      end)
+
+      conn = complete(ctx, data["token"])
+
+      assert %{"code" => "storage_unavailable", "detail" => detail} =
+               json_response(conn, 503)["errors"] |> hd()
+
+      assert detail =~ "retry this completion"
+      assert get_resp_header(conn, "retry-after") == ["5"]
+      assert media_count(ctx) == 0
+      assert Map.has_key?(objects(ctx.bucket), path)
+
+      # Not spent: the claim is given back and the original schedule restored.
+      job = cleanup_job(path)
+      assert job.meta == original.meta
+      assert job.scheduled_at == original.scheduled_at
+
+      Agent.update(failing?, fn _ -> false end)
+      assert complete(ctx, data["token"]) |> json_response(201)
+      assert media_count(ctx) == 1
+      refute Map.has_key?(objects(ctx.bucket), path)
+    end
+
+    test "a 403 on the size probe is retryable too, not not_uploaded", ctx do
+      # What S3 answers for a key never PUT when the credentials lack
+      # `s3:ListBucket`: it can't be told from a refusal, so it is retried
+      # (until the token expires and its cleanup runs).
+      fast_ex_aws_retries()
+      %{data: data, path: path} = begin(ctx, @png)
+
+      Req.Test.stub(KilnCMS.Storage.S3, fn conn ->
+        if Plug.Conn.get_req_header(conn, "range") == ["bytes=0-0"],
+          do: Plug.Conn.send_resp(conn, 403, ""),
+          else: s3_request(conn, ctx.bucket, ctx.hooks)
+      end)
+
+      assert complete(ctx, data["token"]) |> error_code(503) == "storage_unavailable"
+
+      fake_s3(ctx.bucket, ctx.hooks)
+      put_object(ctx.bucket, path, @png)
+      assert complete(ctx, data["token"]) |> json_response(201)
+    end
+
+    test "an empty staged object is a size mismatch, not a retry", ctx do
+      %{data: data, path: path} = begin(ctx, @png)
+      put_object(ctx.bucket, path, "")
+
+      # S3 refuses `bytes=0-0` of an empty object with 416, and the adapter
+      # confirms the size with a HEAD.
+      Req.Test.stub(KilnCMS.Storage.S3, fn conn ->
+        case {conn.method, Plug.Conn.get_req_header(conn, "range")} do
+          {"GET", ["bytes=0-0"]} ->
+            Plug.Conn.send_resp(conn, 416, "")
+
+          {"HEAD", _range} ->
+            conn
+            |> Plug.Conn.put_resp_header("content-length", "0")
+            |> Plug.Conn.send_resp(200, "")
+
+          _other ->
+            s3_request(conn, ctx.bucket, ctx.hooks)
+        end
+      end)
+
+      assert complete(ctx, data["token"]) |> error_code(422) == "size_mismatch"
+      refute Map.has_key?(objects(ctx.bucket), path)
+      assert complete(ctx, data["token"]) |> error_code(422) == "not_uploaded"
     end
 
     test "complete refuses to run inside a transaction", ctx do

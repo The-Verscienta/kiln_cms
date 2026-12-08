@@ -982,6 +982,17 @@ defmodule KilnClient do
   Last leg of a direct upload: `POST /api/media/uploads/complete`. The server
   runs the staged bytes through the normal pipeline and deletes the staged
   copy; a token completes once. Takes the metadata options of `upload_media/2`.
+
+  A 503 with code `storage_unavailable` means the server couldn't ask its
+  object store whether the upload is there. The token is not spent: call this
+  again with the same token after the error's `:retry_after` seconds.
+
+  A 422 `not_uploaded` means nothing was found for the token. If the
+  completion was sent before the `PUT` finished, the token is not spent:
+  complete it again once the `PUT` has returned. Start again from
+  `begin_direct_upload/3` only when nothing was uploaded, or the token was
+  already completed. A 502 `storage_failed` means the token is spent; start
+  again from `begin_direct_upload/3`.
   """
   @spec complete_direct_upload(String.t(), keyword()) :: {:ok, item()} | {:error, Error.t()}
   def complete_direct_upload(token, opts \\ []) do
