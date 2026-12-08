@@ -122,6 +122,9 @@ else.
 
 ### Fixed
 
+- **Each edit of a federated document now goes out as its own `Update`, so servers that drop repeated activity ids no longer ignore every edit after the first.**
+  A retry of the same edit keeps its id. No configuration change.
+  ([#3401](https://github.com/The-Verscienta/kiln_cms/issues/3401) · [long form](docs/changelog/unreleased.md#federation-update-ids))
 - **The governance dashboard's content health list shows the most overdue records first, even when a content type has more than 500 records needing attention.**
   It read 500 per type in no particular order, so the worst ones could be left out.
   ([#3670](https://github.com/The-Verscienta/kiln_cms/pull/3670) · [long form](docs/changelog/unreleased.md#health-summary-worst-first))

@@ -88,6 +88,13 @@ while its `Update` is fanning out queues an `Update` of its own. Before 1.13 a
 running job also blocked the new one, and followers kept the older content
 (#2757).
 
+Each edit's `Update` has its own activity id: the document id followed by the
+record's `updated_at`. A receiver that deduplicates on activity id used to
+drop every edit after the first, because all of them arrived under one id
+([#3401](https://github.com/The-Verscienta/kiln_cms/issues/3401)). The object
+id stays the same across edits, which is how a remote server knows an `Update`
+replaces the article it already has.
+
 ## Endpoints
 
 | URL | |
@@ -289,8 +296,10 @@ retries from a clean start instead of re-sending to every inbox an earlier
 attempt had already queued. The one gap: if the worker dies after the commit
 and before Oban records the job done, the retry fans out a second time: one
 extra POST per inbox. For a document activity it carries an id the receiver
-has already seen (the id is derived from the document and the verb); an actor
-`Update` gets a fresh id on each run. An `Accept`'s ledger row and its job are written in one
+has already seen, so a receiver that deduplicates drops it: a `Create` or
+`Delete` id is derived from the document and the verb, and an `Update` id from
+the document and the edit's time. An actor `Update` gets a fresh id on each
+run. An `Accept`'s ledger row and its job are written in one
 transaction the same way.
 
 Matching a shared row to its followers reads the site's followers by inbox on

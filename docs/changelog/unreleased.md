@@ -138,6 +138,13 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="federation-update-ids"></a>
+
+- **Each federated edit has its own activity id (#3401).** Every `Update` that `KilnCMS.Federation.Activity.update/2` built for a document carried the same id, `<origin>/ap/activity/update/<document id>`. A receiving server that deduplicates on activity id (Mastodon goes by the object's `updated` time instead, but others drop a repeated id) applied the first edit and silently dropped every later one.
+  - The id now ends with the edit's `updated_at` in unix microseconds: `<origin>/ap/activity/update/<document id>/<microseconds>`. It is built from the record, so a retried announce or delivery of the same edit repeats its id, and only a real edit gets a new one.
+  - The object id (`/ap/object/<document id>`) and the `Create` and `Delete` ids are unchanged.
+  - Updates queued before the upgrade keep their old id. Nothing serves `/ap/activity/…` URLs, so no route changes.
+
 <a id="health-summary-worst-first"></a>
 
 - **The content health list keeps each type's worst records (#3353).** `KilnCMS.CMS.HealthSummary` reads at most 500 records per content type for the governance dashboard. The read had no order, so for a type with more than 500 expired, overdue, due or due-soon records the list could miss the most overdue ones. It now sorts in the query before the limit, in the order the list shows them: expired, overdue, due, due soon, then the earliest due date first. The counts and the "truncated" flag are unchanged.
