@@ -162,6 +162,12 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="bulk-add-release-full"></a>
+
+- **Bulk add to a release reports a full release on its own (#3299).** The console's bulk **Add to release** counted every refused add as one "N skipped", so once the item cap was exact (#3073) a full release refused the rest of the selection under the same words as records already reserved by another open release or outside the editor's scope.
+  - The flash now reads "Added N item(s). Release is full: M not added.", followed by any other skips. After the first "full" refusal the run stops and counts the rest of the selection as not added, rather than trying each one.
+  - A full release is refused with its own error, `KilnCMS.CMS.Errors.ReleaseFull` (class `:invalid`, field `cap`), instead of an `Ash.Error.Changes.InvalidChanges` on `:release_id`. The message is unchanged. Code that matched the old struct to detect a full release should match `%KilnCMS.CMS.Errors.ReleaseFull{}`.
+
 <a id="restore-target-server"></a>
 
 - **`scripts/restore.sh` reaches the server `RESTORE_DATABASE_URL` names for `createdb` and the drill's drop hint (#3329).** `do_restore` ran a bare `createdb <name>`, which connects to libpq's default server (`PGHOST`, the local socket) without the URL's password, while `pg_restore` then wrote to the URL's server. Restoring to another host left a stray empty database on the default one. The drill's closing hint printed `dropdb <name>`, which pointed a drop at that same default server, and so did `docs/backups.md`.

@@ -39,6 +39,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   alias KilnCMS.CMS.ContentLinks
   alias KilnCMS.CMS.ContentTree
   alias KilnCMS.CMS.ContentTypes
+  alias KilnCMS.CMS.Errors.ReleaseFull
   alias KilnCMS.CMS.FieldConstraints
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.FieldDisplay
@@ -5709,6 +5710,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
   defp release_error_message(_error), do: generic_release_error()
 
+  defp leaf_message(%ReleaseFull{} = error), do: Exception.message(error)
   defp leaf_message(%{message: message}) when is_binary(message), do: message
   defp leaf_message(_error), do: nil
 

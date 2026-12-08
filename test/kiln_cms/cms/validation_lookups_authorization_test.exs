@@ -107,8 +107,10 @@ defmodule KilnCMS.CMS.ValidationLookupsAuthorizationTest do
       end)
 
       # The editor's count sees the one pending item: the release is full.
-      assert {:error, %Ash.Error.Changes.InvalidChanges{message: "release is full" <> _}} =
+      assert {:error, %KilnCMS.CMS.Errors.ReleaseFull{cap: 1} = full} =
                Validations.ReleaseWithinSizeLimit.validate(cs, [], as(editor))
+
+      assert Exception.message(full) =~ "release is full"
 
       # A viewer's read is refused. Under a filter it would have counted zero
       # and let the add through past the cap.
