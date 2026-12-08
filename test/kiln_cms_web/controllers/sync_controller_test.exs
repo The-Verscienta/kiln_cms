@@ -216,7 +216,8 @@ defmodule KilnCMSWeb.SyncControllerTest do
               }
             end),
           cursor: cursor,
-          has_more: false
+          has_more: false,
+          pending: []
         })
 
       assert warm == golden
@@ -487,19 +488,19 @@ defmodule KilnCMSWeb.SyncControllerTest do
     end
 
     test "the commit lag holds back changes too fresh to be settled", ctx do
-      {:ok, _items, cursor, false} =
+      {:ok, _items, cursor, false, []} =
         KilnCMS.Firing.Sync.page(ctx.org.id, nil, KilnCMS.Firing.Sync.start(), commit_lag: 0)
 
       post = published_post!(ctx)
       KilnCMS.DataCase.drain_oban()
 
       # Inside the lag: nothing yet, and the cursor does not advance past it.
-      assert {:ok, [], ^cursor, false} =
+      assert {:ok, [], ^cursor, false, []} =
                KilnCMS.Firing.Sync.page(ctx.org.id, nil, cursor, commit_lag: 60)
 
       later = DateTime.add(DateTime.utc_now(), 61, :second)
 
-      assert {:ok, [%{op: "upsert", id: id}], _, false} =
+      assert {:ok, [%{op: "upsert", id: id}], _, false, []} =
                KilnCMS.Firing.Sync.page(ctx.org.id, nil, cursor, commit_lag: 60, now: later)
 
       assert id == post.id
@@ -559,69 +560,162 @@ defmodule KilnCMSWeb.SyncControllerTest do
   end
 
   describe "a document without its artifact yet" do
-    test "answers 503 for the page, then serves it once fired", %{conn: conn} = ctx do
+    # The incident: one document's fire sat behind a firing backlog for hours,
+    # and while it did its page answered 503 to every client streaming sync.
+    test "one unfired document does not hold back its page", %{conn: conn} = ctx do
+      fired = for _ <- 1..2, do: published_post!(ctx)
+      KilnCMS.DataCase.drain_oban()
+      slow = published_post!(ctx)
+      forget_fires()
+
+      first = conn |> sync(ctx, %{"initial" => "true"}, false) |> json_response(200)
+      assert Enum.sort(ids(first["items"], "upsert")) == Enum.sort(Enum.map(fired, & &1.id))
+      refute slow.id in ids(first["items"], "upsert")
+      assert first["has_more"] == false
+
+      # Named, so a client can tell; nothing an upsert would not say.
+      assert first["pending"] == [
+               %{"type" => "post", "id" => slow.id, "slug" => slow.slug, "locale" => slow.locale}
+             ]
+
+      assert queued_fires() == [slow.id]
+
+      # Still compiling: owed again, re-sends nothing, queues nothing twice.
+      again = conn |> sync(ctx, %{"cursor" => first["cursor"]}, false) |> json_response(200)
+      assert again["items"] == []
+      assert Enum.map(again["pending"], & &1["id"]) == [slow.id]
+      assert queued_fires() == [slow.id]
+
+      # Once fired, the cursor serves it as an ordinary upsert, and owes nothing.
+      served = sync!(conn, ctx, %{"cursor" => again["cursor"]})
+      assert [%{"op" => "upsert", "id" => id, "artifact" => artifact}] = served["items"]
+      assert id == slow.id
+      assert artifact["title"] == slow.title
+      assert served["pending"] == []
+
+      assert sync!(conn, ctx, %{"cursor" => served["cursor"]})["items"] == []
+    end
+
+    test "a document whose new fire is queued serves its last stored artifact",
+         %{conn: conn} = ctx do
       post = published_post!(ctx)
+      {_items, cursor} = drain(conn, ctx, %{"initial" => "true"})
 
-      conn_503 = sync(conn, ctx, %{"initial" => "true"}, false)
-      assert %{"errors" => [%{"code" => "artifact_compiling"}]} = json_response(conn_503, 503)
-      assert get_resp_header(conn_503, "retry-after") == ["2"]
+      {:ok, saved} =
+        CMS.save_post_working_copy(post, %{title: "Retitled"},
+          actor: ctx.admin,
+          tenant: ctx.org
+        )
 
-      assert {[%{"op" => "upsert", "id" => id}], _} = drain(conn, ctx, %{"initial" => "true"})
+      CMS.publish_post_changes!(saved, %{}, actor: ctx.admin, tenant: ctx.org)
+
+      # The edit's fire has not run: the delta re-sends the document with the
+      # artifact it has, not a 503 and not a pending marker.
+      body = conn |> sync(ctx, %{"cursor" => cursor}, false) |> json_response(200)
+      assert [%{"op" => "upsert", "id" => id, "artifact" => artifact}] = body["items"]
       assert id == post.id
+      assert artifact["title"] == post.title
+      assert body["pending"] == []
+    end
+
+    test "a pending document that stops being public is tombstoned, not owed",
+         %{conn: conn} = ctx do
+      slow = published_post!(ctx)
+      forget_fires()
+
+      first = conn |> sync(ctx, %{"initial" => "true"}, false) |> json_response(200)
+      assert Enum.map(first["pending"], & &1["id"]) == [slow.id]
+
+      unpublish(slow, ctx)
+
+      body = conn |> sync(ctx, %{"cursor" => first["cursor"]}, false) |> json_response(200)
+      assert body["pending"] == []
+      assert ids(body["items"], "upsert") == []
+      # Its id was disclosed in `pending`, so its removal is reported.
+      assert Enum.uniq(ids(body["items"], "delete")) == [slow.id]
     end
 
     # #1621: a page halted at its first miss and queued that one document, so
-    # k never-fired documents took k 503 -> retry rounds, more than a client's
-    # retries allow.
+    # k never-fired documents took k round trips. One request still queues
+    # every one of them, across types.
     test "one request queues every never-fired document on the page, across types",
          %{conn: conn} = ctx do
       published = [page!(ctx) | for(_ <- 1..4, do: published_post!(ctx))]
       forget_fires()
 
-      conn_503 = sync(conn, ctx, %{"initial" => "true"}, false)
-      assert %{"errors" => [%{"code" => "artifact_compiling"}]} = json_response(conn_503, 503)
-      assert get_resp_header(conn_503, "retry-after") == ["2"]
+      body = conn |> sync(ctx, %{"initial" => "true"}, false) |> json_response(200)
+      assert body["items"] == []
+
+      assert Enum.sort(Enum.map(body["pending"], & &1["id"])) ==
+               Enum.sort(Enum.map(published, & &1.id))
+
       assert Enum.sort(queued_fires()) == Enum.sort(Enum.map(published, & &1.id))
 
       # A retry before they have run queues nothing twice.
-      assert conn |> sync(ctx, %{"initial" => "true"}, false) |> json_response(503)
+      assert conn |> sync(ctx, %{"cursor" => body["cursor"]}, false) |> json_response(200)
       assert length(queued_fires()) == length(published)
 
-      # One retry after they have run serves the whole page.
-      {items, _cursor} = drain(conn, ctx, %{"initial" => "true"})
+      # One request after they have run serves them all.
+      {items, _cursor} = drain(conn, ctx, %{"cursor" => body["cursor"]})
       assert Enum.sort(ids(items, "upsert")) == Enum.sort(Enum.map(published, & &1.id))
     end
 
-    test "a delta page queues every never-fired document too", %{conn: conn} = ctx do
+    test "a delta page marks never-fired documents pending too", %{conn: conn} = ctx do
       {_items, cursor} = drain(conn, ctx, %{"initial" => "true"})
 
       published = [page!(ctx) | for(_ <- 1..3, do: published_post!(ctx))]
       forget_fires()
 
-      assert conn |> sync(ctx, %{"cursor" => cursor}, false) |> json_response(503)
+      body = conn |> sync(ctx, %{"cursor" => cursor}, false) |> json_response(200)
+      assert body["items"] == []
+
+      assert Enum.sort(Enum.map(body["pending"], & &1["id"])) ==
+               Enum.sort(Enum.map(published, & &1.id))
+
       assert Enum.sort(queued_fires()) == Enum.sort(Enum.map(published, & &1.id))
 
-      {items, _} = drain(conn, ctx, %{"cursor" => cursor})
+      {items, _} = drain(conn, ctx, %{"cursor" => body["cursor"]})
       assert Enum.sort(ids(items, "upsert")) == Enum.sort(Enum.map(published, & &1.id))
     end
 
-    test "the cursor never moves past a document it did not serve", %{conn: conn} = ctx do
-      fired = for _ <- 1..3, do: published_post!(ctx)
-      KilnCMS.DataCase.drain_oban()
-      unfired = for _ <- 1..4, do: published_post!(ctx)
+    test "more unfired documents than a cursor carries answer 503 for the page",
+         %{conn: conn} = ctx do
+      put_sync_config(max_pending: 1)
+      published = for _ <- 1..3, do: published_post!(ctx)
       forget_fires()
 
-      {items, rounds_503} = walk(conn, ctx, %{"initial" => "true", "limit" => "2"})
+      conn_503 = sync(conn, ctx, %{"initial" => "true"}, false)
+      assert %{"errors" => [%{"code" => "artifact_compiling"}]} = json_response(conn_503, 503)
+      assert get_resp_header(conn_503, "retry-after") == ["2"]
+      # Every miss queued in one request, all the same.
+      assert Enum.sort(queued_fires()) == Enum.sort(Enum.map(published, & &1.id))
 
-      assert rounds_503 > 0
-      all = Enum.map(fired ++ unfired, & &1.id)
-      # Every document exactly once: none skipped, none repeated.
-      assert Enum.sort(ids(items, "upsert")) == Enum.sort(all)
+      {items, _} = drain(conn, ctx, %{"initial" => "true"})
+      assert Enum.sort(ids(items, "upsert")) == Enum.sort(Enum.map(published, & &1.id))
+    end
+
+    for max_pending <- [25, 1] do
+      test "every document arrives exactly once, carrying at most #{max_pending}",
+           %{conn: conn} = ctx do
+        put_sync_config(max_pending: unquote(max_pending))
+        fired = for _ <- 1..3, do: published_post!(ctx)
+        KilnCMS.DataCase.drain_oban()
+        unfired = for _ <- 1..4, do: published_post!(ctx)
+        forget_fires()
+
+        {items, rounds_503} = walk(conn, ctx, %{"initial" => "true", "limit" => "2"})
+
+        if unquote(max_pending) == 25, do: assert(rounds_503 == 0)
+        all = Enum.map(fired ++ unfired, & &1.id)
+        # None skipped, none repeated.
+        assert Enum.sort(ids(items, "upsert")) == Enum.sort(all)
+      end
     end
   end
 
   # A client that keeps its cursor: on a 503 it lets the queue run and retries
-  # the same page. Returns every item and how many 503s it took.
+  # the same page; while documents are pending it lets the queue run and polls
+  # again. Returns every item and how many 503s it took.
   defp walk(conn, ctx, params, acc \\ {[], 0}) do
     {items, rounds} = acc
     response = sync(conn, ctx, params, false)
@@ -634,11 +728,28 @@ defmodule KilnCMSWeb.SyncControllerTest do
       200 ->
         body = json_response(response, 200)
         acc = {items ++ body["items"], rounds}
+        next = %{"cursor" => body["cursor"], "limit" => params["limit"]}
 
-        if body["has_more"],
-          do: walk(conn, ctx, %{"cursor" => body["cursor"], "limit" => params["limit"]}, acc),
-          else: acc
+        cond do
+          body["has_more"] ->
+            walk(conn, ctx, next, acc)
+
+          body["pending"] != [] ->
+            KilnCMS.DataCase.drain_oban()
+            walk(conn, ctx, next, acc)
+
+          true ->
+            acc
+        end
     end
+  end
+
+  defp put_sync_config(opts) do
+    Application.put_env(
+      :kiln_cms,
+      KilnCMS.Firing.Sync,
+      Keyword.merge([commit_lag_seconds: 0], opts)
+    )
   end
 
   # Documents published before firing existed, or whose fire was lost: no

@@ -76,7 +76,7 @@ Do **not** restart on any other error:
 
 | Response | Meaning | What to do |
 |---|---|---|
-| `503 artifact_compiling` + `Retry-After` | A document on this page has no fired artifact yet. One request queues firing for all of them. | Retry the **same** request, same cursor, after `Retry-After`. |
+| `503 artifact_compiling` + `Retry-After` | More documents on this page have no fired artifact yet than a cursor can carry (25). One request queues firing for all of them. | Retry the **same** request, same cursor, after `Retry-After`. |
 | `503 temporarily_unavailable` + `Retry-After` | The database is unreachable. | Retry the same request later. |
 | `429` + `retry-after` | Rate limit (below). | Wait the given seconds. |
 | `404` | Unknown `type` (the type was removed or renamed). | Stop syncing that scope. |
@@ -84,6 +84,11 @@ Do **not** restart on any other error:
 
 Restarting on a `503` throws away a good cursor and turns one slow page into a
 full re-download.
+
+A `200` can name documents in `pending`: public ones that are still compiling.
+You don't need to do anything with them. The cursor you store carries them,
+and a later request with it delivers each one as an ordinary upsert once it
+has fired ([api.md → Sync](api.md#sync-delta-api)).
 
 A periodic full resync (say weekly, on Wi-Fi and power) is still worth having.
 A few changes write no version to the document itself, such as editing a

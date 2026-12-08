@@ -116,6 +116,9 @@ else.
 
 ### Fixed
 
+- **`GET /api/sync` no longer answers `503 artifact_compiling` for a whole page while one document on it is compiling: it serves the rest, names the document in a new `pending` list, and the cursor carries it until it has fired.**
+  A document with a queued fire but a stored artifact is served its last good artifact. Additive: a client that ignores `pending` still gets the document one request later; `503` remains for a page with more than 25 unfired documents.
+  ([#3657](https://github.com/The-Verscienta/kiln_cms/pull/3657) · [long form](docs/changelog/unreleased.md#sync-pending-documents))
 - **A video poster frame that fails or times out no longer leaves its `kiln-poster-*.jpg` file in the temp directory.**
   Only the "no frame" outcome removed it before, so failed posters piled up there. No configuration change.
   ([#3660](https://github.com/The-Verscienta/kiln_cms/pull/3660) · [long form](docs/changelog/unreleased.md#poster-temp-cleanup))

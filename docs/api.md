@@ -1232,8 +1232,8 @@ curl -s 'https://cms.example.com/api/sync?cursor=SFMyNTY…'
 curl -s 'https://cms.example.com/api/sync?cursor=<stored>'
 ```
 
-Every response is `{"items": […], "cursor": "…", "has_more": bool}`, and each
-item is one of
+Every response is `{"items": […], "cursor": "…", "has_more": bool,
+"pending": […]}`, and each item is one of
 
 ```json
 {"op": "upsert", "type": "post", "id": "…", "slug": "hello", "locale": "en",
@@ -1251,6 +1251,14 @@ artifact, not in it (no `format_version` change), and an upsert is re-sent when
 the edit is made. See [json-api.md](json-api.md) → *Change severity*.
 Apply items **in order**, keyed by `id`: an upsert replaces your copy, a delete
 removes it.
+
+`pending` lists the public documents this response owes you but could not
+serve yet, because they have no fired artifact (see below). It is `[]` when
+nothing is owed:
+
+```json
+"pending": [{"type": "post", "id": "…", "slug": "hello", "locale": "en"}]
+```
 
 | Parameter | Meaning |
 |---|---|
@@ -1288,24 +1296,41 @@ delta at all, not even as an id.
   re-fires, but the document is not reported. A periodic full resync
   (`initial=true`) covers that.
 
+**A document that is still compiling does not hold back the page.** An upsert
+carries the document's stored artifact, even when a newer fire is still queued
+(an edit just published, a re-fire): you get the last good body, and the edit
+arrives when it next changes. Only a document with **no** artifact at all —
+published a moment ago, republished after an unpublish, or imported and never
+fired — can't be served. Such a document is queued for firing, left out of
+`items`, and named in `pending`; the response answers `200` and the cursor
+moves on. The cursor **carries** what is pending: every later request with it
+(the next page, or your next poll) checks those documents first and sends each
+one as an ordinary upsert once it has fired, or as a delete if it stopped being
+public meanwhile. So you never have to act on `pending` — a client that
+ignores it still receives the document, one request later — but a client that
+wants it sooner can poll again with the cursor after a few seconds instead of
+waiting for its usual interval. `pending` doesn't change `has_more`.
+
 **Errors.** `400 invalid_cursor` — the cursor was tampered with, belongs to
 another site, or was signed before a `SECRET_KEY_BASE` rotation: start again
 with `initial=true`. `404` — unknown `type`. `503 artifact_compiling` (with
-`Retry-After`) — a document on this page has no fired artifact yet (published
-a moment ago, or imported and never fired); retry the **same** request, with
-the same cursor. Responses are `Cache-Control: no-store`, and sync fetches are
-not counted as views.
+`Retry-After`) — more documents on this page are compiling than a cursor can
+carry (25); retry the **same** request, with the same cursor. Responses are
+`Cache-Control: no-store`, and sync fetches are not counted as views.
 
-**`artifact_compiling` is all-or-nothing per page.** One request queues a fire
-for *every* document on the page that lacks an artifact, then answers `503`;
-the cursor you hold does not move, so no document is skipped, and a retry once
-those fires have run serves the whole page. On a site with a large backlog of
-never-fired content, an initial sync can still meet one `503` per page — so
-keep the last good cursor and retry that page with backoff, rather than
-restarting from `initial=true` or giving up after a few seconds. An operator
-can clear such a backlog before the first sync with `mix kiln.refire_all`
-(on a release: `bin/kiln_cms rpc "KilnCMS.Firing.Sweep.run()"`), which fires
-every published document.
+**`artifact_compiling` is all-or-nothing per page.** A cursor names what it
+owes, so it carries at most 25 pending documents (an operator can change that
+with `config :kiln_cms, KilnCMS.Firing.Sync, max_pending: n`). A page that
+would carry more is refused whole: one request queues a fire for *every*
+document on the page that lacks an artifact, then answers `503`; the cursor
+you hold does not move, so no document is skipped, and a retry once enough of
+those fires have run serves the page. On a site with a large backlog of
+never-fired content, an initial sync can still meet `503`s — so keep the last
+good cursor and retry that page with backoff, rather than restarting from
+`initial=true` or giving up after a few seconds. An operator can clear such a
+backlog before the first sync with `mix kiln.refire_all` (on a release:
+`bin/kiln_cms rpc "KilnCMS.Firing.Sweep.run()"`), which fires every published
+document.
 
 Both official clients wrap the loop: `kiln.sync({ cursor })` in
 `@kiln-cms/client`, `KilnClient.sync(cursor: …)` in `kiln_client`.
