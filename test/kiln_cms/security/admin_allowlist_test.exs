@@ -39,12 +39,21 @@ defmodule KilnCMS.Security.AdminAllowlistTest do
     user
   end
 
+  # A save busts the list locally, then `ClusterBust` delivers the same bust
+  # to this node's own subscriber, which runs it again a moment later. Since
+  # #3431 that second bust leaves a `FillGuard` mark, so a check whose fill
+  # began before the subscriber caught up is answered but not stored. Wait
+  # for the subscriber so the next check's fill is stored and `peek` sees it.
   defp save!(site, cidrs, saving_from \\ @me) do
-    CMS.save_site_admin_allowlist!(%{cidrs: cidrs},
-      actor: admin(site),
-      tenant: site.id,
-      context: %{client_ip: saving_from}
-    )
+    saved =
+      CMS.save_site_admin_allowlist!(%{cidrs: cidrs},
+        actor: admin(site),
+        tenant: site.id,
+        context: %{client_ip: saving_from}
+      )
+
+    _ = :sys.get_state(KilnCMS.Cache.ClusterBust)
+    saved
   end
 
   # Only the compiled list's own key: the last-known copy stays.
