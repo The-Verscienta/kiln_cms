@@ -124,7 +124,7 @@ else.
 
 - **A large audio or video upload on a slow uplink is now promoted out of quarantine instead of timing out on every attempt.**
   Its metadata-strip job gets time in proportion to the file's size, from 10 minutes up to 2 hours. No configuration change.
-  ([#3337](https://github.com/The-Verscienta/kiln_cms/issues/3337) · [long form](docs/changelog/unreleased.md#av-strip-timeout))
+  ([#3680](https://github.com/The-Verscienta/kiln_cms/pull/3680) · [long form](docs/changelog/unreleased.md#av-strip-timeout))
 - **Stripping metadata from an uploaded audio or video file no longer leaves a `kiln-avstrip-*` copy in the temp directory when ffmpeg times out or raises.**
   The removal after a timeout now waits for ffmpeg to be killed, so a last write can't recreate the file.
   ([#3678](https://github.com/The-Verscienta/kiln_cms/pull/3678) · [long form](docs/changelog/unreleased.md#strip-temp-cleanup))
