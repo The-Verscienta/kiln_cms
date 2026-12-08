@@ -75,7 +75,7 @@ else.
 
 - **If a site with live blogs has records whose custom fields were written without a save (raw SQL, a restored backup, a 1.5.0 to 1.12.1 backfill run not repeated), run `mix kiln.links.backfill` once after upgrading.**
   Live blog updates now come from the reference edges, so an update with no edge drops out until its next save. No migration; rolling back is safe.
-  ([long form](docs/changelog/unreleased.md#live-blog-reads-reference-edges-upgrade))
+  ([#3631](https://github.com/The-Verscienta/kiln_cms/pull/3631) · [long form](docs/changelog/unreleased.md#live-blog-reads-reference-edges-upgrade))
 
 ### Breaking
 
@@ -184,7 +184,7 @@ else.
 
 - **A reference id stored in upper or mixed case now names the same record everywhere a save, edge, reverse field, `on_target_delete: :clear`, GraphQL reference edit, delivery or live blog compares it, and only a 36-character text uuid counts as an id.**
   Saves no longer rebuild such an edge or trip `max_sources`, `[A, a]` no longer fails, and a readable target is no longer masked. Reference filters take the id in any case. No migration.
-  ([long form](docs/changelog/unreleased.md#reference-id-any-case))
+  ([#3631](https://github.com/The-Verscienta/kiln_cms/pull/3631) · [long form](docs/changelog/unreleased.md#reference-id-any-case))
 
 ### Security
 
