@@ -149,7 +149,22 @@ carries the reasoning.
   - **For developers.** A new read action, `KilnCMS.Newsletter.Subscriber` `:admin_list`, with code interface `KilnCMS.Newsletter.search_subscribers/2`: an optional `query` (up to 255 characters), sorted newest first, keyset-paged with a default page of 50. It adds no policy: the blanket policy admits site admins and refuses everyone else, the `:newsletter` system actor included, as a filtered read (an empty page; `authorize_with: :error` gives `Ash.Error.Forbidden`). See the [policy matrix](../policy-matrix.md). It is not exposed through JSON:API, GraphQL or MCP.
   - **Upgrade.** No migration, environment variable or API change. Rolling the pin back is safe; the list goes back to the newest 100.
 
+<a id="password-policy-sign-in-guide-link"></a>
+
+- **The sign-in check on Password policy links to its guide, and the posture line mentions it (#3439).** Follow-up to #2407. Under the **Also check administrators' passwords when they sign in** box on **Password policy** (`/editor/password-policy`), a **Learn more** link opens [Check administrator passwords at sign-in](../account-administration.md#check-administrator-passwords-at-sign-in) in a new tab.
+  - **Security posture.** When the box is ticked and the policy is **Block** or **Warn**, the `core.breached_passwords` summary ends with "Administrators are also checked at sign-in." Under **Off** nothing is looked up at sign-in even with the box ticked, so the summary does not say it; nor does it while the deployment's `BREACHED_PASSWORD_CHECK=false` is set. The status is unchanged.
+  - **For API consumers.** The posture JSON's `summary` is human text that may be reworded in any release; the `sign_in_check` fact, the field to read, is unchanged.
+  - **Upgrade.** No migration, environment variable or API change. Rolling the pin back is safe.
+
 ## Fixed
+
+<a id="job-log-no-args"></a>
+
+- **Job logs and Sentry reports leave out job arguments (#3668).** Kiln attached Oban's default job logger, which writes every job's `args` into its `job:start`, `job:stop` and `job:exception` lines. Every outgoing mail job therefore put its recipient's name and address, and its subject, into the production log at `:info`, and into any log drain the log reaches. A failing mail job also sent its recipient and subject to Sentry in the event's `extra.args`.
+  - `KilnCMS.Jobs.Logger` replaces Oban's default logger. It logs the same events in the same JSON shape (`"source":"oban"`, the same field names) with `worker`, `queue`, `id`, `attempt`, `max_attempts`, `state`, `duration` and `queue_time`, and never `args`, `meta` or `tags`.
+  - A `job:exception` line adds `error_kind` and `error`, the exception banner with email addresses replaced by `<redacted>`, values quoted by match and clause errors withheld, and the whole cut to 1,000 characters. Exceptions are now logged at `warning` instead of `info`; everything else stays at `info`.
+  - `KilnCMS.SentryFilter` drops `to` and `subject` from a failing job's `extra.args`, alongside the mail body keys it already dropped.
+  - **If you parse these lines:** `args`, `meta` and `tags` are gone, `error_kind` is new, and exception lines move from `info` to `warning`. Lines already written keep the addresses; rotate or purge old logs if that matters to you.
 
 <a id="content-cache-fill-guard"></a>
 

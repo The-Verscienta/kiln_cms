@@ -122,9 +122,15 @@ else.
 - **Newsletter: the subscriber list now shows the newest 50 with a Load more button, instead of a fixed newest 100, and a Search subscribers by email box finds any part of an address, ignoring case, across the whole list.**
   Admin-only, through a new `:admin_list` read (`Newsletter.search_subscribers/2`); no migration, config or API change.
   ([#3585](https://github.com/The-Verscienta/kiln_cms/pull/3585) · [long form](docs/changelog/unreleased.md#newsletter-subscriber-search))
+- **Password policy: the "Also check administrators' passwords when they sign in" box now links to its guide, and the Security posture's Breached passwords line adds "Administrators are also checked at sign-in." when the box is on under Block or Warn.**
+  The check's status and `facts` are unchanged; only the free-text `summary` gains a sentence. No migration, config or API change.
+  ([#3439](https://github.com/The-Verscienta/kiln_cms/issues/3439) · [long form](docs/changelog/unreleased.md#password-policy-sign-in-guide-link))
 
 ### Fixed
 
+- **Job logs and Sentry error reports no longer contain mail recipients' addresses.**
+  The job log names the worker, queue, id, attempt, state and a scrubbed error instead of the job's arguments, and logs failures at warning.
+  ([#3686](https://github.com/The-Verscienta/kiln_cms/pull/3686) · [long form](docs/changelog/unreleased.md#job-log-no-args))
 - **A page or site setting read while a save was committing is no longer cached with the old value.**
   It could stay stale until its cache expired: up to an hour for published content, 5 minutes for most settings, 60 seconds for the admin allowlist and sign-in policies. No configuration change.
   ([#3684](https://github.com/The-Verscienta/kiln_cms/pull/3684) · [long form](docs/changelog/unreleased.md#content-cache-fill-guard))
