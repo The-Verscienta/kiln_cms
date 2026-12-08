@@ -228,6 +228,44 @@ defmodule KilnCMS.Billing.MembershipWebhooksTest do
                delivered()
     end
 
+    test "a second lapse reports the second cancellation's date (#3301)", ctx do
+      endpoint(ctx.admin)
+      m = membership(ctx.member, ctx.tier, :incomplete)
+
+      m = apply_state(m, :active)
+      m = apply_state(m, :canceled)
+      first_canceled_at = m.canceled_at
+      assert %DateTime{} = first_canceled_at
+      assert [{"membership.activated", _}, {"membership.canceled", _}] = delivered()
+
+      Billing.start_membership!(%{user_id: ctx.member.id, tier_id: ctx.tier.id},
+        actor: ctx.member,
+        tenant: org_id()
+      )
+
+      m = Billing.get_membership!(m.id, authorize?: false, tenant: org_id())
+      m = apply_state(m, :active)
+      m = apply_state(m, :canceled)
+
+      assert DateTime.compare(m.canceled_at, first_canceled_at) == :gt
+
+      assert [
+               {"membership.activated", _},
+               {"membership.canceled", %{"data" => %{"canceled_at" => canceled_at}}}
+             ] = delivered()
+
+      assert canceled_at == DateTime.to_iso8601(m.canceled_at)
+    end
+
+    test "a repeated cancellation keeps the date it was canceled on", ctx do
+      m = membership(ctx.member, ctx.tier, :active)
+
+      m = apply_state(m, :canceled)
+      first_canceled_at = m.canceled_at
+
+      assert apply_state(m, :canceled).canceled_at == first_canceled_at
+    end
+
     test "only endpoints subscribed to the event receive it", ctx do
       endpoint(ctx.admin, ["membership.canceled"])
       m = membership(ctx.member, ctx.tier, :incomplete)

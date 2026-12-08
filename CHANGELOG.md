@@ -125,6 +125,9 @@ else.
 
 ### Fixed
 
+- **Comping a member who is already comped no longer re-sends `membership.activated`, and `canceled_at` is the latest cancellation.**
+  A comp now records the status the membership really had (`previous_status: "canceled"` for a canceled member), and a member who lapses twice reports the second date.
+  ([#3300](https://github.com/The-Verscienta/kiln_cms/issues/3300) · [long form](docs/changelog/unreleased.md#membership-comp-transitions))
 - **A newsletter campaign now counts the recipients it skipped, and a hung last delivery attempt is always counted as failed.**
   Subscribers who unsubscribed, were erased or hard-bounced between fan-out and delivery show in a new **Skipped** column instead of in no count. Campaigns sent before the upgrade show 0 skipped.
   ([#3689](https://github.com/The-Verscienta/kiln_cms/pull/3689) · [long form](docs/changelog/unreleased.md#newsletter-skipped-count))
