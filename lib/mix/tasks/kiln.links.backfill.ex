@@ -22,21 +22,26 @@ defmodule Mix.Tasks.Kiln.Links.Backfill do
   field is walked in batches, trashed records included. It only inserts
   edges: it never deletes one, and it never writes the records themselves (no
   version, no `updated_at`, no webhook, no re-fire). Use it on an install
-  that lost those edges to the 1.12.1 backfill. Prints the records visited
-  and the edges written; a second run writes none.
-  See `KilnCMS.CMS.ContentLinks.Backfill.insert_nested/1`.
+  that lost those edges to the 1.12.1 backfill. Prints the records visited,
+  the edges written and the records skipped because they were purged
+  mid-run; a second run writes none.
 
-  Run either mode in a quiet period. A save landing mid-run can be realigned
-  to the position or link values its value held when the run read it, and a
-  save that removes a target can be crossed by the run's insert, which leaves
-  a stale edge holding an `on_target_delete: :restrict` target. Either lasts
-  until that record's next changing save. A save that writes the same nested
-  edge as `--reconcile` makes the run stop on that batch, never duplicate the
-  edge; run it again.
+  The nested pass is safe beside editors' saves, in either order: it takes
+  each record's row lock for the few milliseconds it reads and inserts, so a
+  save and the run take turns, and an edge that appears anyway is counted as
+  held, not an error. See `KilnCMS.CMS.ContentLinks.Backfill.insert_nested/1`.
+
+  Run the first pass (both modes) in a quiet period. A save landing mid-run
+  can be realigned to the position or link values its value held when the run
+  read it, and a save that removes a target can be crossed by the run's
+  insert, which leaves a stale edge holding an `on_target_delete: :restrict`
+  target. Either lasts until that record's next changing save.
   See `KilnCMS.CMS.ContentLinks.Backfill`.
 
-  In a release (no Mix), the default mode only:
-  `bin/kiln_cms eval 'KilnCMS.Release.backfill_reference_links()'`.
+  In a release (no Mix), the default mode:
+  `bin/kiln_cms eval 'KilnCMS.Release.backfill_reference_links()'`; and
+  `--reconcile`, against the running node:
+  `bin/kiln_cms rpc 'KilnCMS.Release.reconcile_nested_reference_links()'`.
   """
   use Mix.Task
 
@@ -55,11 +60,7 @@ defmodule Mix.Tasks.Kiln.Links.Backfill do
     )
 
     if opts[:reconcile] do
-      %{visited: visited, inserted: nested} = Backfill.insert_nested()
-
-      Mix.shell().info(
-        "Nested reference links: #{visited} records visited, #{nested} written, 0 removed."
-      )
+      Mix.shell().info(Backfill.nested_summary(Backfill.insert_nested()))
     end
   end
 end

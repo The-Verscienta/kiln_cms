@@ -136,8 +136,15 @@ defmodule KilnCMS.CMS.ContentLinks.Backfill do
       [sources |> prune_sql() |> elem(0)]
   end
 
-  @typedoc "Records visited and nested edges inserted by `insert_nested/1`."
-  @type nested_result :: %{visited: non_neg_integer(), inserted: non_neg_integer()}
+  @typedoc """
+  What `insert_nested/1` did: records visited, nested edges inserted, and
+  records skipped because they were purged after their page was read.
+  """
+  @type nested_result :: %{
+          visited: non_neg_integer(),
+          inserted: non_neg_integer(),
+          skipped: non_neg_integer()
+        }
 
   @doc """
   Insert the nested reference edges (#2282) the stored values imply and no
@@ -147,7 +154,7 @@ defmodule KilnCMS.CMS.ContentLinks.Backfill do
 
   Walks every org's records in every content table whose org (or, for
   `entries`, whose type definition) has a `:group` or `:flexible` field, live
-  and trashed alike, by an `id > cursor` keyset in batches of `:batch_size`
+  and trashed alike, by an `id > cursor` keyset in pages of `:batch_size`
   (default 500). Each record goes through
   `KilnCMS.CMS.ContentLinks.insert_nested/1`, which builds the edges with
   `ContentLinks.desired/2`, exactly as a save does. The record is built from
@@ -155,9 +162,18 @@ defmodule KilnCMS.CMS.ContentLinks.Backfill do
   written: no version, no `updated_at`, no webhook, no firing. The edges are
   written as the cms bookkeeping in the record's own org.
 
-  One transaction per batch. A save that writes the same edge between the
-  read and the insert makes the insert fail on the edge's unique identity
-  rather than duplicate it, and rolls back that batch; run it again.
+  ## Racing a save
+
+  Each record is its own short transaction, which first takes the row's
+  `FOR NO KEY UPDATE` lock and reads its `custom_fields` under it. A save
+  updates that row, so the two take turns on it: a save in flight finishes
+  first and the run then reads what it stored and the edges it wrote; a save
+  that comes second waits the few milliseconds the run holds the row, and its
+  own reconcile then sees the run's edges. Neither fails, and neither writes
+  an edge from a value the other replaced. Two runs at once take turns the
+  same way. An edge some other writer commits in between (one that does not
+  go through a save) is no error either: the insert is an upsert that leaves
+  the row there alone and counts it as held (`ContentLinks.insert_edge/3`).
 
   Needs the application started (it reads field definitions through Ash), so
   unlike `run/1` it cannot run from a data migration.
@@ -167,9 +183,11 @@ defmodule KilnCMS.CMS.ContentLinks.Backfill do
     batch_size = Keyword.get(opts, :batch_size, 500)
 
     result =
-      Enum.reduce(content_resources(), %{visited: 0, inserted: 0}, fn source, acc ->
-        walk(source, <<0::128>>, batch_size, acc)
-      end)
+      Enum.reduce(
+        content_resources(),
+        %{visited: 0, inserted: 0, skipped: 0},
+        &walk(&1, <<0::128>>, batch_size, &2)
+      )
 
     if result.inserted > 0 do
       Logger.info("nested reference links: #{result.inserted} written")
@@ -178,23 +196,18 @@ defmodule KilnCMS.CMS.ContentLinks.Backfill do
     result
   end
 
-  # The cursor and batch size are bound parameters; the statement's only
-  # interpolation is a table name from the resource (`nested_batch_sql/1`).
+  @doc "The line `mix kiln.links.backfill --reconcile` prints for `insert_nested/1`'s counts."
+  @spec nested_summary(nested_result()) :: String.t()
+  def nested_summary(%{visited: visited, inserted: inserted, skipped: skipped}) do
+    "Nested reference links: #{visited} records visited, #{inserted} written, " <>
+      "#{skipped} skipped (purged mid-run), 0 removed."
+  end
+
+  # Bound parameters only; see `query/2`.
   # sobelow_skip ["SQL.Query"]
   defp walk({resource, _type} = source, cursor, batch_size, acc) do
-    %{rows: rows} = source |> nested_batch_sql() |> query([cursor, batch_size])
-
-    {:ok, inserted} =
-      KilnCMS.Repo.transaction(
-        fn ->
-          Enum.reduce(rows, 0, fn row, sum ->
-            sum + ContentLinks.insert_nested(record(resource, row))
-          end)
-        end,
-        timeout: :infinity
-      )
-
-    acc = %{visited: acc.visited + length(rows), inserted: acc.inserted + inserted}
+    %{rows: rows} = source |> nested_page_sql() |> query([cursor, batch_size])
+    acc = Enum.reduce(rows, acc, &insert_for(resource, &1, &2))
 
     if length(rows) < batch_size do
       acc
@@ -204,24 +217,50 @@ defmodule KilnCMS.CMS.ContentLinks.Backfill do
     end
   end
 
-  # `insert_nested/1` reads only these fields: the struct picks the
-  # resource's definitions, and a compiled type has no `type_definition_id`
-  # (`struct/2` drops it).
-  defp record(resource, [id, org_id, custom_fields, type_definition_id]) do
-    struct(resource,
-      id: id,
-      org_id: org_id,
-      custom_fields: custom_fields,
-      type_definition_id: type_definition_id
-    )
+  # One record, in its own transaction, under its row lock (see "Racing a
+  # save"). A row purged since its page was read is skipped.
+  # Bound parameters only; see `query/2`.
+  # sobelow_skip ["SQL.Query"]
+  defp insert_for(resource, [id, org_id, type_definition_id], acc) do
+    {:ok, outcome} =
+      KilnCMS.Repo.transaction(
+        fn ->
+          case query(lock_sql(resource), [Ecto.UUID.dump!(id)]) do
+            %{rows: [[custom_fields]]} ->
+              resource
+              |> struct(
+                id: id,
+                org_id: org_id,
+                custom_fields: custom_fields,
+                type_definition_id: type_definition_id
+              )
+              |> ContentLinks.insert_nested()
+
+            %{rows: []} ->
+              :purged
+          end
+        end,
+        timeout: :infinity
+      )
+
+    case outcome do
+      :purged -> %{acc | skipped: acc.skipped + 1}
+      count -> %{acc | visited: acc.visited + 1, inserted: acc.inserted + count}
+    end
+  end
+
+  # `insert_nested/1` reads only the row's `id`, `org_id`, `custom_fields`
+  # and `type_definition_id`; `struct/2` drops the last for a compiled type.
+  defp lock_sql(resource) do
+    {"SELECT c.custom_fields FROM #{table(resource)} c WHERE c.id = $1 FOR NO KEY UPDATE", []}
   end
 
   # One keyset page of a table's rows whose definitions include a field that
-  # can hold a nested reference. `$1` is the cursor, `$2` the batch size, `$3`
+  # can hold a nested reference. `$1` is the cursor, `$2` the page size, `$3`
   # a compiled type's name. No archive filter: trashed rows keep their edges.
-  defp nested_batch_sql({resource, :dynamic}) do
+  defp nested_page_sql({resource, :dynamic}) do
     sql = """
-    SELECT c.id::text, c.org_id::text, c.custom_fields, c.type_definition_id::text
+    SELECT c.id::text, c.org_id::text, c.type_definition_id::text
       FROM #{table(resource)} c
      WHERE c.id > $1
        AND EXISTS (SELECT 1 FROM field_definitions fd
@@ -234,9 +273,9 @@ defmodule KilnCMS.CMS.ContentLinks.Backfill do
     {sql, []}
   end
 
-  defp nested_batch_sql({resource, type}) do
+  defp nested_page_sql({resource, type}) do
     sql = """
-    SELECT c.id::text, c.org_id::text, c.custom_fields, NULL::text
+    SELECT c.id::text, c.org_id::text, NULL::text
       FROM #{table(resource)} c
      WHERE c.id > $1
        AND EXISTS (SELECT 1 FROM field_definitions fd
@@ -414,8 +453,11 @@ defmodule KilnCMS.CMS.ContentLinks.Backfill do
     {sql, []}
   end
 
+  # Every value is a bound parameter; the only interpolation is a table name
+  # from the resource (`nested_page_sql/1`, `lock_sql/1`).
   # sobelow_skip ["SQL.Query"]
-  defp query({sql, params}, leading), do: KilnCMS.Repo.query!(sql, leading ++ params)
+  defp query({sql, params}, leading),
+    do: KilnCMS.Repo.query!(sql, leading ++ params, timeout: :infinity)
 
   # sobelow_skip ["SQL.Query"]
   defp execute({sql, params}, repo) do

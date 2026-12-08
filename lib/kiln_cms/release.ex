@@ -193,6 +193,50 @@ defmodule KilnCMS.Release do
   end
 
   @doc """
+  `mix kiln.links.backfill --reconcile` for a release (#3357): the backfill
+  of `backfill_reference_links/0`, then the missing edges of references
+  inside group rows and flexible items, as saving each record would write
+  them, in every org, trashed records included. Insert-only for those: it
+  removes no edge and writes no record (no version, no `updated_at`, no
+  webhook, no re-fire). A second run writes nothing.
+
+      bin/kiln_cms rpc 'KilnCMS.Release.reconcile_nested_reference_links()'
+
+  Through `rpc`, not `eval`: the nested pass reads field definitions through
+  the running application. A save racing it is safe either way (see
+  `KilnCMS.CMS.ContentLinks.Backfill.insert_nested/1`). Prints both passes'
+  counts and returns them, or `{:error, message}` on a node that is not
+  serving.
+  """
+  @spec reconcile_nested_reference_links() ::
+          %{
+            links: KilnCMS.CMS.ContentLinks.Backfill.result(),
+            nested: KilnCMS.CMS.ContentLinks.Backfill.nested_result()
+          }
+          | {:error, String.t()}
+  def reconcile_nested_reference_links, do: run_nested_reference_links(serving?())
+
+  # `serving?` is an argument only so the test can take the `eval` branch.
+  @doc false
+  def run_nested_reference_links(serving?) do
+    if serving? do
+      links = KilnCMS.CMS.ContentLinks.Backfill.run()
+      nested = KilnCMS.CMS.ContentLinks.Backfill.insert_nested()
+
+      IO.puts(
+        "Reference links: #{links.inserted} written, #{links.updated} realigned, " <>
+          "#{links.deleted} removed."
+      )
+
+      IO.puts(KilnCMS.CMS.ContentLinks.Backfill.nested_summary(nested))
+      %{links: links, nested: nested}
+    else
+      IO.puts(@needs_running_node)
+      {:error, @needs_running_node}
+    end
+  end
+
+  @doc """
   `mix kiln.join.retire` for a release (R10): once a graduated `:reference`
   field's connections are in its join resource, delete the field definition
   and its stored values in every organization that defines it.

@@ -149,9 +149,9 @@ defmodule KilnCMS.CMS.NestedReferenceBackfillTest do
     stored = CMS.get_post!(post.id, authorize?: false, tenant: org_id)
     version_count = versions(post)
 
-    assert %{visited: visited, inserted: inserted} = Backfill.insert_nested()
+    # One edge per (path, target): the two visits naming one doctor are one.
+    assert %{visited: visited, inserted: 2, skipped: 0} = Backfill.insert_nested()
     assert visited >= 1
-    assert inserted >= 2
     assert edges(post) == saved
 
     # The record itself is never written.
@@ -186,9 +186,89 @@ defmodule KilnCMS.CMS.NestedReferenceBackfillTest do
     CMS.destroy_post!(post, actor: admin, tenant: org_id)
     delete_nested_edges!(post)
 
-    Backfill.insert_nested(batch_size: 1)
+    Backfill.insert_nested()
 
     assert edges(post) == saved
+  end
+
+  test "pages through the table by keyset", %{admin: admin, org_id: org_id} do
+    posts = for _ <- 1..3, do: post!(admin, org_id)
+    saved = Enum.map(posts, &edges/1)
+    Enum.each(posts, &delete_nested_edges!/1)
+
+    assert %{inserted: 6} = Backfill.insert_nested(batch_size: 1)
+
+    assert Enum.map(posts, &edges/1) == saved
+  end
+
+  test "restores a dynamic type's nested edges, named by the type", %{admin: admin} do
+    type =
+      CMS.create_type_definition!(
+        %{name: "gadget#{System.unique_integer([:positive])}", label: "Gadget"},
+        actor: admin
+      )
+
+    slots =
+      CMS.create_field_definition!(
+        %{
+          type_definition_id: type.id,
+          name: "slots",
+          label: "Slots",
+          field_type: :group,
+          multiple: true
+        },
+        actor: admin
+      )
+
+    %{name: "speaker", label: "Speaker", group_of_id: slots.id, field_type: :string}
+    |> CMS.create_field_definition!(actor: admin)
+    |> Ash.Seed.update!(%{field_type: :reference, target_type: "page"})
+
+    speaker = page!(admin, Accounts.default_org_id(), "Speaker")
+
+    entry =
+      Ash.Seed.seed!(KilnCMS.CMS.Entry, %{
+        title: "Event",
+        slug: slug(),
+        type_definition_id: type.id,
+        custom_fields: %{"slots" => [%{"speaker" => snapshot(speaker)}]}
+      })
+
+    :ok = ContentLinks.reconcile(entry)
+    saved = edges(entry)
+    assert [{"slots.speaker", _, 0, %{}, source_type, "page"}] = saved
+    assert source_type == type.name
+
+    delete_nested_edges!(entry)
+    assert edges(entry) == []
+
+    Backfill.insert_nested()
+
+    assert edges(entry) == saved
+  end
+
+  test "an edge another writer committed first counts as held, not inserted",
+       %{admin: admin, org_id: org_id} do
+    post = post!(admin, org_id)
+    saved = edges(post)
+
+    [edge | _] =
+      post.custom_fields
+      |> ContentLinks.desired(ContentLinks.reference_definitions(post))
+      |> Enum.filter(&(&1.field =~ "."))
+
+    # The edge is there already, as it would be had a save committed it
+    # between the run's read and its insert: the insert neither raises nor
+    # writes a second row, and the transaction around it carries on.
+    assert {:ok, :held} =
+             KilnCMS.Repo.transaction(fn -> ContentLinks.insert_edge(post, "post", edge) end)
+
+    assert edges(post) == saved
+
+    delete_nested_edges!(post)
+
+    assert {:ok, :inserted} =
+             KilnCMS.Repo.transaction(fn -> ContentLinks.insert_edge(post, "post", edge) end)
   end
 
   test "deletes nothing: a stale nested edge and a top-level edge stay",
@@ -226,11 +306,36 @@ defmodule KilnCMS.CMS.NestedReferenceBackfillTest do
     output = capture_io(fn -> Mix.Tasks.Kiln.Links.Backfill.run(["--reconcile"]) end)
 
     assert output =~
-             ~r/Nested reference links: \d+ records visited, [1-9]\d* written, 0 removed\./
+             ~r/Nested reference links: \d+ records visited, 2 written, 0 skipped \(purged mid-run\), 0 removed\./
 
     assert edges(post) == saved
 
     output = capture_io(fn -> Mix.Tasks.Kiln.Links.Backfill.run(["--reconcile"]) end)
-    assert output =~ ~r/Nested reference links: \d+ records visited, 0 written, 0 removed\./
+    assert output =~ ~r/Nested reference links: \d+ records visited, 0 written, 0 skipped/
+  end
+
+  test "the release entry point runs both passes on a serving node, and refuses otherwise",
+       %{admin: admin, org_id: org_id} do
+    post = post!(admin, org_id)
+    saved = edges(post)
+    delete_nested_edges!(post)
+
+    output =
+      capture_io(fn ->
+        assert {:error, _message} = KilnCMS.Release.run_nested_reference_links(false)
+      end)
+
+    assert output =~ "bin/kiln_cms rpc"
+    assert nested(edges(post)) == []
+
+    output =
+      capture_io(fn ->
+        assert %{links: %{deleted: _}, nested: %{inserted: 2}} =
+                 KilnCMS.Release.run_nested_reference_links(true)
+      end)
+
+    assert output =~ "Reference links:"
+    assert output =~ "Nested reference links:"
+    assert edges(post) == saved
   end
 end
