@@ -1301,9 +1301,11 @@ export class KilnClient {
    *
    * A 2xx body that is not a GraphQL response — not a JSON object, or one with
    * neither a `data` object (or `null`) nor an `errors` list holding an error
-   * object (`{}`, `[]`, `{"data": 1}`, `{"errors": []}`, `{"errors": [null]}`)
-   * — throws `KilnUnexpectedBodyError`.
-   * `{"data": null}` with no errors resolves `{}`.
+   * object, a plain object that is not an array (`{}`, `[]`, `{"data": 1}`,
+   * `{"errors": []}`, `{"errors": [null]}`, `{"errors": [[]]}`) — throws
+   * `KilnUnexpectedBodyError`.
+   * `{"data": null}` with no errors resolves `{}`. A 400 whose `errors` list
+   * holds no error object is a `KilnValidationError`, not a `KilnGraphQLError`.
    *
    *     const { postBySlug } = await kiln.graphql<{ postBySlug: { title: string } }>(
    *       `query ($slug: String!, $locale: String!) { postBySlug(slug: $slug, locale: $locale) { title } }`,
@@ -1584,7 +1586,7 @@ function isHybridSearchResult(body: unknown): boolean {
 
 // A GraphQL response: a top-level `errors` list with at least one error
 // object, or a `data` that is an object or `null` (`{"data": null}` resolves
-// `{}`). `{"errors": []}` with no `data` is neither.
+// `{}`). `{"errors": []}` or `{"errors": [[]]}` with no `data` is neither.
 function isGraphQLResponse(body: unknown): boolean {
   if (!isObject(body)) return false;
   if (graphqlErrors(body).length > 0) return true;
@@ -1621,13 +1623,14 @@ function onlyItem<T extends Item>(doc: unknown): T {
   return item;
 }
 
+// The entries of a top-level `errors` list that are plain objects. `null`,
+// strings and arrays (`{"errors": [[]]}`) are not error objects: the same rule
+// as the Elixir client's `is_map/1`.
 function graphqlErrors(body: unknown): GraphQLErrorObject[] {
-  if (body === null || typeof body !== "object" || !("errors" in body)) return [];
-  const errors = (body as { errors: unknown }).errors;
+  if (!isObject(body) || !("errors" in body)) return [];
+  const errors = body.errors;
   return Array.isArray(errors)
-    ? errors.filter(
-        (error): error is GraphQLErrorObject => error !== null && typeof error === "object",
-      )
+    ? errors.filter((error): error is GraphQLErrorObject => isObject(error))
     : [];
 }
 

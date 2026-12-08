@@ -95,7 +95,10 @@ definition (editable at `/editor/types`), so a documentation type can fire a
 / `coverageEndTime` (from its first `datetime_range` field) and
 `liveBlogUpdate`: the published, public records that reference it through
 its type's first reverse field, newest first, capped
-(`KilnCMS.Firing.LiveBlog`). Pages fire `WebPage`, posts `BlogPosting`. The node also carries
+(`KilnCMS.Firing.LiveBlog`). The updates are found through their reference
+edges, so one whose value was written without a save (raw SQL, a restored
+backup) appears after its next save or after
+[`mix kiln.links.backfill`](extending-content.md#rebuild-the-reference-edges-from-stored-values). Pages fire `WebPage`, posts `BlogPosting`. The node also carries
 the citation-relevant metadata answer engines key on: `datePublished` /
 `dateModified`, `inLanguage`, and the SEO description; Article-family types
 carry the body as `articleBody`, the rest as `text`.

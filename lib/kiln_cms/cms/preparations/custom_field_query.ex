@@ -134,6 +134,7 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
   alias KilnCMS.CMS.Preparations.CustomFieldQuery.DateTimes
   alias KilnCMS.CMS.Preparations.CustomFieldQuery.Lists
   alias KilnCMS.CMS.Preparations.CustomFieldQuery.Relations
+  alias KilnCMS.CMS.ReferenceSnapshots
   alias KilnCMS.CMS.ScalarLists
 
   @operators ~w(eq not_eq gt gte lt lte in ilike contains starts_with null is_nil)
@@ -819,7 +820,7 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
   # Postgrex would encode the JSON string as a JSON string.
   defp condition(%{field_type: type, multiple: true, name: name}, op, raw)
        when type in [:media, :reference] do
-    probe = fn id -> Jason.encode!([%{"id" => id}]) end
+    probe = fn id -> Jason.encode!([%{"id" => probe_id(type, id)}]) end
     contains = fn id -> list_contains(name, probe.(id)) end
 
     case op do
@@ -845,18 +846,20 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
   # media/reference snapshots: match on the stable id inside the map.
   defp condition(%{field_type: type, name: name}, op, raw) when type in [:media, :reference] do
     field = expr(get_path(custom_fields, [^name, "id"]))
+    snapshot = &snapshot_id(name, probe_id(type, &1))
 
     case op do
       "eq" ->
-        with {:ok, id} <- cast_value(raw, nil, name), do: {:ok, snapshot_id(name, id)}
+        with {:ok, id} <- cast_value(raw, nil, name), do: {:ok, snapshot.(id)}
 
       "not_eq" ->
-        with {:ok, id} <- cast_value(raw, nil, name), do: {:ok, expr(^field != ^id)}
+        with {:ok, id} <- cast_value(raw, nil, name),
+             do: {:ok, expr(^field != ^probe_id(type, id))}
 
       "in" ->
         cast_list(raw, nil, name, fn
           [] -> expr(false)
-          values -> values |> Enum.map(&snapshot_id(name, &1)) |> Enum.reduce(&expr(^&2 or ^&1))
+          values -> values |> Enum.map(snapshot) |> Enum.reduce(&expr(^&2 or ^&1))
         end)
 
       _ ->
@@ -1137,6 +1140,16 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
   defp absent_safe_contains(name, probe) do
     expr(fragment("(? -> ?::text) @> ?::text::jsonb", ^ref(:custom_fields), ^name, ^probe))
   end
+
+  # The id a reference probe looks for: in the lower case the write path
+  # stores (`ReferenceSnapshots.canonical_id/1`), so `ABC…` in a query finds a
+  # row written normally. A row stored in upper case around the write path
+  # (raw SQL, a restored backup) is still not matched: these probes compare
+  # the jsonb text as stored, to stay on the GIN index (#3627). A value that
+  # is no id is probed as given, and matches nothing as before. Media ids are
+  # left as given.
+  defp probe_id(:reference, id), do: ReferenceSnapshots.canonical_id(id) || id
+  defp probe_id(_type, id), do: id
 
   # A single media/reference field matched by its snapshot's stable id (text).
   defp snapshot_id(name, id) do

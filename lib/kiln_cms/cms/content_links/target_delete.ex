@@ -34,6 +34,7 @@ defmodule KilnCMS.CMS.ContentLinks.TargetDelete do
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.Errors.TargetStillConnected
   alias KilnCMS.CMS.JoinGraduation
+  alias KilnCMS.CMS.ReferenceSnapshots
 
   @doc """
   `:ok`, or the error refusing the purge of `record` because a `:restrict`
@@ -99,18 +100,25 @@ defmodule KilnCMS.CMS.ContentLinks.TargetDelete do
   def drop_target(custom_fields, _fields, _target_id), do: custom_fields
 
   # A value without the target: `nil` once nothing is left, `:unchanged`
-  # when it never held it.
-  defp without(%{"id" => target_id}, target_id), do: nil
-
+  # when it never held it. Ids compare canonically, so an id stored in upper
+  # case is the target too.
   defp without(items, target_id) when is_list(items) do
-    case Enum.reject(items, &match?(%{"id" => ^target_id}, &1)) do
+    case Enum.reject(items, &names?(&1, target_id)) do
       ^items -> :unchanged
       [] -> nil
       kept -> kept
     end
   end
 
-  defp without(_absent_or_other, _target_id), do: :unchanged
+  defp without(value, target_id),
+    do: if(names?(value, target_id), do: nil, else: :unchanged)
+
+  defp names?(%{"id" => id}, target_id) do
+    target = ReferenceSnapshots.canonical_id(target_id)
+    target != nil and ReferenceSnapshots.canonical_id(id) == target
+  end
+
+  defp names?(_value, _target_id), do: false
 
   # Inbound reference edges (other records' only — a self-reference goes with
   # the record's own outgoing edges), grouped by the field they come through,

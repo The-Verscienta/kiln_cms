@@ -156,6 +156,50 @@ defmodule KilnCMS.Firing.LiveBlogTest do
     assert Enum.map(LiveBlog.updates(story), & &1.title) == ["Public"]
   end
 
+  # #3358: the write path stores lower case; a value written around it (raw
+  # SQL, a restored backup) may name the story in upper case. Once the
+  # backfill writes its edge from the stored value, the update is found.
+  test "an update naming its story in upper case is an update once its edge is written", ctx do
+    story = story!(ctx)
+    update = update!(ctx, story, "Shouting")
+    snapshot = Map.update!(update.custom_fields["story"], "id", &String.upcase/1)
+    dumped = Ecto.UUID.dump!(update.id)
+
+    Ecto.Adapters.SQL.query!(KilnCMS.Repo, "DELETE FROM content_links WHERE source_id = $1", [
+      dumped
+    ])
+
+    Ecto.Adapters.SQL.query!(
+      KilnCMS.Repo,
+      "UPDATE entries SET custom_fields = $1 WHERE id = $2",
+      [%{"story" => snapshot}, dumped]
+    )
+
+    assert LiveBlog.updates(story) == []
+
+    KilnCMS.CMS.ContentLinks.Backfill.run()
+    assert Enum.map(LiveBlog.updates(story), & &1.title) == ["Shouting"]
+  end
+
+  test "the cap applies to published updates, however many drafts connect", ctx do
+    story = story!(ctx)
+
+    for i <- 1..4 do
+      ContentTypes.create!(
+        ctx.update_type,
+        %{title: "Draft #{i}", slug: slug(), custom_fields: %{"story" => story.id}},
+        actor: ctx.admin
+      )
+    end
+
+    for i <- 1..3, do: update!(ctx, story, "Update #{i}")
+
+    Application.put_env(:kiln_cms, LiveBlog, max_updates: 2)
+    on_exit(fn -> Application.delete_env(:kiln_cms, LiveBlog) end)
+
+    assert Enum.map(LiveBlog.updates(story), & &1.title) == ["Update 3", "Update 2"]
+  end
+
   test "the update list is capped, keeping the newest", ctx do
     story = story!(ctx)
     for i <- 1..3, do: update!(ctx, story, "Update #{i}")

@@ -73,6 +73,44 @@ defmodule KilnCMS.CMS.ReferenceSnapshotsTest do
              ReferenceSnapshots.present(fields, labels)
   end
 
+  # #3358: `readable` and `labels` are keyed by the ids the `uuid` columns
+  # read back, in lower case; a stored id may be in upper case.
+  test "a readable target named in upper case is kept and relabeled" do
+    id = Ecto.UUID.generate()
+    upper = ref(String.upcase(id))
+    labels = %{id => %{"slug" => "new", "title" => "New"}}
+
+    assert ReferenceSnapshots.mask(%{"f" => upper, "l" => [upper]}, MapSet.new([id])) ==
+             %{"f" => upper, "l" => [upper]}
+
+    assert %{"f" => %{"id" => kept_id, "slug" => "new", "title" => "New"}, "l" => [_]} =
+             ReferenceSnapshots.present(%{"f" => upper, "l" => [upper]}, labels)
+
+    assert kept_id == upper["id"], "the stored value is served as stored"
+    assert ReferenceSnapshots.mask(%{"f" => upper}, MapSet.new()) == %{"f" => nil}
+  end
+
+  test "a raw 16-byte id is never shown as a readable target" do
+    raw = ref("abcdefghijklmnop")
+    {:ok, as_uuid} = Ecto.UUID.cast(raw["id"])
+
+    assert ReferenceSnapshots.mask(%{"f" => raw}, MapSet.new([as_uuid])) == %{"f" => nil}
+  end
+
+  test "canonical_id/1 answers the lower-case text form, or nil" do
+    id = Ecto.UUID.generate()
+
+    assert ReferenceSnapshots.canonical_id(id) == id
+    assert ReferenceSnapshots.canonical_id(String.upcase(id)) == id
+    assert ReferenceSnapshots.canonical_id(id <> "\n") == nil
+    assert ReferenceSnapshots.canonical_id(" " <> id) == nil
+    assert ReferenceSnapshots.canonical_id(String.replace(id, "-", "")) == nil
+    assert ReferenceSnapshots.canonical_id("abcdefghijklmnop") == nil
+    assert ReferenceSnapshots.canonical_id(Ecto.UUID.bingenerate()) == nil
+    assert ReferenceSnapshots.canonical_id(nil) == nil
+    assert ReferenceSnapshots.canonical_id(123) == nil
+  end
+
   test "the walk stops at max_depth/0; shallower than that is always reached" do
     target = ref()
     max = ReferenceSnapshots.max_depth()

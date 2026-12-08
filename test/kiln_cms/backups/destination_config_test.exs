@@ -475,6 +475,116 @@ defmodule KilnCMS.Backups.DestinationConfigTest do
 
       assert {:ok, _} = s3.("https://s3.us-east-1.amazonaws.com", "site")
     end
+
+    # #3141: an endpoint that is a bucket's own name writes into that bucket,
+    # not the bucket setting's, so where it writes hides from the overlap
+    # checks. Refused on create; a row stored before still saves and runs.
+    defp s3_settings(endpoint, bucket \\ "site") do
+      %{"endpoint" => endpoint, "region" => "us-east-1", "bucket" => bucket}
+    end
+
+    @s3_secrets %{"access_key_id" => "AKIDTEST", "secret_access_key" => "s3-secret-test"}
+
+    test "a new S3 destination whose endpoint names a bucket is refused, naming the fix" do
+      create = fn endpoint ->
+        Backups.create_backup_destination(
+          %{
+            name: "Bucket #{System.unique_integer([:positive])}",
+            kind: "s3",
+            settings: s3_settings(endpoint),
+            secrets: @s3_secrets
+          },
+          actor: platform_admin()
+        )
+      end
+
+      assert {:error, error} = create.("https://kiln.s3.amazonaws.com")
+
+      assert messages(error) ==
+               "the endpoint names a bucket (kiln): use the service endpoint " <>
+                 "(https://s3.amazonaws.com) and put the bucket in the bucket field"
+
+      assert {:error, error} = create.("https://kiln.s3.dualstack.us-east-1.amazonaws.com")
+      assert messages(error) =~ "(https://s3.dualstack.us-east-1.amazonaws.com)"
+
+      # path_style changes nothing: the host still names the bucket.
+      assert {:error, _} =
+               Backups.create_backup_destination(
+                 %{
+                   name: "Path style",
+                   kind: "s3",
+                   settings:
+                     Map.put(s3_settings("https://kiln.s3.wasabisys.com"), "path_style", true),
+                   secrets: @s3_secrets
+                 },
+                 actor: platform_admin()
+               )
+
+      # The service endpoint, and hosts of no known store, save.
+      assert {:ok, _} = create.("https://s3.amazonaws.com")
+      assert {:ok, _} = create.("https://backup.s3.corp.example")
+    end
+
+    test "an S3 destination stored with such an endpoint still saves new secrets and settings" do
+      admin = platform_admin()
+
+      stored =
+        Ash.Seed.seed!(DestinationConfig, %{
+          name: "Stored before #3141",
+          kind: "s3",
+          settings: s3_settings("https://kiln.s3.amazonaws.com"),
+          secrets_encrypted: DestinationConfig.encrypt_secrets(@s3_secrets)
+        })
+
+      assert {:ok, rotated} =
+               Backups.update_backup_destination(
+                 stored,
+                 %{secrets: %{"secret_access_key" => "rotated-secret-test"}},
+                 actor: admin
+               )
+
+      assert {:ok, _} =
+               Backups.update_backup_destination(
+                 rotated,
+                 %{settings: Map.put(rotated.settings, "path_style", true)},
+                 actor: admin
+               )
+    end
+
+    test "a new destination overlapping a stored one through the bucket in its host is refused" do
+      Ash.Seed.seed!(DestinationConfig, %{
+        name: "Stored before #3141",
+        kind: "s3",
+        settings: s3_settings("https://kiln.s3.amazonaws.com"),
+        secrets_encrypted: DestinationConfig.encrypt_secrets(@s3_secrets)
+      })
+
+      assert {:error, error} =
+               Backups.create_backup_destination(
+                 %{
+                   name: "The same place",
+                   kind: "s3",
+                   settings:
+                     Map.put(s3_settings("https://s3.amazonaws.com", "kiln"), "prefix", "site/a"),
+                   secrets: @s3_secrets
+                 },
+                 actor: platform_admin()
+               )
+
+      assert messages(error) =~ "another destination"
+
+      assert {:ok, _} =
+               Backups.create_backup_destination(
+                 %{
+                   name: "Beside it",
+                   kind: "s3",
+                   settings:
+                     Map.put(s3_settings("https://s3.amazonaws.com", "kiln"), "prefix", "other"),
+                   secrets: @s3_secrets
+                 },
+                 actor: platform_admin()
+               )
+    end
   end
 
   describe "an uninstalled adapter's destination" do

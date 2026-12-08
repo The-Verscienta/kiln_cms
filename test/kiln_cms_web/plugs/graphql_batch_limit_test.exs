@@ -4,16 +4,30 @@ defmodule KilnCMSWeb.Plugs.GraphqlBatchLimitTest do
   every operation in it is charged to the `:gql` bucket. Before this, one
   request carried any number of operations for the price of one.
   """
-  # async: false — `put_limit/2` changes the global RateLimit env.
+  # async: false — `put_limit/3` changes the global RateLimit env.
   use KilnCMSWeb.ConnCase, async: false
 
-  import KilnCMS.RateLimitHelpers, only: [put_limit: 2, restore_limits_on_exit: 0, spent: 2]
+  import KilnCMS.RateLimitHelpers,
+    only: [put_limit: 3, restore_limits_on_exit: 0, spent: 2, test_config: 0]
 
+  alias KilnCMS.Test.BudgetWindow
   alias KilnCMSWeb.Plugs.GraphqlBatchLimit
   alias KilnCMSWeb.RateLimit
 
   setup do
     restore_limits_on_exit()
+
+    # `:gql` at its test-env limit, but in a window that opened as the test
+    # started rather than the shipped one minute (#3629). Hammer's windows are
+    # clock-aligned (`div(now, scale)`): a minute boundary between the
+    # pipeline's charge and the batch's splits them across two windows, so a
+    # batch over the budget is allowed, and a clean tick after the boundary
+    # takes the closed window's row and `spent/2` reads low.
+    window = BudgetWindow.fresh_window_ms()
+    {limit, _scale} = test_config()[:limits][:gql]
+    put_limit(:gql, limit, window)
+
+    %{window: window}
   end
 
   defp post_json(conn, body) do
@@ -53,8 +67,11 @@ defmodule KilnCMSWeb.Plugs.GraphqlBatchLimitTest do
     assert spent(:gql, client(conn)) == 1
   end
 
-  test "a batch that would spend past the budget gets the rate limit's 429", %{conn: conn} do
-    put_limit(:gql, 3)
+  test "a batch that would spend past the budget gets the rate limit's 429", %{
+    conn: conn,
+    window: window
+  } do
+    put_limit(:gql, 3, window)
 
     refused = post_json(conn, batch(4))
 

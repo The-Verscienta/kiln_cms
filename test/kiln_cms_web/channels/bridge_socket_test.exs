@@ -623,7 +623,14 @@ defmodule KilnCMSWeb.BridgeSocketTest do
   describe "the join budget (threat-model item 11's /ws/* gap)" do
     test "connect/1 charges the bridge_join budget first, refusing an over-budget address before authorization runs" do
       KilnCMS.RateLimitHelpers.restore_limits_on_exit()
-      KilnCMS.RateLimitHelpers.put_limit(:bridge_join, 1)
+      # A window that opened as the test started (#3651, as #3636 did for
+      # `:gql_join`): at the shipped one-minute scale a minute boundary between
+      # the two connects lets the second one through.
+      KilnCMS.RateLimitHelpers.put_limit(
+        :bridge_join,
+        1,
+        KilnCMS.Test.BudgetWindow.fresh_window_ms()
+      )
 
       admin = user(:admin)
       post = draft(admin)

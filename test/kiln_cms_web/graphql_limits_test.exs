@@ -17,10 +17,12 @@ defmodule KilnCMSWeb.GraphqlLimitsTest do
 
   use Absinthe.Phoenix.SubscriptionTest, schema: KilnCMSWeb.GraphqlSchema
 
-  import KilnCMS.RateLimitHelpers, only: [put_limit: 2, restore_limits_on_exit: 0, spent: 2]
+  import KilnCMS.RateLimitHelpers,
+    only: [put_limit: 3, restore_limits_on_exit: 0, spent: 2, test_config: 0]
 
   alias KilnCMS.Accounts.User
   alias KilnCMS.CMS
+  alias KilnCMS.Test.BudgetWindow
   alias KilnCMSWeb.GraphqlLimits
   alias KilnCMSWeb.GraphqlSocket
   alias KilnCMSWeb.RateLimit
@@ -294,6 +296,17 @@ defmodule KilnCMSWeb.GraphqlLimitsTest do
     setup %{conn: conn} do
       restore_limits_on_exit()
 
+      # `:gql` at its test-env limit, but in a window that opened as the test
+      # started rather than the shipped one minute (#3629). Hammer's windows
+      # are clock-aligned (`div(now, scale)`): a minute boundary mid-test
+      # splits the documents a test counts across two windows, so the one that
+      # should be refused is allowed, and a clean tick after the boundary takes
+      # the closed window's row and `spent/2` reads low. Every test here keeps
+      # this window when it changes the limit.
+      window = BudgetWindow.fresh_window_ms()
+      {limit, _scale} = test_config()[:limits][:gql]
+      put_limit(:gql, limit, window)
+
       # The socket connects from the address the injected conn already has, so
       # a test can charge `/gql` and the socket as one client.
       connect_info = %{
@@ -301,7 +314,7 @@ defmodule KilnCMSWeb.GraphqlLimitsTest do
         x_headers: []
       }
 
-      %{connect_info: connect_info, client: RateLimit.client_key(conn.remote_ip)}
+      %{connect_info: connect_info, client: RateLimit.client_key(conn.remote_ip), window: window}
     end
 
     defp socket!(connect_info) do
@@ -334,9 +347,10 @@ defmodule KilnCMSWeb.GraphqlLimitsTest do
 
     test "refuses a document over the budget without closing the socket", %{
       connect_info: connect_info,
-      client: client
+      client: client,
+      window: window
     } do
-      put_limit(:gql, 2)
+      put_limit(:gql, 2, window)
       socket = socket!(connect_info)
 
       for _ <- 1..2 do
@@ -355,7 +369,8 @@ defmodule KilnCMSWeb.GraphqlLimitsTest do
         ]
       })
 
-      assert retry_after in 0..60
+      # At most the window, in seconds (60 at the shipped one minute).
+      assert retry_after in 0..div(window, 1_000)
 
       # The refusal left the socket as it was: same context, and once the
       # budget allows it the next document runs and is charged to the same key.
@@ -364,7 +379,7 @@ defmodule KilnCMSWeb.GraphqlLimitsTest do
 
       assert is_binary(tenant)
 
-      put_limit(:gql, 100)
+      put_limit(:gql, 100, window)
       ref = push_doc(socket, "{ health }")
       assert_reply(ref, :ok, %{data: %{"health" => "ok"}})
       assert spent(:gql, client) == 4

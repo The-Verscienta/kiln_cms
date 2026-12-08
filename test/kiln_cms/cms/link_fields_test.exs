@@ -312,6 +312,33 @@ defmodule KilnCMS.CMS.LinkFieldsTest do
       assert again.custom_fields[name] == post.custom_fields[name]
     end
 
+    # #3355: the write path stores lower case; a value written around it (raw
+    # SQL, a restored backup) may hold the target in upper case. It is the
+    # same connection, so its link values are kept the same way.
+    test "a connection stored in upper case keeps its link values", %{admin: admin, name: name} do
+      flour = page!(admin, "Flour")
+
+      post =
+        post!(admin, %{
+          name => [%{"id" => flour.id, "link" => %{"quantity" => 500, "role" => "garnish"}}]
+        })
+
+      upper =
+        Enum.map(post.custom_fields[name], &Map.update!(&1, "id", fn id -> String.upcase(id) end))
+
+      Ecto.Adapters.SQL.query!(
+        KilnCMS.Repo,
+        "UPDATE posts SET custom_fields = $1 WHERE id = $2",
+        [%{name => upper}, Ecto.UUID.dump!(post.id)]
+      )
+
+      post = CMS.get_post!(post.id, authorize?: false)
+      {:ok, post} = update_post(post, %{name => [flour.id]}, admin)
+
+      assert Enum.map(post.custom_fields[name], & &1["id"]) == [flour.id]
+      assert links(post.custom_fields[name]) == [%{"quantity" => 500, "role" => "garnish"}]
+    end
+
     test "a single reference carries one link map", %{admin: admin} do
       field = reference!(admin, %{multiple: false})
       link!(admin, field, %{name: "note", label: "Note", field_type: :string})

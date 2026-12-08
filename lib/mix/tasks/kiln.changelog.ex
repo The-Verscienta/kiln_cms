@@ -633,7 +633,7 @@ defmodule Mix.Tasks.Kiln.Changelog do
       end)
       |> Enum.unzip()
 
-    {Enum.join(summaries, "\n\n"), Enum.join(archived, "\n\n"), []}
+    {Enum.join(summaries, "\n\n"), join_blocks(archived), []}
   end
 
   defp condense_section(release, name, section, {prs, kept, anchors}, archive_path) do
@@ -648,13 +648,22 @@ defmodule Mix.Tasks.Kiln.Changelog do
         {[s | ss], [a | as], (d && [d | ds]) || ds}
       end)
 
-    {Enum.reverse(summaries) |> Enum.join("\n\n"), Enum.reverse(archived) |> Enum.join("\n\n"),
-     adrs}
+    {Enum.reverse(summaries) |> Enum.join("\n\n"), Enum.reverse(archived) |> join_blocks(), adrs}
   end
+
+  # A summary whose long form is in another release's archive adds no block to
+  # this one, so it leaves no gap between the blocks around it.
+  defp join_blocks(blocks), do: blocks |> Enum.reject(&(&1 == "")) |> Enum.join("\n\n")
 
   defp note_result(note, name, {kept, anchor}, archive_path) do
     if condensed?(note) do
-      {note |> String.trim() |> repoint_long_form(archive_path), keep_block(kept, note, name)}
+      case keep_block(kept, note, name, archive_path) do
+        {^archive_path, block} ->
+          {note |> String.trim() |> repoint_long_form(archive_path), block}
+
+        {_elsewhere, _block} ->
+          {String.trim(note), ""}
+      end
     else
       condense_note(note, anchor, kept, archive_path)
     end
@@ -668,12 +677,21 @@ defmodule Mix.Tasks.Kiln.Changelog do
 
   # Already condensed: keep the summary as written — pointed at this release's
   # archive, and credited to a pull request if it had none — and re-adopt the
-  # archive block it names. Not yet: condense it.
+  # archive block it names. A summary whose long form is in another release's
+  # archive, such as a known issue carried forward, keeps its link and adds no
+  # block here. Not yet: condense it.
   defp entry_result(entry, release, name, {prs, kept, anchor}, archive_path) do
     if condensed?(entry) do
-      block = keep_block(kept, entry, name)
-      summary = entry |> String.trim() |> repoint_long_form(archive_path) |> attribute(block, prs)
-      {summary, block, nil}
+      case keep_block(kept, entry, name, archive_path) do
+        {^archive_path, block} ->
+          summary =
+            entry |> String.trim() |> repoint_long_form(archive_path) |> attribute(block, prs)
+
+          {summary, block, nil}
+
+        {_elsewhere, block} ->
+          {entry |> String.trim() |> attribute(block, prs), "", nil}
+      end
     else
       condense_entry(release, name, entry, {prs, anchor, kept}, archive_path)
     end
@@ -871,16 +889,32 @@ defmodule Mix.Tasks.Kiln.Changelog do
   # overwrite the long form with it.
   defp condensed?(entry), do: String.match?(entry, @long_form_link)
 
-  # The archive block a condensed entry stands for, keyed by the anchor in its
-  # own "long form" link.
-  defp keep_block(kept, entry, section) do
-    block =
-      case entry_anchor(entry) do
-        nil -> with {_anchor, block} <- decision_stub(kept, entry), do: block
-        anchor -> Map.get(kept, anchor)
+  # `{archive file, block}` for the archive block a condensed entry stands for,
+  # keyed by the anchor in its own "long form" link and looked up in the file
+  # that link names: a known issue carried forward from an earlier release
+  # links that release's archive (#3404). A named file that is gone falls back
+  # to this release's archive, which is where a hand-renamed `unreleased.md`
+  # went (see `repoint_long_form/2`).
+  defp keep_block(kept, entry, section, archive_path) do
+    found =
+      case long_form_location(entry) do
+        nil ->
+          with {_anchor, block} <- decision_stub(kept, entry), do: {archive_path, block}
+
+        {file, anchor} ->
+          {file, blocks} = archive_holding(file, kept, archive_path)
+          with block when is_binary(block) <- Map.get(blocks, anchor), do: {file, block}
       end
 
-    block || Mix.raise(orphaned_message(entry, section))
+    found || Mix.raise(orphaned_message(entry, section))
+  end
+
+  defp archive_holding(file, kept, archive_path) do
+    cond do
+      file == archive_path -> {archive_path, kept}
+      File.exists?(file) -> {file, archived_blocks(file)}
+      true -> {archive_path, kept}
+    end
   end
 
   # The archive anchor a condensed entry will keep, so a new entry avoids it.
@@ -919,8 +953,16 @@ defmodule Mix.Tasks.Kiln.Changelog do
   # first archive link anywhere in it, since a summary may link another entry's
   # long form in its prose — or nil for one that links a decision record.
   defp entry_anchor(entry) do
-    case Regex.run(~r/\[long\s+form\]\(\s*#{@archive_dir}\/[^)#\s]+#([^)\s]+)\)/, entry) do
-      [_, anchor] -> anchor
+    case long_form_location(entry) do
+      {_file, anchor} -> anchor
+      nil -> nil
+    end
+  end
+
+  # `{archive file, anchor}` from that same link.
+  defp long_form_location(entry) do
+    case Regex.run(~r/\[long\s+form\]\(\s*(#{@archive_dir}\/[^)#\s]+)#([^)\s]+)\)/, entry) do
+      [_, file, anchor] -> {file, anchor}
       nil -> nil
     end
   end
@@ -934,9 +976,11 @@ defmodule Mix.Tasks.Kiln.Changelog do
     end
   end
 
-  # The anchor is looked up in this release's archive whichever file the link
-  # names, so point the link at that file too: renaming `unreleased.md` by hand
-  # at a release cut would otherwise leave every summary linking the old name.
+  # Called only for a block found in this release's archive, which is also
+  # where a link to a file that is gone was looked up, so point the link at
+  # that file: renaming `unreleased.md` by hand at a release cut would
+  # otherwise leave every summary linking the old name. A link into another
+  # release's archive that exists is left as written.
   defp repoint_long_form(entry, archive_path) do
     Regex.replace(
       ~r/(\[long\s+form\]\(\s*)#{@archive_dir}\/[^)#\s]+#/,

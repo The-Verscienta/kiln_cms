@@ -499,6 +499,19 @@ defmodule KilnCMS.Search.DocumentChunksTest do
       admin = user(:admin)
       {page, query} = keyword_any_only_page(admin)
 
+      # The premise is that the 55 fillers fill both vector legs, so the page
+      # arrives through `:keyword_any` alone. Whether a leg is a sequential
+      # scan (exact) or an HNSW walk (approximate) is the planner's call, and
+      # it changes with the table statistics the rest of the suite leaves.
+      # An HNSW walk among the dead entries rolled-back tests leave on the
+      # marker axis can miss a few fillers, and then the semantic leg reaches
+      # the page's own far head vector: a hit that leg returned is judged by
+      # its head, not its chunk, and is floored (#3624). HNSW serves only
+      # ordered index scans, so this makes every vector read exact for the
+      # rest of the sandbox transaction, as `KilnCMS.Search.VectorScan`'s
+      # exact mode does.
+      Repo.query!("SET LOCAL enable_indexscan = off")
+
       kept = Enum.find(Search.hybrid(:page, query, actor: admin, limit: 80), &(&1.id == page.id))
       assert kept, "judged by its chunk (0.1), within the floor"
       assert Search.hit_legs(kept) == [:keyword_any]

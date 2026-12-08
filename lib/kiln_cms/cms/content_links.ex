@@ -43,12 +43,14 @@ defmodule KilnCMS.CMS.ContentLinks do
   before 1.1, from a data migration and from `mix kiln.links.backfill`.
   """
 
+  require Ash.Expr
   require Ash.Query
 
   alias KilnCMS.CMS
   alias KilnCMS.CMS.Bookkeeping
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.FieldDefinition
+  alias KilnCMS.CMS.ReferenceSnapshots
 
   @typedoc "One edge a record's custom fields imply."
   @type edge :: %{
@@ -62,8 +64,11 @@ defmodule KilnCMS.CMS.ContentLinks do
   @doc """
   The reference edges `custom_fields` implies, given the record's top-level
   field definitions (`reference_definitions/1`). Values that are not a
-  resolved snapshot (no uuid `"id"`) imply nothing; a list value implies one
-  edge per element, in order.
+  resolved snapshot (no uuid `"id"` in its 36-character text form,
+  `ReferenceSnapshots.canonical_id/1`) imply nothing; a list value implies one
+  edge per element, in order. An edge's `target_id` is the id in lower case,
+  so a target named twice in one field, in either case, is one edge, at its
+  last place.
 
   A reference inside a group row or a flexible field's item (#2282) implies an
   edge too, keyed by its **definition path**: `field` is the dotted path from
@@ -131,12 +136,14 @@ defmodule KilnCMS.CMS.ContentLinks do
 
   # `position` is the value's place in a top-level list; a reference inside a
   # row or item always has 0 (see `desired/2`).
-  defp edge({%{"id" => id} = value, position}, definition, path) when is_binary(id) do
-    if uuid?(id) and path_fits?(path) do
+  defp edge({%{"id" => id} = value, position}, definition, path) do
+    target_id = ReferenceSnapshots.canonical_id(id)
+
+    if target_id && path_fits?(path) do
       [
         %{
           field: path,
-          target_id: id,
+          target_id: target_id,
           target_type: string_or(value["type"], only_target(definition)),
           position: if(path == definition.name, do: position, else: 0),
           metadata: link_values(value)
@@ -264,6 +271,63 @@ defmodule KilnCMS.CMS.ContentLinks do
     end
   end
 
+  @doc """
+  Insert the nested reference edges (a group row's or a flexible item's,
+  keyed by dotted path, #2282) that `record`'s live `custom_fields` implies
+  and that it does not have, built as `reconcile/1` builds them. Returns how
+  many it inserted.
+
+  Insert-only, for `mix kiln.links.backfill --reconcile` (#3357): it never
+  deletes, realigns or replaces an edge, and never touches a top-level one
+  (the SQL backfill owns those). An edge already held for a (path, target)
+  stays as it is, whatever its target type. A nested edge is uncapped, so
+  there is no `max_sources` check and no advisory lock. Nothing of the record
+  itself is written.
+
+  Each edge is inserted with `insert_edge/3`, so one another writer committed
+  after `existing/1` read counts as held rather than failing the run (or the
+  transaction around it).
+  """
+  @spec insert_nested(struct()) :: non_neg_integer()
+  def insert_nested(record) do
+    held = record |> existing() |> MapSet.new(&{&1.field, &1.target_id})
+    source_type = ContentTypes.type_name_for(record)
+
+    record
+    |> Map.get(:custom_fields)
+    |> desired(reference_definitions(record))
+    |> Enum.filter(&String.contains?(&1.field, "."))
+    |> Map.new(&{{&1.field, &1.target_id}, &1})
+    |> Enum.reject(fn {key, _edge} -> MapSet.member?(held, key) end)
+    |> Enum.count(fn {_key, edge} -> insert_edge(record, source_type, edge) == :inserted end)
+  end
+
+  @doc """
+  Insert one reference edge of `record` unless its (source, target, kind,
+  field) identity is already taken, in which case the row there is left
+  untouched and this returns `:held`. An `ON CONFLICT … DO UPDATE … WHERE
+  false` upsert on `:unique_field_link`, through the plain `:create` action:
+  a conflict neither raises nor aborts an enclosing transaction.
+  """
+  @spec insert_edge(struct(), String.t() | nil, edge()) :: :inserted | :held
+  def insert_edge(record, source_type, edge) do
+    link =
+      edge
+      |> Map.merge(%{source_id: record.id, source_type: source_type, kind: :reference})
+      |> CMS.create_content_link!(
+        write_opts(record) ++
+          [
+            upsert?: true,
+            upsert_identity: :unique_field_link,
+            upsert_fields: [],
+            upsert_condition: Ash.Expr.expr(false),
+            return_skipped_upsert?: true
+          ]
+      )
+
+    if link.__metadata__[:upsert_skipped], do: :held, else: :inserted
+  end
+
   defp write(record, source_type, wanted, existing) do
     stale =
       Enum.reject(existing, fn link ->
@@ -331,8 +395,12 @@ defmodule KilnCMS.CMS.ContentLinks do
   """
   @spec lock_target(Ash.UUID.t(), String.t(), String.t(), Ash.UUID.t()) :: :ok
   def lock_target(org_id, source_type, field, target_id) do
+    # Keyed by the canonical id, so writers naming one target in either case
+    # take the same lock.
+    target = ReferenceSnapshots.canonical_id(target_id) || target_id
+
     KilnCMS.Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
-      "kiln:reference_cap:#{org_id}:#{source_type}:#{field}:#{target_id}"
+      "kiln:reference_cap:#{org_id}:#{source_type}:#{field}:#{target}"
     ])
 
     :ok
@@ -364,8 +432,11 @@ defmodule KilnCMS.CMS.ContentLinks do
       |> Map.get(definition.name)
       |> List.wrap()
       |> Enum.find_value(fn
-        %{"id" => ^target_id, "title" => title} when is_binary(title) and title != "" -> title
-        _other -> nil
+        %{"id" => id, "title" => title} when is_binary(title) and title != "" ->
+          if ReferenceSnapshots.canonical_id(id) == target_id, do: title
+
+        _other ->
+          nil
       end)
 
     target = if title, do: "“#{title}”", else: "the chosen record"
@@ -565,6 +636,4 @@ defmodule KilnCMS.CMS.ContentLinks do
 
     Enum.reject(links, &MapSet.member?(readable, &1.target_id))
   end
-
-  defp uuid?(value), do: match?({:ok, _}, Ecto.UUID.cast(value))
 end

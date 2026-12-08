@@ -176,7 +176,67 @@ defmodule KilnCMS.Search.QueryBudgetTest do
 
     assert Enum.map(report.sections.pages, & &1.id) == [page.id]
     assert micros < 6_000_000
-    assert report.partial == %{pages: [:rerank]}
+
+    # Pages, and only on its rerank: the slow reranker cost that leg alone.
+    # The other sections' legs are not pinned (#3465): they share the one
+    # deadline, and on a loaded host the first round can spend all of it and
+    # cut some of their legs (seen: `entries: [:semantic, :block, :tag]`).
+    # They have no hits, though, so none of them ever misses a rerank (#3630).
+    assert report.partial.pages == [:rerank]
+
+    for section <- [:posts, :entries] do
+      refute :rerank in Map.get(report.partial, section, [])
+    end
+  end
+
+  test "a section with no hits misses no rerank, even fused past the deadline",
+       %{admin: admin, page: page} do
+    # Seconds, for the reason the embedding-miss test above gives (#2553).
+    # No semantic leg: it can return a record whatever the query, and the
+    # section that matches nothing must stay empty.
+    put_search_env(reranker: SlowReranker, query_budget: 3_000, semantic: false)
+    Application.put_env(:kiln_cms, :budget_test_rerank_delay, 30_000)
+
+    post = CMS.create_post!(%{title: "budgeted omega", slug: "qb-post"}, actor: admin)
+    CMS.publish_post!(post, %{}, actor: admin)
+    KilnCMS.DataCase.drain_oban()
+
+    # At concurrency 1 (the setup's pin) the second round fuses the sections
+    # one after another, in the order a map of their keys iterates in. That
+    # order follows the atoms and can differ between runs, so the query
+    # matches whichever section fuses first: its reranker holds until the
+    # deadline, and the other, which matches nothing, fuses after it (#3630).
+    {{full, query, hit_id}, empty} =
+      case Map.keys(Map.new(pages: nil, posts: nil)) do
+        [:pages, :posts] -> {{:pages, "alpha", page.id}, :posts}
+        [:posts, :pages] -> {{:posts, "omega", post.id}, :pages}
+      end
+
+    {micros, report} =
+      :timer.tc(fn ->
+        Search.global_report(query, actor: admin, rerank: true, sections: [:pages, :posts])
+      end)
+
+    # The deadline was spent before the empty section fused...
+    assert micros >= 3_000_000, "took #{div(micros, 1000)} ms"
+    assert Enum.map(report.sections[full], & &1.id) == [hit_id]
+    assert report.sections[empty] == []
+    # ...the section with a hit missed its rerank and says so...
+    assert report.partial[full] == [:rerank]
+    # ...and the one with nothing to rerank is not partial for it.
+    refute :rerank in Map.get(report.partial, empty, [])
+  end
+
+  test "a budget already spent reports no rerank for the sections it emptied",
+       %{admin: admin} do
+    put_search_env(reranker: SlowReranker)
+
+    report = Search.global_report("alpha", actor: admin, budget: 0, rerank: true)
+
+    for section <- Search.content_sections() do
+      assert report.sections[section] == []
+      refute :rerank in report.partial[section]
+    end
   end
 
   test "a sweep that finishes is not partial, and accounts for its time", %{admin: admin} do

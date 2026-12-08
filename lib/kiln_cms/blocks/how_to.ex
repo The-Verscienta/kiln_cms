@@ -13,6 +13,8 @@ defmodule KilnCMS.Blocks.HowTo do
   """
   use Kiln.Block
 
+  alias KilnCMS.Blocks.Text
+
   block :how_to do
     # The task being explained (schema.org `HowTo.name`).
     field :name, :string
@@ -26,16 +28,14 @@ defmodule KilnCMS.Blocks.HowTo do
   @impl Kiln.Block.Renderer
   def render(block, :web) do
     heading =
-      case block.name do
+      case Text.optional(block.name) do
         nil -> []
-        "" -> []
         name -> ["<h2>", esc(name), "</h2>"]
       end
 
     description =
-      case block.description do
+      case Text.optional(block.description) do
         nil -> []
-        "" -> []
         description -> ["<p>", esc(description), "</p>"]
       end
 
@@ -95,22 +95,20 @@ defmodule KilnCMS.Blocks.HowTo do
       |> pairs()
       |> Enum.map_join(" ", fn {label, text} -> String.trim("#{label} #{text}") end)
 
-    String.trim("#{block.name || ""} #{block.description || ""} #{steps}")
+    String.trim("#{Text.optional(block.name)} #{Text.optional(block.description)} #{steps}")
   end
 
   # The `:llm` surface: heading + numbered steps — an extractable procedure.
   def to_markdown(block) do
     heading =
-      case block.name do
+      case Text.optional(block.name) do
         nil -> []
-        "" -> []
         name -> ["## " <> name]
       end
 
     description =
-      case block.description do
+      case Text.optional(block.description) do
         nil -> []
-        "" -> []
         description -> [description]
       end
 

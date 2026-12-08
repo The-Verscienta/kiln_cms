@@ -351,7 +351,11 @@ GET /api/json/posts?filter[locale]=en&custom_filter[price][lte]=20&custom_sort=-
   (references also take the relationship operators below).
   On a media **gallery** or a **list of references** (`multiple: true`) they
   test membership: `eq` matches a list holding that id, `not_eq` one that
-  doesn't, `in` one holding any of the listed ids.
+  doesn't, `in` one holding any of the listed ids. A reference id may be
+  given in any case; it is matched as the lower-case id a save stores. A
+  value stored in upper case without a save (raw SQL, a restored backup) is
+  not matched by these three
+  ([#3627](https://github.com/The-Verscienta/kiln_cms/issues/3627)).
 - A **list of values** (`multiple` on a string, select, number, date, link,
   … field, or a plugin type that takes lists) reads the same way for its items and also takes `has`,
   `has_all`, `has_none` and `count`; see [Lists of values](#lists-of-values).

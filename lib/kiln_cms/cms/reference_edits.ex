@@ -41,6 +41,7 @@ defmodule KilnCMS.CMS.ReferenceEdits do
   alias Ash.Error.Changes.InvalidArgument
   alias KilnCMS.CMS.Changes.ApplyCustomFields
   alias KilnCMS.CMS.ContentTypes
+  alias KilnCMS.CMS.ReferenceSnapshots
 
   @typedoc "Where added or moved targets go."
   @type position :: :start | :end | {:before, Ash.UUID.t()} | {:after, Ash.UUID.t()}
@@ -177,17 +178,17 @@ defmodule KilnCMS.CMS.ReferenceEdits do
 
     with :ok <- no_repeats(ids),
          {:ok, rest, insert_at} <- place(current, ids, position) do
-      by_id = Map.new(current, &{&1["id"], &1})
+      by_id = Map.new(current, &{id_of(&1), &1})
       added = Enum.map(targets, &item(&1, by_id[&1.id]))
       {:ok, Enum.take(rest, insert_at) ++ added ++ Enum.drop(rest, insert_at)}
     end
   end
 
   defp edit_list(current, {:remove, ids}),
-    do: {:ok, Enum.reject(current, &(&1["id"] in ids))}
+    do: {:ok, Enum.reject(current, &(id_of(&1) in ids))}
 
   defp edit_list(current, {:move, id, position}) do
-    case Enum.find(current, &(&1["id"] == id)) do
+    case Enum.find(current, &(id_of(&1) == id)) do
       nil -> invalid(:target, "#{id} is not connected through this field")
       item -> edit_list(current, {:add, [%{id: id, type: item["type"]}], position})
     end
@@ -202,7 +203,7 @@ defmodule KilnCMS.CMS.ReferenceEdits do
 
   # The list without the targets being placed, and the index they go at.
   defp place(current, ids, position) do
-    rest = Enum.reject(current, &(&1["id"] in ids))
+    rest = Enum.reject(current, &(id_of(&1) in ids))
 
     case position do
       :start ->
@@ -224,7 +225,7 @@ defmodule KilnCMS.CMS.ReferenceEdits do
           "can't place records #{side} #{anchor}, one of the records being placed"
         )
 
-      index = Enum.find_index(rest, &(&1["id"] == anchor)) ->
+      index = Enum.find_index(rest, &(id_of(&1) == anchor)) ->
         {:ok, rest, if(side == :before, do: index, else: index + 1)}
 
       true ->
@@ -251,10 +252,15 @@ defmodule KilnCMS.CMS.ReferenceEdits do
       end
 
     existing
-    |> Map.take(["id", "type"])
+    |> Map.take(["type"])
+    |> Map.put("id", target.id)
     |> put_present("type", target[:type])
     |> put_present("link", link)
   end
+
+  # A stored item's target id, canonical like the cast input ids, so an id
+  # stored in upper case still names its target.
+  defp id_of(item), do: ReferenceSnapshots.canonical_id(item["id"])
 
   defp put_present(map, _key, nil), do: map
   defp put_present(map, key, value), do: Map.put(map, key, value)
@@ -262,7 +268,7 @@ defmodule KilnCMS.CMS.ReferenceEdits do
   # -- single-valued ----------------------------------------------------------
 
   defp edit_single(stored, {:add, [target], _position}) do
-    existing = if is_map(stored) and stored["id"] == target.id, do: stored
+    existing = if is_map(stored) and id_of(stored) == target.id, do: stored
     {:ok, item(target, existing)}
   end
 
@@ -270,7 +276,7 @@ defmodule KilnCMS.CMS.ReferenceEdits do
     do: invalid(:targets, "this field connects one record — give exactly one target")
 
   defp edit_single(stored, {:remove, ids}) do
-    if is_map(stored) and stored["id"] in ids, do: {:ok, nil}, else: {:ok, stored}
+    if is_map(stored) and id_of(stored) in ids, do: {:ok, nil}, else: {:ok, stored}
   end
 
   defp edit_single(_stored, {:move, _id, _position}),

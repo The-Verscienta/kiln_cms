@@ -29,6 +29,7 @@ defmodule KilnCMS.CMS.ReverseFields do
   alias KilnCMS.CMS
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.FieldDefinition
+  alias KilnCMS.CMS.ReferenceSnapshots
   alias KilnCMS.CMS.WorkingCopy
 
   @typedoc """
@@ -182,12 +183,18 @@ defmodule KilnCMS.CMS.ReverseFields do
     |> Enum.map(& &1.id)
   end
 
-  # Whether the working copy's value of `field` holds an item with this id —
-  # jsonb containment, built in SQL so the id stays a plain text parameter.
+  # Whether the working copy's value of `field` holds an item with this id,
+  # in any case (`ReferenceSnapshots.canonical_id/1`): an object element of a
+  # list, or a single value's object. Built in SQL so the id stays a plain
+  # text parameter; a value of the other shape holds nothing, as before. The
+  # list form is a CASE, not an AND: Postgres does not promise to test the
+  # type first, and `jsonb_array_elements` raises on an object.
   defp holds(field, id, true) do
     expr(
       fragment(
-        "((? -> 'custom_fields' -> ?) @> jsonb_build_array(jsonb_build_object('id', ?::text)))",
+        "(CASE WHEN jsonb_typeof(? -> 'custom_fields' -> ?) = 'array' THEN EXISTS (SELECT 1 FROM jsonb_array_elements(? -> 'custom_fields' -> ?) AS e WHERE jsonb_typeof(e) = 'object' AND lower(e ->> 'id') = lower(?::text)) ELSE false END)",
+        working_fields,
+        ^field,
         working_fields,
         ^field,
         ^id
@@ -198,7 +205,9 @@ defmodule KilnCMS.CMS.ReverseFields do
   defp holds(field, id, _single) do
     expr(
       fragment(
-        "((? -> 'custom_fields' -> ?) @> jsonb_build_object('id', ?::text))",
+        "(jsonb_typeof(? -> 'custom_fields' -> ?) = 'object' AND lower(? -> 'custom_fields' -> ? ->> 'id') = lower(?::text))",
+        working_fields,
+        ^field,
         working_fields,
         ^field,
         ^id
@@ -305,7 +314,7 @@ defmodule KilnCMS.CMS.ReverseFields do
     items
     |> Enum.with_index()
     |> Enum.find_value(fn {item, index} ->
-      if item["id"] == id, do: %{item: item, position: index}
+      if ReferenceSnapshots.canonical_id(item["id"]) == id, do: %{item: item, position: index}
     end)
   end
 
@@ -358,7 +367,7 @@ defmodule KilnCMS.CMS.ReverseFields do
   @spec disconnect(struct(), t(), struct(), keyword()) :: {:ok, struct()} | {:error, term()}
   def disconnect(target, reverse, source, opts) do
     edit(source, reverse, opts, fn items ->
-      {:ok, Enum.reject(items, &(&1["id"] == target.id))}
+      {:ok, Enum.reject(items, &(ReferenceSnapshots.canonical_id(&1["id"]) == target.id))}
     end)
   end
 
