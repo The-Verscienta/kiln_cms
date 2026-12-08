@@ -2647,7 +2647,9 @@ anything.
 The report describes the whole installation, so only a **platform
 administrator** may read it. A site administrator is refused, even on their
 own site's host, as on System → Plugins. The body is the same on every
-site's host and names no site.
+site's host and names no site. Why a read never fetches, and why the
+host's site allowlist is its only network gate:
+[ADR 0102](decisions/0102-a-monitoring-read-never-makes-an-outbound-request-and-deployment-wide-data-sits-behind-the-host-sites-allowlist.md).
 
 ### Set up a plugin health monitor
 

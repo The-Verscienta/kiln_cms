@@ -263,7 +263,9 @@ content section fuses up to eight legs. Since #1712 it is built to share the poo
   for the old behavior. At `section_concurrency: 1` nothing is killed and the setting
   does nothing. `kiln_cms_search_budget_cut_returned` and
   `kiln_cms_search_budget_cut_killed` show how often each happens
-  ([observability.md](observability.md#search-budget-cuts)).
+  ([observability.md](observability.md#search-budget-cuts)). Why a grace and not a
+  per-query `statement_timeout`, with the measurements:
+  [ADR 0104](decisions/0104-a-search-the-budget-cuts-gets-a-grace-window-then-a-kill-not-a-server-side-statement-timeout.md).
 
 Measured with `scripts/benchmarks/api_latency.sh` (#1546): `MIX_ENV=prod`, `POOL_SIZE=10`,
 500 pages, 1,500 posts and 200 drafts, closed-loop clients, Apple M5 Pro with PostgreSQL

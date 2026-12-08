@@ -306,6 +306,11 @@ Matching a shared row to its followers reads the site's followers by inbox on
 every settle; there is no index on the shared inbox column yet
 ([#3187](https://github.com/The-Verscienta/kiln_cms/issues/3187)).
 
+Why a row settles at settle time, why unique jobs and a ledger identity were
+rejected for deduplication, and why the crash-after-commit window is left
+open:
+[ADR 0105](decisions/0105-a-shared-inbox-delivery-settles-against-whoever-is-at-the-inbox-when-it-settles.md).
+
 ## Managing it: `/editor/federation` (#967)
 
 Phase 2 of #491. The admin page shows the two halves of the gate (the

@@ -156,7 +156,9 @@ that need it, such as `/sign-in/verify`.
 To move another controller's pages onto `public.js`, first check that its
 templates need nothing from `app.js` (no `phx-*` binding, hook, JS command,
 `Layouts.flash_group/1`, or page script `app.js` wires up), then add
-`plug KilnCMSWeb.Plugs.PublicJsBundle` to it.
+`plug KilnCMSWeb.Plugs.PublicJsBundle` to it. Why the choice is made per
+controller, and not in a pipeline, a layout or another bundle:
+[ADR 0103](decisions/0103-a-delivered-page-gets-public-js-only-when-its-controller-opts-in-never-from-a-pipeline-or-layout.md).
 
 Code-injection snippets (see [Code injection](code-injection.md)) on a page
 that loads `public.js` run without `app.js` beside them, so a snippet that
