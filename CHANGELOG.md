@@ -118,7 +118,7 @@ else.
 
 - **The hourly event-occurrence sweep no longer stops at 200 events it can't update, leaving every event behind them showing a past date.**
   Each event it can't update is still logged and retried on the next run. The warning "could not be advanced; leaving them for the next run" is gone.
-  ([long form](docs/changelog/unreleased.md#events-sweep-keyset))
+  ([#3654](https://github.com/The-Verscienta/kiln_cms/pull/3654) · [long form](docs/changelog/unreleased.md#events-sweep-keyset))
 - **The backup heartbeat no longer starts a second backup-directory id read beside one that is still running after an error, and no longer stops reading the id after an error that follows a finished read.**
   The error is logged and the beat still goes out with no id, as before. No configuration change.
   ([#3648](https://github.com/The-Verscienta/kiln_cms/pull/3648) · [long form](docs/changelog/unreleased.md#heartbeat-id-read-tracking))
