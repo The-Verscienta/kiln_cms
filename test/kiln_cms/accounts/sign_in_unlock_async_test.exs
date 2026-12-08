@@ -78,11 +78,11 @@ defmodule KilnCMS.Accounts.SignInUnlockAsyncTest do
 
     assert :ok = request(address)
 
-    eventually(fn ->
-      ThrottleStore.spent("mail:sign_in_unlock", AccountThrottle.digest(address)) == 1
-    end)
-
+    # Read the mail budget only once the hand-off has finished (#3638): polling
+    # it meanwhile queued this process and the task on one shared-mode sandbox
+    # connection, and under load a checkout was dropped from the queue.
     settle()
+    assert ThrottleStore.spent("mail:sign_in_unlock", AccountThrottle.digest(address)) == 1
     drain_oban()
 
     assert_email_sent(fn mail -> mail.to == [{"", address}] end)

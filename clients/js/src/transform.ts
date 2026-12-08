@@ -84,11 +84,12 @@ export interface TransformOptions {
   sizes?: readonly number[];
 }
 
-export interface TransformSrcsetOptions extends Omit<TransformOptions, "height"> {
+export interface TransformSrcsetOptions extends Omit<TransformOptions, "height" | "width"> {
   /**
    * Candidate widths (default: the ladder's rungs from 256 up). Snapped and
    * deduplicated when unsigned. For a cropped set pass `aspectRatio` — a fixed
-   * height would give every candidate a different shape.
+   * height would give every candidate a different shape. A single `width` is
+   * refused: a srcset sets each candidate's width itself.
    */
   widths?: readonly number[];
 }
@@ -171,6 +172,8 @@ export async function signedTransformPath(
  * server never upscales): `min(w, widest)`, where `widest` is the item's width
  * or, with an aspect ratio, the width of the largest window of that shape.
  * Candidates past `widest` would all render at it, so only the first is kept.
+ * A `width` option throws `KilnArgumentError` (pass `widths`), even for media
+ * of unknown size.
  */
 export function transformSrcset(
   media: TransformMedia,
@@ -374,6 +377,15 @@ function srcsetCandidates(
   options: TransformSrcsetOptions,
   snap: boolean,
 ): SrcsetCandidate[] | null {
+  // First, before the unsized-media `null`: a `width` (even `null`, from a
+  // plain-JS caller) is a mistake whatever the media, and would otherwise be
+  // silently replaced by each candidate's own.
+  if ((options as { width?: unknown }).width !== undefined) {
+    throw new KilnArgumentError(
+      "Kiln image transform: a srcset sets each candidate's width; pass widths, not width.",
+    );
+  }
+
   const { width: sw, height: sh } = media;
   if (!Number.isInteger(sw) || sw! <= 0 || !Number.isInteger(sh) || sh! <= 0) return null;
 

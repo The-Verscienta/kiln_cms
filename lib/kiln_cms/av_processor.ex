@@ -116,6 +116,13 @@ defmodule KilnCMS.AVProcessor do
   # having the job reaped around a child that keeps running.
   @wall_clock_ms :timer.minutes(2)
 
+  # How long `run_poster/4` waits after a timeout before removing its temp
+  # file. `ExternalCommand`'s group kill is asynchronous and lands well under a
+  # millisecond (Linux) to a few milliseconds (macOS) after `:timeout` comes
+  # back; this is a wide margin over both, and nothing next to the deadline
+  # that preceded it.
+  @kill_grace_ms 250
+
   # Free temp space `strip_metadata/2` wants before it starts: the input's size
   # again (the output of a stream copy is the same order as its input), plus a
   # tenth for a remux that grows — a fragmented MP4 comes back with a full
@@ -349,67 +356,102 @@ defmodule KilnCMS.AVProcessor do
 
   `{:error, :unavailable}` when ffmpeg isn't installed.
   """
-  # `out` is server-built (System.tmp_dir! + a UUID), never user input — the
-  # File.rm traversal warning is a false positive (same as
-  # `ImageProcessor.strip_metadata/2`).
-  # sobelow_skip ["Traversal.FileModule"]
   @spec poster(Path.t(), float() | nil) :: {:ok, Path.t()} | {:error, term()}
   def poster(path, duration \\ nil) when is_binary(path) do
     case ffmpeg() do
-      nil ->
-        {:error, :unavailable}
+      nil -> {:error, :unavailable}
+      exe -> run_poster(exe, path, duration, @wall_clock_ms)
+    end
+  end
 
-      exe ->
-        out = Path.join(System.tmp_dir!(), "kiln-poster-#{Ecto.UUID.generate()}.jpg")
+  # `poster/2` with the program and the deadline passed in. Public only so a
+  # test can run it against a stand-in `ffmpeg` that fails or hangs after
+  # writing its output, outcomes a real ffmpeg cannot be made to produce on
+  # demand (#3319).
+  #
+  # The temp file is this function's until it returns `{:ok, out}`. On every
+  # other outcome (no frame, a non-zero exit, a timeout, a raise) it is removed
+  # here: ffmpeg can have written some or all of it before failing, and no
+  # caller ever learns its name.
+  @doc false
+  @spec run_poster(Path.t(), Path.t(), float() | nil, pos_integer()) ::
+          {:ok, Path.t()} | {:error, term()}
+  def run_poster(exe, path, duration, timeout_ms) do
+    out = Path.join(System.tmp_dir!(), "kiln-poster-#{Ecto.UUID.generate()}.jpg")
 
-        args =
-          [
-            "-v",
-            "error",
-            # Never read stdin. ffmpeg does by default, and a job with no
-            # terminal attached can block on it forever.
-            "-nostdin",
-            "-timelimit",
-            @cpu_seconds
-          ] ++
-            @scan_limits ++
-            [
-              # Before `-i`: ffmpeg seeks the container rather than decoding up
-              # to the timestamp, which is the difference between instant and
-              # minutes on a long file.
-              "-ss",
-              seek_point(duration),
-              "-i",
-              path,
-              "-frames:v",
-              "1",
-              "-f",
-              "image2",
-              "-y",
-              out
-            ]
+    args =
+      [
+        "-v",
+        "error",
+        # Never read stdin. ffmpeg does by default, and a job with no
+        # terminal attached can block on it forever.
+        "-nostdin",
+        "-timelimit",
+        @cpu_seconds
+      ] ++
+        @scan_limits ++
+        [
+          # Before `-i`: ffmpeg seeks the container rather than decoding up
+          # to the timestamp, which is the difference between instant and
+          # minutes on a long file.
+          "-ss",
+          seek_point(duration),
+          "-i",
+          path,
+          "-frames:v",
+          "1",
+          "-f",
+          "image2",
+          "-y",
+          out
+        ]
 
-        case cmd(exe, args) do
+    result =
+      try do
+        case cmd(exe, args, timeout_ms) do
           {:ok, _output} -> poster_result(out)
           {:error, reason} -> {:error, reason}
         end
+      catch
+        kind, reason ->
+          discard(out)
+          :erlang.raise(kind, reason, __STACKTRACE__)
+      end
+
+    case result do
+      {:ok, ^out} ->
+        result
+
+      {:error, :timeout} ->
+        # The deadline kill lands a moment after `:timeout` comes back (see
+        # `cmd/3`), and ffmpeg may still create or write `out` in that window.
+        # Wait it out so the removal comes after the kill, not before it.
+        Process.sleep(@kill_grace_ms)
+        discard(out)
+        result
+
+      {:error, _reason} ->
+        discard(out)
+        result
     end
   end
 
   # ffmpeg can exit 0 having written nothing (e.g. an audio-only file with no
   # video stream to take a frame from), so success is "there is a non-empty
-  # JPEG on disk", not "the exit status was zero".
-  # sobelow_skip ["Traversal.FileModule"]
+  # JPEG on disk", not "the exit status was zero". `run_poster/4` removes the
+  # empty file.
   defp poster_result(out) do
     case File.stat(out) do
-      {:ok, %{size: size}} when size > 0 ->
-        {:ok, out}
-
-      _ ->
-        File.rm(out)
-        {:error, :no_frame}
+      {:ok, %{size: size}} when size > 0 -> {:ok, out}
+      _ -> {:error, :no_frame}
     end
   end
+
+  # `out` is server-built (System.tmp_dir! + a UUID), never user input — the
+  # File.rm traversal warning is a false positive (same as
+  # `ImageProcessor.strip_metadata/2`). A file that was never written is fine.
+  # sobelow_skip ["Traversal.FileModule"]
+  defp discard(out), do: File.rm(out)
 
   defp seek_point(duration) when is_number(duration) and duration > 2.0, do: "1"
   defp seek_point(_duration), do: "0"
@@ -431,15 +473,13 @@ defmodule KilnCMS.AVProcessor do
   # `File.rm(out)` right after a timeout can, in that window, run before
   # ffmpeg's last write to `out`. Every `out` is a fresh UUID name in the temp
   # dir that nothing else reads.
-  defp cmd(exe, args) do
-    case ExternalCommand.run(exe, args, @wall_clock_ms) do
+  defp cmd(exe, args, timeout_ms \\ @wall_clock_ms) do
+    case ExternalCommand.run(exe, args, timeout_ms) do
       {output, 0} ->
         {:ok, output}
 
       {_output, :timeout} ->
-        Logger.warning(
-          "#{Path.basename(exe)} exceeded its #{@wall_clock_ms}ms limit and was killed"
-        )
+        Logger.warning("#{Path.basename(exe)} exceeded its #{timeout_ms}ms limit and was killed")
 
         {:error, :timeout}
 
@@ -606,7 +646,7 @@ defmodule KilnCMS.AVProcessor do
         strip_result(out)
 
       {:error, reason} ->
-        # After a timeout ffmpeg may still be dying; see `cmd/2`.
+        # After a timeout ffmpeg may still be dying; see `cmd/3`.
         File.rm(out)
         {:error, reason}
     end
