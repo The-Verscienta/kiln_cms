@@ -217,6 +217,77 @@ defmodule KilnCMS.CMS.ReverseWritesTest do
     end
   end
 
+  # #3358: the write path stores lower case; a value written around it (raw
+  # SQL, a restored backup) may name the target in upper case.
+  describe "a connection stored in upper case" do
+    defp upcase_target(items, target),
+      do:
+        Enum.map(
+          items,
+          &if(&1["id"] == target.id, do: %{&1 | "id" => String.upcase(&1["id"])}, else: &1)
+        )
+
+    defp write_raw!(post, column, value) do
+      Ecto.Adapters.SQL.query!(
+        KilnCMS.Repo,
+        "UPDATE posts SET #{column} = $1 WHERE id = $2",
+        [value, Ecto.UUID.dump!(post.id)]
+      )
+    end
+
+    test "is found: connect is a no-op, move and disconnect act on it", ctx do
+      source = post!(ctx.admin, "Cake", %{ctx.field => [ctx.other.id, ctx.target.id]})
+      items = upcase_target(source.custom_fields[ctx.field], ctx.target)
+      write_raw!(source, "custom_fields", %{ctx.field => items})
+      source = reload(source)
+
+      assert {:ok, unchanged} =
+               ReverseFields.connect(ctx.target, ctx.reverse, source, actor: ctx.admin)
+
+      assert unchanged.lock_version == source.lock_version
+      assert ReverseFields.link_values(ctx.target, ctx.reverse, source) == %{}
+
+      assert {:ok, _} = ReverseFields.move(ctx.target, ctx.reverse, source, :up, actor: ctx.admin)
+      assert ids(reload(source), ctx.field) == [ctx.target.id, ctx.other.id]
+
+      assert {:ok, _} =
+               ReverseFields.disconnect(ctx.target, ctx.reverse, reload(source), actor: ctx.admin)
+
+      assert ids(reload(source), ctx.field) == [ctx.other.id]
+      assert edges(ctx.target, ctx.field) == []
+    end
+
+    test "a published source's held connection is listed as pending", ctx do
+      source = post!(ctx.admin, "Bread", %{ctx.field => [ctx.other.id]}, publish: true)
+      assert {:ok, _} = ReverseFields.connect(ctx.target, ctx.reverse, source, actor: ctx.admin)
+
+      working = reload(source).working_fields
+
+      write_raw!(
+        source,
+        "working_fields",
+        update_in(working, ["custom_fields", ctx.field], &upcase_target(&1, ctx.target))
+      )
+
+      assert %{pending: :add, link: %{position: 1}} =
+               rows(ctx.target, ctx.reverse, ctx.admin)[source.id]
+    end
+
+    # A list field's held value may be a lone object (stored before the field
+    # became `multiple`, or written around the write path): the probe for a
+    # list reads it as holding nothing rather than raising.
+    test "a held lone object under a list field is read without raising", ctx do
+      source = post!(ctx.admin, "Bread", %{ctx.field => [ctx.other.id]}, publish: true)
+      assert {:ok, _} = ReverseFields.connect(ctx.target, ctx.reverse, source, actor: ctx.admin)
+
+      working = reload(source).working_fields
+      lone = %{"id" => ctx.target.id, "type" => "page"}
+      write_raw!(source, "working_fields", put_in(working, ["custom_fields", ctx.field], lone))
+
+      refute Map.has_key?(rows(ctx.target, ctx.reverse, ctx.admin), source.id)
+    end
+  end
+
   test "a lock conflict fails that source only", ctx do
     stale = post!(ctx.admin, "Stale", %{})
     fresh = post!(ctx.admin, "Fresh", %{})

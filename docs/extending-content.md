@@ -3293,8 +3293,8 @@ Every save that changes a record's custom fields rewrites the `content_links`
 edges of its `:reference` fields, so you never maintain them by hand. A value that reached
 `custom_fields` without a save has no edge: a backup restored from before 1.1,
 a raw SQL import, a field `mix kiln.join.retire` reports as unmirrored. Without
-the edge, backlinks, reverse fields, `max_sources` and the `on_target_delete`
-rules don't see the reference. The backfill rebuilds the top-level edges from
+the edge, backlinks, reverse fields, a live blog's updates, `max_sources` and
+the `on_target_delete` rules don't see the reference. The backfill rebuilds the top-level edges from
 the stored values. It is an operator task, run from a shell on the server.
 
 1. Pick a quiet period. A save that lands during the run can be set back to
@@ -3332,6 +3332,12 @@ become edges when they are published, and trashed records keep theirs for a
 restore. From Elixir, `KilnCMS.CMS.ContentLinks.Backfill.run/1` returns
 `%{inserted: 12, updated: 3, deleted: 1}`.
 
+It reads ids as a save does: a uuid in its 36-character text form, in any
+case, is an id, and its edge names the target in lower case, so `ABC…` and
+`abc…` in one list are one edge. Anything else, a 16-byte string or an id
+with a trailing newline, is no reference and gets no edge
+(`KilnCMS.CMS.ReferenceSnapshots.canonical_id/1`).
+
 What it leaves to the next save:
 
 - **References inside a group row or a flexible item** (edges keyed by a
@@ -3340,9 +3346,6 @@ What it leaves to the next save:
   fields writes them ([#3357](https://github.com/The-Verscienta/kiln_cms/issues/3357)).
 - **A value with no `type`** gets the field's `target_type`, not one of its
   `target_types`, and realign never changes an edge's `target_type`.
-- **A 16-byte raw id**, which a save accepts as a uuid, is ignored, and its
-  edge is removed until the record's next save that changes its custom
-  fields ([#3356](https://github.com/The-Verscienta/kiln_cms/issues/3356)).
 - **`max_sources`** is not checked.
 
 On 1.5.0 to 1.12.1 this task deleted every edge of a list reference field

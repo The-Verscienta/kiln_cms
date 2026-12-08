@@ -168,6 +168,36 @@ defmodule KilnCMS.CMS.CustomFieldQueryTest do
         "only supports eq/not_eq/in/null"
       )
     end
+
+    # #3355: the stored id is in lower case; a query may name it in upper case.
+    test "a reference id in upper case finds the record, single and listed" do
+      admin = admin()
+      single = field_name("hero")
+      list = field_name("related")
+      define!(%{name: single, field_type: :reference, target_type: "page"}, admin)
+
+      define!(
+        %{name: list, field_type: :reference, target_type: "page", multiple: true},
+        admin
+      )
+
+      target = page!(%{}, admin)
+      linked = page!(%{single => target.id, list => [target.id]}, admin)
+      other = page!(%{single => page!(%{}, admin).id}, admin)
+      upper = String.upcase(target.id)
+
+      for name <- [single, list] do
+        assert list_ids!(%{custom_filter: %{name => upper}}, admin) == [linked.id]
+        assert list_ids!(%{custom_filter: %{name => %{"in" => [upper]}}}, admin) == [linked.id]
+      end
+
+      not_eq = list_ids!(%{custom_filter: %{single => %{"not_eq" => upper}}}, admin)
+      assert other.id in not_eq
+      refute linked.id in not_eq
+
+      list_not_eq = list_ids!(%{custom_filter: %{list => %{"not_eq" => upper}}}, admin)
+      refute linked.id in list_not_eq
+    end
   end
 
   describe "custom_sort on compiled types" do

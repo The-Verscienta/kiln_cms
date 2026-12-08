@@ -73,6 +73,29 @@ defmodule KilnCMS.CMS.ReferenceSnapshots do
 
   def snapshot?(_value), do: false
 
+  # The textual uuid form, any case, and nothing after it: `\z`, not `$`, so a
+  # trailing newline fails as it does in `ContentLinks.Backfill`'s Postgres
+  # regex.
+  @textual_uuid ~r/\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/i
+
+  @doc """
+  The target id a stored reference `"id"` names, in the form the `uuid`
+  columns read back (lower case), or `nil` when it names none.
+
+  Only the 36-character textual form counts, in any case: `ABC…` and `abc…`
+  are one target. A raw 16-byte binary, or anything else `Ecto.UUID.cast/1`
+  would turn into a uuid, is not an id here, matching what
+  `KilnCMS.CMS.ContentLinks.Backfill` reads. Compare stored ids through this,
+  never by `==` or a pin: the write path stores lower case, but a value
+  written around it (a seed, raw SQL, a restored backup) may not be.
+  """
+  @spec canonical_id(term()) :: Ash.UUID.t() | nil
+  def canonical_id(id) when is_binary(id) do
+    if Regex.match?(@textual_uuid, id), do: String.downcase(id)
+  end
+
+  def canonical_id(_id), do: nil
+
   @doc "Whether `value` is an item of a `:flexible` field (it carries `_id` or `_type`)."
   @spec item?(term()) :: boolean()
   def item?(value) when is_map(value) and not is_struct(value),
@@ -143,7 +166,7 @@ defmodule KilnCMS.CMS.ReferenceSnapshots do
   defp mask_node(value, _readable, _depth), do: value
 
   defp hidden?(value, readable),
-    do: snapshot?(value) and not MapSet.member?(readable, value["id"])
+    do: snapshot?(value) and not MapSet.member?(readable, canonical_id(value["id"]))
 
   @doc """
   `custom_fields` as a reader sees it, given `labels` — the readable
@@ -182,7 +205,7 @@ defmodule KilnCMS.CMS.ReferenceSnapshots do
   defp relabel(value, labels, depth) when is_map(value) and not is_struct(value) do
     cond do
       snapshot?(value) ->
-        case Map.fetch(labels, value["id"]) do
+        case Map.fetch(labels, canonical_id(value["id"])) do
           {:ok, label} -> Map.merge(value, label)
           :error -> value
         end

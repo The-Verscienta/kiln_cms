@@ -686,4 +686,134 @@ defmodule KilnCMS.CMS.ReferenceLinksTest do
       end
     end
   end
+
+  # #3355 / #3356: a stored id names its target whatever its case, and only
+  # the 36-character text form is an id. The write path stores lower case;
+  # these values come in around it (a seed, raw SQL, a restored backup).
+  describe "ids in any case" do
+    test "an upper-case id reconciles to the edge it already has", %{admin: admin} do
+      a = page!(admin, "A")
+      post = post!(admin, %{"hero" => a.id})
+      [before] = edges(post)
+
+      set_fields!("posts", post, %{"hero" => upcase_id(snapshot(a))})
+
+      assert :ok = ContentLinks.reconcile(reload!(post))
+      assert [^before] = edges(post)
+    end
+
+    test "an upper-case id at a full target is not a new connection", %{admin: admin} do
+      field = capped_field!(admin, nil)
+      a = page!(admin, "A")
+      first = post!(admin, %{field.name => a.id})
+      _second = post!(admin, %{field.name => a.id})
+      CMS.update_field_definition!(field, %{max_sources: 1}, actor: admin)
+
+      set_fields!("posts", first, %{field.name => upcase_id(snapshot(a))})
+
+      assert :ok = ContentLinks.reconcile(reload!(first))
+      assert edge_keys(first) == [{field.name, a.id}]
+    end
+
+    test "a full target named in upper case is refused under its title", %{admin: admin} do
+      field = capped_field!(admin, 1)
+      a = page!(admin, "Anchor")
+      _holder = post!(admin, %{field.name => a.id})
+      newcomer = seed_post!(%{field.name => upcase_id(snapshot(a))})
+
+      assert {:error, error} = ContentLinks.reconcile(reload!(newcomer))
+      assert Exception.message(error) =~ "“Anchor” is full: it already has 1 of 1"
+      assert edges(newcomer) == []
+    end
+
+    test "a target named in both cases in one list is one edge, as the backfill writes it",
+         %{admin: admin} do
+      list = list_field!(admin)
+      a = page!(admin, "A")
+      b = page!(admin, "B")
+
+      value = [
+        a |> snapshot() |> upcase_id() |> Map.put("link", %{"role" => "first"}),
+        snapshot(b),
+        a |> snapshot() |> Map.put("type", "post") |> Map.put("link", %{"role" => "last"})
+      ]
+
+      backfilled = seed_post!(%{list => value})
+      Backfill.run()
+
+      reconciled = seed_post!(%{list => value})
+      assert :ok = ContentLinks.reconcile(reload!(reconciled))
+
+      assert link_shape(reconciled) ==
+               Enum.sort([
+                 {list, a.id, 2, %{"role" => "last"}, "post"},
+                 {list, b.id, 1, %{}, "page"}
+               ])
+
+      assert link_shape(reconciled) == link_shape(backfilled)
+      assert_desired(reconciled)
+    end
+
+    test "only the 36-character text form is an id", %{admin: admin} do
+      list = list_field!(admin)
+      a = page!(admin, "A")
+
+      # Sixteen bytes `Ecto.UUID.cast/1` would take as a raw uuid, and the
+      # text form with a trailing newline.
+      raw = %{snapshot(a) | "id" => "abcdefghijklmnop"}
+      newline = %{snapshot(a) | "id" => a.id <> "\n"}
+      old = seed_post!(%{"hero" => raw, list => [newline, snapshot(a)]})
+
+      assert :ok = ContentLinks.reconcile(reload!(old))
+      assert positioned(old) == [{list, a.id, 1}]
+
+      # The backfill reads the same ids: it neither prunes nor adds.
+      assert Backfill.run() == %{inserted: 0, updated: 0, deleted: 0}
+      assert_desired(old)
+    end
+
+    test "the cap lock is one lock for a target in either case" do
+      org = KilnCMS.Accounts.default_org_id()
+      id = Ecto.UUID.generate()
+
+      before = advisory_locks_held()
+      :ok = ContentLinks.lock_target(org, "post", "hero", id)
+      :ok = ContentLinks.lock_target(org, "post", "hero", String.upcase(id))
+      assert advisory_locks_held() == before + 1
+    end
+  end
+
+  defp upcase_id(snapshot), do: Map.update!(snapshot, "id", &String.upcase/1)
+
+  defp capped_field!(admin, max) do
+    CMS.create_field_definition!(
+      %{
+        content_type: :post,
+        name: "capped_#{System.unique_integer([:positive])}",
+        label: "Capped",
+        field_type: :reference,
+        target_type: "page",
+        max_sources: max
+      },
+      actor: admin
+    )
+  end
+
+  defp link_shape(record) do
+    record
+    |> edges()
+    |> Enum.map(&{&1.field, &1.target_id, &1.position, &1.metadata, &1.target_type})
+    |> Enum.sort()
+  end
+
+  # Transaction-scoped advisory locks this test's connection holds (the
+  # sandbox keeps the whole test in one transaction).
+  defp advisory_locks_held do
+    %{rows: [[n]]} =
+      KilnCMS.Repo.query!(
+        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()"
+      )
+
+    n
+  end
 end

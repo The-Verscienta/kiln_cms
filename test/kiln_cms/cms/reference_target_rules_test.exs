@@ -374,6 +374,40 @@ defmodule KilnCMS.CMS.ReferenceTargetRulesTest do
       refute Map.has_key?(after_publish.custom_fields, name)
     end
 
+    # #3358: the write path stores lower case; a value written around it
+    # (raw SQL, a restored backup) may name the target in upper case.
+    test ":clear removes a target stored in upper case, single and listed", %{admin: admin} do
+      single = field_name()
+      list = field_name()
+      field!(admin, single, %{on_target_delete: :clear})
+      field!(admin, list, %{multiple: true, on_target_delete: :clear})
+
+      [gone, kept] = for t <- ~w(Gone Kept), do: page!(admin, t)
+      referrer = post!(admin, %{single => gone.id, list => [gone.id, kept.id]})
+
+      upper = fn snapshot -> Map.update!(snapshot, "id", &String.upcase/1) end
+      stored = referrer.custom_fields
+
+      Ecto.Adapters.SQL.query!(
+        KilnCMS.Repo,
+        "UPDATE posts SET custom_fields = $1 WHERE id = $2",
+        [
+          %{
+            single => upper.(stored[single]),
+            list => [upper.(hd(stored[list])), List.last(stored[list])]
+          },
+          Ecto.UUID.dump!(referrer.id)
+        ]
+      )
+
+      assert :ok = trash_and_purge(:page, gone, admin)
+
+      cleared = reload_post(referrer, admin)
+      refute Map.has_key?(cleared.custom_fields, single)
+      assert Enum.map(cleared.custom_fields[list], & &1["id"]) == [kept.id]
+      assert Enum.map(edges_from(cleared), &{&1.field, &1.target_id}) == [{list, kept.id}]
+    end
+
     test "a dynamic type's field is honoured too", %{admin: admin} do
       definition =
         CMS.create_type_definition!(
