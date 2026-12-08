@@ -145,6 +145,13 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="media-upload-timeouts"></a>
+
+- **Upload API: a bounded URL import, and a retryable answer when storage is briefly unreachable (#3327, #3334).**
+  - **Import from a URL (#3327).** `POST /api/media/import-url` limited only the gap between chunks (30 s), so a server that sent a byte every few seconds held an editor's request open until the 25 MB cap. The whole download now has a 60-second limit (`config :kiln_cms, KilnCMS.Media.Upload, fetch_timeout:` in milliseconds to change it), and a download that runs past it answers `422 fetch_failed`, "The URL didn't finish downloading within 60 seconds.", as a stalled connection already did. A download that crashes also answers `fetch_failed` with a fixed message, where it would otherwise have fallen through to `415 unsupported_media_type`; the crash text is never sent, since it can name resolved addresses. When the server has no room for another outbound download, the answer is `503 temporarily_unavailable` with `retry-after`.
+  - **Completing a direct upload (#3334).** `POST /api/media/uploads/complete` first reads the staged object's size. Any failure of that read answered `422 not_uploaded`, "Nothing was uploaded for this token", including an S3 5xx, a timeout or throttling, so a client could re-upload a file that was already there or give up. Now only a missing object (a 404) answers `not_uploaded`. Any other storage error answers the new **`503 storage_unavailable`** with `retry-after`: the token is not spent, so retry the same completion. An empty staged object answers `422 size_mismatch` rather than retrying. On a bucket whose credentials lack `s3:ListBucket`, S3 answers a never-uploaded key with 403, which now reads as retryable; retries stop when the token expires.
+  - **API contract:** one new error code, `storage_unavailable` (503, on `…/uploads/complete`), and `temporarily_unavailable` (an existing code) on import-url. Both are additive; `docs/api.md` and the OpenAPI document list them, along with 503 and 502 answers these routes could already give but did not document. The JS and Elixir clients' `completeDirectUpload` / `complete_direct_upload` docs say to retry with the same token on `storage_unavailable`.
+
 <a id="job-log-no-args"></a>
 
 - **Job logs and Sentry reports leave out job arguments (#3668).** Kiln attached Oban's default job logger, which writes every job's `args` into its `job:start`, `job:stop` and `job:exception` lines. Every outgoing mail job therefore put its recipient's name and address, and its subject, into the production log at `:info`, and into any log drain the log reaches. A failing mail job also sent its recipient and subject to Sentry in the event's `extra.args`.

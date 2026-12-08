@@ -389,6 +389,13 @@ defmodule KilnCMS.SafeFetch do
   @pool_slots Enum.map(1..32, &Module.concat(__MODULE__, "Pool#{&1}"))
   @slot_wait_ms 5_000
 
+  @doc """
+  How many pinned HTTPS requests this node runs at once: one per private
+  pool slot. `KilnCMS.Media.FetchSupervisor` is sized to it.
+  """
+  @spec pool_slot_count() :: pos_integer()
+  def pool_slot_count, do: length(@pool_slots)
+
   defp request(options, pool_options) do
     pinned_tls? =
       options |> Keyword.get(:connect_options, []) |> Keyword.has_key?(:transport_opts)

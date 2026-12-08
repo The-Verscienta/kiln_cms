@@ -691,11 +691,7 @@ defmodule KilnCMSWeb.OpenApi do
                   "`missing_file`, `invalid_parameter`, `create_failed`, `encrypted`, " <>
                     "`strip_unavailable` or `strip_failed`"
                 ),
-              502 => error_response("The object store refused the write (`storage_failed`)"),
-              503 =>
-                error_response(
-                  "Out of temp disk to strip a video (`insufficient_storage`) — see `Retry-After`"
-                )
+              502 => error_response("The object store refused the write (`storage_failed`)")
             })
         }
       },
@@ -707,8 +703,8 @@ defmodule KilnCMSWeb.OpenApi do
           description:
             "The server fetches `url` through its SSRF-guarded fetcher — public " <>
               "http(s) addresses only, resolved once and connected to by address, " <>
-              "up to three redirects each re-validated, at most 25 MB — and " <>
-              "ingests it exactly like an upload.",
+              "up to three redirects each re-validated, at most 25 MB, the " <>
+              "download limited to 60 seconds — and ingests it exactly like an upload.",
           security: [%{"bearerAuth" => []}],
           requestBody:
             json_body(
@@ -727,8 +723,15 @@ defmodule KilnCMSWeb.OpenApi do
               415 => error_response("Not a kind the library accepts (`unsupported_media_type`)"),
               422 =>
                 error_response(
-                  "`unsafe_url` (not a public address), `fetch_failed` (no 2xx), " <>
-                    "`invalid_parameter`, `create_failed`, or a strip refusal"
+                  "`unsafe_url` (not a public address), `fetch_failed` (no 2xx, " <>
+                    "or didn't finish downloading in time), `invalid_parameter`, " <>
+                    "`create_failed`, or a strip refusal"
+                ),
+              502 => error_response("The object store refused the write (`storage_failed`)"),
+              503 =>
+                media_unavailable_response(
+                  "`temporarily_unavailable` (no room to start another download — " <>
+                    "see `Retry-After`)"
                 )
             })
         }
@@ -807,6 +810,12 @@ defmodule KilnCMSWeb.OpenApi do
                 error_response(
                   "The object store refused the write, or the upload was interrupted " <>
                     "and must be started again (`storage_failed`)"
+                ),
+              503 =>
+                media_unavailable_response(
+                  "`storage_unavailable` (the object store couldn't be asked whether " <>
+                    "the upload is there; the token is not spent, so retry this " <>
+                    "completion — see `Retry-After`)"
                 )
             })
         }
@@ -845,22 +854,36 @@ defmodule KilnCMSWeb.OpenApi do
     }
   end
 
+  # Every upload route can refuse with these two 503s; a route that has one
+  # of its own passes `media_unavailable_response/1` instead.
   defp media_created_responses(errors) do
-    auth_error_responses(
-      Map.put(errors, 201, %OpenApiSpex.Response{
-        description:
-          "Created. `Location` names the item's JSON:API route; the body is the " <>
-            "same resource object `GET /api/json/media-items/{id}` serves, plus " <>
-            "`kind` and `meta.processing`.",
-        headers: %{
-          "location" => %OpenApiSpex.Header{
-            description: "`/api/json/media-items/{id}`",
-            schema: %OpenApiSpex.Schema{type: :string}
-          }
-        },
-        content: %{"application/json" => %OpenApiSpex.MediaType{schema: media_item_schema()}}
-      })
-    )
+    errors
+    |> Map.put_new(503, media_unavailable_response(nil))
+    |> Map.put(201, %OpenApiSpex.Response{
+      description:
+        "Created. `Location` names the item's JSON:API route; the body is the " <>
+          "same resource object `GET /api/json/media-items/{id}` serves, plus " <>
+          "`kind` and `meta.processing`.",
+      headers: %{
+        "location" => %OpenApiSpex.Header{
+          description: "`/api/json/media-items/{id}`",
+          schema: %OpenApiSpex.Schema{type: :string}
+        }
+      },
+      content: %{"application/json" => %OpenApiSpex.MediaType{schema: media_item_schema()}}
+    })
+    |> auth_error_responses()
+  end
+
+  # `insufficient_storage` and `site_storage_unavailable`, plus a route's own
+  # 503 code when it has one.
+  defp media_unavailable_response(own) do
+    shared =
+      "`insufficient_storage` (out of temp disk to strip a video — see " <>
+        "`Retry-After`) or `site_storage_unavailable` (the site's own object " <>
+        "storage can't be used right now)"
+
+    error_response(if own, do: own <> ", " <> shared, else: shared)
   end
 
   # Admin surfaces for machines (`KilnCMSWeb.SecurityPostureController`,
