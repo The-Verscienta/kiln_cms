@@ -134,6 +134,9 @@ else.
 - **`scripts/restore.sh` creates the database, and the drill's teardown hint drops it, on the server `RESTORE_DATABASE_URL` names.**
   Both used libpq's default server before, so a restore to another host left a stray empty database locally and the printed `dropdb` pointed there. The drill's throwaway-name check now ignores case.
   ([#3705](https://github.com/The-Verscienta/kiln_cms/pull/3705) · [long form](docs/changelog/unreleased.md#restore-target-server))
+- **The content editor no longer crashes when a change puts a map or list into a text field.**
+  That covers the page title, a block's or a nested column block's text, and a text custom field; the value now counts as empty.
+  ([#3688](https://github.com/The-Verscienta/kiln_cms/pull/3688) · [long form](docs/changelog/unreleased.md#editor-non-string-values))
 - **Media uploads answer a timeout or a transient storage error with an error a client can act on.**
   `POST /api/media/import-url` stops a download after 60 seconds (`422 fetch_failed`), and completing a direct upload answers `503 storage_unavailable` (retry the same token) instead of `not_uploaded` when the object store can't be reached.
   ([#3696](https://github.com/The-Verscienta/kiln_cms/pull/3696) · [long form](docs/changelog/unreleased.md#media-upload-timeouts))

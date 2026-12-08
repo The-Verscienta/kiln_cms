@@ -170,6 +170,13 @@ carries the reasoning.
   - The drill's throwaway-name check (`drill`, `staging`, `scratch`, `tmp`) ignores case, so `KILN_Drill_Scratch` is accepted, matching `staging.sh`.
   - See [Backups: Restore drill](../backups.md).
 
+<a id="editor-non-string-values"></a>
+
+- **A map or list in a text field no longer crashes the content editor (#3643).** The editor's own inputs only send strings, but a hand-crafted change event, or a client that sends JSON values, could give a text field a map or list. The editor put that value back into the input's `value=` or a block preview, and the editor's LiveView crashed for that user. #3557 fixed the same case in the four block serializers.
+  - `KilnCMSWeb.ContentEditor.StringParams` now runs first in the editor's `validate` and `save` handling. A map or list in a string-typed page attribute, a string-typed block field (found from each block's own field types), or a single-valued `string`, `text` or `url` custom field becomes empty. Map-typed fields, list fields and multi-valued custom fields are left alone.
+  - A columns block's nested blocks get the same treatment, and a nested rich-text block given a non-text body becomes empty.
+  - A save carrying such a value is refused like any other empty required field, and nothing is written.
+
 <a id="media-upload-timeouts"></a>
 
 - **Upload API: a bounded URL import, and a retryable answer when storage is briefly unreachable (#3327, #3334).**
