@@ -414,7 +414,9 @@ of `height`), `dpr` (1–3), `fit` (`cover` | `contain`), `crop` (`focal` |
 the browser's `Accept` header (AVIF when the operator enabled it, then WebP, then
 the source format). The server never upscales, so a `srcset` describes each
 candidate by the width it really renders at and drops the duplicates past the
-source's own width. An invalid option throws `KilnArgumentError`
+source's own width. A `srcset` sets each candidate's width itself, so its
+builders take `widths` (the candidate list) and throw `KilnArgumentError` for a
+`width`. An invalid option throws `KilnArgumentError`
 (`code: "invalid_argument"`, the message naming the option); the signed
 builders reject with it.
 

@@ -114,6 +114,16 @@ tagged `client-js-vX.Y.Z` in the
   to "a JSON body of the wrong shape". Code that constructs the error itself,
   in a test double for example, keeps working unchanged.
 
+- **The srcset builders refuse a `width` option (kiln_cms#3606).**
+  `transformSrcset()`, `signedTransformSrcset()`, `imageSrcset()` and
+  `signedImageSrcset()` silently dropped a `width`, since a srcset sets each
+  candidate's width itself. They now throw `KilnArgumentError` with
+  `code: "invalid_argument"` for any `width` other than `undefined`
+  (`null` included), even for media of unknown size, which otherwise gives
+  `null`; the signed builders reject with it. `TransformSrcsetOptions` no
+  longer has a `width` property, so TypeScript code that passes one
+  explicitly fails to compile. Pass the candidate widths as `widths`.
+
 ### Fixed
 
 - **Fix: a 2xx answer that isn't JSON throws `KilnUnexpectedBodyError`
