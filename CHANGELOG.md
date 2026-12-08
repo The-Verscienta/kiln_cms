@@ -100,6 +100,9 @@ else.
 - **Docs: after a restore because of a break-in, or after removing someone's access, keep the site closed for 24 hours if any node ran v1.13.x or earlier.**
   Collaborative-editing tokens those releases created aren't tied to a session and are accepted for up to 24 hours (#2490); ending sessions or changing `TOKEN_SIGNING_SECRET` doesn't stop them. A routine restore needs no wait.
   ([#3569](https://github.com/The-Verscienta/kiln_cms/pull/3569) · [long form](docs/changelog/unreleased.md#restore-reopen-wait))
+- **Docs: the secrets-rotation runbook now lists everything `SECRET_KEY_BASE` keys, including sync and change-feed cursors, sign-in unlock links, emailed enrollment codes, signed image-transform URLs and the generated provenance key, with what each does on rotation.**
+  "If the old value leaked" now names a rotation for every encrypted column. Set `KILN_IMAGE_TRANSFORM_KEY` to keep signed image URLs working across a rotation. Docs only.
+  ([#3511](https://github.com/The-Verscienta/kiln_cms/issues/3511) · [long form](docs/changelog/unreleased.md#secret-key-base-blast-radius))
 - **The security log now records a `socket_session_ended` event ("Signed-out socket closed") when the periodic re-check closes a `/ws/gql` subscription socket because its bearer sign-in ended — revoked, deleted or expired.**
   Sampled and jti-less: target type `session`, no target id, `surface: "gql"`. The "session activity could not be read" warning is now capped to one line per node per database outage. No migration.
   ([#3572](https://github.com/The-Verscienta/kiln_cms/pull/3572) · [long form](docs/changelog/unreleased.md#socket-session-ended-event))
