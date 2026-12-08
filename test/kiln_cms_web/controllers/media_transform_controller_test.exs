@@ -14,6 +14,7 @@ defmodule KilnCMSWeb.MediaTransformControllerTest do
   alias KilnCMS.CMS
   alias KilnCMS.Media.ImageTransform
   alias KilnCMS.Storage
+  alias KilnCMS.Test.BudgetWindow
 
   setup do
     root = Path.join(System.tmp_dir!(), "kiln_txc_#{System.unique_integer([:positive])}")
@@ -254,7 +255,10 @@ defmodule KilnCMSWeb.MediaTransformControllerTest do
       # Merged into the test limits, not replacing them: a bare
       # `limits: %{media_render: …}` put every other bucket back on its
       # shipped value for the rest of the test (#1614).
-      KilnCMS.RateLimitHelpers.put_limit(:media_render, 1)
+      # In a window that opened as the test started (#3651): at the shipped
+      # one-minute scale a minute boundary between the two renders lets the
+      # second one through.
+      KilnCMS.RateLimitHelpers.put_limit(:media_render, 1, BudgetWindow.fresh_window_ms())
 
       # Its own address, so no other test's renders share this budget.
       address = {10, 99, 0, rem(System.unique_integer([:positive]), 250) + 1}

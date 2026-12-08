@@ -14,6 +14,7 @@ defmodule KilnCMSWeb.CollabChannelTest do
 
   alias KilnCMS.CMS
   alias KilnCMS.RateLimitHelpers
+  alias KilnCMS.Test.BudgetWindow
   alias KilnCMSWeb.CollabSocket
 
   @endpoint KilnCMSWeb.Endpoint
@@ -105,7 +106,10 @@ defmodule KilnCMSWeb.CollabChannelTest do
     test "connect/3 charges the collab_join budget first, refusing an over-budget address before token verification runs",
          %{actor: actor} do
       KilnCMS.RateLimitHelpers.restore_limits_on_exit()
-      KilnCMS.RateLimitHelpers.put_limit(:collab_join, 1)
+      # A window that opened as the test started (#3651): at the shipped
+      # one-minute scale a minute boundary between the two connects lets the
+      # second one through.
+      KilnCMS.RateLimitHelpers.put_limit(:collab_join, 1, BudgetWindow.fresh_window_ms())
 
       address = KilnCMS.RateLimitHelpers.client_address()
       connect_info = %{peer_data: %{address: address, port: 111, ssl_cert: nil}, x_headers: []}
@@ -571,7 +575,12 @@ defmodule KilnCMSWeb.CollabChannelTest do
 
     @event_bucket :collab_event
 
-    defp put_event_limit(limit), do: RateLimitHelpers.put_limit(@event_bucket, limit)
+    # A window that opened as the test started (#3651, as #3636 did in
+    # `SocketEventBudgetTest`): at the shipped one-minute scale a frame counted
+    # before a minute boundary is gone after it, and the one that should be
+    # refused is served.
+    defp put_event_limit(limit),
+      do: RateLimitHelpers.put_limit(@event_bucket, limit, BudgetWindow.fresh_window_ms())
 
     test "the frame over the ceiling closes the connection; the ones under it are served",
          %{actor: actor, page: page} do
