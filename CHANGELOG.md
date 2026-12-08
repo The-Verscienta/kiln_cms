@@ -124,7 +124,7 @@ else.
 
 - **The content editor no longer crashes when a change puts a map or list into a text field.**
   That covers the page title, a block's or a nested column block's text, and a text custom field; the value now counts as empty.
-  ([#3643](https://github.com/The-Verscienta/kiln_cms/issues/3643) · [long form](docs/changelog/unreleased.md#editor-non-string-values))
+  ([#3688](https://github.com/The-Verscienta/kiln_cms/pull/3688) · [long form](docs/changelog/unreleased.md#editor-non-string-values))
 - **A page or site setting read while a save was committing is no longer cached with the old value.**
   It could stay stale until its cache expired: up to an hour for published content, 5 minutes for most settings, 60 seconds for the admin allowlist and sign-in policies. No configuration change.
   ([#3684](https://github.com/The-Verscienta/kiln_cms/pull/3684) · [long form](docs/changelog/unreleased.md#content-cache-fill-guard))
