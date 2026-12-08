@@ -122,6 +122,9 @@ else.
 
 ### Fixed
 
+- **Each edit of a federated document now goes out as its own `Update`, so servers that drop repeated activity ids no longer ignore every edit after the first.**
+  A retry of the same edit keeps its id. No configuration change.
+  ([#3679](https://github.com/The-Verscienta/kiln_cms/pull/3679) · [long form](docs/changelog/unreleased.md#federation-update-ids))
 - **Stripping metadata from an uploaded audio or video file no longer leaves a `kiln-avstrip-*` copy in the temp directory when ffmpeg times out or raises.**
   The removal after a timeout now waits for ffmpeg to be killed, so a last write can't recreate the file.
   ([#3678](https://github.com/The-Verscienta/kiln_cms/pull/3678) · [long form](docs/changelog/unreleased.md#strip-temp-cleanup))

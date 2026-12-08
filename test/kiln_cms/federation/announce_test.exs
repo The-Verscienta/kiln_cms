@@ -86,6 +86,12 @@ defmodule KilnCMS.Federation.AnnounceTest do
 
   defp deliveries(org_id), do: Ash.read!(Delivery, authorize?: false, tenant: org_id)
 
+  defp update_ids(org_id) do
+    for delivery <- deliveries(org_id),
+        delivery.activity["type"] == "Update",
+        do: delivery.activity["id"]
+  end
+
   describe "what federates" do
     test "a published public post becomes a Create per follower", %{actor: actor, org_id: org_id} do
       post = published_post(actor)
@@ -141,6 +147,41 @@ defmodule KilnCMS.Federation.AnnounceTest do
       # The object id is what every remote server deduplicates on, so an edit
       # must reuse it rather than minting a new one.
       assert update.activity["object"]["id"] == create.activity["object"]["id"]
+
+      # The activity is not the object, and an edit is not the publish.
+      refute update.activity["id"] == create.activity["id"]
+    end
+
+    # #3401: every Update of a document used to carry one id, so a receiver
+    # that deduplicates on activity id dropped every edit after the first.
+    test "Updates around a real edit carry different activity ids",
+         %{actor: actor, org_id: org_id} do
+      post = published_post(actor)
+
+      assert :ok = announce(post, "Update", org_id)
+      assert [first] = update_ids(org_id)
+
+      edited = CMS.update_post!(post, %{title: "Federated, edited"}, actor: actor)
+      assert DateTime.after?(edited.updated_at, post.updated_at)
+
+      assert :ok = announce(post, "Update", org_id)
+
+      assert [_, _] = ids = update_ids(org_id)
+      assert [second] = ids -- [first]
+      refute second == first
+    end
+
+    # A retry of the same edit must repeat its id, so a receiver that already
+    # has it drops the copy rather than applying the edit twice.
+    test "announcing one edit twice repeats its activity id",
+         %{actor: actor, org_id: org_id} do
+      post = published_post(actor)
+
+      assert :ok = announce(post, "Update", org_id)
+      assert :ok = announce(post, "Update", org_id)
+
+      assert [id, id] = update_ids(org_id)
+      assert String.starts_with?(id, "#{@origin}/ap/activity/update/#{post.id}/")
     end
 
     test "an unpublish becomes a Delete carrying a Tombstone, not the article",
