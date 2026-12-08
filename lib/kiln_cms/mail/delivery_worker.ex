@@ -30,6 +30,25 @@ defmodule KilnCMS.Mail.DeliveryWorker do
   it (an invitation, a newsletter confirmation), and a job with no
   `"user_id"` key was queued by a release before #3035: both are sent as
   before.
+
+  ## The suppression lists are checked when it is sent (#3446)
+
+  `KilnCMS.Mail.enqueue!/2` drops a suppressed recipient, but a hard bounce
+  can be recorded while the job waits or retries. So every job, account mail
+  or not, asks `KilnCMS.Mail.check_suppression/2` again before it sends: the
+  instance-wide list, and the list of the site the mail is sent for
+  (`"org_id"`, none for account mail). A suppressed address is skipped as an
+  account that no longer holds it is: the job drops its recipient and message
+  and completes, logged with the job id and the reason, never the address.
+
+  No kind of mail is exempt, as none is at enqueue: a sign-in link or password
+  reset to an address that hard-bounced is not sent, whether the bounce came
+  before it was queued or after. An admin clears the suppression from
+  /editor/mail to resume.
+
+  A list that cannot be read raises, so the job fails and retries, as the
+  workflow, task, form and automation mail workers do: mail is never sent past
+  a list nobody read. On the last attempt the message is dropped first.
   """
   use Oban.Worker, queue: :mail, max_attempts: 8
 
@@ -47,12 +66,10 @@ defmodule KilnCMS.Mail.DeliveryWorker do
   def perform(%Oban.Job{args: %{"user_id" => user_id}} = job) when is_binary(user_id) do
     case recipient(user_id, job.args) do
       :ok ->
-        open_and_deliver(job)
+        send_unless_suppressed(job)
 
       {:skip, reason} ->
-        Mail.forget_message(job)
-        Logger.info("Mail job #{job.id} not sent: #{reason}")
-        :ok
+        skip(job, reason)
 
       {:error, error} ->
         # The message has to go now if this is the last attempt, as `deliver/2`
@@ -64,7 +81,38 @@ defmodule KilnCMS.Mail.DeliveryWorker do
     end
   end
 
-  def perform(%Oban.Job{} = job), do: open_and_deliver(job)
+  def perform(%Oban.Job{} = job), do: send_unless_suppressed(job)
+
+  defp send_unless_suppressed(%Oban.Job{args: args} = job) do
+    case not_suppressed(args["to"], args["org_id"], job) do
+      :ok -> open_and_deliver(job)
+      {:skip, reason} -> skip(job, reason)
+    end
+  end
+
+  # The instance-wide list, and the site's own for mail sent for a site
+  # (`Mail.check_suppression/2`). A list that cannot be read raises, which
+  # fails the job and retries it; on its last attempt Oban discards the job
+  # after this, so the message must go now or it never does. A job with no
+  # address (it cannot be opened either) is left to `open_and_deliver/1`.
+  defp not_suppressed([_name, address], org_id, job) when is_binary(address) do
+    Mail.check_suppression(address, org_id: org_id)
+  catch
+    kind, reason ->
+      if job.attempt >= job.max_attempts, do: Mail.forget_message(job)
+      :erlang.raise(kind, reason, __STACKTRACE__)
+  end
+
+  defp not_suppressed(_to, _org_id, _job), do: :ok
+
+  # Not sent, and nothing went wrong: the job drops its recipient and message
+  # and completes, so /editor/mail does not list it as a delivery failure.
+  # The log names the job and the reason, never the address.
+  defp skip(job, reason) do
+    Mail.forget_message(job)
+    Logger.info("Mail job #{job.id} not sent: #{reason}")
+    :ok
+  end
 
   # The account still holds the address the job is addressed to. Compared case
   # insensitively: the address column is citext.
