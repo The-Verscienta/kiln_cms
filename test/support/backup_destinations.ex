@@ -51,6 +51,31 @@ defmodule KilnCMS.Test.BackupDestinations do
   end
 
   @doc """
+  Deletes the rows `KilnCMS.Backups.DestinationCapRaceTest` commits outside
+  the sandbox: its `Fake` destinations named `"Race …"`, its admins
+  (`dest-race-…@example.com`) and their audit events. Call it on a real
+  connection (`Ecto.Adapters.SQL.Sandbox.unboxed_run/2`).
+
+  A committed destination is seen by every later test, through every
+  sandbox (#3514): retention on the env destination then refuses with
+  `:destination_unknown` (a plugin kind's location can't be told), and
+  seven enabled ones fill the cap, so `destination!/3` fails. A run killed
+  while that module runs never reaches its `on_exit`, and its rows stay in
+  the partition's database for the next run; so the test helper sweeps them
+  at the start of a run as well as the module before and after each test.
+  """
+  @spec delete_committed_race_rows!() :: :ok
+  def delete_committed_race_rows! do
+    repo = KilnCMS.Repo
+    admins = "SELECT id FROM users WHERE email LIKE 'dest-race-%@example.com'"
+
+    repo.query!("DELETE FROM backup_destinations WHERE kind = 'fake' AND name LIKE 'Race %'")
+    repo.query!("DELETE FROM instance_security_events WHERE actor_id IN (#{admins})")
+    repo.query!("DELETE FROM users WHERE id IN (#{admins})")
+    :ok
+  end
+
+  @doc """
   Puts a stub `rclone` first on `PATH` (#2952), in `dir`, for the env
   destination's Test: `copyto`, `cat` and `deletefile` act on a store
   directory by basename. With `fail?: true` every call exits 1 and prints
