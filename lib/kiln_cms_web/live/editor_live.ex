@@ -991,23 +991,10 @@ defmodule KilnCMSWeb.EditorLive do
       selected
       |> Enum.with_index()
       |> Enum.reduce_while({0, 0, nil}, fn {key, index}, {added, skipped, nil} ->
-        [kind, id] = String.split(key, ":", parts: 2)
-
-        attrs = %{
-          release_id: release_id,
-          content_type: kind,
-          content_id: id,
-          action: String.to_existing_atom(action)
-        }
-
-        case CMS.add_release_item(attrs, opts) do
-          {:ok, _item} ->
-            {:cont, {added + 1, skipped, nil}}
-
-          {:error, error} ->
-            if release_full?(error),
-              do: {:halt, {added, skipped, index}},
-              else: {:cont, {added, skipped + 1, nil}}
+        case add_selected_to_release(key, release_id, action, opts) do
+          :added -> {:cont, {added + 1, skipped, nil}}
+          :skipped -> {:cont, {added, skipped + 1, nil}}
+          :full -> {:halt, {added, skipped, index}}
         end
       end)
 
@@ -1773,6 +1760,25 @@ defmodule KilnCMSWeb.EditorLive do
   end
 
   # Matched on the error's struct, never its message (#3299).
+  # One selected "kind:id" row added to the release: `:added`, `:full` when the
+  # release refused it for being full (#3299), or `:skipped` for any other
+  # refusal.
+  defp add_selected_to_release(key, release_id, action, opts) do
+    [kind, id] = String.split(key, ":", parts: 2)
+
+    attrs = %{
+      release_id: release_id,
+      content_type: kind,
+      content_id: id,
+      action: String.to_existing_atom(action)
+    }
+
+    case CMS.add_release_item(attrs, opts) do
+      {:ok, _item} -> :added
+      {:error, error} -> if release_full?(error), do: :full, else: :skipped
+    end
+  end
+
   defp release_full?(%Ash.Error.Invalid{errors: errors}),
     do: Enum.any?(errors, &match?(%ReleaseFull{}, &1))
 
