@@ -125,6 +125,9 @@ else.
 - **A newsletter campaign now counts the recipients it skipped, and a hung last delivery attempt is always counted as failed.**
   Subscribers who unsubscribed, were erased or hard-bounced between fan-out and delivery show in a new **Skipped** column instead of in no count. Campaigns sent before the upgrade show 0 skipped.
   ([#3689](https://github.com/The-Verscienta/kiln_cms/pull/3689) · [long form](docs/changelog/unreleased.md#newsletter-skipped-count))
+- **Job logs and Sentry error reports no longer contain mail recipients' addresses.**
+  The job log names the worker, queue, id, attempt, state and a scrubbed error instead of the job's arguments, and logs failures at warning.
+  ([#3686](https://github.com/The-Verscienta/kiln_cms/pull/3686) · [long form](docs/changelog/unreleased.md#job-log-no-args))
 - **A page or site setting read while a save was committing is no longer cached with the old value.**
   It could stay stale until its cache expired: up to an hour for published content, 5 minutes for most settings, 60 seconds for the admin allowlist and sign-in policies. No configuration change.
   ([#3684](https://github.com/The-Verscienta/kiln_cms/pull/3684) · [long form](docs/changelog/unreleased.md#content-cache-fill-guard))

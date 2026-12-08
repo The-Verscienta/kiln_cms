@@ -66,10 +66,12 @@ defmodule KilnCMS.SentryFilter do
     * a mail job's args hold the message — sealed since 1.0
       (`KilnCMS.Mail.open_args/1`), in the clear in a job queued earlier —
       which for a password reset or a newsletter confirmation is a live
-      sign-in link. The body keys are dropped from `extra.args`, and a
-      message or exception value that quotes a rendered `%Swoosh.Email{}` (an
-      adapter crash, before the delivery path stopped recording them) is
-      replaced whole;
+      sign-in link, beside its recipient and subject in the clear (#3668).
+      The recipient, subject and body keys (what `KilnCMS.Mail` forgets of a
+      skipped job) are dropped from every job's `extra.args`, and a message
+      or exception value that quotes a rendered `%Swoosh.Email{}` (an adapter
+      crash, before the delivery path stopped recording them) is replaced
+      whole;
     * a job of a worker `KilnCMS.Jobs.PrivateArgs` registers (form mail
       jobs queued before #2992, automation jobs, workflow and task mail jobs
       queued before #3019) holds a visitor's submission, a document snapshot,
@@ -156,7 +158,7 @@ defmodule KilnCMS.SentryFilter do
   defp scrub_url(url), do: url
 
   defp scrub_extra(%{} = extra) do
-    private = Mail.body_keys() ++ PrivateArgs.keys(worker(extra))
+    private = Mail.message_keys() ++ PrivateArgs.keys(worker(extra))
 
     Map.new(extra, fn
       {key, %{} = args} when key in [:args, "args"] -> {key, Map.drop(args, private)}
