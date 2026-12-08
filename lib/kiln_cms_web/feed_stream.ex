@@ -364,7 +364,8 @@ defmodule KilnCMSWeb.FeedStream do
            commit_lag: 0,
            now: now
          ) do
-      {:ok, items, next, more?} ->
+      # Never pending: a page without bodies reads no artifact.
+      {:ok, items, next, more?, []} ->
         count = count + length(items)
         frames = [frames | Enum.map(items, &replayed_frame(&1, since))]
 

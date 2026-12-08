@@ -8,7 +8,8 @@ defmodule KilnCMSWeb.SyncController do
 
   Every response is
 
-      {"items": [...], "cursor": "…", "has_more": true | false}
+      {"items": [...], "cursor": "…", "has_more": true | false,
+       "pending": [{"type", "id", "slug", "locale"}, ...]}
 
   Follow `cursor` straight away while `has_more` is true; once it is false,
   store the cursor and poll with it later. Items are
@@ -23,6 +24,14 @@ defmodule KilnCMSWeb.SyncController do
   when it was made (`KilnCMS.CMS.LatestEdit`); both are `null` when the site
   lists no safety field the document has touched. They sit beside the artifact,
   not in it.
+
+  `pending` names the public documents this response could not serve yet
+  because they have no fired artifact (published a moment ago, or never
+  fired): a fire is queued for each, and the cursor carries them, so a later
+  request with it — the next page, or the next poll — serves each one as an
+  ordinary upsert once it has fired. A client that ignores `pending` misses
+  nothing; one that wants them sooner can poll again after a few seconds.
+  It is `[]` when nothing is owed.
 
   The cursor is signed and opaque, and carries its own scope: the org it was
   issued for, the type (if any) and the surface, so `type` and `surface` on a
@@ -50,9 +59,13 @@ defmodule KilnCMSWeb.SyncController do
     limit = Params.integer(params, "limit", 100, 1..500)
     conn = put_resp_header(conn, "cache-control", "no-store")
 
-    with {:ok, scope, position} <- request(params, org_id),
+    with {:ok, scope, position, pending} <- request(params, org_id),
          result <-
-           Sync.page(org_id, scope.type, position, limit: limit, surface: scope.surface) do
+           Sync.page(org_id, scope.type, position,
+             limit: limit,
+             surface: scope.surface,
+             pending: pending
+           ) do
       respond(conn, scope, result)
     else
       {:error, status, code, detail} -> ApiError.send(conn, status, code, detail)
@@ -79,7 +92,7 @@ defmodule KilnCMSWeb.SyncController do
   defp start(params) do
     case Map.fetch(@surfaces, Params.string(params, "surface", "json")) do
       {:ok, surface} ->
-        {:ok, %{type: Params.string(params, "type"), surface: surface}, Sync.start()}
+        {:ok, %{type: Params.string(params, "type"), surface: surface}, Sync.start(), []}
 
       :error ->
         error(:bad_request, "invalid_surface", "Unknown `surface`.")
@@ -88,8 +101,8 @@ defmodule KilnCMSWeb.SyncController do
 
   defp resume(cursor, org_id) do
     case SyncCursor.verify(cursor, org_id) do
-      {:ok, %{type: type, surface: surface, position: position}} ->
-        {:ok, %{type: type, surface: surface}, position}
+      {:ok, %{type: type, surface: surface, position: position, pending: pending}} ->
+        {:ok, %{type: type, surface: surface}, position, pending}
 
       :error ->
         error(
@@ -100,8 +113,13 @@ defmodule KilnCMSWeb.SyncController do
     end
   end
 
-  defp respond(conn, scope, {:ok, items, next, more?}) do
-    json(conn, %{items: items, cursor: sign(conn, scope, next), has_more: more?})
+  defp respond(conn, scope, {:ok, items, next, more?, pending}) do
+    json(conn, %{
+      items: items,
+      cursor: sign(conn, scope, next, Enum.map(pending, &elem(&1, 0))),
+      has_more: more?,
+      pending: Enum.map(pending, &elem(&1, 1))
+    })
   end
 
   defp respond(conn, _scope, {:error, :unknown_type}),
@@ -113,7 +131,7 @@ defmodule KilnCMSWeb.SyncController do
     |> ApiError.send(
       :service_unavailable,
       "artifact_compiling",
-      "A document on this page is compiling; retry the same request shortly."
+      "Too many documents on this page are compiling; retry the same request shortly."
     )
   end
 
@@ -131,7 +149,13 @@ defmodule KilnCMSWeb.SyncController do
 
   # The cursor is `KilnCMS.Firing.SyncCursor`'s, shared with the change feed's
   # SSE ids (`GET /api/feed`).
-  defp sign(conn, scope, position) do
-    SyncCursor.sign(KilnCMSWeb.Tenant.current_org_id(conn), scope.type, scope.surface, position)
+  defp sign(conn, scope, position, pending) do
+    SyncCursor.sign(
+      KilnCMSWeb.Tenant.current_org_id(conn),
+      scope.type,
+      scope.surface,
+      position,
+      pending
+    )
   end
 end
