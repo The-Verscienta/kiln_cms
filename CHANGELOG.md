@@ -122,6 +122,9 @@ else.
 - **Federation: under Recent deliveries, `/editor/federation` now says a row is per inbox, so a server that shares an inbox shows one delivery for all its followers there.**
   Text only, in English, Spanish and French; no migration, config or API change.
   ([#3197](https://github.com/The-Verscienta/kiln_cms/issues/3197) · [long form](docs/changelog/unreleased.md#federation-deliveries-per-inbox-note))
+- **Password policy: the "Also check administrators' passwords when they sign in" box now links to its guide, and the Security posture's Breached passwords line adds "Administrators are also checked at sign-in." when the box is on under Block or Warn.**
+  The check's status and `facts` are unchanged; only the free-text `summary` gains a sentence. No migration, config or API change.
+  ([#3439](https://github.com/The-Verscienta/kiln_cms/issues/3439) · [long form](docs/changelog/unreleased.md#password-policy-sign-in-guide-link))
 
 ### Fixed
 

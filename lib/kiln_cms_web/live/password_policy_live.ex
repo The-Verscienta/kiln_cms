@@ -225,6 +225,17 @@ defmodule KilnCMSWeb.PasswordPolicyLive do
             {gettext(
               "Applies to the people who administer this site. When one of them signs in, their password is looked up too, and this site's policy decides what happens: Block sends them to choose a new password (a reset link is emailed), Warn signs them in with a warning, and Off does nothing. Editors and other members are never checked at sign-in."
             )}
+            <a
+              id="password-policy-sign-in-docs"
+              href={docs_url("account-administration.md#check-administrator-passwords-at-sign-in")}
+              target="_blank"
+              rel="noopener"
+              class="link inline-flex items-center gap-1 font-medium text-primary-ink"
+            >
+              {gettext("Learn more")}
+              <.icon name="hero-arrow-top-right-on-square" class="size-3.5" />
+              <span class="sr-only">{gettext("(opens in a new tab)")}</span>
+            </a>
           </p>
         </div>
 

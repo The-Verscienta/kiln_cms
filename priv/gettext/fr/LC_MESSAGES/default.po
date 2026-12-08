@@ -1706,6 +1706,7 @@ msgstr "(introuvable)"
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #: lib/kiln_cms_web/live/instance_security_log_live.ex
 #: lib/kiln_cms_web/live/overview_live.ex
+#: lib/kiln_cms_web/live/password_policy_live.ex
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #: lib/kiln_cms_web/live/team_live.ex
 #, elixir-autogen, elixir-format
@@ -3749,6 +3750,11 @@ msgstr "Les comptes administrateurs ne peuvent pas utiliser un mot de passe comp
 #, elixir-autogen, elixir-format
 msgid "Administrators"
 msgstr "Administrateurs"
+
+#: lib/kiln_cms/security/posture/checks/breached_passwords.ex
+#, elixir-autogen, elixir-format
+msgid "Administrators are also checked at sign-in."
+msgstr "Les administrateurs sont aussi vérifiés à la connexion."
 
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
@@ -14177,6 +14183,7 @@ msgstr "Disposition"
 #: lib/kiln_cms_web/live/backup_log_live.ex
 #: lib/kiln_cms_web/live/governance_live.ex
 #: lib/kiln_cms_web/live/instance_security_log_live.ex
+#: lib/kiln_cms_web/live/password_policy_live.ex
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #: lib/kiln_cms_web/live/security_posture_live.ex
 #: lib/kiln_cms_web/live/team_live.ex

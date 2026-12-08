@@ -140,6 +140,13 @@ carries the reasoning.
 
 - **Federation's Recent deliveries says a row is per inbox, not per follower (#3197).** Since #2753 a publish sends one signed POST per distinct inbox, so a row under **Recent deliveries** on `/editor/federation` can stand for every follower on a server that shares an inbox, and nothing on the page said so. When the table has rows, a line under it now reads: *One row per inbox: a server that shares an inbox gets one delivery for all its followers here.* The **Followers** table's **Last delivered** and **Failures** columns still show each follower's outcome. Why a shared row settles against whoever is at the inbox when it settles is in [ADR 0105](../decisions/0105-a-shared-inbox-delivery-settles-against-whoever-is-at-the-inbox-when-it-settles.md); see also [One POST per inbox](../federation.md#one-post-per-inbox-2753). No migration, config or API change.
 
+<a id="password-policy-sign-in-guide-link"></a>
+
+- **The sign-in check on Password policy links to its guide, and the posture line mentions it (#3439).** Follow-up to #2407. Under the **Also check administrators' passwords when they sign in** box on **Password policy** (`/editor/password-policy`), a **Learn more** link opens [Check administrator passwords at sign-in](../account-administration.md#check-administrator-passwords-at-sign-in) in a new tab.
+  - **Security posture.** When the box is ticked and the policy is **Block** or **Warn**, the `core.breached_passwords` summary ends with "Administrators are also checked at sign-in." Under **Off** nothing is looked up at sign-in even with the box ticked, so the summary does not say it; nor does it while the deployment's `BREACHED_PASSWORD_CHECK=false` is set. The status is unchanged.
+  - **For API consumers.** The posture JSON's `summary` is human text that may be reworded in any release; the `sign_in_check` fact, the field to read, is unchanged.
+  - **Upgrade.** No migration, environment variable or API change. Rolling the pin back is safe.
+
 ## Fixed
 
 <a id="job-log-no-args"></a>

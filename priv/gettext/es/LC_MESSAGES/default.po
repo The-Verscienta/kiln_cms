@@ -1706,6 +1706,7 @@ msgstr "(no encontrado)"
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #: lib/kiln_cms_web/live/instance_security_log_live.ex
 #: lib/kiln_cms_web/live/overview_live.ex
+#: lib/kiln_cms_web/live/password_policy_live.ex
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #: lib/kiln_cms_web/live/team_live.ex
 #, elixir-autogen, elixir-format
@@ -3749,6 +3750,11 @@ msgstr "Las cuentas de administrador no pueden usar una contraseña filtrada. El
 #, elixir-autogen, elixir-format
 msgid "Administrators"
 msgstr "Administradores"
+
+#: lib/kiln_cms/security/posture/checks/breached_passwords.ex
+#, elixir-autogen, elixir-format
+msgid "Administrators are also checked at sign-in."
+msgstr "Los administradores también se comprueban al iniciar sesión."
 
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
@@ -14177,6 +14183,7 @@ msgstr "Diseño"
 #: lib/kiln_cms_web/live/backup_log_live.ex
 #: lib/kiln_cms_web/live/governance_live.ex
 #: lib/kiln_cms_web/live/instance_security_log_live.ex
+#: lib/kiln_cms_web/live/password_policy_live.ex
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #: lib/kiln_cms_web/live/security_posture_live.ex
 #: lib/kiln_cms_web/live/team_live.ex
