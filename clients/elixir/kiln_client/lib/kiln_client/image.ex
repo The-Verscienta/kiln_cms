@@ -13,7 +13,8 @@ defmodule KilnClient.Image do
 
   ## Options
 
-    * `:width` / `:height` — positive integers, CSS pixels.
+    * `:width` / `:height` — positive integers, CSS pixels. `srcset/2`
+      takes `:widths` instead and refuses `:width`.
     * `:aspect_ratio` — `"16:9"` or `{16, 9}`, each side 1–99. Instead of
       `:height`, never with it: giving both raises, as the server refuses
       the pair.
@@ -142,6 +143,10 @@ defmodule KilnClient.Image do
   the ladder. `:height` is ignored: a fixed height would give every
   candidate a different shape. Pass `:aspect_ratio` for a cropped set.
 
+  A `:width` option raises `ArgumentError`, whatever its value (`nil`
+  included) and even for an item without dimensions: each candidate sets its
+  own width, so a `:width` would be silently replaced. Pass `:widths`.
+
   Each candidate is described by the width it can really render at,
   `min(w, widest)` — `widest` being the item's width, or for `a:b` the width
   of the largest `a:b` window, `min(width, round(height * a / b))`. Kiln
@@ -160,6 +165,12 @@ defmodule KilnClient.Image do
   end
 
   defp srcset_candidates(media, opts) do
+    # First, before the unsized-media `nil`: a `:width` is a mistake whatever
+    # the media, and would otherwise be replaced by each candidate's own.
+    if Keyword.has_key?(opts, :width) do
+      raise ArgumentError, "a srcset sets each candidate's width; pass :widths, not :width"
+    end
+
     sw = field(media, :width)
     sh = field(media, :height)
 
