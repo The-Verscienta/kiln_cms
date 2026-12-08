@@ -107,6 +107,40 @@ defmodule KilnCMSWeb.ContentEditorBlockPresenceTest do
   # itself on `KilnCMS.Test.Eventually`'s deadline (#1349), with the last
   # render attached, so the pairing is belt-and-braces rather than
   # load-bearing.
+  #
+  # The diff itself is not polled for (#3620): every Presence diff in the VM
+  # goes through one queue, so on a loaded suite it can take longer than any
+  # polling budget. `await_focus/3` and `await_leave/2` wait on the broadcast
+  # the test expects, with a bound that only matters if it never comes; the
+  # LiveView was sent the same broadcast, so `settle/2` after them only
+  # covers its handling it.
+  defp await_focus(page, user, block_id) do
+    topic = Presence.topic("page", page.id)
+    key = user.id
+
+    assert_receive %Phoenix.Socket.Broadcast{
+                     topic: ^topic,
+                     event: "presence_diff",
+                     payload: %{joins: %{^key => %{metas: [%{block_id: ^block_id} | _]}}}
+                   },
+                   30_000
+  end
+
+  # A leave with no join beside it: the entry went, rather than its meta
+  # moving (an update is a leave and a join in one diff).
+  defp await_leave(page, user) do
+    topic = Presence.topic("page", page.id)
+    key = user.id
+
+    assert_receive %Phoenix.Socket.Broadcast{
+                     topic: ^topic,
+                     event: "presence_diff",
+                     payload: %{joins: joins, leaves: %{^key => _}}
+                   }
+                   when not is_map_key(joins, key),
+                   30_000
+  end
+
   defp settle(lv, condition) do
     KilnCMS.Test.Eventually.eventually(condition,
       message: fn -> "presence never settled; last render:\n#{render(lv)}" end
@@ -155,6 +189,8 @@ defmodule KilnCMSWeb.ContentEditorBlockPresenceTest do
   describe "two editors" do
     setup %{conn: conn, page: target} do
       peer = authed_user(:editor, "Nadia Osei")
+      # Before the peer opens the editor, so no diff about them can be missed.
+      Phoenix.PubSub.subscribe(KilnCMS.PubSub, Presence.topic("page", target.id))
       %{peer: peer, peer_lv: open_editor(conn, peer, target)}
     end
 
@@ -162,6 +198,7 @@ defmodule KilnCMSWeb.ContentEditorBlockPresenceTest do
       render_hook(ctx.peer_lv, "presence_focus", %{"bid" => block_id(ctx.page)})
 
       # The diff reaches the first editor's LiveView, which re-reads the roster.
+      await_focus(ctx.page, ctx.peer, block_id(ctx.page))
       settle(ctx.lv, fn -> render(ctx.lv) =~ @peer_on_block end)
       html = render(ctx.lv)
 
@@ -177,6 +214,7 @@ defmodule KilnCMSWeb.ContentEditorBlockPresenceTest do
       assert where_is(ctx.page, ctx.peer) == block_id(ctx.page, 1)
 
       # Still exactly one avatar on the page, not one left behind on block 0.
+      await_focus(ctx.page, ctx.peer, block_id(ctx.page, 1))
       settle(ctx.lv, fn -> length(String.split(render(ctx.lv), @peer_on_block)) == 2 end)
       html = render(ctx.lv)
       assert length(String.split(html, @peer_on_block)) == 2
@@ -185,15 +223,17 @@ defmodule KilnCMSWeb.ContentEditorBlockPresenceTest do
     test "a peer leaving takes their avatar with them", ctx do
       render_hook(ctx.peer_lv, "presence_focus", %{"bid" => block_id(ctx.page)})
 
+      await_focus(ctx.page, ctx.peer, block_id(ctx.page))
       settle(ctx.lv, fn -> render(ctx.lv) =~ @peer_on_block end)
       assert render(ctx.lv) =~ @peer_on_block
 
       GenServer.stop(ctx.peer_lv.pid)
 
       # The entry goes when the tracker sees the peer's process die, which is
-      # its own hop after `stop/1` returns — so this waits too, rather than
-      # spending a render as a sleep and hoping (the previous shape).
-      settle(ctx.lv, fn -> where_is(ctx.page, ctx.peer) == :absent end)
+      # its own hop after `stop/1` returns — so this waits on the leave diff
+      # the tracker sends once it has dropped the entry, rather than spending
+      # a render as a sleep and hoping (the shape before that).
+      await_leave(ctx.page, ctx.peer)
       assert where_is(ctx.page, ctx.peer) == :absent
 
       settle(ctx.lv, fn -> not (render(ctx.lv) =~ @peer_on_block) end)

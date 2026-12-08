@@ -75,11 +75,33 @@ defmodule KilnCMSWeb.PreviewLiveTest do
     # "People viewing", so match the count text specifically).
     refute render(alice) =~ "2 viewing"
 
+    # Wait on Bob's join itself, not on a window for it (#3620, as #3291
+    # does for a leave): every Presence diff in the VM goes through one
+    # queue, so on a loaded suite it can take longer than a polling budget.
+    # The bound only matters if the join never comes.
+    presence_topic = KilnCMSWeb.Presence.preview_topic("page", page.id)
+    Phoenix.PubSub.subscribe(KilnCMS.PubSub, presence_topic)
+
     {:ok, bob, _} = live(conn_for("Bob"), path)
 
-    # Bob's join reaches Alice via a presence diff.
+    # Bob tracked himself in his connected mount, so the tracker has him now.
+    [bob_key] =
+      for %{key: key, name: "Bob"} <- KilnCMSWeb.Presence.preview_viewers("page", page.id),
+          do: key
+
+    assert_receive %Phoenix.Socket.Broadcast{
+                     topic: ^presence_topic,
+                     event: "presence_diff",
+                     payload: %{joins: %{^bob_key => _}}
+                   },
+                   30_000
+
+    # Bob's join reaches Alice via that diff, sent to her in the same
+    # broadcast, so this poll only covers her handling it.
     assert eventually(alice, "Bob") =~ "2 viewing"
-    assert eventually(bob, "Alice")
+
+    # Bob read the roster after tracking himself, on mount: no diff involved.
+    assert render(bob) =~ "Alice"
   end
 
   test "the preview wears the delivery templates' public-* theme hooks (#1682)" do
@@ -245,7 +267,12 @@ defmodule KilnCMSWeb.PreviewLiveTest do
 
       {:ok, alice, _} = live(conn_for("Alice"), path)
       {:ok, bob, _} = live(conn_for("Bob"), path)
-      eventually(bob, "2 viewing")
+
+      # Bob's connected mount tracked him and then read the roster, Alice
+      # already in it, so both are there without waiting on a Presence diff
+      # (#3620). The switch below reaches Bob over the preview topic, which
+      # he subscribed to in that same mount.
+      assert render(bob) =~ "2 viewing"
 
       # Both see the switcher with both locales.
       assert render(alice) =~ "preview-locale-switch"
