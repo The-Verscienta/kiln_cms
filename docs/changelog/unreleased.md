@@ -138,6 +138,14 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="av-strip-timeout"></a>
+
+- **The metadata-strip job's time limit follows the file's size (#3337).** `KilnCMS.Media.AVStripWorker` downloads a quarantined audio or video upload, strips its metadata with ffmpeg, and stores the stripped copy. All three phases shared a flat 10-minute job timeout, so a video whose upload alone took longer on the instance's uplink was killed and retried the same way every time, and never promoted.
+  - The timeout is now both copies of the file at the S3 upload throughput floor (`S3_UPLOAD_MIN_BYTES_PER_SECOND`, default 32 KiB/s), plus ffmpeg's 2-minute deadline, plus a 5-minute margin. It is never less than 10 minutes and never more than 2 hours.
+  - The 2-hour cap keeps the job inside `Oban.Lifeline`'s rescue window (`KILN_OBAN_RESCUE_AFTER_MINUTES`, 3 hours by default), so a long strip is never mistaken for an orphan and started a second time. At the cap, a 500 MB video needs an uplink of about 1.1 Mbit/s.
+  - Lowering `S3_UPLOAD_MIN_BYTES_PER_SECOND` now also lengthens this timeout, on local-disk storage too.
+  - Strip jobs queued before the upgrade size themselves from the item's size cap, or keep 10 minutes.
+
 <a id="strip-temp-cleanup"></a>
 
 - **A failed metadata strip removes its temp file (#3661).** Before storing an uploaded audio or video file, `KilnCMS.AVProcessor.strip_metadata/2` has ffmpeg remux it into a temporary `kiln-avstrip-<uuid>` copy without its metadata. The copy was already removed when ffmpeg exited with an error or wrote nothing, but a raise left it behind, and after a timeout the removal could run before the deadline kill landed, so ffmpeg's last write recreated the file.

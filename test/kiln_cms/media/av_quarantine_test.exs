@@ -132,6 +132,28 @@ defmodule KilnCMS.Media.AVQuarantineTest do
   defp strip_job_args(item),
     do: %{"media_item_id" => item.id, "org_id" => item.org_id, "ext" => ".mp4"}
 
+  # A strip job's args without an item, for `timeout/1`, which reads only them.
+  defp strip_args(extra),
+    do: Map.merge(%{"media_item_id" => Ecto.UUID.generate(), "ext" => ".mp4"}, extra)
+
+  # Sets the S3 part throughput floor `AVStripWorker.timeout/1` scales by,
+  # for the rest of the test (VM-global config; this module is async: false).
+  defp with_upload_floor(bytes_per_second) do
+    original = Application.get_env(:kiln_cms, KilnCMS.Storage.S3)
+
+    on_exit(fn ->
+      if original,
+        do: Application.put_env(:kiln_cms, KilnCMS.Storage.S3, original),
+        else: Application.delete_env(:kiln_cms, KilnCMS.Storage.S3)
+    end)
+
+    Application.put_env(
+      :kiln_cms,
+      KilnCMS.Storage.S3,
+      Keyword.put(original || [], :part_min_bytes_per_second, bytes_per_second)
+    )
+  end
+
   # Installs `HookedStorage` as the storage adapter, with `hook` as its
   # private-range behaviour, for the rest of the test.
   defp hooked_storage(hook), do: HookedStorage.install(%{fetch_private_range: hook})
@@ -157,6 +179,9 @@ defmodule KilnCMS.Media.AVQuarantineTest do
       assert args["media_item_id"] == item.id
       # The worker cancels a job without the item's org (#1658).
       assert args["org_id"] == item.org_id
+      # What the job's timeout scales by (#3337).
+      assert args["byte_size"] == item.byte_size
+      assert is_integer(args["byte_size"]) and args["byte_size"] > 0
       assert all_enqueued(worker: KilnCMS.Media.AVWorker) == []
     end
 
@@ -190,11 +215,61 @@ defmodule KilnCMS.Media.AVQuarantineTest do
       assert av_args["org_id"] == item.org_id
     end
 
-    test "the job declares a finite ceiling" do
-      # Bounds the job around ffmpeg's own `-timelimit` plus two storage copies
-      # of a file up to the 500 MB video cap. Pinned exactly: changing it is a
-      # decision about how long one upload may hold a `:media` slot.
+    test "a large object on a slow floor gets the time its two copies need (#3337)" do
+      # 64 MiB at 32 KiB/s: 2,048 s each way, plus the remux deadline and a
+      # five-minute margin. A flat 10 minutes killed this job every attempt.
+      with_upload_floor(32 * 1024)
+      bytes = 64 * 1024 * 1024
+
+      expected =
+        2 * 2_048_000 + KilnCMS.AVProcessor.wall_clock_ms() + :timer.minutes(5)
+
+      timeout = AVStripWorker.timeout(%Oban.Job{args: strip_args(%{"byte_size" => bytes})})
+
+      assert timeout == expected
+      assert timeout > :timer.minutes(10)
+    end
+
+    test "a small object keeps the 10-minute floor" do
+      with_upload_floor(32 * 1024)
+
+      assert AVStripWorker.timeout(%Oban.Job{args: strip_args(%{"byte_size" => 1_000_000})}) ==
+               :timer.minutes(10)
+    end
+
+    test "a job queued before byte_size existed scales by its max_bytes, or keeps 10 minutes" do
+      with_upload_floor(16 * 1024)
+      bytes = 64 * 1024 * 1024
+
+      assert AVStripWorker.timeout(%Oban.Job{args: strip_args(%{"max_bytes" => bytes})}) ==
+               AVStripWorker.timeout(%Oban.Job{args: strip_args(%{"byte_size" => bytes})})
+
+      assert AVStripWorker.timeout(%Oban.Job{args: strip_args(%{"max_bytes" => nil})}) ==
+               :timer.minutes(10)
+
+      assert AVStripWorker.timeout(%Oban.Job{args: strip_args(%{})}) == :timer.minutes(10)
       assert AVStripWorker.timeout(%Oban.Job{}) == :timer.minutes(10)
+    end
+
+    test "byte_size wins over max_bytes when both are present" do
+      with_upload_floor(16 * 1024)
+
+      assert AVStripWorker.timeout(%Oban.Job{
+               args: strip_args(%{"byte_size" => 1_000, "max_bytes" => 500_000_000})
+             }) == :timer.minutes(10)
+    end
+
+    test "the timeout is capped at 2 hours, inside Oban.Lifeline's default rescue window" do
+      # 500 MB at 1 KiB/s would be about 11.5 days.
+      with_upload_floor(1024)
+
+      capped = AVStripWorker.timeout(%Oban.Job{args: strip_args(%{"byte_size" => 500_000_000})})
+      assert capped == :timer.hours(2)
+
+      # `oban_lifeline_test.exs` samples `timeout/1` with empty args only, so
+      # it never sees this path. A cap past the rescue window would have a
+      # live strip rescued and run a second time alongside the first.
+      assert capped + :timer.minutes(15) < KilnCMS.Application.oban_rescue_after()
     end
 
     @tag :ffmpeg

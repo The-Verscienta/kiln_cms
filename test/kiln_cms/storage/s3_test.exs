@@ -726,6 +726,20 @@ defmodule KilnCMS.Storage.S3Test do
       assert {:ok, "big.mp4"} = S3.store("big.mp4", source_of(31 * @mib))
       assert Enum.max(in_flight_counts()) == 4
     end
+
+    test "part_min_bytes_per_second/0 reads the configured floor, else the 32 KiB/s default" do
+      # `AVStripWorker.timeout/1` sizes its job by this (#3337).
+      with_part_limits(part_min_bytes_per_second: 4_096)
+      assert S3.part_min_bytes_per_second() == 4_096
+
+      Application.put_env(
+        :kiln_cms,
+        S3,
+        Keyword.delete(Application.get_env(:kiln_cms, S3), :part_min_bytes_per_second)
+      )
+
+      assert S3.part_min_bytes_per_second() == 32 * 1024
+    end
   end
 
   test "a missing :bucket or :public_base_url is a configuration error, raised" do

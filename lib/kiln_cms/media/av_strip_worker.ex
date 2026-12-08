@@ -75,11 +75,57 @@ defmodule KilnCMS.Media.AVStripWorker do
 
   require Logger
 
-  # The strip is bounded by ffmpeg's own `-timelimit` (see `AVProcessor`); this
-  # bounds the job around it plus the two storage copies of a file up to the
-  # 500 MB video cap.
+  # ## How long a promotion may take (#3337)
+  #
+  # One budget covers three phases: downloading the private upload, the
+  # ffmpeg remux, and storing the stripped copy (an S3 multipart upload over
+  # 16 MiB). A flat 10 minutes killed a large video on a slow uplink at the
+  # same point on every attempt, so it was never promoted.
+  #
+  # The budget now follows the object's size: both copies of it at the S3
+  # part throughput floor (`KilnCMS.Storage.S3.part_min_bytes_per_second/0`),
+  # plus the remux's own wall-clock deadline, plus a margin, and never less
+  # than the old 10 minutes. The floor is per part and four parts share the
+  # uplink, so taking it for the whole object is generous: this is a ceiling
+  # for a job that stopped moving, not a pace. A local-disk store uses the
+  # same floor; a disk copy finishes far inside it.
+  #
+  # Capped at 2 hours, the same ceiling as `KilnCMS.Backups.StepWorker`. It
+  # has to stay inside `Oban.Lifeline`'s rescue window (3 hours by default,
+  # `KILN_OBAN_RESCUE_AFTER_MINUTES`): the rescuer cannot tell a job that is
+  # still running from an orphan, so a longer job would be started a second
+  # time alongside the first. With the default floor a 500 MB video (the
+  # video cap) would be given about 8.5 hours for its two copies, so the cap
+  # is what the largest uploads get; 500 MB each way in 2 hours needs an
+  # uplink of about 1.1 Mbit/s.
+  #
+  # The size comes from the job's `"byte_size"`, set at enqueue. A job queued
+  # before it existed falls back to `"max_bytes"` (the item's cap, an upper
+  # bound on its size), and one with neither to the 10 minutes it had.
+  @min_timeout_ms :timer.minutes(10)
+  @max_timeout_ms :timer.hours(2)
+  @timeout_margin_ms :timer.minutes(5)
+
   @impl Oban.Worker
-  def timeout(_job), do: :timer.minutes(10)
+  def timeout(%Oban.Job{args: %{} = args}) do
+    case job_bytes(args) do
+      bytes when is_integer(bytes) and bytes > 0 ->
+        transfer_ms = div(2 * bytes * 1_000, Storage.S3.part_min_bytes_per_second())
+
+        (transfer_ms + AVProcessor.wall_clock_ms() + @timeout_margin_ms)
+        |> max(@min_timeout_ms)
+        |> min(@max_timeout_ms)
+
+      _unknown ->
+        @min_timeout_ms
+    end
+  end
+
+  def timeout(_job), do: @min_timeout_ms
+
+  defp job_bytes(%{"byte_size" => bytes}) when is_integer(bytes), do: bytes
+  defp job_bytes(%{"max_bytes" => bytes}) when is_integer(bytes), do: bytes
+  defp job_bytes(_args), do: nil
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"media_item_id" => id} = args}) do

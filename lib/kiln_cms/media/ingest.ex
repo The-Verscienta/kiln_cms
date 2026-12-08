@@ -491,8 +491,17 @@ defmodule KilnCMS.Media.Ingest do
   # Not `insert_job/2`: a missed derivation costs variants, a missed strip job
   # leaves a quarantined row nobody can serve until `QuarantineReaper` removes
   # it, so the message has to say what an operator should do about it.
+  #
+  # `byte_size` is what the worker's `timeout/1` scales by (#3337): the job
+  # sees only its args.
   defp enqueue_strip(item, ext, max_bytes) do
-    args = %{media_item_id: item.id, org_id: item.org_id, ext: ext, max_bytes: max_bytes}
+    args = %{
+      media_item_id: item.id,
+      org_id: item.org_id,
+      ext: ext,
+      max_bytes: max_bytes,
+      byte_size: item.byte_size
+    }
 
     case Oban.insert(KilnCMS.Media.AVStripWorker.new(args)) do
       {:ok, _job} ->
