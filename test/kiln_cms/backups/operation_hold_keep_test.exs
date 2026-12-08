@@ -1810,14 +1810,14 @@ defmodule KilnCMS.Backups.OperationHoldKeepTest do
 
       on_exit(fn -> :telemetry.detach(handler) end)
 
-      # Oban's own logger, as the application attaches it (at `:info`,
-      # below the test level), put back the same way afterwards.
-      :ok = Oban.Telemetry.detach_default_logger()
-      :ok = Oban.Telemetry.attach_default_logger(level: :error)
+      # The job logger, as the application attaches it (at `:info`, below the
+      # test level), put back the same way afterwards.
+      :ok = KilnCMS.Jobs.Logger.detach()
+      :ok = KilnCMS.Jobs.Logger.attach(level: :error, exception_level: :error)
 
       on_exit(fn ->
-        Oban.Telemetry.detach_default_logger()
-        Oban.Telemetry.attach_default_logger(level: :info)
+        KilnCMS.Jobs.Logger.detach()
+        KilnCMS.Jobs.Logger.attach()
       end)
 
       log =

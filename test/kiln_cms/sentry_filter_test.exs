@@ -109,9 +109,10 @@ defmodule KilnCMS.SentryFilterTest do
       event = event(extra: %{args: args, attempt: 1, queue: "mail"})
       scrubbed = SentryFilter.before_send(event)
 
-      assert scrubbed.extra.args == %{"to" => ["", "reader@example.com"]}
+      assert scrubbed.extra.args == %{}
       assert scrubbed.extra.attempt == 1
       refute inspect(scrubbed) =~ "LEAKED"
+      refute inspect(scrubbed) =~ "reader@example.com"
     end
 
     test "withholds a message or exception value that quotes a rendered email" do
@@ -232,6 +233,30 @@ defmodule KilnCMS.SentryFilterTest do
       scrubbed = SentryFilter.before_send(event(extra: job_extra("KilnCMS.Other.Worker", args)))
 
       assert scrubbed.extra.args == args
+    end
+
+    # The current mail shape (#3668): the recipient and the subject are in
+    # the clear beside the sealed message.
+    test "a failing DeliveryWorker job's recipient and subject leave extra.args" do
+      args = %{
+        "to" => ["Ada", "LEAKED@example.com"],
+        "subject" => "LEAKED sign-in link",
+        "sealed" => "LEAKED",
+        "user_id" => "u1",
+        "org_id" => nil
+      }
+
+      extra =
+        "KilnCMS.Mail.DeliveryWorker"
+        |> job_extra(args)
+        |> Map.put(:queue, "mail")
+
+      scrubbed = SentryFilter.before_send(event(extra: extra))
+
+      refute inspect(scrubbed) =~ "LEAKED"
+      assert scrubbed.extra.args == %{"user_id" => "u1", "org_id" => nil}
+      assert scrubbed.extra.worker == "KilnCMS.Mail.DeliveryWorker"
+      assert scrubbed.extra.id == 7
     end
 
     test "a registered worker's stack frames lose their variables" do
