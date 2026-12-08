@@ -287,6 +287,72 @@ defmodule KilnCMS.AVProcessorTest do
     end
   end
 
+  # #3319. Only the "no frame" check used to remove the poster temp file, so a
+  # failed or timed-out ffmpeg left a `kiln-poster-*.jpg` behind on every run.
+  # A real ffmpeg cannot be made to fail or hang AFTER writing its output on
+  # demand, so these run `run_poster/4` against a stand-in: a shell script that
+  # writes the output path it was given (ffmpeg's last argument), records that
+  # path for the test, then exits or hangs. Asserting on the recorded path
+  # rather than diffing the temp dir keeps a concurrent test's poster out of it.
+  # No `:ffmpeg` tag: the stand-in needs only `/bin/sh`.
+  describe "run_poster/4 temp-file cleanup (#3319)" do
+    defp fake_ffmpeg(dir, ending) do
+      exe = Path.join(dir, "fake-ffmpeg")
+      record = Path.join(dir, "out-path")
+
+      File.write!(exe, """
+      #!/bin/sh
+      for arg; do out="$arg"; done
+      #{ending.write}
+      printf '%s' "$out" > '#{record}'
+      #{ending.then}
+      """)
+
+      File.chmod!(exe, 0o755)
+      {exe, record}
+    end
+
+    defp written(record) do
+      assert File.exists?(record), "the stand-in ffmpeg never ran"
+      out = File.read!(record)
+      assert Path.basename(out) =~ ~r/\Akiln-poster-.+\.jpg\z/
+      out
+    end
+
+    test "a non-zero exit removes the partial file", %{tmp_dir: dir} do
+      {exe, record} = fake_ffmpeg(dir, %{write: ~S(printf 'partial' > "$out"), then: "exit 1"})
+
+      assert {:error, _reason} = AVProcessor.run_poster(exe, "/dev/null", 5.0, 10_000)
+      refute File.exists?(written(record))
+    end
+
+    test "a timeout removes the file once the kill has landed", %{tmp_dir: dir} do
+      # `exec` so the hang is the program itself, as a stuck ffmpeg would be.
+      {exe, record} =
+        fake_ffmpeg(dir, %{write: ~S(printf 'partial' > "$out"), then: "exec sleep 30"})
+
+      assert {:error, :timeout} = AVProcessor.run_poster(exe, "/dev/null", 5.0, 300)
+      refute File.exists?(written(record))
+    end
+
+    test "an empty file is no frame, and is removed", %{tmp_dir: dir} do
+      {exe, record} = fake_ffmpeg(dir, %{write: ~S(: > "$out"), then: "exit 0"})
+
+      assert {:error, :no_frame} = AVProcessor.run_poster(exe, "/dev/null", 5.0, 10_000)
+      refute File.exists?(written(record))
+    end
+
+    test "a success keeps the file for the caller", %{tmp_dir: dir} do
+      {exe, record} = fake_ffmpeg(dir, %{write: ~S(printf 'frame' > "$out"), then: "exit 0"})
+
+      assert {:ok, out} = AVProcessor.run_poster(exe, "/dev/null", 5.0, 10_000)
+      on_exit(fn -> File.rm(out) end)
+
+      assert out == written(record)
+      assert File.read!(out) == "frame"
+    end
+  end
+
   # #1100. The strip writes a second full copy of the upload to the temp
   # filesystem, so a 500 MB video needs a gigabyte there. When that runs out,
   # ffmpeg fails ENOSPC and the caller's default configuration used to store the

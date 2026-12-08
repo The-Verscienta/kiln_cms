@@ -23,7 +23,13 @@ defmodule KilnCMS.Firing.FireWorker do
     queue: :firing,
     max_attempts: 3,
     unique: [
-      period: 60,
+      # `:infinity`, not a window: Oban measures the period from the pending
+      # job's `inserted_at`, so with `period: 60` a queue more than a minute
+      # behind stopped deduplicating at all and every new insert went through,
+      # which is exactly when a backlog needs it. `states` below already
+      # limits the check to pending jobs, so a fire after the last one finished
+      # is still queued.
+      period: :infinity,
       # `:org_id` in the dedup key so the same `{type, id}` in two orgs isn't
       # collapsed into one job (epic #336).
       keys: [:org_id, :type, :id],

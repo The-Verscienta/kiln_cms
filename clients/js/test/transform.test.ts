@@ -295,8 +295,11 @@ describe("invalid options throw KilnArgumentError invalid_argument", () => {
     options: TransformOptions & TransformSrcsetOptions;
     message: string;
     // `width` and `height` are not srcset options (a srcset sets each
-    // candidate's width itself); signed builders never snap, so they never
-    // read the `sizes` ladder for a single path.
+    // candidate's width itself, and refuses a `width`), so a case built on a
+    // `width` gives the srcset builders `srcsetOptions` without it, or skips
+    // them. Signed builders never snap, so they never read the `sizes` ladder
+    // for a single path.
+    srcsetOptions?: TransformSrcsetOptions;
     srcset?: boolean;
     signedPath?: boolean;
   }
@@ -306,6 +309,7 @@ describe("invalid options throw KilnArgumentError invalid_argument", () => {
       name: "an empty media.id",
       media: { ...photo, id: "" },
       options: { width: 800 },
+      srcsetOptions: {},
       message: "media.id must be a non-empty string.",
     },
     {
@@ -371,12 +375,14 @@ describe("invalid options throw KilnArgumentError invalid_argument", () => {
     {
       name: "an empty sizes ladder",
       options: { width: 800, sizes: [] },
+      srcsetOptions: { sizes: [] },
       message: "sizes must not be empty.",
       signedPath: false,
     },
     {
       name: "a non-positive rung in sizes",
       options: { width: 800, sizes: [0] },
+      srcsetOptions: { sizes: [0] },
       message: "sizes[] must be a positive integer (got 0).",
       signedPath: false,
     },
@@ -408,23 +414,78 @@ describe("invalid options throw KilnArgumentError invalid_argument", () => {
     }
 
     if (c.srcset !== false) {
+      const options = c.srcsetOptions ?? c.options;
+
       it(`${c.name}: transformSrcset, imageSrcset and their signed twins`, async () => {
         expectArgumentError(
-          caught(() => transformSrcset(item, c.options)),
+          caught(() => transformSrcset(item, options)),
           message,
         );
         expectArgumentError(
-          caught(() => kiln.imageSrcset(item, c.options)),
+          caught(() => kiln.imageSrcset(item, options)),
           message,
         );
         expectArgumentError(
-          await rejection(signedTransformSrcset(item, c.options, key)),
+          await rejection(signedTransformSrcset(item, options, key)),
           message,
         );
-        expectArgumentError(await rejection(kiln.signedImageSrcset(item, c.options)), message);
+        expectArgumentError(await rejection(kiln.signedImageSrcset(item, options)), message);
       });
     }
   }
+
+  // kiln_cms#3606: a srcset sets each candidate's width, so a `width` (any
+  // value, even a valid one, even `null`) is refused rather than dropped.
+  describe("a width passed to a srcset", () => {
+    const message = prefix + "a srcset sets each candidate's width; pass widths, not width.";
+    const unsized: TransformMedia = { id: photo.id, url: photo.url };
+
+    for (const width of [0, -5, 800.5, 800, null]) {
+      // A plain-JS caller: the type refuses `width` at compile time.
+      const options = { width } as unknown as TransformSrcsetOptions;
+
+      it(`width ${String(width)}: transformSrcset, imageSrcset and their signed twins`, async () => {
+        expectArgumentError(
+          caught(() => transformSrcset(photo, options)),
+          message,
+        );
+        expectArgumentError(
+          caught(() => kiln.imageSrcset(photo, options)),
+          message,
+        );
+        expectArgumentError(
+          await rejection(signedTransformSrcset(photo, options, key)),
+          message,
+        );
+        expectArgumentError(await rejection(kiln.signedImageSrcset(photo, options)), message);
+      });
+    }
+
+    it("throws for media of unknown size, which would otherwise give null", async () => {
+      const options = { widths: [640], width: 800 } as unknown as TransformSrcsetOptions;
+
+      expect(transformSrcset(unsized, { widths: [640] })).toBeNull();
+      expectArgumentError(
+        caught(() => transformSrcset(unsized, options)),
+        message,
+      );
+      expectArgumentError(
+        caught(() => kiln.imageSrcset(unsized, options)),
+        message,
+      );
+      expectArgumentError(
+        await rejection(signedTransformSrcset(unsized, options, key)),
+        message,
+      );
+      expectArgumentError(await rejection(kiln.signedImageSrcset(unsized, options)), message);
+    });
+
+    it("is refused by the type", () => {
+      // @ts-expect-error `width` is not a srcset option; pass `widths`.
+      const options: TransformSrcsetOptions = { width: 800 };
+      expect(options).toEqual({ width: 800 });
+    });
+  });
 
   it("a negative srcset width, signed or not", async () => {
     const message = prefix + "widths[] must be a positive integer (got -1).";

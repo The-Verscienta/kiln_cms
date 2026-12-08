@@ -135,6 +135,12 @@ carries the reasoning.
   - **Where `503 artifact_compiling` remains.** A cursor travels on a URL, so it carries at most 25 pending documents (`config :kiln_cms, KilnCMS.Firing.Sync, max_pending: n`). A page that would carry more is refused whole, as before: fires are queued for all of its misses and the same request succeeds once enough have run. That is the large never-fired-backlog case (an import), where `mix kiln.refire_all` is still the remedy.
   - **Compatibility.** Additive only: a new response key, a new optional cursor claim, no new `op` value (a client that matches `op` exhaustively, like the `kiln_client` docs' example, is unaffected). Every cursor issued before this release still verifies and owes nothing. The change feed (`GET /api/feed`) reads without bodies and never has pending documents. `/api/sync` is not in the OpenAPI document, so no spec or golden changes. No migration; rolling the pin back is safe — an older release ignores the `"q"` claim, so documents pending at that moment arrive only when they next change (a full resync covers them).
 
+<a id="poster-temp-cleanup"></a>
+
+- **A failed video poster frame removes its temp file (#3319).** To take a poster frame from an uploaded video, `KilnCMS.AVProcessor.poster/2` has ffmpeg write a JPEG to a temporary `kiln-poster-<uuid>.jpg`. Only the case where ffmpeg exited cleanly but wrote no frame removed that file. When ffmpeg failed, hit its two-minute deadline or raised, the file stayed in the temp directory, and failed posters piled up over time.
+  - The file is now removed on every outcome but a poster, which the media worker stores and removes as before.
+  - After a timeout the removal waits 250 ms, so it comes after the deadline kill of ffmpeg rather than racing a last write.
+
 <a id="events-sweep-keyset"></a>
 
 - **The occurrence sweep moves past events it can't update (#3352).** Every hour, `KilnCMS.Events.Sweep` advances `next_occurrence_at` for events whose stored occurrence has passed, oldest first, 200 at a time. Each pass re-read the same front batch, so an event whose write failed stayed at the front. A pass that updated nothing ended the run. With 200 or more such events at the front, every run stopped there, and the events behind them kept a past date in listings and feeds.
@@ -340,6 +346,23 @@ carries the reasoning.
 - **The Backups page's download note follows the organization count (#3473).** With `KILN_CONSOLE_HOST` unset, downloads, **Back up now**, **Resume** and **Re-send** are off once there is more than one organization, and the page says so in place of its Download menus. The page decided that once, when it opened: an organization created while it was open left the menus showing, and only the click and the server refused. The page now re-checks when an organization is created and on each refresh during a running backup, so the menus give way to the note without a reload, and come back when the refusal clears.
   - When the server can't tell yet how many organizations there are (the count can't be read, or it hasn't counted yet), the note now says *…KILN_CONSOLE_HOST is unset and Kiln can't tell yet how many organizations there are…* instead of claiming there is more than one.
   - What is refused is unchanged: the click and the server action still decide. See [Backups](../backups.md). No migration, no API change; rolling the pin back is safe.
+
+<a id="refire-wave-bounded"></a>
+
+- **The re-fire wave stays bounded in a densely cross-referenced site (#3632).** In production, a batch update to about 20 documents in a catalogue whose documents reference each other heavily left the `:firing` queue holding 346,794 jobs for 1,488 documents about 14 hours later, with roughly 750,000 already run. Editors' saves queued behind the wave for hours, and `/api/sync` answered `503 artifact_compiling` for every page holding a document still waiting. Cancelling all but one job per document did not help: the wave restarted from those at about three new jobs per completed one. Three causes, each fixed:
+  - **Deduplication stopped once the queue was a minute behind.** `FireWorker` and `RefireWorker` were unique with `period: 60`, which Oban measures from the pending job's `inserted_at`; a pending job older than that no longer counted, so the further behind the queue fell, the more duplicates it took. Both now use `period: :infinity`. The unique `states` were already only the pending ones, so a fire queued after the last one finished still goes through. `KilnCMS.Firing.refire/3`'s jobs get the same change.
+  - **A document was re-fired once per route to it.** The `visited` list a job carries is per path, so in a graph full of cycles a document was re-fired once for each distinct path to it, and those grow exponentially. Now a re-fired document passes the wave on only when its artifacts changed: they are read before the fire and compared, as JSON, with what it produces. A referrer usually embeds a target's title or slug, which a re-fire never changes, so most waves end one hop out. And a job more than `RefireWorker.max_hops/0` hops (four) from the document that started the wave does nothing: what a referrer takes from another document's *artifact* reaches it only through fragments, which nest at most three deep, plus a reference label at the bottom.
+  - **Re-fires shared editors' priority.** `RefireWorker` now runs at `priority: 5` on the same queue, so a save (`FireWorker`, priority 0) is picked up first.
+  - **An unchanged document still reaches a referrer with another audience.** A public document leaves a `:member` fragment out of its own artifact, so a `:member` page embedding that document can change when the public one did not. An unchanged document therefore still queues its referrers, marked with its own audiences (`"through"`), and those jobs fire only a document holding an audience it lacks; every other one ends without firing. `"through"` is part of the job's unique key, so such a job never absorbs one that must fire.
+  - **Search indexing follows the change.** A re-fire whose artifacts came out unchanged no longer queues block embeddings or a Meilisearch update, since nothing they read changed.
+  - **Clearing a backlog already queued.** Upgrading stops new duplicates, but does not remove jobs queued before it. Cancel the queued re-fires; any document they would have fixed is re-fired by its next edit, or by `mix kiln.refire_all`:
+
+    ```sql
+    UPDATE oban_jobs SET state = 'cancelled', cancelled_at = now()
+    WHERE queue = 'firing' AND state IN ('available', 'scheduled', 'retryable')
+      AND worker = 'KilnCMS.Firing.RefireWorker';
+    ```
+  - **Upgrade.** No migration, no API change; rolling the pin back is safe. Jobs queued by an older release run unchanged.
 
 <a id="backup-s3-bucket-in-endpoint"></a>
 
