@@ -1223,6 +1223,35 @@ jobs:
           MIX_ENV=e2e sh rel/docker/retry_download.sh mix tailwind.install --if-missing
           MIX_ENV=e2e sh rel/docker/retry_download.sh mix esbuild.install --if-missing
 
+      # The assets' npm deps (TipTap and the rest), fetched here with retries
+      # rather than by the webServer's `assets.setup`, whose `npm install` has
+      # none, so a registry 5xx failed the run (#3665). npm retries each fetch
+      # itself; the loop retries the whole install when those run out.
+      # retry_download.sh does not fit: it retries only the Mix fetchers'
+      # messages, and npm's (a 500, ECONNRESET) are not among them. `npm ci`
+      # starts from an empty node_modules, so a retry is clean, and a failure
+      # no retry clears (a stale lockfile) costs the backoff, not a wrong pass.
+      - name: Install asset npm dependencies
+        working-directory: assets
+        env:
+          npm_config_fetch_retries: "5"
+          npm_config_fetch_retry_mintimeout: "10000"
+          npm_config_fetch_retry_maxtimeout: "60000"
+        run: |
+          delay=15
+          for attempt in 1 2 3 4; do
+            if npm ci --no-audit --no-fund; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 4 ]; then
+              echo "::error::npm ci in assets failed $attempt times; giving up"
+              exit 1
+            fi
+            echo "::warning::npm ci in assets failed (attempt $attempt of 4); retrying in ${delay}s"
+            sleep "$delay"
+            delay=$((delay * 2))
+          done
+
       # Playwright's webServer builds assets, sets up the kiln_cms_e2e DB +
       # demo seeds (mix e2e.setup), then serves (PHX_SERVER=true). With the app
       # already compiled above, startup stays well inside the timeout. See
@@ -1232,6 +1261,11 @@ jobs:
         env:
           # Adds the `firefox-form-redirects` project (#2264).
           E2E_FIREFOX: "1"
+          # The webServer inherits this, so `assets.setup`'s `npm install`
+          # resolves from node_modules and the cache the step above filled,
+          # and never reaches the registry. Anything missing fails at once
+          # (ENOTCACHED) instead of fetching without retries.
+          npm_config_offline: "true"
         run: npx playwright test
 
       # `retries: 1` keeps a single flake from failing the job — but a spec
