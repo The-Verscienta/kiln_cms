@@ -22,6 +22,7 @@ defmodule KilnCMSWeb.BackupDownloadControllerTest do
   alias KilnCMS.Backups.Run.Actions.Download
   alias KilnCMS.RateLimitHelpers
   alias KilnCMS.Security
+  alias KilnCMS.Test.BudgetWindow
   alias KilnCMSWeb.BackupDownloadToken
 
   @password "password123456"
@@ -368,7 +369,9 @@ defmodule KilnCMSWeb.BackupDownloadControllerTest do
     end
 
     test "a GET or HEAD is 405 and charges nothing", %{conn: conn, run: run, name: name} do
-      RateLimitHelpers.put_limit(:export, 1)
+      # A window that opened as the test started (#3651): a minute boundary
+      # before the download would let it through even if a GET had billed.
+      RateLimitHelpers.put_limit(:export, 1, BudgetWindow.fresh_window_ms())
       admin = authed_user(:admin)
       conn = log_in(conn, admin)
 
@@ -565,7 +568,10 @@ defmodule KilnCMSWeb.BackupDownloadControllerTest do
       run: run,
       name: name
     } do
-      RateLimitHelpers.put_limit(:export, 2)
+      # A window that opened as the test started (#3651): at the shipped
+      # one-minute scale a minute boundary between the downloads lets the
+      # third one through.
+      RateLimitHelpers.put_limit(:export, 2, BudgetWindow.fresh_window_ms())
       admin = authed_user(:admin)
       other = authed_user(:admin)
       conn = log_in(conn, admin)

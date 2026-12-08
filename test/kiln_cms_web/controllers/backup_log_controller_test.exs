@@ -20,6 +20,7 @@ defmodule KilnCMSWeb.BackupLogControllerTest do
   alias KilnCMS.Backups
   alias KilnCMS.RateLimitHelpers
   alias KilnCMS.Security
+  alias KilnCMS.Test.BudgetWindow
 
   @password "password123456"
   @stamp "20261127-031700"
@@ -417,7 +418,10 @@ defmodule KilnCMSWeb.BackupLogControllerTest do
 
   describe "the rate limit" do
     test "the :export bucket answers 429 once spent, per admin", %{conn: conn, run: run} do
-      RateLimitHelpers.put_limit(:export, 2)
+      # A window that opened as the test started (#3651): at the shipped
+      # one-minute scale a minute boundary between the fetches lets the third
+      # one through.
+      RateLimitHelpers.put_limit(:export, 2, BudgetWindow.fresh_window_ms())
       admin = authed_user(:admin)
       other = authed_user(:admin)
       conn = log_in(conn, admin)
@@ -436,7 +440,10 @@ defmodule KilnCMSWeb.BackupLogControllerTest do
       conn: conn,
       run: run
     } do
-      RateLimitHelpers.put_limit(:export, 1)
+      # A window that opened as the test started (#3651): at the shipped
+      # one-minute scale a minute boundary mid-test makes `spent/1` read low
+      # and lets the last fetch through.
+      RateLimitHelpers.put_limit(:export, 1, BudgetWindow.fresh_window_ms())
       admin = authed_user(:admin)
       conn = log_in(conn, admin)
 
