@@ -390,7 +390,7 @@ What's new, with examples and migration steps: [docs/whats-new/v1.14.md](docs/wh
   Fixed in [Unreleased]. ([#3521](https://github.com/The-Verscienta/kiln_cms/issues/3521))
 
 - **On a multi-node deployment, a document's API artifact, sync, feeds and newsletters can show its previous body for up to an hour after an edit.** Only nodes that served the document before the edit are affected; unpublished documents are never served. Run `mix kiln.refire_all` or restart the nodes if it matters sooner.
-  ([#3669](https://github.com/The-Verscienta/kiln_cms/pull/3669))
+  ([#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433))
 
 - **WordPress, Ghost and envelope imports drop an image that shares its paragraph with text or another image, alt text included.** Affects HTML imports; images alone in their paragraph import as image blocks. Check imported pages for missing inline images and add them as image blocks.
   ([#3407](https://github.com/The-Verscienta/kiln_cms/issues/3407))
