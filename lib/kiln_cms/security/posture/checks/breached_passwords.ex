@@ -12,7 +12,9 @@ defmodule KilnCMS.Security.Posture.Checks.BreachedPasswords do
   The `sign_in_check` fact says whether the site also checks its
   administrators' passwords when they sign in (#2407,
   `PasswordPolicy.read_sign_in_check/1`), and is false while the deployment's
-  switch is off. It does not change the status.
+  switch is off. It does not change the status; under Block or Warn it adds a
+  sentence to the summary (#3439). Under Off nothing is looked up at sign-in
+  even with the box ticked, so the summary does not claim it.
   """
   use Kiln.Security.Check
   use Gettext, backend: KilnCMSWeb.Gettext
@@ -63,7 +65,10 @@ defmodule KilnCMS.Security.Posture.Checks.BreachedPasswords do
 
       {:ok, :block} ->
         pass(
-          gettext("A breached password is refused for administrators."),
+          with_sign_in(
+            gettext("A breached password is refused for administrators."),
+            sign_in_check
+          ),
           Keyword.put(
             opts,
             :facts,
@@ -73,7 +78,10 @@ defmodule KilnCMS.Security.Posture.Checks.BreachedPasswords do
 
       {:ok, :warn} ->
         warn(
-          gettext("A breached password is allowed with a warning, administrators included."),
+          with_sign_in(
+            gettext("A breached password is allowed with a warning, administrators included."),
+            sign_in_check
+          ),
           Keyword.put(
             opts,
             :facts,
@@ -95,6 +103,11 @@ defmodule KilnCMS.Security.Posture.Checks.BreachedPasswords do
         unknown(gettext("The site's password policy could not be read."), opts)
     end
   end
+
+  defp with_sign_in(summary, %{sign_in_check: true}),
+    do: summary <> " " <> gettext("Administrators are also checked at sign-in.")
+
+  defp with_sign_in(summary, _sign_in_check), do: summary
 
   # Omitted when the row cannot be read: a fact the check cannot see is not
   # reported as false.

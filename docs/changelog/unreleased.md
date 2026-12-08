@@ -136,6 +136,13 @@ carries the reasoning.
   - **For developers.** A new read action, `KilnCMS.Newsletter.Subscriber` `:admin_list`, with code interface `KilnCMS.Newsletter.search_subscribers/2`: an optional `query` (up to 255 characters), sorted newest first, keyset-paged with a default page of 50. It adds no policy: the blanket policy admits site admins and refuses everyone else, the `:newsletter` system actor included, as a filtered read (an empty page; `authorize_with: :error` gives `Ash.Error.Forbidden`). See the [policy matrix](../policy-matrix.md). It is not exposed through JSON:API, GraphQL or MCP.
   - **Upgrade.** No migration, environment variable or API change. Rolling the pin back is safe; the list goes back to the newest 100.
 
+<a id="password-policy-sign-in-guide-link"></a>
+
+- **The sign-in check on Password policy links to its guide, and the posture line mentions it (#3439).** Follow-up to #2407. Under the **Also check administrators' passwords when they sign in** box on **Password policy** (`/editor/password-policy`), a **Learn more** link opens [Check administrator passwords at sign-in](../account-administration.md#check-administrator-passwords-at-sign-in) in a new tab.
+  - **Security posture.** When the box is ticked and the policy is **Block** or **Warn**, the `core.breached_passwords` summary ends with "Administrators are also checked at sign-in." Under **Off** nothing is looked up at sign-in even with the box ticked, so the summary does not say it; nor does it while the deployment's `BREACHED_PASSWORD_CHECK=false` is set. The status is unchanged.
+  - **For API consumers.** The posture JSON's `summary` is human text that may be reworded in any release; the `sign_in_check` fact, the field to read, is unchanged.
+  - **Upgrade.** No migration, environment variable or API change. Rolling the pin back is safe.
+
 ## Fixed
 
 <a id="job-log-no-args"></a>
