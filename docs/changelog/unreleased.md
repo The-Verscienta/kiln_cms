@@ -162,6 +162,14 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="restore-target-server"></a>
+
+- **`scripts/restore.sh` reaches the server `RESTORE_DATABASE_URL` names for `createdb` and the drill's drop hint (#3329).** `do_restore` ran a bare `createdb <name>`, which connects to libpq's default server (`PGHOST`, the local socket) without the URL's password, while `pg_restore` then wrote to the URL's server. Restoring to another host left a stray empty database on the default one. The drill's closing hint printed `dropdb <name>`, which pointed a drop at that same default server, and so did `docs/backups.md`.
+  - `createdb` now runs with `--maintenance-db` set to the target URL with `dbname=postgres`, then `template1`, as `scripts/staging.sh` does since #2722. The URL-parsing helpers are copied from `staging.sh` and a test keeps the copies identical. A key=value `RESTORE_DATABASE_URL` gets ` dbname=postgres` appended; a bare database name keeps meaning the default server. The password reaches the tools only through `PGPASSWORD`.
+  - The drill prints `dropdb --maintenance-db='<url>&dbname=postgres' -- '<name>'`, built from the URL without its password, with both values shell-quoted.
+  - The drill's throwaway-name check (`drill`, `staging`, `scratch`, `tmp`) ignores case, so `KILN_Drill_Scratch` is accepted, matching `staging.sh`.
+  - See [Backups: Restore drill](../backups.md).
+
 <a id="media-upload-timeouts"></a>
 
 - **Upload API: a bounded URL import, and a retryable answer when storage is briefly unreachable (#3327, #3334).**

@@ -579,6 +579,134 @@ pg_conn_split() {
   return 0
 }
 
+
+# $1 = a URL as pg_conn_split leaves it. Sets PG_URI_PATH (the database part,
+# still percent-encoded; empty without one), PG_URI_HAS_QUERY and
+# PG_URI_QUERY, splitting where libpq does (conninfo_uri_parse_options in
+# fe-connect.c): the userinfo ends at the first `@` before the first `/`
+# (brackets or not), then each comma-separated host runs to the first `:`,
+# `/`, `?` or `,`, or, when it starts with `[`, to the closing `]` whatever
+# lies between (`[/tmp]` is a socket directory, and its `/` is not the
+# path's); a `:port` after it runs to the first `/`, `?` or `,`; and the path
+# runs to the first `?`. Sets PG_URI_ERROR, and leaves the path and query
+# empty, on a `[` host libpq refuses: no closing `]`, nothing inside, or
+# anything after it but `:`, `/`, `?`, `,` or the end.
+# shellcheck disable=SC2034 # PG_URI_ERROR: staging.sh reads it, and this copy stays identical to its
+pg_uri_parts() {
+  local rest="${1#*://}" userinfo host
+  PG_URI_PATH=""
+  PG_URI_HAS_QUERY=0
+  PG_URI_QUERY=""
+  PG_URI_ERROR=""
+  userinfo="${rest%%[@/]*}"
+  if [ "${rest:${#userinfo}:1}" = "@" ]; then
+    rest="${rest:$((${#userinfo} + 1))}"
+  fi
+  while :; do
+    case "$rest" in
+      \[*)
+        host="${rest%%]*}"
+        if [ "$host" = "$rest" ] || [ "$host" = "[" ]; then
+          PG_URI_ERROR=1
+          return 0
+        fi
+        rest="${rest:$((${#host} + 1))}"
+        case "$rest" in
+          "" | [/?,:]*) ;;
+          *)
+            PG_URI_ERROR=1
+            return 0
+            ;;
+        esac
+        ;;
+      *)
+        host="${rest%%[/?,:]*}"
+        rest="${rest:${#host}}"
+        ;;
+    esac
+    case "$rest" in
+      :*)
+        host="${rest%%[/?,]*}"
+        rest="${rest:${#host}}"
+        ;;
+    esac
+    case "$rest" in
+      ,*) rest="${rest:1}" ;;
+      *) break ;;
+    esac
+  done
+  case "$rest" in
+    /*)
+      rest="${rest:1}"
+      PG_URI_PATH="${rest%%\?*}"
+      rest="${rest:${#PG_URI_PATH}}"
+      ;;
+  esac
+  case "$rest" in
+    \?*)
+      PG_URI_HAS_QUERY=1
+      PG_URI_QUERY="${rest:1}"
+      ;;
+  esac
+}
+
+# $1 = a URL as pg_conn_split leaves it, $2 = a database. Prints the URL with
+# `dbname=$2` appended to its query: libpq takes the last dbname it is given,
+# so createdb and dropdb connect to $2 on the URL's server, as its user, with
+# its TLS settings. No `&` goes before it when the query is empty or already
+# ends with one: libpq refuses the empty parameter `&&` would make.
+maintenance_url() {
+  pg_uri_parts "$1"
+  if [ "$PG_URI_HAS_QUERY" = 0 ]; then
+    printf '%s' "$1?dbname=$2"
+  else
+    case "$PG_URI_QUERY" in
+      "" | *"&") printf '%s' "$1dbname=$2" ;;
+      *) printf '%s' "$1&dbname=$2" ;;
+    esac
+  fi
+}
+
+# $1 = a database. Prints what createdb and dropdb get as --maintenance-db,
+# so that they reach $1 on the server RESTORE_DATABASE_URL names, not libpq's
+# default one (#3329): a URL through maintenance_url; a key=value string with
+# ` dbname=$1` after it (libpq takes the last dbname there too); a bare
+# database name, which means libpq's default server already, as $1 alone.
+# Built from PG_CONN_URL, which never holds the password.
+target_maintenance_db() {
+  case "$PG_CONN_URL" in
+    postgres://* | postgresql://*) maintenance_url "$PG_CONN_URL" "$1" ;;
+    *=*) printf '%s' "$PG_CONN_URL dbname=$1" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# $1 = createdb or dropdb, then the tool's options. Runs the tool on
+# TARGET_DB, on the target's server, through its postgres database, then
+# template1 if that fails (dropdb's own fallback, which an explicit
+# --maintenance-db turns off), as staging.sh's pg_admin does. The password
+# reaches it through PGPASSWORD only, and nothing it prints is shown.
+target_admin() {
+  local tool="$1" db
+  shift
+  for db in postgres template1; do
+    # shellcheck disable=SC2030,SC2031 # PGPASSWORD is meant for this subshell only
+    if (
+      if [ "$PG_CONN_HAS_PASSWORD" = 1 ]; then export PGPASSWORD="$PG_CONN_PASSWORD"; fi
+      "$tool" ${1+"$@"} --maintenance-db="$(target_maintenance_db "$db")" -- "$TARGET_DB" >/dev/null 2>&1
+    ); then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# $1 = a word. Prints it in single quotes, for a command the operator is
+# told to run.
+shell_quote() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
 # $1 = RESTORE_DATABASE_URL. Sets TARGET_DB to the database libpq will
 # connect to, decoded, or dies when that cannot be told from the string alone:
 #   * a postgres:// URL: the path, or a `dbname` query parameter (both must
@@ -1431,10 +1559,11 @@ confirm() {
 
 # $1 = dump file. The load, then the cleanup and the check, whatever the load
 # returned. createdb is best-effort (target may exist / role may lack
-# CREATEDB); the connection check after it is what must pass.
+# CREATEDB), on the target's own server; the connection check after it is
+# what must pass.
 do_restore() {
   local dump="$1"
-  createdb --no-password "$TARGET_DB" 2>/dev/null || say "    (createdb skipped — assuming ${TARGET_DB} exists)"
+  target_admin createdb --no-password || say "    (createdb skipped — assuming ${TARGET_DB} exists)"
   preflight_connect
 
   begin_pending
@@ -1948,9 +2077,12 @@ cmd_drill() {
   [ -n "$dump" ] || die "usage: $0 drill <dump-file>"
   [ -f "$dump" ] || die "no such file: $dump"
 
-  case "$TARGET_DB" in
+  # In any case, as staging.sh reads its own markers.
+  local lower
+  lower="$(printf '%s' "$TARGET_DB" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+  case "$lower" in
     *drill* | *staging* | *scratch* | *tmp*) ;;
-    *) die "drill target '${TARGET_DB}' must look throwaway (contain drill/staging/scratch/tmp) — never drill against production" ;;
+    *) die "drill target '${TARGET_DB}' must look throwaway (contain drill/staging/scratch/tmp, in any case) — never drill against production" ;;
   esac
 
   verify_dump "$dump"
@@ -1984,11 +2116,15 @@ cmd_drill() {
   if [ "$HOLD" = 1 ]; then
     say "    Its staff accounts were held too, as in a real restore."
   fi
+  # The drop names the drill's own server, as createdb reached it (#3329).
+  local drop_db
+  drop_db="$(shell_quote "$(target_maintenance_db postgres)")"
   say "    * To poke at it with a real instance, scrub it first (it holds prod PII):" \
     "        STAGING_DATABASE_URL=\"${PG_CONN_DISPLAY_URL}\" ./scripts/staging.sh scrub" \
     "      (password not shown: put it back in the URL, or export PGPASSWORD)" \
-    "    * Tear down when done:" \
-    "        dropdb ${TARGET_DB}" \
+    "    * Tear down when done, on the server RESTORE_DATABASE_URL names:" \
+    "        dropdb --maintenance-db=${drop_db} -- $(shell_quote "$TARGET_DB")" \
+    "      (password not shown: export PGPASSWORD)" \
     "    Record the drill (date, backup file, outcome) per docs/backups.md."
   [ "$HOLD" = 1 ] || accounts_kept_banner
   print_access_status

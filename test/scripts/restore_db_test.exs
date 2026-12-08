@@ -62,7 +62,16 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
   test "db: pg_restore gets a postgres:// URL and the password through PGPASSWORD", ctx do
     assert {_out, 0} = restore(ctx, ["db", ctx.dump], "ecto://kiln:hunter2@db:5432/kiln_restore")
 
-    assert ["createdb", "-", "--no-password", "kiln_restore"] in calls(ctx)
+    # On the URL's own server, with its password through PGPASSWORD (#3329).
+    assert [
+             "createdb",
+             "hunter2",
+             "--no-password",
+             "--maintenance-db=postgres://kiln@db:5432/kiln_restore?dbname=postgres",
+             "--",
+             "kiln_restore"
+           ] in calls(ctx)
+
     assert ["pg_restore", "hunter2" | args] = load_call(ctx)
 
     assert "--dbname=postgres://kiln@db:5432/kiln_restore" in args
@@ -85,7 +94,15 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
     assert {out, 0} = restore(ctx, ["drill", ctx.dump], url)
     assert out =~ "Drill restore looks sane"
 
-    assert ["createdb", "-", "--no-password", "kiln_drill"] in calls(ctx)
+    assert [
+             "createdb",
+             "hunter2",
+             "--no-password",
+             "--maintenance-db=postgres://kiln@db/kiln_drill?sslmode=require&dbname=postgres",
+             "--",
+             "kiln_drill"
+           ] in calls(ctx)
+
     assert ["pg_restore", "hunter2" | restore_args] = load_call(ctx)
 
     assert "--dbname=postgres://kiln@db/kiln_drill?sslmode=require" in restore_args
@@ -109,9 +126,84 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
 
     # The closing hint shows the URL to scrub, without either password.
     assert out =~ ~s(STAGING_DATABASE_URL="postgres://kiln@db/kiln_drill?sslmode=require")
+
+    # And how to drop it on that same server, not libpq's default one (#3329).
+    assert out =~
+             "dropdb --maintenance-db='postgres://kiln@db/kiln_drill?sslmode=require&dbname=postgres' -- 'kiln_drill'"
+
     refute out =~ "hunter2"
     refute out =~ "p%40ss"
     refute out =~ "p@ss"
+  end
+
+  describe "createdb, the drill's drop hint and its name check (#3329)" do
+    test "createdb falls back to template1 and the restore goes on when both fail", ctx do
+      stub!(ctx.bin, "createdb", """
+      #!/bin/sh
+      { printf '%s|%s' createdb "${PGPASSWORD--}"; printf '|%s' "$@"; echo; } >> "#{ctx.log}"
+      exit 1
+      """)
+
+      assert {out, 0} = restore(ctx, ["db", ctx.dump], "postgres://kiln:pw@db/kiln_restore")
+      assert out =~ "(createdb skipped — assuming kiln_restore exists)"
+
+      assert [
+               ["createdb", "pw", "--no-password", first, "--", "kiln_restore"],
+               ["createdb", "pw", "--no-password", second, "--", "kiln_restore"]
+             ] = Enum.filter(calls(ctx), &(hd(&1) == "createdb"))
+
+      assert first == "--maintenance-db=postgres://kiln@db/kiln_restore?dbname=postgres"
+      assert second == "--maintenance-db=postgres://kiln@db/kiln_restore?dbname=template1"
+    end
+
+    test "a key=value string reaches its own server; a bare name libpq's default", ctx do
+      for {url, maint} <- [
+            {"host=db user=kiln dbname=kiln_drill",
+             "host=db user=kiln dbname=kiln_drill dbname=postgres"},
+            {"kiln_drill", "postgres"}
+          ] do
+        File.rm(ctx.log)
+
+        assert {out, 0} =
+                 restore(ctx, ["drill", ctx.dump], url, [{"STUB_PSQL_DB", "kiln_drill"}]),
+               url
+
+        assert [
+                 "createdb",
+                 "-",
+                 "--no-password",
+                 "--maintenance-db=" <> ^maint,
+                 "--",
+                 "kiln_drill"
+               ] =
+                 Enum.find(calls(ctx), &(hd(&1) == "createdb"))
+
+        assert out =~ "dropdb --maintenance-db='#{maint}' -- 'kiln_drill'", url
+      end
+    end
+
+    test "the drop hint quotes a name with a quote in it", ctx do
+      url = "postgres://kiln@db/kiln_drill%27s"
+
+      assert {out, 0} = restore(ctx, ["drill", ctx.dump], url, [{"STUB_PSQL_DB", "kiln_drill's"}])
+
+      assert out =~
+               ~S(dropdb --maintenance-db='postgres://kiln@db/kiln_drill%27s?dbname=postgres' -- 'kiln_drill'\''s')
+    end
+
+    test "the drill reads its throwaway markers in any case", ctx do
+      assert {out, 0} = restore(ctx, ["drill", ctx.dump], "postgres://kiln@db/KILN_Drill_Scratch")
+      assert out =~ "Drill restore looks sane"
+      assert ["createdb" | _] = Enum.find(calls(ctx), &(hd(&1) == "createdb"))
+
+      File.rm(ctx.log)
+
+      for name <- ["kiln_prod", "KILN_PROD"] do
+        assert {out, 1} = restore(ctx, ["drill", ctx.dump], "postgres://kiln@db/#{name}")
+        assert out =~ "drill target '#{name}' must look throwaway", name
+        refute File.exists?(ctx.log), "a tool ran for #{name}"
+      end
+    end
   end
 
   test "without a password in the URL, the operator's own PGPASSWORD still applies", ctx do

@@ -10,6 +10,10 @@ defmodule KilnCMS.Scripts.PgConnSplitTest do
   identical, and runs the one in `backup.sh` against the table the Elixir
   module is tested with, under `bash` and under bash 3.2: macOS's `/bin/bash`,
   or the one CI's `backup_scripts_portability` job builds (`KILN_BASH32`).
+
+  `restore.sh` and `staging.sh` also carry the same `maintenance_url` (with
+  its helper `pg_uri_parts`), which points `createdb` and `dropdb` at the
+  URL's own server (#2722, #3329); this holds those copies identical too.
   """
   use ExUnit.Case, async: true
 
@@ -32,6 +36,18 @@ defmodule KilnCMS.Scripts.PgConnSplitTest do
       assert body == first,
              "#{Path.basename(script)}'s pg_conn_decode/pg_conn_split differ from backup.sh's"
     end
+  end
+
+  test "restore.sh and staging.sh carry the same pg_uri_parts and maintenance_url" do
+    [restore, staging] =
+      Enum.map(~w(restore staging), fn name ->
+        "../../scripts/#{name}.sh"
+        |> Path.expand(__DIR__)
+        |> function!(~w(pg_uri_parts maintenance_url))
+      end)
+
+    assert restore == staging,
+           "restore.sh's pg_uri_parts/maintenance_url differ from staging.sh's"
   end
 
   test "pg_conn_split reads every case the way PgUrl.split/1 does" do
@@ -91,10 +107,10 @@ defmodule KilnCMS.Scripts.PgConnSplitTest do
   end
 
   # Both functions, since pg_conn_split calls pg_conn_decode.
-  defp function!(script) do
+  defp function!(script, names \\ ~w(pg_conn_decode pg_conn_split)) do
     source = File.read!(script)
 
-    Enum.map_join(~w(pg_conn_decode pg_conn_split), fn name ->
+    Enum.map_join(names, fn name ->
       [body] = Regex.run(~r/^#{name}\(\) \{\n.*?^\}\n/ms, source)
       body
     end)
