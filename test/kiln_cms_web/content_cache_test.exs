@@ -320,6 +320,11 @@ defmodule KilnCMSWeb.ContentCacheTest do
       # authorize?: false — as above.
       Accounts.update_organization!(original, %{custom_domain: domain}, authorize?: false)
 
+      # The bust also reaches this node's ClusterBust as a message, which deletes
+      # the host keys again when it is handled. Let it land first, or it can
+      # remove the stale entry planted below before the request reads it.
+      _ = :sys.get_state(KilnCMS.Cache.ClusterBust)
+
       # The refill that raced the bust: the old org back under its hosts.
       Enum.each(keys, &Cachex.put(hosts, &1, original))
       stale = get(conn, ~p"/#{page.slug}")
