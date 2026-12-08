@@ -238,6 +238,15 @@ Ecto.Adapters.SQL.Sandbox.mode(KilnCMS.Repo, :manual)
 # `KilnCMS.Test.TypeCache`.
 KilnCMS.Test.TypeCache.warm!(KilnCMS.Repo)
 
+# `KilnCMS.Backups.DestinationCapRaceTest` commits its rows outside the
+# sandbox and deletes them on exit. A run killed while it runs leaves them
+# in this partition's database, where every backup test of the next run sees
+# them, through any sandbox, until that module runs again (#3514).
+Ecto.Adapters.SQL.Sandbox.unboxed_run(
+  KilnCMS.Repo,
+  &KilnCMS.Test.BackupDestinations.delete_committed_race_rows!/0
+)
+
 # The table behind the crawler-verification DNS stub (#2254), owned by a
 # process that lives as long as the run so every test and lookup task can
 # plant and read answers.
