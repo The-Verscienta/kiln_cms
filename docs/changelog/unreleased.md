@@ -142,6 +142,14 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="job-log-no-args"></a>
+
+- **Job logs and Sentry reports leave out job arguments (#3668).** Kiln attached Oban's default job logger, which writes every job's `args` into its `job:start`, `job:stop` and `job:exception` lines. Every outgoing mail job therefore put its recipient's name and address, and its subject, into the production log at `:info`, and into any log drain the log reaches. A failing mail job also sent its recipient and subject to Sentry in the event's `extra.args`.
+  - `KilnCMS.Jobs.Logger` replaces Oban's default logger. It logs the same events in the same JSON shape (`"source":"oban"`, the same field names) with `worker`, `queue`, `id`, `attempt`, `max_attempts`, `state`, `duration` and `queue_time`, and never `args`, `meta` or `tags`.
+  - A `job:exception` line adds `error_kind` and `error`, the exception banner with email addresses replaced by `<redacted>`, values quoted by match and clause errors withheld, and the whole cut to 1,000 characters. Exceptions are now logged at `warning` instead of `info`; everything else stays at `info`.
+  - `KilnCMS.SentryFilter` drops `to` and `subject` from a failing job's `extra.args`, alongside the mail body keys it already dropped.
+  - **If you parse these lines:** `args`, `meta` and `tags` are gone, `error_kind` is new, and exception lines move from `info` to `warning`. Lines already written keep the addresses; rotate or purge old logs if that matters to you.
+
 <a id="content-cache-fill-guard"></a>
 
 - **Content-cache fills that straddle a save are no longer stored (#3431).** `KilnCMS.Cache` holds published pages and payloads (60 minutes) and most per-site settings: the admin allowlist, session and two-step policies (60 s), branding, code injection, feeds, `security.txt`, language fallbacks, bot budgets and others (5 min). A miss read the database and then stored the answer unconditionally. When a save committed and cleared the key between that read and that store, the old value went back into the cache for its full lifetime.
