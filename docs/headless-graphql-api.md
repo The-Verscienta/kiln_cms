@@ -571,6 +571,21 @@ query {
 }
 ```
 
+### Redirects
+
+`redirects` lists the site's 301 redirects, and `redirect(id: ID!)` fetches
+one. They are world-readable, like `GET /api/json/redirects`. Each row has
+`path`, `locale`, `targetType`, `targetId`, `insertedAt` and `updatedAt`. A
+redirect stores the record it points at, not a URL: resolve where it lands
+today with `GET /api/resolve?path=` or the target's `path` field. The list is
+not paginated.
+
+```graphql
+query {
+  redirects { path locale targetType targetId updatedAt }
+}
+```
+
 ### Point in time — `contentAsOf`
 
 `contentAsOf(type: String!, asOf: DateTime!, limit: Int): [PointInTimeEntry!]`
@@ -771,6 +786,38 @@ direct-upload pair; see [api.md → Uploading media](api.md#uploading-media).
 The upload route needs its own body limit, its own rate-limit bucket, and to
 refuse an unauthorized caller *before* reading a large body; `/gql` can offer
 none of those per operation.
+
+### Redirects — `createRedirect` / `destroyRedirect`
+
+`createRedirect(input:)` adds a 301 from a retired `path` to a content record
+(`targetType`, its public type name, and `targetId`). It needs a `:read_write`
+key (or a JWT) on an **admin** account. Writing a path that already redirects
+repoints it: one path has one redirect per locale.
+
+The path is trimmed and loses trailing slashes. A path that doesn't start
+with `/`, is the site root, or has a query string or fragment is refused, as
+is a target that isn't a record of that type on this site, or a redirect at
+the target's own address. Each refusal comes back in `errors` with `fields`
+naming the input (`path`, `target_type`, `target_id`). A draft target is
+fine: the redirect starts resolving when the draft publishes.
+
+```graphql
+mutation {
+  createRedirect(input: {
+    path: "/2019/old-announcement", locale: "en",
+    targetType: "post", targetId: "8f1c…"
+  }) {
+    result { id path }
+    errors { message fields }
+  }
+}
+```
+
+`destroyRedirect(id:)` deletes one. It is a hard delete, so **no API key may
+run it**, whatever its scope. Use an admin's bearer token (JWT), or the
+**Redirects** page at `/editor/redirects`. An editor who may edit the target
+can delete its redirects in the content editor, but not here. `locale`
+defaults to `en` when left out or `null`.
 
 ### Writing tags — replace vs merge
 
@@ -1080,6 +1127,8 @@ served in development only. `__typename` always works.
 
 - **Hard delete.** `deletePost` is a reversible soft-delete; the permanent
   `:purge` is never a mutation and no API key may run it.
+- **Deleting a redirect with an API key.** `destroyRedirect` is a hard
+  delete, so it takes an admin's JWT, never a key.
 - **Taxonomy writes.** Categories and tags stay read-only over GraphQL —
   authored through the admin editor (or `/mcp`'s `create_tag`/`create_category`).
 - **The media library as a list.** `MediaItem` has a GraphQL *type* (so it

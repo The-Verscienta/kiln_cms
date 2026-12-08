@@ -404,6 +404,22 @@ type CreatePostResult {
   errors: [MutationError!]!
 }
 
+input CreateRedirectInput {
+  path: String!
+  locale: String
+  targetType: String!
+  targetId: ID!
+}
+
+"The result of the :create_redirect mutation"
+type CreateRedirectResult {
+  "The successful result of the mutation"
+  result: Redirect
+
+  "Any errors generated, if the mutation failed"
+  errors: [MutationError!]!
+}
+
 """
 A condition on one custom field. Give `name` and exactly one of `string`,
 `int`, `float`, `boolean`, `date` or `dateTime`, which must be the kind of
@@ -589,6 +605,15 @@ input DeletePostInput {
 type DeletePostResult {
   "The record that was successfully deleted"
   result: Post
+
+  "Any errors generated, if the mutation failed"
+  errors: [MutationError!]!
+}
+
+"The result of the :destroy_redirect mutation"
+type DestroyRedirectResult {
+  "The record that was successfully deleted"
+  result: Redirect
 
   "Any errors generated, if the mutation failed"
   errors: [MutationError!]!
@@ -3769,6 +3794,150 @@ type PublishPostResult {
   errors: [MutationError!]!
 }
 
+type Redirect {
+  id: ID!
+  path: String!
+  locale: String!
+  targetType: String!
+  targetId: ID!
+  insertedAt: DateTime!
+  updatedAt: DateTime!
+}
+
+input RedirectFilterId {
+  isNil: Boolean
+  eq: ID
+  notEq: ID
+  in: [ID!]
+  lessThan: ID
+  greaterThan: ID
+  lessThanOrEqual: ID
+  greaterThanOrEqual: ID
+  isDistinctFrom: ID
+  isNotDistinctFrom: ID
+}
+
+input RedirectFilterInput {
+  and: [RedirectFilterInput!]
+  or: [RedirectFilterInput!]
+  not: [RedirectFilterInput!]
+  id: RedirectFilterId
+  path: RedirectFilterPath
+  locale: RedirectFilterLocale
+  targetType: RedirectFilterTargetType
+  targetId: RedirectFilterTargetId
+  insertedAt: RedirectFilterInsertedAt
+  updatedAt: RedirectFilterUpdatedAt
+}
+
+input RedirectFilterInsertedAt {
+  isNil: Boolean
+  eq: DateTime
+  notEq: DateTime
+  in: [DateTime!]
+  lessThan: DateTime
+  greaterThan: DateTime
+  lessThanOrEqual: DateTime
+  greaterThanOrEqual: DateTime
+  isDistinctFrom: DateTime
+  isNotDistinctFrom: DateTime
+}
+
+input RedirectFilterLocale {
+  isNil: Boolean
+  eq: String
+  notEq: String
+  in: [String!]
+  lessThan: String
+  greaterThan: String
+  lessThanOrEqual: String
+  greaterThanOrEqual: String
+  contains: String
+  isDistinctFrom: String
+  isNotDistinctFrom: String
+  stringEndsWith: String
+  stringStartsWith: String
+  like: String
+  ilike: String
+}
+
+input RedirectFilterPath {
+  isNil: Boolean
+  eq: String
+  notEq: String
+  in: [String!]
+  lessThan: String
+  greaterThan: String
+  lessThanOrEqual: String
+  greaterThanOrEqual: String
+  contains: String
+  isDistinctFrom: String
+  isNotDistinctFrom: String
+  stringEndsWith: String
+  stringStartsWith: String
+  like: String
+  ilike: String
+}
+
+input RedirectFilterTargetId {
+  isNil: Boolean
+  eq: ID
+  notEq: ID
+  in: [ID!]
+  lessThan: ID
+  greaterThan: ID
+  lessThanOrEqual: ID
+  greaterThanOrEqual: ID
+  isDistinctFrom: ID
+  isNotDistinctFrom: ID
+}
+
+input RedirectFilterTargetType {
+  isNil: Boolean
+  eq: String
+  notEq: String
+  in: [String!]
+  lessThan: String
+  greaterThan: String
+  lessThanOrEqual: String
+  greaterThanOrEqual: String
+  contains: String
+  isDistinctFrom: String
+  isNotDistinctFrom: String
+  stringEndsWith: String
+  stringStartsWith: String
+  like: String
+  ilike: String
+}
+
+input RedirectFilterUpdatedAt {
+  isNil: Boolean
+  eq: DateTime
+  notEq: DateTime
+  in: [DateTime!]
+  lessThan: DateTime
+  greaterThan: DateTime
+  lessThanOrEqual: DateTime
+  greaterThanOrEqual: DateTime
+  isDistinctFrom: DateTime
+  isNotDistinctFrom: DateTime
+}
+
+enum RedirectSortField {
+  ID
+  PATH
+  LOCALE
+  TARGET_TYPE
+  TARGET_ID
+  INSERTED_AT
+  UPDATED_AT
+}
+
+input RedirectSortInput {
+  order: SortOrder
+  field: RedirectSortField!
+}
+
 """
 Where connected records go, as in Hygraph's `connect`: give exactly one of
 `start`, `end`, `before` or `after`. `before` / `after` name a record already
@@ -3995,6 +4164,10 @@ type RootMutationType {
   ): DeleteEntryResult!
 
   updateMediaItem(id: ID!, input: UpdateMediaItemInput): UpdateMediaItemResult!
+
+  createRedirect(input: CreateRedirectInput!): CreateRedirectResult!
+
+  destroyRedirect(id: ID!): DestroyRedirectResult!
 }
 
 type RootQueryType {
@@ -4499,6 +4672,19 @@ type RootQueryType {
 
     locale: String
   ): [Entry!]!
+
+  redirect(
+    "The id of the record"
+    id: ID!
+  ): Redirect
+
+  redirects(
+    "How to sort the records in the response"
+    sort: [RedirectSortInput]
+
+    "A filter to limit the results"
+    filter: RedirectFilterInput
+  ): [Redirect!]!
 
   categories(
     "How to sort the records in the response"

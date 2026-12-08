@@ -1185,8 +1185,9 @@ front end handle URLs without mirroring Kiln's scheme:
   `{"status":"moved","to":"/blog/new-slug",…}` should be answered with your
   own 301, and a 404 `{"status":"not_found"}` is a real 404. Mirrors delivery
   exactly: published-only, content beats stale redirects, no redirect chains.
-- **`GET /api/json/redirects`** — the redirect table (world-readable, written
-  automatically when a *published* record's slug changes). Static-site
+- **`GET /api/json/redirects`** — the redirect table (world-readable;
+  `GET /api/json/redirects/:id` fetches one). Rows are written automatically
+  when a *published* record's slug changes, and by admins. Static-site
   generators pull it — filterable, e.g.
   `?filter[updated_at][greater_than]=2026-07-01T00:00:00Z` for incremental
   builds — and emit platform-native maps (Netlify `_redirects`, Next.js
@@ -1194,6 +1195,42 @@ front end handle URLs without mirroring Kiln's scheme:
   resolve a row's *current* destination via `/api/resolve` or the target's
   `path` field. The `<type>.updated` webhook fires on published renames, so
   SSGs can rebuild redirect maps on push instead of polling.
+
+### Managing redirects
+
+An admin can add and remove redirects over the API, for example to carry a
+migrated site's old URLs:
+
+```bash
+curl -X POST https://example.com/api/json/redirects \
+  -H "Authorization: Bearer $KILN_API_KEY" \
+  -H "Content-Type: application/vnd.api+json" \
+  -d '{"data":{"type":"redirect","attributes":{
+        "path":"/2019/old-announcement","locale":"en",
+        "target_type":"post","target_id":"8f1c…"}}}'
+```
+
+- **Who.** `POST` needs a `:read_write` key (or a JWT) on an **admin**
+  account. A `:read` or `:draft_write` key, an editor's key and an anonymous
+  caller get a `403`.
+- **One redirect per path.** A `POST` to a path that already redirects (in
+  that locale) repoints it to the new target, and answers `201`.
+- **What is refused (`400`, the error's `source.pointer` naming the
+  attribute).** A `path` that doesn't start with `/`, is the site root, or has
+  a query string or fragment; a `target_type` that isn't a content type of this
+  site; a `target_id` that isn't a record of that type here; a `path` that is
+  already the target's own address. The path is trimmed and loses trailing
+  slashes before it is stored. A draft target is accepted: the redirect starts
+  resolving when it publishes.
+- **Deleting.** `DELETE /api/json/redirects/:id` is a hard delete, so **no
+  API key may run it**, whatever its scope (the same rule as every other hard
+  delete). Use an admin's bearer token (JWT), or the **Redirects** page at
+  `/editor/redirects`. An editor who may edit the target can still delete its
+  redirects in the content editor, but not over the API.
+- **`locale`** defaults to `en` when it is left out or sent as `null`.
+
+GraphQL has the same operations: `redirects`, `redirect`, `createRedirect`
+and `destroyRedirect` ([headless-graphql-api.md](headless-graphql-api.md#redirects)).
 
 ## Writing (#330)
 
