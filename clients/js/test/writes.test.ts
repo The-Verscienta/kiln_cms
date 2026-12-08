@@ -451,6 +451,15 @@ describe("graphql", () => {
     expect(error.status).toBe(400);
   });
 
+  it("a 400 whose errors list holds no plain object is a KilnValidationError", async () => {
+    const stub = stubFetch({ status: 400, body: { errors: [[]] } });
+    const error = (await caught(client(stub).graphql("{"))) as KilnValidationError;
+    expect(error).toBeInstanceOf(KilnValidationError);
+    expect(error).not.toBeInstanceOf(KilnGraphQLError);
+    expect(error.status).toBe(400);
+    expect(error.body).toEqual({ errors: [[]] });
+  });
+
   it("transport refusals keep their HTTP class (429 is still a rate limit)", async () => {
     const stub = stubFetch({ status: 429, headers: { "retry-after": "5" }, body: {} });
     const error = (await caught(client(stub).graphql("{ a }"))) as KilnRateLimitError;
@@ -481,6 +490,23 @@ describe("graphql", () => {
   it("an errors list of no error objects beside valid data reads the data", async () => {
     const stub = stubFetch({ body: { data: { a: 1 }, errors: [null] } });
     expect(await client(stub).graphql("{ a }")).toEqual({ a: 1 });
+  });
+
+  it("an array in the errors list is not an error object: beside valid data, the data reads", async () => {
+    const stub = stubFetch({ body: { data: { a: 1 }, errors: [[]] } });
+    expect(await client(stub).graphql("{ a }")).toEqual({ a: 1 });
+  });
+
+  it("a mixed errors list keeps only its plain objects", async () => {
+    const stub = stubFetch({
+      body: { errors: [[], { message: "boom", code: "forbidden" }] },
+    });
+    const error = (await caught(client(stub).graphql("{ a }"))) as KilnGraphQLError;
+    expect(error).toBeInstanceOf(KilnGraphQLError);
+    expect(error.code).toBe("forbidden");
+    expect(error.message).toContain("boom");
+    expect(error.graphqlErrors).toHaveLength(1);
+    expect(error.graphqlErrors[0]).toEqual({ message: "boom", code: "forbidden" });
   });
 
   it("mutation payload errors are data, not a throw", async () => {
