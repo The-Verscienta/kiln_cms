@@ -75,7 +75,7 @@ tagged `client-js-vX.Y.Z` in the
   treat it as a broken answer, not an empty one.
 
 - **A 2xx `graphql()` answer that is not a GraphQL response throws
-  `KilnUnexpectedBodyError` (kiln_cms#3176).** `graphql()` resolved `{}` for
+  `KilnUnexpectedBodyError` (kiln_cms#3176, kiln_cms#3607).** `graphql()` resolved `{}` for
   any 2xx JSON body without a top-level `errors` array, so `{}`, `null`,
   `[]`, `{"data": 1}` or `{"errors": []}` passed for an empty answer, and a
   query whose fields were all missing looked like one whose results were
@@ -89,8 +89,12 @@ tagged `client-js-vX.Y.Z` in the
   Unchanged: `{"data": null}` with no errors still resolves `{}`, and a
   top-level `errors` array with at least one object still throws
   `KilnGraphQLError`, whatever `data` holds. Entries in `errors` that are
-  not objects are ignored, so `{"data": {…}, "errors": [null]}` resolves the
-  data and `{"errors": [null]}` alone is the wrong shape.
+  not plain objects (`null`, arrays, strings) are ignored, as the Elixir
+  client ignores them, so `{"data": {…}, "errors": [null]}` resolves the
+  data and `{"errors": [null]}` or `{"errors": [[]]}` alone is the wrong
+  shape. A 400 whose `errors` list holds no plain object, such as
+  `{"errors": [[]]}`, is now a `KilnValidationError` (it was a
+  `KilnGraphQLError` in 0.5.0).
 
   To migrate: code that read `{}` from `graphql()` as "nothing found" on one
   of these bodies now gets the error; catch `KilnUnexpectedBodyError` and
