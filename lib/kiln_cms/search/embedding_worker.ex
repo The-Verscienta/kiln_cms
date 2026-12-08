@@ -21,11 +21,22 @@ defmodule KilnCMS.Search.EmbeddingWorker do
     queue: :search,
     max_attempts: 3,
     unique: [
-      period: 60,
+      # `:infinity`, not a window (#3360): Oban measures the period from the
+      # waiting job's `inserted_at`, and a snooze does not reset it, so a job
+      # waiting behind a long run stopped absorbing enqueues after 60 s.
+      # `states` limits the check to jobs that have not started.
+      period: :infinity,
       # `:org_id` in the dedup key so the same record in two orgs embeds
       # separately (epic #336).
       keys: [:org_id, :resource, :id],
-      states: [:scheduled, :available, :executing, :retryable, :suspended]
+      # Only jobs that have not read the record yet (#3360). A duplicate of one
+      # of these loses nothing: it reads `search_text` when it runs. An
+      # `:executing` job has already read it, so an autosave that lands while
+      # it embeds must queue its own job, or the vector keeps the older text.
+      # The queued job waits for the running one (`KilnCMS.Jobs.OneAtATime`),
+      # so a burst of saves collapses into one running and one waiting job, and
+      # the newer read writes last.
+      states: [:scheduled, :available, :retryable, :suspended]
     ]
 
   alias KilnCMS.Search
@@ -34,7 +45,11 @@ defmodule KilnCMS.Search.EmbeddingWorker do
   require Logger
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"org_id" => org_id, "resource" => resource, "id" => id}}) do
+  def perform(%Oban.Job{} = job) do
+    with :ok <- KilnCMS.Jobs.OneAtATime.wait_turn(__MODULE__, job), do: run(job)
+  end
+
+  defp run(%Oban.Job{args: %{"org_id" => org_id, "resource" => resource, "id" => id}}) do
     if Search.semantic?() do
       resource |> String.to_existing_atom() |> embed(org_id, id)
     else
@@ -44,8 +59,8 @@ defmodule KilnCMS.Search.EmbeddingWorker do
 
   # Back-compat (epic #336): default the sole org for a job enqueued before
   # multi-tenancy (no `"org_id"`) instead of crashing across the deploy boundary.
-  def perform(%Oban.Job{args: %{"resource" => _, "id" => _} = args} = job) do
-    perform(%{job | args: Map.put(args, "org_id", KilnCMS.Accounts.default_org_id())})
+  defp run(%Oban.Job{args: %{"resource" => _, "id" => _} = args} = job) do
+    run(%{job | args: Map.put(args, "org_id", KilnCMS.Accounts.default_org_id())})
   end
 
   defp embed(resource, org_id, id) do

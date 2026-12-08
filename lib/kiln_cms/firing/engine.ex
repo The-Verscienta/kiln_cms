@@ -371,8 +371,11 @@ defmodule KilnCMS.Firing.Engine do
     # lock for the uniqueness check. So the cost of a popular stale document under
     # a cold cache is one write per cache miss until the re-fire lands, not one
     # write total. Bounded, and only until the document stops being stale.
+    #
+    # A read miss, so a fire already running absorbs it too (#3360): it fires
+    # the current row at the current format, which is all this needs.
     %{org_id: org_id, type: to_string(type), id: id}
-    |> KilnCMS.Firing.FireWorker.new()
+    |> KilnCMS.Firing.FireWorker.new(unique: KilnCMS.Firing.FireWorker.read_miss_unique())
     |> Oban.insert()
     |> case do
       {:ok, _job} -> :ok

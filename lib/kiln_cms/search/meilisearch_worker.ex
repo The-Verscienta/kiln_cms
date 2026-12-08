@@ -31,7 +31,11 @@ defmodule KilnCMS.Search.MeilisearchWorker do
     # re-enter a key that a `SECRET_KEY_BASE` rotation made unreadable.
     max_attempts: 9,
     unique: [
-      period: 60,
+      # `:infinity`, not a window (#3360): Oban measures the period from the
+      # waiting job's `inserted_at`, and a snooze does not reset it, so a job
+      # waiting behind a long run stopped absorbing enqueues after 60 s.
+      # `states` limits the check to jobs that have not started.
+      period: :infinity,
       # `:org_id` in the dedup key so per-org index ops don't collapse (epic #336).
       keys: [:org_id, :op, :type, :id],
       # Note what this key can and cannot protect. Since #1006 an upsert decides
@@ -41,7 +45,17 @@ defmodule KilnCMS.Search.MeilisearchWorker do
       # no longer public rather than relying on an upsert to degrade into one:
       # a different op is a different key, so a removal is never deduped against
       # an upsert that is already executing with a stale, public record.
-      states: [:scheduled, :available, :executing, :retryable, :suspended]
+      #
+      # Only jobs that have not read the document yet (#3360). A duplicate of
+      # one of these loses nothing: an upsert loads the record when it runs,
+      # and a delete acts on its args alone. An `:executing` upsert has already
+      # loaded it, so an edit that lands while it talks to Meilisearch must
+      # queue its own job, or the index keeps the older body. The queued job
+      # waits for the running one (`KilnCMS.Jobs.OneAtATime`), so jobs with
+      # the same key never overlap and the newer read writes last. An upsert
+      # and a delete of one document are different keys and are not ordered
+      # against each other, as before.
+      states: [:scheduled, :available, :retryable, :suspended]
     ]
 
   import Ecto.Query, only: [from: 2]
@@ -104,7 +118,15 @@ defmodule KilnCMS.Search.MeilisearchWorker do
   end
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"op" => "reindex", "org_id" => org_id}}) do
+  # A reindex does not wait: `enqueue_reindex/1` already lets one queue
+  # behind a running reindex, and it never waited for one before #3360.
+  def perform(%Oban.Job{args: %{"op" => "reindex"}} = job), do: run(job)
+
+  def perform(%Oban.Job{} = job) do
+    with :ok <- KilnCMS.Jobs.OneAtATime.wait_turn(__MODULE__, job), do: run(job)
+  end
+
+  defp run(%Oban.Job{args: %{"op" => "reindex", "org_id" => org_id}}) do
     case Meilisearch.reindex_org(org_id) do
       {:ok, _count} ->
         release_held(org_id)
@@ -120,13 +142,13 @@ defmodule KilnCMS.Search.MeilisearchWorker do
 
   # A delete from before #1558 carries no `"org_id"`; `resolve(nil)` is the
   # operator's instance, the only one there was.
-  def perform(%Oban.Job{args: %{"op" => "delete", "type" => type, "id" => id} = args}) do
+  defp run(%Oban.Job{args: %{"op" => "delete", "type" => type, "id" => id} = args}) do
     with_target(args["org_id"], &Meilisearch.delete_document(&1, type, id))
   end
 
-  def perform(%Oban.Job{
-        args: %{"op" => "upsert", "org_id" => org_id, "type" => type, "id" => id}
-      }) do
+  defp run(%Oban.Job{
+         args: %{"op" => "upsert", "org_id" => org_id, "type" => type, "id" => id}
+       }) do
     # Resolved before the document is read: a held job reads no content.
     with_target(org_id, fn target ->
       case load(org_id, type, id) do
@@ -140,8 +162,8 @@ defmodule KilnCMS.Search.MeilisearchWorker do
   # Back-compat (epic #336): an upsert job enqueued before multi-tenancy has no
   # `"org_id"` — default it to the sole org and re-dispatch rather than crash
   # across the deploy boundary. (The `delete` clause above needs no org_id.)
-  def perform(%Oban.Job{args: %{"op" => "upsert", "type" => _, "id" => _} = args} = job) do
-    perform(%{job | args: Map.put(args, "org_id", KilnCMS.Accounts.default_org_id())})
+  defp run(%Oban.Job{args: %{"op" => "upsert", "type" => _, "id" => _} = args} = job) do
+    run(%{job | args: Map.put(args, "org_id", KilnCMS.Accounts.default_org_id())})
   end
 
   # Only content that is public to an anonymous visitor belongs in the index —
