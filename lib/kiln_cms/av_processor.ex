@@ -116,11 +116,11 @@ defmodule KilnCMS.AVProcessor do
   # having the job reaped around a child that keeps running.
   @wall_clock_ms :timer.minutes(2)
 
-  # How long `run_poster/4` waits after a timeout before removing its temp
-  # file. `ExternalCommand`'s group kill is asynchronous and lands well under a
-  # millisecond (Linux) to a few milliseconds (macOS) after `:timeout` comes
-  # back; this is a wide margin over both, and nothing next to the deadline
-  # that preceded it.
+  # How long `run_poster/4` and `run_strip/4` wait after a timeout before
+  # removing their temp file. `ExternalCommand`'s group kill is asynchronous
+  # and lands well under a millisecond (Linux) to a few milliseconds (macOS)
+  # after `:timeout` comes back; this is a wide margin over both, and nothing
+  # next to the deadline that preceded it.
   @kill_grace_ms 250
 
   # Free temp space `strip_metadata/2` wants before it starts: the input's size
@@ -561,7 +561,7 @@ defmodule KilnCMS.AVProcessor do
         {:error, :insufficient_space}
 
       true ->
-        run_strip(ffmpeg(), path, ext)
+        run_strip(ffmpeg(), path, ext, @wall_clock_ms)
     end
   end
 
@@ -620,10 +620,20 @@ defmodule KilnCMS.AVProcessor do
     end
   end
 
-  # `out` is this function's own generated temp path: a UUID under tmp_dir with
-  # an extension already checked against `@strippable_exts`, never caller input.
-  # sobelow_skip ["Traversal.FileModule"]
-  defp run_strip(exe, path, ext) do
+  # `strip_metadata/2`'s remux with the program and the deadline passed in.
+  # Public only so a test can run it against a stand-in `ffmpeg` that fails or
+  # hangs after writing its output, outcomes a real ffmpeg cannot be made to
+  # produce on demand (#3661).
+  #
+  # The temp file is this function's until it returns `{:ok, out}`. On every
+  # other outcome (an empty file, a non-zero exit, a timeout, a raise) it is
+  # removed here: ffmpeg can have written some or all of it before failing, and
+  # no caller ever learns its name. `out` is a UUID under tmp_dir with an
+  # extension already checked against `@strippable_exts`, never caller input.
+  @doc false
+  @spec run_strip(Path.t(), Path.t(), String.t(), pos_integer()) ::
+          {:ok, Path.t()} | {:error, term()}
+  def run_strip(exe, path, ext, timeout_ms) do
     out = Path.join(System.tmp_dir!(), "kiln-avstrip-#{Ecto.UUID.generate()}#{ext}")
 
     args =
@@ -641,14 +651,33 @@ defmodule KilnCMS.AVProcessor do
           out
         ]
 
-    case cmd(exe, args) do
-      {:ok, _output} ->
-        strip_result(out)
+    result =
+      try do
+        case cmd(exe, args, timeout_ms) do
+          {:ok, _output} -> strip_result(out)
+          {:error, reason} -> {:error, reason}
+        end
+      catch
+        kind, reason ->
+          discard(out)
+          :erlang.raise(kind, reason, __STACKTRACE__)
+      end
 
-      {:error, reason} ->
-        # After a timeout ffmpeg may still be dying; see `cmd/3`.
-        File.rm(out)
-        {:error, reason}
+    case result do
+      {:ok, ^out} ->
+        result
+
+      {:error, :timeout} ->
+        # The deadline kill lands a moment after `:timeout` comes back (see
+        # `cmd/3`), and ffmpeg may still create or write `out` in that window.
+        # Wait it out so the removal comes after the kill, not before it.
+        Process.sleep(@kill_grace_ms)
+        discard(out)
+        result
+
+      {:error, _reason} ->
+        discard(out)
+        result
     end
   end
 
@@ -657,15 +686,12 @@ defmodule KilnCMS.AVProcessor do
   defp faststart_args(ext) when ext in [".mp4", ".m4a"], do: ["-movflags", "+faststart"]
   defp faststart_args(_ext), do: []
 
-  # sobelow_skip ["Traversal.FileModule"]
+  # Success is "there is a non-empty file on disk", not "the exit status was
+  # zero". `run_strip/4` removes the empty file.
   defp strip_result(out) do
     case File.stat(out) do
-      {:ok, %{size: size}} when size > 0 ->
-        {:ok, out}
-
-      _ ->
-        File.rm(out)
-        {:error, :strip_failed}
+      {:ok, %{size: size}} when size > 0 -> {:ok, out}
+      _ -> {:error, :strip_failed}
     end
   end
 

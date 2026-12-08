@@ -312,10 +312,10 @@ defmodule KilnCMS.AVProcessorTest do
       {exe, record}
     end
 
-    defp written(record) do
+    defp written(record, name \\ ~r/\Akiln-poster-.+\.jpg\z/) do
       assert File.exists?(record), "the stand-in ffmpeg never ran"
       out = File.read!(record)
-      assert Path.basename(out) =~ ~r/\Akiln-poster-.+\.jpg\z/
+      assert Path.basename(out) =~ name
       out
     end
 
@@ -350,6 +350,47 @@ defmodule KilnCMS.AVProcessorTest do
 
       assert out == written(record)
       assert File.read!(out) == "frame"
+    end
+  end
+
+  # #3661, the strip's twin of #3319: a timed-out remux removed its
+  # `kiln-avstrip-*` copy before the deadline kill landed, so ffmpeg could
+  # still write it afterwards, and a raise skipped the removal. Same stand-in
+  # ffmpeg as the poster tests above.
+  describe "run_strip/4 temp-file cleanup (#3661)" do
+    @strip_name ~r/\Akiln-avstrip-.+\.mkv\z/
+
+    test "a non-zero exit removes the partial file", %{tmp_dir: dir} do
+      {exe, record} = fake_ffmpeg(dir, %{write: ~S(printf 'partial' > "$out"), then: "exit 1"})
+
+      assert {:error, _reason} = AVProcessor.run_strip(exe, "/dev/null", ".mkv", 10_000)
+      refute File.exists?(written(record, @strip_name))
+    end
+
+    test "a timeout removes the file once the kill has landed", %{tmp_dir: dir} do
+      # `exec` so the hang is the program itself, as a stuck ffmpeg would be.
+      {exe, record} =
+        fake_ffmpeg(dir, %{write: ~S(printf 'partial' > "$out"), then: "exec sleep 30"})
+
+      assert {:error, :timeout} = AVProcessor.run_strip(exe, "/dev/null", ".mkv", 300)
+      refute File.exists?(written(record, @strip_name))
+    end
+
+    test "an empty file is a failed strip, and is removed", %{tmp_dir: dir} do
+      {exe, record} = fake_ffmpeg(dir, %{write: ~S(: > "$out"), then: "exit 0"})
+
+      assert {:error, :strip_failed} = AVProcessor.run_strip(exe, "/dev/null", ".mkv", 10_000)
+      refute File.exists?(written(record, @strip_name))
+    end
+
+    test "a success keeps the file for the caller", %{tmp_dir: dir} do
+      {exe, record} = fake_ffmpeg(dir, %{write: ~S(printf 'remuxed' > "$out"), then: "exit 0"})
+
+      assert {:ok, out} = AVProcessor.run_strip(exe, "/dev/null", ".mkv", 10_000)
+      on_exit(fn -> File.rm(out) end)
+
+      assert out == written(record, @strip_name)
+      assert File.read!(out) == "remuxed"
     end
   end
 

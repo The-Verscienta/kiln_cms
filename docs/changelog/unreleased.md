@@ -145,6 +145,12 @@ carries the reasoning.
   - The object id (`/ap/object/<document id>`) and the `Create` and `Delete` ids are unchanged.
   - Updates queued before the upgrade keep their old id. Nothing serves `/ap/activity/…` URLs, so no route changes.
 
+<a id="strip-temp-cleanup"></a>
+
+- **A failed metadata strip removes its temp file (#3661).** Before storing an uploaded audio or video file, `KilnCMS.AVProcessor.strip_metadata/2` has ffmpeg remux it into a temporary `kiln-avstrip-<uuid>` copy without its metadata. The copy was already removed when ffmpeg exited with an error or wrote nothing, but a raise left it behind, and after a timeout the removal could run before the deadline kill landed, so ffmpeg's last write recreated the file.
+  - The file is now removed on every outcome but a stripped copy, which the media pipeline stores and removes as before.
+  - After a timeout the removal waits 250 ms, the same as poster frames since #3319.
+
 <a id="jobs-one-at-a-time"></a>
 
 - **A change made while its job runs is queued, not dropped (#3360).** Eight background workers counted a job that was already running as a duplicate of a new one: the fire worker, Meilisearch indexing, the three embedding workers, shared-field sync, the locale-chain re-fire and oEmbed resolution. Each reads the current record when it runs, so a change saved during a run was dropped, and the result stayed stale until the next change. A second publish during a fire, for example, left the old artifact in place.
