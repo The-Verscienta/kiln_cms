@@ -11,7 +11,11 @@ defmodule KilnCMS.Firing.SyncCursor do
 
   A token carries `%{"o" => org id, "t" => type name or nil, "s" => surface,
   "p" => position}`, the position encoded as `["i", started_at, after]` or
-  `["d", since, until, after]` (microseconds since the epoch). Signed with the
+  `["d", since, until, after]` (microseconds since the epoch), and — only when
+  a page left documents pending — `"q" => [[storage resource name, id], …]`,
+  the documents still owed to the client (`KilnCMS.Firing.Sync`, "A document
+  whose artifact is not ready"). A token without `"q"` owes nothing, so every
+  cursor signed before `"q"` existed still verifies. Signed with the
   endpoint's secret, so rotating `SECRET_KEY_BASE` invalidates every cursor.
   """
 
@@ -24,19 +28,36 @@ defmodule KilnCMS.Firing.SyncCursor do
   @type t :: %{
           type: String.t() | nil,
           surface: atom(),
-          position: KilnCMS.Firing.Sync.position()
+          position: KilnCMS.Firing.Sync.position(),
+          pending: [{String.t(), Ash.UUID.t()}]
         }
 
-  @doc "Sign `position` for `org_id`, scoped to `type` (or every type) and `surface`."
-  @spec sign(Ash.UUID.t(), String.t() | nil, atom() | String.t(), KilnCMS.Firing.Sync.position()) ::
-          String.t()
-  def sign(org_id, type, surface, position) do
-    Phoenix.Token.sign(@endpoint, @salt, %{
+  @doc """
+  Sign `position` for `org_id`, scoped to `type` (or every type) and
+  `surface`, carrying the `pending` documents (`{storage resource name, id}`)
+  the next page must serve first.
+  """
+  @spec sign(
+          Ash.UUID.t(),
+          String.t() | nil,
+          atom() | String.t(),
+          KilnCMS.Firing.Sync.position(),
+          [{String.t(), Ash.UUID.t()}]
+        ) :: String.t()
+  def sign(org_id, type, surface, position, pending \\ []) do
+    token = %{
       "o" => org_id,
       "t" => type,
       "s" => to_string(surface),
       "p" => encode_position(position)
-    })
+    }
+
+    token =
+      if pending == [],
+        do: token,
+        else: Map.put(token, "q", Enum.map(pending, fn {name, id} -> [name, id] end))
+
+    Phoenix.Token.sign(@endpoint, @salt, token)
   end
 
   @doc """
@@ -46,11 +67,12 @@ defmodule KilnCMS.Firing.SyncCursor do
   """
   @spec verify(String.t(), Ash.UUID.t()) :: {:ok, t()} | :error
   def verify(token, org_id) when is_binary(token) do
-    with {:ok, %{"o" => ^org_id, "t" => type, "s" => surface, "p" => position}} <-
+    with {:ok, %{"o" => ^org_id, "t" => type, "s" => surface, "p" => position} = claims} <-
            Phoenix.Token.verify(@endpoint, @salt, token, max_age: :infinity),
          {:ok, surface} <- Map.fetch(@surfaces, surface),
-         {:ok, position} <- decode_position(position) do
-      {:ok, %{type: type, surface: surface, position: position}}
+         {:ok, position} <- decode_position(position),
+         {:ok, pending} <- decode_pending(Map.get(claims, "q", [])) do
+      {:ok, %{type: type, surface: surface, position: position, pending: pending}}
     else
       _invalid -> :error
     end
@@ -78,6 +100,22 @@ defmodule KilnCMS.Firing.SyncCursor do
   end
 
   defp decode_position(_other), do: :error
+
+  defp decode_pending(keys) when is_list(keys) do
+    Enum.reduce_while(keys, {:ok, []}, fn
+      [name, id], {:ok, acc} when is_binary(name) and is_binary(id) ->
+        {:cont, {:ok, [{name, id} | acc]}}
+
+      _other, _acc ->
+        {:halt, :error}
+    end)
+    |> case do
+      {:ok, acc} -> {:ok, Enum.reverse(acc)}
+      :error -> :error
+    end
+  end
+
+  defp decode_pending(_other), do: :error
 
   defp decode_after(nil), do: {:ok, nil}
   defp decode_after([name, id]) when is_binary(name) and is_binary(id), do: {:ok, {name, id}}
