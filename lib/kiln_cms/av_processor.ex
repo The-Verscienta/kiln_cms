@@ -568,7 +568,7 @@ defmodule KilnCMS.AVProcessor do
   @doc """
   The wall-clock deadline, in milliseconds, of any one ffmpeg/ffprobe run,
   `strip_metadata/2`'s remux included. A job that wraps a run budgets for it
-  from here (`KilnCMS.Media.AVStripWorker.timeout/1`).
+  from here (the job timeout of `KilnCMS.Media.AVStripWorker`).
   """
   @spec wall_clock_ms() :: pos_integer()
   def wall_clock_ms, do: @wall_clock_ms

@@ -46,7 +46,12 @@ defmodule KilnCMS.Federation.Activity do
   @spec object_id(String.t(), String.t()) :: String.t()
   def object_id(origin, document_id), do: "#{origin}/ap/object/#{document_id}"
 
-  @doc "The AS2 id for one activity about a document — distinct from the object's."
+  @doc """
+  The AS2 id of a document's `Create` or `Delete` — distinct from the object's.
+
+  One per document and verb. An `Update` does not use it: a document is edited
+  many times, and each edit is its own activity (`update/2`).
+  """
   @spec activity_id(String.t(), String.t(), String.t()) :: String.t()
   def activity_id(origin, document_id, verb),
     do: "#{origin}/ap/activity/#{String.downcase(verb)}/#{document_id}"
@@ -83,10 +88,22 @@ defmodule KilnCMS.Federation.Activity do
   def create(document, identity),
     do: wrap("Create", object(document, identity), document, identity)
 
-  @doc "An `Update` announcing an edit to an already-federated document."
+  @doc """
+  An `Update` announcing an edit to an already-federated document.
+
+  Its id carries the edit's time (`updated_at`, to the microsecond) after the
+  document id (#3401). A receiver that deduplicates on activity id would
+  otherwise drop every edit after the first, because each one arrived under
+  the id it had already seen. Built from the record rather than minted fresh,
+  so a retry of the same edit (a re-run `AnnounceWorker`, a re-sent delivery)
+  keeps its id, and only a real edit gets a new one. A document with no
+  `updated_at` gets a random suffix: a duplicate is cheaper than a dropped edit.
+  """
   @spec update(map(), map()) :: map()
-  def update(document, identity),
-    do: wrap("Update", object(document, identity), document, identity)
+  def update(document, identity) do
+    id = update_activity_id(identity.origin, document.id, document[:updated_at])
+    wrap("Update", id, object(document, identity), document, identity)
+  end
 
   @doc """
   A `Delete` withdrawing an unpublished document.
@@ -192,10 +209,13 @@ defmodule KilnCMS.Federation.Activity do
 
   # ── internals ───────────────────────────────────────────────────────────────
 
-  defp wrap(verb, object, document, identity) do
+  defp wrap(verb, object, document, identity),
+    do: wrap(verb, activity_id(identity.origin, document.id, verb), object, document, identity)
+
+  defp wrap(verb, id, object, document, identity) do
     %{
       "@context" => "https://www.w3.org/ns/activitystreams",
-      "id" => activity_id(identity.origin, document.id, verb),
+      "id" => id,
       "type" => verb,
       "actor" => identity.actor_id,
       "to" => [@public],
@@ -203,6 +223,16 @@ defmodule KilnCMS.Federation.Activity do
       "object" => object
     }
     |> put_present("published", iso8601(document[:published_at]))
+  end
+
+  defp update_activity_id(origin, document_id, updated_at) do
+    suffix =
+      case updated_at do
+        %DateTime{} -> DateTime.to_unix(updated_at, :microsecond)
+        _no_edit_time -> Ash.UUID.generate()
+      end
+
+    "#{origin}/ap/activity/update/#{document_id}/#{suffix}"
   end
 
   # Deliberately small: a title link plus the summary. A federated post is a

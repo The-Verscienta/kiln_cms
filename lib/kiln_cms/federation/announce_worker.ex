@@ -23,8 +23,10 @@ defmodule KilnCMS.Federation.AnnounceWorker do
   `{:error, reason}` when it rolls back, which is this job's result — so a
   retry re-sends to nobody an earlier attempt already queued. The one gap is a
   crash after that commit and before Oban records the job done: the retry then
-  queues each inbox a second copy of an activity whose id the receiver has
-  already seen.
+  queues each inbox a second copy of the same activity. That copy keeps its
+  id on purpose, so a receiver that deduplicates on it drops the copy. An
+  `Update`'s id carries the edit's `updated_at` (#3401), so a retry of one
+  edit repeats it and the next edit does not.
   """
   use Oban.Worker,
     queue: :federation,

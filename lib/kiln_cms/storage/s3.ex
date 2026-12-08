@@ -483,7 +483,7 @@ defmodule KilnCMS.Storage.S3 do
   The minimum throughput, in bytes per second, a multipart part is held to
   (`:part_min_bytes_per_second`, `S3_UPLOAD_MIN_BYTES_PER_SECOND`), or its
   default of 32 KiB/s when unset. Read from config whichever adapter is
-  active: `KilnCMS.Media.AVStripWorker.timeout/1` sizes its job by it for
+  active: `KilnCMS.Media.AVStripWorker` sizes its job timeout by it for
   any store.
   """
   @spec part_min_bytes_per_second() :: pos_integer()
