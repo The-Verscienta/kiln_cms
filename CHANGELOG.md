@@ -170,7 +170,7 @@ else.
   ([#3599](https://github.com/The-Verscienta/kiln_cms/pull/3599) · [long form](docs/changelog/unreleased.md#backup-download-note-follows-org-count))
 - **The re-fire wave no longer grows without bound in a densely cross-referenced site: it stops at a document whose re-fired artifacts came out unchanged, pending `FireWorker` and `RefireWorker` jobs deduplicate however far behind the queue is, a wave goes at most four hops out, and re-fires run below editors' saves (`priority: 5`).**
   A batch edit in a catalogue of documents that reference each other grew the `:firing` queue to hundreds of thousands of jobs, held editors' saves for hours, and stalled `/api/sync` behind them. No migration, no API change; to clear a backlog already queued, see the long form.
-  ([long form](docs/changelog/unreleased.md#refire-wave-bounded))
+  ([#3632](https://github.com/The-Verscienta/kiln_cms/pull/3632) · [long form](docs/changelog/unreleased.md#refire-wave-bounded))
 
 ### Security
 
