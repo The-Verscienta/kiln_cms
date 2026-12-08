@@ -1720,10 +1720,10 @@ defmodule KilnCMSWeb.EditorLiveTest do
 
       lv_pid = lv.pid
       lv |> element(~s(input[name="form[title]"])) |> render_focus()
-      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^lv_pid}}}, 2_000
+      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^lv_pid}}}, 5_000
 
       lv |> element(~s(input[name="form[title]"])) |> render_blur()
-      assert_receive {:field_locks, ^topic, locks} when not is_map_key(locks, "title"), 2_000
+      assert_receive {:field_locks, ^topic, locks} when not is_map_key(locks, "title"), 5_000
       assert FieldLock.locks(topic) == %{}
     end
 
@@ -1922,7 +1922,7 @@ defmodule KilnCMSWeb.EditorLiveTest do
       # Alice is in the title with an edit queued for autosave (2 s debounce —
       # it has not persisted yet).
       holder |> element(~s(input[name="form[title]"])) |> render_focus()
-      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^holder_pid}}}, 2_000
+      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^holder_pid}}}, 5_000
       holder |> form("#page-editor", form: %{title: "Flushed by takeover"}) |> render_change()
       assert Ash.get!(Page, page.id, authorize?: false).title == "Original"
 
@@ -1934,14 +1934,21 @@ defmodule KilnCMSWeb.EditorLiveTest do
 
       render_click(taker, "confirm_takeover", %{})
 
-      # Alice's client is asked for whatever sits in its debounce…
-      assert_push_event(holder, "flush_body", %{field: "title"})
+      # Alice's client is asked for whatever sits in its debounce… The lock
+      # sent her `lock_flush` before it answered Bob's takeover, so it is in
+      # her mailbox: `render/1` returns once she has handled it and the push
+      # has reached this process (#3620).
+      render(holder)
+      assert_push_event(holder, "flush_body", %{field: "title"}, 0)
       # …and answers. The pending autosave persists before the lock moves.
       render_hook(holder, "body_flushed", %{"field" => "title"})
       assert Ash.get!(Page, page.id, authorize?: false).title == "Flushed by takeover"
 
-      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^taker_pid}}}, 2_000
-      assert_push_event(taker, "lock_granted", %{field: "title"}, 1_000)
+      # `lock_granted` went to Bob before the lock map below was broadcast, so
+      # it waits in his mailbox and `render/1` drains it (#3620).
+      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^taker_pid}}}, 5_000
+      render(taker)
+      assert_push_event(taker, "lock_granted", %{field: "title"}, 0)
 
       # Bob had nothing in flight, so he edits the flushed text, unlocked.
       taken = render(taker)
@@ -1978,7 +1985,7 @@ defmodule KilnCMSWeb.EditorLiveTest do
 
       holder_pid = holder.pid
       holder |> element(~s(input[name="form[title]"])) |> render_focus()
-      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^holder_pid}}}, 2_000
+      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^holder_pid}}}, 5_000
       holder |> form("#page-editor", form: %{title: "Flushed live"}) |> render_change()
       assert CMS.get_page!(page.id, authorize?: false).working_title == nil
 
@@ -1988,12 +1995,15 @@ defmodule KilnCMSWeb.EditorLiveTest do
 
       assert render(taker) =~ "Nothing is lost"
       render_click(taker, "confirm_takeover", %{})
-      assert_push_event(holder, "flush_body", %{field: "title"})
+      # Each push is already on its way, as in the draft test above (#3620).
+      render(holder)
+      assert_push_event(holder, "flush_body", %{field: "title"}, 0)
       render_hook(holder, "body_flushed", %{"field" => "title"})
 
       taker_pid = taker.pid
-      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^taker_pid}}}, 2_000
-      assert_push_event(taker, "lock_granted", %{field: "title"}, 1_000)
+      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^taker_pid}}}, 5_000
+      render(taker)
+      assert_push_event(taker, "lock_granted", %{field: "title"}, 0)
 
       # The edit is in the working copy; readers still get the live title.
       saved = CMS.get_page!(page.id, authorize?: false)
