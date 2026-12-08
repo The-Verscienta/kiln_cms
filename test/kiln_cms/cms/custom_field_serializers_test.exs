@@ -120,6 +120,7 @@ defmodule KilnCMS.CMS.CustomFieldSerializersTest do
       lib/kiln_cms/slug/pattern.ex
       lib/kiln_cms_web/graphql/reference_writes.ex
       lib/kiln_cms_web/live/content_editor/new_draft.ex
+      lib/kiln_cms_web/live/content_editor/string_params.ex
     ),
     copy: ~w(
       lib/kiln_cms/cms/content_copy.ex
