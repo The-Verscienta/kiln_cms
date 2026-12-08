@@ -126,6 +126,17 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="links-backfill-reconcile-nested"></a>
+
+- **The reference-link backfill can restore nested edges (#3357).** Since v1.12.1 a save writes an edge for each reference inside a group row or flexible item, keyed by its dotted path (#2282). The SQL backfill keeps those edges but never inserts them, so an install that lost them to the 1.12.1 backfill got each one back only on that record's next changing save. `mix kiln.links.backfill --reconcile` (on a release, `bin/kiln_cms rpc 'KilnCMS.Release.reconcile_nested_reference_links()'`) runs the usual backfill, then walks every content table by id, trashed records included, and inserts the nested edges `ContentLinks.desired/2` implies and the record lacks. It prints `Nested reference links: N records visited, M written, K skipped (purged mid-run), 0 removed.`
+  - **Insert-only.** It never deletes, realigns or replaces an edge, nested or top-level, and never writes the record: no version, `updated_at`, webhook or re-fire. A second run writes nothing.
+  - **Safe beside saves.** Each record is read under a `FOR NO KEY UPDATE` row lock, in its own short transaction, so a save and the pass take turns on it; an edge another writer committed first is left as it is (`ContentLinks.insert_edge/3`, an on-conflict-skip upsert).
+  - The default `mix kiln.links.backfill` and `KilnCMS.Release.backfill_reference_links/0` are unchanged. The task now rejects unknown switches. See [Reference link backfill](../extending-content.md).
+
+<a id="search-empty-section-not-partial"></a>
+
+- **An empty search section isn't reported as missing its rerank (#3630).** When reranking is on, `KilnCMS.Search` reranks each section inside the shared time budget. Once the budget had run out, `budgeted_rerank/4` reported the rerank as cut for every section that fused afterward, including one with no hits, though the reranker never runs on an empty list. `global/2`'s report then listed that complete, empty section under `partial` with `:rerank`, so `GET /api/search` answered `partial: true` with the section under `incomplete` (`"rerank"`), and a client that branches on `partial` treated a complete answer as cut short. A section with no hits now always reports its rerank as done; a section with hits that misses the budget still reports `:rerank` as missing and keeps its fused order, as before. An empty section also no longer takes one of the reranker's slots.
+
 <a id="form-submission-body-params"></a>
 
 - **A form field named `slug` receives the visitor's answer (#3273).** `FormController.submit/2` and `submit_json/2` are routed as `POST /forms/:slug` and `POST /api/forms/:slug`, and Phoenix merges path params over body params, so a field with the machine name `slug` always got the form's own slug: it was stored as the answer, or a validation error was reported against the wrong value. This is the same class as `website` (#2267) and `locale` (#2716). Instead of reserving another field name, both endpoints now read the submission from the request body (`conn.body_params`) and take the slug from the path alone.
