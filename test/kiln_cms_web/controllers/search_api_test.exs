@@ -4,12 +4,27 @@ defmodule KilnCMSWeb.SearchApiTest do
   anonymous callers, sectioned + path-tagged results with escape-safe
   highlights, and a trigram "did you mean" on zero-result queries. Semantic is
   off in the test env, so results ride the keyword leg — the hybrid fusion
-  itself is covered by `KilnCMS.Search.HybridTest`.
+  itself is covered by `KilnCMS.Search.HybridTest`. The 503 at pool
+  saturation is `KilnCMSWeb.SearchApiUnavailableTest`'s, which needs the
+  sandbox's manual mode.
   """
-  use KilnCMSWeb.ConnCase, async: true
+  # async: false — sets the global `KilnCMS.Search` app env below.
+  use KilnCMSWeb.ConnCase, async: false
 
   alias KilnCMS.CMS
   alias KilnCMS.CMS.ContentTypes
+
+  # Sections one at a time (#3626, as #3310). At the default 2, two section
+  # tasks wait on this test's one sandbox connection through its ownership
+  # proxy, and a loaded host drops a waiter queued past `queue_target * 2`:
+  # a `DBConnection.ConnectionError`, not a wrong result. Fan-out is
+  # `GlobalSectionsTest`'s subject, not this file's.
+  setup do
+    original = Application.get_env(:kiln_cms, KilnCMS.Search, [])
+    on_exit(fn -> Application.put_env(:kiln_cms, KilnCMS.Search, original) end)
+    Application.put_env(:kiln_cms, KilnCMS.Search, Keyword.put(original, :section_concurrency, 1))
+    :ok
+  end
 
   defp admin do
     Ash.Seed.seed!(KilnCMS.Accounts.User, %{
@@ -218,31 +233,6 @@ defmodule KilnCMSWeb.SearchApiTest do
     assert body["results"] == expected
 
     assert body["suggestion"] == nil
-  end
-
-  test "a search that cannot get a connection answers 503 with Retry-After, not a 500" do
-    # #1712: at pool saturation the checkout is dropped from the queue. This
-    # used to escape as a `DBConnection.ConnectionError` from whichever leg
-    # hit it — a 500 — and is now the search's one wait, answered as
-    # retryable. A process the test sandbox never allowed is the same
-    # failure to reach the pool (`DBConnection.OwnershipError`); plain
-    # `spawn` carries no `$callers`, so nothing allows it implicitly.
-    conn =
-      build_conn(:get, "/api/search", %{"q" => "anything"})
-      |> Plug.Conn.assign(:current_org, KilnCMS.Accounts.default_org())
-
-    test = self()
-
-    spawn(fn ->
-      send(test, {:answered, KilnCMSWeb.SearchApiController.index(conn, conn.params)})
-    end)
-
-    assert_receive {:answered, answered}, 5_000
-    assert answered.status == 503
-    assert Plug.Conn.get_resp_header(answered, "retry-after") == ["1"]
-
-    assert %{"errors" => [%{"code" => "temporarily_unavailable", "status" => "503"}]} =
-             Jason.decode!(answered.resp_body)
   end
 
   # #296: the sections are DERIVED from the content-type registry, not a
