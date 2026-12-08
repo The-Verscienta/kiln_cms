@@ -116,6 +116,9 @@ else.
 
 ### Fixed
 
+- **Account and invitation mail checks the suppression lists again when it is sent, so an address that hard-bounces while its mail waits or retries is not mailed.**
+  A skipped job completes without being listed as a delivery failure. No kind of mail is exempt, as at enqueue.
+  ([#3446](https://github.com/The-Verscienta/kiln_cms/issues/3446) · [long form](docs/changelog/unreleased.md#delivery-worker-send-time-suppression))
 - **A video poster frame that fails or times out no longer leaves its `kiln-poster-*.jpg` file in the temp directory.**
   Only the "no frame" outcome removed it before, so failed posters piled up there. No configuration change.
   ([#3660](https://github.com/The-Verscienta/kiln_cms/pull/3660) · [long form](docs/changelog/unreleased.md#poster-temp-cleanup))

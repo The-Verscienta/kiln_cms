@@ -384,9 +384,10 @@ defmodule KilnCMS.Mail do
   # as naming the address: the recipient is dropped and the drop is LOGGED.
   # Not sending is the closed side (#1659); raising instead would fail the
   # caller's own action (a registration, a password reset) over a mail-side
-  # fault. The mail workers that send through `deliver_for_worker/2` (form
-  # notifications and autoresponders, automation email, workflow and task
-  # mail) ask `check_suppression/2`, and `KilnCMS.Newsletter.MailWorker` asks
+  # fault. The mail workers that send through `deliver_for_worker/2` (this
+  # queue's own `DeliveryWorker`, again at send, #3446; form notifications and
+  # autoresponders, automation email, workflow and task mail) ask
+  # `check_suppression/2`, and `KilnCMS.Newsletter.MailWorker` asks
   # `suppressed?/2`, letting the raise retry the job, which is the closed side
   # there.
   defp suppressed_or_unreadable?(address, org_id) do
@@ -1015,7 +1016,8 @@ defmodule KilnCMS.Mail do
   @doc """
   Drop the recipient and the message from a mail job's args (#3035): an
   account mail job `KilnCMS.Mail.DeliveryWorker` decided not to send, because
-  the account it was queued for no longer holds the address. Unlike
+  the account it was queued for no longer holds the address, or any mail job
+  whose address was suppressed while it waited (#3446). Unlike
   `forget_body/1`, the address goes too, as erasure would have taken it.
 
   Best-effort, as `forget_body/1`; a job never inserted is left alone.
