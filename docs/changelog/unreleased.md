@@ -140,6 +140,14 @@ carries the reasoning.
   - The message is the one older releases already handle, so a rolling deploy is safe.
   - Still to do: a read that refills the firing cache while a fire commits can store the old body on that node. That part stays open on #3433.
 
+<a id="delivery-worker-send-time-suppression"></a>
+
+- **Account and invitation mail is checked against the suppression lists at send time (#3446).** `KilnCMS.Mail.DeliveryWorker` sends account mail (sign-in links, password resets, notices) and invitations. Only `Mail.enqueue!/2` checked the suppression lists, so an address suppressed while its job waited or retried (a hard bounce recorded meanwhile) was still mailed. Workflow, task, newsletter, form and automation mail already checked at send.
+  - Every job now checks again before it sends: the instance-wide list, and the list of the site the mail is for. Account mail is checked against the instance-wide list only, as at enqueue.
+  - A suppressed address is skipped like an account that no longer holds the address: the job drops its recipient and message and completes, so /editor/mail does not list it as a failure. The log line names the job and the reason, not the address.
+  - No kind of mail is exempt, as none is at enqueue: a sign-in link or password reset to a hard-bounced address is not sent. Clear the suppression in /editor/mail to resume.
+  - A suppression list that cannot be read fails the job, which retries, as the other mail workers do; mail is never sent past an unread list.
+
 <a id="sync-pending-documents"></a>
 
 - **One compiling document no longer stalls `GET /api/sync`.** The sync API answered `503 artifact_compiling` for the **whole page** while any document on it had no fired artifact, and kept the cursor where it was (#1621's all-or-nothing rule, which kept a mirror from skipping a document). In production a firing backlog left one document's fire queued for hours, and every client streaming `/api/sync` retried the same page for as long — no other change on the site reached any of them.

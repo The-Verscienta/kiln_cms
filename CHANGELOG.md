@@ -122,6 +122,9 @@ else.
 - **On a multi-node deployment, re-firing or unpublishing a document now evicts its compiled artifact on every node, not only the one that did the work.**
   The other nodes served the old body for up to an hour. They now drop it and refill from the database.
   ([#3669](https://github.com/The-Verscienta/kiln_cms/pull/3669) · [long form](docs/changelog/unreleased.md#firing-cache-cluster-evict))
+- **Account and invitation mail checks the suppression lists again when it is sent, so an address that hard-bounces while its mail waits or retries is not mailed.**
+  A skipped job completes without being listed as a delivery failure. No kind of mail is exempt, as at enqueue.
+  ([#3667](https://github.com/The-Verscienta/kiln_cms/pull/3667) · [long form](docs/changelog/unreleased.md#delivery-worker-send-time-suppression))
 - **`GET /api/sync` no longer answers `503 artifact_compiling` for a whole page while one document on it is compiling: it serves the rest, names the document in a new `pending` list, and the cursor carries it until it has fired.**
   A document with a queued fire but a stored artifact is served its last good artifact. Additive: a client that ignores `pending` still gets the document one request later; `503` remains for a page with more than 25 unfired documents.
   ([#3657](https://github.com/The-Verscienta/kiln_cms/pull/3657) · [long form](docs/changelog/unreleased.md#sync-pending-documents))
