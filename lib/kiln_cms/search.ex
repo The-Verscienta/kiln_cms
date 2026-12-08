@@ -1490,10 +1490,13 @@ defmodule KilnCMS.Search do
 
   # The reranker inside what is left of the budget. One that misses it — or
   # starts with nothing left — leaves the fused order, which is what a
-  # reranker that fails leaves too.
+  # reranker that fails leaves too. A section with no hits is complete
+  # whatever the clock says: `rerank/3` never calls the model on an empty
+  # list, so there is no rerank to miss and nothing to report (#3630).
   defp budgeted_rerank(hits, query, opts, deadline) do
     cond do
       not Keyword.get(opts, :rerank, false) -> {hits, :off}
+      hits == [] -> {hits, :ok}
       deadline == :infinity -> {maybe_rerank(hits, query, opts), :ok}
       Budget.past?(deadline) -> {hits, :cut}
       true -> rerank_within(hits, query, opts, deadline)
