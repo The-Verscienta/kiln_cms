@@ -18,10 +18,16 @@ defmodule KilnCMS.Backups.DestinationCapRaceTest do
   alias KilnCMS.Backups
   alias KilnCMS.Backups.DestinationConfig
   alias KilnCMS.Repo
+  alias KilnCMS.Test.BackupDestinations
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Repo, fun)
 
   setup do
+    # #3514: rows a cleanup that never ran left behind would fill the cap
+    # here. The test helper sweeps them at the start of a run; this covers a
+    # test of this module whose `on_exit` failed earlier in the same run.
+    unboxed(&BackupDestinations.delete_committed_race_rows!/0)
+
     admin =
       unboxed(fn ->
         Ash.Seed.seed!(KilnCMS.Accounts.User, %{
@@ -32,7 +38,7 @@ defmodule KilnCMS.Backups.DestinationCapRaceTest do
         })
       end)
 
-    on_exit(fn -> unboxed(fn -> clean_up(admin.id) end) end)
+    on_exit(fn -> unboxed(&BackupDestinations.delete_committed_race_rows!/0) end)
 
     # Seven enabled: one place left.
     unboxed(fn ->
@@ -151,12 +157,5 @@ defmodule KilnCMS.Backups.DestinationCapRaceTest do
     pids = for _ <- tasks, do: receive(do: ({:ready, pid} -> pid))
     Enum.each(pids, &send(&1, :go))
     Enum.map(tasks, &Task.await(&1, 10_000))
-  end
-
-  defp clean_up(admin_id) do
-    {:ok, uuid} = Ecto.UUID.dump(admin_id)
-    Repo.query!("DELETE FROM backup_destinations WHERE name LIKE 'Race %'")
-    Repo.query!("DELETE FROM instance_security_events WHERE actor_id = $1", [uuid])
-    Repo.query!("DELETE FROM users WHERE id = $1", [uuid])
   end
 end
