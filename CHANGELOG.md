@@ -122,6 +122,9 @@ else.
 
 ### Fixed
 
+- **Stripping metadata from an uploaded audio or video file no longer leaves a `kiln-avstrip-*` copy in the temp directory when ffmpeg times out or raises.**
+  The removal after a timeout now waits for ffmpeg to be killed, so a last write can't recreate the file.
+  ([#3661](https://github.com/The-Verscienta/kiln_cms/issues/3661) · [long form](docs/changelog/unreleased.md#strip-temp-cleanup))
 - **The governance dashboard's content health list shows the most overdue records first, even when a content type has more than 500 records needing attention.**
   It read 500 per type in no particular order, so the worst ones could be left out.
   ([#3670](https://github.com/The-Verscienta/kiln_cms/pull/3670) · [long form](docs/changelog/unreleased.md#health-summary-worst-first))

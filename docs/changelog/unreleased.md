@@ -138,6 +138,12 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="strip-temp-cleanup"></a>
+
+- **A failed metadata strip removes its temp file (#3661).** Before storing an uploaded audio or video file, `KilnCMS.AVProcessor.strip_metadata/2` has ffmpeg remux it into a temporary `kiln-avstrip-<uuid>` copy without its metadata. The copy was already removed when ffmpeg exited with an error or wrote nothing, but a raise left it behind, and after a timeout the removal could run before the deadline kill landed, so ffmpeg's last write recreated the file.
+  - The file is now removed on every outcome but a stripped copy, which the media pipeline stores and removes as before.
+  - After a timeout the removal waits 250 ms, the same as poster frames since #3319.
+
 <a id="health-summary-worst-first"></a>
 
 - **The content health list keeps each type's worst records (#3353).** `KilnCMS.CMS.HealthSummary` reads at most 500 records per content type for the governance dashboard. The read had no order, so for a type with more than 500 expired, overdue, due or due-soon records the list could miss the most overdue ones. It now sorts in the query before the limit, in the order the list shows them: expired, overdue, due, due soon, then the earliest due date first. The counts and the "truncated" flag are unchanged.
