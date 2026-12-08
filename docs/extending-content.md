@@ -3319,6 +3319,42 @@ the stored values. It is an operator task, run from a shell on the server.
    Reference links: 12 written, 3 realigned, 1 removed.
    ```
 
+#### Restore the links inside groups and flexible items
+
+An install that ran the backfill on 1.12.1 lost the edges of references
+inside group rows and flexible items, and the plain backfill never writes
+them back. The `--reconcile` pass does:
+
+1. Run it. It runs the backfill above first, then walks every org's records,
+   trashed ones included, and inserts the nested edges each record's stored
+   values imply, as a save would write them. In a checkout:
+
+   ```bash
+   mix kiln.links.backfill --reconcile
+   ```
+
+   On a release, against the running node (it reads field definitions, so
+   `eval` can't run it):
+
+   ```bash
+   bin/kiln_cms rpc 'KilnCMS.Release.reconcile_nested_reference_links()'
+   ```
+
+2. Read the second line:
+
+   ```text
+   Nested reference links: 240 records visited, 37 written, 0 skipped (purged mid-run), 0 removed.
+   ```
+
+   It only inserts edges: it never removes or changes one, and never writes
+   the records themselves (no new version, `updated_at`, webhook or re-fire).
+   A second run writes 0.
+
+The nested pass is safe beside editors' saves: each record is read under its
+row lock, so a save and the pass take turns on it, and an edge someone else
+wrote first is left as it is. The first pass still wants the quiet period
+from step 1 above.
+
    *Written* edges were missing, *realigned* ones had a position or link
    values that disagreed with the stored value, and *removed* ones linked a
    record to a target that its field no longer holds. Run it again: a second run prints
@@ -3343,7 +3379,8 @@ What it leaves to the next save:
 - **References inside a group row or a flexible item** (edges keyed by a
   dotted path such as `visits.doctor`) are kept while their record exists,
   but not written or realigned. The record's next save that changes its custom
-  fields writes them ([#3357](https://github.com/The-Verscienta/kiln_cms/issues/3357)).
+  fields writes them, or the `--reconcile` pass below writes them now
+  ([#3357](https://github.com/The-Verscienta/kiln_cms/issues/3357)).
 - **A value with no `type`** gets the field's `target_type`, not one of its
   `target_types`, and realign never changes an edge's `target_type`.
 - **`max_sources`** is not checked.
