@@ -116,6 +116,9 @@ else.
 
 ### Fixed
 
+- **The backup heartbeat no longer starts a second backup-directory id read beside one that is still running after an error, and no longer stops reading the id after an error that follows a finished read.**
+  The error is logged and the beat still goes out with no id, as before. No configuration change.
+  ([#3648](https://github.com/The-Verscienta/kiln_cms/pull/3648) · [long form](docs/changelog/unreleased.md#heartbeat-id-read-tracking))
 - **HTML imports (WordPress, Ghost, envelope, portability) keep an image that isn't alone in its paragraph, as a link to the picture labeled with its alt text, instead of dropping it.**
   A standalone image is still an image block. Content imported before this release is not repaired.
   ([#3645](https://github.com/The-Verscienta/kiln_cms/pull/3645) · [long form](docs/changelog/unreleased.md#html-import-inline-images))
