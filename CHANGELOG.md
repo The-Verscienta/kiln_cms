@@ -119,12 +119,18 @@ else.
 - **Newsletter: the subscriber list now shows the newest 50 with a Load more button, instead of a fixed newest 100, and a Search subscribers by email box finds any part of an address, ignoring case, across the whole list.**
   Admin-only, through a new `:admin_list` read (`Newsletter.search_subscribers/2`); no migration, config or API change.
   ([#3585](https://github.com/The-Verscienta/kiln_cms/pull/3585) · [long form](docs/changelog/unreleased.md#newsletter-subscriber-search))
+- **Password policy: the "Also check administrators' passwords when they sign in" box now links to its guide, and the Security posture's Breached passwords line adds "Administrators are also checked at sign-in." when the box is on under Block or Warn.**
+  The check's status and `facts` are unchanged; only the free-text `summary` gains a sentence. No migration, config or API change.
+  ([#3439](https://github.com/The-Verscienta/kiln_cms/issues/3439) · [long form](docs/changelog/unreleased.md#password-policy-sign-in-guide-link))
 
 ### Fixed
 
 - **The content editor no longer crashes when a change puts a map or list into a text field.**
   That covers the page title, a block's or a nested column block's text, and a text custom field; the value now counts as empty.
   ([#3688](https://github.com/The-Verscienta/kiln_cms/pull/3688) · [long form](docs/changelog/unreleased.md#editor-non-string-values))
+- **A newsletter campaign now counts the recipients it skipped, and a hung last delivery attempt is always counted as failed.**
+  Subscribers who unsubscribed, were erased or hard-bounced between fan-out and delivery show in a new **Skipped** column instead of in no count. Campaigns sent before the upgrade show 0 skipped.
+  ([#3689](https://github.com/The-Verscienta/kiln_cms/pull/3689) · [long form](docs/changelog/unreleased.md#newsletter-skipped-count))
 - **Job logs and Sentry error reports no longer contain mail recipients' addresses.**
   The job log names the worker, queue, id, attempt, state and a scrubbed error instead of the job's arguments, and logs failures at warning.
   ([#3686](https://github.com/The-Verscienta/kiln_cms/pull/3686) · [long form](docs/changelog/unreleased.md#job-log-no-args))

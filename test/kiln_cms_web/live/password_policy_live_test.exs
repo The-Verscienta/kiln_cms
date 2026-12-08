@@ -153,6 +153,16 @@ defmodule KilnCMSWeb.PasswordPolicyLiveTest do
       refute html =~ "Signing in is never checked."
     end
 
+    test "links to its guide section (#3439)", %{conn: conn, org: org} do
+      {:ok, lv, _html} = admin_live(conn, org)
+
+      assert has_element?(
+               lv,
+               ~s|#password-policy-sign-in a#password-policy-sign-in-docs[href="https://github.com/The-Verscienta/kiln_cms/blob/main/docs/account-administration.md#check-administrator-passwords-at-sign-in"][target="_blank"]|,
+               "Learn more"
+             )
+    end
+
     test "ticking it saves it, with the policy", %{conn: conn, org: org} do
       {:ok, lv, _html} = admin_live(conn, org)
 

@@ -136,6 +136,13 @@ carries the reasoning.
   - **For developers.** A new read action, `KilnCMS.Newsletter.Subscriber` `:admin_list`, with code interface `KilnCMS.Newsletter.search_subscribers/2`: an optional `query` (up to 255 characters), sorted newest first, keyset-paged with a default page of 50. It adds no policy: the blanket policy admits site admins and refuses everyone else, the `:newsletter` system actor included, as a filtered read (an empty page; `authorize_with: :error` gives `Ash.Error.Forbidden`). See the [policy matrix](../policy-matrix.md). It is not exposed through JSON:API, GraphQL or MCP.
   - **Upgrade.** No migration, environment variable or API change. Rolling the pin back is safe; the list goes back to the newest 100.
 
+<a id="password-policy-sign-in-guide-link"></a>
+
+- **The sign-in check on Password policy links to its guide, and the posture line mentions it (#3439).** Follow-up to #2407. Under the **Also check administrators' passwords when they sign in** box on **Password policy** (`/editor/password-policy`), a **Learn more** link opens [Check administrator passwords at sign-in](../account-administration.md#check-administrator-passwords-at-sign-in) in a new tab.
+  - **Security posture.** When the box is ticked and the policy is **Block** or **Warn**, the `core.breached_passwords` summary ends with "Administrators are also checked at sign-in." Under **Off** nothing is looked up at sign-in even with the box ticked, so the summary does not say it; nor does it while the deployment's `BREACHED_PASSWORD_CHECK=false` is set. The status is unchanged.
+  - **For API consumers.** The posture JSON's `summary` is human text that may be reworded in any release; the `sign_in_check` fact, the field to read, is unchanged.
+  - **Upgrade.** No migration, environment variable or API change. Rolling the pin back is safe.
+
 ## Fixed
 
 <a id="editor-non-string-values"></a>
@@ -144,6 +151,13 @@ carries the reasoning.
   - `KilnCMSWeb.ContentEditor.StringParams` now runs first in the editor's `validate` and `save` handling. A map or list in a string-typed page attribute, a string-typed block field (found from each block's own field types), or a single-valued `string`, `text` or `url` custom field becomes empty. Map-typed fields, list fields and multi-valued custom fields are left alone.
   - A columns block's nested blocks get the same treatment, and a nested rich-text block given a non-text body becomes empty.
   - A save carrying such a value is refused like any other empty required field, and nothing is written.
+
+<a id="newsletter-skipped-count"></a>
+
+- **Newsletter campaigns count skipped recipients and bound a hung last attempt (#3366, #3365).** Since 1.13 every newsletter recipient ends in **Sent** or **Failed**, except one group: a subscriber who unsubscribed, was erased, or whose address was suppressed after a hard bounce between the campaign's fan-out and their delivery was skipped and counted nowhere, so **Sent** plus **Failed** stayed short of the total with no explanation.
+  - `KilnCMS.Newsletter.NewsletterSend` has a new `skipped_count` (default 0), incremented atomically for each such skip, and the campaign history on `/editor/newsletter` has a **Skipped** column. For a campaign fanned out once, **Sent**, **Failed** and **Skipped** add up to the total once retries are done. Campaigns sent before the upgrade show 0 skipped.
+  - The last of a recipient's eight attempts runs under its own 60-second bound. When the instance's shared task supervisor was full, that attempt ran unbounded instead, so a relay that never answered left the job to Oban's timeout and the recipient uncounted. The bound no longer depends on the shared supervisor: a hung last attempt is always ended and counted as failed.
+  - **Migration:** one additive column, `newsletter_sends.skipped_count` (`bigint NOT NULL DEFAULT 0`). Safe to roll back: an older release ignores it.
 
 <a id="job-log-no-args"></a>
 

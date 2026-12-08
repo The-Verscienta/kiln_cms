@@ -93,6 +93,41 @@ defmodule KilnCMS.Security.Posture.Checks.BreachedPasswordsTest do
                BreachedPasswords.run(context(site))
     end
 
+    test "when true under Block or Warn, the summary says so (#3439)", %{site: site} do
+      for policy <- [:block, :warn] do
+        CMS.save_site_password_policy!(
+          %{breached_password_policy: policy, check_on_sign_in: true},
+          actor: user(:admin),
+          tenant: site
+        )
+
+        result = BreachedPasswords.run(context(site))
+        assert result.facts.sign_in_check
+        assert result.summary =~ ~r/\. Administrators are also checked at sign-in\.$/
+      end
+    end
+
+    test "when false, the summary does not mention sign-in", %{site: site} do
+      for policy <- [:block, :warn] do
+        save!(site, policy)
+        result = BreachedPasswords.run(context(site))
+        refute result.facts.sign_in_check
+        refute result.summary =~ "sign-in"
+      end
+    end
+
+    test "under Off the box changes nothing at sign-in, so the summary does not claim it",
+         %{site: site} do
+      CMS.save_site_password_policy!(%{breached_password_policy: :off, check_on_sign_in: true},
+        actor: user(:admin),
+        tenant: site
+      )
+
+      result = BreachedPasswords.run(context(site))
+      assert result.status == :fail
+      refute result.summary =~ "sign-in"
+    end
+
     test "with no row at all is false", %{original: _original} do
       assert %{facts: %{sign_in_check: false}} = BreachedPasswords.run(context(org("pfpw-none")))
     end

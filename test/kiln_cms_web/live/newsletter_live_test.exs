@@ -701,6 +701,22 @@ defmodule KilnCMSWeb.NewsletterLiveTest do
 
       refute has_element?(view, "#newsletter-send-#{send.id}-failure")
     end
+
+    # #3366: recipients who left or were suppressed after the fan-out.
+    test "a campaign shows how many recipients it skipped", %{conn: conn} = ctx do
+      post = fired_post(ctx)
+      _member = confirmed!(ctx)
+      send = queue!(ctx, post, nil)
+
+      for _ <- 1..2 do
+        Newsletter.record_skipped!(send, actor: Newsletter.system(), tenant: send.org_id)
+      end
+
+      {:ok, view, _html} = live(conn, ~p"/editor/newsletter")
+
+      assert has_element?(view, "th", "Skipped")
+      assert has_element?(view, "#newsletter-send-#{send.id}-skipped", ~r/^\s*2\s*$/)
+    end
   end
 
   describe "validation as you type" do
