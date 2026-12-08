@@ -916,6 +916,48 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
                nil
     end
 
+    # #3141: an endpoint that is a bucket's own name, stored before it was
+    # refused, writes into that bucket under its bucket setting.
+    test "an endpoint naming a bucket blocks, and is blocked by, its service endpoint form" do
+      hosted =
+        row("s3", %{@s3 | "endpoint" => "https://kiln.s3.amazonaws.com", "bucket" => "site"})
+
+      path_style =
+        row(
+          "s3",
+          %{@s3 | "endpoint" => "https://s3.amazonaws.com"} |> Map.put("prefix", "site/a")
+        )
+
+      rows = [hosted, path_style]
+
+      # The path-style row pruned, the bucket-in-host row its alias, and back.
+      assert Retention.prune_blocker(stored_config(path_style), rows, nil) == :destination_overlap
+      assert Retention.prune_blocker(stored_config(hosted), rows, nil) == :destination_overlap
+
+      # On another name of the store: a possible overlap.
+      regional =
+        row(
+          "s3",
+          %{@s3 | "endpoint" => "https://s3.eu-west-1.amazonaws.com"} |> Map.put("prefix", "site")
+        )
+
+      eu_hosted =
+        row("s3", %{
+          @s3
+          | "endpoint" => "https://kiln.s3-eu-west-1.amazonaws.com",
+            "bucket" => "site"
+        })
+
+      assert Retention.prune_blocker(stored_config(regional), [regional, eu_hosted], nil) ==
+               :destination_overlap_possible
+
+      # Beside it in the host's bucket: clear.
+      beside =
+        row("s3", %{@s3 | "endpoint" => "https://s3.amazonaws.com"} |> Map.put("prefix", "other"))
+
+      assert Retention.prune_blocker(stored_config(beside), [hosted, beside], nil) == nil
+    end
+
     test "a stored destination whose adapter can't list and delete" do
       Application.put_env(:kiln_cms, KilnCMS.Backups.Destination,
         extra_adapters: [KilnCMS.Test.BackupDestinations.Fake, Bare]

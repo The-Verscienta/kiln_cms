@@ -27,6 +27,7 @@ defmodule KilnCMSWeb.ChangeFeedControllerTest do
   alias KilnCMS.Delivery.Feed
   alias KilnCMS.Firing.SyncCursor
   alias KilnCMS.RateLimitHelpers
+  alias KilnCMS.Test.BudgetWindow
   alias KilnCMSWeb.FeedStream
   alias KilnCMSWeb.FeedStream.Drainer
 
@@ -572,7 +573,10 @@ defmodule KilnCMSWeb.ChangeFeedControllerTest do
     test "connects over the `:feed_join` budget are told to come back, not refused for good",
          %{conn: conn} = ctx do
       RateLimitHelpers.restore_limits_on_exit()
-      RateLimitHelpers.put_limit(:feed_join, 1)
+      # A window that opened as the test started (#3651): at the shipped
+      # one-minute scale a minute boundary between the HEAD and the connect
+      # lets the connect through.
+      RateLimitHelpers.put_limit(:feed_join, 1, BudgetWindow.fresh_window_ms())
 
       # Charged first, even for a HEAD.
       assert conn |> feed_conn(ctx, []) |> head("/api/feed") |> Map.fetch!(:status) == 200

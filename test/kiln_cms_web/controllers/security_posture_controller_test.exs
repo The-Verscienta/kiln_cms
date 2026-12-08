@@ -14,12 +14,13 @@ defmodule KilnCMSWeb.SecurityPostureControllerTest do
 
   import KilnCMS.OrgFixtures, only: [org: 1]
   import KilnCMS.PostureFixtures
-  import KilnCMS.RateLimitHelpers, only: [client_conn: 1, put_limit: 2, restore_limits_on_exit: 0]
+  import KilnCMS.RateLimitHelpers, only: [client_conn: 1, put_limit: 3, restore_limits_on_exit: 0]
 
   alias KilnCMS.Accounts
   alias KilnCMS.CMS
   alias KilnCMS.Security
   alias KilnCMS.Security.Posture
+  alias KilnCMS.Test.BudgetWindow
   alias KilnCMS.TwoFactorFixtures
 
   @moduletag :capture_log
@@ -597,7 +598,10 @@ defmodule KilnCMSWeb.SecurityPostureControllerTest do
 
     test "a spent :api bucket is a 429, still no-store", %{site: site} do
       restore_limits_on_exit()
-      put_limit(:api, 1)
+      # A window that opened as the test started (#3651): at the shipped
+      # one-minute scale a minute boundary between the two requests lets the
+      # second one through.
+      put_limit(:api, 1, BudgetWindow.fresh_window_ms())
       {%Plug.Conn{remote_ip: address}, _key} = client_conn(build_conn())
 
       assert req(site, nil, from(site, address)).status == 401

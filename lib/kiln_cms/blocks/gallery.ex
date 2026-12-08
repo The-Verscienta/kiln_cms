@@ -47,6 +47,8 @@ defmodule KilnCMS.Blocks.Gallery do
   use Kiln.Block
   use Gettext, backend: KilnCMSWeb.Gettext
 
+  alias KilnCMS.Blocks.Text
+
   block :gallery do
     # Optional heading rendered above the grid.
     field :title, :string
@@ -128,9 +130,8 @@ defmodule KilnCMS.Blocks.Gallery do
       end
 
     title =
-      case block.title do
+      case Text.optional(block.title) do
         nil -> []
-        "" -> []
         title -> ["<h2>", esc(title), "</h2>"]
       end
 
@@ -215,16 +216,15 @@ defmodule KilnCMS.Blocks.Gallery do
       |> images()
       |> Enum.map_join(" ", fn image -> String.trim("#{image["alt"]} #{image["caption"]}") end)
 
-    String.trim("#{block.title || ""} #{text}")
+    String.trim("#{Text.optional(block.title)} #{text}")
   end
 
   # The `:llm` surface. Markdown images carry the alt text, which is the only
   # part of a gallery an answer engine can actually read.
   def to_markdown(block) do
     title =
-      case block.title do
+      case Text.optional(block.title) do
         nil -> []
-        "" -> []
         title -> ["## " <> title]
       end
 

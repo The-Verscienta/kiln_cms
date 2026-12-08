@@ -45,9 +45,17 @@ defmodule KilnCMSWeb.BuildFingerprintTest do
 
   describe "fingerprint/0" do
     setup do
-      original = BuildFingerprint.fingerprint()
-      on_exit(fn -> BuildFingerprint.put(original) end)
-      %{original: original}
+      pinned = BuildFingerprint.fingerprint()
+      on_exit(fn -> BuildFingerprint.put(pinned) end)
+
+      # #3525: compare with a value computed now, not the one pinned at boot.
+      # The fingerprint reads each module's MD5 from its beam file, and a full
+      # run is long enough for something to rewrite `_build/test` after a
+      # source edit: a `MIX_ENV=test mix compile` run beside it, or the fresh
+      # `mix` that `Mix.Tasks.Kiln.Reporting.SqlTest` starts. The boot value
+      # then names the old beams and a recompute the new ones, which says
+      # nothing about whether the computation is stable.
+      %{original: recompute()}
     end
 
     test "is 16 hex characters and the same on every call", %{original: original} do

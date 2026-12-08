@@ -26,13 +26,20 @@ defmodule KilnCMS.Events.Sweep do
   So the working set is "events that finished since the last run", which for an
   hourly schedule is a handful of rows on a busy site and none on most.
 
-  ## It drains rather than paginating
+  ## It pages with a keyset, oldest first
 
-  Each pass reads a batch of stale rows and advances every one of them past the
-  anchor (or to `nil`), so the *same* query returns the next batch — no offset
-  to skip past rows the previous pass just fixed. `@max_passes` is a runaway
-  guard, not a page cap: a row that keeps coming back is a bug, and the log line
-  says so rather than the job spinning.
+  Each pass reads the next batch of stale rows after the last one the previous
+  pass saw, ordered by `(next_occurrence_at, id)`. A row it advances leaves the
+  filter anyway; a row it could NOT advance (a write that errored) is simply
+  behind the cursor, so the next pass moves on to the rows after it (#3352).
+  Draining the same query instead (no cursor) stopped the moment a pass wrote
+  nothing, so 200 unwritable rows at the front halted every run there and the
+  rows behind them were never reached. Ties on the timestamp are why `id` is
+  in the key.
+
+  `@max_passes` bounds one run: at most `@max_passes` × the batch rows per type.
+  What is left is picked up by the next run, which starts from the front again,
+  and the log line says the cap was hit.
 
   ## The write is `:set_next_occurrence`, never `:update`
 
@@ -45,6 +52,8 @@ defmodule KilnCMS.Events.Sweep do
   Drafts are swept alongside published rows: the value has to be right at the
   moment something is published, not an hour after.
   """
+
+  import Ash.Expr
 
   require Logger
 
@@ -95,31 +104,32 @@ defmodule KilnCMS.Events.Sweep do
   end
 
   defp sweep_type(descriptor, org_id, anchor, batch) do
-    Enum.reduce_while(1..@max_passes, 0, fn pass, advanced ->
-      case stale(descriptor, org_id, anchor, batch) do
-        [] ->
-          {:halt, advanced}
+    {_cursor, advanced} =
+      Enum.reduce_while(1..@max_passes, {:start, 0}, fn pass, {cursor, advanced} ->
+        case stale(descriptor, org_id, anchor, cursor, batch) do
+          [] ->
+            {:halt, {cursor, advanced}}
 
-        records ->
-          written = Enum.count(records, &advance(&1, org_id, anchor))
-          continue(pass, records, written, advanced, descriptor, org_id)
-      end
-    end)
+          records ->
+            written = Enum.count(records, &advance(&1, org_id, anchor))
+            continue(pass, records, written, advanced, batch, descriptor, org_id)
+        end
+      end)
+
+    advanced
   end
 
-  # A full batch means there is probably more; a short one means we are done.
-  # A pass that wrote NOTHING is the runaway case — the same rows will come back
-  # next pass — so it stops immediately and says which type, rather than burning
-  # `@max_passes` reads on them.
-  defp continue(pass, records, written, advanced, descriptor, org_id) do
-    cond do
-      written == 0 ->
-        Logger.warning(
-          "occurrence sweep: #{length(records)} stale #{descriptor.type} rows in #{org_id} " <>
-            "could not be advanced; leaving them for the next run"
-        )
+  # A short batch is the end of the stale rows. A full one moves the cursor past
+  # its last row, advanced or not: a row `advance/3` could not write has already
+  # been logged and is left for the next run, and it must not hold back the rows
+  # behind it (#3352).
+  defp continue(pass, records, written, advanced, batch, descriptor, org_id) do
+    last = List.last(records)
+    cursor = {last.next_occurrence_at, last.id}
 
-        {:halt, advanced}
+    cond do
+      length(records) < batch ->
+        {:halt, {cursor, advanced + written}}
 
       pass == @max_passes ->
         Logger.warning(
@@ -127,14 +137,14 @@ defmodule KilnCMS.Events.Sweep do
             "#{org_id}; the remainder is left for the next run"
         )
 
-        {:halt, advanced + written}
+        {:halt, {cursor, advanced + written}}
 
       true ->
-        {:cont, advanced + written}
+        {:cont, {cursor, advanced + written}}
     end
   end
 
-  defp stale(descriptor, org_id, anchor, batch) do
+  defp stale(descriptor, org_id, anchor, cursor, batch) do
     # authorize?: false — a system job that must see drafts and audience-gated
     # events too: a value that is only correct for public rows is wrong the
     # moment one is published.
@@ -142,21 +152,31 @@ defmodule KilnCMS.Events.Sweep do
       authorize?: false,
       tenant: org_id,
       query: [
-        filter: [next_occurrence_at: [less_than: anchor]],
+        filter: stale_filter(anchor, cursor),
         # Oldest first, so a long backlog is worked through in a defensible
-        # order rather than whichever rows Postgres happened to return.
-        sort: [next_occurrence_at: :asc],
+        # order rather than whichever rows Postgres happened to return; `id`
+        # breaks ties so the keyset neither skips nor repeats a row.
+        sort: [next_occurrence_at: :asc, id: :asc],
         limit: batch,
         select: Index.refresh_fields(descriptor)
       ]
     )
   end
 
+  defp stale_filter(anchor, :start), do: expr(next_occurrence_at < ^anchor)
+
+  defp stale_filter(anchor, {at, id}) do
+    expr(
+      next_occurrence_at < ^anchor and
+        (next_occurrence_at > ^at or (next_occurrence_at == ^at and id > ^id))
+    )
+  end
+
   # Every row here was selected BECAUSE its value has passed, so `refresh/3`'s
   # skip can never fire: the recomputed value is at or after the anchor, or nil,
   # and either way it differs from the stale one. `:unchanged` would therefore
-  # be a contradiction — and it is counted as "not advanced" so the runaway
-  # guard in `continue/6` catches it rather than looping.
+  # be a contradiction — and it is counted as "not advanced", which the keyset
+  # in `continue/7` steps past like any other row it could not write.
   defp advance(record, org_id, anchor) do
     case Index.refresh(record, org_id, anchor) do
       {:written, _next} ->

@@ -69,6 +69,14 @@ else.
   An older release refuses a held account's password and passkeys but still accepts its magic links, reset links and single sign-on, and has no page to approve it.
   ([#3600](https://github.com/The-Verscienta/kiln_cms/pull/3600) · [long form](docs/changelog/unreleased.md#held-database-needs-this-release))
 
+- **Backups: an S3 destination whose endpoint names a bucket (`https://kiln.s3.amazonaws.com`) is now checked for overlap as each place it may write, so it and a destination it shares that bucket with may stop pruning until you delete one.**
+  Backups, restores and edits keep working, and nothing is re-sent. No migration; rolling back is safe.
+  ([#3618](https://github.com/The-Verscienta/kiln_cms/pull/3618) · [long form](docs/changelog/unreleased.md#backup-s3-bucket-in-endpoint-upgrade))
+
+- **If a site with live blogs has records whose custom fields were written without a save (raw SQL, a restored backup, a 1.5.0 to 1.12.1 backfill run not repeated), run `mix kiln.links.backfill` once after upgrading.**
+  Live blog updates now come from the reference edges, so an update with no edge drops out until its next save. No migration; rolling back is safe.
+  ([#3631](https://github.com/The-Verscienta/kiln_cms/pull/3631) · [long form](docs/changelog/unreleased.md#live-blog-reads-reference-edges-upgrade))
+
 ### Breaking
 
 - **`scripts/restore.sh db` and `end-access` refuse to run without `RESTORE_KEEP_ADMIN=<an admin's email>` (every other staff account is held) or `RESTORE_KEEP_ACCOUNTS=1` (none is), and the success line `KILN_RESTORE_ACCESS_STATUS=ended-and-checked` is retired.**
@@ -112,6 +120,26 @@ else.
   A document with a queued fire but a stored artifact is served its last good artifact. Additive: a client that ignores `pending` still gets the document one request later; `503` remains for a page with more than 25 unfired documents.
   ([long form](docs/changelog/unreleased.md#sync-pending-documents))
 
+- **The hourly event-occurrence sweep no longer stops at 200 events it can't update, leaving every event behind them showing a past date.**
+  Each event it can't update is still logged and retried on the next run. The warning "could not be advanced; leaving them for the next run" is gone.
+  ([#3654](https://github.com/The-Verscienta/kiln_cms/pull/3654) · [long form](docs/changelog/unreleased.md#events-sweep-keyset))
+- **The backup heartbeat no longer starts a second backup-directory id read beside one that is still running after an error, and no longer stops reading the id after an error that follows a finished read.**
+  The error is logged and the beat still goes out with no id, as before. No configuration change.
+  ([#3648](https://github.com/The-Verscienta/kiln_cms/pull/3648) · [long form](docs/changelog/unreleased.md#heartbeat-id-read-tracking))
+- **HTML imports (WordPress, Ghost, envelope, portability) keep an image that isn't alone in its paragraph, as a link to the picture labeled with its alt text, instead of dropping it.**
+  A standalone image is still an image block. Content imported before this release is not repaired.
+  ([#3645](https://github.com/The-Verscienta/kiln_cms/pull/3645) · [long form](docs/changelog/unreleased.md#html-import-inline-images))
+- **The content editor no longer crashes on a gallery, accordion, FAQ or how-to title that isn't text, or on rich-text lists and tables with malformed entries.**
+  Only the editor who sent such a change was affected, and it could not be saved.
+  ([#3645](https://github.com/The-Verscienta/kiln_cms/pull/3645) · [long form](docs/changelog/unreleased.md#editor-malformed-draft-values))
+- **`mix kiln.links.backfill --reconcile` (or `bin/kiln_cms rpc 'KilnCMS.Release.reconcile_nested_reference_links()'` on a release) writes the reference links inside group rows and flexible items that the 1.12.1 backfill dropped and the plain backfill never restores.**
+  Insert-only and safe beside saves; it never writes the records themselves. Run it once if live blogs or reverse fields miss updates referenced from inside a group or flexible field.
+  ([#3640](https://github.com/The-Verscienta/kiln_cms/pull/3640) · [long form](docs/changelog/unreleased.md#links-backfill-reconcile-nested))
+- **`GET /api/search` no longer answers `partial: true` because of a section that found nothing, when the query budget ran out before that section was reranked.**
+  A section with no hits has nothing to rerank, so it is no longer listed under `incomplete`; a section with hits that misses its rerank still is. No change to the response shape.
+  ([#3639](https://github.com/The-Verscienta/kiln_cms/pull/3639) · [long form](docs/changelog/unreleased.md#search-empty-section-not-partial))
+- **Public forms: a field named `slug` now receives the visitor's answer, and a submission whose `locale` is too long or not a valid value is accepted with no language recorded instead of returning a 500.** Both `POST /forms/:slug` and `POST /api/forms/:slug` now read a submission from the request body only; values in the query string of a submission POST are no longer read.
+  ([#3615](https://github.com/The-Verscienta/kiln_cms/pull/3615) · [long form](docs/changelog/unreleased.md#form-submission-body-params))
 - **A site storage profile for an S3-compatible provider whose region AWS doesn't have (Backblaze B2 `us-west-004`, Wasabi `us-central-1`) now works.** Uploads to it were refused as unreadable settings, and saving such a region with no endpoint failed with an error instead of asking for the endpoint.
   ([#3614](https://github.com/The-Verscienta/kiln_cms/pull/3614) · [long form](docs/changelog/unreleased.md#site-storage-non-aws-region))
 - **Scanner guard: an automatic IP-block rule is now told apart by its actor-set `source`, not the "Automatic:" note, so an admin rule merely noted "Automatic:" no longer counts toward the guard's rule cap or shows as automatic on `/editor/ip-blocks`.** The console marks scanner-guard rules with an **Automatic** badge and states their refusals are logged but raise no security alert, and `kiln_cms.ip_block.refused.count` is now tagged by the matched rule's `source`.
@@ -172,6 +200,13 @@ else.
 - **Backups: the note that turns downloads off now follows the organization count while the page is open, so a second organization hides the Download menus without a reload, and it says when Kiln can't tell yet how many organizations there are.**
   Downloads stay refused exactly as before; only the page's display and wording change. No migration, no API change.
   ([#3599](https://github.com/The-Verscienta/kiln_cms/pull/3599) · [long form](docs/changelog/unreleased.md#backup-download-note-follows-org-count))
+- **Backups: a new S3 destination whose endpoint is a bucket's own address on a known store (AWS, R2, B2, Wasabi, Scaleway, OVHcloud, Linode, Spaces, GCS) is refused with the service endpoint to use, so two destinations on one bucket can no longer prune each other's backups.**
+  Other hosts, such as a MinIO, are never refused; destinations stored before keep working.
+  ([#3618](https://github.com/The-Verscienta/kiln_cms/pull/3618) · [long form](docs/changelog/unreleased.md#backup-s3-bucket-in-endpoint))
+
+- **A reference id stored in upper or mixed case now names the same record everywhere a save, edge, reverse field, `on_target_delete: :clear`, GraphQL reference edit, delivery or live blog compares it, and only a 36-character text uuid counts as an id.**
+  Saves no longer rebuild such an edge or trip `max_sources`, `[A, a]` no longer fails, and a readable target is no longer masked. Reference filters take the id in any case. No migration.
+  ([#3631](https://github.com/The-Verscienta/kiln_cms/pull/3631) · [long form](docs/changelog/unreleased.md#reference-id-any-case))
 
 ### Security
 

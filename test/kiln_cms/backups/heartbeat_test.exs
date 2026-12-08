@@ -986,6 +986,67 @@ defmodule KilnCMS.Backups.HeartbeatTest do
       assert log =~ ":timeout_value"
     end
 
+    # #3609: the error comes after the read started, so it stays tracked.
+    test "an error while waiting on a started read keeps it tracked: one read across ticks", %{
+      state: state
+    } do
+      blocking_reader!(:not_a_timeout)
+
+      {state, log} = with_log([level: :warning], fn -> Heartbeat.tick(state) end)
+
+      assert_received {:reader, reader}
+      assert log =~ ":timeout_value"
+      assert %{beat_ok?: true, dir_id_task: %{pid: ^reader}} = state
+      assert readers() == [reader]
+
+      # In flight: the next tick only checks it and starts none.
+      state = Heartbeat.tick(state)
+
+      refute_received {:reader, _}
+      assert readers() == [reader]
+      assert state.dir_id_task.pid == reader
+
+      # Its late answer is a normal reply: the heartbeat takes it, and the
+      # read is over.
+      %{ref: ref} = state.dir_id_task
+      fresh = Ash.UUID.generate()
+      release(reader, {:ok, fresh})
+      assert_received {^ref, {:ok, ^fresh}}
+
+      assert {:noreply, %{dir_id_task: nil, dir_id_stalled?: false, last_dir_id: ^fresh}} =
+               Heartbeat.handle_info({ref, {:ok, fresh}}, state)
+
+      assert readers() == []
+    end
+
+    test "an error after a read's answer was taken ends the read; the next tick reads again", %{
+      dir: dir,
+      state: state
+    } do
+      blocking_reader!()
+      state = Heartbeat.tick(state)
+      assert_received {:reader, reader}
+      assert state.dir_id_stalled?
+
+      # Warning about the read's error raises once its answer is in: the
+      # directory it names can't be printed.
+      state = put_in(state.dir_id_task.ensure?, true)
+      release(reader, {:error, :eacces})
+      put_backups_env(dir: {:not, :a, :path})
+
+      {state, log} = with_log([level: :warning], fn -> Heartbeat.tick(state) end)
+      put_backups_env(dir: dir)
+
+      assert log =~ "the backup-directory id read failed, beating with no id"
+      assert %{beat_ok?: true, dir_id_task: nil, dir_id_stalled?: false} = state
+      assert beat_of("this@node").dir_id == nil
+
+      state = Heartbeat.tick(state)
+      assert_received {:reader, second}
+      assert %{dir_id_task: %{pid: ^second}} = state
+      release(second, {:error, :enoent})
+    end
+
     test "with the readers full, a tick starts none and beats with no id", %{state: state} do
       blocking_reader!()
 

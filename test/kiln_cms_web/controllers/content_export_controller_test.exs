@@ -19,6 +19,7 @@ defmodule KilnCMSWeb.ContentExportControllerTest do
   alias KilnCMS.CMS.Page
   alias KilnCMS.CMS.Post
   alias KilnCMS.RateLimitHelpers
+  alias KilnCMS.Test.BudgetWindow
   alias KilnCMSWeb.ContentExport
   alias KilnCMSWeb.CSV
 
@@ -555,7 +556,10 @@ defmodule KilnCMSWeb.ContentExportControllerTest do
     end
 
     test "the :export bucket is per actor and answers 429", %{conn: conn, prefix: prefix} do
-      RateLimitHelpers.put_limit(:export, 2)
+      # A window that opened as the test started (#3651): at the shipped
+      # one-minute scale a minute boundary between the exports lets the third
+      # one through.
+      RateLimitHelpers.put_limit(:export, 2, BudgetWindow.fresh_window_ms())
       other = log_in(build_conn(), authed_user(:editor))
 
       for _ <- 1..2, do: assert(conn |> csv(%{"q" => prefix}) |> response(200))
@@ -572,7 +576,9 @@ defmodule KilnCMSWeb.ContentExportControllerTest do
     end
 
     test "HEAD neither bills the budget nor streams", %{conn: conn, prefix: prefix} do
-      RateLimitHelpers.put_limit(:export, 1)
+      # A window that opened as the test started (#3651): a minute boundary
+      # before the GET would let it through even if a HEAD had billed.
+      RateLimitHelpers.put_limit(:export, 1, BudgetWindow.fresh_window_ms())
 
       for _ <- 1..3 do
         conn = head(conn, "/editor/content/export.csv?q=#{prefix}")

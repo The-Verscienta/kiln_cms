@@ -1720,10 +1720,10 @@ defmodule KilnCMSWeb.EditorLiveTest do
 
       lv_pid = lv.pid
       lv |> element(~s(input[name="form[title]"])) |> render_focus()
-      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^lv_pid}}}, 2_000
+      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^lv_pid}}}, 5_000
 
       lv |> element(~s(input[name="form[title]"])) |> render_blur()
-      assert_receive {:field_locks, ^topic, locks} when not is_map_key(locks, "title"), 2_000
+      assert_receive {:field_locks, ^topic, locks} when not is_map_key(locks, "title"), 5_000
       assert FieldLock.locks(topic) == %{}
     end
 
@@ -1873,16 +1873,29 @@ defmodule KilnCMSWeb.EditorLiveTest do
       |> element(~s(button[phx-click="ask_takeover"][phx-value-field="title"]))
       |> render_click()
 
+      # Every wait below is on a message, never on the clock (#2798): a
+      # generous bound costs nothing once the message is there, and a loaded
+      # suite only ever makes the transfer later.
+      flush_ms = Application.fetch_env!(:kiln_cms, FieldLock)[:flush_ms]
+      asked_at = System.monotonic_time(:millisecond)
       refute render_click(lv, "confirm_takeover", %{}) =~ "takeover-dialog"
 
       # The holder was asked to flush — and ignores it.
-      assert_receive {:holder, ^holder, {:lock_flush, ^topic, "title"}}, 1_000
-      assert %{"title" => %{pid: ^holder}} = FieldLock.locks(topic)
+      assert_receive {:holder, ^holder, {:lock_flush, ^topic, "title"}}, 5_000
 
-      # `flush_ms` is 400 in test config: the lock stops waiting on its own.
-      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^lv_pid}}}, 2_000
-      assert_receive {:holder, ^holder, {:lock_taken, ^topic, "title", _by}}, 1_000
-      assert_push_event(lv, "lock_granted", %{field: "title"}, 1_000)
+      # The lock stops waiting on its own, and not before the flush timeout
+      # ran out. (Asserting the holder still has the field at some moment in
+      # between would race that timeout on a loaded scheduler.)
+      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^lv_pid}}}, flush_ms + 5_000
+      assert System.monotonic_time(:millisecond) - asked_at >= flush_ms
+      assert_receive {:holder, ^holder, {:lock_taken, ^topic, "title", _by}}, 5_000
+
+      # The lock sent `lock_granted` to the LiveView before it broadcast the
+      # lock map just received, so it is in the LiveView's mailbox: `render/1`
+      # returns only after the LiveView has handled it (and its reload of the
+      # record) and the push has reached this process.
+      render(lv)
+      assert_push_event(lv, "lock_granted", %{field: "title"}, 0)
 
       unlocked = render(lv)
       refute unlocked =~ "ring-warning"
@@ -1909,7 +1922,7 @@ defmodule KilnCMSWeb.EditorLiveTest do
       # Alice is in the title with an edit queued for autosave (2 s debounce —
       # it has not persisted yet).
       holder |> element(~s(input[name="form[title]"])) |> render_focus()
-      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^holder_pid}}}, 2_000
+      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^holder_pid}}}, 5_000
       holder |> form("#page-editor", form: %{title: "Flushed by takeover"}) |> render_change()
       assert Ash.get!(Page, page.id, authorize?: false).title == "Original"
 
@@ -1921,14 +1934,21 @@ defmodule KilnCMSWeb.EditorLiveTest do
 
       render_click(taker, "confirm_takeover", %{})
 
-      # Alice's client is asked for whatever sits in its debounce…
-      assert_push_event(holder, "flush_body", %{field: "title"})
+      # Alice's client is asked for whatever sits in its debounce… The lock
+      # sent her `lock_flush` before it answered Bob's takeover, so it is in
+      # her mailbox: `render/1` returns once she has handled it and the push
+      # has reached this process (#3620).
+      render(holder)
+      assert_push_event(holder, "flush_body", %{field: "title"}, 0)
       # …and answers. The pending autosave persists before the lock moves.
       render_hook(holder, "body_flushed", %{"field" => "title"})
       assert Ash.get!(Page, page.id, authorize?: false).title == "Flushed by takeover"
 
-      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^taker_pid}}}, 2_000
-      assert_push_event(taker, "lock_granted", %{field: "title"}, 1_000)
+      # `lock_granted` went to Bob before the lock map below was broadcast, so
+      # it waits in his mailbox and `render/1` drains it (#3620).
+      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^taker_pid}}}, 5_000
+      render(taker)
+      assert_push_event(taker, "lock_granted", %{field: "title"}, 0)
 
       # Bob had nothing in flight, so he edits the flushed text, unlocked.
       taken = render(taker)
@@ -1965,7 +1985,7 @@ defmodule KilnCMSWeb.EditorLiveTest do
 
       holder_pid = holder.pid
       holder |> element(~s(input[name="form[title]"])) |> render_focus()
-      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^holder_pid}}}, 2_000
+      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^holder_pid}}}, 5_000
       holder |> form("#page-editor", form: %{title: "Flushed live"}) |> render_change()
       assert CMS.get_page!(page.id, authorize?: false).working_title == nil
 
@@ -1975,12 +1995,15 @@ defmodule KilnCMSWeb.EditorLiveTest do
 
       assert render(taker) =~ "Nothing is lost"
       render_click(taker, "confirm_takeover", %{})
-      assert_push_event(holder, "flush_body", %{field: "title"})
+      # Each push is already on its way, as in the draft test above (#3620).
+      render(holder)
+      assert_push_event(holder, "flush_body", %{field: "title"}, 0)
       render_hook(holder, "body_flushed", %{"field" => "title"})
 
       taker_pid = taker.pid
-      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^taker_pid}}}, 2_000
-      assert_push_event(taker, "lock_granted", %{field: "title"}, 1_000)
+      assert_receive {:field_locks, ^topic, %{"title" => %{pid: ^taker_pid}}}, 5_000
+      render(taker)
+      assert_push_event(taker, "lock_granted", %{field: "title"}, 0)
 
       # The edit is in the working copy; readers still get the live title.
       saved = CMS.get_page!(page.id, authorize?: false)

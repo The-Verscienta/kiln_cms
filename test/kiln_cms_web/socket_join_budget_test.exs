@@ -6,7 +6,8 @@ defmodule KilnCMSWeb.SocketJoinBudgetTest do
 
   `config/test.exs` raises all three buckets to a million so the rest of the
   suite never sees them; every test here lowers the one it needs back through
-  the same override `RateLimit.limits/0` reads, and restores it after.
+  the same override `RateLimit.limits/0` reads, in a window of its own
+  (`KilnCMS.Test.BudgetWindow.fresh_window_ms/0`), and restores it after.
   `async: false` for that, and because the Hammer ETS table is one per node.
 
   Per-socket wiring (that `connect/1,2,3` actually calls `charge/2`, first,
@@ -16,9 +17,10 @@ defmodule KilnCMSWeb.SocketJoinBudgetTest do
   """
   use ExUnit.Case, async: false
 
-  import KilnCMS.RateLimitHelpers, only: [client_address: 0, put_limit: 2, spent: 2]
+  import KilnCMS.RateLimitHelpers, only: [client_address: 0, spent: 2]
 
   alias KilnCMS.RateLimitHelpers
+  alias KilnCMS.Test.BudgetWindow
   alias KilnCMSWeb.RateLimit
   alias KilnCMSWeb.SocketJoinBudget
 
@@ -27,6 +29,14 @@ defmodule KilnCMSWeb.SocketJoinBudgetTest do
   setup do
     RateLimitHelpers.restore_limits_on_exit()
   end
+
+  # A window that opened as the test started, not the shipped one minute
+  # (#3629, as #3468 did for `:live_join`). Hammer's windows are clock-aligned
+  # (`div(now, scale)`), so at a one-minute scale a connect counted before a
+  # minute boundary is gone after it, and the connect that should be refused
+  # is allowed.
+  defp put_limit(bucket, limit),
+    do: RateLimitHelpers.put_limit(bucket, limit, BudgetWindow.fresh_window_ms())
 
   defp connect_info(address),
     do: %{peer_data: %{address: address, port: 111, ssl_cert: nil}, x_headers: []}

@@ -367,8 +367,11 @@ defmodule KilnCMS.Backups.Heartbeat do
   # track of a read in flight. An error in the id read itself is no reason
   # not to beat (`init/1` ticks at once, so a raise here would crash-loop the
   # heartbeat and stop the application): it is logged and the beat goes out
-  # with no id. The parts that handle a read in flight rescue their own
-  # errors, so this keeps its tracking too.
+  # with no id. The parts that handle a started read (`await_read/2`,
+  # `read_done/2`) rescue their own errors and return its tracking: kept
+  # while it runs, ended once its answer is taken (#3609). An error that
+  # reaches the rescue here comes before a read starts, so the state from
+  # before it is still right.
   defp beat(state) do
     {dir_id, state} =
       try do
@@ -453,14 +456,45 @@ defmodule KilnCMS.Backups.Heartbeat do
   # a read that ends during this tick, none while one is held up. A read
   # still running from an earlier tick is only checked, never waited on
   # again or joined by a second one (see "The backup-directory id read").
-  defp dir_id(state) do
-    {id, state} =
-      case state.dir_id_task do
-        nil -> state |> start_read() |> await_read(dir_id_timeout_ms())
-        _running -> await_read(state, 0)
-      end
+  defp dir_id(%{dir_id_task: nil} = state) do
+    timeout = dir_id_timeout_ms()
+    state |> start_read() |> check_read(timeout)
+  end
 
-    if state.dir_id_task, do: {nil, stalled(state)}, else: {id, state}
+  defp dir_id(state), do: check_read(state, 0)
+
+  defp check_read(%{dir_id_task: nil} = state, _timeout), do: {nil, state}
+
+  defp check_read(state, timeout) do
+    case await_read(state, timeout) do
+      {:done, outcome} -> read_done(state, outcome)
+      {:running, state} -> {nil, state}
+    end
+  end
+
+  # Waits on the read for its answer, which ends it, or reports it held up.
+  # An error here comes before its answer is taken, so the read is still
+  # running: it is logged and stays tracked, and the next tick finds it in
+  # flight and starts none (#3609).
+  defp await_read(%{dir_id_task: %{ref: ref}} = state, timeout) do
+    receive do
+      {^ref, result} ->
+        Process.demonitor(ref, [:flush])
+        {:done, {:result, result}}
+
+      {:DOWN, ^ref, :process, _pid, _reason} ->
+        {:done, :none}
+    after
+      timeout -> {:running, stalled(state)}
+    end
+  rescue
+    error ->
+      log_dir_id_error(Exception.message(error))
+      {:running, state}
+  catch
+    kind, reason ->
+      log_dir_id_error(inspect({kind, reason}))
+      {:running, state}
   end
 
   # `Backups.dir/0` and the marker sync's switch are read here, in the
@@ -504,23 +538,10 @@ defmodule KilnCMS.Backups.Heartbeat do
       state
   end
 
-  defp await_read(%{dir_id_task: nil} = state, _timeout), do: {nil, state}
-
-  defp await_read(%{dir_id_task: %{ref: ref}} = state, timeout) do
-    receive do
-      {^ref, result} ->
-        Process.demonitor(ref, [:flush])
-        read_done(state, {:result, result})
-
-      {:DOWN, ^ref, :process, _pid, _reason} ->
-        read_done(state, :none)
-    after
-      timeout -> {nil, state}
-    end
-  end
-
   # The id a finished read gives: none for one that crashed (`:none`) or
-  # answered something unexpected. The read is over either way.
+  # answered something unexpected. The read is over either way, so an error
+  # here (its answer already taken) ends its tracking too: kept, it would
+  # wait for an answer that never comes, and no read would start again.
   defp read_done(%{dir_id_task: task} = state, outcome) do
     if state.dir_id_stalled? do
       Logger.info(
@@ -535,6 +556,14 @@ defmodule KilnCMS.Backups.Heartbeat do
       {:result, result} -> dir_id_result(state, task.ensure?, result)
       :none -> {nil, state}
     end
+  rescue
+    error ->
+      log_dir_id_error(Exception.message(error))
+      {nil, %{state | dir_id_task: nil, dir_id_stalled?: false}}
+  catch
+    kind, reason ->
+      log_dir_id_error(inspect({kind, reason}))
+      {nil, %{state | dir_id_task: nil, dir_id_stalled?: false}}
   end
 
   # With the marker sync off nothing routes by a cron-only directory's id, so

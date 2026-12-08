@@ -182,6 +182,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   alias KilnCMS.CMS.FieldValue
   alias KilnCMS.CMS.PrivateFields
   alias KilnCMS.CMS.ReferenceSelection
+  alias KilnCMS.CMS.ReferenceSnapshots
   alias KilnCMS.CMS.ScalarLists
   alias KilnCMS.CMS.UniqueValues
   alias KilnCMS.CMS.WorkingCopy
@@ -1110,8 +1111,14 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   # drops it off a top-level field), so this pass is the top level's only.
   defp select({:ok, value} = ok, %{field_type: :reference} = def, stored, {read_opts, _, true}) do
     selection = ReferenceSelection.normalize(Map.get(def, :selection))
-    stored_ids = snapshot_ids(stored)
-    added = for %{"id" => id} = item <- List.wrap(value), id not in stored_ids, do: item
+    # Canonical on both sides: a stored id in upper case (a value written
+    # around this path) is the same connection, not an added one.
+    stored_ids = stored |> snapshot_ids() |> MapSet.new(&ReferenceSnapshots.canonical_id/1)
+
+    added =
+      for %{"id" => id} = item <- List.wrap(value),
+          not MapSet.member?(stored_ids, ReferenceSnapshots.canonical_id(id)),
+          do: item
 
     if is_nil(selection) or added == [] do
       ok
@@ -1182,12 +1189,20 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     end
   end
 
+  # Keyed by the canonical id, so a connection stored in upper case keeps
+  # its link values.
   defp stored_links(stored) do
     stored
     |> List.wrap()
     |> Enum.flat_map(fn
-      %{"id" => id, "link" => %{} = link} -> [{id, link}]
-      _other -> []
+      %{"id" => id, "link" => %{} = link} ->
+        case ReferenceSnapshots.canonical_id(id) do
+          nil -> []
+          canonical -> [{canonical, link}]
+        end
+
+      _other ->
+        []
     end)
     |> Map.new()
   end
@@ -1218,7 +1233,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   # (coerced), else the one this connection stored, else the default.
   defp link_item(item, input, links, stored, {read_opts, mode, check?}) do
     given = link_input(input)
-    kept = Map.get(stored, item["id"], %{})
+    kept = Map.get(stored, ReferenceSnapshots.canonical_id(item["id"]), %{})
 
     {cleaned, problems} =
       Enum.reduce(links, {%{}, []}, fn link, {cleaned, problems} ->

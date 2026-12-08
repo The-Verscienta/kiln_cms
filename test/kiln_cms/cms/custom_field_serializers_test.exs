@@ -139,7 +139,6 @@ defmodule KilnCMS.CMS.CustomFieldSerializersTest do
       lib/kiln_cms/events/index.ex
       lib/kiln_cms/firing/custom_fields.ex
       lib/kiln_cms/firing/engine.ex
-      lib/kiln_cms/firing/live_blog.ex
       lib/kiln_cms/firing/point_in_time.ex
       lib/kiln_cms/firing/references.ex
       lib/kiln_cms/i18n/field_fallback.ex

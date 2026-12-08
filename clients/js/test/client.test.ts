@@ -806,6 +806,8 @@ describe("transport", () => {
         '{"data": 1}',
         '{"data": []}',
         '{"errors": [null]}',
+        '{"errors": [[]]}',
+        '{"errors": ["x"]}',
       ],
     ],
   ];

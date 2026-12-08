@@ -33,7 +33,7 @@ defmodule KilnCMS.Test.FieldLockHolder do
     receive do
       {:acquired, ^pid, result} -> {pid, result}
     after
-      1_000 -> raise "the holder never acquired #{inspect(field)}"
+      5_000 -> raise "the holder never acquired #{inspect(field)}"
     end
   end
 
@@ -45,7 +45,7 @@ defmodule KilnCMS.Test.FieldLockHolder do
     receive do
       {:released, ^ref} -> :ok
     after
-      1_000 -> raise "the holder never released #{inspect(field)}"
+      5_000 -> raise "the holder never released #{inspect(field)}"
     end
   end
 

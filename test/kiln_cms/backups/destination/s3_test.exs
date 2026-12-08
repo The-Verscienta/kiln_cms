@@ -19,6 +19,7 @@ defmodule KilnCMS.Backups.Destination.S3Test do
   @moduletag :tmp_dir
 
   @secret "very-secret-access-key-xyz"
+  @account "0123456789abcdef0123456789abcdef"
   @key_id "AKIDTESTKEY123"
 
   defp config(settings \\ %{}) do
@@ -1028,6 +1029,106 @@ defmodule KilnCMS.Backups.Destination.S3Test do
       assert {:error, {:permanent, message}} = S3.test(config())
       assert message =~ "reading the test file back"
       assert FakeS3.keys(fake) == []
+    end
+  end
+
+  # #3141: a new destination with such an endpoint is refused on create
+  # (`Validations.AdapterSettings`), not here: one stored before still runs.
+  describe "an endpoint that names a bucket (stored before #3141)" do
+    test "still writes and reads: into the host's bucket, under the bucket setting",
+         %{tmp_dir: dir} do
+      fake = FakeS3.start()
+      file = file!(dir, 500)
+
+      legacy =
+        config(%{"endpoint" => "https://kiln-backups.s3.amazonaws.com", "bucket" => "legacy"})
+
+      assert S3.validate(legacy) == :ok
+      assert S3.put(legacy, file, []) == :ok
+      assert FakeS3.object(fake, "legacy/#{key(file)}").body == File.read!(file.path)
+
+      to = Path.join(dir, "restored.dump")
+      assert S3.get(legacy, %{subdir: "db", name: file.name}, to) == :ok
+      assert sha256(File.read!(to)) == file.sha256
+
+      # Its location is as stored: the overlap checks read it both ways.
+      assert S3.location(legacy) ==
+               {:s3, "kiln-backups.s3.amazonaws.com", 443, "legacy", ["site", "a"]}
+    end
+  end
+
+  describe "Endpoint.bucket_in_host/1 (#3141)" do
+    test "a bucket's own name on a known store answers the bucket and the service host" do
+      for {host, bucket, service} <- [
+            {"kiln.s3.amazonaws.com", "kiln", "s3.amazonaws.com"},
+            {"kiln.s3.eu-west-1.amazonaws.com", "kiln", "s3.eu-west-1.amazonaws.com"},
+            {"kiln.s3-eu-west-1.amazonaws.com", "kiln", "s3-eu-west-1.amazonaws.com"},
+            {"kiln.s3.us-gov-west-1.amazonaws.com", "kiln", "s3.us-gov-west-1.amazonaws.com"},
+            {"kiln.s3.dualstack.us-east-1.amazonaws.com", "kiln",
+             "s3.dualstack.us-east-1.amazonaws.com"},
+            {"kiln.s3-fips.us-east-1.amazonaws.com", "kiln", "s3-fips.us-east-1.amazonaws.com"},
+            {"kiln.s3-fips.dualstack.us-east-1.amazonaws.com", "kiln",
+             "s3-fips.dualstack.us-east-1.amazonaws.com"},
+            {"kiln.s3-external-1.amazonaws.com", "kiln", "s3-external-1.amazonaws.com"},
+            {"kiln.s3-accelerate.amazonaws.com", "kiln", "s3-accelerate.amazonaws.com"},
+            {"kiln.s3-accelerate.dualstack.amazonaws.com", "kiln",
+             "s3-accelerate.dualstack.amazonaws.com"},
+            {"kiln.s3.cn-north-1.amazonaws.com.cn", "kiln", "s3.cn-north-1.amazonaws.com.cn"},
+            {"kiln.s3.us-west-004.backblazeb2.com", "kiln", "s3.us-west-004.backblazeb2.com"},
+            {"kiln.s3.wasabisys.com", "kiln", "s3.wasabisys.com"},
+            {"kiln.s3.eu-central-1.wasabisys.com", "kiln", "s3.eu-central-1.wasabisys.com"},
+            {"kiln.s3.fr-par.scw.cloud", "kiln", "s3.fr-par.scw.cloud"},
+            {"kiln.s3.gra.io.cloud.ovh.net", "kiln", "s3.gra.io.cloud.ovh.net"},
+            {"kiln.s3.gra.perf.cloud.ovh.net", "kiln", "s3.gra.perf.cloud.ovh.net"},
+            {"kiln.us-ord-1.linodeobjects.com", "kiln", "us-ord-1.linodeobjects.com"},
+            {"kiln.nyc3.digitaloceanspaces.com", "kiln", "nyc3.digitaloceanspaces.com"},
+            {"kiln.storage.googleapis.com", "kiln", "storage.googleapis.com"},
+            {"kiln.#{@account}.r2.cloudflarestorage.com", "kiln",
+             "#{@account}.r2.cloudflarestorage.com"},
+            {"kiln.#{@account}.eu.r2.cloudflarestorage.com", "kiln",
+             "#{@account}.eu.r2.cloudflarestorage.com"},
+            {"kiln.#{@account}.fedramp.r2.cloudflarestorage.com", "kiln",
+             "#{@account}.fedramp.r2.cloudflarestorage.com"},
+            # A dotted bucket, `.s3.` and all, is everything in front.
+            {"my.s3.bucket.s3.amazonaws.com", "my.s3.bucket", "s3.amazonaws.com"},
+            {"backups.example.com.storage.googleapis.com", "backups.example.com",
+             "storage.googleapis.com"}
+          ] do
+        assert Endpoint.bucket_in_host(host) == {:ok, bucket, service}, host
+      end
+    end
+
+    test "a service host itself, or a host of no known store, names no bucket" do
+      for host <- [
+            "s3.amazonaws.com",
+            "s3.eu-west-1.amazonaws.com",
+            "s3-eu-west-1.amazonaws.com",
+            "s3.dualstack.us-east-1.amazonaws.com",
+            "s3-fips.dualstack.us-east-1.amazonaws.com",
+            "s3-accelerate.dualstack.amazonaws.com",
+            "s3.us-west-004.backblazeb2.com",
+            "s3.wasabisys.com",
+            "s3.eu-central-1.wasabisys.com",
+            "s3.fr-par.scw.cloud",
+            "s3.gra.io.cloud.ovh.net",
+            "us-ord-1.linodeobjects.com",
+            "nyc3.digitaloceanspaces.com",
+            "storage.googleapis.com",
+            "#{@account}.r2.cloudflarestorage.com",
+            "#{@account}.eu.r2.cloudflarestorage.com",
+            # Not S3 APIs, or not a known store: never read as a bucket.
+            "kiln.s3-website-us-east-1.amazonaws.com",
+            "kiln.nyc3.cdn.digitaloceanspaces.com",
+            "nas.s3.home.arpa",
+            "backup.s3.corp.example",
+            "minio.internal.example",
+            "s3.test",
+            "10.0.0.5",
+            ".s3.amazonaws.com",
+            ""
+          ] do
+        assert Endpoint.bucket_in_host(host) == :none, host
+      end
     end
   end
 
