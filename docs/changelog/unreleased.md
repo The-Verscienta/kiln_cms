@@ -126,6 +126,13 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="heartbeat-id-read-tracking"></a>
+
+- **The backup heartbeat keeps track of its backup-directory id read across an error (#3609).** Each tick, `KilnCMS.Backups.Heartbeat` reads the id of the backup directory in a separate process. It allows only one read at a time, so a read held up on a hung mount is checked again on the next tick, never joined by a second one. An error raised while the heartbeat waited on that read sent it back to its state from before the read started. The read kept running untracked, the next tick started a second one beside it, and the first read's late answer was dropped.
+  - An error before the read answers now keeps the read tracked, and its late answer is used as usual.
+  - An error after the answer was taken now ends the tracking. Before, a read carried over from an earlier tick could stay tracked after it finished, and the heartbeat then beat with no id until it was restarted.
+  - Both cases still log `the backup-directory id read failed, beating with no id: …` and send the beat.
+
 <a id="links-backfill-reconcile-nested"></a>
 
 - **The reference-link backfill can restore nested edges (#3357).** Since v1.12.1 a save writes an edge for each reference inside a group row or flexible item, keyed by its dotted path (#2282). The SQL backfill keeps those edges but never inserts them, so an install that lost them to the 1.12.1 backfill got each one back only on that record's next changing save. `mix kiln.links.backfill --reconcile` (on a release, `bin/kiln_cms rpc 'KilnCMS.Release.reconcile_nested_reference_links()'`) runs the usual backfill, then walks every content table by id, trashed records included, and inserts the nested edges `ContentLinks.desired/2` implies and the record lacks. It prints `Nested reference links: N records visited, M written, K skipped (purged mid-run), 0 removed.`
