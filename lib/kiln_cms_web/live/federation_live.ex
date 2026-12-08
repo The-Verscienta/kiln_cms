@@ -602,6 +602,13 @@ defmodule KilnCMSWeb.FederationLive do
               </tbody>
             </table>
           </div>
+          <%!-- One delivery per distinct inbox (#2753), so a shared inbox's row
+               stands for every follower behind it (#3197). --%>
+          <p :if={@deliveries != []} id="deliveries-note" class="text-sm text-base-content/70">
+            {gettext(
+              "One row per inbox: a server that shares an inbox gets one delivery for all its followers here."
+            )}
+          </p>
         </section>
       </div>
     </Layouts.console>

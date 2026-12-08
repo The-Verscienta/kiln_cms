@@ -17613,6 +17613,11 @@ msgstr "Una por línea: una dirección IPv4 o IPv6, o un rango como 198.51.100.0
 msgid "One record — an author, a parent product."
 msgstr "Un registro — un autor, un producto principal."
 
+#: lib/kiln_cms_web/live/federation_live.ex
+#, elixir-autogen, elixir-format
+msgid "One row per inbox: a server that shares an inbox gets one delivery for all its followers here."
+msgstr "Una fila por bandeja de entrada: un servidor que comparte una bandeja de entrada recibe aquí una sola entrega para todos sus seguidores."
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "One set of values"

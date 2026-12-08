@@ -270,6 +270,38 @@ defmodule KilnCMSWeb.FederationLiveTest do
       assert has_element?(lv, "#delivery-#{delivery.id} span", "Pending")
     end
 
+    # #3197: a row can stand for several followers (one POST per shared inbox,
+    # #2753), and the page says so under the table.
+    test "the delivery ledger says a row is per inbox, not per follower", %{
+      conn: conn,
+      org_id: org_id
+    } do
+      {:ok, empty, _html} = live(conn, ~p"/editor/federation")
+      assert has_element?(empty, "section", "Nothing has been delivered yet.")
+      refute has_element?(empty, "#deliveries-note")
+
+      # A shared inbox's row: no `follower_id`.
+      Federation.create_federation_delivery!(
+        %{
+          inbox_uri: "https://shared.example/inbox",
+          activity_type: :create,
+          activity: %{"type" => "Create"},
+          document_id: Ash.UUID.generate()
+        },
+        authorize?: false,
+        tenant: org_id
+      )
+
+      {:ok, lv, _html} = live(conn, ~p"/editor/federation")
+
+      assert has_element?(
+               lv,
+               "#deliveries-note",
+               "One row per inbox: a server that shares an inbox gets one delivery " <>
+                 "for all its followers here."
+             )
+    end
+
     test "a follower past the drop ceiling is marked, and the deliverable count says so", %{
       conn: conn,
       org_id: org_id

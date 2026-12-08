@@ -149,6 +149,10 @@ carries the reasoning.
   - **For developers.** A new read action, `KilnCMS.Newsletter.Subscriber` `:admin_list`, with code interface `KilnCMS.Newsletter.search_subscribers/2`: an optional `query` (up to 255 characters), sorted newest first, keyset-paged with a default page of 50. It adds no policy: the blanket policy admits site admins and refuses everyone else, the `:newsletter` system actor included, as a filtered read (an empty page; `authorize_with: :error` gives `Ash.Error.Forbidden`). See the [policy matrix](../policy-matrix.md). It is not exposed through JSON:API, GraphQL or MCP.
   - **Upgrade.** No migration, environment variable or API change. Rolling the pin back is safe; the list goes back to the newest 100.
 
+<a id="federation-deliveries-per-inbox-note"></a>
+
+- **Federation's Recent deliveries says a row is per inbox, not per follower (#3197).** Since #2753 a publish sends one signed POST per distinct inbox, so a row under **Recent deliveries** on `/editor/federation` can stand for every follower on a server that shares an inbox, and nothing on the page said so. When the table has rows, a line under it now reads: *One row per inbox: a server that shares an inbox gets one delivery for all its followers here.* The **Followers** table's **Last delivered** and **Failures** columns still show each follower's outcome. Why a shared row settles against whoever is at the inbox when it settles is in [ADR 0105](../decisions/0105-a-shared-inbox-delivery-settles-against-whoever-is-at-the-inbox-when-it-settles.md); see also [One POST per inbox](../federation.md#one-post-per-inbox-2753). No migration, config or API change.
+
 <a id="password-policy-sign-in-guide-link"></a>
 
 - **The sign-in check on Password policy links to its guide, and the posture line mentions it (#3439).** Follow-up to #2407. Under the **Also check administrators' passwords when they sign in** box on **Password policy** (`/editor/password-policy`), a **Learn more** link opens [Check administrator passwords at sign-in](../account-administration.md#check-administrator-passwords-at-sign-in) in a new tab.
