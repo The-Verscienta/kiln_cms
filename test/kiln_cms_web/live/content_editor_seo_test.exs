@@ -811,6 +811,32 @@ defmodule KilnCMSWeb.ContentEditorSeoTest do
       end
     end
 
+    # An unsaved draft is built from the form params without a cast, so a
+    # client that sends JSON values can put a number where the title belongs.
+    # The block's serializers interpolated it as-is (#3557); a number now
+    # reads as its text.
+    for {type, field} <- [
+          {"gallery", "title"},
+          {"accordion", "title"},
+          {"faq", "title"},
+          {"how_to", "name"}
+        ] do
+      test "#{type} reads a number #{field} as its text", %{conn: conn} do
+        lv = open_with(conn, [%{"_type" => unquote(type)}])
+
+        html =
+          render_change(lv, "validate", %{
+            "form" => %{
+              "blocks" => %{"0" => %{"_type" => unquote(type), unquote(field) => 2026}}
+            }
+          })
+
+        assert Process.alive?(lv.pid)
+        assert html =~ "2026"
+        assert [%{level: 2, text: "2026"}] = outline(lv)
+      end
+    end
+
     defp outline(lv), do: socket(lv).assigns.seo_body_stats.outline
   end
 

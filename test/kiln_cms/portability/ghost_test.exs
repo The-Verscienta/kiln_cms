@@ -89,6 +89,20 @@ defmodule KilnCMS.Portability.GhostTest do
              ]
     end
 
+    # Fails on the code before #3407, which dropped the picture and its alt text.
+    test "an image inside a paragraph stays as a link labeled with its alt text" do
+      html = ~s(<p>Our logo <img src="https://x.test/a.png" alt="Acme"> is blue</p>)
+      json = GhostFixture.json(posts: [GhostFixture.post("i", "inline", "Inline", html: html)])
+
+      {:ok, %{records: [post]}} = Ghost.parse(json)
+
+      assert [%{"type" => "rich_text", "value" => %{"body" => body}}] = post.blocks
+      assert PortableText.to_plain_text(body) == "Our logo Acme is blue"
+      assert [%{"href" => "https://x.test/a.png"}] = Enum.flat_map(body, & &1["markDefs"])
+      # Only image blocks are sideloaded; the inline picture keeps its URL.
+      assert post.image_urls == []
+    end
+
     test "a mobiledoc-only post is reported, not imported empty" do
       old = GhostFixture.post("m", "old", "Old post", html: nil, lexical: nil, mobiledoc: "{}")
       json = GhostFixture.json(posts: [old, GhostFixture.post("n", "new", "New post")])

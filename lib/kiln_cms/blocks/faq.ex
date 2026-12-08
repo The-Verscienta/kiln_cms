@@ -14,6 +14,8 @@ defmodule KilnCMS.Blocks.Faq do
   """
   use Kiln.Block
 
+  alias KilnCMS.Blocks.Text
+
   block :faq do
     # Optional section heading rendered above the list.
     field :title, :string
@@ -37,9 +39,8 @@ defmodule KilnCMS.Blocks.Faq do
       end
 
     title =
-      case block.title do
+      case Text.optional(block.title) do
         nil -> []
-        "" -> []
         title -> ["<h2>", esc(title), "</h2>"]
       end
 
@@ -84,16 +85,15 @@ defmodule KilnCMS.Blocks.Faq do
   @impl Kiln.Block.Renderer
   def search_text(block) do
     text = block |> pairs() |> Enum.map_join(" ", fn {q, a} -> String.trim("#{q} #{a}") end)
-    String.trim("#{block.title || ""} #{text}")
+    String.trim("#{Text.optional(block.title)} #{text}")
   end
 
   # The `:llm` surface: each Q becomes a `###` heading with its answer as the
   # following passage — the naturally chunkable shape answer engines extract.
   def to_markdown(block) do
     title =
-      case block.title do
+      case Text.optional(block.title) do
         nil -> []
-        "" -> []
         title -> ["## " <> title]
       end
 

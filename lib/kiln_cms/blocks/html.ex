@@ -119,7 +119,10 @@ defmodule KilnCMS.Blocks.Html do
 
   @doc """
   `html` split into typed blocks: prose runs as `rich_text`, standalone images
-  as `image`, iframes and bare embeddable URLs as `embed`.
+  as `image`, iframes and bare embeddable URLs as `embed`. An image that shares
+  its paragraph with anything else, or sits in a list, quote, table or heading,
+  stays in the prose as a link to the picture labeled with its alt text (its
+  URL when it has none); inside a link it is just the alt text.
 
   The return value is a list of union **input** maps (`%{"type" => ..., "value"
   => ...}`), ready to pass as a create action's `blocks` argument.
@@ -903,12 +906,40 @@ defmodule KilnCMS.Blocks.Html do
   defp inline_node({tag, _attrs, children}, marks) when is_map_key(@marks, tag),
     do: inline(children, [%{"type" => Map.fetch!(@marks, tag)} | marks])
 
+  # An image `split_top_level/1` did not lift into an image block: one that
+  # shares its paragraph with words or another image, or sits in a list, quote,
+  # table or heading. TipTap prose has no image node, and dropping it lost the
+  # picture and its alt text with no warning (#3407). It stays where it was as
+  # a link to the picture labeled with its alt text, or with its URL when it
+  # has none, the way `KilnCMS.Markdown` treats one (#2771). Inside a link it
+  # is only the label, so one link never nests in another.
+  defp inline_node({"img", attrs, _children}, marks) do
+    src = attrs |> attr("src") |> trimmed()
+
+    case trimmed(attr(attrs, "alt")) || src do
+      nil -> []
+      label when is_nil(src) -> [text_node(label, marks)]
+      label -> [text_node(label, image_link_marks(src, marks))]
+    end
+  end
+
   defp inline_node({tag, _attrs, _children}, _marks)
-       when tag in ["script", "style", "noscript", "img", "iframe"],
+       when tag in ["script", "style", "noscript", "iframe"],
        do: []
 
   defp inline_node({_tag, _attrs, children}, marks), do: inline(children, marks)
   defp inline_node(_other, _marks), do: []
+
+  defp image_link_marks(src, marks) do
+    if Enum.any?(marks, &match?(%{"type" => "link"}, &1)),
+      do: marks,
+      else: [%{"type" => "link", "attrs" => %{"href" => src}} | marks]
+  end
+
+  defp trimmed(value) when is_binary(value),
+    do: value |> normalize_space() |> String.trim() |> presence()
+
+  defp trimmed(_value), do: nil
 
   defp text_node(text, []), do: %{"type" => "text", "text" => text}
 

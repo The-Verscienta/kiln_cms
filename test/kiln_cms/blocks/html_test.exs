@@ -412,6 +412,82 @@ defmodule KilnCMS.Blocks.HtmlTest do
     end
   end
 
+  # An image `to_blocks/2` does not lift into an image block has no inline
+  # node of its own, and it used to vanish, alt text and all (#3407). It stays
+  # as a link to the picture labeled with its alt text, as on the Markdown path.
+  describe "inline images (#3407)" do
+    defp hrefs(body), do: body |> Enum.flat_map(&(&1["markDefs"] || [])) |> Enum.map(& &1["href"])
+
+    test "an image mid-paragraph stays in place as a link labeled with its alt text" do
+      html = ~s(<p>Our logo <img src="https://x.test/a.png" alt="Acme"> is blue</p>)
+
+      assert [%{"type" => "rich_text", "value" => %{"body" => body}}] = blocks(html)
+      assert PortableText.to_plain_text(body) == "Our logo Acme is blue"
+      assert hrefs(body) == ["https://x.test/a.png"]
+    end
+
+    test "an image with no alt text is labeled with its URL" do
+      body = first_body(~s(<p>See <img src="https://x.test/a.png" alt=" "> here</p>))
+
+      assert PortableText.to_plain_text(body) == "See https://x.test/a.png here"
+      assert hrefs(body) == ["https://x.test/a.png"]
+    end
+
+    test "two images in one paragraph both survive, in order" do
+      html =
+        ~s(<p><img src="https://x.test/1.png" alt="First"> and <img src="https://x.test/2.png" alt="Second"></p>)
+
+      assert [%{"type" => "rich_text", "value" => %{"body" => body}}] = blocks(html)
+      assert PortableText.to_plain_text(body) == "First and Second"
+      assert hrefs(body) == ["https://x.test/1.png", "https://x.test/2.png"]
+    end
+
+    test "an image in a list item, a quote or a table cell survives" do
+      for html <- [
+            ~s(<ul><li><img src="https://x.test/1.png" alt="Step"></li></ul>),
+            ~s(<blockquote><p><img src="https://x.test/1.png" alt="Step"></p></blockquote>),
+            ~s(<table><tr><td><img src="https://x.test/1.png" alt="Step"></td></tr></table>)
+          ] do
+        assert [%{"type" => "rich_text", "value" => %{"body" => body}}] = blocks(html)
+        assert PortableText.to_plain_text(body) =~ "Step"
+      end
+
+      body = first_body(~s(<ul><li><img src="https://x.test/1.png" alt="Step"></li></ul>))
+      assert hrefs(body) == ["https://x.test/1.png"]
+    end
+
+    test "a linked image inside prose is the outer link's text" do
+      html =
+        ~s(<p>Built by <a href="https://ci.test/run"><img src="https://x.test/badge.svg" alt="CI"></a> today</p>)
+
+      body = first_body(html)
+      assert PortableText.to_plain_text(body) == "Built by CI today"
+      assert hrefs(body) == ["https://ci.test/run"]
+    end
+
+    test "an image with neither src nor alt is dropped; alt alone is plain text" do
+      assert text(~s(<p>a <img> b</p>)) =~ ~r/\Aa\s+b\z/
+
+      body = first_body(~s(<p>a <img alt="Logo"> b</p>))
+      assert PortableText.to_plain_text(body) == "a Logo b"
+      assert hrefs(body) == []
+    end
+
+    test "an unsafe src keeps its label but not the link" do
+      body = first_body(~s{<p>a <img src="javascript:alert(1)" alt="Logo"> b</p>})
+
+      assert PortableText.to_plain_text(body) == "a Logo b"
+      refute Enum.any?(hrefs(body), &(&1 =~ "javascript"))
+    end
+
+    test "a standalone image is still an image block" do
+      assert types(~s(<p><img src="https://x.test/a.png" alt="A"></p>)) == ["image"]
+
+      assert types(~s(<p><a href="https://ci.test"><img src="https://x.test/a.png"></a></p>)) ==
+               ["image"]
+    end
+  end
+
   describe "empty and nil input" do
     test "nil and empty produce nothing" do
       assert Html.to_portable_text(nil) == []

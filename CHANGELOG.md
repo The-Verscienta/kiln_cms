@@ -119,6 +119,12 @@ else.
 - **The backup heartbeat no longer starts a second backup-directory id read beside one that is still running after an error, and no longer stops reading the id after an error that follows a finished read.**
   The error is logged and the beat still goes out with no id, as before. No configuration change.
   ([#3648](https://github.com/The-Verscienta/kiln_cms/pull/3648) · [long form](docs/changelog/unreleased.md#heartbeat-id-read-tracking))
+- **HTML imports (WordPress, Ghost, envelope, portability) keep an image that isn't alone in its paragraph, as a link to the picture labeled with its alt text, instead of dropping it.**
+  A standalone image is still an image block. Content imported before this release is not repaired.
+  ([#3645](https://github.com/The-Verscienta/kiln_cms/pull/3645) · [long form](docs/changelog/unreleased.md#html-import-inline-images))
+- **The content editor no longer crashes on a gallery, accordion, FAQ or how-to title that isn't text, or on rich-text lists and tables with malformed entries.**
+  Only the editor who sent such a change was affected, and it could not be saved.
+  ([#3645](https://github.com/The-Verscienta/kiln_cms/pull/3645) · [long form](docs/changelog/unreleased.md#editor-malformed-draft-values))
 - **`mix kiln.links.backfill --reconcile` (or `bin/kiln_cms rpc 'KilnCMS.Release.reconcile_nested_reference_links()'` on a release) writes the reference links inside group rows and flexible items that the 1.12.1 backfill dropped and the plain backfill never restores.**
   Insert-only and safe beside saves; it never writes the records themselves. Run it once if live blogs or reverse fields miss updates referenced from inside a group or flexible field.
   ([#3640](https://github.com/The-Verscienta/kiln_cms/pull/3640) · [long form](docs/changelog/unreleased.md#links-backfill-reconcile-nested))
