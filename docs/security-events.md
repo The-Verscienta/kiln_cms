@@ -423,7 +423,9 @@ is `true` when the account was still paused at the moment of the redeem and
 unlock link), `expired` (older than 15 minutes), `used` (already redeemed, or
 revoked by a password change or reset), `wrong_site` (opened on another site's
 host; the link is not spent and still works on its own site) or
-`account_changed` (the account's address changed, or the account was erased).
+`account_changed` (the account's address changed, or the account was erased;
+also every link mailed before a `SECRET_KEY_BASE` rotation, whose address check
+was keyed from the old value, [secrets-rotation.md](secrets-rotation.md#what-breaks)).
 The person sees one page for all of them. Opening a link without pressing the
 button records nothing.
 

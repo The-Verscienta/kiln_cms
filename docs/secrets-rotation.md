@@ -34,10 +34,10 @@ is in progress (#1487). Sections that say "hard cutover" mean it.
 
 | | `SECRET_KEY_BASE` | `TOKEN_SIGNING_SECRET` |
 |---|---|---|
-| Signs/encrypts | the session cookie, every `Phoenix.Token` (preview links, content-password grants, the collab socket token, the 2FA pending blob) | the AshAuthentication JWTs (session token, bearer tokens, remember-me, magic links, password resets, email confirmations) |
+| Signs/encrypts | the session cookie, every `Phoenix.Token` (preview links, content-password grants, the collab socket token, the 2FA pending blob, `/api/sync` and change-feed cursors, direct-upload and backup-download tokens, the emailed-code enrollment proof), keyset pagination cursors, the address check in sign-in unlock links, signed image-transform URLs unless `KILN_IMAGE_TRANSFORM_KEY` is set, and the keys rate-limit counters and crawler sightings are stored under | the AshAuthentication JWTs (session token, bearer tokens, remember-me, magic links, password resets, email confirmations, sign-in unlock links) |
 | Also **encrypts data at rest** | **yes** — `KilnCMS.Keys.Vault` | no |
 | Rotation loses data | **only if done out of order**: the old value must stay readable until the re-encryption task has run (see below) | no |
-| Blast radius | everyone signed out, **plus** silent loss of database-stored key material if the old value is retired too early | everyone signed out |
+| Blast radius | everyone signed out; sign-in and rate-limit budgets, active sign-in pauses and crawler sightings restart; every `/api/sync` and change-feed cursor stops working, and so does every signed image URL in pages already rendered (unless `KILN_IMAGE_TRANSFORM_KEY` is set); **plus** silent loss of database-stored key material if the old value is retired too early | everyone signed out |
 
 Rotating `SECRET_KEY_BASE` is the one operation in this document where the
 *order* of the steps decides whether data survives. Read its section in full
@@ -127,6 +127,7 @@ first request.
 | **API keys** (`kiln_…`) | **Unaffected** — hashed in the database, not signed | — |
 | Password-reset links in flight (3-day lifetime) | Dead | Request a new reset |
 | Magic links in flight (10-minute lifetime) | Dead | Request a new link |
+| Sign-in unlock links in flight (15-minute lifetime) | Dead | Request a new link from `/sign-in/unlock` |
 | New-user confirmation links (3-day lifetime) | Dead | Admin re-triggers, or the user re-registers |
 | Two-factor pending blobs | Unaffected by this secret — they are `Phoenix.Token`, keyed off `SECRET_KEY_BASE` | — |
 | Rows in `tokens` | Left behind, unusable; swept by `:expunge_expired` at their natural expiry | — |
@@ -173,20 +174,28 @@ which the leak was live — `subject` names the user, `created_at` the mint.
 
 ## `SECRET_KEY_BASE`
 
-**What it signs and encrypts.** Five distinct things, and the third is why
+**What it signs and encrypts.** Six distinct things, and the third is why
 this section is long:
 
 1. **The session cookie.** Signed *and* encrypted, via
    `KilnCMSWeb.SessionCookie`. Both keys derive from `secret_key_base` through
    `Plug.Crypto.KeyGenerator`, combined with per-purpose salts.
-2. **Every `Phoenix.Token` in the app.** Preview tokens
+2. **Every `Phoenix.Token` in the app, and the signed cookies.** Preview tokens
    (`KilnCMS.CMS.PreviewToken`), release-preview tokens
    (`KilnCMS.CMS.ReleasePreview`), content-password grants
    (`KilnCMS.CMS.ContentPassword`), the collaborative-editing socket token, the
-   form anti-replay stamp (`KilnCMS.Forms`), the editor's content lock
-   (`KilnCMSWeb.ContentLock`), and the two-factor pending sign-in blob
-   (`KilnCMS.Accounts.PendingSignIn`, which additionally *encrypts* with it).
-   The LiveView session is signed with it too.
+   form anti-replay stamp (`KilnCMS.Forms`), the two-factor pending sign-in
+   blob (`KilnCMS.Accounts.PendingSignIn`, which additionally *encrypts* with
+   it), the proof that a session read its emailed enrollment code
+   (`KilnCMS.Accounts.EnrolmentProof`, 30 minutes), a direct upload's
+   completion token (`KilnCMS.Media.DirectUpload`, 1 hour), a backup
+   download's one-minute token (`KilnCMSWeb.BackupDownloadToken`), and every
+   `/api/sync` cursor and change-feed (`/api/feed`) event id
+   (`KilnCMS.Firing.SyncCursor`), which never expire on their own. The
+   visitor's passphrase-unlock cookie (`KilnCMSWeb.ContentLock`,
+   `_kiln_unlock`), which carries content-password grants for up to 12 hours,
+   is a signed cookie under the same secret. The LiveView session is signed
+   with it too.
 3. **Data at rest.** `KilnCMS.Keys.Vault` derives an AES-256-GCM key from
    `secret_key_base` and encrypts database-stored key material with it. This is
    the part that can lose data if the steps below are done out of order.
@@ -203,6 +212,24 @@ this section is long:
    after the rotation every budget, failed-sign-in tally, active sign-in pause
    and crawler sighting starts again in its current window, and the old rows
    lapse on their own within about six hours. See [What breaks](#what-breaks).
+6. **Three more keys derived from it** (#3511). Each reads the endpoint's
+   current `secret_key_base` only, so `PREVIOUS_SECRET_KEY_BASE` does not
+   cover any of them:
+   - the `ed` claim in a sign-in unlock link (`KilnCMS.Accounts.SignInUnlock`),
+     an HMAC of the account's address. The link itself is a
+     `TOKEN_SIGNING_SECRET` JWT and still verifies, but the address check
+     fails, so a link mailed before the rotation is refused. It is not spent:
+     it would work again under the old value;
+   - the HMAC of a six-digit enrollment code emailed to a session that must
+     prove its mailbox before adding a second factor
+     (`KilnCMS.Accounts.EnrolmentProof`, 10 minutes);
+   - the signing key of on-the-fly image transform URLs
+     (`KilnCMS.Media.ImageTransform`: a `/media/:id/t/…` URL with an `s_`
+     signature), **only when `KILN_IMAGE_TRANSFORM_KEY` is unset**. Unsigned
+     URLs, which use no key, are not affected. Signed URLs carry no expiry, so a
+     page that was rendered with one and kept (a CDN's copy, a fired artifact,
+     a static export) holds a URL that answers `403` *Invalid signature.* once
+     the secret changes. See [Signed image URLs](#signed-image-urls).
 
 ### Data at rest: re-encrypt before you retire the old value
 
@@ -226,14 +253,20 @@ is neither that type nor explained, so the list cannot fall behind the code.
 | `secret_access_key_encrypted` | `KilnCMS.CMS.StorageProfile` (one per bucket a site has stored files in) | That site's uploads are **refused**, and its files in that bucket can't be read, derived or deleted (downloads 404, variant jobs retry). Nothing is written to, or read from, the operator's storage instead | `/editor/site-storage` on each such site: enter the secret access key again. A profile the site has since moved away from has no form; move the site back to that bucket, re-enter the key, then move it forward again |
 | `private_key_encrypted` | `KilnCMS.Federation.SiteFederation` | The site can no longer sign ActivityPub deliveries | `/editor/federation` → *Re-key*, or `mix kiln.federation rekey`. See [Re-keying the ActivityPub actor](#re-keying-the-activitypub-actor) |
 | `secrets_encrypted` | `KilnCMS.Backups.DestinationConfig` (one per backup destination whose adapter has secret fields: an **S3-compatible storage** destination's access key ID and secret access key, an **SFTP server** destination's password and private key, or a plugin's; Kiln's own Local and Rclone destinations have none) | In-app backups stop reaching that destination: each records it failed with "credentials can't be decrypted (was SECRET_KEY_BASE changed?); re-enter them", and reads partly off-site (or fails, when it was the only destination) | Backups → **Destinations**: **Edit** the destination, enter every secret field again, **Save destination** ([backups.md](backups.md#keep-destination-credentials-outside-kiln)) |
-| `users.totp_secret_encrypted`, `users.totp_pending_secret_encrypted` | `KilnCMS.Accounts.User` (one per account with an authenticator app) | The account's authenticator codes are refused, so it signs in with a recovery code or a passkey; an enrollment in progress can't be confirmed | The person turns the authenticator app off and sets it up again under **Settings → Two-step verification**, after signing in with a recovery code. An admin can't do it for them |
+| `users.totp_secret_encrypted`, `users.totp_pending_secret_encrypted` | `KilnCMS.Accounts.User` (one per account with an authenticator app) | The account's authenticator codes are refused, so it signs in with a recovery code or a passkey; an enrollment in progress can't be confirmed | The person turns the authenticator app off and sets it up again under **Settings → Two-factor authentication**, after signing in with a recovery code. An admin can't do it for them |
+| `private_key_encrypted` | `KilnCMS.Provenance.Settings` (the one content-signing key `/setup` generated; absent when you mount your own) | With no key mounted, new fires are served `unsigned`, with no error. Manifests the lost key signed read *unverifiable*, because the instance no longer holds that key | None in the app: the row has no rotate action. Mount a new key (`KILN_PROVENANCE_KEY_FILE`), and register the lost key's public half, which is stored in the clear (`SELECT public_key_pem FROM provenance_settings`), in `KILN_PROVENANCE_RETIRED_KEY_FILES`, so what it signed verifies again ([provenance.md](provenance.md#key-rotation)) |
 
-One more thing is sealed under this secret but is not a column: the subject
-and body of each **queued** mail job (`KilnCMS.Mail.open_args/1`, #1843).
-`mix kiln.vault.reencrypt` does not walk them, because a mail job lives at
-most about 16 hours. Keep `PREVIOUS_SECRET_KEY_BASE` set for a day after the
-switch. A job that still cannot be opened is canceled with "message could
-not be opened", never sent blank; the person asks for the mail again.
+A few more things are sealed under this secret but are not columns: the
+subject and body of each **queued** mail job (`KilnCMS.Mail.open_args/1`,
+#1843), and the event payload of each queued automation job
+(`KilnCMS.Automation.DispatchWorker` and `KilnCMS.Automation.RuleWorker`,
+sealed by `KilnCMS.Jobs.PrivateArgs`, #2992). `mix kiln.vault.reencrypt`
+does not walk them, because a job lives at most about 16 hours. Keep
+`PREVIOUS_SECRET_KEY_BASE` set for a day after the switch. A job that still
+cannot be opened is canceled, never run blank: a mail job with "message could
+not be opened", and the person asks for the mail again; an automation job
+with "job arguments could not be opened", and that rule does not react to
+that event.
 
 **You should never need the last column.** Two pieces make the rotation
 lossless:
@@ -307,6 +340,10 @@ fails at boot and nothing sends an alert:
   told the same, and each refused request logs `"Refusing AI requests for
   site …: … its API key could not be decrypted"`. Nothing is sent through the
   operator's provider instead.
+- **Provenance** (#1929): with no key mounted, each fire stores no manifest
+  and the artifact is served `unsigned`. Nothing is logged; the console
+  overview shows platform admins the strip it shows on an install with no
+  key.
 
 `mix kiln.vault.reencrypt --dry-run` with no old secret is the one check that
 covers all of them at once. It should report `0 unreadable` for every column.
@@ -347,11 +384,43 @@ vault consequences, because the vault uses its own fixed salt.
 | API bearer JWTs and API keys | **Unaffected** (signed by `TOKEN_SIGNING_SECRET` / hashed) |
 | Remember-me cookies | Unaffected by this secret; still valid, so a "remembered" browser signs straight back in |
 | Shared preview links, release-preview links | Dead. Re-issue from the editor |
-| Content-password grants | Dead; visitors re-enter the password |
+| Content-password grants, and the visitor's unlock cookie (`_kiln_unlock`) that carries them | Dead. The cookie is treated as absent, so a visitor re-enters the passphrase of a locked page |
 | Two-factor sign-ins in flight | The pending blob is undecryptable, so the user restarts sign-in |
-| Editor content locks | Unreadable locks are treated as absent, which is the intended fallback |
+| Sign-in unlock links in flight (15 minutes) | Refused, with the page *This link has already been used or is no longer valid.*; the security log records `sign_in_unlock_refused` with reason `account_changed`. Nothing is lost: the pause the link would lift was reset by the same rotation (the budgets row below), so the person can sign in again |
+| Emailed enrollment codes and the proof they earned (10 and 30 minutes) | Refused. The person was signed out by the same rotation anyway; once signed in again, they send a new code from the set-up page |
+| `/api/sync` cursors and change-feed (`/api/feed`) event ids | Dead, whatever their age. `/api/sync` answers `400 invalid_cursor`, and a feed resumed with `Last-Event-ID` gets a `reset` event with reason `invalid_cursor`. The consumer drops its stored cursor and syncs again from `initial=true`. `kiln_client` (Elixir and JS) does not do this by itself: it returns the `invalid_cursor` error to its caller |
+| Keyset pagination cursors (`page[after]`, `page[before]`) | Dead; the client starts again from the first page |
+| Direct uploads in progress (1 hour) | Completing one is refused with `422 invalid_upload_token`; the client uploads the file again. The staged object is removed by the cleanup job queued when the upload began |
+| Backup downloads (60 seconds) | A download clicked just before the restart is refused; click it again |
+| Signed image-transform URLs, when `KILN_IMAGE_TRANSFORM_KEY` is unset | Each one rendered before the rotation answers `403` *Invalid signature.* until the page that holds it is rendered again. See [Signed image URLs](#signed-image-urls) |
 | Sign-in, mail and rate-limit budgets, sign-in pauses, crawler sightings | **Reset once.** Each key lands on a new row, so every budget and failed-sign-in tally starts again, an account paused for failed sign-ins can try again at once, and a DuckDuckBot address outside DuckDuckGo's list gets a new day's grace from the 404 guard. While nodes run on both values at once (a rolling restart), each key is counted on two rows instead, so a budget admits up to twice its limit per window until the last node on the old value stops, and one failed-sign-in alert window can undercount |
 | DKIM / social / billing / federation key material | **Kept**, if you follow the procedure: readable through the window, then re-encrypted. Lost only if the old value is retired first |
+
+### Signed image URLs
+
+A signed image-transform URL (`/media/:id/t/…`, ending in an `s_` signature) may ask for any
+size within the hard limits, where an unsigned one is held to the allowlist
+([media-pipeline.md](media-pipeline.md#bounds)). Kiln's stock templates don't
+sign any: they use the stored variants. A theme or overlay that renders
+`KilnCMSWeb.MediaComponents.transform_img/1`, or calls
+`KilnCMS.Media.ImageTransform.url/2`, does, server-side, with
+`KILN_IMAGE_TRANSFORM_KEY` when it is set and otherwise with a key derived
+from `SECRET_KEY_BASE`. A frontend signing with the SDKs always uses
+`KILN_IMAGE_TRANSFORM_KEY`, because nothing else can compute the derived key.
+
+So a rotation breaks signed URLs only when `KILN_IMAGE_TRANSFORM_KEY` is
+unset and your templates sign. Then every page rendered before the restart
+and kept somewhere holds URLs that now answer `403` *Invalid signature.*: a
+CDN's copy of the page, a fired artifact, a static export. A request for the
+page that renders it again gets working URLs. An image the CDN already
+cached under the old URL keeps being served from there until it expires or
+is evicted.
+
+To keep this out of future rotations, set `KILN_IMAGE_TRANSFORM_KEY` (at
+least 32 characters; `mix phx.gen.secret 32`). Setting it changes the key in
+the same way a rotation does, so do it in a window of its own, or in the
+restart of this rotation, and follow it with the same re-render. A key set
+afterwards signs new URLs but does not make the old ones verify again.
 
 ### Procedure
 
@@ -380,7 +449,11 @@ vault consequences, because the vault uses its own fixed salt.
    ```
 5. **Set both variables:** `SECRET_KEY_BASE` to the **new** value, and
    `PREVIOUS_SECRET_KEY_BASE` to the **old** one. Record both in the password
-   manager, and update the env snapshot that backups depend on.
+   manager, and update the env snapshot that backups depend on. If your
+   templates sign image-transform URLs and `KILN_IMAGE_TRANSFORM_KEY` is
+   unset, this is the restart in which to set it too
+   ([Signed image URLs](#signed-image-urls)): those URLs break either way, and
+   the next rotation then leaves them alone.
 6. **Restart.** Boot `raise`s on an *unset* `SECRET_KEY_BASE`, but not on a
    blank one; see the note under `TOKEN_SIGNING_SECRET` step 4. Everyone is
    signed out (see [What breaks](#what-breaks)). Mail, social, billing and
@@ -390,6 +463,19 @@ vault consequences, because the vault uses its own fixed salt.
    budget is counted on two rows until the last old node stops: up to twice
    its limit per window, often while you are responding to the incident that
    made you rotate. Keep that period short.
+
+   Then deal with what was signed outside the app:
+   - **`/api/sync` and change-feed consumers** get `400 invalid_cursor` (or a
+     `reset` event) on their next request. Tell their owners to drop the
+     stored cursor and sync again from `initial=true`, if their client does
+     not already do so on that error.
+   - **Signed image URLs**, if your templates sign them and the key was
+     derived (or you set `KILN_IMAGE_TRANSFORM_KEY` in step 5): re-render
+     what was kept. Re-fire every published document and wait for the sweep
+     to drain, then purge the CDN, as in
+     [Re-render published content after an upgrade](releasing.md#re-render-published-content-after-an-upgrade)
+     (steps 4 to 6); export again if you publish a static export
+     ([static-export.md](static-export.md#after-an-upgrade-that-changes-markup)).
 7. **Re-encrypt:**
    ```bash
    mix kiln.vault.reencrypt --dry-run   # expect "N would re-encrypt, 0 unreadable"
@@ -411,19 +497,67 @@ vault consequences, because the vault uses its own fixed salt.
 
 Re-encryption protects the data you keep. **It does not un-leak anything.**
 Anyone holding the old `SECRET_KEY_BASE` and a copy of the database from before
-step 7 (a backup, a staging clone, a stolen dump) can still decrypt every value
-in the table above. With that copy they can also test guessed addresses and
-emails against the `throttle_counters` and `crawler_sightings` rows it holds,
-whose keys are HMACs under the old value. So after the procedure, rotate the secrets themselves, not
-just their encryption:
+step 7 (a backup, a staging clone, a stolen dump) can still decrypt **every
+column in the table above**, and the sealed mail and automation jobs that
+copy holds. With that copy they can also test guessed addresses and emails
+against the HMACs it holds under the old value: the keys of the
+`throttle_counters` and `crawler_sightings` rows, and the `ed` claim of each
+stored sign-in unlock link. So after the procedure, rotate the secrets
+themselves, not just their encryption. Go down the table; skip a row your
+deployment doesn't use (a site that set no relay of its own has no relay
+password to rotate):
 
-1. `/editor/mail` → *Rotate key*, then publish the new DNS TXT record.
-2. Roll the billing provider's API key and webhook secret in the provider
-   dashboard, then paste the new ones into `/editor/billing`.
-3. Revoke and reissue each social credential at the provider, then reconnect
-   it in `/editor/social`.
-4. Re-key the ActivityPub actor, as described in
-   [Re-keying the ActivityPub actor](#re-keying-the-activitypub-actor).
+1. **DKIM key** (`KilnCMS.Mail.Settings`): `/editor/mail` → *Rotate key*,
+   then publish the new DNS TXT record.
+2. **Social credentials** (`KilnCMS.Social.Account`): revoke and reissue
+   each at the provider, then reconnect it in `/editor/social`.
+3. **Billing** (`KilnCMS.Billing.Settings`): roll the provider's API key and
+   webhook secret in the provider dashboard, then paste the new ones into
+   `/editor/billing`.
+4. **A site's mail relay password** (`KilnCMS.CMS.SiteMailRelay`): change it
+   at the relay, then enter it in `/editor/site-mail` on that site.
+5. **A site's single sign-on client secret** (`KilnCMS.CMS.SiteSsoProvider`):
+   issue a new secret at the identity provider and retire the old one there,
+   then enter it in `/editor/site-sso` on that site.
+6. **A site's push key** (`KilnCMS.CMS.SiteVapidKey`): `/editor/site-push`
+   → *Rotate key* on that site. Its subscribers have to turn notifications
+   on again.
+7. **A site's Meilisearch API key** (`KilnCMS.CMS.SiteMeilisearch`): create a
+   new key on that Meilisearch instance and delete the old one, then enter it
+   in `/editor/site-search` on that site.
+8. **A site's AI provider key** (`KilnCMS.CMS.SiteAiProvider`): roll it at
+   the provider, then enter it in `/editor/site-ai` on that site.
+9. **Webhook signing secrets** (`KilnCMS.CMS.WebhookEndpoint`):
+   `/editor/webhooks` → *Rotate secret* on each endpoint, then give its
+   receiver the new secret.
+10. **A site's storage key** (`KilnCMS.CMS.StorageProfile`): create a new
+    access key at the storage provider, enter it in `/editor/site-storage` on
+    that site, then delete the old key at the provider.
+11. **The ActivityPub actor key** (`KilnCMS.Federation.SiteFederation`):
+    re-key, as described in
+    [Re-keying the ActivityPub actor](#re-keying-the-activitypub-actor).
+12. **Backup destination credentials** (`KilnCMS.Backups.DestinationConfig`):
+    replace each S3-compatible storage destination's key and each SFTP
+    destination's password or private key, as in
+    [Backup destination keys](#backup-destination-keys).
+13. **Authenticator app seeds** (`KilnCMS.Accounts.User`): with a seed, anyone
+    who also has that person's password passes the code prompt. Ask everyone
+    with an authenticator app to replace it: under **Two-factor
+    authentication** in their settings, **Disable** it with a current code,
+    then **Enable two-factor authentication** and scan the new code
+    ([where second factors are managed](two-factor-auth.md#where-second-factors-are-managed)).
+    Where a site requires a second factor and the app is their only one,
+    **Disable** is not offered: they add a passkey first
+    ([the last-factor rule](two-factor-auth.md#your-last-second-factor-stays-while-a-site-requires-one)).
+    No one else can do it for them.
+14. **The generated provenance key** (`KilnCMS.Provenance.Settings`): mount a
+    key of your own (`KILN_PROVENANCE_KEY_FILE`), so new fires are signed
+    with a key that did not leak ([provenance.md](provenance.md#key-rotation)).
+15. **Emailed links in queued mail.** A queued mail job in the copy can hold
+    a password-reset or magic link, which `TOKEN_SIGNING_SECRET` signs and
+    which stays valid until it expires (up to 3 days). Revoke every unused
+    one with the statement in
+    [Signing everyone out without rotating anything](#signing-everyone-out-without-rotating-anything).
 
 ---
 
