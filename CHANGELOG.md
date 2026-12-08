@@ -122,6 +122,9 @@ else.
 
 ### Fixed
 
+- **A page or site setting read while a save was committing is no longer cached with the old value.**
+  It could stay stale until its cache expired: up to an hour for published content, 5 minutes for most settings, 60 seconds for the admin allowlist and sign-in policies. No configuration change.
+  ([#3684](https://github.com/The-Verscienta/kiln_cms/pull/3684) · [long form](docs/changelog/unreleased.md#content-cache-fill-guard))
 - **A large audio or video upload on a slow uplink is now promoted out of quarantine instead of timing out on every attempt.**
   Its metadata-strip job gets time in proportion to the file's size, from 10 minutes up to 2 hours. No configuration change.
   ([#3680](https://github.com/The-Verscienta/kiln_cms/pull/3680) · [long form](docs/changelog/unreleased.md#av-strip-timeout))

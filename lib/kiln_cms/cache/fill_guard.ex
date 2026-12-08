@@ -10,21 +10,29 @@ defmodule KilnCMS.Cache.FillGuard do
   replaced stays cached until its TTL. For `KilnCMS.Security.IpBlocklist` that
   was a new block rule not enforced, or a removed one still enforced, for up to
   a minute on that node; for `KilnCMS.Cache.Hosts` a new custom domain cached
-  as unresolvable, or an old one still resolving.
+  as unresolvable, or an old one still resolving; for `KilnCMS.Cache` (#3431)
+  a site setting for up to five minutes, or a page as it was before its last
+  publish for up to an hour.
 
   ## How
 
   A fill takes `begin/0` **before** it reads, and stores through `put/5`
-  instead of `Cachex.put/4`. A bust goes through `bust/2` (or `clear/1`)
-  instead of `Cachex.del/2`.
+  instead of `Cachex.put/4`. A bust goes through `bust/2` (or `bust_prefix/2`,
+  or `clear/1`) instead of `Cachex.del/2`.
 
     * `bust/2` records a mark, the monotonic time of the bust, for each key,
       then deletes the keys, both inside one `Cachex.transaction/3` on the
       target cache.
-    * `put/5` reads the key's mark (and the cache's whole-cache mark) inside a
-      transaction on the same key of the same cache, and stores only when no
-      mark is at or after the fill's `began`. Otherwise the value is
-      **discarded**: still returned to the caller, never stored.
+    * `put/5` reads the key's mark (and the cache's whole-cache mark, and the
+      mark of every prefix of the key that ends in `:`) inside a transaction on
+      the same key of the same cache, and stores only when no mark is at or
+      after the fill's `began`. Otherwise the value is **discarded**: still
+      returned to the caller, never stored.
+    * `bust_prefix/2` records a mark for the prefix in a transaction, then
+      deletes every key that starts with it. The walk runs outside the
+      transaction, so it never holds up the lock queue: a put ordered before
+      the mark stored a key the walk then finds, and a put ordered after it
+      sees the mark.
     * `clear/1` records a whole-cache mark and clears, in one transaction.
 
   The marks live in `KilnCMS.Cache.generation_cache_name/0`, under tuple keys
@@ -60,12 +68,32 @@ defmodule KilnCMS.Cache.FillGuard do
   it read. So can be any request that read the old value concurrently: it is
   served once, and not stored. The next miss reads the committed data.
 
+  ## How many marks
+
+  A mark is a small tuple key in an uncapped store, for twice the window.
+  Content writes leave the most: `KilnCMS.Cache.bust/3` marks every locale
+  times both published shapes per written record, so a bulk write of `n`
+  records leaves `n × locales × 2` marks for ten minutes. A prefix bust or a
+  clear leaves one.
+
+  The largest such wave is a re-fire: `KilnCMS.Firing.FireWorker` and
+  `KilnCMS.Firing.RefireWorker` call `KilnCMS.Cache.bust/3` once per fired
+  document, so a sweep that re-fires `n` documents leaves `n × locales × 2`
+  marks for ten minutes, and runs `n` bust transactions through the content
+  cache's lock queue, where every content fill's check-and-put also waits.
+
   ## It fails open
 
-  Every function here is total. When the lock queue or the mark store is down
-  or restarting, `put/5` stores nothing and returns `:not_stored` (the caller
-  still has its value), and `bust/2` and `clear/1` still delete. A cache
-  outage makes a fill uncached, never an error.
+  Every function here is total, bar `bust_prefix/2`'s refusal of a malformed
+  prefix (a caller's bug, not an outage). When the lock queue or the mark
+  store is down or restarting, `put/5` stores nothing and returns
+  `:not_stored` (the caller still has its value), and `bust/2`,
+  `bust_prefix/2` and `clear/1` still delete. A cache outage makes a fill
+  uncached, never an error.
+
+  So a mark store that is down makes every `KilnCMS.Cache` fill uncached for
+  as long as it is down: settings and published content are read from the
+  database on every request (more load, never a stale answer).
 
   A bust that deleted but could not write its mark cannot stop a fill already
   in flight: that fill may still store the old value, which then lasts until
@@ -74,8 +102,6 @@ defmodule KilnCMS.Cache.FillGuard do
 
   ## Not guarded yet
 
-    * `KilnCMS.Cache` (settings and published content) fills through
-      `Cachex.fetch/4` and is still exposed to this race: #3431.
     * `KilnCMS.Firing.Cache` artifact bodies: evicted on every node
       (`KilnCMS.Cache.ClusterBust`), but with a plain delete and no marks,
       since its fills still store with a plain put (#3433). The marks go on
@@ -96,7 +122,8 @@ defmodule KilnCMS.Cache.FillGuard do
   cache's lock queue.
 
   A discarded fill emits `[:kiln_cms, :cache, :fill_discarded]` with
-  `%{count: 1}` and `%{cache: name, reason: :busted | :too_old}`. A bust or
+  `%{count: 1}` and `%{cache: name, reason: :busted | :too_old}`, and a
+  `:too_old` one also logs a warning: a fill that slow is worth a look. A bust or
   clear that left no mark emits `[:kiln_cms, :cache, :bust_unmarked]` with
   `%{count: 1}` and `%{cache: name, reason: :mark_failed | :queue_unavailable}`.
   """
@@ -113,13 +140,22 @@ defmodule KilnCMS.Cache.FillGuard do
   @spec window() :: pos_integer()
   def window, do: @window
 
+  @doc """
+  True for a prefix `bust_prefix/2` accepts: a non-empty string ending in
+  `:`, the separator `put/5` splits a key's prefixes at.
+  """
+  defguard is_bust_prefix(prefix)
+           when is_binary(prefix) and byte_size(prefix) > 0 and
+                  binary_part(prefix, byte_size(prefix) - 1, 1) == ":"
+
   @doc "The token a fill takes before it reads. Pass it to `put/5`."
   @spec begin() :: integer()
   def begin, do: System.monotonic_time()
 
   @doc """
   Store `value` under `key` in `cache` (with `Cachex.put/4`'s `opts`) unless a
-  bust of `key`, or a clear of `cache`, ran at or after `began`.
+  bust of `key`, a prefix bust of a prefix of `key`, or a clear of `cache`,
+  ran at or after `began`.
 
   Returns `:stored`, `:discarded` (busted, or older than `window/0`), or
   `:not_stored` (the cache or its mark store could not be reached). Never
@@ -136,6 +172,12 @@ defmodule KilnCMS.Cache.FillGuard do
         :stored
 
       {:ok, {:discarded, reason}} ->
+        if reason == :too_old,
+          do:
+            Logger.warning(
+              "FillGuard: a fill of #{inspect(cache)} outlived the window; not stored"
+            )
+
         :telemetry.execute([:kiln_cms, :cache, :fill_discarded], %{count: 1}, %{
           cache: cache,
           reason: reason
@@ -182,36 +224,80 @@ defmodule KilnCMS.Cache.FillGuard do
   end
 
   @doc """
+  Forget every key in `cache` that starts with `prefix`, on this node, and stop
+  any fill already in flight for one of them from storing what it read.
+
+  `prefix` must end in `:` (`is_bust_prefix/1`): a fill checks the prefixes of
+  its key that end there, so a prefix cut anywhere else would mark nothing a
+  fill reads. Anything else raises `ArgumentError`. A key that is not a string
+  never matches.
+
+  Always deletes, even when the mark cannot be written; that bust is then
+  reported and cannot stop a fill already in flight. Walks the cache's
+  keyspace, so no caller should run it with a database transaction open.
+  Returns `:ok`. `marks` names the mark store, for tests.
+  """
+  @spec bust_prefix(atom(), String.t(), atom()) :: :ok
+  def bust_prefix(cache, prefix, marks \\ marks())
+
+  def bust_prefix(cache, prefix, marks) when is_atom(cache) and is_bust_prefix(prefix) do
+    result =
+      guarded(fn ->
+        Cachex.transaction(cache, [], fn ->
+          {:marked, mark(marks, prefix_key(cache, prefix), System.monotonic_time())}
+        end)
+      end)
+
+    # After the mark, outside the transaction (moduledoc).
+    delete_prefixed(cache, prefix)
+
+    case result do
+      {:ok, {:marked, true}} -> :ok
+      {:ok, {:marked, false}} -> unmarked(cache, :mark_failed)
+      _queue_unavailable -> unmarked(cache, :queue_unavailable)
+    end
+  end
+
+  def bust_prefix(_cache, prefix, _marks) do
+    raise ArgumentError, "a bust prefix must end in \":\", got: #{inspect(prefix)}"
+  end
+
+  @doc """
   Empty `cache` on this node, and stop every fill already in flight for it
   from storing what it read.
 
   Always clears, even when the mark cannot be written; that clear is then
-  reported and cannot stop a fill already in flight. Returns `:ok`. `marks`
+  reported and cannot stop a fill already in flight. Returns the number of
+  entries it removed (`0` when the cache could not be reached). `marks`
   names the mark store, for tests.
   """
-  @spec clear(atom(), atom()) :: :ok
+  @spec clear(atom(), atom()) :: non_neg_integer()
   def clear(cache, marks \\ marks()) when is_atom(cache) do
     result =
       guarded(fn ->
         Cachex.transaction(cache, [], fn ->
           marked? = mark(marks, all_key(cache), System.monotonic_time())
-          Cachex.clear(cache)
-          {:cleared, marked?}
+          {:cleared, marked?, cleared_count(Cachex.clear(cache))}
         end)
       end)
 
     case result do
-      {:ok, {:cleared, true}} ->
-        :ok
+      {:ok, {:cleared, true, count}} ->
+        count
 
-      {:ok, {:cleared, false}} ->
+      {:ok, {:cleared, false, count}} ->
         unmarked(cache, :mark_failed)
+        count
 
       _queue_unavailable ->
-        delete_each(cache)
+        count = delete_each(cache)
         unmarked(cache, :queue_unavailable)
+        count
     end
   end
+
+  defp cleared_count({:ok, count}) when is_integer(count), do: count
+  defp cleared_count(_error), do: 0
 
   # Runs inside the lock queue, like `check_and_put/5`: Cachex calls only.
   defp mark(marks, mark_key, at),
@@ -232,13 +318,39 @@ defmodule KilnCMS.Cache.FillGuard do
 
   # `Cachex.clear/1` runs as a transaction itself, so without the lock queue
   # the fallback deletes key by key, which needs no queue for a key no
-  # transaction holds.
+  # transaction holds. Returns how many keys it found.
   defp delete_each(cache) do
     case guarded(fn -> Cachex.keys(cache) end) do
-      {:ok, keys} -> Enum.each(keys, &guarded(fn -> Cachex.del(cache, &1) end))
-      _cache_down -> :ok
+      {:ok, keys} ->
+        Enum.each(keys, &guarded(fn -> Cachex.del(cache, &1) end))
+        length(keys)
+
+      _cache_down ->
+        0
     end
   end
+
+  # `is_binary/1` is load-bearing: not every cached key is a string (the
+  # point-in-time artifact reads cache under a tuple key). A failure to
+  # enumerate is logged, without the prefix (it is part of a key): silently
+  # not busting would keep serving what the write replaced.
+  defp delete_prefixed(cache, prefix) do
+    case guarded(fn -> Cachex.keys(cache) end) do
+      {:ok, keys} ->
+        keys
+        |> Enum.filter(&(is_binary(&1) and String.starts_with?(&1, prefix)))
+        |> Enum.each(&guarded(fn -> Cachex.del(cache, &1) end))
+
+      other ->
+        Logger.warning(
+          "FillGuard: could not enumerate #{inspect(cache)} for a prefix bust: " <>
+            inspect(error_reason(other))
+        )
+    end
+  end
+
+  defp error_reason({:error, reason}) when is_atom(reason), do: reason
+  defp error_reason(_other), do: :unknown
 
   # Runs in the cache's lock queue process: Cachex calls only, nothing that
   # can throw or exit (the queue rescues an exception, but an exit or a throw
@@ -266,15 +378,36 @@ defmodule KilnCMS.Cache.FillGuard do
 
   # A mark store that cannot be read proves nothing either way: `:unknown`.
   defp marked_verdict(cache, key, began, marks) do
-    with {:ok, mark} <- Cachex.get(marks, mark_key(cache, key)),
-         {:ok, all} <- Cachex.get(marks, all_key(cache)) do
-      if busted_since?(mark, began) or busted_since?(all, began),
-        do: {:discarded, :busted},
-        else: :fresh
-    else
-      _mark_store_down -> :unknown
+    mark_keys = [mark_key(cache, key), all_key(cache) | prefix_keys(cache, key)]
+
+    case read_marks(marks, mark_keys, []) do
+      {:ok, at} ->
+        if Enum.any?(at, &busted_since?(&1, began)),
+          do: {:discarded, :busted},
+          else: :fresh
+
+      :error ->
+        :unknown
     end
   end
+
+  defp read_marks(_marks, [], acc), do: {:ok, acc}
+
+  defp read_marks(marks, [mark_key | rest], acc) do
+    case Cachex.get(marks, mark_key) do
+      {:ok, at} -> read_marks(marks, rest, [at | acc])
+      _mark_store_down -> :error
+    end
+  end
+
+  # The mark keys of every prefix of `key` that ends in `:`, the only prefixes
+  # `bust_prefix/2` accepts. A key that is not a string has none.
+  defp prefix_keys(cache, key) when is_binary(key) do
+    for {at, _length} <- :binary.matches(key, ":"),
+        do: prefix_key(cache, binary_part(key, 0, at + 1))
+  end
+
+  defp prefix_keys(_cache, _key), do: []
 
   defp busted_since?(nil, _began), do: false
   defp busted_since?(at, began), do: at >= began
@@ -283,6 +416,7 @@ defmodule KilnCMS.Cache.FillGuard do
 
   defp mark_key(cache, key), do: {:fill_mark, cache, key}
   defp all_key(cache), do: {:fill_mark_all, cache}
+  defp prefix_key(cache, prefix), do: {:fill_mark_prefix, cache, prefix}
 
   # The boundary with Cachex's processes. A lock queue that is down or
   # restarting exits the caller (its call has no timeout to fall back on), and

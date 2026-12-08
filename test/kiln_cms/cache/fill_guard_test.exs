@@ -11,6 +11,7 @@ defmodule KilnCMS.Cache.FillGuardTest do
   use ExUnit.Case, async: true
 
   import Cachex.Spec, only: [hook: 1]
+  import ExUnit.CaptureLog
 
   alias KilnCMS.Cache.FillGuard
 
@@ -113,7 +114,7 @@ defmodule KilnCMS.Cache.FillGuardTest do
     test "discards a fill that began before a clear", %{cache: cache} do
       listen_for_discards(cache)
       began = FillGuard.begin()
-      :ok = FillGuard.clear(cache)
+      0 = FillGuard.clear(cache)
 
       assert :discarded = FillGuard.put(cache, "k", :old, [], began)
       assert {:ok, nil} = Cachex.get(cache, "k")
@@ -122,14 +123,42 @@ defmodule KilnCMS.Cache.FillGuardTest do
       assert :stored = FillGuard.put(cache, "k", :new, [], FillGuard.begin())
     end
 
-    test "discards a fill that began longer ago than the window", %{cache: cache} do
+    test "discards a fill that began longer ago than the window, and says so", %{cache: cache} do
       listen_for_discards(cache)
       window = System.convert_time_unit(FillGuard.window(), :millisecond, :native)
       began = FillGuard.begin() - window - 1
 
-      assert :discarded = FillGuard.put(cache, "k", :old, [], began)
-      assert {:ok, nil} = Cachex.get(cache, "k")
+      log =
+        capture_log(fn ->
+          assert :discarded = FillGuard.put(cache, "secret-key", :old, [], began)
+        end)
+
+      assert {:ok, nil} = Cachex.get(cache, "secret-key")
       assert_received {:discarded, _, %{reason: :too_old}}
+      assert log =~ "outlived the window"
+      refute log =~ "secret-key"
+    end
+
+    test "discards a fill that began before a prefix bust of its key", %{cache: cache} do
+      began = FillGuard.begin()
+      :ok = FillGuard.bust_prefix(cache, "published:payload:org-a:")
+
+      assert :discarded =
+               FillGuard.put(cache, "published:payload:org-a:page:en:s", :old, [], began)
+
+      assert :discarded = FillGuard.put(cache, "published:payload:org-a:", :old, [], began)
+      assert :stored = FillGuard.put(cache, "published:payload:org-b:page:en:s", :v, [], began)
+      assert :stored = FillGuard.put(cache, "published:record:org-a:page:en:s", :v, [], began)
+      # Only a prefix cut at a `:` is checked: "published:payload:org" is not one.
+      assert :stored = FillGuard.put(cache, "published:payload:org-ab:page", :v, [], began)
+      assert :stored = FillGuard.put(cache, {"published:payload:org-a:", 1}, :v, [], began)
+    end
+
+    test "stores a fill that began after the prefix bust", %{cache: cache} do
+      :ok = FillGuard.bust_prefix(cache, "feed:org:")
+
+      assert :stored = FillGuard.put(cache, "feed:org:all:atom", :new, [], FillGuard.begin())
+      assert {:ok, :new} = Cachex.get(cache, "feed:org:all:atom")
     end
 
     test "goes through Cachex.put/4, so the cache's hooks see it" do
@@ -188,11 +217,21 @@ defmodule KilnCMS.Cache.FillGuardTest do
     end
 
     @tag :capture_log
+    test "a prefix bust still deletes, and reports that it left no mark", %{cache: cache} do
+      listen_for_unmarked(cache)
+      {:ok, true} = Cachex.put(cache, "p:k", :old)
+
+      assert :ok = FillGuard.bust_prefix(cache, "p:")
+      assert {:ok, nil} = Cachex.get(cache, "p:k")
+      assert_received {:unmarked, %{count: 1}, %{reason: :queue_unavailable}}
+    end
+
+    @tag :capture_log
     test "a clear still clears, and reports that it left no mark", %{cache: cache} do
       listen_for_unmarked(cache)
       {:ok, true} = Cachex.put(cache, "k", :old)
 
-      assert :ok = FillGuard.clear(cache)
+      assert 1 = FillGuard.clear(cache)
       assert {:ok, nil} = Cachex.get(cache, "k")
       assert_received {:unmarked, _, %{reason: :queue_unavailable}}
     end
@@ -202,6 +241,16 @@ defmodule KilnCMS.Cache.FillGuardTest do
   # being down or restarting: its puts and gets return `{:error, :no_cache}`.
   describe "when the mark store cannot be reached" do
     @down :fill_guard_test_no_mark_store
+
+    @tag :capture_log
+    test "a prefix bust still deletes, and reports that it left no mark", %{cache: cache} do
+      listen_for_unmarked(cache)
+      {:ok, true} = Cachex.put(cache, "p:k", :old)
+
+      assert :ok = FillGuard.bust_prefix(cache, "p:", @down)
+      assert {:ok, nil} = Cachex.get(cache, "p:k")
+      assert_received {:unmarked, %{count: 1}, %{reason: :mark_failed}}
+    end
 
     @tag :capture_log
     test "a bust still deletes, and reports that it left no mark", %{cache: cache} do
@@ -218,7 +267,7 @@ defmodule KilnCMS.Cache.FillGuardTest do
       listen_for_unmarked(cache)
       {:ok, true} = Cachex.put(cache, "k", :old)
 
-      assert :ok = FillGuard.clear(cache, @down)
+      assert 1 = FillGuard.clear(cache, @down)
       assert {:ok, nil} = Cachex.get(cache, "k")
       assert_received {:unmarked, _, %{reason: :mark_failed}}
     end
@@ -233,7 +282,8 @@ defmodule KilnCMS.Cache.FillGuardTest do
     listen_for_unmarked(cache)
 
     assert :ok = FillGuard.bust(cache, ["k"])
-    assert :ok = FillGuard.clear(cache)
+    assert :ok = FillGuard.bust_prefix(cache, "k:")
+    assert 0 = FillGuard.clear(cache)
     refute_received {:unmarked, _, _}
   end
 
@@ -254,6 +304,44 @@ defmodule KilnCMS.Cache.FillGuardTest do
                Cachex.ttl(KilnCMS.Cache.generation_cache_name(), {:fill_mark, cache, "k"})
 
       assert ttl > FillGuard.window() and ttl <= 2 * FillGuard.window()
+    end
+  end
+
+  describe "bust_prefix/2" do
+    test "deletes every string key under the prefix, and only those", %{cache: cache} do
+      for k <- ["a:1", "a:2", "ab:1", "b:a:1", {"a:", 1}],
+          do: {:ok, true} = Cachex.put(cache, k, k)
+
+      assert :ok = FillGuard.bust_prefix(cache, "a:")
+      assert {:ok, nil} = Cachex.get(cache, "a:1")
+      assert {:ok, nil} = Cachex.get(cache, "a:2")
+      assert {:ok, "ab:1"} = Cachex.get(cache, "ab:1")
+      assert {:ok, "b:a:1"} = Cachex.get(cache, "b:a:1")
+      assert {:ok, {"a:", 1}} = Cachex.get(cache, {"a:", 1})
+    end
+
+    test "refuses a prefix that does not end in a colon", %{cache: cache} do
+      for prefix <- ["a", "", "a:b"] do
+        assert_raise ArgumentError, fn -> FillGuard.bust_prefix(cache, prefix) end
+      end
+    end
+
+    test "its mark expires, after twice the window", %{cache: cache} do
+      :ok = FillGuard.bust_prefix(cache, "a:")
+
+      assert {:ok, ttl} =
+               Cachex.ttl(KilnCMS.Cache.generation_cache_name(), {:fill_mark_prefix, cache, "a:"})
+
+      assert ttl > FillGuard.window() and ttl <= 2 * FillGuard.window()
+    end
+  end
+
+  describe "clear/1" do
+    test "answers how many entries it removed", %{cache: cache} do
+      for k <- ~w(a b c), do: {:ok, true} = Cachex.put(cache, k, k)
+
+      assert 3 = FillGuard.clear(cache)
+      assert {:ok, 0} = Cachex.size(cache)
     end
   end
 end
