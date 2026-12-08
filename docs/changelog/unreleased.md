@@ -138,6 +138,13 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="editor-non-string-values"></a>
+
+- **A map or list in a text field no longer crashes the content editor (#3643).** The editor's own inputs only send strings, but a hand-crafted change event, or a client that sends JSON values, could give a text field a map or list. The editor put that value back into the input's `value=` or a block preview, and the editor's LiveView crashed for that user. #3557 fixed the same case in the four block serializers.
+  - `KilnCMSWeb.ContentEditor.StringParams` now runs first in the editor's `validate` and `save` handling. A map or list in a string-typed page attribute, a string-typed block field (found from each block's own field types), or a single-valued `string`, `text` or `url` custom field becomes empty. Map-typed fields, list fields and multi-valued custom fields are left alone.
+  - A columns block's nested blocks get the same treatment, and a nested rich-text block given a non-text body becomes empty.
+  - A save carrying such a value is refused like any other empty required field, and nothing is written.
+
 <a id="content-cache-fill-guard"></a>
 
 - **Content-cache fills that straddle a save are no longer stored (#3431).** `KilnCMS.Cache` holds published pages and payloads (60 minutes) and most per-site settings: the admin allowlist, session and two-step policies (60 s), branding, code injection, feeds, `security.txt`, language fallbacks, bot budgets and others (5 min). A miss read the database and then stored the answer unconditionally. When a save committed and cleared the key between that read and that store, the old value went back into the cache for its full lifetime.

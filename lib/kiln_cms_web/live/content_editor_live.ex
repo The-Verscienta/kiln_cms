@@ -66,6 +66,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   alias KilnCMSWeb.ContentEditor.InlineTerms
   alias KilnCMSWeb.ContentEditor.NewDraft
   alias KilnCMSWeb.ContentEditor.ReferenceValues
+  alias KilnCMSWeb.ContentEditor.StringParams
   alias KilnCMSWeb.ContentTrash
   alias KilnCMSWeb.EditorTelemetry
   alias KilnCMSWeb.InlineEditing
@@ -2441,8 +2442,10 @@ defmodule KilnCMSWeb.ContentEditorLive do
     # re-inject them so a keystroke's partial params can't wipe the nested tree.
     # GEO item rows (faq/how_to, #357) ARE bound inputs, but arrive as indexed
     # maps — normalize them to the lists their {:array, :map} fields cast.
+    # First, a map or list posted into a string field reads as no value (#3643).
     params =
       params
+      |> StringParams.normalize(socket.assigns.form, socket.assigns.field_definitions)
       |> reconcile_blocks(socket.assigns.form)
       |> inject_children(socket.assigns.block_children)
       |> inject_rich_bodies(socket.assigns.rich_bodies)
@@ -3931,6 +3934,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
     params =
       params
+      |> StringParams.normalize(socket.assigns.form, socket.assigns.field_definitions)
       |> reconcile_blocks(socket.assigns.form)
       |> inject_children(socket.assigns.block_children)
       |> inject_rich_bodies(socket.assigns.rich_bodies)
