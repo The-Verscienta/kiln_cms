@@ -73,6 +73,7 @@ defmodule KilnCMS.Newsletter do
       define :mark_segment_gone, action: :mark_segment_gone
       define :record_sent, action: :record_sent
       define :record_failed, action: :record_failed
+      define :record_skipped, action: :record_skipped
     end
   end
 

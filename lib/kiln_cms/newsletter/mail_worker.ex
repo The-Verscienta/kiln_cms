@@ -18,8 +18,9 @@ defmodule KilnCMS.Newsletter.MailWorker do
   Every recipient ends in the campaign's tally (#2755): `sent_count` on a
   delivery, `failed_count` on a permanent reject, a missing `:web` artifact,
   or a last attempt that still fails (a raise, an `{:error, _}`, an exit, or
-  running past its deadline). Only a skip ends uncounted: a subscriber who
-  left, or was suppressed, between fan-out and delivery.
+  running past its deadline). A subscriber who left (unsubscribed or erased),
+  or was suppressed, between fan-out and delivery is a skip, counted in
+  `skipped_count` (#3366) rather than as a failure.
   """
   use Oban.Worker,
     queue: :newsletter,
@@ -103,16 +104,17 @@ defmodule KilnCMS.Newsletter.MailWorker do
     with {:ok, subscriber} <-
            fetch("subscriber", subscriber_id, &Newsletter.get_subscriber(&1, lookup_opts(tenant))) do
       cond do
+        # Erased (or deleted) since the fan-out.
         is_nil(subscriber) ->
-          {:cancel, "subscriber #{subscriber_id} not found"}
+          skip(send, "subscriber #{subscriber_id} not found")
 
         subscriber.status != :confirmed ->
-          {:cancel, "subscriber not confirmed (#{subscriber.status})"}
+          skip(send, "subscriber not confirmed (#{subscriber.status})")
 
         # The instance-wide list, and this site's own relay's list (#1562).
         # Raises if either list cannot be read (#1659), which retries the job.
         Mail.suppressed?(to_string(subscriber.email), org_id: tenant) ->
-          {:cancel, "recipient suppressed (bounced)"}
+          skip(send, "recipient suppressed (bounced)")
 
         true ->
           deliver(send, subscriber)
@@ -133,32 +135,29 @@ defmodule KilnCMS.Newsletter.MailWorker do
   # recipient failed once and cancels: a raise (`TransientDeliveryError`, or
   # anything else), an `{:error, _}` (an unreadable subscriber), an exit, or
   # the deadline. An outcome the delivery already settled (`:ok`, a counted
-  # `{:cancel, _}`) or a skip passes through untouched, so nothing is counted
-  # twice.
+  # `{:cancel, _}`, a counted skip) passes through untouched, so nothing is
+  # counted twice.
   #
-  # The shared supervisor can be full. The attempt then runs inline: a raise
-  # or an error is still counted, but a hang is left to Oban's timeout.
+  # A linked `Task.async/1`, not the shared `KilnCMS.TaskSupervisor`, so the
+  # deadline always holds (#3365): a full supervisor used to run the attempt
+  # inline, where a hang was left to Oban's kill and the recipient went
+  # uncounted. The link also takes the task down with the job if Oban kills
+  # it. `capture/1` catches a raise, throw or `exit/1` inside the task, so the
+  # attempt's own failures never crash the job. It cannot catch an exit
+  # signal sent to the task from outside (a linked process crashing): that
+  # takes the job down through the link and leaves the recipient uncounted.
+  # No delivery path does that today (Swoosh's SMTP send runs in the caller
+  # and `Mail.guard_crash/1` catches adapter exits); `{:exit, _}` below is
+  # defensive.
   defp attempt(job, send, fun) do
     ms = final_attempt_ms()
+    task = Task.async(fn -> capture(fun) end)
 
-    case start_final(fun) do
-      {:ok, task} ->
-        case Task.yield(task, ms) || Task.shutdown(task, :brutal_kill) do
-          {:ok, outcome} -> settle_final(outcome, job, send)
-          {:exit, reason} -> exhausted(job, send, "the attempt exited (#{Mail.exit_tag(reason)})")
-          nil -> exhausted(job, send, "the attempt timed out after #{ms} ms")
-        end
-
-      :busy ->
-        fun |> capture() |> settle_final(job, send)
+    case Task.yield(task, ms) || Task.shutdown(task, :brutal_kill) do
+      {:ok, outcome} -> settle_final(outcome, job, send)
+      {:exit, reason} -> exhausted(job, send, "the attempt exited (#{Mail.exit_tag(reason)})")
+      nil -> exhausted(job, send, "the attempt timed out after #{ms} ms")
     end
-  end
-
-  defp start_final(fun) do
-    {:ok, Task.Supervisor.async_nolink(KilnCMS.TaskSupervisor, fn -> capture(fun) end)}
-  rescue
-    # `async_nolink/2` raises when the supervisor is at `max_children`.
-    RuntimeError -> :busy
   end
 
   # Caught, so a failing last attempt comes back as data rather than a crashed
@@ -254,8 +253,8 @@ defmodule KilnCMS.Newsletter.MailWorker do
   end
 
   # Settle the per-recipient outcome under the campaign's own site (epic #336),
-  # as `Newsletter.system/0` (#1659, admitted for `record_sent` and
-  # `record_failed`).
+  # as `Newsletter.system/0` (#1659, admitted for `record_sent`,
+  # `record_failed` and `record_skipped`).
   #
   # A counter that will not move is LOGGED, never raised: by then the message
   # is out (or refused for good), and failing the job would have Oban mail the
@@ -272,6 +271,15 @@ defmodule KilnCMS.Newsletter.MailWorker do
     send
     |> Newsletter.record_failed(actor: Newsletter.system(), tenant: send.org_id)
     |> log_unrecorded(:record_failed, send)
+
+    {:cancel, reason}
+  end
+
+  # Not mailed and not a failure (#3366): counted apart, then cancelled.
+  defp skip(send, reason) do
+    send
+    |> Newsletter.record_skipped(actor: Newsletter.system(), tenant: send.org_id)
+    |> log_unrecorded(:record_skipped, send)
 
     {:cancel, reason}
   end

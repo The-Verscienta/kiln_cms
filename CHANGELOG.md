@@ -128,6 +128,9 @@ else.
 - **Media uploads answer a timeout or a transient storage error with an error a client can act on.**
   `POST /api/media/import-url` stops a download after 60 seconds (`422 fetch_failed`), and completing a direct upload answers `503 storage_unavailable` (retry the same token) instead of `not_uploaded` when the object store can't be reached.
   ([#3696](https://github.com/The-Verscienta/kiln_cms/pull/3696) · [long form](docs/changelog/unreleased.md#media-upload-timeouts))
+- **A newsletter campaign now counts the recipients it skipped, and a hung last delivery attempt is always counted as failed.**
+  Subscribers who unsubscribed, were erased or hard-bounced between fan-out and delivery show in a new **Skipped** column instead of in no count. Campaigns sent before the upgrade show 0 skipped.
+  ([#3689](https://github.com/The-Verscienta/kiln_cms/pull/3689) · [long form](docs/changelog/unreleased.md#newsletter-skipped-count))
 - **Job logs and Sentry error reports no longer contain mail recipients' addresses.**
   The job log names the worker, queue, id, attempt, state and a scrubbed error instead of the job's arguments, and logs failures at warning.
   ([#3686](https://github.com/The-Verscienta/kiln_cms/pull/3686) · [long form](docs/changelog/unreleased.md#job-log-no-args))

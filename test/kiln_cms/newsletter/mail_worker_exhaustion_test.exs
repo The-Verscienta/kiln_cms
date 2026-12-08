@@ -5,6 +5,10 @@ defmodule KilnCMS.Newsletter.MailWorkerExhaustionTest do
   deadline, is counted failed once and the job cancels, rather than Oban
   discarding it with no counter moved. Earlier attempts retry uncounted, and
   an outcome the delivery already counted is not counted again.
+
+  #3366: a recipient who left or was suppressed between fan-out and delivery
+  is counted in `skipped_count`, not as a failure. #3365: the last attempt's
+  deadline holds even when the shared `KilnCMS.TaskSupervisor` is full.
   """
   # async: false — the tests swap the global mailer adapter and this worker's
   # app config with `Application.put_env`, and publishing a post drains Oban
@@ -15,6 +19,7 @@ defmodule KilnCMS.Newsletter.MailWorkerExhaustionTest do
   import ExUnit.CaptureLog
 
   alias KilnCMS.CMS
+  alias KilnCMS.Mail
   alias KilnCMS.Mail.TransientDeliveryError
   alias KilnCMS.Newsletter
   alias KilnCMS.Newsletter.MailWorker
@@ -119,6 +124,38 @@ defmodule KilnCMS.Newsletter.MailWorkerExhaustionTest do
 
   defp reload(send), do: Newsletter.get_send!(send.id, authorize?: false, tenant: send.org_id)
 
+  # The three ways a recipient leaves the list between fan-out and delivery,
+  # and the cancel reason each skip gives.
+  defp leave(:unsubscribed, sub, admin), do: Newsletter.unsubscribe_subscriber!(sub, actor: admin)
+  defp leave(:erased, sub, admin), do: Newsletter.destroy_subscriber!(sub, actor: admin)
+
+  defp leave(:suppressed, sub, admin),
+    do: Mail.suppress_recipient!(%{email: to_string(sub.email), reason: "550 gone"}, actor: admin)
+
+  defp skip_reason(:unsubscribed), do: "not confirmed"
+  defp skip_reason(:erased), do: "not found"
+  defp skip_reason(:suppressed), do: "suppressed"
+
+  # Fills `KilnCMS.TaskSupervisor` to its `max_children` with tasks that never
+  # return, and kills them when the test exits. Safe only because this module
+  # is `async: false`: nothing else is running to need the supervisor.
+  defp fill_task_supervisor do
+    fillers = Stream.repeatedly(fn -> start_filler() end) |> Enum.take_while(&is_pid/1)
+
+    on_exit(fn ->
+      Enum.each(fillers, &Task.Supervisor.terminate_child(KilnCMS.TaskSupervisor, &1))
+    end)
+
+    fillers
+  end
+
+  defp start_filler do
+    case Task.Supervisor.start_child(KilnCMS.TaskSupervisor, fn -> Process.sleep(:infinity) end) do
+      {:ok, pid} -> pid
+      {:error, :max_children} -> :full
+    end
+  end
+
   describe "the last attempt" do
     test "a transient failure that raises is counted failed once, and cancels" do
       %{send: send, subs: [sub]} = campaign(["dead-mx.test"])
@@ -190,7 +227,51 @@ defmodule KilnCMS.Newsletter.MailWorkerExhaustionTest do
 
       assert {:cancel, reason} = run(send, sub.id, @max_attempts)
       assert reason =~ "not confirmed"
-      assert reload(send).failed_count == 0
+
+      send = reload(send)
+      assert send.failed_count == 0
+      assert send.skipped_count == 1
+    end
+
+    # #3365: with the shared supervisor full, the attempt used to run inline,
+    # where a hang outlived its deadline and only Oban's kill ended it, with
+    # the recipient uncounted.
+    test "running past its deadline is counted failed even when the task supervisor is full" do
+      %{send: send, subs: [sub]} = campaign(["example.com"])
+      use_adapter(TarpitAdapter)
+      Application.put_env(:kiln_cms, MailWorker, final_attempt_ms: 200)
+
+      assert [_ | _] = fill_task_supervisor()
+      assert start_filler() == :full
+
+      # Well under Oban's ceiling for this attempt (the deadline plus a
+      # 10 s grace), so a pass means the worker bounded it, not Oban.
+      runner = Task.async(fn -> with_log(fn -> run(send, sub.id, @max_attempts) end) end)
+
+      assert {:ok, {{:cancel, reason}, _log}} =
+               Task.yield(runner, 5_000) || Task.shutdown(runner, :brutal_kill)
+
+      assert reason =~ "timed out after 200 ms"
+
+      send = reload(send)
+      assert send.failed_count == 1
+      assert send.skipped_count == 0
+    end
+  end
+
+  for kind <- [:unsubscribed, :erased, :suppressed],
+      {label, attempt} <- [{"an earlier", 1}, {"the last", @max_attempts}] do
+    test "a subscriber #{kind} since the fan-out is skipped on #{label} attempt" do
+      %{admin: admin, send: send, subs: [sub]} = campaign(["example.com"])
+      leave(unquote(kind), sub, admin)
+
+      assert {:cancel, reason} = run(send, sub.id, unquote(attempt))
+      assert reason =~ skip_reason(unquote(kind))
+
+      send = reload(send)
+      assert send.skipped_count == 1
+      assert send.failed_count == 0
+      assert send.sent_count == 0
     end
   end
 
@@ -247,6 +328,44 @@ defmodule KilnCMS.Newsletter.MailWorkerExhaustionTest do
     assert send.sent_count == 3 - 1
     assert send.failed_count == 1
     assert send.sent_count + send.failed_count == send.total_recipients
+  end
+
+  # One fan-out, so `total_recipients` is stamped once: after a retried
+  # fan-out the sum is not guaranteed to match it.
+  test "a single fan-out adds up with a send, a failure and a skip of each kind" do
+    %{admin: admin, send: send, subs: [_sent, _failed | leavers]} =
+      campaign(["example.com", "dead-mx.test", "example.com", "example.com", "example.com"])
+
+    use_adapter(DeadDomainAdapter)
+
+    assert :ok =
+             perform_job(SendWorker, %{"newsletter_send_id" => send.id, "org_id" => send.org_id})
+
+    jobs = all_enqueued(worker: MailWorker)
+    assert length(jobs) == 5
+
+    leavers
+    |> Enum.zip([:unsubscribed, :erased, :suppressed])
+    |> Enum.each(fn {sub, kind} -> leave(kind, sub, admin) end)
+
+    capture_log(fn ->
+      for job <- jobs do
+        Enum.reduce_while(1..@max_attempts, nil, fn attempt, _acc ->
+          try do
+            {:halt, perform_job(MailWorker, job.args, attempt: attempt)}
+          rescue
+            TransientDeliveryError -> {:cont, :retry}
+          end
+        end)
+      end
+    end)
+
+    send = reload(send)
+    assert send.total_recipients == 5
+    assert send.sent_count == 1
+    assert send.failed_count == 1
+    assert send.skipped_count == 3
+    assert send.sent_count + send.failed_count + send.skipped_count == send.total_recipients
   end
 
   test "a campaign whose content has no fired :web artifact counts the recipient failed" do
