@@ -215,10 +215,14 @@ defmodule KilnCMS.DataCase do
       (:kiln_cms |> Application.fetch_env!(Oban) |> Keyword.fetch!(:queues) |> Keyword.keys()) ++
         KilnCMS.Test.BackupChain.dir_queues()
 
+    # One job at a time (`with_limit: 1`). Without it a drain marks every
+    # available job `executing` at once and then runs them in turn, so a job
+    # waiting for an older one with its key (`KilnCMS.Jobs.OneAtATime`, #3360)
+    # sees that one "running" and snoozes out of the drain.
     pass =
       Enum.reduce(queues, %{}, fn queue, totals ->
         queue
-        |> then(&Oban.drain_queue(queue: &1, with_recursion: true))
+        |> then(&Oban.drain_queue(queue: &1, with_recursion: true, with_limit: 1))
         |> Map.merge(totals, fn _k, v1, v2 -> v1 + v2 end)
       end)
 
