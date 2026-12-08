@@ -200,9 +200,10 @@ defmodule KilnCMSWeb.ReferenceExpansion do
     end
   end
 
+  # A read miss: a fire already running for the target answers it (#3360).
   defp enqueue_backfill(org_id, type, id) do
     %{"org_id" => org_id, "type" => to_string(type), "id" => id}
-    |> KilnCMS.Firing.FireWorker.new()
+    |> KilnCMS.Firing.FireWorker.new(unique: KilnCMS.Firing.FireWorker.read_miss_unique())
     |> Oban.insert()
   end
 end

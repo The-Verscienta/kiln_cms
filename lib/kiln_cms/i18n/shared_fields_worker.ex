@@ -22,9 +22,21 @@ defmodule KilnCMS.I18n.SharedFieldsWorker do
     queue: :firing,
     max_attempts: 3,
     unique: [
-      period: 60,
+      # `:infinity`, not a window (#3360): Oban measures the period from the
+      # waiting job's `inserted_at`, and a snooze does not reset it, so a job
+      # waiting behind a long run stopped absorbing enqueues after 60 s.
+      # `states` limits the check to jobs that have not started.
+      period: :infinity,
       keys: [:org_id, :type, :id],
-      states: [:scheduled, :available, :executing, :retryable, :suspended]
+      # Only jobs that have not read the variant yet (#3360). A duplicate of one
+      # of these loses nothing: it loads the published row when it runs. An
+      # `:executing` job has already loaded it, so an edit that lands while it
+      # copies must queue its own job, or the siblings keep the older shared
+      # values. The queued job waits for the running one
+      # (`KilnCMS.Jobs.OneAtATime`), so two jobs for the same variant never
+      # copy at once. Jobs for two variants of one group are different keys
+      # and are not ordered against each other, as before.
+      states: [:scheduled, :available, :retryable, :suspended]
     ]
 
   alias KilnCMS.Firing.References
@@ -44,7 +56,11 @@ defmodule KilnCMS.I18n.SharedFieldsWorker do
   end
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"org_id" => org_id, "type" => type, "id" => id}}) do
+  def perform(%Oban.Job{} = job) do
+    with :ok <- KilnCMS.Jobs.OneAtATime.wait_turn(__MODULE__, job), do: run(job)
+  end
+
+  defp run(%Oban.Job{args: %{"org_id" => org_id, "type" => type, "id" => id}}) do
     case References.type_atom(type) do
       nil -> :ok
       type -> run(org_id, type, id)
@@ -92,7 +108,8 @@ defmodule KilnCMS.I18n.SharedFieldsWorker do
           sibling.state == :published,
           do: {sibling.org_id, KilnCMS.Firing.Engine.document_type(sibling), sibling.id}
 
-    KilnCMS.Firing.FireWorker.enqueue_backfill(targets)
+    # A change: a sibling fire already running may have read the old values.
+    KilnCMS.Firing.FireWorker.enqueue_backfill(targets, change: true)
     :ok
   end
 end

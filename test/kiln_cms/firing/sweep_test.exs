@@ -136,7 +136,7 @@ defmodule KilnCMS.Firing.SweepTest do
         refute Map.has_key?(job.args, "announce")
       end
 
-      Oban.drain_queue(queue: :firing, with_recursion: true)
+      Oban.drain_queue(queue: :firing, with_recursion: true, with_limit: 1)
 
       assert {:ok, _} = Engine.read(org, :page, page.id, :json)
       assert deliveries(org) == []
@@ -156,7 +156,7 @@ defmodule KilnCMS.Firing.SweepTest do
       refute Map.has_key?(args, "refire")
       assert id == page.id
 
-      Oban.drain_queue(queue: :firing, with_recursion: true)
+      Oban.drain_queue(queue: :firing, with_recursion: true, with_limit: 1)
 
       assert {:ok, _} = Engine.read(org, :page, page.id, :json)
 
@@ -189,7 +189,7 @@ defmodule KilnCMS.Firing.SweepTest do
 
       assert [_sweep, _refire] = all_enqueued(worker: FireWorker)
 
-      Oban.drain_queue(queue: :firing, with_recursion: true)
+      Oban.drain_queue(queue: :firing, with_recursion: true, with_limit: 1)
 
       # One `updated` per job, both marked as re-renders…
       deliveries = deliveries(org)
@@ -211,7 +211,7 @@ defmodule KilnCMS.Firing.SweepTest do
         refute Map.has_key?(job.args, "announce")
       end
 
-      Oban.drain_queue(queue: :firing, with_recursion: true)
+      Oban.drain_queue(queue: :firing, with_recursion: true, with_limit: 1)
 
       assert {:ok, _} = Engine.read(org, :page, page.id, :json)
       assert deliveries(org) == []

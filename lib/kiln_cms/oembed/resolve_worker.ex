@@ -53,15 +53,25 @@ defmodule KilnCMS.OEmbed.ResolveWorker do
   # card would sit there until some later save happened to fall outside the
   # window. What this needs to prevent is a *pile-up* of pending duplicates, not
   # a legitimate second resolve.
+  #
+  # It excludes `:executing` too, for the same reason (#3360). A running job
+  # picked its URLs from the row it read when it started, so a URL pasted while
+  # it fetches is not among them, and the save that pasted it must queue its
+  # own job or the bare figure stays. A duplicate of a job that has not started
+  # loses nothing: it reads the row when it runs. The queued job waits for the
+  # running one (`KilnCMS.Jobs.OneAtATime`): `:set_oembed_metadata` writes the
+  # whole block list without a lock, so two resolves of one document must not
+  # overlap, or the later write drops the card the earlier one stored.
   use Oban.Worker,
     queue: :default,
     max_attempts: 3,
     unique: [
-      period: 60,
-      # `:incomplete` is Oban's own name for "everything except completed,
-      # cancelled and discarded" — spelling the list out drifts the day Oban
-      # adds a state, which it warns about.
-      states: :incomplete,
+      # `:infinity`, not a window (#3360): Oban measures the period from the
+      # waiting job's `inserted_at`, and a snooze does not reset it, so a job
+      # waiting behind a long run stopped absorbing enqueues after 60 s.
+      # `states` limits the check to jobs that have not started.
+      period: :infinity,
+      states: [:scheduled, :available, :retryable, :suspended],
       keys: [:org_id, :id]
     ]
 
@@ -72,7 +82,11 @@ defmodule KilnCMS.OEmbed.ResolveWorker do
   require Logger
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"org_id" => org_id, "resource" => resource, "id" => id}}) do
+  def perform(%Oban.Job{} = job) do
+    with :ok <- KilnCMS.Jobs.OneAtATime.wait_turn(__MODULE__, job), do: run(job)
+  end
+
+  defp run(%Oban.Job{args: %{"org_id" => org_id, "resource" => resource, "id" => id}}) do
     # authorize?: false — a content read, so a bypass rather than the system
     # actor (#1659, the #1402 content-read argument): admitting `Checks.SystemActor`
     # to content's read policy would be a standing read over the whole corpus,

@@ -15,9 +15,23 @@ defmodule KilnCMS.Firing.FireWorker do
   """
 
   # The states in which a job for a document means "a fire is coming". Named
-  # once, because `enqueue_backfill/1` must dedupe by exactly the same rule the
+  # once, because `enqueue_backfill/2` must dedupe by exactly the same rule the
   # `unique` option below applies to a single insert.
-  @pending_states [:scheduled, :available, :executing, :retryable, :suspended]
+  #
+  # Only jobs that have not read the document yet (#3360). A duplicate of one of
+  # these loses nothing: it loads the published row when it runs, so it fires
+  # the newer content. An `:executing` job has already loaded it, so a publish
+  # that lands while it renders must queue its own fire, or the artifacts keep
+  # the older body until the next one. The queued fire waits for the running
+  # one (`KilnCMS.Jobs.OneAtATime`), so one fire runs and at most one waits per
+  # document, and two never interleave their artifact writes.
+  @pending_states [:scheduled, :available, :retryable, :suspended]
+
+  # A read miss (no artifact, or one fired at an older format) carries no
+  # change: any fire of the current row answers it, the running one included.
+  # So it dedupes against `:executing` too, and a hot document that misses
+  # while its fire runs queues nothing more.
+  @read_miss_states [:executing | @pending_states]
 
   use Oban.Worker,
     queue: :firing,
@@ -27,8 +41,8 @@ defmodule KilnCMS.Firing.FireWorker do
       # job's `inserted_at`, so with `period: 60` a queue more than a minute
       # behind stopped deduplicating at all and every new insert went through,
       # which is exactly when a backlog needs it. `states` below already
-      # limits the check to pending jobs, so a fire after the last one finished
-      # is still queued.
+      # limits the check to jobs that have not started, so a fire after the
+      # last one started is still queued.
       period: :infinity,
       # `:org_id` in the dedup key so the same `{type, id}` in two orgs isn't
       # collapsed into one job (epic #336).
@@ -56,6 +70,16 @@ defmodule KilnCMS.Firing.FireWorker do
   require Logger
 
   alias KilnCMS.Firing.{Engine, References}
+  alias KilnCMS.Jobs.OneAtATime
+
+  @doc """
+  The `unique` override for a fire enqueued on a read miss:
+  `FireWorker.new(args, unique: FireWorker.read_miss_unique())`. A read miss
+  needs a fire of the current row, which a running fire already is, so a
+  running fire absorbs it.
+  """
+  @spec read_miss_unique() :: keyword()
+  def read_miss_unique, do: [states: @read_miss_states]
 
   @doc """
   Queue a fire for every document in `targets` — `{org_id, type, id}` — that
@@ -69,12 +93,20 @@ defmodule KilnCMS.Firing.FireWorker do
   ids, then an insert of the rest. Two requests racing between the read and
   the insert can each queue the same document; that costs a redundant fire,
   which is idempotent (artifacts upsert), never a missed one.
-  """
-  @spec enqueue_backfill([{Ash.UUID.t(), atom() | String.t(), Ash.UUID.t()}]) ::
-          non_neg_integer()
-  def enqueue_backfill([]), do: 0
 
-  def enqueue_backfill(targets) do
+  By default the targets are read misses, and a fire already running counts
+  as pending (`read_miss_unique/0`). A caller carrying a change the running
+  fire may have read too early (a shared value copied into a sibling, a new
+  fallback chain) passes `change: true`, and only a fire that has not started
+  absorbs it.
+  """
+  @spec enqueue_backfill([{Ash.UUID.t(), atom() | String.t(), Ash.UUID.t()}], keyword()) ::
+          non_neg_integer()
+  def enqueue_backfill(targets, opts \\ [])
+
+  def enqueue_backfill([], _opts), do: 0
+
+  def enqueue_backfill(targets, opts) do
     wanted =
       targets
       |> Enum.map(fn {org_id, type, id} ->
@@ -83,7 +115,12 @@ defmodule KilnCMS.Firing.FireWorker do
       |> Enum.uniq()
 
     ids = Enum.map(wanted, &elem(&1, 2))
-    states = Enum.map(@pending_states, &to_string/1)
+
+    states =
+      if Keyword.get(opts, :change, false),
+        do: Enum.map(@pending_states, &to_string/1),
+        else: Enum.map(@read_miss_states, &to_string/1)
+
     worker = inspect(__MODULE__)
 
     pending =
@@ -108,7 +145,11 @@ defmodule KilnCMS.Firing.FireWorker do
   end
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"org_id" => org_id, "type" => type_str, "id" => id} = args}) do
+  def perform(%Oban.Job{} = job) do
+    with :ok <- OneAtATime.wait_turn(__MODULE__, job), do: run(job)
+  end
+
+  defp run(%Oban.Job{args: %{"org_id" => org_id, "type" => type_str, "id" => id} = args}) do
     case References.type_atom(type_str) do
       nil -> {:cancel, "no content type answers to #{inspect(type_str)}"}
       type -> fire(org_id, type, id, fire_opts(args), announcement(args))
@@ -119,8 +160,8 @@ defmodule KilnCMS.Firing.FireWorker do
   # no `"org_id"` in its args. Rather than FunctionClauseError → retry → discard
   # across the deploy boundary, default it to the sole (default) org and
   # re-dispatch. Safe while the single-org rollout guard holds.
-  def perform(%Oban.Job{args: %{"type" => _, "id" => _} = args} = job) do
-    perform(%{job | args: Map.put(args, "org_id", KilnCMS.Accounts.default_org_id())})
+  defp run(%Oban.Job{args: %{"type" => _, "id" => _} = args} = job) do
+    run(%{job | args: Map.put(args, "org_id", KilnCMS.Accounts.default_org_id())})
   end
 
   # One clause per outcome of the load, because they are four different
@@ -247,15 +288,14 @@ defmodule KilnCMS.Firing.FireWorker do
   # `MeilisearchWorker` refuses to index anything not public to an anonymous
   # visitor and turns it into a removal (#1006), so an upsert would reach the
   # right answer on its own. But the worker's uniqueness key is
-  # `{org_id, op, type, id}`: an upsert enqueued because a document was just
-  # gated would be deduped against an upsert already **executing** for the same
-  # document — one that loaded the record while it was still public. That job
-  # writes the public body and finishes, and nothing re-enqueues, because only a
-  # fire does. The gated body would stay anonymously searchable until an
-  # unrelated edit or a manual `mix kiln.meili.reindex`.
+  # `{org_id, op, type, id}`, and until #3360 its unique states included
+  # `:executing`: an upsert enqueued because a document was just gated was
+  # deduped against an upsert already running for the same document — one that
+  # loaded the record while it was still public. That job wrote the public body
+  # and finished, and nothing re-enqueued, because only a fire does.
   #
-  # A removal is a different op, so it is never deduped against a running
-  # upsert. The worker's own check stays as the second line of defence, for a
+  # A removal is a different op, so it is never deduped against an upsert at
+  # all. The worker's own check stays as the second line of defence, for a
   # document gated between this enqueue and that job running.
   defp meili_op(document) do
     if KilnCMS.CMS.Audiences.public_to_anonymous?(document), do: "upsert", else: "delete"
