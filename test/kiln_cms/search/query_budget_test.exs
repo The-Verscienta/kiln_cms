@@ -176,7 +176,15 @@ defmodule KilnCMS.Search.QueryBudgetTest do
 
     assert Enum.map(report.sections.pages, & &1.id) == [page.id]
     assert micros < 6_000_000
-    assert report.partial == %{pages: [:rerank]}
+
+    # Pages, and only on its rerank: the slow reranker cost that leg alone.
+    # The other sections are not pinned (#3465). They share the one deadline,
+    # and on a loaded host the first round can spend all of it before they
+    # fuse: a section fused past the deadline reports `:rerank` even with no
+    # hits to rerank, and one whose legs the first round cut reports those
+    # too (seen: `posts: [:rerank]`, `entries: [:semantic, :block, :tag,
+    # :rerank]`). Neither is this test's reranker, which only pages calls.
+    assert report.partial.pages == [:rerank]
   end
 
   test "a sweep that finishes is not partial, and accounts for its time", %{admin: admin} do

@@ -145,6 +145,27 @@ defmodule KilnCMS.CMS.ReferenceSelectionEnforcementTest do
       assert ids(saved, field) == []
     end
 
+    # #3355: the write path stores lower case; a value written around it (raw
+    # SQL, a restored backup) may hold the target in upper case. It is the
+    # same connection, so a narrowed selection does not re-judge it.
+    test "a held target stored in upper case is not an add", ctx do
+      %{name: field} = field!(ctx.admin, %{selection: nil})
+      post = post!(ctx.editor, %{field => ctx.draft.id})
+      select!(ctx.admin, field, %{"states" => ["published"]})
+
+      upper = Map.update!(post.custom_fields[field], "id", &String.upcase/1)
+
+      Ecto.Adapters.SQL.query!(
+        KilnCMS.Repo,
+        "UPDATE posts SET custom_fields = $1 WHERE id = $2",
+        [%{field => upper}, Ecto.UUID.dump!(post.id)]
+      )
+
+      post = CMS.get_post!(post.id, authorize?: false)
+      assert {:ok, saved} = put_fields(post, %{field => ctx.draft.id}, ctx.editor)
+      assert ids(saved, field) == [ctx.draft.id]
+    end
+
     test "a plain create is checked, every target being new", ctx do
       %{name: field} = field!(ctx.admin, %{})
       assert message(post(ctx.editor, %{field => ctx.draft.id})) =~ "isn't one of"

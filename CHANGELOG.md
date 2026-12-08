@@ -73,6 +73,10 @@ else.
   Backups, restores and edits keep working, and nothing is re-sent. No migration; rolling back is safe.
   ([#3618](https://github.com/The-Verscienta/kiln_cms/pull/3618) · [long form](docs/changelog/unreleased.md#backup-s3-bucket-in-endpoint-upgrade))
 
+- **If a site with live blogs has records whose custom fields were written without a save (raw SQL, a restored backup, a 1.5.0 to 1.12.1 backfill run not repeated), run `mix kiln.links.backfill` once after upgrading.**
+  Live blog updates now come from the reference edges, so an update with no edge drops out until its next save. No migration; rolling back is safe.
+  ([#3631](https://github.com/The-Verscienta/kiln_cms/pull/3631) · [long form](docs/changelog/unreleased.md#live-blog-reads-reference-edges-upgrade))
+
 ### Breaking
 
 - **`scripts/restore.sh db` and `end-access` refuse to run without `RESTORE_KEEP_ADMIN=<an admin's email>` (every other staff account is held) or `RESTORE_KEEP_ACCOUNTS=1` (none is), and the success line `KILN_RESTORE_ACCESS_STATUS=ended-and-checked` is retired.**
@@ -177,6 +181,10 @@ else.
 - **Backups: a new S3 destination whose endpoint is a bucket's own address on a known store (AWS, R2, B2, Wasabi, Scaleway, OVHcloud, Linode, Spaces, GCS) is refused with the service endpoint to use, so two destinations on one bucket can no longer prune each other's backups.**
   Other hosts, such as a MinIO, are never refused; destinations stored before keep working.
   ([#3618](https://github.com/The-Verscienta/kiln_cms/pull/3618) · [long form](docs/changelog/unreleased.md#backup-s3-bucket-in-endpoint))
+
+- **A reference id stored in upper or mixed case now names the same record everywhere a save, edge, reverse field, `on_target_delete: :clear`, GraphQL reference edit, delivery or live blog compares it, and only a 36-character text uuid counts as an id.**
+  Saves no longer rebuild such an edge or trip `max_sources`, `[A, a]` no longer fails, and a readable target is no longer masked. Reference filters take the id in any case. No migration.
+  ([#3631](https://github.com/The-Verscienta/kiln_cms/pull/3631) · [long form](docs/changelog/unreleased.md#reference-id-any-case))
 
 ### Security
 

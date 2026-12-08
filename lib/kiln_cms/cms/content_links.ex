@@ -49,6 +49,7 @@ defmodule KilnCMS.CMS.ContentLinks do
   alias KilnCMS.CMS.Bookkeeping
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.FieldDefinition
+  alias KilnCMS.CMS.ReferenceSnapshots
 
   @typedoc "One edge a record's custom fields imply."
   @type edge :: %{
@@ -62,8 +63,11 @@ defmodule KilnCMS.CMS.ContentLinks do
   @doc """
   The reference edges `custom_fields` implies, given the record's top-level
   field definitions (`reference_definitions/1`). Values that are not a
-  resolved snapshot (no uuid `"id"`) imply nothing; a list value implies one
-  edge per element, in order.
+  resolved snapshot (no uuid `"id"` in its 36-character text form,
+  `ReferenceSnapshots.canonical_id/1`) imply nothing; a list value implies one
+  edge per element, in order. An edge's `target_id` is the id in lower case,
+  so a target named twice in one field, in either case, is one edge, at its
+  last place.
 
   A reference inside a group row or a flexible field's item (#2282) implies an
   edge too, keyed by its **definition path**: `field` is the dotted path from
@@ -131,12 +135,14 @@ defmodule KilnCMS.CMS.ContentLinks do
 
   # `position` is the value's place in a top-level list; a reference inside a
   # row or item always has 0 (see `desired/2`).
-  defp edge({%{"id" => id} = value, position}, definition, path) when is_binary(id) do
-    if uuid?(id) and path_fits?(path) do
+  defp edge({%{"id" => id} = value, position}, definition, path) do
+    target_id = ReferenceSnapshots.canonical_id(id)
+
+    if target_id && path_fits?(path) do
       [
         %{
           field: path,
-          target_id: id,
+          target_id: target_id,
           target_type: string_or(value["type"], only_target(definition)),
           position: if(path == definition.name, do: position, else: 0),
           metadata: link_values(value)
@@ -331,8 +337,12 @@ defmodule KilnCMS.CMS.ContentLinks do
   """
   @spec lock_target(Ash.UUID.t(), String.t(), String.t(), Ash.UUID.t()) :: :ok
   def lock_target(org_id, source_type, field, target_id) do
+    # Keyed by the canonical id, so writers naming one target in either case
+    # take the same lock.
+    target = ReferenceSnapshots.canonical_id(target_id) || target_id
+
     KilnCMS.Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
-      "kiln:reference_cap:#{org_id}:#{source_type}:#{field}:#{target_id}"
+      "kiln:reference_cap:#{org_id}:#{source_type}:#{field}:#{target}"
     ])
 
     :ok
@@ -364,8 +374,11 @@ defmodule KilnCMS.CMS.ContentLinks do
       |> Map.get(definition.name)
       |> List.wrap()
       |> Enum.find_value(fn
-        %{"id" => ^target_id, "title" => title} when is_binary(title) and title != "" -> title
-        _other -> nil
+        %{"id" => id, "title" => title} when is_binary(title) and title != "" ->
+          if ReferenceSnapshots.canonical_id(id) == target_id, do: title
+
+        _other ->
+          nil
       end)
 
     target = if title, do: "“#{title}”", else: "the chosen record"
@@ -565,6 +578,4 @@ defmodule KilnCMS.CMS.ContentLinks do
 
     Enum.reject(links, &MapSet.member?(readable, &1.target_id))
   end
-
-  defp uuid?(value), do: match?({:ok, _}, Ecto.UUID.cast(value))
 end

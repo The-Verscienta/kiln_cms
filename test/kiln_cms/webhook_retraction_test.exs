@@ -280,6 +280,9 @@ defmodule KilnCMS.WebhookRetractionTest do
       assert [lost] = Governance.trail("page", page.id, org).lost_retractions
       assert lost.event == "page.unpublished"
       assert lost.endpoint_url == @masked_url
+      # The row names the endpoint it was lost to, by id as well as by masked
+      # URL. `endpoint` was bound for this and never read (#3354).
+      assert lost.endpoint_id == endpoint.id
       assert lost.attempts == Webhooks.retraction_max_attempts()
       assert lost.last_error =~ "HTTP 500"
       assert lost.recovered_at == nil
