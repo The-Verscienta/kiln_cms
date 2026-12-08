@@ -565,6 +565,14 @@ defmodule KilnCMS.AVProcessor do
     end
   end
 
+  @doc """
+  The wall-clock deadline, in milliseconds, of any one ffmpeg/ffprobe run,
+  `strip_metadata/2`'s remux included. A job that wraps a run budgets for it
+  from here (the job timeout of `KilnCMS.Media.AVStripWorker`).
+  """
+  @spec wall_clock_ms() :: pos_integer()
+  def wall_clock_ms, do: @wall_clock_ms
+
   # Whether `System.tmp_dir!()` has room for a stripped copy of the file at
   # `path`. Public only so the arithmetic and the threshold can be asserted
   # directly — the alternative is a test that fills a disk.

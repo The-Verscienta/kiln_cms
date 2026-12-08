@@ -479,6 +479,17 @@ defmodule KilnCMS.Storage.S3 do
   @default_part_attempts 3
   @default_part_retry_backoff_ms 1_000
 
+  @doc """
+  The minimum throughput, in bytes per second, a multipart part is held to
+  (`:part_min_bytes_per_second`, `S3_UPLOAD_MIN_BYTES_PER_SECOND`), or its
+  default of 32 KiB/s when unset. Read from config whichever adapter is
+  active: `KilnCMS.Media.AVStripWorker` sizes its job timeout by it for
+  any store.
+  """
+  @spec part_min_bytes_per_second() :: pos_integer()
+  def part_min_bytes_per_second,
+    do: Keyword.get(config(), :part_min_bytes_per_second, @default_part_min_bytes_per_second)
+
   # Every part runs to an answer before the error is taken, so no part is still
   # in flight when the abort goes out (S3 keeps a part that lands after it).
   # No task-level timeout: each part bounds itself, attempt by attempt.
@@ -575,8 +586,7 @@ defmodule KilnCMS.Storage.S3 do
     config = config()
 
     %{
-      min_bps:
-        Keyword.get(config, :part_min_bytes_per_second, @default_part_min_bytes_per_second),
+      min_bps: part_min_bytes_per_second(),
       min_timeout_ms: Keyword.get(config, :part_min_timeout_ms, @default_part_min_timeout_ms),
       attempts: Keyword.get(config, :part_attempts, @default_part_attempts),
       backoff_ms: Keyword.get(config, :part_retry_backoff_ms, @default_part_retry_backoff_ms)
