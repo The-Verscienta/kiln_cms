@@ -270,6 +270,35 @@ defmodule KilnCMS.CMS.ContentLinks do
     end
   end
 
+  @doc """
+  Insert the nested reference edges (a group row's or a flexible item's,
+  keyed by dotted path, #2282) that `record`'s live `custom_fields` implies
+  and that it does not have, built as `reconcile/1` builds them. Returns how
+  many it inserted.
+
+  Insert-only, for `mix kiln.links.backfill --reconcile` (#3357): it never
+  deletes, realigns or replaces an edge, and never touches a top-level one
+  (the SQL backfill owns those). An edge already held for a (path, target)
+  stays as it is, whatever its target type. A nested edge is uncapped, so
+  there is no `max_sources` check and no advisory lock. Nothing of the record
+  itself is written.
+  """
+  @spec insert_nested(struct()) :: non_neg_integer()
+  def insert_nested(record) do
+    held = record |> existing() |> MapSet.new(&{&1.field, &1.target_id})
+
+    missing =
+      record
+      |> Map.get(:custom_fields)
+      |> desired(reference_definitions(record))
+      |> Enum.filter(&String.contains?(&1.field, "."))
+      |> Map.new(&{{&1.field, &1.target_id}, &1})
+      |> Map.reject(fn {key, _edge} -> MapSet.member?(held, key) end)
+
+    if missing != %{}, do: write(record, ContentTypes.type_name_for(record), missing, [])
+    map_size(missing)
+  end
+
   defp write(record, source_type, wanted, existing) do
     stale =
       Enum.reject(existing, fn link ->

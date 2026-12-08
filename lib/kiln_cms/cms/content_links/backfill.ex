@@ -59,7 +59,8 @@ defmodule KilnCMS.CMS.ContentLinks.Backfill do
   nor realigns those (field names never contain a dot, so the path is never a
   key of `custom_fields`); it keeps them while their source row exists, and a
   record's next changing save reconciles them. They are deleted with a purged
-  source like any other edge.
+  source like any other edge. `insert_nested/1` (`mix kiln.links.backfill
+  --reconcile`) writes the missing ones, and only that.
 
   ## Known differences from the write path
 
@@ -92,6 +93,7 @@ defmodule KilnCMS.CMS.ContentLinks.Backfill do
 
   require Logger
 
+  alias KilnCMS.CMS.ContentLinks
   alias KilnCMS.CMS.ContentTypes
 
   @typedoc "Edges inserted, realigned and deleted."
@@ -134,6 +136,121 @@ defmodule KilnCMS.CMS.ContentLinks.Backfill do
       [sources |> prune_sql() |> elem(0)]
   end
 
+  @typedoc "Records visited and nested edges inserted by `insert_nested/1`."
+  @type nested_result :: %{visited: non_neg_integer(), inserted: non_neg_integer()}
+
+  @doc """
+  Insert the nested reference edges (#2282) the stored values imply and no
+  edge row holds: the `--reconcile` pass of `mix kiln.links.backfill`
+  (#3357). Insert-only: it deletes, realigns and replaces nothing, nested or
+  top-level, so it keeps this module's keep-bias.
+
+  Walks every org's records in every content table whose org (or, for
+  `entries`, whose type definition) has a `:group` or `:flexible` field, live
+  and trashed alike, by an `id > cursor` keyset in batches of `:batch_size`
+  (default 500). Each record goes through
+  `KilnCMS.CMS.ContentLinks.insert_nested/1`, which builds the edges with
+  `ContentLinks.desired/2`, exactly as a save does. The record is built from
+  its row's `id`, `org_id`, `custom_fields` (and `type_definition_id`), never
+  written: no version, no `updated_at`, no webhook, no firing. The edges are
+  written as the cms bookkeeping in the record's own org.
+
+  One transaction per batch. A save that writes the same edge between the
+  read and the insert makes the insert fail on the edge's unique identity
+  rather than duplicate it, and rolls back that batch; run it again.
+
+  Needs the application started (it reads field definitions through Ash), so
+  unlike `run/1` it cannot run from a data migration.
+  """
+  @spec insert_nested(keyword()) :: nested_result()
+  def insert_nested(opts \\ []) do
+    batch_size = Keyword.get(opts, :batch_size, 500)
+
+    result =
+      Enum.reduce(content_resources(), %{visited: 0, inserted: 0}, fn source, acc ->
+        walk(source, <<0::128>>, batch_size, acc)
+      end)
+
+    if result.inserted > 0 do
+      Logger.info("nested reference links: #{result.inserted} written")
+    end
+
+    result
+  end
+
+  # The cursor and batch size are bound parameters; the statement's only
+  # interpolation is a table name from the resource (`nested_batch_sql/1`).
+  # sobelow_skip ["SQL.Query"]
+  defp walk({resource, _type} = source, cursor, batch_size, acc) do
+    %{rows: rows} = source |> nested_batch_sql() |> query([cursor, batch_size])
+
+    {:ok, inserted} =
+      KilnCMS.Repo.transaction(
+        fn ->
+          Enum.reduce(rows, 0, fn row, sum ->
+            sum + ContentLinks.insert_nested(record(resource, row))
+          end)
+        end,
+        timeout: :infinity
+      )
+
+    acc = %{visited: acc.visited + length(rows), inserted: acc.inserted + inserted}
+
+    if length(rows) < batch_size do
+      acc
+    else
+      [id | _rest] = List.last(rows)
+      walk(source, Ecto.UUID.dump!(id), batch_size, acc)
+    end
+  end
+
+  # `insert_nested/1` reads only these fields: the struct picks the
+  # resource's definitions, and a compiled type has no `type_definition_id`
+  # (`struct/2` drops it).
+  defp record(resource, [id, org_id, custom_fields, type_definition_id]) do
+    struct(resource,
+      id: id,
+      org_id: org_id,
+      custom_fields: custom_fields,
+      type_definition_id: type_definition_id
+    )
+  end
+
+  # One keyset page of a table's rows whose definitions include a field that
+  # can hold a nested reference. `$1` is the cursor, `$2` the batch size, `$3`
+  # a compiled type's name. No archive filter: trashed rows keep their edges.
+  defp nested_batch_sql({resource, :dynamic}) do
+    sql = """
+    SELECT c.id::text, c.org_id::text, c.custom_fields, c.type_definition_id::text
+      FROM #{table(resource)} c
+     WHERE c.id > $1
+       AND EXISTS (SELECT 1 FROM field_definitions fd
+                    WHERE fd.type_definition_id = c.type_definition_id
+                      AND fd.field_type IN ('group', 'flexible'))
+     ORDER BY c.id
+     LIMIT $2
+    """
+
+    {sql, []}
+  end
+
+  defp nested_batch_sql({resource, type}) do
+    sql = """
+    SELECT c.id::text, c.org_id::text, c.custom_fields, NULL::text
+      FROM #{table(resource)} c
+     WHERE c.id > $1
+       AND EXISTS (SELECT 1 FROM field_definitions fd
+                    WHERE fd.org_id = c.org_id
+                      AND fd.content_type = $3
+                      AND fd.type_definition_id IS NULL
+                      AND fd.field_type IN ('group', 'flexible'))
+     ORDER BY c.id
+     LIMIT $2
+    """
+
+    {sql, [type]}
+  end
+
   # Every table holding content, with how a row names its type and finds its
   # field definitions. Compiled types join their definitions on
   # `content_type`; the shared `entries` table (D17) joins on the row's own
@@ -144,16 +261,25 @@ defmodule KilnCMS.CMS.ContentLinks.Backfill do
     # module not yet loaded. Under `mix ecto.migrate` nothing has loaded them
     # (code is loaded on first use), so the migration saw no compiled type and
     # backfilled nothing. Load them first.
+    Enum.map(content_resources(), fn
+      {resource, :dynamic} -> {:dynamic, table(resource)}
+      {resource, type} -> {:compiled, table(resource), type}
+    end)
+  end
+
+  # Every content resource with its type name, or `:dynamic` for the shared
+  # `entries` table, loaded first (see `sources/0`).
+  defp content_resources do
     for domain <- ContentTypes.content_domains(),
         resource <- Ash.Domain.Info.resources(domain),
         do: Code.ensure_loaded(resource)
 
     compiled =
       for %{type: type, resource: resource} <- ContentTypes.all(), not is_nil(resource) do
-        {:compiled, table(resource), to_string(type)}
+        {resource, to_string(type)}
       end
 
-    Enum.uniq(compiled) ++ [{:dynamic, table(KilnCMS.CMS.Entry)}]
+    Enum.uniq(compiled) ++ [{KilnCMS.CMS.Entry, :dynamic}]
   end
 
   defp table(resource), do: AshPostgres.DataLayer.Info.table(resource)
@@ -287,6 +413,9 @@ defmodule KilnCMS.CMS.ContentLinks.Backfill do
 
     {sql, []}
   end
+
+  # sobelow_skip ["SQL.Query"]
+  defp query({sql, params}, leading), do: KilnCMS.Repo.query!(sql, leading ++ params)
 
   # sobelow_skip ["SQL.Query"]
   defp execute({sql, params}, repo) do
