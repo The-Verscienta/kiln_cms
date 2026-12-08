@@ -122,6 +122,9 @@ else.
 
 ### Fixed
 
+- **The governance dashboard's content health list shows the most overdue records first, even when a content type has more than 500 records needing attention.**
+  It read 500 per type in no particular order, so the worst ones could be left out.
+  ([#3670](https://github.com/The-Verscienta/kiln_cms/pull/3670) · [long form](docs/changelog/unreleased.md#health-summary-worst-first))
 - **Editing, uploading or deleting a media item no longer risks a page being cached with the old media for up to an hour.**
   The delivery cache is cleared after the change is saved, not just before.
   ([#3669](https://github.com/The-Verscienta/kiln_cms/pull/3669) · [long form](docs/changelog/unreleased.md#media-bust-after-commit))
