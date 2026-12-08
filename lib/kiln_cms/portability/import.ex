@@ -837,7 +837,10 @@ defmodule KilnCMS.Portability.Import do
           import_record(record, disposition, taxonomy, media, dry_run?, opts)
 
         counted =
-          bump(redirects, redirect_for(outcome, record, created, redirects?, dry_run?, opts))
+          bump(
+            redirects,
+            redirect_for(outcome, record, created || entry, redirects?, dry_run?, opts)
+          )
 
         # Prepended, not appended: `results ++ [entry]` copies the accumulator
         # every iteration, which is O(n^2) — 1.25 billion cons cells at 50k
@@ -851,14 +854,31 @@ defmodule KilnCMS.Portability.Import do
 
   # Only a record that was actually created gets a redirect. A dry run counts
   # the one it *would* have made, so the two reports line up rather than making
-  # a dry run look like it produces fewer redirects than the real thing.
+  # a dry run look like it produces fewer redirects than the real thing. On a
+  # dry run there is no record yet, so the third argument is the planned entry,
+  # whose `slug` is the one the record would get.
   defp redirect_for(:created, record, created, true, false, opts),
     do: create_redirect(record, created, opts)
 
-  defp redirect_for(:planned, record, _created, true, true, _opts),
-    do: if(record[:source_url], do: :created, else: :skipped)
+  defp redirect_for(:planned, record, %{slug: slug}, true, true, opts) do
+    with path when is_binary(path) <- redirect_path(record),
+         false <- path == planned_path(record, slug, opts) do
+      :created
+    else
+      _ -> :skipped
+    end
+  end
 
   defp redirect_for(_outcome, _record, _created, _redirects?, _dry_run?, _opts), do: :skipped
+
+  # The address the planned record would have: a redirect there would point at
+  # itself, which `Changes.CheckRedirect` refuses on the real run.
+  defp planned_path(record, slug, opts) do
+    case ContentTypes.get(to_string(record.kind), org_id(opts)) do
+      nil -> nil
+      ct -> Slugs.public_path(ct, slug)
+    end
+  end
 
   defp bump(counts, key), do: Map.update(counts, key, 1, &(&1 + 1))
 
@@ -1297,12 +1317,11 @@ defmodule KilnCMS.Portability.Import do
   # one. A path that is `/` or empty is not a redirect — it is the old home
   # page, and pointing it at one imported post would break the new site's root.
   defp create_redirect(record, created, opts) do
-    with url when is_binary(url) <- record[:source_url],
-         path when path not in [nil, "", "/"] <- URI.parse(url).path,
+    with path when is_binary(path) <- redirect_path(record),
          {:ok, _redirect} <-
            CMS.create_redirect(
              %{
-               path: String.trim_trailing(path, "/"),
+               path: path,
                locale: Keyword.get(opts, :locale, "en"),
                target_type: to_string(record.kind),
                target_id: created.id
@@ -1315,6 +1334,15 @@ defmodule KilnCMS.Portability.Import do
     end
   rescue
     _error -> :skipped
+  end
+
+  defp redirect_path(record) do
+    with url when is_binary(url) <- record[:source_url],
+         path when path not in [nil, "", "/"] <- URI.parse(url).path do
+      String.trim_trailing(path, "/")
+    else
+      _ -> nil
+    end
   end
 
   # ── Helpers ────────────────────────────────────────────────────────────────

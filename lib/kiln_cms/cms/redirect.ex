@@ -9,30 +9,54 @@ defmodule KilnCMS.CMS.Redirect do
   destination path — delivery resolves the record's *current* URL at request
   time, so multiple renames never produce redirect chains. Upserting on
   `[:path, :locale]` means a path always redirects to whatever record vacated
-  it most recently. Rows are internal (no public API); delivery reads and the
-  recording change run system-side.
+  it most recently.
 
-  Rows are managed from two places: `/editor/redirects` (admin, every row) and
+  Rows are managed from four places: `/editor/redirects` (admin, every row),
   the content editor, which lists the redirects standing under the record being
   edited and lets anyone who may write that record delete one
-  (`Checks.WritesRedirectTarget`).
+  (`Checks.WritesRedirectTarget`), and the JSON:API and GraphQL surfaces, which
+  list them to anyone and let an admin create and delete them. Whatever the
+  caller, `Changes.CheckRedirect` normalizes the path and checks the target.
   """
   use Ash.Resource,
     domain: KilnCMS.CMS,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshJsonApi.Resource]
+    extensions: [AshJsonApi.Resource, AshGraphql.Resource]
+
+  graphql do
+    type :redirect
+
+    # The same surface as the JSON:API above.
+    queries do
+      get :redirect, :read
+      list :redirects, :read, paginate_with: nil
+    end
+
+    mutations do
+      create :create_redirect, :create
+      destroy :destroy_redirect, :destroy
+    end
+  end
 
   json_api do
     type "redirect"
 
-    # Read-only list for headless consumers: static-site generators pull the
-    # table (filterable by `updated_at` for incremental builds) to emit
-    # platform-native redirect maps (Netlify `_redirects`, Next.js
-    # `redirects()`). Live fronts should prefer `GET /api/resolve`.
     routes do
       base "/redirects"
+
+      # Static-site generators pull the table (filterable by `updated_at` for
+      # incremental builds) to emit platform-native redirect maps (Netlify
+      # `_redirects`, Next.js `redirects()`). Live fronts should prefer
+      # `GET /api/resolve`.
       index :read
+      get :read
+
+      # Admin writes for migrations and automation. `POST` upserts on
+      # `(path, locale)`, like every other writer of this table: a path
+      # redirects to whatever was written to it last.
+      post :create
+      delete :destroy
     end
   end
 
@@ -50,10 +74,28 @@ defmodule KilnCMS.CMS.Redirect do
       primary? true
       upsert? true
       upsert_identity :unique_path
+      change KilnCMS.CMS.Changes.CheckRedirect
     end
   end
 
   policies do
+    # API keys: a read-scoped (or draft-write) key never writes a redirect, and
+    # no key deletes one: hard deletes stay forbidden to every key, whatever
+    # its scope (`KilnCMS.Accounts.ApiKey`), as on taxonomy. A signed-in
+    # admin's bearer token is not a key and may delete over the API. An
+    # editor's may not: both APIs delete in bulk, authorized before any row is
+    # loaded, so `Checks.WritesRedirectTarget` (which needs the row) never
+    # matches there. That grant stays the content editor's.
+    policy action_type([:create, :update]) do
+      forbid_if KilnCMS.Accounts.Checks.ApiKeyWithoutWriteAccess
+      authorize_if always()
+    end
+
+    policy action_type(:destroy) do
+      forbid_if AshAuthentication.Checks.UsingApiKey
+      authorize_if always()
+    end
+
     # Redirect rows are public information — delivery serves the same mapping
     # to anyone who hits the old URL — so the list is world-readable (D7, like
     # taxonomy) for headless/SSG consumers.

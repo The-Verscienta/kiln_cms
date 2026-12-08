@@ -83,6 +83,12 @@ else.
   Success is now exactly `…=ended-held-and-checked` or `…=ended-and-checked-accounts-kept`; new exit 5 means nothing was held. `RESTORE_KEEP_ADMIN` needs psql 15 or later. Update restore scripts and automation.
   ([#3600](https://github.com/The-Verscienta/kiln_cms/pull/3600) · [long form](docs/changelog/unreleased.md#restore-keep-admin-required))
 
+### Added
+
+- **Redirects can be managed over the API: `POST` and `DELETE /api/json/redirects`, `GET /api/json/redirects/:id`, and GraphQL `redirects`, `redirect`, `createRedirect` and `destroyRedirect`.**
+  Creating needs a `:read_write` key or a JWT on an admin account; deleting is a hard delete, so it takes an admin's JWT and no key. Every writer, the editor and the importer included, now refuses a path with a query string, the site root, a target that isn't a record of that type on the site, or a redirect at the target's own address. No migration.
+  ([#3671](https://github.com/The-Verscienta/kiln_cms/pull/3671) · [long form](docs/changelog/unreleased.md#redirect-api))
+
 ### Changed
 
 - **The security log now records which second factor a sign-in passed, or which one a refusal came through — TOTP, passkey or recovery code — as a `second_factor` metadata key and a sub-line on the page.**

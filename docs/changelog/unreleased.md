@@ -55,6 +55,18 @@ carries the reasoning.
   - **What to do.** Replace any copy of `scripts/restore.sh` kept on a host with this release's; add `RESTORE_KEEP_ADMIN` (or `RESTORE_KEEP_ACCOUNTS=1`) to restore runbooks and scripts; update anything that checks the status line; make sure the host's `psql` is 15 or later. The pre-migrate backup's "Migrations FAILED" boot line now prints both forms of the command.
   - **Rolling back.** An older `restore.sh` ignores both variables and holds nobody; see [above](#held-database-needs-this-release) for serving a held database.
 
+## Added
+
+<a id="redirect-api"></a>
+
+- **Redirects can be managed over the JSON:API and GraphQL (#3671).** Until now an API client could only list them (`GET /api/json/redirects`); adding or removing one meant the **Redirects** page. A site migrating from another CMS, or a build pipeline that owns its URLs, had no way to carry its old addresses in.
+  - **Routes.** `GET /api/json/redirects/:id`, `POST /api/json/redirects` and `DELETE /api/json/redirects/:id`; over GraphQL, the queries `redirects` and `redirect(id:)` and the mutations `createRedirect(input:)` and `destroyRedirect(id:)`. Reads stay world-readable. Guides: [json-api.md](../json-api.md#managing-redirects), [headless-graphql-api.md](../headless-graphql-api.md#redirects).
+  - **Who may write.** Creating stays admin-only, as it was on the page, and a key must be `:read_write`: a `:read` or `:draft_write` key is refused before the role is consulted. Deleting is a hard delete, and no key may hard-delete anything (`KilnCMS.Accounts.ApiKey`), so `DELETE` and `destroyRedirect` take an admin's JWT. The content editor's per-record delete, for anyone who may edit the target (`Checks.WritesRedirectTarget`), stays on the page: both APIs delete in bulk, authorized before the row is loaded, and that check needs the row. It now refuses such a request instead of raising. A `locale` sent as `null` takes the default, `en`, as if left out.
+  - **Upsert.** A create on a path that already redirects in that locale repoints it, as the slug-change hook always has.
+  - **One set of rules for every writer.** The checks the Redirects page ran in the LiveView now live on the resource (`KilnCMS.CMS.Changes.CheckRedirect`), so the API cannot write a row the page would refuse. The path is trimmed and loses trailing slashes; it must start with `/` and may not be the root or carry a query string or fragment (a request path never has one, so such a row could never match). The target must be a record of `target_type` in the same site, and the redirect may not sit at the target's own address. The target lookup runs after authorization, so a caller who may not create redirects learns nothing about which ids exist.
+  - **What changes for existing writers.** The slug-change hook already met these rules. The WordPress importer used to write a redirect from a page's old permalink even when the page kept that address (`/about` to the imported `/about`); delivery never followed such a row, and the importer now counts it as skipped in its report, on a dry run too.
+  - **Rolling back.** Safe. No migration; rows written over the API are ordinary redirect rows.
+
 ## Changed
 
 <a id="second-factor-sign-in-log"></a>

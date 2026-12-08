@@ -13,7 +13,10 @@ defmodule KilnCMS.CMS.Checks.WritesRedirectTarget do
   nobody here — pruning dead rows stays an admin job.
 
   Only `destroy` changesets on a loaded `Redirect` row are considered; a
-  create, an update or a query-shaped subject never matches.
+  create, an update, a query-shaped subject or an atomic destroy that carries
+  no row (`Ash.Changeset.OriginalDataNotAvailable`) never matches. The last
+  is how the JSON:API `DELETE` and GraphQL `destroyRedirect` reach it, so over
+  the APIs only an admin deletes a redirect.
   """
   use Ash.Policy.SimpleCheck
 
@@ -38,7 +41,8 @@ defmodule KilnCMS.CMS.Checks.WritesRedirectTarget do
           subject: %Ash.Changeset{resource: Redirect, action_type: :destroy, data: %{} = redirect}
         },
         _opts
-      ) do
+      )
+      when not is_struct(redirect, Ash.Changeset.OriginalDataNotAvailable) do
     org_id = redirect.org_id
 
     with ct when not is_nil(ct) <- ContentTypes.get(redirect.target_type, org_id),

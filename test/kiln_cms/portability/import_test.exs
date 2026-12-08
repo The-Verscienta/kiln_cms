@@ -60,6 +60,14 @@ defmodule KilnCMS.Portability.ImportTest do
       assert planned == real
     end
 
+    test "counts the same redirects a real run writes", %{parsed: parsed, scope: scope} do
+      # `/about` is the imported page's own address, so both skip it.
+      planned = import!(parsed, scope, dry_run: true).redirects
+      real = import!(parsed, scope).redirects
+
+      assert planned == real
+    end
+
     test "reports media it would fetch without fetching it", %{parsed: parsed, actor: actor} do
       report = import!(parsed, [actor: actor], dry_run: true)
       assert report.media == %{would_import: 1}
@@ -211,7 +219,19 @@ defmodule KilnCMS.Portability.ImportTest do
 
       paths = CMS.list_redirects!(actor: actor) |> Enum.map(& &1.path) |> Enum.sort()
       assert "/2024/03/hello-world" in paths
-      assert "/about" in paths
+    end
+
+    test "an old permalink that is already the record's new address is not a redirect", %{
+      parsed: parsed,
+      scope: scope,
+      actor: actor
+    } do
+      import!(parsed, scope)
+
+      # The imported `about` page lives at `/about`, its old permalink: a
+      # redirect there would point at its own path, which
+      # `Changes.CheckRedirect` refuses and delivery never followed anyway.
+      refute "/about" in (CMS.list_redirects!(actor: actor) |> Enum.map(& &1.path))
     end
 
     test "a redirect points at the imported record", %{parsed: parsed, scope: scope, actor: actor} do
