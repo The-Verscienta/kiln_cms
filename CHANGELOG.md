@@ -87,7 +87,7 @@ else.
 
 - **Redirects can be managed over the API: `POST` and `DELETE /api/json/redirects`, `GET /api/json/redirects/:id`, and GraphQL `redirects`, `redirect`, `createRedirect` and `destroyRedirect`.**
   Creating needs a `:read_write` key or a JWT on an admin account; deleting is a hard delete, so it takes an admin's JWT and no key. Every writer, the editor and the importer included, now refuses a path with a query string, the site root, a target that isn't a record of that type on the site, or a redirect at the target's own address. No migration.
-  ([long form](docs/changelog/unreleased.md#redirect-api))
+  ([#3671](https://github.com/The-Verscienta/kiln_cms/pull/3671) · [long form](docs/changelog/unreleased.md#redirect-api))
 
 ### Changed
 
