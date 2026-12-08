@@ -704,6 +704,9 @@ When `killed` keeps rising next to `returned`, the queries in flight at the
 deadline run longer than the grace; the per-leg times in `Server-Timing` on a
 partial `GET /api/search` response
 ([api.md](api.md#search-budget-and-server-timing)) show which leg is slow.
+Why the budget kills after a grace rather than bounding each query with a
+`statement_timeout`, and when to revisit that, is
+[ADR 0104](decisions/0104-a-search-the-budget-cuts-gets-a-grace-window-then-a-kill-not-a-server-side-statement-timeout.md).
 
 ## Billing webhooks
 
@@ -851,6 +854,13 @@ scrape as is, and one invalid name makes Prometheus reject the whole scrape.
 - **Pool pressure:** p95 of `kiln_cms_repo_query_queue_time`. When it rises,
   `POOL_SIZE` is too small (see "Oban queues & pool sizing" in [`performance.md`](performance.md)).
 - **Oban failures:** `sum by (queue, worker) (rate(oban_job_exception_count[5m]))`.
+- **Search budget cuts, killed against returned:**
+  `sum(rate(kiln_cms_search_budget_cut_killed[15m]))` beside
+  `sum(rate(kiln_cms_search_budget_cut_returned[15m]))`. Each killed section that
+  was mid-query is one database reconnect. When `killed` stays high next to
+  `returned`, the queries in flight at the deadline outlast `cut_grace`
+  ([Search budget cuts](#search-budget-cuts)). Pick an alert threshold from your
+  own traffic: there is no default.
 - **Stale bearer tokens, the `KILN_API_REJECT_INVALID_BEARER` removal gate:**
   `max_over_time(kiln_cms_api_invalid_bearer_count{enforced="false",read="true"}[<release window>]) > 0`
   (any result means stale tokens still reached public reads; no result means none

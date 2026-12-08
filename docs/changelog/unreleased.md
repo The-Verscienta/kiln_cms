@@ -149,6 +149,10 @@ carries the reasoning.
   - **For developers.** A new read action, `KilnCMS.Newsletter.Subscriber` `:admin_list`, with code interface `KilnCMS.Newsletter.search_subscribers/2`: an optional `query` (up to 255 characters), sorted newest first, keyset-paged with a default page of 50. It adds no policy: the blanket policy admits site admins and refuses everyone else, the `:newsletter` system actor included, as a filtered read (an empty page; `authorize_with: :error` gives `Ash.Error.Forbidden`). See the [policy matrix](../policy-matrix.md). It is not exposed through JSON:API, GraphQL or MCP.
   - **Upgrade.** No migration, environment variable or API change. Rolling the pin back is safe; the list goes back to the newest 100.
 
+<a id="federation-deliveries-per-inbox-note"></a>
+
+- **Federation's Recent deliveries says a row is per inbox, not per follower (#3197).** Since #2753 a publish sends one signed POST per distinct inbox, so a row under **Recent deliveries** on `/editor/federation` can stand for every follower on a server that shares an inbox, and nothing on the page said so. When the table has rows, a line under it now reads: *One row per inbox: a server that shares an inbox gets one delivery for all its followers here.* The **Followers** table's **Last delivered** and **Failures** columns still show each follower's outcome. Why a shared row settles against whoever is at the inbox when it settles is in [ADR 0105](../decisions/0105-a-shared-inbox-delivery-settles-against-whoever-is-at-the-inbox-when-it-settles.md); see also [One POST per inbox](../federation.md#one-post-per-inbox-2753). No migration, config or API change.
+
 <a id="password-policy-sign-in-guide-link"></a>
 
 - **The sign-in check on Password policy links to its guide, and the posture line mentions it (#3439).** Follow-up to #2407. Under the **Also check administrators' passwords when they sign in** box on **Password policy** (`/editor/password-policy`), a **Learn more** link opens [Check administrator passwords at sign-in](../account-administration.md#check-administrator-passwords-at-sign-in) in a new tab.
@@ -164,6 +168,13 @@ carries the reasoning.
   - A comp reads the stored membership under a row lock in its own transaction and records the transition from that status. Comping an already comped member only replaces the note: no trail row, no webhook. If the same membership is created by someone else while the comp runs, the comp fails and can be submitted again, rather than record a status it guessed.
   - Every move into `canceled` stamps `canceled_at` with the time of that move. A repeated cancellation of a row that is already canceled (a duplicate provider event, or removing a comp from a canceled row) keeps the date it has.
   - **Webhook receivers:** `membership.canceled`'s `canceled_at` is now the most recent cancellation, not the first; `membership.activated` for a comp over a canceled member carries `previous_status: "canceled"`; a comp over a comped member sends nothing. See [Memberships: Webhook events](../memberships.md#webhook-events).
+
+<a id="editor-non-string-values"></a>
+
+- **A map or list in a text field no longer crashes the content editor (#3643).** The editor's own inputs only send strings, but a hand-crafted change event, or a client that sends JSON values, could give a text field a map or list. The editor put that value back into the input's `value=` or a block preview, and the editor's LiveView crashed for that user. #3557 fixed the same case in the four block serializers.
+  - `KilnCMSWeb.ContentEditor.StringParams` now runs first in the editor's `validate` and `save` handling. A map or list in a string-typed page attribute, a string-typed block field (found from each block's own field types), or a single-valued `string`, `text` or `url` custom field becomes empty. Map-typed fields, list fields and multi-valued custom fields are left alone.
+  - A columns block's nested blocks get the same treatment, and a nested rich-text block given a non-text body becomes empty.
+  - A save carrying such a value is refused like any other empty required field, and nothing is written.
 
 <a id="media-upload-timeouts"></a>
 

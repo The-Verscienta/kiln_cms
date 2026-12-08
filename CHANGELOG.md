@@ -122,6 +122,9 @@ else.
 - **Newsletter: the subscriber list now shows the newest 50 with a Load more button, instead of a fixed newest 100, and a Search subscribers by email box finds any part of an address, ignoring case, across the whole list.**
   Admin-only, through a new `:admin_list` read (`Newsletter.search_subscribers/2`); no migration, config or API change.
   ([#3585](https://github.com/The-Verscienta/kiln_cms/pull/3585) · [long form](docs/changelog/unreleased.md#newsletter-subscriber-search))
+- **Federation: under Recent deliveries, `/editor/federation` now says a row is per inbox, so a server that shares an inbox shows one delivery for all its followers there.**
+  Text only, in English, Spanish and French; no migration, config or API change.
+  ([#3197](https://github.com/The-Verscienta/kiln_cms/issues/3197) · [long form](docs/changelog/unreleased.md#federation-deliveries-per-inbox-note))
 - **Password policy: the "Also check administrators' passwords when they sign in" box now links to its guide, and the Security posture's Breached passwords line adds "Administrators are also checked at sign-in." when the box is on under Block or Warn.**
   The check's status and `facts` are unchanged; only the free-text `summary` gains a sentence. No migration, config or API change.
   ([#3439](https://github.com/The-Verscienta/kiln_cms/issues/3439) · [long form](docs/changelog/unreleased.md#password-policy-sign-in-guide-link))
@@ -131,6 +134,9 @@ else.
 - **Comping a member who is already comped no longer re-sends `membership.activated`, and `canceled_at` is the latest cancellation.**
   A comp now records the status the membership really had (`previous_status: "canceled"` for a canceled member), and a member who lapses twice reports the second date.
   ([#3702](https://github.com/The-Verscienta/kiln_cms/pull/3702) · [long form](docs/changelog/unreleased.md#membership-comp-transitions))
+- **The content editor no longer crashes when a change puts a map or list into a text field.**
+  That covers the page title, a block's or a nested column block's text, and a text custom field; the value now counts as empty.
+  ([#3688](https://github.com/The-Verscienta/kiln_cms/pull/3688) · [long form](docs/changelog/unreleased.md#editor-non-string-values))
 - **Media uploads answer a timeout or a transient storage error with an error a client can act on.**
   `POST /api/media/import-url` stops a download after 60 seconds (`422 fetch_failed`), and completing a direct upload answers `503 storage_unavailable` (retry the same token) instead of `not_uploaded` when the object store can't be reached.
   ([#3696](https://github.com/The-Verscienta/kiln_cms/pull/3696) · [long form](docs/changelog/unreleased.md#media-upload-timeouts))
