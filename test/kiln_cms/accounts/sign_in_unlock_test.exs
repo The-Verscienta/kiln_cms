@@ -5,8 +5,8 @@ defmodule KilnCMS.Accounts.SignInUnlockTest do
 
   `async: false`: every test lowers `AccountThrottle`'s budget with
   `Application.put_env/3` (the suite runs with a budget of a million, see
-  `config/test.exs`), and some set the link's lifetime or turn challenges on,
-  all node-wide.
+  `config/test.exs`), and some set the link's lifetime, turn challenges on or
+  rotate `SECRET_KEY_BASE`, all node-wide.
   """
   use KilnCMS.DataCase, async: false
 
@@ -26,6 +26,7 @@ defmodule KilnCMS.Accounts.SignInUnlockTest do
   alias KilnCMS.Challenge
   alias KilnCMS.Security
   alias KilnCMS.Security.Recorder
+  alias KilnCMS.Test.SecretKeyBaseRotation
   alias KilnCMS.TwoFactorFixtures
 
   @password "password123456"
@@ -434,6 +435,27 @@ defmodule KilnCMS.Accounts.SignInUnlockTest do
       Ash.Seed.update!(user, %{anonymized_at: DateTime.utc_now()})
 
       assert reason(redeem(token)) == :account_changed
+    end
+
+    # The link is a TOKEN_SIGNING_SECRET JWT and still verifies; its `ed`
+    # claim is an HMAC under the old SECRET_KEY_BASE, and the check reads only
+    # the current one: PREVIOUS_SECRET_KEY_BASE is the vault's read window and
+    # nothing else's (#3511). The pause it would lift is reset by the same
+    # rotation (`KilnCMS.Keys.ClientDigest`).
+    test "is refused across a SECRET_KEY_BASE rotation, without being spent" do
+      {_user, address, token} = paused_with_link()
+
+      old = SecretKeyBaseRotation.rotate_to(SecretKeyBaseRotation.new_secret())
+      assert KilnCMS.Keys.Vault.previous_secret_key_bases() == [old]
+      refute AccountThrottle.sign_in_paused?(address)
+
+      assert reason(redeem(token)) == :account_changed
+
+      SecretKeyBaseRotation.rotate_to(old, previous: [])
+      assert AccountThrottle.sign_in_paused?(address)
+
+      assert :ok = redeem(token)
+      refute AccountThrottle.sign_in_paused?(address)
     end
 
     test "on another site is refused without being spent" do
