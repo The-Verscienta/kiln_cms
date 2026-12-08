@@ -242,6 +242,34 @@ defmodule KilnCMSWeb.MediaUploadController do
   defp refuse(conn, {:http_status, status}),
     do: ApiError.send(conn, 422, "fetch_failed", "The URL answered HTTP #{status}.")
 
+  # The download ran past `Upload.import_fetch_timeout/0` (#3327): a server
+  # trickling its body, or one that never finishes it.
+  defp refuse(conn, {:fetch_timeout, ms}),
+    do:
+      ApiError.send(
+        conn,
+        422,
+        "fetch_failed",
+        "The URL didn't finish downloading within #{seconds(ms)} seconds."
+      )
+
+  # Never the message: a fetch that raised can name the address the host
+  # resolved to, which is not the caller's to learn (see the strings below).
+  defp refuse(conn, {:fetch_crashed, _message}),
+    do: ApiError.send(conn, 422, "fetch_failed", "The URL couldn't be fetched.")
+
+  # This node has no room to start another download right now. Nothing about
+  # the URL is wrong, so the answer is the one to retry.
+  defp refuse(conn, :too_many_outbound_requests) do
+    conn
+    |> put_resp_header("retry-after", "5")
+    |> ApiError.send(
+      503,
+      "temporarily_unavailable",
+      "The server is busy with other downloads. Try again shortly."
+    )
+  end
+
   # `SafeFetch` reports its own refusals as strings. The detail is ours, not
   # the fetcher's: its messages name resolved addresses, and the address a
   # hostname resolved to is not the caller's to learn from this endpoint.
@@ -277,6 +305,20 @@ defmodule KilnCMSWeb.MediaUploadController do
         "invalid_upload_token",
         "The upload token is invalid, expired, or was issued to a different credential."
       )
+
+  # The probe for the staged object failed for a reason other than its
+  # absence (#3334): a 5xx, a throttle, a timeout. Nothing was consumed, so
+  # the same token is completed again; `storage_failed` would say "start over".
+  defp refuse(conn, :storage_unavailable) do
+    conn
+    |> put_resp_header("retry-after", "5")
+    |> ApiError.send(
+      503,
+      "storage_unavailable",
+      "The object store couldn't be reached to find the upload. " <>
+        "The token is not spent: retry this completion."
+    )
+  end
 
   defp refuse(conn, :not_uploaded),
     do:
@@ -319,6 +361,11 @@ defmodule KilnCMSWeb.MediaUploadController do
         "Not a supported file. The library takes images, PDFs and office documents, " <>
           "video, audio and WebVTT captions."
       )
+
+  # Whole seconds when the bound is a whole number of them (the 60 s default),
+  # else to the tenth.
+  defp seconds(ms) when rem(ms, 1000) == 0, do: Integer.to_string(div(ms, 1000))
+  defp seconds(ms), do: :erlang.float_to_binary(ms / 1000, decimals: 1)
 
   defp unsafe_url(conn),
     do:

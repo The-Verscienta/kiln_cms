@@ -3,11 +3,13 @@ defmodule KilnCMS.Media.ImageTransformTest do
   The transform URL grammar, its authorization (signature or allowlist), the
   version pin and the geometry planner — all pure, no storage or libvips.
   """
-  # async: false — several tests put `:image_transforms` config in the app env.
+  # async: false — several tests put `:image_transforms` config in the app env,
+  # and two rotate the endpoint's secret_key_base.
   use ExUnit.Case, async: false
 
   alias KilnCMS.Media.ImageTransform
   alias KilnCMS.Media.ImageTransform.Params
+  alias KilnCMS.Test.SecretKeyBaseRotation
 
   @id "8a5b8e4e-7b8f-4a57-9a5e-2f3a1c9d0b11"
 
@@ -201,6 +203,38 @@ defmodule KilnCMS.Media.ImageTransformTest do
       assert key == ImageTransform.signing_key()
       refute key == KilnCMSWeb.Endpoint.config(:secret_key_base)
     end
+  end
+
+  # Signed URLs already in published HTML, caches and CDNs (#3511). Without
+  # KILN_IMAGE_TRANSFORM_KEY the key derives from SECRET_KEY_BASE and nothing
+  # reads PREVIOUS_SECRET_KEY_BASE, so each one is refused until its page is
+  # rendered again. A configured key outlives the rotation.
+  describe "across a SECRET_KEY_BASE rotation" do
+    test "a URL signed under the derived key is refused" do
+      config(signing_key: nil)
+      params = signed_params(ImageTransform.url(image(), width: 801))
+      assert :ok = ImageTransform.authorize(@id, params)
+
+      SecretKeyBaseRotation.rotate_to(SecretKeyBaseRotation.new_secret())
+
+      assert {:error, :forbidden, "Invalid signature."} =
+               ImageTransform.authorize(@id, params)
+    end
+
+    test "a URL signed under a configured key still passes" do
+      params = signed_params(ImageTransform.url(image(), width: 801))
+
+      SecretKeyBaseRotation.rotate_to(SecretKeyBaseRotation.new_secret())
+
+      assert :ok = ImageTransform.authorize(@id, params)
+    end
+  end
+
+  defp signed_params(path) do
+    [_, ops] = String.split(path, "/t/")
+    {:ok, %Params{s: signature} = params} = ImageTransform.parse(ops)
+    assert is_binary(signature)
+    params
   end
 
   describe "version/1" do

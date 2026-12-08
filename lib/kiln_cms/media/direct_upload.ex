@@ -59,8 +59,9 @@ defmodule KilnCMS.Media.DirectUpload do
   completion that found the staged object deletes it and leaves the claim in
   place, so the token is spent even if that delete failed (the job, now due,
   retries it). A completion that found nothing (it came before the client's
-  `PUT`) gives the claim back, so the token can still be completed. Once the
-  job has run, nothing is left to claim, and the token is spent.
+  `PUT`), or couldn't ask the store (#3334), gives the claim back, so the
+  token can still be completed. Once the job has run, nothing is left to
+  claim, and the token is spent.
 
   ## A site's own store (#1559)
 
@@ -150,6 +151,8 @@ defmodule KilnCMS.Media.DirectUpload do
   Errors: `{:error, :invalid_token}` (bad, expired, or someone else's),
   `{:error, :not_uploaded}` (nothing at the staging key — never PUT, already
   completed, being completed right now, or cleaned up),
+  `{:error, :storage_unavailable}` (the store couldn't be asked whether the
+  object is there; the token is not spent, so complete it again),
   `{:error, :size_mismatch}`, `{:error, :claim_lost}` (the cleanup job's
   claim lapsed mid-completion; see "Single use"), or anything
   `Ingest.store_file/3` returns.
@@ -298,10 +301,29 @@ defmodule KilnCMS.Media.DirectUpload do
     end
   end
 
+  # Only a missing object is `:not_uploaded` (#3334). Any other failure of the
+  # probe (a 5xx, a throttle, a timeout) is `:storage_unavailable`: the claim
+  # is given back like any refusal before the object is found, so the same
+  # token completes on a retry. S3 answers 403 rather than 404 for a key never
+  # PUT when the credentials lack `s3:ListBucket`, so such a store reads a
+  # missing upload as retryable too. The retries are bounded all the same:
+  # once the token expires its cleanup deletes the key and the token is
+  # refused.
   defp staged_size(key, staged) do
     case Storage.fetch_private_range(key, 0, 0, staged) do
-      {:ok, %{total: total}} -> {:ok, total}
-      {:error, _reason} -> {:error, :not_uploaded}
+      {:ok, %{total: total}} ->
+        {:ok, total}
+
+      # An empty staged object has no byte 0 to read. Its size is 0, which is
+      # never a declared size, so it is refused as `:size_mismatch` rather
+      # than retried for as long as the token lives.
+      {:error, {:range_not_satisfiable, 0}} ->
+        {:ok, 0}
+
+      {:error, reason} ->
+        if Storage.not_found?(reason),
+          do: {:error, :not_uploaded},
+          else: {:error, :storage_unavailable}
     end
   end
 

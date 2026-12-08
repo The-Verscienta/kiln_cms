@@ -32456,7 +32456,7 @@
                 }
               }
             },
-            "description": "Out of temp disk to strip a video (`insufficient_storage`) — see `Retry-After`"
+            "description": "`insufficient_storage` (out of temp disk to strip a video — see `Retry-After`) or `site_storage_unavailable` (the site's own object storage can't be used right now)"
           }
         },
         "security": [
@@ -32474,7 +32474,7 @@
       "post": {
         "callbacks": {},
         "deprecated": false,
-        "description": "The server fetches `url` through its SSRF-guarded fetcher — public http(s) addresses only, resolved once and connected to by address, up to three redirects each re-validated, at most 25 MB — and ingests it exactly like an upload.",
+        "description": "The server fetches `url` through its SSRF-guarded fetcher — public http(s) addresses only, resolved once and connected to by address, up to three redirects each re-validated, at most 25 MB, the download limited to 60 seconds — and ingests it exactly like an upload.",
         "operationId": "importMediaFromUrl",
         "parameters": [],
         "requestBody": {
@@ -32808,7 +32808,7 @@
                 }
               }
             },
-            "description": "`unsafe_url` (not a public address), `fetch_failed` (no 2xx), `invalid_parameter`, `create_failed`, or a strip refusal"
+            "description": "`unsafe_url` (not a public address), `fetch_failed` (no 2xx, or didn't finish downloading in time), `invalid_parameter`, `create_failed`, or a strip refusal"
           },
           "429": {
             "content": {
@@ -32840,6 +32840,68 @@
               }
             },
             "description": "`media_upload` or `api` bucket spent — see `Retry-After`"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "errors": {
+                      "items": {
+                        "properties": {
+                          "code": {
+                            "description": "Stable token to branch on",
+                            "type": "string"
+                          },
+                          "detail": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "description": "Numeric HTTP status",
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The object store refused the write (`storage_failed`)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "errors": {
+                      "items": {
+                        "properties": {
+                          "code": {
+                            "description": "Stable token to branch on",
+                            "type": "string"
+                          },
+                          "detail": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "description": "Numeric HTTP status",
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "`temporarily_unavailable` (no room to start another download — see `Retry-After`), `insufficient_storage` (out of temp disk to strip a video — see `Retry-After`) or `site_storage_unavailable` (the site's own object storage can't be used right now)"
           }
         },
         "security": [
@@ -33586,6 +33648,37 @@
               }
             },
             "description": "The object store refused the write, or the upload was interrupted and must be started again (`storage_failed`)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "errors": {
+                      "items": {
+                        "properties": {
+                          "code": {
+                            "description": "Stable token to branch on",
+                            "type": "string"
+                          },
+                          "detail": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "description": "Numeric HTTP status",
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "`storage_unavailable` (the object store couldn't be asked whether the upload is there; the token is not spent, so retry this completion — see `Retry-After`), `insufficient_storage` (out of temp disk to strip a video — see `Retry-After`) or `site_storage_unavailable` (the site's own object storage can't be used right now)"
           }
         },
         "security": [

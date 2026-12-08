@@ -26,17 +26,20 @@ defmodule KilnCMS.Media.Ingest do
   ## Fetching
 
   `store_url/2` exists for the importers, which are handed URLs by a file the
-  user uploaded — i.e. attacker-influenced input pointed at this server's own
-  network position. It therefore runs every URL through
+  user uploaded, and for `POST /api/media/import-url`, which is handed one by
+  an API caller — either way attacker-influenced input pointed at this
+  server's own network position. It therefore runs every URL through
   `KilnCMS.SafeFetch` — which resolves the host once, checks the answer, and
   connects to that *literal address*, so the name cannot be re-resolved to
   `169.254.169.254` between the check and the connection. It is the only place
   in the ingest path that touches the network.
 
   A caller fetching many URLs in a row (the importers) passes `:fetch_timeout`
-  so one stalled server costs that one asset a bounded wait. The bound covers
-  the download only, never the writes after it, so hitting it leaves nothing
-  half-created.
+  so one stalled server costs that one asset a bounded wait, and the upload
+  API's `POST /api/media/import-url` (`KilnCMS.Media.Upload.from_url/5`) passes
+  one so a stalled server can't hold an editor's request open (#3327). The
+  bound covers the download only, never the writes after it, so hitting it
+  leaves nothing half-created.
   """
 
   require Logger
@@ -135,8 +138,10 @@ defmodule KilnCMS.Media.Ingest do
   fetch that did not produce a usable body. Importers treat every one of these
   as "skip this asset and carry on", never as a reason to abandon the run.
 
-  `:fetch_timeout` (milliseconds) bounds the download as a whole: DNS, connect,
-  waiting for a SafeFetch pool slot, redirects and the body. SafeFetch's own
+  `:fetch_timeout` (milliseconds) bounds the download: its DNS lookups,
+  connect, waiting for a SafeFetch pool slot, redirects and the body. The
+  first SSRF check of `url`, which resolves the host too, runs before the
+  bound starts and is not counted against it. SafeFetch's own
   `receive_timeout` is a gap between chunks, so without it a server trickling
   bytes can hold the call for as long as it likes. A download still running
   at the deadline is killed and gives `{:error, {:fetch_timeout, ms}}`, and one
@@ -798,14 +803,22 @@ defmodule KilnCMS.Media.Ingest do
     end
   end
 
-  # A full `KilnCMS.TaskSupervisor` (`max_children`) raises rather than
-  # returning an error. That is this asset failing for want of capacity, the
-  # same answer SafeFetch gives when its pool slots are all taken, and not a
-  # reason to crash the caller's whole import.
+  # On `KilnCMS.Media.FetchSupervisor`, not the shared `KilnCMS.TaskSupervisor`:
+  # a download may hold its task for the whole bound. A full supervisor
+  # (`max_children`) raises rather than returning an error. That is this asset
+  # failing for want of capacity, the same answer SafeFetch gives when its pool
+  # slots are all taken, and not a reason to crash the caller's whole import.
   defp start_fetch(fetch) do
-    {:ok, Task.Supervisor.async_nolink(KilnCMS.TaskSupervisor, fn -> guarded(fetch) end)}
+    {:ok, Task.Supervisor.async_nolink(fetch_supervisor(), fn -> guarded(fetch) end)}
   rescue
     RuntimeError -> {:error, :too_many_outbound_requests}
+  end
+
+  # A test seam, not an operator setting (as `req_options` is).
+  defp fetch_supervisor do
+    :kiln_cms
+    |> Application.get_env(__MODULE__, [])
+    |> Keyword.get(:fetch_supervisor, KilnCMS.Media.FetchSupervisor)
   end
 
   # Inside the task: a raise becomes this asset's error rather than an exit,

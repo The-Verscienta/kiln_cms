@@ -964,6 +964,18 @@ export class KilnClient {
    * Last leg of a direct upload: `POST /api/media/uploads/complete`. The
    * server pulls the staged bytes through the normal ingest pipeline, deletes
    * the staged copy, and returns the created item. A token completes once.
+   *
+   * A `KilnHttpError` 503 with code `storage_unavailable` means the server
+   * couldn't ask its object store whether the upload is there. The token is
+   * not spent: call this again with the same token after the error's
+   * `retryAfter` seconds.
+   *
+   * A 422 `not_uploaded` means nothing was found for the token. If the
+   * completion was sent before the `PUT` finished, the token is not spent:
+   * complete it again once the `PUT` has returned. Start again from
+   * `beginDirectUpload` only when nothing was uploaded, or the token was
+   * already completed. A 502 `storage_failed` means the token is spent; start
+   * again from `beginDirectUpload`.
    */
   async completeDirectUpload(
     token: string,

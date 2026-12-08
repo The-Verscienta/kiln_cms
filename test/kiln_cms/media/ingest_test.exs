@@ -215,7 +215,9 @@ defmodule KilnCMS.Media.IngestTest do
     end
 
     test "without the option a slow download is not cut short" do
-      # The upload API's from-URL path passes no bound, and must behave as before.
+      # The bound is opt-in: a caller that passes none (the upload API's
+      # import-url passes one, `Upload.import_fetch_timeout/0`) waits as long
+      # as SafeFetch's per-chunk timeout lets the download run.
       serve_after(200)
 
       assert {:ok, _item} = Ingest.store_url("https://media.test/cat.png", actor: actor())

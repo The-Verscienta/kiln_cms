@@ -140,10 +140,19 @@ defmodule KilnCMS.Media.Upload do
   # re-pins every hop, so following a few costs no SSRF ground.
   @import_redirects 3
 
+  # How long an import's download may take as a whole (#3327). SafeFetch's
+  # own timeout is a gap between chunks, so without this a server trickling a
+  # byte every few seconds would hold the request, and an editor's API call,
+  # open for as long as it liked.
+  @import_fetch_timeout 60_000
+
   @doc """
   Download `url` through `KilnCMS.SafeFetch` (via `Ingest.store_url/2`) and
   ingest it. `filename` overrides the name the URL's path implies. Capped at
-  `import_max_bytes/0` — the download is buffered in memory.
+  `import_max_bytes/0` — the download is buffered in memory — and the
+  download at `import_fetch_timeout/0` milliseconds of wall-clock time, after
+  which it is `{:error, {:fetch_timeout, ms}}` (the URL's first SSRF check
+  runs before that bound; see `Ingest.store_url/2`).
   """
   @spec from_url(String.t(), String.t() | nil, metadata(), term(), term()) ::
           {:ok, struct()} | {:error, term()}
@@ -151,9 +160,24 @@ defmodule KilnCMS.Media.Upload do
     opts =
       metadata
       |> ingest_opts(actor, tenant)
-      |> Keyword.merge(max_redirects: @import_redirects, filename: filename)
+      |> Keyword.merge(
+        max_redirects: @import_redirects,
+        filename: filename,
+        fetch_timeout: import_fetch_timeout()
+      )
 
     Ingest.store_url(url, opts)
+  end
+
+  @doc """
+  The wall-clock bound, in milliseconds, on `from_url/5`'s download: 60 seconds,
+  or `:fetch_timeout` under `config :kiln_cms, KilnCMS.Media.Upload`.
+  """
+  @spec import_fetch_timeout() :: pos_integer()
+  def import_fetch_timeout do
+    :kiln_cms
+    |> Application.get_env(__MODULE__, [])
+    |> Keyword.get(:fetch_timeout, @import_fetch_timeout)
   end
 
   @doc "The largest body `from_url/5` will download (see `Ingest.store_url/2`)."

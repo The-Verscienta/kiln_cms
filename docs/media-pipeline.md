@@ -374,7 +374,10 @@ layer:
   base64url-encoded. The key is `KILN_IMAGE_TRANSFORM_KEY` when set (share it
   with a *server-side* frontend so it can sign), else derived from
   `SECRET_KEY_BASE` — which Kiln's own templates can use and nobody else can.
-  A bad signature is a 403. `KILN_IMAGE_TRANSFORM_UNSIGNED=false` turns the
+  A bad signature is a 403. A derived key changes with `SECRET_KEY_BASE`, so
+  rotating that secret turns every signed URL already rendered into a 403;
+  set `KILN_IMAGE_TRANSFORM_KEY` to keep the two apart
+  ([Signed image URLs](secrets-rotation.md#signed-image-urls)). `KILN_IMAGE_TRANSFORM_UNSIGNED=false` turns the
   allowlist path off, so only signed URLs serve.
 - **Hard limits apply to both.** No output side over 4000px after `dpr` (a box
   is shrunk as a whole, keeping its ratio), and no source over the upload pixel
