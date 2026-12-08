@@ -352,10 +352,11 @@ end
 defmodule KilnCMS.Accounts.EnrolmentProofEnvTest do
   @moduledoc """
   `KilnCMS.Accounts.EnrolmentProof` under configuration (#2247): the shared
-  second-factor budget at its shipped size, and a deployment with no outgoing
-  mail server at all.
+  second-factor budget at its shipped size, a deployment with no outgoing
+  mail server at all, and a `SECRET_KEY_BASE` rotation (#3511).
 
-  `async: false`: both are `Application.put_env`, a process-wide write.
+  `async: false`: each is a process-wide write (`Application.put_env`, the
+  endpoint's config).
   """
   use KilnCMS.DataCase, async: false
 
@@ -366,6 +367,7 @@ defmodule KilnCMS.Accounts.EnrolmentProofEnvTest do
   alias KilnCMS.Accounts.EnrolmentProof
   alias KilnCMS.Accounts.EnrolmentProofTest, as: Fixtures
   alias KilnCMS.Mail
+  alias KilnCMS.Test.SecretKeyBaseRotation
 
   @moduletag :capture_log
 
@@ -416,6 +418,40 @@ defmodule KilnCMS.Accounts.EnrolmentProofEnvTest do
         do: assert(EnrolmentProof.verify(user, session, wrong, pending) == {:error, :invalid})
 
     assert {:error, {:throttled, _ms}} = EnrolmentProof.verify(user, session, code, pending)
+  end
+
+  # The code's HMAC and the proof token are both keyed from SECRET_KEY_BASE,
+  # read from the endpoint only: PREVIOUS_SECRET_KEY_BASE does not cover them
+  # (#3511). The person asks for a new code.
+  describe "across a SECRET_KEY_BASE rotation" do
+    test "a code mailed before it is refused, and verifies again under the old secret", %{
+      site: site,
+      user: user
+    } do
+      session = Fixtures.session()
+      {:ok, pending} = EnrolmentProof.send_code(user, site.id, session)
+      assert_email_sent(fn email -> send(self(), {:code, Fixtures.code_in(email)}) end)
+      assert_received {:code, code}
+
+      old = SecretKeyBaseRotation.rotate_to(SecretKeyBaseRotation.new_secret())
+      assert EnrolmentProof.verify(user, session, code, pending) == {:error, :invalid}
+
+      SecretKeyBaseRotation.rotate_to(old, previous: [])
+      assert {:ok, _proof} = EnrolmentProof.verify(user, session, code, pending)
+    end
+
+    test "a proof issued before it no longer adds a factor", %{site: site, user: user} do
+      session = Fixtures.session()
+      {:ok, pending} = EnrolmentProof.send_code(user, site.id, session)
+      assert_email_sent(fn email -> send(self(), {:code, Fixtures.code_in(email)}) end)
+      assert_received {:code, code}
+      {:ok, proof} = EnrolmentProof.verify(user, session, code, pending)
+      assert EnrolmentProof.accept(user, site.id, session, proof) == {:ok, "email"}
+
+      SecretKeyBaseRotation.rotate_to(SecretKeyBaseRotation.new_secret())
+
+      assert EnrolmentProof.accept(user, site.id, session, proof) == {:error, :proof_required}
+    end
   end
 
   test "no outgoing mail server skips the proof", %{site: site, user: user} do

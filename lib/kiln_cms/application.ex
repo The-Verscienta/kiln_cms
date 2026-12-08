@@ -237,6 +237,14 @@ defmodule KilnCMS.Application do
       # challenge gate or analytics, and they cannot crowd it out. A full
       # supervisor drops the request (`KilnCMS.Accounts.SignInUnlock`).
       {Task.Supervisor, name: KilnCMS.Accounts.SignInUnlock.TaskSupervisor, max_children: 20},
+      # Media downloads bounded by `Ingest.store_url/2`'s `:fetch_timeout`
+      # (#3327): API imports and the importers' sideloads, each up to a minute.
+      # Apart from the shared supervisor so slow downloads cannot crowd out S3
+      # multipart parts, the challenge gate or analytics. Sized to SafeFetch's
+      # outbound slots, past which a download would only wait for one; a full
+      # supervisor fails the download with `:too_many_outbound_requests`.
+      {Task.Supervisor,
+       name: KilnCMS.Media.FetchSupervisor, max_children: KilnCMS.SafeFetch.pool_slot_count()},
       # Security posture checks (#2252), one task per check per page load, each
       # under its own deadline. Apart from the shared supervisor so a page of
       # slow plugin checks cannot crowd out analytics or the challenge gate; a

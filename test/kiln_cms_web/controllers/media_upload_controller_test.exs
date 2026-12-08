@@ -445,6 +445,19 @@ defmodule KilnCMSWeb.MediaUploadControllerTest do
       assert detail =~ "404"
     end
 
+    test "a fetch that raises is a 422 fetch_failed that names nothing it saw (#3327)", ctx do
+      # The import's download runs in a bounded task, so a raise in it is the
+      # import's error. Its message can name an address the host resolved to.
+      Req.Test.stub(KilnCMS.Media.Ingest, fn _conn -> raise "connect to 10.1.2.3 failed" end)
+
+      conn = import_url(ctx.conn, ctx.key, %{"url" => "https://media.test/cat.png"})
+
+      assert %{"code" => "fetch_failed", "detail" => detail} =
+               json_response(conn, 422)["errors"] |> hd()
+
+      assert detail == "The URL couldn't be fetched."
+    end
+
     test "a missing url is a 422", ctx do
       conn = import_url(ctx.conn, ctx.key, %{"alt" => "nothing"})
       assert json_response(conn, 422)["errors"] |> hd() |> Map.fetch!("detail") =~ "url"

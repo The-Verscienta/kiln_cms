@@ -957,8 +957,9 @@ is editor-visible, but its `url` serves nothing until the strip finishes.
 25 MB, captions 2 MB, audio 100 MB, video 500 MB — applied to the bytes
 actually received, after sniffing. `POST /api/media` accepts a body up to the
 largest cap (the rest of the API keeps the 8 MB request cap). `import-url`
-downloads at most **25 MB** (the body is buffered in memory) and follows up to
-three redirects, each re-validated.
+downloads at most **25 MB** (the body is buffered in memory), with the
+download limited to **60 seconds**, and follows up to three redirects, each
+re-validated.
 
 **URL imports are SSRF-guarded.** The server fetches through
 `KilnCMS.SafeFetch`: only public `http(s)` addresses, resolved once and
@@ -1003,8 +1004,13 @@ curl -s http://localhost:4000/api/media/uploads/complete \
   `422 not_uploaded`, so after a failed completion start again from
   `POST /api/media/uploads`. A completion sent before the `PUT` finished
   finds nothing and does not spend the token; complete it again once the
-  `PUT` has returned. Two completions of one token at the same time get one
-  item: the second answers `422 not_uploaded`.
+  `PUT` has returned. Nor does one that answers `503 storage_unavailable`:
+  the object store couldn't be asked whether the upload is there, so retry
+  the same completion after `retry-after`. On an S3 store whose credentials
+  lack `s3:ListBucket`, a missing object reads as this retryable answer
+  rather than `not_uploaded`; the retries end when the token expires. Two
+  completions of one token at the same time get one item: the second answers
+  `422 not_uploaded`.
 - Needs the **S3 storage adapter with a private bucket** (`S3_PRIVATE_BUCKET`),
   and a CORS rule on that bucket if browsers upload to it — see
   [media-pipeline.md](media-pipeline.md#direct-uploads). Without one,
@@ -1026,12 +1032,15 @@ Refusals use the [error envelope](#error-responses); branch on `code`:
 | 422 | `create_failed` | The item couldn't be saved — usually a `tag_ids` entry that isn't a tag on this site. Nothing is stored. |
 | 422 | `encrypted` | A password-protected PDF — its metadata can't be removed. |
 | 422 | `strip_unavailable` / `strip_failed` | Metadata couldn't be removed, so the file was refused rather than stored with it. |
-| 422 | `unsafe_url` / `fetch_failed` | `import-url`: the URL isn't a public address, or didn't answer 2xx. |
+| 422 | `unsafe_url` / `fetch_failed` | `import-url`: the URL isn't a public address, or didn't answer 2xx, or didn't finish downloading in time. |
 | 422 | `invalid_upload_token` / `not_uploaded` / `size_mismatch` | Direct uploads: a bad or someone else's token; nothing staged, already completed, or being completed by another request; the staged size isn't the declared one. |
 | 429 | `too_many_requests` | The `media_upload` bucket ([§ Rate limits](#rate-limits)). |
 | 501 | `direct_uploads_unavailable` | This deployment can't presign (no S3 private bucket). |
 | 502 | `storage_failed` | The object store refused the write; retry. On `POST /api/media/uploads`, the upload's cleanup couldn't be queued, so no upload was issued; retry. On `…/uploads/complete`, the upload was interrupted before it could be stored, or the store refused the write: the token is spent (completing it again answers `not_uploaded`), so start again with `POST /api/media/uploads`. |
 | 503 | `insufficient_storage` | Out of temp disk to strip a video; retry after `retry-after`. |
+| 503 | `site_storage_unavailable` | The site's own object storage can't be used right now, so nothing was stored; a site admin checks it at `/editor/site-storage`. |
+| 503 | `temporarily_unavailable` | `import-url`: the server has no room to start another download; retry after `retry-after`. |
+| 503 | `storage_unavailable` | `…/uploads/complete`: the object store couldn't be asked whether the upload is there. The token is not spent; retry the same completion after `retry-after`. |
 
 **Not over MCP.** `/mcp` has no upload tool on purpose: media has no draft
 state — an upload is live at its public URL the moment it lands — and `/mcp`'s

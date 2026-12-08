@@ -580,7 +580,10 @@ A sign-in unlock link (#2250) is a stored token with `purpose:
 `act` (`"sign_in_unlock"`), `org` (the id of the site it was asked for on) and
 `ed`, an HMAC-SHA256 of the account's email address keyed from the endpoint's
 `secret_key_base`. Keyed, so the stored value cannot be matched against a list
-of addresses without the server secret. It expires 15 minutes after it is
+of addresses without the server secret. Keyed from the current secret only,
+too: after a `SECRET_KEY_BASE` rotation a pending link no longer matches and
+is refused, though the rotation also lifts the pause it was for
+([secrets-rotation.md](secrets-rotation.md#what-breaks)). It expires 15 minutes after it is
 minted, is revoked when redeemed or when the password is changed or reset, and is
 removed by the same nightly sweep. The mailed link itself also sits in the
 mail job's args, sealed, until the job finishes (see *Job args retention*).

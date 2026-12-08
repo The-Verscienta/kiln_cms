@@ -100,6 +100,9 @@ else.
 - **Docs: after a restore because of a break-in, or after removing someone's access, keep the site closed for 24 hours if any node ran v1.13.x or earlier.**
   Collaborative-editing tokens those releases created aren't tied to a session and are accepted for up to 24 hours (#2490); ending sessions or changing `TOKEN_SIGNING_SECRET` doesn't stop them. A routine restore needs no wait.
   ([#3569](https://github.com/The-Verscienta/kiln_cms/pull/3569) · [long form](docs/changelog/unreleased.md#restore-reopen-wait))
+- **Docs: the secrets-rotation runbook now lists everything `SECRET_KEY_BASE` keys, including sync and change-feed cursors, sign-in unlock links, emailed enrollment codes, signed image-transform URLs and the generated provenance key, with what each does on rotation.**
+  "If the old value leaked" now names a rotation for every encrypted column. Set `KILN_IMAGE_TRANSFORM_KEY` to keep signed image URLs working across a rotation. Docs only.
+  ([#3511](https://github.com/The-Verscienta/kiln_cms/issues/3511) · [long form](docs/changelog/unreleased.md#secret-key-base-blast-radius))
 - **The security log now records a `socket_session_ended` event ("Signed-out socket closed") when the periodic re-check closes a `/ws/gql` subscription socket because its bearer sign-in ended — revoked, deleted or expired.**
   Sampled and jti-less: target type `session`, no target id, `surface: "gql"`. The "session activity could not be read" warning is now capped to one line per node per database outage. No migration.
   ([#3572](https://github.com/The-Verscienta/kiln_cms/pull/3572) · [long form](docs/changelog/unreleased.md#socket-session-ended-event))
@@ -128,6 +131,9 @@ else.
 - **The content editor no longer crashes when a change puts a map or list into a text field.**
   That covers the page title, a block's or a nested column block's text, and a text custom field; the value now counts as empty.
   ([#3688](https://github.com/The-Verscienta/kiln_cms/pull/3688) · [long form](docs/changelog/unreleased.md#editor-non-string-values))
+- **Media uploads answer a timeout or a transient storage error with an error a client can act on.**
+  `POST /api/media/import-url` stops a download after 60 seconds (`422 fetch_failed`), and completing a direct upload answers `503 storage_unavailable` (retry the same token) instead of `not_uploaded` when the object store can't be reached.
+  ([#3696](https://github.com/The-Verscienta/kiln_cms/pull/3696) · [long form](docs/changelog/unreleased.md#media-upload-timeouts))
 - **A newsletter campaign now counts the recipients it skipped, and a hung last delivery attempt is always counted as failed.**
   Subscribers who unsubscribed, were erased or hard-bounced between fan-out and delivery show in a new **Skipped** column instead of in no count. Campaigns sent before the upgrade show 0 skipped.
   ([#3689](https://github.com/The-Verscienta/kiln_cms/pull/3689) · [long form](docs/changelog/unreleased.md#newsletter-skipped-count))
