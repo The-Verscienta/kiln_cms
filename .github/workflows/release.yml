@@ -190,7 +190,7 @@ jobs:
           {
             echo "### Published"
             echo
-            printf '%s\n' "$TAGS" | sed 's/^/- `/; s/$/`/'
+            printf '%s\n' "$TAGS" | sed "s/^/- \`/; s/\$/\`/"
             echo
             echo "Pull: \`docker pull ghcr.io/the-verscienta/kiln_cms:$REF\`"
           } >> "$GITHUB_STEP_SUMMARY"

@@ -59,7 +59,10 @@ jobs:
           if [ -z "$TAGS" ]; then
             TAGS=$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n "$LAST" | xargs)
           fi
-          echo "tags=$(printf '%s\n' $TAGS | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+          # Split on whitespace into an array, not with an unquoted $TAGS,
+          # which would also glob-expand a `*` in the dispatch input.
+          read -r -a tags <<<"$TAGS"
+          echo "tags=$(printf '%s\n' "${tags[@]}" | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
 
   rehearse:
     name: Upgrade from ${{ matrix.tag }}
