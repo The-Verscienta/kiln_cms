@@ -8,6 +8,11 @@ defmodule KilnCMS.Newsletter.NewsletterSend do
   the fan-out worker sets `:sending` (stamping `total_recipients`) and, once
   every per-recipient job is enqueued, `:sent` (i.e. fully dispatched — actual
   delivery outcomes accrue in `sent_count`/`failed_count` as the mail jobs run).
+  A recipient who unsubscribed, was erased, or was suppressed between fan-out
+  and delivery is neither: it accrues in `skipped_count` (#3366). After a
+  single fan-out the three add up to `total_recipients`, but a retried fan-out
+  re-stamps the total, so they are a running tally rather than an exact
+  reconciliation.
 
   A campaign that targets a segment records the segment's name at create
   (`segment_name`), so the campaign still knows it was aimed at a segment if
@@ -28,7 +33,16 @@ defmodule KilnCMS.Newsletter.NewsletterSend do
 
   admin do
     resource_group :system
-    table_columns [:subject, :content_type, :status, :sent_count, :failed_count, :inserted_at]
+
+    table_columns [
+      :subject,
+      :content_type,
+      :status,
+      :sent_count,
+      :failed_count,
+      :skipped_count,
+      :inserted_at
+    ]
   end
 
   postgres do
@@ -117,6 +131,12 @@ defmodule KilnCMS.Newsletter.NewsletterSend do
       change atomic_update(:failed_count, expr(failed_count + 1))
     end
 
+    # A recipient who left (unsubscribed or erased) or was suppressed between
+    # fan-out and delivery (#3366): not mailed, and not a failure either.
+    update :record_skipped do
+      change atomic_update(:skipped_count, expr(skipped_count + 1))
+    end
+
     read :recent do
       prepare build(sort: [inserted_at: :desc], limit: 25)
     end
@@ -134,8 +154,8 @@ defmodule KilnCMS.Newsletter.NewsletterSend do
       # The send pipeline (`SendWorker`, `MailWorker`) runs as
       # `KilnCMS.Newsletter.system/0` (`:newsletter`, #1659): it re-reads the
       # campaign it was enqueued for and keeps its bookkeeping (`mark_sending`,
-      # `mark_sent`, and the per-recipient `record_sent` / `record_failed`
-      # counters), and fails a campaign whose segment was deleted before it
+      # `mark_sent`, and the per-recipient `record_sent` / `record_failed` /
+      # `record_skipped` counters), and fails a campaign whose segment was deleted before it
       # went out (`mark_segment_gone`, #3586). Each subsystem gets only its own
       # actions (#1747): the automation cannot read or rewrite the ledger, and
       # the send pipeline cannot open a campaign. Neither may `destroy` a campaign (the record of
@@ -148,7 +168,8 @@ defmodule KilnCMS.Newsletter.NewsletterSend do
                       :mark_sent,
                       :mark_segment_gone,
                       :record_sent,
-                      :record_failed
+                      :record_failed,
+                      :record_skipped
                     ])
 
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :automation, action: :create}
@@ -161,7 +182,8 @@ defmodule KilnCMS.Newsletter.NewsletterSend do
                       :mark_sent,
                       :mark_segment_gone,
                       :record_sent,
-                      :record_failed
+                      :record_failed,
+                      :record_skipped
                     ]}
     end
   end
@@ -209,6 +231,9 @@ defmodule KilnCMS.Newsletter.NewsletterSend do
     attribute :total_recipients, :integer, allow_nil?: false, default: 0, public?: true
     attribute :sent_count, :integer, allow_nil?: false, default: 0, public?: true
     attribute :failed_count, :integer, allow_nil?: false, default: 0, public?: true
+    # Recipients not mailed because they left or were suppressed after fan-out
+    # (#3366).
+    attribute :skipped_count, :integer, allow_nil?: false, default: 0, public?: true
 
     # The admin who triggered the send (plain reference, no FK across domains).
     attribute :sent_by_id, :uuid, public?: true

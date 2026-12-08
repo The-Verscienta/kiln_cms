@@ -450,7 +450,8 @@ defmodule KilnCMS.Newsletter.SystemActorAuthorizationTest do
       :mark_sent,
       :mark_segment_gone,
       :record_sent,
-      :record_failed
+      :record_failed,
+      :record_skipped
     ]
     @outsiders [:automation, :mail, :billing, :notifications, :operator]
 

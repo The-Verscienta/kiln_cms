@@ -23505,6 +23505,7 @@ msgid "Skip to main content"
 msgstr ""
 
 #: lib/kiln_cms_web/components/backup_components.ex
+#: lib/kiln_cms_web/live/newsletter_live.ex
 #: lib/kiln_cms_web/live/release_live.ex
 #, elixir-autogen, elixir-format
 msgid "Skipped"

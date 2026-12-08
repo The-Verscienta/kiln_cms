@@ -731,6 +731,7 @@ defmodule KilnCMSWeb.NewsletterLive do
                   <th>{gettext("Status")}</th>
                   <th>{gettext("Sent")}</th>
                   <th>{gettext("Failed")}</th>
+                  <th>{gettext("Skipped")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -752,6 +753,7 @@ defmodule KilnCMSWeb.NewsletterLive do
                   </td>
                   <td>{send.sent_count}/{send.total_recipients}</td>
                   <td>{send.failed_count}</td>
+                  <td id={"newsletter-send-#{send.id}-skipped"}>{send.skipped_count}</td>
                 </tr>
               </tbody>
             </table>
