@@ -126,6 +126,23 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="html-import-inline-images"></a>
+
+- **HTML imports keep inline images (#3407).** `KilnCMS.Blocks.Html` lifts an image that stands alone in a top-level paragraph into an image block, but dropped any other `<img>` with no warning, alt text included: one mid-sentence, two in one paragraph, or one inside a list, quote, table or heading. This affected WordPress (WXR), Ghost and envelope imports, portability imports, and `Html.to_tiptap/2`. Such an image now stays where it was, as a link to the picture labeled with its alt text, or with its URL when it has none. This matches what the Markdown path has done since #2771.
+  - An image inside a link becomes plain text inside that link, so links never nest. An image with alt text but no `src` becomes plain text; one with neither is dropped.
+  - Links get the usual sanitizing on save, so an unsafe `src` keeps its label but loses its link. Inline images are not sideloaded as media.
+  - **Upgrade.** No migration. Content imported before this release is not repaired; import it again to get the images back.
+
+<a id="editor-malformed-draft-values"></a>
+
+- **The content editor stays up on malformed draft values (#3557, #3390).** The editor renders its unsaved draft from the form params as they arrived, before any cast. A hand-crafted event, or a client that sends JSON values, could crash the sender's own editor in two ways:
+  - with a non-text title on a gallery, accordion, FAQ or how-to block (the how-to's `name` or `description`);
+  - with a non-object entry under a rich-text list, list item, table or table row, which `PortableText.from_tiptap/1` read as a node.
+
+  These blocks now read the title through `KilnCMS.Blocks.Text.optional/1` in their `:web` render, `to_markdown/1` and `search_text/1`. A number is shown as its text, and anything else that isn't text counts as no title. `from_tiptap/1` skips non-object entries. Stored content was never affected, because a non-text title fails the block's cast on save.
+  - **Behavior change.** These four blocks now trim the spaces around a title. A title of only spaces renders no heading, where it used to render an empty `<h2>`.
+  - A map in other text fields, such as the page title or a heading block's text, can still crash the editor: #3643.
+
 <a id="links-backfill-reconcile-nested"></a>
 
 - **The reference-link backfill can restore nested edges (#3357).** Since v1.12.1 a save writes an edge for each reference inside a group row or flexible item, keyed by its dotted path (#2282). The SQL backfill keeps those edges but never inserts them, so an install that lost them to the 1.12.1 backfill got each one back only on that record's next changing save. `mix kiln.links.backfill --reconcile` (on a release, `bin/kiln_cms rpc 'KilnCMS.Release.reconcile_nested_reference_links()'`) runs the usual backfill, then walks every content table by id, trashed records included, and inserts the nested edges `ContentLinks.desired/2` implies and the record lacks. It prints `Nested reference links: N records visited, M written, K skipped (purged mid-run), 0 removed.`
