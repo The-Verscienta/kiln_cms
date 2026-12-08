@@ -304,7 +304,12 @@ defmodule KilnCMS.Experiments.SystemActorAuthorizationTest do
       doc = page(ctx.admin)
       {_experiment, _control, treatment} = ExperimentFixtures.pinned!(doc, "page", %{})
 
-      # Warm the running set with the grant, so only the WRITE is refused.
+      # Warm the running set with the grant, so only the WRITE is refused. The
+      # experiment writes above bust the set on every node, this one included
+      # through its own subscriber, asynchronously; let that land first, or it
+      # discards the warming fill (`KilnCMS.Cache.FillGuard`) and the refused
+      # read below is logged instead of the write.
+      _ = :sys.get_state(KilnCMS.Cache.ClusterBust)
       assert Experiments.running(ctx.org_id) != []
 
       log =

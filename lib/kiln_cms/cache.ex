@@ -26,6 +26,22 @@ defmodule KilnCMS.Cache do
   would get a stale 304 (#2502). That instance has no size cap and nothing
   clears it.
 
+  ## A fill that straddles a write
+
+  A miss reads the source and then stores what it read. A write commits and
+  then busts. When the commit and the bust both land between a miss's read and
+  its store, the bust deletes nothing and the store puts back the value the
+  write replaced, until the TTL: an hour for published content, minutes or
+  seconds for a site's settings. So every fill here stores through
+  `KilnCMS.Cache.FillGuard.put/5`, which discards a value whose fill began
+  before a bust of its key, a prefix of its key, or the whole cache, and every
+  bust and clear goes through `FillGuard` too (#3431). The request whose fill
+  read the old value is still answered with it, once. A request that joined
+  that fill as a deduplicated waiter is not: it may have arrived after the
+  write's bust, so when the fill is discarded it computes its own answer, in
+  the caller and uncached. The next miss reads the committed row.
+  `KilnCMS.Cache.FillGuardSourceTest` keeps any other write out of `lib/`.
+
   ## A fetch from a process that holds a database connection
 
   A miss normally runs its fallback on a Cachex courier process, which
@@ -63,6 +79,7 @@ defmodule KilnCMS.Cache do
   import Cachex.Spec, only: [hook: 1]
 
   alias KilnCMS.Cache.ClusterBust
+  alias KilnCMS.Cache.FillGuard
 
   require Logger
 
@@ -74,6 +91,12 @@ defmodule KilnCMS.Cache do
   # Marks a fallback that raised, carried back through Cachex uncached (see
   # `fetcher/2`). Namespaced so it can never be mistaken for a cached value.
   @raised :"$kiln_cms_cache_fallback_raised"
+
+  # Marks a value the fallback computed and offered to `FillGuard.put/5`,
+  # carried back through Cachex as `{:ignore, {@filled, owner, value, verdict}}`
+  # with the pid of the caller whose closure ran it and what the put answered
+  # (see `fetcher/2` and `filled/4`).
+  @filled :"$kiln_cms_cache_fallback_filled"
 
   # Hard cap on cached entries. Without it an anonymous flood of distinct slugs
   # (one entry per `{type, slug, locale}`) could grow the cache without bound.
@@ -146,9 +169,12 @@ defmodule KilnCMS.Cache do
   into an unbounded-memory DoS.
   """
   def child_spec(_arg) do
+    # `transactions: true`: `KilnCMS.Cache.FillGuard` orders fills and busts
+    # by transaction, in this instance's own lock queue.
     Supervisor.child_spec(
       {Cachex,
        name: @cache,
+       transactions: true,
        hooks: [hook(module: Cachex.Limit.Evented, args: {@max_entries, [reclaim: 0.1]})]},
       id: __MODULE__
     )
@@ -239,15 +265,46 @@ defmodule KilnCMS.Cache do
   # Reached only after the read above found nothing, so `{:ok, value}` here is
   # a value someone else's in-flight fallback produced — a coalesced waiter,
   # the shape a stampede is made of — and never a hit.
+  #
+  # The fallback stores its own value (`fetcher/2`) and answers `{:ignore, _}`,
+  # which Cachex hands unchanged to the owner and every waiter, so the owner is
+  # told apart by the pid the reply carries. A waiter whose fill was discarded
+  # computes its own value (`filled/4`) and is still counted as coalesced: it
+  # joined someone else's fill, which is what that count measures (#1377).
   defp fetch_published_uncached(key, fun) do
     case Cachex.fetch(@cache, key, fetcher(fun, @ttl)) do
-      {:commit, value} -> emit(:miss, value)
-      {:ok, value} -> emit(:coalesced, value)
-      {:ignore, {@raised, kind, reason, stack}} -> :erlang.raise(kind, reason, stack)
-      {:ignore, value} -> emit(:miss, value)
-      other -> degraded(key, other, fun)
+      {:ignore, {@filled, owner, value, _verdict}} when owner == self() ->
+        emit(:miss, value)
+
+      {:ignore, {@filled, owner, value, verdict}} ->
+        emit(:coalesced, filled(owner, value, verdict, fun))
+
+      {:commit, value} ->
+        emit(:miss, value)
+
+      {:ok, value} ->
+        emit(:coalesced, value)
+
+      {:ignore, {@raised, kind, reason, stack}} ->
+        :erlang.raise(kind, reason, stack)
+
+      {:ignore, value} ->
+        emit(:miss, value)
+
+      other ->
+        degraded(key, other, fun)
     end
   end
+
+  # What a caller is served from a fill's reply. The owner, and a waiter whose
+  # fill was stored (or could not be checked, `:not_stored`: a cache outage
+  # must not turn every waiter into a database read), get the fill's value.
+  # A waiter whose fill was discarded may have missed after the write's bust,
+  # so the value read before the commit is not its answer: it runs `fun` here,
+  # directly and uncached, never back through `Cachex.fetch`. A raise there is
+  # the caller's own, as on the hold-a-connection path.
+  defp filled(owner, _value, :discarded, fun) when owner != self(), do: fun.()
+  defp filled(_owner, value, _verdict, _fun), do: value
 
   # A fallback that raises is not an exceptional case on the delivery path: a
   # request for a slug that does not exist reaches a bang code interface and
@@ -265,14 +322,41 @@ defmodule KilnCMS.Cache do
   # `{:ignore, _}` is the one reply Cachex hands unchanged to the owner AND to
   # every deduplicated waiter, and it caches nothing — exactly what a failed
   # compute needs.
+  #
+  # A value is never committed through Cachex either: the fallback stores it
+  # itself through `FillGuard.put/5` (moduledoc, "A fill that straddles a
+  # write"), with `began` taken before it reads, and answers `{:ignore, _}`.
+  # The put is outside the `try`, and never raises. It uses `Cachex.put/4`, so
+  # the size cap's hook still sees every stored fill. `owner` is the caller
+  # whose closure this is: the Courier runs only the first caller's. The put's
+  # verdict rides along, so a waiter can tell a discarded value from a stored
+  # one (`filled/4`): the owner is served what it read, once, but a waiter
+  # whose fill was discarded computes again. A `nil` (not found) is never
+  # stored, so newly published content appears at once.
   defp fetcher(fun, ttl) do
-    fn _key ->
-      try do
-        commit(fun.(), ttl)
-      catch
-        kind, reason -> {:ignore, {@raised, kind, reason, __STACKTRACE__}}
+    owner = self()
+
+    fn key ->
+      began = FillGuard.begin()
+
+      case compute(fun) do
+        {:ok, nil} ->
+          {:ignore, nil}
+
+        {:ok, value} ->
+          verdict = FillGuard.put(@cache, key, value, [expire: ttl], began)
+          {:ignore, {@filled, owner, value, verdict}}
+
+        {:raised, kind, reason, stack} ->
+          {:ignore, {@raised, kind, reason, stack}}
       end
     end
+  end
+
+  defp compute(fun) do
+    {:ok, fun.()}
+  catch
+    kind, reason -> {:raised, kind, reason, __STACKTRACE__}
   end
 
   # The degrade is counted BEFORE it is run: the recompute is the same fallback
@@ -354,6 +438,7 @@ defmodule KilnCMS.Cache do
   # every blocked caller rebuild a sitemap at once, #1376).
   defp fetch_cached(key, ttl, fun) do
     case Cachex.fetch(@cache, key, fetcher(fun, ttl)) do
+      {:ignore, {@filled, owner, value, verdict}} -> filled(owner, value, verdict, fun)
       {:ok, value} -> value
       {:commit, value} -> value
       {:ignore, {@raised, kind, reason, stack}} -> :erlang.raise(kind, reason, stack)
@@ -375,9 +460,12 @@ defmodule KilnCMS.Cache do
   @spec bust(Ash.UUID.t(), String.t(), String.t()) :: :ok
   def bust(org_id, type, slug) when is_binary(type) and is_binary(slug) do
     if enabled?() do
-      for locale <- KilnCMS.I18n.locales(), shape <- @shapes do
-        Cachex.del(@cache, key(shape, org_id, type, slug, locale))
-      end
+      keys =
+        for locale <- KilnCMS.I18n.locales(),
+            shape <- @shapes,
+            do: key(shape, org_id, type, slug, locale)
+
+      FillGuard.bust(@cache, keys)
     end
 
     :ok
@@ -425,21 +513,29 @@ defmodule KilnCMS.Cache do
   @spec bust_type_registry(Ash.UUID.t()) :: :ok
   def bust_type_registry(org_id) do
     if enabled?() do
-      Cachex.del(@cache, type_registry_key(org_id))
-      Cachex.del(@cache, name_fields_key(org_id))
-      Cachex.del(@cache, private_fields_key(org_id))
-      Cachex.del(@cache, calendar_types_key(org_id))
-      Cachex.del(@cache, delivery_schema_key(org_id))
-
       # The list the controller accepts, so a new format cannot miss its bust.
-      for format <- KilnCMS.SchemaExport.served_formats(),
-          do: Cachex.del(@cache, delivery_schema_key(org_id, format))
+      formats =
+        for format <- KilnCMS.SchemaExport.served_formats(),
+            do: delivery_schema_key(org_id, format)
 
-      Cachex.del(@cache, delivery_schema_graphql_key(org_id))
-
-      # `has_published_feed` is half of `KilnCMS.Feeds.syndicated?/2`, so a type
-      # write changes which types syndicate as surely as a settings save does.
-      Cachex.del(@cache, syndicated_types_key(org_id))
+      FillGuard.bust(
+        @cache,
+        [
+          type_registry_key(org_id),
+          name_fields_key(org_id),
+          private_fields_key(org_id),
+          calendar_types_key(org_id),
+          delivery_schema_key(org_id)
+        ] ++
+          formats ++
+          [
+            delivery_schema_graphql_key(org_id),
+            # `has_published_feed` is half of `KilnCMS.Feeds.syndicated?/2`, so a
+            # type write changes which types syndicate as surely as a settings
+            # save does.
+            syndicated_types_key(org_id)
+          ]
+      )
     end
 
     :ok
@@ -925,7 +1021,7 @@ defmodule KilnCMS.Cache do
   """
   @spec bust_social_accounts(Ash.UUID.t()) :: :ok
   def bust_social_accounts(org_id) do
-    if enabled?(), do: Cachex.del(@cache, social_accounts_key(org_id))
+    if enabled?(), do: FillGuard.bust(@cache, [social_accounts_key(org_id)])
     :ok
   end
 
@@ -958,10 +1054,7 @@ defmodule KilnCMS.Cache do
   """
   @spec bust_sitemap(Ash.UUID.t()) :: :ok
   def bust_sitemap(org_id) do
-    if enabled?() do
-      Cachex.del(@cache, sitemap_key(org_id))
-      Cachex.del(@cache, news_sitemap_key(org_id))
-    end
+    if enabled?(), do: FillGuard.bust(@cache, [sitemap_key(org_id), news_sitemap_key(org_id)])
 
     :ok
   end
@@ -976,7 +1069,7 @@ defmodule KilnCMS.Cache do
   """
   @spec bust_llms(Ash.UUID.t()) :: :ok
   def bust_llms(org_id) do
-    if enabled?(), do: Cachex.del(@cache, llms_key(org_id))
+    if enabled?(), do: FillGuard.bust(@cache, [llms_key(org_id)])
     :ok
   end
 
@@ -1083,12 +1176,14 @@ defmodule KilnCMS.Cache do
   @spec bust_feeds(Ash.UUID.t(), String.t() | atom() | nil, String.t() | nil) :: :ok
   def bust_feeds(org_id, type, locale \\ nil) do
     if enabled?() do
-      for name <- feed_names(type, locale),
-          # `:ics` rides along (#480): a published event must appear in a
-          # subscribed calendar on the same hook that refreshes the feeds.
-          format <- [:atom, :json, :ics] do
-        Cachex.del(@cache, feed_key(org_id, name, format))
-      end
+      keys =
+        for name <- feed_names(type, locale),
+            # `:ics` rides along (#480): a published event must appear in a
+            # subscribed calendar on the same hook that refreshes the feeds.
+            format <- [:atom, :json, :ics],
+            do: feed_key(org_id, name, format)
+
+      FillGuard.bust(@cache, keys)
     end
 
     :ok
@@ -1136,27 +1231,17 @@ defmodule KilnCMS.Cache do
   @doc """
   Drop every cached key starting with `prefix`, on **this node**.
 
-  Public only because `KilnCMS.Cache.ClusterBust` runs it on the receiving side
-  of `broadcast_prefix/1`; every writer should go through that, so the bust
+  Public only because `KilnCMS.Cache.ClusterBust` runs it on both ends of
+  `broadcast_prefix/1`; every writer should go through that, so the bust
   reaches the rest of the cluster too. The keyspace walk is bounded but real —
   see `bust_all_feeds/1` for why no caller may do this before COMMIT.
+
+  Goes through `FillGuard.bust_prefix/2`, so a fill in flight for a matching
+  key cannot store what it read before the write (#3431). `prefix` must end
+  in `:`; anything else raises `ArgumentError`.
   """
   @spec drop_prefix(String.t()) :: :ok
-  def drop_prefix(prefix) when is_binary(prefix) do
-    case Cachex.keys(@cache) do
-      {:ok, keys} ->
-        # `is_binary/1` is load-bearing: not every cached key is a string (the
-        # point-in-time artifact reads cache under a tuple key).
-        for key <- keys, is_binary(key), String.starts_with?(key, prefix) do
-          Cachex.del(@cache, key)
-        end
-
-      other ->
-        Logger.warning("could not enumerate cache keys under #{prefix}: #{inspect(other)}")
-    end
-
-    :ok
-  end
+  def drop_prefix(prefix) when is_binary(prefix), do: FillGuard.bust_prefix(@cache, prefix)
 
   @doc """
   Cache key for a site's resolved feed syndication policy (#719) — which types
@@ -1306,10 +1391,12 @@ defmodule KilnCMS.Cache do
 
   The generation tokens and last-known allowlists are not in this instance
   (`generation_cache_name/0`), so this leaves them where they are (#2502).
+
+  A fill in flight when it runs stores nothing (`FillGuard.clear/1`, #3431).
   """
   @spec bust_published() :: :ok
   def bust_published do
-    if enabled?(), do: Cachex.clear(@cache)
+    if enabled?(), do: FillGuard.clear(@cache)
     :ok
   end
 
@@ -1353,19 +1440,8 @@ defmodule KilnCMS.Cache do
   end
 
   defp clear_published do
-    with true <- enabled?(),
-         {:ok, count} when is_integer(count) <- Cachex.clear(@cache) do
-      count
-    else
-      _ -> 0
-    end
+    if enabled?(), do: FillGuard.clear(@cache), else: 0
   end
-
-  # Fallback result for `Cachex.fetch`: cache non-nil values with a TTL; a nil
-  # (not found) is ignored, never cached, so newly published content appears
-  # immediately.
-  defp commit(nil, _ttl), do: {:ignore, nil}
-  defp commit(value, ttl), do: {:commit, value, expire: ttl}
 
   defp key(shape, org_id, type, slug, locale) when shape in @shapes,
     do: "published:#{shape}:#{org_id}:#{type}:#{locale}:#{slug}"

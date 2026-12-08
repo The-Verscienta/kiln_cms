@@ -149,7 +149,10 @@ defmodule KilnCMS.Security.IpBlocklist do
 
   @doc "Drop every cached entry on this node. For tests."
   @spec clear() :: :ok
-  def clear, do: FillGuard.clear(@cache)
+  def clear do
+    _cleared = FillGuard.clear(@cache)
+    :ok
+  end
 
   defp key(org_id), do: "rules:#{org_id}"
 

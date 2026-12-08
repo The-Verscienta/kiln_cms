@@ -138,6 +138,14 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="content-cache-fill-guard"></a>
+
+- **Content-cache fills that straddle a save are no longer stored (#3431).** `KilnCMS.Cache` holds published pages and payloads (60 minutes) and most per-site settings: the admin allowlist, session and two-step policies (60 s), branding, code injection, feeds, `security.txt`, language fallbacks, bot budgets and others (5 min). A miss read the database and then stored the answer unconditionally. When a save committed and cleared the key between that read and that store, the old value went back into the cache for its full lifetime.
+  - Fills now store through `KilnCMS.Cache.FillGuard`, as the IP blocklist and custom-domain caches have since #2972. Every clear of the content cache (one key, a prefix such as one site's published payloads, or the whole cache, on the node that saved and on every node that receives the cluster message) leaves a short-lived mark, and a fill that began before a mark is served once and not stored.
+  - A request that joined such a fill while it was running reads the current value itself instead of receiving the old one.
+  - `mix kiln.cache.flush` and the System page still report how many entries a purge removed.
+  - Cost: one extra cache miss right after a save on the saving node, and marks kept for ten minutes in the generation cache (`FillGuard`'s "How many marks"). If the mark store is unavailable, content fills go uncached and read the database until it is back; they are never served stale.
+
 <a id="av-strip-timeout"></a>
 
 - **The metadata-strip job's time limit follows the file's size (#3337).** `KilnCMS.Media.AVStripWorker` downloads a quarantined audio or video upload, strips its metadata with ffmpeg, and stores the stripped copy. All three phases shared a flat 10-minute job timeout, so a video whose upload alone took longer on the instance's uplink was killed and retried the same way every time, and never promoted.

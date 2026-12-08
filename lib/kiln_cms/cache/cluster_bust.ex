@@ -48,12 +48,12 @@ defmodule KilnCMS.Cache.ClusterBust do
   entry is dropped too and the next read rebuilds it.
 
   That second delete is not what keeps a fill that read before the commit out
-  of the cache: it can land before that fill stores. For `broadcast_in/2`,
-  `KilnCMS.Cache.FillGuard` does that (#2972). The other shapes are not guarded
-  yet, and the TTL is still their backstop:
+  of the cache: it can land before that fill stores. `KilnCMS.Cache.FillGuard`
+  does that, on both ends: `broadcast_in/2` (#2972), and `broadcast/1`,
+  `broadcast_prefix/1` and `broadcast_clear/0` for `KilnCMS.Cache`'s settings
+  and published-content entries (#3431). One cache is not guarded yet, and
+  the TTL is still its backstop:
 
-    * `KilnCMS.Cache` settings and published-content entries (`broadcast/1`,
-      `broadcast_prefix/1`, `broadcast_clear/0`) are exposed to the race: #3431.
     * `KilnCMS.Firing.Cache` artifact bodies are evicted on every node through
       `broadcast_in/2` and `broadcast_in_elsewhere/2` (#3433), with a plain
       delete: its read-through fills do not go through `FillGuard.put/6` yet,
@@ -67,6 +67,8 @@ defmodule KilnCMS.Cache.ClusterBust do
   traffic, and the one extra `Cachex.del` of an already-deleted key is a no-op.
   """
   use GenServer
+
+  import KilnCMS.Cache.FillGuard, only: [is_bust_prefix: 1]
 
   alias KilnCMS.Cache.FillGuard
 
@@ -87,7 +89,7 @@ defmodule KilnCMS.Cache.ClusterBust do
   """
   @spec broadcast([String.t()]) :: :ok
   def broadcast(keys) when is_list(keys) do
-    Enum.each(keys, &Cachex.del(KilnCMS.Cache.cache_name(), &1))
+    FillGuard.bust(KilnCMS.Cache.cache_name(), keys)
 
     Phoenix.PubSub.broadcast(KilnCMS.PubSub, @topic, {:bust_keys, keys})
 
@@ -244,7 +246,7 @@ defmodule KilnCMS.Cache.ClusterBust do
 
   @impl true
   def handle_info({:bust_keys, keys}, state) when is_list(keys) do
-    Enum.each(keys, &Cachex.del(KilnCMS.Cache.cache_name(), &1))
+    FillGuard.bust(KilnCMS.Cache.cache_name(), keys)
     {:noreply, state}
   end
 
@@ -265,7 +267,10 @@ defmodule KilnCMS.Cache.ClusterBust do
   # settings and content-type writes, so the pile-up needs an operator saving in
   # a loop. A `Task` here would trade that for an unsupervised process in the
   # module whose whole job is being dependable.
-  def handle_info({:bust_prefix, prefix}, state) when is_binary(prefix) do
+  #
+  # Only a prefix `FillGuard.bust_prefix/2` accepts (every sender's ends in
+  # `:`); anything else falls to the catch-all below rather than raising here.
+  def handle_info({:bust_prefix, prefix}, state) when is_bust_prefix(prefix) do
     KilnCMS.Cache.drop_prefix(prefix)
     {:noreply, state}
   end
@@ -299,7 +304,7 @@ defmodule KilnCMS.Cache.ClusterBust do
   # The generation store (`KilnCMS.Cache.generation_cache_name/0`) is left
   # alone on purpose (#2502).
   defp clear_delivery_caches do
-    Cachex.clear(KilnCMS.Cache.cache_name())
+    FillGuard.clear(KilnCMS.Cache.cache_name())
     KilnCMS.Firing.Cache.clear()
     :ok
   end
