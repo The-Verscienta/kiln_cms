@@ -118,7 +118,7 @@ else.
 
 - **The backup heartbeat no longer starts a second backup-directory id read beside one that is still running after an error, and no longer stops reading the id after an error that follows a finished read.**
   The error is logged and the beat still goes out with no id, as before. No configuration change.
-  ([long form](docs/changelog/unreleased.md#heartbeat-id-read-tracking))
+  ([#3648](https://github.com/The-Verscienta/kiln_cms/pull/3648) · [long form](docs/changelog/unreleased.md#heartbeat-id-read-tracking))
 - **`mix kiln.links.backfill --reconcile` (or `bin/kiln_cms rpc 'KilnCMS.Release.reconcile_nested_reference_links()'` on a release) writes the reference links inside group rows and flexible items that the 1.12.1 backfill dropped and the plain backfill never restores.**
   Insert-only and safe beside saves; it never writes the records themselves. Run it once if live blogs or reverse fields miss updates referenced from inside a group or flexible field.
   ([#3640](https://github.com/The-Verscienta/kiln_cms/pull/3640) · [long form](docs/changelog/unreleased.md#links-backfill-reconcile-nested))
