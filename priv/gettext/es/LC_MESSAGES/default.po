@@ -3583,6 +3583,16 @@ msgstr "Se añadieron %{count} elemento(s) al lanzamiento"
 
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
+msgid "Added %{count} item(s). Release is full: %{full} not added."
+msgstr "Se añadieron %{count} elemento(s). El lanzamiento está completo: %{full} no añadido(s)."
+
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Added %{count} item(s). Release is full: %{full} not added. %{skipped} skipped — already in another open release, or not addable"
+msgstr "Se añadieron %{count} elemento(s). El lanzamiento está completo: %{full} no añadido(s). %{skipped} omitido(s) — ya están en otro lanzamiento abierto o no se pueden añadir"
+
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
 msgid "Added %{count} item(s); %{skipped} skipped — already in another open release, or not addable"
 msgstr "Se añadieron %{count} elemento(s); %{skipped} omitido(s) — ya están en otro lanzamiento abierto o no se pueden añadir"
 
@@ -33098,7 +33108,7 @@ msgstr "el lanzamiento no se pudo publicar"
 msgid "release goes live"
 msgstr "se publica el lanzamiento"
 
-#: lib/kiln_cms/cms/validations/release_within_size_limit.ex
+#: lib/kiln_cms/cms/errors/release_full.ex
 #, elixir-autogen, elixir-format
 msgid "release is full (%{cap} items); ship or split it"
 msgstr "el lanzamiento está lleno (%{cap} elementos); publícalo o divídelo"

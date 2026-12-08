@@ -35,6 +35,7 @@ defmodule KilnCMS.CMS.Validations.ReleaseWithinSizeLimit do
   use Gettext, backend: KilnCMSWeb.Gettext
 
   alias Ash.Error.Changes.InvalidChanges
+  alias KilnCMS.CMS.Errors.ReleaseFull
   alias KilnCMS.CMS.Releases
   alias KilnCMS.CMS.Validations.Lookup
 
@@ -50,12 +51,10 @@ defmodule KilnCMS.CMS.Validations.ReleaseWithinSizeLimit do
       {:ok, count} when count < cap ->
         :ok
 
+      # Its own error type, so a bulk add can tell "full" from the other
+      # refusals on `:release_id` without reading the message (#3299).
       {:ok, _count} ->
-        {:error,
-         InvalidChanges.exception(
-           fields: [:release_id],
-           message: gettext("release is full (%{cap} items); ship or split it", cap: cap)
-         )}
+        {:error, ReleaseFull.exception(cap: cap)}
 
       {:error, %Ash.Error.Forbidden{} = forbidden} ->
         {:error, forbidden}

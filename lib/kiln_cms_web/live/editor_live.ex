@@ -17,6 +17,7 @@ defmodule KilnCMSWeb.EditorLive do
   alias KilnCMS.Accounts
   alias KilnCMS.CMS
   alias KilnCMS.CMS.ContentTypes
+  alias KilnCMS.CMS.Errors.ReleaseFull
   alias KilnCMS.CMS.ListFields
   alias KilnCMS.CMS.SavedView
   alias KilnCMS.Compliance
@@ -981,8 +982,15 @@ defmodule KilnCMSWeb.EditorLive do
       when action in ~w(publish unpublish) and is_binary(release_id) do
     opts = [actor: socket.assigns.actor, tenant: socket.assigns.current_org]
 
-    {added, skipped} =
-      Enum.reduce(socket.assigns.selected, {0, 0}, fn key, {added, skipped} ->
+    selected = socket.assigns.selected
+
+    # The first "release is full" stops the run: every later add to the same
+    # release would be refused the same way, so the rest are counted as not
+    # added without a round trip each (#3299).
+    {added, skipped, full_at} =
+      selected
+      |> Enum.with_index()
+      |> Enum.reduce_while({0, 0, nil}, fn {key, index}, {added, skipped, nil} ->
         [kind, id] = String.split(key, ":", parts: 2)
 
         attrs = %{
@@ -993,16 +1001,23 @@ defmodule KilnCMSWeb.EditorLive do
         }
 
         case CMS.add_release_item(attrs, opts) do
-          {:ok, _item} -> {added + 1, skipped}
-          {:error, _error} -> {added, skipped + 1}
+          {:ok, _item} ->
+            {:cont, {added + 1, skipped, nil}}
+
+          {:error, error} ->
+            if release_full?(error),
+              do: {:halt, {added, skipped, index}},
+              else: {:cont, {added, skipped + 1, nil}}
         end
       end)
+
+    full = if full_at, do: MapSet.size(selected) - full_at, else: 0
 
     {:noreply,
      socket
      |> assign(:selected, MapSet.new())
      |> assign(:adding_to_release?, false)
-     |> put_flash(:info, release_flash(added, skipped))}
+     |> put_flash(:info, release_flash(added, skipped, full))}
   end
 
   def handle_event("add_to_release", _params, socket),
@@ -1728,16 +1743,40 @@ defmodule KilnCMSWeb.EditorLive do
 
   # "Skipped" here has one dominant cause worth naming: a record already sitting
   # in another open release, which the database refuses (#500's conflict rule).
-  defp release_flash(added, 0),
+  # A full release is said apart from it (#3299): the editor's next step is to
+  # ship or split the release, not to look at the records.
+  defp release_flash(added, 0, 0),
     do: gettext("Added %{count} item(s) to the release", count: added)
 
-  defp release_flash(added, skipped) do
+  defp release_flash(added, skipped, 0) do
     gettext(
       "Added %{count} item(s); %{skipped} skipped — already in another open release, or not addable",
       count: added,
       skipped: skipped
     )
   end
+
+  defp release_flash(added, 0, full) do
+    gettext("Added %{count} item(s). Release is full: %{full} not added.",
+      count: added,
+      full: full
+    )
+  end
+
+  defp release_flash(added, skipped, full) do
+    gettext(
+      "Added %{count} item(s). Release is full: %{full} not added. %{skipped} skipped — already in another open release, or not addable",
+      count: added,
+      full: full,
+      skipped: skipped
+    )
+  end
+
+  # Matched on the error's struct, never its message (#3299).
+  defp release_full?(%Ash.Error.Invalid{errors: errors}),
+    do: Enum.any?(errors, &match?(%ReleaseFull{}, &1))
+
+  defp release_full?(_error), do: false
 
   @impl true
   def render(assigns) do

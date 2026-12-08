@@ -131,6 +131,9 @@ else.
 
 ### Fixed
 
+- **Bulk-adding to a full release says the release is full and how many records it refused.**
+  The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
+  ([#3299](https://github.com/The-Verscienta/kiln_cms/issues/3299) · [long form](docs/changelog/unreleased.md#bulk-add-release-full))
 - **The content editor no longer crashes when a change puts a map or list into a text field.**
   That covers the page title, a block's or a nested column block's text, and a text custom field; the value now counts as empty.
   ([#3688](https://github.com/The-Verscienta/kiln_cms/pull/3688) · [long form](docs/changelog/unreleased.md#editor-non-string-values))

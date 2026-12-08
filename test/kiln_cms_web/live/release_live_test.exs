@@ -52,6 +52,13 @@ defmodule KilnCMSWeb.ReleaseLiveTest do
     CMS.create_release!(%{name: name}, actor: actor)
   end
 
+  defp add_page!(rel, page, actor) do
+    CMS.add_release_item!(
+      %{release_id: rel.id, content_type: "page", content_id: page.id, action: :publish},
+      actor: actor
+    )
+  end
+
   test "an editor creates a release and lands on it", %{conn: conn} do
     editor = authed_user(:editor)
     {:ok, view, _html} = conn |> log_in(editor) |> live(~p"/editor/releases")
@@ -394,6 +401,95 @@ defmodule KilnCMSWeb.ReleaseLiveTest do
              CMS.list_release_items_for!(rel.id, authorize?: false)
 
     assert content_id == page.id
+  end
+
+  describe "add to release from the content list, past the size cap (#3299)" do
+    # The module is async: false, which this needs: the cap is lowered with
+    # `Application.put_env/3`, which every concurrently running test would see.
+    setup do
+      previous = Application.get_env(:kiln_cms, KilnCMS.CMS.Releases, [])
+
+      Application.put_env(
+        :kiln_cms,
+        KilnCMS.CMS.Releases,
+        Keyword.put(previous, :max_items, 3)
+      )
+
+      on_exit(fn -> Application.put_env(:kiln_cms, KilnCMS.CMS.Releases, previous) end)
+      :ok
+    end
+
+    defp bulk_add(conn, admin, rel, pages) do
+      {:ok, view, _html} = conn |> log_in(admin) |> live(~p"/editor")
+
+      for page <- pages, do: render_click(view, "toggle_select", %{"key" => "page:#{page.id}"})
+      render_click(view, "open_release_panel", %{})
+
+      view
+      |> form("#add-to-release", %{"release_id" => rel.id, "release_action" => "publish"})
+      |> render_submit()
+    end
+
+    defp pending_ids(rel) do
+      rel.id
+      |> CMS.list_release_items_with_status!(:pending, authorize?: false)
+      |> MapSet.new(& &1.content_id)
+    end
+
+    defp pages(admin, count) do
+      for n <- 1..count,
+          do: CMS.create_page!(%{title: "Bulk #{n}", slug: slug()}, actor: admin)
+    end
+
+    test "says the release is full and how many it did not add", %{conn: conn} do
+      admin = authed_user(:admin)
+      rel = release(admin, "Nearly full")
+      already = CMS.create_page!(%{title: "Already in", slug: slug()}, actor: admin)
+      add_page!(rel, already, admin)
+      pages = pages(admin, 4)
+
+      html = bulk_add(conn, admin, rel, pages)
+
+      # Two slots were left: two added, the other two refused as full.
+      assert html =~ "Added 2 item(s). Release is full: 2 not added."
+      refute html =~ "skipped"
+
+      added = pending_ids(rel)
+      assert MapSet.size(added) == 3
+      assert MapSet.member?(added, already.id)
+      assert Enum.count(pages, &MapSet.member?(added, &1.id)) == 2
+    end
+
+    test "counts other refusals apart from the full release", %{conn: conn} do
+      admin = authed_user(:admin)
+      rel = release(admin, "Target")
+
+      # Reserved by another open release: refused, but not because the target
+      # is full.
+      elsewhere = CMS.create_page!(%{title: "Elsewhere", slug: slug()}, actor: admin)
+      add_page!(release(admin, "Elsewhere"), elsewhere, admin)
+
+      html = bulk_add(conn, admin, rel, [elsewhere | pages(admin, 5)])
+
+      # Six selected, three fit. Whether the run reached the reserved page
+      # before the release filled depends on selection order, so the counts
+      # are read back and checked to add up to the six selected.
+      [_, added, full] =
+        Regex.run(~r/Added (\d+) item\(s\)\. Release is full: (\d+) not added\./, html)
+
+      skipped =
+        case Regex.run(~r/(\d+) skipped — already in another open release/, html) do
+          [_, n] -> String.to_integer(n)
+          nil -> 0
+        end
+
+      assert added == "3"
+      assert skipped in [0, 1]
+      assert 3 + String.to_integer(full) + skipped == 6
+
+      assert MapSet.size(pending_ids(rel)) == 3
+      refute MapSet.member?(pending_ids(rel), elsewhere.id)
+    end
   end
 
   test "the ship controls total the blockers instead of only badging them", %{conn: conn} do

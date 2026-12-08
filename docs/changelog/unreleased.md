@@ -162,6 +162,12 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="bulk-add-release-full"></a>
+
+- **Bulk add to a release reports a full release on its own (#3299).** The console's bulk **Add to release** counted every refused add as one "N skipped", so once the item cap was exact (#3073) a full release refused the rest of the selection under the same words as records already reserved by another open release or outside the editor's scope.
+  - The flash now reads "Added N item(s). Release is full: M not added.", followed by any other skips. After the first "full" refusal the run stops and counts the rest of the selection as not added, rather than trying each one.
+  - A full release is refused with its own error, `KilnCMS.CMS.Errors.ReleaseFull` (class `:invalid`, field `cap`), instead of an `Ash.Error.Changes.InvalidChanges` on `:release_id`. The message is unchanged. Code that matched the old struct to detect a full release should match `%KilnCMS.CMS.Errors.ReleaseFull{}`.
+
 <a id="editor-non-string-values"></a>
 
 - **A map or list in a text field no longer crashes the content editor (#3643).** The editor's own inputs only send strings, but a hand-crafted change event, or a client that sends JSON values, could give a text field a map or list. The editor put that value back into the input's `value=` or a block preview, and the editor's LiveView crashed for that user. #3557 fixed the same case in the four block serializers.
