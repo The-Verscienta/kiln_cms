@@ -116,6 +116,9 @@ else.
 
 ### Fixed
 
+- **`mix kiln.links.backfill --reconcile` (or `bin/kiln_cms rpc 'KilnCMS.Release.reconcile_nested_reference_links()'` on a release) writes the reference links inside group rows and flexible items that the 1.12.1 backfill dropped and the plain backfill never restores.**
+  Insert-only and safe beside saves; it never writes the records themselves. Run it once if live blogs or reverse fields miss updates referenced from inside a group or flexible field.
+  ([long form](docs/changelog/unreleased.md#links-backfill-reconcile-nested))
 - **`GET /api/search` no longer answers `partial: true` because of a section that found nothing, when the query budget ran out before that section was reranked.**
   A section with no hits has nothing to rerank, so it is no longer listed under `incomplete`; a section with hits that misses its rerank still is. No change to the response shape.
   ([#3639](https://github.com/The-Verscienta/kiln_cms/pull/3639) · [long form](docs/changelog/unreleased.md#search-empty-section-not-partial))
