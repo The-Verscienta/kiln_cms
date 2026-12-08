@@ -126,6 +126,13 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="heartbeat-id-read-tracking"></a>
+
+- **The backup heartbeat keeps track of its backup-directory id read across an error (#3609).** Each tick, `KilnCMS.Backups.Heartbeat` reads the id of the backup directory in a separate process. It allows only one read at a time, so a read held up on a hung mount is checked again on the next tick, never joined by a second one. An error raised while the heartbeat waited on that read sent it back to its state from before the read started. The read kept running untracked, the next tick started a second one beside it, and the first read's late answer was dropped.
+  - An error before the read answers now keeps the read tracked, and its late answer is used as usual.
+  - An error after the answer was taken now ends the tracking. Before, a read carried over from an earlier tick could stay tracked after it finished, and the heartbeat then beat with no id until it was restarted.
+  - Both cases still log `the backup-directory id read failed, beating with no id: …` and send the beat.
+
 <a id="html-import-inline-images"></a>
 
 - **HTML imports keep inline images (#3407).** `KilnCMS.Blocks.Html` lifts an image that stands alone in a top-level paragraph into an image block, but dropped any other `<img>` with no warning, alt text included: one mid-sentence, two in one paragraph, or one inside a list, quote, table or heading. This affected WordPress (WXR), Ghost and envelope imports, portability imports, and `Html.to_tiptap/2`. Such an image now stays where it was, as a link to the picture labeled with its alt text, or with its URL when it has none. This matches what the Markdown path has done since #2771.
