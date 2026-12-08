@@ -1252,6 +1252,12 @@ defmodule KilnCMS.Mail do
   @spec body_keys() :: [String.t()]
   def body_keys, do: @body_keys
 
+  @doc false
+  # The keys `forget_message/1` drops: the recipient, the subject and the
+  # message. Shared with `KilnCMS.SentryFilter` (#3668).
+  @spec message_keys() :: [String.t()]
+  def message_keys, do: @message_keys
+
   @doc """
   Stamp a `Message-ID` header on `email` unless it already has one.
 

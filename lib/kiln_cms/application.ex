@@ -17,7 +17,9 @@ defmodule KilnCMS.Application do
     # (e.g. a misconfigured mailer in prod) fails and retries silently — only
     # visible by querying `oban_jobs`. Attaching here makes those failures
     # show up in the logs, as the mailer config comment in runtime.exs assumes.
-    _ = Oban.Telemetry.attach_default_logger(level: :info)
+    # Kiln's own handler, not Oban's default logger: that one writes every
+    # job's args, a mail job's recipient address among them (#3668).
+    _ = KilnCMS.Jobs.Logger.attach()
     warn_if_no_mailer_in_prod()
     warn_if_public_base_url_local()
     warn_if_seo_drafting_egresses()
