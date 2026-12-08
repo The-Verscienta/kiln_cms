@@ -283,9 +283,23 @@ defmodule KilnCMS.Firing.References do
   Enqueue re-fire jobs for everything that references `{to_type, to_id}`, skipping
   any node already in `visited` (cycle-safe). The originating doc's key should be
   in `visited` so it is not re-fired by its own wave.
+
+  `through:` marks the jobs as passing through a node whose re-fire changed
+  nothing, carrying that node's gated audiences (`KilnCMS.Firing.RefireWorker`
+  explains why). Leave it out for a document that did change.
   """
-  @spec invalidate(Ash.UUID.t(), atom(), term(), [String.t()]) :: :ok
-  def invalidate(org_id, to_type, to_id, visited) do
+  @spec invalidate(Ash.UUID.t(), atom(), term(), [String.t()], keyword()) :: :ok
+  def invalidate(org_id, to_type, to_id, visited, opts \\ []) do
+    # Always present, `nil` for a changed document, because Oban's unique check
+    # matches the chosen keys by jsonb containment: a job without the key
+    # would count as a duplicate of a pending pass-through job for the same
+    # document, and that one may skip the fire this one needs.
+    through =
+      case Keyword.get(opts, :through) do
+        nil -> nil
+        audiences -> Enum.map(audiences, &to_string/1)
+      end
+
     # Tenant-scoped `edges_to` (epic #336): a wave only ever sees same-org
     # referrers, so a re-fire can never cross a tenant boundary. `org_id` is
     # carried in the job args so the worker restores it as its tenant. Runs as
@@ -300,7 +314,13 @@ defmodule KilnCMS.Firing.References do
     |> Enum.uniq()
     |> Enum.reject(fn {ft, fid} -> key(ft, fid) in visited end)
     |> Enum.each(fn {ft, fid} ->
-      %{"org_id" => org_id, "type" => to_string(ft), "id" => fid, "visited" => visited}
+      %{
+        "org_id" => org_id,
+        "type" => to_string(ft),
+        "id" => fid,
+        "visited" => visited,
+        "through" => through
+      }
       |> RefireWorker.new()
       |> Oban.insert()
     end)

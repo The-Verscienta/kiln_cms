@@ -270,6 +270,23 @@ carries the reasoning.
   - When the server can't tell yet how many organizations there are (the count can't be read, or it hasn't counted yet), the note now says *…KILN_CONSOLE_HOST is unset and Kiln can't tell yet how many organizations there are…* instead of claiming there is more than one.
   - What is refused is unchanged: the click and the server action still decide. See [Backups](../backups.md). No migration, no API change; rolling the pin back is safe.
 
+<a id="refire-wave-bounded"></a>
+
+- **The re-fire wave stays bounded in a densely cross-referenced site.** In production, a batch update to about 20 documents in a catalogue whose documents reference each other heavily left the `:firing` queue holding 346,794 jobs for 1,488 documents about 14 hours later, with roughly 750,000 already run. Editors' saves queued behind the wave for hours, and `/api/sync` answered `503 artifact_compiling` for every page holding a document still waiting. Cancelling all but one job per document did not help: the wave restarted from those at about three new jobs per completed one. Three causes, each fixed:
+  - **Deduplication stopped once the queue was a minute behind.** `FireWorker` and `RefireWorker` were unique with `period: 60`, which Oban measures from the pending job's `inserted_at`; a pending job older than that no longer counted, so the further behind the queue fell, the more duplicates it took. Both now use `period: :infinity`. The unique `states` were already only the pending ones, so a fire queued after the last one finished still goes through. `KilnCMS.Firing.refire/3`'s jobs get the same change.
+  - **A document was re-fired once per route to it.** The `visited` list a job carries is per path, so in a graph full of cycles a document was re-fired once for each distinct path to it, and those grow exponentially. Now a re-fired document passes the wave on only when its artifacts changed: they are read before the fire and compared, as JSON, with what it produces. A referrer usually embeds a target's title or slug, which a re-fire never changes, so most waves end one hop out. And a job more than `RefireWorker.max_hops/0` hops (four) from the document that started the wave does nothing: what a referrer takes from another document's *artifact* reaches it only through fragments, which nest at most three deep, plus a reference label at the bottom.
+  - **Re-fires shared editors' priority.** `RefireWorker` now runs at `priority: 5` on the same queue, so a save (`FireWorker`, priority 0) is picked up first.
+  - **An unchanged document still reaches a referrer with another audience.** A public document leaves a `:member` fragment out of its own artifact, so a `:member` page embedding that document can change when the public one did not. An unchanged document therefore still queues its referrers, marked with its own audiences (`"through"`), and those jobs fire only a document holding an audience it lacks; every other one ends without firing. `"through"` is part of the job's unique key, so such a job never absorbs one that must fire.
+  - **Search indexing follows the change.** A re-fire whose artifacts came out unchanged no longer queues block embeddings or a Meilisearch update, since nothing they read changed.
+  - **Clearing a backlog already queued.** Upgrading stops new duplicates, but does not remove jobs queued before it. Cancel the queued re-fires; any document they would have fixed is re-fired by its next edit, or by `mix kiln.refire_all`:
+
+    ```sql
+    UPDATE oban_jobs SET state = 'cancelled', cancelled_at = now()
+    WHERE queue = 'firing' AND state IN ('available', 'scheduled', 'retryable')
+      AND worker = 'KilnCMS.Firing.RefireWorker';
+    ```
+  - **Upgrade.** No migration, no API change; rolling the pin back is safe. Jobs queued by an older release run unchanged.
+
 ## Security
 
 <a id="crawler-sighting-network-cap"></a>

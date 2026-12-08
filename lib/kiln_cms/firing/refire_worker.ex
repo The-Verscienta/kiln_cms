@@ -2,8 +2,43 @@ defmodule KilnCMS.Firing.RefireWorker do
   @moduledoc """
   Re-fires one referrer document and propagates the wave (Kiln v2 — decision D13).
 
-  Cycle-safe: each node is fired at most once per wave via the accumulating
-  `visited` set. Only published documents re-fire; everything else is a no-op.
+  Only published documents re-fire; everything else is a no-op.
+
+  ## How a wave stays bounded
+
+  The `visited` list a job carries is per *path*, not per wave, so on its own
+  it only stops a cycle from looping. In a dense graph the number of distinct
+  paths to a document grows exponentially, and a production catalogue of
+  herbs that reference each other grew a wave to hundreds of thousands of jobs
+  for about 1,500 documents. Four things bound it now:
+
+    * **A wave stops where nothing changed.** The document's stored artifacts
+      are read before the fire and compared with what it produces; only a
+      changed document passes the wave on to its own referrers. A referrer
+      usually embeds a target's title or slug, which a re-fire never changes,
+      so most waves end one hop out.
+    * **Pending jobs deduplicate with no time window** (`period: :infinity`,
+      for `FireWorker` too). Oban measures a unique period from the pending
+      job's `inserted_at`, so a 60-second window stopped deduplicating as soon
+      as the queue fell a minute behind, and the backlog fed itself.
+    * **A hop cap.** What a referrer takes from a target's *artifact* rather
+      than its record reaches it only through fragments, which nest at most
+      `KilnCMS.CMS.Fragments.max_depth/0` deep; one more hop covers a
+      reference label at the bottom of that chain. A job further out than
+      that cannot be affected by the change that started the wave.
+    * **Below editors' saves.** `priority: 5` on the shared `:firing` queue, so
+      a person's save (`FireWorker`, priority 0) is not queued behind a wave.
+
+  ### Passing through an unchanged document
+
+  A document's artifact is expanded with its own audience
+  (`Engine.host_audiences/1`), so a public document leaves out a `:member`
+  fragment it embeds. A `:member` page embedding *that* document expands the
+  fragment, and can change when the public one did not. So an unchanged
+  document still enqueues its referrers, marked `"through"` with its gated
+  audiences, and such a job fires only a document whose audiences are not
+  among them. Everyone else's view of the unchanged subtree is the same, or
+  a truncation of it, and the job ends without firing or enqueueing anything.
 
   The wave also busts the referrer's **delivery** cache, not just its artifact.
   Since #479 an HTML payload can embed another document's body (a reusable
@@ -13,26 +48,36 @@ defmodule KilnCMS.Firing.RefireWorker do
   the cache TTL, which is precisely the fail-closed leak fragments must not
   have. Same reasoning `Changes.BustMediaCache` already applies to media.
   """
-  # Bound refire storms for hub documents: dedupe pending refire jobs by node
-  # (type+id), ignoring the per-path `visited` set so a fan-in doesn't enqueue
-  # the same node many times over.
   use Oban.Worker,
     queue: :firing,
+    priority: 5,
     max_attempts: 3,
     unique: [
-      period: 60,
+      period: :infinity,
       # `:org_id` in the dedup key so a fan-in in one org can't collapse another
-      # org's refire of the same `{type, id}` (epic #336).
-      keys: [:org_id, :type, :id],
+      # org's refire of the same `{type, id}` (epic #336). The per-path
+      # `visited` list is left out, so a fan-in doesn't enqueue the same node
+      # once per route. `"through"` is in, so a pass-through job — which may
+      # skip the fire — never absorbs a job that must fire.
+      keys: [:org_id, :type, :id, :through],
       states: [:scheduled, :available, :executing, :retryable, :suspended]
     ]
 
   alias KilnCMS.Cache
-  alias KilnCMS.Firing.{Engine, References}
+  alias KilnCMS.CMS.Fragments
+  alias KilnCMS.Firing
+  alias KilnCMS.Firing.{Engine, References, Surfaces}
+
+  @doc """
+  How many hops from the document that started a wave a re-fire still runs.
+  `visited` holds one key per hop taken, the origin's included.
+  """
+  @spec max_hops() :: pos_integer()
+  def max_hops, do: Fragments.max_depth() + 1
 
   @impl Oban.Worker
   def perform(%Oban.Job{
-        args: %{"org_id" => org_id, "type" => type_str, "id" => id, "visited" => visited}
+        args: %{"org_id" => org_id, "type" => type_str, "id" => id, "visited" => visited} = args
       }) do
     type = References.type_atom(type_str)
     node_key = type && References.key(type, id)
@@ -40,7 +85,8 @@ defmodule KilnCMS.Firing.RefireWorker do
     cond do
       is_nil(type) -> :ok
       node_key in visited -> :ok
-      true -> refire(org_id, type, id, visited ++ [node_key])
+      length(visited) > max_hops() -> :ok
+      true -> refire(org_id, type, id, visited ++ [node_key], args["through"])
     end
   end
 
@@ -52,13 +98,12 @@ defmodule KilnCMS.Firing.RefireWorker do
     perform(%{job | args: Map.put(args, "org_id", KilnCMS.Accounts.default_org_id())})
   end
 
-  defp refire(org_id, type, id, visited) do
+  defp refire(org_id, type, id, visited, through) do
     case References.load_published(org_id, type, id) do
       {:ok, document} ->
-        Engine.fire(document)
-        bust_delivery_cache(org_id, document)
-        enqueue_indexing(org_id, type, id, document)
-        References.invalidate(org_id, type, id, visited)
+        if sees_more_than?(document, through),
+          do: fire(org_id, type, id, document, visited),
+          else: :ok
 
       # Settled-gone, or a type no compiled resource answers to. A wave reaches
       # documents that merely *reference* the one that changed, so hitting an
@@ -75,6 +120,59 @@ defmodule KilnCMS.Firing.RefireWorker do
         {:error, reason}
     end
   end
+
+  # A job that is not passing through an unchanged document always fires. One
+  # that is fires only a document holding an audience the unchanged one left
+  # out of its own expansion (see the moduledoc).
+  defp sees_more_than?(_document, nil), do: true
+
+  defp sees_more_than?(document, through) when is_list(through) do
+    document
+    |> Engine.host_audiences()
+    |> Enum.any?(&(to_string(&1) not in through))
+  end
+
+  defp fire(org_id, type, id, document, visited) do
+    before = stored_bodies(org_id, type, id)
+    {:ok, artifacts} = Engine.fire(document)
+    bust_delivery_cache(org_id, document)
+
+    if changed?(before, artifacts) do
+      enqueue_indexing(org_id, type, id, document)
+      References.invalidate(org_id, type, id, visited)
+    else
+      # Same artifacts, so the same expansion: nothing to re-index, and only a
+      # referrer that sees more of the subtree than this document can change.
+      References.invalidate(org_id, type, id, visited, through: Engine.host_audiences(document))
+    end
+  end
+
+  # `%{surface => {format_version, body}}` as stored, or `nil` when the read
+  # fails, which counts as changed: a failed comparison must not end a wave.
+  defp stored_bodies(org_id, type, id) do
+    case Firing.artifacts_for(type, id, actor: KilnCMS.SystemActor.new(:firing), tenant: org_id) do
+      {:ok, rows} -> Map.new(rows, &{&1.surface, {&1.format_version, &1.body}})
+      {:error, _reason} -> nil
+    end
+  end
+
+  # Compared as JSON, because that is what is stored: the fresh bodies may
+  # carry atom keys and the stored ones come back with string keys. A missing
+  # surface or an older format version is a change.
+  defp changed?(nil, _artifacts), do: true
+
+  defp changed?(before, artifacts) do
+    version = Engine.format_version()
+
+    Enum.any?(Surfaces.all(), fn surface ->
+      case Map.get(before, surface) do
+        {^version, body} -> as_json(body) != as_json(Map.get(artifacts, surface))
+        _missing_or_stale -> true
+      end
+    end)
+  end
+
+  defp as_json(body), do: body |> Jason.encode!() |> Jason.decode!()
 
   # The public type name is what the delivery cache keys on (`ContentController`
   # passes `to_string(ct.type)`), which for a dynamic entry is its definition's

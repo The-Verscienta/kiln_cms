@@ -29,7 +29,9 @@ defmodule KilnCMS.Firing.Refire do
   # stale. Pending jobs still dedupe, keyed with the flag so a plain fire
   # queued by a publish never swallows the refire's `updated` dispatch.
   @unique [
-    period: 60,
+    # Pending jobs only (`states`), so no window is needed; a 60s one stopped
+    # deduplicating once the queue fell behind.
+    period: :infinity,
     keys: [:org_id, :type, :id, :refire],
     states: [:scheduled, :available, :retryable, :suspended]
   ]
