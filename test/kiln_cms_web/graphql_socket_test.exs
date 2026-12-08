@@ -4,9 +4,10 @@ defmodule KilnCMSWeb.GraphqlSocketTest do
   use KilnCMS.DataCase, async: false
 
   import KilnCMS.RateLimitHelpers,
-    only: [client_address: 0, put_limit: 2, restore_limits_on_exit: 0]
+    only: [client_address: 0, put_limit: 3, restore_limits_on_exit: 0]
 
   alias KilnCMS.Accounts.User
+  alias KilnCMS.Test.BudgetWindow
   alias KilnCMSWeb.GraphqlSocket
 
   @password "password123456"
@@ -99,7 +100,10 @@ defmodule KilnCMSWeb.GraphqlSocketTest do
     # limits for every later module, and the next conn to spend 61 /gql
     # requests gets a 429 from the shipped 60/min.
     restore_limits_on_exit()
-    put_limit(:gql_join, 1)
+    # A window that opened as the test started (#3629): at the shipped
+    # one-minute scale a minute boundary between the two connects lets the
+    # second one through.
+    put_limit(:gql_join, 1, BudgetWindow.fresh_window_ms())
 
     address = client_address()
     connect_info = %{peer_data: %{address: address, port: 111, ssl_cert: nil}, x_headers: []}

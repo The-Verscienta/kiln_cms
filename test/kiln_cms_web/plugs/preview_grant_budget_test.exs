@@ -11,6 +11,7 @@ defmodule KilnCMSWeb.Plugs.PreviewGrantBudgetTest do
   alias KilnCMS.CMS
   alias KilnCMS.CMS.PreviewToken
   alias KilnCMS.RateLimitHelpers
+  alias KilnCMS.Test.BudgetWindow
   alias KilnCMSWeb.RateLimit
 
   setup do
@@ -39,7 +40,10 @@ defmodule KilnCMSWeb.Plugs.PreviewGrantBudgetTest do
 
   test "token reads over the bucket are refused; reads without a token are not charged",
        %{conn: conn} do
-    RateLimitHelpers.put_limit(:preview_api, 2)
+    # A window that opened as the test started (#3629): at the shipped
+    # one-minute scale a minute boundary between the token reads lets the
+    # third one through.
+    RateLimitHelpers.put_limit(:preview_api, 2, BudgetWindow.fresh_window_ms())
     post = draft_post()
     token = PreviewToken.sign(post)
     {conn, ip} = client_conn(conn)

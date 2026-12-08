@@ -8,11 +8,14 @@ defmodule KilnCMSWeb.SocketEventBudgetTest do
 
   `config/test.exs` raises `:collab_event` to a million so the collab suite can
   push freely; the tests here lower it back through the same application env
-  `RateLimit.limits/0` reads, and restore it after. `async: false` for that.
+  `RateLimit.limits/0` reads, in a window of its own
+  (`KilnCMS.Test.BudgetWindow.fresh_window_ms/0`), and restore it after.
+  `async: false` for that.
   """
   use ExUnit.Case, async: false
 
   alias KilnCMS.RateLimitHelpers
+  alias KilnCMS.Test.BudgetWindow
   alias KilnCMSWeb.RateLimit
   alias KilnCMSWeb.SocketEventBudget
 
@@ -24,7 +27,13 @@ defmodule KilnCMSWeb.SocketEventBudgetTest do
     RateLimitHelpers.restore_limits_on_exit()
   end
 
-  defp put_limit(limit), do: RateLimitHelpers.put_limit(@bucket, limit)
+  # A window that opened as the test started, not the shipped one minute
+  # (#3629, as #3468 did for `:live_join`). Hammer's windows are clock-aligned
+  # (`div(now, scale)`), so at a one-minute scale a frame counted before a
+  # minute boundary is gone after it, and the frame that should be refused is
+  # allowed.
+  defp put_limit(limit),
+    do: RateLimitHelpers.put_limit(@bucket, limit, BudgetWindow.fresh_window_ms())
 
   # A socket as a channel sees it: the actor the connect resolved, and the
   # transport pid the websocket runs in. `topic` only feeds the debug line.
