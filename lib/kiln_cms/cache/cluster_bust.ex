@@ -54,8 +54,11 @@ defmodule KilnCMS.Cache.ClusterBust do
 
     * `KilnCMS.Cache` settings and published-content entries (`broadcast/1`,
       `broadcast_prefix/1`, `broadcast_clear/0`) are exposed to the race: #3431.
-    * `KilnCMS.Firing.Cache` artifact bodies: #3433.
-    * `KilnCMS.CMS.Changes.BustMediaCache` busts before the commit: #3432.
+    * `KilnCMS.Firing.Cache` artifact bodies are evicted on every node through
+      `broadcast_in/2` and `broadcast_in_elsewhere/2` (#3433), with a plain
+      delete: its read-through fills do not go through `FillGuard.put/6` yet,
+      so a fill that straddles a re-fire can still store the old body on its
+      node.
 
   ## Single-node deployments
 
@@ -104,12 +107,45 @@ defmodule KilnCMS.Cache.ClusterBust do
   value after the delete (#2972). `cache` must therefore be a fill-guarded
   instance, started with `transactions: true`. The message is unchanged, so a
   node on an earlier release still honors it with a plain delete.
+
+  The one exception is `KilnCMS.Firing.Cache` (#3433), whose fills do not store
+  through `FillGuard.put/6` yet: both ends delete its keys with a plain
+  `Cachex.del/2`. A bust mark there would protect nothing, and a fire evicts
+  on every node, so a re-fire wave would fill the uncapped mark store and the
+  lock queues for nothing. Its marks go on together with its fill guarding.
   """
-  @spec broadcast_in(atom(), [String.t()]) :: :ok
+  @spec broadcast_in(atom(), [term()]) :: :ok
   def broadcast_in(cache, keys) when is_atom(cache) and is_list(keys) do
-    FillGuard.bust(cache, keys)
+    delete_in(cache, keys)
 
     Phoenix.PubSub.broadcast(KilnCMS.PubSub, @topic, {:bust_cache_keys, cache, keys})
+
+    :ok
+  end
+
+  @doc """
+  `broadcast_in/2` for every node but this one: this node keeps what it has.
+
+  For a write-through cache whose writer has just stored the new value itself
+  (a fire's `KilnCMS.Firing.Cache.put/5`): busting it here as well would throw
+  that value away and send the next local read to the database. The other
+  nodes evict, and refill from the committed row on their next miss, rather
+  than receive the value: a body crossing the cluster for every fire is
+  traffic most nodes never read, and a bust cannot leave a node holding a
+  value newer or older than the row.
+
+  The message is `broadcast_in/2`'s, so a node on an earlier release honors
+  it. It is sent past this node's own subscriber (`Phoenix.PubSub.broadcast_from/4`),
+  so nothing here deletes, now or later.
+  """
+  @spec broadcast_in_elsewhere(atom(), [term()]) :: :ok
+  def broadcast_in_elsewhere(cache, keys) when is_atom(cache) and is_list(keys) do
+    message = {:bust_cache_keys, cache, keys}
+
+    case Process.whereis(__MODULE__) do
+      nil -> Phoenix.PubSub.broadcast(KilnCMS.PubSub, @topic, message)
+      local -> Phoenix.PubSub.broadcast_from(KilnCMS.PubSub, local, @topic, message)
+    end
 
     :ok
   end
@@ -213,7 +249,7 @@ defmodule KilnCMS.Cache.ClusterBust do
   end
 
   def handle_info({:bust_cache_keys, cache, keys}, state) when is_atom(cache) and is_list(keys) do
-    FillGuard.bust(cache, keys)
+    delete_in(cache, keys)
     {:noreply, state}
   end
 
@@ -246,6 +282,15 @@ defmodule KilnCMS.Cache.ClusterBust do
   # dies on an unfamiliar payload would stop honouring the busts it *does*
   # understand for as long as it takes to restart.
   def handle_info(_other, state), do: {:noreply, state}
+
+  # `broadcast_in/2`'s delete, on either end. A cache whose fills are not
+  # guarded gets a plain delete and no marks (see `broadcast_in/2`); every
+  # other one goes through `FillGuard.bust/2`.
+  defp delete_in(cache, keys) do
+    if cache == KilnCMS.Firing.Cache.cache_name(),
+      do: Enum.each(keys, &Cachex.del(cache, &1)),
+      else: FillGuard.bust(cache, keys)
+  end
 
   defp put_routed(entries) do
     Enum.each(entries, fn {key, value} -> KilnCMS.Cache.put_routed(key, value) end)

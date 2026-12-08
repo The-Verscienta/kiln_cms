@@ -126,6 +126,20 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="media-bust-after-commit"></a>
+
+- **The media cache bust waits for the write to commit (#3432).** `KilnCMS.CMS.Changes.BustMediaCache` cleared the published-content cache in an `after_action` hook, inside the media write's transaction. A delivery request that missed the cache between that bust and the commit read the old data and stored it, so a page could serve the old media for the content cache's TTL (60 minutes) on that node.
+  - The bust now runs after the commit, through `KilnCMS.AfterCommit`. A write that fails or rolls back does not bust.
+  - Bulk deletes, imports and the upload batch already bust once after their loop, outside any transaction; they are unchanged.
+
+<a id="firing-cache-cluster-evict"></a>
+
+- **A re-fire or an unpublish evicts the compiled artifact on every node (#3433).** `KilnCMS.Firing.Cache` keeps each document's compiled bodies for 60 minutes. Eviction and the write-through after a fire were local to the node that did the work, so on a multi-node deployment the other nodes kept serving the old body (on `/api/content/…`, the live pages and sync) for up to an hour.
+  - `evict/3` (unpublish, purge) now goes through `KilnCMS.Cache.ClusterBust`, which deletes here and tells every other node.
+  - After a fire, the other nodes drop their copy and refill from the database on the next read; this node keeps the bodies it just stored. This also runs when a later surface of the fire fails, since the earlier ones are already saved.
+  - The message is the one older releases already handle, so a rolling deploy is safe.
+  - Still to do: a read that refills the firing cache while a fire commits can store the old body on that node. That part stays open on #3433.
+
 <a id="sync-pending-documents"></a>
 
 - **One compiling document no longer stalls `GET /api/sync`.** The sync API answered `503 artifact_compiling` for the **whole page** while any document on it had no fired artifact, and kept the cursor where it was (#1621's all-or-nothing rule, which kept a mirror from skipping a document). In production a firing backlog left one document's fire queued for hours, and every client streaming `/api/sync` retried the same page for as long — no other change on the site reached any of them.
