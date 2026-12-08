@@ -1211,6 +1211,18 @@ jobs:
           MIX_ENV=e2e sh rel/docker/retry_download.sh mix deps.loadpaths
           MIX_ENV=e2e mix compile
 
+      # When the cached _build lacks them (cold cache, version bump), the
+      # tailwind binary comes from GitHub's release CDN and esbuild's from the
+      # npm registry. Fetch them here, under retry_download.sh, rather than inside the
+      # webServer's `mix e2e.setup`, where a 504 fails the run (#3604). They
+      # land in _build/ (not _build/e2e), where assets.setup's
+      # `--if-missing` installs then find them and skip; same order as the
+      # Dockerfile.
+      - name: Install tailwind and esbuild
+        run: |
+          MIX_ENV=e2e sh rel/docker/retry_download.sh mix tailwind.install --if-missing
+          MIX_ENV=e2e sh rel/docker/retry_download.sh mix esbuild.install --if-missing
+
       # Playwright's webServer builds assets, sets up the kiln_cms_e2e DB +
       # demo seeds (mix e2e.setup), then serves (PHX_SERVER=true). With the app
       # already compiled above, startup stays well inside the timeout. See
@@ -1823,9 +1835,14 @@ jobs:
         # stalled mirror must fail the step in minutes, not hang the job.
         timeout-minutes: 10
         run: |
-          APT="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o DPkg::Lock::Timeout=120"
-          apt-get $APT update -qq
-          apt-get $APT install -y --no-install-recommends \
+          # A function rather than an unquoted "$APT" string: the options stay
+          # separate words without relying on word splitting (SC2086).
+          apt_get() {
+            apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 \
+              -o Acquire::https::Timeout=30 -o DPkg::Lock::Timeout=120 "$@"
+          }
+          apt_get update -qq
+          apt_get install -y --no-install-recommends \
             git qpdf unzip build-essential ca-certificates
           qpdf --version | head -1
           qpdf --help=all 2>&1 | grep -q -- '--remove-info' || {
