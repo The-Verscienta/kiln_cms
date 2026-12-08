@@ -170,6 +170,13 @@ carries the reasoning.
   - The drill's throwaway-name check (`drill`, `staging`, `scratch`, `tmp`) ignores case, so `KILN_Drill_Scratch` is accepted, matching `staging.sh`.
   - See [Backups: Restore drill](../backups.md).
 
+<a id="membership-comp-transitions"></a>
+
+- **Membership comps record the status they replaced, and `canceled_at` follows the latest cancellation (#3300, #3301).** A comp is an upsert, and it took its from-status from the struct default rather than the stored row. Comping a member who was already comped wrote an `incomplete → comped` trail row and sent a second `membership.activated`; comping a canceled member reported `previous_status: "incomplete"`. And `canceled_at` was set only while it was empty, so a member who lapsed, rejoined and lapsed again kept reporting the first date, in the console and in the `membership.canceled` payload.
+  - A comp reads the stored membership under a row lock in its own transaction and records the transition from that status. Comping an already comped member only replaces the note: no trail row, no webhook. If the same membership is created by someone else while the comp runs, the comp fails and can be submitted again, rather than record a status it guessed.
+  - Every move into `canceled` stamps `canceled_at` with the time of that move. A repeated cancellation of a row that is already canceled (a duplicate provider event, or removing a comp from a canceled row) keeps the date it has.
+  - **Webhook receivers:** `membership.canceled`'s `canceled_at` is now the most recent cancellation, not the first; `membership.activated` for a comp over a canceled member carries `previous_status: "canceled"`; a comp over a comped member sends nothing. See [Memberships: Webhook events](../memberships.md#webhook-events).
+
 <a id="editor-non-string-values"></a>
 
 - **A map or list in a text field no longer crashes the content editor (#3643).** The editor's own inputs only send strings, but a hand-crafted change event, or a client that sends JSON values, could give a text field a map or list. The editor put that value back into the input's `value=` or a block preview, and the editor's LiveView crashed for that user. #3557 fixed the same case in the four block serializers.

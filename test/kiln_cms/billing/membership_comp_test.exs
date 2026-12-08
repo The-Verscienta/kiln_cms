@@ -197,9 +197,7 @@ defmodule KilnCMS.Billing.MembershipCompTest do
       assert [_event] = events(row.id)
     end
 
-    test ":comped takes the new note" do
-      # The trail count is not asserted: a comp over a comped row records a
-      # transition from the create's default status, which predates #3156.
+    test ":comped takes the new note and records no transition (#3300)" do
       member = user()
       t = tier()
       row = seed(member, t, :comped, %{note: "first"})
@@ -210,6 +208,91 @@ defmodule KilnCMS.Billing.MembershipCompTest do
       stored = reload(row)
       assert stored.status == :comped
       assert stored.note == "second"
+      assert events(row.id) == []
+      refute_enqueued worker: MembershipWebhookWorker
+    end
+  end
+
+  describe "the transition records the status the row had (#3300)" do
+    test "a fresh comp starts from :incomplete and activates" do
+      member = user()
+      t = tier()
+
+      assert {:ok, comped} = comp(member, t, user(:admin))
+
+      assert [%{from_status: :incomplete, to_status: :comped, kind: :comped}] =
+               events(comped.id)
+
+      assert [job] = all_enqueued(worker: MembershipWebhookWorker)
+
+      assert %{
+               "event" => "membership.activated",
+               "membership_id" => id,
+               "from_status" => "incomplete",
+               "to_status" => "comped"
+             } = job.args
+
+      assert id == comped.id
+    end
+
+    test "a comp over :canceled starts from :canceled and activates" do
+      member = user()
+      t = tier()
+      row = seed(member, t, :canceled)
+
+      assert {:ok, _comped} = comp(member, t, user(:admin))
+
+      assert [%{from_status: :canceled, to_status: :comped, kind: :comped}] = events(row.id)
+
+      assert [job] = all_enqueued(worker: MembershipWebhookWorker)
+
+      assert %{
+               "event" => "membership.activated",
+               "membership_id" => id,
+               "from_status" => "canceled",
+               "to_status" => "comped"
+             } = job.args
+
+      assert id == row.id
+    end
+
+    test "a second comp over the first records one transition and one webhook" do
+      member = user()
+      t = tier()
+      admin = user(:admin)
+
+      assert {:ok, comped} = comp(member, t, admin, "first")
+      assert {:ok, _again} = comp(member, t, admin, "second")
+
+      assert [%{from_status: :incomplete, to_status: :comped}] = events(comped.id)
+      assert [_one] = all_enqueued(worker: MembershipWebhookWorker)
+      assert reload(comped).note == "second"
+    end
+  end
+
+  describe "uncomp and canceled_at (#3301)" do
+    test "an uncomp from :comped stamps the cancellation" do
+      member = user()
+      t = tier()
+      admin = user(:admin)
+      {:ok, comped} = comp(member, t, admin)
+      before = DateTime.utc_now()
+
+      uncomped = Billing.uncomp_membership!(comped, actor: admin, tenant: org_id())
+
+      assert uncomped.status == :canceled
+      assert DateTime.compare(reload(comped).canceled_at, before) in [:gt, :eq]
+    end
+
+    test "an uncomp of a row that is already canceled keeps its date" do
+      member = user()
+      t = tier()
+      canceled_at = ~U[2026-01-02 03:04:05.000000Z]
+      row = seed(member, t, :canceled, %{canceled_at: canceled_at})
+
+      Billing.uncomp_membership!(row, actor: user(:admin), tenant: org_id())
+
+      assert reload(row).canceled_at == canceled_at
     end
   end
 

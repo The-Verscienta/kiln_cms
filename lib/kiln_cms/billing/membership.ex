@@ -260,7 +260,8 @@ defmodule KilnCMS.Billing.Membership do
       # erased account.
       change KilnCMS.Billing.Changes.SettleErasedAccount
       change set_attribute(:status, :canceled)
-      change set_attribute(:canceled_at, &DateTime.utc_now/0)
+      # `RecordTransition` stamps `canceled_at` on the way into `:canceled`,
+      # and leaves it alone on a row that is already canceled (#3301).
       change KilnCMS.Billing.Changes.RecordTransition
     end
 

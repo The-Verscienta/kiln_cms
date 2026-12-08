@@ -19,6 +19,22 @@ defmodule KilnCMS.Billing.Changes.RecordTransition do
 
   Doing the recompute here rather than at each call site means every path that
   changes a membership — webhook, comp, reconcile — cannot forget it.
+
+  ## The status it came from
+
+  On an update the from-status is the changeset's row. On `:comp`, a create
+  that upserts, the changeset's row is a fresh struct whose status is the
+  attribute default, whatever the stored row says (#3300). So on a create the
+  stored row is read `FOR UPDATE` in a `before_action`, after the account
+  lock (`KilnCMS.Accounts.AccountLock`'s lock order), and its status is the
+  from-status. The lock holds the row until the upsert writes it, so no other
+  transition can land in between. The account lock is `FOR KEY SHARE`, so it
+  does not serialize two writers: when there was no row and the upsert still
+  hit one, another transaction (a second comp, or a `:start`) inserted it
+  after the read. Its status before this write is unknown, so the action fails
+  and rolls back; nothing retries it, and the admin can submit the comp again,
+  which then reads the committed row. A comp over an already comped row
+  changes no status and records nothing.
   """
   use Ash.Resource.Change
 
@@ -30,10 +46,9 @@ defmodule KilnCMS.Billing.Changes.RecordTransition do
 
   @impl true
   def change(changeset, _opts, context) do
-    from_status = changeset.data.status
-
     changeset
     |> stamp_timestamps()
+    |> capture_stored_row()
     |> Ash.Changeset.after_action(fn changeset_now, membership ->
       # An erased account's transition was settled as a no-op
       # (`SettleErasedAccount`, #2774): it changed nothing, so there is
@@ -42,9 +57,78 @@ defmodule KilnCMS.Billing.Changes.RecordTransition do
       if SettleErasedAccount.erased?(changeset_now) or
            GuardProviderEvent.ignored?(changeset_now),
          do: {:ok, membership},
-         else: record(changeset, membership, from_status, context)
+         else: transition(changeset_now, membership, context)
     end)
   end
+
+  defp transition(changeset, membership, context) do
+    with {:ok, from_status} <- from_status(changeset, membership) do
+      if unchanged?(from_status, membership.status),
+        do: {:ok, membership},
+        else: record(changeset, membership, from_status, context)
+    end
+  end
+
+  # A create (`:comp`'s upsert) reads the row it may land on, under its lock;
+  # see the moduledoc. An update's row is `changeset.data`.
+  defp capture_stored_row(%{action_type: :create} = changeset) do
+    Ash.Changeset.before_action(changeset, fn changeset ->
+      if changeset.valid?,
+        do: Ash.Changeset.put_context(changeset, :stored_row, lock_stored_row(changeset)),
+        else: changeset
+    end)
+  end
+
+  defp capture_stored_row(changeset), do: changeset
+
+  defp lock_stored_row(changeset) do
+    org_id = changeset.tenant || Ash.Changeset.get_attribute(changeset, :org_id)
+    user_id = Ash.Changeset.get_attribute(changeset, :user_id)
+    tier_id = Ash.Changeset.get_attribute(changeset, :tier_id)
+
+    # Every key of the upsert identity, so the read can only find the row the
+    # upsert would land on.
+    stored =
+      Billing.list_memberships!(
+        actor: Billing.system(),
+        authorize_with: :error,
+        tenant: org_id,
+        query: [
+          filter: [org_id: org_id, user_id: user_id, tier_id: tier_id],
+          lock: :for_update
+        ]
+      )
+
+    case stored do
+      [row] -> %{status: row.status}
+      [] -> %{status: nil, insert_id: Ash.Changeset.get_attribute(changeset, :id)}
+    end
+  end
+
+  defp from_status(%{action_type: :create} = changeset, membership) do
+    case changeset.context[:stored_row] do
+      %{status: status} when not is_nil(status) ->
+        {:ok, status}
+
+      # No row before, and the insert made this one: the status it starts
+      # from is the create's default, as a fresh comp has always recorded.
+      %{insert_id: id} when id == membership.id ->
+        {:ok, changeset.data.status}
+
+      _inserted_by_another_transaction ->
+        {:error,
+         Ash.Error.Changes.InvalidChanges.exception(
+           message: "the membership was created while this change was waiting; retry"
+         )}
+    end
+  end
+
+  defp from_status(changeset, _membership), do: {:ok, changeset.data.status}
+
+  # A comp over a comped row only rewrites the note: access did not change,
+  # so there is no transition to record or announce (#3300).
+  defp unchanged?(:comped, :comped), do: true
+  defp unchanged?(_from, _to), do: false
 
   defp record(changeset, membership, from_status, context) do
     with {:ok, delta} <- Entitlements.recompute(membership.user_id),
@@ -61,8 +145,10 @@ defmodule KilnCMS.Billing.Changes.RecordTransition do
   end
 
   # `activated_at` marks the first time a membership ever became entitling (so a
-  # lapse-and-return keeps the original date); `canceled_at` is stamped on the way
-  # into a terminal state.
+  # lapse-and-return keeps the original date); `canceled_at` is stamped on every
+  # way into the terminal state, so it is the latest cancellation, not the first
+  # (#3301). Only an update reaches `:canceled`, so `changeset.data` is the
+  # stored row here.
   defp stamp_timestamps(changeset) do
     to_status = Ash.Changeset.get_attribute(changeset, :status)
     now = DateTime.utc_now()
@@ -75,7 +161,7 @@ defmodule KilnCMS.Billing.Changes.RecordTransition do
     )
     |> maybe_stamp(
       :canceled_at,
-      to_status == :canceled and is_nil(changeset.data.canceled_at),
+      to_status == :canceled and changeset.data.status != :canceled,
       now
     )
   end
