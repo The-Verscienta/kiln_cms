@@ -4107,7 +4107,7 @@ msgstr "Une destination SFTP reste désactivée tant que vous n'avez pas confirm
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "An accordion is a heading editors open and close; a fieldset is always open; tabs show one section at a time, and every tab section of the type joins one tab set at the place of the first. Sections keep the order of their first field."
-msgstr "Un accordéon est un titre que les rédacteurs ouvrent et ferment ; un groupe de champs est toujours ouvert ; les onglets montrent une section à la fois, et toutes les sections en onglet du type forment un seul jeu d’onglets à la place de la première. Les sections suivent l’ordre de leur premier champ."
+msgstr "Un accordéon est un titre que les éditeurs ouvrent et ferment ; un ensemble de champs est toujours ouvert ; les onglets montrent une section à la fois, et toutes les sections affichées en onglet de ce type forment un seul jeu d’onglets, à la place de la première. Les sections suivent l’ordre de leur premier champ."
 
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #, elixir-autogen, elixir-format
@@ -11413,7 +11413,7 @@ msgstr "Champs dont les modifications doivent indiquer leur importance. Rien n�
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "Fieldset: always open, under its heading"
-msgstr "Groupe de champs : toujours ouvert, sous son titre"
+msgstr "Ensemble de champs : toujours ouvert, sous son titre"
 
 #: lib/kiln_cms_web/live/billing_live.ex
 #: lib/kiln_cms_web/live/mail_settings_live.ex
