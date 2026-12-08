@@ -253,6 +253,12 @@ member themselves gets `Ash.Error.Forbidden`.
    granted at once, and a subscribed webhook endpoint gets
    `membership.activated` ([Webhook events](#webhook-events)). You are done.
 
+   Comping a member who is already `comped` only replaces the note: their
+   access does not change, so no webhook is sent and no transition is
+   recorded. A comp that collides with the same membership being created at
+   that moment (a second admin, or the member starting a checkout) fails
+   rather than guess the status it replaced; submit it again.
+
    A membership that is `active`, `past_due` or `incomplete` and holds a
    provider subscription id is refused, and nothing about it changes:
 
@@ -674,7 +680,7 @@ The events follow **access**, not every status change:
 
 | Transition | Event |
 |------------|-------|
-| `incomplete` or `canceled` → `active`, or any → `comped` | `membership.activated` |
+| `incomplete` or `canceled` → `active`, or any status but `comped` → `comped` | `membership.activated` |
 | `active`, `past_due` or `comped` → `canceled` | `membership.canceled` |
 | `active` → `active` (a renewal), `active` ↔ `past_due` (dunning) | none |
 | `incomplete` → `canceled` (an abandoned checkout) | none |
@@ -698,6 +704,15 @@ provider giving up on it is.
   }
 }
 ```
+
+`canceled_at` is when the membership last stopped granting access. A member
+who lapses, rejoins and lapses again reports the second date, and a repeated
+cancellation of a membership that is already canceled (a duplicate provider
+event, or removing the comp from a canceled row) leaves it unchanged. Before
+this release it kept the first cancellation. A rejoined, active membership
+still carries the earlier `canceled_at` until it is canceled again;
+`activated_at` keeps the first activation. `previous_status` is the status the
+row really had: comping a canceled member reports `"canceled"`.
 
 **The event cannot be lost to a crash.** It is enqueued inside the same
 transaction that grants or revokes the access, and delivered after that
