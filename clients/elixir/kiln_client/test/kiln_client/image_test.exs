@@ -202,6 +202,31 @@ defmodule KilnClient.ImageTest do
       assert_raise ArgumentError, fn -> Image.srcset(@photo, widths: [640, 0]) end
     end
 
+    for width <- [800, nil, 0, -5, 800.5] do
+      test "srcset/2 refuses width: #{inspect(width)}, signed or not" do
+        for key <- [nil, "k"] do
+          assert_raise ArgumentError, ~r/:widths/, fn ->
+            Image.srcset(@photo, widths: [640], width: unquote(width), sign_key: key)
+          end
+        end
+      end
+    end
+
+    test "srcset/2 refuses :width even for media without dimensions" do
+      unsized = Map.put(@photo, "width", nil)
+      assert Image.srcset(unsized, widths: [640]) == nil
+
+      assert_raise ArgumentError, ~r/:widths/, fn ->
+        Image.srcset(unsized, widths: [640], width: 800)
+      end
+    end
+
+    test "image_srcset/2 refuses :width" do
+      assert_raise ArgumentError, ~r/:widths/, fn ->
+        KilnClient.image_srcset(@photo, width: 800)
+      end
+    end
+
     test "media without an id raises" do
       assert_raise ArgumentError, fn -> Image.path(%{"url" => "/x.jpg"}, width: 640) end
     end

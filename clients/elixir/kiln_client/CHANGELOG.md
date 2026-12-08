@@ -9,6 +9,14 @@ tagged `kiln_client-vX.Y.Z` in the
 
 ### Changed (breaking)
 
+- **`srcset/2` refuses a `:width` option (kiln_cms#3658).** A srcset sets
+  each candidate's width, so a `:width` was silently replaced.
+  `KilnClient.Image.srcset/2` and `KilnClient.image_srcset/2` now raise
+  `ArgumentError` when the options have a `:width` key, whatever its value
+  (`nil` counts) and even for an item without dimensions, where they used to
+  return `nil`. This matches the JS client (kiln_cms#3606). To migrate: pass
+  `:widths`, e.g. `srcset(item, widths: [800])`, or drop the option.
+
 - **Req's own retries are off (kiln_cms#2730).** Req retries a `GET` or
   `HEAD` by default (`retry: :safe_transient`), so every read was retried
   underneath the client's own loops: one cold-cache 503 on `artifact/3` cost

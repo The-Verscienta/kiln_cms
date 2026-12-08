@@ -281,7 +281,8 @@ KilnClient.Image.srcset(media, aspect_ratio: "16:9", format: :auto)
 Options: `:width`, `:height`, `:aspect_ratio` (`"16:9"` or `{16, 9}`),
 `:dpr` (1–3), `:fit` (`:cover`/`:contain`), `:crop` (`:focal`, `:center`,
 `:top`, `:bottom`, `:left`, `:right`), `:format` (`:auto`, `:jpg`, `:png`,
-`:webp`, `:avif`), `:quality` (1–100). `srcset/2` also takes `:widths`.
+`:webp`, `:avif`), `:quality` (1–100). `srcset/2` also takes `:widths`
+and refuses `:width` (it raises `ArgumentError`).
 `path/2` gives the root-relative path; `KilnClient.image_url/2` and
 `KilnClient.image_srcset/2` are shorthands.
 
