@@ -116,6 +116,9 @@ else.
 
 ### Fixed
 
+- **`GET /api/search` no longer answers `partial: true` because of a section that found nothing, when the query budget ran out before that section was reranked.**
+  A section with no hits has nothing to rerank, so it is no longer listed under `incomplete`; a section with hits that misses its rerank still is. No change to the response shape.
+  ([long form](docs/changelog/unreleased.md#search-empty-section-not-partial))
 - **Public forms: a field named `slug` now receives the visitor's answer, and a submission whose `locale` is too long or not a valid value is accepted with no language recorded instead of returning a 500.** Both `POST /forms/:slug` and `POST /api/forms/:slug` now read a submission from the request body only; values in the query string of a submission POST are no longer read.
   ([#3615](https://github.com/The-Verscienta/kiln_cms/pull/3615) · [long form](docs/changelog/unreleased.md#form-submission-body-params))
 - **A site storage profile for an S3-compatible provider whose region AWS doesn't have (Backblaze B2 `us-west-004`, Wasabi `us-central-1`) now works.** Uploads to it were refused as unreadable settings, and saving such a region with no endpoint failed with an error instead of asking for the endpoint.
