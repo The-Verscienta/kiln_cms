@@ -14,6 +14,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockParams do
 
   use Gettext, backend: KilnCMSWeb.Gettext
 
+  alias KilnCMSWeb.ContentEditor.StringParams
+
   # Block types edited by `item_rows_editor/1` — a repeating label + body row —
   # and the `{:array, :map}` param names those rows bind into. Both lists are
   # load-bearing beyond the component: `normalize_item_rows/1` needs the field
@@ -654,6 +656,12 @@ defmodule KilnCMSWeb.ContentEditor.BlockParams do
   # `KilnCMSWeb.InlineEditing.put_block_field/4` and the backfill — so an edit
   # is never degraded. Before 1.0 this editor stored every nested rich-text
   # child in `legacy_html` (#1543).
+  # `html` is the editor's input, not a block field, so the type lookup in
+  # `put_child_field/3` below cannot see it: anything but text is no prose.
+  defp put_child_field(%{"_type" => "rich_text"} = child, "html", value)
+       when not is_binary(value),
+       do: put_child_field(child, "html", "")
+
   defp put_child_field(%{"_type" => "rich_text"} = child, "html", value) do
     case KilnCMS.Blocks.PortableText.from_html_faithful(value) do
       {:ok, body} -> child |> Map.put("body", body) |> Map.delete("legacy_html")
@@ -668,10 +676,11 @@ defmodule KilnCMSWeb.ContentEditor.BlockParams do
   # no field to point at, leaving the document unsaveable until the block is
   # deleted; `id` collides two children's DOM ids and their drag addressing.
   # Neither is reachable from the rendered markup, which is exactly why nothing
-  # would have noticed.
+  # would have noticed. The value is client-sent too: a map or list in one of
+  # the child's string fields reads as nil (#3643), or the preview crashes.
   defp put_child_field(child, field, value) do
     if field in Enum.map(nested_fields_for(child["_type"]), &elem(&1, 0)) do
-      Map.put(child, field, value)
+      child |> Map.put(field, value) |> StringParams.normalize_block()
     else
       child
     end

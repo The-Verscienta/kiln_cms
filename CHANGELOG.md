@@ -131,6 +131,9 @@ else.
 
 ### Fixed
 
+- **The content editor no longer crashes when a change puts a map or list into a text field.**
+  That covers the page title, a block's or a nested column block's text, and a text custom field; the value now counts as empty.
+  ([#3688](https://github.com/The-Verscienta/kiln_cms/pull/3688) · [long form](docs/changelog/unreleased.md#editor-non-string-values))
 - **Media uploads answer a timeout or a transient storage error with an error a client can act on.**
   `POST /api/media/import-url` stops a download after 60 seconds (`422 fetch_failed`), and completing a direct upload answers `503 storage_unavailable` (retry the same token) instead of `not_uploaded` when the object store can't be reached.
   ([#3696](https://github.com/The-Verscienta/kiln_cms/pull/3696) · [long form](docs/changelog/unreleased.md#media-upload-timeouts))
