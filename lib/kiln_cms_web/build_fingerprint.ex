@@ -15,7 +15,9 @@ defmodule KilnCMSWeb.BuildFingerprint do
       depend on, transitively;
     * the code of every `:kiln_cms` module, and of every loaded application
       that depends on `:kiln_cms` or `:kiln_plugin` (an overlay or a plugin),
-      by each module's MD5, which ignores compile time and paths;
+      by each module's MD5, which ignores compile time and paths. A loaded
+      module is asked for the MD5 of the code the VM runs, so rewriting
+      `_build` beside a running node cannot move it (#3634);
     * the asset digest manifest (`priv/static/cache_manifest.json`), when
       `mix phx.digest` wrote one.
 
@@ -25,9 +27,10 @@ defmodule KilnCMSWeb.BuildFingerprint do
 
   Computed once per VM and kept in `:persistent_term`. `KilnCMS.Application`
   starts `warm/0` in a temporary task after the endpoint, so boot does not
-  wait for it (reading ~2,000 beam files takes a few hundred milliseconds) and
-  the first page usually finds it ready. A request that arrives before the
-  task is done computes it under a node-local lock instead, so concurrent
+  wait for it (hashing ~2,400 modules' MD5s, and in dev and test reading the
+  beam files of those not loaded yet) and the first page usually finds it
+  ready. A request that arrives before the task is done computes it under a
+  node-local lock instead, so concurrent
   first requests compute it once and write it once (`:persistent_term.put/2`
   of a new value is cheap; replacing one triggers a global GC scan).
   """
@@ -156,14 +159,29 @@ defmodule KilnCMSWeb.BuildFingerprint do
     end
   end
 
-  # From the beam file when there is one, so dev and test don't load every
-  # module to ask. A module with no file on disk is asked directly.
+  # A loaded module answers with the MD5 of the code the VM runs: in a release
+  # (embedded mode, every module loaded at boot) that is every module, and a
+  # compile rewriting `_build` beside a dev or test VM cannot move it (#3634).
+  # `module_info(:md5)` and `:beam_lib.md5/1` hash the same chunks, so the
+  # value is the one the beam file gives.
+  #
+  # A module not loaded yet (dev and test load lazily) is read from its beam
+  # file, which is what the VM will load when it is first called. It is not
+  # loaded just to be asked: that would load every covered module into a dev
+  # VM on its first page, running any `@on_load`, and a load reads the same
+  # file anyway. A module with neither is left out.
   defp module_md5(module) do
-    with path when is_list(path) <- :code.which(module),
-         {:ok, {^module, md5}} <- :beam_lib.md5(path) do
-      md5
-    else
-      _ -> if Code.ensure_loaded?(module), do: module.module_info(:md5)
+    case :code.is_loaded(module) do
+      {:file, _} ->
+        module.module_info(:md5)
+
+      false ->
+        with path when is_list(path) <- :code.which(module),
+             {:ok, {^module, md5}} <- :beam_lib.md5(path) do
+          md5
+        else
+          _ -> nil
+        end
     end
   end
 
