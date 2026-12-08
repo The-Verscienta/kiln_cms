@@ -126,6 +126,13 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="events-sweep-keyset"></a>
+
+- **The occurrence sweep moves past events it can't update (#3352).** Every hour, `KilnCMS.Events.Sweep` advances `next_occurrence_at` for events whose stored occurrence has passed, oldest first, 200 at a time. Each pass re-read the same front batch, so an event whose write failed stayed at the front. A pass that updated nothing ended the run. With 200 or more such events at the front, every run stopped there, and the events behind them kept a past date in listings and feeds.
+  - Each pass now reads the batch after the last event it saw, ordered by `(next_occurrence_at, id)`, whether or not it could update that event. A short batch ends the type.
+  - One run still reads at most 50 batches per type, and logs when it hits that cap. The next run starts from the oldest again.
+  - An event that can't be updated is still logged (`occurrence sweep: <id> not advanced: …`) and retried each run. The pass-level warning `… could not be advanced; leaving them for the next run` is no longer logged.
+
 <a id="heartbeat-id-read-tracking"></a>
 
 - **The backup heartbeat keeps track of its backup-directory id read across an error (#3609).** Each tick, `KilnCMS.Backups.Heartbeat` reads the id of the backup directory in a separate process. It allows only one read at a time, so a read held up on a hung mount is checked again on the next tick, never joined by a second one. An error raised while the heartbeat waited on that read sent it back to its state from before the read started. The read kept running untracked, the next tick started a second one beside it, and the first read's late answer was dropped.
