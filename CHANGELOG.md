@@ -221,7 +221,7 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 - **A comped membership's `activated_at` is now the time it was comped, in the console and in `membership.activated`.**
   It was set only by a payment, so a member who was only ever comped sent `activated_at: null`. A comp over a member who was ever active or comped keeps the first date. No migration; existing comped rows stay null.
-  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#comp-stamps-activated-at))
+  ([#3739](https://github.com/The-Verscienta/kiln_cms/pull/3739) · [long form](docs/changelog/unreleased.md#comp-stamps-activated-at))
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
   ([#3706](https://github.com/The-Verscienta/kiln_cms/pull/3706) · [long form](docs/changelog/unreleased.md#bulk-add-release-full))
