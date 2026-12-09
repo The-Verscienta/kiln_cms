@@ -123,9 +123,6 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **After a form entry is stored, a database failure or a very slow read can still show the visitor an error page or a timeout.** Affects embedded forms and forms with a redirect; the entry is kept, so a visitor who sends the form again creates a duplicate. Check Entries for duplicates after a database incident.
   ([#3550](https://github.com/The-Verscienta/kiln_cms/issues/3550))
 
-- **On a multi-node deployment, a document's API artifact, sync, feeds and newsletters can show its previous body for up to an hour after an edit.** Only nodes that served the document before the edit are affected; unpublished documents are never served. Run `mix kiln.refire_all` or restart the nodes if it matters sooner.
-  ([#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433))
-
 - **Saving an account's site audiences overwrites changes another admin, billing or an approval made since the page loaded.** Affects platform admins on the Accounts page. Reload the page right before changing audiences.
   ([#3394](https://github.com/The-Verscienta/kiln_cms/issues/3394))
 
@@ -270,6 +267,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **On a multi-node deployment, unpublishing, trashing or gating a live page now clears its cached HTML, sitemaps, `llms.txt` and feeds on every node, not only the one that took the write.**
   The other nodes served the old anonymous page, a page just made member-only included, for up to an hour. Rolling deploys need no steps.
   ([#3709](https://github.com/The-Verscienta/kiln_cms/pull/3709) · [long form](docs/changelog/unreleased.md#content-cache-cluster-bust))
+- **On a multi-node deployment, a read that refills a document's compiled artifact while it is re-fired no longer caches the old body.**
+  The read could store the body it read before the re-fire, on its own node, for up to an hour. Resolves the [#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433) known issue from 1.14.0. No migration.
+  ([#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433) · [long form](docs/changelog/unreleased.md#firing-cache-fill-guard))
 - **Account and invitation mail checks the suppression lists again when it is sent, so an address that hard-bounces while its mail waits or retries is not mailed.**
   A skipped job completes without being listed as a delivery failure. No kind of mail is exempt, as at enqueue.
   ([#3667](https://github.com/The-Verscienta/kiln_cms/pull/3667) · [long form](docs/changelog/unreleased.md#delivery-worker-send-time-suppression))
@@ -541,7 +541,7 @@ What's new, with examples and migration steps: [docs/whats-new/v1.14.md](docs/wh
   Fixed in [Unreleased]. ([#3521](https://github.com/The-Verscienta/kiln_cms/issues/3521))
 
 - **On a multi-node deployment, a document's API artifact, sync, feeds and newsletters can show its previous body for up to an hour after an edit.** Only nodes that served the document before the edit are affected; unpublished documents are never served. Run `mix kiln.refire_all` or restart the nodes if it matters sooner.
-  ([#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433))
+  Fixed in [Unreleased]. ([#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433))
 
 - **WordPress, Ghost and envelope imports drop an image that shares its paragraph with text or another image, alt text included.** Affects HTML imports; images alone in their paragraph import as image blocks. Check imported pages for missing inline images and add them as image blocks.
   ([#3407](https://github.com/The-Verscienta/kiln_cms/issues/3407))

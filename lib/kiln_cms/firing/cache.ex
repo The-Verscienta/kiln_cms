@@ -27,7 +27,7 @@ defmodule KilnCMS.Firing.Cache do
   (#2463): a fire's map may carry atom keys or `DateTime`s, and a map of more
   than 32 keys encodes in an order that depends on what its keys are.
 
-  ## Every node (#3433)
+  ## Every node, and fills that straddle a fire (#3433)
 
   The cache is per node. An eviction (`evict/3`, on unpublish) reaches every
   node through `KilnCMS.Cache.ClusterBust.broadcast_in/2`, and a fire's
@@ -35,17 +35,19 @@ defmodule KilnCMS.Firing.Cache do
   goes on serving the body the fire replaced until the TTL. Best effort, as
   `ClusterBust` says: a node that misses the message waits out the TTL.
 
-  The read-through fills (`KilnCMS.Firing.Engine.read/4`, `Firing.Delivery`,
-  `Firing.Sync`) still store with a plain put, not through
-  `KilnCMS.Cache.FillGuard`, so a fill that read before a re-fire's commit can
-  still store the old body after that re-fire's eviction, on its own node.
-  Until they do, an eviction is a plain delete on every node, with no
-  `FillGuard` bust marks (which would protect nothing), and the cache runs
-  without `transactions: true`. Both go on together with fill guarding.
+  A read-through fill (`KilnCMS.Firing.Engine.read/4`, `Firing.Delivery`,
+  `Firing.Sync`) takes `begin/0` before it reads the artifact table and
+  stores through `fill/6`, which goes through `KilnCMS.Cache.FillGuard`: a
+  fill that read before a re-fire's commit is served once and never stored
+  over the re-fire's body. Both of the re-fire's writes mark the keys for
+  that: `put/5` on the firing node (`FillGuard.put_marked/4`) and the
+  eviction on every other (`FillGuard.bust/2`). The cache runs with
+  `transactions: true`, which `FillGuard` needs.
   """
   import Cachex.Spec, only: [hook: 1]
 
   alias KilnCMS.Cache.ClusterBust
+  alias KilnCMS.Cache.FillGuard
 
   @cache :kiln_cms_firing_cache
   @surfaces KilnCMS.Firing.Surfaces.all()
@@ -66,9 +68,12 @@ defmodule KilnCMS.Firing.Cache do
   a bare `{Cachex, ...}` child so fired artifacts can't grow memory without bound.
   """
   def child_spec(_arg) do
+    # `transactions: true`: `KilnCMS.Cache.FillGuard` orders fills and busts
+    # by transaction, in this instance's own lock queue.
     Supervisor.child_spec(
       {Cachex,
        name: @cache,
+       transactions: true,
        hooks: [hook(module: Cachex.Limit.Evented, args: {@max_entries, [reclaim: 0.1]})]},
       id: __MODULE__
     )
@@ -96,23 +101,53 @@ defmodule KilnCMS.Firing.Cache do
     end
   end
 
+  @doc """
+  Store the body a fire has just written. A writer's own value, not a fill:
+  it also marks the keys (`FillGuard.put_marked/4`), so a read-through fill
+  on this node that read the old row before the fire's commit cannot store
+  that row over it afterwards. The fire's caller evicts every other node.
+  """
   @spec put(Ash.UUID.t(), atom(), Ash.UUID.t(), atom(), map()) :: :ok
   def put(org_id, document_type, document_id, surface, body) do
-    {body, json} = normalize(body)
-
-    # One insert for both, so no reader finds a body beside another body's
-    # JSON. Cachex honors `:expire`, not `:ttl` — the latter is silently
-    # ignored, so entries would otherwise never expire (see KilnCMS.Cache).
-    Cachex.put_many(
+    # Cachex honors `:expire`, not `:ttl` — the latter is silently ignored,
+    # so entries would otherwise never expire (see KilnCMS.Cache).
+    FillGuard.put_marked(
       @cache,
-      [
-        {key(org_id, document_type, document_id, surface), body},
-        {json_key(org_id, document_type, document_id, surface), json}
-      ],
+      entries(org_id, document_type, document_id, surface, body),
       expire: @ttl
     )
+  end
 
-    :ok
+  @doc "The token a read-through fill takes before it reads. Pass it to `fill/6`."
+  @spec begin() :: integer()
+  defdelegate begin, to: FillGuard
+
+  @doc """
+  Store a body a reader has just read from the artifact table, unless an
+  eviction or a fire of this document ran at or after `began` (its
+  `begin/0`, taken before the read): then the body is not stored, and the
+  caller serves it once. Returns what `FillGuard.put_many/5` does.
+  """
+  @spec fill(Ash.UUID.t(), atom(), Ash.UUID.t(), atom(), map(), integer()) ::
+          :stored | :discarded | :not_stored
+  def fill(org_id, document_type, document_id, surface, body, began) do
+    FillGuard.put_many(
+      @cache,
+      entries(org_id, document_type, document_id, surface, body),
+      [expire: @ttl],
+      began
+    )
+  end
+
+  # Both entries in one insert, so no reader finds a body beside another
+  # body's JSON.
+  defp entries(org_id, document_type, document_id, surface, body) do
+    {body, json} = normalize(body)
+
+    [
+      {key(org_id, document_type, document_id, surface), body},
+      {json_key(org_id, document_type, document_id, surface), json}
+    ]
   end
 
   @doc """
@@ -123,12 +158,7 @@ defmodule KilnCMS.Firing.Cache do
   Returns the number of entries dropped, or `0` when the cache is disabled.
   """
   @spec clear() :: non_neg_integer()
-  def clear do
-    case Cachex.clear(@cache) do
-      {:ok, count} when is_integer(count) -> count
-      _ -> 0
-    end
-  end
+  def clear, do: FillGuard.clear(@cache)
 
   @doc """
   Evict every surface for a document (on unpublish), on this node now and on

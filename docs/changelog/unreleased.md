@@ -275,7 +275,16 @@ carries the reasoning.
   - `evict/3` (unpublish, purge) now goes through `KilnCMS.Cache.ClusterBust`, which deletes here and tells every other node.
   - After a fire, the other nodes drop their copy and refill from the database on the next read; this node keeps the bodies it just stored. This also runs when a later surface of the fire fails, since the earlier ones are already saved.
   - The message is the one older releases already handle, so a rolling deploy is safe.
-  - Still to do: a read that refills the firing cache while a fire commits can store the old body on that node. That part stays open on #3433.
+  - The read-through refills are guarded since: see the next entry.
+
+<a id="firing-cache-fill-guard"></a>
+
+- **A read that refills a compiled artifact while it is re-fired no longer caches the old body (#3433).** `KilnCMS.Firing.Cache` is refilled from the artifact table on a miss (`Firing.Engine.read/4`, `Firing.Delivery`, `Firing.Sync`). A refill that read the table just before a re-fire committed could store what it read after the fire stored, or after the eviction reached its node, so that node served the old body until the 60-minute TTL.
+  - A refill now goes through `KilnCMS.Cache.FillGuard`, as the content cache's fills do (#2972, #3431): it notes the time before it reads, and is not stored when an eviction or a fire of the document ran since. The request is still answered with what it read, once.
+  - The fire's own write-through and every eviction (here and on the other nodes) leave a FillGuard mark for each of the document's six artifact keys, kept ten minutes. `kiln_cms.cache.fill_discarded.count` with `cache="kiln_cms_firing_cache"` counts the refills that were dropped.
+  - `FillGuard.put_many/5` stores a body and its JSON together or not at all; `FillGuard.put_marked/4` is the writer's put that marks.
+  - A fire that runs inside an outer transaction now also evicts its own node after that commit: its write-through ran before the commit, so a read in between could still have cached the old row.
+  - The firing cache now starts with `transactions: true`. The cluster message is unchanged, so a rolling deploy needs no steps. No migration.
 
 <a id="delivery-worker-send-time-suppression"></a>
 
