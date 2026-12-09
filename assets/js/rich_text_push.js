@@ -1,0 +1,41 @@
+// What a rich-text block's editor does with one document change (#3462).
+// Kept apart from rich_text.js (TipTap, ProseMirror) so `npm test` can run it
+// in node.
+//
+// Under collaboration the Yjs binding applies other peers' text as ordinary
+// ProseMirror transactions, and TipTap's `onUpdate` fires for those as well
+// as for the person's own typing. Pushing every one of them meant each tab in
+// a room sent the server a body per remote keystroke: N peers, N events and N
+// validations for one letter, and a tab nobody touched never idled out.
+//
+// Only one tab needs the other peers' words in its form: the elected
+// persister's (`data-collab-persister`, `KilnCMSWeb.ContentEditor.Session`),
+// whose autosave writes everyone's text. It relays them as
+// `rich_text_mirror`, which the server handles like `rich_text_body` but does
+// not count as the person's activity. Every other tab leaves remote changes
+// alone; the person's own edits go out as `rich_text_body` as before, and
+// carry the whole document, remote text included.
+//
+//   * `"local"`: the person's own change — push `rich_text_body`.
+//   * `"mirror"`: another peer's change, this tab persists — push
+//     `rich_text_mirror`.
+//   * `"skip"`: another peer's change, another tab persists — push nothing,
+//     but remember the form is behind, in case this tab is elected later.
+export function updateKind({remote, persister}) {
+  if (!remote) return "local"
+  return persister ? "mirror" : "skip"
+}
+
+// Whether the host says this tab persists the room. A host without the
+// attribute (collaboration off, or an older server) is treated as the
+// persister, which is how every tab behaved before #3462.
+export function isPersister(dataset) {
+  return dataset.collabPersister !== "false"
+}
+
+// The event a push goes out under. A push carries the whole document, so it
+// is the person's own (`rich_text_body`) whenever anything local is in it, or
+// whenever the block is not in a room at all.
+export function pushEventName({collab, pendingLocal}) {
+  return !collab || pendingLocal ? "rich_text_body" : "rich_text_mirror"
+}

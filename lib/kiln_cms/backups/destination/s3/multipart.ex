@@ -161,7 +161,9 @@ defmodule KilnCMS.Backups.Destination.S3.Multipart do
   ## One request
 
   # `file.path` is the backup step's own verified file, not admin input.
-  # sobelow_skip ["Traversal.FileModule"]
+  # MD5 is the Content-MD5 header S3 checks the upload against: an integrity checksum the protocol
+  # fixes, not a security hash.
+  # sobelow_skip ["Traversal.FileModule", "Crypto.WeakHash"]
   defp single(client, key, file) do
     with {:ok, body} <- File.read(file.path),
          :ok <- same_content(body, file) do
@@ -288,6 +290,9 @@ defmodule KilnCMS.Backups.Destination.S3.Multipart do
     end
   end
 
+  # MD5 is the Content-MD5 header S3 checks each part against: an integrity checksum the protocol
+  # fixes, not a security hash.
+  # sobelow_skip ["Crypto.WeakHash"]
   defp send_part(ctx, state, number, data) do
     md5 = :crypto.hash(:md5, data)
     started = System.monotonic_time(:millisecond)
@@ -598,5 +603,7 @@ defmodule KilnCMS.Backups.Destination.S3.Multipart do
   defp sha_init, do: :crypto.hash_init(:sha256)
   defp sha_hex(sha), do: sha |> :crypto.hash_final() |> Base.encode16(case: :lower)
   defp sha256_hex(data), do: :sha256 |> :crypto.hash(data) |> Base.encode16(case: :lower)
+  # MD5 because an S3 part's ETag is its MD5; compared for integrity, never trusted for security.
+  # sobelow_skip ["Crypto.WeakHash"]
   defp md5_hex(data), do: :md5 |> :crypto.hash(data) |> Base.encode16(case: :lower)
 end

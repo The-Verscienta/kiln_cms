@@ -1439,6 +1439,8 @@ defmodule KilnCMSWeb.ContentController do
   # inside a literal <script> element, so the layout injects this with `{...}`.
   # `escape: :html_safe` escapes `<`/`>`/`&`, so the JSON can't break out of the
   # tag.
+  # Jason's escape: :html_safe escapes < > & so the JSON cannot leave the <script>.
+  # sobelow_skip ["XSS.Raw"]
   defp json_ld_script(data) do
     json = Jason.encode!(data, escape: :html_safe)
     Phoenix.HTML.raw(~s(<script type="application/ld+json">#{json}</script>))

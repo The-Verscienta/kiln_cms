@@ -50,6 +50,7 @@ On a released image, the knobs are environment variables (see
 ```bash
 KILN_PROVENANCE_KEY_FILE=/run/secrets/kiln-provenance.pem   # optional: a key of your own
 KILN_PROVENANCE_RETIRED_KEY_FILES=/etc/kiln/keys/2025.pub.pem
+KILN_PROVENANCE_REVOKED_KEY_IDS=sha256:…                    # keys you no longer trust
 KILN_PROVENANCE_ENABLED=false                               # only to switch it all off
 ```
 
@@ -118,13 +119,18 @@ GET /api/provenance/public-key
     "keys": [                                         ← everything that still verifies
       { "key_id": "sha256:…", "status": "active",  "public_key_pem": "…", … },
       { "key_id": "sha256:…", "status": "retired", "public_key_pem": "…", … }
-    ]
+    ],
+    "revoked": ["sha256:…"]                           ← ids this instance no longer trusts
   }
 ```
 
 Match a manifest's `signature.key_id` against `keys[]` — that is what keeps
 manifests published before a key rotation verifiable (see
-[Key rotation](#key-rotation)).
+[Key rotation](#key-rotation)). `revoked` lists the ids of keys the operator
+has revoked, ids only, sorted, and `[]` when there are none. A revoked key is
+never in `keys[]`; a consumer that cached one should stop trusting what it
+signed (see [Revoke a key you no longer trust](#revoke-a-key-you-no-longer-trust)).
+Served with `Cache-Control: public, max-age=300`.
 
 **Is this what was signed?** — the question a reader actually has, answered
 for every published document whether it was signed or not:
@@ -135,6 +141,7 @@ GET /api/provenance/verify/post/my-post?surface=json
     "status": "verified",            ← or "tampered", "unsigned", "unverifiable"
     "type": "post", "slug": "my-post", "locale": "en", "surface": "json",
     "version": "…", "fired_at": "…", "key_id": "sha256:…",
+    "reason": null,                  ← "unknown_key" or "revoked_key" when unverifiable
     "unaltered": true, "authentic": true,
     "claim": { … }
   }
@@ -148,7 +155,19 @@ fired**:
 | `verified` | The body hashes to the manifest's hash, and the signature verifies against the key it names |
 | `tampered` | Either check fails against a key this instance holds: the body was changed after it was signed, or the manifest was |
 | `unsigned` | No manifest was stored: fired before 1.7, or while no key resolved. Fire it again to sign it |
-| `unverifiable` | Signed with a key this instance no longer holds. Register the key's public half as retired ([Key rotation](#key-rotation)); this is never reported as tampering |
+| `unverifiable` | Signed with a key this instance no longer holds, or with one it has revoked; `reason` says which. This is never reported as tampering |
+
+`reason` says why an `unverifiable` artifact could not be checked, and is
+`null` for every other status:
+
+| `reason` | Meaning | What to do |
+|---|---|---|
+| `unknown_key` | The manifest names a key this instance does not hold | Register the key's public half as retired ([Key rotation](#key-rotation)) |
+| `revoked_key` | The manifest names a key the operator revoked | Re-fire the document to sign it with the current key ([Revoke a key you no longer trust](#revoke-a-key-you-no-longer-trust)) |
+| `null` | Any other status, or a key that could not be resolved for another reason | — |
+
+`reason` is an additive field: `status` keeps its four values, so a client
+that reads only `status` is unaffected.
 
 Anonymous, `Cache-Control: public, max-age=60`, and covered by the 1.0 API
 contract ([overlay-contract.md](overlay-contract.md)).
@@ -161,6 +180,24 @@ GET /api/provenance/post/my-post/verify
 → { "verified": true, "unaltered": true, "authentic": true, "claim": { … } }
 ```
 
+**When no signing key resolves**, the endpoints that need one (the public
+key, a manifest that has to be signed on the spot, and the server-side verify)
+answer `503` with the standard error envelope and a fixed sentence:
+
+```json
+{
+  "errors": [
+    { "status": "503", "code": "provenance_unavailable", "detail": "Signing key unavailable." }
+  ]
+}
+```
+
+The `detail` is the same whatever the cause. The cause (an unreadable key
+file, an unset variable, a revoked key) goes to the server log, once per
+cause on each node: `Provenance endpoint answered 503, signing key
+unavailable: …`. The `…/verify/:type/:slug` status endpoint never answers
+`503`; it reports `unsigned` or `unverifiable` instead.
+
 ## Verifying independently
 
 A consumer (browser, edge cache, air-gapped mirror — see #341/#353) with a copy
@@ -171,7 +208,9 @@ of the artifact bytes verifies without trusting our server:
    check it equals `artifact.hash.value` → **unaltered**.
 2. Rebuild the manifest without its `signature`, canonical-encode it, and verify
    `signature.value` (RSASSA-PKCS1-v1_5 / SHA-256) against the public key whose
-   `key_id` the manifest names → **authentic**.
+   `key_id` the manifest names → **authentic**. A `key_id` listed in the public
+   key's `revoked` array is not to be trusted, whatever a copy of the key you
+   kept says.
 
 Both passing proves the content is exactly what we signed, at the stated version,
 with the stated AI disclosure.
@@ -187,7 +226,9 @@ audit trail is for.
 it signs from then on; the key `/setup` generated stays in the database and
 `KeyRegistry` lists it as retired, so everything it signed keeps verifying.
 The generated key itself has no rotate action: replacing it in place would
-blind what it signed.
+blind what it signed. If you no longer trust the generated key, mount a key
+of your own and revoke the generated one as well
+([Revoke a key you no longer trust](#revoke-a-key-you-no-longer-trust)).
 
 Rotating a key you mounted is the case below. Register the outgoing key's
 **public half** — from the environment:
@@ -232,6 +273,196 @@ says nothing about the content, and conflating the two would slander your own
 archive. `KilnCMS.Provenance.KeyRegistry` owns this resolution, and the
 tamper-evident history anchors (#356) verify through the same registry.
 
+## Revoke a key you no longer trust
+
+Rotation keeps the old key trusted, which is right when you retire a key and
+wrong when you no longer trust it: anything signed with it would still
+verify. Revoking a key by its id stops that. A revoked key:
+
+- **verifies nothing.** A manifest it signed reads `unverifiable` with
+  `"reason": "revoked_key"`, never `verified`.
+- **is never published.** It is left out of `keys[]` on
+  `/api/provenance/public-key`, and its id is listed in `revoked` instead.
+- **never signs.** If it is the active key, nothing is signed until a new key
+  is mounted.
+
+That holds however the key is registered: a retired key file, the key
+`/setup` generated (which is otherwise trusted as retired once a mounted key
+replaces it), or the mounted key itself. You need to be able to change the
+deployment's environment and restart it. Nothing in the console revokes a key.
+
+1. **Find the key's id.** An id is `sha256:` and 64 hex digits. Look it up
+   in one of these places:
+   - `keys[].key_id` on `GET /api/provenance/public-key`, or
+     `signature.key_id` in a manifest the key signed.
+   - For the key `/setup` generated, run `SELECT key_id FROM provenance_settings;`.
+   - From the key's public half:
+     `openssl pkey -pubin -in old.pub.pem -outform DER | openssl dgst -sha256`
+     prints the 64 hex digits. The `sha256:` prefix is optional in the variable.
+2. **If it is the active key, prepare a replacement first.** Create a key
+   (`openssl genrsa -traditional -out kiln-provenance.pem 2048`, a PKCS#1 PEM)
+   and mount it with `KILN_PROVENANCE_KEY_FILE`, in the same deploy as the
+   revocation. Revoking the active key without a replacement leaves the
+   instance with nothing to sign with: new fires are served `unsigned`, history
+   anchors and version rows are stored unsigned, and the public key answers
+   `503`.
+3. **List the id in `KILN_PROVENANCE_REVOKED_KEY_IDS`.** Separate several ids
+   with commas or whitespace. Case and surrounding space don't matter, and a
+   repeated id counts once:
+
+   ```bash
+   KILN_PROVENANCE_KEY_FILE=/run/secrets/kiln-provenance-2026.pem   # the replacement
+   KILN_PROVENANCE_REVOKED_KEY_IDS=sha256:4f1c…,sha256:9a07…        # the keys you no longer trust
+   ```
+
+   From source, `:revoked_key_ids` takes the same ids. The two lists are a
+   union, so the variable can add revocations and never undo one configured in
+   source:
+
+   ```elixir
+   config :kiln_cms, KilnCMS.Provenance,
+     revoked_key_ids: ["sha256:4f1c…"]
+   ```
+4. **Restart every node.** The variable is read at boot. Afterwards
+   `GET /api/provenance/public-key` lists the id in `revoked`, and no entry of
+   `keys[]` has it:
+
+   ```json
+   {
+     "alg": "rsa-sha256",
+     "key_id": "sha256:b2d8…",
+     "public_key_pem": "…",
+     "public_key_b64": "…",
+     "keys": [
+       { "key_id": "sha256:b2d8…", "alg": "rsa-sha256", "status": "active", "public_key_pem": "…", "public_key_b64": "…" }
+     ],
+     "revoked": ["sha256:4f1c…"]
+   }
+   ```
+
+   Every document the revoked key signed now reads `unverifiable` with
+   `"reason": "revoked_key"` on `GET /api/provenance/verify/:type/:slug`.
+5. **Re-sign published content with the current key.** Re-firing signs each
+   artifact again from its source document:
+
+   ```bash
+   mix kiln.refire_all                                  # from a checkout
+   /app/bin/kiln_cms rpc "KilnCMS.Firing.Sweep.run()"   # on a running release
+   ```
+
+   Run it after the replacement key is mounted: a fire with no key stores the
+   artifact `unsigned`. When the `:firing` queue has drained, the verify
+   endpoint reads `verified` with the new `key_id`, and
+   `mix kiln.provenance.coverage` shows the share of verifiable artifacts back
+   where it was.
+6. **Keep the id listed for good.** See [Keep the revocation in place](#keep-the-revocation-in-place).
+
+### What re-firing can't re-sign
+
+A re-fire signs artifacts again. It can't re-sign the records whose
+signature is a statement about the past:
+
+- **History anchors and governance checkpoints** signed with the revoked key
+  stay `unverifiable`. The document's page under `/editor/governance` says
+  "Signed by a revoked key, so its signatures are no longer checked" instead
+  of advising you to register the key. `mix kiln.audit.verify` reports such a
+  chain as "signed by a key this instance can't check"; registering the key's
+  public half changes nothing, because revocation wins.
+- **Version signatures** signed with it read `unknown`, the verdict for a
+  signature no key on hand can check.
+- **Promoting a content type** (`mix kiln.promote_data`) refuses a document
+  whose history anchor the revoked key signed, rather than re-sign that
+  history with the current key unseen: `refusing to promote: history anchor …
+  for document … is signed by revoked key sha256:…, and is never re-signed
+  with the current key. A type whose history holds anchors signed by a
+  revoked key can't be promoted.` The promotion rolls back and nothing moves.
+
+### Keep the revocation in place
+
+Nothing un-revokes a key except removing its id from both lists, and then
+the key is trusted again: its signatures verify and it is published as
+retired. So keep the id listed for as long as anything it signed may exist:
+
+- **after you unmount the key or delete its file.** The key `/setup` generated
+  stays in the database whatever you mount, so it is trusted again the moment
+  its id leaves the list.
+- **when you roll back.** A release older than the one that added revocation
+  ignores `KILN_PROVENANCE_REVOKED_KEY_IDS` and trusts the key again.
+- **on every restore and disaster-recovery deployment.** A restored database
+  brings the generated key back with it; the deployment it is restored into
+  needs the same variable.
+
+A revoked id that names none of the instance's keys (not the active key, a
+retired one, or the generated one) logs a warning at each boot:
+`The revoked provenance key id sha256:… names none of this instance's keys.
+Unless it is a key you have since unmounted, check it for a typo
+(KILN_PROVENANCE_REVOKED_KEY_IDS or :revoked_key_ids).` After you unmount a
+revoked key, that warning is expected. Leave the id listed.
+
+### Caches keep answering for a while
+
+Revocation takes effect on each node as soon as it restarts, but answers
+already handed out stay cached for their `max-age`:
+
+- `/api/provenance/public-key` and the manifests: `public, max-age=300`
+  (5 minutes).
+- `/api/provenance/verify/:type/:slug`: `public, max-age=60`.
+
+A CDN or reverse proxy in front of Kiln may keep them for as long as it is
+configured to. Purge `/api/provenance/*` there after the restart, or a
+consumer can still be served the old key and an old `verified`.
+
+### Mail signing is not affected
+
+Revocation is about provenance only. A deployment whose provenance signs with
+the mail key (`signing_key: :dkim`) and revokes that key's id stops signing
+and verifying content with it, while outgoing mail is still DKIM-signed with
+the same key. If you no longer trust it for mail either, rotate it at
+`/editor/mail` → *Rotate key* and publish the new DNS record
+([secrets-rotation.md](secrets-rotation.md)).
+
+### More than one node
+
+Each node reads the variable when it boots. Set it on every node and restart
+them all: until a node restarts, it still trusts the key, publishes it, and
+answers `verified` for what it signed. The boot warnings and the `503` log
+line are written per node.
+
+### What can go wrong
+
+- **The node refuses to boot:** `KILN_PROVENANCE_REVOKED_KEY_IDS: entry 2 is
+  not a key id. A key id is "sha256:" and 64 hex digits, as
+  /api/provenance/public-key lists it.` An entry is not a key id. It is
+  refused rather than ignored, because ignoring it would leave the key you
+  meant to revoke trusted. The message gives the entry's position, never its
+  text. The source-config version of the error starts
+  `KilnCMS.Provenance :revoked_key_ids has 1 entry that is not a key id.`
+- **The boot log says `KILN_PROVENANCE_REVOKED_KEY_IDS is set to an
+  unrecognized value (","); keeping the configured default.`** The value held
+  only separators, so nothing was revoked by it. Set the ids.
+- **The boot log says `The provenance signing key sha256:… is revoked, so
+  nothing is signed. Mount a new key with KILN_PROVENANCE_KEY_FILE.`** You
+  revoked the active key without mounting a replacement. Platform admins see
+  the same on the console overview (`/editor/overview`): "Published content is
+  served unsigned: the signing key sha256:… is revoked.", with no *Generate*
+  button, because a generated key does not replace a revoked one. Until a new
+  key is mounted, `/api/provenance/public-key` answers `503` with
+  `Retry-After: 300` and the revoked ids beside the error, and each versioned
+  write logs `Version row stored UNSIGNED`:
+
+  ```json
+  {
+    "errors": [
+      { "status": "503", "code": "provenance_unavailable", "detail": "Signing key unavailable." }
+    ],
+    "revoked": ["sha256:4f1c…"]
+  }
+  ```
+- **The boot log names a revoked id that matches none of the instance's
+  keys.** Check it for a typo, or see
+  [Keep the revocation in place](#keep-the-revocation-in-place) if you
+  unmounted that key.
+
 ## AI-generation disclosure
 
 `claim.ai_disclosure` is one of `human` | `ai_assisted` | `ai_generated`. It
@@ -263,7 +494,7 @@ mix kiln.provenance.coverage
 It is also emitted every five minutes as `kiln_cms.provenance.coverage.share`
 (with `.verifiable` and `.total`) telemetry, and exported with the other
 metrics when `KILN_METRICS_ENABLED` is on. A manifest whose key this instance
-no longer holds counts as signed but not verifiable.
+no longer holds, or has revoked, counts as signed but not verifiable.
 
 - `KilnCMS.Provenance` — config + manifest build/verify.
 - `KilnCMS.Provenance.Canonical` — deterministic JSON + SHA-256 digest.

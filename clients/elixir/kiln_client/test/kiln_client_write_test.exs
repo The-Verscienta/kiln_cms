@@ -577,6 +577,25 @@ defmodule KilnClientWriteTest do
       assert {:error, %Error{reason: :graphql, status: 400}} = KilnClient.graphql("{")
     end
 
+    # kiln_cms#3649: the JS client throws KilnValidationError for these.
+    for errors <- [[[]], [nil], ["x"]] do
+      test "a 400 whose errors list holds no error object (#{inspect(errors)}) is :validation" do
+        body = %{"errors" => unquote(Macro.escape(errors))}
+        stub(400, body)
+
+        assert {:error, %Error{reason: :validation, status: 400, errors: [], body: ^body}} =
+                 KilnClient.graphql("{ a }")
+      end
+    end
+
+    test "a 400 with one error object among non-objects is :graphql with the object" do
+      stub(400, %{"errors" => [nil, %{"message" => "syntax error", "code" => "parse"}]})
+
+      assert {:error,
+              %Error{reason: :graphql, status: 400, code: "parse", errors: [%{"code" => "parse"}]}} =
+               KilnClient.graphql("{")
+    end
+
     test "transport refusals keep their HTTP reason (429 is still :rate_limited)" do
       stub(429, %{}, [{"retry-after", "5"}])
 

@@ -160,6 +160,9 @@ defmodule KilnCMSWeb.RevisionController do
   # Everything every action needs, in the order the refusals must come: who is
   # asking (401), what they named (400/404), whether they may read this
   # document's history at all (404).
+  # record comes from a registered content type's read, so its Version twin is an existing module:
+  # no new atom.
+  # sobelow_skip ["DOS.ModuleConcat"]
   defp authorize(conn, type, id) do
     org_id = KilnCMSWeb.Tenant.current_org_id(conn)
     actor = Ash.PlugHelpers.get_actor(conn)
