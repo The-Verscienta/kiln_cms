@@ -244,6 +244,14 @@ carries the reasoning.
   - The object id (`/ap/object/<document id>`) and the `Create` and `Delete` ids are unchanged.
   - Updates queued before the upgrade keep their old id. Nothing serves `/ap/activity/…` URLs, so no route changes.
 
+<a id="federation-republish-ids"></a>
+
+- **A re-published document federates under new `Create` and `Delete` ids (#3677).** `KilnCMS.Federation.Activity` built both as `<origin>/ap/activity/<verb>/<document id>`, one id per document and verb. Publish, unpublish and publish again sent the first publish's `Create` id a second time, and a second unpublish repeated the first `Delete` id. A receiver that deduplicates on activity id dropped both.
+  - Both ids now end with the publish's `published_at` in unix microseconds: `<origin>/ap/activity/create/<document id>/<microseconds>`. An unpublish keeps `published_at`, so each `Delete` carries the suffix of the publish it withdraws. A `Delete` for a record that has since been hard-deleted gets a random suffix.
+  - `published_at`, not `updated_at`: the outbox rebuilds each `Create` on every request, and its id has to match the delivered one through later edits. A retried announce repeats its id.
+  - The object id (`/ap/object/<document id>`) is unchanged. A changing object id would also orphan every document already federated: its next `Update` would name an object receivers have never seen. So Mastodon, which refuses a `Create` of an object it has tombstoned after a `Delete`, still drops a re-published document. That stays a known issue, tracked in [#3712](https://github.com/The-Verscienta/kiln_cms/issues/3712).
+  - Nothing serves `/ap/activity/…` URLs, so no route changes. Activities queued before the upgrade keep their old ids.
+
 <a id="strip-temp-cleanup"></a>
 
 - **A failed metadata strip removes its temp file (#3661).** Before storing an uploaded audio or video file, `KilnCMS.AVProcessor.strip_metadata/2` has ffmpeg remux it into a temporary `kiln-avstrip-<uuid>` copy without its metadata. The copy was already removed when ffmpeg exited with an error or wrote nothing, but a raise left it behind, and after a timeout the removal could run before the deadline kill landed, so ffmpeg's last write recreated the file.

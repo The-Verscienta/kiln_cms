@@ -156,8 +156,8 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **A target that changes again while a page that references it is being re-rendered can leave that page on the older version.** Affects pages with reference fields or fragments; save the target once more, or run `mix kiln.refire_all`.
   ([#3675](https://github.com/The-Verscienta/kiln_cms/issues/3675))
 
-- **A document published, unpublished and published again may not reach federated followers.** Affects sites with federation on; Mastodon in particular refuses a re-`Create` of a deleted post. Publish it under a new slug if it must reach them.
-  ([#3677](https://github.com/The-Verscienta/kiln_cms/issues/3677))
+- **A document published, unpublished and published again doesn't reach its Mastodon followers.** Affects sites with federation on: Mastodon refuses a re-`Create` of a post it was told was deleted. Other servers now get it. Publish it under a new slug if it must reach Mastodon.
+  ([#3712](https://github.com/The-Verscienta/kiln_cms/issues/3712))
 
 - **A newsletter campaign whose fan-out was retried can show Sent + Failed + Skipped above its total.** Affects campaigns retried after a fan-out error; the per-recipient counts are right, only the total is restamped.
   ([#3685](https://github.com/The-Verscienta/kiln_cms/issues/3685))
