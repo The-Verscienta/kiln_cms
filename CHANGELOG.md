@@ -144,9 +144,6 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **A reference id stored in upper or mixed case (a seed, raw SQL, an old backup) can miss in reference filters and some API answers.** Affects sites with ids written outside Kiln; lowercase the stored ids.
   ([#3627](https://github.com/The-Verscienta/kiln_cms/issues/3627))
 
-- **Importing HTML drops the text beside an image when both sit inside the same link.** Affects WordPress, Ghost, envelope and portability imports; check imported pages with linked images and add the caption back.
-  ([#3644](https://github.com/The-Verscienta/kiln_cms/issues/3644))
-
 - **With semantic search on, a long document matched by any search term can be dropped when its matching passage sits deep in the text.** Affects `KILN_ML=1` builds only; search with all the terms, or use keyword search.
   ([#3646](https://github.com/The-Verscienta/kiln_cms/issues/3646))
 
@@ -222,6 +219,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 ### Fixed
 
+- **HTML import keeps the text beside an image inside a link.**
+  A paragraph whose one link held an image and words, or two images, was lifted into an image block and the rest dropped; it now stays prose, with each image inline as its alt text.
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#html-import-linked-image-text))
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
   ([#3706](https://github.com/The-Verscienta/kiln_cms/pull/3706) · [long form](docs/changelog/unreleased.md#bulk-add-release-full))

@@ -162,6 +162,12 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="html-import-linked-image-text"></a>
+
+- **HTML import keeps the text beside an image inside a link (#3644).** `KilnCMS.Blocks.Html` lifts a paragraph whose only content is one link into an image block when that link holds an image. It did so whenever the link held *any* image, so `<p><a href="…"><img …> Our lake at dawn</a></p>` became an image block and "Our lake at dawn" was dropped with no warning; a link holding two images kept only the first. This affected WordPress (WXR), Ghost, envelope and portability imports, and `Html.to_tiptap/2`.
+  - Only a link whose content is exactly one image (whitespace aside) is lifted now. Anything else stays a paragraph, where each image is labeled with its alt text inside the link, as #3407 does for an inline image, and the words keep their link.
+  - Already-imported content is not changed; re-import the affected posts to get the text back.
+
 <a id="content-cache-cluster-bust"></a>
 
 - **A content write's cache busts reach every node.** On a multi-node deployment, a write that changed a live page's published state (unpublish, archive, trash, expiry, or an audience or lock change) cleared the cached page only on the node that handled it, and every other node kept serving the old anonymous HTML until the cache's 60-minute TTL, including a page that had just been made member-only. The page's sitemap, `llms.txt` and feed entries lingered the same way.
