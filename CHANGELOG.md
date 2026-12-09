@@ -221,7 +221,7 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 - **The posture endpoint's `breached_passwords.facts.sign_in_check` is false under the Off policy.**
   It read `true` whenever the sign-in box was ticked, but under Off nothing is looked up at sign-in; the fact now says what happens, as it already did with `BREACHED_PASSWORD_CHECK=false`.
-  ([#3692](https://github.com/The-Verscienta/kiln_cms/issues/3692) · [long form](docs/changelog/unreleased.md#posture-sign-in-check-off))
+  ([#3737](https://github.com/The-Verscienta/kiln_cms/pull/3737) · [long form](docs/changelog/unreleased.md#posture-sign-in-check-off))
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
   ([#3706](https://github.com/The-Verscienta/kiln_cms/pull/3706) · [long form](docs/changelog/unreleased.md#bulk-add-release-full))
