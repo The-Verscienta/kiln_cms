@@ -405,6 +405,12 @@ defmodule KilnCMSWeb.Router do
     # FormController.submit/2.)
     plug :put_secure_browser_headers, @browser_csp_headers
     plug :put_browser_csp
+    # The same pages draw the site's logo and brand images, which a site with
+    # its own object storage (#1559) serves from its bucket's origin: widen
+    # `img-src`/`media-src` as `:browser` does (#3266). After `put_browser_csp`,
+    # whose header it widens; an embedded submission's swap to the embed CSP
+    # replaces it, which is right, since that page draws no site chrome.
+    plug KilnCMSWeb.Plugs.SiteStorageCsp
     plug KilnCMSWeb.Plugs.RateLimit, :form
   end
 

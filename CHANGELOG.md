@@ -222,6 +222,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 ### Fixed
 
+- **A site with its own object storage shows its logo and brand images on form answer pages and newsletter pages.**
+  A form's on-site thank-you, not-found and re-rendered pages and the `/newsletter` sign-up and unsubscribe pages left the site's bucket out of `img-src` and `media-src`, so the browser blocked images stored there.
+  ([#PR](https://github.com/The-Verscienta/kiln_cms/pull/PR) · [long form](docs/changelog/unreleased.md#public-form-site-storage-csp))
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
   ([#3706](https://github.com/The-Verscienta/kiln_cms/pull/3706) · [long form](docs/changelog/unreleased.md#bulk-add-release-full))
