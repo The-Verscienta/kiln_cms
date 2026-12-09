@@ -15940,6 +15940,11 @@ msgstr "Pas de liste d'accès administrateur (facultative ; utile quand les admi
 msgid "No app icon set."
 msgstr "Aucune icône d'application définie."
 
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "No audiences changed."
+msgstr "Aucune audience n’a été modifiée."
+
 #: lib/kiln_cms_web/live/automation_live.ex
 #, elixir-autogen, elixir-format
 msgid "No automation rules yet"
@@ -27345,6 +27350,11 @@ msgstr "Cette page nécessite une phrase secrète"
 #, elixir-autogen, elixir-format
 msgid "This page stopped checking for new lines. Reload it to follow the backup again."
 msgstr "Cette page a cessé de vérifier les nouvelles lignes. Rechargez-la pour suivre à nouveau la sauvegarde."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "This page was out of date, so nothing was saved. It now shows the stored audiences: make your change again."
+msgstr "Cette page n’était plus à jour, rien n’a donc été enregistré. Elle affiche maintenant les audiences enregistrées : refaites votre modification."
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
