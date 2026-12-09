@@ -136,6 +136,10 @@ defmodule KilnCMS.Accounts do
       define :create_org_membership, action: :create
       define :remove_org_membership, action: :destroy
 
+      # Add and remove audiences on the row as it stands, under its lock
+      # (#3394): the console's audiences save and billing's recompute.
+      define :change_membership_audiences, action: :change_audiences
+
       # Time-boxed per-site tiers (KilnCMS.Accounts.RoleGrant). Pass both fields
       # to grant, both blank to revoke early; `expire_membership_role_grant` is
       # the hourly sweep's write and takes no input.

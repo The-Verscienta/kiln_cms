@@ -135,6 +135,8 @@ defmodule KilnCMSWeb.Layouts do
     required: true,
     doc: "the resolved brand — see `brand_or_unbranded/1`, which fails closed (#701)"
 
+  # Every byte of the brand CSS is re-derived from parsed color channels (see the comment above).
+  # sobelow_skip ["XSS.Raw"]
   def brand_tokens(assigns) do
     assigns = assign(assigns, :css, assigns.brand.css)
 
@@ -166,6 +168,9 @@ defmodule KilnCMSWeb.Layouts do
     default: nil,
     doc: "the resolved `%KilnCMS.CodeInjection{}`, set only by the :delivery pipeline"
 
+  # Code injection's org-admin custom CSS, delivery pages only; KilnCMS.CodeInjection drops a
+  # value that could close the <style>.
+  # sobelow_skip ["XSS.Raw"]
   def custom_css(assigns) do
     assigns = assign(assigns, :css, assigns.injection && assigns.injection.custom_css)
 
@@ -175,6 +180,18 @@ defmodule KilnCMSWeb.Layouts do
     </style>
     """
   end
+
+  @doc """
+  An org admin's code injection snippet (`:head_html` or `:footer_html`), raw.
+  `injection` is set only by `KilnCMSWeb.Plugs.CodeInjection` in the `:delivery`
+  pipeline, so this renders nothing on the editor console (see the root layout).
+  """
+  @spec code_injection_html(map() | nil, :head_html | :footer_html) :: Phoenix.HTML.safe()
+  # Running the org admin's own <script> is the feature: org-admin writes only,
+  # versioned, delivery pages only, under a CSP that allows its recorded origins.
+  # sobelow_skip ["XSS.Raw"]
+  def code_injection_html(injection, part),
+    do: Phoenix.HTML.raw((injection && Map.get(injection, part)) || "")
 
   @doc """
   Inner layout for the AshAuthentication pages, rendering the white-label banner
