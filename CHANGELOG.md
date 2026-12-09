@@ -176,6 +176,9 @@ else.
 - **On a multi-node deployment, re-firing or unpublishing a document now evicts its compiled artifact on every node, not only the one that did the work.**
   The other nodes served the old body for up to an hour. They now drop it and refill from the database.
   ([#3669](https://github.com/The-Verscienta/kiln_cms/pull/3669) · [long form](docs/changelog/unreleased.md#firing-cache-cluster-evict))
+- **On a multi-node deployment, unpublishing, trashing or gating a live page now clears its cached HTML, sitemaps, `llms.txt` and feeds on every node, not only the one that took the write.**
+  The other nodes served the old anonymous page, a page just made member-only included, for up to an hour. Rolling deploys need no steps.
+  ([#3709](https://github.com/The-Verscienta/kiln_cms/pull/3709) · [long form](docs/changelog/unreleased.md#content-cache-cluster-bust))
 - **Account and invitation mail checks the suppression lists again when it is sent, so an address that hard-bounces while its mail waits or retries is not mailed.**
   A skipped job completes without being listed as a delivery failure. No kind of mail is exempt, as at enqueue.
   ([#3667](https://github.com/The-Verscienta/kiln_cms/pull/3667) · [long form](docs/changelog/unreleased.md#delivery-worker-send-time-suppression))
