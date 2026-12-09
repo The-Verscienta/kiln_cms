@@ -145,7 +145,8 @@ defmodule KilnCMS.ImageProcessorTest do
 
     defp average_brightness(path) do
       {:ok, image} = Image.open(path)
-      image |> Image.average() |> List.first() |> round()
+      {:ok, [luma | _]} = Image.average(image)
+      round(luma)
     end
 
     test "the crop window follows the focal point (clamped to the bounds)" do

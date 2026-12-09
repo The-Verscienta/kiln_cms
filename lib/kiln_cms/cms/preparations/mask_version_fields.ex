@@ -87,6 +87,8 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
     masked
   end
 
+  # Drops the last segment of a module that already exists, so the result is an existing atom.
+  # sobelow_skip ["DOS.ModuleConcat"]
   defp source_resource(version_module) do
     version_module |> Module.split() |> Enum.drop(-1) |> Module.concat()
   end

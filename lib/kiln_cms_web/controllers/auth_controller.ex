@@ -25,6 +25,12 @@ defmodule KilnCMSWeb.AuthController do
   # account's owner learns the rest from their inbox.
   def success(conn, {:password, :register}, _user, _token), do: registration_requested(conn)
 
+  # The no-JavaScript fallback of the reset form on `/reset`. The request has
+  # no user to hand over (`success/4` gets nil), and the answer must not say
+  # whether the address has an account: the form's own sentence, whatever
+  # happened.
+  def success(conn, {:password, :reset_request}, _user, _token), do: reset_requested(conn)
+
   def success(conn, activity, user, token) do
     conn = carry_password_notice(conn, activity, user)
 
@@ -418,6 +424,9 @@ defmodule KilnCMSWeb.AuthController do
     end
   end
 
+  # A refused reset request answers like an accepted one, for the same reason.
+  def failure(conn, {:password, :reset_request}, _reason), do: reset_requested(conn)
+
   def failure(conn, activity, reason), do: rejected(conn, activity, reason)
 
   defp password_refused?(%AshAuthentication.Errors.AuthenticationFailed{field: :password}),
@@ -472,6 +481,19 @@ defmodule KilnCMSWeb.AuthController do
     conn
     |> put_flash(:error, password_reset_required_message())
     |> redirect(to: ~p"/reset")
+  end
+
+  # The sentence `KilnCMSWeb.AuthOverrides` sets as the reset form's
+  # `reset_flash_text`, so both doors to `/reset` answer alike.
+  defp reset_requested(conn) do
+    conn
+    |> put_flash(
+      :info,
+      gettext(
+        "If this user exists in our system, you will be contacted with password reset instructions shortly."
+      )
+    )
+    |> redirect(to: ~p"/sign-in")
   end
 
   defp registration_requested(conn) do
