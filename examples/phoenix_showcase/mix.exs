@@ -29,7 +29,7 @@ defmodule Showcase.MixProject do
     [
       {:phoenix, "~> 1.8.17"},
       # 1.2.14 is the floor: EEF-CVE-2026-126334 (#3190).
-      {:phoenix_live_view, "~> 1.2.14"},
+      {:phoenix_live_view, "~> 1.2.16"},
       {:phoenix_html, "~> 4.1"},
       {:bandit, "~> 1.5"},
       {:req, "~> 0.5"},

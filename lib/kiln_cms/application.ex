@@ -8,6 +8,10 @@ defmodule KilnCMS.Application do
   @impl true
   def start(_type, _args) do
     assert_dev_routes_disabled_in_prod!()
+    block_untrusted_image_loaders!()
+    # A malformed revoked provenance key id refuses to boot: read as revoking
+    # nothing, it would leave the key it meant to name trusted.
+    :ok = KilnCMS.Provenance.KeyRegistry.validate_revoked!()
     setup_observability()
     # Strictly after `setup_observability/0` — that is where the Sentry logger
     # handler is attached, and reaching Sentry is the whole point (#634).
@@ -330,6 +334,7 @@ defmodule KilnCMS.Application do
       warn_if_console_host_outside_rp_id()
       warn_if_embed_lists_over_ceiling()
       warn_if_chain_unsigned()
+      warn_if_provenance_revocation()
       warn_if_org_slugs_unreachable()
       warn_if_org_domains_unreachable()
       enqueue_occurrence_backfill()
@@ -738,6 +743,29 @@ defmodule KilnCMS.Application do
   # release rather than a legitimate dev/test boot. `mailbox_preview` (#1314)
   # is the narrower flag config/e2e.exs uses for the mailbox alone, and is
   # refused for the same reason.
+  # libvips marks the loaders it has not fuzzed (SVG, CSV, raw, its own `.v`
+  # format, and in other builds ImageMagick, MATLAB, FITS, …) as untrusted. Kiln
+  # accepts none of those formats, but libvips picks a loader by sniffing the
+  # bytes, so `Image.open/1` would still hand an upload to one before
+  # `KilnCMS.ImageProcessor.validate_upload/1` rejects its format. Blocked here,
+  # for the whole VM, before any child can open an image.
+  #
+  # `VIPS_BLOCK_UNTRUSTED` (set in the Docker image) does the same, but only if
+  # it is in the environment when libvips initializes, and the `:image` app's
+  # old attempt to set it from Elixir never reached libvips. This call does
+  # not depend on that. It fails only on libvips older than 8.13, and a
+  # security control that silently does not apply is worse than a failed boot.
+  defp block_untrusted_image_loaders! do
+    case Vix.Vips.block_untrusted_set(true) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        raise "Refusing to boot: could not block libvips' untrusted loaders (#{reason}). " <>
+                "Kiln needs libvips 8.13 or later."
+    end
+  end
+
   defp assert_dev_routes_disabled_in_prod! do
     if Application.get_env(:kiln_cms, :compile_env) == :prod and
          (Application.get_env(:kiln_cms, :dev_routes) or
@@ -895,8 +923,10 @@ defmodule KilnCMS.Application do
   # still anchors, but a splice is `:unverifiable` rather than tampering —
   # and the per-anchor "stored UNSIGNED" log is noise under every-write
   # anchoring. One shot at boot, gated so unused deployments stay quiet.
+  # Not when the key that would sign is revoked (`unsigned_boot_warning?/0`):
+  # `warn_if_provenance_revocation/0` says that instead.
   defp warn_if_chain_unsigned do
-    if KilnCMS.Governance.Chain.unsigned_while_in_use?() do
+    if KilnCMS.Governance.Chain.unsigned_boot_warning?() do
       KilnCMS.Config.Report.warn(
         "chain_unsigned",
         "History anchoring is in use but no provenance signing key is configured. " <>
@@ -904,6 +934,21 @@ defmodule KilnCMS.Application do
           "into an anchored range is reported as an anomaly rather than as tampering. " <>
           "Set KILN_PROVENANCE_PRIVATE_KEY (or signing_key:) to get hard detection."
       )
+    end
+  end
+
+  # A revoked provenance key (KILN_PROVENANCE_REVOKED_KEY_IDS) that is the
+  # active one, so nothing signs, or that names none of this instance's keys.
+  # KeyRegistry and Signer add no line of their own per call; the callers that
+  # sign on a write (version rows, anchors, checkpoints) keep the per-write
+  # "stored UNSIGNED" line they already log for a missing key.
+  # `probe/2`: the generated key is a database read that must not stop a node
+  # starting.
+  defp warn_if_provenance_revocation do
+    if KilnCMS.Provenance.enabled?() do
+      []
+      |> KilnCMS.Config.Report.probe(&KilnCMS.Provenance.KeyRegistry.revocation_report/0)
+      |> Enum.each(fn {source, message} -> KilnCMS.Config.Report.warn(source, message) end)
     end
   end
 
