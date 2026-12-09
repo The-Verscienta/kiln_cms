@@ -57,6 +57,12 @@ else.
 
 ## [Unreleased]
 
+### Breaking
+
+- **Trashing content takes no content attributes: `deletePage(id:)` / `deleteEntry(id:)` need no `input`, and a delete that still sends `title`, `slug` or another attribute is refused and trashes nothing.**
+  Before, the GraphQL input required `title` and `slug` (and `typeDefinitionId`), and the values sent were written onto the trashed row past every check an update runs. Drop the `input` (keep `expectedLockVersion` if you send it).
+  ([#3717](https://github.com/The-Verscienta/kiln_cms/pull/3717) · [long form](docs/changelog/unreleased.md#delete-takes-no-attributes))
+
 ## [1.15.0] - 2026-12-09
 
 Long form: [docs/changelog/v1.15.0.md](docs/changelog/v1.15.0.md) —
@@ -93,10 +99,6 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **`scripts/restore.sh db` and `end-access` refuse to run without `RESTORE_KEEP_ADMIN=<an admin's email>` (every other staff account is held) or `RESTORE_KEEP_ACCOUNTS=1` (none is), and the success line `KILN_RESTORE_ACCESS_STATUS=ended-and-checked` is retired.**
   Success is now exactly `…=ended-held-and-checked` or `…=ended-and-checked-accounts-kept`; new exit 5 means nothing was held. `RESTORE_KEEP_ADMIN` needs psql 15 or later. Update restore scripts and automation.
   ([#3600](https://github.com/The-Verscienta/kiln_cms/pull/3600) · [long form](docs/changelog/v1.15.0.md#restore-keep-admin-required))
-
-- **Trashing content takes no content attributes: `deletePage(id:)` / `deleteEntry(id:)` need no `input`, and a delete that still sends `title`, `slug` or another attribute is refused and trashes nothing.**
-  Before, the GraphQL input required `title` and `slug` (and `typeDefinitionId`), and the values sent were written onto the trashed row past every check an update runs. Drop the `input` (keep `expectedLockVersion` if you send it).
-  ([#3717](https://github.com/The-Verscienta/kiln_cms/pull/3717) · [long form](docs/changelog/unreleased.md#delete-takes-no-attributes))
 
 ### Known issues
 
@@ -144,6 +146,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 - **In a collaborative-editing room, a viewer who isn't typing never times out for being idle, and every open tab saves the rich text on each remote edit.** Affects collaborative editing with several tabs open on one document; suspected from the code, not yet confirmed in a browser. Close tabs you aren't using.
   ([#3462](https://github.com/The-Verscienta/kiln_cms/issues/3462))
+
+- **Trashing a page or entry over GraphQL (`deletePage`, `deleteEntry`) requires its title and slug, and accepts content attributes.** Affects GraphQL clients; send the record's current `title` and `slug` (and `typeDefinitionId` for entries), or trash it over JSON:API or the console.
+  ([#3579](https://github.com/The-Verscienta/kiln_cms/issues/3579))
 
 - **Rich text typed in a collaborative room after the page was trashed can be written into the draft when it is restored.** Affects pages edited by several people at once; reload the editor after a trash or restore before typing again.
   ([#3581](https://github.com/The-Verscienta/kiln_cms/issues/3581))
