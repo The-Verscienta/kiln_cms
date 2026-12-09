@@ -393,6 +393,7 @@ defmodule KilnCMS.Governance do
         chain_gap: attested_gap,     # how far attestation reaches (#811)
         chain_gap_range: %{attested, next, head} | nil,   # the same, for display
         predates_fold_order?: boolean,  # chain COULD have hit the #598 false-tamper bug (#1058)
+        chain_revoked_key?: boolean,    # :unverifiable because of a revoked key
         consents: [%KilnCMS.CMS.Consent{}]}
 
   `predates_fold_order?` is a sibling fact, never a softener: it says nothing
@@ -493,6 +494,10 @@ defmodule KilnCMS.Governance do
         # it is worth investigating first. Reuses the anchors already loaded for
         # the gap and boundary reads — no second query.
         predates_fold_order?: KilnCMS.Governance.Chain.predates_fold_order?(anchors),
+        # Whether an `:unverifiable` chain is so because of a revoked key
+        # (KILN_PROVENANCE_REVOKED_KEY_IDS): registering a retired key would
+        # then fix nothing, and the page must not advise it. No query.
+        chain_revoked_key?: chain == :unverifiable and revoked_cause?(anchors),
         # Edits since the last anchor — covered at the next publish.
         unanchored_tail: KilnCMS.Governance.Chain.unanchored_tail(versions, anchor),
         # Which checkpoint currently witnesses this document, and how strongly
@@ -514,6 +519,29 @@ defmodule KilnCMS.Governance do
       _ -> nil
     end
   end
+
+  # The cause of an `:unverifiable` chain, judged by the newest signed anchor
+  # whose key does not resolve (anchors come newest first): `true` when that
+  # key is revoked, `false` when it is merely not held. An older revoked anchor
+  # behind a newer unknown-key one is not the cause, and the unknown-key advice
+  # still applies.
+  defp revoked_cause?(anchors) do
+    KilnCMS.Provenance.KeyRegistry.with_cache(fn ->
+      # The first anchor whose key does not resolve decides; `find_value/3`
+      # skips only `nil`, so a not-held key must stop the search too.
+      Enum.find_value(anchors, &anchor_key_fault/1) == :revoked
+    end)
+  end
+
+  defp anchor_key_fault(%{key_id: key_id}) when is_binary(key_id) do
+    case KilnCMS.Provenance.KeyRegistry.verifier(key_id) do
+      {:ok, _public_key} -> nil
+      {:error, {:revoked_key_id, _}} -> :revoked
+      {:error, _not_held} -> :not_held
+    end
+  end
+
+  defp anchor_key_fault(_unsigned), do: nil
 
   # `Checkpoint.witnessed_head/3`'s verdict, flattened for display (#731).
   #

@@ -23,6 +23,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   alias KilnCMS.CMS.FieldWidgets
   alias KilnCMSWeb.ContentEditor.Conditional
   alias KilnCMSWeb.ContentEditor.GroupRows
+  alias KilnCMSWeb.ContentEditor.StringParams
 
   # The scalar lists that render one input per item (#2289); a multiple
   # `:select` keeps its tag picker. Of those, a date, date-time, time or
@@ -1807,7 +1808,10 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
         help_text: if(assigns.index in [nil, 0], do: assigns.sub.help_text)
     }
 
-    assigns = assign(assigns, :cell, definition)
+    assigns =
+      assigns
+      |> assign(:cell, definition)
+      |> assign(:value, StringParams.input_value(definition, assigns.value))
 
     ~H"""
     <.custom_field_input definition={@cell} name={@name} value={@value} errors={@errors} />

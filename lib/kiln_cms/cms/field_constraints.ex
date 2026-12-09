@@ -99,6 +99,9 @@ defmodule KilnCMS.CMS.FieldConstraints do
   whole value, unicode-aware. `{:error, reason}` carries a readable message.
   """
   @spec compile(String.t()) :: {:ok, Regex.t()} | {:error, String.t()}
+  # An admin-authored field pattern; it runs only through :re.run/3 with @match_limit and
+  # @recursion_limit, which bound backtracking.
+  # sobelow_skip ["DOS.Regex"]
   def compile(pattern) when is_binary(pattern) do
     # On its own first: wrapped only, `a)|(b` would compile to an alternation
     # that escapes the anchors.
