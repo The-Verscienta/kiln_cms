@@ -90,9 +90,6 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **In the Presentation console, an unsaved edit to a block is lost when you open another block and come back.** Affects anyone editing in the Presentation console; the next keystroke writes the saved text back over the edit. Save each block before opening the next one.
   ([#3376](https://github.com/The-Verscienta/kiln_cms/issues/3376))
 
-- **Unsaved edits in a related-record card are lost when you trash the page or use Publish changes or the Publish confirm.** Affects reference fields with "Let editors edit the related record here"; only Save and workflow steps save the cards first. Save the cards (or press Save) before trashing or publishing.
-  ([#3256](https://github.com/The-Verscienta/kiln_cms/issues/3256))
-
 - **Video, audio and file blocks in a newsletter email link nowhere.** Affects every newsletter campaign with such blocks: the email carries relative `/media/...` links. Until it is fixed, link the file's full URL in a text block instead.
   ([#3290](https://github.com/The-Verscienta/kiln_cms/issues/3290))
 
@@ -221,6 +218,10 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
   ([#3691](https://github.com/The-Verscienta/kiln_cms/pull/3691) · [long form](docs/changelog/unreleased.md#password-policy-sign-in-guide-link))
 
 ### Fixed
+
+- **Move to trash, the severity question's Publish and the lost-update panel's Publish save unsaved related-record cards first.**
+  Like Save and the workflow buttons, they now save each card with edits before acting on the page and stop at the first card that fails, so a card's edits are no longer left behind.
+  ([#3256](https://github.com/The-Verscienta/kiln_cms/issues/3256))
 
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.

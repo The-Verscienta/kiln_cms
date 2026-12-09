@@ -2588,7 +2588,10 @@ What to know before relying on it:
   with unsaved edits first**, one at a time, each as its own write; the first
   one that fails stops the run and the parent is not saved (it keeps what you
   typed, and the cards already saved stay saved). Fix the card, then save
-  again. A card's own Save never saves the parent.
+  again. Everything else that acts on the parent does the same first: the
+  workflow buttons (**Publish**, **Publish changes**, …), the change-severity
+  question's **Publish**, the lost-update panel's **Publish**, and **Move to
+  trash**. A card's own Save never saves the parent.
 - **Unsaved card edits are guarded like the parent's own.** A card with
   unsaved changes turns on the editor's leave-page warning (closing the tab,
   reloading, following a link), and it stays on until every such card is saved

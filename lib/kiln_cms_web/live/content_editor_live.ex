@@ -4075,7 +4075,10 @@ defmodule KilnCMSWeb.ContentEditorLive do
   def handle_event("severity_confirm", _params, socket) do
     case socket.assigns do
       %{may_write?: true, severity_ask: %{} = ask, severity_choice: choice} when choice != nil ->
-        {:noreply, publish_asked(socket, ask)}
+        case begin_cascade(socket, {:publish_asked, ask}) do
+          {:started, socket} -> {:noreply, socket}
+          :none -> {:noreply, publish_asked(socket, ask)}
+        end
 
       %{severity_ask: %{}} ->
         {:noreply, assign(socket, :severity_error?, true)}
@@ -4090,7 +4093,10 @@ defmodule KilnCMSWeb.ContentEditorLive do
     choices = Map.take(socket.assigns.conflict_choices, keys)
 
     if map_size(choices) == length(keys) do
-      {:noreply, publish_changes(socket, choices)}
+      case begin_cascade(socket, {:publish_changes, choices}) do
+        {:started, socket} -> {:noreply, socket}
+        :none -> {:noreply, publish_changes(socket, choices)}
+      end
     else
       {:noreply,
        put_flash(socket, :error, gettext("Choose which version to keep for each field first."))}
@@ -4234,9 +4240,9 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
     if socket.assigns.may_trash? and
          ContentTypes.can_destroy?(kind, record, actor, tenant: record.org_id) do
-      case settle_before_workflow(socket) do
-        {:ok, socket} -> {:noreply, move_to_trash(socket)}
-        {:error, socket} -> {:noreply, socket}
+      case begin_cascade(socket, :trash) do
+        {:started, socket} -> {:noreply, socket}
+        :none -> {:noreply, settle_then_trash(socket)}
       end
     else
       {:noreply,
@@ -6080,6 +6086,15 @@ defmodule KilnCMSWeb.ContentEditorLive do
     [actor: actor, org: record.org_id, resource: record]
   end
 
+  # Trash takes the record as saved, so pending text goes first; a failure
+  # stops it.
+  defp settle_then_trash(socket) do
+    case settle_before_workflow(socket) do
+      {:ok, socket} -> move_to_trash(socket)
+      {:error, socket} -> socket
+    end
+  end
+
   defp save_params(socket, params) do
     if socket.assigns.record.state == :published,
       do: save_live(socket, params),
@@ -6089,11 +6104,12 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # ── Record cards: save them first (#2283, I3) ──────────────────────────
   #
   # Each card with unsaved edits is its own record with its own Save. A parent
-  # Save (or a workflow step) saves those first, one at a time in the order
-  # they are on screen, and only writes the parent when every one succeeded.
-  # No shared transaction: each card is its own commit, so a stop partway
-  # leaves consistent data (cards saved, parent not), never a corrupt pair.
-  # Children go first because the parent's save reads each target as the
+  # Save (or a workflow step, Move to trash, the severity question's Publish
+  # or the lost-update panel's Publish — #3256) saves those first, one at a
+  # time in the order they are on screen, and only writes the parent when
+  # every one succeeded. No shared transaction: each card is its own commit,
+  # so a stop partway leaves consistent data (cards saved, parent not), never
+  # a corrupt pair. Children go first because the parent's save reads each target as the
   # writer. The parent's unsaved edits stay in the form on a failure.
 
   @cascade_timeout :timer.seconds(20)
@@ -6136,6 +6152,19 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
       {:workflow, action} ->
         run_workflow(socket, action)
+
+      # The severity question's answer (#3256): the publish it was holding.
+      {:publish_asked, ask} ->
+        publish_asked(socket, ask)
+
+      # The lost-update panel's Publish, with its decisions (#3256).
+      {:publish_changes, choices} ->
+        publish_changes(socket, choices)
+
+      # Move to trash (#3256): a card's edits are saved before the parent
+      # goes, so they are not lost with the editor.
+      :trash ->
+        settle_then_trash(socket)
     end
   end
 

@@ -3,7 +3,9 @@ defmodule KilnCMSWeb.ReferenceInlineCascadeTest do
   The parent's Save cascades into its dirty record cards (#2283, PR 3, I3):
   children first, in field and row order, each its own write; the first
   failure stops it and the parent is not written; a parent with no dirty card
-  saves as it always did. A workflow transition settles the cards the same way.
+  saves as it always did. A workflow transition settles the cards the same way,
+  and so do Move to trash, the severity question's Publish and the lost-update
+  panel's Publish (#3256).
   """
   use KilnCMSWeb.ConnCase, async: true
 
@@ -357,6 +359,145 @@ defmodule KilnCMSWeb.ReferenceInlineCascadeTest do
       settle(lv)
 
       assert CMS.get_post!(post.id, actor: ctx.admin).state == :draft
+    end
+  end
+
+  # Move to trash, the severity question's answer and the lost-update panel's
+  # Publish each act on the parent; a card's edits are saved first (#3256).
+  describe "trash and the publish confirms settle the cards first" do
+    test "Move to trash saves the dirty card, then trashes the parent", ctx do
+      field!(ctx.admin, "ric_trash")
+      a = page!(ctx.admin)
+      post = post_with!(ctx.admin, "ric_trash", [a])
+      lv = open_editor(build_conn(), ctx.admin, post)
+
+      open_card(lv, "ric_trash", a)
+      edit(lv, "ric_trash", a, %{"title" => "Kept before trash"})
+
+      lv |> element("#inspector-move-to-trash") |> render_click()
+
+      assert {"/editor", _flash} = assert_redirect(lv, 2_000)
+      assert title_of(a, ctx.admin) == "Kept before trash"
+      assert {:error, _} = CMS.get_post(post.id, actor: ctx.admin)
+    end
+
+    test "a failing card stops the trash", ctx do
+      field!(ctx.admin, "ric_trashx")
+      a = page!(ctx.admin)
+      post = post_with!(ctx.admin, "ric_trashx", [a])
+      lv = open_editor(build_conn(), ctx.admin, post)
+
+      open_card(lv, "ric_trashx", a)
+      edit(lv, "ric_trashx", a, %{"title" => ""})
+
+      lv |> element("#inspector-move-to-trash") |> render_click()
+      html = settle(lv)
+
+      assert html =~ "this record was not saved"
+      assert CMS.get_post!(post.id, actor: ctx.admin).id == post.id
+      assert assigns(lv).cascade == nil
+    end
+
+    test "the severity question's Publish saves the dirty card first", ctx do
+      field!(ctx.admin, "ric_sev")
+      a = page!(ctx.admin)
+      post = post_with!(ctx.admin, "ric_sev", [a])
+      lv = open_editor(build_conn(), ctx.admin, post)
+
+      open_card(lv, "ric_sev", a)
+      edit(lv, "ric_sev", a, %{"title" => "Before the answer"})
+
+      # The question is open for a publish, already answered.
+      :sys.replace_state(lv.pid, fn state ->
+        state
+        |> put_in([Access.key(:socket), Access.key(:assigns), :severity_ask], %{
+          action: "publish",
+          resolve: %{}
+        })
+        |> put_in([Access.key(:socket), Access.key(:assigns), :severity_choice], "routine")
+      end)
+
+      render_click(lv, "severity_confirm", %{})
+      settle(lv)
+
+      assert title_of(a, ctx.admin) == "Before the answer"
+      assert CMS.get_post!(post.id, actor: ctx.admin).state == :published
+      assert assigns(lv).inline_dirty == %{}
+    end
+
+    test "a failing card stops the severity question's Publish", ctx do
+      field!(ctx.admin, "ric_sevx")
+      a = page!(ctx.admin)
+      post = post_with!(ctx.admin, "ric_sevx", [a])
+      lv = open_editor(build_conn(), ctx.admin, post)
+
+      open_card(lv, "ric_sevx", a)
+      edit(lv, "ric_sevx", a, %{"title" => ""})
+
+      :sys.replace_state(lv.pid, fn state ->
+        state
+        |> put_in([Access.key(:socket), Access.key(:assigns), :severity_ask], %{
+          action: "publish",
+          resolve: %{}
+        })
+        |> put_in([Access.key(:socket), Access.key(:assigns), :severity_choice], "routine")
+      end)
+
+      render_click(lv, "severity_confirm", %{})
+      assert settle(lv) =~ "this record was not saved"
+      assert CMS.get_post!(post.id, actor: ctx.admin).state == :draft
+    end
+
+    test "the lost-update panel's Publish saves the dirty card first", ctx do
+      field!(ctx.admin, "ric_conflict")
+      a = page!(ctx.admin)
+
+      post =
+        ctx.admin
+        |> post_with!("ric_conflict", [a])
+        |> then(&CMS.publish_post!(&1, %{}, actor: ctx.admin))
+
+      lv = open_editor(build_conn(), ctx.admin, post)
+
+      open_card(lv, "ric_conflict", a)
+      edit(lv, "ric_conflict", a, %{"title" => "Before the choice"})
+
+      # The panel is open with every field decided.
+      :sys.replace_state(lv.pid, fn state ->
+        state
+        |> put_in([Access.key(:socket), Access.key(:assigns), :publish_conflicts], ["title"])
+        |> put_in([Access.key(:socket), Access.key(:assigns), :conflict_choices], %{
+          "title" => "mine"
+        })
+      end)
+
+      render_click(lv, "conflict_publish", %{})
+      settle(lv)
+
+      assert title_of(a, ctx.admin) == "Before the choice"
+      assert assigns(lv).inline_dirty == %{}
+      assert assigns(lv).cascade == nil
+    end
+
+    test "Publish changes saves the dirty card first", ctx do
+      field!(ctx.admin, "ric_pc")
+      a = page!(ctx.admin)
+
+      post =
+        ctx.admin
+        |> post_with!("ric_pc", [a])
+        |> then(&CMS.publish_post!(&1, %{}, actor: ctx.admin))
+
+      lv = open_editor(build_conn(), ctx.admin, post)
+
+      open_card(lv, "ric_pc", a)
+      edit(lv, "ric_pc", a, %{"title" => "Before publish changes"})
+
+      render_click(lv, "workflow", %{"action" => "publish_changes"})
+      settle(lv)
+
+      assert title_of(a, ctx.admin) == "Before publish changes"
+      assert assigns(lv).inline_dirty == %{}
     end
   end
 end
