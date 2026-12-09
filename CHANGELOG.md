@@ -247,7 +247,7 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
   It could stay stale until its cache expired: up to an hour for published content, 5 minutes for most settings, 60 seconds for the admin allowlist and sign-in policies. No configuration change.
   ([#3684](https://github.com/The-Verscienta/kiln_cms/pull/3684) · [long form](docs/changelog/unreleased.md#content-cache-fill-guard))
 - **A large audio or video upload on a slow uplink is now promoted out of quarantine instead of timing out on every attempt.**
-  Its metadata-strip job gets time in proportion to the file's size, from 10 minutes up to 2 hours. No configuration change.
+  Its metadata-strip job gets time in proportion to the file's size, from 10 minutes up to 2 hours, and the quarantine sweep leaves a running strip alone for that long plus 15 minutes. No configuration change.
   ([#3680](https://github.com/The-Verscienta/kiln_cms/pull/3680) · [long form](docs/changelog/unreleased.md#av-strip-timeout))
 - **Each edit of a federated document now goes out as its own `Update`, so servers that drop repeated activity ids no longer ignore every edit after the first.**
   A retry of the same edit keeps its id. No configuration change.
@@ -267,6 +267,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **On a multi-node deployment, re-firing or unpublishing a document now evicts its compiled artifact on every node, not only the one that did the work.**
   The other nodes served the old body for up to an hour. They now drop it and refill from the database.
   ([#3669](https://github.com/The-Verscienta/kiln_cms/pull/3669) · [long form](docs/changelog/unreleased.md#firing-cache-cluster-evict))
+- **On a multi-node deployment, unpublishing, trashing or gating a live page now clears its cached HTML, sitemaps, `llms.txt` and feeds on every node, not only the one that took the write.**
+  The other nodes served the old anonymous page, a page just made member-only included, for up to an hour. Rolling deploys need no steps.
+  ([#3709](https://github.com/The-Verscienta/kiln_cms/pull/3709) · [long form](docs/changelog/unreleased.md#content-cache-cluster-bust))
 - **Account and invitation mail checks the suppression lists again when it is sent, so an address that hard-bounces while its mail waits or retries is not mailed.**
   A skipped job completes without being listed as a delivery failure. No kind of mail is exempt, as at enqueue.
   ([#3667](https://github.com/The-Verscienta/kiln_cms/pull/3667) · [long form](docs/changelog/unreleased.md#delivery-worker-send-time-suppression))

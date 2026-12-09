@@ -10,12 +10,16 @@ defmodule KilnCMS.Cache do
   In keeping with the project's minimal-ops goal this is in-process only (no
   Redis/Dragonfly); a shared multi-node cache is deferred until measured (D2).
   A few keys are the exception to what that costs on a cluster —
-  `bust_code_injection/1`, `bust_branding/1`, `bust_feed_policy/1` and
-  `bump_head_generation/1` reach every node via `KilnCMS.Cache.ClusterBust`,
-  because an operator deleting an executing script, an admin turning off
-  full-text syndication (#719), or a `<head>` settings save that must move the
-  delivery ETag (#1079) should not have to wait out a TTL on the nodes they did
-  not happen to hit (#739).
+  `bust_code_injection/1`, `bust_branding/1`, `bust_feed_policy/1`,
+  `bump_head_generation/1`, and a content write's own busts
+  (`bust_everywhere/3` and `bust_listings_everywhere/3`) reach every node via
+  `KilnCMS.Cache.ClusterBust`, because an operator deleting an executing
+  script, an admin turning off full-text syndication (#719), a `<head>`
+  settings save that must move the delivery ETag (#1079), or an editor
+  unpublishing, trashing or gating a live page should not have to wait out a
+  TTL on the nodes they did not happen to hit (#739). Re-fire waves and
+  automation rules still bust per record with the node-local `bust/3`; see
+  there for why.
 
   The generation tokens (`head_generation/1`, `menus_generation/1`) and each
   site's last-known admin allowlist live in a second, small instance of their
@@ -456,19 +460,44 @@ defmodule KilnCMS.Cache do
   fallback chain (`KilnCMS.I18n.Fallback`) landed on under the *requested*
   locale's key (same slug), so a single slug can live under several locale
   keys. Both cached shapes (bare record + HTML payload) are dropped.
+
+  **This node only**: every other node keeps its entries until the TTL. That
+  is on purpose for its callers, the re-fire waves (`KilnCMS.Firing.FireWorker`,
+  `KilnCMS.Firing.RefireWorker`) and automation rules
+  (`KilnCMS.Automation.RuleWorker`). A wave can touch thousands of documents
+  (#3632), and one broadcast per document would queue ahead of the
+  code-injection and other security busts in the single
+  `KilnCMS.Cache.ClusterBust` process. A content write busts with
+  `bust_everywhere/3` instead.
   """
   @spec bust(Ash.UUID.t(), String.t(), String.t()) :: :ok
   def bust(org_id, type, slug) when is_binary(type) and is_binary(slug) do
-    if enabled?() do
-      keys =
-        for locale <- KilnCMS.I18n.locales(),
-            shape <- @shapes,
-            do: key(shape, org_id, type, slug, locale)
-
-      FillGuard.bust(@cache, keys)
-    end
+    if enabled?(), do: FillGuard.bust(@cache, record_keys(org_id, type, slug))
 
     :ok
+  end
+
+  @doc """
+  `bust/3` on every node: drop every locale variant of both cached shapes of
+  one published record here, then ask the other nodes to do the same through
+  `KilnCMS.Cache.ClusterBust.broadcast/1`.
+
+  For a content write (`KilnCMS.CMS.Changes.BustContentCache`): an unpublish,
+  a trash, or an audience change on a live page must stop the anonymous HTML
+  on every node, not only on the one that took the write. Same best-effort
+  guarantee as every `ClusterBust` message; the TTL is the backstop.
+  """
+  @spec bust_everywhere(Ash.UUID.t(), String.t(), String.t()) :: :ok
+  def bust_everywhere(org_id, type, slug) when is_binary(type) and is_binary(slug) do
+    if enabled?(), do: ClusterBust.broadcast(record_keys(org_id, type, slug))
+
+    :ok
+  end
+
+  defp record_keys(org_id, type, slug) do
+    for locale <- KilnCMS.I18n.locales(),
+        shape <- @shapes,
+        do: key(shape, org_id, type, slug, locale)
   end
 
   @doc """
@@ -1054,10 +1083,12 @@ defmodule KilnCMS.Cache do
   """
   @spec bust_sitemap(Ash.UUID.t()) :: :ok
   def bust_sitemap(org_id) do
-    if enabled?(), do: FillGuard.bust(@cache, [sitemap_key(org_id), news_sitemap_key(org_id)])
+    if enabled?(), do: FillGuard.bust(@cache, sitemap_keys(org_id))
 
     :ok
   end
+
+  defp sitemap_keys(org_id), do: [sitemap_key(org_id), news_sitemap_key(org_id)]
 
   @doc "Cache key for a site's generated `llms.txt` (shared with the llms controller)."
   def llms_key(org_id), do: "llms:#{org_id}:txt"
@@ -1175,15 +1206,35 @@ defmodule KilnCMS.Cache do
   """
   @spec bust_feeds(Ash.UUID.t(), String.t() | atom() | nil, String.t() | nil) :: :ok
   def bust_feeds(org_id, type, locale \\ nil) do
-    if enabled?() do
-      keys =
-        for name <- feed_names(type, locale),
-            # `:ics` rides along (#480): a published event must appear in a
-            # subscribed calendar on the same hook that refreshes the feeds.
-            format <- [:atom, :json, :ics],
-            do: feed_key(org_id, name, format)
+    if enabled?(), do: FillGuard.bust(@cache, feed_keys(org_id, type, locale))
 
-      FillGuard.bust(@cache, keys)
+    :ok
+  end
+
+  defp feed_keys(org_id, type, locale) do
+    for name <- feed_names(type, locale),
+        # `:ics` rides along (#480): a published event must appear in a
+        # subscribed calendar on the same hook that refreshes the feeds.
+        format <- [:atom, :json, :ics],
+        do: feed_key(org_id, name, format)
+  end
+
+  @doc """
+  `bust_sitemap/1`, `bust_llms/1` and `bust_feeds/3` together, on every node,
+  in one `KilnCMS.Cache.ClusterBust.broadcast/1`.
+
+  For a content write (`KilnCMS.CMS.Changes.BustContentCache`): a page that
+  was unpublished, trashed or gated has to leave every node's sitemaps,
+  `llms.txt` and feeds, not only the writing node's. One message rather than
+  three, so a write adds one entry to the `ClusterBust` queue, not three.
+  """
+  @spec bust_listings_everywhere(Ash.UUID.t(), String.t() | atom() | nil, String.t() | nil) ::
+          :ok
+  def bust_listings_everywhere(org_id, type, locale) do
+    if enabled?() do
+      ClusterBust.broadcast(
+        sitemap_keys(org_id) ++ [llms_key(org_id)] ++ feed_keys(org_id, type, locale)
+      )
     end
 
     :ok

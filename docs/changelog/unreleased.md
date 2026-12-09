@@ -162,6 +162,14 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="content-cache-cluster-bust"></a>
+
+- **A content write's cache busts reach every node.** On a multi-node deployment, a write that changed a live page's published state (unpublish, archive, trash, expiry, or an audience or lock change) cleared the cached page only on the node that handled it, and every other node kept serving the old anonymous HTML until the cache's 60-minute TTL, including a page that had just been made member-only. The page's sitemap, `llms.txt` and feed entries lingered the same way.
+  - `KilnCMS.CMS.Changes.BustContentCache` now busts through `KilnCMS.Cache.ClusterBust` (`Cache.bust_everywhere/3` and `Cache.bust_listings_everywhere/3`), the channel code-injection and branding busts already use. Every release since v0.5.0 understands the message, so a rolling deploy needs no special steps.
+  - Re-fire waves and automation rules still bust with the node-local `Cache.bust/3`: a wave can touch thousands of documents, and one broadcast each would queue ahead of security busts in the single `ClusterBust` process.
+  - Cluster messages are best effort: a node restarting or cut off when one is sent keeps its copy until the TTL. **Flush delivery cache** on `/editor/system` clears every node at once.
+  - Type-registry and branding changes still clear sitemaps, `llms.txt` and feeds on the writing node only.
+
 <a id="bulk-add-release-full"></a>
 
 - **Bulk add to a release reports a full release on its own (#3299).** The console's bulk **Add to release** counted every refused add as one "N skipped", so once the item cap was exact (#3073) a full release refused the rest of the selection under the same words as records already reserved by another open release or outside the editor's scope.
@@ -227,6 +235,7 @@ carries the reasoning.
   - The 2-hour cap keeps the job inside `Oban.Lifeline`'s rescue window (`KILN_OBAN_RESCUE_AFTER_MINUTES`, 3 hours by default), so a long strip is never mistaken for an orphan and started a second time. At the cap, a 500 MB video needs an uplink of about 1.1 Mbit/s.
   - Lowering `S3_UPLOAD_MIN_BYTES_PER_SECOND` now also lengthens this timeout, on local-disk storage too.
   - Strip jobs queued before the upgrade size themselves from the item's size cap, or keep 10 minutes.
+  - `KilnCMS.Media.QuarantineReaper` leaves an item alone while its strip is executing and started within `AVStripWorker.max_timeout_ms/0` plus 15 minutes (2 hours 15 minutes), instead of a flat 30 minutes, so a long strip on an item older than `KILN_MEDIA_QUARANTINE_MAX_AGE_HOURS` is not reaped mid-run. The window still ends before Lifeline's rescue, so a job a dead node left `executing` becomes reapable.
 
 <a id="federation-update-ids"></a>
 

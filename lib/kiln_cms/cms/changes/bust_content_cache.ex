@@ -10,8 +10,19 @@ defmodule KilnCMS.CMS.Changes.BustContentCache do
   editing doesn't churn the cache.
 
   Invalidation is **per record**, not a full clear: only the affected
-  `{type, slug}` keys are dropped (`Cache.bust/2`). A slug edit busts both the
-  old and new slug so neither the stale nor the renamed entry lingers.
+  `{type, slug}` keys are dropped (`Cache.bust_everywhere/3`). A slug edit
+  busts both the old and new slug so neither the stale nor the renamed entry
+  lingers.
+
+  ## On every node
+
+  The busts go through `KilnCMS.Cache.ClusterBust`, not just this node's
+  cache. With a node-local bust, an unpublish, a trash, an expiry, or an
+  audience change on a live page reached only the node that took the write,
+  and every other node went on serving the old anonymous HTML until the
+  hour's TTL, including a page just made member-only. A re-fire wave busts
+  locally on purpose (`KilnCMS.Cache.bust/3` says why); this write is one
+  record, so it costs one message per slug plus one for the listings.
 
   ## After the commit
 
@@ -72,20 +83,20 @@ defmodule KilnCMS.CMS.Changes.BustContentCache do
     |> Enum.map(&Map.get(&1, :slug))
     |> Enum.reject(&is_nil/1)
     |> Enum.uniq()
-    |> Enum.each(&Cache.bust(org_id, type, &1))
+    |> Enum.each(&Cache.bust_everywhere(org_id, type, &1))
 
     # A publish/unpublish changes the set of public URLs, so the cached sitemap,
     # llms.txt and feeds (all keyed separately from per-record entries) must be
-    # dropped too. A feed is the one of these a human subscribes to, so a stale
-    # one is a missed notification rather than a slow crawl.
-    Cache.bust_sitemap(org_id)
-    Cache.bust_llms(org_id)
+    # dropped too, in one message. A feed is the one of these a human
+    # subscribes to, so a stale one is a missed notification rather than a slow
+    # crawl.
+    #
     # The record's own locale rides along (#720): a French publish has to drop
     # `/fr/feed.xml` as well as the default-locale ones. `locale` is a plain
     # attribute already on the struct, so this costs no read — which is exactly
     # why it does not fall under the "cannot load relationships in an
     # after_action" rule that keeps the taxonomy segments out.
-    Cache.bust_feeds(org_id, type, Map.get(record, :locale))
+    Cache.bust_listings_everywhere(org_id, type, Map.get(record, :locale))
   end
 
   # The cache key's type segment. Compiled types use their type atom; entries
