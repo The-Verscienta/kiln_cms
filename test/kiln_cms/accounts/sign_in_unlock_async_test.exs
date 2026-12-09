@@ -39,6 +39,13 @@ defmodule KilnCMS.Accounts.SignInUnlockAsyncTest do
 
     # A window boundary between the pause and the hand-off's check would leave
     # nothing paused and nothing mailed (#2937).
+    #
+    # Audited for rollover (#3611): these two are the only windowed budgets on
+    # this file's path. It calls `Accounts.request_sign_in_unlock` directly, so
+    # no `RateLimit` `:unlock` bucket is charged; nothing here claims an alert
+    # window (`:alert`); and "logs once" is `SignInUnlock.shed/0`'s monotonic
+    # interval, not a clock-aligned window. A new assertion on any of those
+    # pins its axis here.
     KilnCMS.ChallengeFixtures.pin_windows!([:account, :mail])
   end
 
