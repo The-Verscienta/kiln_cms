@@ -78,6 +78,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **If a site with live blogs has records whose custom fields were written without a save (raw SQL, a restored backup, a 1.5.0 to 1.12.1 backfill run not repeated), run `mix kiln.links.backfill` once after upgrading.**
   Live blog updates now come from the reference edges, so an update with no edge drops out until its next save. No migration; rolling back is safe.
   ([#3631](https://github.com/The-Verscienta/kiln_cms/pull/3631) · [long form](docs/changelog/unreleased.md#live-blog-reads-reference-edges-upgrade))
+- **Provenance: once you list a key id in `KILN_PROVENANCE_REVOKED_KEY_IDS`, keep it listed (removing it, or rolling back past this release, trusts the key again), and if you revoke the active key, mount its replacement in the same deploy.**
+  Without a replacement nothing is signed and `/api/provenance/public-key` answers `503`. Carry the variable into restores and disaster recovery. No migration.
+  ([#3711](https://github.com/The-Verscienta/kiln_cms/pull/3711) · [long form](docs/changelog/unreleased.md#provenance-revocation-upgrade))
 
 ### Breaking
 
@@ -179,6 +182,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **Redirects can be managed over the API: `POST` and `DELETE /api/json/redirects`, `GET /api/json/redirects/:id`, and GraphQL `redirects`, `redirect`, `createRedirect` and `destroyRedirect`.**
   Creating needs a `:read_write` key or a JWT on an admin account; deleting is a hard delete, so it takes an admin's JWT and no key. Every writer, the editor and the importer included, now refuses a path with a query string, the site root, a target that isn't a record of that type on the site, or a redirect at the target's own address. No migration.
   ([#3671](https://github.com/The-Verscienta/kiln_cms/pull/3671) · [long form](docs/changelog/unreleased.md#redirect-api))
+- **Provenance: revoke a signing key you no longer trust by listing its id in `KILN_PROVENANCE_REVOKED_KEY_IDS` (or `:revoked_key_ids`); it then verifies nothing, signs nothing and is never published, whether retired, mounted or the key `/setup` generated.**
+  Additive: a `reason` on the verify status, a `revoked` id list on the public key, and a revoked state on the console overview. A revoked active key answers `503` with `Retry-After`; a malformed id refuses to boot.
+  ([#3711](https://github.com/The-Verscienta/kiln_cms/pull/3711) · [long form](docs/changelog/unreleased.md#provenance-key-revocation))
 
 ### Changed
 
@@ -219,6 +225,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **Password policy: the "Also check administrators' passwords when they sign in" box now links to its guide, and the Security posture's Breached passwords line adds "Administrators are also checked at sign-in." when the box is on under Block or Warn.**
   The check's status and `facts` are unchanged; only the free-text `summary` gains a sentence. No migration, config or API change.
   ([#3691](https://github.com/The-Verscienta/kiln_cms/pull/3691) · [long form](docs/changelog/unreleased.md#password-policy-sign-in-guide-link))
+- **The provenance endpoints' `503` now carries the fixed detail "Signing key unavailable."; the cause is in the server log.**
+  Same status and `code` (`provenance_unavailable`); the log line is written once per cause on each node. No migration.
+  ([#3711](https://github.com/The-Verscienta/kiln_cms/pull/3711) · [long form](docs/changelog/unreleased.md#provenance-unavailable-fixed-detail))
 
 ### Fixed
 
@@ -369,6 +378,12 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **A reference id stored in upper or mixed case now names the same record everywhere a save, edge, reverse field, `on_target_delete: :clear`, GraphQL reference edit, delivery or live blog compares it, and only a 36-character text uuid counts as an id.**
   Saves no longer rebuild such an edge or trip `max_sources`, `[A, a]` no longer fails, and a readable target is no longer masked. Reference filters take the id in any case. No migration.
   ([#3631](https://github.com/The-Verscienta/kiln_cms/pull/3631) · [long form](docs/changelog/unreleased.md#reference-id-any-case))
+- **Public forms, newsletter sign-up, registration and first-run setup answer a field error, not a server error, for a value with a null character (U+0000) or invalid UTF-8; a newsletter display name is cleaned instead.**
+  Nothing is stored. Line breaks and tabs in form answers are kept. No migration.
+  ([#3711](https://github.com/The-Verscienta/kiln_cms/pull/3711) · [long form](docs/changelog/unreleased.md#unstorable-text-field-error))
+- **A plain `POST /auth/user/password/reset_request` now redirects to `/sign-in` with the reset form's message instead of a server error.**
+  The answer is the same whether or not the address has an account. No migration.
+  ([#3711](https://github.com/The-Verscienta/kiln_cms/pull/3711) · [long form](docs/changelog/unreleased.md#reset-request-post-redirect))
 
 ### Security
 
