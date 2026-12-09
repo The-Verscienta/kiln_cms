@@ -73,6 +73,12 @@ else.
 
 ### Fixed
 
+- **In a collaborative-editing room, only the tab that saves the room sends other people's rich text to the server, and that relay no longer keeps a session awake.**
+  Every open tab used to push the whole body on each remote keystroke, so a viewer who wasn't typing never timed out and one letter became a save check per tab.
+  ([#3462](https://github.com/The-Verscienta/kiln_cms/issues/3462) · [long form](docs/changelog/unreleased.md#collab-remote-edits-relay))
+- **A target that changes again while a referrer's re-fire is running now re-fires that referrer once more. Before, the change was absorbed by the running re-fire, which had already read the old target, and the referrer kept the old expansion until the next change.**
+  The queued re-fire waits for the running one, so two re-fires of one document never run side by side, and the wave stays bounded. v1.15.0 shipped this as a known issue. No migration, no API change.
+  ([#3674](https://github.com/The-Verscienta/kiln_cms/issues/3674) · [#3675](https://github.com/The-Verscienta/kiln_cms/issues/3675) · [long form](docs/changelog/unreleased.md#refire-change-while-running))
 - **Federation: a document published, unpublished and published again now goes out under new `Create` and `Delete` activity ids, so servers that deduplicate on the id no longer drop it.**
   Both ids end with the publish's time; the object id is unchanged, so Mastodon still refuses the re-publish (#3712).
   ([#3734](https://github.com/The-Verscienta/kiln_cms/pull/3734) · [long form](docs/changelog/unreleased.md#federation-republish-ids))

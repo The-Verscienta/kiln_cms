@@ -24,6 +24,7 @@ import {Table, TableRow, TableHeader, TableCell} from "@tiptap/extension-table"
 import {markdownPaste} from "./markdown_paste"
 import {ListDetect} from "./list_detect"
 import {EmptyHeadings} from "./empty_headings"
+import {isPersister, pushEventName, updateKind} from "./rich_text_push"
 
 // StarterKit v3 bundles Link, Underline, ListKeymap and TrailingNode. Link is
 // switched off here because LINK_EXTENSIONS registers its own, gated by
@@ -808,7 +809,7 @@ function mountSolo(hook) {
 // XmlFragment. Only the first peer seeds an empty fragment from the stored
 // HTML — later joiners take their content from the CRDT.
 async function mountCollab(hook, {token, topic, fragment}) {
-  const [{acquireDoc}, {default: Collaboration}, {default: CollaborationCaret}] =
+  const [{acquireDoc}, {default: Collaboration, isChangeOrigin}, {default: CollaborationCaret}] =
     await Promise.all([
       import("./collab.js"),
       import("@tiptap/extension-collaboration"),
@@ -845,6 +846,8 @@ async function mountCollab(hook, {token, topic, fragment}) {
   const frag = handle.doc.getXmlFragment(fragment)
   const seed = firstPeer && frag.length === 0 ? hook.el.dataset.content || "" : null
 
+  // `isChangeOrigin`: the transaction came out of the Yjs binding — another
+  // peer's text, not this person's (#3462, see rich_text_push.js).
   buildEditor(hook, [
     // Yjs owns undo/redo semantics under collaboration.
     StarterKit.configure({...STARTER_KIT, undoRedo: false}),
@@ -863,7 +866,7 @@ async function mountCollab(hook, {token, topic, fragment}) {
         color: hook.el.dataset.collabColor || "#f43f5e",
       },
     }),
-  ])
+  ], null, {isRemote: isChangeOrigin})
 
   // The Collaboration extension ignores the Editor `content` option, so the
   // first peer seeds the empty fragment explicitly — as a normal transaction
@@ -1009,7 +1012,9 @@ function syncInlineToolbar(hook) {
 
 // `content` seeds the editor; omit it under collaboration, where the CRDT
 // owns the document (TipTap ignores the option there anyway — see mountCollab).
-function buildEditor(hook, extensions, content = null) {
+// `isRemote(transaction)` says a change came from another collaborator; with
+// collaboration off nothing does.
+function buildEditor(hook, extensions, content = null, {isRemote = () => false} = {}) {
   const toolbarEl = hook.el.querySelector("[data-toolbar]")
   // Same guard as the inline toolbar: a button must not take focus from the
   // editor on mousedown. If it did, the click's `chain().focus()` would hand
@@ -1025,10 +1030,17 @@ function buildEditor(hook, extensions, content = null) {
   // form input: AshPhoenix drops params for fields the rendered form doesn't
   // know. The server-rendered legacy_html input stays untouched as the no-JS
   // fallback; the server clears it when a pushed body lands.
+  //
+  // Under collaboration a push is `rich_text_mirror` when all it carries is
+  // other peers' text (rich_text_push.js). Either way it is the whole
+  // document, so after it the server's copy is current.
   const pushBody = () => {
     clearTimeout(hook._debounce)
+    const event = pushEventName({collab: !!hook.collab, pendingLocal: hook._pendingLocal})
     hook._pendingPush = false
-    hook.pushEvent("rich_text_body", {
+    hook._pendingLocal = false
+    hook._remoteBehind = false
+    hook.pushEvent(event, {
       id: hook.el.dataset.blockId || null,
       idx: hook.el.dataset.blockIndex,
       doc: hook.editor.getJSON(),
@@ -1042,8 +1054,12 @@ function buildEditor(hook, extensions, content = null) {
   // mousedown, so Enter/Space on such a control flushes too. The attribute is
   // the whole contract (texttile's data-flush-body); what the buttons send
   // stays their business.
+  //
+  // A collab tab that skipped other peers' text (#3462) flushes too: Save
+  // writes this form, which would otherwise put their words back as they
+  // were at this tab's last push.
   const flushFor = e => {
-    if (!hook._pendingPush) return
+    if (!hook._pendingPush && !hook._remoteBehind) return
     const control = e.target && e.target.closest && e.target.closest("[data-flush-body]")
     if (control) pushBody()
   }
@@ -1122,13 +1138,25 @@ function buildEditor(hook, extensions, content = null) {
     // fire before the slash menu and toolbar below exist. That render is the
     // server's own state, not an edit, so there is nothing to push either.
     // Throwing here would abort the constructor and leave the block unsynced.
-    onUpdate: () => {
+    onUpdate: ({transaction}) => {
       if (!hook.slash) return
       hook.slash.update()
       syncToolbar()
+      // Another peer's text reaches the server once, from the persister's tab,
+      // not from every tab in the room (#3462). A tab that skips it is behind
+      // until its next push, which `onAttrsUpdated` below makes if this tab
+      // is elected persister meanwhile.
+      const kind = updateKind({remote: isRemote(transaction), persister: isPersister(hook.el.dataset)})
+      if (kind === "skip") {
+        hook._remoteBehind = true
+        return
+      }
+      if (kind === "local") {
+        hook._pendingLocal = true
+        hook._everEdited = true
+      }
       // Debounced push so the live preview reflects rich-text edits.
       hook._pendingPush = true
-      hook._everEdited = true
       clearTimeout(hook._debounce)
       hook._debounce = setTimeout(pushBody, 300)
     },
@@ -1158,6 +1186,13 @@ function buildEditor(hook, extensions, content = null) {
     },
   })
   hook.editor = editor
+
+  // The persister left and this tab was elected (`data-collab-persister`
+  // turned "true"): its form lacks whatever other peers typed since its last
+  // push, and its autosave is about to write the room, so catch it up now.
+  hook.onAttrsUpdated = () => {
+    if (hook.collab && hook._remoteBehind && isPersister(hook.el.dataset)) pushBody()
+  }
 
   // Back from a dropped line (liveness.js revives one; LiveView rejoins on its
   // own too). The rejoin remounted the LiveView from the database, so the
@@ -1212,7 +1247,7 @@ function buildEditor(hook, extensions, content = null) {
   // hears the push; only the block whose field is named answers.
   hook._flushRef = hook.handleEvent("flush_body", ({field}) => {
     if (!field || field !== hook.el.dataset.lockField) return
-    if (hook._pendingPush) pushBody()
+    if (hook._pendingPush || hook._remoteBehind) pushBody()
     hook.pushEvent("body_flushed", {field})
   })
 

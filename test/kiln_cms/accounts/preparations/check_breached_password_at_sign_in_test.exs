@@ -442,6 +442,10 @@ defmodule KilnCMS.Accounts.Preparations.CheckBreachedPasswordAtSignInTest do
       admin = member_of(a, :admin, pw)
       address = to_string(admin.email)
       tighten_throttle!(budget: 3, mail_budget: 50)
+      # The tests below claim an alert window and then expect the next pause
+      # to mail nothing: six hours turning between the two would mail it
+      # (#3611).
+      KilnCMS.ChallengeFixtures.pin_windows!([:alert])
       on_exit(fn -> AccountThrottle.reset(address) end)
       %{pw: pw, admin: admin, address: address}
     end
