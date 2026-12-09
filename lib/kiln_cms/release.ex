@@ -463,6 +463,30 @@ defmodule KilnCMS.Release do
   end
 
   @doc """
+  `mix kiln.org_domains` for a release (#3281): list the organizations whose
+  custom domain is stored with capitals or a trailing dot, and optionally
+  normalize the ones that clash with no other org first.
+
+      bin/kiln_cms eval 'KilnCMS.Release.org_domains()'
+      bin/kiln_cms eval 'KilnCMS.Release.org_domains(fix: true)'
+
+  Returns `:ok` when every stored domain is normalized, `{:error, message}`
+  otherwise; see `KilnCMS.Accounts.CustomDomainAudit`.
+  """
+  @spec org_domains(keyword()) :: :ok | {:error, String.t()}
+  def org_domains(opts \\ []) do
+    load_app()
+
+    {:ok, result, _} =
+      Ecto.Migrator.with_repo(hd(repos()), fn _repo ->
+        KilnCMS.Accounts.CustomDomainAudit.run_and_report(opts, &IO.puts/1)
+      end)
+
+    with {:error, message} <- result, do: IO.puts(message)
+    result
+  end
+
+  @doc """
   `mix kiln.reserved_paths` for a release (#2374): list the stored records
   whose slug or path alias a router-owned URL shadows.
 

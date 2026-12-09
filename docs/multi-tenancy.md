@@ -165,6 +165,14 @@ can't be a hostname, and `--fix` downcases the ones where that alone is
 enough. In a release, run `bin/kiln_cms eval 'KilnCMS.Release.org_slugs()'`.
 Kiln also warns at boot while any are left.
 
+A custom domain is stored in lower case, without a trailing dot (#3281):
+`WWW.Acme.com` is saved as `www.acme.com`, the host a browser sends. A domain
+saved by an earlier release kept its capitals and never resolved.
+`mix kiln.org_domains` lists those, and `--fix` stores them in lower case
+unless another org already has that domain. In a release, run
+`bin/kiln_cms eval 'KilnCMS.Release.org_domains()'`. Kiln warns at boot while
+any are left.
+
 Creating the **second** org turns strict host matching on unless
 `TENANT_STRICT_HOST` is already `true` — and since 0.12 an explicit `false` does
 not stop it (see above) — so before you create it, make sure every host the

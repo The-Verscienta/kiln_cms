@@ -79,6 +79,10 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
   Live blog updates now come from the reference edges, so an update with no edge drops out until its next save. No migration; rolling back is safe.
   ([#3631](https://github.com/The-Verscienta/kiln_cms/pull/3631) · [long form](docs/changelog/unreleased.md#live-blog-reads-reference-edges-upgrade))
 
+- **Multi-site installs: run `mix kiln.org_domains` once after upgrading, and `--fix` if it lists any site, so a custom domain saved with capital letters starts resolving.**
+  New saves are stored in lower case; rows saved before are only reported (Kiln also warns at boot). No migration; rolling back is safe.
+  ([#3281](https://github.com/The-Verscienta/kiln_cms/issues/3281) · [long form](docs/changelog/unreleased.md#custom-domain-lowercase-upgrade))
+
 ### Breaking
 
 - **`scripts/restore.sh db` and `end-access` refuse to run without `RESTORE_KEEP_ADMIN=<an admin's email>` (every other staff account is held) or `RESTORE_KEEP_ACCOUNTS=1` (none is), and the success line `KILN_RESTORE_ACCESS_STATUS=ended-and-checked` is retired.**
@@ -98,9 +102,6 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 - **Restoring a version saved before a custom field was renamed leaves that field empty.** Affects version restore and release rollback after a field rename; the old key is dropped with a log warning. Copy the value from the version compare before restoring and re-enter it afterwards.
   ([#3371](https://github.com/The-Verscienta/kiln_cms/issues/3371))
-
-- **A site whose custom domain was saved with capital letters is unreachable on that domain.** Affects site admins on multi-site installs; requests fall back to the default site, or are refused under strict host matching, with no error at save. Enter the custom domain in lower case.
-  ([#3281](https://github.com/The-Verscienta/kiln_cms/issues/3281))
 
 - **After a site's slug or custom domain changes, published pages keep linking to the old host.** Affects bylines and other absolute URLs in fired artifacts until each document is published again. Run `mix kiln.refire_all` after the change.
   ([#3282](https://github.com/The-Verscienta/kiln_cms/issues/3282))
@@ -222,6 +223,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 ### Fixed
 
+- **A site's custom domain saved with capital letters now resolves on that domain.**
+  It is stored in lower case on create and update; before, requests fell back to the default site, or were refused under strict host matching.
+  ([#3281](https://github.com/The-Verscienta/kiln_cms/issues/3281) · [long form](docs/changelog/unreleased.md#custom-domain-lowercase))
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
   ([#3706](https://github.com/The-Verscienta/kiln_cms/pull/3706) · [long form](docs/changelog/unreleased.md#bulk-add-release-full))

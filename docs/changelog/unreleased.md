@@ -42,6 +42,12 @@ carries the reasoning.
   - **What to do.** In a quiet period, run `mix kiln.links.backfill`, or on a release `bin/kiln_cms eval 'KilnCMS.Release.backfill_reference_links()'` ([Rebuild the reference edges from stored values](../extending-content.md#rebuild-the-reference-edges-from-stored-values)). It prints `Reference links: N written, M realigned, K removed.` and is safe to run again.
   - **Rolling back.** Safe. There is no migration; an older release reads the stored values as before.
 
+<a id="custom-domain-lowercase-upgrade"></a>
+
+- **Multi-site installs: run `mix kiln.org_domains` once after upgrading, and `--fix` if it lists any site (#3281).** From this release a site's custom domain is stored in lower case, without a trailing dot, when it is created or changed ([the fix](#custom-domain-lowercase)). A domain saved by an earlier release is left as it was, because changing a live site's host is the operator's call, as with slugs. Kiln warns at boot (`org_domains`) while any is left.
+  - **What to do.** Run `mix kiln.org_domains`, or on a release `bin/kiln_cms eval 'KilnCMS.Release.org_domains()'`. It lists each site whose stored domain has capitals or a trailing dot. `--fix` (`KilnCMS.Release.org_domains(fix: true)`) stores those in lower case and logs each one. Such a domain never resolved, so nothing that worked stops working. A site whose domain, in lower case, is already another site's is listed but not changed: decide which site keeps the domain and change the other one's yourself.
+  - **Rolling back.** Safe. There is no migration; an older release reads the lower-case value as before.
+
 ## Breaking
 
 <a id="restore-keep-admin-required"></a>
@@ -161,6 +167,10 @@ carries the reasoning.
   - **Upgrade.** No migration, environment variable or API change. Rolling the pin back is safe.
 
 ## Fixed
+
+<a id="custom-domain-lowercase"></a>
+
+- **A site's custom domain saved with capital letters now resolves on that domain (#3281).** Tenant resolution downcases the request host, drops a trailing dot, and then matches `custom_domain` exactly, but the domain was stored as typed. A site saved as `WWW.Acme.com` was therefore never found at the `www.acme.com` a browser sends: its requests fell back to the default site, or were refused under strict host matching, with no error at save. The create and update actions now normalize the domain before storing it (`KilnCMS.Accounts.Changes.NormalizeCustomDomain`), as they already did the slug, so the unique index also refuses a domain that differs from another site's only in case. Rows saved before are reported by `mix kiln.org_domains` ([upgrade note](#custom-domain-lowercase-upgrade)).
 
 <a id="content-cache-cluster-bust"></a>
 
