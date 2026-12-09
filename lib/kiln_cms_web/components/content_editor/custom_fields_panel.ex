@@ -29,6 +29,7 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
   alias KilnCMSWeb.ContentEditor.FlexibleItems
   alias KilnCMSWeb.ContentEditor.GroupRows
   alias KilnCMSWeb.ContentEditor.Localization
+  alias KilnCMSWeb.ContentEditor.StringParams
 
   @list_input_types KilnCMS.CMS.ScalarLists.types() -- [:select]
 
@@ -730,7 +731,10 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
        when type in @list_input_types,
        do: GroupRows.posted(form, name)
 
-  defp input_value(form, definition), do: custom_field_value(form, definition.name)
+  # A map or list in a field drawn as one scalar control (stored outside a
+  # save, #3687) draws as empty rather than crashing the input.
+  defp input_value(form, definition),
+    do: StringParams.input_value(definition, custom_field_value(form, definition.name))
 
   # What a field's input offers: the site's people for a `:user` field (#2044),
   # the field's options then the terms in use for a multiple select, the

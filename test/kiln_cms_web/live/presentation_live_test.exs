@@ -167,6 +167,55 @@ defmodule KilnCMSWeb.PresentationLiveTest do
     assert_receive {:preview_update, %{title: "Live post"}}, 2_000
   end
 
+  # Writes sanitize a rich-text block's `legacy_html`, but a row stored before
+  # that (or by any path that skipped it) still holds whatever was written. The
+  # inline editor region renders it through the same sanitizer delivery uses.
+  test "a rich-text region renders stored HTML sanitized", %{conn: conn} do
+    admin = user(:admin)
+
+    post =
+      CMS.create_post!(
+        %{
+          title: "Rich post",
+          slug: "pl-#{System.unique_integer([:positive])}",
+          block_tree:
+            KilnCMS.TypedFixtures.typed_blocks([
+              %{"type" => "rich_text", "content" => "<p>Placeholder</p>", "order" => 1}
+            ])
+        },
+        actor: admin
+      )
+
+    block_id = heading_block_id(post)
+    table = AshPostgres.DataLayer.Info.table(KilnCMS.CMS.Post)
+
+    KilnCMS.Repo.query!(
+      "UPDATE #{table} SET blocks[1] = " <>
+        "jsonb_set(blocks[1], '{value,legacy_html}', to_jsonb($1::text)) WHERE id = $2",
+      [
+        ~s|<p>Kept text</p><img src="x" onerror="alert(1)"><script>bad()</script>|,
+        Ecto.UUID.dump!(post.id)
+      ]
+    )
+
+    {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/presentation/post/#{post.slug}")
+
+    html =
+      render_hook(lv, "edit_field", %{
+        "type" => "post",
+        "id" => post.id,
+        "block" => block_id,
+        "field" => "body"
+      })
+
+    region = html |> LazyHTML.from_fragment() |> LazyHTML.query(~s([data-kiln-block-mode="html"]))
+    region_html = LazyHTML.to_html(region)
+
+    assert region_html =~ "Kept text"
+    refute region_html =~ "<script"
+    refute region_html =~ "<img"
+  end
+
   # #2767: the broadcast is what the pop-out and guest previews re-render
   # from, so a fragment it leaves unexpanded blanks there after every save.
   test "the save broadcast inlines the post's fragments", %{conn: conn} do

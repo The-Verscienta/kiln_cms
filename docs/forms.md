@@ -49,7 +49,9 @@ in-product UI at all.
 Every value is validated server-side whatever the client did, on the on-site
 form, the embed and `POST /api/forms/<slug>` alike. Blank optional values are
 dropped (nothing stored). A list or object sent for a single-value type is
-refused as "is not valid".
+refused as "is not valid", and so is a value with a null character (U+0000)
+in it, on any field type; line breaks and tabs are kept. A body that isn't
+valid UTF-8 is refused with a `400` before any field is read.
 
 | Type | Accepts | Stored in `data` (and in the `form.submitted` webhook) |
 | --- | --- | --- |

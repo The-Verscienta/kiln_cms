@@ -650,7 +650,7 @@ defmodule KilnCMSWeb.PresentationLive do
       data-content={@block.value}
       class="kiln-block min-h-24 rounded border border-base-300 p-2"
     >
-      {Phoenix.HTML.raw(@block.value)}
+      {KilnCMS.HTMLSanitizer.rich_text_raw(@block.value)}
     </div>
     """
   end

@@ -403,6 +403,57 @@ defmodule KilnCMS.Governance.ChainTest do
     assert :verified = Chain.verify(Page, "page", page.id, page.org_id)
   end
 
+  test "a revoked retired key reads :unverifiable, and the trail says it was revoked" do
+    page = published_page(admin())
+    public_pem = rotate!()
+    register_retired!([public_pem])
+    assert :verified = Chain.verify(Page, "page", page.id, page.org_id)
+    refute KilnCMS.Governance.trail("page", page.id, page.org_id).chain_revoked_key?
+
+    %{key_id: revoked} = Chain.latest_anchor("page", page.id, page.org_id)
+
+    Application.put_env(
+      :kiln_cms,
+      KilnCMS.Provenance,
+      Keyword.put(Application.get_env(:kiln_cms, KilnCMS.Provenance), :revoked_key_ids, [revoked])
+    )
+
+    # Never red: the history is intact, the key is simply no longer trusted.
+    assert :unverifiable = Chain.verify(Page, "page", page.id, page.org_id)
+
+    trail = KilnCMS.Governance.trail("page", page.id, page.org_id)
+    assert trail.chain == :unverifiable
+    assert trail.chain_revoked_key?
+  end
+
+  test "the revoked-key reading follows the anchor that is unverifiable, not any anchor" do
+    actor = admin()
+    page = published_page(actor)
+    %{key_id: revoked} = Chain.latest_anchor("page", page.id, page.org_id)
+
+    # A newer anchor under a second key, which is then rotated out and never
+    # registered: that anchor is what makes the chain unverifiable.
+    rotate!()
+    {:ok, page} = CMS.update_page(page, %{title: "Anchored again"}, actor: actor)
+    :ok = Chain.anchor(page)
+    %{key_id: unknown} = Chain.latest_anchor("page", page.id, page.org_id)
+    assert is_binary(unknown) and unknown != revoked
+    rotate!()
+
+    Application.put_env(
+      :kiln_cms,
+      KilnCMS.Provenance,
+      Keyword.put(Application.get_env(:kiln_cms, KilnCMS.Provenance), :revoked_key_ids, [revoked])
+    )
+
+    trail = KilnCMS.Governance.trail("page", page.id, page.org_id)
+
+    assert trail.chain == :unverifiable
+    # The older anchor's key is revoked, but the newest unverifiable anchor's
+    # key is merely not held, so the retired-key advice is the right one.
+    refute trail.chain_revoked_key?
+  end
+
   test "holding the retired key does not launder a doctored anchor signature" do
     page = published_page(admin())
     register_retired!([rotate!()])

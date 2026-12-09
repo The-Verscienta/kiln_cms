@@ -65,6 +65,23 @@ defmodule KilnCMS.Security.RecorderTest do
       assert String.length(Recorder.request_context(conn).user_agent) == 512
     end
 
+    # A header value may carry bytes that aren't UTF-8, which Postgres can't
+    # store: the event would fail to record, and in the caller's transaction.
+    test "from a conn: a user agent that isn't valid UTF-8 is kept, cleaned" do
+      conn =
+        Plug.Test.conn(:get, "/")
+        |> Map.put(:remote_ip, {203, 0, 113, 9})
+        |> Plug.Conn.put_req_header("user-agent", <<"Mozilla/5.0 ", 0xFF, "Test">>)
+
+      request = Recorder.request_context(conn)
+      assert request.user_agent == "Mozilla/5.0 �Test"
+
+      assert {:ok, event} =
+               Recorder.record(:sign_in_failed, tenant: org_id(), user: nil, request: request)
+
+      assert event.user_agent == "Mozilla/5.0 �Test"
+    end
+
     test "from connect_info: peer address, no trusted proxy so X-Forwarded-For is ignored" do
       info = %{
         peer_data: %{address: {198, 51, 100, 4}, port: 1, ssl_cert: nil},
