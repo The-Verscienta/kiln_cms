@@ -12,6 +12,7 @@ defmodule KilnCMSWeb.BlockComponents do
   use KilnCMSWeb, :verified_routes
 
   alias KilnCMS.Blocks
+  alias KilnCMS.Blocks.Outline
   alias KilnCMS.CMS.TypedBlocks
   alias KilnCMS.Forms.DateLimits
   alias KilnCMS.Forms.Logic
@@ -21,6 +22,9 @@ defmodule KilnCMSWeb.BlockComponents do
 
   # The rendered width of an image block in the stock reading column.
   @column_image_sizes "(max-width: 768px) 100vw, 768px"
+
+  # The blocks that title themselves at their place in the outline (#3290).
+  @titled Outline.titled()
 
   @doc "The image `sizes` for a block laid out in the reading column."
   @spec column_image_sizes() :: String.t()
@@ -70,6 +74,15 @@ defmodule KilnCMSWeb.BlockComponents do
   # so the response to a submission is in the page's language (#2465). nil —
   # the previews — posts to the bare path.
   attr :locale, :string, default: nil
+
+  # A block whose own render is empty — a video, audio or file placeholder
+  # with nothing picked yet, a plugin block with nothing to show, an
+  # unexpanded fragment — renders nothing at all, not an empty `.kiln-block`
+  # box (#3290). The fired artifact has nothing there either.
+  def render_block(%{block: %{type: type, content: nil}} = assigns)
+      when type in ~w(video audio file plugin fragment) do
+    ~H""
+  end
 
   def render_block(%{block: %{type: type}} = assigns) do
     assigns = assign(assigns, :type, type)
@@ -153,7 +166,13 @@ defmodule KilnCMSWeb.BlockComponents do
                 carries its own srcset/focal/dimensions, resolved by delivery's
                 batch media load. --%>
           <section class="kiln-gallery space-y-2">
-            <h2 :if={@block.content not in [nil, ""]} class="text-xl font-bold">{@block.content}</h2>
+            <.dynamic_tag
+              :if={@block.content not in [nil, ""]}
+              tag_name={title_tag(@block)}
+              class="text-xl font-bold"
+            >
+              {@block.content}
+            </.dynamic_tag>
             <%!-- A carousel scrolls, so it takes keyboard focus and a name (#2590);
                   grid and masonry have no scroll label and stay untouched. --%>
             <div
@@ -205,7 +224,13 @@ defmodule KilnCMSWeb.BlockComponents do
                 contributes nothing to the structured-data graph. See
                 KilnCMS.Blocks.Accordion. --%>
           <section class="kiln-accordion space-y-2">
-            <h2 :if={@block.content not in [nil, ""]} class="text-xl font-bold">{@block.content}</h2>
+            <.dynamic_tag
+              :if={@block.content not in [nil, ""]}
+              tag_name={title_tag(@block)}
+              class="text-xl font-bold"
+            >
+              {@block.content}
+            </.dynamic_tag>
             <%!-- Indexed AFTER filtering, matching the block's own serializer.
                   Indexing first would open panel zero of the raw list — so a
                   blank leading row (one click too many on "Add panel") leaves
@@ -223,7 +248,13 @@ defmodule KilnCMSWeb.BlockComponents do
         <% @type == "faq" -> %>
           <%!-- GEO Q&A block (#357): title in content, item rows in :items. --%>
           <section class="kiln-faq space-y-2">
-            <h2 :if={@block.content not in [nil, ""]} class="text-xl font-bold">{@block.content}</h2>
+            <.dynamic_tag
+              :if={@block.content not in [nil, ""]}
+              tag_name={title_tag(@block)}
+              class="text-xl font-bold"
+            >
+              {@block.content}
+            </.dynamic_tag>
             <details
               :for={item <- @block[:items] || []}
               :if={item["question"] not in [nil, ""]}
@@ -236,7 +267,13 @@ defmodule KilnCMSWeb.BlockComponents do
         <% @type == "how_to" -> %>
           <%!-- GEO step-by-step block (#357): name in content, rows in :steps. --%>
           <section class="kiln-howto space-y-2">
-            <h2 :if={@block.content not in [nil, ""]} class="text-xl font-bold">{@block.content}</h2>
+            <.dynamic_tag
+              :if={@block.content not in [nil, ""]}
+              tag_name={title_tag(@block)}
+              class="text-xl font-bold"
+            >
+              {@block.content}
+            </.dynamic_tag>
             <p :if={@block[:description] not in [nil, ""]} class="text-base-content/80">
               {@block[:description]}
             </p>
@@ -524,7 +561,13 @@ defmodule KilnCMSWeb.BlockComponents do
       action={I18n.pinned_path(@locale, KilnCMS.Blocks.NewsletterSignup.action())}
       class="kiln-newsletter-signup space-y-3 rounded-lg border border-base-300 p-4"
     >
-      <h2 :if={present?(@block.content)} class="text-xl font-bold">{@block.content}</h2>
+      <.dynamic_tag
+        :if={present?(@block.content)}
+        tag_name={title_tag(@block)}
+        class="text-xl font-bold"
+      >
+        {@block.content}
+      </.dynamic_tag>
       <p :if={present?(@block[:intro])} class="text-sm text-base-content/70">{@block[:intro]}</p>
 
       <div style="position:absolute;left:-9999px" aria-hidden="true">
@@ -1057,11 +1100,39 @@ defmodule KilnCMSWeb.BlockComponents do
   them first and then calls this.
   """
   @spec view_blocks([term()] | nil) :: [map()]
-  def view_blocks(blocks) do
-    blocks
-    |> TypedBlocks.to_typed()
-    |> Enum.map(&(&1 |> view() |> Map.put(:id, Map.get(&1, :id))))
+  def view_blocks(blocks), do: blocks |> TypedBlocks.to_typed() |> view_placed(1)
+
+  # Each block at its place in the outline (#3290): a titled block carries the
+  # level its title renders at, and a `columns` block hands its cells the
+  # level they nest under — the same walk the fired artifact takes
+  # (`KilnCMS.Blocks.Outline`).
+  defp view_placed(typed, context) do
+    typed
+    |> Outline.with_levels(context)
+    |> Enum.map(fn {block, level} ->
+      block |> view(level) |> Map.put(:id, Map.get(block, :id))
+    end)
   end
+
+  defp view(%Blocks.Columns{} = b, context) do
+    cols =
+      for col <- List.wrap(b.columns), is_map(col) do
+        blocks = col |> Map.get("blocks", Map.get(col, :blocks, [])) |> TypedBlocks.to_typed()
+        %{blocks: view_placed(blocks, context)}
+      end
+
+    %{
+      type: "columns",
+      content: nil,
+      columns: cols,
+      style: Blocks.Columns.grid_style(b.layout, b.gap, length(cols))
+    }
+  end
+
+  defp view(%module{} = b, level) when module in @titled,
+    do: b |> view() |> Map.put(:title_level, level)
+
+  defp view(b, _level), do: view(b)
 
   # The level rides along (#2769), clamped by the block's own rule, so a
   # Markdown `#`/`###` outline is not flattened to `<h2>`s on the live page.
@@ -1164,20 +1235,6 @@ defmodule KilnCMSWeb.BlockComponents do
     }
   end
 
-  defp view(%Blocks.Columns{} = b) do
-    cols =
-      for col <- List.wrap(b.columns), is_map(col) do
-        %{blocks: col |> Map.get("blocks", Map.get(col, :blocks, [])) |> view_blocks()}
-      end
-
-    %{
-      type: "columns",
-      content: nil,
-      columns: cols,
-      style: Blocks.Columns.grid_style(b.layout, b.gap, length(cols))
-    }
-  end
-
   defp view(%Blocks.Custom{} = b), do: %{type: "custom", content: b.content}
 
   # Self-hosted media and file downloads (#481, #494, #2767) render their own
@@ -1216,8 +1273,13 @@ defmodule KilnCMSWeb.BlockComponents do
   # plugin fallback and the core media blocks (whose renderers escape every
   # field and scheme-filter pasted URLs) reach it.
   # sobelow_skip ["XSS.Raw"]
+  #
+  # `nil` when the render is empty, so `render_block/1` draws no wrapper.
   defp own_web_html(block) do
-    block |> Blocks.render(:web) |> List.wrap() |> IO.iodata_to_binary() |> Phoenix.HTML.raw()
+    case block |> Blocks.render(:web) |> List.wrap() |> IO.iodata_to_binary() do
+      "" -> nil
+      html -> Phoenix.HTML.raw(html)
+    end
   end
 
   defp plugin_block?(%module{}), do: module in Kiln.Plugins.blocks()
@@ -1227,6 +1289,12 @@ defmodule KilnCMSWeb.BlockComponents do
   # every heading was before levels reached this renderer.
   defp heading_tag(%{level: level}) when level in 1..6, do: "h#{level}"
   defp heading_tag(_block), do: "h2"
+
+  # A titled block's title (#3290), at the level `view_blocks/1` placed it. A
+  # hand-built map with none is titled as it always was, directly under the
+  # page title.
+  defp title_tag(%{title_level: level}) when level in 2..6, do: "h#{level}"
+  defp title_tag(_block), do: "h2"
 
   # The items each renderable surface actually shows, filtered the same way the
   # block modules' own `:web` serializers filter. Two renderers over one block

@@ -173,7 +173,8 @@ defmodule Kiln.Advisory.WalkTest do
 
       assert Walk.compute(blocks).outline == [
                %{level: 2, text: "Intro", index: 0},
-               %{level: 2, text: "Questions", index: 1},
+               # One level under the heading before it, as it renders (#3290).
+               %{level: 3, text: "Questions", index: 1},
                %{level: 3, text: "Detail", index: 2},
                %{level: 4, text: "Deeper", index: 3}
              ]
@@ -222,6 +223,66 @@ defmodule Kiln.Advisory.WalkTest do
       # before the walk starts.
       signup = %{"_type" => "newsletter_signup", "heading" => %{"en" => "News"}}
       assert Walk.compute([signup]).outline == []
+    end
+
+    test "a block title is judged at the level it renders at (#3290)" do
+      blocks = [
+        %{"_type" => "heading", "text" => "Intro", "level" => 3},
+        %{"_type" => "faq", "title" => "Questions"},
+        %{"_type" => "accordion", "title" => "More"},
+        legacy("<h5>Deep</h5>"),
+        %{"_type" => "how_to", "name" => "Steps"},
+        %{"_type" => "heading", "text" => "Top", "level" => 1},
+        %{"_type" => "gallery", "title" => "Photos"}
+      ]
+
+      assert blocks |> Walk.compute() |> Map.fetch!(:outline) |> Enum.map(&{&1.text, &1.level}) ==
+               [
+                 {"Intro", 3},
+                 {"Questions", 4},
+                 {"More", 4},
+                 {"Deep", 5},
+                 {"Steps", 6},
+                 {"Top", 1},
+                 {"Photos", 2}
+               ]
+
+      # The walk and the fired render agree on every title's level.
+      html =
+        blocks
+        |> TypedBlocks.to_typed()
+        |> KilnCMS.Blocks.Outline.render_web()
+        |> IO.iodata_to_binary()
+
+      assert html =~ "<h4>Questions</h4>"
+      assert html =~ "<h4>More</h4>"
+      assert html =~ "<h6>Steps</h6>"
+      assert html =~ "<h2>Photos</h2>"
+    end
+
+    test "a title in a column nests under the heading before the grid" do
+      columns = %{
+        "_type" => "columns",
+        "layout" => "1-1",
+        "columns" => [
+          %{"blocks" => [%{"_type" => "faq", "title" => "Left"}]},
+          %{
+            "blocks" => [
+              %{"_type" => "heading", "text" => "Cell", "level" => 4},
+              %{"_type" => "faq", "title" => "Right"}
+            ]
+          }
+        ]
+      }
+
+      blocks = [
+        %{"_type" => "heading", "text" => "Intro", "level" => 2},
+        columns,
+        %{"_type" => "faq", "title" => "After"}
+      ]
+
+      assert blocks |> Walk.compute() |> Map.fetch!(:outline) |> Enum.map(&{&1.text, &1.level}) ==
+               [{"Intro", 2}, {"Left", 3}, {"Cell", 4}, {"Right", 5}, {"After", 3}]
     end
 
     test "a title inside a column reports against the columns block" do

@@ -162,6 +162,14 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="block-render-gaps"></a>
+
+- **Block rendering gaps left from #2767 and #2769 (#3290).**
+  - **Newsletter emails.** A campaign is its document's fired `:web` HTML, which points at the site with root-relative paths: a video or audio block's `/media/<id>/stream`, its poster and captions track, a file block's `/media/<id>/download`, an internal link in the prose. In an inbox those led nowhere. `KilnCMS.Newsletter.MailWorker` now prefixes every root-relative `src`, `href` and `poster` with the campaign's own site address (`KilnCMS.Newsletter.EmailLinks`, `KilnCMSWeb.Tenant.base_url/1`). Absolute, `//host`, anchor and `mailto:` URLs are left alone. The media routes still authorize each request, so a link to a gated item gives a reader nothing a signed-out visitor would not get. The fired artifact itself is unchanged.
+  - **Block titles.** Gallery, accordion, FAQ, how-to and newsletter sign-up blocks titled themselves `<h2>` wherever they sat. They now render one level under the heading before them (a heading block, or a rich-text block's last heading), at most `<h6>`, and `<h2>` with no heading before them, as before. Two titled blocks in a row are siblings; a `columns` block's cells nest under the heading before the grid. One walk, `KilnCMS.Blocks.Outline`, places them for the fired `:web` artifact, the live page and previews, the content editor's preview, time-travel preview and the heading advisory, so the outline an author is warned about is the one that renders. A titled block's `render(block, :web)` is unchanged; the level comes from its new `render_web/2`. Fired artifacts pick the new levels up on their next publish (or `mix kiln.refire_all`).
+  - **Empty media blocks.** A video, audio or file block with nothing picked rendered an empty `kiln-video`/`kiln-audio`/`kiln-file` box, inside a `.kiln-block` wrapper on the live page. Its `:web` render is now empty, and the live page draws no wrapper for it, for a plugin block whose render is empty, or for an unexpanded fragment.
+  - **A level-1 heading under the page title** is left to the heading advisory, which already warns about it (`heading_level_one`, #3538). Kiln does not rewrite an author's levels.
+
 <a id="content-cache-cluster-bust"></a>
 
 - **A content write's cache busts reach every node.** On a multi-node deployment, a write that changed a live page's published state (unpublish, archive, trash, expiry, or an audience or lock change) cleared the cached page only on the node that handled it, and every other node kept serving the old anonymous HTML until the cache's 60-minute TTL, including a page that had just been made member-only. The page's sitemap, `llms.txt` and feed entries lingered the same way.
