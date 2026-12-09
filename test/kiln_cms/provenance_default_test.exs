@@ -184,13 +184,15 @@ defmodule KilnCMS.ProvenanceDefaultTest do
 
     test "is reported as undecryptable, not as no key" do
       assert {:error, :decrypt_failed} = Provenance.stored_key()
-      assert Provenance.stored_key_undecryptable?()
+      assert Provenance.key_status() == :undecryptable
       refute Provenance.key_available?()
     end
 
     test "is not regenerated: the singleton row would refuse it", %{actor: actor} do
       assert {:error, :stored_key_undecryptable} = Provenance.ensure_key(actor)
-      assert [_one] = Ash.read!(KilnCMS.Provenance.Settings, authorize?: false)
+      # Nor by the key worker, which would otherwise retry the refused insert.
+      assert :ok = KilnCMS.Provenance.GenerateKeyWorker.perform(%Oban.Job{args: %{}})
+      assert {:ok, _the_one_row} = KilnCMS.Firing.get_provenance_settings(authorize?: false)
     end
 
     test "fires unsigned, logging it once rather than once per fire", %{actor: actor} do
@@ -220,6 +222,93 @@ defmodule KilnCMS.ProvenanceDefaultTest do
 
       assert Provenance.key_available?()
       assert {:ok, :exists} = Provenance.ensure_key(admin())
+    end
+  end
+
+  describe "revoking the generated key" do
+    defp revoke!(key_id) do
+      cfg = Application.get_env(:kiln_cms, Provenance)
+      Application.put_env(:kiln_cms, Provenance, Keyword.put(cfg, :revoked_key_ids, [key_id]))
+    end
+
+    defp mount_new_key! do
+      var = "KILN_TEST_PROV_MOUNTED_#{System.unique_integer([:positive])}"
+      System.put_env(var, Keys.generate_rsa_pem())
+      on_exit(fn -> System.delete_env(var) end)
+      cfg = Application.get_env(:kiln_cms, Provenance)
+
+      Application.put_env(
+        :kiln_cms,
+        Provenance,
+        Keyword.put(cfg, :signing_key, {:env, %{"var" => var}})
+      )
+    end
+
+    defp artifact(page) do
+      {:ok, artifact} =
+        KilnCMS.Firing.get_artifact(:page, page.id, :json, authorize?: false, tenant: page.org_id)
+
+      artifact
+    end
+
+    test "once replaced by a mounted key, a revoked generated key stops verifying" do
+      actor = admin()
+      {:ok, _} = Provenance.ensure_key(actor)
+      page = publish!(actor)
+      signed_with = stored_manifest(page)["signature"]["key_id"]
+
+      mount_new_key!()
+      assert {:verified, _} = Provenance.verdict(artifact(page))
+
+      revoke!(signed_with)
+
+      refute Enum.any?(KeyRegistry.retired(), &(&1.key_id == signed_with))
+      assert {:error, {:revoked_key_id, ^signed_with}} = KeyRegistry.verifier(signed_with)
+      assert {:unverifiable, %{"reason" => "revoked_key"}} = Provenance.verdict(artifact(page))
+      assert %{total: 1, signed: 1, verifiable: 0} = Provenance.coverage(page.org_id)
+      # The mounted key still signs.
+      assert Provenance.key_available?()
+    end
+
+    test "while it is still the active key, nothing signs and nothing is generated" do
+      actor = admin()
+      {:ok, :generated} = Provenance.ensure_key(actor)
+      {:ok, %{key_id: key_id}} = KeyRegistry.current()
+
+      revoke!(key_id)
+
+      assert Provenance.key_status() == {:revoked, key_id}
+      refute Provenance.key_available?()
+      assert {:error, {:revoked_key_id, ^key_id}} = Provenance.ensure_key(actor)
+
+      page = publish!(actor)
+      assert stored_manifest(page) == nil
+    end
+
+    test "the key worker generates nothing when the generated key is revoked and nothing is mounted" do
+      {:ok, :generated} = Provenance.ensure_key(admin())
+      {:ok, stored_pem} = Provenance.stored_key()
+      {:ok, %{key_id: key_id}} = KeyRegistry.current()
+      revoke!(key_id)
+
+      # A clean no-op, not an attempt the singleton row then refuses (which
+      # Oban would retry, and log, three times).
+      assert :ok = KilnCMS.Provenance.GenerateKeyWorker.perform(%Oban.Job{args: %{}})
+
+      Provenance.forget_stored_key()
+      assert {:ok, ^stored_pem} = Provenance.stored_key()
+      assert Provenance.key_status() == {:revoked, key_id}
+    end
+
+    test "the key worker does not generate beside a revoked mounted key" do
+      mount_new_key!()
+      {:ok, %{key_id: key_id}} = KeyRegistry.current()
+      revoke!(key_id)
+
+      assert :ok = KilnCMS.Provenance.GenerateKeyWorker.perform(%Oban.Job{args: %{}})
+
+      assert {:error, _none} = Provenance.stored_key()
+      assert Provenance.key_status() == {:revoked, key_id}
     end
   end
 

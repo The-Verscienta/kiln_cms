@@ -602,6 +602,9 @@ defmodule KilnCMS.Backups.MediaArchive do
 
   ## Exclusion globs
 
+  # The globs are the operator's own backup exclusions, every literal character escaped by
+  # glob_source/1, matched against the media tree's own paths.
+  # sobelow_skip ["DOS.Regex"]
   defp compile_globs(globs) do
     for glob <- globs, is_binary(glob), glob = String.trim(glob), glob != "" do
       {String.contains?(glob, "/"), Regex.compile!("\\A" <> glob_source(glob) <> "\\z", "s")}

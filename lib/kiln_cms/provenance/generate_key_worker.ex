@@ -15,7 +15,8 @@ defmodule KilnCMS.Provenance.GenerateKeyWorker do
 
   Does nothing when a key already resolves: one the staging application
   mounts (`KILN_PROVENANCE_KEY_FILE` / `KILN_PROVENANCE_PRIVATE_KEY`), or one
-  generated since. `max_attempts: 3` covers a database blip at boot; past
+  generated since; or when the key that would sign is revoked, which only a
+  mounted key fixes. `max_attempts: 3` covers a database blip at boot; past
   that the overview's "Generate" button does the same thing.
   """
   use Oban.Worker, queue: :default, max_attempts: 3
@@ -24,7 +25,11 @@ defmodule KilnCMS.Provenance.GenerateKeyWorker do
 
   @impl Oban.Worker
   def perform(%Oban.Job{}) do
-    if Provenance.enabled?() and not Provenance.key_available?() do
+    # `:missing` only: a revoked key (`{:revoked, _}`) is replaced by mounting a
+    # new one, and generating beside it would not make anything sign; an
+    # `:undecryptable` stored key (#3699) holds the singleton row, so the insert
+    # could only be refused.
+    if Provenance.enabled?() and Provenance.key_status() == :missing do
       # authorize?: false — `:generate` is platform-admin only and a job has
       # no actor. Safe: it takes no input, writes only the instance's own key,
       # and only when none resolves; the singleton identity refuses a second

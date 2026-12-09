@@ -553,8 +553,15 @@ password to rotate):
     ([the last-factor rule](two-factor-auth.md#your-last-second-factor-stays-while-a-site-requires-one)).
     No one else can do it for them.
 14. **The generated provenance key** (`KilnCMS.Provenance.Settings`): mount a
-    key of your own (`KILN_PROVENANCE_KEY_FILE`), so new fires are signed
-    with a key that did not leak ([provenance.md](provenance.md#key-rotation)).
+    key of your own (`KILN_PROVENANCE_KEY_FILE`) and, in the same deploy,
+    revoke the generated key by listing its id
+    (`SELECT key_id FROM provenance_settings;`) in
+    `KILN_PROVENANCE_REVOKED_KEY_IDS`. Mounting a key alone leaves the
+    generated one trusted as retired, so anything signed with it would still
+    verify. Then re-fire published content (`mix kiln.refire_all`) so it is
+    signed with the new key, and keep the id listed for good: removing it, or
+    rolling back to a release without the variable, trusts the key again
+    ([Revoke a key you no longer trust](provenance.md#revoke-a-key-you-no-longer-trust)).
 15. **Emailed links in queued mail.** A queued mail job in the copy can hold
     a password-reset or magic link, which `TOKEN_SIGNING_SECRET` signs and
     which stays valid until it expires (up to 3 days). Revoke every unused
@@ -832,7 +839,7 @@ verify the feature.
 | `OIDC_CLIENT_SECRET` | Set and restart | Most IdPs allow two active secrets — add the new one at the IdP first | Complete one SSO sign-in |
 | `MEILI_MASTER_KEY` | Must match the running Meilisearch instance's key — rotate both together | None; search degrades between the two restarts | A search returns results; run `mix kiln.meili.reindex` if the index was rebuilt |
 | `KILN_VAPID_PRIVATE_KEY` / `KILN_VAPID_PUBLIC_KEY` | `mix kiln.vapid.gen`, set **both** halves, restart | **None** — rotation invalidates every live push subscription; the push service answers 403 and the row is pruned | Subscribers must re-enable notifications; expect the subscription count to drop to zero |
-| `KILN_PROVENANCE_PRIVATE_KEY` (or `KILN_PROVENANCE_KEY_FILE`) | Set the new key; **add the old key's public half** to `KILN_PROVENANCE_RETIRED_KEY_FILES` so previously signed anchors still verify | **Yes** — this is the one secret in the whole system with a real retired-key mechanism | `mix kiln.audit.verify` still verifies anchors signed under the old key; if it starts reporting them unsigned, the retired-key list is wrong |
+| `KILN_PROVENANCE_PRIVATE_KEY` (or `KILN_PROVENANCE_KEY_FILE`) | Set the new key; **add the old key's public half** to `KILN_PROVENANCE_RETIRED_KEY_FILES` so previously signed anchors still verify | **Yes** — this is the one secret in the whole system with a real retired-key mechanism | `mix kiln.audit.verify` still verifies anchors signed under the old key; if it starts reporting them unsigned, the retired-key list is wrong. If you no longer trust the old key, don't register it as retired: revoke its id in `KILN_PROVENANCE_REVOKED_KEY_IDS` in the same deploy and re-fire published content (`mix kiln.refire_all`); anchors it signed then read unverifiable ([provenance.md](provenance.md#revoke-a-key-you-no-longer-trust)) |
 | `KILN_GOVERNANCE_WITNESS_TOKEN` | Set and restart; rotate at the witness endpoint in the same window | Endpoint-dependent | The next checkpoint posts successfully |
 | `UNSPLASH_ACCESS_KEY` | Set and restart | None needed — read-only, no stored state | The Unsplash tab in the media library returns results |
 | `CHALLENGE_SECRET_KEY` (or the file `CHALLENGE_SECRET_KEY_FILE` names) | Create the new secret at the provider, then set it. The variable needs a restart on every node; the file is read at each verification, so replacing its contents takes effect with no restart. Rotate `CHALLENGE_SITE_KEY` with it if the provider issued a new pair (that one needs a restart) | Provider-dependent. While a node holds a secret the provider no longer accepts, Turnstile verifications count as the provider being unavailable (sign-ins are let through within [the outage bounds](human-verification.md#when-the-provider-is-down)), and reCAPTCHA refuses every challenged sign-in, registration and form | Trigger a challenge (a few failed sign-ins on one address) and complete it |

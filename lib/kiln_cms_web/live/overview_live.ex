@@ -150,6 +150,18 @@ defmodule KilnCMSWeb.OverviewLive do
            )
          )}
 
+      # The button is not rendered for a revoked key; an event that arrives
+      # anyway is declined before anything is written.
+      {:error, {:revoked_key_id, _key_id}} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           gettext(
+             "The signing key is revoked, and generating a key does not replace it. Mount a new key with KILN_PROVENANCE_KEY_FILE."
+           )
+         )}
+
       {:error, error} ->
         {:noreply,
          put_flash(
@@ -628,6 +640,40 @@ defmodule KilnCMSWeb.OverviewLive do
             >
               {gettext("Generate a key")}
             </button>
+            <a
+              href="https://github.com/The-Verscienta/kiln_cms/blob/main/docs/provenance.md"
+              target="_blank"
+              rel="noopener"
+              class="underline"
+            >
+              {gettext("How provenance works")}
+              <span class="sr-only">{gettext("(opens in a new tab)")}</span>
+            </a>
+          </span>
+        </.overview_strip>
+
+        <%!-- The key that would sign is revoked (KILN_PROVENANCE_REVOKED_KEY_IDS),
+              so artifacts are served `unsigned`. No "Generate" button: only a
+              mounted key replaces it. --%>
+        <.overview_strip
+          :if={@provenance_revoked_key}
+          id="overview-provenance-revoked"
+          tone_class="border-warning/30 bg-warning/5"
+          icon="hero-finger-print"
+          icon_class="text-warning-ink"
+        >
+          <span class="block text-sm font-medium">
+            {gettext(
+              "Published content is served unsigned: the signing key %{key_id} is revoked.",
+              key_id: @provenance_revoked_key
+            )}
+          </span>
+          <span class="block text-xs text-base-content/70">
+            {gettext(
+              "Mount a new key and set KILN_PROVENANCE_KEY_FILE to its path. Then re-fire existing content to sign it with the new key."
+            )}
+          </span>
+          <span class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium">
             <a
               href="https://github.com/The-Verscienta/kiln_cms/blob/main/docs/provenance.md"
               target="_blank"
@@ -1136,17 +1182,25 @@ defmodule KilnCMSWeb.OverviewLive do
   # serves every artifact `unsigned`. Platform-admin only, like the backup
   # strip: the key is instance-wide, and neither the variable nor the button is
   # something an org admin can act on.
+  #
+  # A revoked key is its own strip with no "Generate" button: the generated key
+  # cannot replace a mounted one, and is the revoked one when nothing is mounted.
   defp assign_provenance_warning(socket) do
-    unsigned? =
-      socket.assigns.platform_admin? and KilnCMS.Provenance.enabled?() and
-        not KilnCMS.Provenance.key_available?()
+    status =
+      if socket.assigns.platform_admin? and KilnCMS.Provenance.enabled?(),
+        do: KilnCMS.Provenance.key_status(),
+        else: :available
+
+    revoked_key =
+      case status do
+        {:revoked, key_id} -> key_id
+        _other -> nil
+      end
 
     socket
-    |> assign(:provenance_unsigned?, unsigned?)
-    |> assign(
-      :provenance_undecryptable?,
-      unsigned? and KilnCMS.Provenance.stored_key_undecryptable?()
-    )
+    |> assign(:provenance_unsigned?, status in [:missing, :undecryptable])
+    |> assign(:provenance_undecryptable?, status == :undecryptable)
+    |> assign(:provenance_revoked_key, revoked_key)
   end
 
   # Platform admins only (#2219): the strips are theirs alone, and the status

@@ -158,6 +158,180 @@ defmodule KilnCMS.Firing.RefireWorkerTest do
     end
   end
 
+  describe "a change made while a refire runs (#3675)" do
+    defp move_to(%Oban.Job{id: id}, state, started_ago \\ 0) do
+      {1, _} =
+        from(j in Oban.Job, where: j.id == ^id)
+        |> KilnCMS.Repo.update_all(
+          set: [
+            state: state,
+            attempted_at: DateTime.add(DateTime.utc_now(), -started_ago),
+            attempt: 1
+          ]
+        )
+    end
+
+    defp reload(%Oban.Job{id: id}), do: KilnCMS.Repo.get!(Oban.Job, id)
+
+    defp refire_args(id, through \\ nil),
+      do: %{
+        "org_id" => org(),
+        "type" => "page",
+        "id" => id,
+        "visited" => ["page:x"],
+        "through" => through
+      }
+
+    test "a refire enqueued while the same one executes is queued, then absorbs the next" do
+      args = refire_args(Ecto.UUID.generate())
+      running = args |> RefireWorker.new() |> Oban.insert!()
+      move_to(running, "executing")
+
+      queued = args |> RefireWorker.new() |> Oban.insert!()
+      refute queued.conflict?
+
+      third = args |> Map.put("visited", ["page:y"]) |> RefireWorker.new() |> Oban.insert!()
+      assert third.conflict?
+      assert third.id == queued.id
+    end
+
+    test "the queued refire waits for the running one, pass-through or not" do
+      id = Ecto.UUID.generate()
+      running = id |> refire_args() |> RefireWorker.new() |> Oban.insert!()
+      move_to(running, "executing", 10)
+
+      for through <- [nil, ["public"]] do
+        queued = id |> refire_args(through) |> RefireWorker.new() |> Oban.insert!()
+        refute queued.conflict?
+        move_to(queued, "executing", 1)
+
+        assert {:snooze, _seconds} = RefireWorker.perform(reload(queued))
+        move_to(queued, "completed")
+      end
+
+      # Another document's refire is not held.
+      other = Ecto.UUID.generate() |> refire_args() |> RefireWorker.new() |> Oban.insert!()
+      move_to(other, "executing", 1)
+      assert :ok = RefireWorker.perform(reload(other))
+    end
+
+    test "a target that changes while its referrer's refire runs reaches the referrer" do
+      actor = admin()
+      a = page(actor, [])
+      b = page(actor, [a.id])
+      drain()
+
+      # B's refire is running: it read A before A changed again.
+      running =
+        b.id
+        |> refire_args()
+        |> Map.put("visited", origin(a.id))
+        |> RefireWorker.new()
+        |> Oban.insert!()
+
+      move_to(running, "executing", 5)
+
+      References.invalidate(org(), :page, a.id, origin(a.id))
+
+      assert [%{state: "available"}] =
+               KilnCMS.Repo.all(
+                 from(j in Oban.Job,
+                   where:
+                     j.worker == "KilnCMS.Firing.RefireWorker" and j.id != ^running.id and
+                       fragment("? @> ?", j.args, ^%{"id" => b.id})
+                 )
+               )
+    end
+  end
+
+  describe "the production wave's shape (#3674)" do
+    # Runs the queued refires one at a time, oldest first, the way a queue that
+    # is far behind meets them: every pending job is aged an hour first. Each
+    # job is marked executing while it runs, and `while_running` gets a chance
+    # to change the world before it does. Returns the ids performed, in order.
+    defp run_wave(while_running, performed \\ []) do
+      if length(performed) > 2_000, do: flunk("the wave did not end")
+
+      from(j in Oban.Job,
+        where: j.worker == "KilnCMS.Firing.RefireWorker" and j.state == "available"
+      )
+      |> KilnCMS.Repo.update_all(set: [inserted_at: DateTime.add(DateTime.utc_now(), -3600)])
+
+      next =
+        from(j in Oban.Job,
+          where: j.worker == "KilnCMS.Firing.RefireWorker" and j.state == "available",
+          order_by: [asc: j.id],
+          limit: 1
+        )
+        |> KilnCMS.Repo.one()
+
+      case next do
+        nil ->
+          Enum.reverse(performed)
+
+        job ->
+          move_to(job, "executing")
+          while_running.(job)
+          assert :ok = RefireWorker.perform(reload(job))
+          move_to(job, "completed")
+          run_wave(while_running, [job.args["id"] | performed])
+      end
+    end
+
+    test "a dense cyclic wave stays bounded with the queue behind and fan-in while refires run" do
+      actor = admin()
+      n = 8
+
+      pages = for _ <- 1..n, do: CMS.create_page!(%{title: "P", slug: slug()}, actor: actor)
+      ids = Enum.map(pages, & &1.id)
+
+      for p <- pages do
+        p
+        |> CMS.update_page!(
+          %{blocks: KilnCMS.TypedFixtures.typed_blocks(Enum.map(ids -- [p.id], &ref_block/1))},
+          actor: actor
+        )
+        |> CMS.publish_page!(actor: actor)
+      end
+
+      drain()
+
+      # The worst case for change detection: every document's next fire
+      # changes its artifact, so each one passes the wave on in full.
+      Enum.each(ids, &make_stale/1)
+
+      # A batch update to a few documents everything references.
+      origins = Enum.take(ids, 3)
+      for o <- origins, do: References.invalidate(org(), :page, o, origin(o))
+
+      # The first time each document runs, one of its targets changes again
+      # under it: the fan-in that arrives while a refire executes.
+      seen = :ets.new(:refire_seen, [:set, :public])
+
+      performed =
+        run_wave(fn %{args: %{"id" => id}} ->
+          if :ets.insert_new(seen, {id}) do
+            target = hd(ids -- [id])
+            References.invalidate(org(), :page, target, origin(target))
+          end
+        end)
+
+      runs = Enum.frequencies(performed)
+
+      # Every document is reached, and each runs again after the change that
+      # arrived during its first run: that change is not dropped.
+      assert Map.keys(runs) |> Enum.sort() == Enum.sort(ids)
+      assert Enum.all?(runs, fn {_id, count} -> count >= 2 end)
+
+      # Bounded by documents, not by routes: a document runs once per target
+      # fire that reached it at most (n - 1 changed targets plus the fan-in),
+      # where the paths of up to four hops between two pages number in the
+      # hundreds.
+      assert Enum.all?(runs, fn {_id, count} -> count <= 2 * n end), inspect(runs)
+      assert length(performed) <= 2 * n * n
+    end
+  end
+
   describe "hop cap" do
     test "a job further out than max_hops/0 fires nothing" do
       actor = admin()

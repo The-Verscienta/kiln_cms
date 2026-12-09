@@ -17,6 +17,12 @@ defmodule KilnCMS.Accounts.AccountLock do
     * `OrgMembership` `:update` and `:grant_temporary_role` (#2774), first:
       an erasure demotes every membership it finds, and a tier written after
       it would put one back on the tombstone;
+    * `OrgMembership` `:change_audiences` (#3394), first, then the membership
+      row `FOR UPDATE` (`get_and_lock_for_update()`), so the audiences are
+      changed on the row as it stands. The entitlement recompute in
+      `KilnCMS.Billing.Entitlements` takes the account first too and then
+      every one of the account's membership rows `FOR UPDATE`, in id order,
+      so it and a console save take turns on a row;
     * `Billing.Membership` `:start` and `:comp`, and the entitlement
       recompute's write in `KilnCMS.Billing.Entitlements`, first;
     * `Billing.Membership` `:apply_provider_state` and `:uncomp`, first

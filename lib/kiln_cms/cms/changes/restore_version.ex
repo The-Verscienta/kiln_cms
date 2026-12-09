@@ -183,6 +183,9 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
     plan(changeset, version_id, context)
   end
 
+  # Module.concat on a module Kiln already defines (a registered resource or its AshPaperTrail
+  # Version twin): no new atom from input.
+  # sobelow_skip ["DOS.ModuleConcat"]
   defp apply_version(changeset, version_id, context) do
     version_module = Module.concat(changeset.resource, Version)
     source_id = changeset.data.id

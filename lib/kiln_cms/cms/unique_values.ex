@@ -389,7 +389,8 @@ defmodule KilnCMS.CMS.UniqueValues do
           groups: non_neg_integer(),
           samples: list()
         }
-  # sobelow_skip ["SQL.Query"] — `table` is the compiled resource's own table name.
+  # `table` is the compiled resource's own table name.
+  # sobelow_skip ["SQL.Query"]
   def duplicates(%{resource: resource, org_id: org_id} = scope, name, limit \\ 3) do
     table = AshPostgres.DataLayer.Info.table(resource)
 
