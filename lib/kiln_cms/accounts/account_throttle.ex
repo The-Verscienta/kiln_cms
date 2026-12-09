@@ -132,6 +132,12 @@ defmodule KilnCMS.Accounts.AccountThrottle do
 
       config :kiln_cms, KilnCMS.Accounts.AccountThrottle,
         budget: 3, window: :timer.seconds(1), mail_budget: 2, unlock_mail_budget: 1
+
+  That includes `alert_window`, the six hours the four alert windows
+  (`alert_allowed?/1`, `breach_alert_allowed?/1`,
+  `second_factor_alert_allowed?/1`, `settings_second_factor_alert_allowed?/1`)
+  share, so a test can pin it and no boundary falls between a claim and the
+  assertion that it is spent (#3611).
   """
   require Logger
 
@@ -412,7 +418,7 @@ defmodule KilnCMS.Accounts.AccountThrottle do
   """
   @spec alert_allowed?(String.t()) :: boolean()
   def alert_allowed?(identifier) do
-    charge("signin:alert", identifier, @alert_window, 1) == :allow
+    charge("signin:alert", identifier, alert_window(), 1) == :allow
   end
 
   @doc """
@@ -446,7 +452,7 @@ defmodule KilnCMS.Accounts.AccountThrottle do
   """
   @spec breach_alert_allowed?(String.t()) :: boolean()
   def breach_alert_allowed?(identifier) do
-    charge("signin:breach-alert", identifier, @alert_window, 1) == :allow
+    charge("signin:breach-alert", identifier, alert_window(), 1) == :allow
   end
 
   @doc "Hands back a breached-pause alert window that was claimed but never used."
@@ -465,7 +471,7 @@ defmodule KilnCMS.Accounts.AccountThrottle do
   """
   @spec second_factor_alert_allowed?(String.t()) :: boolean()
   def second_factor_alert_allowed?(user_id) do
-    charge("2fa:alert", user_id, @alert_window, 1) == :allow
+    charge("2fa:alert", user_id, alert_window(), 1) == :allow
   end
 
   @doc """
@@ -500,7 +506,7 @@ defmodule KilnCMS.Accounts.AccountThrottle do
   """
   @spec settings_second_factor_alert_allowed?(String.t()) :: boolean()
   def settings_second_factor_alert_allowed?(user_id) do
-    charge("2fa:settings-alert", user_id, @alert_window, 1) == :allow
+    charge("2fa:settings-alert", user_id, alert_window(), 1) == :allow
   end
 
   @doc "Hands back a settings-alert window that was claimed but never used."
@@ -590,7 +596,8 @@ defmodule KilnCMS.Accounts.AccountThrottle do
       unlock_mail_budget: @unlock_mail_budget,
       enrolment_proof_mail_budget: @enrolment_proof_mail_budget,
       passkey_registration_budget: @passkey_registration_budget,
-      passkey_registration_window: @passkey_registration_window
+      passkey_registration_window: @passkey_registration_window,
+      alert_window: @alert_window
     ]
   end
 
@@ -647,6 +654,7 @@ defmodule KilnCMS.Accounts.AccountThrottle do
 
   defp mail_budget(_purpose), do: config(:mail_budget, @mail_budget)
   defp mail_window, do: config(:mail_window, @mail_window)
+  defp alert_window, do: config(:alert_window, @alert_window)
   defp second_factor_budget, do: config(:second_factor_budget, @second_factor_budget)
   defp second_factor_window, do: config(:second_factor_window, @second_factor_window)
 

@@ -461,6 +461,8 @@ const Hooks = {
         if (this.editor.isEditable !== editable) this.editor.setEditable(editable, false)
       }
       if (!this._offline) this._serverVersion = this.el.dataset.recordVersion
+      // `data-collab-persister` may have moved to this tab (#3462).
+      if (this.onAttrsUpdated) this.onAttrsUpdated()
     },
     disconnected() {
       this._offline = true
