@@ -59,6 +59,9 @@ else.
 
 ### Fixed
 
+- **A map or list in a number, date, select, people or plugin-typed custom field no longer crashes the content editor.**
+  The field opens or reads as empty instead, whether the value was posted to the editor or already stored (raw SQL, an old backup, a field changed from JSON).
+  ([#3720](https://github.com/The-Verscienta/kiln_cms/pull/3720) · [long form](docs/changelog/unreleased.md#editor-typed-field-shape))
 - **Saving an account's site audiences on the Accounts page changes only the boxes you changed.**
   It wrote the whole set the page showed, so a stale page undid what another admin, a billing recompute or an approval wrote since it loaded; a page from before the upgrade is refused as out of date.
   ([#3716](https://github.com/The-Verscienta/kiln_cms/pull/3716) · [long form](docs/changelog/unreleased.md#audiences-save-keeps-later-changes))
@@ -418,6 +421,8 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **`ash` ran a generic action's transaction hooks before authorizing the actor, so a denied caller could still make them run; upgraded `ash` 3.39.1 → 3.39.2 to clear it (GHSA-q472-8jmg-pv57 / CVE-2026-137446, low).** No Kiln generic action adds a transaction hook. ([#3612](https://github.com/The-Verscienta/kiln_cms/pull/3612))
 - **`ash_authentication` 5.0.0-rc.19 → 5.0.0-rc.21 for two advisories: OAuth2/OIDC sign-in could fall back to matching an account by its upsert identity when the user lookup returned nothing (GHSA-w35m-cw7f-6fpm / CVE-2026-142372, critical), and the audit log's `brute_force_strategy` never locked out TOTP, one-time-code or recovery-code attempts (GHSA-7mpj-h8p2-6hxf / CVE-2026-140445, medium).** Lock-only upgrade; no migration, no API change. `mix.exs` now requires the patched release, so the lock can't resolve below it. ([#3632](https://github.com/The-Verscienta/kiln_cms/pull/3632) · [#3662](https://github.com/The-Verscienta/kiln_cms/pull/3662))
 - **`ash` 3.39.2 → 3.40.0: a bulk update that fell back from atomic to stream skipped the read policies, updating and returning records the actor could not read (CVE-2026-141127, medium).** Lock-only upgrade; no migration. `mix.exs` now requires the patched release, so the lock can't resolve below it. ([#3632](https://github.com/The-Verscienta/kiln_cms/pull/3632) · [#3662](https://github.com/The-Verscienta/kiln_cms/pull/3662))
+- **`ash` 3.40.0 → 3.40.1: an `authorize? true` calculation could read relationships loaded through an embedded or struct value without authorizing them (GHSA-xv53-f8w2-j667 / CVE-2026-118894, medium).** Lock-only upgrade; no migration. `mix.exs` now requires the patched release. ([#3721](https://github.com/The-Verscienta/kiln_cms/pull/3721))
+- **`phoenix_live_view` 1.2.14 → 1.2.16: `dynamic_tag/1` could be made to inject attributes through its tag name (GHSA-j3px-pm98-mpw3 / CVE-2026-144442, medium).** Kiln passes it only the fixed names `h1`–`h6`; upgraded to clear the audit. No migration. ([#3721](https://github.com/The-Verscienta/kiln_cms/pull/3721))
 - **The crawler-sighting table now caps the live rows one network (an IPv4 /16 or IPv6 /48) can create per engine at 256, so a spoofer can't fill it one address at a time; an over-cap client inherits the network's earliest grace clock instead of a fresh one.**
   Expand-safe migration (a nullable `network_hash` column and an index), no action needed; the cap is best-effort under concurrency and errs open.
   ([#3571](https://github.com/The-Verscienta/kiln_cms/pull/3571) · [long form](docs/changelog/v1.15.0.md#crawler-sighting-network-cap))
