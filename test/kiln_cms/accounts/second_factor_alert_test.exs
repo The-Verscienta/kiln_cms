@@ -54,7 +54,10 @@ defmodule KilnCMS.Accounts.SecondFactorAlertTest do
     )
 
     on_exit(fn -> Application.put_env(:kiln_cms, AccountThrottle, previous) end)
-    :ok
+
+    # "One alert per window" is asserted by claiming twice; six hours turning
+    # between the claims would admit the second (#3611).
+    KilnCMS.ChallengeFixtures.pin_windows!([:alert])
   end
 
   defp enabled_user, do: TwoFactorFixtures.enabled_user(role: :editor)
