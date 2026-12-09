@@ -87,9 +87,6 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 ### Known issues
 
-- **In the Presentation console, an unsaved edit to a block is lost when you open another block and come back.** Affects anyone editing in the Presentation console; the next keystroke writes the saved text back over the edit. Save each block before opening the next one.
-  ([#3376](https://github.com/The-Verscienta/kiln_cms/issues/3376))
-
 - **Unsaved edits in a related-record card are lost when you trash the page or use Publish changes or the Publish confirm.** Affects reference fields with "Let editors edit the related record here"; only Save and workflow steps save the cards first. Save the cards (or press Save) before trashing or publishing.
   ([#3256](https://github.com/The-Verscienta/kiln_cms/issues/3256))
 
@@ -222,6 +219,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 ### Fixed
 
+- **Presentation console: reopening a block with an unsaved edit shows that edit, so the next keystroke extends it.**
+  The region was drawn from the saved record, and the next keystroke wrote the saved text back over the edit; rich text is drawn from the pending Portable Text as HTML.
+  ([#3376](https://github.com/The-Verscienta/kiln_cms/issues/3376))
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
   ([#3706](https://github.com/The-Verscienta/kiln_cms/pull/3706) · [long form](docs/changelog/unreleased.md#bulk-add-release-full))
