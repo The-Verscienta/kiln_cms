@@ -390,6 +390,11 @@ COPY --from=rclone /usr/local/bin/rclone /usr/local/bin/rclone
 RUN sed -i '/en_US.UTF-8/s/^# //g' /etc/locale.gen && locale-gen
 ENV LANG=en_US.UTF-8 LANGUAGE=en_US:en LC_ALL=en_US.UTF-8
 
+# Block libvips' unfuzzed (untrusted) loaders from the moment libvips starts.
+# KilnCMS.Application also blocks them at boot, which is what the tests prove;
+# this covers anything that opens an image before the application starts.
+ENV VIPS_BLOCK_UNTRUSTED=1
+
 WORKDIR /app
 # /var/backups/kiln is the default BACKUP_DIR (config/runtime.exs); owning it
 # here means a fresh named volume mounted there inherits `nobody` and the

@@ -4,7 +4,9 @@ defmodule KilnCMSWeb.ContentEditorNonStringValuesTest do
   (#3643). The editor's own inputs only post strings, so this takes a
   hand-crafted event or a client that sends JSON values; it used to crash the
   editor's LiveView, either in `<.input>` (which cannot render a map as its
-  `value=`) or in a block's preview render. Such a value now reads as empty.
+  `value=`) or in a block's preview render. Such a value now reads as empty,
+  in a string field and (#3687) in any custom field drawn as one scalar
+  control.
   """
   use KilnCMSWeb.ConnCase, async: true
 
@@ -14,6 +16,7 @@ defmodule KilnCMSWeb.ContentEditorNonStringValuesTest do
 
   alias KilnCMS.Accounts.User
   alias KilnCMS.CMS
+  alias KilnCMSWeb.ContentEditor.StringParams
 
   @password "password123456"
 
@@ -42,7 +45,7 @@ defmodule KilnCMSWeb.ContentEditorNonStringValuesTest do
 
   defp open_with(conn, blocks), do: conn |> open_page(blocks) |> elem(0)
 
-  defp open_page(conn, blocks) do
+  defp open_page(conn, blocks, before_mount \\ fn _page -> :ok end) do
     editor = authed_user()
 
     page =
@@ -54,6 +57,8 @@ defmodule KilnCMSWeb.ContentEditorNonStringValuesTest do
         },
         actor: editor
       )
+
+    before_mount.(page)
 
     {:ok, lv, _html} =
       conn
@@ -186,6 +191,106 @@ defmodule KilnCMSWeb.ContentEditorNonStringValuesTest do
       assert Process.alive?(lv.pid)
 
       assert change(lv, %{"custom_fields" => %{name => "Subtitle again"}}) =~ "Subtitle again"
+    end
+  end
+
+  # Every other single-valued field the editor draws as one scalar control
+  # (#3687): numbers, dates, selects, a people picker, and each scalar
+  # `Kiln.FieldType`, the test build's plugin types included. Chosen by the
+  # input's shape, so a plugin type added later is covered without a list.
+  # `:computed` needs a formula to be created and is read-only in the editor.
+  @scalar_types for type <- KilnCMS.CMS.FieldTypes.names(),
+                    type not in [:string, :computed],
+                    StringParams.scalar_input?(%{
+                      name: "probe",
+                      label: "Probe",
+                      field_type: type
+                    }),
+                    do: type
+
+  test "the scalar-input types cover the core numbers, dates and selects and the scalar formats" do
+    for type <- [:integer, :float, :date, :datetime, :select, :user, :time, :color, :email, :slug],
+        do: assert(type in @scalar_types, "#{type} is not treated as a scalar input")
+  end
+
+  for type <- @scalar_types do
+    test "a map or list in a single #{type} custom field leaves the editor up", %{conn: conn} do
+      name = "#{unquote(type)}_#{System.unique_integer([:positive])}"
+      options = if unquote(type) == :select, do: %{options: ["a", "b"]}, else: %{}
+
+      CMS.create_field_definition!(
+        Map.merge(
+          %{content_type: :page, name: name, label: "Typed", field_type: unquote(type)},
+          options
+        ),
+        actor: authed_user(:admin)
+      )
+
+      lv = open_with(conn, [])
+
+      for value <- [%{"en" => "x"}, [%{"en" => "x"}]] do
+        change(lv, %{"custom_fields" => %{name => value}})
+        assert Process.alive?(lv.pid)
+
+        form = :sys.get_state(lv.pid).socket.assigns.form.source
+        assert %{^name => nil} = AshPhoenix.Form.params(form)["custom_fields"]
+      end
+
+      assert render(lv) =~ "Typed"
+    end
+  end
+
+  # A save refuses such a value, but a record can still hold one: raw SQL, an
+  # old backup, or a field whose type changed from `:json`. The editor opens
+  # with that field empty, and the stored value is untouched until a save.
+  for type <- [:integer, :date, :select, :email] do
+    test "a #{type} custom field holding a stored map opens empty", %{conn: conn} do
+      name = "stored_#{unquote(type)}_#{System.unique_integer([:positive])}"
+      options = if unquote(type) == :select, do: %{options: ["a", "b"]}, else: %{}
+
+      CMS.create_field_definition!(
+        Map.merge(
+          %{content_type: :page, name: name, label: "Stored", field_type: unquote(type)},
+          options
+        ),
+        actor: authed_user(:admin)
+      )
+
+      store = fn page ->
+        KilnCMS.Repo.query!("UPDATE pages SET custom_fields = $1 WHERE id = $2", [
+          %{name => %{"en" => "x"}},
+          Ecto.UUID.dump!(page.id)
+        ])
+      end
+
+      {lv, page} = open_page(conn, [], store)
+
+      assert render(lv) =~ "Stored"
+
+      stored = CMS.get_page!(page.id, authorize?: false)
+      assert stored.custom_fields[name] == %{"en" => "x"}
+    end
+  end
+
+  # A composite field's parts post a map, and a structure-reading field
+  # (`:json`) shows one: both must arrive intact.
+  for {type, value} <- [range: %{"min" => "1", "max" => "5"}, json: %{"a" => "1"}] do
+    test "a single #{type} custom field keeps its map", %{conn: conn} do
+      name = "#{unquote(type)}_#{System.unique_integer([:positive])}"
+
+      CMS.create_field_definition!(
+        %{content_type: :page, name: name, label: "Structured", field_type: unquote(type)},
+        actor: authed_user(:admin)
+      )
+
+      lv = open_with(conn, [])
+      value = unquote(Macro.escape(value))
+
+      change(lv, %{"custom_fields" => %{name => value}})
+      assert Process.alive?(lv.pid)
+
+      form = :sys.get_state(lv.pid).socket.assigns.form.source
+      assert %{^name => ^value} = AshPhoenix.Form.params(form)["custom_fields"]
     end
   end
 
