@@ -2811,6 +2811,14 @@ defmodule KilnCMS.CMS.Content do
         destroy :destroy do
           primary? true
           require_atomic? false
+          # Trashing takes no content input (#3579). AshArchival turns this
+          # destroy into an UPDATE, so an inherited `default_accept` (17
+          # attributes) wrote whatever the caller sent onto the trashed row,
+          # past every check `:update` runs (`SlugAvailable`, `SeoUrls`, the
+          # optimistic lock, `RecordSlugRedirect`), to come back on restore.
+          # It also made GraphQL's `deletePage`/`deleteEntry` input require
+          # `title`, `slug` and `typeDefinitionId`.
+          accept []
           # `If-Match` / `expected_lock_version` (docs/json-api.md, "Concurrency"):
           # refused with a 412 unless the row is still the version the client
           # read. A no-op without either.

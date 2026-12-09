@@ -296,11 +296,27 @@ defmodule KilnCMS.Billing.Entitlements do
     # grant would be a standing read of every account's memberships (#1402).
     # A bypass cannot be refused, so this cannot come back `[]` for want of a
     # grant — `[]` here really means "no memberships" (the legacy branch below).
-    with {:ok, memberships} <- Accounts.list_memberships_for_user(user.id, authorize?: false),
+    #
+    # Locked `FOR UPDATE` (#3394), after the users row (`AccountLock`'s order)
+    # and in id order, so two recomputes take them alike: each row's audiences
+    # are read, changed and written under the lock that
+    # `OrgMembership.:change_audiences` (the console's save) takes, so neither
+    # writes over what the other committed in between.
+    with {:ok, memberships} <-
+           Accounts.list_memberships_for_user(user.id,
+             authorize?: false,
+             query: locked_memberships()
+           ),
          {:ok, memberships} <- affiliate_legacy(user, memberships, by_org),
          :ok <- each_ok(memberships, &sync_existing(&1, managed, by_org)) do
       create_missing(user.id, memberships, managed, by_org)
     end
+  end
+
+  defp locked_memberships do
+    Accounts.OrgMembership
+    |> Ash.Query.sort(id: :asc)
+    |> Ash.Query.lock(:for_update)
   end
 
   # Stops at the first failed write and returns it. The transaction in
