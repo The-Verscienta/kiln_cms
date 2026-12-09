@@ -187,6 +187,12 @@ carries the reasoning.
   - **Related log changes.** An unreadable retired-key entry is logged by its shape ("an inline PEM", "a :file source") instead of the entry itself, and `KilnCMS.Keys.describe_error/1` names a malformed key source by its shape and an unforeseen error by its tag only.
   - **Upgrade.** No migration. A client that parsed the cause out of `detail` should read the server log instead; the status and `code` are unchanged.
 
+<a id="security-md-warnings-fail"></a>
+
+- **A Markdown warning in `.github/SECURITY.md` stops the security-page publisher (#3603).** `scripts/publish_security.exs` renders SECURITY.md as the policy part of kilncms.dev/security. earmark_parser reports problems such as an unclosed code fence or a stray bracket as warnings and renders anyway, and the publisher used to print those warnings and carry on, so a broken policy could reach the page a reporter reads to learn how to disclose. Now any warning in that file raises, naming the file, line and message, and the run exits non-zero. That covers the dry run the required `docs` CI job runs on every pull request and the real publish, and a GitHub outage that downgrades the advisory fetch to a notice doesn't excuse it.
+  - **Still lenient.** Advisory descriptions, guides and release notes go through the same parser and still only log their warnings: an advisory is written in GitHub's advisory form, which no pull request can fix, and one bad advisory shouldn't hold back the policy page and every other notice.
+  - **If CI turns red on it.** Fix the Markdown at the line the message names. The current SECURITY.md renders with no warnings.
+
 ## Fixed
 
 <a id="content-cache-cluster-bust"></a>
