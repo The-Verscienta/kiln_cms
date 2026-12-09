@@ -66,6 +66,12 @@ else.
   It used to print the warning and publish anyway, so a stray `]` or unclosed fence could garble the /security page. Advisory bodies, guides and release notes still only log warnings.
   ([#3714](https://github.com/The-Verscienta/kiln_cms/pull/3714) · [long form](docs/changelog/unreleased.md#security-md-warnings-fail))
 
+### Fixed
+
+- **A target that changes again while a referrer's re-fire is running now re-fires that referrer once more. Before, the change was absorbed by the running re-fire, which had already read the old target, and the referrer kept the old expansion until the next change.**
+  The queued re-fire waits for the running one, so two re-fires of one document never run side by side, and the wave stays bounded. v1.15.0 shipped this as a known issue. No migration, no API change.
+  ([#3674](https://github.com/The-Verscienta/kiln_cms/issues/3674) · [#3675](https://github.com/The-Verscienta/kiln_cms/issues/3675) · [long form](docs/changelog/unreleased.md#refire-change-while-running))
+
 ### Security
 
 - **Image processing blocks libvips' untrusted loaders (SVG, CSV, raw, libvips' own format and, in other libvips builds, ImageMagick and the rest) for the whole VM at boot; Kiln accepts none of those formats.**
