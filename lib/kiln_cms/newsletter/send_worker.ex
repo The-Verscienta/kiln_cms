@@ -18,6 +18,15 @@ defmodule KilnCMS.Newsletter.SendWorker do
   state, so a recipient who already has a job (queued, delivered, or
   cancelled) is not mailed twice.
 
+  ## The total is the jobs, not the latest read
+
+  `total_recipients` is stamped at `mark_sent` from the `MailWorker` jobs the
+  campaign holds, after every job is in (#3685). A re-run keeps the jobs an
+  earlier run enqueued, so a subscriber who left in between is still counted
+  (their job ends as a skip) and one confirmed in between is added with their
+  new job: `sent_count + failed_count + skipped_count` adds up to the total
+  once every job has run, however many times the fan-out ran.
+
   ## A deleted segment fails the campaign
 
   A campaign's segment may be deleted between queueing and fan-out: by hand
@@ -36,6 +45,8 @@ defmodule KilnCMS.Newsletter.SendWorker do
   never read as "no such send" or "no subscribers".
   """
   use Oban.Worker, queue: :newsletter, max_attempts: 3
+
+  import Ecto.Query, only: [from: 2]
 
   require Logger
 
@@ -117,7 +128,7 @@ defmodule KilnCMS.Newsletter.SendWorker do
   defp dispatch(send, recipients) do
     org = send.org_id
 
-    case Newsletter.mark_sending(send, %{total_recipients: length(recipients)},
+    case Newsletter.mark_sending(send, provisional_total(send, recipients),
            actor: Newsletter.system(),
            tenant: org
          ) do
@@ -129,10 +140,13 @@ defmodule KilnCMS.Newsletter.SendWorker do
         end)
 
         # "Sent" here means fully dispatched to the queue; per-recipient
-        # outcomes accrue in sent_count/failed_count as the mail jobs run. A
-        # failure here retries the job, which enqueues nobody twice (see "Safe
-        # to re-run").
-        case Newsletter.mark_sent(send, actor: Newsletter.system(), tenant: org) do
+        # outcomes accrue in sent_count/failed_count/skipped_count as the mail
+        # jobs run. A failure here retries the job, which enqueues nobody twice
+        # (see "Safe to re-run").
+        case Newsletter.mark_sent(send, %{total_recipients: enqueued_count(send)},
+               actor: Newsletter.system(),
+               tenant: org
+             ) do
           {:ok, _send} -> :ok
           {:error, error} -> retry("mark newsletter send #{send.id} sent", error)
         end
@@ -140,6 +154,35 @@ defmodule KilnCMS.Newsletter.SendWorker do
       {:error, error} ->
         retry("fan out newsletter send #{send.id}", error)
     end
+  end
+
+  # The first fan-out shows the resolved count while it enqueues. A re-run
+  # leaves the total as it was: the reconciled count is stamped by
+  # `mark_sent` once every job is in, and a fresh recipient read is not it
+  # (#3685).
+  defp provisional_total(%{status: :pending}, recipients),
+    do: %{total_recipients: length(recipients)}
+
+  defp provisional_total(_send, _recipients), do: %{}
+
+  # The campaign's total is the number of per-recipient jobs it holds, not
+  # the size of the latest recipient read (#3685). A re-run keeps the jobs an
+  # earlier run enqueued (`MailWorker` is unique over every state), so a
+  # subscriber who left in between still has a job, which ends in
+  # `skipped_count`, and one confirmed in between gets a new job; counting
+  # the jobs keeps `sent + failed + skipped` adding up to the total in both
+  # cases. `Oban.Job` is Oban's own Ecto schema, not an Ash resource; `@>`
+  # is jsonb containment, which Oban's index on `args` serves.
+  defp enqueued_count(send) do
+    worker = inspect(MailWorker)
+
+    from(j in Oban.Job,
+      where:
+        j.worker == ^worker and
+          fragment("? @> ?", j.args, ^%{"newsletter_send_id" => send.id}),
+      select: count(j.id)
+    )
+    |> KilnCMS.Repo.one()
   end
 
   # Fail the campaign for its deleted segment. The write is a compare-and-swap

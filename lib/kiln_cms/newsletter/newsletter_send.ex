@@ -9,10 +9,10 @@ defmodule KilnCMS.Newsletter.NewsletterSend do
   every per-recipient job is enqueued, `:sent` (i.e. fully dispatched — actual
   delivery outcomes accrue in `sent_count`/`failed_count` as the mail jobs run).
   A recipient who unsubscribed, was erased, or was suppressed between fan-out
-  and delivery is neither: it accrues in `skipped_count` (#3366). After a
-  single fan-out the three add up to `total_recipients`, but a retried fan-out
-  re-stamps the total, so they are a running tally rather than an exact
-  reconciliation.
+  and delivery is neither: it accrues in `skipped_count` (#3366). Once every
+  mail job has run, the three add up to `total_recipients`, which `:mark_sent`
+  stamps from the per-recipient jobs the campaign holds, so a retried fan-out
+  still reconciles (#3685).
 
   A campaign that targets a segment records the segment's name at create
   (`segment_name`), so the campaign still knows it was aimed at a segment if
@@ -78,15 +78,17 @@ defmodule KilnCMS.Newsletter.NewsletterSend do
       validate present(:segment_name), where: present(:segment_id)
     end
 
-    # Fan-out started: record how many recipients resolved.
+    # Fan-out started: record how many recipients resolved. Provisional:
+    # `:mark_sent` stamps the reconciled count (#3685).
     update :mark_sending do
       accept [:total_recipients]
       change set_attribute(:status, :sending)
     end
 
-    # Every per-recipient job has been enqueued.
+    # Every per-recipient job has been enqueued. The fan-out stamps the final
+    # `total_recipients` here, counted from the jobs it holds (#3685).
     update :mark_sent do
-      accept []
+      accept [:total_recipients]
       change set_attribute(:status, :sent)
       change set_attribute(:sent_at, &DateTime.utc_now/0)
     end

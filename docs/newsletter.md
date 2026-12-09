@@ -172,8 +172,8 @@ in the history reads `pending`.
 ## Delivery pipeline
 
 1. `KilnCMS.Newsletter.SendWorker` (queue `:newsletter`) resolves the confirmed
-   subscribers for the segment, stamps `total_recipients`, and enqueues one
-   `MailWorker` per recipient. A campaign records its segment's name when it
+   subscribers for the segment, enqueues one `MailWorker` per recipient, and
+   stamps `total_recipients` from the jobs the campaign holds. A campaign records its segment's name when it
    is sent (`segment_name`); if the worker finds the name but the segment has
    been deleted, it marks the campaign `failed` through `:mark_segment_gone`,
    with `failure_reason` `"segment_deleted"`, and resolves nobody. If a
@@ -237,10 +237,11 @@ Each recipient lands in one of the three counts once delivery is settled:
 
 Earlier attempts retry without moving any count, so the three can sit below
 the total while retries are still pending. Once they are done, **Sent**,
-**Failed** and **Skipped** add up to the total for a campaign that was fanned
-out once. If the fan-out itself was retried, the total is re-read from the
-subscriber list on the retry, so read the counts as a tally rather than an
-exact sum (#3685).
+**Failed** and **Skipped** add up to the total. That holds when the fan-out
+itself was retried too: the total is the number of mail jobs the campaign
+holds, counted once the fan-out is done, so a subscriber who left between the
+two runs is counted (as skipped) and one who confirmed in between is added
+with their new job (#3685).
 
 Before 1.13, a recipient whose every attempt failed transiently was counted
 nowhere, so a campaign could stay short of its total for good (#2755). Before

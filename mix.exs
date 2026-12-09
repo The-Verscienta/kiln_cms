@@ -11,7 +11,7 @@ Code.require_file(Path.expand("config/project_deps_hook.exs", __DIR__))
 defmodule KilnCMS.MixProject do
   use Mix.Project
 
-  @version "1.14.1"
+  @version "1.15.0"
   @source_url "https://github.com/The-Verscienta/kiln_cms"
 
   def project do
@@ -836,7 +836,7 @@ defmodule KilnCMS.MixProject do
       {:ex_doc, "~> 0.34", only: :dev, runtime: false},
       {:ash_phoenix, "~> 2.0"},
       {:ash_postgres, "~> 2.0"},
-      {:ash, "~> 3.40"},
+      {:ash, "~> 3.40 and >= 3.40.1"},
       # The compile-time plugin contract (`Kiln.Plugin`, `Kiln.Block`,
       # `Kiln.FieldType`, …) lives in its own package so a plugin can depend on
       # it without depending on the core, and so ship as a Hex, git or path
@@ -900,7 +900,7 @@ defmodule KilnCMS.MixProject do
       {:remote_ip, "~> 1.2"},
       {:phoenix_live_reload, "~> 1.2", only: :dev},
       # 1.2.14 is the floor: EEF-CVE-2026-126334 (#3190).
-      {:phoenix_live_view, "~> 1.2.14"},
+      {:phoenix_live_view, "~> 1.2.16"},
       # Held below 0.1.14: that release needs `fine ~> 0.2.0`, and EXLA 1.0.0's
       # NIF does not compile against fine 0.2 (`try_decode` is not a member of
       # `fine::Decoder<xla::Shape>`) although its own requirement, `~> 0.1`,
