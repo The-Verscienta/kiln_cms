@@ -11,7 +11,7 @@ Code.require_file(Path.expand("config/project_deps_hook.exs", __DIR__))
 defmodule KilnCMS.MixProject do
   use Mix.Project
 
-  @version "1.14.1"
+  @version "1.15.0"
   @source_url "https://github.com/The-Verscienta/kiln_cms"
 
   def project do
@@ -790,7 +790,7 @@ defmodule KilnCMS.MixProject do
   defp deps do
     [
       {:oban, "~> 2.0"},
-      {:ash_oban, "~> 0.8"},
+      {:ash_oban, "~> 0.10"},
       {:bcrypt_elixir, "~> 3.0"},
       {:picosat_elixir, "~> 0.2"},
       {:ash_authentication, "~> 5.0.0-rc.21"},
@@ -800,13 +800,13 @@ defmodule KilnCMS.MixProject do
       # 1.8.16 no longer reads, so every push is dropped by the channel.
       {:absinthe_phoenix, "~> 2.0 and >= 2.0.6"},
       {:open_api_spex, "~> 3.0"},
-      {:ash_state_machine, "~> 0.2"},
+      {:ash_state_machine, "~> 0.3"},
       {:ash_archival, "~> 2.0"},
       {:ash_paper_trail, "~> 0.6"},
       {:ash_graphql, "~> 1.0"},
       {:ash_json_api, "~> 1.0"},
       # MCP server for LLM authoring (write-scoped API keys) — see docs/mcp.md.
-      {:ash_ai, "~> 1.0"},
+      {:ash_ai, "~> 1.5"},
       # Provider-agnostic LLM client behind the optional SEO drafting generator
       # (docs/seo.md). Declared directly rather than leaned on as an `ash_ai`
       # transitive: a minor bump there could make it optional and break us.
@@ -819,11 +819,11 @@ defmodule KilnCMS.MixProject do
       {:sourceror, "~> 1.8", only: [:dev, :test]},
       # `mix kiln.gen.content` and `mix kiln.gen.plugin` are Igniter tasks, and
       # their tests use `Igniter.Test`. Without this dep both generators vanish.
-      {:igniter, "~> 0.5", only: [:dev, :test]},
+      {:igniter, "~> 0.9", only: [:dev, :test]},
       {:usage_rules, "~> 1.2", only: [:dev], runtime: false},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
-      {:sobelow, "~> 0.13", only: [:dev, :test], runtime: false},
+      {:sobelow, "~> 0.19", only: [:dev, :test], runtime: false},
       {:mix_audit, "~> 2.1", only: [:dev, :test], runtime: false},
       # Line coverage (#1314). `mix coveralls.*` wraps `mix test --cover`; the
       # floor and skip list live in coveralls.json, the CI wiring in
@@ -836,7 +836,8 @@ defmodule KilnCMS.MixProject do
       {:ex_doc, "~> 0.34", only: :dev, runtime: false},
       {:ash_phoenix, "~> 2.0"},
       {:ash_postgres, "~> 2.0"},
-      {:ash, "~> 3.40"},
+      # 3.40.1 is the floor: EEF-CVE-2026-118894 (load-through authorization).
+      {:ash, "~> 3.40 and >= 3.40.1"},
       # The compile-time plugin contract (`Kiln.Plugin`, `Kiln.Block`,
       # `Kiln.FieldType`, …) lives in its own package so a plugin can depend on
       # it without depending on the core, and so ship as a Hex, git or path
@@ -850,7 +851,7 @@ defmodule KilnCMS.MixProject do
       # config/test.exs: the suite runs with one, so that path stays tested.
       {:kiln_dep_fixture, path: "sdk/fixtures/dep_plugin", only: :test},
       # Yjs CRDTs on the BEAM (collab-editing prototype — see the spike doc).
-      {:y_ex, "~> 0.10.5"},
+      {:y_ex, "~> 0.14"},
       {:phoenix, "~> 1.8.17"},
       {:phoenix_ecto, "~> 4.5"},
       {:ecto_sql, "~> 3.13"},
@@ -882,11 +883,11 @@ defmodule KilnCMS.MixProject do
       # makeup_ts registers both the "js"/"javascript" and "ts"/"typescript"
       # names, so a separate makeup_js would only fight it for the registry.
       {:makeup_ts, "~> 0.2"},
-      {:makeup_html, "~> 0.2"},
+      {:makeup_html, "~> 1.0"},
       {:makeup_json, "~> 1.0"},
       {:makeup_css, "~> 0.2"},
       {:cachex, "~> 4.0"},
-      {:image, "~> 0.69"},
+      {:image, "~> 1.0"},
       {:ex_aws, "~> 2.8"},
       {:ex_aws_s3, "~> 2.6"},
       {:sweet_xml, "~> 0.7"},
@@ -899,16 +900,17 @@ defmodule KilnCMS.MixProject do
       {:hammer, "~> 7.0"},
       {:remote_ip, "~> 1.2"},
       {:phoenix_live_reload, "~> 1.2", only: :dev},
-      # 1.2.14 is the floor: EEF-CVE-2026-126334 (#3190).
-      {:phoenix_live_view, "~> 1.2.14"},
+      # 1.2.16 is the floor: EEF-CVE-2026-144442 (dynamic_tag/1 attribute
+      # injection); 1.2.14 was the floor for EEF-CVE-2026-126334 (#3190).
+      {:phoenix_live_view, "~> 1.2.16"},
       # Held below 0.1.14: that release needs `fine ~> 0.2.0`, and EXLA 1.0.0's
       # NIF does not compile against fine 0.2 (`try_decode` is not a member of
       # `fine::Decoder<xla::Shape>`) although its own requirement, `~> 0.1`,
       # lets the lock take it. The lock is shared with the KILN_ML build and
       # overlays inherit it, so a test-only bump broke every ML image. Lift the
-      # cap once an EXLA release builds against fine 0.2.
+      # cap with the EXLA bump described above `ml_deps/0`.
       {:lazy_html, ">= 0.1.0 and < 0.1.14", only: :test},
-      {:phoenix_live_dashboard, "~> 0.8.3"},
+      {:phoenix_live_dashboard, "~> 0.9"},
       {:esbuild, "~> 0.10", runtime: Mix.env() == :dev},
       {:tailwind, "~> 0.5.2", runtime: Mix.env() == :dev},
       {:heroicons,
@@ -950,11 +952,11 @@ defmodule KilnCMS.MixProject do
       # fixed-size histograms as events arrive, where the core reporter keeps
       # every distribution sample in ETS until a scrape drains it, so an
       # enabled-but-unscraped node would grow without bound.
-      {:peep, "~> 5.0"},
+      {:peep, "~> 6.0"},
       # Error tracking. No-op unless SENTRY_DSN is set (config/runtime.exs), so
       # dev/test/precommit stay offline. Uses Req (not hackney) for transport to
       # keep the project on a single HTTP client — see KilnCMS.SentryReqClient.
-      {:sentry, "~> 13.2"},
+      {:sentry, "~> 14.1"},
       # Distributed tracing (OpenTelemetry). Spans are only exported when
       # OTEL_EXPORTER_OTLP_ENDPOINT is set (config/runtime.exs); otherwise the
       # instrumentation is never attached. See KilnCMS.Application.setup_otel/0
@@ -968,7 +970,7 @@ defmodule KilnCMS.MixProject do
       {:opentelemetry_oban, "~> 1.2"},
       {:gettext, "~> 1.0"},
       {:jason, "~> 1.2"},
-      {:dns_cluster, "~> 0.2.0"},
+      {:dns_cluster, "~> 0.3"},
       {:bandit, "~> 1.5"}
     ] ++ ml_deps() ++ KilnCMS.Config.ProjectDeps.deps(__DIR__)
   end
@@ -1011,27 +1013,22 @@ defmodule KilnCMS.MixProject do
   # config/config.exs); restore EXLA there via an off-box image build before
   # enabling semantic search in production.
   #
-  # `override: true` on nx and exla: `image` (through 0.72.0, the latest) still
-  # declares optional `nx ~> 0.12` and `exla ~> 0.12`, and an optional
-  # dependency's requirement binds once the dep is in the tree, so Bumblebee
-  # 0.8's Nx 1.0 cannot resolve without it. Kiln calls none of image's Nx
-  # functions (`Image.to_nx/2`, `Image.Classification`, …); the override goes
-  # once an `image` release accepts Nx 1.0.
-  #
-  # `fine` is held at 0.1.x: EXLA 1.0.0 (the latest) declares `fine ~> 0.1`,
-  # which admits fine 0.2.0 (2026-11-03), but EXLA's NIF does not compile
-  # against it (`'try_decode' is not a member of 'fine::Decoder<xla::Shape>'`).
-  # lazy_html 0.1.14 requires `fine ~> 0.2.0`, so a lock refresh moves both;
-  # this pin keeps lazy_html at 0.1.13. CI's EXLA build is cached, so only a
-  # from-scratch ML build (a fresh machine, an image build that re-enables
-  # EXLA) shows the failure. Drop the pin once an EXLA release builds with
-  # fine 0.2.
+  # `fine` is held at 0.1.x, and with it EXLA at 1.0 and lazy_html below 0.1.14.
+  # EXLA 1.0.0 declares `fine ~> 0.1`, which admits fine 0.2.0, but its NIF does
+  # not compile against it (`'try_decode' is not a member of
+  # 'fine::Decoder<xla::Shape>'`, #2213). EXLA 1.1.0 needs fine 0.2 and builds
+  # with clang (macOS), but its `xla` 0.11 headers do not compile with GCC
+  # (`no declaration matches 'tsl::Future<T>::Flatten() const &'` in
+  # `xla/tsl/concurrency/future.h`), which CI, the release image and every
+  # overlay deploy use. Move all three together once an EXLA/xla release
+  # builds with GCC. `image` 1.0 accepts Nx 1.x and no longer depends on EXLA,
+  # so Nx and EXLA need no `override:`.
   defp ml_deps do
     if ml?() do
       [
         {:bumblebee, "~> 0.8"},
-        {:nx, "~> 1.0", override: true},
-        {:exla, "~> 1.0", only: [:dev, :test], override: true},
+        {:nx, "~> 1.0"},
+        {:exla, "~> 1.0", only: [:dev, :test]},
         {:fine, "~> 0.1.0"}
       ]
     else

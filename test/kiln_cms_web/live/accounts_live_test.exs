@@ -539,7 +539,11 @@ defmodule KilnCMSWeb.AccountsLiveTest do
       # The deprecated column is not what changed.
       assert reread(reader).audiences == []
 
-      render_hook(view, "save_audiences", %{"audiences" => %{"_submitted" => "true"}})
+      # Every box cleared, as the browser posts it: the shown twins and no box.
+      shown =
+        Map.new(KilnCMS.CMS.Audiences.all(), &{"shown_#{&1}", to_string(&1 == @gated)})
+
+      render_hook(view, "save_audiences", %{"audiences" => Map.put(shown, "_submitted", "true")})
 
       assert membership_on(reader, Accounts.default_org_id()).audiences == []
       refute can_read?(reader, page, Accounts.default_org_id())
@@ -625,6 +629,77 @@ defmodule KilnCMSWeb.AccountsLiveTest do
       assert membership_on(reader, org.id).audiences == [@gated]
       assert membership_on(reader, Accounts.default_org_id()).audiences == []
       assert can_read?(reader, page, org.id)
+    end
+
+    # #3394: a save writes only the boxes changed, so what another admin (or
+    # billing, or an approval) wrote after this page rendered is kept.
+    test "a stale page keeps an audience written since it rendered", %{conn: conn, admin: admin} do
+      reader = seeded(:viewer)
+      member_of(reader, Accounts.default_org_id())
+
+      {:ok, view, html} = live(conn, ~p"/editor/accounts/#{reader.id}")
+      assert checked_audiences(html) == []
+
+      # A second admin ticks @gated after this page rendered.
+      {:ok, _} =
+        Accounts.change_membership_audiences(
+          membership_on(reader, Accounts.default_org_id()),
+          %{add: [@gated]},
+          actor: admin
+        )
+
+      html = tick(view, :public)
+
+      assert flash_text(html) == "Audiences updated."
+
+      assert membership_on(reader, Accounts.default_org_id()).audiences ==
+               Enum.sort([@gated, :public])
+
+      assert Enum.sort(checked_audiences(html)) == Enum.sort([to_string(@gated), "public"])
+    end
+
+    test "a stale page does not put back an audience removed since it rendered", %{
+      conn: conn,
+      admin: admin
+    } do
+      reader = seeded(:viewer)
+      row = member_of(reader, Accounts.default_org_id())
+      {:ok, row} = Accounts.change_membership_audiences(row, %{add: [@gated]}, actor: admin)
+
+      {:ok, view, html} = live(conn, ~p"/editor/accounts/#{reader.id}")
+      assert checked_audiences(html) == [to_string(@gated)]
+
+      {:ok, _} = Accounts.change_membership_audiences(row, %{remove: [@gated]}, actor: admin)
+
+      tick(view, :public)
+
+      assert membership_on(reader, Accounts.default_org_id()).audiences == [:public]
+    end
+
+    test "a payload without the shown boxes is refused as out of date", %{conn: conn} do
+      reader = seeded(:viewer)
+      member_of(reader, Accounts.default_org_id())
+
+      {:ok, view, _html} = live(conn, ~p"/editor/accounts/#{reader.id}")
+
+      html =
+        render_hook(view, "save_audiences", %{
+          "audiences" => %{"_submitted" => "true", "audience_#{@gated}" => "true"}
+        })
+
+      assert html =~ "This page was out of date, so nothing was saved."
+      assert membership_on(reader, Accounts.default_org_id()).audiences == []
+    end
+
+    test "an unchanged save writes nothing", %{conn: conn} do
+      reader = seeded(:viewer)
+      row = member_of(reader, Accounts.default_org_id())
+
+      {:ok, view, _html} = live(conn, ~p"/editor/accounts/#{reader.id}")
+      html = save_unchanged(view)
+
+      assert flash_text(html) == "No audiences changed."
+      assert membership_on(reader, Accounts.default_org_id()).updated_at == row.updated_at
     end
 
     test "an editor of the site cannot reach the page" do

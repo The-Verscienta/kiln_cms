@@ -54,6 +54,9 @@ defmodule KilnCMS.CMS.LatestEdit do
     end)
   end
 
+  # Module.concat on a module Kiln already defines (a registered resource or its AshPaperTrail
+  # Version twin): no new atom from input.
+  # sobelow_skip ["DOS.ModuleConcat"]
   defp latest(resource, org_id, ids) do
     version = Module.concat(resource, Version)
 

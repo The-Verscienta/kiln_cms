@@ -391,9 +391,25 @@ defmodule PublishSecurity do
   and so does its opening pointer to the published copy, which this is.
   Relative links point at the file on GitHub's `main`, where the policy they
   cite lives.
+
+  Raises on any Markdown warning (#3603). Elsewhere a warning only goes to
+  the log, but this page is where a reporter learns how to disclose, and a
+  stray `]` or an unclosed fence can garble that without anyone reading the
+  log. The file is the repo's own, and every pull request dry-runs this, so
+  the fix lands before merge. Advisory bodies stay lenient: they are written
+  in GitHub's advisory form, which no pull request can fix.
   """
   def render_policy(markdown, source \\ @policy_source) do
-    ast = markdown |> Markdown.strip_front_matter() |> Markdown.parse(source)
+    ast =
+      case markdown |> Markdown.strip_front_matter() |> Markdown.parse_strict(source) do
+        {:ok, ast} ->
+          ast
+
+        {:error, messages} ->
+          raise "#{source} has Markdown warnings; the /security page would publish them:\n  " <>
+                  Enum.join(messages, "\n  ")
+      end
+
     {_h1, ast} = Markdown.pop_h1(ast)
 
     ast
