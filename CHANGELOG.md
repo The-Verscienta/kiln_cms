@@ -165,9 +165,6 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **A map or list stored in a number, date, select or plugin-typed custom field (written over the API) may still crash the content editor.** Affects records written by API clients with the wrong shape; correct the value over the API.
   ([#3687](https://github.com/The-Verscienta/kiln_cms/issues/3687))
 
-- **The posture endpoint reports `breached_passwords.facts.sign_in_check: true` when the site policy is Off and nothing is checked at sign-in.** Affects consumers of the posture JSON; read the check's status (*fail* under Off) instead.
-  ([#3692](https://github.com/The-Verscienta/kiln_cms/issues/3692))
-
 - **After `SECRET_KEY_BASE` is changed and the old value lost, the generated provenance key stops signing with nothing logged, and the console's Generate button can't fix it.** Affects instances without a mounted key; mount one with `KILN_PROVENANCE_KEY_FILE`.
   ([#3699](https://github.com/The-Verscienta/kiln_cms/issues/3699))
 
@@ -222,6 +219,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 ### Fixed
 
+- **The posture endpoint's `breached_passwords.facts.sign_in_check` is false under the Off policy.**
+  It read `true` whenever the sign-in box was ticked, but under Off nothing is looked up at sign-in; the fact now says what happens, as it already did with `BREACHED_PASSWORD_CHECK=false`.
+  ([#3692](https://github.com/The-Verscienta/kiln_cms/issues/3692) · [long form](docs/changelog/unreleased.md#posture-sign-in-check-off))
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
   ([#3706](https://github.com/The-Verscienta/kiln_cms/pull/3706) · [long form](docs/changelog/unreleased.md#bulk-add-release-full))
