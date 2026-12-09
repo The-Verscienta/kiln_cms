@@ -73,7 +73,7 @@ else.
   ([#3674](https://github.com/The-Verscienta/kiln_cms/issues/3674) · [#3675](https://github.com/The-Verscienta/kiln_cms/issues/3675) · [long form](docs/changelog/unreleased.md#refire-change-while-running))
 - **On a multi-node deployment, a read that refills a document's compiled artifact while it is re-fired no longer caches the old body.**
   The read could store the body it read before the re-fire, on its own node, for up to an hour. Resolves the [#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433) known issue from 1.14.0 and 1.15.0. No migration.
-  ([#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433) · [long form](docs/changelog/unreleased.md#firing-cache-fill-guard))
+  ([#3745](https://github.com/The-Verscienta/kiln_cms/pull/3745) · [long form](docs/changelog/unreleased.md#firing-cache-fill-guard))
 
 ### Security
 
