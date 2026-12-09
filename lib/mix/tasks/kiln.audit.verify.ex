@@ -253,7 +253,7 @@ defmodule Mix.Tasks.Kiln.Audit.Verify do
           "intact (unsigned)"
 
         :unverifiable ->
-          "intact (signed by an unregistered key — see KILN_PROVENANCE_RETIRED_KEY_FILES)"
+          "intact (signed by a key this instance can't check: a retired key missing from KILN_PROVENANCE_RETIRED_KEY_FILES, or a revoked key)"
 
         {:tampered, reason} ->
           "TAMPERED — #{reason}#{legacy_annotation(legacy?)}"
@@ -270,7 +270,7 @@ defmodule Mix.Tasks.Kiln.Audit.Verify do
   defp legacy_annotation(false), do: ""
 
   defp unattested_because(:unsigned), do: "unsigned"
-  defp unattested_because(:unverifiable), do: "signed by an unregistered key"
+  defp unattested_because(:unverifiable), do: "signed by a key this instance can't check"
   # Unreachable via `gap_for/3`'s guard, but this runs inside a security sweep:
   # a third verdict added to that guard must not turn the run into a crash.
   defp unattested_because(_verdict), do: "not attested"
