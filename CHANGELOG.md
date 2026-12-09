@@ -57,6 +57,12 @@ else.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Saving an account's site audiences on the Accounts page changes only the boxes you changed.**
+  It wrote the whole set the page showed, so a stale page undid what another admin, a billing recompute or an approval wrote since it loaded; a page from before the upgrade is refused as out of date.
+  ([#3716](https://github.com/The-Verscienta/kiln_cms/pull/3716) · [long form](docs/changelog/unreleased.md#audiences-save-keeps-later-changes))
+
 ## [1.15.0] - 2026-12-09
 
 Long form: [docs/changelog/v1.15.0.md](docs/changelog/v1.15.0.md) —
@@ -134,6 +140,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 - **On a multi-node deployment, a document's API artifact, sync, feeds and newsletters can show its previous body for up to an hour after an edit.** Only nodes that served the document before the edit are affected; unpublished documents are never served. Run `mix kiln.refire_all` or restart the nodes if it matters sooner.
   ([#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433))
+
+- **Saving an account's site audiences overwrites changes another admin, billing or an approval made since the page loaded.** Affects platform admins on the Accounts page. Reload the page right before changing audiences.
+  ([#3394](https://github.com/The-Verscienta/kiln_cms/issues/3394))
 
 - **In a collaborative-editing room, a viewer who isn't typing never times out for being idle, and every open tab saves the rich text on each remote edit.** Affects collaborative editing with several tabs open on one document; suspected from the code, not yet confirmed in a browser. Close tabs you aren't using.
   ([#3462](https://github.com/The-Verscienta/kiln_cms/issues/3462))
@@ -234,9 +243,6 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 ### Fixed
 
-- **Saving an account's site audiences on the Accounts page changes only the boxes you changed.**
-  It wrote the whole set the page showed, so a stale page undid what another admin, a billing recompute or an approval wrote since it loaded; a page from before the upgrade is refused as out of date.
-  ([#3394](https://github.com/The-Verscienta/kiln_cms/issues/3394) · [long form](docs/changelog/unreleased.md#audiences-save-keeps-later-changes))
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
   ([#3706](https://github.com/The-Verscienta/kiln_cms/pull/3706) · [long form](docs/changelog/v1.15.0.md#bulk-add-release-full))
