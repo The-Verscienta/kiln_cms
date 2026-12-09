@@ -751,6 +751,7 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
     |> assign(:kind, kind)
     |> assign(:fields, fields)
     |> assign(:locked, if(editing == :new, do: [], else: Destination.location_fields(kind)))
+    |> assign(:bucket_in_endpoint?, bucket_in_endpoint?(editing, kind, params))
     |> assign(:field_errors, %{})
     |> assign(:form_errors, [])
     |> assign_params(params)
@@ -763,6 +764,7 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
     |> assign(:kind, nil)
     |> assign(:fields, [])
     |> assign(:locked, [])
+    |> assign(:bucket_in_endpoint?, false)
     |> assign(:field_errors, %{})
     |> assign(:form_errors, [])
     |> assign(:params, %{})
@@ -820,6 +822,24 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
       |> Enum.map(fn {field, message, vars} -> {field, message, vars || []} end)
     else
       [{nil, Exception.message(error), []}]
+    end
+  end
+
+  # Whether a stored S3 destination's endpoint names its bucket (#3619):
+  # one saved before #3141, which a new destination can no longer be.
+  # Read from the stored settings the edit form opens with, never from the
+  # form's own (locked) endpoint.
+  defp bucket_in_endpoint?(:new, _kind, _params), do: false
+
+  defp bucket_in_endpoint?(_editing, kind, params) do
+    with "s3" <- builtin_kind(kind),
+         endpoint when is_binary(endpoint) <- setting_value(params, "endpoint"),
+         %URI{host: host} when is_binary(host) <- URI.parse(String.trim(endpoint)),
+         host = host |> String.downcase() |> String.trim_trailing("."),
+         {:ok, _bucket, _service} <- S3.Endpoint.bucket_in_host(host) do
+      true
+    else
+      _other -> false
     end
   end
 
@@ -1240,6 +1260,7 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
           kind={@kind}
           fields={@fields}
           locked={@locked}
+          bucket_in_endpoint?={@bucket_in_endpoint?}
           params={@params}
           field_errors={@field_errors}
           form_errors={@form_errors}
@@ -1769,6 +1790,7 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   attr :kind, :string, required: true
   attr :fields, :list, required: true
   attr :locked, :list, required: true
+  attr :bucket_in_endpoint?, :boolean, default: false
   attr :params, :map, required: true
   attr :field_errors, :map, required: true
   attr :form_errors, :list, required: true
@@ -1883,6 +1905,26 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
               hint={setting_hint(field, @locked)}
               errors={Map.get(@field_errors, field.name, [])}
             />
+            <p
+              :if={field.name == "endpoint" and @bucket_in_endpoint?}
+              id={"#{field_id(@editing, field.name)}-bucket-hint"}
+              data-role="bucket-in-endpoint"
+              class="-mt-1 text-xs text-warning-ink"
+            >
+              {gettext(
+                "This endpoint names a bucket. To move it to the service endpoint, delete this destination, then add it again with the bucket in Bucket."
+              )}
+              <a
+                id={"#{field_id(@editing, field.name)}-bucket-docs"}
+                href={docs_url("backups.md#move-a-destination-off-an-endpoint-that-names-its-bucket")}
+                target="_blank"
+                rel="noopener"
+                class="link inline-flex items-center gap-1 text-primary-ink"
+              >
+                {gettext("How to move it")}
+                <.icon name="hero-arrow-top-right-on-square" class="size-3" />
+              </a>
+            </p>
           <% end %>
         <% end %>
 

@@ -546,6 +546,54 @@ defmodule KilnCMSWeb.BackupDestinationsLiveTest do
   end
 
   describe "editing" do
+    test "an S3 destination stored with a bucket in its endpoint says how to move it (#3619)",
+         %{conn: conn} do
+      s3 = fn endpoint ->
+        fake!(%{
+          kind: "s3",
+          settings: %{
+            "endpoint" => endpoint,
+            "region" => "us-east-1",
+            "bucket" => "site",
+            "prefix" => "a"
+          },
+          secrets: %{"access_key_id" => "AKIDTEST", "secret_access_key" => "s3-secret-test"}
+        })
+      end
+
+      service = s3.("https://s3.amazonaws.com")
+      legacy = s3.("https://s3.us-east-1.amazonaws.com")
+
+      # A new destination can no longer name a bucket in its endpoint (#3141):
+      # store one as a release before it did.
+      KilnCMS.Repo.query!(
+        "UPDATE backup_destinations SET settings = jsonb_set(settings, '{endpoint}', $1) " <>
+          "WHERE id = $2",
+        ["https://kiln.s3.amazonaws.com", Ecto.UUID.dump!(legacy.id)]
+      )
+
+      lv = mount(conn)
+      lv |> element("#backup-destination-#{legacy.id} [data-role=edit]") |> render_click()
+
+      assert has_element?(
+               lv,
+               "#destination-#{legacy.id}-endpoint-bucket-hint",
+               "This endpoint names a bucket. To move it to the service endpoint, " <>
+                 "delete this destination, then add it again with the bucket in Bucket."
+             )
+
+      assert lv
+             |> element("#destination-#{legacy.id}-endpoint-bucket-docs")
+             |> render() =~
+               "backups.md#move-a-destination-off-an-endpoint-that-names-its-bucket"
+
+      # A destination at the service endpoint shows no such line.
+      lv = mount(conn)
+      lv |> element("#backup-destination-#{service.id} [data-role=edit]") |> render_click()
+      assert has_element?(lv, "#destination-#{service.id}-endpoint")
+      refute has_element?(lv, "[data-role=bucket-in-endpoint]")
+    end
+
     test "the secret is never filled in; blank keeps it; the change is audited", %{conn: conn} do
       row = fake!()
       lv = mount(conn)
