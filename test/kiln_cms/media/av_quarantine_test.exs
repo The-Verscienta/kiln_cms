@@ -265,6 +265,7 @@ defmodule KilnCMS.Media.AVQuarantineTest do
 
       capped = AVStripWorker.timeout(%Oban.Job{args: strip_args(%{"byte_size" => 500_000_000})})
       assert capped == :timer.hours(2)
+      assert capped == AVStripWorker.max_timeout_ms()
 
       # `oban_lifeline_test.exs` samples `timeout/1` with empty args only, so
       # it never sees this path. A cap past the rescue window would have a
@@ -785,18 +786,57 @@ defmodule KilnCMS.Media.AVQuarantineTest do
       assert {:error, _} = CMS.get_media_item(item.id, actor: editor)
     end
 
-    # Left `executing` by a node that died, with Lifeline off: it must not
-    # hold the row for ever.
-    test "reaps an item whose strip has been executing for an hour" do
+    # A large upload's strip may run up to `AVStripWorker.max_timeout_ms/0`
+    # (#3337). One still running 45 minutes in is legitimate, and reaping it
+    # would lose the upload.
+    test "skips an item whose strip started 45 minutes ago and is still executing" do
       editor = user(%{role: :editor})
       item = quarantined_upload!(editor)
       age!(item)
-      strip_job!(item, state: "executing", attempted_at: DateTime.add(DateTime.utc_now(), -3600))
+
+      strip_job!(item,
+        state: "executing",
+        attempted_at: DateTime.add(DateTime.utc_now(), -45 * 60)
+      )
+
+      log = capture_log(fn -> assert QuarantineReaper.run() == 0 end)
+
+      refute log =~ "Reaping quarantined media #{item.id}"
+      assert {:ok, %{quarantined: true}} = CMS.get_media_item(item.id, actor: editor)
+      assert {:ok, _} = Storage.fetch_private(item.storage_key)
+    end
+
+    # Left `executing` by a node that died, with Lifeline off: it must not
+    # hold the row for ever.
+    test "reaps an item whose strip started longer ago than the running window" do
+      editor = user(%{role: :editor})
+      item = quarantined_upload!(editor)
+      age!(item)
+
+      started =
+        DateTime.add(
+          DateTime.utc_now(),
+          -(QuarantineReaper.running_window_ms() + :timer.minutes(1)),
+          :millisecond
+        )
+
+      strip_job!(item, state: "executing", attempted_at: started)
 
       capture_log(fn -> assert QuarantineReaper.run() == 1 end)
 
       assert {:error, _} = CMS.get_media_item(item.id, actor: editor)
       assert {:error, _} = Storage.fetch_private(item.storage_key)
+    end
+
+    test "the running window covers the strip's longest timeout and ends before Lifeline's rescue" do
+      window = QuarantineReaper.running_window_ms()
+
+      assert window == AVStripWorker.max_timeout_ms() + :timer.minutes(15)
+      assert window > AVStripWorker.max_timeout_ms()
+      # Past the rescue window a job still `executing` is an orphan to the
+      # rescuer; holding the row off longer would only keep a dead strip's
+      # row alive.
+      assert window < KilnCMS.Application.oban_rescue_after()
     end
 
     test "never touches a released item, however old" do
