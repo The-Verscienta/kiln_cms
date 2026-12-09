@@ -144,6 +144,25 @@ defmodule KilnCMSWeb.EnumerationRegistrationTest do
       refute html =~ @sentence
       assert users_named(unknown) == 0
     end
+
+    test "an address with U+0000 in it is an error on the email field", %{conn: conn} do
+      local = "nul-#{System.unique_integer([:positive])}"
+
+      {html, _view} = submit_register(conn, local <> "\u0000@example.com")
+
+      email_errors =
+        html
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s(li[phx-feedback-for="user[email]"]))
+        |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+
+      assert email_errors == ["is invalid"]
+      refute html =~ @sentence
+
+      assert User
+             |> Ash.read!(authorize?: false)
+             |> Enum.count(&String.starts_with?(to_string(&1.email), local)) == 0
+    end
   end
 
   describe "the register form, the POST behind it" do
@@ -189,6 +208,18 @@ defmodule KilnCMSWeb.EnumerationRegistrationTest do
 
       assert known_calls == unknown_calls
       assert known_calls == %{{Bcrypt, :hash_pwd_salt, 2} => 1}
+    end
+
+    # Postgres can't store U+0000 or invalid UTF-8, nor look an address up by
+    # one: refused on the field before the lookup, not by the database.
+    test "the action refuses an address with U+0000 or invalid UTF-8 on the email field" do
+      for bad <- [
+            "nul\u0000-#{System.unique_integer([:positive])}@example.com",
+            <<"ff", 0xFF, "@example.com">>
+          ] do
+        assert {:error, %Ash.Error.Invalid{errors: errors}} = register_action(bad)
+        assert [%Ash.Error.Changes.InvalidAttribute{field: :email}] = errors
+      end
     end
 
     test "the action itself refuses a known address with a recognisable error, and creates nothing" do

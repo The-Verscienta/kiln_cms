@@ -362,12 +362,19 @@ defmodule KilnCMSWeb.TenantStrictHostTest do
     end
 
     test "base_host/0 is normalized, so a capitalized PHX_HOST cannot 404 the apex" do
+      # A base host no other test names. Resolving the apex caches it in
+      # `KilnCMS.Cache.Hosts` as the default org for five minutes, and that
+      # entry outlives the env restored below: with a fixed `example.com`, every
+      # later test in the run saw `example.com` as this deployment's host —
+      # `KilnCMS.Challenge.TestKeysTest` among them, since `example.com` is the
+      # hostname Cloudflare's test secret reports (#3701).
+      apex = "apex-#{System.unique_integer([:positive])}.example.com"
       previous = Application.get_env(:kiln_cms, :tenant_base_host)
-      Application.put_env(:kiln_cms, :tenant_base_host, "Example.COM.")
+      Application.put_env(:kiln_cms, :tenant_base_host, String.upcase(apex) <> ".")
       on_exit(fn -> Application.put_env(:kiln_cms, :tenant_base_host, previous) end)
 
-      assert Tenant.base_host() == "example.com"
-      assert {:ok, org} = Tenant.fetch_org("example.com")
+      assert Tenant.base_host() == apex
+      assert {:ok, org} = Tenant.fetch_org(apex)
       assert org.id == Accounts.default_org_id()
     end
   end

@@ -57,6 +57,38 @@ defmodule KilnCMS.KeysTest do
       assert Keys.describe_error(:pkcs8_unsupported) =~ "openssl rsa"
     end
 
+    test "a key source of the wrong shape is described by its shape, never its value" do
+      pem = Keys.generate_rsa_pem()
+
+      message = Keys.describe_error({:invalid_key_source, pem})
+      assert message =~ "is a string"
+      refute message =~ "BEGIN"
+
+      assert Keys.describe_error({:invalid_key_source, {:vault, %{"token" => "s3cr3t"}}}) =~
+               "unknown provider :vault"
+
+      refute Keys.describe_error({:invalid_key_source, {:vault, %{"token" => "s3cr3t"}}}) =~
+               "s3cr3t"
+
+      # Anything unforeseen: its tag, never its terms.
+      message = Keys.describe_error({:something_new, pem, "s3cr3t"})
+      assert message =~ ":something_new"
+      refute message =~ "BEGIN"
+      refute message =~ "s3cr3t"
+      refute Keys.describe_error(pem) =~ "BEGIN"
+    end
+
+    test "a revoked key is described, not inspected, and points at a new key" do
+      message = Keys.describe_error({:revoked_key_id, "sha256:abc"})
+
+      assert message =~ "sha256:abc is revoked"
+      assert message =~ "KILN_PROVENANCE_REVOKED_KEY_IDS"
+      assert message =~ "KILN_PROVENANCE_KEY_FILE"
+      refute message =~ "key source error"
+      # Not the retired-key advice: registering a revoked key changes nothing.
+      refute message =~ "KILN_PROVENANCE_RETIRED_KEY_FILES"
+    end
+
     test "rsa_public_key_from_pem accepts either half and agrees on the key" do
       pem = Keys.generate_rsa_pem()
       {:ok, private_key} = Keys.rsa_private_key(pem)

@@ -10,6 +10,15 @@ The library also holds **documents** (PDF, #481) — see below; everything
 through "Alt text and usage tracking" describes the image side, which is
 unchanged.
 
+libvips' **untrusted loaders** (the ones it has not fuzzed: SVG, CSV, raw,
+its own `.v` format, and in fuller builds ImageMagick, MATLAB, FITS and others)
+are blocked for the whole VM when the application boots
+(`Vix.Vips.block_untrusted_set/1` in `KilnCMS.Application`), and the Docker
+image exports `VIPS_BLOCK_UNTRUSTED=1` as well. libvips picks a loader by
+sniffing the bytes, so without the block an upload would reach one of them
+before the format check rejected it. No accepted format needs one, and there is
+no setting to unblock them.
+
 ## Derived variants
 
 | label    | kind                    | size            |
