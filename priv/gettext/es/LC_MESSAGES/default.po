@@ -4117,7 +4117,7 @@ msgstr "Un destino SFTP permanece desactivado hasta que confirmes su clave de ho
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "An accordion is a heading editors open and close; a fieldset is always open; tabs show one section at a time, and every tab section of the type joins one tab set at the place of the first. Sections keep the order of their first field."
-msgstr "Un acordeón es un encabezado que los editores abren y cierran; un grupo de campos siempre está abierto; las pestañas muestran una sección a la vez, y todas las secciones en pestaña del tipo forman un único conjunto de pestañas en el lugar de la primera. Las secciones siguen el orden de su primer campo."
+msgstr "Un acordeón es un encabezado que los editores abren y cierran; un conjunto de campos siempre está abierto; las pestañas muestran una sección a la vez, y todas las secciones mostradas como pestaña de ese tipo forman un único conjunto de pestañas, en el lugar de la primera. Las secciones siguen el orden de su primer campo."
 
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #, elixir-autogen, elixir-format
@@ -11423,7 +11423,7 @@ msgstr "Campos cuyas ediciones deben indicar su importancia. No se lista nada ha
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "Fieldset: always open, under its heading"
-msgstr "Grupo de campos: siempre abierto, bajo su encabezado"
+msgstr "Conjunto de campos: siempre abierto, bajo su encabezado"
 
 #: lib/kiln_cms_web/live/billing_live.ex
 #: lib/kiln_cms_web/live/mail_settings_live.ex
@@ -15502,7 +15502,7 @@ msgstr "Da nombre al registro (la búsqueda lo encuentra por este valor)"
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "Narrow fields of the same section sit side by side in the editor; on a small screen each takes the full row."
-msgstr "Los campos estrechos de una misma sección se colocan uno al lado del otro en el editor; en una pantalla pequeña cada uno ocupa la fila completa."
+msgstr "Los campos estrechos de una misma sección se colocan uno al lado del otro en el editor; en una pantalla pequeña, cada uno ocupa la fila completa."
 
 #: lib/kiln_cms_web/components/content_editor/reference_picker.ex
 #, elixir-autogen, elixir-format
