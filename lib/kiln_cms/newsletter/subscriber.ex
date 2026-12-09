@@ -44,6 +44,25 @@ defmodule KilnCMS.Newsletter.Subscriber do
       upsert_identity :unique_email
       upsert_fields [:name]
 
+      # Postgres can't store U+0000 or invalid UTF-8. A display name with
+      # either is cleaned rather than refused: it isn't worth turning a
+      # sign-up away over. The address is refused (`EmailAddress` below tells
+      # the visitor).
+      change fn changeset, _context ->
+        case Ash.Changeset.get_attribute(changeset, :name) do
+          name when is_binary(name) ->
+            Ash.Changeset.force_change_attribute(
+              changeset,
+              :name,
+              KilnCMS.StorableText.strip(name)
+            )
+
+          _none ->
+            changeset
+        end
+      end
+
+      validate {KilnCMS.StorableText.Validation, fields: [:email]}
       validate KilnCMS.Newsletter.Validations.EmailAddress
 
       change set_attribute(:status, :pending)
