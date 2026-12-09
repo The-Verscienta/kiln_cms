@@ -332,6 +332,8 @@ defmodule KilnCMS.CMS.ContentTypes do
   end
 
   # `Module.concat(source, Version)` is how AshPaperTrail names the twin.
+  # Drops the last segment of a module that already exists, so the result is an existing atom.
+  # sobelow_skip ["DOS.ModuleConcat"]
   defp version_source(resource) do
     with parts when length(parts) > 1 <- Module.split(resource),
          "Version" <- List.last(parts),

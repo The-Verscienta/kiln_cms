@@ -308,6 +308,78 @@ defmodule KilnCMSWeb.GovernanceLiveTest do
     assert html =~ to_string(admin.email)
   end
 
+  describe "a chain signed by a key this instance no longer uses" do
+    # Publish under one key, then rotate to another, with the first key
+    # registered as retired by its public half. Returns the first key's id.
+    defp publish_then_rotate!(post, admin) do
+      prev = Application.get_env(:kiln_cms, KilnCMS.Provenance)
+      on_exit(fn -> Application.put_env(:kiln_cms, KilnCMS.Provenance, prev) end)
+
+      old_pem = KilnCMS.Keys.generate_rsa_pem()
+      new_pem = KilnCMS.Keys.generate_rsa_pem()
+      old_var = "KILN_TEST_GOV_OLD_#{System.unique_integer([:positive])}"
+      new_var = "KILN_TEST_GOV_NEW_#{System.unique_integer([:positive])}"
+      System.put_env(old_var, old_pem)
+      System.put_env(new_var, new_pem)
+
+      on_exit(fn ->
+        System.delete_env(old_var)
+        System.delete_env(new_var)
+      end)
+
+      Application.put_env(
+        :kiln_cms,
+        KilnCMS.Provenance,
+        Keyword.put(prev || [], :signing_key, {:env, %{"var" => old_var}})
+      )
+
+      {:ok, %{key_id: old_id}} = KilnCMS.Provenance.KeyRegistry.current()
+      CMS.publish_post!(post, %{}, actor: admin)
+
+      {:ok, old_private} = KilnCMS.Keys.rsa_private_key(old_pem)
+
+      Application.put_env(
+        :kiln_cms,
+        KilnCMS.Provenance,
+        Keyword.merge(prev || [],
+          signing_key: {:env, %{"var" => new_var}},
+          retired_keys: [KilnCMS.Keys.rsa_public_key_pem(old_private)]
+        )
+      )
+
+      old_id
+    end
+
+    test "a revoked key gets no advice to register it as retired", %{conn: conn} do
+      admin = authed_user(:admin)
+      post = CMS.create_post!(%{title: "Revoked Chain", slug: slug()}, actor: admin)
+      old_id = publish_then_rotate!(post, admin)
+      conn = log_in(conn, admin)
+
+      # Merely missing (no longer registered as retired): the advice to
+      # register its public half is the right one.
+      cfg = Application.get_env(:kiln_cms, KilnCMS.Provenance)
+      Application.put_env(:kiln_cms, KilnCMS.Provenance, Keyword.put(cfg, :retired_keys, []))
+
+      {:ok, view, html} = live(conn, ~p"/editor/governance/post/#{post.id}")
+      assert html =~ "KILN_PROVENANCE_RETIRED_KEY_FILES"
+      refute has_element?(view, "[data-role=chain-revoked-key]")
+
+      # Revoked: registering it would change nothing, so the page says so.
+      cfg = Application.get_env(:kiln_cms, KilnCMS.Provenance)
+
+      Application.put_env(
+        :kiln_cms,
+        KilnCMS.Provenance,
+        Keyword.put(cfg, :revoked_key_ids, [old_id])
+      )
+
+      {:ok, view, html} = live(conn, ~p"/editor/governance/post/#{post.id}")
+      assert has_element?(view, "[data-role=chain-revoked-key]", "Signed by a revoked key")
+      refute html =~ "KILN_PROVENANCE_RETIRED_KEY_FILES"
+    end
+  end
+
   test "the detail shows the chain status and can record a consent (#352/#356)", %{conn: conn} do
     admin = authed_user(:admin)
     post = CMS.create_post!(%{title: "Chain Post", slug: slug()}, actor: admin)
