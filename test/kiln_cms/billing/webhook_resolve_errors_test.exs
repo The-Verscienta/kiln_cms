@@ -22,6 +22,8 @@ defmodule KilnCMS.Billing.WebhookResolveErrorsTest do
 
   @moduletag :capture_log
 
+  require Logger
+
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.User
   alias KilnCMS.Billing
@@ -98,6 +100,50 @@ defmodule KilnCMS.Billing.WebhookResolveErrorsTest do
     )
   end
 
+  # The warnings `fun` logs from the calling process, whatever other tests log
+  # meanwhile. A `:logger` handler runs in the process that logs, so every event
+  # is in the mailbox by the time `fun` returns; a control line logged last
+  # proves the handler saw this process at all, so an empty list means something.
+  defp own_warnings(fun) do
+    id = :"kiln_resolve_errors_test_#{uniq()}"
+    control = "own-warnings-control-#{uniq()}"
+    :ok = :logger.add_handler(id, __MODULE__, %{level: :warning, config: %{pid: self()}})
+
+    try do
+      ExUnit.CaptureLog.capture_log(fn ->
+        fun.()
+        Logger.warning(control)
+      end)
+    after
+      :logger.remove_handler(id)
+    end
+
+    collect_own_warnings(control, [])
+  end
+
+  defp collect_own_warnings(control, seen) do
+    receive do
+      {:own_warning, ^control} -> Enum.reverse(seen)
+      {:own_warning, line} -> collect_own_warnings(control, [line | seen])
+    after
+      0 -> flunk("the log handler never saw this test's control warning")
+    end
+  end
+
+  @doc false
+  # The `:logger` handler `own_warnings/1` installs. It forwards only events
+  # logged by the test process itself.
+  def log(%{meta: %{pid: pid}} = event, %{config: %{pid: pid}}),
+    do: send(pid, {:own_warning, message(event)})
+
+  def log(_event, _config), do: :ok
+
+  defp message(%{msg: {:string, chardata}}), do: IO.chardata_to_string(chardata)
+  defp message(%{msg: {:report, report}}), do: inspect(report)
+
+  defp message(%{msg: {format, args}}),
+    do: format |> :io_lib.format(args) |> IO.chardata_to_string()
+
   defp reload_event(row), do: Ash.get!(WebhookEvent, row.id, authorize?: false)
 
   defp reload_membership(m),
@@ -139,13 +185,15 @@ defmodule KilnCMS.Billing.WebhookResolveErrorsTest do
       membership(%{user_id: user.id, provider_customer_id: cus})
       break("billing_membership_tiers")
 
-      log =
-        ExUnit.CaptureLog.capture_log(fn ->
+      # Only this process's log lines count: `capture_log` also sees the same
+      # warning logged by `WebhooksTest`, running async alongside (#3703).
+      logged =
+        own_warnings(fn ->
           assert {:error, %Ash.Error.Unknown{}} =
                    Webhooks.resolve(event(%{"customer" => cus, "plan" => %{"id" => price}}))
         end)
 
-      refute log =~ "does not single one out"
+      refute Enum.any?(logged, &(&1 =~ "does not single one out"))
     end
 
     test "org_id/1 still answers from the metadata when resolution errors" do
