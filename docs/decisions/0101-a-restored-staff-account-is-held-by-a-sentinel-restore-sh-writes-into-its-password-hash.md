@@ -14,7 +14,7 @@
   for the pattern of a bash script repeating an app rule, kept in step by
   tests.
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md),
-  under Security ([long form](../changelog/unreleased.md#restore-holds-staff-accounts)).
+  under Security ([long form](../changelog/v1.15.0.md#restore-holds-staff-accounts)).
 
 ## The problem
 
