@@ -361,9 +361,6 @@ carries the reasoning.
   - **The console.** `/editor/ip-blocks` decided a rule was automatic by matching the guard's exact note. It now reads `source`. A scanner-guard rule carries an **Automatic** badge and the explanation that it was added after repeated 404s; an admin's rule with the same note gets neither. A guard rule whose note an admin later edits is still recognised as automatic.
   - **Operator-visible effect.** An admin rule noted "Automatic:" is no longer treated as automatic: it no longer counts against the cap and no longer shows the Automatic badge or explanation. Nothing migrates and the stored rules are unchanged — only how they're classified changed, and `source` has been authoritative since v1.14.0.
 - **The `/editor/ip-blocks` console states that an automatic rule's refusals are logged but not alerted.** Next to the explanation, a scanner-guard rule's row now reads "Requests these automatic rules refuse are logged but raise no security alert", so an admin reading the list is not left wondering why a busy automatic block is quiet. This has been the behavior since #2810 ([Watching it](../ip-blocking.md#watching-it)); the line only surfaces it.
-
-<a id="ip-block-refused-source-tag"></a>
-
 - **The IP-block refusal counter is tagged by the matched rule's `source` (#3499).** `kiln_cms.ip_block.refused.count` carried a `surface` tag (`http` / `live` / `gql` / `collab` / `bridge`); it now also carries `source` (`admin` or `scanner_guard`), so a dashboard can tell operator refusals apart from automatic ones. The address is still deliberately neither a tag nor a log field. A dashboard that sums the counter across all tag values is unaffected; one that groups by tags now sees the extra dimension.
 
 <a id="bridge-socket-reverify-api-key"></a>
