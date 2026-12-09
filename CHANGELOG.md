@@ -57,30 +57,14 @@ else.
 
 ## [Unreleased]
 
-### Breaking
-
-- **Trashing content takes no content attributes: `deletePage(id:)` / `deleteEntry(id:)` need no `input`, and a delete that still sends `title`, `slug` or another attribute is refused and trashes nothing.**
-  Before, the GraphQL input required `title` and `slug` (and `typeDefinitionId`), and the values sent were written onto the trashed row past every check an update runs. Drop the `input` (keep `expectedLockVersion` if you send it).
-  ([#3717](https://github.com/The-Verscienta/kiln_cms/pull/3717) · [long form](docs/changelog/unreleased.md#delete-takes-no-attributes))
-
 ### Changed
 
 - **Dependency refresh: every Elixir and JS dependency that can move does, including `sentry` 14, `peep` 6, `image` 1.0, `y_ex` 0.14, `phoenix_live_dashboard` 0.9 and `postgrex` 0.23; Prometheus histograms now export unrounded `le` bucket labels.**
   A dashboard or alert that selects one `le` value by its old six-decimal string (`le="1.222222"`) must use the new one; `histogram_quantile` is unaffected. `bcrypt_elixir` 4, `gettext` 1.1 and EXLA 1.1 are held, with the reason beside each in `mix.exs`. No migration, config or API change.
   ([#3723](https://github.com/The-Verscienta/kiln_cms/pull/3723) · [long form](docs/changelog/unreleased.md#dependency-refresh-2026-12))
-
 - **CI: a Markdown warning in `.github/SECURITY.md` now fails the security-page publisher, dry run included, naming the file, line and warning.**
   It used to print the warning and publish anyway, so a stray `]` or unclosed fence could garble the /security page. Advisory bodies, guides and release notes still only log warnings.
   ([#3714](https://github.com/The-Verscienta/kiln_cms/pull/3714) · [long form](docs/changelog/unreleased.md#security-md-warnings-fail))
-
-### Fixed
-
-- **A map or list in a number, date, select, people or plugin-typed custom field no longer crashes the content editor.**
-  The field opens or reads as empty instead, whether the value was posted to the editor or already stored (raw SQL, an old backup, a field changed from JSON).
-  ([#3720](https://github.com/The-Verscienta/kiln_cms/pull/3720) · [long form](docs/changelog/unreleased.md#editor-typed-field-shape))
-- **Saving an account's site audiences on the Accounts page changes only the boxes you changed.**
-  It wrote the whole set the page showed, so a stale page undid what another admin, a billing recompute or an approval wrote since it loaded; a page from before the upgrade is refused as out of date.
-  ([#3716](https://github.com/The-Verscienta/kiln_cms/pull/3716) · [long form](docs/changelog/unreleased.md#audiences-save-keeps-later-changes))
 
 ### Security
 
@@ -121,6 +105,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 ### Breaking
 
+- **Trashing content takes no content attributes: `deletePage(id:)` / `deleteEntry(id:)` need no `input`, and a delete that still sends `title`, `slug` or another attribute is refused and trashes nothing.**
+  Before, the GraphQL input required `title` and `slug` (and `typeDefinitionId`), and the values sent were written onto the trashed row past every check an update runs. Drop the `input` (keep `expectedLockVersion` if you send it).
+  ([#3717](https://github.com/The-Verscienta/kiln_cms/pull/3717) · [long form](docs/changelog/v1.15.0.md#delete-takes-no-attributes))
 - **`scripts/restore.sh db` and `end-access` refuse to run without `RESTORE_KEEP_ADMIN=<an admin's email>` (every other staff account is held) or `RESTORE_KEEP_ACCOUNTS=1` (none is), and the success line `KILN_RESTORE_ACCESS_STATUS=ended-and-checked` is retired.**
   Success is now exactly `…=ended-held-and-checked` or `…=ended-and-checked-accounts-kept`; new exit 5 means nothing was held. `RESTORE_KEEP_ADMIN` needs psql 15 or later. Update restore scripts and automation.
   ([#3600](https://github.com/The-Verscienta/kiln_cms/pull/3600) · [long form](docs/changelog/v1.15.0.md#restore-keep-admin-required))
@@ -166,14 +153,8 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **On a multi-node deployment, a document's API artifact, sync, feeds and newsletters can show its previous body for up to an hour after an edit.** Only nodes that served the document before the edit are affected; unpublished documents are never served. Run `mix kiln.refire_all` or restart the nodes if it matters sooner.
   ([#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433))
 
-- **Saving an account's site audiences overwrites changes another admin, billing or an approval made since the page loaded.** Affects platform admins on the Accounts page. Reload the page right before changing audiences.
-  ([#3394](https://github.com/The-Verscienta/kiln_cms/issues/3394))
-
 - **In a collaborative-editing room, a viewer who isn't typing never times out for being idle, and every open tab saves the rich text on each remote edit.** Affects collaborative editing with several tabs open on one document; suspected from the code, not yet confirmed in a browser. Close tabs you aren't using.
   ([#3462](https://github.com/The-Verscienta/kiln_cms/issues/3462))
-
-- **Trashing a page or entry over GraphQL (`deletePage`, `deleteEntry`) requires its title and slug, and accepts content attributes.** Affects GraphQL clients; send the record's current `title` and `slug` (and `typeDefinitionId` for entries), or trash it over JSON:API or the console.
-  ([#3579](https://github.com/The-Verscienta/kiln_cms/issues/3579))
 
 - **Rich text typed in a collaborative room after the page was trashed can be written into the draft when it is restored.** Affects pages edited by several people at once; reload the editor after a trash or restore before typing again.
   ([#3581](https://github.com/The-Verscienta/kiln_cms/issues/3581))
@@ -265,6 +246,12 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 ### Fixed
 
+- **A map or list in a number, date, select, people or plugin-typed custom field no longer crashes the content editor.**
+  The field opens or reads as empty instead, whether the value was posted to the editor or already stored (raw SQL, an old backup, a field changed from JSON).
+  ([#3720](https://github.com/The-Verscienta/kiln_cms/pull/3720) · [long form](docs/changelog/v1.15.0.md#editor-typed-field-shape))
+- **Saving an account's site audiences on the Accounts page changes only the boxes you changed.**
+  It wrote the whole set the page showed, so a stale page undid what another admin, a billing recompute or an approval wrote since it loaded; a page from before the upgrade is refused as out of date.
+  ([#3716](https://github.com/The-Verscienta/kiln_cms/pull/3716) · [long form](docs/changelog/v1.15.0.md#audiences-save-keeps-later-changes))
 - **A newsletter campaign's Sent, Failed and Skipped add up to its total even when its fan-out was retried.**
   A retry re-stamped the total from a fresh subscriber read while keeping the first run's mail jobs, so someone who unsubscribed in between was skipped but left out of the total. The total is now counted from the campaign's mail jobs once the fan-out is done.
   ([#3715](https://github.com/The-Verscienta/kiln_cms/pull/3715))
