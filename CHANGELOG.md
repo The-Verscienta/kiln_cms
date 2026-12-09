@@ -228,6 +228,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **The provenance endpoints' `503` now carries the fixed detail "Signing key unavailable."; the cause is in the server log.**
   Same status and `code` (`provenance_unavailable`); the log line is written once per cause on each node. No migration.
   ([#3711](https://github.com/The-Verscienta/kiln_cms/pull/3711) · [long form](docs/changelog/unreleased.md#provenance-unavailable-fixed-detail))
+- **Dependency refresh: every Elixir and JS dependency that can move does, including `sentry` 14, `peep` 6, `image` 1.0, `y_ex` 0.14, `phoenix_live_dashboard` 0.9, `postgrex` 0.23 and, under `KILN_ML`, Nx and EXLA 1.1; Prometheus histograms now export unrounded `le` bucket labels.**
+  A dashboard or alert that selects one `le` value by its old six-decimal string (`le="1.222222"`) must use the new one; `histogram_quantile` is unaffected. `bcrypt_elixir` 4, `gettext` 1.1 and `sobelow` 0.19 are held, with the reason beside each in `mix.exs`. No migration, config or API change.
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#dependency-refresh-2026-12))
 
 ### Fixed
 
@@ -403,6 +406,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **Accounts held after a database restore: `restore.sh` holds every staff account but one admin you name, and a held account can't sign in by any route until a standing platform admin approves it on Accounts, which emails a link to set a new password (covers the old passwords, passkeys and roles the GHSA-pqfq-cxvh-5563 fix left open).**
   Jobs restored with the database send held accounts no mail, push or notice. No migration; `restore.sh`'s new required variable is under Breaking. New instance-log event `restore_hold_approved`.
   ([#3575](https://github.com/The-Verscienta/kiln_cms/pull/3575) · [#3600](https://github.com/The-Verscienta/kiln_cms/pull/3600) · [#3601](https://github.com/The-Verscienta/kiln_cms/pull/3601) · [long form](docs/changelog/unreleased.md#restore-holds-staff-accounts))
+- **`ash` 3.40.0 → 3.40.1: a calculation with `authorize? true` could read related records the actor cannot see when a second load went through the same embedded or struct value (GHSA-xv53-f8w2-j667 / CVE-2026-118894, medium).** No Kiln calculation sets `authorize? true`, so it was not reachable. ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM))
+- **`phoenix_live_view` 1.2.14 → 1.2.16: `dynamic_tag/1` let a tag name with a space or `=` inject attributes, including event handlers (GHSA-j3px-pm98-mpw3 / CVE-2026-144442, medium).** Kiln passes it only `h1` to `h6`, built from a clamped heading level, so it was not reachable. ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM))
+
 ## [1.14.1] - 2026-12-02
 
 Long form: [docs/changelog/v1.14.1.md](docs/changelog/v1.14.1.md) —

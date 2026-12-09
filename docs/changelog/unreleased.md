@@ -187,6 +187,17 @@ carries the reasoning.
   - **Related log changes.** An unreadable retired-key entry is logged by its shape ("an inline PEM", "a :file source") instead of the entry itself, and `KilnCMS.Keys.describe_error/1` names a malformed key source by its shape and an unforeseen error by its tag only.
   - **Upgrade.** No migration. A client that parsed the cause out of `detail` should read the server log instead; the status and `code` are unchanged.
 
+<a id="dependency-refresh-2026-12"></a>
+
+- **Dependency refresh: every dependency that can move does (#PRNUM).** A full audit of the core, the plugin SDK, the Elixir and JS clients, the e2e suite and the two examples. The two advisories it clears are under **Security**.
+  - **What moved.** All in-range Elixir updates (65 packages, among them `ash_oban` 0.10, `ash_state_machine` 0.3, `ash_ai` 1.5, `absinthe` 1.14, `ecto`/`ecto_sql` 3.15, `postgrex` 0.23, `bandit` 1.15, `vix` 0.44), and these major or out-of-range bumps: `sentry` 14.1, `peep` 6.0, `image` 1.0, `y_ex` 0.14, `phoenix_live_dashboard` 0.9, `dns_cluster` 0.3, `makeup_html` 1.0. The JS client moves to ESLint 10 and TypeScript 6.0, the Astro example to TypeScript 6.0, the e2e suite to Playwright 1.65; TipTap, Yjs and everything else within range. The plugin SDK, `kiln_client` and the Phoenix showcase locks are refreshed too.
+  - **The ML stack (`KILN_ML=1`).** Nx and EXLA 1.0 → 1.1, `xla` 0.10 → 0.11. EXLA 1.1 builds against `fine` 0.2, so the `fine ~> 0.1.0` pin and the `lazy_html < 0.1.14` cap from #2213 are gone (`lazy_html` 0.1.16), and so is the `override: true` on Nx and EXLA, which `image` 1.0 no longer needs. A cold ML build compiles the EXLA NIF from source against `fine` 0.2. An overlay that pinned `fine` or `lazy_html` to match the old core lock must drop the pin, or `mix kiln.plugins.doctor` refuses the mismatch.
+  - **Prometheus labels.** `peep` 6 exports the bounds of its default exponential buckets without rounding: `le="1.222222"` is now `le="1.2222222222222223"`. A query or alert that selects one bucket by its label string must use the new string. `histogram_quantile` and rates over the whole histogram are unaffected, but a window that spans the deploy sees two sets of series.
+  - **Sentry.** `sentry` 14 removes `:enable_logs` and `:enable_metrics`; Kiln set neither and calls no `Sentry.Metrics`, so nothing new is sent. Its scrubber now writes `[Filtered]` for redacted values and adopts Sentry's data-collection denylist.
+  - **Images.** `image` 1.0 renamed `Image.flatten/2`'s `:background_color` option to `:background` and ignores a key it does not know, so a transparent upload rendered as JPEG would have been flattened onto black. `KilnCMS.ImageProcessor` passes `:background`, and the existing derivative test caught it.
+  - **Held, and why.** `bcrypt_elixir` 4: `ash_authentication` still requires `~> 3.0`. `gettext` 1.1: `cinder` requires `~> 1.0.0`. `zoi`, `llm_db` and `ex_hash_ring`: their parents (`req_llm`, `cachex`) pin them. `sobelow` 0.19: its new check families report 43 findings on this tree, each needing triage before `exit: "low"` passes. TypeScript 7: `typescript-eslint` supports up to 6.0. `@types/node` 26: CI and the image run Node 22.
+  - **Upgrade.** No migration, config or API change. Rolling the pin back is safe.
+
 ## Fixed
 
 <a id="content-cache-cluster-bust"></a>
