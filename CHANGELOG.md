@@ -60,7 +60,7 @@ else.
 ### Changed
 
 - **Dependency refresh: every Elixir and JS dependency that can move does, including `sentry` 14, `peep` 6, `image` 1.0, `y_ex` 0.14, `phoenix_live_dashboard` 0.9 and `postgrex` 0.23; Prometheus histograms now export unrounded `le` bucket labels.**
-  A dashboard or alert that selects one `le` value by its old six-decimal string (`le="1.222222"`) must use the new one; `histogram_quantile` is unaffected. `bcrypt_elixir` 4, `gettext` 1.1, `sobelow` 0.19 and EXLA 1.1 are held, with the reason beside each in `mix.exs`. No migration, config or API change.
+  A dashboard or alert that selects one `le` value by its old six-decimal string (`le="1.222222"`) must use the new one; `histogram_quantile` is unaffected. `bcrypt_elixir` 4, `gettext` 1.1 and EXLA 1.1 are held, with the reason beside each in `mix.exs`. No migration, config or API change.
   ([#3723](https://github.com/The-Verscienta/kiln_cms/pull/3723) · [long form](docs/changelog/unreleased.md#dependency-refresh-2026-12))
 - **CI: a Markdown warning in `.github/SECURITY.md` now fails the security-page publisher, dry run included, naming the file, line and warning.**
   It used to print the warning and publish anyway, so a stray `]` or unclosed fence could garble the /security page. Advisory bodies, guides and release notes still only log warnings.
@@ -71,6 +71,12 @@ else.
 - **With semantic search on, a long document matched by some of the search terms is no longer dropped when its matching passage sits deep in the text.**
   The relevance floor judged such a hit by its opening when the semantic leg also returned it, unless the block leg happened to keep its nearest passage; it now always reads the hit's nearest block or chunk.
   ([#3646](https://github.com/The-Verscienta/kiln_cms/issues/3646) · [long form](docs/changelog/unreleased.md#search-floor-nearest-chunk))
+
+### Security
+
+- **Image processing blocks libvips' untrusted loaders (SVG, CSV, raw, libvips' own format and, in other libvips builds, ImageMagick and the rest) for the whole VM at boot; Kiln accepts none of those formats.**
+  `image` 1.0 found that its own attempt to block them never took effect. A boot on libvips older than 8.13, which cannot block them, now fails. Static analysis moves to `sobelow` 0.19, with every new finding reviewed.
+  ([#3728](https://github.com/The-Verscienta/kiln_cms/pull/3728) · [long form](docs/changelog/unreleased.md#libvips-untrusted-loaders))
 
 ## [1.15.0] - 2026-12-09
 
