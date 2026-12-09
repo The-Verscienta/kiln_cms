@@ -220,7 +220,12 @@ defmodule KilnCMS.Billing.MembershipWebhooksTest do
           tenant: org_id()
         )
 
-      assert [{"membership.activated", %{"data" => %{"status" => "comped"}}}] = delivered()
+      assert [{"membership.activated", %{"data" => %{"status" => "comped"} = data}}] =
+               delivered()
+
+      # A member who was only ever comped still says when access started
+      # (#3704): it used to be null until a payment.
+      assert data["activated_at"] == DateTime.to_iso8601(comped.activated_at)
 
       Billing.uncomp_membership!(comped, actor: ctx.admin, tenant: org_id())
 

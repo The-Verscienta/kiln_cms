@@ -215,9 +215,12 @@ defmodule KilnCMS.Billing.Membership do
       # Like `:start`, the old subscription's id, period end and cancel flag
       # go (a comped row would otherwise show a stale "Renews on" date); the
       # provider customer stays.
+      # `:activated_at` is stamped by `RecordTransition`, which keeps a stored
+      # first activation on conflict (#3704).
       upsert_fields [
         :status,
         :note,
+        :activated_at,
         :provider_subscription_id,
         :current_period_end,
         :cancel_at_period_end

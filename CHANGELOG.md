@@ -171,9 +171,6 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **After `SECRET_KEY_BASE` is changed and the old value lost, the generated provenance key stops signing with nothing logged, and the console's Generate button can't fix it.** Affects instances without a mounted key; mount one with `KILN_PROVENANCE_KEY_FILE`.
   ([#3699](https://github.com/The-Verscienta/kiln_cms/issues/3699))
 
-- **A membership that was only ever comped sends `membership.activated` with `activated_at: null`.** Affects webhook receivers; use the event's `occurred_at` as the start of access for comps.
-  ([#3704](https://github.com/The-Verscienta/kiln_cms/issues/3704))
-
 ### Added
 
 - **Redirects can be managed over the API: `POST` and `DELETE /api/json/redirects`, `GET /api/json/redirects/:id`, and GraphQL `redirects`, `redirect`, `createRedirect` and `destroyRedirect`.**
@@ -222,6 +219,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 ### Fixed
 
+- **A comped membership's `activated_at` is now the time it was comped, in the console and in `membership.activated`.**
+  It was set only by a payment, so a member who was only ever comped sent `activated_at: null`. A comp over a member who was ever active or comped keeps the first date. No migration; existing comped rows stay null.
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#comp-stamps-activated-at))
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
   ([#3706](https://github.com/The-Verscienta/kiln_cms/pull/3706) · [long form](docs/changelog/unreleased.md#bulk-add-release-full))

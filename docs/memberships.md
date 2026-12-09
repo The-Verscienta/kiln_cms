@@ -711,7 +711,11 @@ cancellation of a membership that is already canceled (a duplicate provider
 event, or removing the comp from a canceled row) leaves it unchanged. Before
 1.15 it kept the first cancellation. A rejoined, active membership
 still carries the earlier `canceled_at` until it is canceled again;
-`activated_at` keeps the first activation. `previous_status` is the status the
+`activated_at` keeps the first activation. `activated_at` is when the
+membership first granted access, by payment or by comp: a member who was only
+ever comped reports the time of the comp. Before 1.15 it was set only by a
+payment, so a comp sent `null`, and a membership comped before the upgrade
+still has `null`. `previous_status` is the status the
 row really had: comping a canceled member reports `"canceled"`.
 
 **The event cannot be lost to a crash.** It is enqueued inside the same
