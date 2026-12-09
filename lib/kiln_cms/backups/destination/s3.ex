@@ -250,6 +250,9 @@ defmodule KilnCMS.Backups.Destination.S3 do
     if Errors.skewed?(headers), do: {:error, Errors.skew()}, else: :ok
   end
 
+  # MD5 is the Content-MD5 header S3 checks the upload against: an integrity checksum the protocol
+  # fixes, not a security hash.
+  # sobelow_skip ["Crypto.WeakHash"]
   defp write_probe(client) do
     hex = Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
     key = Endpoint.key_prefix(client.endpoint, nil) <> "#{@test_dir}/kiln-test-#{hex}.txt"
