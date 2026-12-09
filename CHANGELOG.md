@@ -57,6 +57,12 @@ else.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A map or list in a number, date, select, people or plugin-typed custom field no longer crashes the content editor.**
+  The field opens or reads as empty instead, whether the value was posted to the editor or already stored (raw SQL, an old backup, a field changed from JSON).
+  ([#3720](https://github.com/The-Verscienta/kiln_cms/pull/3720) · [long form](docs/changelog/unreleased.md#editor-typed-field-shape))
+
 ## [1.15.0] - 2026-12-09
 
 Long form: [docs/changelog/v1.15.0.md](docs/changelog/v1.15.0.md) —
@@ -171,6 +177,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **A newsletter campaign whose fan-out was retried can show Sent + Failed + Skipped above its total.** Affects campaigns retried after a fan-out error; the per-recipient counts are right, only the total is restamped.
   ([#3685](https://github.com/The-Verscienta/kiln_cms/issues/3685))
 
+- **A map or list stored in a number, date, select or plugin-typed custom field (written over the API) may still crash the content editor.** Affects records written by API clients with the wrong shape; correct the value over the API.
+  ([#3687](https://github.com/The-Verscienta/kiln_cms/issues/3687))
+
 - **The posture endpoint reports `breached_passwords.facts.sign_in_check: true` when the site policy is Off and nothing is checked at sign-in.** Affects consumers of the posture JSON; read the check's status (*fail* under Off) instead.
   ([#3692](https://github.com/The-Verscienta/kiln_cms/issues/3692))
 
@@ -234,9 +243,6 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 ### Fixed
 
-- **A map or list in a number, date, select, people or plugin-typed custom field no longer crashes the content editor.**
-  The field opens or reads as empty instead, whether the value was posted to the editor or already stored (raw SQL, an old backup, a field changed from JSON).
-  ([#3687](https://github.com/The-Verscienta/kiln_cms/issues/3687) · [long form](docs/changelog/unreleased.md#editor-typed-field-shape))
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
   ([#3706](https://github.com/The-Verscienta/kiln_cms/pull/3706) · [long form](docs/changelog/v1.15.0.md#bulk-add-release-full))
