@@ -81,7 +81,7 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 - **Multi-site installs: run `mix kiln.org_domains` once after upgrading, and `--fix` if it lists any site, so a custom domain saved with capital letters starts resolving.**
   New saves are stored in lower case; rows saved before are only reported (Kiln also warns at boot). No migration; rolling back is safe.
-  ([#3281](https://github.com/The-Verscienta/kiln_cms/issues/3281) · [long form](docs/changelog/unreleased.md#custom-domain-lowercase-upgrade))
+  ([#3741](https://github.com/The-Verscienta/kiln_cms/pull/3741) · [long form](docs/changelog/unreleased.md#custom-domain-lowercase-upgrade))
 
 ### Breaking
 
@@ -225,7 +225,7 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 - **A site's custom domain saved with capital letters now resolves on that domain.**
   It is stored in lower case on create and update; before, requests fell back to the default site, or were refused under strict host matching.
-  ([#3281](https://github.com/The-Verscienta/kiln_cms/issues/3281) · [long form](docs/changelog/unreleased.md#custom-domain-lowercase))
+  ([#3741](https://github.com/The-Verscienta/kiln_cms/pull/3741) · [long form](docs/changelog/unreleased.md#custom-domain-lowercase))
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
   ([#3706](https://github.com/The-Verscienta/kiln_cms/pull/3706) · [long form](docs/changelog/unreleased.md#bulk-add-release-full))
