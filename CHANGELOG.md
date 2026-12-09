@@ -129,9 +129,6 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **Saving an account's site audiences overwrites changes another admin, billing or an approval made since the page loaded.** Affects platform admins on the Accounts page. Reload the page right before changing audiences.
   ([#3394](https://github.com/The-Verscienta/kiln_cms/issues/3394))
 
-- **In a collaborative-editing room, a viewer who isn't typing never times out for being idle, and every open tab saves the rich text on each remote edit.** Affects collaborative editing with several tabs open on one document; suspected from the code, not yet confirmed in a browser. Close tabs you aren't using.
-  ([#3462](https://github.com/The-Verscienta/kiln_cms/issues/3462))
-
 - **Trashing a page or entry over GraphQL (`deletePage`, `deleteEntry`) requires its title and slug, and accepts content attributes.** Affects GraphQL clients; send the record's current `title` and `slug` (and `typeDefinitionId` for entries), or trash it over JSON:API or the console.
   ([#3579](https://github.com/The-Verscienta/kiln_cms/issues/3579))
 
@@ -222,6 +219,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 ### Fixed
 
+- **In a collaborative-editing room, only the tab that saves the room sends other people's rich text to the server, and that relay no longer keeps a session awake.**
+  Every open tab used to push the whole body on each remote keystroke, so a viewer who wasn't typing never timed out and one letter became a save check per tab.
+  ([#3462](https://github.com/The-Verscienta/kiln_cms/issues/3462) · [long form](docs/changelog/unreleased.md#collab-remote-edits-relay))
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
   ([#3706](https://github.com/The-Verscienta/kiln_cms/pull/3706) · [long form](docs/changelog/unreleased.md#bulk-add-release-full))

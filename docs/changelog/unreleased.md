@@ -162,6 +162,14 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="collab-remote-edits-relay"></a>
+
+- **Other peers' rich text reaches the server once, from the persisting tab, and does not count as activity (#3462).** Under collaboration the Yjs binding applies another peer's text as an ordinary ProseMirror transaction, and TipTap fires `onUpdate` for it as for local typing. Every tab in a room therefore pushed `rich_text_body` (debounced, 300 ms) for each remote change: one keystroke became one event and one form validation per open tab, and since a LiveView event is activity to `KilnCMSWeb.IdleSession`, a tab nobody touched was kept awake as long as anyone else typed.
+  - The rich-text host carries `data-collab-persister`, the same election `Session` uses for autosave (lowest user id present). A transaction from the Yjs binding (`isChangeOrigin` from `@tiptap/extension-collaboration`) is skipped by every other tab, and relayed by the persister's tab as `rich_text_mirror` (`assets/js/rich_text_push.js`).
+  - `rich_text_mirror` is handled exactly as `rich_text_body`, but is listed with the other automatic events in `IdleSession.activity_event?/1`, so a passive persister idles out too.
+  - A tab that skipped remote text catches its form up before it can be written: on a Save or workflow button (`data-flush-body`), on a lock takeover's `flush_body`, and when it is elected persister because the previous one left.
+  - A non-persisting tab's own in-page preview, word count and SEO checks now follow other peers' text only when its person next types or saves; the pop-out preview follows the persister's broadcasts as before.
+
 <a id="content-cache-cluster-bust"></a>
 
 - **A content write's cache busts reach every node.** On a multi-node deployment, a write that changed a live page's published state (unpublish, archive, trash, expiry, or an audience or lock change) cleared the cached page only on the node that handled it, and every other node kept serving the old anonymous HTML until the cache's 60-minute TTL, including a page that had just been made member-only. The page's sitemap, `llms.txt` and feed entries lingered the same way.
