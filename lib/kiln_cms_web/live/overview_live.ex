@@ -137,6 +137,19 @@ defmodule KilnCMSWeb.OverviewLive do
            )
          )}
 
+      # The strip has stopped offering the button by now; a stale page still
+      # gets an answer that says what to do instead.
+      {:error, :stored_key_undecryptable} ->
+        {:noreply,
+         socket
+         |> assign_provenance_warning()
+         |> put_flash(
+           :error,
+           gettext(
+             "A signing key is already stored but can't be decrypted, so a new one can't be generated."
+           )
+         )}
+
       {:error, error} ->
         {:noreply,
          put_flash(
@@ -577,17 +590,36 @@ defmodule KilnCMSWeb.OverviewLive do
           icon="hero-finger-print"
           icon_class="text-warning-ink"
         >
-          <span class="block text-sm font-medium">
-            {gettext("Published content is served unsigned: there is no provenance signing key.")}
-          </span>
-          <span class="block text-xs text-base-content/70">
-            {gettext(
-              "Mount a key and set KILN_PROVENANCE_KEY_FILE to its path, or generate one here. Then re-fire existing content to sign it."
-            )}
-          </span>
+          <%!-- A stored key no SECRET_KEY_BASE opens (#3699): the row is a
+                singleton, so Generate would only fail on its identity.
+                Says what does work instead. --%>
+          <%= if @provenance_undecryptable? do %>
+            <span class="block text-sm font-medium">
+              {gettext(
+                "Published content is served unsigned: the generated signing key can't be decrypted."
+              )}
+            </span>
+            <span
+              id="overview-provenance-undecryptable"
+              class="block text-xs text-base-content/70"
+            >
+              {gettext(
+                "SECRET_KEY_BASE has changed since the key was generated. Set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt. If it is lost, mount a new key with KILN_PROVENANCE_KEY_FILE and add the stored key's public half (public_key_pem in provenance_settings) to KILN_PROVENANCE_RETIRED_KEY_FILES, so what it signed still verifies."
+              )}
+            </span>
+          <% else %>
+            <span class="block text-sm font-medium">
+              {gettext("Published content is served unsigned: there is no provenance signing key.")}
+            </span>
+            <span class="block text-xs text-base-content/70">
+              {gettext(
+                "Mount a key and set KILN_PROVENANCE_KEY_FILE to its path, or generate one here. Then re-fire existing content to sign it."
+              )}
+            </span>
+          <% end %>
           <span class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium">
             <button
-              :if={is_nil(@origin_refusal)}
+              :if={is_nil(@origin_refusal) and not @provenance_undecryptable?}
               type="button"
               id="overview-provenance-generate"
               phx-click="generate_provenance_key"
@@ -1105,11 +1137,15 @@ defmodule KilnCMSWeb.OverviewLive do
   # strip: the key is instance-wide, and neither the variable nor the button is
   # something an org admin can act on.
   defp assign_provenance_warning(socket) do
-    assign(
-      socket,
-      :provenance_unsigned?,
+    unsigned? =
       socket.assigns.platform_admin? and KilnCMS.Provenance.enabled?() and
         not KilnCMS.Provenance.key_available?()
+
+    socket
+    |> assign(:provenance_unsigned?, unsigned?)
+    |> assign(
+      :provenance_undecryptable?,
+      unsigned? and KilnCMS.Provenance.stored_key_undecryptable?()
     )
   end
 

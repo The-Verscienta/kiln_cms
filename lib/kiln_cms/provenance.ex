@@ -40,6 +40,11 @@ defmodule KilnCMS.Provenance do
   The PEM of the key `/setup` generated, decrypted, or `{:error,
   :no_key_generated}`. Read as the system: signing has no actor of its own.
 
+  `{:error, :decrypt_failed}` when the row exists but none of the configured
+  `SECRET_KEY_BASE`s opens it (#3699): the secret was rotated without
+  `mix kiln.vault.reencrypt` and the old value is gone. That is logged once
+  per node, not once per fire, with the recovery step.
+
   Cached once found. The row has no update action, so the key it holds never
   changes; a miss is not cached, so a key generated later is picked up on the
   next fire.
@@ -62,19 +67,62 @@ defmodule KilnCMS.Provenance do
       :persistent_term.put({__MODULE__, :stored_key}, pem)
       {:ok, pem}
     else
-      {:error, :decrypt_failed} = error -> error
-      _none -> {:error, :no_key_generated}
+      {:error, :decrypt_failed} = error ->
+        warn_undecryptable_once()
+        error
+
+      _none ->
+        {:error, :no_key_generated}
     end
   rescue
     # No table yet (a release whose migration has not run): no key.
     _error in [Postgrex.Error, DBConnection.ConnectionError] -> {:error, :no_key_generated}
   end
 
+  # Every fire with no mounted key reads the row again (a miss is not cached),
+  # so without the flag an undecryptable key would log once per fire.
+  defp warn_undecryptable_once do
+    unless :persistent_term.get({__MODULE__, :undecryptable_logged}, false) do
+      :persistent_term.put({__MODULE__, :undecryptable_logged}, true)
+
+      require Logger
+
+      Logger.warning(
+        "Provenance: the generated signing key cannot be decrypted with SECRET_KEY_BASE " <>
+          "(was it rotated without mix kiln.vault.reencrypt?). Unless a key is mounted, " <>
+          "new fires are served unsigned. " <> undecryptable_recovery()
+      )
+    end
+
+    :ok
+  end
+
+  # The console strip (`KilnCMSWeb.OverviewLive`) says the same, translated.
+  defp undecryptable_recovery do
+    "Set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt, " <>
+      "or, if it is lost, mount a new key with KILN_PROVENANCE_KEY_FILE and register the " <>
+      "stored key's public half (SELECT public_key_pem FROM provenance_settings) in " <>
+      "KILN_PROVENANCE_RETIRED_KEY_FILES so what it signed still verifies."
+  end
+
+  @doc """
+  Whether a generated key is stored but no configured `SECRET_KEY_BASE`
+  decrypts it (#3699). Generating cannot help then: the row is a singleton and
+  is never replaced.
+  """
+  @spec stored_key_undecryptable?() :: boolean()
+  def stored_key_undecryptable?, do: stored_key() == {:error, :decrypt_failed}
+
   @doc false
   # Tests that generate and drop keys; the staging scrub, which removes the key
   # on a clone (`KilnCMS.Staging.Scrub`, #2974); and the worker that generates
   # staging's own. Node-local: other nodes keep their cache until restarted.
-  def forget_stored_key, do: :persistent_term.erase({__MODULE__, :stored_key})
+  # Also re-arms the undecryptable-key warning, so a key that goes bad again
+  # after this is reported again.
+  def forget_stored_key do
+    :persistent_term.erase({__MODULE__, :undecryptable_logged})
+    :persistent_term.erase({__MODULE__, :stored_key})
+  end
 
   @doc """
   Whether a signing key resolves right now: a mounted one, or the generated one.
@@ -86,16 +134,25 @@ defmodule KilnCMS.Provenance do
   Generate and store the instance's signing key, as `actor` (a platform
   admin), unless a key already resolves. `/setup` calls it for the admin it
   has just created. `{:ok, :exists}` when there was nothing to do.
+
+  `{:error, :stored_key_undecryptable}` when a generated key is stored but
+  cannot be decrypted (#3699): the row is a singleton, so a second one would
+  only fail on its identity.
   """
   @spec ensure_key(term()) :: {:ok, :exists | :generated} | {:error, term()}
   def ensure_key(actor) do
-    if enabled?() and not key_available?() do
-      case KilnCMS.Firing.generate_provenance_key(actor: actor) do
-        {:ok, _settings} -> {:ok, :generated}
-        {:error, error} -> {:error, error}
-      end
-    else
-      {:ok, :exists}
+    cond do
+      not enabled?() or key_available?() ->
+        {:ok, :exists}
+
+      stored_key_undecryptable?() ->
+        {:error, :stored_key_undecryptable}
+
+      true ->
+        case KilnCMS.Firing.generate_provenance_key(actor: actor) do
+          {:ok, _settings} -> {:ok, :generated}
+          {:error, error} -> {:error, error}
+        end
     end
   end
 
