@@ -215,11 +215,10 @@ defmodule KilnCMS.CMS.FieldSyncWorkingCopyTest do
     end
 
     # T18
-    # Characterization, not the fix: versions are hash-chained (#671) and are
-    # not rewritten, so a copy restored from before the rename names the old,
-    # now undeclared key, and publishing it drops that value. A rename ledger
-    # is the follow-up.
-    test "restoring a copy saved before the rename loses the old key (unchanged)", ctx do
+    # Versions are hash-chained (#671) and are not rewritten, so a copy saved
+    # before the rename names the old key. The rename ledger (#3371) moves it
+    # to the new name on restore, so publishing keeps the value.
+    test "restoring a copy saved before the rename keeps the value under the new key", ctx do
       version =
         CMS.list_post_versions!(authorize?: false, tenant: ctx.post.org_id)
         |> Enum.filter(
@@ -235,12 +234,13 @@ defmodule KilnCMS.CMS.FieldSyncWorkingCopyTest do
                  actor: ctx.admin
                )
 
-      assert held(restored)[ctx.subtitle.name] == "Held sub"
-      refute Map.has_key?(held(restored), ctx.to)
+      assert held(restored)[ctx.to] == "Held sub"
+      refute Map.has_key?(held(restored), ctx.subtitle.name)
 
       assert {:ok, published} =
                publish_changes(restored, ctx.admin, %{resolve: %{"*" => "mine"}})
 
+      assert published.custom_fields[ctx.to] == "Held sub"
       refute Map.has_key?(published.custom_fields, ctx.subtitle.name)
       assert published.custom_fields[ctx.summary.name] == "Held sum"
     end

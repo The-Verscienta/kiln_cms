@@ -96,9 +96,6 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **Video, audio and file blocks in a newsletter email link nowhere.** Affects every newsletter campaign with such blocks: the email carries relative `/media/...` links. Until it is fixed, link the file's full URL in a text block instead.
   ([#3290](https://github.com/The-Verscienta/kiln_cms/issues/3290))
 
-- **Restoring a version saved before a custom field was renamed leaves that field empty.** Affects version restore and release rollback after a field rename; the old key is dropped with a log warning. Copy the value from the version compare before restoring and re-enter it afterwards.
-  ([#3371](https://github.com/The-Verscienta/kiln_cms/issues/3371))
-
 - **A site whose custom domain was saved with capital letters is unreachable on that domain.** Affects site admins on multi-site installs; requests fall back to the default site, or are refused under strict host matching, with no error at save. Enter the custom domain in lower case.
   ([#3281](https://github.com/The-Verscienta/kiln_cms/issues/3281))
 
@@ -222,6 +219,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 ### Fixed
 
+- **Restoring a version saved before a custom field was renamed keeps that field's value.**
+  A field definition now remembers its former names, and a version restore or release rollback moves a value stored under one to the field's current name instead of dropping it, in group rows and flexible items too.
+  ([#3371](https://github.com/The-Verscienta/kiln_cms/issues/3371) · [long form](docs/changelog/unreleased.md#restore-renamed-field))
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
   ([#3706](https://github.com/The-Verscienta/kiln_cms/pull/3706) · [long form](docs/changelog/unreleased.md#bulk-add-release-full))
