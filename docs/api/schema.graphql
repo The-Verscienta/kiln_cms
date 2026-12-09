@@ -180,7 +180,7 @@ enum CategorySortField {
 }
 
 input CategorySortInput {
-  order: SortOrder
+  order: SortOrder = ASC
   field: CategorySortField!
 }
 
@@ -509,28 +509,6 @@ type DateValue implements CustomFieldValue {
 }
 
 input DeleteEntryInput {
-  title: String!
-  slug: String!
-  excerpt: String
-  seoTitle: String
-  seoDescription: String
-  seoKeywords: String
-  pathAlias: String
-  seoImage: String
-  canonicalUrl: String
-  noindex: Boolean
-  nofollow: Boolean
-  locale: String
-  audience: String
-  customFields: JsonString
-  scheduledAt: DateTime
-  proposedPublishAt: DateTime
-  unpublishAt: DateTime
-  expiryAction: String
-  reviewAfterDays: Int
-  typeDefinitionId: ID!
-  categoryId: ID
-  featuredImageId: ID
   expectedLockVersion: Int
 }
 
@@ -544,26 +522,6 @@ type DeleteEntryResult {
 }
 
 input DeletePageInput {
-  title: String!
-  slug: String!
-  seoTitle: String
-  seoDescription: String
-  seoKeywords: String
-  pathAlias: String
-  seoImage: String
-  canonicalUrl: String
-  noindex: Boolean
-  nofollow: Boolean
-  locale: String
-  audience: String
-  customFields: JsonString
-  scheduledAt: DateTime
-  proposedPublishAt: DateTime
-  unpublishAt: DateTime
-  expiryAction: String
-  reviewAfterDays: Int
-  categoryId: ID
-  featuredImageId: ID
   expectedLockVersion: Int
 }
 
@@ -577,27 +535,6 @@ type DeletePageResult {
 }
 
 input DeletePostInput {
-  title: String!
-  slug: String!
-  excerpt: String
-  seoTitle: String
-  seoDescription: String
-  seoKeywords: String
-  pathAlias: String
-  seoImage: String
-  canonicalUrl: String
-  noindex: Boolean
-  nofollow: Boolean
-  locale: String
-  audience: String
-  customFields: JsonString
-  scheduledAt: DateTime
-  proposedPublishAt: DateTime
-  unpublishAt: DateTime
-  expiryAction: String
-  reviewAfterDays: Int
-  categoryId: ID
-  featuredImageId: ID
   expectedLockVersion: Int
 }
 
@@ -1474,7 +1411,7 @@ enum EntrySortField {
 }
 
 input EntrySortInput {
-  order: SortOrder
+  order: SortOrder = ASC
   field: EntrySortField!
   highlightInput: EntryHighlightFieldInput
 }
@@ -1967,7 +1904,7 @@ enum MediaItemSortField {
 }
 
 input MediaItemSortInput {
-  order: SortOrder
+  order: SortOrder = ASC
   field: MediaItemSortField!
 }
 
@@ -2916,7 +2853,7 @@ enum PageSortField {
 }
 
 input PageSortInput {
-  order: SortOrder
+  order: SortOrder = ASC
   field: PageSortField!
   highlightInput: PageHighlightFieldInput
 }
@@ -3744,7 +3681,7 @@ enum PostSortField {
 }
 
 input PostSortInput {
-  order: SortOrder
+  order: SortOrder = ASC
   field: PostSortField!
   highlightInput: PostHighlightFieldInput
 }
@@ -3934,7 +3871,7 @@ enum RedirectSortField {
 }
 
 input RedirectSortInput {
-  order: SortOrder
+  order: SortOrder = ASC
   field: RedirectSortField!
 }
 
@@ -4108,7 +4045,7 @@ type RootMutationType {
   ): UnpublishPageResult!
 
   deletePage(
-    id: ID!, customFilter: JsonString, customWhere: [CustomFieldCondition!], customSort: String, input: DeletePageInput!
+    id: ID!, customFilter: JsonString, customWhere: [CustomFieldCondition!], customSort: String, input: DeletePageInput
   ): DeletePageResult!
 
   createPost(input: CreatePostInput!): CreatePostResult!
@@ -4134,7 +4071,7 @@ type RootMutationType {
   ): UnpublishPostResult!
 
   deletePost(
-    id: ID!, customFilter: JsonString, customWhere: [CustomFieldCondition!], customSort: String, input: DeletePostInput!
+    id: ID!, customFilter: JsonString, customWhere: [CustomFieldCondition!], customSort: String, input: DeletePostInput
   ): DeletePostResult!
 
   createEntry(input: CreateEntryInput!): CreateEntryResult!
@@ -4160,7 +4097,7 @@ type RootMutationType {
   ): UnpublishEntryResult!
 
   deleteEntry(
-    id: ID!, customFilter: JsonString, customWhere: [CustomFieldCondition!], customSort: String, input: DeleteEntryInput!
+    id: ID!, customFilter: JsonString, customWhere: [CustomFieldCondition!], customSort: String, input: DeleteEntryInput
   ): DeleteEntryResult!
 
   updateMediaItem(id: ID!, input: UpdateMediaItemInput): UpdateMediaItemResult!
@@ -4223,7 +4160,7 @@ type RootQueryType {
     filter: PageFilterInput
 
     "The number of records to return. Maximum 100"
-    limit: Int
+    limit: Int = 25
 
     "The number of records to skip."
     offset: Int
@@ -4379,7 +4316,7 @@ type RootQueryType {
     filter: PostFilterInput
 
     "The number of records to return. Maximum 100"
-    limit: Int
+    limit: Int = 25
 
     "The number of records to skip."
     offset: Int
@@ -4537,7 +4474,7 @@ type RootQueryType {
     filter: EntryFilterInput
 
     "The number of records to return. Maximum 100"
-    limit: Int
+    limit: Int = 25
 
     "The number of records to skip."
     offset: Int
@@ -5133,7 +5070,7 @@ enum TagGroupSortField {
 }
 
 input TagGroupSortInput {
-  order: SortOrder
+  order: SortOrder = ASC
   field: TagGroupSortField!
 }
 
@@ -5148,7 +5085,7 @@ enum TagSortField {
 }
 
 input TagSortInput {
-  order: SortOrder
+  order: SortOrder = ASC
   field: TagSortField!
 }
 
