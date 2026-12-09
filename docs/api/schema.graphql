@@ -509,28 +509,6 @@ type DateValue implements CustomFieldValue {
 }
 
 input DeleteEntryInput {
-  title: String!
-  slug: String!
-  excerpt: String
-  seoTitle: String
-  seoDescription: String
-  seoKeywords: String
-  pathAlias: String
-  seoImage: String
-  canonicalUrl: String
-  noindex: Boolean
-  nofollow: Boolean
-  locale: String
-  audience: String
-  customFields: JsonString
-  scheduledAt: DateTime
-  proposedPublishAt: DateTime
-  unpublishAt: DateTime
-  expiryAction: String
-  reviewAfterDays: Int
-  typeDefinitionId: ID!
-  categoryId: ID
-  featuredImageId: ID
   expectedLockVersion: Int
 }
 
@@ -544,26 +522,6 @@ type DeleteEntryResult {
 }
 
 input DeletePageInput {
-  title: String!
-  slug: String!
-  seoTitle: String
-  seoDescription: String
-  seoKeywords: String
-  pathAlias: String
-  seoImage: String
-  canonicalUrl: String
-  noindex: Boolean
-  nofollow: Boolean
-  locale: String
-  audience: String
-  customFields: JsonString
-  scheduledAt: DateTime
-  proposedPublishAt: DateTime
-  unpublishAt: DateTime
-  expiryAction: String
-  reviewAfterDays: Int
-  categoryId: ID
-  featuredImageId: ID
   expectedLockVersion: Int
 }
 
@@ -577,27 +535,6 @@ type DeletePageResult {
 }
 
 input DeletePostInput {
-  title: String!
-  slug: String!
-  excerpt: String
-  seoTitle: String
-  seoDescription: String
-  seoKeywords: String
-  pathAlias: String
-  seoImage: String
-  canonicalUrl: String
-  noindex: Boolean
-  nofollow: Boolean
-  locale: String
-  audience: String
-  customFields: JsonString
-  scheduledAt: DateTime
-  proposedPublishAt: DateTime
-  unpublishAt: DateTime
-  expiryAction: String
-  reviewAfterDays: Int
-  categoryId: ID
-  featuredImageId: ID
   expectedLockVersion: Int
 }
 
@@ -4108,7 +4045,7 @@ type RootMutationType {
   ): UnpublishPageResult!
 
   deletePage(
-    id: ID!, customFilter: JsonString, customWhere: [CustomFieldCondition!], customSort: String, input: DeletePageInput!
+    id: ID!, customFilter: JsonString, customWhere: [CustomFieldCondition!], customSort: String, input: DeletePageInput
   ): DeletePageResult!
 
   createPost(input: CreatePostInput!): CreatePostResult!
@@ -4134,7 +4071,7 @@ type RootMutationType {
   ): UnpublishPostResult!
 
   deletePost(
-    id: ID!, customFilter: JsonString, customWhere: [CustomFieldCondition!], customSort: String, input: DeletePostInput!
+    id: ID!, customFilter: JsonString, customWhere: [CustomFieldCondition!], customSort: String, input: DeletePostInput
   ): DeletePostResult!
 
   createEntry(input: CreateEntryInput!): CreateEntryResult!
@@ -4160,7 +4097,7 @@ type RootMutationType {
   ): UnpublishEntryResult!
 
   deleteEntry(
-    id: ID!, customFilter: JsonString, customWhere: [CustomFieldCondition!], customSort: String, input: DeleteEntryInput!
+    id: ID!, customFilter: JsonString, customWhere: [CustomFieldCondition!], customSort: String, input: DeleteEntryInput
   ): DeleteEntryResult!
 
   updateMediaItem(id: ID!, input: UpdateMediaItemInput): UpdateMediaItemResult!
