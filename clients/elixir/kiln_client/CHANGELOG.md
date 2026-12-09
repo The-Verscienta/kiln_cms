@@ -199,7 +199,12 @@ tagged `kiln_client-vX.Y.Z` in the
   from the first of them. A list with no map at all is no longer an error
   list: beside a `"data"` map (or `null`) the call returns `{:ok, data}`, and
   without one it is `:unexpected_body` (above). A 400 answer whose list
-  holds no map keeps it as it was.
+  holds no map (`{"errors": [[]]}`, `[null]`, `["x"]`) is not a GraphQL
+  error either (kiln_cms#3649): it returns `{:error, %KilnClient.Error{reason:
+  :validation, status: 400}}` with the decoded body in `:body` and `:errors`
+  empty, where 0.8.0 returned `reason: :graphql` with the raw list. This
+  matches the JS client, which throws `KilnValidationError` for it. Kiln's
+  own server never sends such a list.
 
 - **A 2xx answer that isn't JSON is an error (kiln_cms#2735).** A captive
   portal, a CDN error page or a proxy answering `200 text/html` in Kiln's
