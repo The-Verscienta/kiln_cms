@@ -57,6 +57,12 @@ else.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A map or list in a number, date, select, people or plugin-typed custom field no longer crashes the content editor.**
+  The field opens or reads as empty instead, whether the value was posted to the editor or already stored (raw SQL, an old backup, a field changed from JSON).
+  ([#3720](https://github.com/The-Verscienta/kiln_cms/pull/3720) · [long form](docs/changelog/unreleased.md#editor-typed-field-shape))
+
 ## [1.15.0] - 2026-12-09
 
 Long form: [docs/changelog/v1.15.0.md](docs/changelog/v1.15.0.md) —
