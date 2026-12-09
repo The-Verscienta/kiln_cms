@@ -347,6 +347,14 @@ defmodule KilnCMS.Keys do
         "nor registered as retired — add its public half to " <>
         "KILN_PROVENANCE_RETIRED_KEY_FILES (or :retired_keys) to keep verifying it"
 
+  # Not the advice above: registering a revoked key's public half changes
+  # nothing, and that is the point. What helps is a new signing key.
+  def describe_error({:revoked_key_id, key_id}),
+    do:
+      "key #{key_id} is revoked (KILN_PROVENANCE_REVOKED_KEY_IDS or :revoked_key_ids), " <>
+        "so it neither signs nor verifies; if it is the signing key, mount a new one " <>
+        "with KILN_PROVENANCE_KEY_FILE"
+
   def describe_error(:decrypt_failed),
     do:
       "stored key cannot be decrypted (was SECRET_KEY_BASE rotated without mix kiln.vault.reencrypt?) — regenerate or switch provider"
@@ -355,7 +363,32 @@ defmodule KilnCMS.Keys do
   # secrets, so naming one of them here would print a mail message on the
   # billing settings page.
   def describe_error(:not_configured), do: "settings have not been initialised"
-  def describe_error(other), do: "key source error: #{inspect(other)}"
+
+  # The value itself never appears: a key source set to the key material (a
+  # PEM string where a provider tuple belongs) would otherwise be printed
+  # wherever this sentence goes. Its shape is enough to fix it.
+  def describe_error({:invalid_key_source, source}),
+    do:
+      "the configured key source #{source_shape(source)}, not a " <>
+        ~s({:file, %{"path" => …}} or {:env, %{"var" => …}} source)
+
+  # Same rule for anything unforeseen: name the error's tag, never its terms.
+  def describe_error(other), do: "key source error (#{error_tag(other)})"
+
+  defp source_shape(source) when is_binary(source), do: "is a string"
+  defp source_shape(source) when is_atom(source), do: "is the atom #{inspect(source)}"
+
+  defp source_shape({provider, _config}) when is_atom(provider),
+    do: "names the unknown provider #{inspect(provider)}"
+
+  defp source_shape(_other), do: "has an unsupported shape"
+
+  defp error_tag(reason) when is_atom(reason), do: inspect(reason)
+
+  defp error_tag(reason) when is_tuple(reason) and is_atom(elem(reason, 0)),
+    do: inspect(elem(reason, 0))
+
+  defp error_tag(_reason), do: "unrecognized"
 
   defp decode_rsa_private_key(pem) do
     case :public_key.pem_decode(pem) do

@@ -133,6 +133,9 @@ defmodule KilnCMS.Accounts.Registrations.Erasure do
   # Every content table's `author_id` and its versions table's `user_id`, in
   # registry order. Both columns come from `KilnCMS.CMS.Content`, so every
   # compiled type has them; the registry is fixed at compile time.
+  # Module.concat on a module Kiln already defines (a registered resource or its AshPaperTrail
+  # Version twin): no new atom from input.
+  # sobelow_skip ["DOS.ModuleConcat"]
   defp content_blocking do
     for {_type, resource} <- ContentTypes.blocks_resources(),
         {table_of, column} <- [

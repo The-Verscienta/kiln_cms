@@ -187,6 +187,8 @@ defmodule KilnCMS.CMS.JoinGraduation do
       KilnCMS.CMS.RecipeIngredientsLink
   """
   @spec default_module(String.t(), String.t()) :: module()
+  # Called only from operator CLI tasks, after the type and field resolved to a real definition.
+  # sobelow_skip ["DOS.ModuleConcat"]
   def default_module(type, field),
     do: Module.concat(@domain_namespace, Macro.camelize("#{type}_#{field}_link"))
 

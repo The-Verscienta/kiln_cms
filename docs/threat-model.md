@@ -2108,10 +2108,13 @@ Configured at `/editor/sessions`.
   tenth of the timeout (30 seconds to 5 minutes), so a session can end after
   as little as 90% of the timeout since its real last use. (6) Fail-open,
   above. (7) A collab room counts as activity only through the page: the rich
-  text editor pushes its body to the page on each change, and by reading of
-  the editor code (not verified in a browser) that includes changes arriving
-  from other peers, so a passive collaborator in a room where others type is
-  kept awake.
+  text editor pushes its body to the page when its person types. Text from
+  other peers is relayed by the one tab that persists the room, as
+  `rich_text_mirror`, which is not activity
+  ([#3462](https://github.com/The-Verscienta/kiln_cms/issues/3462)), so a
+  passive collaborator idles out while others type. The event is the
+  client's word: a modified client can still send `rich_text_body` for text
+  it did not type, which only keeps its own session awake.
 
 ### Two-step sign-in requirement (#2247)
 
