@@ -12995,6 +12995,11 @@ msgstr "Si la comprobación no carga, puedes enviar este formulario igualmente: 
 msgid "If the link doesn't open, copy this address into your browser:"
 msgstr "Si el enlace no se abre, copia esta dirección en tu navegador:"
 
+#: lib/kiln_cms_web/controllers/auth_controller.ex
+#, elixir-autogen, elixir-format
+msgid "If this user exists in our system, you will be contacted with password reset instructions shortly."
+msgstr "Si este usuario existe en nuestro sistema, en breve te enviaremos las instrucciones para restablecer la contraseña."
+
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
 msgid "If you copy backups off this host yourself, copy each backup's .sha256 files with it: without them a media backup in parts won't restore, and nothing can check the others. The built-in off-site copy already includes them."
@@ -15178,6 +15183,11 @@ msgstr "Más vistos"
 #, elixir-autogen, elixir-format
 msgid "Mount a key and set KILN_PROVENANCE_KEY_FILE to its path, or generate one here. Then re-fire existing content to sign it."
 msgstr "Monta una clave y define KILN_PROVENANCE_KEY_FILE con su ruta, o genera una aquí. Después vuelve a generar el contenido existente para firmarlo."
+
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "Mount a new key and set KILN_PROVENANCE_KEY_FILE to its path. Then re-fire existing content to sign it with the new key."
+msgstr "Monta una clave nueva y define KILN_PROVENANCE_KEY_FILE con su ruta. Después vuelve a generar el contenido existente para firmarlo con la clave nueva."
 
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
@@ -19426,6 +19436,11 @@ msgstr "El contenido publicado y los artefactos generados se guardan en memoria 
 
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
+msgid "Published content is served unsigned: the signing key %{key_id} is revoked."
+msgstr "El contenido publicado se sirve sin firmar: la clave de firma %{key_id} está revocada."
+
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
 msgid "Published content is served unsigned: there is no provenance signing key."
 msgstr "El contenido publicado se sirve sin firmar: no hay clave de firma de procedencia."
 
@@ -23302,6 +23317,11 @@ msgstr "Avisa a los plugins y paneles que escuchan dentro de Kiln."
 msgid "Signed POSTs to other services when content changes."
 msgstr "POST firmados a otros servicios cuando cambia el contenido."
 
+#: lib/kiln_cms_web/live/governance_live.ex
+#, elixir-autogen, elixir-format
+msgid "Signed by a revoked key, so its signatures are no longer checked"
+msgstr "Firmado con una clave revocada, así que sus firmas ya no se comprueban"
+
 #: lib/kiln_cms_web/controllers/passkey_controller.ex
 #, elixir-autogen, elixir-format
 msgid "Signed in with a passkey."
@@ -26330,6 +26350,11 @@ msgstr "Se ha levantado la pausa de inicio de sesión de tu cuenta. Puede que se
 #, elixir-autogen, elixir-format
 msgid "The signing key could not be generated."
 msgstr "No se pudo generar la clave de firma."
+
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "The signing key is revoked, and generating a key does not replace it. Mount a new key with KILN_PROVENANCE_KEY_FILE."
+msgstr "La clave de firma está revocada, y generar una clave no la sustituye. Monta una clave nueva con KILN_PROVENANCE_KEY_FILE."
 
 #: lib/kiln_cms/security/posture/checks/admin_allowlist.ex
 #, elixir-autogen, elixir-format
