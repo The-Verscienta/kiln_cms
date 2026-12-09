@@ -75,6 +75,9 @@ else.
 
 ### Fixed
 
+- **An uploaded animated GIF or WebP keeps its animation.**
+  Stripping its metadata on upload wrote every frame as one tall still image. Frame count, frame delays and loop count now survive, and EXIF, XMP and IPTC are still removed. Files already uploaded stay as they are; upload them again to get the animation back.
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#animated-upload-keeps-frames))
 - **A map or list in a number, date, select, people or plugin-typed custom field no longer crashes the content editor.**
   The field opens or reads as empty instead, whether the value was posted to the editor or already stored (raw SQL, an old backup, a field changed from JSON).
   ([#3720](https://github.com/The-Verscienta/kiln_cms/pull/3720) · [long form](docs/changelog/unreleased.md#editor-typed-field-shape))

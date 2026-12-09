@@ -344,6 +344,48 @@ defmodule KilnCMS.ImageProcessorTest do
       end
     end
 
+    # An animated GIF or WebP opened with `pages: :all` is a tall strip of frames that
+    # only `page-height` (and `n-pages`) turn back into frames on save. Removing
+    # every header field wrote the strip as ONE still frame N times as tall.
+    # WebP keeps EXIF where GIF cannot, so the WebP case is the one that proves
+    # the Artist tag still goes.
+    for ext <- [".gif", ".webp"] do
+      test "keeps an animated #{ext}'s frames, delays and loop while dropping EXIF" do
+        ext = unquote(ext)
+        src = Path.join(System.tmp_dir!(), "anim-#{System.unique_integer([:positive])}#{ext}")
+        on_exit(fn -> File.rm(src) end)
+
+        {:ok, red} = Image.new(32, 32, color: :red)
+        {:ok, blue} = Image.new(32, 32, color: :blue)
+        {:ok, strip} = Vix.Vips.Operation.arrayjoin([red, blue], across: 1)
+
+        {:ok, animated} =
+          Vix.Vips.Image.mutate(strip, fn mut ->
+            :ok = Vix.Vips.MutableImage.set(mut, "page-height", :gint, 32)
+            :ok = Vix.Vips.MutableImage.set(mut, "delay", :VipsArrayInt, [150, 250])
+            :ok = Vix.Vips.MutableImage.set(mut, "loop", :gint, 3)
+            :ok = Vix.Vips.MutableImage.set(mut, @artist_field, :gchararray, "Secret Person")
+          end)
+
+        {:ok, _} = Image.write(animated, src)
+        # Sanity: the WebP source really carries the tag (a GIF has nowhere to).
+        if ext == ".webp", do: assert(field?(src, @artist_field))
+
+        assert {:ok, stripped} = ImageProcessor.strip_metadata(src, ext)
+        on_exit(fn -> File.rm(stripped) end)
+
+        {:ok, reopened} = Image.open(stripped, pages: :all)
+        assert {:ok, 2} = Vix.Vips.Image.header_value(reopened, "n-pages")
+        assert {:ok, 32} = Vix.Vips.Image.header_value(reopened, "page-height")
+        assert {Image.width(reopened), Image.height(reopened)} == {32, 64}
+        assert {:ok, [150, 250]} = Vix.Vips.Image.header_value(reopened, "delay")
+        assert {:ok, 3} = Vix.Vips.Image.header_value(reopened, "loop")
+
+        refute Vix.Vips.Image.header_value(reopened, @artist_field) |> elem(0) == :ok
+        refute stripped |> File.read!() |> String.contains?("Secret Person")
+      end
+    end
+
     test "returns an error for non-image input (caller falls back to original)" do
       bad = Path.join(System.tmp_dir!(), "bad-#{System.unique_integer([:positive])}.jpg")
       File.write!(bad, "not an image")

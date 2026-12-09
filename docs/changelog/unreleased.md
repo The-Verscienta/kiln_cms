@@ -50,6 +50,14 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="animated-upload-keeps-frames"></a>
+
+- **An uploaded animated GIF or WebP keeps its animation.** `ImageProcessor.strip_metadata/2` opens a multi-page upload with `pages: :all`, which libvips loads as one tall strip of frames, then removed every header field to drop EXIF/GPS (#215). That included `page-height` and `n-pages`, the two fields the GIF and WebP savers use to cut the strip back into frames, so the stored original became a single still `width` × `frames × height`.
+  - The original-upload path now keeps `page-height`, `n-pages`, `delay` and `loop` (and libvips' older `gif-delay`/`gif-loop`), and removes everything else as before: EXIF, XMP and IPTC still go. None of the kept fields describe a person or a device.
+  - Variants, on-the-fly transforms and editor rotate/flip still strip every field: they open a single page, and a leftover `page-height` that happened to divide a resized height would slice a still into frames.
+  - Variants of an animated source (`thumb`, `medium`, `card`) are still stills, as before: `ImageProcessor.process/3` opens the first frame only. Rotating or flipping an animated image in the editor also keeps only the first frame.
+  - Originals uploaded before this fix are already flattened. Nothing can restore them; upload the file again.
+
 <a id="editor-typed-field-shape"></a>
 
 - **A map or list in a number, date, select, people or plugin-typed custom field no longer crashes the content editor (#3687).** #3643 read such a value as empty in string, text and URL custom fields only. Every other single-valued field the editor draws as one scalar control still put it in the input's `value=` (or `to_string/1` for a select or people picker), and the editor's LiveView crashed for that user. v1.15.0 shipped this as a known issue.

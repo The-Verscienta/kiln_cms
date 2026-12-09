@@ -243,7 +243,7 @@ defmodule KilnCMS.ImageProcessor do
     tmp = Path.join(System.tmp_dir!(), "#{Ecto.UUID.generate()}-stripped#{ext}")
 
     with {:ok, image} <- open_all_pages(path),
-         {:ok, stripped} <- strip(image),
+         {:ok, stripped} <- strip_keeping_frames(image),
          {:ok, _} <- Image.write(stripped, tmp) do
       {:ok, tmp}
     else
@@ -262,7 +262,25 @@ defmodule KilnCMS.ImageProcessor do
   # save. We remove fields directly rather than via the `strip` save flag (a
   # silent no-op on current libvips) or `minimize_metadata` (which first *reads*
   # EXIF and errors out on a thumbnail's regenerated `:invalid_exif` blob).
+  #
   defp strip(image), do: Image.remove_metadata(image, [])
+
+  # `strip/1` for the one image opened with `pages: :all`, which is a single
+  # tall strip of frames: only `page-height` (with `n-pages`) lets the GIF/WebP
+  # saver cut it back into frames, so removing them wrote an animation as one
+  # still N frames tall. `delay` and `loop` carry the timing; the `gif-*` names
+  # are libvips' older spellings of the same two. None of them identify a
+  # person or a device. Everything else goes, exactly as in `strip/1`.
+  #
+  # Only here: every other write is a single page that has been resized or
+  # cropped, where a leftover `page-height` that happens to divide the new
+  # height would slice a still into frames.
+  @animation_fields ~w(page-height n-pages delay loop gif-delay gif-loop)
+
+  defp strip_keeping_frames(image) do
+    {:ok, fields} = Vix.Vips.Image.header_field_names(image)
+    Image.remove_metadata(image, fields -- @animation_fields)
+  end
 
   # Prefer loading every frame (animated GIF/WebP) so stripping doesn't flatten
   # animation; single-page loaders (JPEG/PNG) reject `pages:` so fall back.
