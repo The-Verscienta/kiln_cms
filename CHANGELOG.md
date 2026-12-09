@@ -111,9 +111,6 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **A release preview shows a fragment's currently published body, not the version the same release will publish; open the target's own entry in the preview to review it.**
   ([#3289](https://github.com/The-Verscienta/kiln_cms/issues/3289) · [long form](docs/changelog/v1.13.0.md#release-preview-fragments))
 
-- **With many Hex plugins and a hex.pm that stays slow, the same plugins at the end of the list read Unknown on every plugin check; check those on hex.pm by hand.**
-  ([#3165](https://github.com/The-Verscienta/kiln_cms/issues/3165) · [long form](docs/changelog/v1.13.0.md#plugin-health-tail-packages-unknown))
-
 - **After `mix kiln.import.content`, body images still load from the old site.** Affects envelope imports with a media manifest: those images are never copied, and media usage doesn't track them. Keep the old site's media online, or re-upload and re-insert those images.
   ([#3326](https://github.com/The-Verscienta/kiln_cms/issues/3326))
 
@@ -221,6 +218,10 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
   ([#3691](https://github.com/The-Verscienta/kiln_cms/pull/3691) · [long form](docs/changelog/unreleased.md#password-policy-sign-in-guide-link))
 
 ### Fixed
+
+- **On a slow hex.pm, plugin checks no longer leave the same plugins at the end of the list Unknown every time.**
+  Each check now asks first about the plugins that have gone longest without an answer, so every Hex plugin gets one within a few checks.
+  ([#3165](https://github.com/The-Verscienta/kiln_cms/issues/3165))
 
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.

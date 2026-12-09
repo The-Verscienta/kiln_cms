@@ -32,6 +32,12 @@ defmodule Kiln.Plugins.Health do
   doesn't ask again. A caller waits up to 90 seconds for the round, longer
   than its limit; one that still has no answer reads every plugin as unknown.
 
+  Packages are asked longest-unanswered first (#3165): never answered, then
+  the oldest answer, ties broken by who was asked least recently. So on a
+  hex.pm slow enough that a round fits only k of n packages, the ones a
+  round left unknown lead the next, and every package gets an answer within
+  ⌈n/k⌉ rounds instead of the same tail running out of time every round.
+
   Only the fetched data is cached, never the verdict: every read re-evaluates
   it against the current time, so staleness does not freeze at fetch time.
   Hex's answers are kept in `:persistent_term` for 24 hours when every request
@@ -310,7 +316,8 @@ defmodule Kiln.Plugins.Health do
   # here, the notices in `Kiln.SecurityNotices`.
   @spec put_cache(Evaluate.fetched()) :: :ok
   def put_cache(%{hex: hex, notices: notices}) do
-    _ = store(hex)
+    asked = if is_map(hex), do: Map.keys(hex), else: []
+    _ = store(hex, asked, System.monotonic_time(:millisecond))
     if notices != :disabled, do: SecurityNotices.put_cache(notices)
     :ok
   end
@@ -386,8 +393,8 @@ defmodule Kiln.Plugins.Health do
   # Hex's answers are stored whatever came back, a round cut short by its
   # time limit included: nobody kills the warmer, so this always runs.
   defp fetch_and_report(installed, now, force?) do
-    %{hex: hex, notices: notices} = fetch(installed, force?)
-    entry = store(hex)
+    %{hex: hex, notices: notices, asked: asked, round_at: round_at} = fetch(installed, force?)
+    entry = store(hex, asked, round_at)
     report = report(installed, entry, notices, now)
     warn_on_failures(report)
     report
@@ -441,17 +448,72 @@ defmodule Kiln.Plugins.Health do
   defp ttl(%{ok?: true}), do: @ttl_ms
   defp ttl(_entry), do: @error_ttl_ms
 
-  defp store(hex) do
-    entry = %{hex: hex, checked_at: DateTime.utc_now(), ok?: all_answered?(hex)}
+  defp store(hex, asked, round_at) do
+    entry = %{
+      hex: hex,
+      checked_at: DateTime.utc_now(),
+      ok?: all_answered?(hex),
+      history: history(hex, asked, round_at)
+    }
+
     :persistent_term.put(@cache_key, {System.monotonic_time(:millisecond), entry})
     entry
   end
 
   # A 404 is an answer; every other error is a failure and gets the short TTL.
   defp all_answered?(hex) do
-    hex == :disabled or
-      Enum.all?(Map.values(hex), &(match?({:ok, _}, &1) or &1 == {:error, :not_found}))
+    hex == :disabled or Enum.all?(Map.values(hex), &answered?/1)
   end
+
+  defp answered?(result), do: match?({:ok, _}, result) or result == {:error, :not_found}
+
+  # When each package was last asked and last answered (the round's start, in
+  # monotonic ms), carried from round to round whatever the cache's lifetime,
+  # for `ask_order/1`. Only the packages this round knows about are kept, so
+  # an uninstalled plugin drops out.
+  defp history(hex, asked, round_at) when is_map(hex) do
+    previous = previous_history()
+
+    Map.new(hex, fn {package, result} ->
+      {last_asked, last_answered} = Map.get(previous, package, {nil, nil})
+      asked? = package in asked
+
+      {package,
+       {if(asked?, do: round_at, else: last_asked),
+        if(asked? and answered?(result), do: round_at, else: last_answered)}}
+    end)
+  end
+
+  defp history(_disabled, _asked, _round_at), do: %{}
+
+  # The last stored round's history, expired or not: an expired cache still
+  # says who waited longest.
+  defp previous_history do
+    case :persistent_term.get(@cache_key, nil) do
+      {_stored_at, %{history: history}} -> history
+      _none -> %{}
+    end
+  end
+
+  # Longest-unanswered first (#3165): never answered, then the oldest answer;
+  # among equals, never asked, then the least recently asked; then install
+  # order. A fixed order would leave the same tail unasked on every round a
+  # slow hex.pm cuts short.
+  defp ask_order(targets) do
+    history = previous_history()
+
+    targets
+    |> Enum.with_index()
+    |> Enum.sort_by(fn {target, index} ->
+      {last_asked, last_answered} = Map.get(history, target.package, {nil, nil})
+      {since(last_answered), since(last_asked), index}
+    end)
+    |> Enum.map(&elem(&1, 0))
+  end
+
+  # `nil` (never) sorts before any time.
+  defp since(nil), do: {0}
+  defp since(at), do: {1, at}
 
   defp hex_targets(installed) do
     installed
@@ -475,11 +537,12 @@ defmodule Kiln.Plugins.Health do
   # `@fetch_budget_ms`).
   defp fetch(installed, force?) do
     budget = fetch_budget_ms()
-    deadline = System.monotonic_time(:millisecond) + budget
+    round_at = System.monotonic_time(:millisecond)
+    deadline = round_at + budget
     notices_opts = [force: force?, timeout: notices_timeout(budget)]
 
     notices = Task.async(fn -> guarded(fn -> SecurityNotices.fetch(notices_opts) end) end)
-    hex = fetch_hex(hex_targets(installed), deadline)
+    {hex, asked} = fetch_hex(hex_targets(installed), deadline)
 
     notices =
       case Task.yield(notices, remaining(deadline)) || Task.shutdown(notices, :brutal_kill) do
@@ -487,7 +550,7 @@ defmodule Kiln.Plugins.Health do
         _timeout -> notices_cut_off()
       end
 
-    %{hex: hex, notices: notices}
+    %{hex: hex, notices: notices, asked: asked, round_at: round_at}
   end
 
   # The feed's task was cut off at the round's deadline. If it never got to
@@ -513,27 +576,33 @@ defmodule Kiln.Plugins.Health do
   # Every target stays a key, answered or not, so the stored fetch still
   # covers every installed package. A package whose turn comes after the
   # deadline is not asked at all: fewer names reach hex.pm, and it reads
-  # unknown like one that timed out.
+  # unknown like one that timed out. Which ones those are depends on the
+  # order (`ask_order/1`); the packages that were asked are returned too.
   defp fetch_hex(targets, deadline) do
     opts = [base_url: hex_api_url(), req_options: req_options()]
+    targets = ask_order(targets)
 
-    targets
-    |> Task.async_stream(&fetch_package(&1, opts, deadline),
-      max_concurrency: @hex_concurrency,
-      timeout: :infinity,
-      ordered: true
-    )
-    |> Enum.zip(targets)
-    |> Map.new(fn
-      {{:ok, result}, target} -> {target.package, result}
-      {{:exit, _reason}, target} -> {target.package, {:error, :timeout}}
-    end)
+    results =
+      targets
+      |> Task.async_stream(&fetch_package(&1, opts, deadline),
+        max_concurrency: @hex_concurrency,
+        timeout: :infinity,
+        ordered: true
+      )
+      |> Enum.zip(targets)
+      |> Enum.map(fn
+        {{:ok, {asked, result}}, target} -> {target.package, asked, result}
+        {{:exit, _reason}, target} -> {target.package, :asked, {:error, :timeout}}
+      end)
+
+    {Map.new(results, fn {package, _asked, result} -> {package, result} end),
+     for({package, :asked, _result} <- results, do: package)}
   end
 
   defp fetch_package(target, opts, deadline) do
     case remaining(deadline) do
-      0 -> {:error, :timeout}
-      left -> bounded(fn -> Hex.fetch(target.package, target.version, opts) end, left)
+      0 -> {:skipped, {:error, :timeout}}
+      left -> {:asked, bounded(fn -> Hex.fetch(target.package, target.version, opts) end, left)}
     end
   end
 

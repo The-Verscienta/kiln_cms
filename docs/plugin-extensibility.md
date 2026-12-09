@@ -138,9 +138,9 @@ policies or web layer is an overlay.
    opened while one runs waits for it (up to 90 seconds) instead of asking
    hex.pm again, and closing the page doesn't stop it. A check stops at 75
    seconds; a plugin it didn't reach by then reads Unknown, and what it got
-   is cached for 15 minutes (#2565). With many Hex plugins and a slow
-   hex.pm, the same plugins at the end of the list can read Unknown on every
-   check; check those on hex.pm by hand
+   is cached for 15 minutes (#2565). Each check asks first about the
+   plugins that have gone longest without an answer, so on a slow hex.pm
+   the ones a check missed lead the next
    ([#3165](https://github.com/The-Verscienta/kiln_cms/issues/3165)).
    `mix kiln.plugins.list --health` runs the same check from the command
    line, on its own. There is no registry behind it: hex.pm
