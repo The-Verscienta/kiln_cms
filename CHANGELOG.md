@@ -221,7 +221,7 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 - **A new site slug or custom domain re-fires the site's published documents, so their bylines link to the new host.**
   Fired artifacts kept the old host until each document was published again; the org update now queues a background re-fire of the site, as `mix kiln.refire_all` does for every site.
-  ([#3282](https://github.com/The-Verscienta/kiln_cms/issues/3282))
+  ([#3751](https://github.com/The-Verscienta/kiln_cms/pull/3751))
 
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
