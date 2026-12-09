@@ -56,7 +56,8 @@ defmodule KilnCMS.Accounts.SiteAudiences do
       take effect when it is approved.
 
   The console's checkboxes show `stored/3` and its note says `for_site/3`'s
-  branch. Showing the "reads now" list instead left a waiting registration's
+  branch, and a save goes through `change/5`, which writes only the boxes the
+  admin changed (#3394). Showing the "reads now" list instead left a waiting registration's
   boxes clear, so an unchanged save wrote `[]` over what the last save stored.
   """
 
@@ -149,6 +150,63 @@ defmodule KilnCMS.Accounts.SiteAudiences do
           )
       end
     end
+  end
+
+  @doc """
+  Apply one console save to `user`'s audiences on `org_id`: tick what was
+  ticked, clear what was cleared, and leave every other audience as it is now
+  (#3394).
+
+  `shown` is what the boxes showed when the page rendered and `checked` what
+  they say on submit. Only the difference is written: `checked -- shown` is
+  added and `shown -- checked` removed, on the membership re-read under its
+  row lock (`OrgMembership.:change_audiences`), so a write committed since the
+  page rendered (a second admin's save, a billing recompute, an approval) is
+  kept rather than overwritten by the page's stale copy.
+
+    * An unchanged save on an existing membership writes nothing:
+      `{:ok, :unchanged}`.
+    * An account with no membership on `org_id` gets one with exactly
+      `checked`, as `set/4` creates it (see the moduledoc), even when nothing
+      changed: saving is how the console moves the account onto the site.
+
+  `opts` as for `set/4`. Returns `{:ok, :updated | :created | :unchanged}`.
+  """
+  @spec change(map(), String.t(), [atom()], [atom()], keyword()) ::
+          {:ok, :updated | :created | :unchanged} | {:error, term()}
+  def change(%{id: user_id} = user, org_id, shown, checked, opts) when is_binary(org_id) do
+    _actor = Keyword.fetch!(opts, :actor)
+    write_opts = Keyword.take(opts, [:actor, :context])
+    shown = normalize(shown)
+    checked = normalize(checked)
+
+    with {:ok, memberships} <- Accounts.list_memberships_for_user(user_id, write_opts) do
+      case Enum.find(memberships, &(&1.organization_id == org_id)) do
+        %{} = membership ->
+          apply_change(membership, checked -- shown, shown -- checked, write_opts)
+
+        nil ->
+          create(
+            user,
+            org_id,
+            checked,
+            LegacyAffiliation.unaffiliated?(memberships),
+            write_opts
+          )
+      end
+    end
+  end
+
+  defp apply_change(_membership, [] = _add, [] = _remove, _write_opts), do: {:ok, :unchanged}
+
+  defp apply_change(membership, add, remove, write_opts) do
+    with {:ok, _membership} <-
+           Accounts.change_membership_audiences(
+             membership,
+             %{add: add, remove: remove},
+             write_opts
+           ),
+         do: {:ok, :updated}
   end
 
   defp update(membership, audiences, write_opts) do

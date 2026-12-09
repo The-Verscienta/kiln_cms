@@ -30,6 +30,18 @@ carries the reasoning.
 
 ## Changed
 
+<a id="dependency-refresh-2026-12"></a>
+
+- **Dependency refresh: every dependency that can move does (#3723).** A full audit of the core, the plugin SDK, the Elixir and JS clients, the e2e suite and the two examples.
+  - **What moved.** All in-range Elixir updates (65 packages, among them `ash_oban` 0.10, `ash_state_machine` 0.3, `ash_ai` 1.5, `absinthe` 1.14, `ecto`/`ecto_sql` 3.15, `postgrex` 0.23, `bandit` 1.15, `vix` 0.44), and these major or out-of-range bumps: `sentry` 14.1, `peep` 6.0, `image` 1.0, `y_ex` 0.14, `phoenix_live_dashboard` 0.9, `dns_cluster` 0.3, `makeup_html` 1.0. The JS client moves to ESLint 10 and TypeScript 6.0, the Astro example to TypeScript 6.0, the e2e suite to Playwright 1.65; TipTap, Yjs and everything else within range. The plugin SDK, `kiln_client` and the Phoenix showcase locks are refreshed too.
+  - **The ML stack (`KILN_ML=1`) no longer needs `override: true` on Nx and EXLA.** `image` 1.0 accepts Nx 1.x and no longer depends on EXLA. The versions are unchanged.
+  - **GraphQL schema export.** `absinthe` 1.14 prints default values in the SDL, so `docs/api/schema.graphql` now shows `order: SortOrder = ASC` on every sort input and `limit: Int = 25` on the list queries. The server applied those defaults before; a client generated from the file may now carry them as defaults too.
+  - **Prometheus labels.** `peep` 6 exports the bounds of its default exponential buckets without rounding: `le="1.222222"` is now `le="1.2222222222222223"`. A query or alert that selects one bucket by its label string must use the new string. `histogram_quantile` and rates over the whole histogram are unaffected, but a window that spans the deploy sees two sets of series.
+  - **Sentry.** `sentry` 14 removes `:enable_logs` and `:enable_metrics`; Kiln set neither and calls no `Sentry.Metrics`, so nothing new is sent. Its scrubber now writes `[Filtered]` for redacted values and adopts Sentry's data-collection denylist.
+  - **Images.** `image` 1.0 renamed `Image.flatten/2`'s `:background_color` option to `:background` and ignores a key it does not know, so a transparent upload rendered as JPEG would have been flattened onto black. `KilnCMS.ImageProcessor` passes `:background`, and the existing derivative test caught it.
+  - **Held, and why.** `bcrypt_elixir` 4: `ash_authentication` still requires `~> 3.0`. `gettext` 1.1: `cinder` requires `~> 1.0.0`. `zoi`, `llm_db` and `ex_hash_ring`: their parents (`req_llm`, `cachex`) pin them. `sobelow` 0.19: its new check families report 43 findings on this tree, each needing triage before `exit: "low"` passes. EXLA 1.1 (with Nx 1.1, `xla` 0.11, `fine` 0.2 and `lazy_html` 0.1.14+): it builds with clang, but `xla` 0.11's headers do not compile with GCC, which CI, the release image and overlay deploys use; the `fine` pin and the `lazy_html` cap from #2213 stay until an EXLA release does. TypeScript 7: `typescript-eslint` supports up to 6.0. `@types/node` 26: CI and the image run Node 22.
+  - **Upgrade.** No migration, config or API change. Rolling the pin back is safe.
+
 <a id="security-md-warnings-fail"></a>
 
 - **A Markdown warning in `.github/SECURITY.md` stops the security-page publisher (#3603).** `scripts/publish_security.exs` renders SECURITY.md as the policy part of kilncms.dev/security. earmark_parser reports problems such as an unclosed code fence or a stray bracket as warnings and renders anyway, and the publisher used to print those warnings and carry on, so a broken policy could reach the page a reporter reads to learn how to disclose. Now any warning in that file raises, naming the file, line and message, and the run exits non-zero. That covers the dry run the required `docs` CI job runs on every pull request and the real publish, and a GitHub outage that downgrades the advisory fetch to a notice doesn't excuse it.
@@ -45,3 +57,12 @@ carries the reasoning.
   - A posted map or list in such a field becomes `nil` in `validate` and `save`, as #3643 does for strings. This also keeps a plugin type's `cast/2` from being handed a map it may not expect.
   - A stored one (raw SQL, an old backup, a field whose type changed from `:json`) never passed the save-time checks, so the panel and group and flexible cells draw it as empty through `StringParams.input_value/2`. The stored value is untouched until the record is saved.
   - Composite types (`:range`, `:address`, `:geolocation`, …), `:json`, `:key_value`, `:media`, `:group`, `:flexible` and every `multiple` field keep the structure they post.
+
+<a id="audiences-save-keeps-later-changes"></a>
+
+- **An audiences save on the Accounts page writes only the boxes the admin changed (#3394).** The panel posted the boxes it showed and `SiteAudiences.set/4` stored exactly that set, so anything written to the membership after the page rendered was overwritten: a second admin's save, a billing recompute, an approval.
+  - Each box now has a hidden `shown_<audience>` twin recording what it showed. The save sends the difference (`SiteAudiences.change/5`) to a new `OrgMembership` action, `:change_audiences`, which locks the account's row, then re-reads the membership `FOR UPDATE`, and adds and removes on the row as it stands. Its session eviction is sent after the commit. A save that changes nothing writes nothing ("No audiences changed."); an account with no membership on the site still gets one on the first save.
+  - A payload without the `shown_*` keys (a page loaded before the upgrade) is refused with an "out of date" error and the panel reloads with the stored audiences.
+  - Like every membership write, `:change_audiences` is a standing platform admin's alone: site admins, temporary platform admins, the account itself and system actors are refused (`docs/policy-matrix.md`). The code interface is `Accounts.change_membership_audiences/3`.
+  - Billing's recompute (`KilnCMS.Billing.Entitlements`) now reads the account's memberships `FOR UPDATE`, in id order, after the account's row, so it and a console save take turns on a row instead of writing over each other.
+  - `SiteAudiences.set/4`, which writes an exact set, is unchanged for remote-console use.

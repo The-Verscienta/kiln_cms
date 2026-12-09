@@ -15950,6 +15950,11 @@ msgstr ""
 msgid "No app icon set."
 msgstr ""
 
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "No audiences changed."
+msgstr ""
+
 #: lib/kiln_cms_web/live/automation_live.ex
 #, elixir-autogen, elixir-format
 msgid "No automation rules yet"
@@ -27369,6 +27374,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/backup_log_live.ex
 #, elixir-autogen, elixir-format
 msgid "This page stopped checking for new lines. Reload it to follow the backup again."
+msgstr ""
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "This page was out of date, so nothing was saved. It now shows the stored audiences: make your change again."
 msgstr ""
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex

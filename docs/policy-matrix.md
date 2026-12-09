@@ -1013,6 +1013,7 @@ The system actor may use the plain `read` only (#1659, see
 | read (`read`, `for_user`, `for_org`) | ✅ all | 🔎 own rows | 🔎 own rows | ❌ |
 | `create`, `update`, `destroy`, `grant_temporary_role` | ✅ | ❌ | ❌ | ❌ |
 | `expire_role_grant` | ✅ | ❌ | ❌ | ❌ (⚙️ AshOban sweep) |
+| `change_audiences` | ✅ (standing platform admin) | ❌ | ❌ | ❌ |
 | `registration_queue`, `approve_registration`, `reject_registration` | ✅ (platform, or an admin of the row's org) | ❌ | ❌ | ❌ |
 | `queue_registration` | ❌ | ❌ | ❌ | ❌ (⚙️ system actor, `:registrations`) |
 | `approve_registration_by_invitation` | ✅ (platform, a direct add) | ❌ | ❌ | ❌ (⚙️ system actor, `:invitations`) |
@@ -1026,8 +1027,20 @@ and by the write policy, so no actor, a platform admin included, may call it;
 only `Changes.AnonymizeUser` and `Accounts.ErasureBackfill` do, with
 `authorize?: false`. It records no role-change event.
 
+`change_audiences` (#3394) is the console audiences panel's save: it adds and
+removes the audiences named in its `add` and `remove` arguments on the row as
+it stands, re-read under its `FOR UPDATE` lock after the account's row, so a
+write committed since the page rendered is kept. Like every membership write it
+is a platform admin's alone: the write policy forbids it to everyone else,
+site admins and system actors included, and `Validations.StandingAdminOnly`
+refuses a temporary platform admin. The session eviction it causes is sent
+after the commit. Billing's recompute (`KilnCMS.Billing.Entitlements`) still
+writes with `update`, `authorize?: false`, but reads the account's memberships
+`FOR UPDATE` first, so it and this action take turns on a row rather than
+writing over each other.
+
 **An erased account's membership is closed to every grant** (#2774).
-`Changes.LockAccount` runs first on `update` and `grant_temporary_role`, as it
+`Changes.LockAccount` runs first on `update`, `change_audiences` and `grant_temporary_role`, as it
 already did on every create: it takes the account's row `FOR KEY SHARE` and
 refuses the write with `Errors.AccountErased` when the account is erased, so a
 platform admin passes the policy and is still refused. `destroy` is not
