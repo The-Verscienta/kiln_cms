@@ -87,7 +87,7 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 - **Trashing content takes no content attributes: `deletePage(id:)` / `deleteEntry(id:)` need no `input`, and a delete that still sends `title`, `slug` or another attribute is refused and trashes nothing.**
   Before, the GraphQL input required `title` and `slug` (and `typeDefinitionId`), and the values sent were written onto the trashed row past every check an update runs. Drop the `input` (keep `expectedLockVersion` if you send it).
-  ([#3579](https://github.com/The-Verscienta/kiln_cms/issues/3579) · [long form](docs/changelog/unreleased.md#delete-takes-no-attributes))
+  ([#3717](https://github.com/The-Verscienta/kiln_cms/pull/3717) · [long form](docs/changelog/unreleased.md#delete-takes-no-attributes))
 
 ### Known issues
 
