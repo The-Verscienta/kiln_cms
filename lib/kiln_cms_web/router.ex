@@ -97,6 +97,9 @@ defmodule KilnCMSWeb.Router do
     plug AshGraphql.Plug
   end
 
+  # The CSP map below is a static policy that sobelow cannot evaluate (it interpolates
+  # @base_csp); the put_*_csp plug after it sets the final header on every response.
+  # sobelow_skip ["Config.CSP"]
   pipeline :browser do
     plug :accepts, ["html"]
     plug :fetch_session
@@ -128,6 +131,9 @@ defmodule KilnCMSWeb.Router do
   # Dev-only browser tooling (AshAdmin, LiveDashboard, API explorers) ships its
   # own inline scripts/styles, so it gets a relaxed `script-src`. These routes
   # only exist when `dev_routes` is enabled, never in production.
+  # The CSP map below is a static policy that sobelow cannot evaluate (it interpolates
+  # @base_csp); the put_*_csp plug after it sets the final header on every response.
+  # sobelow_skip ["Config.CSP"]
   pipeline :browser_dev_tools do
     plug :accepts, ["html"]
     plug :fetch_session
@@ -234,6 +240,9 @@ defmodule KilnCMSWeb.Router do
   # Swagger UI explorer — serves the published OpenAPI spec interactively in all
   # environments (issue #37). Relaxed, swagger-specific CSP (`@swagger_csp`) plus
   # a per-request nonce for swagger-ui's inline boot script.
+  # The CSP map below is a static policy that sobelow cannot evaluate (it interpolates
+  # @base_csp); the put_*_csp plug after it sets the final header on every response.
+  # sobelow_skip ["Config.CSP"]
   pipeline :swagger_ui do
     plug :accepts, ["html"]
     # Bound unauthenticated browsing of the docs explorer (#225). The `docs`
@@ -262,6 +271,9 @@ defmodule KilnCMSWeb.Router do
   end
 
   # Auth pages get a tighter per-IP limit to slow credential stuffing.
+  # The CSP map below is a static policy that sobelow cannot evaluate (it interpolates
+  # @base_csp); the put_*_csp plug after it sets the final header on every response.
+  # sobelow_skip ["Config.CSP"]
   pipeline :browser_auth do
     plug :accepts, ["html"]
     plug :fetch_session
@@ -331,6 +343,9 @@ defmodule KilnCMSWeb.Router do
   # Tightly rate-limited per IP so a leaked/guessable token can't be used to
   # enumerate or scrape draft content. Accepts html so a browser opening the
   # link is redirected to the shared human view (#379); JSON is the default.
+  # The CSP map below is a static policy that sobelow cannot evaluate (it interpolates
+  # @base_csp); the put_*_csp plug after it sets the final header on every response.
+  # sobelow_skip ["Config.CSP"]
   pipeline :preview do
     plug :accepts, ["json", "html"]
     # The html branch only ever redirects to the live view, but set the secure
@@ -392,6 +407,9 @@ defmodule KilnCMSWeb.Router do
   # Public form submissions (admin-defined forms). No CSRF — the endpoints
   # are anonymous and fired artifacts couldn't carry a token; abuse is
   # bounded by the honeypot + the tight :form rate bucket.
+  # The CSP map below is a static policy that sobelow cannot evaluate (it interpolates
+  # @base_csp); the put_*_csp plug after it sets the final header on every response.
+  # sobelow_skip ["Config.CSP"]
   pipeline :public_form do
     plug :accepts, ["html", "json"]
     # The on-site answers (thank-you, not-found, the 422 re-render) and the
@@ -459,6 +477,9 @@ defmodule KilnCMSWeb.Router do
   # gets the generous `:delivery` ceiling rather than the tight `:form` bucket.
   # The controller replaces the CSP with `KilnCMSWeb.Embed.content_security_policy/1`,
   # whose `frame-ancestors` permits the parents that form allows (#648).
+  # The CSP map below is a static policy that sobelow cannot evaluate (it interpolates
+  # @base_csp); the put_*_csp plug after it sets the final header on every response.
+  # sobelow_skip ["Config.CSP"]
   pipeline :form_embed do
     plug :accepts, ["html"]
     plug :put_secure_browser_headers, @browser_csp_headers

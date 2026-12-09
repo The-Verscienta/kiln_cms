@@ -137,6 +137,40 @@ defmodule KilnCMS.Accounts.OrgMembership do
       change KilnCMS.Security.Changes.RecordRoleChange
     end
 
+    # The audiences console's save and billing's recompute (#3394): add and
+    # remove audiences on the row as it stands, under its lock, rather than
+    # writing a whole set read earlier. `:update` with `audiences:` writes the
+    # set it is given, so a stale page, a second admin or a recompute that
+    # read the row before another write committed would put back what that
+    # write changed.
+    update :change_audiences do
+      description "Add and remove audiences on the membership as it stands now."
+      accept []
+      require_atomic? false
+
+      argument :add, {:array, :atom} do
+        constraints items: [one_of: KilnCMS.CMS.Audiences.all()]
+        default []
+        allow_nil? false
+      end
+
+      argument :remove, {:array, :atom} do
+        constraints items: [one_of: KilnCMS.CMS.Audiences.all()]
+        default []
+        allow_nil? false
+      end
+
+      # `AccountLock`'s order: the users row (refusing an erased account,
+      # #2774), then this row, then the change on the row re-read under it.
+      change KilnCMS.Accounts.Changes.LockAccount
+      change get_and_lock_for_update()
+      change KilnCMS.Accounts.Changes.ApplyAudienceChange
+
+      # After the commit, so the reconnect is authorized against the new set.
+      change {KilnCMS.Accounts.Changes.EvictSessions,
+              reason: :membership_changed, user_id: :user_id, after_commit?: true}
+    end
+
     # Time-boxed per-site elevation (`KilnCMS.Accounts.RoleGrant`) — the
     # membership twin of `User.:grant_temporary_role`, and its own action for the
     # same reason: it leaves the standing tier alone. Clearing both fields revokes
@@ -498,6 +532,7 @@ defmodule KilnCMS.Accounts.OrgMembership do
     policy action([
              :create,
              :update,
+             :change_audiences,
              :destroy,
              :grant_temporary_role,
              :revoke_temporary_role,

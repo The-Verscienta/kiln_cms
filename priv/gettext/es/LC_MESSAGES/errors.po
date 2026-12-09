@@ -145,6 +145,8 @@ msgstr "tiene una entrada no válida"
 msgid "has invalid format"
 msgstr "tiene un formato no válido"
 
+#: lib/kiln_cms_web/live/setup_live.ex
+#, elixir-autogen
 msgid "is invalid"
 msgstr "no es válido"
 

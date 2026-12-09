@@ -81,6 +81,9 @@ defmodule KilnCMS.Firing.PointInTime do
   slot per `{org, type, as_of, limit}`.
   """
   @spec index(Ash.UUID.t(), module(), DateTime.t(), keyword()) :: [map()]
+  # Module.concat on a module Kiln already defines (a registered resource or its AshPaperTrail
+  # Version twin): no new atom from input.
+  # sobelow_skip ["DOS.ModuleConcat"]
   def index(org_id, resource, %DateTime{} = as_of, opts \\ []) do
     limit = Keyword.get(opts, :limit, 100)
     version_module = Module.concat(resource, Version)
@@ -284,6 +287,9 @@ defmodule KilnCMS.Firing.PointInTime do
   """
   @spec read(Ash.UUID.t(), module(), Ash.UUID.t(), atom(), DateTime.t()) ::
           {:ok, map(), DateTime.t()} | {:error, :not_published | :withdrawn | :not_public}
+  # Module.concat on a module Kiln already defines (a registered resource or its AshPaperTrail
+  # Version twin): no new atom from input.
+  # sobelow_skip ["DOS.ModuleConcat"]
   def read(org_id, resource, id, surface, %DateTime{} = as_of) do
     version_module = Module.concat(resource, Version)
 
@@ -373,6 +379,9 @@ defmodule KilnCMS.Firing.PointInTime do
   """
   @spec snapshot_state(Ash.UUID.t(), module(), Ash.UUID.t(), DateTime.t()) ::
           {:ok, map()} | :absent
+  # Module.concat on a module Kiln already defines (a registered resource or its AshPaperTrail
+  # Version twin): no new atom from input.
+  # sobelow_skip ["DOS.ModuleConcat"]
   def snapshot_state(org_id, resource, id, %DateTime{} = as_of) do
     version_module = Module.concat(resource, Version)
 

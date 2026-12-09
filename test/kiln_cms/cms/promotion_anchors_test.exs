@@ -225,6 +225,39 @@ defmodule KilnCMS.CMS.PromotionAnchorsTest do
     assert [_ | _] = ContentTypes.list!(definition.name, actor: actor)
   end
 
+  test "promotion refuses to re-sign an anchor whose key is revoked" do
+    enable_signing!()
+    actor = admin()
+    definition = define_type!(actor)
+    entry = anchored_entry(actor, definition, 2)
+    [%{key_id: old_key} | _] = Chain.anchors("entry", entry.id, entry.org_id)
+
+    # Mount a new key, so signing works, and revoke the one the anchors carry.
+    new_var = "KILN_TEST_PROMO_NEW_#{System.unique_integer([:positive])}"
+    System.put_env(new_var, KilnCMS.Keys.generate_rsa_pem())
+    on_exit(fn -> System.delete_env(new_var) end)
+
+    Application.put_env(
+      :kiln_cms,
+      KilnCMS.Provenance,
+      Keyword.merge(Application.get_env(:kiln_cms, KilnCMS.Provenance),
+        signing_key: {:env, %{"var" => new_var}},
+        revoked_key_ids: [old_key]
+      )
+    )
+
+    assert :unverifiable = Chain.verify(Entry, "entry", entry.id, entry.org_id)
+
+    assert_raise RuntimeError, ~r/signed by revoked key #{old_key}.*can't be promoted/s, fn ->
+      Promotion.promote!(definition.name, into: :page)
+    end
+
+    # Rolled back, and never blessed with the new key.
+    assert [_ | _] = ContentTypes.list!(definition.name, actor: actor)
+    assert :unverifiable = Chain.verify(Entry, "entry", entry.id, entry.org_id)
+    assert Enum.all?(Chain.anchors("entry", entry.id, entry.org_id), &(&1.key_id == old_key))
+  end
+
   test "a signed chain with no key available aborts the promotion rather than breaking signatures" do
     var = enable_signing!()
     actor = admin()

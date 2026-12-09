@@ -148,6 +148,9 @@ defmodule KilnCMS.CMS.Translations do
   @spec edited_at([struct()], keyword()) :: %{optional(term()) => DateTime.t()}
   def edited_at([], _opts), do: %{}
 
+  # Module.concat on a module Kiln already defines (a registered resource or its AshPaperTrail
+  # Version twin): no new atom from input.
+  # sobelow_skip ["DOS.ModuleConcat"]
   def edited_at([%resource{} | _] = records, opts) do
     version = Module.concat(resource, Version)
     tenant = Keyword.get(opts, :tenant)

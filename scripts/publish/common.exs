@@ -24,16 +24,31 @@ defmodule KilnPublish.Markdown do
   # stderr where the workflow log keeps them.
   @doc "Parses Markdown to earmark_parser's AST; `source` labels warnings."
   def parse(markdown, source) do
+    {ast, messages} = parse_with_messages(markdown, source)
+    for message <- messages, do: IO.puts(:stderr, "  " <> message)
+    ast
+  end
+
+  @doc """
+  `parse/2` for a file this repo owns and a reader must be able to trust: any
+  earmark_parser message is `{:error, messages}`, each `"severity file:line:
+  message"`, instead of a page that publishes with it.
+  """
+  def parse_strict(markdown, source) do
+    case parse_with_messages(markdown, source) do
+      {ast, []} -> {:ok, ast}
+      {_ast, messages} -> {:error, messages}
+    end
+  end
+
+  defp parse_with_messages(markdown, source) do
     {ast, messages} =
       case EarmarkParser.as_ast(markdown, gfm_tables: true, breaks: false, pure_links: true) do
         {:ok, ast, messages} -> {ast, messages}
         {:error, ast, messages} -> {ast, messages}
       end
 
-    for {severity, line, message} <- messages,
-        do: IO.puts(:stderr, "  #{severity} #{source}:#{line}: #{message}")
-
-    ast
+    {ast, for({severity, line, message} <- messages, do: "#{severity} #{source}:#{line}: #{message}")}
   end
 
   def strip_front_matter("---\n" <> rest = markdown) do
