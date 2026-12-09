@@ -819,6 +819,10 @@ defmodule KilnCMS.Accounts.User do
       # `config :kiln_cms, :registration_enabled` is false.
       validate KilnCMS.Accounts.Validations.RegistrationEnabled
 
+      # Postgres can't store U+0000 or invalid UTF-8; refused on the field
+      # rather than by the address lookup or the insert.
+      validate {KilnCMS.StorableText.Validation, fields: [:email]}
+
       argument :email, :ci_string do
         allow_nil? false
       end
@@ -910,6 +914,8 @@ defmodule KilnCMS.Accounts.User do
 
       validate {AshAuthentication.Strategy.Password.PasswordConfirmationValidation,
                 strategy_name: :password}
+
+      validate {KilnCMS.StorableText.Validation, fields: [:email, :name]}
 
       # Breached-password verdict (#2240). `KilnCMS.Accounts.Bootstrap` takes
       # the lookup BEFORE its advisory-locked transaction and passes the verdict

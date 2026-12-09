@@ -8,6 +8,9 @@ defmodule KilnCMS.Application do
   @impl true
   def start(_type, _args) do
     assert_dev_routes_disabled_in_prod!()
+    # A malformed revoked provenance key id refuses to boot: read as revoking
+    # nothing, it would leave the key it meant to name trusted.
+    :ok = KilnCMS.Provenance.KeyRegistry.validate_revoked!()
     setup_observability()
     # Strictly after `setup_observability/0` — that is where the Sentry logger
     # handler is attached, and reaching Sentry is the whole point (#634).
@@ -330,6 +333,7 @@ defmodule KilnCMS.Application do
       warn_if_console_host_outside_rp_id()
       warn_if_embed_lists_over_ceiling()
       warn_if_chain_unsigned()
+      warn_if_provenance_revocation()
       warn_if_org_slugs_unreachable()
       enqueue_occurrence_backfill()
       enqueue_legacy_audiences_migration()
@@ -879,8 +883,10 @@ defmodule KilnCMS.Application do
   # still anchors, but a splice is `:unverifiable` rather than tampering —
   # and the per-anchor "stored UNSIGNED" log is noise under every-write
   # anchoring. One shot at boot, gated so unused deployments stay quiet.
+  # Not when the key that would sign is revoked (`unsigned_boot_warning?/0`):
+  # `warn_if_provenance_revocation/0` says that instead.
   defp warn_if_chain_unsigned do
-    if KilnCMS.Governance.Chain.unsigned_while_in_use?() do
+    if KilnCMS.Governance.Chain.unsigned_boot_warning?() do
       KilnCMS.Config.Report.warn(
         "chain_unsigned",
         "History anchoring is in use but no provenance signing key is configured. " <>
@@ -888,6 +894,21 @@ defmodule KilnCMS.Application do
           "into an anchored range is reported as an anomaly rather than as tampering. " <>
           "Set KILN_PROVENANCE_PRIVATE_KEY (or signing_key:) to get hard detection."
       )
+    end
+  end
+
+  # A revoked provenance key (KILN_PROVENANCE_REVOKED_KEY_IDS) that is the
+  # active one, so nothing signs, or that names none of this instance's keys.
+  # KeyRegistry and Signer add no line of their own per call; the callers that
+  # sign on a write (version rows, anchors, checkpoints) keep the per-write
+  # "stored UNSIGNED" line they already log for a missing key.
+  # `probe/2`: the generated key is a database read that must not stop a node
+  # starting.
+  defp warn_if_provenance_revocation do
+    if KilnCMS.Provenance.enabled?() do
+      []
+      |> KilnCMS.Config.Report.probe(&KilnCMS.Provenance.KeyRegistry.revocation_report/0)
+      |> Enum.each(fn {source, message} -> KilnCMS.Config.Report.warn(source, message) end)
     end
   end
 

@@ -7,7 +7,11 @@ defmodule KilnCMSWeb.FormSubmissionParamsTest do
       visitor's answer, not the form's slug from the path;
     * a `locale` the submission's `locale` attribute would refuse, such as
       one over its length limit, is recorded as nil and the submission is
-      answered as usual (#3274), never a 500.
+      answered as usual (#3274), never a 500;
+    * a value with U+0000 in it, which Postgres can't store in text or
+      jsonb, is refused on its field like any other invalid value, and
+      nothing is stored. Other control characters, such as a textarea's
+      line breaks and tabs, are kept.
   """
   use KilnCMSWeb.ConnCase, async: true
 
@@ -214,6 +218,104 @@ defmodule KilnCMSWeb.FormSubmissionParamsTest do
 
       assert [submission] = stored(form)
       assert submission.locale == nil
+    end
+  end
+
+  describe "a value with U+0000 in it" do
+    defp nul_form! do
+      form!([
+        %{name: "email", label: "Email", field_type: :email},
+        %{name: "message", label: "Message", field_type: :text},
+        %{name: "topics", label: "Topics", field_type: :checkboxes, options: ["News", "Events"]},
+        %{name: "source", label: "Source", field_type: :hidden}
+      ])
+    end
+
+    test "in a text field on-site is refused on the field, nothing stored", %{conn: conn} do
+      form = nul_form!()
+
+      html =
+        conn
+        |> unique_ip()
+        |> post("/forms/#{form.slug}", %{"email" => "a@b.co", "message" => "hi\u0000there"})
+        |> html_response(422)
+
+      assert html =~ "This value isn&#39;t valid."
+      assert stored(form) == []
+    end
+
+    # A guard: this passed before the storable check too, since a checkbox
+    # value must name an option. It pins that it stays refused.
+    test "in a checkbox item on-site is refused on the field, nothing stored", %{conn: conn} do
+      form = nul_form!()
+
+      conn
+      |> unique_ip()
+      |> post("/forms/#{form.slug}", %{"email" => "a@b.co", "topics" => ["News", "News\u0000"]})
+      |> html_response(422)
+
+      assert stored(form) == []
+    end
+
+    test "in a text field over JSON is a 422 on that field, nothing stored", %{conn: conn} do
+      form = nul_form!()
+
+      body =
+        conn
+        |> post_json("/api/forms/#{form.slug}", %{email: "a@b.co", message: "hi\u0000there"})
+        |> json_response(422)
+
+      assert body["errors"] == %{"message" => "is not valid"}
+      assert stored(form) == []
+    end
+
+    # A guard, like the on-site checkbox test above.
+    test "in a checkbox item over JSON is a 422 on that field, nothing stored", %{conn: conn} do
+      form = nul_form!()
+
+      body =
+        conn
+        |> post_json("/api/forms/#{form.slug}", %{email: "a@b.co", topics: ["\u0000News"]})
+        |> json_response(422)
+
+      assert Map.keys(body["errors"]) == ["topics"]
+      assert stored(form) == []
+    end
+
+    test "in a hidden field over JSON is a 422 on that field, nothing stored", %{conn: conn} do
+      form = nul_form!()
+
+      body =
+        conn
+        |> post_json("/api/forms/#{form.slug}", %{email: "a@b.co", source: "ad\u0000"})
+        |> json_response(422)
+
+      assert body["errors"] == %{"source" => "is not valid"}
+      assert stored(form) == []
+    end
+
+    # A guard: unknown keys were already dropped before the storable check.
+    test "in a key no field has is dropped with the other unknown keys", %{conn: conn} do
+      form = nul_form!()
+
+      conn
+      |> post_json("/api/forms/#{form.slug}", %{"email" => "a@b.co", "x\u0000y" => "z\u0000"})
+      |> json_response(200)
+
+      assert [submission] = stored(form)
+      assert submission.data == %{"email" => "a@b.co"}
+    end
+
+    # A guard: the check must not reach past U+0000 and invalid UTF-8.
+    test "line breaks and tabs in a text field are kept", %{conn: conn} do
+      form = nul_form!()
+
+      conn
+      |> post_json("/api/forms/#{form.slug}", %{email: "a@b.co", message: "one\n\ttwo\r\nthree"})
+      |> json_response(200)
+
+      assert [submission] = stored(form)
+      assert submission.data["message"] == "one\n\ttwo\r\nthree"
     end
   end
 end
