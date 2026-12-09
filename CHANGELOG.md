@@ -86,7 +86,7 @@ else.
 
 - **Image processing blocks libvips' untrusted loaders (SVG, CSV, raw, libvips' own format and, in other libvips builds, ImageMagick and the rest) for the whole VM at boot; Kiln accepts none of those formats.**
   `image` 1.0 found that its own attempt to block them never took effect. A boot on libvips older than 8.13, which cannot block them, now fails. Static analysis moves to `sobelow` 0.19, with every new finding reviewed.
-  ([long form](docs/changelog/unreleased.md#libvips-untrusted-loaders))
+  ([#3728](https://github.com/The-Verscienta/kiln_cms/pull/3728) · [long form](docs/changelog/unreleased.md#libvips-untrusted-loaders))
 
 ## [1.15.0] - 2026-12-09
 
