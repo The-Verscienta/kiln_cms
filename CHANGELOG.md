@@ -252,6 +252,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **Each edit of a federated document now goes out as its own `Update`, so servers that drop repeated activity ids no longer ignore every edit after the first.**
   A retry of the same edit keeps its id. No configuration change.
   ([#3679](https://github.com/The-Verscienta/kiln_cms/pull/3679) · [long form](docs/changelog/unreleased.md#federation-update-ids))
+- **Federation: a document published, unpublished and published again now goes out under new `Create` and `Delete` activity ids, so servers that deduplicate on the id no longer drop it.**
+  Both ids end with the publish's time; the object id is unchanged, so Mastodon still refuses the re-publish (#3712).
+  ([#3734](https://github.com/The-Verscienta/kiln_cms/pull/3734) · [long form](docs/changelog/unreleased.md#federation-republish-ids))
 - **Stripping metadata from an uploaded audio or video file no longer leaves a `kiln-avstrip-*` copy in the temp directory when ffmpeg times out or raises.**
   The removal after a timeout now waits for ffmpeg to be killed, so a last write can't recreate the file.
   ([#3678](https://github.com/The-Verscienta/kiln_cms/pull/3678) · [long form](docs/changelog/unreleased.md#strip-temp-cleanup))
