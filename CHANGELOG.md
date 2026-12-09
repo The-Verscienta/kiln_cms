@@ -362,6 +362,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **The re-fire wave no longer grows without bound in a densely cross-referenced site: it stops at a document whose re-fired artifacts came out unchanged, pending `FireWorker` and `RefireWorker` jobs deduplicate however far behind the queue is, a wave goes at most four hops out, and re-fires run below editors' saves (`priority: 5`).**
   A batch edit in a catalogue of documents that reference each other grew the `:firing` queue to hundreds of thousands of jobs, held editors' saves for hours, and stalled `/api/sync` behind them. No migration, no API change; to clear a backlog already queued, see the long form.
   ([#3632](https://github.com/The-Verscienta/kiln_cms/pull/3632) · [long form](docs/changelog/unreleased.md#refire-wave-bounded))
+- **A target that changes again while a referrer's re-fire is running now re-fires that referrer once more. Before, the change was absorbed by the running re-fire, which had already read the old target, and the referrer kept the old expansion until the next change.**
+  The queued re-fire waits for the running one, so two re-fires of one document never run side by side, and the wave stays bounded. No migration, no API change.
+  ([#3674](https://github.com/The-Verscienta/kiln_cms/issues/3674) · [#3675](https://github.com/The-Verscienta/kiln_cms/issues/3675) · [long form](docs/changelog/unreleased.md#refire-change-while-running))
 - **Backups: a new S3 destination whose endpoint is a bucket's own address on a known store (AWS, R2, B2, Wasabi, Scaleway, OVHcloud, Linode, Spaces, GCS) is refused with the service endpoint to use, so two destinations on one bucket can no longer prune each other's backups.**
   Other hosts, such as a MinIO, are never refused; destinations stored before keep working.
   ([#3618](https://github.com/The-Verscienta/kiln_cms/pull/3618) · [long form](docs/changelog/unreleased.md#backup-s3-bucket-in-endpoint))
