@@ -114,9 +114,6 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **With many Hex plugins and a hex.pm that stays slow, the same plugins at the end of the list read Unknown on every plugin check; check those on hex.pm by hand.**
   ([#3165](https://github.com/The-Verscienta/kiln_cms/issues/3165) · [long form](docs/changelog/v1.13.0.md#plugin-health-tail-packages-unknown))
 
-- **After `mix kiln.import.content`, body images still load from the old site.** Affects envelope imports with a media manifest: those images are never copied, and media usage doesn't track them. Keep the old site's media online, or re-upload and re-insert those images.
-  ([#3326](https://github.com/The-Verscienta/kiln_cms/issues/3326))
-
 - **On a site with its own storage bucket, its logo and images don't show on form thank-you and error pages or on `/newsletter`.** Affects sites with a site storage profile: those pages' policy doesn't allow the bucket. No workaround short of serving those images from the instance's storage.
   ([#3266](https://github.com/The-Verscienta/kiln_cms/issues/3266))
 
@@ -222,6 +219,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 ### Fixed
 
+- **Importing a Kiln export copies its body images onto the new site instead of leaving them loading from the old one.**
+  Images the export's media list resolved were never downloaded, so they kept hotlinking the old site and media usage did not count them. Content imported before this release is not repaired; import it again into a clean site.
+  ([#3326](https://github.com/The-Verscienta/kiln_cms/issues/3326))
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
   ([#3706](https://github.com/The-Verscienta/kiln_cms/pull/3706) · [long form](docs/changelog/unreleased.md#bulk-add-release-full))
