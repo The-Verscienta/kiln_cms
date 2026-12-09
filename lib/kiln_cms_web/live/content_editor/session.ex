@@ -450,12 +450,15 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   # The designated persisting editor: lowest user id among those present — the
   # same deterministic tie-break the advisory field locks use, so every
   # session elects the same one without coordination.
-  defp persister?(%{assigns: %{editors: []}}), do: true
+  defp persister?(%{assigns: %{actor: actor, editors: editors}}), do: persister?(actor, editors)
 
-  defp persister?(socket) do
-    socket.assigns.actor.id ==
-      socket.assigns.editors |> Enum.map(& &1.id) |> Enum.min()
-  end
+  # The same election from the render's assigns: the rich-text host carries it
+  # as `data-collab-persister`, so only the persister's tab mirrors the edits
+  # other peers make into its form (`rich_text_mirror`, #3462). Every other
+  # tab has nothing to save them for.
+  @doc false
+  def persister?(_actor, []), do: true
+  def persister?(actor, editors), do: actor.id == editors |> Enum.map(& &1.id) |> Enum.min()
 
   # A timer scheduled before the record went (#2332): there is no row to save to.
   defp perform_autosave(%{assigns: %{gone: true}} = socket),
