@@ -42,7 +42,7 @@ keep each behind a profile:
 
 | Service | Profile | What it adds |
 |---|---|---|
-| S3-compatible object storage (MinIO in compose) | `storage` | Media that survives redeploys and serves from a CDN. Any S3 API works. A large upload's default pace, `S3_UPLOAD_MIN_BYTES_PER_SECOND`, suits an uplink of about 1 Mbit/s or more; lower it on a slower one ([environment-variables.md](environment-variables.md)) |
+| S3-compatible object storage (MinIO in compose) | `storage` | Media that survives redeploys and serves from a CDN. Any S3 API works. A large upload's default pace, `S3_UPLOAD_MIN_BYTES_PER_SECOND`, suits an uplink of about 1 Mbit/s or more; lower it on a slower one ([environment-variables.md](environment-variables.md)). It also sets how long a deferred audio or video metadata strip may run, up to 2 hours, so a 500 MB video needs about 1.1 Mbit/s ([media-pipeline.md](media-pipeline.md#large-objects)) |
 | Meilisearch v1.11 | `search` | An alternative search backend; Postgres full-text is the default and is what search is tuned on |
 | Dragonfly / Redis | `cache` | Nothing today: Kiln's caches are in-process by decision (D2) and cross-node busts travel over native PubSub. Kept for parity only |
 
@@ -131,7 +131,7 @@ image. That machine needs:
 | Tool | Used for | Notes |
 |---|---|---|
 | bash 3.2 or later | Both scripts | |
-| `pg_dump`, `pg_restore`, `psql`, `createdb`, `dropdb` (the Postgres client package) | `db`, `all`, `restore.sh db` and `drill` | **At least the server's major version**, as in the image, whose client is 18. To restore a dump the app took, 18 or newer: `pg_restore` may refuse a dump written by a newer `pg_dump`. `restore.sh` with `RESTORE_KEEP_ADMIN` also needs `psql` 15 or later, whatever the server's version, and refuses an older one before it changes anything ([backups.md](backups.md#environment-reference)) |
+| `pg_dump`, `pg_restore`, `psql`, `createdb`, `dropdb` (the Postgres client package) | `db`, `all`, `restore.sh db`, `drill` and `end-access` | **At least the server's major version**, as in the image, whose client is 18. To restore a dump the app took, 18 or newer: `pg_restore` may refuse a dump written by a newer `pg_dump`. `restore.sh` with `RESTORE_KEEP_ADMIN` also needs `psql` 15 or later, whatever the server's version, and refuses an older one before it changes anything ([backups.md](backups.md#environment-reference)). `restore.sh db` and `drill` run `createdb` on the server `RESTORE_DATABASE_URL` names, and the `dropdb` command the drill prints when it ends targets that server too ([backups.md](backups.md#restore-into-a-new-database-or-in-place)) |
 | GNU tar or bsdtar | Media parts | busybox tar is refused before any media part is written: it cannot read the NUL-separated file list each part is built from. In `backup.sh all` the database dump runs first, so it is kept and verified, and `manifest.json` records the refusal |
 | `gzip`, `stat` (GNU or BSD), `xargs`, `mktemp`, `head` | Media parts | Standard on Debian, Ubuntu and macOS |
 | `sha256sum`, or `shasum` on macOS | Checksum sidecars, `verify`, `restore.sh media`, `db` and `drill` | |

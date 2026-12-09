@@ -57,6 +57,33 @@ The builder is numbered steps:
    them costs what the rule costs, and `suggest_metadata` may send the page
    off-site.
 
+### Pause, edit or delete a rule
+
+Each rule in the **Rules** list on `/editor/automation` has three buttons on
+its right. Like the page itself, they are for admins only.
+
+1. **Disable** stops the rule without losing it. The dot beside its name turns
+   from green to grey, and the button now reads **Enable**. Click **Enable**
+   to turn it back on.
+2. **Edit** opens the same numbered steps in place of the row, with an
+   **Enabled** box. Change what you need and click **Save**, or **Cancel** to
+   leave the rule as it was. A rule whose name you never typed takes its new
+   sentence as its name.
+3. **Delete** is the red button labeled **Delete**. Your browser asks
+   *Delete this rule? Its actions stop running on content events.* Confirm,
+   and the rule leaves the list with the message *Rule deleted.*
+
+Disabling and deleting both reach events that already fired: each queued job
+re-reads its rule before it acts, and does nothing if the rule is gone or
+disabled. What a reaction already sent, posted or created stays.
+
+What can go wrong:
+
+- *That rule no longer exists.* when you click **Edit**: someone deleted the
+  rule, in another tab or another session. The list is refreshed.
+- *Couldn't update that rule.* or *Couldn't delete that rule.*: the rule is
+  gone, or your account is no longer an admin on this site. Reload the page.
+
 ### Reactions
 
 | Action | What it does | `config` |
@@ -292,22 +319,25 @@ Phase-1 slice:
 - **Pending-duplicate dedupe:** a re-fired duplicate event collapses onto the
   still-queued job for the same {rule, event, document}; an event arriving
   while the first job runs or retries is never dropped.
-- **Config** is entered as JSON, and **validated against the selected action at
-  save time** (`KilnCMS.Automation.Validations.ActionConfig`). A required key
-  that is missing, a value of the wrong type, and a key the action does not
-  recognize are all refused beside the field rather than accepted and warned
-  about at runtime — a rule that cannot work should not be able to sit in the
-  list looking enabled. `ActionConfig.shapes/0` is the single description of
-  what each reaction accepts, and the admin form renders its per-action key
-  hint by reading that table — so the hint beside the field cannot drift from
-  what the save will allow.
+- **Config** is a JSON map on the rule. The admin builder fills it from one
+  field per key (`KilnCMSWeb.AutomationLive.ConfigFields`); API clients and
+  seeds write the JSON themselves. Either way it is **validated against the
+  selected action at save time** (`KilnCMS.Automation.Validations.ActionConfig`).
+  A required key that is missing, a value of the wrong type, and a key the
+  action does not recognize are all refused beside the field rather than
+  accepted and warned about at runtime — a rule that cannot work should not be
+  able to sit in the list looking enabled. `ActionConfig.shapes/0` is the
+  single description of what each reaction accepts, and the builder's fields
+  are generated from that table — so the form cannot offer a key the save
+  would refuse, or leave out one it requires.
 
-  Two mistakes it exists to catch: `"allow_egress": "true"` (the string — every
-  other key in that textarea is one, and the runtime gate correctly fails
-  closed on it), and a missing `to` on `send_email` or on any of the four
-  intelligence reactions delivering by email (the default; a `"task"`
-  delivery needs an `assignee` instead, and a `"comment"` needs neither).
+  Two mistakes it exists to catch in hand-written JSON: `"allow_egress": "true"`
+  (the string; the runtime gate correctly fails closed on it, and the builder's
+  toggle always sends the boolean), and a missing `to` on `send_email` or on
+  any of the four intelligence reactions delivering by email (the default; a
+  `"task"` delivery needs an `assignee` instead, and a `"comment"` needs
+  neither).
 
   Rules written before this validation existed are not re-checked, and
   AshAdmin writes the attribute directly, so the executor keeps its own
-  guards. Per-action structured form fields are still a UI refinement.
+  guards.

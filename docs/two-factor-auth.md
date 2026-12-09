@@ -192,8 +192,11 @@ the same rules as a code:
   code does.
 - A refused passkey is recorded in the [security log](security-events.md) as
   `sign_in_failed` with `method` `second_factor` and `reason` `invalid_code`,
-  the same as a wrong code. The completed sign-in is one `sign_in` event whose
-  `method` is the first factor's (`password`, `magic_link`, `sso`, …).
+  the same as a wrong code, plus `second_factor` `passkey`, so the log tells
+  it apart from a wrong code (`second_factor` `totp`). The completed sign-in
+  is one `sign_in` event whose `method` is the first factor's (`password`,
+  `magic_link`, `sso`, …) and whose `second_factor` is `passkey`. See
+  [Which second factor a sign-in used](#which-second-factor-a-sign-in-used).
 - Only a passkey registered to the account waiting at the prompt is accepted,
   it must have checked the screen lock, and its signature counter must not go
   backwards (the clone check every passkey sign-in makes).
@@ -257,6 +260,49 @@ an earlier token reads as nothing. The policy page reads it to decide whether
 a save needs a code, the email step reads how the session signed in, and the
 gates read it to tell a passkey-only account's password session from one that
 passed the passkey.
+
+## Which second factor a sign-in used
+
+The [security log](security-events.md) records which second factor each
+two-step sign-in passed, and which one each refused attempt came through, so
+you can tell a mistyped authenticator code from a failed passkey, or spot an
+account that signs in with recovery codes. You need the admin role on the
+site.
+
+1. Open **Security log** under **Organization** in the console sidebar, or go
+   to `/editor/security-log`.
+2. In **Event**, pick **Sign-in** (or **Failed sign-in**) and select
+   **Apply**. To look at one person, put their address in **Who (email)**.
+3. Read the small line under each event's badge in the **Event** column:
+   - **Authenticator app**: a 6-digit code from the app. On a **Failed
+     sign-in**, a wrong code typed into the code form, which a wrong recovery
+     code is too (the form is one field, so the two can't be told apart).
+   - **Recovery code**: the sign-in spent a recovery code. A **Recovery code
+     used** event, with how many are left, sits beside it. Shown on a
+     **Sign-in** only.
+   - **Passkey**: a passkey at the code prompt
+     ([Using a passkey at the code prompt](#using-a-passkey-at-the-code-prompt)).
+   - No line: a one-factor sign-in (including a passkey sign-in from the
+     sign-in page, which is a complete sign-in on its own), or a refusal that
+     happened before the second-factor prompt, such as a wrong password.
+
+Failed sign-ins are sampled, so a burst of them is not recorded row for row
+([Failed sign-ins, refusals and rate-limited keys are sampled, lockouts are not](security-events.md#failed-sign-ins-refusals-and-rate-limited-keys-are-sampled-lockouts-are-not)).
+The value is stored as the `second_factor` key of the event's metadata
+(`totp`, `recovery` or `passkey`); like the rest of the metadata, it is not in
+the CSV download. The headless door records it too: a sign-in completed with
+`POST /api/auth/sign_in/verify` carries `totp` or `recovery`. Events recorded
+before 1.15.0 have no line.
+
+## After a database restore
+
+A restore made with `scripts/restore.sh` holds every staff account except one
+admin you name. A held account can't sign in by any route, so it never
+reaches the code prompt, and the restore removes its passkeys. Its
+authenticator app and its recovery codes are kept. Once a platform admin
+approves the account, its owner sets a new password from the emailed link,
+and the code prompt asks for the app as before. Passkeys need adding again.
+See [Approve accounts held after a restore](account-administration.md#approve-accounts-held-after-a-restore).
 
 ## Where second factors are managed
 

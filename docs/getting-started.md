@@ -99,6 +99,10 @@ Kiln's APIs, or an operator running a site, follow
 [Reading paths by role](reading-paths.md). It is the one list of those, and
 the kilncms.dev `/docs` index shows the same tracks.
 
+New in 1.15, each in the guide for its area:
+[managing redirects over the API](json-api.md#managing-redirects),
+and [approving the accounts a restore holds](account-administration.md#approve-accounts-held-after-a-restore).
+
 New in 1.14, each in the guide for its area:
 [form fields shown or hidden by earlier answers](forms.md#show-or-hide-a-field-based-on-an-earlier-answer),
 [sending visitors to another page after a form](forms.md#send-visitors-to-another-page-after-they-submit),

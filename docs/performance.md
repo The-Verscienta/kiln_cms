@@ -130,6 +130,64 @@ metric "headless API p95 under 50 ms" (#1546).
   (queue `:firing`) instead of rendering every surface inline, so the publish response isn't
   blocked on firing. Delivery falls back to a live render on miss; the artifact API answers
   `503` + `Retry-After` for the brief window before the artifact lands.
+  - **One fire per document at a time, and a change during a fire is not lost** (#3360).
+    A publish or edit saved while that document's fire is running queues a new fire behind
+    it, and at most one waits. The same holds for Meilisearch indexing, the three embedding
+    workers, shared-field sync, the locale-chain re-fire and oEmbed resolution. A job that
+    starts while an older one for the same document runs snoozes for two seconds without
+    using up an attempt. A job left `executing` by a node that died stops holding its
+    document after the worker's timeout plus a minute, or after 15 minutes for a worker with
+    none. A cache miss on an artifact or a sync read still joins a fire that is already
+    running. The guard is a read before the run, so two nodes that start jobs for one
+    document in the same instant can still overlap.
+  - **The re-fire wave stays bounded** (#3632). When a document fires, `RefireWorker`
+    re-fires the published documents that reference it, and their referrers in turn. A
+    re-fired document passes the wave on only when its artifacts changed: they are read
+    before the fire and compared with what it produces, so most waves end one hop out. No
+    job runs more than four hops from the document that started the wave
+    (`RefireWorker.max_hops/0`: the fragment depth of three, plus one). Fires and
+    re-fires queued for one document deduplicate with no time window
+    (`period: :infinity`), and re-fires run at `priority: 5` on the `firing` queue, so an
+    editor's save (`FireWorker`, priority 0) goes first. A re-fire whose artifacts came out
+    unchanged queues no block embeddings and no Meilisearch update. Upgrading stops new
+    duplicates but leaves a backlog an older release queued. To clear it, cancel the queued
+    re-fires; a document they would have fixed is re-fired by its next edit, or by
+    `mix kiln.refire_all`:
+
+    ```sql
+    UPDATE oban_jobs SET state = 'cancelled', cancelled_at = now()
+    WHERE queue = 'firing' AND state IN ('available', 'scheduled', 'retryable')
+      AND worker = 'KilnCMS.Firing.RefireWorker';
+    ```
+- **A cache fill never outlives the save it raced.** `KilnCMS.Cache` holds published pages
+  and payloads (60 minutes) and most site settings (5 minutes); `KilnCMS.Firing.Cache` holds
+  compiled artifact bodies (60 minutes). Each node has its own.
+  - A miss that read the database before a save committed, and stored after the save
+    cleared the key, used to put the old value back for its whole lifetime. Since #3431
+    every content-cache fill stores through `KilnCMS.Cache.FillGuard`: each clear (one key,
+    a prefix, or the whole cache, on the saving node and on every node that receives a
+    cluster message) leaves a mark, and a fill that began before a mark is served once and
+    not stored. Expect one extra miss right after a save, and
+    `kiln_cms.cache.fill_discarded.count` with `cache="kiln_cms_content_cache"` rising with
+    your write rate. If the mark store is unavailable, content fills go uncached and read
+    the database until it is back; they are never served stale.
+  - A fire evicts the document's artifact on every other node, and an unpublish or purge
+    evicts it on every node (#3433): the node that fired keeps the bodies it just stored,
+    and the others refill from the database on their next read. Before 1.15.0 the other
+    nodes served the old body for up to an hour. A read that refills the artifact cache
+    while a fire commits can still store the old body on that node until the TTL; that
+    part is still open on [#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433).
+  - A content write that changes what is published (publish, unpublish, archive, trash,
+    expiry, or an audience or lock change on a live page) drops that page's cached record
+    and HTML, and the site's sitemaps, `llms.txt` and feeds, on every node through
+    `KilnCMS.Cache.ClusterBust`. Before 1.15.0 only the writing node dropped them, and the
+    others served the old anonymous page, a page just made member-only included, for up
+    to an hour. Re-fire waves still drop a referrer's cached page on their own node only,
+    so a wave over thousands of documents cannot hold up other cluster busts.
+  - A media write clears the content cache after its transaction commits, not inside it
+    (#3432), so a page read during the write no longer caches the media as it was.
+  - Cluster messages are best effort: a node that misses one (a partition, a restart at
+    that moment) keeps its entries until their TTL.
 - **Analytics never block or exhaust the pool.** `track_view` and search-query recording —
   from the editor palette and from `GET /api/search` alike (`Search.record_query_async/3`;
   until #1712 the API wrote it inline, inside the request) — run on a bounded
@@ -304,7 +362,12 @@ Durations are histograms in milliseconds, so a p95 is
 - `phoenix.router_dispatch.stop.duration` (tag `route`) — **per-route latency**. The
   headless-API row above is this metric with `route="/api/content/:type/:slug"`.
 
-- `kiln_cms.cache.content.count` (tag `result: hit | miss`) — **cache hit rate**
+- `kiln_cms.cache.content.count` (tag `result: hit | miss | coalesced | error`) — **cache hit
+  rate**
+- `kiln_cms.cache.fill_discarded.count` (tags `cache`, `reason`) — cache fills served but not
+  stored because a save cleared the key while they ran; with `cache="kiln_cms_content_cache"`
+  it follows the write rate. `kiln_cms.cache.bust_unmarked.count` should stay at zero
+  ([observability.md](observability.md#cache-fills-discarded-after-a-bust))
 - `kiln_cms.delivery.render.duration` (tags `type`, `status`) — delivery latency
 - `kiln_cms.firing.fire.duration` (tags `type`, `mode`) — publish/firing cost
 - `kiln_cms.repo.query.queue_time` — DB pool pressure (pool-size signal)

@@ -89,6 +89,12 @@ retry them, because their posts already exist: upload each one to the media
 library and swap it into its post. See
 [Images that could not be fetched](../content-portability.md#images-that-could-not-be-fetched).
 
+Only an image that stands alone in its paragraph is fetched. One that sits in
+a sentence, a list, a quote, a table or a heading is kept as a link to the
+picture on your Ghost site, labeled with its alt text, and the report does not
+list it. Find those links in the imported posts and replace them with uploads
+before you switch Ghost off.
+
 ## 4. Check redirects, then switch over
 
 Ghost serves both posts and pages at `/<slug>/`. In Kiln, posts are at
@@ -98,7 +104,8 @@ each old address, which you can see under **Redirects** at
 
 If you changed Ghost's URL structure with a custom `routes.yaml` (for example
 `/blog/{slug}/` or dated URLs), the importer cannot know that. Add those
-redirects yourself, and use the **404s** tab under **Redirects** to catch any
+redirects yourself, on that page or, for many at once,
+[over the API](../json-api.md#managing-redirects), and use the **404s** tab under **Redirects** to catch any
 you missed after switching your domain over.
 
 ## Decisions the importer makes

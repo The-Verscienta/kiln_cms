@@ -159,7 +159,12 @@ does not see no change. Where each kind of field opts in:
   at least as public as the one being filled is inherited from.
 - A publish re-fires the published translations that might inherit from it,
   and saving the chain at `/editor/locales` re-fires every published
-  translation of a type that declares a `:fallback` field.
+  translation of a type that declares a `:fallback` field. A chain save, or a
+  publish of the source, made while the job from the previous one is still
+  running queues another run after it, so the translations end up with the
+  latest chain and values (#3360). Before 1.15.0 the running job absorbed the
+  later change, and the translations kept what that job had read until the
+  next edit.
 - Changing a custom field's *Across locales* to or from **Inherited when a
   translation leaves it empty**, or deleting a field set to it, re-fires the
   type's published translations, so their artifacts show the inherited value,

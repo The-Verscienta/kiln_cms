@@ -241,6 +241,20 @@ The `:form` content block references a form by slug:
   field is shown. See
   [Without JavaScript, and in previews](#without-javascript-and-in-previews).
 
+**A submission is read from the request body.** `POST /forms/<slug>` and
+`POST /api/forms/<slug>` take the form's slug from the path and everything
+else from the body: the field values, the honeypot, `locale`, the
+human-verification token and the embed marker. The rendered form, the embed
+and both client libraries already send them there. A value sent in the query
+string of the POST is not read, and a field whose machine name is `slug`
+receives the visitor's answer, not the form's slug.
+
+`locale` records the language the submission was sent in. A value the
+submission's `locale` attribute refuses, such as one longer than 255
+characters, is recorded as no language; the submission itself is stored and
+answered as usual. A language the site doesn't serve (say `de-AT`) is
+recorded as sent, since a headless front end may serve its own.
+
 ## Build a booking request form
 
 A form can ask visitors when they want to come. You need the **admin** role.

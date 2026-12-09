@@ -428,10 +428,21 @@ auditable compile step; the live tree is never read on the public path.
 > for bridged legacy content `Custom` blocks' `data["ref"]`/`["refs"]`),
 > `KilnCMS.Firing.ReferenceEdge` persists the dependency graph (rebuilt on every
 > fire), and `invalidate/3` enqueues **cycle-safe** `RefireWorker` (Oban) jobs for a
-> changed doc's referrers — each node fires at most once per wave via an
-> accumulating `visited` set. Wired: `Engine.fire` rebuilds outgoing edges; the
+> changed doc's referrers, with a `visited` list in the job args that stops a
+> cycle from looping. Wired: `Engine.fire` rebuilds outgoing edges; the
 > publish hook invalidates referrers. **5 new tests (incl. cycle-safety via
 > `Oban.drain_queue` success counts); full suite 422 green; precommit clean.**
+>
+> **Since 1.15.0 (#3632).** `visited` is per path, not per wave, so in a densely
+> cross-referenced graph a document was re-fired once per distinct path to it,
+> and a production wave grew to hundreds of thousands of jobs. A wave is now
+> bounded four ways: a re-fired document passes the wave on only when its
+> artifacts changed; no job runs more than `RefireWorker.max_hops/0` (four) hops
+> from the origin; queued jobs deduplicate per document with `period: :infinity`;
+> and re-fires run at `priority: 5`, below editors' saves. An unchanged document
+> still passes a `"through"` job to referrers whose audience it lacks, since a
+> `:member` page can embed a fragment a public document left out. The rules
+> are in `KilnCMS.Firing.RefireWorker`'s moduledoc.
 >
 > Files: `lib/kiln_cms/firing/{reference_edge,references,refire_worker}.ex`,
 > edge rebuild in `engine.ex`, invalidate in `changes/fire_artifacts.ex`, domain

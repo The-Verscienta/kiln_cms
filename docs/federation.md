@@ -284,8 +284,10 @@ follower is still charged once per failed delivery, so a dead instance's
 followers are dropped after the same number of publishes as before.
 
 On `/editor/federation`, **Recent deliveries** therefore shows one row per
-inbox, not one per follower, and the **Followers** table's **Last delivered**
-and **Failures** columns are where the per-follower outcome still shows.
+inbox, not one per follower, and says so under the table ("One row per
+inbox: a server that shares an inbox gets one delivery for all its followers
+here."). The **Followers** table's **Last delivered** and **Failures** columns
+are where the per-follower outcome still shows.
 
 The fan-out is all or nothing: the ledger rows and the delivery jobs are
 written in one transaction (job inserts in chunks of 500, so a large site's

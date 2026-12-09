@@ -566,6 +566,12 @@ Accessibility panel warns about a video with no captions
 second in-tree overlay, `projects/rankscore`, imports articles from RankScore as posts
 ([`projects/rankscore/README.md`](https://github.com/The-Verscienta/kiln_cms/blob/main/projects/rankscore/README.md)).
 
+Since 1.15, also: redirects added and removed over JSON:API and GraphQL, for example to
+carry a migrated site's old URLs ([`docs/json-api.md`](docs/json-api.md#managing-redirects));
+and a database restore with `scripts/restore.sh` holds every staff account but the one
+admin you name, for you to let the others back in one by one
+([`docs/account-administration.md`](docs/account-administration.md#approve-accounts-held-after-a-restore)).
+
 > **Note:** clone this project to a path **without spaces**. One dependency,
 > `picosat_elixir`, cannot compile under a spaced path such as iCloud Drive's
 > `Mobile Documents` (fixed upstream in

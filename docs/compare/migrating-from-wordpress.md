@@ -105,6 +105,12 @@ into its post. See
 [Images that could not be fetched](../content-portability.md#images-that-could-not-be-fetched)
 for what each reason means.
 
+Only an image that stands alone in its paragraph is fetched. One that sits in
+a sentence, a list, a quote, a table or a heading is kept as a link to the
+picture on your old site, labeled with its alt text, and the report does not
+list it. Find those links in the imported posts and replace them with uploads
+before you switch the old site off.
+
 If you ran the import somewhere no Kiln node is processing background jobs, add
 `--drain-media`. Without it, imported images are served full size until a
 running node generates their smaller versions.

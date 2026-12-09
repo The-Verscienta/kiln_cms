@@ -159,6 +159,10 @@ agents and stops before committing. The steps:
    before deciding to upgrade. An earlier release's known issues are not
    printed: by the target, each one was either fixed (and its Fixed section
    says so) or is still open, and then belongs on the target's own list too.
+   A known issue carried forward can keep its summary's link to the earlier
+   release's long form (`docs/changelog/vA.B.C.md#anchor`): `--condense` leaves
+   that link and that release's archive as they are, and adds no block to the
+   new archive for it.
    Copy the list into the What's new guide. When a patch fixes one, the patch
    says so under Fixed, and the guide marks it **Fixed in X.Y.Z** without
    removing it. A released changelog section is never edited.
@@ -618,7 +622,16 @@ script prints the full expected field list and `System.halt(1)`s before writing
 the policy page or any notice — the whole run fails, not just the one field.
 Add it in `/editor/types` on the type named `security_notice` (or whatever
 `KILN_SECURITY_TYPE` is set to); the field is nullable and additive, so it
-changes nothing for notices already published.
+changes nothing for notices already published. Plugin health reads it to
+match each plugin against its own range
+([Installed plugins](security-posture.md#installed-plugins)); the check on
+Kiln itself still reads the joined string.
+
+CI runs the script with `--dry-run` to prove `SECURITY.md` still renders. A
+dry run whose GitHub advisory API can't be reached, answers 5xx, or refuses
+with a 403 or 429 (a rate limit) prints a `::notice::` and renders the page
+with no notices, so a GitHub outage doesn't fail CI. A real publish fails on
+the same answers instead of rebuilding the page without its notices.
 
 **What `mix kiln.update` does with a patch tag.** A plain update targets the
 highest final release, not the newest tag and not the newest on the pin's own

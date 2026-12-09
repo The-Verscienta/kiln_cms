@@ -918,7 +918,10 @@ probes bait paths. Off unless `KILN_SCANNER_BLOCKING` is on; see
   by default), so a false positive heals itself; an admin can remove one at any
   time. At most 300 automatic rules per site, so spreading a scan over many
   addresses cannot grow the list or the matcher's cache without bound. At the
-  cap a new trip is skipped and logged.
+  cap a new trip is skipped and logged. The cap counts rules by their
+  actor-set `source` (`scanner_guard`), not by the "Automatic:" note, so an
+  admin's rule that carries those words does not use up the guard's room
+  (#3499).
 - **Least privilege.** The guard acts as the `:scanner_guard` system actor, which
   can `create` an `IpBlockRule` and read one kind of security event (a recent
   `sign_in` from an address) and nothing else. It cannot list or remove rules.
@@ -1138,7 +1141,9 @@ see [bot-budgets.md](bot-budgets.md).
   full grace after its first miss: 24 hours plus up to one fetch interval,
   about 24 to 30 hours per address, still at the no-user-agent rate and with
   bait paths counted. A fresh address starts a fresh grace, so a holder of
-  many IPv4 addresses gets a day on each.
+  many IPv4 addresses gets a day on each, up to 256 live sightings per IPv4
+  `/16` per engine; past that, a new address in the same `/16` inherits the
+  network's earliest sighting (#3504, the cap below).
 - **Residual: a database outage leaves new list-only claims exempt.** The
   first sighting is a `crawler_sightings` row. When the database cannot
   answer, a node's cached copy of a sighting still counts its client, and a
@@ -3033,6 +3038,56 @@ Residual risks:
   file of that name: the same name, checked against the same row, possibly
   another node's copy.
 
+### Accounts held after a database restore
+
+`KilnCMS.Accounts.RestoreHold`, `scripts/restore.sh`, `User`
+`:approve_restore_hold`. Operator steps:
+[Approve the held accounts before reopening](backups.md#approve-the-held-accounts-before-reopening);
+the console flow:
+[Approve accounts held after a restore](account-administration.md#approve-accounts-held-after-a-restore).
+
+- **Threat.** A restored database brings every account back as it stood
+  when the backup was taken: the editor removed since, the admin whose
+  password leaked since, with the passwords and passkeys they had then.
+  Ending the restored sessions, API keys and invitations does not touch
+  those credentials.
+- **Mitigation: a hold, written by the script.** `restore.sh db`, `drill` and
+  `end-access` hold every account that is staff in the restored database,
+  except the one admin `RESTORE_KEEP_ADMIN` names (required for `db` and
+  `end-access`, optional for `drill`): a sentinel replaces the
+  password hash (bcrypt refuses it on any release) and the account's
+  passkeys are deleted. The app treats the sentinel as held at every door
+  that turns a credential into a session (password, passkey, magic link, the
+  instance's and a site's single sign-on, remember-me, API key, reset and
+  confirmation links, an invitation's accept), and `Token` `:store_token`
+  refuses a session token for a held account as a backstop. Background work
+  restored with the database checks the hold where the held account is a
+  recipient or the one acting.
+- **No enumeration.** Each door fails as for an unknown account, and the
+  password read pads a held account's refusal with a bcrypt round
+  (`Preparations.RefuseRestoreHeld`, `pad_timing?: true`), so neither the
+  answer nor its timing tells a stranger an account is held. Only a site's
+  single sign-on, after the provider vouched for the address, and an
+  invitation's accept page say why.
+- **Who lifts it.** A standing platform admin only (a temporary one is
+  refused), and not while the console shares an origin with the sites.
+  Approval sets a password nobody knows and emails a reset link; it is
+  recorded as `restore_hold_approved` in the instance security log, in the
+  approval's transaction.
+- **Residual: an older release ignores the hold.** v1.14.1 and earlier
+  refuse the sentinel password and find no passkey, but honor magic links,
+  reset links and single sign-on for a held account. A held database must
+  not be served by one; to roll back around a restore, restore with
+  `RESTORE_KEEP_ACCOUNTS=1` and review the accounts by hand.
+- **Residual: a restore made another way holds nothing.** Only
+  `restore.sh` writes the hold; `RESTORE_KEEP_ACCOUNTS=1` skips it on
+  purpose. See
+  [End the access in a database restored another way](backups.md#end-the-access-in-a-database-restored-another-way).
+- **Residual: a held account keeps its tier.** Roles, memberships, grants,
+  the authenticator app and recovery codes are untouched, so `/setup` stays
+  closed; a release a held admin scheduled still goes live, attributed to
+  them. Why: [ADR 0101](decisions/0101-a-restored-staff-account-is-held-by-a-sentinel-restore-sh-writes-into-its-password-hash.md).
+
 ### Backup ping URL (part of #2229)
 
 `KilnCMS.Backups.Schedule`'s `ping_url`,
@@ -4432,11 +4487,17 @@ because other files cite them by number.
     What remains: anyone holding `SECRET_KEY_BASE` and read access to
     `oban_jobs` can open a pending job's message, which is the same party
     that can already mint sessions. The recipient address stays in the
-    clear, in the row and in Oban's job log lines, because the delivery
-    panel needs its domain. And the upgrade's scrub (`KilnCMS.Mail.Scrub`)
-    reaches only the database: links that an earlier release already wrote
-    to logs or Sentry stay there until the operator deletes them, and the
-    1.0 upgrade notes tell them to treat those links as exposed.
+    clear in the job row, because the delivery panel needs its domain, but
+    no longer leaves it (#3668): `KilnCMS.Jobs.Logger` replaces Oban's
+    default job logger and never writes a job's `args`, `meta` or `tags`,
+    an exception's message has email addresses replaced with `<redacted>`,
+    and `KilnCMS.SentryFilter` drops the recipient and subject from a
+    failing job's `extra.args` with the body. And the upgrade's scrub
+    (`KilnCMS.Mail.Scrub`) reaches only the database: links that an earlier
+    release already wrote to logs or Sentry stay there until the operator
+    deletes them, and the 1.0 upgrade notes tell them to treat those links
+    as exposed. The same goes for recipient addresses and subjects that
+    releases before #3668 wrote to the job log and Sentry.
 
 **Not on this list, but named by the 1.0 roadmap: `/api/ask` lets an anonymous
 caller drive LLM cost** (see *Other outbound calls* above). **1.0 verdict

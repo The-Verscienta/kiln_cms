@@ -2661,7 +2661,12 @@ self-fence included. Now:
   so the last-good marker sync stops routing to this node until it answers.
   The heartbeat starts no second read until the first one ends (a process
   blocked on a hung mount can't be killed, so one per tick would pile up).
-  Once it ends, the next beat reads the id afresh.
+  Once it ends, the next beat reads the id afresh. An error raised while the
+  heartbeat waits on the read doesn't lose track of it: the read stays the
+  one in flight, and its late answer is used as usual (#3609). Before 1.15
+  such an error let the next tick start a second read beside the first, and
+  an error after the answer could leave a finished read tracked, so the node
+  beat with no id until the heartbeat restarted.
 - **Each beat also reports the last id it read** (`last_dir_id`, #2817),
   kept while a read is held up, crashes or can't start. Only a resume's
   start uses it, so a copy of the directory elsewhere doesn't resume while
@@ -8547,6 +8552,20 @@ still closed:
 
 Then start every node on the release you mean to serve, check that a new
 session, API key and invitation work, take a new backup, and reopen.
+
+**If any node ran v1.13.x or earlier within the last 24 hours, mind its
+collaborative-editing tokens.** Those releases signed tokens that aren't
+tied to a session, and this release still accepts one for up to 24 hours
+after it was made. Ending the stored access doesn't stop them, and neither
+does a new `TOKEN_SIGNING_SECRET`: they are signed with `SECRET_KEY_BASE`,
+which a restore keeps. A held account's token is refused, so after a restore
+that held the accounts only the kept admin's would still work. After a
+restore with `RESTORE_KEEP_ACCOUNTS=1`, every editor's would. If the restore
+is because of a break-in, or follows taking someone's access away, keep the
+site closed until 24 hours after the last node of v1.13.x or earlier
+stopped. A routine restore, or one where every node already ran v1.14.0 or
+later, needs no wait
+([Rolling back after a database restore](releasing.md#rolling-back-after-a-database-restore)).
 
 The kept admin's own account came back from the backup too: if it may have
 been compromised since, change its password and review its passkeys and

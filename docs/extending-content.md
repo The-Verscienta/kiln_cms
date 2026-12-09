@@ -3258,6 +3258,23 @@ recipe = CMS.get_page!(id, load: [:content_links], actor: actor)
 Enum.map(recipe.content_links, & &1.metadata)
 ```
 
+**How a stored reference id is read.** A save stores each reference's `"id"`
+in lower case. A value that reached `custom_fields` another way (a seed, raw
+SQL, a restored backup) may hold it in upper or mixed case, and it still
+names the same record: saves and their edges, reverse fields,
+`on_target_delete: :clear`, the GraphQL `add…References` /
+`remove…References` / `move…Reference` mutations and the relabeling of
+delivered `custom_fields` all compare ids through
+`KilnCMS.CMS.ReferenceSnapshots.canonical_id/1`. Only a uuid in its
+36-character text form is an id; a 16-byte string, or a uuid with anything
+around it such as a trailing newline, is no reference: it makes no edge and
+is masked on delivery. Stored values are not rewritten, and each is served
+as stored. A `custom_filter` with `eq`, `not_eq` or `in` on a reference field
+takes the id in any case, but does not yet match a row whose stored id is
+itself in upper case
+([#3627](https://github.com/The-Verscienta/kiln_cms/issues/3627)). Compare
+stored ids in your own code through that function too, never with `==`.
+
 The same table holds the edges of `:reference` custom fields
 (`kind: :reference`), so a record's `incoming_links` include the records that
 reference it; `CMS.list_backlinks/2` reads them directly. They are kept out of
@@ -3319,6 +3336,43 @@ the stored values. It is an operator task, run from a shell on the server.
    Reference links: 12 written, 3 realigned, 1 removed.
    ```
 
+   *Written* edges were missing, *realigned* ones had a position or link
+   values that disagreed with the stored value, and *removed* ones linked a
+   record to a target that its field no longer holds. Run it again: a second run prints
+   `0 written, 0 realigned, 0 removed.`
+
+It covers every organization and every content type, single references and
+lists alike: a list gives one edge per element at its index in the stored
+list, and a target named twice in one list keeps its last place, as a save
+does. It reads the live `custom_fields` only, so a working copy's references
+become edges when they are published, and trashed records keep theirs for a
+restore. From Elixir, `KilnCMS.CMS.ContentLinks.Backfill.run/1` returns
+`%{inserted: 12, updated: 3, deleted: 1}`.
+
+It reads ids as a save does: a uuid in its 36-character text form, in any
+case, is an id, and its edge names the target in lower case, so `ABC…` and
+`abc…` in one list are one edge. Anything else, a 16-byte string or an id
+with a trailing newline, is no reference and gets no edge
+(`KilnCMS.CMS.ReferenceSnapshots.canonical_id/1`).
+
+What it leaves to the next save:
+
+- **References inside a group row or a flexible item** (edges keyed by a
+  dotted path such as `visits.doctor`) are kept while their record exists,
+  but not written or realigned. The record's next save that changes its custom
+  fields writes them, or the `--reconcile` pass below writes them now
+  ([#3357](https://github.com/The-Verscienta/kiln_cms/issues/3357)).
+- **A value with no `type`** gets the field's `target_type`, not one of its
+  `target_types`, and realign never changes an edge's `target_type`.
+- **`max_sources`** is not checked.
+
+On 1.5.0 to 1.12.1 this task deleted every edge of a list reference field
+(and, on 1.12.1, every edge inside a group row or flexible item) without
+writing them back. If you ran it on one of those releases, run it again on
+1.13.0 or later to restore the top-level ones. A nested one comes back with
+its record's next save that changes its custom fields (a title-only edit
+does not), or at once with the `--reconcile` pass below.
+
 #### Restore the links inside groups and flexible items
 
 An install that ran the backfill on 1.12.1 lost the edges of references
@@ -3355,42 +3409,15 @@ row lock, so a save and the pass take turns on it, and an edge someone else
 wrote first is left as it is. The first pass still wants the quiet period
 from step 1 above.
 
-   *Written* edges were missing, *realigned* ones had a position or link
-   values that disagreed with the stored value, and *removed* ones linked a
-   record to a target that its field no longer holds. Run it again: a second run prints
-   `0 written, 0 realigned, 0 removed.`
+What can go wrong:
 
-It covers every organization and every content type, single references and
-lists alike: a list gives one edge per element at its index in the stored
-list, and a target named twice in one list keeps its last place, as a save
-does. It reads the live `custom_fields` only, so a working copy's references
-become edges when they are published, and trashed records keep theirs for a
-restore. From Elixir, `KilnCMS.CMS.ContentLinks.Backfill.run/1` returns
-`%{inserted: 12, updated: 3, deleted: 1}`.
-
-It reads ids as a save does: a uuid in its 36-character text form, in any
-case, is an id, and its edge names the target in lower case, so `ABC…` and
-`abc…` in one list are one edge. Anything else, a 16-byte string or an id
-with a trailing newline, is no reference and gets no edge
-(`KilnCMS.CMS.ReferenceSnapshots.canonical_id/1`).
-
-What it leaves to the next save:
-
-- **References inside a group row or a flexible item** (edges keyed by a
-  dotted path such as `visits.doctor`) are kept while their record exists,
-  but not written or realigned. The record's next save that changes its custom
-  fields writes them, or the `--reconcile` pass below writes them now
-  ([#3357](https://github.com/The-Verscienta/kiln_cms/issues/3357)).
-- **A value with no `type`** gets the field's `target_type`, not one of its
-  `target_types`, and realign never changes an edge's `target_type`.
-- **`max_sources`** is not checked.
-
-On 1.5.0 to 1.12.1 this task deleted every edge of a list reference field
-(and, on 1.12.1, every edge inside a group row or flexible item) without
-writing them back. If you ran it on one of those releases, run it again on
-1.13.0 or later to restore the top-level ones. A nested one comes back with
-its record's next save that changes its custom fields (a title-only edit
-does not).
+- Run with `bin/kiln_cms eval` instead of `rpc`, it writes nothing and
+  prints *This needs the running application (its job queue, media fetching
+  and caches), and this node has not started it.*, followed by the `rpc`
+  form to use.
+- `mix kiln.links.backfill` refuses a switch it doesn't know (a misspelled
+  `--reconcil`, say) with an `OptionParser` error before it touches
+  anything.
 
 ### When to use a dedicated join resource
 

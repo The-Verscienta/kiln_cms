@@ -54,6 +54,10 @@ The scope is judged on the site being worked in: a member of a non-default site
 is held to the `editable_types` of their membership on that site. The content
 list's **New** buttons and the translations dashboard's Missing chips and
 translation actions follow the same site, so they offer what the policy allows.
+An editor who reaches **New** for a type outside their list anyway (an old
+link, or a grant removed while the page was open) lands on the access-denied
+page, which names the type and says it is added under **Team** (see
+[When someone is turned away from a console page](account-administration.md#when-someone-is-turned-away-from-a-console-page)).
 In code, `KilnCMS.Accounts.Scoping.permitted?/4` and `explicitly_permits?/4`
 take as their second argument a bare org id, an `%Organization{}`, or a query,
 changeset, action input or map carrying `:tenant`; `nil` or a tenant-less
@@ -289,7 +293,7 @@ custom field must exist on the type for the read picker to appear.
    choice is **All private fields** (no restriction), on a member it is the
    inherit choice.
 4. Click **Add role** on a new role, or **Save** on an existing role or
-   member. The role's row summarises the scope, for example
+   member. The role's row summarizes the scope, for example
    `fields: Post: title, custom_fields.summary · can read: Post: custom_fields.internal_notes`.
 
 | Message | Meaning |
@@ -354,6 +358,14 @@ What the pickers store:
   the role's grant. Under **Inherit**, the form shows what currently applies:
   "Currently inherited: …", taken from the custom role picked in the form, else
   the account.
+- Each role's and member's row on `/editor/team` summarizes its scope in the
+  pickers' own words, as does "Currently inherited: …" on the type axes: a
+  built-in type by its label ("Page", "Post"), `entry` as "Custom content
+  types (all of them)", and any other stored key as "<key> (not found)", for
+  example `edit: Page, Custom content types (all of them), recipe (not found)`.
+  A custom type's own name on a type axis reads "(not found)" because the type
+  axes match custom types only through `entry`: such a key allows nothing.
+  This is display only: the stored values are still the keys.
 
 ### Scope a custom role
 
@@ -372,8 +384,8 @@ Start on `/editor/team` as a platform admin, in the **Custom roles** section.
    **Blocks**. To stop members changing a type's existing documents at all,
    choose **No fields (can't change existing documents)** instead.
 5. Click **Add role**. The page says "Role added.", and the role's row
-   summarises its scope, for example
-   `edit: post · fields: Post: title, blocks`.
+   summarizes its scope, for example
+   `edit: Post · fields: Post: title, blocks`.
 6. Assign the role to members: click **Edit** on a member, pick it under
    **Custom role**, and click **Save**.
 

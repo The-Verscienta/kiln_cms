@@ -332,6 +332,12 @@ What a list decides:
   until the next fetch names it. The smart 404 guard therefore waits a day
   before it counts the claim toward the miss threshold (#2852; see
   [What counts, and what never does](ip-blocking.md#what-counts-and-what-never-does)).
+  The day runs per address, but one network, an IPv4 `/16`, starts at most
+  256 of those clocks at a time; a further address in a `/16` that already
+  has 256 live sightings shares the earliest of them, so a spoofer cannot get
+  a fresh day for every address in a whole `/16` (#3504). The cap is
+  `:listing_network_cap` under `config :kiln_cms, KilnCMS.CrawlerVerification`,
+  not an environment variable.
   DuckDuckGo publishes IPv4 addresses only, so a DuckDuckBot claim over IPv6
   is never "not listed": it stays "not proven".
 - **A missing or stale list decides nothing.** A list is fresh for 24 hours
@@ -710,6 +716,13 @@ DuckDuckBot claim outside DuckDuckGo's list was counted under `failed`.
   a window are counted (#3450). The release adds one table,
   `crawler_sightings`, written only by the 404 guard, and an hourly prune.
   Rolling the pin back is safe: the previous release ignores the table.
+- **Sightings are capped per network (#3504).** 1.15.0 adds a
+  nullable `network_hash` column and an index to `crawler_sightings`, so one
+  IPv4 `/16` (or IPv6 `/48`) can hold at most 256 live sightings per engine;
+  see [Published IP ranges](#published-ip-ranges). Run `mix ash.migrate`.
+  Rows written before it have no network and count toward no cap until they
+  lapse, within 48 hours. Rolling the pin back is safe: the older release
+  ignores the column.
 - **More crawlers change class (#2468).** `SeznamBot`, `MojeekBot` and
   `Storebot-Google` are now search engines, checked by DNS, so they get the
   verified ceiling (600 a minute by default) once verified, and a claim DNS

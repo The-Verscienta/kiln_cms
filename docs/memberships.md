@@ -709,7 +709,7 @@ provider giving up on it is.
 who lapses, rejoins and lapses again reports the second date, and a repeated
 cancellation of a membership that is already canceled (a duplicate provider
 event, or removing the comp from a canceled row) leaves it unchanged. Before
-this release it kept the first cancellation. A rejoined, active membership
+1.15 it kept the first cancellation. A rejoined, active membership
 still carries the earlier `canceled_at` until it is canceled again;
 `activated_at` keeps the first activation. `previous_status` is the status the
 row really had: comping a canceled member reports `"canceled"`.

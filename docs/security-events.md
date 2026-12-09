@@ -28,7 +28,10 @@ and are refused if they open its address.
    `/editor/security-log`.
 2. Read the table, newest first: **Time**, **Event**, **Who**, **Target**,
    **IP address** and **Browser**. Failed sign-ins, lockouts, refused unlock
-   links and a rotated API key used again are marked with a warning badge. **Load more** fetches the next 50.
+   links, a rotated API key used again, a request from a blocked address and
+   an API key over a rate limit are marked with a warning badge. Under a
+   sign-in or a failed one, a small line names the second factor it dealt
+   with (see below). **Load more** fetches the next 50.
 3. To narrow it, use the filters above the table and select **Apply**:
    - **Event**: one event type (the list below), or **All events**.
    - **Who (email)**: the address of the person who acted. It matches only
@@ -41,8 +44,11 @@ and are refused if they open its address.
    can bookmark or share a filtered view with another admin.
 
 The extra detail an event stores (the `metadata` in the table below, such as a
-sign-in method or an API key's name) is kept in the database but is not shown
-on the page or put in the CSV.
+sign-in method or an API key's name) is kept in the database but is not put in
+the CSV, and the page shows only one piece of it: which second factor a
+sign-in passed, or which one a refused attempt came through, as a small line
+under the event's badge ("Authenticator app", "Passkey" or "Recovery code").
+See `second_factor` under [What is recorded](#what-is-recorded).
 
 ### What the page will not tell you
 
@@ -591,13 +597,13 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 
 | Event | Emit site (file: function or action) | Method |
 |---|---|---|
-| `sign_in` | `lib/kiln_cms_web/controllers/auth_controller.ex`: `establish_session/5`, through `complete_sign_in/3,4,5`. Every password, magic-link, SSO and post-second-factor browser sign-in ends here; `TwoFactorController` reaches it through `complete_sign_in/5` after a code and `establish_session/5` after a passkey at the prompt (#2247) | after commit; `method` from the strategy (`AuthEvents.method/1`); after the second factor, the first factor's |
-| `sign_in` | `lib/kiln_cms_web/controllers/passkey_controller.ex`: `verify/2` | after commit; `method: "passkey"` |
-| `sign_in` | `lib/kiln_cms_web/controllers/api_auth_controller.ex`: `issue_token/2` (the headless token API, `sign_in/2` and `verify/2`) | after commit; `method: "password"` |
+| `sign_in` | `lib/kiln_cms_web/controllers/auth_controller.ex`: `establish_session/5`, through `complete_sign_in/3,4,5`. Every password, magic-link, SSO and post-second-factor browser sign-in ends here; `TwoFactorController` reaches it through `complete_sign_in/5` after a code and `establish_session/5` after a passkey at the prompt (#2247) | after commit; `method` from the strategy (`AuthEvents.method/1`); after the second factor, the first factor's, plus `second_factor` from the `:second_factor_method` metadata `KilnCMS.Accounts.SecondFactor` stamps on the verified account (`AuthEvents.signed_in/3`, #2826) |
+| `sign_in` | `lib/kiln_cms_web/controllers/passkey_controller.ex`: `verify/2` | after commit; `method: "passkey"`, no `second_factor` (a passkey sign-in from the sign-in page is a sign-in of its own, not a second step) |
+| `sign_in` | `lib/kiln_cms_web/controllers/api_auth_controller.ex`: `issue_token/4` (the headless token API, `sign_in/2` and `verify/2`) | after commit; `method: "password"`; after `verify/2`, also `second_factor` (`"totp"` or `"recovery"`) |
 | `sign_in_failed` (wrong password) | `lib/kiln_cms/security/preparations/audit_sign_in.ex`, on `User` `:sign_in_with_password` (`lib/kiln_cms/accounts/user.ex`) | sampled, after commit; `method: "password"`, `reason: "invalid_credentials"` |
 | `sign_in_failed` (human verification) | `audit_sign_in.ex`, when `ThrottleSignIn` refuses with `KilnCMS.Accounts.Errors.ChallengeRequired` (`KilnCMS.Challenge.Gate`) | sampled, after commit; `method: "password"`, `reason: "challenge_failed"` or `"challenge_unavailable"` |
 | `sign_in_failed` (breached password) | `audit_sign_in.ex`, when `KilnCMS.Accounts.Preparations.CheckBreachedPasswordAtSignIn` refuses with `KilnCMS.Accounts.Errors.PasswordResetRequired` (#2407); written by `KilnCMS.Security.AuthEvents.sign_in_refused_breached/3` | unsampled, after commit, once in each site whose policy refused it, or once in the request's site when those can't be read (an empty `org_ids`, #3438); not charged to the failed-sign-ins alert; `method: "password"`, `reason: "breached_password"` |
-| `sign_in_failed` (wrong code) | `lib/kiln_cms/accounts/second_factor.ex`: `check/3` (`audit_failure/3`), used by `TwoFactorController.create` and `ApiAuthController.verify`; and `check_passkey/3`, used by `TwoFactorController.passkey_verify` for a passkey refused at the prompt (#2247) | sampled; `method: "second_factor"`, `reason: "invalid_code"` (a refused passkey too) |
+| `sign_in_failed` (wrong code) | `lib/kiln_cms/accounts/second_factor.ex`: `check/3` (`audit_failure/4`), used by `TwoFactorController.create` and `ApiAuthController.verify`; and `check_passkey/3`, used by `TwoFactorController.passkey_verify` for a passkey refused at the prompt (#2247); written by `AuthEvents.second_factor_failed/3` | sampled; `method: "second_factor"`, `reason: "invalid_code"` (a refused passkey too), and `second_factor`: `"totp"` from `check/3` (a wrong recovery code included) or `"passkey"` from `check_passkey/3` (#2826) |
 | `sign_in_failed` (held after a restore) | `lib/kiln_cms_web/controllers/auth_controller.ex`: `refuse_held/4`, and `lib/kiln_cms_web/controllers/api_auth_controller.ex`: `restore_held/2`, when `KilnCMSWeb.SecondFactorStepUp.decide/3` returns `{:refuse, :restore_held}` | sampled, after commit, through `AuthEvents.sign_in_failed/4`; `reason: "restore_held"`, `method` the first factor's (`"password"` on the headless API). The token the first factor minted is revoked |
 | `sign_in_locked` (account, address) | `audit_sign_in.ex`, via `AuthEvents.password_locked/3`, when `ThrottleSignIn` refuses | after commit; `method: "password"`, `scope: "account"` or `"address"` |
 | `sign_in_locked` (second factor at sign-in) | `lib/kiln_cms/accounts/second_factor.ex`: `check/3` or `check_passkey/3` on a denied budget | after commit; `scope: "second_factor"` |
@@ -617,6 +623,7 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 | `org_setting_changed` | `lib/kiln_cms/cms/org_settings.ex`: the `use KilnCMS.CMS.OrgSettings` macro adds `Changes.RecordOrgSetting` to every write of every settings resource, and `CMS.IpBlockRule` `:create`, `:destroy` (`lib/kiln_cms/cms/ip_block_rule.ex`) | in txn; names the setting, never a value. The retention setting itself is one of them |
 | `ip_auto_blocked` | `lib/kiln_cms/security/scanner_guard.ex`, after the guard's `CMS.IpBlockRule` `:create` succeeds, via `Recorder.record_after_commit/2` | outside the transaction, off the request path; skipped when the guard is off, the cap is reached or a recent sign-in from the address exists |
 | `session_idle_expired` | `lib/kiln_cms/accounts/idle_timeout.ex`: `check/3`, once the expiring UPDATE matched the row (a racing tab that kept the session awake records nothing). Reached from `KilnCMSWeb.Plugs.IdleTimeout` (requests, remember-me), `KilnCMSWeb.IdleSession` (open pages) and, through `check_row/3`, `KilnCMSWeb.CollabSocket.session_refused?/3` (the collab connect and `KilnCMSWeb.CollabChannel`'s re-check) | after commit; tenant is the site the request was on; target type `session`, no target id |
+| `all_sessions_revoked` | `lib/kiln_cms/accounts/sign_out_all.ex`: `run/3`, the `:sign_out_all` action of `CMS.SiteSessionPolicy` | in txn, with the revocation and the watermark: if the event cannot be written nothing is signed out |
 | `socket_session_ended` | `lib/kiln_cms_web/graphql_socket.ex`: `record_session_ended/1`, when the signed-in socket's own re-check (`SocketSession.verdict/2`) returns `:signed_out` and closes the socket | sampled, after commit, in the socket process (outside any transaction); tenant is the site the socket connected to; the user id is captured at connect and the row resolved fresh at emit (an account anonymized mid-socket is not logged with a stale email); target type `session`, no target id; no jti (it would leak the session id into an event that names the session only by type); `surface: "gql"` |
 | `admin_access_refused` | `KilnCMSWeb.AdminAllowlist.record_refusal/4`, called from `lib/kiln_cms_web/plugs/admin_allowlist.ex` (`surface` `http` or `api`) and from `lib/kiln_cms_web/admin_allowlist.ex`: the LiveView `on_mount` (`live`) and `check_connect/2`, from the collab socket's `connect/3` in `lib/kiln_cms_web/channels/collab_socket.ex` (`collab`) | sampled, after commit; only for an address not on the list, never for a list that could not be read |
 | `admin_allowlist_changed` | `lib/kiln_cms/cms/changes/record_admin_allowlist_change.ex`, on `CMS.SiteAdminAllowlist` `:save` and `:update` (the `audit: {:change, ...}` option of `use KilnCMS.CMS.OrgSettings`) | in txn; only when the actor is a user. The previous list is read in the same transaction; if it cannot be read the save fails |

@@ -75,9 +75,12 @@ Platform alerts:
   log as `ip_block_refused` and raise nothing either: they are the rule doing
   its job, and the guard already recorded the block. See
   [Blocked addresses](#blocked-addresses-raise-one-alert-per-window).
-- **Every other security event**: sign-ins, invitations, passkeys, recovery
-  codes, API key revocations, the admin allowlist, other site settings. They
-  stay in the log.
+- **Every other security event**: sign-ins (whichever second factor they
+  passed), invitations, passkeys, recovery codes, API key revocations, the
+  admin allowlist, other site settings, a subscription socket closed because
+  its sign-in ended (`socket_session_ended`), and a platform admin approving
+  an account held after a restore (`restore_hold_approved`, in the instance
+  log). They stay in the log.
 
 ## Who hears about it
 
@@ -90,8 +93,13 @@ Platform alerts:
 
 A **member admin** is an account with an active membership on the site whose
 role there is admin, standing or by a live temporary grant, that is not a
-platform admin and has not been erased. Editors, viewers, admins of other
-sites and anonymous visitors never get an alert.
+platform admin, has not been erased, and is not
+[held after a database restore](account-administration.md#approve-accounts-held-after-a-restore).
+Editors, viewers, admins of other sites and anonymous visitors never get an
+alert. A held platform admin gets no platform alerts or notices either, until
+it is approved: a held account can't sign in to act on one, and the restore
+may have brought back an admin whose access was removed after the backup. So
+a site whose own admins are all held sends its alerts to the platform admins.
 
 Platform admins get platform alerts, not site alerts, even on a site where
 they also hold an admin membership: on an installation with many sites they

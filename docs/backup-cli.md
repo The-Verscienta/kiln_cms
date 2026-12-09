@@ -350,7 +350,13 @@ You start on the server, in the release directory (in Docker, see
    the dump's table of contents reads. Then read **Runbook** for what
    `restore.sh` needs on this host. When you are ready, restore with
    `scripts/restore.sh`, as the restore runbook in
-   [Backups & restore](backups.md) describes.
+   [Backups & restore](backups.md) describes. Decide first which admin
+   keeps their access: `restore.sh db` refuses to start without
+   `RESTORE_KEEP_ADMIN=<an admin's email>`, and holds every other staff
+   account until that admin approves it, or `RESTORE_KEEP_ACCOUNTS=1` for a
+   routine restore that holds nobody
+   ([who is held](backups.md#what-a-database-restore-ends-and-what-it-does-not)).
+   Preflight checks neither.
 
 A hash of a whole backup can take a while. Everything stops at 3 hours (the
 code `deadline`).
@@ -363,7 +369,7 @@ result.
 | Section | What it covers |
 |---|---|
 | **Backup** | The files: that the set is complete and not still being written, each file's SHA-256 and size, the sidecar, the run's record and status, whether a file changed while it was checked, and the dump's format and migration versions. It is the only section that says anything about the backup itself, and the only one the exit code reads. |
-| **Runbook** (`scripts/restore.sh`) | What `restore.sh` needs on this host: `pg_restore` for a dump, a SHA-256 tool, and `tar` for media. It also always says that where `restore.sh` would restore to isn't checked, and, for a dump, that `SECRET_KEY_BASE` isn't checked. |
+| **Runbook** (`scripts/restore.sh`) | What `restore.sh` needs on this host: `pg_restore` for a dump, a SHA-256 tool, and `tar` for media. It also always says that where `restore.sh` would restore to isn't checked, and, for a dump, that `SECRET_KEY_BASE` isn't checked. It doesn't look for `psql` or `createdb`, which `restore.sh db` also runs, and doesn't check the `psql` 15 or later that `RESTORE_KEEP_ADMIN` needs ([system-requirements.md](system-requirements.md#running-the-backup-scripts-on-the-host)). `restore.sh` refuses an older `psql` itself, before it changes anything. |
 | **In-app restore** | What restoring in the app would need: the dump's migrations against this release's and the live database's, the server's version, extensions, the app role's rights, and whether the database is a replica. In-app restore isn't available in this release, so this section is always `blocked`. |
 
 No check about the server, its version, role or extensions, or this site's
@@ -536,6 +542,14 @@ To restore, use `scripts/restore.sh` on the host: the restore runbook in
 [Backups & restore](backups.md), or
 [Restore after a failed migration](backups.md#restore-after-a-failed-migration).
 `restore.sh` makes its own checksum check before it touches the database.
+It also ends the sessions, sign-in links, API keys and invitations the dump
+brings back, and holds every staff account but the admin named in
+`RESTORE_KEEP_ADMIN` (or none, with `RESTORE_KEEP_ACCOUNTS=1`); `db` and
+`end-access` refuse to run without one of the two. Preflight knows nothing
+of the accounts in a dump, so it can't tell you whether the admin you mean
+to keep is in it. The held accounts are approved afterwards on
+**Accounts** (`/editor/accounts`)
+([Approve accounts held after a restore](account-administration.md#approve-accounts-held-after-a-restore)).
 `bin/backup preflight` doesn't replace the quarterly
 [restore drill](backups.md#restore-drill-quarterly) either: only a restore
 shows that a backup restores.
@@ -966,7 +980,8 @@ backup directory, the command exits `1`:
 - **Mark a backup verified.** `verify` reports only; see
   [Verify a backup](#verify-a-backup).
 - **Restore or unlock.** Tracked in #2226 and #2239. Restoring is
-  `scripts/restore.sh`, in [Backups & restore](backups.md).
+  `scripts/restore.sh`, in [Backups & restore](backups.md), with
+  `RESTORE_KEEP_ADMIN` or `RESTORE_KEEP_ACCOUNTS=1` set.
   [`preflight`](#check-a-backup-before-a-restore) checks a backup first and
   restores nothing.
 

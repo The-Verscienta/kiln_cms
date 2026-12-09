@@ -271,6 +271,23 @@ document's schedule and recurrence, and an hourly Oban sweep
 occurrence has gone by. Ordering and paging then happen in Postgres over an
 index, so an anonymous request expands no recurrences at all.
 
+The sweep reads each content type's stale rows oldest first, 200 at a time,
+ordered by `next_occurrence_at` and then `id`, and each batch starts after the
+last row the previous one read. A row it cannot update is logged as a warning
+and left behind, so the rows after it are still reached
+([#3352](https://github.com/The-Verscienta/kiln_cms/issues/3352)):
+
+```text
+occurrence sweep: <id> not advanced: <reason>
+```
+
+The next run retries it. One run reads at most 50 batches (10,000 rows) per
+type and per site; past that it logs
+`occurrence sweep: hit the 50-pass cap on <type> in <org id>; the remainder is left for the next run`,
+and the next run starts from the oldest row again. Before 1.15.0 a run stopped
+at the first batch in which it could update nothing, so 200 rows it could not
+update at the front kept every event behind them on a past date.
+
 ### Recomputing stored dates at boot
 
 The migration adds the column; it cannot fill it, because the value comes out of

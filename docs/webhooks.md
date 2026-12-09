@@ -431,8 +431,12 @@ dedupe key. `data` shape depends on the event:
   strings (see [Forms](forms.md#field-types)); don't assume every value is a string.
 - **`membership.activated`** / **`membership.canceled`** — the member (`user_id`,
   `email`), the tier (`id`, `slug`, `name`, `audience`), the transition
-  (`status`, `previous_status`, `occurred_at`) and `event_id` to dedupe on; see
-  [Paid memberships](memberships.md#webhook-events).
+  (`status`, `previous_status`, `occurred_at`), the membership's
+  `activated_at`, `canceled_at` and `current_period_end`, and `event_id` to
+  dedupe on. `previous_status` is the status the membership really had, so a
+  comp over a canceled member reports `"canceled"`; `canceled_at` is the most
+  recent cancellation, not the first; comping a member who is already comped
+  sends nothing. See [Paid memberships](memberships.md#webhook-events).
 - **Taxonomy events** (`tag.*`, `tag_group.*`, `category.*`) —
   `{"id", "slug", "name", "updated_at"}`, plus `tag_group_id` for a tag. An
   `updated` adds `previous_slug` when the slug changed and, for a tag,

@@ -77,6 +77,14 @@ While a site requires a second factor of the account, its last passkey can't
 be removed if it has no authenticator app: on both pages the trash button is
 replaced by a note saying so.
 
+After the site is restored from a backup with `scripts/restore.sh`, your
+passkeys may be gone and your password may stop working: the restore holds
+every staff account but one until a platform admin approves it. Once they
+do, you get an email titled "Set a new password for your *site* account". Set
+the password from its link, sign in, and add your passkeys again. Your
+authenticator app still works
+([Approve accounts held after a restore](account-administration.md#approve-accounts-held-after-a-restore)).
+
 ### Remove a passkey
 
 Anyone signed in can remove their own passkeys, readers included. Editors and
@@ -158,6 +166,15 @@ Adding or removing a passkey is recorded in the site's
 with the passkey's name. Either one also emails the account's owner, without
 the name ([We email you when a second factor is added](two-factor-auth.md#we-email-you-when-a-second-factor-is-added),
 [We email you when a second factor is removed](two-factor-auth.md#we-email-you-when-a-second-factor-is-removed)).
+
+Signing in with a passkey is recorded too. A passkey sign-in from `/sign-in`
+is a `sign_in` event with `method` `passkey`: a complete sign-in on its own,
+so the log shows no second-factor line under it. A passkey at the code prompt
+is a `sign_in` whose `method` is the first factor's, with **Passkey** shown
+under the event (`second_factor` `passkey`), and a passkey refused there is a
+**Failed sign-in** with the same line. A failed passkey sign-in at `/sign-in`
+is not recorded. See
+[Which second factor a sign-in used](two-factor-auth.md#which-second-factor-a-sign-in-used).
 
 ## Limits on adding passkeys
 
@@ -251,6 +268,13 @@ them, and refuse with `KilnCMS.Accounts.Errors.PasskeyLimitReached` and
   side is non-zero) rejects the assertion (`:sign_count_regression`).
 - **Erasure**: GDPR anonymization (#212) deletes the account's passkeys — a
   surviving credential would let the erased account sign straight back in.
+- **Database restore**: `scripts/restore.sh db` deletes the passkeys of every
+  staff account it holds (all but the admin named in `RESTORE_KEEP_ADMIN`),
+  with plain SQL, and the passkey sign-in read refuses a held account
+  (`KilnCMS.Accounts.Preparations.RefuseRestoreHeld`). Once a platform admin
+  approves the account, its owner sets a new password from the emailed link
+  and adds passkeys again; the approval mail says so. See
+  [Approve accounts held after a restore](account-administration.md#approve-accounts-held-after-a-restore).
 - **Invitation takeover**: accepting a site invitation with a password over an
   unconfirmed account deletes its passkeys (`Passkey` `:forget_on_takeover`,
   #2453), since whoever registered the address first may have enrolled them.

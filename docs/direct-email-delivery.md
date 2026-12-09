@@ -217,7 +217,9 @@ Delivery is queued, so the request succeeding doesn't mean mail was sent. Check
 [monitoring](#monitoring-delivery): a `cancelled` job means a hard 5xx reject
 (look at the logged reason), a `discarded` job means retries were exhausted
 (a relay that kept refusing our password, TLS or sender ends up here too),
-and if you're in **local** mode (no relay/direct configured) *nothing* is
+a `completed` job whose log line says `not sent: suppressed` means the
+address is on a suppression list (clear it under **Delivery health**), and if
+you're in **local** mode (no relay/direct configured) *nothing* is
 delivered — the app logs a warning about this at boot.
 
 ---
@@ -228,10 +230,14 @@ delivered — the app logs a warning about this at boot.
   (with the recipient domain and redacted reason) and the **suppressed
   addresses** below (see next section). The first place to look when mail
   isn't arriving.
-- **Logs** — Oban's default logger is attached, so job failures show up in the
-  application logs. A permanent (5xx) reject additionally logs a
-  `Mail permanently rejected …` warning with the (address-redacted) SMTP
-  reason.
+- **Logs** — every job's start, stop and failure is logged (`"source":"oban"`
+  JSON lines, failures at `warning`), so job failures show up in the
+  application logs. The lines name the worker, queue, job id and attempt, never
+  the job's arguments, so no recipient address or subject reaches the log; an
+  error message has email addresses replaced with `<redacted>`. A permanent
+  (5xx) reject additionally logs a `Mail permanently rejected …` warning with
+  the (address-redacted) SMTP reason. A mail job skipped because its address
+  is suppressed logs `Mail job <id> not sent: suppressed`.
 - **The `oban_jobs` table** — the source of truth for delivery state. `state`
   is `completed`, `retryable` (will try again), `cancelled` (a hard 5xx — the
   message won't be retried), or `discarded` (retries exhausted).
@@ -271,8 +277,12 @@ and outlives the message, so a wrong entry quietly stops someone's mail:
   status to say whose fault it is — cancels that one message and suppresses
   nobody.
 
-Mail queued through the pipeline is checked when it is queued. The workers
-that build their own mail check when they send instead: newsletters, workflow
+Mail queued through the pipeline (account mail such as sign-in links and
+password resets, and invitations) is checked when it is queued, and again
+when it is sent, so an address that hard-bounces while its message waits or
+retries is not mailed. No kind of mail is exempt: a password reset to a
+suppressed address is not sent either. The workers that build their own mail
+check when they send: newsletters, workflow
 and task mail (#3036), form notifications and autoresponders, automation
 email (#3051), and backup reports to platform admins (#2229, the
 instance-wide list only, since they go through the instance relay). A

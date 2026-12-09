@@ -551,3 +551,56 @@ newest first, at most **1,000** URLs. Like the feeds, it lists only published
 records whose audience is public. It is cached per site for five minutes and
 dropped on every publish and unpublish, so a retracted article is gone on the
 next request.
+
+## Redirect a retired URL
+
+A 301 from an old address keeps its search ranking and its inbound links
+working. Kiln adds one by itself when you rename the slug of a **published**
+record; this section is for the others, such as a page your old site served
+under a different scheme. A redirect points at a **record**, not at a URL, so
+it keeps landing on the record's current address however often it is renamed
+again, and never makes a chain.
+
+You need to be an **admin**.
+
+1. In the console, open **Configure → Delivery → Redirects**
+   (`/editor/redirects`). The **Redirects** tab lists every redirect with its
+   current destination under **To (current)**.
+2. Under **Add a manual redirect**, enter the old address in **From path**,
+   starting with `/` (for example `/2019/05/old-post`), and pick its
+   **Locale**.
+3. Pick the **Target type** and enter the record's **Target slug**.
+4. Click **Add redirect**. The flash says "Redirect from /2019/05/old-post
+   created." and the row appears in the list. A draft target is accepted, with
+   an **unpublished** badge; it starts redirecting once the draft is published.
+
+To find addresses worth redirecting, open the **404s** tab: it lists the paths
+visitors asked for that nothing served, most-requested first. **Create
+redirect** on a row fills in **From path** and **Locale** for you; you still
+choose the target. Once the redirect exists, the path leaves the 404 list.
+
+To remove one, click the trash icon on its row and confirm "Delete this
+redirect? The old URL will 404." An editor who may edit the target record can
+also delete its redirects from the content editor, under **Redirects to this
+address**.
+
+To add many at once, for example after a migration, use the API:
+`POST /api/json/redirects` or the GraphQL `createRedirect` mutation, with an
+admin's `:read_write` key
+([json-api.md → Managing redirects](json-api.md#managing-redirects)).
+
+What can go wrong:
+
+- **"The path must start with /."** or **"Enter a path starting with /."**:
+  the path doesn't start with `/`, or is the site root, which can't redirect.
+- **"No post with that slug and locale exists — check the target."** (with
+  the type you picked): no record of that type has that slug in the chosen
+  locale. Drafts count, so check the spelling and the locale.
+- **"must be a path only, without a query string or fragment"**: drop the
+  `?…` or `#…` part. A redirect matches the path alone.
+- **"That path is already the target's own URL."**: the redirect would point
+  at itself.
+- **"You don't have permission to add redirects."**: your account stopped
+  being an admin after you opened the page.
+- **The old URL still shows a page.** Content beats redirects: if a published
+  record now lives at that path, it is served and the redirect is ignored.

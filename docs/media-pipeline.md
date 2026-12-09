@@ -710,13 +710,16 @@ of that happens on the request:
    is not counted as reaped.
 
    The reaper also leaves alone an item whose strip job is **executing right
-   now and started within the last 30 minutes** (#3068), logging "Not
+   now and started within the last 2 hours 15 minutes** (#3068): the strip's
+   longest time limit (2 hours, for the largest uploads, see
+   [Large objects](#large-objects)) plus a 15-minute margin. It logs "Not
    reaping quarantined media (id): its metadata strip is running now." A
    later sweep takes it if it is still quarantined then. A strip that is only
-   queued, scheduled or waiting for a retry does not hold the reaper off, nor
-   does one left `executing` for longer than 30 minutes (the strip's own
-   timeout is 10), so a paused queue or a dead node can't keep a row for
-   ever.
+   queued, scheduled or waiting for a retry does not hold the reaper off. A
+   strip still marked `executing` after that window was killed or orphaned,
+   so a paused queue or a dead node can't keep a row for ever: the item is
+   reaped on the next sweep. The window always ends before Oban Lifeline's
+   rescue (`KILN_OBAN_RESCUE_AFTER_MINUTES`, 3 hours by default).
 
    If the row is purged anyway while the strip runs (by a sweep that checked
    just before the strip started, or from the media trash), the strip has
@@ -846,6 +849,20 @@ Two minutes, and that number is doing two jobs: a 500 MB stream copy finishes
 inside 100 seconds even at 10 MB/s, so anything past it is stuck rather than
 slow — and because the strip runs inline on the LiveView handling the upload,
 it is also the longest an editor's media page can be blocked.
+
+**ffmpeg's temp files are removed whatever happens.** A strip writes its
+copy to `kiln-avstrip-<uuid>` and a poster frame to `kiln-poster-<uuid>.jpg`,
+both in the temp directory. Each is removed on every outcome except a
+stripped copy or a poster, which the pipeline stores and then removes itself:
+an ffmpeg error, an empty output, a raise and the deadline all clean up
+(#3319, #3661). The deadline kill lands a moment after the timeout is
+reported, so after a timeout the removal waits 250 ms, past ffmpeg's last
+write. Before 1.15 a failed poster always left its file behind, and a strip
+that raised or timed out could, so a `TMPDIR` that filled up over time on
+an older release may hold such files. A stripped copy can still be in use
+while a deferred strip stores it, for up to that job's 2-hour limit, so
+delete only `kiln-poster-*` and `kiln-avstrip-*` files more than three hours
+old.
 
 ### Gated documents
 
@@ -1148,7 +1165,22 @@ seconds. A part that runs out of time or meets a server error is sent again, up
 to three attempts in all, before the upload is aborted (#2725). On a slower
 uplink, lower that variable
 ([environment-variables.md](environment-variables.md#object-storage-s3-compatible)).
-`Media.AVStripWorker` still gives each strip, upload included, 10 minutes.
+
+That variable also sets how long a [deferred strip](#the-deferred-strip-behind-a-quarantine-1122)
+may run (#3337). `Media.AVStripWorker` downloads the upload, strips it and
+stores the stripped copy in one job. Its time limit is two copies of the file
+at `S3_UPLOAD_MIN_BYTES_PER_SECOND`, plus ffmpeg's two-minute deadline, plus
+five minutes, and never less than 10 minutes or more than 2 hours, on
+local-disk storage too. The 2-hour cap keeps the job inside Oban's rescue
+window (`KILN_OBAN_RESCUE_AFTER_MINUTES`, 3 hours by default), so a long
+strip is never taken for an orphan and started a second time. At the cap, a
+500 MB video needs an uplink of about 1.1 Mbit/s; on a slower one the largest
+uploads time out on every attempt, and the reaper removes them once they are
+older than `KILN_MEDIA_QUARANTINE_MAX_AGE_HOURS`. Lowering the variable
+lengthens the limit, up to the cap. Before 1.15 every strip had a flat 10
+minutes, so a large video on a slow uplink was never promoted. A strip job
+queued before the upgrade sizes itself from the item's size cap, or keeps 10
+minutes.
 
 ## Uploading over the API
 
@@ -1161,6 +1193,25 @@ its refusals, the #1122 quarantine and the derivation jobs. The API adds only
 what a remote caller needs: authorization *before* a large body is read, the
 editor-settable metadata (alt, caption, decorative, focal point, tags) in the
 same request, and a `media_upload` rate-limit bucket.
+
+**Importing from a URL is bounded in time (#3327).** `POST
+/api/media/import-url` downloads through `KilnCMS.SafeFetch`, whose own
+timeout is the gap between chunks. The whole download now has 60 seconds
+too, so a server that sends a byte every few seconds can't hold the request
+open until the 25 MB cap. A download that runs past it answers `422
+fetch_failed`, "The URL didn't finish downloading within 60 seconds."; one
+that crashes answers `422 fetch_failed`, "The URL couldn't be fetched.",
+without the crash text, which can name resolved addresses. When the node has
+no room for another outbound download, the answer is `503
+temporarily_unavailable` with `retry-after: 5`: nothing is wrong with the
+URL, so retry it. The limit is application config, in milliseconds:
+
+```elixir
+config :kiln_cms, KilnCMS.Media.Upload, fetch_timeout: 60_000
+```
+
+Every error code these routes answer, with its status, is in
+[api.md → Uploading media](api.md#uploading-media).
 
 ### Direct uploads
 
@@ -1207,9 +1258,16 @@ same token is refused with `422 not_uploaded`. When the completion ends:
   again: a no-op, or the retry of a delete that failed.
 * **It found nothing** (the client completed before its `PUT` landed, or the
   staged object or the site's store couldn't be read). The client gets an
-  error, usually `422 not_uploaded`, and the completion gives the claim back
-  and restores the job's original schedule, so the same token can be
-  completed again once the `PUT` has finished.
+  error, and the completion gives the claim back and restores the job's
+  original schedule, so the same token can be completed again. Which error
+  depends on why (#3334): the store said the object isn't there (a `404`)
+  answers `422 not_uploaded`, so finish the `PUT` first; any other failure to
+  ask (a `5xx`, throttling, a timeout) answers `503 storage_unavailable` with
+  `retry-after: 5`, so retry the same completion. Before 1.15 every failure
+  read as `not_uploaded`. On a private bucket whose key lacks
+  `s3:ListBucket`, S3 answers `403` for an object never uploaded, which reads
+  as `storage_unavailable` too; those retries end when the token expires and
+  its cleanup runs. An empty staged object answers `422 size_mismatch`.
 * **It died** (the node went down mid-copy). The heartbeat dies with it, the
   lease lapses, and the job deletes the object.
 * **It lost the claim anyway** (the heartbeat stalled past the lease and the
@@ -1268,6 +1326,15 @@ is never overwritten in place: an in-admin edit writes a new key and repoints
 the item (above), and regenerated variants get fresh keys too. A URL therefore
 always denotes the same bytes — there is no invalidation step to run after an
 edit, and no CDN purge to wire up.
+
+Kiln's own published-content cache is a different matter: it holds pages
+with their media already resolved (alt text, dimensions, `srcset`). A media
+write that changes how a page renders (an upload, a delete, an alt-text,
+focal-point, audience or variant change) clears that cache once the write
+has committed (`KilnCMS.CMS.Changes.BustMediaCache`, #3432); a write that
+fails or rolls back clears nothing. Before 1.15 the clear ran inside the
+write's transaction, so a page read between the clear and the commit could
+be cached with the old media for the cache's 60 minutes.
 
 ### Putting a CDN in front
 
@@ -1351,6 +1418,15 @@ the bucket is served from, and a key pair. The secret is stored encrypted and
 never shown again. **Test the saved bucket** writes, reads back and deletes a
 small file, so a wrong bucket name or a read-only key shows up before the first
 upload does.
+
+The region is the provider's own, whatever its shape: Backblaze B2's
+`us-west-004`, Wasabi's `us-central-1` or Cloudflare R2's `auto`, with the
+provider's endpoint. A blank endpoint means AWS, so it needs a region AWS
+has; any other region with a blank endpoint is refused with "is required for
+region …". Before 1.15 a B2 or Wasabi region that looked like an AWS one but
+wasn't could never be used: every upload was refused because "its storage
+settings could not be read" (#3085). Such a profile works after the upgrade, with
+nothing to change.
 
 **Only new uploads move.** Each media item records the store its file went to
 (`storage_profile_id`; empty means the operator's storage, which is every item
