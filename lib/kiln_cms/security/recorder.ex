@@ -88,6 +88,7 @@ defmodule KilnCMS.Security.Recorder do
   alias KilnCMS.AfterCommit
   alias KilnCMS.Security
   alias KilnCMS.Security.Alerts
+  alias KilnCMS.StorableText
   alias KilnCMSWeb.Plugs.ClientIp
 
   @context_key :security_request
@@ -185,8 +186,10 @@ defmodule KilnCMS.Security.Recorder do
 
   defp format_ip(_), do: nil
 
+  # A header value may carry bytes that aren't UTF-8 (HTTP allows them;
+  # Bandit refuses only control characters), and Postgres can't store those.
   defp clean_ua(ua) when is_binary(ua) do
-    case ua |> String.slice(0, @max_user_agent) |> String.trim() do
+    case ua |> StorableText.strip() |> String.slice(0, @max_user_agent) |> String.trim() do
       "" -> nil
       ua -> ua
     end

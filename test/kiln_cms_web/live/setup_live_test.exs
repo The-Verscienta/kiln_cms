@@ -99,6 +99,106 @@ defmodule KilnCMSWeb.SetupLiveTest do
     end
   end
 
+  # Postgres can't store U+0000 or invalid UTF-8. The action refuses either on
+  # its field, rather than the insert answering with the database's own text.
+  describe "a value with U+0000 or invalid UTF-8 in it" do
+    test "the action refuses it on the email or name field, and creates nothing" do
+      for {field, value} <- [
+            {:email, "nul\u0000@example.com"},
+            {:email, <<"ff", 0xFF, "@example.com">>},
+            {:name, "Site\u0000Owner"},
+            {:name, <<"Site", 0xFF>>}
+          ] do
+        attrs =
+          Map.merge(
+            %{
+              email: "nul-owner@example.com",
+              name: "Site Owner",
+              password: "a-strong-password",
+              password_confirmation: "a-strong-password"
+            },
+            %{field => value}
+          )
+
+        assert {:error, error} = Bootstrap.create_first_admin(attrs)
+
+        assert [%Ash.Error.Changes.InvalidAttribute{field: ^field}] =
+                 Ash.Error.to_error_class(error).errors
+      end
+
+      refute Bootstrap.bootstrapped?()
+    end
+
+    test "Finish shows the field's error on step one", %{conn: conn} do
+      {:ok, lv, _html} = live(conn, ~p"/setup")
+
+      lv
+      |> form("#setup-admin-form",
+        admin: %{
+          email: "owner@example.com",
+          name: "Site\u0000Owner",
+          password: "a-strong-password",
+          password_confirmation: "a-strong-password"
+        }
+      )
+      |> render_submit()
+
+      lv |> form("#setup-site-form", site: %{}) |> render_submit()
+      html = lv |> element("button[phx-click=finish]") |> render_click()
+
+      assert html =~ "name: is invalid"
+      refute html =~ "byte sequence"
+      refute Bootstrap.bootstrapped?()
+    end
+
+    defp to_site_step(conn) do
+      {:ok, lv, _html} = live(conn, ~p"/setup")
+
+      lv
+      |> form("#setup-admin-form",
+        admin: %{
+          email: "owner@example.com",
+          password: "a-strong-password",
+          password_confirmation: "a-strong-password"
+        }
+      )
+      |> render_submit()
+
+      lv
+    end
+
+    defp site_name_errors(html) do
+      html
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#setup-site-name-error")
+      |> LazyHTML.text()
+      |> String.trim()
+    end
+
+    test "a site name with U+0000 in it is refused on step two", %{conn: conn} do
+      lv = to_site_step(conn)
+
+      html =
+        lv |> form("#setup-site-form", site: %{site_name: "Owner\u0000Site"}) |> render_submit()
+
+      assert site_name_errors(html) == "is invalid"
+      refute has_element?(lv, "button[phx-click=finish]")
+    end
+
+    test "Finish checks the site name again, and creates nothing", %{conn: conn} do
+      lv = to_site_step(conn)
+      lv |> form("#setup-site-form", site: %{site_name: "Owner's Site"}) |> render_submit()
+
+      # A change event can still arrive after Continue; Finish must not trust
+      # what step two checked.
+      render_hook(lv, "validate_site", %{"site" => %{"site_name" => <<"Owner", 0xFF>>}})
+      html = lv |> element("button[phx-click=finish]") |> render_click()
+
+      assert site_name_errors(html) == "is invalid"
+      refute Bootstrap.bootstrapped?()
+    end
+  end
+
   describe "landmarks (#2390)" do
     # The dead render, structurally: one h1, the brand row in a `<header>`
     # outside `<main>`, and `main#main` for the skip link. Not an axe run.

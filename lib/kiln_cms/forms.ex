@@ -63,6 +63,7 @@ defmodule KilnCMS.Forms do
   alias KilnCMS.Forms.Autoresponder
   alias KilnCMS.Forms.DateLimits
   alias KilnCMS.Forms.Logic
+  alias KilnCMS.StorableText
 
   # See `with_actor/2`.
   @actor_override {__MODULE__, :actor_override}
@@ -613,13 +614,20 @@ defmodule KilnCMS.Forms do
     end
   end
 
-  # A date or time must be real first, then within the field's limits.
+  # A value must be storable first: Postgres can't store U+0000 or invalid
+  # UTF-8 in `data` (`KilnCMS.StorableText`), and the insert would fail
+  # instead of the visitor hearing about the field. A date or time must then
+  # be real, then within the field's limits.
   defp cast_within_limits(field, raw, now) do
-    with {:ok, value} <- cast(field, raw),
+    with :ok <- storable(raw),
+         {:ok, value} <- cast(field, raw),
          :ok <- DateLimits.check(field, value, now) do
       {:ok, value}
     end
   end
+
+  defp storable(raw),
+    do: if(StorableText.storable?(raw), do: :ok, else: {:error, "is not valid"})
 
   # A checkboxes field posts a list (`name[]=a&name[]=b`), and an unticked
   # group arrives as `[]` or as a list of empty sentinels — blank, so a
