@@ -59,8 +59,8 @@ else.
 
 ### Changed
 
-- **Dependency refresh: every Elixir and JS dependency that can move does, including `sentry` 14, `peep` 6, `image` 1.0, `y_ex` 0.14, `phoenix_live_dashboard` 0.9, `postgrex` 0.23 and, under `KILN_ML`, Nx and EXLA 1.1; Prometheus histograms now export unrounded `le` bucket labels.**
-  A dashboard or alert that selects one `le` value by its old six-decimal string (`le="1.222222"`) must use the new one; `histogram_quantile` is unaffected. `bcrypt_elixir` 4, `gettext` 1.1 and `sobelow` 0.19 are held, with the reason beside each in `mix.exs`. No migration, config or API change.
+- **Dependency refresh: every Elixir and JS dependency that can move does, including `sentry` 14, `peep` 6, `image` 1.0, `y_ex` 0.14, `phoenix_live_dashboard` 0.9 and `postgrex` 0.23; Prometheus histograms now export unrounded `le` bucket labels.**
+  A dashboard or alert that selects one `le` value by its old six-decimal string (`le="1.222222"`) must use the new one; `histogram_quantile` is unaffected. `bcrypt_elixir` 4, `gettext` 1.1, `sobelow` 0.19 and EXLA 1.1 are held, with the reason beside each in `mix.exs`. No migration, config or API change.
   ([#3723](https://github.com/The-Verscienta/kiln_cms/pull/3723) · [long form](docs/changelog/unreleased.md#dependency-refresh-2026-12))
 
 ### Fixed

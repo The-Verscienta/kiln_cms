@@ -907,7 +907,13 @@ defmodule KilnCMS.MixProject do
       # 1.2.16 is the floor: EEF-CVE-2026-144442 (dynamic_tag/1 attribute
       # injection); 1.2.14 was the floor for EEF-CVE-2026-126334 (#3190).
       {:phoenix_live_view, "~> 1.2.16"},
-      {:lazy_html, "~> 0.1.16", only: :test},
+      # Held below 0.1.14: that release needs `fine ~> 0.2.0`, and EXLA 1.0.0's
+      # NIF does not compile against fine 0.2 (`try_decode` is not a member of
+      # `fine::Decoder<xla::Shape>`) although its own requirement, `~> 0.1`,
+      # lets the lock take it. The lock is shared with the KILN_ML build and
+      # overlays inherit it, so a test-only bump broke every ML image. Lift the
+      # cap with the EXLA bump described above `ml_deps/0`.
+      {:lazy_html, ">= 0.1.0 and < 0.1.14", only: :test},
       {:phoenix_live_dashboard, "~> 0.9"},
       {:esbuild, "~> 0.10", runtime: Mix.env() == :dev},
       {:tailwind, "~> 0.5.2", runtime: Mix.env() == :dev},
@@ -1011,16 +1017,23 @@ defmodule KilnCMS.MixProject do
   # config/config.exs); restore EXLA there via an off-box image build before
   # enabling semantic search in production.
   #
-  # EXLA 1.1 builds against `fine` 0.2, the release lazy_html 0.1.14+ needs, so
-  # the 0.1.x pin that held both back (#2213) is gone; `fine` comes in through
-  # EXLA and lazy_html with no requirement of Kiln's own. `image` 1.0 accepts
-  # Nx 1.x and no longer depends on EXLA, so Nx and EXLA need no `override:`.
+  # `fine` is held at 0.1.x, and with it EXLA at 1.0 and lazy_html below 0.1.14.
+  # EXLA 1.0.0 declares `fine ~> 0.1`, which admits fine 0.2.0, but its NIF does
+  # not compile against it (`'try_decode' is not a member of
+  # 'fine::Decoder<xla::Shape>'`, #2213). EXLA 1.1.0 needs fine 0.2 and builds
+  # with clang (macOS), but its `xla` 0.11 headers do not compile with GCC
+  # (`no declaration matches 'tsl::Future<T>::Flatten() const &'` in
+  # `xla/tsl/concurrency/future.h`), which CI, the release image and every
+  # overlay deploy use. Move all three together once an EXLA/xla release
+  # builds with GCC. `image` 1.0 accepts Nx 1.x and no longer depends on EXLA,
+  # so Nx and EXLA need no `override:`.
   defp ml_deps do
     if ml?() do
       [
         {:bumblebee, "~> 0.8"},
-        {:nx, "~> 1.1"},
-        {:exla, "~> 1.1", only: [:dev, :test]}
+        {:nx, "~> 1.0"},
+        {:exla, "~> 1.0", only: [:dev, :test]},
+        {:fine, "~> 0.1.0"}
       ]
     else
       []
