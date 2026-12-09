@@ -53,6 +53,8 @@ defmodule KilnCMSWeb.NewsSitemapController do
   # Only what the XML reads — see `SitemapController.build_urls/1` for why.
   @fields [:title, :slug, :path_alias, :locale, :published_at]
 
+  # Every interpolated value is escaped by KilnCMS.Xml.escape/1, served as application/xml.
+  # sobelow_skip ["XSS.SendResp"]
   def index(conn, _params) do
     org = Tenant.current_org(conn)
 

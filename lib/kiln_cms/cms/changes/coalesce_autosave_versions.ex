@@ -75,6 +75,9 @@ defmodule KilnCMS.CMS.Changes.CoalesceAutosaveVersions do
     end)
   end
 
+  # Module.concat on a module Kiln already defines (a registered resource or its AshPaperTrail
+  # Version twin): no new atom from input.
+  # sobelow_skip ["DOS.ModuleConcat"]
   defp coalesce(record, context) do
     version_module = Module.concat(record.__struct__, Version)
 

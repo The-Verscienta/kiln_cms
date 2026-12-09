@@ -462,7 +462,9 @@ defmodule KilnCMS.Firing.Sync do
   # purged row, which has none — by the one the sync API recorded when it
   # disclosed the document. A purged document it never disclosed gets no
   # tombstone anyway.
-  # sobelow_skip ["SQL.Query"]
+  # Module.concat on a module Kiln already defines (a registered resource or its AshPaperTrail
+  # Version twin): no new atom from input.
+  # sobelow_skip ["SQL.Query", "DOS.ModuleConcat"]
   defp changed_ids(scope, org_id, since, until, after_id, limit) do
     version_table = AshPostgres.DataLayer.Info.table(Module.concat(scope.resource, Version))
     source_table = AshPostgres.DataLayer.Info.table(scope.resource)

@@ -163,13 +163,11 @@ defmodule KilnCMS.CMS.ContentLifecycleBroadcastTest do
       body =
         gql(
           """
-          mutation ($id: ID!, $input: DeletePageInput!) {
-            deletePage(id: $id, input: $input) { result { id } errors { message } }
+          mutation ($id: ID!) {
+            deletePage(id: $id) { result { id } errors { message } }
           }
           """,
-          # The delete input inherits the action's accepted attributes, so
-          # the required ones are sent unchanged.
-          %{id: id, input: %{title: page.title, slug: page.slug}},
+          %{id: id},
           key(admin)
         )
 
@@ -189,14 +187,11 @@ defmodule KilnCMS.CMS.ContentLifecycleBroadcastTest do
       body =
         gql(
           """
-          mutation ($id: ID!, $input: DeleteEntryInput!) {
-            deleteEntry(id: $id, input: $input) { result { id } errors { message } }
+          mutation ($id: ID!) {
+            deleteEntry(id: $id) { result { id } errors { message } }
           }
           """,
-          %{
-            id: id,
-            input: %{title: entry.title, slug: entry.slug, typeDefinitionId: type.id}
-          },
+          %{id: id},
           key(admin)
         )
 
