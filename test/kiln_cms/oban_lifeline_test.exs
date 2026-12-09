@@ -94,18 +94,18 @@ defmodule KilnCMS.ObanLifelineTest do
     # window closes is made `available` and executes a second time. So every
     # worker that bounds itself must be bounded well inside the window. A
     # worker that raises its `timeout/1` past it fails here, not in production.
+    #
+    # A `timeout/1` that reads its job (args, attempt) can't be sampled: an
+    # empty job gives its smallest value, not its largest (#3681). Such a
+    # worker declares its ceiling as `max_timeout_ms/0`, which is what is
+    # checked; one that reads its job and declares none fails the next test.
     test "every worker's timeout is shorter than rescue_after, with margin" do
       rescue_after = App.oban_rescue_after()
       margin = :timer.minutes(30)
 
-      {:ok, modules} = :application.get_key(:kiln_cms, :modules)
-
       timeouts =
-        for module <- modules,
-            Code.ensure_loaded?(module),
-            function_exported?(module, :__opts__, 0),
-            function_exported?(module, :timeout, 1),
-            timeout = module.timeout(%Oban.Job{args: %{}}),
+        for module <- timeout_workers(),
+            timeout = ceiling(module),
             is_integer(timeout),
             do: {module, timeout}
 
@@ -114,12 +114,40 @@ defmodule KilnCMS.ObanLifelineTest do
       assert {KilnCMS.Backups.Worker, :timer.hours(2)} in timeouts
       # Each backup step (#2218) is bounded the same way.
       assert {KilnCMS.Backups.StepWorker, :timer.hours(2)} in timeouts
+      # A strip's timeout grows with the upload's size; its cap is checked,
+      # not the 10 minutes an empty job gets.
+      assert {KilnCMS.Media.AVStripWorker, :timer.hours(2)} in timeouts
 
       too_long = for {module, timeout} <- timeouts, timeout + margin > rescue_after, do: module
 
       assert too_long == [],
              "#{inspect(too_long)} may run within 30 min of rescue_after " <>
                "(#{rescue_after} ms): raise :oban_rescue_after_minutes in config/config.exs"
+    end
+
+    test "a worker whose timeout reads its job declares its maximum" do
+      job_dependent = Enum.filter(timeout_workers(), &reads_its_job?/1)
+
+      # Detection works: these two read theirs (args, attempt).
+      assert KilnCMS.Media.AVStripWorker in job_dependent
+      assert KilnCMS.Newsletter.MailWorker in job_dependent
+      refute KilnCMS.Backups.Worker in job_dependent
+
+      undeclared = Enum.reject(job_dependent, &function_exported?(&1, :max_timeout_ms, 0))
+
+      assert undeclared == [],
+             "#{inspect(undeclared)} compute timeout/1 from the job; define " <>
+               "max_timeout_ms/0 (the most timeout/1 can return) so the rescue-window " <>
+               "guard checks the real ceiling instead of an empty-args sample"
+    end
+
+    test "a declared maximum covers what timeout/1 gives the job it is sampled with" do
+      for module <- timeout_workers(), function_exported?(module, :max_timeout_ms, 0) do
+        sample = module.timeout(%Oban.Job{args: %{}})
+
+        assert sample <= module.max_timeout_ms(),
+               "#{inspect(module)}.max_timeout_ms/0 is below its own timeout/1"
+      end
     end
   end
 
@@ -160,6 +188,48 @@ defmodule KilnCMS.ObanLifelineTest do
       assert %{state: "available"} = Repo.reload!(job)
     end
   end
+
+  # Every Oban worker in the app (each has a `timeout/1`, Oban's or its own).
+  defp timeout_workers do
+    {:ok, modules} = :application.get_key(:kiln_cms, :modules)
+
+    for module <- modules,
+        Code.ensure_loaded?(module),
+        function_exported?(module, :__opts__, 0),
+        function_exported?(module, :timeout, 1),
+        do: module
+  end
+
+  defp ceiling(module) do
+    if function_exported?(module, :max_timeout_ms, 0),
+      do: module.max_timeout_ms(),
+      else: module.timeout(%Oban.Job{args: %{}})
+  end
+
+  # Whether any `timeout/1` clause binds or matches on the job rather than
+  # ignoring it (`_job`). Read from the compiled definitions, so a new worker
+  # is covered without being listed here.
+  defp reads_its_job?(module) do
+    {:ok, {^module, [debug_info: {:debug_info_v1, backend, data}]}} =
+      :beam_lib.chunks(:code.which(module), [:debug_info])
+
+    {:ok, %{definitions: definitions}} = backend.debug_info(:elixir_v1, module, data, [])
+    {{:timeout, 1}, :def, _meta, clauses} = List.keyfind(definitions, {:timeout, 1}, 0)
+
+    Enum.any?(clauses, fn {_meta, [pattern], _guards, body} ->
+      not ignored?(pattern) and not oban_default?(body)
+    end)
+  end
+
+  # `use Oban.Worker`'s own clause, `Worker.timeout(job)`: no ceiling at all
+  # (`:infinity`), which the sampled guard already skips.
+  defp oban_default?({{:., _, [Oban.Worker, :timeout]}, _, [_job]}), do: true
+  defp oban_default?(_body), do: false
+
+  defp ignored?({name, _meta, context}) when is_atom(name) and is_atom(context),
+    do: String.starts_with?(Atom.to_string(name), "_")
+
+  defp ignored?(_pattern), do: false
 
   defp stranded(opts) do
     {:ok, job} = Oban.insert(StrandedWorker.new(%{}))
