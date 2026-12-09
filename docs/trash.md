@@ -316,9 +316,11 @@ doesn't react to the restore.
 
 With the collaborative-editing prototype switched on (`:collab_prototype`,
 off in production builds), rich-text blocks also sync through a shared room
-that saves to the document on its own, outside the form's autosave. That room
-is not paused by the steps above, so rich text typed into an editor after the
-trash can still reach the restored document.
+that saves to the document on its own, outside the form's autosave. A trash,
+a permanent delete or a restore closes that room and drops what it held, so
+rich text typed into an editor after the trash doesn't reach the restored
+document. After **Reload latest**, the editor joins a new room that starts
+from the restored document.
 
 ## For operators
 

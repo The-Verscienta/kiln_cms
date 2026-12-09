@@ -135,9 +135,6 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **Trashing a page or entry over GraphQL (`deletePage`, `deleteEntry`) requires its title and slug, and accepts content attributes.** Affects GraphQL clients; send the record's current `title` and `slug` (and `typeDefinitionId` for entries), or trash it over JSON:API or the console.
   ([#3579](https://github.com/The-Verscienta/kiln_cms/issues/3579))
 
-- **Rich text typed in a collaborative room after the page was trashed can be written into the draft when it is restored.** Affects pages edited by several people at once; reload the editor after a trash or restore before typing again.
-  ([#3581](https://github.com/The-Verscienta/kiln_cms/issues/3581))
-
 - **Some S3-compatible endpoint forms (Scaleway, OVHcloud, S3 Transfer Acceleration, China regions, R2 jurisdictions) are recognized from provider docs only.** Affects backup destinations on those providers; run **Test connection** after saving one, and enter the bucket separately if it fails.
   ([#3619](https://github.com/The-Verscienta/kiln_cms/issues/3619))
 
@@ -222,6 +219,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 ### Fixed
 
+- **A collaborative-editing room closes when its document is trashed, deleted permanently or restored, so rich text typed after a trash no longer reaches the restored draft.**
+  The room drops its saved state and its editors' connections to it, and a room opened after the restore starts from the restored document. Only matters with the collaborative-editing prototype on.
+  ([#3581](https://github.com/The-Verscienta/kiln_cms/issues/3581) · [long form](docs/changelog/unreleased.md#collab-room-trash-restore))
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
   ([#3706](https://github.com/The-Verscienta/kiln_cms/pull/3706) · [long form](docs/changelog/unreleased.md#bulk-add-release-full))
