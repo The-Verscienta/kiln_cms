@@ -221,7 +221,7 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 - **Presentation console: reopening a block with an unsaved edit shows that edit, so the next keystroke extends it.**
   The region was drawn from the saved record, and the next keystroke wrote the saved text back over the edit; rich text is drawn from the pending Portable Text as HTML.
-  ([#3376](https://github.com/The-Verscienta/kiln_cms/issues/3376))
+  ([#3738](https://github.com/The-Verscienta/kiln_cms/pull/3738))
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
   ([#3706](https://github.com/The-Verscienta/kiln_cms/pull/3706) · [long form](docs/changelog/unreleased.md#bulk-add-release-full))
