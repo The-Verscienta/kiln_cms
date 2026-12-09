@@ -102,9 +102,6 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **A site whose custom domain was saved with capital letters is unreachable on that domain.** Affects site admins on multi-site installs; requests fall back to the default site, or are refused under strict host matching, with no error at save. Enter the custom domain in lower case.
   ([#3281](https://github.com/The-Verscienta/kiln_cms/issues/3281))
 
-- **After a site's slug or custom domain changes, published pages keep linking to the old host.** Affects bylines and other absolute URLs in fired artifacts until each document is published again. Run `mix kiln.refire_all` after the change.
-  ([#3282](https://github.com/The-Verscienta/kiln_cms/issues/3282))
-
 - **A page opened at its path alias shows no reference byline and leaves inherited (`:fallback`) fields blank, though the same page at its slug shows both; link to the slug where that matters.**
   ([#3193](https://github.com/The-Verscienta/kiln_cms/issues/3193) · [long form](docs/changelog/v1.13.0.md#alias-page-bylines-fallback))
 
@@ -221,6 +218,10 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
   ([#3691](https://github.com/The-Verscienta/kiln_cms/pull/3691) · [long form](docs/changelog/unreleased.md#password-policy-sign-in-guide-link))
 
 ### Fixed
+
+- **A new site slug or custom domain re-fires the site's published documents, so their bylines link to the new host.**
+  Fired artifacts kept the old host until each document was published again; the org update now queues a background re-fire of the site, as `mix kiln.refire_all` does for every site.
+  ([#3282](https://github.com/The-Verscienta/kiln_cms/issues/3282))
 
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.

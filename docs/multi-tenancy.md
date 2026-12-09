@@ -217,14 +217,16 @@ site renders: canonical, hreflang and Open Graph URLs, the sitemap, feeds and
 - moves the `ETag` of every page on the site, so a browser or CDN revalidating
   a page gets a `200` with the new URLs, never a `304` for the old ones;
 - drops the site's cached sitemaps, feeds and `llms.txt` on every node;
-- queues a purge of the site's CDN key when `KILN_CDN_PURGE_URL` is set.
+- queues a purge of the site's CDN key when `KILN_CDN_PURGE_URL` is set;
+- queues a re-fire of every published document of the site (#3282), so the
+  absolute URLs fired artifacts carry (`GET /api/content/:type/:slug`, a
+  byline that links to another record) name the new host. The fires run
+  through the `:firing` queue as `mix kiln.refire_all` does, one site only,
+  and silently: no webhook or change-feed event. Until a document's fire
+  runs, its artifact keeps the old host; `KilnCMS.Firing.Sweep.pending/0`
+  reaches `0` when they all have.
 
 A save that changes neither field (a rename, say) does none of this.
-
-Fired artifacts (`GET /api/content/:type/:slug`) are not re-fired: a byline
-that links to another record keeps the URL on the old host until the
-document is next published, edited or re-fired. `mix kiln.refire_all`
-re-fires every artifact at once.
 
 ## Serving the console from its own host
 
