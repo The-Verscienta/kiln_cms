@@ -131,4 +131,35 @@ if config_env() != :test do
     paths ->
       config :kiln_cms, KilnCMS.Provenance, retired_key_files: paths
   end
+
+  # Key ids this deployment no longer trusts: they never verify, are never
+  # published and never sign, however they are registered (a retired file, the
+  # key /setup generated, or the mounted key itself). Comma- or
+  # whitespace-separated `sha256:<hex>` ids.
+  #
+  # Writes :revoked_key_ids_env, NOT :revoked_key_ids, for the same reason as
+  # :retired_key_files above: KeyRegistry.revoked/0 unions the two, so this
+  # variable can add revocations and never undo one configured in source. This
+  # is its only writer.
+  #
+  # A malformed id raises (parse_revoked_key_ids!/1) and the node refuses to
+  # boot: a typo must not leave the key it meant to name trusted. A value that
+  # parses to no ids warns and writes nothing, like the retired list.
+  revoked_key_ids_raw = System.get_env("KILN_PROVENANCE_REVOKED_KEY_IDS", "")
+  revoked_key_ids = String.trim(revoked_key_ids_raw)
+
+  case KilnCMS.Provenance.parse_revoked_key_ids!(revoked_key_ids) do
+    [] when revoked_key_ids != "" ->
+      Env.record_unusable(
+        "KILN_PROVENANCE_REVOKED_KEY_IDS",
+        revoked_key_ids_raw,
+        "a comma- or space-separated list of key ids (sha256:<hex>)"
+      )
+
+    [] ->
+      :ok
+
+    key_ids ->
+      config :kiln_cms, KilnCMS.Provenance, revoked_key_ids_env: key_ids
+  end
 end

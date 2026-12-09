@@ -77,6 +77,24 @@ function expectDocText(editor, text) {
     .toBe(text);
 }
 
+// The rich-text body events (`rich_text_body`, `rich_text_mirror`) a page
+// sends over its LiveView socket, from now on. `count()` is both kinds,
+// `count(name)` one of them. Matched on the frame text: the event name is a
+// quoted string in the LiveView message either way.
+function recordLiveEvents(page) {
+  const sent = [];
+  page.on("websocket", ws => {
+    if (!ws.url().includes("/live/websocket")) return;
+    ws.on("framesent", ({payload}) => {
+      const text = typeof payload === "string" ? payload : payload.toString();
+      for (const name of ["rich_text_body", "rich_text_mirror"]) {
+        if (text.includes(`"${name}"`)) sent.push(name);
+      }
+    });
+  });
+  return {count: name => (name ? sent.filter(n => n === name).length : sent.length)};
+}
+
 // Put the caret at the end of the block's (single-line) text and type.
 async function typeAtEnd(page, editor, text) {
   await editor.click();
@@ -149,6 +167,80 @@ test.describe("live collaborative editing", () => {
       // Nothing was doubled by either join, and neither page threw.
       expect(errorsA).toEqual([]);
       expect(errorsB).toEqual([]);
+    } finally {
+      await peer.context.close();
+      await setCollab(page, collabWas);
+      if (id) await deleteContentById(page, "page", id);
+    }
+  });
+
+  // #3462: the Yjs binding applies another peer's text as an ordinary
+  // ProseMirror transaction, so TipTap's onUpdate fired for it and EVERY tab
+  // in the room pushed `rich_text_body` per remote keystroke — N events for
+  // one letter, and a tab nobody touched never idled out (the event counts as
+  // activity). Only the elected persister's tab relays remote text now, as
+  // `rich_text_mirror`; the others push nothing until their own person types.
+  test("a remote edit sends no body from a tab that does not persist", async ({page, browser}) => {
+    await signInAsAdmin(page);
+    const collabWas = await setCollab(page, true);
+    let id;
+    const peer = await newGuardedContext(browser);
+
+    try {
+      id = await newDraftPage(page);
+      await addBlock(page, "rich_text");
+      const first = page.locator(EDITOR_SELECTOR).first();
+      await expect(first).toBeVisible();
+      await first.click();
+      await page.keyboard.type("Alpha");
+      await save(page);
+
+      // From here on, count the body events each tab sends over its LiveView
+      // socket. Listening before the reload and the join catches every socket.
+      const sentA = recordLiveEvents(page);
+      const sentB = recordLiveEvents(peer.page);
+      await page.reload();
+      await signInAsEditor(peer.page);
+      await peer.page.goto(new URL(page.url()).pathname);
+
+      const hostA = page.locator('[phx-hook="RichText"]').first();
+      const hostB = peer.page.locator('[phx-hook="RichText"]').first();
+      // Both present: exactly one of them is elected (lowest user id).
+      await expect
+        .poll(async () =>
+          [await hostA.getAttribute("data-collab-persister"), await hostB.getAttribute("data-collab-persister")]
+            .sort()
+            .join(",")
+        )
+        .toBe("false,true");
+
+      const aPersists = (await hostA.getAttribute("data-collab-persister")) === "true";
+      const typer = aPersists ? {page, sent: sentA} : {page: peer.page, sent: sentB};
+      const passive = aPersists ? {page: peer.page, sent: sentB} : {page, sent: sentA};
+      const typerEditor = typer.page.locator(EDITOR_SELECTOR).first();
+      const passiveEditor = passive.page.locator(EDITOR_SELECTOR).first();
+      await expectDocText(passiveEditor, "Alpha");
+      await expectDocText(typerEditor, "Alpha");
+
+      // ── The persister types; the other tab only watches ─────────────────
+      const passiveBefore = passive.sent.count();
+      const typerBefore = typer.sent.count("rich_text_body");
+      await typeAtEnd(typer.page, typerEditor, " typed");
+      await expectDocText(passiveEditor, "Alpha typed");
+      await expect.poll(() => typer.sent.count("rich_text_body")).toBeGreaterThan(typerBefore);
+      // Past the editor's 300 ms debounce, so a push would have gone out.
+      await passive.page.waitForTimeout(1_000);
+      expect(passive.sent.count()).toBe(passiveBefore);
+
+      // ── The other tab types; the persister relays it, not as its own ───
+      await typer.page.locator('input[name$="[title]"]').click();
+      await expect(passiveEditor).toHaveAttribute("contenteditable", "true");
+      const typerBodies = typer.sent.count("rich_text_body");
+      const typerMirrors = typer.sent.count("rich_text_mirror");
+      await typeAtEnd(passive.page, passiveEditor, " back");
+      await expectDocText(typerEditor, "Alpha typed back");
+      await expect.poll(() => typer.sent.count("rich_text_mirror")).toBeGreaterThan(typerMirrors);
+      expect(typer.sent.count("rich_text_body")).toBe(typerBodies);
     } finally {
       await peer.context.close();
       await setCollab(page, collabWas);

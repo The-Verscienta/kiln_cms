@@ -330,8 +330,7 @@ defmodule KilnCMS.Newsletter.MailWorkerExhaustionTest do
     assert send.sent_count + send.failed_count == send.total_recipients
   end
 
-  # One fan-out, so `total_recipients` is stamped once: after a retried
-  # fan-out the sum is not guaranteed to match it.
+  # One fan-out; the retried fan-out is the next test (#3685).
   test "a single fan-out adds up with a send, a failure and a skip of each kind" do
     %{admin: admin, send: send, subs: [_sent, _failed | leavers]} =
       campaign(["example.com", "dead-mx.test", "example.com", "example.com", "example.com"])
@@ -365,6 +364,43 @@ defmodule KilnCMS.Newsletter.MailWorkerExhaustionTest do
     assert send.sent_count == 1
     assert send.failed_count == 1
     assert send.skipped_count == 3
+    assert send.sent_count + send.failed_count + send.skipped_count == send.total_recipients
+  end
+
+  # #3685: a retried fan-out keeps the jobs the first run enqueued, so the
+  # total is the jobs the campaign holds, not the size of the retry's read.
+  test "a retried fan-out still adds up after an unsubscribe and a new subscriber" do
+    %{admin: admin, send: send, subs: [_stays, leaver, _also_stays]} =
+      campaign(["example.com", "example.com", "example.org"])
+
+    use_adapter(Swoosh.Adapters.Test)
+    args = %{"newsletter_send_id" => send.id, "org_id" => send.org_id}
+
+    assert :ok = perform_job(SendWorker, args)
+    assert reload(send).total_recipients == 3
+
+    # The first run's `mark_sent` was lost (a crash, a deploy), so the job is
+    # retried with the campaign still `:sending`. In between, one subscriber
+    # left and another confirmed.
+    Ash.Seed.update!(reload(send), %{status: :sending, sent_at: nil})
+    leave(:unsubscribed, leaver, admin)
+    _newcomer = subscriber(admin, "example.net")
+
+    assert :ok = perform_job(SendWorker, args)
+
+    jobs = all_enqueued(worker: MailWorker)
+    assert length(jobs) == 4
+
+    send = reload(send)
+    assert send.status == :sent
+    assert send.total_recipients == 4
+
+    capture_log(fn -> Enum.each(jobs, &perform_job(MailWorker, &1.args)) end)
+
+    send = reload(send)
+    assert send.sent_count == 3
+    assert send.skipped_count == 1
+    assert send.failed_count == 0
     assert send.sent_count + send.failed_count + send.skipped_count == send.total_recipients
   end
 
