@@ -177,9 +177,6 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **A document published, unpublished and published again may not reach federated followers.** Affects sites with federation on; Mastodon in particular refuses a re-`Create` of a deleted post. Publish it under a new slug if it must reach them.
   ([#3677](https://github.com/The-Verscienta/kiln_cms/issues/3677))
 
-- **A newsletter campaign whose fan-out was retried can show Sent + Failed + Skipped above its total.** Affects campaigns retried after a fan-out error; the per-recipient counts are right, only the total is restamped.
-  ([#3685](https://github.com/The-Verscienta/kiln_cms/issues/3685))
-
 - **A map or list stored in a number, date, select or plugin-typed custom field (written over the API) may still crash the content editor.** Affects records written by API clients with the wrong shape; correct the value over the API.
   ([#3687](https://github.com/The-Verscienta/kiln_cms/issues/3687))
 
@@ -246,6 +243,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 ### Fixed
 
+- **A newsletter campaign's Sent, Failed and Skipped add up to its total even when its fan-out was retried.**
+  A retry re-stamped the total from a fresh subscriber read while keeping the first run's mail jobs, so someone who unsubscribed in between was skipped but left out of the total. The total is now counted from the campaign's mail jobs once the fan-out is done.
+  ([#3715](https://github.com/The-Verscienta/kiln_cms/pull/3715))
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
   ([#3706](https://github.com/The-Verscienta/kiln_cms/pull/3706) · [long form](docs/changelog/v1.15.0.md#bulk-add-release-full))
