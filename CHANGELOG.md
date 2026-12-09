@@ -57,12 +57,6 @@ else.
 
 ## [Unreleased]
 
-### Fixed
-
-- **A map or list in a number, date, select, people or plugin-typed custom field no longer crashes the content editor.**
-  The field opens or reads as empty instead, whether the value was posted to the editor or already stored (raw SQL, an old backup, a field changed from JSON).
-  ([#3720](https://github.com/The-Verscienta/kiln_cms/pull/3720) · [long form](docs/changelog/unreleased.md#editor-typed-field-shape))
-
 ## [1.15.0] - 2026-12-09
 
 Long form: [docs/changelog/v1.15.0.md](docs/changelog/v1.15.0.md) —
@@ -240,6 +234,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 ### Fixed
 
+- **A map or list in a number, date, select, people or plugin-typed custom field no longer crashes the content editor.**
+  The field opens or reads as empty instead, whether the value was posted to the editor or already stored (raw SQL, an old backup, a field changed from JSON).
+  ([#3720](https://github.com/The-Verscienta/kiln_cms/pull/3720) · [long form](docs/changelog/v1.15.0.md#editor-typed-field-shape))
 - **A newsletter campaign's Sent, Failed and Skipped add up to its total even when its fan-out was retried.**
   A retry re-stamped the total from a fresh subscriber read while keeping the first run's mail jobs, so someone who unsubscribed in between was skipped but left out of the total. The total is now counted from the campaign's mail jobs once the fan-out is done.
   ([#3715](https://github.com/The-Verscienta/kiln_cms/pull/3715))
