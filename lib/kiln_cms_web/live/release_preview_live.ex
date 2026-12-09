@@ -32,7 +32,9 @@ defmodule KilnCMSWeb.ReleasePreviewLive do
          # stakeholders hold no actor; id and tenant both come from the token
          # (never the URL), and `same_site/2` pins it to the serving org.
          {:ok, release} <- CMS.get_release(id, authorize?: false, tenant: org_id) do
-      entries = release |> ReleasePreview.overlay() |> Enum.map(&put_blocks/1)
+      overlay = ReleasePreview.overlay(release)
+      fragments = ReleasePreview.fragment_overlay(overlay)
+      entries = Enum.map(overlay, &put_blocks(&1, fragments))
 
       {:ok,
        socket
@@ -62,13 +64,19 @@ defmodule KilnCMSWeb.ReleasePreviewLive do
   defp same_site(_org_id, _org), do: :error
 
   # Each entry's view maps, built once here rather than in the template:
-  # inlining a fragment reads its target (#2767). Fragments resolve against
-  # what is published NOW, at the host's own audience, so a fragment target
-  # going live in this same release shows its current body, or none.
-  defp put_blocks(%{record: nil} = entry), do: Map.put(entry, :blocks, [])
+  # inlining a fragment reads its target (#2767). A target this same release
+  # publishes inlines as the release ships it, and one it takes down inlines as
+  # nothing (#3289); any other resolves against what is published now. Either
+  # way at the host's own audience.
+  defp put_blocks(%{record: nil} = entry, _fragments), do: Map.put(entry, :blocks, [])
 
-  defp put_blocks(%{record: record} = entry),
-    do: Map.put(entry, :blocks, BlockViews.document_view_blocks(record.blocks, record))
+  defp put_blocks(%{record: record} = entry, fragments),
+    do:
+      Map.put(
+        entry,
+        :blocks,
+        BlockViews.document_view_blocks(record.blocks, record, overlay: fragments)
+      )
 
   defp anchor(entry), do: "release-item-#{entry.item.id}"
 

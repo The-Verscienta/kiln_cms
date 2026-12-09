@@ -108,9 +108,6 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **A page opened at its path alias shows no reference byline and leaves inherited (`:fallback`) fields blank, though the same page at its slug shows both; link to the slug where that matters.**
   ([#3193](https://github.com/The-Verscienta/kiln_cms/issues/3193) · [long form](docs/changelog/v1.13.0.md#alias-page-bylines-fallback))
 
-- **A release preview shows a fragment's currently published body, not the version the same release will publish; open the target's own entry in the preview to review it.**
-  ([#3289](https://github.com/The-Verscienta/kiln_cms/issues/3289) · [long form](docs/changelog/v1.13.0.md#release-preview-fragments))
-
 - **With many Hex plugins and a hex.pm that stays slow, the same plugins at the end of the list read Unknown on every plugin check; check those on hex.pm by hand.**
   ([#3165](https://github.com/The-Verscienta/kiln_cms/issues/3165) · [long form](docs/changelog/v1.13.0.md#plugin-health-tail-packages-unknown))
 
@@ -222,6 +219,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 ### Fixed
 
+- **A release preview now inlines a fragment as the release leaves its target: the target's release version when the same release publishes it, nothing when it takes it down.**
+  It showed the target as published now, so a first publish previewed as nothing and a changed one as its old body. Targets outside the release still resolve as published now.
+  ([#3289](https://github.com/The-Verscienta/kiln_cms/issues/3289) · [long form](docs/changelog/unreleased.md#release-preview-fragment-overlay))
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
   ([#3706](https://github.com/The-Verscienta/kiln_cms/pull/3706) · [long form](docs/changelog/unreleased.md#bulk-add-release-full))

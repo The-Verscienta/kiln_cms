@@ -33,6 +33,9 @@ defmodule KilnCMSWeb.BlockViews do
       the editor's Preview tab follow, so no preview shows text the published
       page will not have. Public delivery passes the reader's instead.
     * `:org_id` — the org fragments resolve in. Defaults to `record.org_id`.
+    * `:overlay` — targets to resolve to a given record rather than their
+      published row (`KilnCMS.CMS.Fragments.expand/3`). The release preview
+      passes the release's own documents.
 
   The host's type and audiences are only worked out when the tree holds a
   fragment: for a dynamic-type document the type is a database read, and the
@@ -55,7 +58,8 @@ defmodule KilnCMSWeb.BlockViews do
         # Seeded with the host itself, so a page embedding *itself* does not
         # inline its own body once before the cycle guard catches it a level
         # down.
-        ancestry: [{Engine.public_type(record), record.id}]
+        ancestry: [{Engine.public_type(record), record.id}],
+        overlay: Keyword.get(opts, :overlay)
       )
     else
       typed

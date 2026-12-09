@@ -52,9 +52,9 @@ groups: **Planned** (open, scheduled, publishing, failed), **Published**, and
    showing every document as the release would publish it, plus everything the
    release takes down. No editor account needed to open it — useful for
    sign-off with people outside the CMS. A shared block embedded with a
-   fragment shows as it is published **now**: if the release also changes the
-   shared document, its new body shows under that document's own entry in
-   the preview, not inside the pages that embed it
+   fragment shows as the release leaves it: if the release also publishes or
+   changes the shared document, the pages that embed it show its new body, and
+   if the release takes it down they show nothing in its place
    ([#3289](https://github.com/The-Verscienta/kiln_cms/issues/3289)).
 5. **Ship it.** Either set a **Go live at** datetime (a minute-resolution cron
    fires it, same cadence as per-item scheduling) or hit **Publish now**.
