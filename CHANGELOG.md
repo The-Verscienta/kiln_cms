@@ -57,6 +57,12 @@ else.
 
 ## [Unreleased]
 
+### Breaking
+
+- **Trashing content takes no content attributes: `deletePage(id:)` / `deleteEntry(id:)` need no `input`, and a delete that still sends `title`, `slug` or another attribute is refused and trashes nothing.**
+  Before, the GraphQL input required `title` and `slug` (and `typeDefinitionId`), and the values sent were written onto the trashed row past every check an update runs. Drop the `input` (keep `expectedLockVersion` if you send it).
+  ([#3717](https://github.com/The-Verscienta/kiln_cms/pull/3717) · [long form](docs/changelog/unreleased.md#delete-takes-no-attributes))
+
 ### Changed
 
 - **CI: a Markdown warning in `.github/SECURITY.md` now fails the security-page publisher, dry run included, naming the file, line and warning.**
@@ -243,7 +249,6 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **The provenance endpoints' `503` now carries the fixed detail "Signing key unavailable."; the cause is in the server log.**
   Same status and `code` (`provenance_unavailable`); the log line is written once per cause on each node. No migration.
   ([#3711](https://github.com/The-Verscienta/kiln_cms/pull/3711) · [long form](docs/changelog/v1.15.0.md#provenance-unavailable-fixed-detail))
-
 
 ### Fixed
 
