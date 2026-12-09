@@ -60,6 +60,8 @@ defmodule KilnCMS.Governance.Changes.SignVersion do
   disagreeing means every signature fails for no reason a reader could find.
   """
   @spec resource_type(module()) :: String.t()
+  # Drops the last segment of a module that already exists, so the result is an existing atom.
+  # sobelow_skip ["DOS.ModuleConcat"]
   def resource_type(version_resource) do
     version_resource
     |> Module.split()

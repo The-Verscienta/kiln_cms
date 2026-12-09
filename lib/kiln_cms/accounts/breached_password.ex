@@ -151,6 +151,9 @@ defmodule KilnCMS.Accounts.BreachedPassword do
   test that pins what goes on the wire; the suffix is never to be logged.
   """
   @spec split_hash(String.t()) :: {String.t(), String.t()}
+  # SHA-1 is what the Pwned Passwords k-anonymity API is keyed on; it is not used to store or
+  # protect the password.
+  # sobelow_skip ["Crypto.WeakHash"]
   def split_hash(password) do
     hash = :sha |> :crypto.hash(password) |> Base.encode16(case: :upper)
     {binary_part(hash, 0, 5), binary_part(hash, 5, 35)}

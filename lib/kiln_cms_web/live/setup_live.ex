@@ -27,6 +27,7 @@ defmodule KilnCMSWeb.SetupLive do
   alias KilnCMS.CMS.EditorialSettings
   alias KilnCMS.CMS.StarterContent
   alias KilnCMS.CMS.Validations.BrandTokens
+  alias KilnCMS.StorableText
 
   @impl true
   def mount(_params, _session, socket) do
@@ -51,6 +52,7 @@ defmodule KilnCMSWeb.SetupLive do
          "editors_publish" => "true"
        })
        |> assign(:admin_error, nil)
+       |> assign(:site_error, nil)
        |> assign(:preview, nil)}
     end
   end
@@ -70,19 +72,35 @@ defmodule KilnCMSWeb.SetupLive do
   end
 
   def handle_event("validate_site", %{"site" => params}, socket) when is_map(params) do
-    {:noreply, socket |> assign(:site, params) |> assign_preview(params)}
+    {:noreply,
+     socket |> assign(:site, params) |> assign(:site_error, nil) |> assign_preview(params)}
   end
 
   def handle_event("continue_site", %{"site" => params}, socket) when is_map(params) do
     params = Map.merge(socket.assigns.site, params)
-    {:noreply, socket |> assign(:site, params) |> assign_preview(params) |> assign(:step, 3)}
+    socket = socket |> assign(:site, params) |> assign_preview(params)
+
+    case site_problem(params) do
+      nil -> {:noreply, socket |> assign(:site_error, nil) |> assign(:step, 3)}
+      problem -> {:noreply, assign(socket, :site_error, problem)}
+    end
   end
 
   def handle_event("back", %{"to" => to}, socket) when to in ["1", "2"] do
     {:noreply, assign(socket, :step, String.to_integer(to))}
   end
 
+  # The site name is checked again here: a change event can replace it after
+  # step two's Continue, and the admin would be created before branding and
+  # the starter page refused it.
   def handle_event("finish", _params, socket) do
+    case site_problem(socket.assigns.site) do
+      nil -> finish(socket)
+      problem -> {:noreply, socket |> assign(:step, 2) |> assign(:site_error, problem)}
+    end
+  end
+
+  defp finish(socket) do
     admin = socket.assigns.admin
 
     case Bootstrap.create_first_admin(%{
@@ -148,6 +166,14 @@ defmodule KilnCMSWeb.SetupLive do
       true ->
         nil
     end
+  end
+
+  # The site name goes into the branding row and the starter Home page, and
+  # Postgres can't store U+0000 or invalid UTF-8 in either.
+  defp site_problem(params) do
+    if StorableText.storable?(params["site_name"]),
+      do: nil,
+      else: dgettext("errors", "is invalid")
   end
 
   # Branding is optional and its absence must not fail the bootstrap: the admin
@@ -350,10 +376,12 @@ defmodule KilnCMSWeb.SetupLive do
         <form id="setup-site-form" phx-change="validate_site" phx-submit="continue_site">
           <div class="space-y-4">
             <.input
+              id="setup-site-name"
               name="site[site_name]"
               type="text"
               value={@site["site_name"]}
               label={gettext("Site name")}
+              errors={List.wrap(@site_error)}
             />
             <.input
               name="site[brand_color]"
