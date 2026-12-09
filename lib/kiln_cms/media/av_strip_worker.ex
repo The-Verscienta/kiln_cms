@@ -123,6 +123,14 @@ defmodule KilnCMS.Media.AVStripWorker do
 
   def timeout(_job), do: @min_timeout_ms
 
+  @doc """
+  The most `timeout/1` ever gives a strip, in milliseconds. A strip still
+  executing after this has been killed or orphaned, so
+  `KilnCMS.Media.QuarantineReaper` stops holding its row off past it.
+  """
+  @spec max_timeout_ms() :: pos_integer()
+  def max_timeout_ms, do: @max_timeout_ms
+
   defp job_bytes(%{"byte_size" => bytes}) when is_integer(bytes), do: bytes
   defp job_bytes(%{"max_bytes" => bytes}) when is_integer(bytes), do: bytes
   defp job_bytes(_args), do: nil

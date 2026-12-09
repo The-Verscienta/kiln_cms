@@ -18,9 +18,10 @@ defmodule KilnCMS.Media.QuarantineReaper do
   item has no variants or derivatives to delete: derivation is enqueued only
   on release.
 
-  An item whose strip job is **executing** right now, and started within the
-  last 30 minutes, is skipped until a later sweep (#3068). A strip that is
-  only queued, scheduled or waiting to retry does not hold off the reaper. If
+  An item whose strip job is **executing** right now, and started within
+  `running_window_ms/0` (the strip's longest timeout, 2 hours, plus 15
+  minutes), is skipped until a later sweep (#3068). A strip that is only
+  queued, scheduled or waiting to retry does not hold off the reaper. If
   a purge does land while a strip runs, the strip withdraws the public copy
   it promoted (see `KilnCMS.Media.AVStripWorker`).
 
@@ -46,13 +47,24 @@ defmodule KilnCMS.Media.QuarantineReaper do
 
   @max_age_hours 24
 
-  # How recently a running strip must have started to hold off the reaper.
-  @running_window_minutes 30
+  # How far past the strip's longest timeout a running strip still holds off
+  # the reaper: the same margin `AVStripWorker` keeps inside Lifeline's
+  # rescue window.
+  @running_margin_ms :timer.minutes(15)
 
   @doc "How old (in hours) a quarantined item must be before the reaper takes it."
   @spec max_age_hours() :: pos_integer()
   def max_age_hours,
     do: Application.get_env(:kiln_cms, :media_quarantine_max_age_hours, @max_age_hours)
+
+  @doc """
+  How recently (in milliseconds) an executing strip must have started to hold
+  off the reaper: `KilnCMS.Media.AVStripWorker.max_timeout_ms/0` plus 15
+  minutes. A strip that size allows (#3337) may run past any shorter window
+  on an item already older than `max_age_hours/0`.
+  """
+  @spec running_window_ms() :: pos_integer()
+  def running_window_ms, do: AVStripWorker.max_timeout_ms() + @running_margin_ms
 
   @impl Oban.Worker
   def perform(_job) do
@@ -91,15 +103,18 @@ defmodule KilnCMS.Media.QuarantineReaper do
   # it would throw away an upload whose strip was about to succeed. Only
   # `executing`: a job queued but never run is the stuck case this reaper
   # exists for, and a paused `:media` queue must not hold rows for ever. And
-  # only one attempted within `@running_window_minutes`, well past the
-  # strip's own 10-minute timeout, so a job left `executing` by a dead node
-  # stops protecting its row even with `Oban.Plugins.Lifeline` off.
+  # only one attempted within `running_window_ms/0`, past the longest
+  # timeout the strip can be given, so a job left `executing` by a dead node
+  # stops protecting its row even with `Oban.Plugins.Lifeline` off. The
+  # window stays inside Lifeline's rescue window
+  # (`KilnCMS.Application.oban_rescue_after/0`): a strip still executing
+  # past it is one the rescuer would take for an orphan too.
   #
   # Oban's jobs table is not an Ash resource, so this is a plain query, as in
   # `KilnCMS.Firing.FireWorker`. It reads every org's jobs, and answers only
   # whether this item's strip is running.
   defp strip_running?(item) do
-    since = DateTime.add(DateTime.utc_now(), -@running_window_minutes * 60, :second)
+    since = DateTime.add(DateTime.utc_now(), -running_window_ms(), :millisecond)
 
     KilnCMS.Repo.exists?(
       from(j in Oban.Job,
