@@ -37,7 +37,8 @@ You read Kiln's content from your own site or app, or extend Kiln itself.
 1. [Headless consumer guide](headless-consumer-guide.md): which API to use
    for your front end, how to follow the change feed live, and where to go
    next.
-2. [JSON:API](json-api.md): reading and writing content over HTTP.
+2. [JSON:API](json-api.md): reading and writing content over HTTP, and
+   managing redirects.
 3. [GraphQL](headless-graphql-api.md): the same content as a GraphQL schema.
 4. [Webhooks](webhooks.md): hearing about a change as soon as it is
    published, including retractions.
@@ -65,7 +66,8 @@ You install, run and upgrade a Kiln site.
 4. [Backups and restore](backups.md): what to back up, how to schedule it in
    the app or with cron, where to send it (a directory, an rclone remote,
    S3-compatible storage or an SFTP server), the database backup taken before
-   a boot migrates, and how to bring a site back.
+   a boot migrates, and how to bring a site back, with every staff account
+   but one admin held until you approve it.
    [Backups from the command line](backup-cli.md) covers `bin/backup`, for
    scripts and for checking a backup before a restore.
 5. [Observability](observability.md): telemetry and performance profiling

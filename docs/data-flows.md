@@ -83,7 +83,7 @@ your deployment.
 | Recorded payment webhooks | `billing_webhook_events` | Yes (transient) | The provider's full event payload, which can carry a customer email and amounts. Deleted by the staging scrub; nothing else deletes these rows yet, so they are kept until removed by hand. |
 | Idempotency keys | `idempotent_requests` | Pseudonymous (transient) | One row per `Idempotency-Key` a caller used on a write ([api.md](api.md)), holding the key, the acting user's id, a hash of the request and **the response that was sent** — so it carries whatever that response did. Pruned hourly, 24-hour lifetime. Purged by the staging scrub. |
 | Rate-limit and sign-in counters | `throttle_counters` | Pseudonymous (transient) | One row per budget, key and fixed window (#1619): the bucket (`signin`, `2fa`, a mail budget, `ip:auth`, a scanner-guard or alert counter, …), an HMAC-SHA256 of the key under a key derived from `SECRET_KEY_BASE` (#3501, `KilnCMS.Keys.ClientDigest`), the window, a count and when the row lapses. A key is a client address or network, a site and an address, or a SHA-256 of either a lowercased email address someone typed at a credential form (whether or not an account holds it) or an account's id (the second-factor budgets and alerts). Never an address, email or user id in the clear, and no column references an account. The secret is not in the database, so a dump or backup alone names nobody; anyone who also holds the secret can test a guessed address, email or account id against a row. A row lapses when its window closes (one minute to six hours), or for a failed-sign-in tally an hour after that, and a prune every five minutes deletes it. No action reads it, admin included, and no API exposes it. Not touched by erasure: it is not linked to an account and is gone within hours. Rotating `SECRET_KEY_BASE` orphans every row, which then lapses. Purged by the staging scrub. See [the threat model](threat-model.md), residual 10. |
-| Crawler first sightings | `crawler_sightings` | Pseudonymous (transient) | With the smart 404 guard on (`KILN_SCANNER_BLOCKING`), one row per client that claimed to be DuckDuckBot from outside DuckDuckGo's published list (#2852): an HMAC-SHA256 of the client's IP address (an IPv4 address, or an IPv6 `/64`) under a key derived from `SECRET_KEY_BASE` (#3501, `KilnCMS.Keys.ClientDigest`), the engine, when the guard first saw it miss and when the row lapses. Never the address in the clear, a user agent, a path or a site. The secret is not in the database, so a dump or backup alone names nobody; anyone who also holds the secret can test a guessed address against a row, so treat a row as the address it stands for while it lives. Lapses 48 hours after the client's last miss; an hourly prune deletes it. No action reads it and no API exposes it. Not touched by erasure: it is not linked to an account. Purged by the staging scrub. |
+| Crawler first sightings | `crawler_sightings` | Pseudonymous (transient) | With the smart 404 guard on (`KILN_SCANNER_BLOCKING`), one row per client that claimed to be DuckDuckBot from outside DuckDuckGo's published list (#2852): an HMAC-SHA256 of the client's IP address (an IPv4 address, or an IPv6 `/64`) under a key derived from `SECRET_KEY_BASE` (#3501, `KilnCMS.Keys.ClientDigest`), the same HMAC of the client's network (an IPv4 `/16` or an IPv6 `/48`, `network_hash`, #3504), which caps how many live rows one network can create per engine (a row written before #3504 has none), the engine, when the guard first saw it miss and when the row lapses. Never the address or network in the clear, a user agent, a path or a site. The secret is not in the database, so a dump or backup alone names nobody; anyone who also holds the secret can test a guessed address against a row, so treat a row as the address it stands for while it lives. Lapses 48 hours after the client's last miss; an hourly prune deletes it. No action reads it and no API exposes it. Not touched by erasure: it is not linked to an account. Purged by the staging scrub. |
 | Aggregate view counts | `content_views` | No | One upserting counter per content item — no visitor data. |
 | Daily view buckets | `content_view_days` | No | One counter per content item per UTC day, for 7d/30d trends — no visitor data. Purged on retention (below). |
 | Daily referrer buckets | `referrer_days` | No | One counter per content item per coarse source category (`direct`/`internal`/`search`/`social`/`other`) per UTC day — never a raw referrer URL or host. Off by default (`KILN_ANALYTICS_REFERRERS`, #619); turning it back off stops new writes but does not clear rows already recorded — those still age out on the retention purge (below). The export prints one breakdown per content item per day: a count below `KILN_ANALYTICS_LOW_COUNT_THRESHOLD` (default 5) as `"< n"`, a second category beside it as hidden, and the whole breakdown hidden when a reader who knows the rule could still work out the counts, so on the lowest-traffic items and days every category reads hidden. Every wider figure, on the dashboard or anywhere else, is derived from those per-day figures: their sum when every day shows the category as a number, and hidden otherwise ([#2989](https://github.com/The-Verscienta/kiln_cms/issues/2989)). A figure built only from what the per-day rows already show can't be subtracted from them, or from another such figure, to recover a suppressed count. Only completed UTC days are published, so today's arrivals appear tomorrow and nobody can read a day twice as it fills. How the suppression rule was found and what it is judged against is [ADR 0075](decisions/0075-a-referrer-suppression-rule-is-found-by-enumeration-and-judged-per-breakdown-against-a-reader-who-knows-it.md); why wider figures are derived is [ADR 0080](decisions/0080-a-referrer-figure-wider-than-one-item-day-is-derived-from-the-per-day-displays-and-only-completed-days-are-published.md). See [environment-variables.md](environment-variables.md#referrer-attribution-619). |
@@ -390,12 +390,17 @@ out — which is also why the two will not sum to the same number.
 
 ### Job args retention
 
-Background work is queued as Oban jobs, and a job's args are kept in three
+Background work is queued as Oban jobs, and a job's args are kept in two
 places: the `oban_jobs` row, which Oban's Pruner deletes 7 days after the job
-finishes (`config/config.exs`); the `job:start`, `job:stop` and
-`job:exception` lines Oban's logger prints at `info` for every run; and the
-`extra` of a Sentry event the job raises. Most jobs carry only ids. These do
-not. The rule behind the list, and the alternatives it rejected, is
+finishes (`config/config.exs`); and the `extra` of a Sentry event the job
+raises. They are not in the log: Kiln writes each job's `job:start`,
+`job:stop` and `job:exception` lines through `KilnCMS.Jobs.Logger`, which
+logs the worker, queue and attempt but never `args`, `meta` or `tags`, and
+replaces email addresses in an exception's message with `<redacted>`
+(#3668, [Job log lines](observability.md#job-log-lines)). Releases before
+#3668 used Oban's own logger, which printed every job's args at `info` on
+each run, so log lines they wrote can hold any of the keys below. Most jobs
+carry only ids. These do not. The rule behind the list, and the alternatives it rejected, is
 [ADR 0077](decisions/0077-a-job-carries-ids-or-sealed-data-and-its-private-arg-keys-are-dropped-when-it-finishes.md).
 
 - **Mail** (#1843). A mail job carries the message's addresses in the clear,
@@ -403,7 +408,8 @@ not. The rule behind the list, and the alternatives it rejected, is
   with a key derived from `SECRET_KEY_BASE`), because a magic link, a
   password reset, a sign-in unlock link (#2250) or a site invitation (#2135)
   is a credential. The sealed message is dropped from the row when the job
-  finishes, and from a Sentry event's `extra.args`. The recipient's address
+  finishes, and from a Sentry event's `extra.args`, together with the
+  recipient (`to`) and the subject (#3668). The recipient's address
   stays in the row until the Pruner deletes it, or until the person is
   erased, which strips it from finished mail jobs (#3019). Account mail also
   carries the id of the account it is for (`user_id`), and is sent only
@@ -418,31 +424,27 @@ not. The rule behind the list, and the alternatives it rejected, is
   the acting account (`actor_id`), the comment or task, and for a digest the
   task ids, content ids and due dates it lists. The worker reads the address, the
   names, the title and the comment excerpt or task note when it runs, so
-  none of them is in the row, Oban's log lines or a Sentry event. A job
+  none of them is in the row or a Sentry event. A job
   queued by the release before this one carries the address, title, actor
   name and excerpt or note itself. It is delivered only to an account that
-  existed when it was queued and still holds that address, Oban's logger
-  prints those keys once more when it runs, and they are dropped from the
-  row when it finishes.
+  existed when it was queued and still holds that address, and those keys
+  are dropped from the row when it finishes.
 - **Form notifications and autoresponders** (#2992). Jobs queued by this
   release carry the form's, site's and submission's ids only, and the worker
   reads the submission when it runs. A job queued by an earlier release
   carries the submitted `data`, and the autoresponder's `to` address. It is
-  still delivered, Oban's logger prints them once more when it runs, and
-  both are dropped from the row when the job finishes.
+  still delivered, and both are dropped from the row when the job finishes.
 - **Automation** (#2992). `DispatchWorker` and `RuleWorker` jobs carry the
   event's payload: the serialized document as it was when the event fired,
   drafts included (an `in_review` or `returned_to_draft` event carries the
   draft). A reaction needs that snapshot, so it cannot be read back by id.
   Since 1.12 it travels **sealed** (`"sealed"`, encrypted with a key derived
-  from `SECRET_KEY_BASE`), so a pending job's row and Oban's `job:start`,
-  `job:stop` and `job:exception` log lines hold ciphertext. The rule job
+  from `SECRET_KEY_BASE`), so a pending job's row holds ciphertext. The rule job
   keeps the event, the rule id and the document id in the clear: they are
   what its uniqueness check compares. The sealed payload is dropped from the
   row when the job finishes. A job queued by an earlier release carries the
-  payload in the clear (`"payload"`); it still runs, Oban's logger prints the
-  payload once more when it does, and it is dropped from the row when the
-  job finishes. See [#2992](https://github.com/The-Verscienta/kiln_cms/issues/2992).
+  payload in the clear (`"payload"`); it still runs, and the payload is
+  dropped from the row when the job finishes. See [#2992](https://github.com/The-Verscienta/kiln_cms/issues/2992).
 
 For a Sentry event raised by any of these form, automation, workflow mail or
 task mail jobs, the keys above are dropped from `extra.args`, and so are the

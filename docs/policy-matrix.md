@@ -1207,7 +1207,7 @@ tenancy a call without a tenant fails rather than counting.
 
 | Resource | read | writes |
 |---|---|---|
-| `Redirect` (`read`) | ✅ everyone incl. anonymous | `create`: admin only · `destroy`: admin, **or** whoever may write the target record · both also the slug-change hook's system actor (see "The system actor") |
+| `Redirect` (`read`) | ✅ everyone incl. anonymous | `create`: admin only; over an API key, only a `:read_write` key · `destroy`: admin, **or** whoever may write the target record; never with an API key · both also the slug-change hook's system actor (see "The system actor") |
 | `SiteBranding` (`read`) | ✅ everyone incl. anonymous | admin only (`save`, `update`, `destroy`) |
 | `SiteSecurityTxt` (`read`) | ✅ everyone incl. anonymous | admin only (`save`, `update`, `destroy`) |
 
@@ -1224,6 +1224,25 @@ decides it by re-asking the target's own `:update` policy as the actor — so a
 type-scoped editor cannot prune a redirect at a type they may not author, and a
 row whose target is gone or unregistered matches nobody (pruning dead rows stays
 an admin job on `/editor/redirects`).
+
+The same actions are on JSON:API (`GET`, `POST` and `DELETE /api/json/redirects`,
+`GET /api/json/redirects/:id`) and GraphQL (`redirects`, `redirect`,
+`createRedirect`, `destroyRedirect`) (#3671), under two more policies that sit
+above the role ones (Ash ANDs them):
+
+- **No key writes without write access.** `create` refuses an API key whose
+  scope is `:read` (`Accounts.Checks.ApiKeyWithoutWriteAccess`); a
+  `:read_write` key on an admin's account may create.
+- **No key deletes.** `destroy` refuses every API key
+  (`AshAuthentication.Checks.UsingApiKey`), whatever its scope, as on
+  taxonomy: hard deletes stay forbidden to keys. A signed-in admin's bearer
+  token is not a key and may delete over the API. An editor's may not: both
+  APIs delete in bulk, authorized before any row is loaded, so
+  `Checks.WritesRedirectTarget` (which needs the row) never matches there.
+  That grant stays the content editor's.
+
+Every writer, the API included, goes through `Changes.CheckRedirect`, which
+normalizes the path and checks the target.
 
 ## Code injection — `SiteCodeInjection` (#490)
 

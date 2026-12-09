@@ -431,6 +431,12 @@ What to know:
   pin that makes a response cacheable for a year) is computed from `url` and
   the focal point, so pass the whole `media_item`. Without `url` the URL still
   works, with a five-minute lifetime.
+- **A srcset takes `widths`, never `width`.** It sets each candidate's width
+  itself, so `kiln.imageSrcset(media, { width: 800 })` throws
+  `KilnArgumentError` and `KilnClient.image_srcset(media, width: 800)` raises
+  `ArgumentError`, even when the value is `null`/`nil`. Earlier client
+  versions dropped the option without a word. Pass the widths you want as
+  `widths`.
 - **Unsigned URLs snap.** From a browser the builders round `width`/`height`
   up to the server's size ladder, because the server only renders allowlisted
   sizes for unsigned URLs. Use `aspectRatio` rather than `height` for a fixed
@@ -750,6 +756,21 @@ await save(cursor);
 What sync reports is the **anonymous** view whatever key you configure, so it
 is safe to point a delivery key at it — and a delete never says why a document
 left, or names one you were never sent.
+
+**A document that is still compiling arrives one request later.** A page can
+answer `200` with a `pending` list beside `items`: public documents with no
+fired artifact yet, such as one published a moment ago. You don't have to do
+anything with it. The cursor you store carries them, and a later request with
+that cursor sends each one as an ordinary upsert once it has fired, or as a
+delete if it stopped being public meanwhile. Poll again after a few seconds if
+you want them sooner. Only a page with more compiling documents than a cursor
+can carry (25) answers `503 artifact_compiling`: retry the same cursor after
+`Retry-After`, and don't restart from `initial=true` because of it.
+`kiln.sync()` retries a `503` three times, 2 seconds apart, by default
+(options `retries` and `retryDelayMs`). It returns `items` and `cursor` only.
+To look at `pending` yourself, read pages with `kiln.syncPage()`: the field is
+in each page's body, though its `SyncPage` type doesn't declare it yet. The
+full rules are in [api.md → Sync](api.md#sync-delta-api).
 
 For an app on a phone, see [native-apps.md](native-apps.md#mirroring-with-sync)
 for where to keep the cursor and when (not) to start over.

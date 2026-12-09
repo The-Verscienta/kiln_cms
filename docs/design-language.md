@@ -363,7 +363,9 @@ written as a function component or a raw `class="…"` in a template.
   btn-danger` with its icon and a word ("Delete"), not an icon on its own. An
   unlabelled trash icon among "Ping", "Disable" and "Edit" is easy to miss: the
   webhooks row had one, and an admin looking for Delete didn't find it
-  ([#2136](https://github.com/The-Verscienta/kiln_cms/issues/2136)). An
+  ([#2136](https://github.com/The-Verscienta/kiln_cms/issues/2136)). The
+  webhook, automation-rule and search-synonym rows follow the rule
+  ([#2329](https://github.com/The-Verscienta/kiln_cms/issues/2329)). An
   icon-only `btn-ghost` + `hover:text-error` delete is still fine where it is
   the row's only action, or where every action in the row is an icon. Either
   way it carries an `aria-label` and a confirm.

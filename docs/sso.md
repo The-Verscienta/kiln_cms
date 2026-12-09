@@ -82,6 +82,17 @@ The sign-in page then offers "Sign in with Sso" alongside password/magic-link.
   `not_required`.
 - SSO users are auto-confirmed (the IdP verified the email) — no second
   confirmation loop.
+- **Held accounts stay out.** After a database restore with
+  `scripts/restore.sh`, every staff account but the admin named in
+  `RESTORE_KEEP_ADMIN` is held until a platform admin approves it, and SSO
+  does not sign a held account in, even though the provider vouches for it
+  (`KilnCMS.Accounts.Changes.RegisterWithSso` refuses the matched account).
+  The sign-in page shows the generic "Single sign-on failed — the identity
+  couldn't be verified or linked. Try again, or contact an administrator."
+  Approve the account first
+  ([Approve accounts held after a restore](account-administration.md#approve-accounts-held-after-a-restore)).
+  v1.14.1 and earlier don't know about the hold and would sign the account
+  in, so never serve a held database with one of them.
 
 ## Per-site providers
 
@@ -140,6 +151,11 @@ not trusted for everything it asserts:
   invitation. If the setting can't be read, a first sign-in is refused with
   the "unavailable" message below and creates nothing. Details:
   [Hold new single sign-on accounts too](account-administration.md#hold-new-single-sign-on-accounts-too).
+- **Never a held account.** An account held after a database restore is
+  refused until a platform admin approves it. Once the provider has vouched
+  for the address, the page says "This account can't sign in until an
+  administrator approves it.": only the account's owner gets that far, so it
+  tells a stranger nothing.
 - **A second factor still applies**, as for the operator's provider above,
   including the site's
   [two-step sign-in requirement](two-factor-auth.md#requiring-two-step-sign-in-on-a-site).

@@ -216,6 +216,13 @@ event for the story, whose `affected` list names all of them.
 `References.affected/1` does not cap that list, so one event carries every
 update.
 
+These runs predate the bounded re-fire wave (#3632, 1.15.0), and it does not
+change this row: a title edit changes every update's artifact, so every update
+still re-fires. What changed is past the first hop. An update whose artifact
+comes out unchanged no longer passes the wave on, no job runs more than four
+hops from the story, and the re-fires run below editors' saves on the
+`firing` queue. Not re-measured.
+
 ### What it means for a live blog
 
 - **Publishing updates is cheap.** One fire and one feed event per update,

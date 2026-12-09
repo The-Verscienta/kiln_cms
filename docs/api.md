@@ -2991,7 +2991,9 @@ anything:
   `section` for a taxonomy section that had not answered. `{}` when nothing
   was cut. A leg that ran and found nothing is not listed, and neither is
   one that does not apply, such as the semantic legs on an install without
-  semantic search.
+  semantic search. Nor is `rerank` for a section with no hits: there is
+  nothing to rerank, so a section that found nothing is not reported for it
+  even when the budget ran out before its turn.
 
 A partial response is sent with `cache-control: no-store`, so a CDN does not
 keep the cut answer for its 60 seconds. A client can show it and retry later,

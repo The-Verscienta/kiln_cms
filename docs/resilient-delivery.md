@@ -68,6 +68,17 @@ any query raises exactly as an outage would:
   (resolution). A cache eviction (TTL, LRW cap, or an invalidating write) means
   the next request re-warms from the DB — so the guarantee covers a *hot* working
   set, which is exactly the traffic that matters during an incident.
+- On a multi-node deployment, a fire leaves its document warm only on the node
+  that ran it. Since 1.15.0 every other node drops its copy of the body
+  (an unpublish or purge drops it everywhere) and reads it from the database
+  on its next request, so no node serves the old body until the TTL
+  ([#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433)). A document
+  re-fired just before an outage is therefore cold on those nodes and answers
+  `503` there until the database is back. Since 1.15.0 a change to what is
+  published (unpublish, trash, expiry, or an audience change on a live page)
+  also drops the page's cached HTML on every node, so an unpublished or newly
+  gated page is served from the database, or not at all, on every node's next
+  request.
 - The request guards in front of delivery do not take it down with the
   database:
   - **Blocked addresses** ([ip-blocking.md](ip-blocking.md)) keep a site's

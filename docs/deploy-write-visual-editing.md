@@ -121,7 +121,10 @@ of them until you allow its origin.
       (`POST /api/content/:type/:id/preview-token` with an editor's `:read`
       key that stays on the front-end server) — not the key itself. A token is
       read-only, one document, 15 minutes; a key in the browser sees every
-      draft until it is revoked. See `docs/visual-editing-bridge.md` →
+      draft until it is revoked or expires. A live `/ws/bridge` connection
+      opened with a key closes within one re-check (30 seconds by default) once the key
+      expires or is revoked (#3521), and at once when it is revoked from
+      `/editor/api-keys`. See `docs/visual-editing-bridge.md` →
       *Preview tokens and long edit sessions*.
 - [ ] Verify end to end: from the front end's edit-mode build, hover a rendered
       value → it outlines → click → you land in the Kiln editor (or the

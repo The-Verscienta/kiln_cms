@@ -139,6 +139,18 @@ usually far larger than the content that survives a migration; pulling all of
 it turns a ten-minute import into an hours-long one for assets nobody asked
 for. Body images and featured images are fetched; orphans are not.
 
+**An image inside a sentence stays a link to the old site.** Only an image
+that stands alone in its paragraph becomes an image block, and only image
+blocks are fetched into the media library. An image that shares its paragraph
+with text or another image, or sits in a list, quote, table or heading, is
+kept where it was as a link to the picture, labeled with its alt text (or its
+URL when it has none). Inside a link it is the link's text only. Such an image
+is not fetched, so it stops working when the old site goes away: search the
+imported posts for links to the old host and replace them before you switch
+off the old site. (Before 1.15.0 these images were dropped without a word;
+content imported earlier is not repaired, so import it again to get them
+back.) The Ghost importer reads its HTML the same way.
+
 **An unreachable image does not cost you the post.** The block keeps the
 source URL (so it renders, hotlinked) and the failure is listed in the report,
 by URL, for you to re-upload. A slow image is skipped after 60 seconds, and the

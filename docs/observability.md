@@ -68,16 +68,23 @@ See [`advanced-analytics-plan.md`](./advanced-analytics-plan.md).
 
 `kiln_cms.ip_block.refused.count` counts requests and socket connects refused by
 a site's IP block list ([ip-blocking.md](ip-blocking.md), #2242). It is tagged by
-`surface`: `http`, `live`, `gql`, `collab` or `bridge`. The address is deliberately
+`surface`: `http`, `live`, `gql`, `collab` or `bridge`, and by the matched rule's
+`source`: `admin` for a rule an admin added, `scanner_guard` for one the
+[scanner guard](ip-blocking.md#block-scanners-automatically) added (#3499). A
+guard rule created before #2810 added the column reads as `admin`. The address is deliberately
 not a tag, a metadata field or a log line, so the counter says that blocking is
 happening and where, not who. It counts every refusal, by an admin's rule or a
 temporary one the scanner guard added; the security log's `ip_block_refused`
 events are sampled from them (one per client network per site per 15 minutes),
 and only the ones by an admin's rule raise the `blocked_ip` alert (#2810; see
 [Security alerts](security-alerts.md#blocked-addresses-raise-one-alert-per-window)). The underlying telemetry event is
-`[:kiln_cms, :ip_block, :refused]` (measurement `count`, metadata `surface`).
+`[:kiln_cms, :ip_block, :refused]` (measurement `count`, metadata `surface` and
+`source`).
 
 Useful Grafana panel: `sum(rate(kiln_cms_ip_block_refused_count[5m])) by (surface)`.
+To watch an automatically blocked address that keeps trying, which raises no
+alert, split by `source`:
+`sum(rate(kiln_cms_ip_block_refused_count[5m])) by (source)`.
 
 `kiln_cms.scanner_guard.blocked.count` counts addresses the scanner guard
 blocked by itself ([ip-blocking.md](ip-blocking.md#block-scanners-automatically),
@@ -92,22 +99,35 @@ change, or a rule that suddenly matches everyone (a proxy not declared in
 
 ## Cache fills discarded after a bust
 
-The IP block list and the host cache (`KilnCMS.Cache.Hosts`) store a lookup
-only if no bust of its key ran while it was reading (#2972,
-`KilnCMS.Cache.FillGuard`). Two counters report on that guard, both tagged
-`cache` (`kiln_cms_ip_blocklist_cache` or `kiln_cms_host_cache`) and `reason`:
+The IP block list, the host cache (`KilnCMS.Cache.Hosts`) and, since #3431,
+the content cache (`KilnCMS.Cache`: published content and the site settings
+read through it) store a lookup only if no bust of its key, a prefix of it or
+the whole cache ran while it was reading (#2972, `KilnCMS.Cache.FillGuard`).
+So a page or a site setting read while a save was committing is no longer
+cached with the old value. Two counters report on that guard, both tagged
+`cache` (`kiln_cms_ip_blocklist_cache`, `kiln_cms_host_cache` or
+`kiln_cms_content_cache`) and `reason`:
 
 | Metric | `reason` | Counts |
 |--------|----------|--------|
 | `kiln_cms.cache.fill_discarded.count` | `busted`, `too_old` | Lookups answered but not stored: a rule or a site's host changed while they ran (`busted`), or they ran longer than five minutes (`too_old`). Harmless; the next request reads again. |
-| `kiln_cms.cache.bust_unmarked.count` | `mark_failed`, `queue_unavailable` | Busts that deleted the entry but could not record that they ran, because the mark store or the cache's lock queue was down. A lookup already in flight on that node may still store the old value, which then lasts until its TTL (one minute for block rules and unknown hosts, five for a resolved host). |
+| `kiln_cms.cache.bust_unmarked.count` | `mark_failed`, `queue_unavailable` | Busts that deleted the entry but could not record that they ran, because the mark store or the cache's lock queue was down. A lookup already in flight on that node may still store the old value, which then lasts until its TTL: one minute for block rules and unknown hosts, five for a resolved host, an hour for published content, and the setting's own TTL for a site setting in the content cache (five minutes for most, such as branding, code injection and feeds; 60 seconds for a few). |
 
 The underlying events are `[:kiln_cms, :cache, :fill_discarded]` and
 `[:kiln_cms, :cache, :bust_unmarked]` (measurement `count`, metadata `cache`
 and `reason`). Each unmarked bust also logs a warning,
 `FillGuard: a bust of :kiln_cms_host_cache deleted but left no mark (mark_failed)`.
-A steady `busted` rate tracks how often rules and hosts change; any
-`bust_unmarked` is worth a look at the node's cache processes.
+A steady `busted` rate tracks how often rules, hosts, content and settings
+change; any `bust_unmarked` is worth a look at the node's cache processes.
+
+The guard works on the node it runs on. A bust reaches every node only where
+the cache sends it through `KilnCMS.Cache.ClusterBust` (code injection,
+branding, the feed policy, the `<head>` generation and a few others); a
+per-record content bust after a publish or an edit runs on the node that did
+the write, and other nodes serve their copy until its TTL. The content cache's
+lookups are still counted by `kiln_cms.cache.content.count`, tagged `result`
+`hit`, `miss`, `coalesced` or `error`; a discarded fill counts as a `miss` or
+`coalesced` there and as `busted` here.
 
 ## Admin allowlist refusals
 
@@ -1118,6 +1138,39 @@ Until then every start line is `GET /[FILTERED]` (with the request's own
 method). The next request at least 30 seconds after a failure tries again. While that lasts, no path is
 recorded in the [404 list](data-flows.md#404-capture-472) either.
 
+## Job log lines
+
+Kiln logs each background job's start, stop and exception through its own
+handler, `KilnCMS.Jobs.Logger`, attached at boot in place of Oban's default
+logger (#3668). Oban's logger wrote every job's `args`, so each outgoing mail
+job put its recipient's address and subject into the production log at
+`info`, and into any log drain behind it. Kiln's handler writes the same
+events in the same JSON shape (`"source":"oban"`, under the `[:oban]` logger
+domain) and keeps only:
+
+- `event` (`job:start`, `job:stop` or `job:exception`), and the job's
+  `worker`, `queue`, `id`, `attempt` and `max_attempts`;
+- on `job:start`, `system_time`; on `job:stop` and `job:exception`, `state`,
+  `duration` and `queue_time` (microseconds);
+- on `job:exception`, also `error_kind` and `error`: the exception's banner, with
+  email addresses replaced by `<redacted>`, cut to 1,000 characters. The
+  message of an exception that exists to quote a term (a `MatchError`, a
+  `CaseClauseError`, a `WithClauseError` and the like) and of a `throw` is
+  withheld, the arguments of a `FunctionClauseError` and the map of a
+  `KeyError` are dropped, since in a job those are its arguments.
+
+`args`, `meta`, `tags` and the job's stored `errors` are never written.
+Start and stop lines are logged at `info`, exception lines at `warning`, so a
+failure stands out. Oban's notifier, peer, plugin, queue and stager events
+carry no job arguments and are logged as Oban logs them.
+
+If you parse these lines: `args`, `meta` and `tags` are gone, `error_kind`
+is new, and exception lines moved from `info` to `warning`. Lines that an
+earlier release already wrote keep the addresses; rotate or purge old logs
+if that matters to you. The job row in `oban_jobs` still holds the
+recipient, because the mail delivery panels need its domain
+([Job args retention](data-flows.md#job-args-retention)).
+
 ## Error tracking (Sentry)
 
 Crashes and unhandled exceptions are reported to [Sentry](https://sentry.io) when
@@ -1152,7 +1205,10 @@ Wiring (all gated on the DSN):
   data, autoresponder address or automation payload of the workers
   `KilnCMS.Jobs.PrivateArgs` registers (#2992). For those workers it also
   drops every stack frame's variables, which can quote the same data. See
-  [Job args retention](data-flows.md#job-args-retention).
+  [Job args retention](data-flows.md#job-args-retention). Since #3668 it
+  also drops the recipient (`to`) and `subject` of every job's
+  `extra.args`, the same keys `KilnCMS.Mail` forgets of a skipped mail job,
+  so a failing mail job no longer sends its recipient's address to Sentry.
 - **Transport** — the default `Sentry.FinchClient`. Finch is already in the tree
   via Req, so no extra HTTP client (e.g. hackney) is pulled in.
 - **Source context** — `mix sentry.package_source_code` runs in the

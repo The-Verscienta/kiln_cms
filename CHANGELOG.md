@@ -57,6 +57,8 @@ else.
 
 ## [Unreleased]
 
+What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/whats-new/v1.15.md).
+
 ### Upgrade notes
 
 - **If you publish security notices to kilncms.dev, add a custom field named `affected`, type JSON, to the `security_notice` content type before the next publish run.**
@@ -83,6 +85,95 @@ else.
   Success is now exactly `…=ended-held-and-checked` or `…=ended-and-checked-accounts-kept`; new exit 5 means nothing was held. `RESTORE_KEEP_ADMIN` needs psql 15 or later. Update restore scripts and automation.
   ([#3600](https://github.com/The-Verscienta/kiln_cms/pull/3600) · [long form](docs/changelog/unreleased.md#restore-keep-admin-required))
 
+### Known issues
+
+- **In the Presentation console, an unsaved edit to a block is lost when you open another block and come back.** Affects anyone editing in the Presentation console; the next keystroke writes the saved text back over the edit. Save each block before opening the next one.
+  ([#3376](https://github.com/The-Verscienta/kiln_cms/issues/3376))
+
+- **Unsaved edits in a related-record card are lost when you trash the page or use Publish changes or the Publish confirm.** Affects reference fields with "Let editors edit the related record here"; only Save and workflow steps save the cards first. Save the cards (or press Save) before trashing or publishing.
+  ([#3256](https://github.com/The-Verscienta/kiln_cms/issues/3256))
+
+- **Video, audio and file blocks in a newsletter email link nowhere.** Affects every newsletter campaign with such blocks: the email carries relative `/media/...` links. Until it is fixed, link the file's full URL in a text block instead.
+  ([#3290](https://github.com/The-Verscienta/kiln_cms/issues/3290))
+
+- **Restoring a version saved before a custom field was renamed leaves that field empty.** Affects version restore and release rollback after a field rename; the old key is dropped with a log warning. Copy the value from the version compare before restoring and re-enter it afterwards.
+  ([#3371](https://github.com/The-Verscienta/kiln_cms/issues/3371))
+
+- **A site whose custom domain was saved with capital letters is unreachable on that domain.** Affects site admins on multi-site installs; requests fall back to the default site, or are refused under strict host matching, with no error at save. Enter the custom domain in lower case.
+  ([#3281](https://github.com/The-Verscienta/kiln_cms/issues/3281))
+
+- **After a site's slug or custom domain changes, published pages keep linking to the old host.** Affects bylines and other absolute URLs in fired artifacts until each document is published again. Run `mix kiln.refire_all` after the change.
+  ([#3282](https://github.com/The-Verscienta/kiln_cms/issues/3282))
+
+- **A page opened at its path alias shows no reference byline and leaves inherited (`:fallback`) fields blank, though the same page at its slug shows both; link to the slug where that matters.**
+  ([#3193](https://github.com/The-Verscienta/kiln_cms/issues/3193) · [long form](docs/changelog/v1.13.0.md#alias-page-bylines-fallback))
+
+- **A release preview shows a fragment's currently published body, not the version the same release will publish; open the target's own entry in the preview to review it.**
+  ([#3289](https://github.com/The-Verscienta/kiln_cms/issues/3289) · [long form](docs/changelog/v1.13.0.md#release-preview-fragments))
+
+- **With many Hex plugins and a hex.pm that stays slow, the same plugins at the end of the list read Unknown on every plugin check; check those on hex.pm by hand.**
+  ([#3165](https://github.com/The-Verscienta/kiln_cms/issues/3165) · [long form](docs/changelog/v1.13.0.md#plugin-health-tail-packages-unknown))
+
+- **After `mix kiln.import.content`, body images still load from the old site.** Affects envelope imports with a media manifest: those images are never copied, and media usage doesn't track them. Keep the old site's media online, or re-upload and re-insert those images.
+  ([#3326](https://github.com/The-Verscienta/kiln_cms/issues/3326))
+
+- **On a site with its own storage bucket, its logo and images don't show on form thank-you and error pages or on `/newsletter`.** Affects sites with a site storage profile: those pages' policy doesn't allow the bucket. No workaround short of serving those images from the instance's storage.
+  ([#3266](https://github.com/The-Verscienta/kiln_cms/issues/3266))
+
+- **After a form entry is stored, a database failure or a very slow read can still show the visitor an error page or a timeout.** Affects embedded forms and forms with a redirect; the entry is kept, so a visitor who sends the form again creates a duplicate. Check Entries for duplicates after a database incident.
+  ([#3550](https://github.com/The-Verscienta/kiln_cms/issues/3550))
+
+- **On a multi-node deployment, a document's API artifact, sync, feeds and newsletters can show its previous body for up to an hour after an edit.** Only nodes that served the document before the edit are affected; unpublished documents are never served. Run `mix kiln.refire_all` or restart the nodes if it matters sooner.
+  ([#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433))
+
+- **Saving an account's site audiences overwrites changes another admin, billing or an approval made since the page loaded.** Affects platform admins on the Accounts page. Reload the page right before changing audiences.
+  ([#3394](https://github.com/The-Verscienta/kiln_cms/issues/3394))
+
+- **In a collaborative-editing room, a viewer who isn't typing never times out for being idle, and every open tab saves the rich text on each remote edit.** Affects collaborative editing with several tabs open on one document; suspected from the code, not yet confirmed in a browser. Close tabs you aren't using.
+  ([#3462](https://github.com/The-Verscienta/kiln_cms/issues/3462))
+
+- **Trashing a page or entry over GraphQL (`deletePage`, `deleteEntry`) requires its title and slug, and accepts content attributes.** Affects GraphQL clients; send the record's current `title` and `slug` (and `typeDefinitionId` for entries), or trash it over JSON:API or the console.
+  ([#3579](https://github.com/The-Verscienta/kiln_cms/issues/3579))
+
+- **Rich text typed in a collaborative room after the page was trashed can be written into the draft when it is restored.** Affects pages edited by several people at once; reload the editor after a trash or restore before typing again.
+  ([#3581](https://github.com/The-Verscienta/kiln_cms/issues/3581))
+
+- **Some S3-compatible endpoint forms (Scaleway, OVHcloud, S3 Transfer Acceleration, China regions, R2 jurisdictions) are recognized from provider docs only.** Affects backup destinations on those providers; run **Test connection** after saving one, and enter the bucket separately if it fails.
+  ([#3619](https://github.com/The-Verscienta/kiln_cms/issues/3619))
+
+- **A reference id stored in upper or mixed case (a seed, raw SQL, an old backup) can miss in reference filters and some API answers.** Affects sites with ids written outside Kiln; lowercase the stored ids.
+  ([#3627](https://github.com/The-Verscienta/kiln_cms/issues/3627))
+
+- **Importing HTML drops the text beside an image when both sit inside the same link.** Affects WordPress, Ghost, envelope and portability imports; check imported pages with linked images and add the caption back.
+  ([#3644](https://github.com/The-Verscienta/kiln_cms/issues/3644))
+
+- **With semantic search on, a long document matched by any search term can be dropped when its matching passage sits deep in the text.** Affects `KILN_ML=1` builds only; search with all the terms, or use keyword search.
+  ([#3646](https://github.com/The-Verscienta/kiln_cms/issues/3646))
+
+- **A 400 GraphQL answer with no error object is `:graphql` in the Elixir client and `KilnValidationError` in the JS client.** Affects code that handles both clients alike; check the HTTP status as well as the error class.
+  ([#3649](https://github.com/The-Verscienta/kiln_cms/issues/3649))
+
+- **A target that changes again while a page that references it is being re-rendered can leave that page on the older version.** Affects pages with reference fields or fragments; save the target once more, or run `mix kiln.refire_all`.
+  ([#3675](https://github.com/The-Verscienta/kiln_cms/issues/3675))
+
+- **A document published, unpublished and published again may not reach federated followers.** Affects sites with federation on; Mastodon in particular refuses a re-`Create` of a deleted post. Publish it under a new slug if it must reach them.
+  ([#3677](https://github.com/The-Verscienta/kiln_cms/issues/3677))
+
+- **A newsletter campaign whose fan-out was retried can show Sent + Failed + Skipped above its total.** Affects campaigns retried after a fan-out error; the per-recipient counts are right, only the total is restamped.
+  ([#3685](https://github.com/The-Verscienta/kiln_cms/issues/3685))
+
+- **A map or list stored in a number, date, select or plugin-typed custom field (written over the API) may still crash the content editor.** Affects records written by API clients with the wrong shape; correct the value over the API.
+  ([#3687](https://github.com/The-Verscienta/kiln_cms/issues/3687))
+
+- **The posture endpoint reports `breached_passwords.facts.sign_in_check: true` when the site policy is Off and nothing is checked at sign-in.** Affects consumers of the posture JSON; read the check's status (*fail* under Off) instead.
+  ([#3692](https://github.com/The-Verscienta/kiln_cms/issues/3692))
+
+- **After `SECRET_KEY_BASE` is changed and the old value lost, the generated provenance key stops signing with nothing logged, and the console's Generate button can't fix it.** Affects instances without a mounted key; mount one with `KILN_PROVENANCE_KEY_FILE`.
+  ([#3699](https://github.com/The-Verscienta/kiln_cms/issues/3699))
+
+- **A membership that was only ever comped sends `membership.activated` with `activated_at: null`.** Affects webhook receivers; use the event's `occurred_at` as the start of access for comps.
+  ([#3704](https://github.com/The-Verscienta/kiln_cms/issues/3704))
+
 ### Added
 
 - **Redirects can be managed over the API: `POST` and `DELETE /api/json/redirects`, `GET /api/json/redirects/:id`, and GraphQL `redirects`, `redirect`, `createRedirect` and `destroyRedirect`.**
@@ -102,7 +193,7 @@ else.
   ([#3569](https://github.com/The-Verscienta/kiln_cms/pull/3569) · [long form](docs/changelog/unreleased.md#restore-reopen-wait))
 - **Docs: the secrets-rotation runbook now lists everything `SECRET_KEY_BASE` keys, including sync and change-feed cursors, sign-in unlock links, emailed enrollment codes, signed image-transform URLs and the generated provenance key, with what each does on rotation.**
   "If the old value leaked" now names a rotation for every encrypted column. Set `KILN_IMAGE_TRANSFORM_KEY` to keep signed image URLs working across a rotation. Docs only.
-  ([#3511](https://github.com/The-Verscienta/kiln_cms/issues/3511) · [long form](docs/changelog/unreleased.md#secret-key-base-blast-radius))
+  ([#3697](https://github.com/The-Verscienta/kiln_cms/pull/3697) · [long form](docs/changelog/unreleased.md#secret-key-base-blast-radius))
 - **The security log now records a `socket_session_ended` event ("Signed-out socket closed") when the periodic re-check closes a `/ws/gql` subscription socket because its bearer sign-in ended — revoked, deleted or expired.**
   Sampled and jti-less: target type `session`, no target id, `surface: "gql"`. The "session activity could not be read" warning is now capped to one line per node per database outage. No migration.
   ([#3572](https://github.com/The-Verscienta/kiln_cms/pull/3572) · [long form](docs/changelog/unreleased.md#socket-session-ended-event))
@@ -124,10 +215,10 @@ else.
   ([#3585](https://github.com/The-Verscienta/kiln_cms/pull/3585) · [long form](docs/changelog/unreleased.md#newsletter-subscriber-search))
 - **Federation: under Recent deliveries, `/editor/federation` now says a row is per inbox, so a server that shares an inbox shows one delivery for all its followers there.**
   Text only, in English, Spanish and French; no migration, config or API change.
-  ([#3197](https://github.com/The-Verscienta/kiln_cms/issues/3197) · [long form](docs/changelog/unreleased.md#federation-deliveries-per-inbox-note))
+  ([#3693](https://github.com/The-Verscienta/kiln_cms/pull/3693) · [long form](docs/changelog/unreleased.md#federation-deliveries-per-inbox-note))
 - **Password policy: the "Also check administrators' passwords when they sign in" box now links to its guide, and the Security posture's Breached passwords line adds "Administrators are also checked at sign-in." when the box is on under Block or Warn.**
   The check's status and `facts` are unchanged; only the free-text `summary` gains a sentence. No migration, config or API change.
-  ([#3439](https://github.com/The-Verscienta/kiln_cms/issues/3439) · [long form](docs/changelog/unreleased.md#password-policy-sign-in-guide-link))
+  ([#3691](https://github.com/The-Verscienta/kiln_cms/pull/3691) · [long form](docs/changelog/unreleased.md#password-policy-sign-in-guide-link))
 
 ### Fixed
 
@@ -191,7 +282,7 @@ else.
 - **The backup heartbeat no longer starts a second backup-directory id read beside one that is still running after an error, and no longer stops reading the id after an error that follows a finished read.**
   The error is logged and the beat still goes out with no id, as before. No configuration change.
   ([#3648](https://github.com/The-Verscienta/kiln_cms/pull/3648) · [long form](docs/changelog/unreleased.md#heartbeat-id-read-tracking))
-- **HTML imports (WordPress, Ghost, envelope, portability) keep an image that isn't alone in its paragraph, as a link to the picture labeled with its alt text, instead of dropping it.**
+- **WordPress and Ghost imports keep an image that isn't alone in its paragraph, as a link to the picture labeled with its alt text, instead of dropping it.**
   A standalone image is still an image block. Content imported before this release is not repaired.
   ([#3645](https://github.com/The-Verscienta/kiln_cms/pull/3645) · [long form](docs/changelog/unreleased.md#html-import-inline-images))
 - **The content editor no longer crashes on a gallery, accordion, FAQ or how-to title that isn't text, or on rich-text lists and tables with malformed entries.**

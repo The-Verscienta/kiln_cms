@@ -350,7 +350,19 @@ the same stale document is exactly what the review exists to question.
 
 `/editor/governance` carries a **Content health** section: counts across
 `:due_soon` / `:due` / `:overdue` / `:expired`, the ten most urgent records, and
-a CSV export of all of them (`GET /editor/governance/health.csv`, admin-only).
+an **Export CSV** of all of them (`GET /editor/governance/health.csv`,
+admin-only). Most urgent means worst state first (expired, overdue, due, due
+soon), then the earliest due date. Within a state, a record with no due date
+(an expiry, which has no review deadline) comes first.
+
+Both read at most **500 records per content type**. When a type reaches that
+cap, the panel says *Counts are capped per content type — there may be more
+than shown.*, its counts are a floor, and the export lists those 500. The 500
+are that type's most urgent, in the order above: the query sorts before it
+limits, so the most overdue records are never the ones left out
+([#3353](https://github.com/The-Verscienta/kiln_cms/issues/3353); before
+1.15.0 the 500 were whichever rows Postgres returned first). For every due or
+overdue record, past the cap, use the **Review due** work queue below.
 
 It distinguishes two things a count alone cannot. A site where nothing carries a
 review cadence says so — because a panel rendering `0 overdue` for a site that

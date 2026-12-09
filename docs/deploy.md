@@ -598,7 +598,7 @@ behind a profile so you can enable exactly what you turned on:
 |---------|----------------------|-----------------|-------|
 | **Object storage** (S3, R2, B2, Wasabi, MinIO) | `S3_BUCKET` + `S3_PUBLIC_BASE_URL` + `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`; `S3_ENDPOINT_HOST` for anything non-AWS | `storage` (MinIO) | **Recommended for any Docker deployment.** The Local adapter writes under the release's own `priv/uploads` (`/app/lib/kiln_cms-<version>/priv/uploads` in the image), a path that changes with every version bump, so persisting it across image upgrades means re-mounting a volume per release. Object storage sidesteps that and lets a CDN serve the bytes. [`media-pipeline.md`](media-pipeline.md#production-storage-and-cdn) is the guide; the CDN hostname goes in `CSP_IMG_SRC`. |
 | **Meilisearch** (typo-tolerant, faceted search) | `MEILI_URL` (+ `MEILI_MASTER_KEY`, `MEILI_INDEX`) — then backfill the index once from the running release: `bin/kiln_cms rpc 'KilnCMS.Search.Meilisearch.reindex_all()'` (`mix kiln.meili.reindex` is the same thing from a checkout) | `search` | Postgres full-text search is the default and stays available. Run Meilisearch with `MEILI_ENV=production` and a real master key (16+ bytes) — it refuses to start otherwise. [`meilisearch.md`](meilisearch.md). |
-| **Dragonfly / Redis** (shared cache) | Nothing yet — see note | `cache` | Kiln's caches are in-process by decision (D2: minimal ops). **Nothing in the app reads a Redis/Dragonfly URL** — a shared tier-2 cache is a documented intention (`KilnCMS.Firing.Cache`), not a setting you can point at this service. Cross-node cache busts already travel over native PubSub. The profile is kept for parity with the dev compose file; on a single node it does nothing for you. Don't run it expecting a speedup. |
+| **Dragonfly / Redis** (shared cache) | Nothing yet — see note | `cache` | Kiln's caches are in-process by decision (D2: minimal ops). **Nothing in the app reads a Redis/Dragonfly URL** — a shared tier-2 cache is a documented intention (`KilnCMS.Firing.Cache`), not a setting you can point at this service. Cross-node cache busts travel over native PubSub: settings, code injection, branding, and since 1.15.0 every content write that changes what is published. They are best effort, and the TTL is the backstop. The profile is kept for parity with the dev compose file; on a single node it does nothing for you. Don't run it expecting a speedup. |
 
 Multi-node itself needs no broker: Phoenix PubSub is native, Oban is
 Postgres-backed, and node discovery is `DNS_CLUSTER_QUERY`. Two things a
@@ -867,7 +867,18 @@ exit 0 plus the line
 `KILN_RESTORE_ACCESS_STATUS=ended-held-and-checked`, or
 `KILN_RESTORE_ACCESS_STATUS=ended-and-checked-accounts-kept` when nothing was
 held; the earlier `ended-and-checked` is no longer printed
-([restore runbook](backups.md#exit-codes-and-the-status-line)).
+([restore runbook](backups.md#exit-codes-and-the-status-line)). A copy
+from v1.14.1 or earlier also runs `createdb` against libpq's default server
+rather than the one `RESTORE_DATABASE_URL` names
+([#3329](https://github.com/The-Verscienta/kiln_cms/issues/3329)).
+
+**Never serve a held database with v1.14.1 or earlier.** On those releases
+a held account's password and passkeys don't work, since the hold replaced
+the one and deleted the others, but its sign-in links and single sign-on do,
+so they would let held accounts back in. To roll back to such
+a release around a restore, restore with `RESTORE_KEEP_ACCOUNTS=1`, which
+holds nobody
+([Rolling back after a database restore](releasing.md#rolling-back-after-a-database-restore)).
 
 **Your own Oban `queues:` list.** A deployment that builds Oban's `queues:`
 itself rather than keeping `config/config.exs`'s must add each queue a

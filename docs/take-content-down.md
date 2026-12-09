@@ -17,6 +17,12 @@ If you don't see **Unpublish**, or a calendar chip doesn't move, ask an admin.
 Deleting is different: it moves a page to the trash, and only an admin can do
 it ([Trash and restore](trash.md)).
 
+On a site that runs on several servers, taking a page down clears it from
+every server's cache within moments. That message is best effort: a server
+that is restarting at that moment can keep serving the old page for up to an
+hour. If a page must be gone everywhere now, a platform admin can press **Flush
+delivery cache** on **System** (`/editor/system`).
+
 ## Unpublish a page from its editor
 
 1. Open the page from **Content**.
@@ -115,7 +121,9 @@ messages are listed under
 2. Pick the release, set **On go-live** to **Unpublish**, and choose
    **Add N item(s)**, where N is how many you ticked. From a page's own
    **Settings**, the **Release** panel does the same for that page: choose
-   **Unpublish on go-live**, then **Add to release**.
+   **Unpublish on go-live**, then **Add to release**. If the release fills
+   up, the message says how many pages were not added
+   ([a release that may fill up](content-releases.md#add-a-selection-to-a-release-that-may-fill-up)).
 3. An admin ships the release from its page under **Releases**: set
    **Go live at** and choose **Schedule**, or choose **Publish now**.
 

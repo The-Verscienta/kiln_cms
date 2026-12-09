@@ -210,7 +210,7 @@ at all, set `KILN_SECURITY_NOTICES_URL=false` or `KILN_UPDATE_CHECK=false`
 | --- | --- |
 | "Hex or the notices feed could not be reached; these results are unknown, not OK." | A request failed, or the check did not finish within its 75-second limit. A plugin whose request hadn't started by then is not asked at all. The plugins it concerns show **Unknown**; the plugins that did answer show their badge. The partial answer is kept for 15 minutes, then the first visit asks again; select **Check plugins now** to ask sooner. A server that can't reach `hex.pm` or `kilncms.dev` through its firewall always ends here. |
 | "The plugin check didn't finish in time. Reload to try again." | The page waited 90 seconds for this server's plugin check, which another page or the posture check may have started, and it had stored nothing by then. Every plugin that needs a remote answer shows **Unknown**, and nothing was kept: reload System to ask again. If it keeps appearing, the check is stuck or very slow: check that the server can reach `hex.pm` and `kilncms.dev`. |
-| Every plugin shows **Unknown** with the same line | Either neither source answered, as above, or the page waited 90 seconds for the server's check and it stopped without leaving an answer. Nothing is kept in the second case: reload the page and it asks again, or reads the answer if the check has finished since. |
+| Every plugin shows **Unknown** with the "could not be reached" line | Neither source answered, as above. A page that waited out the server's check without getting an answer says "The plugin check didn't finish in time" instead (the row above). |
 | With many Hex plugins and a slow hex.pm, the same plugins at the end of the list stay **Unknown** on every check | A known issue ([#3165](https://github.com/The-Verscienta/kiln_cms/issues/3165)): plugins are asked in a fixed order, so the ones at the end are the ones that run out of time each round. The plugins that did answer are still checked. Nothing to set; it clears when hex.pm answers in time. |
 | "Plugin checks are off." | `KILN_PLUGIN_HEALTH_CHECK=false`, or `KILN_UPDATE_CHECK=false` with `KILN_PLUGIN_HEALTH_CHECK` unset. Hex plugins show **Unknown**; there is no **Check plugins now**. |
 | "No dependency plugins to check." | Every plugin is built from this project. No request is made. |
@@ -370,7 +370,10 @@ Its facts, for monitoring: `admin_policy` (`off`, `warn` or `block`),
 administrators' passwords at sign-in
 ([guide](account-administration.md#check-administrator-passwords-at-sign-in))
 and `BREACHED_PASSWORD_CHECK` is on. `sign_in_check` does not change the
-status, and is left out when the site's row can't be read. The line reads this
+status, and is left out when the site's row can't be read. When it is true
+under **Block** or **Warn**, the line's summary adds "Administrators are also
+checked at sign-in."; under **Off** nothing is looked up at sign-in, so the
+summary doesn't say it. The line reads this
 site's own policy only; an administrator who also runs another site may be held
 to a stricter one ([Someone who administers several sites](account-administration.md#someone-who-administers-several-sites)).
 
@@ -554,8 +557,10 @@ plugin. Then:
 - **An unreadable range is Unknown**: empty, malformed, or the word
   `unknown`. Details: "*id*: its affected versions can't be read."
 - **A notice naming several packages is Unknown when this version is inside
-  its ranges.** The ranges of all its packages are published joined, with no
-  record of whose is whose, so the one that matched may be a plugin's.
+  its ranges.** This line reads the ranges of all its packages joined, with
+  no record of whose is whose, so the one that matched may be a plugin's.
+  (The per-package `affected` field that [Installed
+  plugins](#installed-plugins) reads is not used here.)
   Details: "*id* names several packages; whether it covers Kiln can't be
   told." Outside every range, the notice doesn't concern this version.
 - **A version that can't be read is Unknown** ("Could not read this Kiln's
@@ -699,13 +704,17 @@ off too unless `KILN_PLUGIN_HEALTH_CHECK` is set
 - **The kilncms.dev feed lists first-party notices only**: Kiln and the
   Kiln project's own plugins. For a third-party plugin, the only notices
   checked are the ones Hex lists on the installed release.
-- **A notice naming several packages** carries one set of version ranges
-  for all of them, so the check can tell that a plugin is outside every
-  range, but not that a range is its own. Inside one, the plugin reads
-  **Unknown** rather than matched. That includes a notice that covers both
-  Kiln and a plugin: the publisher names the core `kiln_cms` beside the
-  plugin, so the plugin reads **Unknown** rather than **Security notice**
-  (#2566 tracks publishing ranges per package).
+- **A notice naming several packages** pairs each package with its own
+  version range (the notice's structured `affected` field, #2566), so each
+  plugin is matched against its own range alone: inside it, the plugin
+  reads **Security notice**; outside it, the notice doesn't apply, even
+  when the plugin's version falls inside another package's range. A plugin
+  the notice names without a range of its own, or whose range can't be
+  read, reads **Unknown**. A notice published before the structured field
+  existed carries one joined set of ranges for all its packages: outside
+  every range is still "not affected", but inside one the plugin reads
+  **Unknown** rather than matched, since the range may be another
+  package's.
 - **Only the affected range decides.** A notice's fixed-in versions are
   shown, never used to clear a plugin; see
   [how a notice is matched](#security-notices-for-kiln).

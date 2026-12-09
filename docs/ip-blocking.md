@@ -197,7 +197,11 @@ Never counted, so a person or a service is not blocked by mistake:
     a restart or another server does not start the day again; rotating
     `SECRET_KEY_BASE` does, once, because the address is stored only as an
     HMAC keyed from it (#3501). It lapses 48 hours after the address's last
-    miss, and the next miss starts a new day.
+    miss, and the next miss starts a new day. One IPv4 `/16` can start at
+    most 256 of these days at a time: a further address in a `/16` that
+    already has 256 live sightings starts on the earliest of them instead of
+    a fresh day (#3504), so spreading a spoofed claim across a network does
+    not buy a day per address.
   - **When no list can answer**, the client's own misses decide. That is
     every IPv6 address (#3450), and an IPv4 address while the list was never
     fetched, is stale, is turned off (`KILN_CRAWLER_RANGES=false`) or holds

@@ -149,7 +149,7 @@ What deleting does:
   [Read the campaign history](#read-the-campaign-history).
 - Campaigns already sent to it stay in the campaign history with their
   counts, and their **Segment** column reads *name* **(deleted segment)**.
-  A campaign sent before this fix recorded no segment name, so once its
+  A campaign sent before 1.15 recorded no segment name, so once its
   segment is gone it reads **All**, the same as a campaign sent to every
   confirmed subscriber.
 
@@ -163,7 +163,7 @@ usually safer than deleting. A newsletter campaign queued to its segment that
 hasn't gone out yet won't be sent.**, and a campaign queued to the tier's
 segment is then failed the same way.
 
-Right after upgrading to a release with this fix, let campaigns that were
+Right after upgrading to 1.15, let campaigns that were
 already queued go out before deleting a segment or a tier: a campaign queued
 before the upgrade has no segment name recorded, and is still sent to every
 confirmed subscriber if its segment is deleted first. Wait until no campaign
@@ -188,14 +188,15 @@ in the history reads `pending`.
 
 ### Read the campaign history
 
-On `/editor/newsletter`, the campaign history table lists the 25 most recent
-campaigns, newest first, with **When**, **Subject**, **Segment**, **Status**,
-**Sent**, **Failed** and **Skipped** columns. The **Segment** column reads:
+On `/editor/newsletter`, the campaign history table (**Recent campaigns**)
+lists the 25 most recent campaigns, newest first, with **When**, **Subject**,
+**Segment**, **Status**, **Sent**, **Failed** and **Skipped** columns. The
+**Segment** column reads:
 
 - the segment's name, while the segment exists;
 - *name* **(deleted segment)**, when the segment has since been deleted;
 - **All**, for a campaign sent to every confirmed subscriber, and for a
-  campaign sent before this fix whose segment has since been deleted.
+  campaign sent before 1.15 whose segment has since been deleted.
 
 **Status** is `pending` until the fan-out runs, then `sending` and `sent`
 (fully queued for delivery). A `failed` campaign whose segment was deleted
@@ -206,7 +207,7 @@ says why under its status:
   of the segment's mail before it stopped, and that mail still goes out; the
   **Sent** and **Failed** columns count it.
 
-Before this fix, a campaign whose segment was deleted before it went out was
+Before 1.15, a campaign whose segment was deleted before it went out was
 sent to every confirmed subscriber, and its row reads **All**. If you deleted a
 segment or a membership tier while a campaign to it was waiting, compare the
 **Sent** total of that campaign with the size of the segment you meant.
@@ -243,7 +244,7 @@ exact sum (#3685).
 
 Before 1.13, a recipient whose every attempt failed transiently was counted
 nowhere, so a campaign could stay short of its total for good (#2755). Before
-the release that added **Skipped** (#3366), skipped recipients were counted
+1.15, which added **Skipped** (#3366), skipped recipients were counted
 nowhere either: campaigns sent before that upgrade show 0 skipped and keep
 their old gap. Campaigns sent before an upgrade keep their old counts.
 

@@ -812,7 +812,8 @@ widget itself. Without a token, everything it sends is held.
    sitekey, action: "form", callback})`; Kiln refuses a Turnstile token drawn
    for another action. With reCAPTCHA, `action_option` is `null`: pass no
    action, and wait for the `onload` callback before rendering.
-4. Send the token as a string under `field`, beside the form's values:
+4. Send the token as a string under `field`, beside the form's values, in
+   the request body (a token in the query string is not read):
 
    ```sh
    curl -s -X POST https://cms.example.com/api/forms/contact \

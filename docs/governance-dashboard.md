@@ -9,7 +9,10 @@ history (#338) together per content item. Admin-only.
 
 - **Index** (`/editor/governance`) — recent content (compiled **and** dynamic
   D17 types, under their public type names) with its type and state; each links
-  to its trail.
+  to its trail. Above it, the **Content health** panel counts records due soon, due,
+  overdue or expired, lists the ten most urgent, and exports them as
+  CSV; it reads at most 500 records per content type, the most urgent first
+  ([content lifecycles](content-lifecycles.md#on-the-governance-dashboard)).
 - **Detail** (`/editor/governance/:type/:id`):
   - **Consent records** (#356) — each linked consent's kind, grantor, when, and
     reference.

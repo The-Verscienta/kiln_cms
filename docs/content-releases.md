@@ -165,6 +165,63 @@ sees every earlier add committed. The add that would go over is refused with
 don't wait on each other. (Before this, two adds at one below the cap could
 both pass and leave the release one over.)
 
+### Add a selection to a release that may fill up
+
+A bulk add stops at the cap and says so, apart from records refused for
+another reason
+([#3299](https://github.com/The-Verscienta/kiln_cms/issues/3299)). You need
+the editor or admin role.
+
+1. In the content list (`/editor`), tick the records you want. The list's
+   header shows *N selected* and the bulk actions beside it.
+2. Click **Add to release**. It appears once a release you can still change
+   exists: one that is open, scheduled or failed. A form opens under the
+   header.
+3. Pick the release under **Release** and what it should do under **On
+   go-live** (**Publish** or **Unpublish**), then click **Add N item(s)**.
+4. Read the message at the top of the page:
+   - *Added 12 item(s) to the release*: every record went in.
+   - *Added 10 item(s); 2 skipped — already in another open release, or not
+     addable*: the release had room, but two records were refused, usually
+     because another open release already holds them, or because they are
+     outside your content-type scope.
+   - *Added 2 item(s). Release is full: 2 not added.*: the release reached
+     its cap. The first refusal for a full release ends the run: that record
+     and every record not tried yet count as not added. When other records were refused
+     before that, the message goes on with *N skipped — already in another
+     open release, or not addable*.
+
+When the release is full, ship it, add the rest to another release, or remove
+items it doesn't need on the release page and add the rest again. Records that
+were not added are not reserved, so another release can take them. The
+[cap](#how-large-a-release-can-get) is set per install.
+
+The content editor's **Release** panel adds one record at a time; a full
+release refuses it with *Couldn't add it to that release: release is full (500
+items); ship or split it*.
+
+Code that calls `KilnCMS.CMS.add_release_item/2` (an overlay or a plugin) can
+tell a full release apart by its error struct: the refusal is a
+`KilnCMS.CMS.Errors.ReleaseFull` (class `:invalid`, with the cap in its `cap`
+field) inside the usual `Ash.Error.Invalid`. The other refusals stay
+`Ash.Error.Changes.InvalidChanges` errors on `:release_id`; before 1.15.0 a
+full release was one of those too. This is the match the content list uses:
+
+```elixir
+case KilnCMS.CMS.add_release_item(attrs, actor: actor, tenant: org) do
+  {:ok, _item} ->
+    :added
+
+  {:error, %Ash.Error.Invalid{errors: errors}} ->
+    if Enum.any?(errors, &match?(%KilnCMS.CMS.Errors.ReleaseFull{}, &1)),
+      do: :full,
+      else: :skipped
+
+  {:error, _error} ->
+    :skipped
+end
+```
+
 ### One record, one open release
 
 A given piece of content can sit in **at most one** release that hasn't shipped.
@@ -284,14 +341,14 @@ lands before the claim is published with the release.
 
 The four refusals an add can hit (*release is no longer open for changes*,
 *release was not found*, *release is full (N items); ship or split it* and
-*release size could not be checked*) are translated in the content editor, in
-the editor's own language (English, Spanish, French). The JSON:API, GraphQL and
-MCP answer in the request's locale, like any other request: the
-`default_locale` of `config :kiln_cms, :i18n` (English out of the box), unless
-the path starts with one of the configured `locales` (`/fr/api/json/…`) or the
-request carries a session cookie whose language switcher chose another. The
-release worker always uses English. Match on the field (`release_id`), not on
-the wording.
+*release size could not be checked*) are translated in the content editor and
+the content list, in the editor's own language (English, Spanish, French).
+Adding to a release is a console action: the JSON:API serves releases and
+their items read-only, and neither GraphQL nor MCP offers an add. The release
+worker always uses English. Code that calls `KilnCMS.CMS.add_release_item/2`
+should match on the error, not on the wording: a full release is a
+`KilnCMS.CMS.Errors.ReleaseFull`, and the other three are errors on the field
+`release_id`.
 
 ## What "atomic" means here
 

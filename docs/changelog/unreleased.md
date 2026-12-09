@@ -307,7 +307,7 @@ carries the reasoning.
 
 <a id="html-import-inline-images"></a>
 
-- **HTML imports keep inline images (#3407).** `KilnCMS.Blocks.Html` lifts an image that stands alone in a top-level paragraph into an image block, but dropped any other `<img>` with no warning, alt text included: one mid-sentence, two in one paragraph, or one inside a list, quote, table or heading. This affected WordPress (WXR), Ghost and envelope imports, portability imports, and `Html.to_tiptap/2`. Such an image now stays where it was, as a link to the picture labeled with its alt text, or with its URL when it has none. This matches what the Markdown path has done since #2771.
+- **HTML imports keep inline images (#3407).** `KilnCMS.Blocks.Html` lifts an image that stands alone in a top-level paragraph into an image block, but dropped any other `<img>` with no warning, alt text included: one mid-sentence, two in one paragraph, or one inside a list, quote, table or heading. This affected WordPress (WXR) and Ghost imports, Markdown import, and `Html.to_tiptap/2`. Such an image now stays where it was, as a link to the picture labeled with its alt text, or with its URL when it has none. This matches what the Markdown path has done since #2771.
   - An image inside a link becomes plain text inside that link, so links never nest. An image with alt text but no `src` becomes plain text; one with neither is dropped.
   - Links get the usual sanitizing on save, so an unsafe `src` keeps its label but loses its link. Inline images are not sideloaded as media.
   - **Upgrade.** No migration. Content imported before this release is not repaired; import it again to get the images back.
