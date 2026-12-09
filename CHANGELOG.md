@@ -57,6 +57,12 @@ else.
 
 ## [Unreleased]
 
+### Breaking
+
+- **Trashing content takes no content attributes: `deletePage(id:)` / `deleteEntry(id:)` need no `input`, and a delete that still sends `title`, `slug` or another attribute is refused and trashes nothing.**
+  Before, the GraphQL input required `title` and `slug` (and `typeDefinitionId`), and the values sent were written onto the trashed row past every check an update runs. Drop the `input` (keep `expectedLockVersion` if you send it).
+  ([#3717](https://github.com/The-Verscienta/kiln_cms/pull/3717) · [long form](docs/changelog/unreleased.md#delete-takes-no-attributes))
+
 ### Changed
 
 - **Dependency refresh: every Elixir and JS dependency that can move does, including `sentry` 14, `peep` 6, `image` 1.0, `y_ex` 0.14, `phoenix_live_dashboard` 0.9 and `postgrex` 0.23; Prometheus histograms now export unrounded `le` bucket labels.**
