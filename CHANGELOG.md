@@ -219,6 +219,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **Password policy: the "Also check administrators' passwords when they sign in" box now links to its guide, and the Security posture's Breached passwords line adds "Administrators are also checked at sign-in." when the box is on under Block or Warn.**
   The check's status and `facts` are unchanged; only the free-text `summary` gains a sentence. No migration, config or API change.
   ([#3691](https://github.com/The-Verscienta/kiln_cms/pull/3691) · [long form](docs/changelog/unreleased.md#password-policy-sign-in-guide-link))
+- **Core Oban workers whose `timeout/1` reads its job now declare a `max_timeout_ms/0` ceiling, and the test suite checks that ceiling, not an empty-job sample, against `Oban.Lifeline`'s rescue window.**
+  `KilnCMS.Newsletter.MailWorker` gains `max_timeout_ms/0`; no timeout changes. A worker whose timeout grows with its args can no longer pass the guard while able to outlast the window and be run twice.
+  ([#3732](https://github.com/The-Verscienta/kiln_cms/pull/3732))
 
 ### Fixed
 
