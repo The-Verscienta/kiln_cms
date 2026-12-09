@@ -141,9 +141,6 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **Some S3-compatible endpoint forms (Scaleway, OVHcloud, S3 Transfer Acceleration, China regions, R2 jurisdictions) are recognized from provider docs only.** Affects backup destinations on those providers; run **Test connection** after saving one, and enter the bucket separately if it fails.
   ([#3619](https://github.com/The-Verscienta/kiln_cms/issues/3619))
 
-- **A reference id stored in upper or mixed case (a seed, raw SQL, an old backup) can miss in reference filters and some API answers.** Affects sites with ids written outside Kiln; lowercase the stored ids.
-  ([#3627](https://github.com/The-Verscienta/kiln_cms/issues/3627))
-
 - **Importing HTML drops the text beside an image when both sit inside the same link.** Affects WordPress, Ghost, envelope and portability imports; check imported pages with linked images and add the caption back.
   ([#3644](https://github.com/The-Verscienta/kiln_cms/issues/3644))
 
@@ -369,6 +366,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **A reference id stored in upper or mixed case now names the same record everywhere a save, edge, reverse field, `on_target_delete: :clear`, GraphQL reference edit, delivery or live blog compares it, and only a 36-character text uuid counts as an id.**
   Saves no longer rebuild such an edge or trip `max_sources`, `[A, a]` no longer fails, and a readable target is no longer masked. Reference filters take the id in any case. No migration.
   ([#3631](https://github.com/The-Verscienta/kiln_cms/pull/3631) · [long form](docs/changelog/unreleased.md#reference-id-any-case))
+- **Reference filters now also match a reference id stored in upper case, and GraphQL `ReferenceValue.ids`, the console's field columns, version diffs, bylines and the re-fire graph read a stored id in any case as the same record.**
+  A seed, raw SQL or a restored backup could store `ABC…` where a save stores `abc…`. Stored values are not rewritten; no migration.
+  ([#3627](https://github.com/The-Verscienta/kiln_cms/issues/3627) · [long form](docs/changelog/unreleased.md#reference-id-any-case-remaining))
 
 ### Security
 

@@ -64,6 +64,17 @@ defmodule KilnCMS.CMS.FieldDisplayTest do
                "About us, #{other}"
     end
 
+    # #3627: `refs` is keyed by the target's id in lower case.
+    test "a reference stored in upper case shows its target's label" do
+      id = Ecto.UUID.generate()
+      ctx = %{media: %{}, refs: %{id => "About us"}}
+
+      assert FieldDisplay.display(def_(:reference), %{"id" => String.upcase(id)}, ctx) ==
+               "About us"
+
+      assert FieldDisplay.display(def_(:reference), [String.upcase(id)], ctx) == "About us"
+    end
+
     test "rich text loses its tags and is bounded" do
       definition = def_(:text, %{format: :rich})
 

@@ -377,6 +377,28 @@ defmodule KilnCMSWeb.GraphqlCustomFieldsTest do
       assert media_id == item.id
     end
 
+    # #3627: a stored id in upper case (written around the write path) is
+    # served as the target's own id, in lower case.
+    test "a reference stored in upper case serves the lower-case id", %{admin: admin} do
+      define!(admin, %{name: "friend", field_type: :reference, target_type: "post"})
+      other = post!(admin, %{})
+      post = post!(admin, %{"friend" => %{"id" => other.id, "type" => "post"}})
+
+      KilnCMS.Repo.query!(
+        """
+        UPDATE posts
+        SET custom_fields = jsonb_set(custom_fields, '{friend,id}', to_jsonb(upper(custom_fields #>> '{friend,id}')))
+        WHERE id = $1
+        """,
+        [Ecto.UUID.dump!(post.id)]
+      )
+
+      assert %{"fields" => [%{"__typename" => "ReferenceValue", "ids" => [id]}]} =
+               one(post, ["friend"])
+
+      assert id == other.id
+    end
+
     test "more than 50 names is refused", %{admin: admin} do
       post = post!(admin, %{})
       names = for n <- 1..51, do: "f#{n}"

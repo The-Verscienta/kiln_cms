@@ -351,5 +351,24 @@ defmodule KilnCMS.Firing.ReferencesTest do
       assert Enum.sort(refs) ==
                Enum.sort([{:media, media}, {:page, page} | Enum.map(posts, &{:post, &1})])
     end
+
+    # #3627: the edge names the target as its `uuid` column reads back, so a
+    # target named in two cases is one edge, and a raw 16-byte id is none.
+    test "a reference id in upper case is one edge, in lower case; a raw id is none" do
+      page = Ecto.UUID.generate()
+      snapshot = &%{"id" => &1, "type" => "page", "slug" => "p", "title" => "P"}
+
+      document = %{
+        blocks: [],
+        featured_image_id: nil,
+        custom_fields: %{
+          "a" => snapshot.(String.upcase(page)),
+          "b" => [snapshot.(page)],
+          "c" => snapshot.("abcdefghijklmnop")
+        }
+      }
+
+      assert References.document_refs(document) == [{:page, page}]
+    end
   end
 end

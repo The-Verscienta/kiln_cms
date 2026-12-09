@@ -198,6 +198,53 @@ defmodule KilnCMS.CMS.CustomFieldQueryTest do
       list_not_eq = list_ids!(%{custom_filter: %{list => %{"not_eq" => upper}}}, admin)
       refute linked.id in list_not_eq
     end
+
+    # #3627: a row written around the write path (a seed, raw SQL, a restored
+    # backup) may store the id in upper case; a query in either case finds it.
+    test "a reference id stored in upper case is found, single and listed" do
+      admin = admin()
+      single = field_name("hero")
+      list = field_name("related")
+      define!(%{name: single, field_type: :reference, target_type: "page"}, admin)
+
+      define!(
+        %{name: list, field_type: :reference, target_type: "page", multiple: true},
+        admin
+      )
+
+      target = page!(%{}, admin)
+      linked = page!(%{single => target.id, list => [target.id]}, admin)
+      other = page!(%{single => page!(%{}, admin).id}, admin)
+      upcase_stored_ids!(linked, [[single, "id"], [list, "0", "id"]])
+
+      for query <- [target.id, String.upcase(target.id)], name <- [single, list] do
+        assert list_ids!(%{custom_filter: %{name => query}}, admin) == [linked.id]
+        assert list_ids!(%{custom_filter: %{name => %{"in" => [query]}}}, admin) == [linked.id]
+
+        not_eq = list_ids!(%{custom_filter: %{name => %{"not_eq" => query}}}, admin)
+        refute linked.id in not_eq
+      end
+
+      assert other.id in list_ids!(%{custom_filter: %{single => %{"not_eq" => target.id}}}, admin)
+    end
+  end
+
+  # Rewrites the stored snapshot ids at `paths` (each a path into
+  # `custom_fields` that ends at an `"id"`) on `page` in upper case, around the
+  # write path, which stores lower case.
+  defp upcase_stored_ids!(page, paths) do
+    for path <- paths do
+      KilnCMS.Repo.query!(
+        """
+        UPDATE pages
+        SET custom_fields = jsonb_set(custom_fields, $1::text[], to_jsonb(upper(custom_fields #>> $1::text[])))
+        WHERE id = $2
+        RETURNING custom_fields #>> $1::text[]
+        """,
+        [path, Ecto.UUID.dump!(page.id)]
+      )
+      |> then(fn %{rows: [[stored]]} -> assert stored =~ ~r/\A[^a-z]+\z/ end)
+    end
   end
 
   describe "custom_sort on compiled types" do
