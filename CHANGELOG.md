@@ -120,9 +120,6 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **On a site with its own storage bucket, its logo and images don't show on form thank-you and error pages or on `/newsletter`.** Affects sites with a site storage profile: those pages' policy doesn't allow the bucket. No workaround short of serving those images from the instance's storage.
   ([#3266](https://github.com/The-Verscienta/kiln_cms/issues/3266))
 
-- **After a form entry is stored, a database failure or a very slow read can still show the visitor an error page or a timeout.** Affects embedded forms and forms with a redirect; the entry is kept, so a visitor who sends the form again creates a duplicate. Check Entries for duplicates after a database incident.
-  ([#3550](https://github.com/The-Verscienta/kiln_cms/issues/3550))
-
 - **On a multi-node deployment, a document's API artifact, sync, feeds and newsletters can show its previous body for up to an hour after an edit.** Only nodes that served the document before the edit are affected; unpublished documents are never served. Run `mix kiln.refire_all` or restart the nodes if it matters sooner.
   ([#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433))
 
@@ -222,6 +219,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 ### Fixed
 
+- **After a form entry is stored, a failed or slow read no longer shows the visitor an error page or a timeout.**
+  An embed's thank-you page whose framing policy can't be read is shown with framing closed to other sites, and the redirect check has a 2-second overall limit; either way the visitor sees the success message.
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#forms-after-save-reads))
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
   ([#3706](https://github.com/The-Verscienta/kiln_cms/pull/3706) · [long form](docs/changelog/unreleased.md#bulk-add-release-full))

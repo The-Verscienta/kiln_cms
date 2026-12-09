@@ -64,6 +64,21 @@ defmodule KilnCMS.Forms.Redirect do
   refused. After a submission, the entry is already stored, so
   `after_submission/3` answers `:none` for any failure, and the visitor sees
   the normal success message.
+
+  ## How long the check after a submission may take
+
+  `after_submission/3` reads the form, and for an address that isn't a path
+  on the form's own site, the site's list too. Each read has the database's
+  own time limits, but nothing limited the two together, so a slow database
+  could keep the visitor waiting until a proxy gave up and showed an error
+  page (#3550). The check therefore runs in a task with one overall limit,
+  `check_timeout/0`: 2 seconds, set by `config :kiln_cms, KilnCMS.Forms.Redirect,
+  check_timeout: ms`. At the limit the task is stopped, the redirect isn't
+  used, and the visitor sees the success message.
+
+  Measured on a development machine with the test database, the whole check
+  takes about 1 ms for a path and 2 to 3 ms for a listed site, so the limit
+  is far above a normal answer and well below a proxy's usual 30 or 60 seconds.
   """
 
   alias KilnCMS.Accounts
@@ -136,6 +151,8 @@ defmodule KilnCMS.Forms.Redirect do
 
   @local_http_hosts ["localhost", "127.0.0.1", "[::1]"]
   @max_port 65_535
+
+  @check_timeout 2_000
 
   # ── What a redirect may look like ──────────────────────────────────────────
 
@@ -214,6 +231,24 @@ defmodule KilnCMS.Forms.Redirect do
     end
   end
 
+  @doc """
+  `refresh_header/1` for the redirect of the form with `form_id`, after a
+  submission. A refusal is logged with the form's ID and a reason, never the
+  address, which `after_submission/3` had already accepted, so normal checks
+  never get here (#3550).
+  """
+  @spec refresh_header(term(), String.t()) :: {:ok, String.t()} | :error
+  def refresh_header(url, form_id) do
+    with :error <- refresh_header(url) do
+      Logger.warning(
+        "form #{form_id}: its redirect passed the check after a submission, but not the " <>
+          "one for a Refresh header (:not_one_form); the success message was shown instead"
+      )
+
+      :error
+    end
+  end
+
   # ── Saving ─────────────────────────────────────────────────────────────────
 
   @doc """
@@ -254,7 +289,8 @@ defmodule KilnCMS.Forms.Redirect do
     slug = Keyword.fetch!(opts, :slug)
 
     with {:ok, parsed} <- parse(value),
-         {:ok, decision} <- decide(parsed, slug, org_id, fn -> saver_org(org_id, opts) end) do
+         {:ok, decision} <-
+           decide(parsed, slug, org_id, fn -> saver_org(org_id, opts) end, Forms.system()) do
       {:ok, decision.text}
     end
   end
@@ -274,7 +310,7 @@ defmodule KilnCMS.Forms.Redirect do
   """
   @spec stored_status(map(), term()) :: :none | :here | :away | :unused
   def stored_status(form, organization) do
-    case usable(form, organization) do
+    case usable(form, organization, Forms.system()) do
       :none -> :none
       {:ok, %{kind: :external}} -> :away
       {:ok, _path_or_own} -> :here
@@ -322,15 +358,55 @@ defmodule KilnCMS.Forms.Redirect do
   A stored value that isn't exactly the text a save would store isn't used,
   so that `saved` can't mean anything but what was checked.
 
-  By now the entry is stored. **This never raises**: whatever goes wrong is
-  logged and answered with `:none`, because an error page here would tell the
-  visitor to send it again.
+  By now the entry is stored. **This never raises, and never takes much longer
+  than `check_timeout/0`**: whatever goes wrong is logged and answered with
+  `:none`, because an error page or a timeout here would tell the visitor to
+  send it again. See "How long the check after a submission may take" above.
   """
   @spec after_submission(map(), term(), {String.t(), :inet.port_number()}) ::
           {:ok, t()} | :none
-  def after_submission(%{id: form_id, org_id: org_id}, organization, served_on) do
-    with {:ok, form} <- stored_form(form_id, org_id),
-         {:ok, decision} <- usable(form, organization) do
+  def after_submission(%{id: form_id} = form, organization, served_on) do
+    # A task doesn't have its caller's process dictionary, so what the check
+    # reads there is handed over: the repo (one per process in a test), the
+    # actor, and the log metadata, so that its log lines keep the request ID.
+    repo = KilnCMS.Repo.get_dynamic_repo()
+    actor = Forms.system()
+    metadata = Logger.metadata()
+    started = System.monotonic_time(:millisecond)
+
+    task =
+      Task.async(fn ->
+        KilnCMS.Repo.put_dynamic_repo(repo)
+        Logger.metadata(metadata)
+        check(form, organization, served_on, actor)
+      end)
+
+    case Task.yield(task, check_timeout()) || Task.shutdown(task, :brutal_kill) do
+      {:ok, result} ->
+        result
+
+      # `check/4` catches everything, so this is a task that was killed.
+      {:exit, _reason} ->
+        skip(form_id, :exit)
+
+      nil ->
+        skip(form_id, {:timeout, System.monotonic_time(:millisecond) - started})
+    end
+  end
+
+  @doc """
+  How long `after_submission/3` may take, in milliseconds.
+  """
+  @spec check_timeout() :: non_neg_integer()
+  def check_timeout do
+    :kiln_cms
+    |> Application.get_env(__MODULE__, [])
+    |> Keyword.get(:check_timeout, @check_timeout)
+  end
+
+  defp check(%{id: form_id, org_id: org_id}, organization, served_on, actor) do
+    with {:ok, form} <- stored_form(form_id, org_id, actor),
+         {:ok, decision} <- usable(form, organization, actor) do
       {:ok, result(decision, own_origin(organization, org_id), served_on)}
     else
       :none ->
@@ -351,16 +427,17 @@ defmodule KilnCMS.Forms.Redirect do
   end
 
   # Whether the redirect stored on `form` may be used now.
-  defp usable(form, organization) do
+  defp usable(form, organization, actor) do
     with {:ok, parsed} <- parse_stored(form.redirect_url),
-         {:ok, decision} <- decide(parsed, form.slug, form.org_id, fn -> organization end),
+         {:ok, decision} <-
+           decide(parsed, form.slug, form.org_id, fn -> organization end, actor),
          :ok <- same_text(decision.text, form.redirect_url),
          do: {:ok, decision}
   end
 
-  defp stored_form(form_id, org_id) do
+  defp stored_form(form_id, org_id, actor) do
     case CMS.get_form(form_id,
-           actor: Forms.system(),
+           actor: actor,
            authorize?: true,
            authorize_with: :error,
            tenant: org_id
@@ -424,15 +501,16 @@ defmodule KilnCMS.Forms.Redirect do
   # `origin`.
   #
   # `load_org` answers the form's organization, or anything else when it isn't
-  # known. Called for a full address only.
-  defp decide({:local, path}, slug, _org_id, _load_org) do
+  # known. Called for a full address only. `actor` reads the site's list: the
+  # form pipeline's system actor (`KilnCMS.Forms.system/0`).
+  defp decide({:local, path}, slug, _org_id, _load_org, _actor) do
     with {:ok, path} <- check_path(path, slug), do: {:ok, %{kind: :local, text: path}}
   end
 
-  defp decide({:absolute, parts}, slug, org_id, load_org) do
+  defp decide({:absolute, parts}, slug, org_id, load_org, actor) do
     case own_origin(load_org.(), org_id) do
       {:ok, own} when own == parts.origin -> own_address(parts, slug)
-      _another_site_or_unknown -> listed(parts, org_id)
+      _another_site_or_unknown -> listed(parts, org_id, actor)
     end
   end
 
@@ -452,8 +530,8 @@ defmodule KilnCMS.Forms.Redirect do
     if is_binary(slug) and own_form?(path, slug), do: {:error, :own_form}, else: {:ok, path}
   end
 
-  defp listed(parts, org_id) do
-    case allowed_origins(org_id) do
+  defp listed(parts, org_id, actor) do
+    case allowed_origins(org_id, actor) do
       {:ok, origins} ->
         if parts.origin in origins,
           do: {:ok, %{kind: :external, text: parts.url}},
@@ -468,9 +546,9 @@ defmodule KilnCMS.Forms.Redirect do
   # it a refused read answers "no row", which would pass for an empty list.
   # Each stored entry is checked again, so one that got past the save's checks
   # some other way allows nothing.
-  defp allowed_origins(org_id) do
+  defp allowed_origins(org_id, actor) do
     case CMS.list_site_form_redirects(
-           actor: Forms.system(),
+           actor: actor,
            authorize?: true,
            authorize_with: :error,
            tenant: org_id
