@@ -80,22 +80,44 @@ defmodule KilnCMS.Provenance do
   Whether a signing key resolves right now: a mounted one, or the generated one.
   """
   @spec key_available?() :: boolean()
-  def key_available?, do: match?({:ok, _}, KilnCMS.Provenance.KeyRegistry.current())
+  def key_available?, do: key_status() == :available
+
+  @doc """
+  The signing key's state: `:available`; `{:revoked, key_id}` when the key
+  that would sign is revoked (`KilnCMS.Provenance.KeyRegistry.revoked/0`), so
+  nothing signs until a new key is mounted; or `:missing` when no key
+  resolves. Generating a key only helps when it is `:missing`.
+  """
+  @spec key_status() :: :available | {:revoked, String.t()} | :missing
+  def key_status do
+    case KilnCMS.Provenance.KeyRegistry.current() do
+      {:ok, _entry} -> :available
+      {:error, {:revoked_key_id, key_id}} -> {:revoked, key_id}
+      {:error, _none} -> :missing
+    end
+  end
 
   @doc """
   Generate and store the instance's signing key, as `actor` (a platform
   admin), unless a key already resolves. `/setup` calls it for the admin it
-  has just created. `{:ok, :exists}` when there was nothing to do.
+  has just created. `{:ok, :exists}` when there was nothing to do, and
+  `{:error, {:revoked_key_id, id}}` when the key that would sign is revoked:
+  the fix is a mounted key, not a generated one.
   """
   @spec ensure_key(term()) :: {:ok, :exists | :generated} | {:error, term()}
   def ensure_key(actor) do
-    if enabled?() and not key_available?() do
-      case KilnCMS.Firing.generate_provenance_key(actor: actor) do
-        {:ok, _settings} -> {:ok, :generated}
-        {:error, error} -> {:error, error}
-      end
-    else
-      {:ok, :exists}
+    case enabled?() && key_status() do
+      :missing ->
+        case KilnCMS.Firing.generate_provenance_key(actor: actor) do
+          {:ok, _settings} -> {:ok, :generated}
+          {:error, error} -> {:error, error}
+        end
+
+      {:revoked, key_id} ->
+        {:error, {:revoked_key_id, key_id}}
+
+      _off_or_available ->
+        {:ok, :exists}
     end
   end
 
@@ -137,8 +159,10 @@ defmodule KilnCMS.Provenance do
     * `:tampered` — either check fails against a key we hold;
     * `:unsigned` — no manifest was stored (fired before 1.7, or with no key);
     * `:unverifiable` — signed with a key this instance no longer holds
-      (`{:unknown_key_id, _}`). Not holding a key says nothing about the
-      content, so it is never reported as tampering.
+      (`{:unknown_key_id, _}`), or with a revoked one (`{:revoked_key_id, _}`).
+      Not holding or not trusting a key says nothing about the content, so it
+      is never reported as tampering. The result is `%{"reason" => reason}`:
+      `"unknown_key"`, `"revoked_key"`, or `nil` for anything else.
   """
   @spec verdict(%{manifest: map() | nil, body: map()}) ::
           {:verified | :tampered | :unsigned | :unverifiable, map() | nil}
@@ -148,9 +172,10 @@ defmodule KilnCMS.Provenance do
     case verify(manifest, body) do
       {:ok, %{"verified" => true} = result} -> {:verified, result}
       {:ok, result} -> {:tampered, result}
-      {:error, {:unknown_key_id, _}} -> {:unverifiable, nil}
+      {:error, {:unknown_key_id, _}} -> {:unverifiable, %{"reason" => "unknown_key"}}
+      {:error, {:revoked_key_id, _}} -> {:unverifiable, %{"reason" => "revoked_key"}}
       {:error, :malformed_manifest} -> {:tampered, nil}
-      {:error, _other} -> {:unverifiable, nil}
+      {:error, _other} -> {:unverifiable, %{"reason" => nil}}
     end
   end
 
@@ -186,6 +211,43 @@ defmodule KilnCMS.Provenance do
     |> String.split(",")
     |> Enum.map(&String.trim/1)
     |> Enum.reject(&(&1 == ""))
+  end
+
+  @doc """
+  Parse `KILN_PROVENANCE_REVOKED_KEY_IDS`: key ids separated by commas or
+  whitespace, each normalized by
+  `KilnCMS.Provenance.KeyRegistry.normalize_key_id/1` (case, surrounding space
+  and the `sha256:` prefix are optional). `config/runtime.exs` writes the
+  result to `:revoked_key_ids_env`, which `KeyRegistry.revoked/0` unions with
+  the source `:revoked_key_ids`.
+
+  Raises `ArgumentError` on an entry that is not a key id: a typo must refuse
+  to boot, not quietly leave the key it meant trusted.
+  """
+  @spec parse_revoked_key_ids!(String.t()) :: [String.t()]
+  def parse_revoked_key_ids!(value) when is_binary(value) do
+    normalized =
+      value
+      |> String.split(~r/[\s,]+/, trim: true)
+      |> Enum.map(&KilnCMS.Provenance.KeyRegistry.normalize_key_id/1)
+
+    # Positions, not values: whatever was pasted here by mistake (a PEM line,
+    # say) must not be echoed into the boot log.
+    case for({:error, position} <- Enum.with_index(normalized, 1), do: position) do
+      [] ->
+        normalized |> Enum.map(fn {:ok, key_id} -> key_id end) |> Enum.uniq()
+
+      positions ->
+        which =
+          case positions do
+            [one] -> "entry #{one} is not a key id"
+            many -> "entries #{Enum.join(many, ", ")} are not key ids"
+          end
+
+        raise ArgumentError,
+              "KILN_PROVENANCE_REVOKED_KEY_IDS: #{which}. A key id is \"sha256:\" and " <>
+                "64 hex digits, as /api/provenance/public-key lists it."
+    end
   end
 
   @doc "The human-readable signer identity embedded in every manifest."

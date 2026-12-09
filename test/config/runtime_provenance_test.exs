@@ -28,7 +28,8 @@ defmodule KilnCMS.Config.RuntimeProvenanceTest do
   @runtime Path.expand("../../config/runtime.exs", __DIR__)
 
   @vars ~w(KILN_PROVENANCE_ENABLED KILN_PROVENANCE_KEY_FILE KILN_PROVENANCE_RETIRED_KEY_FILES
-           KILN_PROVENANCE_SIGNER KILN_PROVENANCE_ORIGIN KILN_PROVENANCE_AI_DISCLOSURE)
+           KILN_PROVENANCE_SIGNER KILN_PROVENANCE_ORIGIN KILN_PROVENANCE_AI_DISCLOSURE
+           KILN_PROVENANCE_REVOKED_KEY_IDS)
 
   # runtime.exs's :prod branch reads these and raises without them.
   @prod_env %{
@@ -200,15 +201,63 @@ defmodule KilnCMS.Config.RuntimeProvenanceTest do
     end
   end
 
+  describe "KILN_PROVENANCE_REVOKED_KEY_IDS" do
+    @a String.duplicate("a", 64)
+    @b String.duplicate("b", 64)
+
+    test "writes normalized ids under :revoked_key_ids_env, never :revoked_key_ids" do
+      env = %{"KILN_PROVENANCE_REVOKED_KEY_IDS" => " sha256:#{String.upcase(@a)}, #{@b}\n#{@a} "}
+
+      assert {["sha256:" <> @a, "sha256:" <> @b], _} = read(:revoked_key_ids_env, env)
+      # The source key is the env var's to add to, never to replace.
+      assert {:not_written, _} = read(:revoked_key_ids, env)
+      # Unset writes nothing.
+      assert {:not_written, _} = read(:revoked_key_ids_env, %{})
+    end
+
+    test "a malformed id refuses to boot, without echoing the value" do
+      env = %{"KILN_PROVENANCE_REVOKED_KEY_IDS" => "sha256:#{@a},pasted-by-mistake"}
+
+      error = assert_raise ArgumentError, fn -> read(:revoked_key_ids_env, env) end
+      assert error.message =~ "KILN_PROVENANCE_REVOKED_KEY_IDS: entry 2 is not a key id"
+      refute error.message =~ "pasted-by-mistake"
+    end
+
+    test "a value with no ids in it warns, is collected, and writes nothing" do
+      for value <- [",", " , ", ",,,"] do
+        {written, stderr} =
+          read(:revoked_key_ids_env, %{"KILN_PROVENANCE_REVOKED_KEY_IDS" => value})
+
+        assert written == :not_written
+        assert stderr =~ "KILN_PROVENANCE_REVOKED_KEY_IDS"
+      end
+
+      assert {"KILN_PROVENANCE_REVOKED_KEY_IDS", ",,,", _expected} =
+               collected_for(
+                 %{"KILN_PROVENANCE_REVOKED_KEY_IDS" => ",,,"},
+                 "KILN_PROVENANCE_REVOKED_KEY_IDS"
+               )
+    end
+
+    test "merged with the compiled config, it writes only :revoked_key_ids_env" do
+      provenance = merged(%{"KILN_PROVENANCE_REVOKED_KEY_IDS" => @a})
+
+      refute Keyword.has_key?(provenance, :revoked_key_ids)
+      assert Keyword.fetch!(provenance, :revoked_key_ids_env) == ["sha256:" <> @a]
+    end
+  end
+
   describe "environment scoping" do
     test "the whole block is skipped under :test so the suite is deterministic" do
       env = %{
         "KILN_PROVENANCE_ENABLED" => "true",
         "KILN_PROVENANCE_KEY_FILE" => "/run/secrets/kiln.pem",
-        "KILN_PROVENANCE_RETIRED_KEY_FILES" => "/etc/kiln/2025.pub.pem"
+        "KILN_PROVENANCE_RETIRED_KEY_FILES" => "/etc/kiln/2025.pub.pem",
+        "KILN_PROVENANCE_REVOKED_KEY_IDS" => String.duplicate("e", 64)
       }
 
       assert {:not_written, _} = read(:enabled, env, :test)
+      assert {:not_written, _} = read(:revoked_key_ids_env, env, :test)
       assert {:not_written, _} = read(:retired_key_files, env, :test)
       assert {:not_written, _} = read(:signing_key, env, :test)
     end
