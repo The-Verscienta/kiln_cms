@@ -216,14 +216,35 @@ defmodule KilnCMSWeb.AccountsLive do
   def handle_event("save_access", _params, socket), do: {:noreply, socket}
 
   # The consumer audiences on THIS site, written to the account's membership here
-  # (created on the first save) — see `KilnCMS.Accounts.SiteAudiences`.
+  # (created on the first save) — see `KilnCMS.Accounts.SiteAudiences`. Only the
+  # boxes the admin changed are written (#3394): the form carries what each box
+  # showed, so a write committed since the page rendered is kept. A payload
+  # without that (a page from before this release) is refused, not guessed at.
   def handle_event("save_audiences", %{"audiences" => params}, socket) when is_map(params) do
     %{actor: actor, account: account, current_org: org} = socket.assigns
 
-    case SiteAudiences.set(account, org.id, checked_audiences(params),
-           actor: actor,
-           context: socket.assigns.security_context
-         ) do
+    result =
+      with {:ok, shown} <- shown_audiences(params) do
+        SiteAudiences.change(account, org.id, shown, checked_audiences(params),
+          actor: actor,
+          context: socket.assigns.security_context
+        )
+      end
+
+    case result do
+      {:ok, :unchanged} ->
+        {:noreply, reload_account(socket, gettext("No audiences changed."))}
+
+      {:error, :out_of_date} ->
+        {:noreply,
+         reload_account(
+           socket,
+           gettext(
+             "This page was out of date, so nothing was saved. It now shows the stored audiences: make your change again."
+           ),
+           :error
+         )}
+
       {:ok, :updated} ->
         {:noreply, reload_account(socket, gettext("Audiences updated."))}
 
@@ -514,7 +535,7 @@ defmodule KilnCMSWeb.AccountsLive do
     )
   end
 
-  defp reload_account(socket, message) do
+  defp reload_account(socket, message, kind \\ :info) do
     case fetch_account(socket, socket.assigns.account.id) do
       {:ok, user} ->
         socket
@@ -522,10 +543,10 @@ defmodule KilnCMSWeb.AccountsLive do
         |> assign(:removing, nil)
         |> assign_can_approve(user)
         |> load_detail(user)
-        |> put_flash(:info, message)
+        |> put_flash(kind, message)
 
       :error ->
-        socket |> put_flash(:info, message) |> push_navigate(to: ~p"/editor/accounts")
+        socket |> put_flash(kind, message) |> push_navigate(to: ~p"/editor/accounts")
     end
   end
 
@@ -568,6 +589,20 @@ defmodule KilnCMSWeb.AccountsLive do
     for audience <- KilnCMS.CMS.Audiences.all(),
         params["audience_#{audience}"] == "true",
         do: audience
+  end
+
+  # What each box showed when the page rendered, from its hidden
+  # `shown_<audience>` twin (#3394). Every configured audience must have one:
+  # without it a cleared box cannot be told from a box the page never showed.
+  defp shown_audiences(params) do
+    KilnCMS.CMS.Audiences.all()
+    |> Enum.reduce_while({:ok, []}, fn audience, {:ok, shown} ->
+      case params["shown_#{audience}"] do
+        "true" -> {:cont, {:ok, [audience | shown]}}
+        "false" -> {:cont, {:ok, shown}}
+        _missing -> {:halt, {:error, :out_of_date}}
+      end
+    end)
   end
 
   # A type the sweep could not read is named, never folded into a success count:
@@ -988,6 +1023,13 @@ defmodule KilnCMSWeb.AccountsLive do
               :for={audience <- KilnCMS.CMS.Audiences.all()}
               class="flex items-center gap-2 text-sm"
             >
+              <%!-- What the box shows now, so a save writes only the boxes
+                    changed and keeps a write made since this render (#3394). --%>
+              <input
+                type="hidden"
+                name={"audiences[shown_#{audience}]"}
+                value={to_string(audience in @stored_audiences)}
+              />
               <input
                 type="checkbox"
                 name={"audiences[audience_#{audience}]"}
