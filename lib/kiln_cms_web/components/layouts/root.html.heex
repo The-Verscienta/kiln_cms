@@ -225,7 +225,7 @@
           is no sanitizer. What bounds it is org-admin-only writes, a version
           trail on every change, and a CSP that only allows the origins and
           script hashes recorded alongside the snippet. --%>
-    {raw(assigns[:code_injection] && assigns[:code_injection].head_html)}
+    {code_injection_html(assigns[:code_injection], :head_html)}
     <%!-- Custom stylesheet (#1318) — the CSS-only half of code injection.
           After head_html so a site whose snippet also injects styles sees the
           dedicated field win, and under the same delivery-only contract: the
@@ -246,6 +246,6 @@
     <%!-- The footer half of #490 — last in <body>, so a widget that appends to
           the DOM finds the page already built. Same delivery-only contract as
           the head snippet above. --%>
-    {raw(assigns[:code_injection] && assigns[:code_injection].footer_html)}
+    {code_injection_html(assigns[:code_injection], :footer_html)}
   </body>
 </html>

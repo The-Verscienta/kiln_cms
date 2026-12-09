@@ -30,7 +30,7 @@ what a from-source deployment has to provide itself:
 
 | Library | Used for | If missing |
 |---|---|---|
-| libvips 8.x (`libvips42t64` on Debian trixie) | Every image derivative and transform | Uploads fail to derive; nothing else runs |
+| libvips 8.13 or later (`vix` bundles 8.18; `libvips42t64` on Debian trixie) | Every image derivative and transform | Uploads fail to derive; nothing else runs. Older than 8.13: the app refuses to boot, since it cannot block libvips' untrusted loaders |
 | `qpdf` | PDF metadata stripping on upload | A PDF that cannot be stripped is **refused** (a privacy control that silently does not apply is worse than none), see [media-pipeline.md](media-pipeline.md) |
 | `postgresql-client-18` (`pg_dump`) | In-app backups, and the pre-migrate backup at boot | Backups unavailable, and a boot with a migration pending is stopped. **Must be at least the server's major version**; see [backups.md](backups.md) |
 | `rclone` (a pinned upstream release, checksum-verified at build time) | The off-site copy of in-app backups to `BACKUP_RCLONE_REMOTE` and to **Rclone remote** destinations | With `BACKUP_RCLONE_REMOTE` set, every in-app backup's copy there fails, and the Backups page says so beforehand; an Rclone remote destination can't be saved. **Directory on this server** and **S3-compatible storage** destinations don't use it. See [backups.md](backups.md#it-needs-the-client-tools-in-the-image) |
