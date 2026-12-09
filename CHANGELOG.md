@@ -60,7 +60,7 @@ else.
 ### Changed
 
 - **Dependency refresh: every Elixir and JS dependency that can move does, including `sentry` 14, `peep` 6, `image` 1.0, `y_ex` 0.14, `phoenix_live_dashboard` 0.9 and `postgrex` 0.23; Prometheus histograms now export unrounded `le` bucket labels.**
-  A dashboard or alert that selects one `le` value by its old six-decimal string (`le="1.222222"`) must use the new one; `histogram_quantile` is unaffected. `bcrypt_elixir` 4, `gettext` 1.1, `sobelow` 0.19 and EXLA 1.1 are held, with the reason beside each in `mix.exs`. No migration, config or API change.
+  A dashboard or alert that selects one `le` value by its old six-decimal string (`le="1.222222"`) must use the new one; `histogram_quantile` is unaffected. `bcrypt_elixir` 4, `gettext` 1.1 and EXLA 1.1 are held, with the reason beside each in `mix.exs`. No migration, config or API change.
   ([#3723](https://github.com/The-Verscienta/kiln_cms/pull/3723) · [long form](docs/changelog/unreleased.md#dependency-refresh-2026-12))
 - **CI: a Markdown warning in `.github/SECURITY.md` now fails the security-page publisher, dry run included, naming the file, line and warning.**
   It used to print the warning and publish anyway, so a stray `]` or unclosed fence could garble the /security page. Advisory bodies, guides and release notes still only log warnings.
@@ -71,6 +71,12 @@ else.
 - **Backups: the Edit form of an S3 destination whose endpoint names a bucket says so and links to how to move it.**
   The table of stores that address a bucket in front of their host now follows each provider's docs: R2's `us` jurisdiction is added, and AWS China forms AWS doesn't offer are dropped.
   ([#3724](https://github.com/The-Verscienta/kiln_cms/pull/3724) · [long form](docs/changelog/unreleased.md#backup-s3-bucket-in-endpoint-hint))
+
+### Security
+
+- **Image processing blocks libvips' untrusted loaders (SVG, CSV, raw, libvips' own format and, in other libvips builds, ImageMagick and the rest) for the whole VM at boot; Kiln accepts none of those formats.**
+  `image` 1.0 found that its own attempt to block them never took effect. A boot on libvips older than 8.13, which cannot block them, now fails. Static analysis moves to `sobelow` 0.19, with every new finding reviewed.
+  ([#3728](https://github.com/The-Verscienta/kiln_cms/pull/3728) · [long form](docs/changelog/unreleased.md#libvips-untrusted-loaders))
 
 ## [1.15.0] - 2026-12-09
 

@@ -8,6 +8,7 @@ defmodule KilnCMS.Application do
   @impl true
   def start(_type, _args) do
     assert_dev_routes_disabled_in_prod!()
+    block_untrusted_image_loaders!()
     # A malformed revoked provenance key id refuses to boot: read as revoking
     # nothing, it would leave the key it meant to name trusted.
     :ok = KilnCMS.Provenance.KeyRegistry.validate_revoked!()
@@ -741,6 +742,29 @@ defmodule KilnCMS.Application do
   # release rather than a legitimate dev/test boot. `mailbox_preview` (#1314)
   # is the narrower flag config/e2e.exs uses for the mailbox alone, and is
   # refused for the same reason.
+  # libvips marks the loaders it has not fuzzed (SVG, CSV, raw, its own `.v`
+  # format, and in other builds ImageMagick, MATLAB, FITS, …) as untrusted. Kiln
+  # accepts none of those formats, but libvips picks a loader by sniffing the
+  # bytes, so `Image.open/1` would still hand an upload to one before
+  # `KilnCMS.ImageProcessor.validate_upload/1` rejects its format. Blocked here,
+  # for the whole VM, before any child can open an image.
+  #
+  # `VIPS_BLOCK_UNTRUSTED` (set in the Docker image) does the same, but only if
+  # it is in the environment when libvips initializes, and the `:image` app's
+  # old attempt to set it from Elixir never reached libvips. This call does
+  # not depend on that. It fails only on libvips older than 8.13, and a
+  # security control that silently does not apply is worse than a failed boot.
+  defp block_untrusted_image_loaders! do
+    case Vix.Vips.block_untrusted_set(true) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        raise "Refusing to boot: could not block libvips' untrusted loaders (#{reason}). " <>
+                "Kiln needs libvips 8.13 or later."
+    end
+  end
+
   defp assert_dev_routes_disabled_in_prod! do
     if Application.get_env(:kiln_cms, :compile_env) == :prod and
          (Application.get_env(:kiln_cms, :dev_routes) or

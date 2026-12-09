@@ -24,6 +24,8 @@ defmodule KilnCMSWeb.SitemapController do
   # how stale the sitemap can get, which is fine for crawlers.
   @cache_ttl :timer.minutes(5)
 
+  # Every interpolated value is escaped by KilnCMS.Xml.escape/1, served as application/xml.
+  # sobelow_skip ["XSS.SendResp"]
   def index(conn, _params) do
     # Per-org sitemap (epic #336): each site lists only its own published URLs.
     org = KilnCMSWeb.Tenant.current_org(conn)

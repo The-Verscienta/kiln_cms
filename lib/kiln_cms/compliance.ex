@@ -407,6 +407,9 @@ defmodule KilnCMS.Compliance do
   # phrase of the SAME rule that happens to be its prefix — PCRE alternation is
   # first-match, not longest-match, so the shorter branch would otherwise win
   # and the panel would quote the truncated phrase back at the author.
+  # An alternation of escaped literal phrases joined by \s+: nothing nested for a crafted input to
+  # backtrack on.
+  # sobelow_skip ["DOS.Regex"]
   defp build_regex(phrases) do
     alternation =
       phrases
