@@ -201,6 +201,18 @@ defmodule KilnCMS.Scripts.PublishSecurityTest do
       refute html =~ ~s(href="../)
     end
 
+    # #3603: a warning garbles the page a reporter reads to disclose, so it
+    # stops the publish instead of only reaching the log.
+    test "a Markdown warning in SECURITY.md raises with the file, line and message" do
+      broken = "# Security Policy\n\nReport it.\n\n```elixir\nnever closed\n"
+
+      error =
+        assert_raise RuntimeError, fn -> PublishSecurity.render_policy(broken, "SECURITY.md") end
+
+      assert error.message =~ "SECURITY.md has Markdown warnings"
+      assert error.message =~ ~r/error SECURITY\.md:5: Fenced Code Block .* not closed/
+    end
+
     test "lists notices newest first, escaped, under the type's segment, with the feed" do
       notices =
         PublishSecurity.sort_notices([
@@ -339,6 +351,26 @@ defmodule KilnCMS.Scripts.PublishSecurityTest do
           PublishSecurity.main(["--dry-run"], fetch: unreachable(), policy_source: missing)
         end)
       end
+    end
+  end
+
+  describe "a SECURITY.md with Markdown warnings" do
+    test "fails the dry run, outage or not, with the warning in the message" do
+      path =
+        Path.join(System.tmp_dir!(), "kiln_security_#{System.unique_integer([:positive])}.md")
+
+      File.write!(path, "# Security Policy\n\nReport it.\n\n```\nopen\n")
+      on_exit(fn -> File.rm(path) end)
+
+      error =
+        assert_raise RuntimeError, fn ->
+          capture_io(fn ->
+            PublishSecurity.main(["--dry-run"], fetch: unreachable(), policy_source: path)
+          end)
+        end
+
+      assert error.message =~ "#{path} has Markdown warnings"
+      assert error.message =~ "error #{path}:5: Fenced Code Block"
     end
   end
 

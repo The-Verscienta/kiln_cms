@@ -531,9 +531,11 @@ defmodule KilnCMS.ImageProcessor do
 
   # JPEG has no alpha channel, and libvips' own conversion flattens onto black.
   # White is what a transparent logo on a web page was drawn against.
+  # The option is `:background` (Image 1.0); Image ignores a key it does not
+  # know, so the old `:background_color` flattened onto black without an error.
   defp flatten_for(image, :jpg) do
     if Image.has_alpha?(image),
-      do: Image.flatten(image, background_color: :white),
+      do: Image.flatten(image, background: :white),
       else: {:ok, image}
   end
 
