@@ -68,6 +68,9 @@ else.
 - **A map or list in a number, date, select, people or plugin-typed custom field no longer crashes the content editor.**
   The field opens or reads as empty instead, whether the value was posted to the editor or already stored (raw SQL, an old backup, a field changed from JSON).
   ([#3720](https://github.com/The-Verscienta/kiln_cms/pull/3720) · [long form](docs/changelog/unreleased.md#editor-typed-field-shape))
+- **Saving an account's site audiences on the Accounts page changes only the boxes you changed.**
+  It wrote the whole set the page showed, so a stale page undid what another admin, a billing recompute or an approval wrote since it loaded; a page from before the upgrade is refused as out of date.
+  ([#3716](https://github.com/The-Verscienta/kiln_cms/pull/3716) · [long form](docs/changelog/unreleased.md#audiences-save-keeps-later-changes))
 
 ## [1.15.0] - 2026-12-09
 
