@@ -193,4 +193,88 @@ defmodule KilnCMSWeb.CollabPersisterTest do
     await(lv_high, &(&1 =~ "Saved"))
     assert CMS.get_page!(page.id, actor: high).title == "Now mine"
   end
+
+  # #3462: under collaboration TipTap fires its update for other peers' text
+  # too, and every tab used to push it — one keystroke became N body events,
+  # and a tab nobody touched never idled out. The rich-text host now says
+  # which tab persists the room, and only that tab relays remote text, as
+  # `rich_text_mirror` (assets/js/rich_text_push.js).
+  describe "which tab relays other peers' text (#3462)" do
+    defp rich_text_page(actor) do
+      CMS.create_page!(
+        %{
+          title: "Mirror",
+          slug: slug(),
+          blocks: [%{"_type" => "rich_text", "legacy_html" => ""}]
+        },
+        actor: actor
+      )
+    end
+
+    defp persister_attr(lv) do
+      [value] =
+        Regex.run(~r/data-collab-persister="([^"]*)"/, render(lv), capture: :all_but_first)
+
+      value
+    end
+
+    defp doc(text),
+      do: %{
+        "type" => "doc",
+        "content" => [
+          %{"type" => "paragraph", "content" => [%{"type" => "text", "text" => text}]}
+        ]
+      }
+
+    defp body_text(page, actor) do
+      [%Ash.Union{value: %{body: [%{"children" => [%{"text" => text}]}]}}] =
+        CMS.get_page!(page.id, actor: actor).blocks
+
+      text
+    end
+
+    test "the host names the persister's tab, and the election follows a leave",
+         %{conn: conn} do
+      {low, high} = two_editors()
+      page = rich_text_page(low)
+
+      {:ok, lv_low, _} = conn |> log_in(low) |> live(~p"/editor/content/page/#{page.id}")
+
+      {:ok, lv_high, _} =
+        build_conn() |> log_in(high) |> live(~p"/editor/content/page/#{page.id}")
+
+      await(lv_high, &(&1 =~ "2 editing"))
+      await(lv_low, &(&1 =~ "2 editing"))
+
+      assert persister_attr(lv_low) == "true"
+      assert persister_attr(lv_high) == "false"
+
+      GenServer.stop(lv_low.pid)
+      await(lv_high, &(&1 =~ ~s(data-collab-persister="true")))
+    end
+
+    test "the persister's mirrored body is autosaved like its own", %{conn: conn} do
+      {low, high} = two_editors()
+      page = rich_text_page(low)
+      [%Ash.Union{value: block}] = page.blocks
+
+      {:ok, lv_low, _} = conn |> log_in(low) |> live(~p"/editor/content/page/#{page.id}")
+
+      {:ok, lv_high, _} =
+        build_conn() |> log_in(high) |> live(~p"/editor/content/page/#{page.id}")
+
+      await(lv_low, &(&1 =~ "2 editing"))
+      await(lv_high, &(&1 =~ "2 editing"))
+
+      render_hook(lv_low, "rich_text_mirror", %{
+        "id" => block.id,
+        "idx" => "0",
+        "doc" => doc("typed by the other peer")
+      })
+
+      send(lv_low.pid, :autosave)
+      await(lv_low, &(&1 =~ "Saved"))
+      assert body_text(page, low) == "typed by the other peer"
+    end
+  end
 end
