@@ -35,6 +35,14 @@ carries the reasoning.
   - **Empty media blocks.** A video, audio or file block with nothing picked rendered an empty `kiln-video`/`kiln-audio`/`kiln-file` box, inside a `.kiln-block` wrapper on the live page. Its `:web` render is now empty, and the live page draws no wrapper for it, for a plugin block whose render is empty, or for an unexpanded fragment.
   - **A level-1 heading under the page title** is left to the heading advisory, which already warns about it (`heading_level_one`, #3538). Kiln does not rewrite an author's levels.
 
+<a id="collab-remote-edits-relay"></a>
+
+- **Other peers' rich text reaches the server once, from the persisting tab, and does not count as activity (#3462).** Under collaboration the Yjs binding applies another peer's text as an ordinary ProseMirror transaction, and TipTap fires `onUpdate` for it as for local typing. Every tab in a room therefore pushed `rich_text_body` (debounced, 300 ms) for each remote change: one keystroke became one event and one form validation per open tab, and since a LiveView event is activity to `KilnCMSWeb.IdleSession`, a tab nobody touched was kept awake as long as anyone else typed. v1.15.0 shipped this as a known issue.
+  - The rich-text host carries `data-collab-persister`, the same election `Session` uses for autosave (lowest user id present). A transaction from the Yjs binding (`isChangeOrigin` from `@tiptap/extension-collaboration`) is skipped by every other tab, and relayed by the persister's tab as `rich_text_mirror` (`assets/js/rich_text_push.js`).
+  - `rich_text_mirror` is handled exactly as `rich_text_body`, but is listed with the other automatic events in `IdleSession.activity_event?/1`, so a passive persister idles out too.
+  - A tab that skipped remote text catches its form up before it can be written: on a Save or workflow button (`data-flush-body`), on a lock takeover's `flush_body`, and when it is elected persister because the previous one left.
+  - A non-persisting tab's own in-page preview, word count and SEO checks now follow other peers' text only when its person next types or saves; the pop-out preview follows the persister's broadcasts as before.
+
 <a id="refire-change-while-running"></a>
 
 - **A change made while a referrer's re-fire runs is no longer dropped (#3675), and the re-fire wave's bound is tested in the production report's shape (#3674).** #3360 took `:executing` out of the unique states of the workers that read the live row, and kept it on `RefireWorker` for fear of loosening the wave bound #3632 had just added. With it there, a target that changed again while one of its referrers was being re-fired queued nothing: the new job counted as a duplicate of the running one, which had read the target before the change, so the referrer kept the older expansion until something changed it again. v1.15.0 shipped this as a known issue.
