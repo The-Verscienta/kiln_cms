@@ -105,9 +105,6 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **After a site's slug or custom domain changes, published pages keep linking to the old host.** Affects bylines and other absolute URLs in fired artifacts until each document is published again. Run `mix kiln.refire_all` after the change.
   ([#3282](https://github.com/The-Verscienta/kiln_cms/issues/3282))
 
-- **A page opened at its path alias shows no reference byline and leaves inherited (`:fallback`) fields blank, though the same page at its slug shows both; link to the slug where that matters.**
-  ([#3193](https://github.com/The-Verscienta/kiln_cms/issues/3193) · [long form](docs/changelog/v1.13.0.md#alias-page-bylines-fallback))
-
 - **A release preview shows a fragment's currently published body, not the version the same release will publish; open the target's own entry in the preview to review it.**
   ([#3289](https://github.com/The-Verscienta/kiln_cms/issues/3289) · [long form](docs/changelog/v1.13.0.md#release-preview-fragments))
 
@@ -222,6 +219,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 ### Fixed
 
+- **A page or post opened at its path alias now shows its reference byline and inherited (`:fallback`) fields, as it does at its slug.**
+  The alias route built its own page data and skipped both, so the byline and any field a translation inherits along the locale chain rendered blank there.
+  ([#3193](https://github.com/The-Verscienta/kiln_cms/issues/3193) · [long form](docs/changelog/unreleased.md#alias-page-bylines-fallback))
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
   ([#3706](https://github.com/The-Verscienta/kiln_cms/pull/3706) · [long form](docs/changelog/unreleased.md#bulk-add-release-full))

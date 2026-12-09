@@ -162,6 +162,12 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="alias-page-bylines-fallback"></a>
+
+- **A document served at its path alias renders the same as at its slug (#3193).** `ContentController.serve_alias/2` assembled its own payload (`record`, `blocks`, `translations`) instead of the one `payload/5` builds for the slug route, so it never ran `KilnCMS.I18n.FieldFallback.fill/1` and carried no `:bylines`. A page or post at its `path_alias` therefore showed no public byline from its flagged `:reference` fields (#2044), its JSON-LD named no author from them, and a translation's empty `:fallback` fields (#1327), including a record attribute opted in through `:field_localization` such as `seo_description`, rendered blank instead of inheriting along the locale chain.
+  - Both routes now build the payload through one function, `build_payload/4`. The alias payload is still uncached; its ETag digest is computed at render time, as since #2765, so the added fields move the validator the same way they do on the slug route.
+  - No configuration or data change: the next request to an aliased page renders the byline and inherited fields.
+
 <a id="content-cache-cluster-bust"></a>
 
 - **A content write's cache busts reach every node.** On a multi-node deployment, a write that changed a live page's published state (unpublish, archive, trash, expiry, or an audience or lock change) cleared the cached page only on the node that handled it, and every other node kept serving the old anonymous HTML until the cache's 60-minute TTL, including a page that had just been made member-only. The page's sitemap, `llms.txt` and feed entries lingered the same way.
