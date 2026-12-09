@@ -23,6 +23,11 @@ defmodule KilnCMS.Jobs.OneAtATime do
       values for those keys. A job inserted with a `unique:` override that
       changes the keys is still serialized by the worker's keys. A worker
       without `:keys` raises: an empty key would match every job it has.
+      A worker whose unique key holds more than the row it writes passes
+      `keys:` to serialize on fewer of them: `RefireWorker` keeps
+      pass-through and must-fire jobs for one document apart in its unique
+      key, but both write that document's artifacts, so they take turns by
+      `[:org_id, :type, :id]`.
     * **Who goes first** is whoever started first: `attempted_at`, then the
       lower id. So two jobs that start together do not both snooze, and a
       retry of an older job waits for a newer one that is already running.
@@ -65,21 +70,27 @@ defmodule KilnCMS.Jobs.OneAtATime do
   `:ok` when `job` may run now, `{:snooze, seconds}` when another job of
   `worker` with the same unique key started before it and is still executing.
 
-  Raises `ArgumentError` when `worker` declares no unique `:keys`.
+  `keys:` serializes on those args instead of the worker's unique `:keys`.
+
+  Raises `ArgumentError` when `worker` declares no unique `:keys` and no
+  `keys:` is given.
   """
-  @spec wait_turn(module(), Oban.Job.t()) :: :ok | {:snooze, pos_integer()}
-  def wait_turn(worker, %Oban.Job{id: nil}) do
-    _keys = keys!(worker)
+  @spec wait_turn(module(), Oban.Job.t(), [{:keys, [atom(), ...]}]) ::
+          :ok | {:snooze, pos_integer()}
+  def wait_turn(worker, job, opts \\ [])
+
+  def wait_turn(worker, %Oban.Job{id: nil}, opts) do
+    _keys = keys!(worker, opts)
     :ok
   end
 
-  def wait_turn(worker, %Oban.Job{} = job) do
-    if ahead?(worker, job), do: {:snooze, @snooze_seconds}, else: :ok
+  def wait_turn(worker, %Oban.Job{} = job, opts) do
+    if ahead?(worker, job, keys!(worker, opts)), do: {:snooze, @snooze_seconds}, else: :ok
   end
 
-  defp ahead?(worker, %Oban.Job{id: id, args: args} = job) do
+  defp ahead?(worker, %Oban.Job{id: id, args: args} = job, keys) do
     name = inspect(worker)
-    key = Map.take(args, Enum.map(keys!(worker), &to_string/1))
+    key = Map.take(args, Enum.map(keys, &to_string/1))
     started = job.attempted_at || DateTime.utc_now()
     live_since = DateTime.add(DateTime.utc_now(), -orphan_after_ms(worker, job), :millisecond)
 
@@ -101,8 +112,8 @@ defmodule KilnCMS.Jobs.OneAtATime do
     end
   end
 
-  defp keys!(worker) do
-    case worker.__opts__() |> Keyword.get(:unique, []) |> Keyword.get(:keys, []) do
+  defp keys!(worker, opts) do
+    case Keyword.get(opts, :keys) || unique_keys(worker) do
       [_ | _] = keys ->
         keys
 
@@ -111,5 +122,9 @@ defmodule KilnCMS.Jobs.OneAtATime do
               "#{inspect(worker)} declares no unique :keys, so OneAtATime would hold " <>
                 "every one of its jobs behind any other"
     end
+  end
+
+  defp unique_keys(worker) do
+    worker.__opts__() |> Keyword.get(:unique, []) |> Keyword.get(:keys, [])
   end
 end

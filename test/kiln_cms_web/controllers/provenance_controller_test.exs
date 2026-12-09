@@ -3,6 +3,7 @@ defmodule KilnCMSWeb.ProvenanceControllerTest do
   # async: false — provenance config + signing key are global env state.
   use KilnCMSWeb.ConnCase, async: false
 
+  import ExUnit.CaptureLog, only: [with_log: 1]
   import KilnCMS.TypedFixtures
 
   alias KilnCMS.CMS
@@ -20,6 +21,9 @@ defmodule KilnCMSWeb.ProvenanceControllerTest do
       ai_disclosure: :human,
       signing_key: {:env, %{"var" => var}}
     )
+
+    # The 503's server-log line is said once per distinct cause per node.
+    :persistent_term.erase({KilnCMSWeb.ProvenanceController, :unavailable_logged})
 
     on_exit(fn ->
       if prev, do: Application.put_env(:kiln_cms, KilnCMS.Provenance, prev)
@@ -94,6 +98,184 @@ defmodule KilnCMSWeb.ProvenanceControllerTest do
     assert info["key_id"] =~ ~r/^sha256:[0-9a-f]{64}$/
     assert info["public_key_pem"] =~ "BEGIN PUBLIC KEY"
     assert is_binary(info["public_key_b64"])
+  end
+
+  describe "revoking a key you no longer trust" do
+    # Rotate to a fresh active key, keeping the outgoing one registered as
+    # retired by its public half. Returns the outgoing key's id.
+    defp rotate_keeping_retired! do
+      cfg = Application.get_env(:kiln_cms, KilnCMS.Provenance)
+      {:env, %{"var" => old_var}} = Keyword.fetch!(cfg, :signing_key)
+      {:ok, outgoing} = KilnCMS.Keys.rsa_private_key(System.get_env(old_var))
+      {:ok, %{key_id: outgoing_id}} = KilnCMS.Provenance.KeyRegistry.current()
+
+      var = "KILN_TEST_PROV_NEW_#{System.unique_integer([:positive])}"
+      System.put_env(var, KilnCMS.Keys.generate_rsa_pem())
+      on_exit(fn -> System.delete_env(var) end)
+
+      Application.put_env(
+        :kiln_cms,
+        KilnCMS.Provenance,
+        Keyword.merge(cfg,
+          signing_key: {:env, %{"var" => var}},
+          retired_keys: [KilnCMS.Keys.rsa_public_key_pem(outgoing)]
+        )
+      )
+
+      outgoing_id
+    end
+
+    defp revoke!(key_id) do
+      cfg = Application.get_env(:kiln_cms, KilnCMS.Provenance)
+
+      Application.put_env(
+        :kiln_cms,
+        KilnCMS.Provenance,
+        Keyword.put(cfg, :revoked_key_ids, [key_id])
+      )
+    end
+
+    test "the public key leaves a revoked key out of keys and lists its id", %{conn: conn} do
+      retired = rotate_keeping_retired!()
+
+      info = conn |> get(~p"/api/provenance/public-key") |> json_response(200)
+      assert Enum.any?(info["keys"], &(&1["key_id"] == retired))
+      assert info["revoked"] == []
+
+      revoke!(retired)
+
+      info = conn |> get(~p"/api/provenance/public-key") |> json_response(200)
+      refute Enum.any?(info["keys"], &(&1["key_id"] == retired))
+      assert info["revoked"] == [retired]
+      refute info["key_id"] == retired
+    end
+
+    test "a revoked active key is not published; the log says why, the 503 does not",
+         %{conn: conn} do
+      {:ok, %{key_id: active}} = KilnCMS.Provenance.KeyRegistry.current()
+      revoke!(active)
+
+      {resp, log} = with_log(fn -> get(conn, ~p"/api/provenance/public-key") end)
+      body = json_response(resp, 503)
+
+      assert %{"errors" => [%{"code" => "provenance_unavailable", "detail" => detail}]} = body
+      assert detail == "Signing key unavailable."
+      # Additive beside the error: the ids a consumer must stop trusting, and
+      # when to ask again.
+      assert body["revoked"] == [active]
+      assert get_resp_header(resp, "retry-after") == ["300"]
+
+      assert log =~ "#{active} is revoked"
+      assert log =~ "KILN_PROVENANCE_KEY_FILE"
+      # Described, not `inspect`ed.
+      refute log =~ "{:revoked_key_id"
+    end
+
+    test "a manifest signed with a revoked key is unverifiable, with reason revoked_key",
+         %{conn: conn} do
+      slug = published_page()
+      retired = rotate_keeping_retired!()
+
+      body = conn |> get("/api/provenance/verify/page/#{slug}") |> json_response(200)
+      assert body["status"] == "verified"
+      assert Map.has_key?(body, "reason")
+      assert body["reason"] == nil
+
+      revoke!(retired)
+
+      body = conn |> get("/api/provenance/verify/page/#{slug}") |> json_response(200)
+      assert body["status"] == "unverifiable"
+      assert body["reason"] == "revoked_key"
+      assert body["key_id"] == retired
+      assert body["authentic"] == nil
+    end
+  end
+
+  describe "an unavailable signing key" do
+    defp set_signing_key!(source) do
+      cfg = Application.get_env(:kiln_cms, KilnCMS.Provenance)
+      Application.put_env(:kiln_cms, KilnCMS.Provenance, Keyword.put(cfg, :signing_key, source))
+    end
+
+    # A published page whose stored manifest is gone, so the manifest endpoint
+    # has to sign one and meets the key error.
+    defp unsigned_page! do
+      slug = published_page()
+
+      KilnCMS.Repo.query!(
+        """
+        UPDATE published_artifacts a SET manifest = NULL
+        FROM pages p WHERE a.document_id = p.id AND p.slug = $1
+        """,
+        [slug]
+      )
+
+      KilnCMS.Firing.Cache.clear()
+      slug
+    end
+
+    defp unavailable_detail(conn, path) do
+      assert %{"errors" => [%{"code" => "provenance_unavailable", "detail" => detail}]} =
+               conn |> get(path) |> json_response(503)
+
+      detail
+    end
+
+    test "key material set as the source is never echoed into the 503", %{conn: conn} do
+      slug = unsigned_page!()
+      pem = KilnCMS.Keys.generate_rsa_pem()
+      set_signing_key!(pem)
+
+      {_, log} =
+        with_log(fn ->
+          for path <- ["/api/provenance/public-key", "/api/provenance/page/#{slug}"] do
+            detail = unavailable_detail(conn, path)
+            assert detail == "Signing key unavailable."
+            refute detail =~ "BEGIN"
+            refute detail =~ pem
+          end
+        end)
+
+      # The server log names the shape of the mistake, never the value.
+      assert log =~ "is a string"
+      refute log =~ "BEGIN"
+    end
+
+    test "an unreadable key file's path is not in the 503", %{conn: conn} do
+      path = "/nonexistent/kiln-prov-#{System.unique_integer([:positive])}.pem"
+      set_signing_key!({:file, %{"path" => path}})
+
+      detail = unavailable_detail(conn, "/api/provenance/public-key")
+      refute detail =~ path
+      refute detail =~ "nonexistent"
+    end
+
+    test "a cause is logged once, and again after the key has recovered", %{conn: conn} do
+      good = Application.get_env(:kiln_cms, KilnCMS.Provenance)[:signing_key]
+      path = "/nonexistent/kiln-prov-latch-#{System.unique_integer([:positive])}.pem"
+      fail = fn -> get(conn, ~p"/api/provenance/public-key") |> json_response(503) end
+      count = fn log -> log |> String.split(path) |> length() |> Kernel.-(1) end
+
+      set_signing_key!({:file, %{"path" => path}})
+      {_, log} = with_log(fn -> for _ <- 1..3, do: fail.() end)
+      assert count.(log) == 1
+
+      set_signing_key!(good)
+      assert conn |> get(~p"/api/provenance/public-key") |> json_response(200)
+
+      set_signing_key!({:file, %{"path" => path}})
+      {_, log} = with_log(fn -> fail.() end)
+      assert count.(log) == 1
+    end
+
+    test "an unset variable's name is not in the 503", %{conn: conn} do
+      var = "KILN_TEST_PROV_UNSET_#{System.unique_integer([:positive])}"
+      set_signing_key!({:env, %{"var" => var}})
+      KilnCMS.Provenance.forget_stored_key()
+
+      detail = unavailable_detail(conn, "/api/provenance/public-key")
+      refute detail =~ var
+    end
   end
 
   test "advertises the manifest URL on the delivery response", %{conn: conn} do
@@ -189,8 +371,10 @@ defmodule KilnCMSWeb.ProvenanceControllerTest do
         Keyword.put(cfg, :signing_key, {:env, %{"var" => var}})
       )
 
-      assert conn |> status(slug) |> json_response(200) |> Map.fetch!("status") ==
-               "unverifiable"
+      body = conn |> status(slug) |> json_response(200)
+      assert body["status"] == "unverifiable"
+      # Additive: `status` keeps its closed set and `reason` says which kind.
+      assert body["reason"] == "unknown_key"
     end
 
     test "?surface= picks the artifact, and an unknown one 404s", %{conn: conn} do

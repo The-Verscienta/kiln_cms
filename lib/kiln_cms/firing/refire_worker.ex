@@ -29,6 +29,25 @@ defmodule KilnCMS.Firing.RefireWorker do
     * **Below editors' saves.** `priority: 5` on the shared `:firing` queue, so
       a person's save (`FireWorker`, priority 0) is not queued behind a wave.
 
+  ### A change made while a refire runs (#3675)
+
+  A refire reads the live row and its targets' artifacts when it runs. A
+  target that changes again meanwhile enqueues this document once more, and
+  that job must not be absorbed by the running one, which read the target
+  before the change: the referrer would keep the older expansion until the
+  next change. So `:executing` is not among the unique states, and the new
+  job waits for the running one (`KilnCMS.Jobs.OneAtATime`) by document,
+  `[:org_id, :type, :id]`, so a pass-through job and one that must fire take
+  turns as well. While it waits it sits in `:scheduled`, which still absorbs
+  every further enqueue: one refire runs and at most one waits per document
+  and `"through"`.
+
+  That does not loosen the bound above. The extra job exists only because a
+  target fired while this document ran, so it adds at most one fire per
+  target fire, and a second fire of a document nothing changed for comes out
+  the same and stops there (or passes through). The hop cap still holds,
+  since the job carries the path it came by.
+
   ### Passing through an unchanged document
 
   A document's artifact is expanded with its own audience
@@ -60,13 +79,20 @@ defmodule KilnCMS.Firing.RefireWorker do
       # once per route. `"through"` is in, so a pass-through job — which may
       # skip the fire — never absorbs a job that must fire.
       keys: [:org_id, :type, :id, :through],
-      states: [:scheduled, :available, :executing, :retryable, :suspended]
+      # No `:executing`: a running refire read its targets before the change
+      # that queued this one (#3675). `OneAtATime` makes the new job wait.
+      states: [:scheduled, :available, :retryable, :suspended]
     ]
 
   alias KilnCMS.Cache
   alias KilnCMS.CMS.Fragments
   alias KilnCMS.Firing
   alias KilnCMS.Firing.{Engine, References, Surfaces}
+  alias KilnCMS.Jobs.OneAtATime
+
+  # What two refires must not run beside each other for: the document they
+  # write. Narrower than the unique key, which keeps `"through"` apart.
+  @turn_keys [:org_id, :type, :id]
 
   @doc """
   How many hops from the document that started a wave a re-fire still runs.
@@ -76,17 +102,27 @@ defmodule KilnCMS.Firing.RefireWorker do
   def max_hops, do: Fragments.max_depth() + 1
 
   @impl Oban.Worker
-  def perform(%Oban.Job{
-        args: %{"org_id" => org_id, "type" => type_str, "id" => id, "visited" => visited} = args
-      }) do
+  def perform(
+        %Oban.Job{
+          args: %{"org_id" => org_id, "type" => type_str, "id" => id, "visited" => visited} = args
+        } = job
+      ) do
     type = References.type_atom(type_str)
     node_key = type && References.key(type, id)
 
     cond do
-      is_nil(type) -> :ok
-      node_key in visited -> :ok
-      length(visited) > max_hops() -> :ok
-      true -> refire(org_id, type, id, visited ++ [node_key], args["through"])
+      is_nil(type) ->
+        :ok
+
+      node_key in visited ->
+        :ok
+
+      length(visited) > max_hops() ->
+        :ok
+
+      true ->
+        with :ok <- OneAtATime.wait_turn(__MODULE__, job, keys: @turn_keys),
+             do: refire(org_id, type, id, visited ++ [node_key], args["through"])
     end
   end
 
