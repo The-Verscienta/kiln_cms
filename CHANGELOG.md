@@ -231,7 +231,7 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 - **CI: a Markdown warning in `.github/SECURITY.md` now fails the security-page publisher, dry run included, naming the file, line and warning.**
   It used to print the warning and publish anyway, so a stray `]` or unclosed fence could garble the /security page. Advisory bodies, guides and release notes still only log warnings.
-  ([#PR_NUM](https://github.com/The-Verscienta/kiln_cms/pull/PR_NUM) · [long form](docs/changelog/unreleased.md#security-md-warnings-fail))
+  ([#3714](https://github.com/The-Verscienta/kiln_cms/pull/3714) · [long form](docs/changelog/unreleased.md#security-md-warnings-fail))
 
 ### Fixed
 
