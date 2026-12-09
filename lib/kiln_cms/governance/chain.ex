@@ -262,6 +262,17 @@ defmodule KilnCMS.Governance.Chain do
   end
 
   @doc """
+  Whether boot should give the `unsigned_while_in_use?/0` warning: it applies,
+  and the reason nothing signs is not a revoked key. A revoked key has its own
+  boot warning (`KilnCMS.Provenance.KeyRegistry.revocation_report/0`), and
+  this one's advice, to configure a key, would only blur it.
+  """
+  @spec unsigned_boot_warning?() :: boolean()
+  def unsigned_boot_warning? do
+    unsigned_while_in_use?() and not match?({:revoked, _}, KilnCMS.Provenance.key_status())
+  end
+
+  @doc """
   Pure half of `unsigned_while_in_use?/0` — see `KilnCMSWeb.Tenant.gap?/1`.
   """
   @spec unsigned_while_in_use?(boolean(), boolean(), boolean(), boolean()) :: boolean()
@@ -269,8 +280,10 @@ defmodule KilnCMS.Governance.Chain do
     enabled? and not has_signing_key? and (every_write? or any_anchors?)
   end
 
+  # Through the registry rather than `Keys.fetch/1`, so a revoked active key
+  # counts as no key: it signs nothing.
   defp provenance_signing_key? do
-    match?({:ok, _pem}, KilnCMS.Keys.fetch(:provenance))
+    match?({:ok, _entry}, KilnCMS.Provenance.KeyRegistry.current())
   end
 
   # Cross-tenant presence only — a boot advisory must not depend on which org
@@ -535,9 +548,30 @@ defmodule KilnCMS.Governance.Chain do
       signature_broken?(anchor, old_type, source_id) ->
         raise reattest_tamper(anchor, source_id, "its existing signature does not verify")
 
+      revoked_key?(anchor) ->
+        raise reattest_revoked(anchor, source_id)
+
       true ->
         :ok
     end
+  end
+
+  # An anchor signed by a revoked key reads `:unverifiable` like one under a key
+  # we no longer hold, but it is not the same case: the operator has said that
+  # key is not trusted, so whatever it signed may not be what was written.
+  # Re-signing it here would turn it `:verified` under the current key without
+  # anyone having looked at it.
+  defp revoked_key?(%{key_id: key_id}) when is_binary(key_id),
+    do:
+      match?({:error, {:revoked_key_id, _}}, KilnCMS.Provenance.KeyRegistry.check_revoked(key_id))
+
+  defp revoked_key?(_unsigned), do: false
+
+  defp reattest_revoked(anchor, source_id) do
+    "refusing to promote: history anchor #{anchor.id} for document #{source_id} " <>
+      "is signed by revoked key #{anchor.key_id}, and is never re-signed with " <>
+      "the current key. A type whose history holds anchors signed by a " <>
+      "revoked key can't be promoted."
   end
 
   # An unsigned anchor has no signature to break (it is not re-signed anyway). A
