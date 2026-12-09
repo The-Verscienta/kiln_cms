@@ -60,7 +60,7 @@ else.
 ### Changed
 
 - **Dependency refresh: every Elixir and JS dependency that can move does, including `sentry` 14, `peep` 6, `image` 1.0, `y_ex` 0.14, `phoenix_live_dashboard` 0.9, `postgrex` 0.23 and, under `KILN_ML`, Nx and EXLA 1.1; Prometheus histograms now export unrounded `le` bucket labels.**
-  A dashboard or alert that selects one `le` value by its old six-decimal string (`le="1.222222"`) must use the new one; `histogram_quantile` is unaffected. `bcrypt_elixir` 4, `gettext` 1.1 and `sobelow` 0.19 are held, with the reason beside each in `mix.exs`. No migration, config or API change.
+  A dashboard or alert that selects one `le` value by its old six-decimal string (`le="1.222222"`) must use the new one; `histogram_quantile` is unaffected. `bcrypt_elixir` 4 and `gettext` 1.1 are held, with the reason beside each in `mix.exs`. No migration, config or API change.
   ([#3723](https://github.com/The-Verscienta/kiln_cms/pull/3723) · [long form](docs/changelog/unreleased.md#dependency-refresh-2026-12))
 
 ### Fixed
@@ -68,6 +68,12 @@ else.
 - **A map or list in a number, date, select, people or plugin-typed custom field no longer crashes the content editor.**
   The field opens or reads as empty instead, whether the value was posted to the editor or already stored (raw SQL, an old backup, a field changed from JSON).
   ([#3720](https://github.com/The-Verscienta/kiln_cms/pull/3720) · [long form](docs/changelog/unreleased.md#editor-typed-field-shape))
+
+### Security
+
+- **Image processing blocks libvips' untrusted loaders (SVG, CSV, raw, libvips' own format and, in other libvips builds, ImageMagick and the rest) for the whole VM at boot; Kiln accepts none of those formats.**
+  `image` 1.0 found that its own attempt to block them never took effect. A boot on libvips older than 8.13, which cannot block them, now fails. Static analysis moves to `sobelow` 0.19, with every new finding reviewed.
+  ([long form](docs/changelog/unreleased.md#libvips-untrusted-loaders))
 
 ## [1.15.0] - 2026-12-09
 

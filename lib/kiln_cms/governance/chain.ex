@@ -1982,6 +1982,9 @@ defmodule KilnCMS.Governance.Chain do
 
   defp type_of(resource), do: to_string(KilnCMS.Firing.Engine.document_type(struct(resource)))
 
+  # Module.concat on a module Kiln already defines (a registered resource or its AshPaperTrail
+  # Version twin): no new atom from input.
+  # sobelow_skip ["DOS.ModuleConcat"]
   defp version_scope(resource, source_id) do
     Module.concat(resource, Version)
     |> Ash.Query.filter(version_source_id == ^source_id)

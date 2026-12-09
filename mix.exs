@@ -823,11 +823,7 @@ defmodule KilnCMS.MixProject do
       {:usage_rules, "~> 1.2", only: [:dev], runtime: false},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
-      # Held at 0.14: 0.15–0.19 add check families (DOS.Regex, DOS.ModuleConcat
-      # on dynamic names, Crypto.WeakHash, per-pipeline Config.CSP, …) that
-      # report 43 findings on this tree, each needing triage and an inline
-      # `# sobelow_skip` or a fix before `exit: "low"` passes. Lift with that.
-      {:sobelow, "~> 0.14.1", only: [:dev, :test], runtime: false},
+      {:sobelow, "~> 0.19", only: [:dev, :test], runtime: false},
       {:mix_audit, "~> 2.1", only: [:dev, :test], runtime: false},
       # Line coverage (#1314). `mix coveralls.*` wraps `mix test --cover`; the
       # floor and skip list live in coveralls.json, the CI wiring in
