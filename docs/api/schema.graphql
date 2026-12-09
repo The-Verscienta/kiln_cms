@@ -180,7 +180,7 @@ enum CategorySortField {
 }
 
 input CategorySortInput {
-  order: SortOrder
+  order: SortOrder = ASC
   field: CategorySortField!
 }
 
@@ -1474,7 +1474,7 @@ enum EntrySortField {
 }
 
 input EntrySortInput {
-  order: SortOrder
+  order: SortOrder = ASC
   field: EntrySortField!
   highlightInput: EntryHighlightFieldInput
 }
@@ -1967,7 +1967,7 @@ enum MediaItemSortField {
 }
 
 input MediaItemSortInput {
-  order: SortOrder
+  order: SortOrder = ASC
   field: MediaItemSortField!
 }
 
@@ -2916,7 +2916,7 @@ enum PageSortField {
 }
 
 input PageSortInput {
-  order: SortOrder
+  order: SortOrder = ASC
   field: PageSortField!
   highlightInput: PageHighlightFieldInput
 }
@@ -3744,7 +3744,7 @@ enum PostSortField {
 }
 
 input PostSortInput {
-  order: SortOrder
+  order: SortOrder = ASC
   field: PostSortField!
   highlightInput: PostHighlightFieldInput
 }
@@ -3934,7 +3934,7 @@ enum RedirectSortField {
 }
 
 input RedirectSortInput {
-  order: SortOrder
+  order: SortOrder = ASC
   field: RedirectSortField!
 }
 
@@ -4223,7 +4223,7 @@ type RootQueryType {
     filter: PageFilterInput
 
     "The number of records to return. Maximum 100"
-    limit: Int
+    limit: Int = 25
 
     "The number of records to skip."
     offset: Int
@@ -4379,7 +4379,7 @@ type RootQueryType {
     filter: PostFilterInput
 
     "The number of records to return. Maximum 100"
-    limit: Int
+    limit: Int = 25
 
     "The number of records to skip."
     offset: Int
@@ -4537,7 +4537,7 @@ type RootQueryType {
     filter: EntryFilterInput
 
     "The number of records to return. Maximum 100"
-    limit: Int
+    limit: Int = 25
 
     "The number of records to skip."
     offset: Int
@@ -5133,7 +5133,7 @@ enum TagGroupSortField {
 }
 
 input TagGroupSortInput {
-  order: SortOrder
+  order: SortOrder = ASC
   field: TagGroupSortField!
 }
 
@@ -5148,7 +5148,7 @@ enum TagSortField {
 }
 
 input TagSortInput {
-  order: SortOrder
+  order: SortOrder = ASC
   field: TagSortField!
 }
 
