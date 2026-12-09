@@ -113,7 +113,7 @@ defmodule KilnCMSWeb.BlockComponents do
                 boundary is the block's own `:web` serializer, see `view/1`);
                 rendering it raw avoids re-parsing span-dense highlighted HTML
                 on every request. --%>
-          <div class="space-y-2">{Phoenix.HTML.raw(@block.content)}</div>
+          <div class="space-y-2">{built_rich_text(@block.content)}</div>
         <% @type == "quote" -> %>
           <blockquote class="border-l-4 border-base-300 pl-3 italic">{@block.content}</blockquote>
         <% @type == "image" -> %>
@@ -1074,6 +1074,11 @@ defmodule KilnCMSWeb.BlockComponents do
   defp form_input_type(:phone), do: "tel"
   defp form_input_type(:url), do: "url"
   defp form_input_type(:string), do: "text"
+
+  # A rich-text view's `content`, which only `view/1` builds, from the block's own
+  # `:web` serializer: Portable Text rendered, or stored HTML through the sanitizer.
+  # sobelow_skip ["XSS.Raw"]
+  defp built_rich_text(html), do: Phoenix.HTML.raw(html)
 
   @doc """
   The maps `render_block/1` takes, built straight from typed blocks (anything
