@@ -94,12 +94,11 @@ defmodule KilnCMSWeb.EnumerationRequestFormsTest do
   end
 
   describe "the plain POST routes behind them" do
-    # These routes are the no-JavaScript fallback for the two forms. As shipped
-    # they raise for EVERY address — `AuthController.success/4` is handed a nil
-    # user by a request activity and `totp_enabled?/1` has no clause for it — so
-    # the response is a 500 either way. The raise is observed rather than
-    # asserted away: what matters here is that known and unknown fail alike, and
-    # that a future fix (a redirect with one flash) is held to the same bar.
+    # These routes are the no-JavaScript fallback for the two forms.
+    # `AuthController.success/4` is handed a nil user by a request activity;
+    # the reset request has its own clause and answers a redirect with the
+    # reset form's sentence. A raise is still observed rather than rescued
+    # away, so known and unknown are held to the same bar either way.
     defp post_request(path, address) do
       build_conn()
       |> Plug.Test.init_test_session(%{})
@@ -113,11 +112,21 @@ defmodule KilnCMSWeb.EnumerationRequestFormsTest do
       unknown = address("unknown")
       seed_user(known)
 
-      assert_indistinguishable(
-        fn -> post_request("/auth/user/password/reset_request", known) end,
-        fn -> post_request("/auth/user/password/reset_request", unknown) end,
-        [known, unknown]
-      )
+      seen =
+        assert_indistinguishable(
+          fn -> post_request("/auth/user/password/reset_request", known) end,
+          fn -> post_request("/auth/user/password/reset_request", unknown) end,
+          [known, unknown]
+        )
+
+      # A redirect with the reset form's own sentence, not a raise.
+      assert seen.status == 302
+      assert seen.headers == [{"location", "/sign-in"}]
+
+      assert seen.flash == %{
+               "info" =>
+                 "If this user exists in our system, you will be contacted with password reset instructions shortly."
+             }
     end
 
     test "POST /auth/user/magic_link/request answers a known and an unknown address alike" do

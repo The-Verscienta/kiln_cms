@@ -42,7 +42,10 @@ defmodule KilnCMS.Accounts.AccountThrottleTest do
     )
 
     on_exit(fn -> Application.put_env(:kiln_cms, AccountThrottle, previous) end)
-    :ok
+
+    # The alert tests claim a window and then expect the next claim refused,
+    # which six hours turning between the two would admit (#3611).
+    KilnCMS.ChallengeFixtures.pin_windows!([:alert])
   end
 
   defp email, do: "throttle-#{System.unique_integer([:positive])}@example.com"

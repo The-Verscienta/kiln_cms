@@ -42,6 +42,34 @@ defmodule KilnCMS.Provenance.KeyRegistry do
   Entries that can't be resolved are logged and skipped: one unreadable path
   must not take down verification for the keys that *are* readable.
 
+  ## Revoking a key you no longer trust
+
+  Neither route above can remove a *retired* registration, and the key
+  `/setup` generated is trusted as retired once a mounted key replaces it
+  (`stored_but_replaced/0`). Revocation is the explicit way to stop trusting
+  one: list its `key_id` in `:revoked_key_ids`, or in
+  `KILN_PROVENANCE_REVOKED_KEY_IDS` (comma- or whitespace-separated, parsed by
+  `KilnCMS.Provenance.parse_revoked_key_ids!/1` into `:revoked_key_ids_env`).
+
+      config :kiln_cms, KilnCMS.Provenance,
+        revoked_key_ids: ["sha256:4f1c…"]
+
+  The two are a union, like the retired lists: nothing un-revokes a key but
+  removing it from both. A revoked key:
+
+    * never verifies: `verifier/1` answers `{:error, {:revoked_key_id, id}}`,
+      distinct from `{:unknown_key_id, id}`, whether it is the active key or a
+      retired one;
+    * is never published: `retired/0` leaves it out, and `current/0` answers
+      the same error when the active key is the revoked one;
+    * never signs: `KilnCMS.Provenance.Signer.sign/1` refuses it.
+
+  An id is `sha256:` and 64 hex digits, as `key_id/1` gives it; case,
+  surrounding space and the `sha256:` prefix itself are optional. A malformed
+  one refuses to boot (`validate_revoked!/0`) rather than being read as
+  revoking nothing. Revocation is read from config on every call and never
+  cached, so it holds inside a `with_cache/1` scope too.
+
   ## Resolution is not cached across time, only within a scope
 
   A resolution reads and PEM-decodes every configured key. A standing cache
@@ -143,6 +171,14 @@ defmodule KilnCMS.Provenance.KeyRegistry do
   """
   @spec current() :: {:ok, entry()} | {:error, term()}
   def current do
+    with {:ok, %{key_id: key_id}} = resolved <- resolve_current(),
+         :ok <- check_revoked(key_id),
+         do: resolved
+  end
+
+  # The active key whatever its revocation, which `current/0` applies on top.
+  # Cached unfiltered, so the revoked list is read fresh on every call.
+  defp resolve_current do
     cached(
       :current,
       fn ->
@@ -162,10 +198,18 @@ defmodule KilnCMS.Provenance.KeyRegistry do
   can never remove one configured in source, because a rotation losing a key it
   used to hold is the failure this whole registry exists to prevent.
 
-  Unresolvable entries are logged and omitted rather than raising.
+  Unresolvable entries are logged and omitted rather than raising. Revoked keys
+  (`revoked/0`) are left out.
   """
   @spec retired() :: [entry()]
   def retired do
+    revoked = revoked()
+    Enum.reject(resolve_retired(), &MapSet.member?(revoked, &1.key_id))
+  end
+
+  # Every retired registration, revoked ones included. Cached unfiltered, like
+  # `resolve_current/0`.
+  defp resolve_retired do
     cached(:retired, fn ->
       config = Application.get_env(:kiln_cms, KilnCMS.Provenance, [])
 
@@ -193,7 +237,7 @@ defmodule KilnCMS.Provenance.KeyRegistry do
          {:ok, private_key} <- Keys.rsa_private_key(pem) do
       stored = describe(Keys.rsa_public_key(private_key))
 
-      case current() do
+      case resolve_current() do
         {:ok, %{key_id: key_id}} when key_id == stored.key_id -> []
         _replaced_or_none -> [stored]
       end
@@ -209,7 +253,8 @@ defmodule KilnCMS.Provenance.KeyRegistry do
   with no recorded key_id). A `key_id` that matches neither the active key nor
   a retired one is `{:error, {:unknown_key_id, key_id}}` — deliberately
   distinct from a signature that fails against a key we *do* hold, which is
-  evidence of tampering.
+  evidence of tampering. A revoked `key_id` is `{:error, {:revoked_key_id, id}}`
+  whichever key it names.
   """
   @spec verifier(String.t() | nil) :: {:ok, tuple()} | {:error, term()}
   def verifier(nil) do
@@ -217,6 +262,10 @@ defmodule KilnCMS.Provenance.KeyRegistry do
   end
 
   def verifier(key_id) when is_binary(key_id) do
+    with :ok <- check_revoked(key_id), do: registered_verifier(key_id)
+  end
+
+  defp registered_verifier(key_id) do
     case current() do
       {:ok, %{key_id: ^key_id, public_key: public_key}} ->
         {:ok, public_key}
@@ -229,6 +278,130 @@ defmodule KilnCMS.Provenance.KeyRegistry do
           nil -> {:error, {:unknown_key_id, key_id}}
         end
     end
+  end
+
+  @doc """
+  The revoked key ids, normalized (`sha256:<hex>`): the union of the source
+  `:revoked_key_ids` and `:revoked_key_ids_env`, which
+  `KILN_PROVENANCE_REVOKED_KEY_IDS` sets. Read from config on every call.
+
+  A malformed entry is skipped here: it cannot equal any key's id, so skipping
+  it trusts nothing more. `validate_revoked!/0` refuses it at boot.
+  """
+  @spec revoked() :: MapSet.t(String.t())
+  def revoked do
+    revoked_entries()
+    |> Enum.flat_map(fn entry ->
+      case normalize_key_id(entry) do
+        {:ok, key_id} -> [key_id]
+        :error -> []
+      end
+    end)
+    |> MapSet.new()
+  end
+
+  @doc "`:ok`, or `{:error, {:revoked_key_id, id}}` when `key_id` is revoked."
+  @spec check_revoked(String.t()) :: :ok | {:error, {:revoked_key_id, String.t()}}
+  def check_revoked(key_id) when is_binary(key_id) do
+    with {:ok, normalized} <- normalize_key_id(key_id),
+         true <- MapSet.member?(revoked(), normalized) do
+      {:error, {:revoked_key_id, normalized}}
+    else
+      _not_revoked -> :ok
+    end
+  end
+
+  @doc """
+  A key id as `revoked/0` holds it: trimmed, lowercased, with the `sha256:`
+  prefix added when it was left off. `:error` unless what remains is 64 hex
+  digits.
+  """
+  @spec normalize_key_id(term()) :: {:ok, String.t()} | :error
+  def normalize_key_id(value) when is_binary(value) do
+    hex =
+      case value |> String.trim() |> String.downcase() do
+        "sha256:" <> hex -> hex
+        hex -> hex
+      end
+
+    if String.match?(hex, ~r/\A[0-9a-f]{64}\z/), do: {:ok, "sha256:" <> hex}, else: :error
+  end
+
+  def normalize_key_id(_other), do: :error
+
+  @doc """
+  Raise unless every configured revoked key id is well formed. Called at boot,
+  so a typo refuses to start the node instead of quietly revoking nothing.
+  """
+  @spec validate_revoked!() :: :ok
+  def validate_revoked! do
+    # Counted, not echoed: whatever was put here by mistake must not reach the
+    # boot log.
+    case Enum.count(revoked_entries(), &(normalize_key_id(&1) == :error)) do
+      0 ->
+        :ok
+
+      malformed ->
+        which =
+          if malformed == 1,
+            do: "1 entry that is not a key id",
+            else: "#{malformed} entries that are not key ids"
+
+        raise ArgumentError,
+              "KilnCMS.Provenance :revoked_key_ids has #{which}. A key id is " <>
+                "\"sha256:\" and 64 hex digits, as /api/provenance/public-key lists it."
+    end
+  end
+
+  @doc """
+  The boot report on revocation, as `{source, message}` pairs for
+  `KilnCMS.Config.Report.warn/2`: the active key is revoked, so nothing signs;
+  and each revoked id that names none of this instance's keys (the active one,
+  a retired one, or the one `/setup` generated), most often a typo. Reported
+  once at boot; KeyRegistry itself logs nothing about revocation per call.
+  """
+  @spec revocation_report() :: [{String.t(), String.t()}]
+  def revocation_report do
+    revoked = revoked()
+
+    if MapSet.size(revoked) == 0 do
+      []
+    else
+      active =
+        case resolve_current() do
+          {:ok, %{key_id: key_id}} -> key_id
+          {:error, _none} -> nil
+        end
+
+      known = MapSet.new([active | Enum.map(resolve_retired(), & &1.key_id)])
+      active_report(active, revoked) ++ unmatched_report(revoked, known)
+    end
+  end
+
+  defp active_report(active, revoked) do
+    if MapSet.member?(revoked, active) do
+      [
+        {"provenance_active_key_revoked",
+         "The provenance signing key #{active} is revoked, so nothing is signed. " <>
+           "Mount a new key with KILN_PROVENANCE_KEY_FILE."}
+      ]
+    else
+      []
+    end
+  end
+
+  defp unmatched_report(revoked, known) do
+    for key_id <- Enum.sort(MapSet.to_list(revoked)), not MapSet.member?(known, key_id) do
+      {"provenance_revoked_key_unmatched",
+       "The revoked provenance key id #{key_id} names none of this instance's keys. " <>
+         "Unless it is a key you have since unmounted, check it for a typo " <>
+         "(KILN_PROVENANCE_REVOKED_KEY_IDS or :revoked_key_ids)."}
+    end
+  end
+
+  defp revoked_entries do
+    config = Application.get_env(:kiln_cms, KilnCMS.Provenance, [])
+    List.wrap(config[:revoked_key_ids]) ++ List.wrap(config[:revoked_key_ids_env])
   end
 
   @doc """
@@ -271,13 +444,23 @@ defmodule KilnCMS.Provenance.KeyRegistry do
     else
       {:error, reason} ->
         Logger.warning(
-          "Skipping unreadable #{inspect(from)} entry #{inspect(source)}: " <>
+          "Skipping unreadable #{inspect(from)} entry (#{source_shape(source)}): " <>
             Keys.describe_error(reason)
         )
 
         nil
     end
   end
+
+  # Names the entry without printing it: an inline entry is the key material
+  # itself, which must not reach the log. The reason already names the path or
+  # variable when there is one.
+  defp source_shape(pem) when is_binary(pem), do: "an inline PEM"
+
+  defp source_shape({provider, _config}) when is_atom(provider),
+    do: "a #{inspect(provider)} source"
+
+  defp source_shape(_other), do: "an entry of unsupported shape"
 
   defp fetch_source(pem) when is_binary(pem), do: {:ok, pem}
 
