@@ -68,7 +68,8 @@
 #     advisory_url       — url
 #
 # The script checks the type and every field before writing anything, and
-# fails naming what is missing. Then, in /editor/security-txt, set the site's
+# fails naming what is missing. `affected` alone may be missing: the notices
+# are then written without it, and the log says to add it (#3613). Then, in /editor/security-txt, set the site's
 # security.txt `Policy` to https://kilncms.dev/security.
 #
 # A standalone script rather than a mix task on purpose: CI publishes without
