@@ -79,6 +79,36 @@ defmodule KilnCMS.Governance.ChainUnsignedBootTest do
 
       refute Chain.unsigned_while_in_use?()
     end
+
+    test "fires when the key that resolves is revoked: it signs nothing" do
+      pem = KilnCMS.Keys.generate_rsa_pem()
+      var = "KILN_TEST_UNSIGNED_BOOT_#{System.unique_integer([:positive])}"
+      System.put_env(var, pem)
+      on_exit(fn -> System.delete_env(var) end)
+
+      Application.put_env(:kiln_cms, :audit_anchors_enabled, true)
+      Application.put_env(:kiln_cms, :audit_anchor_every_write, true)
+      Application.put_env(:kiln_cms, KilnCMS.Provenance, signing_key: {:env, %{"var" => var}})
+      {:ok, %{key_id: key_id}} = KilnCMS.Provenance.KeyRegistry.current()
+
+      Application.put_env(:kiln_cms, KilnCMS.Provenance,
+        signing_key: {:env, %{"var" => var}},
+        revoked_key_ids: [key_id]
+      )
+
+      assert Chain.unsigned_while_in_use?()
+      # The revocation warning covers it: the unsigned-chain warning stays out.
+      refute Chain.unsigned_boot_warning?()
+    end
+
+    test "the boot warning still fires when the key is simply missing" do
+      Application.put_env(:kiln_cms, :audit_anchors_enabled, true)
+      Application.put_env(:kiln_cms, :audit_anchor_every_write, true)
+      Application.put_env(:kiln_cms, KilnCMS.Provenance, signing_key: nil)
+      KilnCMS.Provenance.forget_stored_key()
+
+      assert Chain.unsigned_boot_warning?()
+    end
   end
 
   defp restore(key, nil), do: Application.delete_env(:kiln_cms, key)

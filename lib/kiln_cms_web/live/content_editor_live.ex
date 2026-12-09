@@ -2077,6 +2077,9 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # as the history list itself (`KilnCMS.CMS.VersionPolicies`). A forbidden read
   # raises rather than quietly diffing a partial history, which would render a
   # confident-looking diff of the wrong document.
+  # Module.concat on a module Kiln already defines (a registered resource or its AshPaperTrail
+  # Version twin): no new atom from input.
+  # sobelow_skip ["DOS.ModuleConcat"]
   defp build_compare(socket, picks) do
     record = socket.assigns.record
     resource = record.__struct__
@@ -2468,11 +2471,18 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # knows (_touched), so a hook-injected input is silently dropped. Convert to
   # Portable Text here and re-validate with the body injected — the same
   # server-held-state pattern as columns children (apply_children/2).
-  def handle_event("rich_text_body", %{"doc" => doc} = event, socket) when is_map(doc) do
+  #
+  # `rich_text_mirror` is the same push for text another peer typed: under
+  # collaboration only the elected persister's tab sends it, so its form (and
+  # autosave) carries everyone's words (#3462). Same handling, but it is not
+  # the person's activity (`KilnCMSWeb.IdleSession.activity_event?/1`), so a
+  # passive persister still idles out.
+  def handle_event(event, %{"doc" => doc} = params, socket)
+      when event in ["rich_text_body", "rich_text_mirror"] and is_map(doc) do
     key =
-      case event["id"] do
+      case params["id"] do
         id when is_binary(id) and id != "" -> id
-        _ -> "idx-#{event["idx"]}"
+        _ -> "idx-#{params["idx"]}"
       end
 
     body = KilnCMS.Blocks.PortableText.from_tiptap(doc)
@@ -8845,6 +8855,9 @@ defmodule KilnCMSWeb.ContentEditorLive do
                           data-collab-fragment={@collab_token && collab_fragment(bf)}
                           data-collab-user={@collab_token && initials(Presence.display_name(@actor))}
                           data-collab-color={@collab_token && color_hex_for(@actor.id)}
+                          data-collab-persister={
+                            @collab_token && to_string(persister?(@actor, @editors))
+                          }
                           role="group"
                           aria-label={gettext("Rich text block")}
                         >

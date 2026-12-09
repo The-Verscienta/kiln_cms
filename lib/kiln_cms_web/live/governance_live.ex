@@ -223,6 +223,9 @@ defmodule KilnCMSWeb.GovernanceLive do
   # Whether this chain's anchors could have hit the pre-#598 false-tamper bug
   # (#1058). Resolved in `Governance.trail/3` — see there.
   attr :predates_fold_order?, :boolean, default: false
+  # Whether a revoked key is why the chain is `:unverifiable` — see
+  # `Governance.trail/3`. Registering a retired key would then fix nothing.
+  attr :revoked_key?, :boolean, default: false
 
   # Tamper-evidence status from the signed history anchors (#356).
   defp chain_badge(assigns) do
@@ -261,12 +264,19 @@ defmodule KilnCMSWeb.GovernanceLive do
         {gettext("History intact (anchor unsigned — no signing key configured)")}
       </span>
       <span
-        :if={@chain == :unverifiable and is_nil(@gap_range)}
+        :if={@chain == :unverifiable and is_nil(@gap_range) and not @revoked_key?}
         class="rounded bg-warning/15 px-1.5 py-0.5 text-xs font-medium text-warning"
       >
         {gettext(
           "History intact; signed by a key we no longer hold — add its public half to KILN_PROVENANCE_RETIRED_KEY_FILES to re-check"
         )}
+      </span>
+      <span
+        :if={@chain == :unverifiable and is_nil(@gap_range) and @revoked_key?}
+        class="rounded bg-warning/15 px-1.5 py-0.5 text-xs font-medium text-warning"
+        data-role="chain-revoked-key"
+      >
+        {gettext("Signed by a revoked key, so its signatures are no longer checked")}
       </span>
       <span
         :if={@chain == :unanchored}
@@ -1035,6 +1045,7 @@ defmodule KilnCMSWeb.GovernanceLive do
           chain={@trail.chain}
           gap_range={@trail.chain_gap_range}
           predates_fold_order?={@trail.predates_fold_order?}
+          revoked_key?={@trail.chain_revoked_key?}
         />
         <.witnessed_badge witnessed={@trail.witnessed} />
         <p :if={@trail.unanchored_tail > 0} class="mt-1 text-xs text-base-content/60">

@@ -15,7 +15,8 @@ defmodule KilnCMSWeb.ProvenanceController do
   - `GET /api/provenance/verify/:type/:slug?surface=json` (#1929) — the
     served artifact checked against the manifest stored when it was fired:
     `verified`, `tampered`, `unsigned` (nothing was signed) or `unverifiable`
-    (signed with a key this instance no longer holds). Anonymous and
+    (signed with a key this instance no longer holds or has revoked; `reason`
+    says which, `unknown_key` or `revoked_key`). Anonymous and
     cacheable, and it answers for every published document, signed or not.
     Unlike `…/verify` above, it can fail: that one re-derives the manifest
     from the body it then checks.
@@ -23,6 +24,8 @@ defmodule KilnCMSWeb.ProvenanceController do
   All routes 404 when provenance is disabled (`KilnCMS.Provenance.enabled?/0`).
   """
   use KilnCMSWeb, :controller
+
+  require Logger
 
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.Firing
@@ -39,9 +42,21 @@ defmodule KilnCMSWeb.ProvenanceController do
     if Provenance.enabled?() do
       case Provenance.Signer.public_key_info() do
         {:ok, info} ->
+          signing_recovered()
+
           conn
           |> put_resp_header("cache-control", "public, max-age=#{@max_age_seconds}")
           |> json(info)
+
+        # The active key is revoked and nothing replaces it yet. Still a 503
+        # (the active-key fields have nothing true to say), but a consumer that
+        # cached the old key learns to stop trusting it, and when to ask again.
+        {:error, {:revoked_key_id, _key_id} = reason} ->
+          revoked = KilnCMS.Provenance.KeyRegistry.revoked() |> MapSet.to_list() |> Enum.sort()
+
+          conn
+          |> put_resp_header("retry-after", "#{@max_age_seconds}")
+          |> unavailable(reason, %{revoked: revoked})
 
         {:error, reason} ->
           unavailable(conn, reason)
@@ -87,6 +102,10 @@ defmodule KilnCMSWeb.ProvenanceController do
         "version" => artifact.source_version_id,
         "fired_at" => artifact.fired_at,
         "key_id" => get_in(manifest, ["signature", "key_id"]),
+        # Why an `unverifiable` artifact could not be checked: "unknown_key"
+        # (a key this instance does not hold) or "revoked_key" (one it no
+        # longer trusts). `null` for every other status.
+        "reason" => result && result["reason"],
         "unaltered" => result && result["unaltered"],
         "authentic" => result && result["authentic"],
         "claim" => manifest["claim"]
@@ -101,6 +120,7 @@ defmodule KilnCMSWeb.ProvenanceController do
     with_artifact(conn, params, fn record, artifact ->
       with {:ok, manifest} <- Provenance.manifest_for(artifact, record),
            {:ok, verdict} <- Provenance.verify(manifest, artifact.body) do
+        signing_recovered()
         json(conn, verdict)
       else
         {:error, reason} -> unavailable(conn, reason)
@@ -162,12 +182,44 @@ defmodule KilnCMSWeb.ProvenanceController do
     do:
       ApiError.send(conn, :not_found, "provenance_disabled", "Content provenance is not enabled.")
 
-  defp unavailable(conn, reason) do
-    ApiError.send(
-      conn,
-      :service_unavailable,
-      "provenance_unavailable",
-      "Signing key unavailable: #{KilnCMS.Keys.describe_error(reason)}"
-    )
+  # A fixed sentence for anonymous callers. The cause names the server's own
+  # configuration (a file path, a variable, a key id), so it goes to the server
+  # log instead.
+  #
+  # `extra` is merged beside `errors`: public facts only (the revoked key ids),
+  # never anything read from the key's configuration.
+  defp unavailable(conn, reason, extra \\ %{}) do
+    log_unavailable(reason)
+
+    body =
+      :service_unavailable
+      |> ApiError.body("provenance_unavailable", "Signing key unavailable.")
+      |> Map.merge(extra)
+
+    conn
+    |> put_status(:service_unavailable)
+    |> json(body)
+  end
+
+  @latch {__MODULE__, :unavailable_logged}
+
+  # Once per distinct cause on this node, not once per request: an endpoint
+  # answering 503 to every caller would otherwise repeat the same line for
+  # each of them. The stored value changes only when the cause does.
+  defp log_unavailable(reason) do
+    detail = KilnCMS.Keys.describe_error(reason)
+
+    if :persistent_term.get(@latch, nil) != detail do
+      :persistent_term.put(@latch, detail)
+      Logger.warning("Provenance endpoint answered 503, signing key unavailable: " <> detail)
+    end
+  end
+
+  # The key resolved again: a later return of the same cause is news and is
+  # logged again. Erased only when set, because every `:persistent_term`
+  # write is felt by the whole node.
+  defp signing_recovered do
+    if :persistent_term.get(@latch, nil), do: :persistent_term.erase(@latch)
+    :ok
   end
 end

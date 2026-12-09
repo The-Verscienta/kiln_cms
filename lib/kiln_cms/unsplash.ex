@@ -169,7 +169,8 @@ defmodule KilnCMS.Unsplash do
     end
   end
 
-  # sobelow_skip ["Traversal.FileModule"] — dest is a server-generated UUID path.
+  # dest is a server-generated UUID path.
+  # sobelow_skip ["Traversal.FileModule"]
   defp fetch_to_tmp(url) do
     dest = Path.join(System.tmp_dir!(), "unsplash-#{Ecto.UUID.generate()}")
 

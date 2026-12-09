@@ -296,6 +296,51 @@ defmodule KilnCMSWeb.NewsletterControllerTest do
       assert html_response(conn, 200) =~ "doesn&#39;t look like an email address"
     end
 
+    # Postgres can't store U+0000 or invalid UTF-8 in text. The address is
+    # refused as an ordinary validation error; a display name is cleaned and
+    # the sign-up goes ahead.
+    defp count_starting(local) do
+      KilnCMS.Newsletter.Subscriber
+      |> Ash.read!(authorize?: false)
+      |> Enum.count(&String.starts_with?(to_string(&1.email), local))
+    end
+
+    test "an address with U+0000 in it is rejected, nothing stored", %{conn: conn} do
+      local = "nul-#{System.unique_integer([:positive])}"
+
+      conn = post(conn, ~p"/newsletter/subscribe", %{"email" => local <> "\u0000@example.com"})
+
+      assert html_response(conn, 200) =~ "doesn&#39;t look like an email address"
+      assert count_starting(local) == 0
+    end
+
+    test "the :subscribe action refuses U+0000 or invalid UTF-8 in the address" do
+      for email <- ["a\u0000b@example.com", <<"a", 0xFF, "@example.com">>] do
+        assert {:error, %Ash.Error.Invalid{errors: errors}} =
+                 Newsletter.subscribe(%{email: email, name: "Reader"}, authorize?: false)
+
+        assert Enum.any?(errors, &match?(%Ash.Error.Changes.InvalidAttribute{field: :email}, &1))
+      end
+    end
+
+    test "a name with U+0000 or invalid UTF-8 in it is cleaned, and the sign-up goes ahead",
+         %{conn: conn} do
+      email = address()
+
+      conn =
+        post(conn, ~p"/newsletter/subscribe", %{"email" => email, "name" => "Re\u0000ader"})
+
+      assert html_response(conn, 200) =~ "Check your inbox"
+      assert find(email).name == "Reader"
+
+      assert {:ok, subscriber} =
+               Newsletter.subscribe(%{email: address(), name: <<"Re", 0xFF, "ader">>},
+                 authorize?: false
+               )
+
+      assert subscriber.name == "Re\uFFFDader"
+    end
+
     test "a missing address is rejected", %{conn: conn} do
       conn = post(conn, ~p"/newsletter/subscribe", %{})
 

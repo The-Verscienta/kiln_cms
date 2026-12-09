@@ -12990,6 +12990,11 @@ msgstr ""
 msgid "If the link doesn't open, copy this address into your browser:"
 msgstr ""
 
+#: lib/kiln_cms_web/controllers/auth_controller.ex
+#, elixir-autogen, elixir-format
+msgid "If this user exists in our system, you will be contacted with password reset instructions shortly."
+msgstr ""
+
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
 msgid "If you copy backups off this host yourself, copy each backup's .sha256 files with it: without them a media backup in parts won't restore, and nothing can check the others. The built-in off-site copy already includes them."
@@ -15174,6 +15179,11 @@ msgstr ""
 msgid "Mount a key and set KILN_PROVENANCE_KEY_FILE to its path, or generate one here. Then re-fire existing content to sign it."
 msgstr ""
 
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "Mount a new key and set KILN_PROVENANCE_KEY_FILE to its path. Then re-fire existing content to sign it with the new key."
+msgstr ""
+
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
 msgid "Move %{count} selected item to trash?"
@@ -15938,6 +15948,11 @@ msgstr ""
 #: lib/kiln_cms/branding/app_icon.ex
 #, elixir-autogen, elixir-format
 msgid "No app icon set."
+msgstr ""
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "No audiences changed."
 msgstr ""
 
 #: lib/kiln_cms_web/live/automation_live.ex
@@ -19417,6 +19432,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
 msgid "Published content and fired artifacts are cached in memory and invalidated automatically when you edit. Flush them by hand when something changed that Kiln cannot see — a config change, a template deploy, or an external source feeding a custom block."
+msgstr ""
+
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "Published content is served unsigned: the signing key %{key_id} is revoked."
 msgstr ""
 
 #: lib/kiln_cms_web/live/overview_live.ex
@@ -23297,6 +23317,11 @@ msgstr ""
 msgid "Signed POSTs to other services when content changes."
 msgstr ""
 
+#: lib/kiln_cms_web/live/governance_live.ex
+#, elixir-autogen, elixir-format
+msgid "Signed by a revoked key, so its signatures are no longer checked"
+msgstr ""
+
 #: lib/kiln_cms_web/controllers/passkey_controller.ex
 #, elixir-autogen, elixir-format
 msgid "Signed in with a passkey."
@@ -26326,6 +26351,11 @@ msgstr ""
 msgid "The signing key could not be generated."
 msgstr ""
 
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "The signing key is revoked, and generating a key does not replace it. Mount a new key with KILN_PROVENANCE_KEY_FILE."
+msgstr ""
+
 #: lib/kiln_cms/security/posture/checks/admin_allowlist.ex
 #, elixir-autogen, elixir-format
 msgid "The site has an admin allowlist, but the operator's switch (KILN_ADMIN_ALLOWLIST_DISABLED) turns it off, so any network can reach the console."
@@ -27344,6 +27374,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/backup_log_live.ex
 #, elixir-autogen, elixir-format
 msgid "This page stopped checking for new lines. Reload it to follow the backup again."
+msgstr ""
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "This page was out of date, so nothing was saved. It now shows the stored audiences: make your change again."
 msgstr ""
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
