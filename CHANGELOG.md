@@ -147,9 +147,6 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 - **Importing HTML drops the text beside an image when both sit inside the same link.** Affects WordPress, Ghost, envelope and portability imports; check imported pages with linked images and add the caption back.
   ([#3644](https://github.com/The-Verscienta/kiln_cms/issues/3644))
 
-- **With semantic search on, a long document matched by any search term can be dropped when its matching passage sits deep in the text.** Affects `KILN_ML=1` builds only; search with all the terms, or use keyword search.
-  ([#3646](https://github.com/The-Verscienta/kiln_cms/issues/3646))
-
 - **A 400 GraphQL answer with no error object is `:graphql` in the Elixir client and `KilnValidationError` in the JS client.** Affects code that handles both clients alike; check the HTTP status as well as the error class.
   ([#3649](https://github.com/The-Verscienta/kiln_cms/issues/3649))
 
@@ -222,6 +219,9 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 ### Fixed
 
+- **With semantic search on, a long document matched by some of the search terms is no longer dropped when its matching passage sits deep in the text.**
+  The relevance floor judged such a hit by its opening when the semantic leg also returned it, unless the block leg happened to keep its nearest passage; it now always reads the hit's nearest block or chunk.
+  ([#3646](https://github.com/The-Verscienta/kiln_cms/issues/3646) · [long form](docs/changelog/unreleased.md#search-floor-nearest-chunk))
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
   ([#3706](https://github.com/The-Verscienta/kiln_cms/pull/3706) · [long form](docs/changelog/unreleased.md#bulk-add-release-full))
