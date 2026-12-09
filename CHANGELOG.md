@@ -224,7 +224,7 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
 
 - **The security-page publisher writes notices to a `security_notice` type that has no `affected` field, instead of stopping.**
   The run logs a note to add the field; readers fall back to `affected_versions` meanwhile. A mistyped `affected` still fails the run.
-  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM))
+  ([#3733](https://github.com/The-Verscienta/kiln_cms/pull/3733))
 - **Bulk-adding to a full release says the release is full and how many records it refused.**
   The console reported them as generic skips, so a full release looked like records already in another release; the run now also stops trying once the release is full.
   ([#3706](https://github.com/The-Verscienta/kiln_cms/pull/3706) · [long form](docs/changelog/unreleased.md#bulk-add-release-full))
