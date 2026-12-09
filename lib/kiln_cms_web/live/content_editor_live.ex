@@ -2077,6 +2077,9 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # as the history list itself (`KilnCMS.CMS.VersionPolicies`). A forbidden read
   # raises rather than quietly diffing a partial history, which would render a
   # confident-looking diff of the wrong document.
+  # Module.concat on a module Kiln already defines (a registered resource or its AshPaperTrail
+  # Version twin): no new atom from input.
+  # sobelow_skip ["DOS.ModuleConcat"]
   defp build_compare(socket, picks) do
     record = socket.assigns.record
     resource = record.__struct__

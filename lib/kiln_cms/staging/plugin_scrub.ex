@@ -395,6 +395,8 @@ defmodule KilnCMS.Staging.PluginScrub do
     do: Code.ensure_loaded?(module) and function_exported?(module, function, 0)
 
   # AshPaperTrail names the twin `Source.Version` unless told otherwise.
+  # Drops the last segment of a module that already exists, so the result is an existing atom.
+  # sobelow_skip ["DOS.ModuleConcat"]
   defp version_source(resource) do
     with ["Version" | rest] when rest != [] <- resource |> Module.split() |> Enum.reverse(),
          source = rest |> Enum.reverse() |> Module.concat(),
