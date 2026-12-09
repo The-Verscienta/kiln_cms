@@ -15,17 +15,38 @@ defmodule KilnCMSWeb.ContentEditor.StringParams do
 
     * a page attribute, from the form resource's attribute types;
     * a block field, from its block type (`_union_type`, or `_type`);
-    * a custom field, from its definition: a single-valued `:string`, `:text`
-      or `:url` field.
+    * a custom field, from the input the editor draws for it (#3687): a
+      single-valued field whose input is one scalar control — a text, number,
+      date, time or color box, a select, a checkbox, a people picker, or the
+      one `<input>` a `Kiln.FieldType` declares (plugin types included).
 
   A map or list in one of those becomes `nil`. Everything else is left
   exactly as posted: map-typed fields (`custom_fields` itself, a block's
-  `:map` or `{:array, :map}` field), and a `multiple` custom field, whose
-  inputs post a list.
+  `:map` or `{:array, :map}` field), a `multiple` custom field, whose inputs
+  post a list, and a custom field whose input posts or reads a structure —
+  `:media`, `:reference`, `:group`, `:flexible`, `:json`, `:key_value`, and a
+  composite `Kiln.FieldType` (one whose `input_parts/1` names parts).
   """
 
   @string_types [Ash.Type.String, Ash.Type.CiString]
-  @string_field_types [:string, :text, :url]
+
+  # The core types the editor draws as one scalar control.
+  @scalar_core_types [
+    :string,
+    :text,
+    :url,
+    :integer,
+    :float,
+    :boolean,
+    :date,
+    :datetime,
+    :select,
+    :user
+  ]
+
+  # `Kiln.FieldType`s with no parts whose editor input still reads a
+  # structure: each renders its stored map or list as text.
+  @structured_module_types [:json, :key_value]
 
   @doc """
   `params` with every map or list in a string attribute of `form`'s resource,
@@ -43,14 +64,62 @@ defmodule KilnCMSWeb.ContentEditor.StringParams do
   defp normalize_custom_fields(%{"custom_fields" => %{} = custom} = params, definitions)
        when not is_struct(custom) do
     names =
-      for %{name: name, field_type: type} = definition <- List.wrap(definitions),
-          type in @string_field_types and Map.get(definition, :multiple) != true,
+      for %{name: name} = definition <- List.wrap(definitions),
+          scalar_input?(definition),
           do: to_string(name)
 
     Map.put(params, "custom_fields", blank_keys(custom, names))
   end
 
   defp normalize_custom_fields(params, _definitions), do: params
+
+  @doc """
+  Whether the editor draws `definition`'s value as one scalar control, so a
+  map or list posted for it can only be read as no value: a single-valued
+  core scalar type, or a `Kiln.FieldType` (built-in or plugin) with no
+  composite parts whose input does not render a structure.
+  """
+  @spec scalar_input?(map()) :: boolean()
+  def scalar_input?(%{multiple: true}), do: false
+  def scalar_input?(%{field_type: type}) when type in @scalar_core_types, do: true
+  def scalar_input?(%{field_type: type}) when type in @structured_module_types, do: false
+
+  def scalar_input?(%{field_type: type} = definition) do
+    case KilnCMS.CMS.FieldTypes.get(type) do
+      nil -> false
+      module -> not composite?(module, definition)
+    end
+  end
+
+  def scalar_input?(_definition), do: false
+
+  @doc """
+  `value` as `definition`'s editor input may draw it: a map or list (not a
+  struct) in a field with a scalar input (`scalar_input?/1`) is `nil`.
+
+  `normalize/3` cleans what is posted; this covers what is stored. A record
+  can hold such a value without passing `Changes.ApplyCustomFields` — raw
+  SQL, an old backup, a field whose type changed from `:json` — and the
+  editor would otherwise crash rendering it (#3687). The stored value is
+  untouched until the record is saved.
+  """
+  @spec input_value(map(), term()) :: term()
+  def input_value(definition, value)
+      when is_list(value) or (is_map(value) and not is_struct(value)) do
+    if scalar_input?(definition), do: nil, else: value
+  end
+
+  def input_value(_definition, value), do: value
+
+  # Probed as the editor probes it (`input_parts/1` is optional on the
+  # contract). A raise counts as composite: the value is then left as posted,
+  # which is what happened before #3687.
+  defp composite?(module, definition) do
+    Code.ensure_loaded?(module) and function_exported?(module, :input_parts, 1) and
+      module.input_parts(definition) != []
+  rescue
+    _exception -> true
+  end
 
   defp resource_of(%Phoenix.HTML.Form{source: source}), do: resource_of(source)
   defp resource_of(%AshPhoenix.Form{resource: resource}), do: resource
