@@ -421,6 +421,8 @@ defmodule KilnCMSWeb.IdleTimeoutTest do
       refute KilnCMSWeb.IdleSession.activity_event?("body_flushed")
       refute KilnCMSWeb.IdleSession.activity_event?("push_state")
       refute KilnCMSWeb.IdleSession.activity_event?("push_unsupported")
+      # The collab persister relaying other peers' text (#3462).
+      refute KilnCMSWeb.IdleSession.activity_event?("rich_text_mirror")
       assert KilnCMSWeb.IdleSession.activity_event?("rich_text_body")
       assert KilnCMSWeb.IdleSession.activity_event?("save")
     end
