@@ -27,6 +27,14 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="forms-after-save-reads"></a>
+
+- **After a form entry is stored, a failed or slow read no longer shows the visitor an error page or a timeout (#3550).** An error page or a timeout after the entry is stored tells the visitor to send the form again, which stores a duplicate. Three gaps were left after #2264 and #3549:
+  - **Embeds.** The thank-you page's framing policy can need the site's default (`KilnCMS.Forms.EmbedPolicy.org_default/1`), a read that ran after the entry was stored and only handled an `{:error, _}` answer. A raise, an exit (a stopped connection pool) or a throw there was a 500. `FormController` now catches all three after `run/3`, logs the form's ID and the exception's name or the kind, and serves the page with framing closed to other sites (`frame-ancestors 'self'`), the same fail direction an unreadable default already had.
+  - **A time limit for the redirect check.** `KilnCMS.Forms.Redirect.after_submission/3` reads the form again, and the site's list for an address that isn't a path on the form's own site. Each read had only the database's own limits, so nothing bounded the two together. The check now runs in a task with one overall limit, 2 seconds (`config :kiln_cms, KilnCMS.Forms.Redirect, check_timeout: ms`); at the limit the task is stopped, the redirect isn't used, and the log names the form and the time it took. Measured on a development machine, the check takes about 1 ms for a path and 2 to 3 ms for a listed site. The repo, the actor and the log metadata of the request are handed to the task, so the check reads and logs as before.
+  - **One refusal is logged.** If the `Refresh` header refuses an address that passed the check (`Redirect.refresh_header/2`), the visitor still sees the success message, and the log now says so, with the form's ID and a reason but not the address. Normal checks never reach it.
+  - This was a known issue of 1.14 and 1.15.0.
+
 <a id="block-render-gaps"></a>
 
 - **Block rendering gaps left from #2767 and #2769 (#3744).**

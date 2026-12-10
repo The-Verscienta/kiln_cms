@@ -72,6 +72,9 @@ else.
 - **Move to trash, the severity question's Publish and the lost-update panel's Publish save unsaved related-record cards first.**
   Like Save and the workflow buttons, they now save each card with edits before acting on the page and stop at the first card that fails, so a card's edits are no longer left behind.
   ([#3256](https://github.com/The-Verscienta/kiln_cms/issues/3256))
+- **After a form entry is stored, a failed or slow read no longer shows the visitor an error page or a timeout.**
+  An embed's thank-you page whose framing policy can't be read is shown with framing closed to other sites, and the redirect check has a 2-second overall limit; either way the visitor sees the success message.
+  ([#3748](https://github.com/The-Verscienta/kiln_cms/pull/3748) · [long form](docs/changelog/unreleased.md#forms-after-save-reads))
 - **Newsletter emails link video, audio, file and other site paths absolutely, and block titles nest under the heading before them.**
   Gallery, accordion, FAQ, how-to and sign-up titles were always `<h2>`; a media block with nothing picked no longer leaves an empty box. v1.15.0 shipped with the newsletter links as a known issue.
   ([#3744](https://github.com/The-Verscienta/kiln_cms/pull/3744) · [long form](docs/changelog/unreleased.md#block-render-gaps))

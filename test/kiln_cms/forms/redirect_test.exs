@@ -355,4 +355,32 @@ defmodule KilnCMS.Forms.RedirectTest do
       end
     end
   end
+
+  # After a submission, the address already passed `after_submission/3`, so
+  # this refusal is unexpected and worth a log line (#3550). Never the
+  # address: it is the admin's, and the log can go anywhere.
+  describe "refresh_header/2" do
+    import ExUnit.CaptureLog
+
+    test "answers as refresh_header/1 does, and logs nothing when it's used" do
+      log =
+        capture_log(fn ->
+          assert Redirect.refresh_header("https://a.example/x", "form-1") ==
+                   {:ok, "0; url=https://a.example/x"}
+        end)
+
+      assert log == ""
+    end
+
+    test "logs a refusal with the form's ID and a reason, but not the address" do
+      log =
+        capture_log(fn ->
+          assert Redirect.refresh_header("https://secret.example/ x", "form-1") == :error
+        end)
+
+      assert log =~ "form form-1"
+      assert log =~ ":not_one_form"
+      refute log =~ "secret.example"
+    end
+  end
 end

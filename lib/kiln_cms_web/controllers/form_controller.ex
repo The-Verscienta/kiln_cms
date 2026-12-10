@@ -90,6 +90,8 @@ defmodule KilnCMSWeb.FormController do
   alias KilnCMSWeb.Plugs.UrlLocale
   alias KilnCMSWeb.Tenant
 
+  require Logger
+
   # The embed document is `public` and shared-cacheable under its URL, so its
   # language is the URL's, never the session's (#2595). Not the submissions:
   # a POST is never cached, and its locale already comes from the pinned path.
@@ -201,6 +203,35 @@ defmodule KilnCMSWeb.FormController do
       conn,
       "content-security-policy",
       Embed.content_security_policy(EmbedPolicy.effective(form), challenge_sources(form))
+    )
+  end
+
+  # The same, once `run/3` is done, when the entry may be stored (#3550). The
+  # form's policy can need its org's default, which is a read, and nothing
+  # that read does may turn a stored entry into an error page: a visitor who
+  # sees one sends the form again. So whatever it raises, exits with or
+  # throws, the page gets a closed policy (`'self'` only, as an unreadable
+  # org default already does in `EmbedPolicy.org_default/1`) and the normal
+  # answer. Only the exception's name or the kind is logged, as a database
+  # error can carry its query's values.
+  defp put_saved_embed_csp(conn, form) do
+    put_embed_csp(conn, form)
+  rescue
+    error -> closed_embed_csp(conn, form, error.__struct__)
+  catch
+    kind, _reason -> closed_embed_csp(conn, form, kind)
+  end
+
+  defp closed_embed_csp(conn, form, reason) do
+    Logger.warning(
+      "form #{form && form.id}: its framing policy could not be read after a submission " <>
+        "(#{inspect(reason)}); framing was closed to other sites"
+    )
+
+    put_resp_header(
+      conn,
+      "content-security-policy",
+      Embed.content_security_policy(%{embed_origins: []})
     )
   end
 
@@ -325,7 +356,7 @@ defmodule KilnCMSWeb.FormController do
     # the form. `run/3` reads `conn` and returns a result; it does not build one,
     # so nothing is lost by resolving the header after it.
     result = run(conn, slug, params)
-    conn = if embedded?, do: put_embed_csp(conn, submitted_form(result)), else: conn
+    conn = if embedded?, do: put_saved_embed_csp(conn, submitted_form(result)), else: conn
 
     case result do
       :not_found when embedded? ->
@@ -350,7 +381,7 @@ defmodule KilnCMSWeb.FormController do
 
         if embedded?,
           do: html(conn, embed_page(message, :ok, embed_address(redirect))),
-          else: render_success(conn, message, redirect)
+          else: render_success(conn, form, message, redirect)
 
       {:error, form, errors} ->
         render_invalid(conn, form, errors, params, embedded?)
@@ -364,7 +395,7 @@ defmodule KilnCMSWeb.FormController do
 
   # A path: a 303, so the browser fetches it with a GET. The target passed
   # every rule `redirect/2` raises on.
-  defp render_success(conn, _message, {:ok, %{kind: :local, target: path}}) do
+  defp render_success(conn, _form, _message, {:ok, %{kind: :local, target: path}}) do
     conn
     |> put_resp_header("cache-control", "no-store")
     |> put_resp_header("referrer-policy", "no-referrer")
@@ -378,8 +409,8 @@ defmodule KilnCMSWeb.FormController do
   # it. With `no-store`, Back from the other site is an error page in Chromium
   # and Firefox. `private` still keeps shared caches from storing the answer to
   # a submission.
-  defp render_success(conn, message, {:ok, %{kind: :external, target: url} = redirect}) do
-    case Redirect.refresh_header(url) do
+  defp render_success(conn, form, message, {:ok, %{kind: :external, target: url} = redirect}) do
+    case Redirect.refresh_header(url, form.id) do
       {:ok, refresh} ->
         conn
         |> put_resp_header("refresh", refresh)
@@ -393,11 +424,11 @@ defmodule KilnCMSWeb.FormController do
         )
 
       :error ->
-        render_success(conn, message, :none)
+        render_success(conn, form, message, :none)
     end
   end
 
-  defp render_success(conn, message, :none),
+  defp render_success(conn, _form, message, :none),
     do: render_message(conn, 200, :ok, message, back(conn))
 
   # `nil` for a path on a site whose own address isn't known: a link out of
