@@ -23,7 +23,10 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
   import KilnCMSWeb.BlockComponents, only: [field_width_class: 1]
 
   alias KilnCMS.CMS.FieldDefinition
+  alias KilnCMS.CMS.FieldTypes.DatetimeRange
+  alias KilnCMS.CMS.FieldTypes.Recurrence
   alias KilnCMS.CMS.FieldWidgets
+  alias KilnCMS.Events.Occurrences
   alias KilnCMSWeb.ContentEditor.Conditional
   alias KilnCMSWeb.ContentEditor.FlexibleComponents
   alias KilnCMSWeb.ContentEditor.FlexibleItems
@@ -69,7 +72,8 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
     :actor,
     :tenant,
     :record,
-    :conditions
+    :conditions,
+    :recurrence_notes
   ]
 
   def custom_fields_panel(assigns) do
@@ -80,6 +84,7 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
         :conditions,
         Conditional.effective(assigns.field_definitions, &custom_field_value(assigns.form, &1))
       )
+      |> assign(:recurrence_notes, recurrence_notes(assigns.form, assigns.field_definitions))
 
     ~H"""
     <section
@@ -200,6 +205,7 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
   attr :record, :any, required: true
   attr :read_only, :list, default: []
   attr :conditions, :map, required: true
+  attr :recurrence_notes, :map, required: true
 
   # A group's field rows. While every field takes the whole row they render
   # bare, as they always have; once one is narrower (`width`, #2280) the
@@ -252,6 +258,8 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
   attr :read_only, :list, default: []
   # `Conditional.effective/2` for the panel's fields (#2277): hidden / required now.
   attr :conditions, :map, required: true
+  # `recurrence_notes/2`: the series' first date, by recurrence field name.
+  attr :recurrence_notes, :map, required: true
 
   # One field's input, its localization note, and — a shared field on a
   # translation (#1327) — the disabled fieldset that keeps it out of the
@@ -328,6 +336,17 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
           options={field_options(@definition, assigns)}
           placeholder={Localization.placeholder(@localization, {:custom, @definition.name})}
         />
+        <p
+          :if={Map.has_key?(@recurrence_notes, @definition.name)}
+          id={"cf-recurrence-start-#{@definition.name}"}
+          class="-mt-2 flex items-start gap-2 rounded-md bg-warning/10 px-3 py-2 text-xs text-warning-ink"
+        >
+          <.icon name="hero-information-circle" class="size-4 shrink-0" />
+          {gettext(
+            "The start date isn't one of this rule's dates. The first date shown will be %{date}; some calendar apps also show the start date.",
+            date: @recurrence_notes[@definition.name]
+          )}
+        </p>
         <Localization.localization_note
           localization={@localization}
           field={{:custom, @definition.name}}
@@ -751,6 +770,36 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
   end
 
   defp field_options(definition, assigns), do: custom_field_options(definition, assigns.media)
+
+  # #2862: when the schedule's start is not itself a date of the recurrence
+  # rule, the site lists the series from the rule's first date while some
+  # calendar apps also show the start, so the editor says which date comes
+  # first. The pair is the type's first `datetime_range` and first
+  # `recurrence` field, as `KilnCMS.Events` pairs them, read from the form
+  # as it stands so the note follows each change. A value that does not cast
+  # gets no note: the field's own error already says what is wrong.
+  defp recurrence_notes(form, definitions) do
+    with %{} = schedule_def <- Enum.find(definitions, &(&1.field_type == :datetime_range)),
+         %{} = recurrence_def <- Enum.find(definitions, &(&1.field_type == :recurrence)),
+         {:ok, schedule} <-
+           DatetimeRange.cast(custom_field_value(form, schedule_def.name), schedule_def),
+         {:ok, recurrence} <-
+           Recurrence.cast(custom_field_value(form, recurrence_def.name), recurrence_def),
+         %{} = first <- Occurrences.first_unless_start(schedule, recurrence) do
+      %{recurrence_def.name => occurrence_date(first)}
+    else
+      _no_note -> %{}
+    end
+  end
+
+  # In the event's own zone, as the editor's other dates read.
+  defp occurrence_date(%{starts_at: starts_at, time_zone: zone, all_day?: all_day?}) do
+    local = DateTime.shift_zone!(starts_at, zone)
+
+    if all_day?,
+      do: Calendar.strftime(local, "%-d %B %Y"),
+      else: Calendar.strftime(local, "%-d %B %Y, %H:%M")
+  end
 
   # An unsaved draft has no id yet, so nothing can connect to it.
   defp show_reverse?(record, reverse_fields),

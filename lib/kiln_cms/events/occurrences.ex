@@ -21,7 +21,9 @@ defmodule KilnCMS.Events.Occurrences do
   """
 
   alias KilnCMS.CMS.FieldTypes.DatetimeRange
+  alias KilnCMS.CMS.FieldTypes.Recurrence, as: RecurrenceField
   alias KilnCMS.Events
+  alias KilnCMS.Events.Index
   alias KilnCMS.Events.Recurrence
 
   @default_max 200
@@ -84,6 +86,40 @@ defmodule KilnCMS.Events.Occurrences do
     |> List.first()
   end
 
+  @doc """
+  The series' first occurrence when it is not the schedule's own start, or
+  `nil`.
+
+  `schedule` and `recurrence` are stored (cast) field values, so the editor
+  can ask about a form that is not saved yet. RFC 5545 §3.8.5.3 leaves a
+  DTSTART that does not match its RRULE undefined: Kiln's listings start at
+  the first date the rule produces, while some calendar clients show DTSTART
+  as an extra first instance (#2862). The first date comes from
+  `KilnCMS.Events.Recurrence.expand/6`, from the same local start
+  `for_record/4` expands from, within the what's-on index's horizon.
+
+  `nil` when the start is itself an occurrence, when either value is missing
+  or unreadable, and when the rule has no date within the horizon.
+  """
+  @spec first_unless_start(map() | nil, map() | nil) :: occurrence() | nil
+  def first_unless_start(schedule, recurrence) do
+    with {start_utc, end_utc} <- DatetimeRange.to_utc(schedule),
+         %Recurrence{} = rule <- RecurrenceField.rule_with_exdates(recurrence) do
+      zone = Map.get(schedule, "time_zone") || Events.default_time_zone()
+      until = DateTime.add(start_utc, Index.horizon_days() * 86_400, :second)
+
+      rule
+      |> Recurrence.expand(local_start(start_utc, zone), zone, start_utc, until, max: 1)
+      |> Enum.reject(&(DateTime.compare(&1, start_utc) == :eq))
+      |> Enum.map(
+        &occurrence(&1, duration(start_utc, end_utc), DatetimeRange.all_day?(schedule), zone)
+      )
+      |> List.first()
+    else
+      _other -> nil
+    end
+  end
+
   # The series start instants, from the recurrence rule if there is one.
   #
   # `start_utc` and `zone` are passed in rather than re-derived: the caller has
@@ -97,15 +133,16 @@ defmodule KilnCMS.Events.Occurrences do
         if in_window?(start_utc, from, until), do: [start_utc], else: []
 
       rule ->
-        # The rule repeats from the schedule's *local* start — expansion is
-        # wall-clock, so it must be handed local time, not the UTC instant.
-        local_start =
-          start_utc
-          |> DateTime.shift_zone!(zone)
-          |> DateTime.to_naive()
-
-        Recurrence.expand(rule, local_start, zone, from, until, max: max)
+        Recurrence.expand(rule, local_start(start_utc, zone), zone, from, until, max: max)
     end
+  end
+
+  # The rule repeats from the schedule's *local* start — expansion is
+  # wall-clock, so it must be handed local time, not the UTC instant.
+  defp local_start(start_utc, zone) do
+    start_utc
+    |> DateTime.shift_zone!(zone)
+    |> DateTime.to_naive()
   end
 
   defp occurrence(start_utc, duration, all_day?, zone) do
