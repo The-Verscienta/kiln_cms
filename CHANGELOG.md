@@ -74,6 +74,9 @@ else.
 - **A target that changes again while a referrer's re-fire is running now re-fires that referrer once more. Before, the change was absorbed by the running re-fire, which had already read the old target, and the referrer kept the old expansion until the next change.**
   The queued re-fire waits for the running one, so two re-fires of one document never run side by side, and the wave stays bounded. v1.15.0 shipped this as a known issue. No migration, no API change.
   ([#3674](https://github.com/The-Verscienta/kiln_cms/issues/3674) · [#3675](https://github.com/The-Verscienta/kiln_cms/issues/3675) · [long form](docs/changelog/unreleased.md#refire-change-while-running))
+- **On a multi-node deployment, a read that refills a document's compiled artifact while it is re-fired no longer caches the old body.**
+  The read could store the body it read before the re-fire, on its own node, for up to an hour. Resolves the [#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433) known issue from 1.14.0 and 1.15.0. No migration.
+  ([#3745](https://github.com/The-Verscienta/kiln_cms/pull/3745) · [long form](docs/changelog/unreleased.md#firing-cache-fill-guard))
 
 ### Security
 
@@ -160,7 +163,7 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
   ([#3550](https://github.com/The-Verscienta/kiln_cms/issues/3550))
 
 - **On a multi-node deployment, a document's API artifact, sync, feeds and newsletters can show its previous body for up to an hour after an edit.** Only nodes that served the document before the edit are affected; unpublished documents are never served. Run `mix kiln.refire_all` or restart the nodes if it matters sooner.
-  ([#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433))
+  Fixed in [Unreleased]. ([#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433))
 
 - **In a collaborative-editing room, a viewer who isn't typing never times out for being idle, and every open tab saves the rich text on each remote edit.** Affects collaborative editing with several tabs open on one document; suspected from the code, not yet confirmed in a browser. Close tabs you aren't using.
   ([#3462](https://github.com/The-Verscienta/kiln_cms/issues/3462))

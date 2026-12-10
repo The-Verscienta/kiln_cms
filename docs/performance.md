@@ -175,8 +175,9 @@ metric "headless API p95 under 50 ms" (#1546).
     evicts it on every node (#3433): the node that fired keeps the bodies it just stored,
     and the others refill from the database on their next read. Before 1.15.0 the other
     nodes served the old body for up to an hour. A read that refills the artifact cache
-    while a fire commits can still store the old body on that node until the TTL; that
-    part is still open on [#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433).
+    while a fire commits is served once and not stored, as content fills are: expect
+    `kiln_cms.cache.fill_discarded.count` with `cache="kiln_cms_firing_cache"` to rise
+    with your re-fire rate.
   - A content write that changes what is published (publish, unpublish, archive, trash,
     expiry, or an audience or lock change on a live page) drops that page's cached record
     and HTML, and the site's sitemaps, `llms.txt` and feeds, on every node through

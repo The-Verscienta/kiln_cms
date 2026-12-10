@@ -43,6 +43,15 @@ carries the reasoning.
   - **The wave stays bounded.** The extra job exists only because a target fired while the document ran, so it adds at most one fire per target fire. A second fire of a document nothing changed for comes out the same and stops there, and the hop cap still applies, since the job carries the path it came by. A new test runs a complete graph of eight pages that reference each other, every artifact stale, the queue an hour behind, and a target changing under each document's first re-fire. Every document runs again after that change, and the wave ends after 23 runs, none of a document more than three times (the test allows twice the page count, where the routes of up to four hops between two pages number in the hundreds).
   - **Upgrade.** No migration, no API change; rolling the pin back is safe. Jobs queued by an older release run unchanged.
 
+<a id="firing-cache-fill-guard"></a>
+
+- **A read that refills a compiled artifact while it is re-fired no longer caches the old body (#3433).** `KilnCMS.Firing.Cache` is refilled from the artifact table on a miss (`Firing.Engine.read/4`, `Firing.Delivery`, `Firing.Sync`). A refill that read the table just before a re-fire committed could store what it read after the fire stored, or after the eviction reached its node, so that node served the old body until the 60-minute TTL. 1.15.0 made the evictions reach every node; this closes the rest of #3433.
+  - A refill now goes through `KilnCMS.Cache.FillGuard`, as the content cache's fills do (#2972, #3431): it notes the time before it reads, and is not stored when an eviction or a fire of the document ran since. The request is still answered with what it read, once.
+  - The fire's own write-through and every eviction (here and on the other nodes) leave a FillGuard mark for each of the document's six artifact keys, kept ten minutes. `kiln_cms.cache.fill_discarded.count` with `cache="kiln_cms_firing_cache"` counts the refills that were dropped.
+  - `FillGuard.put_many/5` stores a body and its JSON together or not at all; `FillGuard.put_marked/4` is the writer's put that marks.
+  - A fire that runs inside an outer transaction now also evicts its own node after that commit: its write-through ran before the commit, so a read in between could still have cached the old row.
+  - **Upgrade.** The firing cache now starts with `transactions: true`. The cluster message is unchanged, so a rolling deploy needs no steps. No migration.
+
 ## Security
 
 <a id="libvips-untrusted-loaders"></a>
