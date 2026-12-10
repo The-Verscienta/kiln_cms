@@ -85,6 +85,24 @@ defmodule KilnCMS.CMS do
   # echoed already — a create's links are fully determined by the request that
   # made it.
 
+  # What `read_media`/`search_media` return per item (#3340).
+  @media_tool_fields [
+    :id,
+    :filename,
+    :content_type,
+    :url,
+    :alt,
+    :caption,
+    :decorative,
+    :width,
+    :height,
+    :duration_seconds,
+    :focal_x,
+    :focal_y,
+    :audience,
+    :byte_size
+  ]
+
   # LLM-facing tools, served over the `/mcp` endpoint (see docs/mcp.md and
   # `KilnCMSWeb.Router`). Every call runs as the API-key's owning user through
   # the same policies as any other caller: reads are role/state/audience-scoped,
@@ -241,6 +259,30 @@ defmodule KilnCMS.CMS do
                     "category.updated webhook fires. A slug change moves the category's " <>
                     "feed URLs with no redirect from the old ones; change the slug only " <>
                     "when asked to."
+    end
+
+    # The media library (#3340), read-only. `select` keeps the payload to what
+    # a model picks an asset by: not `variants` (a map of derivative URLs per
+    # size), `download_count`, nor the private storage columns.
+    # `ExcludeQuarantinedOnMcp` on both actions leaves out uploads still being
+    # processed, which the read policy shows editors in the library.
+    tool :read_media, KilnCMS.CMS.MediaItem, :read do
+      description "List/filter the media library to find an image or file: its id goes in " <>
+                    "featured_image_id, a media custom field or an image block. Filter on " <>
+                    "kind (image, video, audio, captions, document), filename, content_type " <>
+                    "or alt. Items still being processed are not listed."
+
+      select @media_tool_fields
+      load [:kind]
+    end
+
+    tool :search_media, KilnCMS.CMS.MediaItem, :search do
+      description "Search the media library by words in the filename, alt text and caption, " <>
+                    "best match first. Same fields as read_media; items still being processed " <>
+                    "are not listed."
+
+      select @media_tool_fields
+      load [:kind]
     end
 
     # Site structure (#3343), read-only. Menus come resolved — the stored rows

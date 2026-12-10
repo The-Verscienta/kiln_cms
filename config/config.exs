@@ -171,6 +171,8 @@ config :kiln_cms,
     :update_category,
     :read_menus,
     :read_redirects,
+    :read_media,
+    :search_media,
     :read_content_links,
     :create_content_link,
     :update_content_link

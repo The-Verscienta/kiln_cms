@@ -196,6 +196,9 @@ defmodule KilnCMS.CMS.MediaItem do
                  required?: false,
                  max_page_size: 100,
                  default_limit: 25
+
+      # `/mcp` (`read_media`) never lists a quarantined upload, whoever asks.
+      prepare KilnCMS.CMS.Preparations.ExcludeQuarantinedOnMcp
     end
 
     # No `:audience` (unlike `default_accept`, below, which every other
@@ -544,6 +547,9 @@ defmodule KilnCMS.CMS.MediaItem do
         ])
         |> KilnCMS.CMS.Content.cap_unbounded()
       end
+
+      # `/mcp` (`search_media`) never lists a quarantined upload, whoever asks.
+      prepare KilnCMS.CMS.Preparations.ExcludeQuarantinedOnMcp
     end
   end
 
