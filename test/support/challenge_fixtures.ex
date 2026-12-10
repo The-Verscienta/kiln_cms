@@ -21,14 +21,23 @@ defmodule KilnCMS.ChallengeFixtures do
   # also the sign-in pause's window, and `:mail` (not a gate axis) is
   # `AccountThrottle`'s per-address mail budget window, which the sign-in
   # unlock tests pin too (#2937), as they do `:second_factor`, the window of
-  # the second-factor code budget (#3322).
+  # the second-factor code budget (#3322). `:alert` is the six-hour window the
+  # four alert budgets share (`AccountThrottle.alert_allowed?/1` and its
+  # siblings, #3611).
   @windows %{
     account: {KilnCMS.Accounts.AccountThrottle, :window},
     mail: {KilnCMS.Accounts.AccountThrottle, :mail_window},
     second_factor: {KilnCMS.Accounts.AccountThrottle, :second_factor_window},
+    alert: {KilnCMS.Accounts.AccountThrottle, :alert_window},
     ip: {KilnCMS.Challenge, :ip_window},
     registration: {KilnCMS.Challenge, :registration_window}
   }
+
+  # The `KilnCMSWeb.RateLimit` buckets counted in `ThrottleStore` (#1619), by
+  # the clock `db_now_ms/0` reads. Their window is the scale of a
+  # `{limit, scale}` pair in the `:limits` map, not a key of its own, so they
+  # are pinned apart from `@windows` (#3611).
+  @rate_limit_buckets [:auth, :register, :unlock]
 
   @doc """
   Turn challenges on for this test. `opts` are merged into
@@ -84,8 +93,10 @@ defmodule KilnCMS.ChallengeFixtures do
 
   @doc """
   Pin the `ThrottleStore` window behind each of `axes` (`:account`, `:mail`,
-  `:second_factor`, `:ip`, `:registration`) so that no window boundary falls
-  inside this test, and restore the configuration on exit.
+  `:second_factor`, `:alert`, `:ip`, `:registration`, and
+  `{:rate_limit, bucket}` for the shared `KilnCMSWeb.RateLimit` buckets
+  `:auth`, `:register` and `:unlock`) so that no window boundary falls inside
+  this test, and restore the configuration on exit.
 
   Each axis counts its free attempts in a fixed window aligned to the epoch by
   the database clock: the account axis in `AccountThrottle`'s (15 minutes),
@@ -101,6 +112,13 @@ defmodule KilnCMS.ChallengeFixtures do
   as the account is no longer paused in the new window (#2937). A test that
   asserts on the unlock mail budget pins `:mail` for the same reason (an hour,
   `mail_window`).
+
+  `:alert` is the six-hour window of `AccountThrottle`'s alert budgets: a test
+  that claims an alert and then asserts the next claim is refused fails when
+  the six hours turn between the two (#3611). A `{:rate_limit, bucket}` pin
+  keeps the bucket's effective limit and changes only its window, for a test
+  that fills `:auth`, `:register` or `:unlock` and expects the next request to
+  be refused.
 
   The length is `KilnCMS.Test.BudgetWindow.fresh_window_ms/2` (about 20 days)
   computed from the database's `clock_timestamp()`, the clock
@@ -119,9 +137,21 @@ defmodule KilnCMS.ChallengeFixtures do
   from the same `setup` as `enable!/1`, or before a test spends anything. A
   window length passed to `enable!/1` after this wins over the pin.
   """
-  @spec pin_windows!([:account | :mail | :second_factor | :ip | :registration]) :: :ok
+  @type axis ::
+          :account
+          | :mail
+          | :second_factor
+          | :alert
+          | :ip
+          | :registration
+          | {:rate_limit, :auth | :register | :unlock}
+
+  @spec pin_windows!([axis()]) :: :ok
   def pin_windows!(axes) when is_list(axes) and axes != [] do
     window = BudgetWindow.fresh_window_ms(0, db_now_ms())
+    {buckets, axes} = Enum.split_with(axes, &match?({:rate_limit, _}, &1))
+
+    pin_rate_limits!(Enum.map(buckets, &elem(&1, 1)), window)
 
     axes
     |> Enum.map(&Map.fetch!(@windows, &1))
@@ -132,6 +162,33 @@ defmodule KilnCMS.ChallengeFixtures do
       Application.put_env(:kiln_cms, module, pinned)
       ExUnit.Callbacks.on_exit(fn -> Application.put_env(:kiln_cms, module, original) end)
     end)
+  end
+
+  # Keeps each bucket's effective limit (the test override, else the shipped
+  # default) and swaps only its scale.
+  defp pin_rate_limits!([], _window), do: :ok
+
+  defp pin_rate_limits!(buckets, window) do
+    unknown = buckets -- @rate_limit_buckets
+
+    if unknown != [] do
+      raise ArgumentError,
+            "pin_windows!/1 pins only the shared rate-limit buckets " <>
+              "#{inspect(@rate_limit_buckets)}, got #{inspect(unknown)}"
+    end
+
+    module = KilnCMSWeb.RateLimit
+    original = Application.get_env(:kiln_cms, module, [])
+    effective = module.limits()
+
+    pinned_limits =
+      Enum.reduce(buckets, Keyword.get(original, :limits, %{}), fn bucket, limits ->
+        {limit, _scale} = Map.fetch!(effective, bucket)
+        Map.put(limits, bucket, {limit, window})
+      end)
+
+    Application.put_env(:kiln_cms, module, Keyword.put(original, :limits, pinned_limits))
+    ExUnit.Callbacks.on_exit(fn -> Application.put_env(:kiln_cms, module, original) end)
   end
 
   # Now, in milliseconds, by the clock `ThrottleStore` computes window indexes
