@@ -77,6 +77,9 @@ else.
 - **CI: a Markdown warning in `.github/SECURITY.md` now fails the security-page publisher, dry run included, naming the file, line and warning.**
   It used to print the warning and publish anyway, so a stray `]` or unclosed fence could garble the /security page. Advisory bodies, guides and release notes still only log warnings.
   ([#3714](https://github.com/The-Verscienta/kiln_cms/pull/3714) · [long form](docs/changelog/unreleased.md#security-md-warnings-fail))
+- **Core Oban workers whose `timeout/1` reads its job now declare a `max_timeout_ms/0` ceiling, and the test suite checks that ceiling, not an empty-job sample, against `Oban.Lifeline`'s rescue window.**
+  `KilnCMS.Newsletter.MailWorker` gains `max_timeout_ms/0`; no timeout changes. A worker whose timeout grows with its args can no longer pass the guard while able to outlast the window and be run twice.
+  ([#3732](https://github.com/The-Verscienta/kiln_cms/pull/3732))
 
 ### Fixed
 
