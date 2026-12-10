@@ -455,6 +455,69 @@ defmodule Mix.Tasks.Kiln.ChangelogCondenseTest do
     assert_raise Mix.Error, ~r/1 paragraph\(s\) .* no destination/, fn -> verify!(dir, "HEAD") end
   end
 
+  # #3653: with --condense broken for several releases, the first working run
+  # rewrote every section since — archives, known issues, preambles. A tagged
+  # release is shipped and is never edited; only Unreleased and the section
+  # being cut (no tag until the release commit is tagged) are condensed.
+  test "a tagged release is written back byte for byte, archive untouched", %{tmp_dir: dir} do
+    released = """
+    ## [0.9.0] - 2026-09-20
+
+    What's new: [docs/whats-new/v0.9.md](docs/whats-new/v0.9.md).
+
+    ### Known issues
+
+    - **Exports time out on large sites.** Split the export by type until it is
+      fixed, which needs the new batching code. ([#7](https://github.com/The-Verscienta/kiln_cms/issues/7))
+
+    ### Fixed
+
+    - **A released entry keeps its long form.** It was never condensed, and a
+      later run must not do it now. ([#8](https://github.com/The-Verscienta/kiln_cms/issues/8))
+    """
+
+    pending = """
+    ## [Unreleased]
+
+    ### Fixed
+
+    - **Unreleased fix.** It explains itself at length, over a second sentence.
+      ([#11](https://github.com/The-Verscienta/kiln_cms/issues/11))
+
+    ## [0.10.0] - 2026-10-01
+
+    ### Added
+
+    - **The release being cut.** Its tag goes on the commit this run is part of.
+      ([#10](https://github.com/The-Verscienta/kiln_cms/issues/10))
+
+    """
+
+    write_changelog!(dir, pending <> released)
+
+    write_archive!(dir, "Hand-written, and not in the shape --condense writes.\n")
+
+    {_out, 0} = System.cmd("git", ~w[init -q], cd: dir, stderr_to_stdout: true)
+    commit!(dir, "Release 0.9.0 (#9)")
+    {_out, 0} = System.cmd("git", ~w[tag v0.9.0], cd: dir, stderr_to_stdout: true)
+
+    before = snapshot(dir)
+    condense!(dir)
+    changelog = read!(dir, "CHANGELOG.md")
+
+    assert changelog =~ released
+    assert read!(dir, "docs/changelog/v0.9.0.md") == before["docs/changelog/v0.9.0.md"]
+
+    assert changelog =~ "Long form: [docs/changelog/v0.10.0.md]"
+    assert changelog =~ "Long form: [docs/changelog/unreleased.md]"
+    refute changelog =~ "Long form: [docs/changelog/v0.9.0.md]"
+    assert_received {:mix_shell, :info, [msg]}
+    assert msg =~ "Condensed 2 release(s)"
+    assert msg =~ "Left 1 tagged release(s) as written."
+
+    check!(dir)
+  end
+
   describe "the Unreleased cap after --condense" do
     test "a three-line opening passes, since the links line is not prose", %{tmp_dir: dir} do
       lead = "**" <> String.trim(String.duplicate("word ", 38)) <> ".**"

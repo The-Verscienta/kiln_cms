@@ -65,6 +65,11 @@ defmodule Mix.Tasks.Kiln.Changelog do
   renames `docs/changelog/unreleased.md` to match and re-points the links (see
   `docs/releasing.md`).
 
+  A release whose `vX.Y.Z` tag exists is left exactly as written, archive
+  included: a released section is never edited. So the run rewrites
+  `## [Unreleased]` and the section being cut, which has no tag until the
+  release commit is tagged, and nothing else (#3653).
+
   Entries whose text carries no `#1234` reference get one from git: the pull
   request of the earliest commit that added one of the entry's lines verbatim or
   whose added text contains its opening words — so neither a later rewrap nor a
@@ -502,10 +507,14 @@ defmodule Mix.Tasks.Kiln.Changelog do
   defp condense do
     text = File.read!(@changelog)
     {preamble, releases, footer} = parse(text)
+    tagged = tagged_versions()
+    pending = Enum.reject(releases, &released?(&1, tagged))
 
     # A line no entry owns is rewritten out of the file and archived nowhere,
-    # so stop before writing anything rather than delete it.
-    case stray_problems(text, releases) do
+    # so stop before writing anything rather than delete it. A tagged release
+    # is written back as it is, so only the sections about to be rewritten
+    # can lose a line.
+    case stray_problems(text, pending) do
       [] ->
         :ok
 
@@ -524,8 +533,12 @@ defmodule Mix.Tasks.Kiln.Changelog do
 
     {rendered, archives, adrs} =
       Enum.reduce(releases, {[], [], []}, fn release, {rs, as, ds} ->
-        {rendered, archive, release_adrs} = condense_release(release, prs)
-        {[rendered | rs], [archive | as], release_adrs ++ ds}
+        if released?(release, tagged) do
+          {[release.heading <> "\n" <> release.body | rs], as, ds}
+        else
+          {rendered, archive, release_adrs} = condense_release(release, prs)
+          {[rendered | rs], [archive | as], release_adrs ++ ds}
+        end
       end)
 
     Enum.each(archives, fn {path, body} -> File.write!(path, body) end)
@@ -542,10 +555,41 @@ defmodule Mix.Tasks.Kiln.Changelog do
       :green,
       "Condensed ",
       :reset,
-      "#{length(releases)} release(s): ",
-      "#{length(archives)} archive file(s), #{length(adrs)} decision record(s)."
+      "#{length(pending)} release(s): ",
+      "#{length(archives)} archive file(s), #{length(adrs)} decision record(s). ",
+      "Left #{length(releases) - length(pending)} tagged release(s) as written."
     ])
   end
+
+  # A release whose `vX.Y.Z` tag exists has shipped, and a released section is
+  # never edited (`docs/releasing.md`): `--condense` writes it back byte for
+  # byte, and leaves its archive alone. That is what keeps the release-cut run
+  # to the section being cut. Without this, a run after `--condense` had been
+  # broken for a while rewrote every release since, archives and all (#3653).
+  # The section being cut has no tag yet — the tag goes on the commit this run
+  # is part of — and neither has `## [Unreleased]`.
+  defp released?(%{version: nil}, _tagged), do: false
+  defp released?(%{version: version}, tagged), do: MapSet.member?(tagged, version)
+
+  # Versions with a `vX.Y.Z` tag, read only when the task runs at the root of
+  # the repository whose CHANGELOG.md it rewrites. Tags are repository-wide, so
+  # a scratch CHANGELOG.md in a subdirectory (a test's tmp dir) must not see
+  # the enclosing repository's releases as its own. Outside a git checkout, or
+  # with no tags fetched, nothing counts as released and every section is
+  # condensed, as before.
+  defp tagged_versions do
+    with {"\n", 0} <- git(~w[rev-parse --show-prefix]),
+         {out, 0} <- git(~w[tag --list v*]) do
+      for line <- String.split(out, "\n", trim: true),
+          [_, version] <- [Regex.run(~r/^v(\d+\.\d+\.\d+)$/, String.trim(line))],
+          into: MapSet.new(),
+          do: version
+    else
+      _ -> MapSet.new()
+    end
+  end
+
+  defp git(args), do: System.cmd("git", args, stderr_to_stdout: true)
 
   # Unreleased is condensed exactly like a release, into
   # `docs/changelog/unreleased.md`. Writing the summary by hand and leaving the

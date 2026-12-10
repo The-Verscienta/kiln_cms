@@ -27,6 +27,14 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="block-render-gaps"></a>
+
+- **Block rendering gaps left from #2767 and #2769 (#3744).**
+  - **Newsletter emails.** A campaign is its document's fired `:web` HTML, which points at the site with root-relative paths: a video or audio block's `/media/<id>/stream`, its poster and captions track, a file block's `/media/<id>/download`, an internal link in the prose. In an inbox those led nowhere. `KilnCMS.Newsletter.MailWorker` now prefixes every root-relative `src`, `href` and `poster` with the campaign's own site address (`KilnCMS.Newsletter.EmailLinks`, `KilnCMSWeb.Tenant.base_url/1`). Absolute, `//host`, anchor and `mailto:` URLs are left alone. The media routes still authorize each request, so a link to a gated item gives a reader nothing a signed-out visitor would not get. The fired artifact itself is unchanged.
+  - **Block titles.** Gallery, accordion, FAQ, how-to and newsletter sign-up blocks titled themselves `<h2>` wherever they sat. They now render one level under the heading before them (a heading block, or a rich-text block's last heading), at most `<h6>`, and `<h2>` with no heading before them, as before. Two titled blocks in a row are siblings; a `columns` block's cells nest under the heading before the grid. One walk, `KilnCMS.Blocks.Outline`, places them for the fired `:web` artifact, the live page and previews, the content editor's preview, time-travel preview and the heading advisory, so the outline an author is warned about is the one that renders. A titled block's `render(block, :web)` is unchanged; the level comes from its new `render_web/2`. Fired artifacts pick the new levels up on their next publish (or `mix kiln.refire_all`).
+  - **Empty media blocks.** A video, audio or file block with nothing picked rendered an empty `kiln-video`/`kiln-audio`/`kiln-file` box, inside a `.kiln-block` wrapper on the live page. Its `:web` render is now empty, and the live page draws no wrapper for it, for a plugin block whose render is empty, or for an unexpanded fragment.
+  - **A level-1 heading under the page title** is left to the heading advisory, which already warns about it (`heading_level_one`, #3538). Kiln does not rewrite an author's levels.
+
 <a id="collab-remote-edits-relay"></a>
 
 - **Other peers' rich text reaches the server once, from the persisting tab, and does not count as activity (#3462).** Under collaboration the Yjs binding applies another peer's text as an ordinary ProseMirror transaction, and TipTap fires `onUpdate` for it as for local typing. Every tab in a room therefore pushed `rich_text_body` (debounced, 300 ms) for each remote change: one keystroke became one event and one form validation per open tab, and since a LiveView event is activity to `KilnCMSWeb.IdleSession`, a tab nobody touched was kept awake as long as anyone else typed. v1.15.0 shipped this as a known issue.
@@ -48,6 +56,15 @@ carries the reasoning.
 - **A document served at its path alias renders the same as at its slug (#3193).** `ContentController.serve_alias/2` assembled its own payload (`record`, `blocks`, `translations`) instead of the one `payload/5` builds for the slug route, so it never ran `KilnCMS.I18n.FieldFallback.fill/1` and carried no `:bylines`. A page or post at its `path_alias` therefore showed no public byline from its flagged `:reference` fields (#2044), its JSON-LD named no author from them, and a translation's empty `:fallback` fields (#1327), including a record attribute opted in through `:field_localization` such as `seo_description`, rendered blank instead of inheriting along the locale chain. v1.15.0 shipped this as a known issue.
   - Both routes now build the payload through one function, `build_payload/4`. The alias payload is still uncached; its ETag digest is computed at render time, as since #2765, so the added fields move the validator the same way they do on the slug route.
   - No configuration or data change: the next request to an aliased page renders the byline and inherited fields.
+
+<a id="firing-cache-fill-guard"></a>
+
+- **A read that refills a compiled artifact while it is re-fired no longer caches the old body (#3433).** `KilnCMS.Firing.Cache` is refilled from the artifact table on a miss (`Firing.Engine.read/4`, `Firing.Delivery`, `Firing.Sync`). A refill that read the table just before a re-fire committed could store what it read after the fire stored, or after the eviction reached its node, so that node served the old body until the 60-minute TTL. 1.15.0 made the evictions reach every node; this closes the rest of #3433.
+  - A refill now goes through `KilnCMS.Cache.FillGuard`, as the content cache's fills do (#2972, #3431): it notes the time before it reads, and is not stored when an eviction or a fire of the document ran since. The request is still answered with what it read, once.
+  - The fire's own write-through and every eviction (here and on the other nodes) leave a FillGuard mark for each of the document's six artifact keys, kept ten minutes. `kiln_cms.cache.fill_discarded.count` with `cache="kiln_cms_firing_cache"` counts the refills that were dropped.
+  - `FillGuard.put_many/5` stores a body and its JSON together or not at all; `FillGuard.put_marked/4` is the writer's put that marks.
+  - A fire that runs inside an outer transaction now also evicts its own node after that commit: its write-through ran before the commit, so a read in between could still have cached the old row.
+  - **Upgrade.** The firing cache now starts with `transactions: true`. The cluster message is unchanged, so a rolling deploy needs no steps. No migration.
 
 ## Security
 
