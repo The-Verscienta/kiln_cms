@@ -228,8 +228,10 @@ defmodule KilnCMS.CMS.FieldSyncTest do
       # out of every sync, so it must be named here as a decision.
       # `flex_of_id` is the nesting of `item_types` (#2282), like the other
       # owner ids; `item_setting` is a file key (left out when false).
+      # `former_names` (#3371) is this site's own rename ledger for restoring its
+      # versions: written only by `RecordFormerName`, never by a sync.
       not_synced =
-        ~w(id org_id inserted_at updated_at content_type type_definition_id link_of_id group_of_id flex_of_id selection)a
+        ~w(id org_id inserted_at updated_at content_type type_definition_id link_of_id group_of_id flex_of_id selection former_names)a
 
       stored =
         KilnCMS.CMS.FieldDefinition
