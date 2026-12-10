@@ -91,6 +91,13 @@ carries the reasoning.
   - `KilnCMS.CMS.ReleasePreview.fragment_overlay/1` builds that map from the release's pending items: a `:publish` item maps to the record it ships (its working copy, when one is pending), an `:unpublish` item or a deleted record to `nil`. `KilnCMSWeb.BlockViews.document_view_blocks/3` forwards `:overlay`.
   - Live delivery, firing and every other preview are unchanged: they pass no overlay.
 
+<a id="backup-s3-bucket-in-endpoint-hint"></a>
+
+- **The Edit form of an S3 destination whose endpoint names a bucket says so, and the store table behind that check follows each provider's documentation (#3619).** A destination stored before #3141 with an endpoint like `https://kiln.s3.amazonaws.com` showed only the generic "Where a destination writes can't be changed…" line on **Edit**. It now also reads "This endpoint names a bucket. To move it to the service endpoint, delete this destination, then add it again with the bucket in Bucket.", with a link to [Move a destination off an endpoint that names its bucket](../backups.md#move-a-destination-off-an-endpoint-that-names-its-bucket). The line is worked out from the stored endpoint, never the form's.
+  - **The table of stores** (`KilnCMS.Backups.Destination.S3.Endpoint.bucket_in_host/1`) was checked against each provider's docs. Cloudflare R2's `us` jurisdiction (`<account id>.us.r2.cloudflarestorage.com`) is added. In China, AWS documents only the regional and dualstack hosts (`s3[.dualstack].cn-<region>.amazonaws.com.cn`), with no global host, FIPS or Transfer Acceleration there, so the global, legacy `s3-<region>`, FIPS and `s3-accelerate` forms under `amazonaws.com.cn` are no longer read as a bucket's host. Scaleway (`s3.<region>.scw.cloud`), OVHcloud (`s3.<region>.io.cloud.ovh.net`, and the legacy `perf` host) and Transfer Acceleration (`s3-accelerate[.dualstack].amazonaws.com`) are kept as documented. None was run against a live store.
+  - **`docs/backups.md`'s "the bucket does not exist" row** now says what such a destination's Test checks: the bucket `<Bucket>.<host bucket>` with **Path style** unticked, and an object named like **Bucket** in the host's bucket with it ticked. A test pins both request URLs.
+  - No migration, no API or configuration change. Rolling back is safe.
+
 <a id="block-render-gaps"></a>
 
 - **Block rendering gaps left from #2767 and #2769 (#3744).**

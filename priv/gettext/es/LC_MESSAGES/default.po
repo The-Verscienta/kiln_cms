@@ -12848,6 +12848,11 @@ msgstr "Cómo envía correo esta instancia, y sus registros DNS."
 msgid "How to build the formula"
 msgstr "Cómo crear la fórmula"
 
+#: lib/kiln_cms_web/live/backup_destinations_live.ex
+#, elixir-autogen, elixir-format
+msgid "How to move it"
+msgstr "Cómo moverlo"
+
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
 msgid "How to restore a media backup written in several parts"
@@ -27098,6 +27103,11 @@ msgstr "Este enlace de descarga no es válido para ti. Vuelve a Copias de seguri
 #, elixir-autogen, elixir-format
 msgid "This edit touches a field your site marks as safety-relevant. Sites that read this content use your answer to decide how loudly to surface the change."
 msgstr "Esta edición toca un campo que tu sitio marca como relevante para la seguridad. Los sitios que leen este contenido usan tu respuesta para decidir cuánto destacar el cambio."
+
+#: lib/kiln_cms_web/live/backup_destinations_live.ex
+#, elixir-autogen, elixir-format
+msgid "This endpoint names a bucket. To move it to the service endpoint, delete this destination, then add it again with the bucket in Bucket."
+msgstr "Este endpoint nombra un bucket. Para moverlo al endpoint del servicio, elimine este destino y vuelva a añadirlo con el bucket en Bucket."
 
 #: lib/kiln_cms_web/live/experiment_live.ex
 #, elixir-autogen, elixir-format
