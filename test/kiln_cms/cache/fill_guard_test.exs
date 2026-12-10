@@ -190,6 +190,85 @@ defmodule KilnCMS.Cache.FillGuardTest do
     end
   end
 
+  # #3433: `KilnCMS.Firing.Cache` stores a body and its JSON together.
+  describe "put_many/5" do
+    test "stores every entry when no bust touched any key", %{cache: cache} do
+      assert :stored =
+               FillGuard.put_many(
+                 cache,
+                 [{"a", 1}, {"b", 2}],
+                 [expire: 60_000],
+                 FillGuard.begin()
+               )
+
+      assert {:ok, 1} = Cachex.get(cache, "a")
+      assert {:ok, 2} = Cachex.get(cache, "b")
+      assert {:ok, ttl} = Cachex.ttl(cache, "b")
+      assert is_integer(ttl) and ttl > 0
+    end
+
+    test "a bust of any one key discards them all", %{cache: cache} do
+      listen_for_discards(cache)
+      began = FillGuard.begin()
+      :ok = FillGuard.bust(cache, ["b"])
+
+      assert :discarded = FillGuard.put_many(cache, [{"a", 1}, {"b", 2}], [], began)
+      assert {:ok, nil} = Cachex.get(cache, "a")
+      assert {:ok, nil} = Cachex.get(cache, "b")
+      assert_received {:discarded, %{count: 1}, %{reason: :busted}}
+    end
+
+    test "a clear discards them", %{cache: cache} do
+      began = FillGuard.begin()
+      _ = FillGuard.clear(cache)
+
+      assert :discarded = FillGuard.put_many(cache, [{"a", 1}], [], began)
+      assert {:ok, nil} = Cachex.get(cache, "a")
+    end
+
+    test "a cache that is not running stores nothing and raises nothing" do
+      assert :not_stored =
+               FillGuard.put_many(:fill_guard_no_such_cache, [{"k", 1}], [], FillGuard.begin())
+    end
+  end
+
+  # #3433: a fire stores the body it wrote rather than busting.
+  describe "put_marked/4" do
+    test "stores the entries, with the given options", %{cache: cache} do
+      assert :ok = FillGuard.put_marked(cache, [{"a", :new}, {"b", :new}], expire: 60_000)
+      assert {:ok, :new} = Cachex.get(cache, "a")
+      assert {:ok, :new} = Cachex.get(cache, "b")
+      assert {:ok, ttl} = Cachex.ttl(cache, "a")
+      assert is_integer(ttl) and ttl > 0
+    end
+
+    test "a fill that read before the write cannot store over it", %{cache: cache} do
+      began = FillGuard.begin()
+      :ok = FillGuard.put_marked(cache, [{"k", :new}], [])
+
+      assert :discarded = FillGuard.put(cache, "k", :old, [], began)
+      assert :discarded = FillGuard.put_many(cache, [{"k", :old}], [], began)
+      assert {:ok, :new} = Cachex.get(cache, "k")
+    end
+
+    test "a fill that began after the write is stored", %{cache: cache} do
+      :ok = FillGuard.put_marked(cache, [{"k", :new}], [])
+
+      assert :stored = FillGuard.put(cache, "k", :newer, [], FillGuard.begin())
+      assert {:ok, :newer} = Cachex.get(cache, "k")
+    end
+
+    @tag :capture_log
+    test "still stores without a mark store, and reports that it left no mark",
+         %{cache: cache} do
+      listen_for_unmarked(cache)
+
+      assert :ok = FillGuard.put_marked(cache, [{"k", :new}], [], :fill_guard_test_no_marks)
+      assert {:ok, :new} = Cachex.get(cache, "k")
+      assert_received {:unmarked, %{count: 1}, %{reason: :mark_failed}}
+    end
+  end
+
   describe "when the cache's lock queue cannot be reached" do
     # The queue is called by its registered name, so without the name every
     # transaction exits the caller, as it would while the queue restarts.
@@ -204,6 +283,20 @@ defmodule KilnCMS.Cache.FillGuardTest do
     test "a fill stores nothing and exits nothing", %{cache: cache} do
       assert :not_stored = FillGuard.put(cache, "k", :v, [], FillGuard.begin())
       assert {:ok, nil} = Cachex.get(cache, "k")
+    end
+
+    test "a multi-key fill stores nothing and exits nothing", %{cache: cache} do
+      assert :not_stored = FillGuard.put_many(cache, [{"k", :v}], [], FillGuard.begin())
+      assert {:ok, nil} = Cachex.get(cache, "k")
+    end
+
+    @tag :capture_log
+    test "a marked put still stores, and reports that it left no mark", %{cache: cache} do
+      listen_for_unmarked(cache)
+
+      assert :ok = FillGuard.put_marked(cache, [{"k", :new}], [])
+      assert {:ok, :new} = Cachex.get(cache, "k")
+      assert_received {:unmarked, %{count: 1}, %{reason: :queue_unavailable}}
     end
 
     @tag :capture_log
