@@ -78,6 +78,9 @@ else.
 - **Restoring a version saved before a custom field was renamed keeps that field's value.**
   A field definition now remembers its former names, and a version restore or release rollback moves a value stored under one to the field's current name instead of dropping it. v1.15.0 shipped this as a known issue.
   ([#3371](https://github.com/The-Verscienta/kiln_cms/issues/3371) · [long form](docs/changelog/unreleased.md#restore-renamed-field))
+- **Importing a Kiln export copies its body images onto the new site instead of leaving them loading from the old one.**
+  Images the export's media list resolved were never downloaded, so they kept hotlinking the old site and media usage did not count them. v1.15.0 shipped this as a known issue; content imported before is not repaired, so import it again into a clean site.
+  ([#3749](https://github.com/The-Verscienta/kiln_cms/pull/3749))
 - **Newsletter emails link video, audio, file and other site paths absolutely, and block titles nest under the heading before them.**
   Gallery, accordion, FAQ, how-to and sign-up titles were always `<h2>`; a media block with nothing picked no longer leaves an empty box. v1.15.0 shipped with the newsletter links as a known issue.
   ([#3744](https://github.com/The-Verscienta/kiln_cms/pull/3744) · [long form](docs/changelog/unreleased.md#block-render-gaps))
