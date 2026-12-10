@@ -72,6 +72,22 @@ defmodule KilnCMSWeb.InlineEditing do
 
   def inline_value(block, field), do: Map.get(block, String.to_existing_atom(field)) || ""
 
+  @doc """
+  `inline_value/2` read from a working-set input map (`block_inputs/1`, as
+  `put_block_field/4` left it) instead of the typed block: what a region
+  reopened over an unsaved edit has to draw (#3376). Rich text comes back as
+  HTML, from the Portable Text body or the `legacy_html` fallback.
+  """
+  @spec input_value(map(), String.t()) :: String.t()
+  def input_value(input, "body") do
+    case Map.get(input, "body") do
+      [_ | _] = body -> KilnCMS.Blocks.PortableText.to_html(body)
+      _ -> Map.get(input, "legacy_html") || ""
+    end
+  end
+
+  def input_value(input, field), do: Map.get(input, field) || ""
+
   @doc "Set `field` of the block at `index` in the working set."
   @spec put_block_field([map()], non_neg_integer(), String.t(), term()) :: [map()]
   def put_block_field(block_inputs, index, "body", value) do

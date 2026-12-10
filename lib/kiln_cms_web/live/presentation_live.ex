@@ -359,7 +359,7 @@ defmodule KilnCMSWeb.PresentationLive do
   defp open_edit_field(%{"block" => block_id} = payload, socket) when is_binary(block_id) do
     case Enum.find(socket.assigns.blocks, &(&1.id == block_id and &1.field != nil)) do
       nil -> {:noreply, assign(socket, :editing, {:unsupported, payload["field"] || "content"})}
-      block -> {:noreply, assign(socket, :editing, block)}
+      block -> {:noreply, assign(socket, :editing, with_pending_value(socket, block))}
     end
   end
 
@@ -376,6 +376,22 @@ defmodule KilnCMSWeb.PresentationLive do
 
   defp open_edit_field(payload, socket) do
     {:noreply, assign(socket, :editing, {:unsupported, payload["field"] || "content"})}
+  end
+
+  # The block as its region should open: drawn from the working set when that
+  # holds an unsaved edit (#3376). `@blocks` is the record's value; a region
+  # drawn from it over a pending edit shows the old text, and the hook's next
+  # push (that text plus the keystroke) overwrites the edit.
+  defp with_pending_value(socket, %{index: index, field: field, struct: struct} = block) do
+    case Enum.at(socket.assigns.block_inputs, index) do
+      nil ->
+        block
+
+      input ->
+        if input == TypedBlocks.input_map(struct),
+          do: block,
+          else: %{block | value: InlineEditing.input_value(input, field)}
+    end
   end
 
   defp foreign_record_payload?(%{"id" => id}, socket) when is_binary(id) do

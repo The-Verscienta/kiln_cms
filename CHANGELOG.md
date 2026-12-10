@@ -87,6 +87,9 @@ else.
 - **On a multi-node deployment, a read that refills a document's compiled artifact while it is re-fired no longer caches the old body.**
   The read could store the body it read before the re-fire, on its own node, for up to an hour. Resolves the [#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433) known issue from 1.14.0 and 1.15.0. No migration.
   ([#3745](https://github.com/The-Verscienta/kiln_cms/pull/3745) · [long form](docs/changelog/unreleased.md#firing-cache-fill-guard))
+- **Presentation console: reopening a block with an unsaved edit shows that edit, so the next keystroke extends it.**
+  The region was drawn from the saved record, and the next keystroke wrote the saved text back over the edit; rich text is drawn from the pending Portable Text as HTML.
+  ([#3738](https://github.com/The-Verscienta/kiln_cms/pull/3738))
 
 ### Security
 

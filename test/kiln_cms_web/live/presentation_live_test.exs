@@ -339,6 +339,107 @@ defmodule KilnCMSWeb.PresentationLiveTest do
     end
   end
 
+  # #3376: an unsaved edit lives in the working set, not the record. Reopening
+  # its block drew the region from the record, and the hook's next push (the
+  # record's text plus the keystroke) overwrote the edit.
+  describe "reopening a block with an unsaved edit" do
+    defp post_with_blocks(admin) do
+      CMS.create_post!(
+        %{
+          title: "Live post",
+          slug: "pl-#{System.unique_integer([:positive])}",
+          block_tree:
+            KilnCMS.TypedFixtures.typed_blocks([
+              %{"type" => "heading", "content" => "First heading", "order" => 1},
+              %{"type" => "heading", "content" => "Second heading", "order" => 2},
+              %{"type" => "rich_text", "content" => "<p>Original prose</p>", "order" => 3}
+            ])
+        },
+        actor: admin
+      )
+    end
+
+    defp block_ids(post), do: Enum.map(post.blocks, & &1.value.id)
+
+    defp open_block(lv, post, block_id, field) do
+      render_hook(lv, "edit_field", %{
+        "type" => "post",
+        "id" => post.id,
+        "block" => block_id,
+        "field" => field
+      })
+    end
+
+    test "the region shows the pending text, so the next keystroke extends it",
+         %{conn: conn} do
+      admin = user(:admin)
+      post = post_with_blocks(admin)
+      [first, second, _prose] = block_ids(post)
+
+      {:ok, lv, _html} =
+        conn |> log_in(admin) |> live(~p"/editor/presentation/post/#{post.slug}")
+
+      open_block(lv, post, first, "text")
+      render_hook(lv, "update_block", %{"id" => first, "value" => "Unsaved heading"})
+
+      open_block(lv, post, second, "text")
+      assert region_text(lv, second) == "Second heading"
+
+      open_block(lv, post, first, "text")
+      region_text = region_text(lv, first)
+      assert region_text == "Unsaved heading"
+
+      render_hook(lv, "update_block", %{"id" => first, "value" => region_text <> "!"})
+      render_hook(lv, "save", %{})
+
+      [heading | _] = CMS.get_post!(post.id, actor: admin).blocks
+      assert heading.value.text == "Unsaved heading!"
+    end
+
+    test "a rich-text region shows the pending edit as HTML", %{conn: conn} do
+      admin = user(:admin)
+      post = post_with_blocks(admin)
+      [first, _second, prose] = block_ids(post)
+
+      {:ok, lv, _html} =
+        conn |> log_in(admin) |> live(~p"/editor/presentation/post/#{post.slug}")
+
+      open_block(lv, post, prose, "body")
+
+      render_hook(lv, "update_block", %{
+        "id" => prose,
+        "value" => %{
+          "type" => "doc",
+          "content" => [
+            %{"type" => "paragraph", "content" => [%{"type" => "text", "text" => "Edited prose"}]}
+          ]
+        }
+      })
+
+      open_block(lv, post, first, "text")
+      open_block(lv, post, prose, "body")
+
+      region = lv |> element(~s([data-kiln-block-id="#{prose}"])) |> render()
+      assert region =~ "Edited prose"
+      refute region =~ "Original prose"
+    end
+
+    test "a block without a pending edit still opens on the record's text", %{conn: conn} do
+      admin = user(:admin)
+      post = post_with_blocks(admin)
+      [first, second, _prose] = block_ids(post)
+
+      {:ok, lv, _html} =
+        conn |> log_in(admin) |> live(~p"/editor/presentation/post/#{post.slug}")
+
+      open_block(lv, post, first, "text")
+      render_hook(lv, "update_block", %{"id" => first, "value" => "Unsaved heading"})
+      open_block(lv, post, second, "text")
+
+      assert region_text(lv, second) == "Second heading"
+    end
+  end
+
   defp region_text(lv, block_id) do
     lv
     |> element(~s([data-kiln-block-id="#{block_id}"]))
