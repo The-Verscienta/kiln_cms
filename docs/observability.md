@@ -724,6 +724,9 @@ When `killed` keeps rising next to `returned`, the queries in flight at the
 deadline run longer than the grace; the per-leg times in `Server-Timing` on a
 partial `GET /api/search` response
 ([api.md](api.md#search-budget-and-server-timing)) show which leg is slow.
+The term-evidence gate has its own `gate` entry there, after `fuzzy`; since
+#3760 `fuzzy` no longer includes it, so when you compare `fuzzy` with figures
+from an earlier release, add `gate` back to the newer one.
 Why the budget kills after a grace rather than bounding each query with a
 `statement_timeout`, and when to revisit that, is
 [ADR 0104](decisions/0104-a-search-the-budget-cuts-gets-a-grace-window-then-a-kill-not-a-server-side-statement-timeout.md).

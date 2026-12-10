@@ -74,6 +74,13 @@ Every summary line below that was shortened links to its own entry there.
 - **Events: the editor warns, without blocking the save, when an event's start date isn't one of its recurrence rule's dates, and names the first date the site will show.**
   ([#3761](https://github.com/The-Verscienta/kiln_cms/pull/3761) · [long form](docs/changelog/unreleased.md#recurrence-start-warning))
 
+### Changed
+
+- **Search: `GET /api/search`'s `Server-Timing` times the term-evidence gate as its own `gate` metric, so `fuzzy` no longer includes it; compare `fuzzy` across this upgrade only with `gate` added back.**
+  ([long form](docs/changelog/unreleased.md#search-gate-server-timing))
+- **Search: the compound leg reads only rows whose stored names hold every word of a spaced rewrite (`huang qi` for the query `huangqi`), cutting its cost on catalogs of pinyin names; it no longer finds a record by a searchable name that repeats the record's SEO fields, excerpt or block text.**
+  ([long form](docs/changelog/unreleased.md#compound-prefilter-whole-span))
+
 ## [1.15.1] - 2026-12-10
 
 Long form: [docs/changelog/v1.15.1.md](docs/changelog/v1.15.1.md) —

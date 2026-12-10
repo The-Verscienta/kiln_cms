@@ -115,6 +115,21 @@ defmodule KilnCMSWeb.SearchApiBudgetTest do
     assert timing["total"] >= timing["sweep"]
   end
 
+  test "a query with no keyword hit times the term-evidence gate apart from fuzzy (#3760)",
+       %{conn: conn} do
+    conn = get(conn, "/api/search?q=zzqqxx+vbnmwq")
+    body = json_response(conn, 200)
+
+    assert body["partial"] == false
+
+    [header] = get_resp_header(conn, "server-timing")
+    names = header |> String.split(", ") |> Enum.map(&(&1 |> String.split(";") |> hd()))
+
+    # `gate` is its own metric, sent right after the fuzzy leg it ran in.
+    assert ["fuzzy", "gate"] == names |> Enum.drop_while(&(&1 != "fuzzy")) |> Enum.take(2)
+    assert is_float(server_timing(conn)["gate"])
+  end
+
   test "an empty query runs nothing and is not partial", %{conn: conn} do
     body = conn |> get("/api/search?q=") |> json_response(200)
 

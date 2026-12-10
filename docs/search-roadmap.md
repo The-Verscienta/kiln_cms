@@ -210,6 +210,17 @@ field, re-fires the type's published documents so the index catches up; a
 draft catches up on its next save. `names_record` is separate: it makes the
 value a *name* (the alias leg's phrase match), not body text.
 
+A field flagged both `searchable` and `names_record` is stored once, wherever
+its text first appears. If its value equals the record's SEO title, SEO
+description, SEO keywords or excerpt, the text of one of its blocks, or an earlier
+`searchable` field that is not a name, or an extractor (below) rewrites it, the
+text is kept with that other text and not among the record's stored names.
+The same holds for an Entry whose own type leaves the field unflagged when
+another type flags a field of that name. Since #3760 the compound leg (a name
+written spaced or joined differently) does not find a record by such a name:
+its prefilter reads the stored names. The keyword legs still find the record
+by the repeated text.
+
 Every string is read as text, not markup: HTML tags are stripped and
 entities decoded (`KilnCMS.PlainText.from_html/1`), so the snippet and the
 embedding never see `<p>` or `&amp;`. A re-index (the flag flipped, a
