@@ -103,6 +103,28 @@ defmodule KilnCMS.CMS do
     :byte_size
   ]
 
+  # What `read_*_versions` return per version (#3341), and what they filter on.
+  @version_tool_fields [
+    :id,
+    :version_source_id,
+    :version_action_type,
+    :version_action_name,
+    :version_inserted_at,
+    :user_id,
+    :change_severity,
+    :change_note
+  ]
+
+  @version_filterable_fields [:id, :version_action_type, :version_action_name, :change_severity]
+
+  @version_hint "List one %s's version history, newest first: pass the %s's id as " <>
+                  "document_id. Each version names the action that wrote it, when " <>
+                  "(version_inserted_at) and by whom (user_id), with its change severity and " <>
+                  "note. include_changes: true adds the fields each write set (the delta of " <>
+                  "that write, the whole block_tree when the body changed), so filter on id " <>
+                  "for one version rather than paging through them. Pages of 20 by default; " <>
+                  "pass the returned end_keyset as after for the next."
+
   # LLM-facing tools, served over the `/mcp` endpoint (see docs/mcp.md and
   # `KilnCMSWeb.Router`). Every call runs as the API-key's owning user through
   # the same policies as any other caller: reads are role/state/audience-scoped,
@@ -285,6 +307,59 @@ defmodule KilnCMS.CMS do
       load [:kind]
     end
 
+    # Version history (#3341), read-only: one document's versions, newest first
+    # (`:history` in `KilnCMS.CMS.VersionPolicies`). Under the version read
+    # policy — editors whose read scope covers the type, admins, and a
+    # draft-write key for its own drafts — so a viewer's key is offered none.
+    #
+    # `version_inserted_at` and `user_id` are private on the version resource
+    # (AshPaperTrail generates them so); the tool selects them for its own
+    # payload without widening any other surface. Neither they nor `changes`
+    # are filterable or sortable: `MaskVersionFields` masks `changes` after
+    # the read, so a SQL filter on it would see the values it hides.
+
+    tool :read_page_versions, KilnCMS.CMS.Page.Version, :history do
+      description String.replace(@version_hint, "%s", "page")
+      select @version_tool_fields
+      load &KilnCMS.CMS.McpLoads.version/1
+      filterable_fields @version_filterable_fields
+      sortable_fields []
+
+      argument :include_changes, :boolean do
+        allow_nil? true
+
+        description "Add each version's changes: the fields that write set (large on a body edit)."
+      end
+    end
+
+    tool :read_post_versions, KilnCMS.CMS.Post.Version, :history do
+      description String.replace(@version_hint, "%s", "post")
+      select @version_tool_fields
+      load &KilnCMS.CMS.McpLoads.version/1
+      filterable_fields @version_filterable_fields
+      sortable_fields []
+
+      argument :include_changes, :boolean do
+        allow_nil? true
+
+        description "Add each version's changes: the fields that write set (large on a body edit)."
+      end
+    end
+
+    tool :read_entry_versions, KilnCMS.CMS.Entry.Version, :history do
+      description String.replace(@version_hint, "%s", "entry")
+      select @version_tool_fields
+      load &KilnCMS.CMS.McpLoads.version/1
+      filterable_fields @version_filterable_fields
+      sortable_fields []
+
+      argument :include_changes, :boolean do
+        allow_nil? true
+
+        description "Add each version's changes: the fields that write set (large on a body edit)."
+      end
+    end
+
     # Site structure (#3343), read-only. Menus come resolved — the stored rows
     # carry hidden items and links to unpublished content, so the tool serves
     # every key the tree a visitor holding the owner's audiences is served.
@@ -379,6 +454,7 @@ defmodule KilnCMS.CMS do
 
     resource KilnCMS.CMS.Page.Version do
       define :list_page_versions, action: :read
+      define :list_page_history, action: :history, args: [:document_id]
     end
 
     resource KilnCMS.CMS.Post do
@@ -428,6 +504,7 @@ defmodule KilnCMS.CMS do
 
     resource KilnCMS.CMS.Post.Version do
       define :list_post_versions, action: :read
+      define :list_post_history, action: :history, args: [:document_id]
     end
 
     # The generic entry tier backing admin-defined dynamic content types
@@ -494,6 +571,7 @@ defmodule KilnCMS.CMS do
 
     resource KilnCMS.CMS.Entry.Version do
       define :list_entry_versions, action: :read
+      define :list_entry_history, action: :history, args: [:document_id]
     end
 
     resource KilnCMS.CMS.MediaItem do
