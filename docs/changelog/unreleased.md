@@ -68,6 +68,15 @@ carries the reasoning.
   - Cost: one read per grain (blocks, chunks) on the document-id index, filtered to the judged lexical hits, timed in the section's `:fuse`. With the default floor legs every judged hit is semantic-only and nothing extra runs.
   - No migration, config or API change.
 
+<a id="collab-room-trash-restore"></a>
+
+- **A collaborative-editing room closes when its document is trashed, deleted permanently or restored (#3581).** With the collaborative-editing prototype on (`:collab_prototype`, off in production builds), rich text syncs through a shared room (`KilnCMS.Collab.Crdt.DocServer`) that saves to the document on its own when its last editor leaves, and keeps its Yjs state in `collab_doc_states`. #3580 told the editors about a trash and a restore but not the room, so the room kept taking a gone editor's typing. While the document was trashed nothing could be written, but once it was restored, the room wrote that typing into the restored draft when the last editor left, and a room opened later started from the stored state. 1.15.0 shipped this as a known issue.
+  - **The room is discarded, not saved.** Each room now listens on the document's `KilnCMS.Collab.topic/2` for the `{:content_lifecycle, …}` message. On a trash, purge or restore it leaves the registry (the next join starts a fresh room), deletes its `collab_doc_states` row, stops checkpointing and writing back, answers further updates with `{:error, :closed}`, and stops once its last editor is gone. Prose typed into the room and not yet saved by an editor's autosave is dropped with it, as a trash already dropped it.
+  - **Editors' channels close, and do not rejoin.** The room tells each `KilnCMSWeb.CollabChannel` attached to it, and the channel stops with `{:shutdown, :closed}`, which the browser receives as `phx_close`. phoenix.js does not rejoin a closed channel: a rejoin would push the tab's own copy of the room, typing after the trash included, into the restored document's new room. The socket and the editor's other rooms stay open.
+  - **Stored state with no room open.** `KilnCMS.CMS.Changes.BroadcastContentLifecycle` also deletes the document's `collab_doc_states` row after the commit, for a room that is not running on any node. A failed delete is logged and does not fail the action.
+  - **After a restore,** **Reload latest** joins a fresh room that seeds from the restored blocks. Clustered nodes hear the message over `Phoenix.PubSub`; a room on a node that misses the trash message is discarded by the restore or purge message instead.
+  - **Upgrade.** No migration, environment variable or API change. Rolling the pin back is safe.
+
 <a id="block-render-gaps"></a>
 
 - **Block rendering gaps left from #2767 and #2769 (#3744).**

@@ -107,6 +107,9 @@ else.
 - **With semantic search on, a long document matched by some of the search terms is no longer dropped when its matching passage sits deep in the text.**
   The relevance floor judged such a hit by its opening when the semantic leg also returned it, unless the block leg happened to keep its nearest passage; it now always reads the hit's nearest block or chunk.
   ([#3646](https://github.com/The-Verscienta/kiln_cms/issues/3646) · [long form](docs/changelog/unreleased.md#search-floor-nearest-chunk))
+- **A collaborative-editing room closes when its document is trashed, deleted permanently or restored, so rich text typed after a trash no longer reaches the restored draft.**
+  The room drops its saved state and its editors' connections to it, and a room opened after the restore starts from the restored document. Only matters with the collaborative-editing prototype on.
+  ([#3736](https://github.com/The-Verscienta/kiln_cms/pull/3736) · [long form](docs/changelog/unreleased.md#collab-room-trash-restore))
 - **Newsletter emails link video, audio, file and other site paths absolutely, and block titles nest under the heading before them.**
   Gallery, accordion, FAQ, how-to and sign-up titles were always `<h2>`; a media block with nothing picked no longer leaves an empty box. v1.15.0 shipped with the newsletter links as a known issue.
   ([#3744](https://github.com/The-Verscienta/kiln_cms/pull/3744) · [long form](docs/changelog/unreleased.md#block-render-gaps))

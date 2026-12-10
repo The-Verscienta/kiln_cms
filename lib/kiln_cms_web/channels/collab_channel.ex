@@ -333,6 +333,9 @@ defmodule KilnCMSWeb.CollabChannel do
           broadcast_from!(socket, "update", %{"update" => encoded})
           {:reply, :ok, socket}
         else
+          # The document was trashed, purged or restored under the room
+          # (#3581): this update was typed after that and goes nowhere.
+          {:error, :closed} -> close_room(socket)
           _invalid -> {:reply, {:error, %{reason: "bad update"}}, socket}
         end
 
@@ -403,19 +406,31 @@ defmodule KilnCMSWeb.CollabChannel do
     end
   end
 
+  # The room was discarded because the document was trashed, purged or
+  # restored (#3581, see `KilnCMS.Collab.Crdt.DocServer`).
+  def handle_info({:collab_room_closed, doc_key}, %{assigns: %{doc_key: doc_key}} = socket),
+    do: close_room(socket)
+
   # `use Phoenix.Channel` supplies no default `handle_info/2` — the channel
   # server only calls one if the module exports it — so defining the clause
   # above makes every other message a `FunctionClauseError` that drops this
   # client mid-edit. Same reason as the `handle_in/3` catch-all (#764).
   #
-  # Nothing sends here: `Collab.DocServer` monitors its channels rather than
-  # talking to them. Logged at debug because exporting `handle_info/2` at all
+  # `Collab.DocServer` sends only `{:collab_room_closed, _}` above; it otherwise
+  # monitors its channels rather than talking to them. Logged at debug because exporting `handle_info/2` at all
   # silences the "unexpected message" warning Phoenix emits for a channel that
   # exports none, and losing that signal entirely is worse than a debug line.
   def handle_info(message, socket) do
     Logger.debug("CollabChannel ignoring unexpected message #{inspect(message)}")
     {:noreply, socket}
   end
+
+  # A `{:shutdown, _}` stop is sent to the client as `phx_close`, which
+  # phoenix.js does not rejoin (an error would be). A rejoin would push this
+  # tab's Yjs state, typed after the trash, into the room the restored
+  # document starts. Only this channel closes, not the connection: nothing here
+  # is about the actor's grant.
+  defp close_room(socket), do: {:stop, {:shutdown, :closed}, socket}
 
   # The timer. Cancelling first keeps a check triggered by the update floor from
   # leaving the old timer to fire moments later; a message that raced the cancel
