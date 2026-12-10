@@ -97,11 +97,13 @@ defmodule KilnCMSWeb.PreviewLiveTest do
                    30_000
 
     # Bob's join reaches Alice via that diff, sent to her in the same
-    # broadcast, so this poll only covers her handling it.
-    assert eventually(alice, "Bob") =~ "2 viewing"
+    # broadcast, so this poll only covers her handling it. It looks for Bob
+    # where a viewer's name is drawn, not anywhere in the render (#3641).
+    eventually_viewing(alice, "Bob", true)
+    assert render(alice) =~ "2 viewing"
 
     # Bob read the roster after tracking himself, on mount: no diff involved.
-    assert render(bob) =~ "Alice"
+    assert viewer_shown?(bob, "Alice")
   end
 
   test "the preview wears the delivery templates' public-* theme hooks (#1682)" do
@@ -193,9 +195,28 @@ defmodule KilnCMSWeb.PreviewLiveTest do
     # Alice sees the presence drop and Bob's cursor removed (via that leave
     # diff). It was sent to her in the same broadcast, so this poll only
     # covers her handling it.
-    html = eventually(alice, "Bob", false)
-    refute html =~ "remote-cursor"
-    refute html =~ "2 viewing"
+    eventually_viewing(alice, "Bob", false)
+    refute has_element?(alice, ~s([data-role="remote-cursor"]))
+    refute render(alice) =~ "2 viewing"
+  end
+
+  # Whether `view` draws `name` as a viewer: a presence-bar chip (its `title`)
+  # or a remote cursor's label. Not a substring of the whole render (#3641):
+  # the root element carries `data-phx-session` and `data-phx-static`, base64
+  # of the LiveView's random id, so a short name like "Bob" turns up inside
+  # them on some runs. That made "Bob" outlive Bob's leave on a view whose
+  # roster and cursors had already dropped him.
+  defp viewer_shown?(view, name) do
+    has_element?(view, ~s([aria-label="People viewing"] [title="#{name}"])) or
+      has_element?(view, ~s([data-role="remote-cursor"]), name)
+  end
+
+  defp eventually_viewing(view, name, shown?) do
+    KilnCMS.Test.Eventually.eventually(fn -> viewer_shown?(view, name) == shown? end,
+      timeout_ms: 5_000,
+      message:
+        "expected #{name} #{if shown?, do: "shown", else: "gone"} as a viewer within 5000ms"
+    )
   end
 
   # #2767: the pop-out preview drew an empty `<p>` for a video block and for

@@ -240,6 +240,10 @@ defmodule KilnCMS.Firing.Delivery do
   end
 
   defp fetch_artifact(org_id, type, id, surface) do
+    # Before the read: a re-fire that commits after it keeps this body out
+    # of the cache (`Cache.fill/6`, #3433).
+    began = Cache.begin()
+
     # System actor (#1402) rather than a bypass: `resolve/5` has already
     # authorized the *document* through its action's filter, and
     # `PublishedArtifact`'s read policy admits this actor by name. See the
@@ -254,7 +258,7 @@ defmodule KilnCMS.Firing.Delivery do
         # Best-effort by design: this is the delivery path, which must survive an
         # outage that would also make the enqueue fail.
         # Cache before enqueuing — see `Engine.read/4` for why the order matters.
-        Cache.put(org_id, type, id, surface, body)
+        Cache.fill(org_id, type, id, surface, body, began)
         Engine.migrate_if_stale(org_id, type, id, artifact)
         {:ok, body}
 
