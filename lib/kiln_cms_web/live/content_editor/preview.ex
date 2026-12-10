@@ -398,9 +398,9 @@ defmodule KilnCMSWeb.ContentEditor.Preview do
   # Takes the already-typed block list: `refresh_preview/1` derives it once and
   # shares it with the SEO body walk rather than each re-running `to_typed/1`.
   defp preview_html(typed) do
-    Enum.map(typed, fn block ->
-      {Map.get(block, :id), Phoenix.HTML.raw(KilnCMS.Blocks.render(block, :web))}
-    end)
+    typed
+    |> Enum.zip(KilnCMS.Blocks.Outline.render_web_each(typed))
+    |> Enum.map(fn {block, html} -> {Map.get(block, :id), Phoenix.HTML.raw(html)} end)
   end
 
   # `AshPhoenix.Form.params/1` plus a guaranteed `"blocks"` list. Params only

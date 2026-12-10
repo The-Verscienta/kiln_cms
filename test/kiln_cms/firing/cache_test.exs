@@ -12,7 +12,7 @@ defmodule KilnCMS.Firing.CacheTest do
     # supervising it (isolated unit run vs. full `mix test`).
     unless Process.whereis(Cache.cache_name()) do
       {:ok, _} = Application.ensure_all_started(:cachex)
-      {:ok, _pid} = Cachex.start_link(Cache.cache_name())
+      {:ok, _pid} = Cachex.start_link(Cache.cache_name(), transactions: true)
     end
 
     :ok
@@ -84,19 +84,26 @@ defmodule KilnCMS.Firing.CacheTest do
       assert length(keys) == 2 * length(Surfaces.all())
     end
 
-    # The fills are not fill-guarded yet, so a bust mark would protect nothing,
-    # and a fire evicts on every node: a re-fire wave would fill the uncapped
-    # mark store. Neither end may write one.
-    test "evicts without FillGuard bust marks, on either end", %{org: org, id: id} do
+    # The marks are what keep a read-through fill that straddled the
+    # eviction from storing the old body afterwards: both ends write them.
+    test "evicts with FillGuard bust marks, on either end", %{org: org, id: id} do
+      marks = KilnCMS.Cache.generation_cache_name()
       Cache.evict(org, :page, id)
       {message, keys} = receive_bust(id)
+
+      for key <- keys do
+        assert {:ok, at} = Cachex.get(marks, {:fill_mark, Cache.cache_name(), key})
+        assert is_integer(at)
+      end
+
+      # What another node does with the same message.
+      began = Cache.begin()
       send(ClusterBust, message)
       _ = :sys.get_state(ClusterBust)
 
-      marks = KilnCMS.Cache.generation_cache_name()
-
       for key <- keys do
-        assert {:ok, nil} = Cachex.get(marks, {:fill_mark, Cache.cache_name(), key})
+        assert {:ok, at} = Cachex.get(marks, {:fill_mark, Cache.cache_name(), key})
+        assert at >= began
       end
     end
 
@@ -113,6 +120,64 @@ defmodule KilnCMS.Firing.CacheTest do
       send(ClusterBust, message)
       _ = :sys.get_state(ClusterBust)
       refute cached?(org, id)
+    end
+  end
+
+  # #3433: a read-through fill reads the artifact table, then stores. A
+  # re-fire that commits between the two used to be overwritten by the old
+  # body it replaced, until the TTL.
+  describe "a fill that read before a re-fire (#3433)" do
+    setup do
+      %{id: Ecto.UUID.generate()}
+    end
+
+    test "is stored when nothing ran in between", %{org: org, id: id} do
+      began = Cache.begin()
+
+      assert :stored = Cache.fill(org, :page, id, :json, %{"v" => "read"}, began)
+      assert {:ok, %{"v" => "read"}} = Cache.get(org, :page, id, :json)
+      assert {:ok, ~s({"v":"read"})} = Cache.get_json(org, :page, id, :json)
+    end
+
+    test "is not stored over the fire's own body, on the firing node", %{org: org, id: id} do
+      began = Cache.begin()
+      # The re-fire commits and stores its body (`Engine.persist/4`).
+      :ok = Cache.put(org, :page, id, :json, %{"v" => "new"})
+
+      assert :discarded = Cache.fill(org, :page, id, :json, %{"v" => "old"}, began)
+      assert {:ok, %{"v" => "new"}} = Cache.get(org, :page, id, :json)
+      assert {:ok, ~s({"v":"new"})} = Cache.get_json(org, :page, id, :json)
+    end
+
+    test "is not stored after the fire's eviction, on another node", %{org: org, id: id} do
+      Phoenix.PubSub.subscribe(KilnCMS.PubSub, ClusterBust.topic())
+      began = Cache.begin()
+
+      # The firing node's `evict_elsewhere/3`, as another node receives it.
+      Cache.evict_elsewhere(org, :page, id)
+      assert_receive {:bust_cache_keys, _cache, _keys} = message, 2_000
+      send(ClusterBust, message)
+      _ = :sys.get_state(ClusterBust)
+
+      assert :discarded = Cache.fill(org, :page, id, :json, %{"v" => "old"}, began)
+      assert :miss = Cache.get(org, :page, id, :json)
+      assert :miss = Cache.get_json(org, :page, id, :json)
+    end
+
+    test "is not stored after an unpublish's eviction", %{org: org, id: id} do
+      began = Cache.begin()
+      Cache.evict(org, :page, id)
+
+      assert :discarded = Cache.fill(org, :page, id, :web, %{"v" => "old"}, began)
+      assert :miss = Cache.get(org, :page, id, :web)
+    end
+
+    test "of another document is stored", %{org: org, id: id} do
+      began = Cache.begin()
+      :ok = Cache.put(org, :page, Ecto.UUID.generate(), :json, %{"v" => "new"})
+      Cache.evict(org, :page, Ecto.UUID.generate())
+
+      assert :stored = Cache.fill(org, :page, id, :json, %{"v" => "read"}, began)
     end
   end
 

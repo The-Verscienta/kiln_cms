@@ -13,9 +13,10 @@ defmodule KilnCMS.Cache.FillGuardSourceTest do
     * through a module attribute bound to that atom (`@cache`), in the module
       that binds it;
     * through `IpBlocklist.cache_name()` or `Hosts.cache_name()`, however the
-      module is aliased, through `KilnCMS.Cache.cache_name()` by its full name
-      only (a bare `Cache.cache_name()` could be `KilnCMS.Firing.Cache`'s),
-      and, inside those three modules, through a local `cache_name()` or
+      module is aliased, through `KilnCMS.Cache.cache_name()` and
+      `KilnCMS.Firing.Cache.cache_name()` (#3433) by their full names only (a
+      bare `Cache.cache_name()` could be either), and, inside those four
+      modules, through a local `cache_name()` or
       `__MODULE__.cache_name()`;
     * as an argument or as the left side of a pipe.
 
@@ -40,21 +41,22 @@ defmodule KilnCMS.Cache.FillGuardSourceTest do
   @guarded [
     KilnCMS.Security.IpBlocklist.cache_name(),
     KilnCMS.Cache.Hosts.cache_name(),
-    KilnCMS.Cache.cache_name()
+    KilnCMS.Cache.cache_name(),
+    KilnCMS.Firing.Cache.cache_name()
   ]
 
   # Matched by the last segment of the alias, however the module is aliased.
   @guarded_modules [:IpBlocklist, :Hosts]
 
-  # Matched by the full alias only: `:Cache` alone also ends
-  # `KilnCMS.Firing.Cache`.
-  @guarded_full_aliases [[:KilnCMS, :Cache]]
+  # Matched by the full alias only: `:Cache` alone ends both.
+  @guarded_full_aliases [[:KilnCMS, :Cache], [:KilnCMS, :Firing, :Cache]]
 
   # The modules whose own `cache_name/0` names a guarded instance.
   @owners [
     [:KilnCMS, :Security, :IpBlocklist],
     [:KilnCMS, :Cache, :Hosts],
-    [:KilnCMS, :Cache]
+    [:KilnCMS, :Cache],
+    [:KilnCMS, :Firing, :Cache]
   ]
 
   @exempt ["lib/kiln_cms/cache/fill_guard.ex"]
@@ -148,14 +150,14 @@ defmodule KilnCMS.Cache.FillGuardSourceTest do
 
     test "outside a guarded module, a local cache_name/0 is another cache's" do
       source = """
-      defmodule KilnCMS.Firing.Cache do
-        def cache_name, do: :kiln_cms_firing_cache
+      defmodule KilnCMS.Search.VectorCache do
+        def cache_name, do: :kiln_cms_vector_cache
         def a(k), do: Cachex.del(cache_name(), k)
         def b(k), do: Cachex.put(__MODULE__.cache_name(), k, 1)
       end
       """
 
-      assert [] = scan_source("firing_cache.ex", source)
+      assert [] = scan_source("vector_cache.ex", source)
     end
 
     test "flags a raw write to the content cache by its full name, not by Cache alone" do
