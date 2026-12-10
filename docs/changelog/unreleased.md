@@ -61,6 +61,13 @@ carries the reasoning.
   - Only a link whose content is exactly one image (whitespace aside) is lifted now. Anything else stays a paragraph, where each image is labeled with its alt text inside the link, as #3407 does for an inline image, and the words keep their link.
   - Already-imported content is not changed; re-import the affected posts to get the text back.
 
+<a id="search-floor-nearest-chunk"></a>
+
+- **A judged any-term hit is measured by its nearest section, whichever legs returned it (#3646).** With `:keyword_any` (or `:fuzzy`) in `semantic_floor_legs`, the relevance floor reads a lexical hit's nearest block and chunk distances so a long document whose matching passage sits past the embedding window is not judged by its head alone (#1936). It did that only for a hit no semantic leg returned. A hit the document leg also returned was judged by its head distance plus whatever the block leg kept in its top 50 documents, so a page with a far head and a near late chunk was dropped whenever 50 other documents' sections sat nearer the query.
+  - `judged_distances/2` in `KilnCMS.Search` now reads block and chunk distances for every judged lexical hit; the document's own distance is still read only for a hit no semantic leg measured.
+  - Cost: one read per grain (blocks, chunks) on the document-id index, filtered to the judged lexical hits, timed in the section's `:fuse`. With the default floor legs every judged hit is semantic-only and nothing extra runs.
+  - No migration, config or API change.
+
 <a id="block-render-gaps"></a>
 
 - **Block rendering gaps left from #2767 and #2769 (#3744).**

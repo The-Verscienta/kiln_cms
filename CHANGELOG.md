@@ -104,6 +104,9 @@ else.
 - **On a slow hex.pm, plugin checks no longer leave the same plugins at the end of the list Unknown every time.**
   Each check now asks first about the plugins that have gone longest without an answer, so every Hex plugin gets one within a few checks. v1.15.0 shipped this as a known issue.
   ([#3747](https://github.com/The-Verscienta/kiln_cms/pull/3747))
+- **With semantic search on, a long document matched by some of the search terms is no longer dropped when its matching passage sits deep in the text.**
+  The relevance floor judged such a hit by its opening when the semantic leg also returned it, unless the block leg happened to keep its nearest passage; it now always reads the hit's nearest block or chunk.
+  ([#3646](https://github.com/The-Verscienta/kiln_cms/issues/3646) · [long form](docs/changelog/unreleased.md#search-floor-nearest-chunk))
 - **Newsletter emails link video, audio, file and other site paths absolutely, and block titles nest under the heading before them.**
   Gallery, accordion, FAQ, how-to and sign-up titles were always `<h2>`; a media block with nothing picked no longer leaves an empty box. v1.15.0 shipped with the newsletter links as a known issue.
   ([#3744](https://github.com/The-Verscienta/kiln_cms/pull/3744) · [long form](docs/changelog/unreleased.md#block-render-gaps))

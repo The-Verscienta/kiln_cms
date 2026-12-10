@@ -172,8 +172,15 @@ defmodule KilnCMS.Search.DocumentChunksTest do
   # alone. "zebra" is in no document, so the full keyword leg misses; the
   # marker's lexeme is the any-term match. The query embeds onto `axis`
   # (axis 0, the unit vector, under `TruncatingEmbedder`).
-  defp keyword_any_only_page(admin, axis \\ 0) do
+  #
+  # With `head_near?: true` the semantic leg returns the page too (#3646):
+  # the fillers' heads are moved off the query, and the page's own head sits
+  # 0.5 from it — the nearest head, but beyond the floor. Their chunks stay
+  # on the query, so the block leg still keeps 50 fillers and not the page.
+  defp keyword_any_only_page(admin, axis \\ 0, opts \\ []) do
     on_axis = basis(axis)
+    head_near? = Keyword.get(opts, :head_near?, false)
+    filler_head = if head_near?, do: basis(axis + 3), else: on_axis
     # Cosine distance 0.1 from `on_axis`.
     near =
       on_axis |> List.replace_at(axis, 0.9) |> List.replace_at(axis + 1, :math.sqrt(1 - 0.81))
@@ -187,7 +194,7 @@ defmodule KilnCMS.Search.DocumentChunksTest do
     KilnCMS.DataCase.drain_oban()
 
     for filler <- fillers do
-      Ash.Seed.update!(filler, %{embedding: on_axis, embedded_at: DateTime.utc_now()})
+      Ash.Seed.update!(filler, %{embedding: filler_head, embedded_at: DateTime.utc_now()})
 
       SearchIndex.create_document_chunk_embedding!(
         [
@@ -207,6 +214,12 @@ defmodule KilnCMS.Search.DocumentChunksTest do
 
     [chunk | _] = page |> chunks_of() |> Enum.reverse()
     Ash.Seed.update!(chunk, %{embedding: near})
+
+    if head_near? do
+      # Cosine distance 0.5 from `on_axis`.
+      head = on_axis |> List.replace_at(axis, 0.5) |> List.replace_at(axis + 2, :math.sqrt(0.75))
+      Ash.Seed.update!(reload(page), %{embedding: head})
+    end
 
     put_search_env(
       semantic_floor_legs: [:semantic, :block, :tag, :keyword_any],
@@ -517,6 +530,28 @@ defmodule KilnCMS.Search.DocumentChunksTest do
       assert Search.hit_legs(kept) == [:keyword_any]
 
       # Its head alone is far beyond 0.2: without chunks the floor drops it.
+      put_search_env(chunk_long_documents: false)
+      refute page.id in hit_ids(Search.hybrid(:page, query, actor: admin, limit: 80))
+    end
+
+    test "an any-term hit the semantic leg also returned is judged by its chunk, not its head (#3646)" do
+      # The semantic leg returns the page by its head, 0.5 from the query and
+      # beyond the 0.2 floor. The block leg keeps 50 fillers whose chunks sit
+      # on the query, so the page's own chunk, 0.1 away, is not among its
+      # rows. The floor must still read that chunk for the page: a lexical
+      # hit is judged by its nearest section whichever legs returned it.
+      admin = user(:admin)
+      {page, query} = keyword_any_only_page(admin, 0, head_near?: true)
+
+      # Exact vector reads, so neither leg's premise rests on an HNSW walk
+      # (see the #1936 test above).
+      Repo.query!("SET LOCAL enable_indexscan = off")
+
+      kept = Enum.find(Search.hybrid(:page, query, actor: admin, limit: 80), &(&1.id == page.id))
+      assert kept, "judged by its chunk (0.1), within the floor"
+      assert Enum.sort(Search.hit_legs(kept)) == [:keyword_any, :semantic]
+
+      # Its head alone is beyond the floor: without chunks the floor drops it.
       put_search_env(chunk_long_documents: false)
       refute page.id in hit_ids(Search.hybrid(:page, query, actor: admin, limit: 80))
     end
