@@ -435,7 +435,8 @@ dedupe key. `data` shape depends on the event:
   `activated_at`, `canceled_at` and `current_period_end`, and `event_id` to
   dedupe on. `previous_status` is the status the membership really had, so a
   comp over a canceled member reports `"canceled"`; `canceled_at` is the most
-  recent cancellation, not the first; comping a member who is already comped
+  recent cancellation, not the first; `activated_at` is when access first
+  started, by payment or by comp; comping a member who is already comped
   sends nothing. See [Paid memberships](memberships.md#webhook-events).
 - **Taxonomy events** (`tag.*`, `tag_group.*`, `category.*`) —
   `{"id", "slug", "name", "updated_at"}`, plus `tag_group_id` for a tag. An

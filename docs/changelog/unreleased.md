@@ -77,6 +77,13 @@ carries the reasoning.
   - **After a restore,** **Reload latest** joins a fresh room that seeds from the restored blocks. Clustered nodes hear the message over `Phoenix.PubSub`; a room on a node that misses the trash message is discarded by the restore or purge message instead.
   - **Upgrade.** No migration, environment variable or API change. Rolling the pin back is safe.
 
+<a id="comp-stamps-activated-at"></a>
+
+- **A comp stamps `activated_at` the first time a membership grants access (#3704).** `activated_at` is documented as the first time a membership ever became entitling, but `KilnCMS.Billing.Changes.RecordTransition` stamped it only on the way into `active`. A member who was comped and never paid had `activated_at: null`, in the console and in the `membership.activated` payload sent for the comp, so a receiver reading it as "when access started" got null. This was a known issue in 1.15.0.
+  - Every move into an entitling status (`active`, `past_due`, `comped`) now stamps it while it is empty. A comp is an upsert, so on conflict the stamp is an atomic against the stored row: a member who was ever active or comped keeps the first date, and an uncomp followed by a payment keeps the comp's.
+  - **Existing rows are not backfilled.** A membership comped before this release keeps `activated_at: null` until it next starts granting access after a cancellation; the first `comped` row in its membership history holds the date. Receivers that fell back to `occurred_at` for comps can keep doing so.
+  - No migration; rolling back is safe.
+
 <a id="block-render-gaps"></a>
 
 - **Block rendering gaps left from #2767 and #2769 (#3744).**

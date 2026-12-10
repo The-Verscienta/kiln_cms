@@ -110,6 +110,9 @@ else.
 - **A collaborative-editing room closes when its document is trashed, deleted permanently or restored, so rich text typed after a trash no longer reaches the restored draft.**
   The room drops its saved state and its editors' connections to it, and a room opened after the restore starts from the restored document. Only matters with the collaborative-editing prototype on.
   ([#3736](https://github.com/The-Verscienta/kiln_cms/pull/3736) · [long form](docs/changelog/unreleased.md#collab-room-trash-restore))
+- **A comped membership's `activated_at` is now the time it was comped, in the console and in `membership.activated`.**
+  It was set only by a payment, so a member who was only ever comped sent `activated_at: null`. A comp over a member who was ever active or comped keeps the first date. No migration; existing comped rows stay null.
+  ([#3739](https://github.com/The-Verscienta/kiln_cms/pull/3739) · [long form](docs/changelog/unreleased.md#comp-stamps-activated-at))
 - **Newsletter emails link video, audio, file and other site paths absolutely, and block titles nest under the heading before them.**
   Gallery, accordion, FAQ, how-to and sign-up titles were always `<h2>`; a media block with nothing picked no longer leaves an empty box. v1.15.0 shipped with the newsletter links as a known issue.
   ([#3744](https://github.com/The-Verscienta/kiln_cms/pull/3744) · [long form](docs/changelog/unreleased.md#block-render-gaps))
