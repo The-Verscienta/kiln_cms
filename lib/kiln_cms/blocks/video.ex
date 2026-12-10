@@ -74,7 +74,9 @@ defmodule KilnCMS.Blocks.Video do
   def render(block, :web) do
     case src(block) do
       nil ->
-        ["<div class=\"kiln-video\"></div>"]
+        # Nothing to play or download: a placeholder the author hasn't
+        # filled in renders nothing, not an empty box (#3290).
+        []
 
       src ->
         [
