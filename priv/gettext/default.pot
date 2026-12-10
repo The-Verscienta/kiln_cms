@@ -21663,6 +21663,11 @@ msgstr ""
 msgid "Save key source"
 msgstr ""
 
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Save or discard the changes to the related records first."
+msgstr ""
+
 #: lib/kiln_cms_web/components/content_editor/reference_picker.ex
 #, elixir-autogen, elixir-format
 msgid "Save or discard the changes to this record before closing it."
