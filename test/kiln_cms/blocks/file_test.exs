@@ -14,8 +14,9 @@ defmodule KilnCMS.Blocks.FileTest do
   defp web(block), do: block |> Blocks.render(:web) |> IO.iodata_to_binary()
 
   describe "an empty (just-inserted) block" do
-    test "renders an empty placeholder, not a broken link" do
-      assert web(file(%{})) == "<div class=\"kiln-file\"></div>"
+    # Nothing, not an empty `kiln-file` box (#3290).
+    test "renders nothing, not a broken link" do
+      assert web(file(%{})) == ""
     end
 
     test "the :json surface carries no download_url either" do

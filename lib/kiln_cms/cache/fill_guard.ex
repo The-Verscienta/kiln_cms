@@ -81,6 +81,9 @@ defmodule KilnCMS.Cache.FillGuard do
   document, so a sweep that re-fires `n` documents leaves `n × locales × 2`
   marks for ten minutes, and runs `n` bust transactions through the content
   cache's lock queue, where every content fill's check-and-put also waits.
+  Each fired document also marks its artifact keys (two per surface) in
+  `KilnCMS.Firing.Cache`, on this node through `put_marked/4` and on every
+  other node through the eviction, again for ten minutes.
 
   ## It fails open
 
@@ -100,12 +103,14 @@ defmodule KilnCMS.Cache.FillGuard do
   the TTL, as it did before this guard. Such a bust logs a warning and emits
   `[:kiln_cms, :cache, :bust_unmarked]` (below).
 
-  ## Not guarded yet
+  ## A write-through writer
 
-    * `KilnCMS.Firing.Cache` artifact bodies: evicted on every node
-      (`KilnCMS.Cache.ClusterBust`), but with a plain delete and no marks,
-      since its fills still store with a plain put (#3433). The marks go on
-      together with its fill guarding.
+  `KilnCMS.Firing.Cache` is filled two ways: by reads (`put_many/5`, a body
+  and its JSON together) and by a fire, which stores the body it just wrote
+  instead of busting (#3433). The fire's put goes through `put_marked/4`,
+  which marks its keys as a bust would, so a read that began before the
+  fire's commit is discarded rather than stored over the new body. Its
+  evictions, on this node and every other, go through `bust/2` as above.
 
   ## Rules for callers
 
@@ -164,10 +169,30 @@ defmodule KilnCMS.Cache.FillGuard do
   @spec put(atom(), term(), term(), keyword(), integer(), atom()) ::
           :stored | :discarded | :not_stored
   def put(cache, key, value, opts, began, marks \\ marks())
-      when is_atom(cache) and is_integer(began) do
-    check_and_put = fn -> check_and_put(cache, key, value, opts, {began, marks}) end
+      when is_atom(cache) and is_integer(began),
+      do: guarded_store(cache, [key], {:put, key, value}, opts, {began, marks})
 
-    case guarded(fn -> Cachex.transaction(cache, [key], check_and_put) end) do
+  @doc """
+  `put/6` for entries that must be stored together or not at all: every
+  key's marks are checked, and the entries go in with one
+  `Cachex.put_many/3`, so no reader finds one of them beside another fill's
+  sibling (`KilnCMS.Firing.Cache` keeps a body and its JSON this way, #3433).
+  A bust of any one of the keys discards them all.
+
+  Same returns, and same totality, as `put/6`.
+  """
+  @spec put_many(atom(), [{term(), term()}], keyword(), integer(), atom()) ::
+          :stored | :discarded | :not_stored
+  def put_many(cache, entries, opts, began, marks \\ marks())
+      when is_atom(cache) and is_list(entries) and is_integer(began) do
+    keys = Enum.map(entries, &elem(&1, 0))
+    guarded_store(cache, keys, {:put_many, entries}, opts, {began, marks})
+  end
+
+  defp guarded_store(cache, keys, write, opts, guard) do
+    check_and_put = fn -> check_and_put(cache, keys, write, opts, guard) end
+
+    case guarded(fn -> Cachex.transaction(cache, keys, check_and_put) end) do
       {:ok, :stored} ->
         :stored
 
@@ -187,6 +212,50 @@ defmodule KilnCMS.Cache.FillGuard do
 
       _not_stored ->
         :not_stored
+    end
+  end
+
+  @doc """
+  A writer's own value, not a fill: store `entries` in `cache` and mark their
+  keys, in one transaction, so a fill already in flight for one of them,
+  which read before this write, cannot store what it read over it.
+
+  For a write-through cache whose writer stores the new value itself rather
+  than busting (a fire's `KilnCMS.Firing.Cache.put/5`, #3433). Without the
+  mark, a fill that read the old row before the write's commit, and put after
+  the write's own put, would leave the old value cached with nothing to
+  evict it: `bust/2` is never called on that node.
+
+  Always stores, even when the marks cannot be written; that write is then
+  reported as a bust that left no mark. Returns `:ok`. `marks` names the mark
+  store, for tests.
+  """
+  @spec put_marked(atom(), [{term(), term()}], keyword(), atom()) :: :ok
+  def put_marked(cache, entries, opts, marks \\ marks())
+      when is_atom(cache) and is_list(entries) do
+    keys = Enum.map(entries, &elem(&1, 0))
+
+    result =
+      guarded(fn ->
+        Cachex.transaction(cache, keys, fn ->
+          now = System.monotonic_time()
+          marked? = Enum.all?(keys, &mark(marks, mark_key(cache, &1), now))
+          {:stored, marked?, match?({:ok, true}, Cachex.put_many(cache, entries, opts))}
+        end)
+      end)
+
+    case result do
+      {:ok, {:stored, true, _stored?}} ->
+        :ok
+
+      {:ok, {:stored, false, _stored?}} ->
+        unmarked(cache, :mark_failed)
+
+      _queue_unavailable ->
+        # No transaction holds these keys while the queue is down, so the
+        # write needs no queue (see `delete_each/1`).
+        guarded(fn -> Cachex.put_many(cache, entries, opts) end)
+        unmarked(cache, :queue_unavailable)
     end
   end
 
@@ -355,30 +424,33 @@ defmodule KilnCMS.Cache.FillGuard do
   # Runs in the cache's lock queue process: Cachex calls only, nothing that
   # can throw or exit (the queue rescues an exception, but an exit or a throw
   # would take it down).
-  defp check_and_put(cache, key, value, opts, {began, marks}) do
-    case verdict(cache, key, began, marks) do
-      :fresh -> store(cache, key, value, opts)
+  defp check_and_put(cache, keys, write, opts, {began, marks}) do
+    case verdict(cache, keys, began, marks) do
+      :fresh -> store(cache, write, opts)
       {:discarded, _reason} = discarded -> discarded
       :unknown -> :not_stored
     end
   end
 
-  defp store(cache, key, value, opts) do
-    case Cachex.put(cache, key, value, opts) do
-      {:ok, true} -> :stored
-      _error -> :not_stored
-    end
-  end
+  defp store(cache, {:put, key, value}, opts),
+    do: stored(Cachex.put(cache, key, value, opts))
 
-  defp verdict(cache, key, began, marks) do
+  defp store(cache, {:put_many, entries}, opts),
+    do: stored(Cachex.put_many(cache, entries, opts))
+
+  defp stored({:ok, true}), do: :stored
+  defp stored(_error), do: :not_stored
+
+  defp verdict(cache, keys, began, marks) do
     if System.monotonic_time() - began > System.convert_time_unit(@window, :millisecond, :native),
       do: {:discarded, :too_old},
-      else: marked_verdict(cache, key, began, marks)
+      else: marked_verdict(cache, keys, began, marks)
   end
 
   # A mark store that cannot be read proves nothing either way: `:unknown`.
-  defp marked_verdict(cache, key, began, marks) do
-    mark_keys = [mark_key(cache, key), all_key(cache) | prefix_keys(cache, key)]
+  defp marked_verdict(cache, keys, began, marks) do
+    mark_keys =
+      [all_key(cache) | Enum.flat_map(keys, &[mark_key(cache, &1) | prefix_keys(cache, &1)])]
 
     case read_marks(marks, mark_keys, []) do
       {:ok, at} ->

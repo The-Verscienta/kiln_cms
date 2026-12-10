@@ -59,6 +59,7 @@ else.
 
 ### Changed
 
+- **`mix kiln.changelog --condense` leaves every release that has a `vX.Y.Z` tag exactly as written, archive included, and condenses only Unreleased and the release being cut.** Run it with the tags fetched (#3653).
 - **Dependency refresh: every Elixir and JS dependency that can move does, including `sentry` 14, `peep` 6, `image` 1.0, `y_ex` 0.14, `phoenix_live_dashboard` 0.9 and `postgrex` 0.23; Prometheus histograms now export unrounded `le` bucket labels.**
   A dashboard or alert that selects one `le` value by its old six-decimal string (`le="1.222222"`) must use the new one; `histogram_quantile` is unaffected. `bcrypt_elixir` 4, `gettext` 1.1 and EXLA 1.1 are held, with the reason beside each in `mix.exs`. No migration, config or API change.
   ([#3723](https://github.com/The-Verscienta/kiln_cms/pull/3723) · [long form](docs/changelog/unreleased.md#dependency-refresh-2026-12))
@@ -68,6 +69,9 @@ else.
 
 ### Fixed
 
+- **Newsletter emails link video, audio, file and other site paths absolutely, and block titles nest under the heading before them.**
+  Gallery, accordion, FAQ, how-to and sign-up titles were always `<h2>`; a media block with nothing picked no longer leaves an empty box. v1.15.0 shipped with the newsletter links as a known issue.
+  ([#3744](https://github.com/The-Verscienta/kiln_cms/pull/3744) · [long form](docs/changelog/unreleased.md#block-render-gaps))
 - **In a collaborative-editing room, only the tab that saves the room sends other people's rich text to the server, and that relay no longer keeps a session awake.**
   Every open tab used to push the whole body on each remote keystroke, so a viewer who wasn't typing never timed out and one letter became a save check per tab.
   ([#3462](https://github.com/The-Verscienta/kiln_cms/issues/3462) · [long form](docs/changelog/unreleased.md#collab-remote-edits-relay))
@@ -77,6 +81,9 @@ else.
 - **Reference filters now also match a reference id stored in upper case, and GraphQL `ReferenceValue.ids`, the console's field columns, version diffs, bylines and the re-fire graph read a stored id in any case as the same record.**
   A seed, raw SQL or a restored backup could store `ABC…` where a save stores `abc…`. v1.15.0 shipped this as a known issue. Stored values are not rewritten; no migration.
   ([#3627](https://github.com/The-Verscienta/kiln_cms/issues/3627) · [long form](docs/changelog/unreleased.md#reference-id-any-case-remaining))
+- **On a multi-node deployment, a read that refills a document's compiled artifact while it is re-fired no longer caches the old body.**
+  The read could store the body it read before the re-fire, on its own node, for up to an hour. Resolves the [#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433) known issue from 1.14.0 and 1.15.0. No migration.
+  ([#3745](https://github.com/The-Verscienta/kiln_cms/pull/3745) · [long form](docs/changelog/unreleased.md#firing-cache-fill-guard))
 
 ### Security
 
@@ -163,7 +170,7 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
   ([#3550](https://github.com/The-Verscienta/kiln_cms/issues/3550))
 
 - **On a multi-node deployment, a document's API artifact, sync, feeds and newsletters can show its previous body for up to an hour after an edit.** Only nodes that served the document before the edit are affected; unpublished documents are never served. Run `mix kiln.refire_all` or restart the nodes if it matters sooner.
-  ([#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433))
+  Fixed in [Unreleased]. ([#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433))
 
 - **In a collaborative-editing room, a viewer who isn't typing never times out for being idle, and every open tab saves the rich text on each remote edit.** Affects collaborative editing with several tabs open on one document; suspected from the code, not yet confirmed in a browser. Close tabs you aren't using.
   ([#3462](https://github.com/The-Verscienta/kiln_cms/issues/3462))

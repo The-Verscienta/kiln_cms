@@ -81,19 +81,7 @@ defmodule KilnCMS.Blocks.Columns do
   # compile (a clean compile raises "__struct__/1 is undefined"). KilnCMS.Blocks
   # dispatches by struct type, so the argument is always a columns block.
   @impl Kiln.Block.Renderer
-  def render(block, :web) do
-    cols = columns(block)
-
-    columns_html =
-      Enum.map(cols, fn col ->
-        html = col |> child_blocks() |> Enum.map(&Blocks.render(&1, :web))
-        ["<div class=\"kiln-column\">", html, "</div>"]
-      end)
-
-    style = grid_style(block.layout, block.gap, length(cols))
-
-    ["<div class=\"kiln-columns\" style=\"", esc(style), "\">", columns_html, "</div>"]
-  end
+  def render(block, :web), do: render_web(block, 1)
 
   def render(block, :json) do
     %{
@@ -293,4 +281,25 @@ defmodule KilnCMS.Blocks.Columns do
   defp gap(keyword), do: Map.get(@gaps, keyword, @default_gap)
 
   defp esc(value), do: value |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
+
+  @doc """
+  The `:web` render with each cell walked by `KilnCMS.Blocks.Outline` from
+  `context`, the outline level at the point this block sits (#3290), so a
+  titled block in a cell is titled one level under the heading before the
+  grid. `render(block, :web)` is this under the page title.
+  """
+  @spec render_web(struct(), 1..6) :: iodata()
+  def render_web(block, context) when context in 1..6 do
+    cols = columns(block)
+
+    columns_html =
+      Enum.map(cols, fn col ->
+        html = col |> child_blocks() |> Blocks.Outline.render_web(context)
+        ["<div class=\"kiln-column\">", html, "</div>"]
+      end)
+
+    style = grid_style(block.layout, block.gap, length(cols))
+
+    ["<div class=\"kiln-columns\" style=\"", esc(style), "\">", columns_html, "</div>"]
+  end
 end
