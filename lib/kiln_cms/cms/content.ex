@@ -202,11 +202,12 @@ defmodule KilnCMS.CMS.Content do
   # Accepted narrowing: `name_lexemes` is `search_weighted`'s `A` bucket,
   # which `KilnCMS.CMS.Changes.SetSearchText` dedups. A name field that is
   # also `searchable` and equal to the record's `seo_title`,
-  # `seo_description`, `seo_keywords`, `excerpt` or first body text, or to
-  # an earlier `searchable` field that is not a name (a `common_name` that
-  # repeats the `pinyin`: the dedup keeps the first by position, as a field),
-  # one a `SearchableFields` extractor rewrites, or (an Entry) a same-named
-  # field left unflagged on the row's own type, is not in the bucket. The overlap still let such a row through when another of its
+  # `seo_description`, `seo_keywords`, `excerpt` or one of its blocks' text,
+  # or to an earlier `searchable` field that is not a name (a `common_name`
+  # that repeats the `pinyin`: the dedup keeps the first by position, as a
+  # field), one a `SearchableFields` extractor rewrites, or (an Entry) a
+  # same-named field left unflagged on the row's own type, is not in the
+  # bucket. The overlap still let such a row through when another of its
   # names shared a lexeme with a span; this guard does not. The title half
   # has no such gap: it reads the title itself.
   defp names_span_guard(query_locale, spans) do
