@@ -111,6 +111,9 @@ else.
 - **Presentation console: reopening a block with an unsaved edit shows that edit, so the next keystroke extends it.**
   The region was drawn from the saved record, and the next keystroke wrote the saved text back over the edit; rich text is drawn from the pending Portable Text as HTML.
   ([#3738](https://github.com/The-Verscienta/kiln_cms/pull/3738))
+- **The posture endpoint's `breached_passwords.facts.sign_in_check` is false under the Off policy.**
+  It read `true` whenever the sign-in box was ticked, but under Off nothing is looked up at sign-in; the fact now says what happens, as it already did with `BREACHED_PASSWORD_CHECK=false`.
+  ([#3737](https://github.com/The-Verscienta/kiln_cms/pull/3737) · [long form](docs/changelog/unreleased.md#posture-sign-in-check-off))
 
 ### Security
 

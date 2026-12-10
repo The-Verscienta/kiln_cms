@@ -368,12 +368,13 @@ none. Only **Block** is **OK**; **Warn** is **Review**; **Off**, or
 Its facts, for monitoring: `admin_policy` (`off`, `warn` or `block`),
 `deployment_enabled`, and `sign_in_check`, true when the site also checks its
 administrators' passwords at sign-in
-([guide](account-administration.md#check-administrator-passwords-at-sign-in))
-and `BREACHED_PASSWORD_CHECK` is on. `sign_in_check` does not change the
-status, and is left out when the site's row can't be read. When it is true
-under **Block** or **Warn**, the line's summary adds "Administrators are also
-checked at sign-in."; under **Off** nothing is looked up at sign-in, so the
-summary doesn't say it. The line reads this
+([guide](account-administration.md#check-administrator-passwords-at-sign-in)),
+`BREACHED_PASSWORD_CHECK` is on, and the policy is **Block** or **Warn**. It
+says what happens, not whether the box is ticked: under **Off** nothing is
+looked up at sign-in, so it is false even with the box ticked. `sign_in_check`
+does not change the status, and is left out when the site's row can't be
+read. When it is true, the line's summary adds "Administrators are also
+checked at sign-in." The line reads this
 site's own policy only; an administrator who also runs another site may be held
 to a stricter one ([Someone who administers several sites](account-administration.md#someone-who-administers-several-sites)).
 

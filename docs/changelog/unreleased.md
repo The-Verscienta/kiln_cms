@@ -105,6 +105,13 @@ carries the reasoning.
   - A fire that runs inside an outer transaction now also evicts its own node after that commit: its write-through ran before the commit, so a read in between could still have cached the old row.
   - **Upgrade.** The firing cache now starts with `transactions: true`. The cluster message is unchanged, so a rolling deploy needs no steps. No migration.
 
+<a id="posture-sign-in-check-off"></a>
+
+- **The Security posture's `sign_in_check` fact is false under the Off policy (#3692).** `core.breached_passwords` computed `facts.sign_in_check` from the deployment switch and the site's **Also check administrators' passwords when they sign in** box alone, so a site on **Off** with the box ticked reported `true`. Under **Off** nothing is looked up at sign-in (`PasswordPolicy.sign_in/1` skips it), so a monitor reading the fact was told sign-in checks run when they don't. 1.15.0 listed this as a known issue.
+  - **What the fact means now.** Whether administrators' passwords are checked at sign-in: the box is ticked, `BREACHED_PASSWORD_CHECK` is on, and the policy is **Block** or **Warn**. It already went false while the deployment switch was off; Off now does the same. It is still left out when the site's row can't be read, and still doesn't change the status (**Fix now** under Off). [Security posture](../security-posture.md#breached-passwords).
+  - **For API consumers.** Only the value under Off changes, from `true` to `false`; the field, its type and every other case are as before. The summary was already silent about sign-in under Off (#3439).
+  - **Upgrade.** No migration, environment variable or API shape change. Rolling the pin back is safe.
+
 ## Security
 
 <a id="libvips-untrusted-loaders"></a>
