@@ -3751,7 +3751,7 @@ because other files cite them by number.
    the hand-written `menu` and `contentAsOf` resolvers read it from there.
    `/ws/gql` resolves its own from the connect URI
    (`lib/kiln_cms_web/graphql_socket.ex:46`), and `:strict_tenancy`
-   (`config/config.exs:483`) makes a tenant-less read fail closed rather than
+   (`config/config.exs:555`) makes a tenant-less read fail closed rather than
    span orgs.
 
    `test/kiln_cms_web/graphql_cross_org_test.exs` pins it over HTTP. With two

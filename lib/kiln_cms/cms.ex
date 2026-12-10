@@ -310,7 +310,8 @@ defmodule KilnCMS.CMS do
     # Version history (#3341), read-only: one document's versions, newest first
     # (`:history` in `KilnCMS.CMS.VersionPolicies`). Under the version read
     # policy — editors whose read scope covers the type, admins, and a
-    # draft-write key for its own drafts — so a viewer's key is offered none.
+    # draft-write key for its own drafts. ash_ai lists every read tool to every
+    # key, so a viewer's key is offered these too, and every call returns [].
     #
     # `version_inserted_at` and `user_id` are private on the version resource
     # (AshPaperTrail generates them so); the tool selects them for its own

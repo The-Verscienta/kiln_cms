@@ -66,6 +66,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Events: rolling back past this release turns any yearly rule with a BYDAY ordinal beyond ±5 (`FREQ=YEARLY;BYDAY=20MO`) into a one-off event.**
   Older releases can't parse such a rule. The recurrence engine version goes to 4, so the first boot queues the occurrence backfill; it changes no stored dates. No migration.
   ([#3761](https://github.com/The-Verscienta/kiln_cms/pull/3761) · [long form](docs/changelog/unreleased.md#yearly-byday-ordinal-rollback))
+- **MCP: a project that overrides `config :kiln_cms, :mcp_tools` must add the nine new tool names, or `/mcp` doesn't serve them.**
+  No migration; rolling the pin back is safe.
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#mcp-tools-override-new-names))
 
 ### Added
 
@@ -73,6 +76,14 @@ Every summary line below that was shortened links to its own entry there.
   ([#3761](https://github.com/The-Verscienta/kiln_cms/pull/3761) · [long form](docs/changelog/unreleased.md#yearly-byday-ordinals))
 - **Events: the editor warns, without blocking the save, when an event's start date isn't one of its recurrence rule's dates, and names the first date the site will show.**
   ([#3761](https://github.com/The-Verscienta/kiln_cms/pull/3761) · [long form](docs/changelog/unreleased.md#recurrence-start-warning))
+- **MCP: `update_tag` and `update_category` rename a tag or category, live at once; a slug change moves its feed URLs with no redirect.**
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#mcp-update-taxonomy))
+- **MCP: `read_menus` lists menus as the site serves them, and `read_redirects` lists the site's redirects.**
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#mcp-read-menus-redirects))
+- **MCP: `read_media` and `search_media` find images and files to attach; uploads still being processed are never listed.**
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#mcp-read-media))
+- **MCP: `read_page_versions`, `read_post_versions` and `read_entry_versions` list one document's history, newest first, with each write's changes on request.**
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#mcp-version-history))
 
 ## [1.15.1] - 2026-12-10
 

@@ -396,13 +396,20 @@ GraphQL and in-context editing still `update` a published record directly. See
 
 | Action | admin | editor | viewer | anonymous |
 |--------|:-----:|:------:|:------:|:---------:|
-| read | ✅ | ✅ | ❌ | ❌ |
+| read (`read`, `history`) | ✅ | ✅ (types in read scope) | own drafts, `draft_write` key only | ❌ |
 | `create`, `update`, `destroy` | ✅* | ❌ | ❌ | ❌ |
 
 \* `forbid_if always()` blocks manual create/update/destroy for every non-admin
 role; the admin `bypass` technically permits it, but in practice versions are
 written only by AshPaperTrail as a side effect of content actions
 (`authorize?: false`).
+
+`history` is one document's versions, newest first, and is what the `/mcp`
+`read_*_versions` tools read ([MCP](mcp.md#version-history)). Both read actions
+share the `action_type(:read)` policy and `MaskVersionFields`. Below editor
+(the `draft_write` key on its own drafts), that preparation also removes
+private custom fields and unreadable reference snapshots from `changes`, and
+blanks `user_id` unless it is the key owner's own.
 
 ## Taxonomy — `Category`, `Tag`, `TagGroup`
 
