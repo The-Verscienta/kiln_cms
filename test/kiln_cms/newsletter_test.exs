@@ -96,6 +96,42 @@ defmodule KilnCMS.NewsletterTest do
     assert send.failed_count == 0
   end
 
+  # The fired `:web` HTML points at the site with root-relative paths, which
+  # lead nowhere in an inbox (#3290).
+  test "site-relative media and links in the body are absolute in the email" do
+    actor = admin()
+    _sub = subscriber(actor)
+
+    post =
+      published_post(actor, "Media Mail #{slug()}", %{
+        blocks: [
+          %{"_type" => "video", "url" => "/uploads/tour.mp4", "title" => "Tour"},
+          %{
+            "_type" => "rich_text",
+            "body" => [
+              %{
+                "_type" => "block",
+                "style" => "normal",
+                "markDefs" => [%{"_key" => "l1", "_type" => "link", "href" => "/about"}],
+                "children" => [%{"_type" => "span", "text" => "About", "marks" => ["l1"]}]
+              }
+            ]
+          }
+        ]
+      })
+
+    assert {:ok, _send} = Newsletter.send_as_newsletter(post, actor: actor)
+    drain()
+
+    [email] = sent_emails(post.title)
+    base = post.org_id |> KilnCMSWeb.Tenant.base_url() |> String.trim_trailing("/")
+
+    assert email.html_body =~ ~s(src="#{base}/uploads/tour.mp4")
+    assert email.html_body =~ ~s(href="#{base}/about")
+    refute email.html_body =~ ~s(src="/)
+    refute email.html_body =~ ~s(href="/)
+  end
+
   # A fan-out run twice — retried after a crash, or rescued by Oban.Lifeline
   # after a deploy killed it mid-loop (#1718) — must not mail anyone twice.
   test "re-running the fan-out enqueues each recipient once" do

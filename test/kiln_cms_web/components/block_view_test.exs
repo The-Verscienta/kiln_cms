@@ -131,17 +131,19 @@ defmodule KilnCMSWeb.BlockViewTest do
       assert html =~ "kiln-file-size"
     end
 
-    test "a block with no source renders its own empty placeholder, not a paragraph" do
-      for {block, class} <- [
-            {%Blocks.Video{}, "kiln-video"},
-            {%Blocks.Audio{}, "kiln-audio"},
-            {%Blocks.File{}, "kiln-file"}
+    # Not an empty `kiln-video` box inside a `.kiln-block` wrapper (#3290):
+    # nothing at all, as the fired artifact has nothing there.
+    test "a block with no source renders nothing, wrapper included" do
+      for block <- [
+            %Blocks.Video{id: "v0"},
+            %Blocks.Audio{id: "a0"},
+            %Blocks.File{id: "f0"},
+            %Blocks.Video{id: "v0", url: "javascript:alert(1)"}
           ] do
         [view] = BlockComponents.view_blocks([block])
-        html = render_view(view)
 
-        assert html =~ ~s(<div class="#{class}"></div>)
-        refute html =~ "<p>"
+        assert IO.iodata_to_binary(Blocks.render(block, :web)) == ""
+        assert render_view(view) |> String.trim() == ""
       end
     end
 
@@ -169,13 +171,72 @@ defmodule KilnCMSWeb.BlockViewTest do
     end
   end
 
-  test "an unexpanded fragment renders nothing, not an empty paragraph" do
+  test "an unexpanded fragment renders nothing, not an empty paragraph or box" do
     assert [%{type: "fragment", content: nil} = view] =
              BlockComponents.view_blocks([%Blocks.Fragment{id: "fr1"}])
 
-    html = render_view(view)
-    refute html =~ "<p>"
-    assert html =~ ~r/<div[^>]* data-block-id="fr1">\s*<\/div>/
+    assert render_view(view) |> String.trim() == ""
+  end
+
+  describe "block titles at their place in the outline (#3290)" do
+    @titled [
+      %Blocks.Gallery{title: "T", images: [%{"url" => "/a.jpg", "alt" => "A"}]},
+      %Blocks.Accordion{title: "T", panels: [%{"title" => "P", "content" => "C"}]},
+      %Blocks.Faq{title: "T", items: [%{"question" => "Q", "answer" => "A"}]},
+      %Blocks.HowTo{name: "T", steps: [%{"name" => "S", "text" => "Do"}]},
+      %Blocks.NewsletterSignup{heading: "T"}
+    ]
+
+    test "a title nests one level under the heading before it, as fired" do
+      for titled <- @titled, {level, expected} <- [{1, 2}, {2, 3}, {3, 4}, {5, 6}, {6, 6}] do
+        blocks = [%Blocks.Heading{text: "Above", level: level}, titled]
+        [_heading, view] = BlockComponents.view_blocks(blocks)
+
+        assert view.title_level == expected
+        assert render_view(view) =~ ~r{<h#{expected}[^>]*>\s*T\s*</h#{expected}>}
+
+        fired = blocks |> Blocks.Outline.render_web() |> IO.iodata_to_binary()
+        assert fired =~ "<h#{expected}>T</h#{expected}>"
+      end
+    end
+
+    test "with no heading before it, a title is an h2 under the page title" do
+      for titled <- @titled do
+        [view] = BlockComponents.view_blocks([titled])
+        assert render_view(view) =~ ~r{<h2[^>]*>\s*T\s*</h2>}
+      end
+    end
+
+    test "a rich-text block's last heading sets the level" do
+      rich = %Blocks.RichText{
+        body: [
+          %{"_type" => "block", "style" => "h2", "children" => [%{"text" => "A"}]},
+          %{"_type" => "block", "style" => "h4", "children" => [%{"text" => "B"}]},
+          %{"_type" => "block", "style" => "normal", "children" => [%{"text" => "p"}]}
+        ]
+      }
+
+      [_rich, view] = BlockComponents.view_blocks([rich, %Blocks.Faq{title: "T"}])
+      assert render_view(view) =~ ~r{<h5[^>]*>\s*T\s*</h5>}
+    end
+
+    test "a cell nests under the heading before the grid, as fired" do
+      columns = %Blocks.Columns{
+        layout: "1-1",
+        columns: [%{"blocks" => [%{"_type" => "faq", "title" => "T"}]}]
+      }
+
+      blocks = [%Blocks.Heading{text: "Above", level: 3}, columns]
+      html = blocks |> BlockComponents.view_blocks() |> Enum.map_join(&render_view/1)
+      assert html =~ ~r{<h4[^>]*>\s*T\s*</h4>}
+
+      fired = blocks |> Blocks.Outline.render_web() |> IO.iodata_to_binary()
+      assert fired =~ "<h4>T</h4>"
+    end
+
+    test "a hand-built map without a level is titled h2" do
+      assert render_view(%{type: "faq", content: "T", items: []}) =~ ~r{<h2[^>]*>\s*T\s*</h2>}
+    end
   end
 
   describe "heading levels (#2769)" do
