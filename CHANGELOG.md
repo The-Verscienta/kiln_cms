@@ -65,14 +65,14 @@ Every summary line below that was shortened links to its own entry there.
 
 - **Events: rolling back past this release turns any yearly rule with a BYDAY ordinal beyond ±5 (`FREQ=YEARLY;BYDAY=20MO`) into a one-off event.**
   Older releases can't parse such a rule. The recurrence engine version goes to 4, so the first boot queues the occurrence backfill; it changes no stored dates. No migration.
-  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#yearly-byday-ordinal-rollback))
+  ([#3761](https://github.com/The-Verscienta/kiln_cms/pull/3761) · [long form](docs/changelog/unreleased.md#yearly-byday-ordinal-rollback))
 
 ### Added
 
 - **Events: a yearly rule without BYMONTH accepts a BYDAY ordinal up to ±53 (`FREQ=YEARLY;BYDAY=20MO` is every 20th Monday of the year); monthly rules and yearly rules with BYMONTH stay at ±1..5.**
-  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#yearly-byday-ordinals))
+  ([#3761](https://github.com/The-Verscienta/kiln_cms/pull/3761) · [long form](docs/changelog/unreleased.md#yearly-byday-ordinals))
 - **Events: the editor warns, without blocking the save, when an event's start date isn't one of its recurrence rule's dates, and names the first date the site will show.**
-  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#recurrence-start-warning))
+  ([#3761](https://github.com/The-Verscienta/kiln_cms/pull/3761) · [long form](docs/changelog/unreleased.md#recurrence-start-warning))
 
 ## [1.15.1] - 2026-12-10
 
