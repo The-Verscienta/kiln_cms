@@ -86,7 +86,7 @@ Deploy on Railway button for it can go in the README.
    `pg_dump` 18 can back it up ([Backups](#backups)). The plain Railway Postgres template has
    no pgvector and will fail the first migration.
 2. **App service.** Add a service from the Docker image
-   `ghcr.io/the-verscienta/kiln_cms:1.15.0` with these variables:
+   `ghcr.io/the-verscienta/kiln_cms:1.15.1` with these variables:
 
    | Variable | Value |
    |----------|-------|
