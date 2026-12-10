@@ -116,6 +116,9 @@ else.
 - **A comped membership's `activated_at` is now the time it was comped, in the console and in `membership.activated`.**
   It was set only by a payment, so a member who was only ever comped sent `activated_at: null`. A comp over a member who was ever active or comped keeps the first date. No migration; existing comped rows stay null.
   ([#3739](https://github.com/The-Verscienta/kiln_cms/pull/3739) · [long form](docs/changelog/unreleased.md#comp-stamps-activated-at))
+- **A release preview now inlines a fragment as the release leaves its target: the target's release version when the same release publishes it, nothing when it takes it down.**
+  It showed the target as published now, so a first publish previewed as nothing and a changed one as its old body; v1.15.0 shipped this as a known issue. Targets outside the release still resolve as published now.
+  ([#3289](https://github.com/The-Verscienta/kiln_cms/issues/3289) · [long form](docs/changelog/unreleased.md#release-preview-fragment-overlay))
 - **Newsletter emails link video, audio, file and other site paths absolutely, and block titles nest under the heading before them.**
   Gallery, accordion, FAQ, how-to and sign-up titles were always `<h2>`; a media block with nothing picked no longer leaves an empty box. v1.15.0 shipped with the newsletter links as a known issue.
   ([#3744](https://github.com/The-Verscienta/kiln_cms/pull/3744) · [long form](docs/changelog/unreleased.md#block-render-gaps))

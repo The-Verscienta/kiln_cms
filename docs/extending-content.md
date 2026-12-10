@@ -4082,9 +4082,10 @@ page won't have. A guest holding a preview link to a `:member` page sees its
 yet saved does not count until it is saved. Live delivery passes the
 **reader's** audiences instead (`audiences:`), as it did before.
 
-A release preview resolves each fragment as its target is published now, not
-as the release will leave it, so a target the same release changes or first
-publishes previews with its current body, or none (#3289).
+A release preview resolves a fragment whose target is in the same release as
+the release will leave it — the release's version of the target, or nothing
+when the release takes it down — through `Fragments.expand/3`'s `:overlay`
+option; any other target resolves as published now (#3289).
 
 Because an HTML payload can now embed another document's body, the re-fire wave
 also busts each referrer's **delivery** cache, not just its artifact — that

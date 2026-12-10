@@ -84,6 +84,13 @@ carries the reasoning.
   - **Existing rows are not backfilled.** A membership comped before this release keeps `activated_at: null` until it next starts granting access after a cancellation; the first `comped` row in its membership history holds the date. Receivers that fell back to `occurred_at` for comps can keep doing so.
   - No migration; rolling back is safe.
 
+<a id="release-preview-fragment-overlay"></a>
+
+- **The release preview inlines a fragment target as the release leaves it (#3289).** Since #2767 the preview expanded fragment blocks against what is published now, so a page in a release that embeds a fragment whose target the same release changes showed the target's old body, and one the release publishes for the first time showed nothing.
+  - `KilnCMS.CMS.Fragments.expand/3` takes an `:overlay` option: a map of `{type, id}` to the record a target will be, or `nil` for one coming down. A target it names resolves to that record instead of its published row; anything else reads as before. The overlay record still has to pass the audience and passphrase rules a live target does, so the preview never inlines what the published page will not show.
+  - `KilnCMS.CMS.ReleasePreview.fragment_overlay/1` builds that map from the release's pending items: a `:publish` item maps to the record it ships (its working copy, when one is pending), an `:unpublish` item or a deleted record to `nil`. `KilnCMSWeb.BlockViews.document_view_blocks/3` forwards `:overlay`.
+  - Live delivery, firing and every other preview are unchanged: they pass no overlay.
+
 <a id="block-render-gaps"></a>
 
 - **Block rendering gaps left from #2767 and #2769 (#3744).**
