@@ -90,6 +90,9 @@ else.
 - **A page or post opened at its path alias now shows its reference byline and inherited (`:fallback`) fields, as it does at its slug.**
   The alias route built its own page data and skipped both, so they rendered blank there. v1.15.0 shipped this as a known issue. No migration.
   ([#3193](https://github.com/The-Verscienta/kiln_cms/issues/3193) · [long form](docs/changelog/unreleased.md#alias-page-bylines-fallback))
+- **Reference filters now also match a reference id stored in upper case, and GraphQL `ReferenceValue.ids`, the console's field columns, version diffs, bylines and the re-fire graph read a stored id in any case as the same record.**
+  A seed, raw SQL or a restored backup could store `ABC…` where a save stores `abc…`. v1.15.0 shipped this as a known issue. Stored values are not rewritten; no migration.
+  ([#3627](https://github.com/The-Verscienta/kiln_cms/issues/3627) · [long form](docs/changelog/unreleased.md#reference-id-any-case-remaining))
 - **On a multi-node deployment, a read that refills a document's compiled artifact while it is re-fired no longer caches the old body.**
   The read could store the body it read before the re-fire, on its own node, for up to an hour. Resolves the [#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433) known issue from 1.14.0 and 1.15.0. No migration.
   ([#3745](https://github.com/The-Verscienta/kiln_cms/pull/3745) · [long form](docs/changelog/unreleased.md#firing-cache-fill-guard))

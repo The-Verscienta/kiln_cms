@@ -19,6 +19,7 @@ defmodule KilnCMS.Firing.Bylines do
   `KilnCMSWeb.ContentController`), so the three cannot name different people.
   """
   alias KilnCMS.CMS.ContentTypes
+  alias KilnCMS.CMS.ReferenceSnapshots
   alias KilnCMS.Firing.CustomFields
 
   @properties [:author, :contributor]
@@ -100,6 +101,9 @@ defmodule KilnCMS.Firing.Bylines do
 
   defp person(%{"id" => id, "type" => type, "title" => title} = snapshot, org_id)
        when is_binary(id) and is_binary(title) and title != "" do
+    # One person under either case of their id, so two fields naming them
+    # list them once (`ReferenceSnapshots.canonical_id/1`).
+    id = ReferenceSnapshots.canonical_id(id) || id
     [%{id: id, type: type, name: title, url: url(type, Map.get(snapshot, "slug"), org_id)}]
   end
 

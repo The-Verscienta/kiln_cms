@@ -142,9 +142,9 @@ defmodule KilnCMS.Firing.References do
   defp custom_field_content_ref(value, depth) when is_map(value) and not is_struct(value) do
     cond do
       ReferenceSnapshots.snapshot?(value) ->
-        with true <- valid_uuid?(value["id"]),
+        with id when is_binary(id) <- ReferenceSnapshots.canonical_id(value["id"]),
              atom when not is_nil(atom) <- type_atom(value["type"]) do
-          [{atom, value["id"]}]
+          [{atom, id}]
         else
           _not_a_reference -> []
         end
@@ -215,7 +215,10 @@ defmodule KilnCMS.Firing.References do
 
   # A block's `media_id` is a free-text string field, so it can hold anything an
   # importer put there. Only a real uuid becomes an edge — `to_id` is a `:uuid`
-  # column and a bulk insert of junk would fail the whole rebuild.
+  # column and a bulk insert of junk would fail the whole rebuild. A media id
+  # is no reference, so it is not run through `ReferenceSnapshots.canonical_id/1`
+  # (which content references above are): any form `Ecto.UUID.cast/1` takes is
+  # one the column takes too, and media ids are only compared by the column.
   defp valid_uuid?(value) when is_binary(value), do: match?({:ok, _}, Ecto.UUID.cast(value))
   defp valid_uuid?(_value), do: false
 

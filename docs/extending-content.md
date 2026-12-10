@@ -3273,8 +3273,9 @@ delivered `custom_fields` all compare ids through
 around it such as a trailing newline, is no reference: it makes no edge and
 is masked on delivery. Stored values are not rewritten, and each is served
 as stored. A `custom_filter` with `eq`, `not_eq` or `in` on a reference field
-takes the id in any case, but does not yet match a row whose stored id is
-itself in upper case
+takes the id in any case and matches a stored id in lower or upper case;
+it stays on the GIN index by probing both forms, so a stored id in mixed
+case is not matched
 ([#3627](https://github.com/The-Verscienta/kiln_cms/issues/3627)). Compare
 stored ids in your own code through that function too, never with `==`.
 

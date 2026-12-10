@@ -314,4 +314,26 @@ defmodule KilnCMS.Firing.BylinesTest do
       assert Bylines.for_document(post) == %{}
     end
   end
+
+  # #3627: a stored id in upper case names the same person as its lower case.
+  describe "people/2" do
+    test "lists a person named in two cases once, under the lower-case id" do
+      id = Ecto.UUID.generate()
+      person = &%{"id" => &1, "type" => "person", "slug" => nil, "title" => "Ada"}
+
+      definitions =
+        for {name, position} <- [{"by", 0}, {"also", 1}],
+            do: %{
+              name: name,
+              position: position,
+              field_type: :reference,
+              schema_org_property: :author
+            }
+
+      values = %{"by" => person.(String.upcase(id)), "also" => [person.(id)]}
+
+      assert %{author: [%{id: ^id, name: "Ada"}]} =
+               Bylines.people(%{values: values, definitions: definitions}, nil)
+    end
+  end
 end

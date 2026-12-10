@@ -73,6 +73,17 @@ carries the reasoning.
   - Both routes now build the payload through one function, `build_payload/4`. The alias payload is still uncached; its ETag digest is computed at render time, as since #2765, so the added fields move the validator the same way they do on the slug route.
   - No configuration or data change: the next request to an aliased page renders the byline and inherited fields.
 
+<a id="reference-id-any-case-remaining"></a>
+
+- **The places #3631 left reading a stored reference id by its raw case now read it through `ReferenceSnapshots.canonical_id/1` too (#3627).** A save stores a reference's `"id"` in lower case; a seed, raw SQL or a restored backup may have written `ABC…`. v1.15.0 shipped this as a known issue.
+  - **Custom filters.** `custom_filter` `eq`, `not_eq` and `in` on a reference field, single or `multiple`, now match a row whose *stored* id is in upper case, for a query id in either case. These filters compare the stored JSON as it is (`custom_fields @> …`) so the GIN index serves them, which rules out `lower(...)`; each id is instead probed in both forms a stored id takes in practice, lower and upper case, as two index probes. A stored id in **mixed** case (`AbC…`, only from a hand-edited value) is still not matched; lowercase it in the stored value. Rewriting every stored value to one case would be a content-row migration this fix does not make.
+  - **GraphQL** `ReferenceValue.ids` serves each id in lower case, as the target's own `id` reads, whatever case it was stored in. A value that is not a uuid is served as stored, as before.
+  - **The console.** A field column in the content list and its CSV/JSON export, and a reference in a version diff, show the target's title for an id stored in upper case, where they showed "Unavailable" or the raw id. The column's export serves the lower-case id.
+  - **Re-fire graph and bylines.** A content reference in `custom_fields` is a re-fire edge to the lower-case id, so a target named in two cases is one edge, and a raw 16-byte id is none. A person named by two byline fields in different cases is listed once.
+  - **`ReferenceSnapshots.ids/1`** answers each id once, in lower case, and leaves out a snapshot whose id is no text uuid. `snapshot?/1` still accepts any id `Ecto.UUID.cast/1` takes, on purpose: a snapshot with a raw 16-byte id then stays a snapshot and is masked on delivery, where a narrower test would serve it as a plain map.
+  - **Left as is, with the reason.** Media ids (`KilnCMS.Firing.References`' `valid_uuid?/1`, and a media label in a version diff) are no references and are compared only by their `uuid` column, which reads any form `Ecto.UUID.cast/1` takes.
+  - No migration, no configuration change. Rolling back is safe.
+
 <a id="firing-cache-fill-guard"></a>
 
 - **A read that refills a compiled artifact while it is re-fired no longer caches the old body (#3433).** `KilnCMS.Firing.Cache` is refilled from the artifact table on a miss (`Firing.Engine.read/4`, `Firing.Delivery`, `Firing.Sync`). A refill that read the table just before a re-fire committed could store what it read after the fire stored, or after the eviction reached its node, so that node served the old body until the 60-minute TTL. 1.15.0 made the evictions reach every node; this closes the rest of #3433.

@@ -141,7 +141,10 @@ defmodule KilnCMSWeb.EditorLive.FieldCells do
   end
 
   defp resolve(labels, %{field_type: :reference}, value) do
-    with %{"id" => id} when is_binary(id) <- value,
+    # `refs` is keyed by `ReferenceSnapshots.ids/1`, in lower case, and so is
+    # the id served: a stored id in another case names the same target.
+    with %{"id" => stored} when is_binary(stored) <- value,
+         id when is_binary(id) <- ReferenceSnapshots.canonical_id(stored),
          label when is_binary(label) <- Map.get(labels.refs, id) do
       %{id: id, label: label}
     else
