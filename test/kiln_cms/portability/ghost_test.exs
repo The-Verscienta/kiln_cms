@@ -103,6 +103,20 @@ defmodule KilnCMS.Portability.GhostTest do
       assert post.image_urls == []
     end
 
+    # Fails on the code before #3644, which lifted the image and dropped the words.
+    test "a linked image with text in the same link keeps the text" do
+      html =
+        ~s(<p><a href="https://x.test/full.jpg"><img src="https://x.test/thumb.jpg" alt="Lake"> Our lake at dawn</a></p>)
+
+      json = GhostFixture.json(posts: [GhostFixture.post("l", "linked", "Linked", html: html)])
+
+      {:ok, %{records: [post]}} = Ghost.parse(json)
+
+      assert [%{"type" => "rich_text", "value" => %{"body" => body}}] = post.blocks
+      assert PortableText.to_plain_text(body) == "Lake Our lake at dawn"
+      assert [%{"href" => "https://x.test/full.jpg"}] = Enum.flat_map(body, & &1["markDefs"])
+    end
+
     test "a mobiledoc-only post is reported, not imported empty" do
       old = GhostFixture.post("m", "old", "Old post", html: nil, lexical: nil, mobiledoc: "{}")
       json = GhostFixture.json(posts: [old, GhostFixture.post("n", "new", "New post")])

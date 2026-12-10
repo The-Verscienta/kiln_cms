@@ -38,10 +38,13 @@ defmodule KilnCMS.Billing.Changes.RecordTransition do
   """
   use Ash.Resource.Change
 
+  import Ash.Expr, only: [expr: 1]
+
   alias KilnCMS.Billing
   alias KilnCMS.Billing.Changes.GuardProviderEvent
   alias KilnCMS.Billing.Changes.SettleErasedAccount
   alias KilnCMS.Billing.Entitlements
+  alias KilnCMS.Billing.Membership
   alias KilnCMS.Billing.MembershipWebhooks
 
   @impl true
@@ -145,26 +148,44 @@ defmodule KilnCMS.Billing.Changes.RecordTransition do
   end
 
   # `activated_at` marks the first time a membership ever became entitling (so a
-  # lapse-and-return keeps the original date); `canceled_at` is stamped on every
-  # way into the terminal state, so it is the latest cancellation, not the first
+  # lapse-and-return keeps the original date). Entitling means any of
+  # `Membership.entitling_statuses/0`, so a comp stamps it as a payment does: a
+  # member who was only ever comped used to announce `membership.activated`
+  # with `activated_at: null` (#3704). `canceled_at` is stamped on every way
+  # into the terminal state, so it is the latest cancellation, not the first
   # (#3301). Only an update reaches `:canceled`, so `changeset.data` is the
-  # stored row here.
+  # stored row there.
   defp stamp_timestamps(changeset) do
     to_status = Ash.Changeset.get_attribute(changeset, :status)
     now = DateTime.utc_now()
 
     changeset
-    |> maybe_stamp(
-      :activated_at,
-      to_status == :active and is_nil(changeset.data.activated_at),
-      now
-    )
+    |> stamp_activated_at(Membership.entitling?(to_status), now)
     |> maybe_stamp(
       :canceled_at,
       to_status == :canceled and changeset.data.status != :canceled,
       now
     )
   end
+
+  defp stamp_activated_at(changeset, false, _now), do: changeset
+
+  # `:comp` is a create that upserts, so `changeset.data` is a fresh struct
+  # whatever the stored row says. The inserted row takes `now`; on conflict the
+  # atomic is evaluated against the stored row (as `:start`'s are), so a row
+  # that was ever entitling keeps its first date. `:comp` lists `:activated_at`
+  # in its `upsert_fields` for this.
+  defp stamp_activated_at(%{action_type: :create} = changeset, true, now) do
+    changeset
+    |> Ash.Changeset.force_change_attribute(:activated_at, now)
+    |> Ash.Changeset.atomic_update(
+      :activated_at,
+      expr(if is_nil(activated_at), do: ^now, else: activated_at)
+    )
+  end
+
+  defp stamp_activated_at(changeset, true, now),
+    do: maybe_stamp(changeset, :activated_at, is_nil(changeset.data.activated_at), now)
 
   defp maybe_stamp(changeset, _field, false, _value), do: changeset
 

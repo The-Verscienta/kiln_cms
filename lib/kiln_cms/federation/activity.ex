@@ -49,12 +49,27 @@ defmodule KilnCMS.Federation.Activity do
   @doc """
   The AS2 id of a document's `Create` or `Delete` — distinct from the object's.
 
-  One per document and verb. An `Update` does not use it: a document is edited
-  many times, and each edit is its own activity (`update/2`).
+  One per document, verb and **publish** (#3677): the suffix is the publish's
+  `published_at`, to the microsecond. A document can be published, unpublished
+  and published again, and with one id per document and verb the second
+  `Create` (and the second `Delete`) arrived under an id every receiver that
+  deduplicates on activity id had already seen — and dropped.
+
+  `published_at` rather than `updated_at` or a fresh UUID, because the same
+  `Create` is built in two places that must agree: the delivery and the outbox,
+  which rebuilds it on every request. It is stable across edits and retries,
+  and changes only when the document is published again. An unpublish keeps
+  `published_at`, so a `Delete` carries the time of the publish it ends: one
+  `Delete` per `Create`, paired by suffix. A document with no `published_at`
+  (a `Delete` for a record that has since been hard-deleted) gets a random
+  suffix: a duplicate `Delete` is harmless, a dropped one is not.
+
+  An `Update` does not use it: a document is edited many times, and each edit
+  is its own activity (`update/2`).
   """
-  @spec activity_id(String.t(), String.t(), String.t()) :: String.t()
-  def activity_id(origin, document_id, verb),
-    do: "#{origin}/ap/activity/#{String.downcase(verb)}/#{document_id}"
+  @spec activity_id(String.t(), String.t(), String.t(), DateTime.t() | nil) :: String.t()
+  def activity_id(origin, document_id, verb, published_at),
+    do: "#{origin}/ap/activity/#{String.downcase(verb)}/#{document_id}/#{suffix(published_at)}"
 
   @doc """
   The `Article` object for a document.
@@ -111,6 +126,9 @@ defmodule KilnCMS.Federation.Activity do
   The object is a bare `Tombstone` rather than the full article: the point is
   that the content is gone, and re-sending it in the activity that says so
   would hand every follower a copy of what was just withdrawn.
+
+  `document` must carry the `published_at` of the publish being withdrawn
+  (`activity_id/4`), or the `Delete` gets a random id.
   """
   @spec delete(map(), map()) :: map()
   def delete(document, identity) do
@@ -209,8 +227,10 @@ defmodule KilnCMS.Federation.Activity do
 
   # ── internals ───────────────────────────────────────────────────────────────
 
-  defp wrap(verb, object, document, identity),
-    do: wrap(verb, activity_id(identity.origin, document.id, verb), object, document, identity)
+  defp wrap(verb, object, document, identity) do
+    id = activity_id(identity.origin, document.id, verb, document[:published_at])
+    wrap(verb, id, object, document, identity)
+  end
 
   defp wrap(verb, id, object, document, identity) do
     %{
@@ -225,15 +245,14 @@ defmodule KilnCMS.Federation.Activity do
     |> put_present("published", iso8601(document[:published_at]))
   end
 
-  defp update_activity_id(origin, document_id, updated_at) do
-    suffix =
-      case updated_at do
-        %DateTime{} -> DateTime.to_unix(updated_at, :microsecond)
-        _no_edit_time -> Ash.UUID.generate()
-      end
+  defp update_activity_id(origin, document_id, updated_at),
+    do: "#{origin}/ap/activity/update/#{document_id}/#{suffix(updated_at)}"
 
-    "#{origin}/ap/activity/update/#{document_id}/#{suffix}"
-  end
+  # A time to the microsecond when the record has one; otherwise a fresh UUID,
+  # because an id that repeats is a dropped activity and a fresh one is at
+  # worst a duplicate.
+  defp suffix(%DateTime{} = at), do: DateTime.to_unix(at, :microsecond)
+  defp suffix(_no_time), do: Ash.UUID.generate()
 
   # Deliberately small: a title link plus the summary. A federated post is a
   # pointer to an article, not the article — and sending the whole body would

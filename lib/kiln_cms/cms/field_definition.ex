@@ -742,6 +742,11 @@ defmodule KilnCMS.CMS.FieldDefinition do
     # that at all; a destroy did, but here, not months later.
     change KilnCMS.CMS.Changes.SyncFieldValues, on: [:update, :destroy]
 
+    # Versions are hash-chained and keep the key a field had when they were
+    # saved, so a rename is written down here (`former_names`, #3371) for a
+    # restore to translate the old key back to the field's current name.
+    change KilnCMS.CMS.Changes.RecordFormerName, on: [:update]
+
     # A section's layout (`FieldSection`, #2280) lives only while a top-level
     # field carries the section's name: a field that leaves its section, by
     # any path, prunes the layout it left with nothing to lay out (#2652).
@@ -875,6 +880,18 @@ defmodule KilnCMS.CMS.FieldDefinition do
       allow_nil?: false,
       public?: true,
       constraints: [max_length: KilnCMS.Limits.line()]
+
+    # The names this field had before, most recent first (#3371). Written by
+    # `Changes.RecordFormerName` on a rename, never accepted from input. A
+    # version keeps the key a field had when it was saved (versions are
+    # hash-chained, #671), so a restore reads this to move a value from a
+    # former key to the current one (`KilnCMS.CMS.FormerNames`).
+    attribute :former_names, {:array, :string} do
+      allow_nil? false
+      default []
+      writable? false
+      public? false
+    end
 
     # Human label shown in the editor and (optionally) on delivery.
     attribute :label, :string,

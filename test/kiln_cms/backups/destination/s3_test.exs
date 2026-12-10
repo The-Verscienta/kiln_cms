@@ -1051,6 +1051,15 @@ defmodule KilnCMS.Backups.Destination.S3Test do
       assert S3.get(legacy, %{subdir: "db", name: file.name}, to) == :ok
       assert sha256(File.read!(to)) == file.sha256
 
+      # What a Test checks (#3619, `docs/backups.md`, "the bucket does not
+      # exist"): never the bucket in Bucket. Virtual-hosted, the bucket
+      # `legacy.kiln-backups`; path-style, an object `legacy` in the host's
+      # bucket, whose 404 reads as the bucket missing.
+      {:ok, virtual} = Endpoint.parse(Map.put(legacy.settings, "path_style", false), [])
+      assert Endpoint.url(virtual, "") == "https://legacy.kiln-backups.s3.amazonaws.com/"
+      {:ok, path} = Endpoint.parse(Map.put(legacy.settings, "path_style", true), [])
+      assert Endpoint.url(path, "") == "https://kiln-backups.s3.amazonaws.com/legacy"
+
       # Its location is as stored: the overlap checks read it both ways.
       assert S3.location(legacy) ==
                {:s3, "kiln-backups.s3.amazonaws.com", 443, "legacy", ["site", "a"]}
@@ -1074,6 +1083,8 @@ defmodule KilnCMS.Backups.Destination.S3Test do
             {"kiln.s3-accelerate.dualstack.amazonaws.com", "kiln",
              "s3-accelerate.dualstack.amazonaws.com"},
             {"kiln.s3.cn-north-1.amazonaws.com.cn", "kiln", "s3.cn-north-1.amazonaws.com.cn"},
+            {"kiln.s3.dualstack.cn-northwest-1.amazonaws.com.cn", "kiln",
+             "s3.dualstack.cn-northwest-1.amazonaws.com.cn"},
             {"kiln.s3.us-west-004.backblazeb2.com", "kiln", "s3.us-west-004.backblazeb2.com"},
             {"kiln.s3.wasabisys.com", "kiln", "s3.wasabisys.com"},
             {"kiln.s3.eu-central-1.wasabisys.com", "kiln", "s3.eu-central-1.wasabisys.com"},
@@ -1089,6 +1100,8 @@ defmodule KilnCMS.Backups.Destination.S3Test do
              "#{@account}.eu.r2.cloudflarestorage.com"},
             {"kiln.#{@account}.fedramp.r2.cloudflarestorage.com", "kiln",
              "#{@account}.fedramp.r2.cloudflarestorage.com"},
+            {"kiln.#{@account}.us.r2.cloudflarestorage.com", "kiln",
+             "#{@account}.us.r2.cloudflarestorage.com"},
             # A dotted bucket, `.s3.` and all, is everything in front.
             {"my.s3.bucket.s3.amazonaws.com", "my.s3.bucket", "s3.amazonaws.com"},
             {"backups.example.com.storage.googleapis.com", "backups.example.com",
@@ -1116,6 +1129,16 @@ defmodule KilnCMS.Backups.Destination.S3Test do
             "storage.googleapis.com",
             "#{@account}.r2.cloudflarestorage.com",
             "#{@account}.eu.r2.cloudflarestorage.com",
+            "#{@account}.us.r2.cloudflarestorage.com",
+            "s3.cn-north-1.amazonaws.com.cn",
+            # Hosts AWS has no form of in China (#3619): no global host, no
+            # FIPS, no Transfer Acceleration, no legacy s3-<region>.
+            "kiln.s3.amazonaws.com.cn",
+            "kiln.s3-accelerate.amazonaws.com.cn",
+            "kiln.s3-fips.cn-north-1.amazonaws.com.cn",
+            "kiln.s3-cn-north-1.amazonaws.com.cn",
+            # An R2 jurisdiction Cloudflare doesn't have.
+            "kiln.#{@account}.apac.r2.cloudflarestorage.com",
             # Not S3 APIs, or not a known store: never read as a bucket.
             "kiln.s3-website-us-east-1.amazonaws.com",
             "kiln.nyc3.cdn.digitaloceanspaces.com",

@@ -92,6 +92,12 @@ defmodule KilnCMS.Federation.AnnounceTest do
         do: delivery.activity["id"]
   end
 
+  defp ids_by_type(org_id) do
+    org_id
+    |> deliveries()
+    |> Enum.group_by(& &1.activity["type"], & &1.activity["id"])
+  end
+
   describe "what federates" do
     test "a published public post becomes a Create per follower", %{actor: actor, org_id: org_id} do
       post = published_post(actor)
@@ -197,6 +203,48 @@ defmodule KilnCMS.Federation.AnnounceTest do
       # Re-sending the body in the activity that withdraws it would hand every
       # follower a copy of what was just taken down.
       refute delivery.activity["object"]["content"]
+    end
+
+    # #3677: the ids used to be one per document and verb, so a re-publish
+    # sent the first publish's `Create` id again (and a second unpublish the
+    # first `Delete` id), and a receiver that deduplicates on activity id
+    # dropped both.
+    test "publish, unpublish, publish, unpublish sends four distinct activity ids",
+         %{actor: actor, org_id: org_id} do
+      first = published_post(actor)
+      assert :ok = announce(first, "Create", org_id)
+      first = CMS.unpublish_post!(first, actor: actor)
+      assert :ok = announce(first, "Delete", org_id)
+
+      second = CMS.publish_post!(first, actor: actor)
+      refute second.published_at == first.published_at
+      assert :ok = announce(second, "Create", org_id)
+      CMS.unpublish_post!(second, actor: actor)
+      assert :ok = announce(second, "Delete", org_id)
+
+      ids = ids_by_type(org_id)
+      assert [_, _] = creates = ids["Create"]
+      assert [_, _] = deletes = ids["Delete"]
+      assert length(Enum.uniq(creates ++ deletes)) == 4
+
+      # Each `Delete` carries the suffix of the publish it withdraws.
+      for published_at <- [first.published_at, second.published_at] do
+        suffix = "/#{second.id}/#{DateTime.to_unix(published_at, :microsecond)}"
+        assert Enum.any?(creates, &String.ends_with?(&1, suffix))
+        assert Enum.any?(deletes, &String.ends_with?(&1, suffix))
+      end
+    end
+
+    # A retry of one publish must repeat its id, so a receiver that already has
+    # it drops the copy instead of showing the post twice.
+    test "announcing one publish twice repeats its Create id",
+         %{actor: actor, org_id: org_id} do
+      post = published_post(actor)
+
+      assert :ok = announce(post, "Create", org_id)
+      assert :ok = announce(post, "Create", org_id)
+
+      assert %{"Create" => [id, id]} = ids_by_type(org_id)
     end
   end
 

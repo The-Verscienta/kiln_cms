@@ -33,6 +33,7 @@ defmodule KilnCMS.CMS.FieldDisplay do
   alias KilnCMS.CMS
   alias KilnCMS.CMS.Checks.LinkEndsReadable
   alias KilnCMS.CMS.FieldDefinition
+  alias KilnCMS.CMS.ReferenceSnapshots
   alias KilnCMS.CMS.VersionDiff
   alias KilnCMS.PlainText
 
@@ -250,10 +251,13 @@ defmodule KilnCMS.CMS.FieldDisplay do
   defp media_text(id, context) when is_binary(id), do: Map.get(context.media, id, id)
   defp media_text(other, _context), do: format(other)
 
-  defp reference_text(%{"id" => id}, context) when is_binary(id),
-    do: Map.get(context.refs, id, id)
+  defp reference_text(%{"id" => id}, context) when is_binary(id), do: reference_text(id, context)
 
-  defp reference_text(id, context) when is_binary(id), do: Map.get(context.refs, id, id)
+  # `refs` is keyed by the target's own id, in lower case; a stored id in
+  # another case names the same target (`ReferenceSnapshots.canonical_id/1`).
+  defp reference_text(id, context) when is_binary(id),
+    do: Map.get(context.refs, ReferenceSnapshots.canonical_id(id) || id, id)
+
   defp reference_text(other, _context), do: format(other)
 
   defp blank?(nil), do: true

@@ -77,6 +77,31 @@ defmodule KilnCMS.Firing.Sweep do
     counts
   end
 
+  @doc """
+  Enqueue a re-fire for every published document of one site. Returns
+  `%{type => count}`, as `run/1` does.
+
+  For a change that moves every fired artifact of one org at once and nothing
+  else: a new `slug` or `custom_domain` (#3282), whose byline and other
+  absolute URLs are baked into the artifacts at fire time
+  (`KilnCMS.Firing.Bylines`). Bounded the same way: one tenant, published
+  rows, ids only, inserted in `#{@chunk}`-job chunks. Silent, like `run/1`
+  without `notify: true`.
+  """
+  @spec run_org(Ash.UUID.t(), keyword()) :: %{atom() => non_neg_integer()}
+  def run_org(org_id, opts \\ []) when is_binary(org_id) do
+    args = job_args(Keyword.get(opts, :notify, false))
+
+    counts =
+      Map.new(resources(), fn {type, resource} ->
+        {type, sweep_org(type, resource, org_id, args, :all)}
+      end)
+
+    total = counts |> Map.values() |> Enum.sum()
+    Logger.info("Re-fire sweep of org #{org_id} enqueued #{total} documents: #{inspect(counts)}")
+    counts
+  end
+
   # A notifying sweep's job says who hears (`FireWorker`). Its own key, not
   # `"refire"`: `KilnCMS.Firing.refire/3` dedupes pending jobs on that flag,
   # and a refire swallowed by a pending sweep job would lose the CDN purge,

@@ -76,6 +76,11 @@ defmodule KilnCMS.Accounts.Organization do
       change KilnCMS.Accounts.Changes.NormalizeOrgSlug
       validate KilnCMS.Accounts.Validations.OrgSlugIsHostLabel
 
+      # A custom domain is stored the way a request names it (#3281):
+      # downcased, no trailing dot. Tenant resolution matches it exactly
+      # against the normalized request host.
+      change KilnCMS.Accounts.Changes.NormalizeCustomDomain
+
       # Enforce the staged-rollout invariant: no second org until the delivery
       # path threads a tenant (epic #336). The seeded default org is created by
       # the backfill migration, which bypasses this action.
@@ -112,6 +117,10 @@ defmodule KilnCMS.Accounts.Organization do
       # moving its host. `mix kiln.org_slugs` lists and fixes those rows.
       change KilnCMS.Accounts.Changes.NormalizeOrgSlug
       validate KilnCMS.Accounts.Validations.OrgSlugIsHostLabel, where: [changing(:slug)]
+
+      # As on create, when the domain is being set (#3281). `mix
+      # kiln.org_domains` lists and fixes rows stored before.
+      change KilnCMS.Accounts.Changes.NormalizeCustomDomain
 
       # A new slug or custom domain moves every absolute URL a page renders
       # (#3194): its ETag, and the cached sitemap, feeds and llms.txt.
@@ -184,7 +193,8 @@ defmodule KilnCMS.Accounts.Organization do
       constraints: [max_length: KilnCMS.Limits.identifier()]
 
     # Optional vanity host (`www.acme.com`). Unique when set; nil for orgs
-    # served only on their subdomain.
+    # served only on their subdomain. Downcased on write (#3281): see
+    # `KilnCMS.Accounts.Changes.NormalizeCustomDomain`.
     attribute :custom_domain, :string do
       public? true
       constraints match: @custom_domain_regex, max_length: KilnCMS.Limits.identifier()

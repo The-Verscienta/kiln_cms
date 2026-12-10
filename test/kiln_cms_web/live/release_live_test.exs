@@ -269,6 +269,79 @@ defmodule KilnCMSWeb.ReleaseLiveTest do
     assert html =~ "Shared call to action"
   end
 
+  # #3289: a fragment whose target is in the same release previewed as the
+  # target is published now — its old body, or nothing when it goes live for
+  # the first time — not as the release leaves it.
+  test "the release preview inlines a fragment target as the release ships it" do
+    admin = authed_user(:admin)
+    rel = release(admin, "Fragment release")
+
+    # Live, with a pending working copy: the copy is what the release ships.
+    published =
+      Ash.Seed.seed!(KilnCMS.CMS.Page, %{
+        title: "Banner",
+        slug: slug(),
+        state: :published,
+        blocks: [%{"_type" => "heading", "text" => "Old banner"}],
+        working_title: "Banner",
+        working_blocks: [%{"_type" => "heading", "text" => "New banner"}],
+        working_copy_at: DateTime.utc_now()
+      })
+
+    first_time =
+      CMS.create_page!(
+        %{
+          title: "Footer",
+          slug: slug(),
+          blocks: [%{"_type" => "heading", "text" => "Brand-new footer"}]
+        },
+        actor: admin
+      )
+
+    going =
+      Ash.Seed.seed!(KilnCMS.CMS.Page, %{
+        title: "Notice",
+        slug: slug(),
+        state: :published,
+        blocks: [%{"_type" => "heading", "text" => "Retired notice"}]
+      })
+
+    page =
+      CMS.create_page!(
+        %{
+          title: "Launch page",
+          slug: slug(),
+          blocks:
+            for target <- [published, first_time, going] do
+              %{"_type" => "fragment", "ref" => %{"type" => "page", "id" => target.id}}
+            end
+        },
+        actor: admin
+      )
+
+    for target <- [page, published, first_time], do: add_page!(rel, target, admin)
+
+    CMS.add_release_item!(
+      %{release_id: rel.id, content_type: "page", content_id: going.id, action: :unpublish},
+      actor: admin
+    )
+
+    token = KilnCMS.CMS.ReleasePreview.sign(%{id: rel.id, org_id: rel.org_id})
+    {:ok, view, _html} = live(build_conn(), ~p"/preview/release/#{token}")
+
+    [host_item] =
+      rel.id
+      |> CMS.list_release_items_with_status!(:pending, authorize?: false)
+      |> Enum.filter(&(&1.content_id == page.id))
+
+    host = view |> element("#release-item-#{host_item.id}") |> render()
+
+    assert host =~ "New banner"
+    refute host =~ "Old banner"
+    assert host =~ "Brand-new footer"
+    refute host =~ "Retired notice"
+  end
+
   # #2769: the release preview rendered every heading block as an h2.
   test "the release preview renders a heading at its own level" do
     admin = authed_user(:admin)

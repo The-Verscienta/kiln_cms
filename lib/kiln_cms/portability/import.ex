@@ -296,7 +296,8 @@ defmodule KilnCMS.Portability.Import do
   # sideload then re-points it at whatever this database creates. Leaving the
   # id in place would produce blocks referencing rows that do not exist.
   defp envelope_record(record, manifest) do
-    blocks = record |> Map.get("blocks", []) |> Enum.map(&resolve_manifest_urls(&1, manifest))
+    raw_blocks = Map.get(record, "blocks", [])
+    blocks = Enum.map(raw_blocks, &resolve_manifest_urls(&1, manifest))
 
     %{
       kind: record["type"],
@@ -312,7 +313,11 @@ defmodule KilnCMS.Portability.Import do
       categories: term_list(record["category"]),
       tags: record["tags"] |> List.wrap() |> Enum.map(&envelope_term/1) |> Enum.reject(&is_nil/1),
       featured_source_id: record["featured_image_id"],
-      image_urls: image_urls(blocks),
+      # Harvested from the blocks BEFORE the remap (#3326): `remap_one/3`
+      # deletes the `media_id` that marks a block as an image, so collecting
+      # from the remapped tree found nothing and no manifest-resolved image was
+      # ever sideloaded — every one kept hotlinking the old site.
+      image_urls: image_urls(raw_blocks, manifest),
       # The envelope's own locale wins over the run's default. Without this
       # every locale collapses to one, and the second translation of a slug is
       # reported "already present" — a silent deletion of half a bilingual site.
@@ -399,31 +404,63 @@ defmodule KilnCMS.Portability.Import do
   defp envelope_term(slug) when is_binary(slug), do: %{slug: slug, name: slug}
   defp envelope_term(_other), do: nil
 
-  # Every url a MEDIA-BEARING map points at, at any depth — the counterpart to
-  # `resolve_manifest_urls/2`. A gallery's images are as much part of the
-  # document as a top-level image block.
+  # Every url an IMAGE-OWNING map points at, at any depth — the counterpart to
+  # `resolve_manifest_urls/2`, and walked over the same raw (pre-remap) tree so
+  # each block yields exactly the url the remap will leave in it. A gallery's
+  # images are as much part of the document as a top-level image block.
   #
-  # "Media-bearing" is the load-bearing word. Harvesting every `"url"` key meant
-  # `embed`, `video` and `audio` blocks (which all declare a top-level `url`)
-  # were queued for sideloading: 500 YouTube embeds became 500 outbound GETs,
-  # each buffering up to the download cap before byte-sniffing rejected it, and
-  # all 500 filled `report.media.failed` — which the report truncates at 20,
-  # burying the image failures the operator actually needed.
-  defp image_urls(blocks), do: blocks |> collect_urls() |> Enum.uniq()
+  # "Image-owning" is the load-bearing word: a map that carries the block's own
+  # `media_id` key. Harvesting every `"url"` key meant `embed`, `video` and
+  # `audio` blocks (which all declare a top-level `url`) were queued for
+  # sideloading: 500 YouTube embeds became 500 outbound GETs, each buffering up
+  # to the download cap before byte-sniffing rejected it, and all 500 filled
+  # `report.media.failed` — which the report truncates at 20, burying the image
+  # failures the operator actually needed. A video's `poster_media_id` does not
+  # make its `url` an image either, which is why only `media_id` counts.
+  #
+  # Only absolute http(s) urls: a relative one (local storage's `/uploads/…`)
+  # has no origin to fetch from, so queuing it would only add a certain failure
+  # to the report.
+  defp image_urls(blocks, manifest),
+    do: blocks |> collect_urls(manifest) |> Enum.filter(&fetchable_url?/1) |> Enum.uniq()
 
-  defp collect_urls(%{} = map) when not is_struct(map) do
-    own = if media_bearing?(map) and is_binary(map["url"]), do: [map["url"]], else: []
-    own ++ Enum.flat_map(Map.values(map), &collect_urls/1)
+  defp collect_urls(%{} = map, manifest) when not is_struct(map) do
+    List.wrap(owned_url(map, manifest)) ++
+      Enum.flat_map(Map.values(map), &collect_urls(&1, manifest))
   end
 
-  defp collect_urls(list) when is_list(list), do: Enum.flat_map(list, &collect_urls/1)
-  defp collect_urls(_other), do: []
+  defp collect_urls(list, manifest) when is_list(list),
+    do: Enum.flat_map(list, &collect_urls(&1, manifest))
 
-  # A map is media-bearing when it names a media id (an image block's own
-  # `media_id`, a gallery item's, a video's `poster_media_id`) — i.e. when it
-  # points at something that lives in the library rather than out on the web.
-  defp media_bearing?(map),
-    do: Enum.any?(Map.keys(map), &KilnCMS.Portability.Export.media_id_key?/1)
+  defp collect_urls(_other, _manifest), do: []
+
+  # The url `remap_one/3` leaves in an image-owning map: the manifest's when its
+  # `media_id` names an entry, otherwise the map's own.
+  defp owned_url(map, manifest) do
+    case Enum.find(["media_id", :media_id], &Map.has_key?(map, &1)) do
+      nil -> nil
+      key -> manifest_url(map[key], manifest) || own_url(map)
+    end
+  end
+
+  defp manifest_url(id, manifest) when is_binary(id) do
+    case Map.get(manifest, id) do
+      %{"url" => url} when is_binary(url) -> url
+      _unresolved -> nil
+    end
+  end
+
+  defp manifest_url(_id, _manifest), do: nil
+
+  defp own_url(%{"url" => url}) when is_binary(url), do: url
+  defp own_url(_map), do: nil
+
+  defp fetchable_url?(url) do
+    match?(
+      %URI{scheme: scheme, host: host} when scheme in ["http", "https"] and host not in [nil, ""],
+      URI.parse(url)
+    )
+  end
 
   # ── Taxonomy ───────────────────────────────────────────────────────────────
 

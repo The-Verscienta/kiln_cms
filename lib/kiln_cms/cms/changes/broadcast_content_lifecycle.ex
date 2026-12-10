@@ -31,6 +31,15 @@ defmodule KilnCMS.CMS.Changes.BroadcastContentLifecycle do
   through), and inside a transaction this action did not open the broadcast
   goes through `KilnCMS.AfterCommit.run/1`, so a rollback sends nothing.
 
+  ## The collaborative room (#3581)
+
+  An open `KilnCMS.Collab.Crdt.DocServer` hears the same message and discards
+  itself. Before the broadcast this change also deletes the document's stored
+  room state (`collab_doc_states`), for the case where no room is open on any
+  node: a room opened after a restore would otherwise start from Yjs history
+  that may hold rich text typed after the trash. The delete is best-effort: a
+  failure is logged and does not fail the action, which has already committed.
+
   ## Known limits
 
   A trash that skips the action (a raw SQL update) or a message lost between
@@ -40,7 +49,10 @@ defmodule KilnCMS.CMS.Changes.BroadcastContentLifecycle do
   use Ash.Resource.Change
 
   alias KilnCMS.Collab
+  alias KilnCMS.Collab.Crdt
   alias KilnCMS.Firing.Engine
+
+  require Logger
 
   @impl true
   def init(opts) do
@@ -74,9 +86,11 @@ defmodule KilnCMS.CMS.Changes.BroadcastContentLifecycle do
   end
 
   defp broadcast(_changeset, {:ok, record} = result, event) do
-    topic = Collab.topic(Engine.public_type(record), record.id)
+    kind = Engine.public_type(record)
+    topic = Collab.topic(kind, record.id)
 
     KilnCMS.AfterCommit.run(fn ->
+      discard_room_state(Crdt.doc_key(kind, record.id))
       Phoenix.PubSub.broadcast(KilnCMS.PubSub, topic, {:content_lifecycle, event, record.id})
     end)
 
@@ -84,4 +98,13 @@ defmodule KilnCMS.CMS.Changes.BroadcastContentLifecycle do
   end
 
   defp broadcast(_changeset, other, _event), do: other
+
+  defp discard_room_state(doc_key) do
+    Crdt.DocServer.delete_state(doc_key)
+  rescue
+    error ->
+      Logger.warning(
+        "Could not delete the collab room state for #{doc_key} (#3581): #{inspect(error)}"
+      )
+  end
 end

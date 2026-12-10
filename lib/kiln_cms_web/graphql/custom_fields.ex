@@ -48,6 +48,7 @@ defmodule KilnCMSWeb.Graphql.CustomFields do
 
   alias KilnCMS.CMS.Changes.ApplyCustomFields
   alias KilnCMS.CMS.FieldKind
+  alias KilnCMS.CMS.ReferenceSnapshots
   alias KilnCMSWeb.Graphql.References
   alias KilnCMSWeb.GraphqlLimits
 
@@ -269,7 +270,11 @@ defmodule KilnCMSWeb.Graphql.CustomFields do
     end
   end
 
-  defp ids(%{"id" => id}) when is_binary(id), do: [id]
+  # In the lower case the `uuid` columns read back, whatever case the value
+  # was stored in (`ReferenceSnapshots.canonical_id/1`), so a client can match
+  # them against the targets' own `id`. A value that is no uuid is served as
+  # stored, as before.
+  defp ids(%{"id" => id}) when is_binary(id), do: [ReferenceSnapshots.canonical_id(id) || id]
   defp ids(list) when is_list(list), do: Enum.flat_map(list, &ids/1)
   defp ids(_other), do: []
 

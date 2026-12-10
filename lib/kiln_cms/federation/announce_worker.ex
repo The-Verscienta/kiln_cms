@@ -26,7 +26,9 @@ defmodule KilnCMS.Federation.AnnounceWorker do
   queues each inbox a second copy of the same activity. That copy keeps its
   id on purpose, so a receiver that deduplicates on it drops the copy. An
   `Update`'s id carries the edit's `updated_at` (#3401), so a retry of one
-  edit repeats it and the next edit does not.
+  edit repeats it and the next edit does not; a `Create`'s and a `Delete`'s
+  carry the publish's `published_at` (#3677), so a re-publish after an
+  unpublish is a new `Create`, and its unpublish a new `Delete`.
   """
   use Oban.Worker,
     queue: :federation,
@@ -86,7 +88,7 @@ defmodule KilnCMS.Federation.AnnounceWorker do
   defp federatable_document(descriptor, document_id, org_id, "Delete") do
     case load(descriptor, document_id, org_id) do
       {:ok, record} -> {:ok, record}
-      _other -> {:ok, %{id: document_id, title: nil, slug: nil, locale: nil}}
+      _other -> {:ok, %{id: document_id, title: nil, slug: nil, locale: nil, published_at: nil}}
     end
   end
 
@@ -149,8 +151,12 @@ defmodule KilnCMS.Federation.AnnounceWorker do
     Federation.deliver_to_followers(activity, activity_type, document.id, org_id)
   end
 
-  defp build("Delete", document, identity, _settings, _org_id),
-    do: Activity.delete(%{id: document.id}, identity)
+  # An unpublish keeps `published_at`, so the `Delete` is paired with the
+  # publish it withdraws (#3677) — the same fallback `to_document/4` uses.
+  defp build("Delete", document, identity, _settings, _org_id) do
+    published_at = document.published_at || Map.get(document, :inserted_at)
+    Activity.delete(%{id: document.id, published_at: published_at}, identity)
+  end
 
   defp build(verb, record, identity, settings, org_id) do
     document = to_document(record, identity, settings, org_id)

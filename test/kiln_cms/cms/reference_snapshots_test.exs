@@ -90,6 +90,18 @@ defmodule KilnCMS.CMS.ReferenceSnapshotsTest do
     assert ReferenceSnapshots.mask(%{"f" => upper}, MapSet.new()) == %{"f" => nil}
   end
 
+  # #3627: `ids/1` answers what `canonical_id/1` does, so the readable-set
+  # lookups key by the ids the `uuid` columns read back.
+  test "ids/1 answers lower-case ids, once per target, and skips a raw id" do
+    id = Ecto.UUID.generate()
+    raw = ref("abcdefghijklmnop")
+
+    assert ReferenceSnapshots.ids(%{"a" => ref(String.upcase(id)), "b" => [ref(id), raw]}) ==
+             [id]
+
+    assert ReferenceSnapshots.snapshot?(raw), "a raw id stays a snapshot, so it is masked"
+  end
+
   test "a raw 16-byte id is never shown as a readable target" do
     raw = ref("abcdefghijklmnop")
     {:ok, as_uuid} = Ecto.UUID.cast(raw["id"])

@@ -211,7 +211,7 @@ at all, set `KILN_SECURITY_NOTICES_URL=false` or `KILN_UPDATE_CHECK=false`
 | "Hex or the notices feed could not be reached; these results are unknown, not OK." | A request failed, or the check did not finish within its 75-second limit. A plugin whose request hadn't started by then is not asked at all. The plugins it concerns show **Unknown**; the plugins that did answer show their badge. The partial answer is kept for 15 minutes, then the first visit asks again; select **Check plugins now** to ask sooner. A server that can't reach `hex.pm` or `kilncms.dev` through its firewall always ends here. |
 | "The plugin check didn't finish in time. Reload to try again." | The page waited 90 seconds for this server's plugin check, which another page or the posture check may have started, and it had stored nothing by then. Every plugin that needs a remote answer shows **Unknown**, and nothing was kept: reload System to ask again. If it keeps appearing, the check is stuck or very slow: check that the server can reach `hex.pm` and `kilncms.dev`. |
 | Every plugin shows **Unknown** with the "could not be reached" line | Neither source answered, as above. A page that waited out the server's check without getting an answer says "The plugin check didn't finish in time" instead (the row above). |
-| With many Hex plugins and a slow hex.pm, the same plugins at the end of the list stay **Unknown** on every check | A known issue ([#3165](https://github.com/The-Verscienta/kiln_cms/issues/3165)): plugins are asked in a fixed order, so the ones at the end are the ones that run out of time each round. The plugins that did answer are still checked. Nothing to set; it clears when hex.pm answers in time. |
+| With many Hex plugins and a slow hex.pm, different plugins show **Unknown** from one check to the next | Each check asks first about the plugins that have gone longest without an answer ([#3165](https://github.com/The-Verscienta/kiln_cms/issues/3165)), so the ones a check ran out of time for lead the next, and every plugin gets an answer within a few checks. Nothing to set; it clears when hex.pm answers in time. |
 | "Plugin checks are off." | `KILN_PLUGIN_HEALTH_CHECK=false`, or `KILN_UPDATE_CHECK=false` with `KILN_PLUGIN_HEALTH_CHECK` unset. Hex plugins show **Unknown**; there is no **Check plugins now**. |
 | "No dependency plugins to check." | Every plugin is built from this project. No request is made. |
 | "The security notices feed is turned off; only Hex's own advisories were checked." | `KILN_SECURITY_NOTICES_URL=false`, or a fork or mirror that doesn't name a notices feed. |
@@ -368,12 +368,13 @@ none. Only **Block** is **OK**; **Warn** is **Review**; **Off**, or
 Its facts, for monitoring: `admin_policy` (`off`, `warn` or `block`),
 `deployment_enabled`, and `sign_in_check`, true when the site also checks its
 administrators' passwords at sign-in
-([guide](account-administration.md#check-administrator-passwords-at-sign-in))
-and `BREACHED_PASSWORD_CHECK` is on. `sign_in_check` does not change the
-status, and is left out when the site's row can't be read. When it is true
-under **Block** or **Warn**, the line's summary adds "Administrators are also
-checked at sign-in."; under **Off** nothing is looked up at sign-in, so the
-summary doesn't say it. The line reads this
+([guide](account-administration.md#check-administrator-passwords-at-sign-in)),
+`BREACHED_PASSWORD_CHECK` is on, and the policy is **Block** or **Warn**. It
+says what happens, not whether the box is ticked: under **Off** nothing is
+looked up at sign-in, so it is false even with the box ticked. `sign_in_check`
+does not change the status, and is left out when the site's row can't be
+read. When it is true, the line's summary adds "Administrators are also
+checked at sign-in." The line reads this
 site's own policy only; an administrator who also runs another site may be held
 to a stricter one ([Someone who administers several sites](account-administration.md#someone-who-administers-several-sites)).
 

@@ -116,7 +116,7 @@ defmodule KilnCMS.Security.Posture.Checks.BreachedPasswordsTest do
       end
     end
 
-    test "under Off the box changes nothing at sign-in, so the summary does not claim it",
+    test "under Off the box changes nothing at sign-in, so neither the fact nor the summary claims it (#3692)",
          %{site: site} do
       CMS.save_site_password_policy!(%{breached_password_policy: :off, check_on_sign_in: true},
         actor: user(:admin),
@@ -125,6 +125,7 @@ defmodule KilnCMS.Security.Posture.Checks.BreachedPasswordsTest do
 
       result = BreachedPasswords.run(context(site))
       assert result.status == :fail
+      assert %{sign_in_check: false, admin_policy: "off", deployment_enabled: true} = result.facts
       refute result.summary =~ "sign-in"
     end
 

@@ -2583,6 +2583,11 @@ msgstr "Un court résumé du document d’exemple."
 msgid "A short summary shown in listings and used as a fallback for social shares."
 msgstr "Un court résumé affiché dans les listes et utilisé par défaut pour les partages sur les réseaux sociaux."
 
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "A signing key is already stored but can't be decrypted, so a new one can't be generated."
+msgstr "Une clé de signature est déjà enregistrée mais ne peut pas être déchiffrée : il est donc impossible d’en générer une nouvelle."
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "A single item"
@@ -12843,6 +12848,11 @@ msgstr "Comment cette instance envoie ses e-mails, et ses enregistrements DNS."
 msgid "How to build the formula"
 msgstr "Comment construire la formule"
 
+#: lib/kiln_cms_web/live/backup_destinations_live.ex
+#, elixir-autogen, elixir-format
+msgid "How to move it"
+msgstr "Comment la déplacer"
+
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
 msgid "How to restore a media backup written in several parts"
@@ -19436,6 +19446,11 @@ msgstr "Le contenu publié et les artefacts générés sont mis en cache en mém
 
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
+msgid "Published content is served unsigned: the generated signing key can't be decrypted."
+msgstr "Le contenu publié est servi sans signature : la clé de signature générée ne peut pas être déchiffrée."
+
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
 msgid "Published content is served unsigned: the signing key %{key_id} is revoked."
 msgstr "Le contenu publié est servi sans signature : la clé de signature %{key_id} est révoquée."
 
@@ -21406,6 +21421,11 @@ msgstr "Gérer le déploiement, pas seulement ce site."
 #, elixir-autogen, elixir-format
 msgid "Running…"
 msgstr "En cours…"
+
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "SECRET_KEY_BASE has changed since the key was generated. Set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt. If it is lost, mount a new key with KILN_PROVENANCE_KEY_FILE and add the stored key's public half (public_key_pem in provenance_settings) to KILN_PROVENANCE_RETIRED_KEY_FILES, so what it signed still verifies."
+msgstr "SECRET_KEY_BASE a changé depuis la génération de la clé. Définissez PREVIOUS_SECRET_KEY_BASE avec l’ancien secret et lancez mix kiln.vault.reencrypt. S’il est perdu, montez une nouvelle clé avec KILN_PROVENANCE_KEY_FILE et ajoutez la moitié publique de la clé enregistrée (public_key_pem dans provenance_settings) à KILN_PROVENANCE_RETIRED_KEY_FILES, afin que ce qu’elle a signé reste vérifiable."
 
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
 #, elixir-autogen, elixir-format
@@ -27083,6 +27103,11 @@ msgstr "Ce lien de téléchargement n'est pas valable pour vous. Revenez à Sauv
 #, elixir-autogen, elixir-format
 msgid "This edit touches a field your site marks as safety-relevant. Sites that read this content use your answer to decide how loudly to surface the change."
 msgstr "Cette modification touche un champ que votre site marque comme important pour la sécurité. Les sites qui lisent ce contenu utilisent votre réponse pour décider de l’importance à donner au changement."
+
+#: lib/kiln_cms_web/live/backup_destinations_live.ex
+#, elixir-autogen, elixir-format
+msgid "This endpoint names a bucket. To move it to the service endpoint, delete this destination, then add it again with the bucket in Bucket."
+msgstr "Cet endpoint désigne un bucket. Pour la déplacer vers l'endpoint du service, supprimez cette destination, puis ajoutez-la de nouveau avec le bucket dans Bucket."
 
 #: lib/kiln_cms_web/live/experiment_live.ex
 #, elixir-autogen, elixir-format

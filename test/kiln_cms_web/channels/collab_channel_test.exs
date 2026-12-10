@@ -703,4 +703,61 @@ defmodule KilnCMSWeb.CollabChannelTest do
       refute_push "awareness_request", %{}
     end
   end
+
+  describe "trash, purge and restore (#3581)" do
+    setup do
+      # `subscribe_and_join/3` links the channel to the test process.
+      Process.flag(:trap_exit, true)
+      :ok
+    end
+
+    defp typed(text) do
+      doc = Yex.Doc.new()
+      doc |> Yex.Doc.get_text("block-0") |> Yex.Text.insert(0, text)
+      {:ok, update} = Yex.encode_state_as_update(doc)
+      Base.encode64(update)
+    end
+
+    test "trashing the document closes the room's channels, without a rejoin or a disconnect",
+         %{actor: actor, page: page} do
+      {_reply, sock_a} = join!(actor, topic(page))
+      {_reply, sock_b} = join!(actor, topic(page))
+      a = sock_a.channel_pid
+      b = sock_b.channel_pid
+
+      CMS.destroy_page!(page, actor: actor)
+
+      # `{:shutdown, _}` reaches the client as `phx_close`, which phoenix.js
+      # does not rejoin: a rejoin would push this tab's post-trash Yjs state
+      # into the room the restored document starts.
+      assert_receive {:EXIT, ^a, {:shutdown, :closed}}, 2_000
+      assert_receive {:EXIT, ^b, {:shutdown, :closed}}, 2_000
+      # Only the channels: the connection and its other rooms stay up.
+      refute_received %Phoenix.Socket.Broadcast{event: "disconnect"}
+    end
+
+    test "after a restore the document's room starts empty and seeds from the record",
+         %{actor: actor, page: page} do
+      {_reply, socket} = join!(actor, topic(page))
+      channel = socket.channel_pid
+      ref = push(socket, "update", %{"update" => typed("before the trash")})
+      assert_reply ref, :ok
+
+      CMS.destroy_page!(page, actor: actor)
+      assert_receive {:EXIT, ^channel, {:shutdown, :closed}}, 2_000
+
+      # Trashed: no room at all.
+      assert {:error, %{reason: "not found"}} =
+               subscribe_and_join(socket!(actor), topic(page), %{"vsn" => @schema_vsn})
+
+      [trashed] = CMS.list_trashed_pages!(authorize?: false, query: [filter: [id: page.id]])
+      CMS.restore_page!(trashed, actor: actor)
+
+      # Restored: a fresh room, first peer, nothing from before.
+      {%{"state" => state, "peers" => 1}, _socket} = join!(actor, topic(page))
+      doc = Yex.Doc.new()
+      :ok = Yex.apply_update(doc, Base.decode64!(state))
+      assert doc |> Yex.Doc.get_text("block-0") |> Yex.Text.to_string() == ""
+    end
+  end
 end

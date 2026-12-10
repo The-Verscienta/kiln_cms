@@ -63,7 +63,16 @@ defmodule KilnCMS.CMS.ReferenceSnapshots do
   @spec max_depth() :: pos_integer()
   def max_depth, do: 2 * FieldDefinition.max_flexible_depth() + 2
 
-  @doc "Whether `value` is a stored reference snapshot."
+  @doc """
+  Whether `value` is a stored reference snapshot.
+
+  Deliberately looser than `canonical_id/1`: anything `Ecto.UUID.cast/1`
+  accepts as the `"id"`, a raw 16-byte binary included, makes the value a
+  snapshot. That is what makes the read side fail closed: such a snapshot
+  names no target `canonical_id/1` recognises, so no reader's readable set
+  holds it and `mask/2` leaves it out, where a narrower test would serve it
+  as an ordinary map (#3627).
+  """
   @spec snapshot?(term()) :: boolean()
   def snapshot?(%{"id" => id, "type" => type, "slug" => _, "title" => _} = value)
       when is_binary(id) and is_binary(type),
@@ -128,10 +137,19 @@ defmodule KilnCMS.CMS.ReferenceSnapshots do
   defp media?(%{"id" => id, "url" => url}) when is_binary(id) and is_binary(url), do: true
   defp media?(_value), do: false
 
-  @doc "The distinct target ids the snapshots in `custom_fields` name."
+  @doc """
+  The distinct target ids the snapshots in `custom_fields` name, as
+  `canonical_id/1` gives them: `ABC…` and `abc…` are one id, in lower case,
+  and a snapshot whose `"id"` is no textual uuid names none (it is masked).
+  """
   @spec ids(term()) :: [Ash.UUID.t()]
-  def ids(custom_fields),
-    do: custom_fields |> snapshots() |> Enum.map(& &1["id"]) |> Enum.uniq()
+  def ids(custom_fields) do
+    for snapshot <- snapshots(custom_fields),
+        id = canonical_id(snapshot["id"]),
+        id != nil,
+        uniq: true,
+        do: id
+  end
 
   @doc """
   `custom_fields` with every snapshot whose target is not in `readable` (a

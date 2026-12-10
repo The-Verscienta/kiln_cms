@@ -4430,7 +4430,7 @@ run, is never refused, whatever its name.
 | Provider | Endpoint | Region | Path style |
 |---|---|---|---|
 | AWS S3 | `https://s3.<region>.amazonaws.com`, for example `https://s3.eu-west-1.amazonaws.com` | the bucket's region, `eu-west-1` | off |
-| Cloudflare R2 | `https://<account id>.r2.cloudflarestorage.com` (`<account id>.eu.r2.cloudflarestorage.com` for an EU-jurisdiction bucket) | `auto` | off |
+| Cloudflare R2 | `https://<account id>.r2.cloudflarestorage.com` (`<account id>.<jurisdiction>.r2.cloudflarestorage.com` for a bucket in the `eu`, `fedramp` or `us` jurisdiction) | `auto` | off |
 | Backblaze B2 | `https://s3.<region>.backblazeb2.com`, for example `https://s3.us-west-004.backblazeb2.com` (the bucket's "Endpoint" in B2's console) | the region in that host, `us-west-004` | off |
 | Wasabi | `https://s3.<region>.wasabisys.com`, for example `https://s3.us-central-1.wasabisys.com` | the bucket's region, `us-central-1` | off |
 | MinIO on your network | `http://minio.lan:9000`, or `https://` if it has a certificate | `us-east-1` unless you set another in MinIO | on |
@@ -4658,7 +4658,7 @@ On a Test or a backup (on a Test, after the step: "checking the bucket: …"):
 |---|---|
 | "the store refused access (AccessDenied); check the key's permissions", "the store refused to read the file (AccessDenied); …" | The key lacks a permission ([above](#give-the-key-only-what-it-needs)), often `s3:ListBucket`, or the bucket's own policy refuses it. |
 | "the store doesn't know the access key id (InvalidAccessKeyId)", "the store refused the secret access key (SignatureDoesNotMatch)" | Re-enter both keys on **Edit**. |
-| "the bucket does not exist (NoSuchBucket)", "the bucket does not exist" | Check **Bucket** and the endpoint (an R2 bucket is under its account's endpoint). On a destination saved before #3141 whose endpoint names a bucket (`https://kiln.s3.amazonaws.com`), the bucket Kiln checks is not the one in **Bucket**: move it to the service endpoint ([below](#move-a-destination-off-an-endpoint-that-names-its-bucket)). |
+| "the bucket does not exist (NoSuchBucket)", "the bucket does not exist" | Check **Bucket** and the endpoint (an R2 bucket is under its account's endpoint). On a destination saved before #3141 whose endpoint names a bucket (`https://kiln.s3.amazonaws.com`, **Bucket** `site`), the Test never checks the bucket in **Bucket**: with **Path style** unticked it checks the bucket `site.kiln`, and ticked it asks the bucket `kiln` for an object named `site`, whose absence reads as the bucket missing. Its **Edit** form says "This endpoint names a bucket": move it to the service endpoint ([below](#move-a-destination-off-an-endpoint-that-names-its-bucket)). |
 | "the bucket is in the region eu-west-1; set the region (and endpoint) to match", "the bucket is in another region or behind another endpoint; …", "the store refused the request's region (AuthorizationHeaderMalformed); check the region" | The region, or the endpoint, is not the bucket's. |
 | "this server's clock is more than 5 minutes off the store's (RequestTimeTooSkewed); fix the clock (NTP)" | Fix the server's clock; no retry helps. |
 | "the endpoint answered with a redirect (HTTP 302); check the endpoint" | The endpoint is not the store's S3 API (a web console's address, say). Kiln never follows a redirect. |
@@ -4674,7 +4674,8 @@ On a Test or a backup (on a Test, after the step: "checking the bucket: …"):
 #### Move a destination off an endpoint that names its bucket
 
 A destination saved before #3141 may have a bucket's own address as its
-endpoint, for example `https://kiln.s3.amazonaws.com`. It keeps working,
+endpoint, for example `https://kiln.s3.amazonaws.com`; its **Edit** form
+says "This endpoint names a bucket" under **Endpoint**. It keeps working,
 but its row may read **Not pruned:** "it overlaps another destination"
 ([Retention on an S3 bucket](#retention-on-an-s3-bucket)), and a new
 destination with such an endpoint is refused. To give it the store's

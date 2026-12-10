@@ -213,6 +213,58 @@ defmodule KilnCMS.CMS.FragmentsTest do
     end
   end
 
+  # #3289: a release preview inlines a target as the release leaves it.
+  describe "an overlay" do
+    test "a target it names resolves to the overlay's record, not the published row" do
+      shared = page(%{blocks: [%{"_type" => "heading", "text" => "Published now"}]})
+      release_version = %{shared | blocks: [%{"_type" => "heading", "text" => "Release copy"}]}
+
+      assert labels(
+               expand([fragment_block(shared)],
+                 overlay: %{{"page", shared.id} => release_version}
+               )
+             ) ==
+               ["Release copy"]
+
+      # Anything the overlay does not name reads as usual.
+      assert labels(expand([fragment_block(shared)], overlay: %{})) == ["Published now"]
+    end
+
+    test "a draft target the overlay publishes is inlined" do
+      draft = page(%{state: :draft, blocks: [%{"_type" => "heading", "text" => "First time"}]})
+
+      assert expand([fragment_block(draft)]) == []
+
+      assert labels(expand([fragment_block(draft)], overlay: %{{"page", draft.id} => draft})) ==
+               ["First time"]
+    end
+
+    test "a target the overlay takes down expands to nothing" do
+      shared = page(%{blocks: [%{"_type" => "heading", "text" => "Going away"}]})
+
+      assert expand([fragment_block(shared)], overlay: %{{"page", shared.id} => nil}) == []
+    end
+
+    test "an overlay record still meets the audience and passphrase rules" do
+      gated =
+        page(%{
+          state: :draft,
+          audience: :member,
+          blocks: [%{"_type" => "heading", "text" => "Members"}]
+        })
+
+      overlay = %{{"page", gated.id} => gated}
+
+      assert expand([fragment_block(gated)], overlay: overlay) == []
+
+      assert labels(expand([fragment_block(gated)], overlay: overlay, audiences: [:member])) ==
+               ["Members"]
+
+      locked = %{gated | audience: :public, access_password_hash: "hash"}
+      assert expand([fragment_block(locked)], overlay: %{{"page", locked.id} => locked}) == []
+    end
+  end
+
   describe "cycles and depth" do
     # A cycle needs two documents pointing at each other, and either write is
     # individually fine — so it can only be caught here.

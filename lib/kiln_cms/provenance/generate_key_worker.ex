@@ -26,7 +26,9 @@ defmodule KilnCMS.Provenance.GenerateKeyWorker do
   @impl Oban.Worker
   def perform(%Oban.Job{}) do
     # `:missing` only: a revoked key (`{:revoked, _}`) is replaced by mounting a
-    # new one, and generating beside it would not make anything sign.
+    # new one, and generating beside it would not make anything sign; an
+    # `:undecryptable` stored key (#3699) holds the singleton row, so the insert
+    # could only be refused.
     if Provenance.enabled?() and Provenance.key_status() == :missing do
       # authorize?: false — `:generate` is platform-admin only and a job has
       # no actor. Safe: it takes no input, writes only the instance's own key,

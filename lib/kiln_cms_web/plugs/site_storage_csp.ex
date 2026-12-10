@@ -8,7 +8,9 @@ defmodule KilnCMSWeb.Plugs.SiteStorageCsp do
   browser, in the console's media library and on the public site alike. This
   adds the origins of the site's storage profiles
   (`KilnCMS.Storage.SiteProfiles.csp_origins/1`) to the `img-src` and
-  `media-src` the `:browser` pipeline's `put_browser_csp` already set.
+  `media-src` that `put_browser_csp` already set, in the `:browser` pipeline
+  and in `:public_form`, whose form answers and newsletter pages render the
+  site's public chrome too (#3266).
 
   Only those two directives, and only for this site's own pages: an image
   origin cannot run anything, and a site admin could already widen its public

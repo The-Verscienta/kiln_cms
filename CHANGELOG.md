@@ -57,6 +57,17 @@ else.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Multi-site installs: run `mix kiln.org_domains` once after upgrading, and `--fix` if it lists any site, so a custom domain saved with capital letters starts resolving.**
+  New saves are stored in lower case; rows saved before are only reported (Kiln also warns at boot). No migration; rolling back is safe.
+  ([#3741](https://github.com/The-Verscienta/kiln_cms/pull/3741) · [long form](docs/changelog/unreleased.md#custom-domain-lowercase-upgrade))
+
+### Known issues
+
+- **A document published, unpublished and published again doesn't reach its Mastodon followers.** Affects sites with federation on: Mastodon refuses a re-`Create` of a post it was told was deleted. Other servers now get it. Publish it under a new slug if it must reach Mastodon.
+  ([#3712](https://github.com/The-Verscienta/kiln_cms/issues/3712))
+
 ### Changed
 
 - **`mix kiln.changelog --condense` leaves every release that has a `vX.Y.Z` tag exactly as written, archive included, and condenses only Unreleased and the release being cut.** Run it with the tags fetched (#3653).
@@ -66,9 +77,51 @@ else.
 - **CI: a Markdown warning in `.github/SECURITY.md` now fails the security-page publisher, dry run included, naming the file, line and warning.**
   It used to print the warning and publish anyway, so a stray `]` or unclosed fence could garble the /security page. Advisory bodies, guides and release notes still only log warnings.
   ([#3714](https://github.com/The-Verscienta/kiln_cms/pull/3714) · [long form](docs/changelog/unreleased.md#security-md-warnings-fail))
+- **Core Oban workers whose `timeout/1` reads its job now declare a `max_timeout_ms/0` ceiling, and the test suite checks that ceiling, not an empty-job sample, against `Oban.Lifeline`'s rescue window.**
+  `KilnCMS.Newsletter.MailWorker` gains `max_timeout_ms/0`; no timeout changes. A worker whose timeout grows with its args can no longer pass the guard while able to outlast the window and be run twice.
+  ([#3732](https://github.com/The-Verscienta/kiln_cms/pull/3732))
 
 ### Fixed
 
+- **Move to trash, the severity question's Publish and the lost-update panel's Publish save unsaved related-record cards first.**
+  Like Save and the workflow buttons, they now save each card with edits before acting on the page and stop at the first card that fails, so a card's edits are no longer left behind.
+  ([#3256](https://github.com/The-Verscienta/kiln_cms/issues/3256))
+- **After a form entry is stored, a failed or slow read no longer shows the visitor an error page or a timeout.**
+  An embed's thank-you page whose framing policy can't be read is shown with framing closed to other sites, and the redirect check has a 2-second overall limit; either way the visitor sees the success message.
+  ([#3748](https://github.com/The-Verscienta/kiln_cms/pull/3748) · [long form](docs/changelog/unreleased.md#forms-after-save-reads))
+- **Restoring a version saved before a custom field was renamed keeps that field's value.**
+  A field definition now remembers its former names, and a version restore or release rollback moves a value stored under one to the field's current name instead of dropping it. v1.15.0 shipped this as a known issue.
+  ([#3371](https://github.com/The-Verscienta/kiln_cms/issues/3371) · [long form](docs/changelog/unreleased.md#restore-renamed-field))
+- **Importing a Kiln export copies its body images onto the new site instead of leaving them loading from the old one.**
+  Images the export's media list resolved were never downloaded, so they kept hotlinking the old site and media usage did not count them. v1.15.0 shipped this as a known issue; content imported before is not repaired, so import it again into a clean site.
+  ([#3749](https://github.com/The-Verscienta/kiln_cms/pull/3749))
+- **A site's custom domain saved with capital letters now resolves on that domain.**
+  It is stored in lower case on create and update; before, requests fell back to the default site, or were refused under strict host matching. v1.15.0 shipped this as a known issue.
+  ([#3741](https://github.com/The-Verscienta/kiln_cms/pull/3741) · [long form](docs/changelog/unreleased.md#custom-domain-lowercase))
+- **HTML import keeps the text beside an image inside a link.**
+  A paragraph whose one link held an image and words, or two images, was lifted into an image block and the rest dropped; it now stays prose, with each image inline as its alt text. v1.15.0 shipped this as a known issue.
+  ([#3742](https://github.com/The-Verscienta/kiln_cms/pull/3742) · [long form](docs/changelog/unreleased.md#html-import-linked-image-text))
+- **A generated provenance key that `SECRET_KEY_BASE` no longer opens is logged and shown on the console, not just left unsigned.**
+  Each node logs it once. The overview strip gives the recovery step instead of a Generate button that could only fail on the stored key's row. v1.15.0 shipped this as a known issue.
+  ([#3740](https://github.com/The-Verscienta/kiln_cms/pull/3740))
+- **On a slow hex.pm, plugin checks no longer leave the same plugins at the end of the list Unknown every time.**
+  Each check now asks first about the plugins that have gone longest without an answer, so every Hex plugin gets one within a few checks. v1.15.0 shipped this as a known issue.
+  ([#3747](https://github.com/The-Verscienta/kiln_cms/pull/3747))
+- **With semantic search on, a long document matched by some of the search terms is no longer dropped when its matching passage sits deep in the text.**
+  The relevance floor judged such a hit by its opening when the semantic leg also returned it, unless the block leg happened to keep its nearest passage; it now always reads the hit's nearest block or chunk.
+  ([#3646](https://github.com/The-Verscienta/kiln_cms/issues/3646) · [long form](docs/changelog/unreleased.md#search-floor-nearest-chunk))
+- **A collaborative-editing room closes when its document is trashed, deleted permanently or restored, so rich text typed after a trash no longer reaches the restored draft.**
+  The room drops its saved state and its editors' connections to it, and a room opened after the restore starts from the restored document. Only matters with the collaborative-editing prototype on.
+  ([#3736](https://github.com/The-Verscienta/kiln_cms/pull/3736) · [long form](docs/changelog/unreleased.md#collab-room-trash-restore))
+- **A comped membership's `activated_at` is now the time it was comped, in the console and in `membership.activated`.**
+  It was set only by a payment, so a member who was only ever comped sent `activated_at: null`. A comp over a member who was ever active or comped keeps the first date. No migration; existing comped rows stay null.
+  ([#3739](https://github.com/The-Verscienta/kiln_cms/pull/3739) · [long form](docs/changelog/unreleased.md#comp-stamps-activated-at))
+- **A release preview now inlines a fragment as the release leaves its target: the target's release version when the same release publishes it, nothing when it takes it down.**
+  It showed the target as published now, so a first publish previewed as nothing and a changed one as its old body; v1.15.0 shipped this as a known issue. Targets outside the release still resolve as published now.
+  ([#3289](https://github.com/The-Verscienta/kiln_cms/issues/3289) · [long form](docs/changelog/unreleased.md#release-preview-fragment-overlay))
+- **Backups: the Edit form of an S3 destination whose endpoint names a bucket says so and links to how to move it.**
+  The table of stores that address a bucket in front of their host now follows each provider's docs: R2's `us` jurisdiction is added, and AWS China forms AWS doesn't offer are dropped.
+  ([#3724](https://github.com/The-Verscienta/kiln_cms/pull/3724) · [long form](docs/changelog/unreleased.md#backup-s3-bucket-in-endpoint-hint))
 - **An uploaded animated GIF or WebP keeps its animation.**
   Stripping its metadata on upload wrote every frame as one tall still image. Frame count, frame delays and loop count now survive, and EXIF, XMP and IPTC are still removed. Files already uploaded stay as they are; upload them again to get the animation back.
   ([#3729](https://github.com/The-Verscienta/kiln_cms/pull/3729) · [long form](docs/changelog/unreleased.md#animated-upload-keeps-frames))
@@ -81,9 +134,33 @@ else.
 - **A target that changes again while a referrer's re-fire is running now re-fires that referrer once more. Before, the change was absorbed by the running re-fire, which had already read the old target, and the referrer kept the old expansion until the next change.**
   The queued re-fire waits for the running one, so two re-fires of one document never run side by side, and the wave stays bounded. v1.15.0 shipped this as a known issue. No migration, no API change.
   ([#3674](https://github.com/The-Verscienta/kiln_cms/issues/3674) · [#3675](https://github.com/The-Verscienta/kiln_cms/issues/3675) · [long form](docs/changelog/unreleased.md#refire-change-while-running))
+- **A page or post opened at its path alias now shows its reference byline and inherited (`:fallback`) fields, as it does at its slug.**
+  The alias route built its own page data and skipped both, so they rendered blank there. v1.15.0 shipped this as a known issue. No migration.
+  ([#3193](https://github.com/The-Verscienta/kiln_cms/issues/3193) · [long form](docs/changelog/unreleased.md#alias-page-bylines-fallback))
+- **Reference filters now also match a reference id stored in upper case, and GraphQL `ReferenceValue.ids`, the console's field columns, version diffs, bylines and the re-fire graph read a stored id in any case as the same record.**
+  A seed, raw SQL or a restored backup could store `ABC…` where a save stores `abc…`. v1.15.0 shipped this as a known issue. Stored values are not rewritten; no migration.
+  ([#3627](https://github.com/The-Verscienta/kiln_cms/issues/3627) · [long form](docs/changelog/unreleased.md#reference-id-any-case-remaining))
 - **On a multi-node deployment, a read that refills a document's compiled artifact while it is re-fired no longer caches the old body.**
   The read could store the body it read before the re-fire, on its own node, for up to an hour. Resolves the [#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433) known issue from 1.14.0 and 1.15.0. No migration.
   ([#3745](https://github.com/The-Verscienta/kiln_cms/pull/3745) · [long form](docs/changelog/unreleased.md#firing-cache-fill-guard))
+- **Presentation console: reopening a block with an unsaved edit shows that edit, so the next keystroke extends it.**
+  The region was drawn from the saved record, and the next keystroke wrote the saved text back over the edit; rich text is drawn from the pending Portable Text as HTML.
+  ([#3738](https://github.com/The-Verscienta/kiln_cms/pull/3738))
+- **The posture endpoint's `breached_passwords.facts.sign_in_check` is false under the Off policy.**
+  It read `true` whenever the sign-in box was ticked, but under Off nothing is looked up at sign-in; the fact now says what happens, as it already did with `BREACHED_PASSWORD_CHECK=false`.
+  ([#3737](https://github.com/The-Verscienta/kiln_cms/pull/3737) · [long form](docs/changelog/unreleased.md#posture-sign-in-check-off))
+- **A new site slug or custom domain re-fires the site's published documents, so their bylines link to the new host.**
+  Fired artifacts kept the old host until each document was published again; the org update now queues a background re-fire of the site, as `mix kiln.refire_all` does for every site. v1.15.0 shipped this as a known issue.
+  ([#3751](https://github.com/The-Verscienta/kiln_cms/pull/3751))
+- **Federation: a document published, unpublished and published again now goes out under new `Create` and `Delete` activity ids, so servers that deduplicate on the id no longer drop it.**
+  Both ids end with the publish's time; the object id is unchanged, so Mastodon still refuses the re-publish (#3712).
+  ([#3734](https://github.com/The-Verscienta/kiln_cms/pull/3734) · [long form](docs/changelog/unreleased.md#federation-republish-ids))
+- **The security-page publisher writes notices to a `security_notice` type that has no `affected` field, instead of stopping.**
+  The run logs a note to add the field; readers fall back to `affected_versions` meanwhile. A mistyped `affected` still fails the run.
+  ([#3733](https://github.com/The-Verscienta/kiln_cms/pull/3733))
+- **A site with its own object storage shows its logo and brand images on form answer pages and newsletter pages.**
+  A form's on-site thank-you, not-found and re-rendered pages and the `/newsletter` sign-up and unsubscribe pages left the site's bucket out of `img-src` and `media-src`, so the browser blocked images stored there.
+  ([#3735](https://github.com/The-Verscienta/kiln_cms/pull/3735) · [long form](docs/changelog/unreleased.md#public-form-site-storage-csp))
 
 ### Security
 
@@ -185,7 +262,7 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
   ([#3627](https://github.com/The-Verscienta/kiln_cms/issues/3627))
 
 - **Importing HTML drops the text beside an image when both sit inside the same link.** Affects WordPress, Ghost, envelope and portability imports; check imported pages with linked images and add the caption back.
-  ([#3644](https://github.com/The-Verscienta/kiln_cms/issues/3644))
+  Fixed in [Unreleased]. ([#3644](https://github.com/The-Verscienta/kiln_cms/issues/3644))
 
 - **With semantic search on, a long document matched by any search term can be dropped when its matching passage sits deep in the text.** Affects `KILN_ML=1` builds only; search with all the terms, or use keyword search.
   ([#3646](https://github.com/The-Verscienta/kiln_cms/issues/3646))

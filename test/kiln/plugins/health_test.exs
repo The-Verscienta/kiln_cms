@@ -671,6 +671,69 @@ defmodule Kiln.Plugins.HealthTest do
       assert Health.cached(installed: installed) != nil
     end
 
+    # #3165: a fixed order left the same tail unknown on every round.
+    test "when a round fits only k of n packages, every one is answered within ⌈n/k⌉ rounds" do
+      enable()
+      put_health(fetch_budget_ms: 300)
+
+      # hex.pm answers the first `k` packages a round asks about, and is too
+      # slow for the rest. k is the concurrency (four), and the first four
+      # hold until all four have arrived, so the four answered are exactly
+      # the four the round started first: no later package can overtake one.
+      k = 4
+      {:ok, slots} = Agent.start_link(fn -> 0 end)
+
+      stub(
+        hex: fn conn, _path ->
+          if Agent.get_and_update(slots, &{&1, &1 + 1}) < k do
+            eventually(fn -> Agent.get(slots, & &1) >= k end, timeout_ms: 250)
+          else
+            Process.sleep(3_000)
+          end
+
+          Plug.Conn.send_resp(conn, 404, "")
+        end
+      )
+
+      packages = Enum.map(?a..?j, &"tail_#{<<&1>>}")
+      installed = Enum.map(packages, &slow_plugin/1)
+      rounds = div(length(packages) + k - 1, k)
+
+      answered =
+        Enum.reduce(1..rounds, MapSet.new(), fn _round, answered ->
+          Agent.update(slots, fn _ -> 0 end)
+          # Lift the once-a-minute floor on forced rounds: each is a new round.
+          :persistent_term.erase({Health, :last_forced_at})
+          report = Health.check(installed: installed, force: true)
+
+          now_answered = for %{integrity: :not_found, name: name} <- report.plugins, do: name
+          assert length(now_answered) == k
+          MapSet.union(answered, MapSet.new(now_answered))
+        end)
+
+      assert MapSet.to_list(answered) |> Enum.sort() == packages
+    end
+
+    test "a package left unasked by one round is asked first by the next" do
+      enable()
+      put_health(fetch_budget_ms: 200)
+
+      stub(
+        hex: fn conn, _path ->
+          Process.sleep(3_000)
+          Plug.Conn.send_resp(conn, 404, "")
+        end
+      )
+
+      installed = Enum.map(~w(slow_a slow_b slow_c slow_d slow_e), &slow_plugin/1)
+      _report = Health.check(installed: installed)
+      refute Enum.any?(hex_requests(), fn {_host, path} -> path =~ "slow_e" end)
+
+      :persistent_term.erase({Health, :last_forced_at})
+      _report = Health.check(installed: installed, force: true)
+      assert Enum.any?(hex_requests(), fn {_host, path} -> path =~ "slow_e" end)
+    end
+
     test "a slow feed is cut off inside the limit, and its timeout is cached too" do
       enable()
       put_health(fetch_budget_ms: 1_000)

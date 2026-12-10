@@ -100,6 +100,14 @@ defmodule KilnCMS.Newsletter.MailWorker do
       else: Mail.attempt_timeout()
   end
 
+  @doc """
+  The most `timeout/1` gives any attempt, in milliseconds. `timeout/1` reads
+  the job, so the Lifeline guard in `KilnCMS.ObanLifelineTest` checks this
+  ceiling against the rescue window rather than a sample.
+  """
+  @spec max_timeout_ms() :: pos_integer()
+  def max_timeout_ms, do: max(Mail.attempt_timeout(), final_attempt_ms() + @settle_grace_ms)
+
   defp deliver_to(send, subscriber_id, tenant) do
     with {:ok, subscriber} <-
            fetch("subscriber", subscriber_id, &Newsletter.get_subscriber(&1, lookup_opts(tenant))) do

@@ -11,6 +11,7 @@ defmodule KilnCMSWeb.OverviewProvenanceWarningTest do
 
   alias KilnCMS.Accounts.User
   alias KilnCMS.Provenance
+  alias KilnCMS.Test.SecretKeyBaseRotation
 
   @password "password123456"
 
@@ -71,6 +72,39 @@ defmodule KilnCMSWeb.OverviewProvenanceWarningTest do
     assert html =~ "Signing key generated"
     refute has_element?(view, "#overview-provenance-warning")
     assert Provenance.key_available?()
+  end
+
+  # #3699: a generated key no SECRET_KEY_BASE opens. Generate would fail on
+  # the singleton row, so the strip gives the recovery step instead.
+  test "a stored key that can't be decrypted gets the recovery step, not Generate", %{conn: conn} do
+    platform_admin =
+      Ash.Seed.seed!(User, %{
+        email: "ov-prov-gen-#{System.unique_integer([:positive])}@example.com",
+        hashed_password: Bcrypt.hash_pwd_salt(@password),
+        confirmed_at: DateTime.utc_now(),
+        role: :admin
+      })
+
+    {:ok, :generated} = Provenance.ensure_key(platform_admin)
+    SecretKeyBaseRotation.rotate_to(SecretKeyBaseRotation.new_secret(), previous: [])
+    Provenance.forget_stored_key()
+
+    {:ok, view, html} = conn |> log_in(:admin) |> live(~p"/editor/overview")
+
+    assert html =~ "can&#39;t be decrypted"
+
+    assert has_element?(
+             view,
+             "#overview-provenance-undecryptable",
+             "KILN_PROVENANCE_RETIRED_KEY_FILES"
+           )
+
+    assert has_element?(view, "#overview-provenance-undecryptable", "PREVIOUS_SECRET_KEY_BASE")
+    refute has_element?(view, "#overview-provenance-generate")
+
+    # A page rendered before the key went bad still has the button.
+    html = render_click(view, "generate_provenance_key", %{})
+    assert html =~ "can&#39;t be decrypted, so a new one can&#39;t be generated"
   end
 
   test "an editor sees nothing: the key is not theirs to set", %{conn: conn} do

@@ -134,6 +134,13 @@ defmodule KilnCMS.CMS.Fragments do
 
   ## Options
 
+    * `:overlay` — a map of `{type, id}` to the record that target **will** be,
+      or `nil` for one that is coming down, consulted before any read. A target
+      it names resolves to that record (still subject to the audience and
+      passphrase rules) instead of to its published row; anything else reads as
+      usual. `KilnCMS.CMS.ReleasePreview.fragment_overlay/1` builds one, so a
+      release preview inlines the release's own version of a fragment target
+      (#3289).
     * `:as_of` — a `DateTime` making every target resolve to the body it
       carried at that instant, via `KilnCMS.Firing.PointInTime.snapshot_state/4`,
       instead of to its current published body (#917). Only point-in-time reads
@@ -375,10 +382,38 @@ defmodule KilnCMS.CMS.Fragments do
   end
 
   defp read_target(type, id, org_id, opts) do
-    case Keyword.get(opts, :as_of) do
-      %DateTime{} = as_of -> read_target_as_of(type, id, org_id, as_of, opts)
-      _live -> read_target_live(type, id, org_id, opts)
+    case {overlaid(opts, type, id), Keyword.get(opts, :as_of)} do
+      {{:ok, target}, _as_of} -> read_target_overlay(target, opts)
+      {:error, %DateTime{} = as_of} -> read_target_as_of(type, id, org_id, as_of, opts)
+      {:error, _live} -> read_target_live(type, id, org_id, opts)
     end
+  end
+
+  # A target the caller's `:overlay` names resolves to the overlay's version of
+  # it, never to the live row: a release preview asks what the page will show
+  # once the release is live, and the release replaces (or takes down) exactly
+  # the documents it holds (#3289).
+  defp overlaid(opts, type, id) do
+    case Keyword.get(opts, :overlay) do
+      %{} = overlay -> Map.fetch(overlay, {type, id})
+      _none -> :error
+    end
+  end
+
+  # `nil` is a target the overlay takes down (or one that no longer exists): it
+  # expands to nothing, as an unpublished target does live. Otherwise the same
+  # visibility rules the live read filters on — audience and passphrase lock —
+  # applied to the overlay's record, so a preview never inlines what the
+  # published page will not. Publish state needs no check: the overlay's
+  # version is the one that goes live.
+  defp read_target_overlay(nil, _opts), do: nil
+
+  defp read_target_overlay(%{} = record, opts) do
+    audience = Map.get(record, :audience) || :public
+
+    if audience in allowed_audiences(opts) and is_nil(Map.get(record, :access_password_hash)),
+      do: %{id: Map.get(record, :id), blocks: Map.get(record, :blocks) || []},
+      else: nil
   end
 
   # The historical path. It re-applies the SAME visibility rules the live path

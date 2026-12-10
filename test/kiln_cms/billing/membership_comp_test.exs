@@ -270,6 +270,69 @@ defmodule KilnCMS.Billing.MembershipCompTest do
     end
   end
 
+  describe "activated_at on a comp (#3704)" do
+    test "a fresh comp stamps the first activation" do
+      before = DateTime.utc_now()
+
+      assert {:ok, comped} = comp(user(), tier(), user(:admin))
+
+      assert %DateTime{} = comped.activated_at
+      assert DateTime.compare(reload(comped).activated_at, before) in [:gt, :eq]
+    end
+
+    test "a comp over a canceled row that never granted stamps it" do
+      member = user()
+      t = tier()
+      row = seed(member, t, :canceled)
+      before = DateTime.utc_now()
+
+      assert {:ok, _comped} = comp(member, t, user(:admin))
+
+      assert DateTime.compare(reload(row).activated_at, before) in [:gt, :eq]
+    end
+
+    test "a comp over a lapsed paying member keeps the first activation" do
+      member = user()
+      t = tier()
+      first = ~U[2026-01-02 03:04:05.000000Z]
+      row = seed(member, t, :canceled, %{activated_at: first})
+
+      assert {:ok, _comped} = comp(member, t, user(:admin))
+
+      assert reload(row).activated_at == first
+    end
+
+    test "a second comp keeps the first comp's date" do
+      member = user()
+      t = tier()
+      admin = user(:admin)
+
+      {:ok, comped} = comp(member, t, admin, "first")
+      first = reload(comped).activated_at
+      assert {:ok, _again} = comp(member, t, admin, "second")
+
+      assert reload(comped).activated_at == first
+    end
+
+    test "an uncomp and a later payment keep the comp's date" do
+      member = user()
+      t = tier()
+      admin = user(:admin)
+      {:ok, comped} = comp(member, t, admin)
+      first = reload(comped).activated_at
+
+      canceled = Billing.uncomp_membership!(comped, actor: admin, tenant: org_id())
+
+      active =
+        Billing.apply_provider_state!(canceled, %{status: :active},
+          authorize?: false,
+          tenant: org_id()
+        )
+
+      assert active.activated_at == first
+    end
+  end
+
   describe "uncomp and canceled_at (#3301)" do
     test "an uncomp from :comped stamps the cancellation" do
       member = user()

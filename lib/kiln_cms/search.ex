@@ -2111,9 +2111,20 @@ defmodule KilnCMS.Search do
   # Every distance a judged hit can be measured by. The semantic legs' own
   # (a `:keyword_any` + `:semantic` hit's record is the keyword leg's, which
   # carries no `semantic_distance`, so the semantic leg's reading is folded in
-  # by id), then — for a judged lexical hit no semantic leg returned, and only
-  # then — its document's distance and its nearest block's or chunk's, read
-  # for it here.
+  # by id), then, for every judged lexical hit, its nearest block's or
+  # chunk's distance read for it here, and its document's distance too when
+  # no semantic leg read that already.
+  #
+  # The sections are read for a lexical hit the semantic leg also returned
+  # (#3646): that leg measured its head, and the block leg kept only its
+  # nearest 50 documents' sections, so a long document whose matching
+  # passage sits past its window, with that many documents' sections nearer
+  # the query, would otherwise be judged by its head alone — #1936's blind
+  # spot, reached through the semantic leg. The lookup is one read per grain
+  # on the document-id index, filtered to the judged lexical hits' ids (at
+  # most the lexical legs' candidates), and is timed in the section's
+  # `:fuse` like the rest of the floor. With the default legs every judged
+  # hit is semantic-only and nothing here reads the database.
   #
   # Such a hit has no distance of its own when its record is not embedded yet,
   # or when the query could not be embedded at all (semantic search off, the
@@ -2130,21 +2141,19 @@ defmodule KilnCMS.Search do
 
     distances = Map.merge(floor.distances, semantic, fn _id, a, b -> min(a, b) end)
 
+    lexical = for {record, _score, _legs} = hit <- judged, lexical?(hit), do: record.id
+
     # No document reading yet — a tag distance alone is not one, so a
     # `:keyword_any` + `:tag` hit is measured too and judged by the nearer.
-    unmeasured =
-      for {record, _score, _legs} = hit <- judged,
-          lexical?(hit),
-          not Map.has_key?(semantic, record.id),
-          do: record.id
+    unmeasured = Enum.reject(lexical, &Map.has_key?(semantic, &1))
 
-    with [_ | _] <- unmeasured,
+    with [_ | _] <- lexical,
          {:ok, vector} <- leg_vector(nil, floor.opts) do
       nearer = fn _id, a, b -> min(a, b) end
 
       unmeasured
       |> document_distances(vector, floor)
-      |> Map.merge(hit_block_distances(unmeasured, vector, floor), nearer)
+      |> Map.merge(hit_block_distances(lexical, vector, floor), nearer)
       |> Map.merge(distances, nearer)
     else
       _ -> distances
@@ -2153,6 +2162,8 @@ defmodule KilnCMS.Search do
 
   # The documents' own distances, read through the caller's read options like
   # every leg — the rows are hits the caller could already read.
+  defp document_distances([], _vector, _floor), do: %{}
+
   defp document_distances(ids, vector, floor) do
     floor.resource
     |> Ash.Query.new()

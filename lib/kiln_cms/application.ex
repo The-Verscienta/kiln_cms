@@ -336,6 +336,7 @@ defmodule KilnCMS.Application do
       warn_if_chain_unsigned()
       warn_if_provenance_revocation()
       warn_if_org_slugs_unreachable()
+      warn_if_org_domains_unreachable()
       enqueue_occurrence_backfill()
       enqueue_legacy_audiences_migration()
       enqueue_sync_exposure_backfill()
@@ -899,6 +900,21 @@ defmodule KilnCMS.Application do
 
     if message = KilnCMS.Accounts.OrgSlugAudit.warning(report) do
       KilnCMS.Config.Report.warn("org_slugs", message)
+    end
+  end
+
+  # A custom domain stored before it was normalized on write (#3281) —
+  # `WWW.Acme.com`, when the lookup is downcased — never resolves, so that
+  # site is unreachable on its own domain, silently. As with slugs, boot only
+  # says so; `mix kiln.org_domains` lists and fixes the rows.
+  defp warn_if_org_domains_unreachable do
+    report =
+      KilnCMS.Config.Report.probe(%{fixable: [], manual: []}, fn ->
+        KilnCMS.Accounts.CustomDomainAudit.report()
+      end)
+
+    if message = KilnCMS.Accounts.CustomDomainAudit.warning(report) do
+      KilnCMS.Config.Report.warn("org_domains", message)
     end
   end
 

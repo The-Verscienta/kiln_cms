@@ -183,6 +183,14 @@ defmodule KilnCMS.Scripts.PublishSecurityTest do
 
       assert Enum.sort(written) == PublishSecurity.fields() |> Enum.map(& &1.name) |> Enum.sort()
     end
+
+    test "leaves out the fields the site's type does not define" do
+      {:ok, notice} = PublishSecurity.notice(@advisory)
+      fields = PublishSecurity.entry_attrs(notice, ["affected"])["custom_fields"]
+
+      refute Map.has_key?(fields, "affected")
+      assert fields["affected_versions"] == ">= 1.3.0, < 1.3.2; >= 1.2.0, < 1.2.4"
+    end
   end
 
   describe "the /security page" do
@@ -405,7 +413,7 @@ defmodule KilnCMS.Scripts.PublishSecurityTest do
 
     test "accepts a type with every field, and reports whether it has a feed" do
       assert PublishSecurity.check_type(type_body(@all_fields), "security_notice") ==
-               {:ok, %{id: "type-id", path_segment: "security-notices", feed?: true}}
+               {:ok, %{id: "type-id", path_segment: "security-notices", feed?: true, missing: []}}
 
       assert {:ok, %{feed?: false}} =
                PublishSecurity.check_type(type_body(@all_fields, false), "security_notice")
@@ -422,15 +430,27 @@ defmodule KilnCMS.Scripts.PublishSecurityTest do
       refute message =~ "`package`"
     end
 
-    test "the structured affected field is required, as json" do
-      assert {:error, message} =
+    # #3613: kilncms.dev's type predates `affected`, and refusing it stopped
+    # every notice and the /security page from publishing. Readers fall back
+    # to the joined `affected_versions`, so the run goes on without it.
+    test "the structured affected field may be missing, and is then reported" do
+      assert {:ok, %{missing: ["affected"]}} =
                PublishSecurity.check_type(
                  type_body(Keyword.drop(@all_fields, [:affected])),
                  "security_notice"
                )
 
-      assert message =~ "`affected` is missing"
+      assert {:error, message} =
+               PublishSecurity.check_type(
+                 type_body(Keyword.drop(@all_fields, [:affected, :package])),
+                 "security_notice"
+               )
 
+      assert message =~ "`package` is missing"
+      refute message =~ "`affected`"
+    end
+
+    test "the structured affected field, when present, must be json" do
       wrong = type_body(Keyword.put(@all_fields, :affected, "string"))
       assert {:error, message} = PublishSecurity.check_type(wrong, "security_notice")
       assert message =~ "`affected` is a string field; make it json"

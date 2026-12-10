@@ -2588,7 +2588,10 @@ What to know before relying on it:
   with unsaved edits first**, one at a time, each as its own write; the first
   one that fails stops the run and the parent is not saved (it keeps what you
   typed, and the cards already saved stay saved). Fix the card, then save
-  again. A card's own Save never saves the parent.
+  again. Everything else that acts on the parent does the same first: the
+  workflow buttons (**Publish**, **Publish changes**, …), the change-severity
+  question's **Publish**, the lost-update panel's **Publish**, and **Move to
+  trash**. A card's own Save never saves the parent.
 - **Unsaved card edits are guarded like the parent's own.** A card with
   unsaved changes turns on the editor's leave-page warning (closing the tab,
   reloading, following a link), and it stays on until every such card is saved
@@ -3270,8 +3273,9 @@ delivered `custom_fields` all compare ids through
 around it such as a trailing newline, is no reference: it makes no edge and
 is masked on delivery. Stored values are not rewritten, and each is served
 as stored. A `custom_filter` with `eq`, `not_eq` or `in` on a reference field
-takes the id in any case, but does not yet match a row whose stored id is
-itself in upper case
+takes the id in any case and matches a stored id in lower or upper case;
+it stays on the GIN index by probing both forms, so a stored id in mixed
+case is not matched
 ([#3627](https://github.com/The-Verscienta/kiln_cms/issues/3627)). Compare
 stored ids in your own code through that function too, never with `==`.
 
@@ -4078,9 +4082,10 @@ page won't have. A guest holding a preview link to a `:member` page sees its
 yet saved does not count until it is saved. Live delivery passes the
 **reader's** audiences instead (`audiences:`), as it did before.
 
-A release preview resolves each fragment as its target is published now, not
-as the release will leave it, so a target the same release changes or first
-publishes previews with its current body, or none (#3289).
+A release preview resolves a fragment whose target is in the same release as
+the release will leave it — the release's version of the target, or nothing
+when the release takes it down — through `Fragments.expand/3`'s `:overlay`
+option; any other target resolves as published now (#3289).
 
 Because an HTML payload can now embed another document's body, the re-fire wave
 also busts each referrer's **delivery** cache, not just its artifact — that

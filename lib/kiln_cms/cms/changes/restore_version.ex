@@ -95,9 +95,11 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
   require Ash.Query
 
   alias KilnCMS.CMS.Changes.ApplyCustomFields
+  alias KilnCMS.CMS.FormerNames
   alias KilnCMS.CMS.Validations
   alias KilnCMS.CMS.VersionFields
   alias KilnCMS.CMS.VersionSnapshot
+  alias KilnCMS.CMS.WorkingCopy
 
   # Guard stored values, so a fold can violate them; re-run after the restore.
   # `ScheduleOrder` is deliberately absent — the schedule isn't restorable.
@@ -202,6 +204,7 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
          {:ok, state} <- VersionSnapshot.at(version_module, source_id, target, read_opts) do
       changeset
       |> restore_fields(state, restorable)
+      |> translate_former_names(restorable)
       |> apply_custom_field_registry(restorable, context)
       |> revalidate(context)
       |> revalidate_alt_text(context)
@@ -227,6 +230,65 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
       {:ok, %{} = version} -> {:ok, version}
       {:ok, nil} -> :error
       {:error, error} -> {:error, error}
+    end
+  end
+
+  # A version keeps the key each custom field had when it was saved, and
+  # versions are never rewritten (#671): a value saved before a rename sits
+  # under the old name, which the registry pass below would drop as
+  # undeclared (#3371). Move it to the field's current name first, in the
+  # restored map and in a published record's held copy, by the definitions'
+  # rename ledger (`KilnCMS.CMS.FormerNames`).
+  defp translate_former_names(changeset, restorable) do
+    if :custom_fields in restorable do
+      defs =
+        ApplyCustomFields.definitions(
+          changeset.resource,
+          Ash.Changeset.get_attribute(changeset, :type_definition_id),
+          changeset.to_tenant
+        )
+
+      live_before = Ash.Changeset.get_attribute(changeset, :custom_fields) || %{}
+      live_after = FormerNames.translate(live_before, defs)
+
+      changeset
+      |> Ash.Changeset.force_change_attribute(:custom_fields, live_after)
+      |> translate_held(defs, restorable, {live_before, live_after})
+    else
+      changeset
+    end
+  end
+
+  # The held copy (`working_fields`) restores raw too, and publishing it
+  # replaces the live map, so its keys move the same way. Its lost-update base
+  # moves with them (`WorkingCopy.rebase/5`), as for a rename's own rewrite
+  # (`Changes.SyncFieldValues`): the move is never what makes a later publish
+  # report a conflict.
+  defp translate_held(changeset, defs, restorable, {live_before, live_after}) do
+    fields =
+      :working_fields in restorable && Ash.Changeset.get_attribute(changeset, :working_fields)
+
+    with %{"custom_fields" => %{} = held_before} <- fields,
+         held_after when held_after != held_before <- FormerNames.translate(held_before, defs) do
+      base = Ash.Changeset.get_attribute(changeset, :working_base) || %{}
+
+      rebased =
+        WorkingCopy.rebase(
+          changeset.resource,
+          base,
+          "custom_fields",
+          {live_before, held_before},
+          {live_after, held_after}
+        )
+
+      changeset
+      |> Ash.Changeset.force_change_attribute(
+        :working_fields,
+        Map.put(fields, "custom_fields", held_after)
+      )
+      |> Ash.Changeset.force_change_attribute(:working_base, rebased)
+    else
+      _unchanged -> changeset
     end
   end
 

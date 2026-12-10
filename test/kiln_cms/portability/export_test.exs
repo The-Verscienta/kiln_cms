@@ -288,6 +288,55 @@ defmodule KilnCMS.Portability.ExportTest do
       refute image["media_id"] == item.id
       assert image["url"] == "https://cdn.example.com/pic.jpg"
     end
+
+    # #3326: the remap deleted the `media_id` that marked a block as an image
+    # before its url was harvested, so a manifest-resolved body image was never
+    # fetched. It kept the source site's url and no `media_id`: hotlinking the
+    # old site, and invisible to media-usage tracking and the delete guard.
+    test "a body image moves to another site with its media, not as a hotlink", %{
+      actor: actor,
+      item: item
+    } do
+      test = self()
+
+      Req.Test.stub(KilnCMS.Media.Ingest, fn conn ->
+        send(test, {:fetched, conn.host, conn.request_path})
+
+        conn
+        |> Plug.Conn.put_resp_content_type("image/png")
+        |> Plug.Conn.send_resp(200, png())
+      end)
+
+      {:ok, envelope} = Export.run(:all, actor: actor)
+      target = KilnCMS.OrgFixtures.org("sideload-body-image")
+      scope = [actor: actor, tenant: target.id]
+
+      {:ok, report} = Import.run_envelope(envelope, scope)
+
+      assert report.failed == []
+      assert report.media.failed == []
+      # The body image and the featured image are the same asset: one fetch.
+      assert report.media.imported == 1
+      assert_received {:fetched, "cdn.example.com", "/pic.jpg"}
+      refute_received {:fetched, _host, _path}
+
+      assert [new_item] = CMS.list_media_items!(scope)
+      refute new_item.id == item.id
+      refute new_item.url == item.url
+
+      post = CMS.list_posts!(scope) |> Enum.find(&(&1.slug == "with-media"))
+      assert [image] = Enum.filter(post.blocks, &(&1.type == :image))
+      assert image.value.media_id == new_item.id
+      assert image.value.url == new_item.url
+      assert post.featured_image_id == new_item.id
+    end
+  end
+
+  # 1x1 PNG — the same bytes `KilnCMS.Portability.ImportTest` uses.
+  defp png do
+    Base.decode64!(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+    )
   end
 
   describe "every workflow state (#487)" do

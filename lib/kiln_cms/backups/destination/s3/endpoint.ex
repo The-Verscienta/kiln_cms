@@ -267,13 +267,21 @@ defmodule KilnCMS.Backups.Destination.S3.Endpoint do
   # front of them (virtual-hosted style), each matched as a whole host. A
   # host in front of none of them names no bucket that can be told: a MinIO
   # or a NAS may be called anything, `s3` label or not.
+  #
+  # Each entry was checked against the provider's own documentation of its
+  # virtual-hosted (`<bucket>.<service host>`) form (#3619); none was run
+  # against a live store.
   @service_hosts [
     # AWS: s3, s3.<region>, s3.dualstack.<region>, s3-fips.<region>,
     # s3-fips.dualstack.<region>, the legacy s3-<region> and s3-external-1,
-    # and s3-accelerate (dualstack or not), in China under amazonaws.com.cn.
-    ~r/\As3(?:-fips)?(?:\.dualstack)?\.#{@aws_region}\.amazonaws\.com(?:\.cn)?\z/,
-    ~r/\As3-(?:#{@aws_region}|external-1)\.amazonaws\.com(?:\.cn)?\z/,
-    ~r/\As3(?:-accelerate(?:\.dualstack)?)?\.amazonaws\.com(?:\.cn)?\z/,
+    # and Transfer Acceleration's s3-accelerate (dualstack or not).
+    ~r/\As3(?:-fips)?(?:\.dualstack)?\.#{@aws_region}\.amazonaws\.com\z/,
+    ~r/\As3-(?:#{@aws_region}|external-1)\.amazonaws\.com\z/,
+    ~r/\As3(?:-accelerate(?:\.dualstack)?)?\.amazonaws\.com\z/,
+    # AWS in China (Beijing, Ningxia): s3.<region> and s3.dualstack.<region>
+    # under amazonaws.com.cn. No global host, FIPS or Transfer Acceleration
+    # there.
+    ~r/\As3(?:\.dualstack)?\.cn-[a-z]+-[0-9]+\.amazonaws\.com\.cn\z/,
     # Backblaze B2: s3.<region>.backblazeb2.com.
     ~r/\As3\.[a-z0-9-]+\.backblazeb2\.com\z/,
     # Wasabi: s3.wasabisys.com and s3.<region>.wasabisys.com.
@@ -290,8 +298,8 @@ defmodule KilnCMS.Backups.Destination.S3.Endpoint do
     # Google Cloud Storage's XML API.
     ~r/\Astorage\.googleapis\.com\z/,
     # Cloudflare R2: <account id>.r2.cloudflarestorage.com, and in front of
-    # a jurisdiction (eu, fedramp) under it.
-    ~r/\A[0-9a-f]{32}(?:\.(?:eu|fedramp))?\.r2\.cloudflarestorage\.com\z/
+    # a jurisdiction (eu, fedramp, us) under it.
+    ~r/\A[0-9a-f]{32}(?:\.(?:eu|fedramp|us))?\.r2\.cloudflarestorage\.com\z/
   ]
 
   @doc """

@@ -96,6 +96,23 @@ defmodule KilnCMS.CMS.ReleasePreview do
     |> Enum.map(&resolve(&1, opts))
   end
 
+  @doc """
+  The overlay a fragment expansion takes (`KilnCMS.CMS.Fragments.expand/3`'s
+  `:overlay`) so a document in the release inlines a fragment target as the
+  release leaves it, not as it is published now (#3289).
+
+  Keyed by `{content_type, content_id}`, the same pair a fragment reference
+  names. A `:publish` item maps to the record it ships; an `:unpublish` item,
+  or one whose record is gone, maps to `nil`, which expands to nothing — after
+  go-live the target is not published.
+  """
+  @spec fragment_overlay([entry()]) :: %{{String.t(), String.t()} => struct() | nil}
+  def fragment_overlay(entries) do
+    Map.new(entries, fn %{item: item, record: record} ->
+      {{item.content_type, item.content_id}, if(item.action == :publish, do: record)}
+    end)
+  end
+
   defp resolve(item, opts) do
     {record, label} = fetch(item, opts)
     # A live record's pending working copy is what a `:publish` item ships

@@ -820,8 +820,8 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
   # Postgrex would encode the JSON string as a JSON string.
   defp condition(%{field_type: type, multiple: true, name: name}, op, raw)
        when type in [:media, :reference] do
-    probe = fn id -> Jason.encode!([%{"id" => probe_id(type, id)}]) end
-    contains = fn id -> list_contains(name, probe.(id)) end
+    probe = fn id -> Jason.encode!([%{"id" => id}]) end
+    contains = fn id -> any_probe(type, id, &list_contains(name, probe.(&1))) end
 
     case op do
       "eq" ->
@@ -829,7 +829,7 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
 
       "not_eq" ->
         with {:ok, id} <- cast_value(raw, nil, name),
-             do: {:ok, expr(not (^absent_safe_contains(name, probe.(id))))}
+             do: {:ok, expr(not (^any_probe(type, id, &absent_safe_contains(name, probe.(&1)))))}
 
       "in" ->
         cast_list(raw, nil, name, fn
@@ -846,15 +846,22 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
   # media/reference snapshots: match on the stable id inside the map.
   defp condition(%{field_type: type, name: name}, op, raw) when type in [:media, :reference] do
     field = expr(get_path(custom_fields, [^name, "id"]))
-    snapshot = &snapshot_id(name, probe_id(type, &1))
+    snapshot = &any_probe(type, &1, fn probe -> snapshot_id(name, probe) end)
 
     case op do
       "eq" ->
         with {:ok, id} <- cast_value(raw, nil, name), do: {:ok, snapshot.(id)}
 
+      # Not on the index either way, and an absent field is `NULL` here and
+      # drops out, as before: every stored form the probes match is unequal.
       "not_eq" ->
         with {:ok, id} <- cast_value(raw, nil, name),
-             do: {:ok, expr(^field != ^probe_id(type, id))}
+             do:
+               {:ok,
+                type
+                |> probe_ids(id)
+                |> Enum.map(&expr(^field != ^&1))
+                |> Enum.reduce(&expr(^&2 and ^&1))}
 
       "in" ->
         cast_list(raw, nil, name, fn
@@ -1141,15 +1148,29 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
     expr(fragment("(? -> ?::text) @> ?::text::jsonb", ^ref(:custom_fields), ^name, ^probe))
   end
 
-  # The id a reference probe looks for: in the lower case the write path
-  # stores (`ReferenceSnapshots.canonical_id/1`), so `ABC…` in a query finds a
-  # row written normally. A row stored in upper case around the write path
-  # (raw SQL, a restored backup) is still not matched: these probes compare
-  # the jsonb text as stored, to stay on the GIN index (#3627). A value that
-  # is no id is probed as given, and matches nothing as before. Media ids are
-  # left as given.
-  defp probe_id(:reference, id), do: ReferenceSnapshots.canonical_id(id) || id
-  defp probe_id(_type, id), do: id
+  # The stored ids a reference probe looks for. These probes compare the jsonb
+  # text as stored, to stay on the GIN index, so a case-insensitive compare
+  # (`lower(...)`) is out; instead a uuid (`ReferenceSnapshots.canonical_id/1`)
+  # is probed in both forms a stored id takes in practice: the lower case the
+  # write path stores, and the upper case of a seed, raw SQL or a restored
+  # backup that wrote around it (#3627). Each is its own index probe. An id
+  # stored in *mixed* case is not matched; it only arises from a hand-edited
+  # value, and normalizing every stored value is a rewrite of content rows
+  # this filter does not do. A value that is no id is probed as given, and
+  # matches nothing as before. Media ids are left as given.
+  defp probe_ids(:reference, id) do
+    case ReferenceSnapshots.canonical_id(id) do
+      nil -> [id]
+      lower -> Enum.uniq([lower, String.upcase(lower)])
+    end
+  end
+
+  defp probe_ids(_type, id), do: [id]
+
+  # `condition_for` over every stored form of `id`, OR-ed.
+  defp any_probe(type, id, condition_for) do
+    type |> probe_ids(id) |> Enum.map(condition_for) |> Enum.reduce(&expr(^&2 or ^&1))
+  end
 
   # A single media/reference field matched by its snapshot's stable id (text).
   defp snapshot_id(name, id) do

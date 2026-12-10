@@ -43,6 +43,7 @@ defmodule KilnCMS.Config.ReportUsageTest do
       warn_if_chain_unsigned
       warn_if_provenance_revocation
       warn_if_org_slugs_unreachable
+      warn_if_org_domains_unreachable
       warn_if_seo_drafting_egresses
       warn_if_assist_egresses
       warn_if_ask_egresses

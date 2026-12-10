@@ -623,13 +623,14 @@ withdraw a withdrawn advisory's notice in the editor too.
 
 The script writes a structured `affected` field — a per-package range list, so
 a notice naming several packages keeps each package paired with its own range
-— alongside the joined `package`/`affected_versions` strings. Its `check_type`
-guard refuses to run until the `security_notice` type has every field it
-writes, so **the type on kilncms.dev needs a custom field named `affected` of
-type JSON** (label "Affected packages") before the next run. Without it the
-script prints the full expected field list and `System.halt(1)`s before writing
-the policy page or any notice — the whole run fails, not just the one field.
-Add it in `/editor/types` on the type named `security_notice` (or whatever
+— alongside the joined `package`/`affected_versions` strings. **The type on
+kilncms.dev needs a custom field named `affected` of type JSON** (label
+"Affected packages"). `affected` is the one optional field: without it the
+script writes every notice and the policy page without that field and logs a
+`note` saying to add it (#3613). Every other field is required: the
+`check_type` guard prints the full expected field list and `System.halt(1)`s
+before writing anything if one is missing or has the wrong type, and so does an
+`affected` field of the wrong type. Add it in `/editor/types` on the type named `security_notice` (or whatever
 `KILN_SECURITY_TYPE` is set to); the field is nullable and additive, so it
 changes nothing for notices already published. Plugin health reads it to
 match each plugin against its own range

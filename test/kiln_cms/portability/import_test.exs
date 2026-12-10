@@ -583,6 +583,85 @@ defmodule KilnCMS.Portability.ImportTest do
       assert CMS.list_tags!(actor: actor) |> Enum.map(& &1.slug) == ["migrated"]
     end
 
+    # #3326. A manifest entry is what a real export carries for every image, and
+    # the remap used to delete the `media_id` that marked the block before its
+    # url was collected, so none of them was fetched. Nested on purpose: a
+    # gallery's item is as much an image as a top-level block. The video's
+    # `poster_media_id` does not make its own url an image.
+    test "manifest-resolved images are sideloaded and repointed; a video is not fetched", %{
+      actor: actor
+    } do
+      test = self()
+
+      Req.Test.stub(KilnCMS.Media.Ingest, fn conn ->
+        send(test, {:fetched, conn.request_path})
+
+        conn
+        |> Plug.Conn.put_resp_content_type("image/png")
+        |> Plug.Conn.send_resp(200, png())
+      end)
+
+      cover = Ecto.UUID.generate()
+      shot = Ecto.UUID.generate()
+      poster = Ecto.UUID.generate()
+
+      envelope = %{
+        "records" => [
+          %{
+            "type" => "post",
+            "title" => "Moved images",
+            "slug" => "moved-images",
+            "state" => "draft",
+            "blocks" => [
+              %{
+                "type" => "image",
+                "value" => %{"media_id" => cover, "url" => "https://stale.example.com/c.png"}
+              },
+              %{
+                "type" => "gallery",
+                "value" => %{"images" => [%{"media_id" => shot, "url" => "https://stale/s.png"}]}
+              },
+              %{
+                "type" => "video",
+                "value" => %{
+                  "url" => "https://old.example.com/clip.mp4",
+                  "poster_media_id" => poster
+                }
+              }
+            ]
+          }
+        ],
+        "media" => [
+          %{"id" => cover, "url" => "https://old.example.com/cover.png", "filename" => "c.png"},
+          %{"id" => shot, "url" => "https://old.example.com/shot.png", "filename" => "s.png"},
+          %{"id" => poster, "url" => "https://old.example.com/poster.png", "filename" => "p.png"}
+        ]
+      }
+
+      {:ok, report} = Import.run_envelope(envelope, actor: actor)
+
+      assert report.failed == []
+      assert report.media.failed == []
+      assert report.media.imported == 2
+      assert_received {:fetched, "/cover.png"}
+      assert_received {:fetched, "/shot.png"}
+      refute_received {:fetched, _path}
+
+      items = CMS.list_media_items!(actor: actor) |> Map.new(&{&1.id, &1})
+      post = posts(actor) |> find("moved-images")
+
+      image = Enum.find(post.blocks, &(&1.type == :image))
+      assert %{url: url} = Map.fetch!(items, image.value.media_id)
+      assert image.value.url == url
+
+      gallery = Enum.find(post.blocks, &(&1.type == :gallery))
+      assert [shot_item] = gallery.value.images
+      assert %{url: url} = Map.fetch!(items, shot_item["media_id"])
+      assert shot_item["url"] == url
+
+      for {_id, item} <- items, do: refute(item.url =~ "old.example.com")
+    end
+
     test "a file that is not an envelope is refused", %{actor: actor} do
       assert {:error, :not_an_export_envelope} = Import.run_envelope(%{"nope" => 1}, actor: actor)
     end
@@ -810,11 +889,9 @@ defmodule KilnCMS.Portability.ImportTest do
     # One post with an image block per path, all on one host, so every asset
     # lands in the same host group and is fetched one after another.
     #
-    # `"media_id" => nil` keeps each block media-bearing (so its url is
-    # collected for sideloading) without naming a manifest entry. A block that
-    # names one has its `media_id` removed by `remap_one/3` before the url is
-    # collected, so a manifest-resolved image is never sideloaded at all; that
-    # is a separate, filed bug, and this fixture steers around it.
+    # `"media_id" => nil` marks each block as an image (so its url is collected
+    # for sideloading) without naming a manifest entry, which keeps the fixture
+    # to one list of paths.
     defp sideload_envelope(paths) do
       %{
         "records" => [

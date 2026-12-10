@@ -412,6 +412,38 @@ defmodule KilnCMS.Forms.RedirectResultTest do
       end
     end
 
+    # One limit for the whole check, not one for each read (#3550).
+    test "when it takes longer than its limit, at the limit", %{org: org} do
+      KilnCMS.Test.RedirectConfig.put_check_timeout(100)
+
+      allow(org, ["https://a.example"])
+      form = form(org, "https://a.example/x")
+
+      slow = fn fun ->
+        around_reads(:site_form_redirects, fn -> Process.sleep(5_000) end, fn -> :ok end, fun)
+      end
+
+      log =
+        capture_log(fn ->
+          {micros, result} = :timer.tc(fn -> slow.(fn -> after_submission(form, org) end) end)
+          assert result == :none
+          assert micros < 4_000_000
+        end)
+
+      assert log =~ form.id
+      assert log =~ ":timeout"
+      refute log =~ "a.example"
+
+      # The check runs in a task, and still reads as the actor of the process
+      # that asked.
+      Forms.with_actor(nil, fn -> assert :none == after_submission(form, org) end)
+      assert {:ok, _result} = after_submission(form, org)
+    end
+
+    test "has a default limit far above a normal answer" do
+      assert Redirect.check_timeout() == 2_000
+    end
+
     test "when the database fails while it is read", %{org: org} do
       allow(org, ["https://a.example"])
       form = form(org, "https://a.example/x")

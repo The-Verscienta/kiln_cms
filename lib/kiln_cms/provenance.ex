@@ -40,6 +40,11 @@ defmodule KilnCMS.Provenance do
   The PEM of the key `/setup` generated, decrypted, or `{:error,
   :no_key_generated}`. Read as the system: signing has no actor of its own.
 
+  `{:error, :decrypt_failed}` when the row exists but none of the configured
+  `SECRET_KEY_BASE`s opens it (#3699): the secret was rotated without
+  `mix kiln.vault.reencrypt` and the old value is gone. That is logged once
+  per node, not once per fire, with the recovery step.
+
   Cached once found. The row has no update action, so the key it holds never
   changes; a miss is not cached, so a key generated later is picked up on the
   next fire.
@@ -62,19 +67,54 @@ defmodule KilnCMS.Provenance do
       :persistent_term.put({__MODULE__, :stored_key}, pem)
       {:ok, pem}
     else
-      {:error, :decrypt_failed} = error -> error
-      _none -> {:error, :no_key_generated}
+      {:error, :decrypt_failed} = error ->
+        warn_undecryptable_once()
+        error
+
+      _none ->
+        {:error, :no_key_generated}
     end
   rescue
     # No table yet (a release whose migration has not run): no key.
     _error in [Postgrex.Error, DBConnection.ConnectionError] -> {:error, :no_key_generated}
   end
 
+  # Every fire with no mounted key reads the row again (a miss is not cached),
+  # so without the flag an undecryptable key would log once per fire.
+  defp warn_undecryptable_once do
+    unless :persistent_term.get({__MODULE__, :undecryptable_logged}, false) do
+      :persistent_term.put({__MODULE__, :undecryptable_logged}, true)
+
+      require Logger
+
+      Logger.warning(
+        "Provenance: the generated signing key cannot be decrypted with SECRET_KEY_BASE " <>
+          "(was it rotated without mix kiln.vault.reencrypt?). Unless a key is mounted, " <>
+          "new fires are served unsigned. " <> undecryptable_recovery()
+      )
+    end
+
+    :ok
+  end
+
+  # The console strip (`KilnCMSWeb.OverviewLive`) says the same, translated.
+  defp undecryptable_recovery do
+    "Set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt, " <>
+      "or, if it is lost, mount a new key with KILN_PROVENANCE_KEY_FILE and register the " <>
+      "stored key's public half (SELECT public_key_pem FROM provenance_settings) in " <>
+      "KILN_PROVENANCE_RETIRED_KEY_FILES so what it signed still verifies."
+  end
+
   @doc false
   # Tests that generate and drop keys; the staging scrub, which removes the key
   # on a clone (`KilnCMS.Staging.Scrub`, #2974); and the worker that generates
   # staging's own. Node-local: other nodes keep their cache until restarted.
-  def forget_stored_key, do: :persistent_term.erase({__MODULE__, :stored_key})
+  # Also re-arms the undecryptable-key warning, so a key that goes bad again
+  # after this is reported again.
+  def forget_stored_key do
+    :persistent_term.erase({__MODULE__, :undecryptable_logged})
+    :persistent_term.erase({__MODULE__, :stored_key})
+  end
 
   @doc """
   Whether a signing key resolves right now: a mounted one, or the generated one.
@@ -85,15 +125,23 @@ defmodule KilnCMS.Provenance do
   @doc """
   The signing key's state: `:available`; `{:revoked, key_id}` when the key
   that would sign is revoked (`KilnCMS.Provenance.KeyRegistry.revoked/0`), so
-  nothing signs until a new key is mounted; or `:missing` when no key
-  resolves. Generating a key only helps when it is `:missing`.
+  nothing signs until a new key is mounted; `:undecryptable` when nothing is
+  mounted and the generated key is stored but no configured
+  `SECRET_KEY_BASE` opens it (#3699); or `:missing` when no key resolves.
+  Generating a key only helps when it is `:missing`: the generated key's row
+  is a singleton and is never replaced.
   """
-  @spec key_status() :: :available | {:revoked, String.t()} | :missing
+  @spec key_status() :: :available | {:revoked, String.t()} | :undecryptable | :missing
   def key_status do
     case KilnCMS.Provenance.KeyRegistry.current() do
-      {:ok, _entry} -> :available
-      {:error, {:revoked_key_id, key_id}} -> {:revoked, key_id}
-      {:error, _none} -> :missing
+      {:ok, _entry} ->
+        :available
+
+      {:error, {:revoked_key_id, key_id}} ->
+        {:revoked, key_id}
+
+      {:error, _none} ->
+        if stored_key() == {:error, :decrypt_failed}, do: :undecryptable, else: :missing
     end
   end
 
@@ -102,7 +150,9 @@ defmodule KilnCMS.Provenance do
   admin), unless a key already resolves. `/setup` calls it for the admin it
   has just created. `{:ok, :exists}` when there was nothing to do, and
   `{:error, {:revoked_key_id, id}}` when the key that would sign is revoked:
-  the fix is a mounted key, not a generated one.
+  the fix is a mounted key, not a generated one. `{:error,
+  :stored_key_undecryptable}` when the generated key is stored but cannot be
+  decrypted (#3699): a second row would only fail on the singleton identity.
   """
   @spec ensure_key(term()) :: {:ok, :exists | :generated} | {:error, term()}
   def ensure_key(actor) do
@@ -115,6 +165,9 @@ defmodule KilnCMS.Provenance do
 
       {:revoked, key_id} ->
         {:error, {:revoked_key_id, key_id}}
+
+      :undecryptable ->
+        {:error, :stored_key_undecryptable}
 
       _off_or_available ->
         {:ok, :exists}
