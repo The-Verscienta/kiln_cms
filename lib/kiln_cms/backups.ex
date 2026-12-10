@@ -210,6 +210,12 @@ defmodule KilnCMS.Backups do
       define :trust_backup_destination_host_key,
         action: :trust_host_key,
         args: [:algorithm, :fingerprint, :how]
+
+      # An SFTP contact refused for another host key (#3427), as `system/0`,
+      # by `Destination.Sftp.HostKeyAlert.refused/2`.
+      define :record_backup_destination_host_key_refused,
+        action: :record_host_key_refused,
+        args: [:fingerprint]
     end
 
     resource KilnCMS.Backups.NodeBeat do
@@ -353,6 +359,14 @@ defmodule KilnCMS.Backups do
   @destination_test_timeout :timer.seconds(30)
 
   @doc """
+  How long a Test waits for the destination at most, in milliseconds
+  (`test_destination/2`'s default `:timeout`). Retention reads it to date a
+  Test recorded before `last_tested_at` meant its start (#3427).
+  """
+  @spec destination_test_timeout() :: pos_integer()
+  def destination_test_timeout, do: @destination_test_timeout
+
+  @doc """
   Tests the stored destination `id` (#2220), behind the Destinations tab's
   **Test** button: the adapter's `test/1` (write a probe file, read it back,
   remove it), then the outcome recorded on the row.
@@ -365,7 +379,10 @@ defmodule KilnCMS.Backups do
        outside one, so a slow destination holds no database connection.
     3. The outcome (ok or the error, and the node it ran on) is recorded as
        `system/0` through `:record_test_result`, audited as
-       `backup_destination_tested` with the admin as its actor.
+       `backup_destination_tested` with the admin as its actor. Its time is
+       when the call began, taken before the row is read, and a passing
+       SFTP Test records the host key fingerprint it connected under, the
+       one trusted when the row was read (#3427).
 
   Credentials no key decrypts, or an uninstalled adapter, are a failed Test
   with that reason, recorded like any other.
@@ -385,11 +402,16 @@ defmodule KilnCMS.Backups do
   def test_destination(id, opts) do
     actor = Keyword.fetch!(opts, :actor)
     timeout = Keyword.get(opts, :timeout, @destination_test_timeout)
+    # Before the read: a key trusted after it is one this Test never saw.
+    started_at = DateTime.utc_now()
 
     with {:ok, %DestinationConfig{} = destination} <-
            found(get_backup_destination(id, actor: actor, authorize_with: :error)),
          :ok <- origin_ok(actor) do
-      result = run_destination_test(destination, timeout)
+      result =
+        destination
+        |> run_destination_test(timeout)
+        |> Map.put(:started_at, started_at)
 
       record_backup_destination_test(destination, result,
         actor: system(),
@@ -584,17 +606,33 @@ defmodule KilnCMS.Backups do
   defp run_destination_test(destination, timeout) do
     node = to_string(node())
 
+    config = DestinationConfig.to_config(destination)
+
     outcome =
-      with {:ok, config} <- DestinationConfig.to_config(destination) do
+      with {:ok, config} <- config do
         Destination.call(config, :test, [], timeout: timeout)
       end
 
     case outcome do
-      :ok -> %{ok: true, error: nil, node: node}
-      {:ok, _value} -> %{ok: true, error: nil, node: node}
-      {:error, reason} -> %{ok: false, error: Destination.format_reason(reason), node: node}
+      :ok ->
+        %{ok: true, error: nil, node: node, fingerprint: tested_fingerprint(config)}
+
+      {:ok, _value} ->
+        %{ok: true, error: nil, node: node, fingerprint: tested_fingerprint(config)}
+
+      {:error, reason} ->
+        %{ok: false, error: Destination.format_reason(reason), node: node}
     end
   end
+
+  # The SFTP key the Test ran under: the adapter connects only to a server
+  # offering exactly it (#3427). `nil` for any other kind.
+  defp tested_fingerprint(
+         {:ok, %Kiln.BackupDestination.Config{kind: "sftp", settings: settings}}
+       ),
+       do: settings[Destination.Sftp.fingerprint_key()]
+
+  defp tested_fingerprint(_config), do: nil
 
   @boot_id_key {__MODULE__, :boot_id}
 

@@ -6,6 +6,11 @@ defmodule KilnCMS.Backups.DestinationConfig.Changes.SetTestResult do
   `max_length` can never refuse the write. The error arrives already scrubbed
   of the destination's own secrets (`KilnCMS.Backups.Destination.call/4`);
   this is the generic pass on top.
+
+  `last_tested_at` is when the Test began (`started_at`, #3427), so a Test
+  in flight while a host key was trusted counts from before that trust, and
+  `last_test_fingerprint` the SFTP host key fingerprint it verified, kept
+  only for a Test that passed. Without `started_at`, now.
   """
   use Ash.Resource.Change
 
@@ -27,9 +32,13 @@ defmodule KilnCMS.Backups.DestinationConfig.Changes.SetTestResult do
       (Ash.Changeset.get_argument(changeset, :node) || to_string(node()))
       |> String.slice(0, KilnCMS.Limits.identifier())
 
+    started_at = Ash.Changeset.get_argument(changeset, :started_at) || DateTime.utc_now()
+    fingerprint = if ok?, do: Ash.Changeset.get_argument(changeset, :fingerprint)
+
     changeset
-    |> Ash.Changeset.force_change_attribute(:last_tested_at, DateTime.utc_now())
+    |> Ash.Changeset.force_change_attribute(:last_tested_at, started_at)
     |> Ash.Changeset.force_change_attribute(:last_test_ok, ok?)
+    |> Ash.Changeset.force_change_attribute(:last_test_fingerprint, fingerprint)
     |> Ash.Changeset.force_change_attribute(:last_test_error, error)
     |> Ash.Changeset.force_change_attribute(:last_test_node, node)
   end

@@ -608,7 +608,8 @@ defmodule KilnCMS.Backups.Retention do
     do:
       "another SFTP backup destination uses a folder inside or around this one's; the app " <>
         "can't tell whether it is the same server until both trust host keys of the same " <>
-        "type that differ, and each has passed a Test since the later of the two was trusted"
+        "type that differ, and each has passed a Test of its trusted key since the later " <>
+        "of the two was trusted, and since either last refused a contact"
 
   def describe({:dir_id, reason}),
     do: "couldn't read the backup directory's id (#{inspect(reason)})"
@@ -1772,7 +1773,8 @@ defmodule KilnCMS.Backups.Retention do
   apply, so the tab's "Prunes" badge shows only where a pass would prune.
   Pure: the caller reads `rows`, every stored destination (enabled or not;
   anything with `:id`, `:kind` and `:settings`; an SFTP row's `:host_key`,
-  `:last_test_ok` and `:last_tested_at` too), and passes
+  `:last_test_ok`, `:last_tested_at`, `:last_test_fingerprint` and
+  `:host_key_refused_at` too), and passes
   `Destination.env_location/0` as `env`.
 
   For a stored destination's `%Config{}`:
@@ -1794,10 +1796,17 @@ defmodule KilnCMS.Backups.Retention do
       #2222). Unless both rows prove they are distinct servers (#3200):
       both trust a host key (`Sftp.trusted_key/1`) of the same type, the
       fingerprints differ, and each row's last Test passed
-      (`last_test_ok`) after the later of the two `host_key["trusted_at"]`
-      instants. A Test connects only to a server offering the row's trusted
+      (`last_test_ok`), verified the row's trusted key
+      (`last_test_fingerprint`, #3427) and began (`last_tested_at`) after
+      the later of the two `host_key["trusted_at"]` instants and of each
+      row's `host_key_refused_at`, its last contact refused for another
+      key. A Test connects only to a server offering the row's trusted
       key, so it shows that key is still the server's own, after both keys
-      were in place. Every other pair stays blocked: a key not yet trusted,
+      were in place. A Test recorded before the fingerprint was (`nil`)
+      still counts when it was recorded more than one Test timeout
+      (`Backups.destination_test_timeout/0`) after that instant: it then
+      began after it, and could only have verified the key trusted then.
+      Every other pair stays blocked: a key not yet trusted,
       keys of different types (one server holds an ed25519 and an RSA key),
       one fingerprint (one server by name and by IP), and a key that hasn't
       been seen since (a disabled row never connects, so a server
@@ -1904,7 +1913,8 @@ defmodule KilnCMS.Backups.Retention do
   and every SFTP row whose path may overlap this one's lacks nothing but
   the Tests (#3200): both rows trust a key of the same type, the
   fingerprints differ, both trust times can be read, and one row or both
-  hasn't passed a Test since the later trust. One partner that a Test
+  hasn't passed a Test of its trusted key since the later trust or refused
+  contact (#3427). One partner that a Test
   can't clear (no trusted key, keys of different types, one fingerprint)
   makes it false, since the row stays blocked whatever is tested.
   """
@@ -1925,12 +1935,14 @@ defmodule KilnCMS.Backups.Retention do
 
   # Two SFTP rows whose paths nest are distinct servers when both trust a
   # key of the same type with different fingerprints, and each passed a
-  # Test after the later of the two trusts (#3200). Positive proof only:
+  # Test of its trusted key after the later of the two trusts and of
+  # either row's last refused contact (#3200, #3427). Positive proof only:
   # nothing here infers a key is good from the absence of a refusal.
   defp distinct_servers?(id, other, rows), do: server_proof(id, other, rows) == :proven
 
   # `:proven` (distinct servers), `:untested` (the keys would prove it, but
-  # one row or both hasn't passed a Test since the later trust, #3428), or
+  # one row or both hasn't passed a Test of its key since the later trust or
+  # refused contact, #3428, #3427), or
   # `:unproven` (no Test can prove it).
   defp server_proof(id, %{kind: "sftp"} = other, rows) do
     with %{kind: "sftp"} = own <- Enum.find(rows, &(&1.id == id)),
@@ -1939,11 +1951,16 @@ defmodule KilnCMS.Backups.Retention do
          false <- HostKey.same?(own_fingerprint, other_fingerprint),
          %DateTime{} = own_trusted <- trusted_at(own),
          %DateTime{} = other_trusted <- trusted_at(other) do
-      later = Enum.max([own_trusted, other_trusted], DateTime)
+      later =
+        Enum.max(
+          [own_trusted, other_trusted | refused_at(own) ++ refused_at(other)],
+          DateTime
+        )
 
-      if tested_since?(own, later) and tested_since?(other, later),
-        do: :proven,
-        else: :untested
+      if tested_since?(own, own_fingerprint, later) and
+           tested_since?(other, other_fingerprint, later),
+         do: :proven,
+         else: :untested
     else
       _missing_untrusted_or_same -> :unproven
     end
@@ -1960,10 +1977,33 @@ defmodule KilnCMS.Backups.Retention do
 
   defp trusted_at(_row), do: nil
 
-  defp tested_since?(row, instant) do
-    case {Map.get(row, :last_test_ok), Map.get(row, :last_tested_at)} do
-      {true, %DateTime{} = at} -> DateTime.compare(at, instant) == :gt
-      _untested_or_failed -> false
+  defp refused_at(row) do
+    case Map.get(row, :host_key_refused_at) do
+      %DateTime{} = at -> [at]
+      _never -> []
+    end
+  end
+
+  # A passing Test of `fingerprint` that began after `instant` (#3427). One
+  # recorded before Tests named their key stamped its end, so it counts only
+  # when that end is more than one Test timeout past `instant`: it began
+  # after it, under the key trusted then, which a later re-trust or refusal
+  # would have moved `instant` past.
+  defp tested_since?(row, fingerprint, instant) do
+    case {Map.get(row, :last_test_ok), Map.get(row, :last_tested_at),
+          Map.get(row, :last_test_fingerprint)} do
+      {true, %DateTime{} = at, nil} ->
+        DateTime.compare(
+          at,
+          DateTime.add(instant, Backups.destination_test_timeout(), :millisecond)
+        ) ==
+          :gt
+
+      {true, %DateTime{} = at, tested} when is_binary(tested) ->
+        HostKey.same?(tested, fingerprint) and DateTime.compare(at, instant) == :gt
+
+      _untested_or_failed ->
+        false
     end
   end
 

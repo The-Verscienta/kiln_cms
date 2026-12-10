@@ -285,6 +285,7 @@ defmodule KilnCMS.Backups.Destination.Sftp do
       case opened do
         {:error, {:host_key_mismatch, _type, offered}} ->
           {_type, trusted_fingerprint} = trusted
+          HostKeyAlert.refused(config.id, trusted_fingerprint)
           HostKeyAlert.mismatch(config.id, kind(), offered, trusted_fingerprint)
           {:error, Errors.mismatch(offered, trusted_fingerprint)}
 

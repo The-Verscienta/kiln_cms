@@ -201,7 +201,8 @@ defmodule KilnCMS.Test.SftpServer do
   mid-file), `:drop_on_login` (the server's side of the connection dies when
   a password is checked, after the host key was), `:exact_names` (names are
   matched byte for byte, as on Linux, not by Unicode composition, as on
-  macOS). Returns a map: `daemon`, `port`, `root`, `host_key`, `type`,
+  macOS), `:port` (a free one by default; another server's, once stopped, to
+  stand in for it under another key). Returns a map: `daemon`, `port`, `root`, `host_key`, `type`,
   `fingerprint`, and `client_key`, the PEM of a key the server authorizes.
   """
   def start!(opts \\ []) do
@@ -223,7 +224,7 @@ defmodule KilnCMS.Test.SftpServer do
     end
 
     {:ok, daemon} =
-      :ssh.daemon({127, 0, 0, 1}, 0,
+      :ssh.daemon({127, 0, 0, 1}, Keyword.get(opts, :port, 0),
         system_dir: String.to_charlist(system_dir),
         key_cb: {KeyCb, host_key: host_key, authorized: public(client), test: test},
         pwdfun: pwdfun,

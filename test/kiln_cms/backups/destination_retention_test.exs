@@ -1130,7 +1130,9 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
 
     # A row on `host` at `path` trusting `key` (`{type, fingerprint}` or
     # nil) since `:trusted` seconds ago, whose last Test (`:tested`
-    # seconds ago, or nil for none) passed unless `ok: false`.
+    # seconds ago, or nil for none) passed unless `ok: false`, verifying
+    # `:fingerprint` (the trusted one by default; nil as a Test recorded
+    # before #3427), and that last refused a contact `:refused` seconds ago.
     defp sftp_row(host, path, key, opts \\ []) do
       host_key =
         with {type, fingerprint} <- key do
@@ -1154,9 +1156,17 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
         },
         host_key: host_key,
         last_test_ok: if(tested, do: Keyword.get(opts, :ok, true)),
-        last_tested_at: if(tested, do: ago(tested))
+        last_tested_at: if(tested, do: ago(tested)),
+        last_test_fingerprint: Keyword.get(opts, :fingerprint, tested_key(key, tested, opts)),
+        host_key_refused_at: if(refused = opts[:refused], do: ago(refused))
       }
     end
+
+    # What a passing Test records: the fingerprint it connected under.
+    defp tested_key({_type, fingerprint}, tested, opts) when not is_nil(tested),
+      do: if(Keyword.get(opts, :ok, true), do: fingerprint)
+
+    defp tested_key(_key, _tested, _opts), do: nil
 
     defp blockers(rows),
       do: Enum.map(rows, &Retention.prune_blocker(stored_config(&1), rows, nil))
@@ -1271,7 +1281,110 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
 
     test "the reason's text says how to clear it" do
       assert Retention.describe(:destination_overlap_possible_sftp) =~
-               "each has passed a Test since the later of the two was trusted"
+               "each has passed a Test of its trusted key since the later of the two was " <>
+                 "trusted, and since either last refused a contact"
+    end
+  end
+
+  # -- the key a Test verified, and a refused contact (#3427) -----------------
+
+  describe "prune_blocker/3: the key a Test verified and a refused contact (#3427)" do
+    # `sftp_row/4`, `blockers/1`, `cleared/1`, `@ed`, `@fp_a`, `@fp_b` and
+    # `@blocked` are the blocks' above.
+    @timeout_s div(Backups.destination_test_timeout(), 1000)
+
+    test "a Test that verified another key than the trusted one proves nothing" do
+      # A's last Test ran under the key A trusted before its re-trust; it
+      # began after B's trust, but never saw A's current key.
+      a = sftp_row("nas-a.test", "/backups", {@ed, @fp_a}, trusted: 600, tested: 60)
+      b = sftp_row("nas-b.test", "/backups", {@ed, @fp_b}, trusted: 3600, tested: 60)
+
+      assert blockers([a, b]) == [nil, nil]
+
+      other = "SHA256:" <> String.duplicate("D", 43)
+      assert blockers([%{a | last_test_fingerprint: other}, b]) == @blocked
+      # The other row's key, too: a fingerprint must be the row's own.
+      assert blockers([%{a | last_test_fingerprint: @fp_b}, b]) == @blocked
+      # A Test began after both trusts is no excuse, even far after.
+      a = sftp_row("nas-a.test", "/backups", {@ed, @fp_a}, trusted: 86_400, tested: 60)
+      assert blockers([%{a | last_test_fingerprint: other}, b]) == @blocked
+    end
+
+    test "a Test recorded before fingerprints were (nil) proves the key more than one Test timeout after the later trust" do
+      a = sftp_row("nas-a.test", "/backups", {@ed, @fp_a}, trusted: 3600, fingerprint: nil)
+      b = sftp_row("nas-b.test", "/backups", {@ed, @fp_b}, trusted: 3600)
+
+      # Stamped long after the later trust.
+      assert blockers([a, b]) == [nil, nil]
+
+      # Stamped within one timeout of it: it may have begun before.
+      within = ago(3600 - div(@timeout_s, 2))
+      assert blockers([%{a | last_tested_at: within}, b]) == @blocked
+
+      just_past = ago(3600 - @timeout_s - 5)
+      assert blockers([%{a | last_tested_at: just_past}, b]) == [nil, nil]
+
+      # Both rows recorded before #3427.
+      assert blockers([a, %{b | last_test_fingerprint: nil}]) == [nil, nil]
+    end
+
+    test "a refused contact after both Tests blocks the pair, and a Test would clear it" do
+      a = sftp_row("nas-a.test", "/backups", {@ed, @fp_a}, trusted: 3600, tested: 600)
+
+      b =
+        sftp_row("nas-b.test", "/backups", {@ed, @fp_b}, trusted: 3600, tested: 600, refused: 60)
+
+      assert blockers([a, b]) == @blocked
+      assert cleared([a, b]) == [true, true]
+
+      # The refusal on either row counts for both.
+      assert blockers([
+               %{a | host_key_refused_at: b.host_key_refused_at},
+               %{b | host_key_refused_at: nil}
+             ]) ==
+               @blocked
+    end
+
+    test "a refused contact before the later trust or the Tests doesn't block" do
+      # Refused, then re-trusted and tested.
+      a = sftp_row("nas-a.test", "/backups", {@ed, @fp_a}, trusted: 600, tested: 60, refused: 900)
+      b = sftp_row("nas-b.test", "/backups", {@ed, @fp_b}, trusted: 3600, tested: 60)
+      assert blockers([a, b]) == [nil, nil]
+
+      # Refused after the trusts, before both passing Tests.
+      a =
+        sftp_row("nas-a.test", "/backups", {@ed, @fp_a}, trusted: 3600, tested: 60, refused: 600)
+
+      assert blockers([a, b]) == [nil, nil]
+    end
+
+    test "passing Tests of both rows after a refusal unblock the pair" do
+      a = sftp_row("nas-a.test", "/backups", {@ed, @fp_a}, trusted: 3600, tested: 600)
+
+      b =
+        sftp_row("nas-b.test", "/backups", {@ed, @fp_b}, trusted: 3600, tested: 600, refused: 300)
+
+      assert blockers([a, b]) == @blocked
+
+      now = DateTime.utc_now()
+      b_tested = %{b | last_tested_at: now}
+      # One Test is not enough: A's last Test is older than the refusal.
+      assert blockers([a, b_tested]) == @blocked
+      assert blockers([%{a | last_tested_at: now}, b_tested]) == [nil, nil]
+    end
+
+    test "a nil fingerprint within one timeout of a refusal doesn't prove either" do
+      a =
+        sftp_row("nas-a.test", "/backups", {@ed, @fp_a},
+          trusted: 3600,
+          tested: 600 - div(@timeout_s, 2),
+          fingerprint: nil
+        )
+
+      b =
+        sftp_row("nas-b.test", "/backups", {@ed, @fp_b}, trusted: 3600, tested: 60, refused: 600)
+
+      assert blockers([a, b]) == @blocked
     end
   end
 
@@ -1549,6 +1662,60 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
 
       assert {:error, :destination_overlap_possible_sftp} = prune(dir, config!(a))
       assert remaining(one) == Enum.sort(dump_and_sidecar(@a) ++ dump_and_sidecar(@b))
+    end
+
+    test "a contact refused for another key skips both until each passes a Test again (#3427)",
+         %{dir: dir, servers: [one, two]} do
+      a = sftp_destination!(one, {one.type, one.fingerprint})
+      b = sftp_destination!(two, {two.type, two.fingerprint})
+      assert {:ok, %{last_test_ok: true, last_test_fingerprint: fp_a}} = test!(a)
+      assert {:ok, %{last_test_ok: true, last_test_fingerprint: fp_b}} = test!(b)
+      assert {fp_a, fp_b} == {one.fingerprint, two.fingerprint}
+
+      run!(@a, ["dest:" <> a.id, "dest:" <> b.id])
+      run!(@b, ["dest:" <> a.id, "dest:" <> b.id])
+
+      # Something else answers on B's address, with a key of its own.
+      SftpServer.stop(two)
+      swapped = SftpServer.start!(port: two.port)
+      on_exit(fn -> stop_quietly(swapped) end)
+      seed_sftp(swapped, [@a, @b])
+
+      # B's pass meets the other key: refused, and stamped on B.
+      assert {:error, reason} = prune(dir, config!(b))
+      refute reason == :destination_overlap_possible_sftp
+      assert %{host_key_refused_at: %DateTime{}} = reload(b)
+
+      # A, proven a minute ago, is no longer.
+      seed_sftp(one, [@a, @b])
+      assert {:error, :destination_overlap_possible_sftp} = prune(dir, config!(a))
+      assert remaining(one) == Enum.sort(dump_and_sidecar(@a) ++ dump_and_sidecar(@b))
+
+      # B's own server is back; one Test isn't enough, both are.
+      stop_quietly(swapped)
+      restored = SftpServer.start!(port: two.port, host_key: two.host_key)
+      on_exit(fn -> stop_quietly(restored) end)
+      seed_sftp(restored, [@a, @b])
+
+      assert {:ok, %{last_test_ok: true}} = test!(b)
+      assert {:error, :destination_overlap_possible_sftp} = prune(dir, config!(a))
+
+      assert {:ok, %{last_test_ok: true}} = test!(a)
+
+      for {server, row} <- [{one, a}, {restored, b}] do
+        assert {:ok, %{deleted: deleted}} = prune(dir, config!(row))
+        assert Enum.sort(deleted) == Enum.sort(dump_and_sidecar(@a))
+        assert remaining(server) == Enum.sort(dump_and_sidecar(@b))
+      end
+    end
+
+    defp reload(row),
+      do: Backups.get_backup_destination!(row.id, actor: BackupSchedules.platform_admin())
+
+    defp stop_quietly(server) do
+      SftpServer.stop(server)
+    catch
+      :exit, _already_stopped -> :ok
     end
   end
 
