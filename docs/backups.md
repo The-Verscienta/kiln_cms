@@ -4756,8 +4756,9 @@ the password in the clear.
    when blank), **Username** and **Path**, an absolute folder such as
    `/backups/kiln` or `/volume1/Backup Share/kiln`. Kiln keeps files in
    `<path>/db` and `<path>/media` and creates the folders it needs. A folder
-   name may hold letters, digits, spaces and `. _ - + @ ,` (#3199), since
-   NAS share names often have a space; see
+   name may hold letters and digits of any script, spaces and `. _ - + @ ,`
+   (#3199, #3426), since NAS share names often have a space or an accent
+   (`/volume1/Sauvegardes Société`); see
    [What a path may hold](#what-an-sftp-path-may-hold).
 3. Enter a **Password**, a **Private key**, or both. A private key is the
    whole file, `-----BEGIN … PRIVATE KEY-----` included: OpenSSH or PEM,
@@ -4804,7 +4805,17 @@ Both happen at most once an hour per destination, however often a backup
 retries. Each destination has its own alert window (#3201), so when two
 servers' keys change within minutes of each other, the admins get one alert
 naming each. A key that changed can mean someone is between Kiln and the
-server. Find out why before trusting the new one: a reinstalled server or a
+server.
+
+Every refused connection, not only the hourly one, is also recorded on the
+destination (#3427). That is what stops two SFTP destinations proven to be
+different servers from pruning
+([Let two SFTP destinations on different servers both prune](#let-two-sftp-destinations-on-different-servers-both-prune)).
+If that write fails, the log says "Backups: an SFTP host key refusal was
+not stamped (…)", and the pair may keep pruning until either row is tested
+or trusted again.
+
+Find out why before trusting the new one: a reinstalled server or a
 regenerated key is routine, an unexplained change is not. When you know it
 is expected, choose **Check again** on the row, compare, and trust the new
 key.
@@ -4820,22 +4831,62 @@ which refuses SHA-1.
 #### What a path may hold
 
 **Path** is a list of folder names separated by `/`, and must start with
-`/`. Each folder name may hold the ASCII letters and digits, the space, and
-`.` `_` `-` `+` `@` `,` (#3199). Kiln sends the path to the server as one
-length-prefixed string, never through a shell, so only the characters that
-separate folders or climb out of them could do harm, and those are what it
-still refuses:
+`/`. Each folder name may hold letters and digits of any script (`é`, `ß`,
+`Ж`, `备份`), the space, and `.` `_` `-` `+` `@` `,` (#3199, #3426). Kiln
+sends the path to the server as one length-prefixed UTF-8 string, never
+through a shell, so only the characters that separate folders or climb out
+of them could do harm, and those are what it still refuses:
 
 - `.` or `..` as a folder name;
 - `~`, `\`, a NUL or any control character;
-- any letter outside ASCII (`é`, `ü`);
 - a space at the start or end of a folder name (`/backups /kiln`): the
   name would not read back the way it was typed. Spaces at the ends of the
   whole path are trimmed when it is saved.
 
-The whole path may be at most 512 bytes. An S3 destination's **Prefix** is
-not widened: it still takes only letters, digits, dots, hyphens and
-underscores.
+It also refuses characters that would make one name look like another:
+
+- combining marks, the accents and vowel signs written as a separate
+  character after a letter. Most accented Latin, Greek and Cyrillic letters
+  have a single-character form and are fine, but a word that needs a mark
+  (most Devanagari and Thai words, `हिंदी`) can't be written yet;
+- any space but the ordinary one (a no-break space, an ideographic space,
+  a line separator);
+- invisible format characters: right-to-left overrides, zero-width joiners.
+
+Each folder name may be at most 255 bytes and the whole path 512 bytes. A
+letter outside ASCII takes two to four bytes, so a name of accented or CJK
+letters holds fewer characters.
+
+**One spelling per name.** The same accented letter can be stored as one
+character (composed, NFC) or as a letter followed by a mark (decomposed,
+NFD); macOS often hands over the second when you paste a folder name.
+Kiln stores the path in NFC when you save, whichever form you typed, so
+`/Société` typed either way is one location: a second destination on the
+same host, port and login with the other spelling is refused as inside the
+first. A character that has a plain equivalent, such as U+212B ANGSTROM
+SIGN, is saved as that letter (`Å`).
+
+**A folder the server already has in another spelling.** Some file systems
+compare names byte for byte, so a folder made on a Mac or by NAS software
+in NFD is, to them, a different folder from the NFC name Kiln stores. Before
+each backup, Test, listing or delete, Kiln looks for each folder of the path
+that has a letter outside ASCII:
+
+- if the server has it exactly as stored, Kiln uses it;
+- otherwise, if the parent folder holds exactly one entry that reads the
+  same in NFC, Kiln uses that entry under its own spelling and creates no
+  twin beside it;
+- if it holds two or more such entries, every call fails with "two folders
+  on the server named … differ only in Unicode composition; rename one of
+  them". Rename or remove one on the server;
+- if it holds none, Kiln creates the folder as stored.
+
+If the account can't list the parent folder (a NAS volume root often
+can't be), Kiln can't see another spelling and creates the folder as
+stored.
+
+An S3 destination's **Prefix** is not widened: it still takes only ASCII
+letters, digits, dots, hyphens and underscores.
 
 <a id="reach-an-sftp-server-on-your-own-network"></a>
 
@@ -4894,18 +4945,24 @@ with these limits:
   saved.
 - **Another SFTP path inside or around this one blocks retention on both**,
   whatever its host, port or username: one server answers to many names and
-  logins. The row shows **Not pruned:** "another SFTP destination uses a
+  logins. The paths are compared without regard to case (#3426), since many
+  NAS shares and macOS servers treat `/Backups` and `/backups` as one
+  folder. The row shows **Not pruned:** "another SFTP destination uses a
   folder inside or around this one's; the app can't tell whether it is the
   same server until both trust host keys of the same type that differ, and
-  each has passed a Test since the later of the two was trusted".
+  each has passed a Test of its trusted key since the later of the two was
+  trusted, and since either last refused a contact".
 - **Two servers Kiln can tell apart both prune** (#3200). A pair whose
   paths nest is treated as two servers, and neither blocks the other, only
   when all of these hold:
   - both rows trust a host key, and of the same type (both `ssh-ed25519`,
     say);
   - the two fingerprints differ;
-  - each row's last **Test** passed, and finished after the later of the
-    two "since" times on the rows' trusted keys.
+  - each row's last **Test** passed under the key the row trusts now, and
+    began after the later of the two "since" times on the rows' trusted
+    keys (#3427);
+  - and began after the last time Kiln refused to connect to either row's
+    server because it offered another key (#3427).
 
   A Test connects only to a server that offers the row's trusted key, so a
   passed Test shows the key is still that server's own after both keys were
@@ -4915,8 +4972,8 @@ with these limits:
   whose last Test failed, or one not tested since the other key was
   trusted. The last covers a server reinstalled with a new key while its
   row was disabled: until it is tested again it could still be the other
-  server. The exact overlap above (same host, port and username) is never
-  lifted.
+  server. The exact overlap above (same host, port and username, compared
+  exactly) is never lifted.
 
 <a id="let-two-sftp-destinations-on-different-servers-both-prune"></a>
 
@@ -4948,20 +5005,33 @@ fingerprint) shows no such line.
 
 Once both Tests pass, both rows show **Prunes its old backups**, and the
 next backup to each prunes it. Order doesn't matter, as long as both Tests
-run after the last trust: trusting a key again on either row (step 2, or
-after a key change) blocks the pair until both are tested again.
+start after the last trust: trusting a key again on either row (step 2, or
+after a key change) blocks the pair until both are tested again. A Test
+counts from when you pressed it, and only for the key it connected under,
+so one still running when the other row's key was trusted doesn't count:
+press **Test** again once it finishes.
+
+**When a server's key changes after both rows are proven.** Any contact
+with the server, a backup, a retention pass or a Test, that is refused
+because the server offers another key records the refusal on that row
+(#3427), as well as failing the destination
+([When the server's host key changes](#when-the-servers-host-key-changes)).
+From then on the pair is blocked again, and both rows show **Press Test on
+both destinations to let them prune.** Find out why the key changed, trust
+the new key if it is expected, then press **Test** on both rows. A
+refusal recorded before the row's key was trusted again doesn't count
+against the new key.
 
 **What it doesn't see:**
 
-- **A key that changes after both rows are proven.** The pair stays
-  unblocked until the next Test or trust on either row. A backup that
-  meets the changed key fails the destination before anything is sent or
-  deleted ([When the server's host key changes](#when-the-servers-host-key-changes)),
-  but a failed backup doesn't count as a failed Test, so the badge doesn't
-  change until someone presses **Test**.
-- **A Test that was running while the other row's key was trusted.** A Test
-  counts by when it finished, so one that started before the trust and
-  passed after it counts. A Test takes at most 30 seconds.
+- **A key that changes on a server nothing contacts.** A disabled row never
+  connects, so its server's new key isn't seen, and the pair stays proven,
+  until someone presses **Test** on it or trusts a key on either row.
+- **Clocks that disagree between nodes.** On a cluster, the Test's start,
+  the trust time and a refusal are each stamped by the clock of the node
+  that did it. A node whose clock is behind can stamp a refusal earlier
+  than a Test that really came before it, and the pair then counts as
+  proven. Keep the nodes' clocks in sync (NTP).
 - **Two servers with different keys over one disk:** two SSH daemons in
   front of one share, or a high-availability pair with a key per node.
   Kiln sees two servers. Untick retention on one of them.
@@ -4990,13 +5060,14 @@ When saving:
 | "the host resolves to a link-local or metadata address, which no setting allows", "the host must not be a metadata host" | No listing allows these. |
 | "the host must be a host name or an IP address, with no scheme or port" | Enter `nas.example.com`, not `sftp://nas.example.com:22`; the port has its own field. |
 | "the path must be absolute, e.g. /backups/kiln" | A path relative to the login folder could be the same folder as an absolute one, which Kiln couldn't tell. |
-| "the path must be folder names of letters, digits, spaces and . _ - + @ , separated by /" | No other characters (no `~`, `\`, or letters outside ASCII), and no `.` or `..` folder ([What a path may hold](#what-an-sftp-path-may-hold)). |
+| "the path must be folder names of letters, digits, spaces and . _ - + @ , separated by /" | No other characters (no `~`, `\`, combining mark, space other than the ordinary one, or invisible format character), no `.` or `..` folder, and no folder name over 255 bytes ([What a path may hold](#what-an-sftp-path-may-hold)). |
+| "the path must be text", "the path must be written in composed (NFC) form" | The first: the path isn't valid UTF-8, which only a release console can send. The second: a path that never went through a save, which puts it in NFC. Type the path again on **Edit** and save. |
 | "the path must not have a space at the start or end of a folder name" | Remove the space next to the `/`: `/backups /kiln` is refused, `/backups/my kiln` is not. |
 | "the path is too long" | The path is over 512 bytes. |
 | "enter a password, a private key, or both" | As it says. |
 | "the private key has a passphrase; remove it with ssh-keygen -p -N \"\" -f <key file> (the key is stored encrypted)" | Erlang's SSH client can't open an encrypted OpenSSH key. |
 | "the private key couldn't be read; paste an OpenSSH or PEM private key", "DSA keys are not supported; …", "the RSA key is shorter than 2048 bits; …" | Paste the private key file whole, of a supported type. |
-| "this is, contains or is inside another destination; choose a place of its own" | Another SFTP destination on this host, port and login has a path inside or around this one. |
+| "this is, contains or is inside another destination; choose a place of its own" | Another SFTP destination on this host, port and login has a path inside or around this one, the same letters in either Unicode composition counting as one ([One spelling per name](#what-an-sftp-path-may-hold)). |
 
 On **Check host key**, a Test or a backup:
 
@@ -5011,6 +5082,7 @@ On **Check host key**, a Test or a backup:
 | "the server didn't open an SFTP session (is the SFTP subsystem on?)" | Enable the `sftp` subsystem in the server's `sshd_config`. |
 | "…: permission denied on the server", "…: the server is out of space or over its quota", "creating the path: the server refused (SFTP failure)" | The account can't write there, or the disk is full. These fail the destination at once. |
 | "db on the server is a symbolic link; Kiln doesn't follow links there" | Replace the link with a real folder, or point **Path** at the folder the link names. |
+| "two folders on the server named … differ only in Unicode composition; rename one of them" | The server has two spellings of a folder in **Path** and neither is the one Kiln stores, so it can't tell which you mean. Rename or remove one on the server ([What a path may hold](#what-an-sftp-path-may-hold)). |
 
 ### Manage destinations from a release console
 
@@ -5449,7 +5521,7 @@ is on the run's log:
 | "Retention on NAS skipped: it overlaps BACKUP_RCLONE_REMOTE; nothing was deleted" | The destination is, contains or is inside the env remote, which changed since the destination was added. Point the two at separate places. |
 | "Retention on NAS skipped: it overlaps another backup destination; nothing was deleted" | Two destinations share a place. Delete one. |
 | "Retention on Bucket skipped: another S3 backup destination uses a bucket of the same name; the app can't tell whether it is the same store; nothing was deleted" | Another S3 destination names a bucket of the same name on another endpoint host or port, with a prefix inside or around this one ([Retention on an S3 bucket](#retention-on-an-s3-bucket)). Give the two separate prefixes, or untick retention on both. |
-| "Retention on NAS skipped: another SFTP backup destination uses a folder inside or around this one's; the app can't tell whether it is the same server until both trust host keys of the same type that differ, and each has passed a Test since the later of the two was trusted; nothing was deleted" | Another SFTP destination's path is inside or around this one's, on any host, port or login ([Retention on an SFTP server](#retention-on-an-sftp-server)). If they are different servers, press **Test** on both ([Let two SFTP destinations on different servers both prune](#let-two-sftp-destinations-on-different-servers-both-prune)); otherwise give the two folders side by side, or untick retention on both. |
+| "Retention on NAS skipped: another SFTP backup destination uses a folder inside or around this one's; the app can't tell whether it is the same server until both trust host keys of the same type that differ, and each has passed a Test of its trusted key since the later of the two was trusted, and since either last refused a contact; nothing was deleted" | Another SFTP destination's path is inside or around this one's, on any host, port or login ([Retention on an SFTP server](#retention-on-an-sftp-server)). If they are different servers, press **Test** on both ([Let two SFTP destinations on different servers both prune](#let-two-sftp-destinations-on-different-servers-both-prune)); otherwise give the two folders side by side, or untick retention on both. |
 | "Retention on NAS skipped: can't confirm it doesn't overlap BACKUP_RCLONE_REMOTE; nothing was deleted" | A plugin's destination, whose location Kiln can't compare, or an S3 or SFTP destination, which can't be compared with an rclone remote, while `BACKUP_RCLONE_REMOTE` is set ([Retention on an S3 bucket](#retention-on-an-s3-bucket), [Retention on an SFTP server](#retention-on-an-sftp-server)). Untick retention on it and prune it yourself, or unset the env remote. |
 | "Retention on NAS skipped: couldn't list the destination (…); nothing was deleted" | The listing failed, or took longer than 10 minutes ("… timed out after 10 min"). Nothing is deleted on a guess. |
 | "Retention on NAS removed … , then stopped: couldn't delete … (…)" | A delete failed, or took longer than 60 seconds; the pass stopped there. The next backup tries again. A delete stopped at its time limit may still have removed that file at the store: the next pass no longer lists it, so nothing is lost. |

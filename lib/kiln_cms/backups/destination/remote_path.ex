@@ -14,11 +14,14 @@ defmodule KilnCMS.Backups.Destination.RemotePath do
       the space, `. _ - + @ ,`, and no segment starting or ending with a
       space. Combining marks (`\\p{M}`) are refused, so a script that
       needs them (Devanagari, Thai) can't be written yet, and so are every
-      space but U+0020, format characters (bidi overrides, joiners) and
-      look-alike compatibility characters (U+212B ANGSTROM SIGN): the
-      path must be in composed form (NFC), which
-      `KilnCMS.Backups.DestinationConfig.Changes.Normalize` makes it on
-      save. Each segment is at most 255 bytes. Still no `~`, `\\`, NUL or
+      space but U+0020 and format characters (bidi overrides, joiners).
+      The path must be in composed form (NFC), so a character NFC rewrites
+      (U+212B ANGSTROM SIGN) is refused here, but
+      `KilnCMS.Backups.DestinationConfig.Changes.Normalize` puts a saved
+      path in NFC first, so a person typing U+212B gets U+00C5 stored.
+      Letters NFC leaves alone are accepted as written, compatibility
+      forms included (fullwidth `Ａ`, the `ﬁ` ligature): each is its own
+      folder name on the server. Each segment is at most 255 bytes. Still no `~`, `\\`, NUL or
       control character: a path goes to the server as a length-prefixed
       UTF-8 string, never through a shell, so the separators and the names
       that climb are all that could do harm;

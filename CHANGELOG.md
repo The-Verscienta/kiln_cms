@@ -61,6 +61,26 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Upgrade notes
+
+- **Two SFTP destinations on different servers whose paths nest only when case is ignored (`/Backups` and `/backups/kiln`) stop pruning until both trust host keys and pass a Test, or one folder is renamed.**
+  Retention's possible-overlap check now ignores case; the save-time overlap check is unchanged. No migration; rolling back is safe.
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#sftp-possible-overlap-ignores-case))
+- **Two nested SFTP destinations proven to be different servers may need a Test on both rows after upgrading, when either row's last Test was within 30 seconds of the later trust.**
+  The tab shows "Press Test on both destinations to let them prune."; the migration adds two nullable columns, and rolling back is safe.
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#sftp-distinct-server-proof-upgrade))
+
+### Added
+
+- **An SFTP destination's path may hold letters and digits of any script (`/volume1/Sauvegardes Société`), stored in composed Unicode form (NFC).**
+  A folder the server already has in decomposed form is used as it is, with no twin made beside it.
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#sftp-unicode-folder-names))
+
+### Changed
+
+- **A passing SFTP Test records the host key it verified and is dated from its start, and any contact refused for a changed host key blocks pruning on nested SFTP pairs until both pass a Test again.**
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#sftp-distinct-server-proof))
+
 ## [1.15.1] - 2026-12-10
 
 Long form: [docs/changelog/v1.15.1.md](docs/changelog/v1.15.1.md) —
