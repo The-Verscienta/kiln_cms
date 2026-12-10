@@ -26477,6 +26477,11 @@ msgstr ""
 msgid "The standing role, which applies instance-wide. A per-site tier overrides it on that site."
 msgstr ""
 
+#: lib/kiln_cms_web/components/content_editor/custom_fields_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The start date isn't one of this rule's dates. The first date shown will be %{date}; some calendar apps also show the start date."
+msgstr ""
+
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
 msgid "The start of a text, cut to a length."
