@@ -122,6 +122,9 @@ else.
 - **Backups: the Edit form of an S3 destination whose endpoint names a bucket says so and links to how to move it.**
   The table of stores that address a bucket in front of their host now follows each provider's docs: R2's `us` jurisdiction is added, and AWS China forms AWS doesn't offer are dropped.
   ([#3724](https://github.com/The-Verscienta/kiln_cms/pull/3724) · [long form](docs/changelog/unreleased.md#backup-s3-bucket-in-endpoint-hint))
+- **An uploaded animated GIF or WebP keeps its animation.**
+  Stripping its metadata on upload wrote every frame as one tall still image. Frame count, frame delays and loop count now survive, and EXIF, XMP and IPTC are still removed. Files already uploaded stay as they are; upload them again to get the animation back.
+  ([#3729](https://github.com/The-Verscienta/kiln_cms/pull/3729) · [long form](docs/changelog/unreleased.md#animated-upload-keeps-frames))
 - **Newsletter emails link video, audio, file and other site paths absolutely, and block titles nest under the heading before them.**
   Gallery, accordion, FAQ, how-to and sign-up titles were always `<h2>`; a media block with nothing picked no longer leaves an empty box. v1.15.0 shipped with the newsletter links as a known issue.
   ([#3744](https://github.com/The-Verscienta/kiln_cms/pull/3744) · [long form](docs/changelog/unreleased.md#block-render-gaps))
