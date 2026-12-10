@@ -77,14 +77,14 @@ Every summary line below that was shortened links to its own entry there.
 ### Changed
 
 - **Record cards: the cap of 10 open cards counts the whole page, across every field with "Let editors edit the related record here", not each field on its own.**
-  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#record-cards-cap-per-page))
+  ([#3769](https://github.com/The-Verscienta/kiln_cms/pull/3769) · [long form](docs/changelog/unreleased.md#record-cards-cap-per-page))
 - **Record cards: Restore on a version and Reload latest are refused while a card has unsaved edits ("Save or discard the changes to the related records first.").**
-  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#record-cards-restore-reload-refused))
+  ([#3769](https://github.com/The-Verscienta/kiln_cms/pull/3769) · [long form](docs/changelog/unreleased.md#record-cards-restore-reload-refused))
 
 ### Fixed
 
 - **After a record card stops a save or publish, text waiting to be autosaved on the page is autosaved again instead of waiting for the next keystroke.**
-  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#record-cards-autosave-after-stopped-cascade))
+  ([#3769](https://github.com/The-Verscienta/kiln_cms/pull/3769) · [long form](docs/changelog/unreleased.md#record-cards-autosave-after-stopped-cascade))
 
 ## [1.15.1] - 2026-12-10
 
