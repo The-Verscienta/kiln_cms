@@ -93,6 +93,9 @@ else.
 - **HTML import keeps the text beside an image inside a link.**
   A paragraph whose one link held an image and words, or two images, was lifted into an image block and the rest dropped; it now stays prose, with each image inline as its alt text. v1.15.0 shipped this as a known issue.
   ([#3742](https://github.com/The-Verscienta/kiln_cms/pull/3742) · [long form](docs/changelog/unreleased.md#html-import-linked-image-text))
+- **A generated provenance key that `SECRET_KEY_BASE` no longer opens is logged and shown on the console, not just left unsigned.**
+  Each node logs it once. The overview strip gives the recovery step instead of a Generate button that could only fail on the stored key's row. v1.15.0 shipped this as a known issue.
+  ([#3740](https://github.com/The-Verscienta/kiln_cms/pull/3740))
 - **Newsletter emails link video, audio, file and other site paths absolutely, and block titles nest under the heading before them.**
   Gallery, accordion, FAQ, how-to and sign-up titles were always `<h2>`; a media block with nothing picked no longer leaves an empty box. v1.15.0 shipped with the newsletter links as a known issue.
   ([#3744](https://github.com/The-Verscienta/kiln_cms/pull/3744) · [long form](docs/changelog/unreleased.md#block-render-gaps))

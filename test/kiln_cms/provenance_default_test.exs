@@ -12,6 +12,9 @@ defmodule KilnCMS.ProvenanceDefaultTest do
   alias KilnCMS.Keys
   alias KilnCMS.Provenance
   alias KilnCMS.Provenance.KeyRegistry
+  alias KilnCMS.Test.SecretKeyBaseRotation
+
+  import ExUnit.CaptureLog
 
   setup do
     prev = Application.get_env(:kiln_cms, Provenance)
@@ -162,6 +165,63 @@ defmodule KilnCMS.ProvenanceDefaultTest do
       )
 
       assert {:error, {:unreadable, _path, _posix}} = Keys.fetch(:provenance)
+    end
+  end
+
+  describe "a generated key SECRET_KEY_BASE no longer opens (#3699)" do
+    @describetag :capture_log
+
+    setup do
+      actor = admin()
+      {:ok, :generated} = Provenance.ensure_key(actor)
+
+      # Rotated with the old secret lost: no PREVIOUS_SECRET_KEY_BASE.
+      SecretKeyBaseRotation.rotate_to(SecretKeyBaseRotation.new_secret(), previous: [])
+      Provenance.forget_stored_key()
+
+      %{actor: actor}
+    end
+
+    test "is reported as undecryptable, not as no key" do
+      assert {:error, :decrypt_failed} = Provenance.stored_key()
+      assert Provenance.key_status() == :undecryptable
+      refute Provenance.key_available?()
+    end
+
+    test "is not regenerated: the singleton row would refuse it", %{actor: actor} do
+      assert {:error, :stored_key_undecryptable} = Provenance.ensure_key(actor)
+      # Nor by the key worker, which would otherwise retry the refused insert.
+      assert :ok = KilnCMS.Provenance.GenerateKeyWorker.perform(%Oban.Job{args: %{}})
+      assert {:ok, _the_one_row} = KilnCMS.Firing.get_provenance_settings(authorize?: false)
+    end
+
+    test "fires unsigned, logging it once rather than once per fire", %{actor: actor} do
+      log =
+        capture_log(fn ->
+          first = publish!(actor)
+          second = publish!(actor)
+          assert stored_manifest(first) == nil
+          assert stored_manifest(second) == nil
+        end)
+
+      assert length(String.split(log, "signing key cannot be decrypted")) == 2
+      assert log =~ "KILN_PROVENANCE_RETIRED_KEY_FILES"
+    end
+
+    test "is not reported once a key is mounted" do
+      var = "KILN_TEST_PROV_MOUNTED_#{System.unique_integer([:positive])}"
+      System.put_env(var, Keys.generate_rsa_pem())
+      on_exit(fn -> System.delete_env(var) end)
+      cfg = Application.get_env(:kiln_cms, Provenance)
+
+      Application.put_env(
+        :kiln_cms,
+        Provenance,
+        Keyword.put(cfg, :signing_key, {:env, %{"var" => var}})
+      )
+
+      assert Provenance.key_available?()
+      assert {:ok, :exists} = Provenance.ensure_key(admin())
     end
   end
 

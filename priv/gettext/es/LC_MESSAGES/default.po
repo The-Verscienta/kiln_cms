@@ -2583,6 +2583,11 @@ msgstr "Un breve resumen del documento de ejemplo."
 msgid "A short summary shown in listings and used as a fallback for social shares."
 msgstr "Un breve resumen que se muestra en los listados y se usa como alternativa para las publicaciones en redes sociales."
 
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "A signing key is already stored but can't be decrypted, so a new one can't be generated."
+msgstr "Ya hay una clave de firma guardada, pero no se puede descifrar, así que no se puede generar una nueva."
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "A single item"
@@ -19436,6 +19441,11 @@ msgstr "El contenido publicado y los artefactos generados se guardan en memoria 
 
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
+msgid "Published content is served unsigned: the generated signing key can't be decrypted."
+msgstr "El contenido publicado se sirve sin firmar: la clave de firma generada no se puede descifrar."
+
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
 msgid "Published content is served unsigned: the signing key %{key_id} is revoked."
 msgstr "El contenido publicado se sirve sin firmar: la clave de firma %{key_id} está revocada."
 
@@ -21406,6 +21416,11 @@ msgstr "Gestionar el despliegue, no solo este sitio."
 #, elixir-autogen, elixir-format
 msgid "Running…"
 msgstr "Ejecutando…"
+
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "SECRET_KEY_BASE has changed since the key was generated. Set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt. If it is lost, mount a new key with KILN_PROVENANCE_KEY_FILE and add the stored key's public half (public_key_pem in provenance_settings) to KILN_PROVENANCE_RETIRED_KEY_FILES, so what it signed still verifies."
+msgstr "SECRET_KEY_BASE ha cambiado desde que se generó la clave. Define PREVIOUS_SECRET_KEY_BASE con el secreto anterior y ejecuta mix kiln.vault.reencrypt. Si se ha perdido, monta una clave nueva con KILN_PROVENANCE_KEY_FILE y añade la mitad pública de la clave guardada (public_key_pem en provenance_settings) a KILN_PROVENANCE_RETIRED_KEY_FILES, para que lo que firmó se siga verificando."
 
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
 #, elixir-autogen, elixir-format

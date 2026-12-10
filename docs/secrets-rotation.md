@@ -254,7 +254,7 @@ is neither that type nor explained, so the list cannot fall behind the code.
 | `private_key_encrypted` | `KilnCMS.Federation.SiteFederation` | The site can no longer sign ActivityPub deliveries | `/editor/federation` → *Re-key*, or `mix kiln.federation rekey`. See [Re-keying the ActivityPub actor](#re-keying-the-activitypub-actor) |
 | `secrets_encrypted` | `KilnCMS.Backups.DestinationConfig` (one per backup destination whose adapter has secret fields: an **S3-compatible storage** destination's access key ID and secret access key, an **SFTP server** destination's password and private key, or a plugin's; Kiln's own Local and Rclone destinations have none) | In-app backups stop reaching that destination: each records it failed with "credentials can't be decrypted (was SECRET_KEY_BASE changed?); re-enter them", and reads partly off-site (or fails, when it was the only destination) | Backups → **Destinations**: **Edit** the destination, enter every secret field again, **Save destination** ([backups.md](backups.md#keep-destination-credentials-outside-kiln)) |
 | `users.totp_secret_encrypted`, `users.totp_pending_secret_encrypted` | `KilnCMS.Accounts.User` (one per account with an authenticator app) | The account's authenticator codes are refused, so it signs in with a recovery code or a passkey; an enrollment in progress can't be confirmed | The person turns the authenticator app off and sets it up again under **Settings → Two-factor authentication**, after signing in with a recovery code. An admin can't do it for them |
-| `private_key_encrypted` | `KilnCMS.Provenance.Settings` (the one content-signing key `/setup` generated; absent when you mount your own) | With no key mounted, new fires are served `unsigned`, with no error. Manifests the lost key signed read *unverifiable*, because the instance no longer holds that key | None in the app: the row has no rotate action. Mount a new key (`KILN_PROVENANCE_KEY_FILE`), and register the lost key's public half, which is stored in the clear (`SELECT public_key_pem FROM provenance_settings`), in `KILN_PROVENANCE_RETIRED_KEY_FILES`, so what it signed verifies again ([provenance.md](provenance.md#key-rotation)) |
+| `private_key_encrypted` | `KilnCMS.Provenance.Settings` (the one content-signing key `/setup` generated; absent when you mount your own) | With no key mounted, new fires are served `unsigned`. Each node logs a warning once, and the console overview tells platform admins the key can't be decrypted instead of offering to generate one. Manifests the lost key signed read *unverifiable*, because the instance no longer holds that key | None in the app: the row has no rotate action. Mount a new key (`KILN_PROVENANCE_KEY_FILE`), and register the lost key's public half, which is stored in the clear (`SELECT public_key_pem FROM provenance_settings`), in `KILN_PROVENANCE_RETIRED_KEY_FILES`, so what it signed verifies again ([provenance.md](provenance.md#key-rotation)) |
 
 A few more things are sealed under this secret but are not columns: the
 subject and body of each **queued** mail job (`KilnCMS.Mail.open_args/1`,
@@ -341,9 +341,11 @@ fails at boot and nothing sends an alert:
   site …: … its API key could not be decrypted"`. Nothing is sent through the
   operator's provider instead.
 - **Provenance** (#1929): with no key mounted, each fire stores no manifest
-  and the artifact is served `unsigned`. Nothing is logged; the console
-  overview shows platform admins the strip it shows on an install with no
-  key.
+  and the artifact is served `unsigned`. Each node logs `Provenance: the
+  generated signing key cannot be decrypted` once, and the console overview
+  shows platform admins a strip with the recovery step. It has no Generate
+  button: the stored key is never replaced, so a new one can't be generated
+  (#3699).
 
 `mix kiln.vault.reencrypt --dry-run` with no old secret is the one check that
 covers all of them at once. It should report `0 unreadable` for every column.
