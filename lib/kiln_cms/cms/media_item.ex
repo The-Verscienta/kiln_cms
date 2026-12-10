@@ -27,7 +27,12 @@ defmodule KilnCMS.CMS.MediaItem do
       AshJsonApi.Resource,
       AshGraphql.Resource,
       AshAdmin.Resource
-    ]
+    ],
+    # The primary `:read` carries `Preparations.ExcludeQuarantinedOnMcp`
+    # (#3340), on purpose. It is a no-op unless the query is a `/mcp` tool's
+    # own, so the relationship loads and policy checks that run the primary
+    # read are unchanged.
+    primary_read_warning?: false
 
   graphql do
     type :media_item
