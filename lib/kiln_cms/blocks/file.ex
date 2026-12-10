@@ -40,7 +40,9 @@ defmodule KilnCMS.Blocks.File do
   @impl Kiln.Block.Renderer
   def render(block, :web) do
     if blank?(block.media_id) do
-      ["<div class=\"kiln-file\"></div>"]
+      # No item picked yet: a placeholder renders nothing, not an empty
+      # box (#3290).
+      []
     else
       [
         "<div class=\"kiln-file\"><a href=\"",

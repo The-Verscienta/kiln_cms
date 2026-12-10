@@ -4,8 +4,9 @@ defmodule Kiln.Advisory.Checks.Headings do
   the page title, and does each one actually say something?
 
   Presence and levels are judged on `body.outline`, which includes the block
-  titles the page renders as `<h2>`. Anchors are judged on `body.headings`,
-  because a block title has none.
+  titles the page renders, at the level they render at
+  (`KilnCMS.Blocks.Outline`). Anchors are judged on `body.headings`, because
+  a block title has none.
 
   The page title is taken to be the `<h1>` on every surface. The content
   templates, previews, newsletter email and `:llm` Markdown all write it above
