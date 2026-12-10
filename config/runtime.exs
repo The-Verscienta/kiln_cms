@@ -251,3 +251,13 @@ if raw = System.get_env("BACKUP_SFTP_PRIVATE_HOSTS") do
   config :kiln_cms, KilnCMS.Backups.Destination.Sftp,
     private_hosts: KilnCMS.Backups.Destination.HostPolicy.parse_private_hosts(raw)
 end
+
+# WebDAV backup destinations (#2222): the hosts an admin may point one at
+# that resolve to a private or loopback address (a NAS on the LAN). Exact
+# names, comma-separated, and its own list: allowing a host for S3 or SFTP
+# opens none of its HTTPS service. It never allows http://. Read in every
+# environment. Down here so no anchor above shifts.
+if raw = System.get_env("BACKUP_WEBDAV_PRIVATE_HOSTS") do
+  config :kiln_cms, KilnCMS.Backups.Destination.Webdav,
+    private_hosts: KilnCMS.Backups.Destination.HostPolicy.parse_private_hosts(raw)
+end

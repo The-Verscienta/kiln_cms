@@ -587,6 +587,115 @@ defmodule KilnCMS.Backups.DestinationConfigTest do
     end
   end
 
+  # #2222: a WebDAV server, checked on save without being contacted (the
+  # test env resolves no names, so nothing is pinned).
+  describe "a WebDAV destination" do
+    alias KilnCMS.Backups.Destination.Webdav
+
+    @webdav_password "webdav-app-password-123"
+
+    defp webdav(url, attrs \\ %{}) do
+      Backups.create_backup_destination(
+        Map.merge(
+          %{
+            name: "Cloud #{System.unique_integer([:positive])}",
+            kind: "webdav",
+            settings: %{"url" => url, "username" => "alice"},
+            secrets: %{"password" => @webdav_password}
+          },
+          attrs
+        ),
+        actor: platform_admin()
+      )
+    end
+
+    test "saves with its password encrypted, and resolves to the adapter's config" do
+      assert {:ok, d} = webdav("https://cloud.example.com/remote.php/dav/files/alice/Backups")
+
+      refute stored_ciphertext(d.id) =~ @webdav_password
+      refute inspect(d) =~ @webdav_password
+
+      assert {:ok, %Config{kind: "webdav", secrets: %{"password" => @webdav_password}}} =
+               resolve(d)
+    end
+
+    test "http://, a URL with a password in it, or no password is refused" do
+      assert {:error, error} = webdav("http://cloud.example.com/dav")
+      assert messages(error) =~ "the URL must use https://"
+
+      assert {:error, error} = webdav("https://alice:pw@cloud.example.com/dav")
+      assert messages(error) =~ "must not hold a username or password"
+
+      assert {:error, error} = webdav("https://cloud.example.com/dav", %{secrets: %{}})
+      assert messages(error) =~ "password"
+    end
+
+    test "a private host is refused until BACKUP_WEBDAV_PRIVATE_HOSTS lists it" do
+      assert {:error, error} = webdav("https://10.0.0.5/dav")
+      assert messages(error) =~ "BACKUP_WEBDAV_PRIVATE_HOSTS"
+
+      previous = Application.get_env(:kiln_cms, Webdav, [])
+      Application.put_env(:kiln_cms, Webdav, Keyword.put(previous, :private_hosts, ["10.0.0.5"]))
+      on_exit(fn -> Application.put_env(:kiln_cms, Webdav, previous) end)
+
+      assert {:ok, _} = webdav("https://10.0.0.5/dav")
+    end
+
+    test "the URL and username can't change after create; the password can" do
+      {:ok, d} = webdav("https://cloud.example.com/dav/kiln")
+
+      for settings <- [
+            %{"url" => "https://cloud.example.com/dav/other", "username" => "alice"},
+            %{"url" => "https://cloud.example.com/dav/kiln", "username" => "bob"}
+          ] do
+        assert {:error, error} =
+                 Backups.update_backup_destination(d, %{settings: settings},
+                   actor: platform_admin()
+                 )
+
+        assert messages(error) =~ "add a new destination instead"
+      end
+
+      # The same place, spelled differently, is not a move.
+      assert {:ok, d} =
+               Backups.update_backup_destination(
+                 d,
+                 %{
+                   settings: %{
+                     "url" => "https://Cloud.Example.com/dav/kiln/",
+                     "username" => "alice"
+                   },
+                   secrets: %{"password" => @other_secret}
+                 },
+                 actor: platform_admin()
+               )
+
+      assert {:ok, %Config{secrets: %{"password" => @other_secret}}} = resolve(d)
+    end
+
+    test "a folder inside another's on the same server and account is refused" do
+      assert {:ok, _} = webdav("https://cloud.example.com/dav/kiln")
+
+      assert {:error, error} = webdav("https://cloud.example.com/dav/kiln/inner")
+      assert messages(error) =~ "another destination"
+
+      # Nextcloud's legacy URL for the same folder is the same place.
+      assert {:ok, _} = webdav("https://cloud.example.com/remote.php/dav/files/alice/Backups")
+
+      assert {:error, error} = webdav("https://cloud.example.com/remote.php/webdav/Backups")
+      assert messages(error) =~ "another destination"
+
+      # Another account, or another host, may be another place: it saves,
+      # and retention keeps off both.
+      assert {:ok, _} =
+               webdav("https://cloud.example.com/dav/kiln", %{
+                 settings: %{"url" => "https://cloud.example.com/dav/kiln", "username" => "bob"}
+               })
+
+      assert {:ok, _} = webdav("https://other.example.com/dav/kiln")
+    end
+  end
+
   describe "an uninstalled adapter's destination" do
     setup do
       d =

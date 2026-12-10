@@ -290,6 +290,25 @@ defmodule KilnCMS.Backups.ConsoleOriginTest do
       refute_received {:resolved, _name}
     end
 
+    # #2222: a WebDAV create is a destination write like any other.
+    test "a WebDAV create is refused too", %{admin: admin} do
+      attrs = %{
+        name: "Cloud",
+        kind: "webdav",
+        enabled: false,
+        settings: %{"url" => "https://cloud.example/dav/kiln", "username" => "kiln"},
+        secrets: %{"password" => "a-password-123"}
+      }
+
+      resolver!()
+
+      assert {:error, %Ash.Error.Invalid{errors: [%Refused{reason: :console_shares_origin}]}} =
+               Backups.create_backup_destination(attrs, actor: admin)
+
+      refute_received {:resolved, _name}
+      assert [_only] = Backups.list_backup_destinations!(actor: admin)
+    end
+
     test "a non-admin is told forbidden, not the origin", %{row: row} do
       editor = BackupSchedules.user(:editor)
 

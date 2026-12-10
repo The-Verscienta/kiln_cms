@@ -2,8 +2,8 @@ defmodule Kiln.BackupDestination do
   @moduledoc """
   The contract for a **backup destination** (kiln_cms#2220): somewhere an
   in-app backup copies its finished files, beside the copy it keeps in
-  `BACKUP_DIR`. Kiln's own Local, Rclone, S3 and SFTP destinations implement
-  it, and so can a plugin's.
+  `BACKUP_DIR`. Kiln's own Local, Rclone, S3, SFTP and WebDAV destinations
+  implement it, and so can a plugin's.
 
   A plugin contributes one from its entry module:
 
@@ -243,7 +243,8 @@ defmodule Kiln.BackupDestination do
   The stable identifier stored on each destination of this adapter. Rows
   outlive module names, so this must never change once destinations carry
   it. Lowercase letters, digits and `_`, at most 32 characters. `local`,
-  `rclone`, `s3` and `sftp` are Kiln's own (`sftp` since KilnCMS 1.12).
+  `rclone`, `s3`, `sftp` and `webdav` are Kiln's own (`sftp` since KilnCMS
+  1.12, `webdav` since KilnCMS 1.16).
   """
   @callback kind() :: String.t()
 
