@@ -117,6 +117,11 @@ defmodule KilnCMS.CMS.Menus do
       delivery. Defaults to `false`.
     * `:fallback` — the request's fallback mode (`:site`, `:none`,
       `{:only, locale}`). Defaults to `:site`.
+    * `:targets?` — add `target_type` and `target_id` to each `:content`
+      node, for a caller that goes on to read or edit the linked record (the
+      `/mcp` `read_menus` tool). Only kept nodes carry them, so they name
+      nothing the URL didn't already. Defaults to `false`, which is the shape
+      `GET /api/menus/:key` and the GraphQL `menu` query serve.
   """
   @spec resolve(String.t(), String.t(), Ash.UUID.t(), keyword()) ::
           {:ok, Menu.t(), [node_map()]} | :not_found
@@ -137,6 +142,40 @@ defmodule KilnCMS.CMS.Menus do
         nil -> nil
         menu -> {:ok, menu, tree(menu, org_id, opts)}
       end
+    end)
+  end
+
+  @doc """
+  Every menu of `org_id` matching `filters` (`:key`, `:locale`), each resolved
+  for `actor` as delivery resolves it (#3343): `%{key, name, locale, items}`,
+  `items` being `tree/3`'s nodes with `targets?: true`.
+
+  What the `/mcp` `read_menus` tool returns, whoever holds the key. The stored
+  rows carry hidden items and links to unpublished content, so no role gets
+  them here: the tree is the one a visitor holding `actor`'s audiences on this
+  site would be served — `:public` plus `KilnCMS.Accounts.Scoping.audiences/2`,
+  the same per-org, fail-closed answer the content read policies use
+  (`Checks.InAudience`). A platform admin with no membership on the site, or
+  an actor whose membership is pending, gets the public tree.
+
+  No locale fallback: it lists the variants that exist.
+  """
+  @spec delivered(map() | nil, Ash.UUID.t(), keyword()) :: [map()]
+  def delivered(actor, org_id, filters \\ []) do
+    audiences = Enum.uniq([:public | KilnCMS.Accounts.Scoping.audiences(actor, org_id)])
+    filter = Keyword.take(filters, [:key, :locale]) |> Enum.reject(&is_nil(elem(&1, 1)))
+
+    # Under the policies with no actor, as `resolve/4` reads: `Menu` is
+    # world-readable, and the menu's identity is not what is gated.
+    [query: [filter: filter], authorize_with: :error, tenant: org_id]
+    |> CMS.list_menus!()
+    |> Enum.map(fn menu ->
+      %{
+        key: menu.key,
+        name: menu.name,
+        locale: menu.locale,
+        items: tree(menu, org_id, audiences: audiences, targets?: true)
+      }
     end)
   end
 
@@ -304,7 +343,7 @@ defmodule KilnCMS.CMS.Menus do
       |> Enum.filter(&keep?(&1, urls, include_hidden?))
       |> Enum.group_by(& &1.parent_id)
 
-    build(by_parent, nil, urls)
+    build(by_parent, nil, urls, Keyword.get(opts, :targets?, false))
   end
 
   # A menu's items, under the policies with no actor: `MenuItem` is
@@ -327,7 +366,7 @@ defmodule KilnCMS.CMS.Menus do
   # out never appears: `build/3` only descends from parents it kept, so a
   # dropped section takes its links with it rather than promoting them to the
   # top level, which is what an "omit unpublished" rule has to mean visually.
-  defp build(by_parent, parent_id, urls) do
+  defp build(by_parent, parent_id, urls, targets?) do
     by_parent
     |> Map.get(parent_id, [])
     |> Enum.map(fn item ->
@@ -337,10 +376,16 @@ defmodule KilnCMS.CMS.Menus do
         url: url_for(item, urls),
         link_type: item.link_type,
         open_in_new_tab: item.open_in_new_tab,
-        children: build(by_parent, item.id, urls)
+        children: build(by_parent, item.id, urls, targets?)
       }
+      |> put_target(item, targets?)
     end)
   end
+
+  defp put_target(node, %{link_type: :content} = item, true),
+    do: Map.merge(node, %{target_type: item.target_type, target_id: item.target_id})
+
+  defp put_target(node, _item, _targets?), do: node
 
   defp url_for(%{link_type: :content} = item, urls), do: Map.get(urls, item.id)
   defp url_for(%{link_type: :url, url: url}, _urls), do: url

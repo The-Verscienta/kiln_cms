@@ -121,7 +121,7 @@ defmodule KilnCMSWeb.McpTest do
   describe "listing invariants" do
     # Tools that are not a `:read` action but write nothing: generic actions
     # that only read.
-    @read_only_generic ~w(search_content)
+    @read_only_generic ~w(search_content read_menus)
 
     # name => {resource, action type}, for every tool the forward serves.
     defp served_tools do

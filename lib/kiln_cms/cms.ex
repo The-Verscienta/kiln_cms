@@ -243,6 +243,27 @@ defmodule KilnCMS.CMS do
                     "when asked to."
     end
 
+    # Site structure (#3343), read-only. Menus come resolved — the stored rows
+    # carry hidden items and links to unpublished content, so the tool serves
+    # every key the tree a visitor holding the owner's audiences is served.
+    # Redirects are world-readable rows already (JSON:API, GraphQL).
+    tool :read_menus, KilnCMS.CMS.Menu, :delivered do
+      description "List the site's navigation menus (key, name, locale) with their items as " <>
+                    "the site serves them: nested label, url, link_type and children, plus " <>
+                    "target_type and target_id for a link to content. Hidden items and links " <>
+                    "to unpublished content (or content outside your audiences) are not shown, " <>
+                    "with their children. Filter by key (main, footer) and locale."
+    end
+
+    tool :read_redirects, KilnCMS.CMS.Redirect, :read do
+      description "List the site's 301 redirects. path is the retired address: the type's " <>
+                    "path prefix plus the old slug, with no locale prefix (e.g. /blog/old-slug, " <>
+                    "/old-page); target_type and target_id name the record it now leads to. " <>
+                    "Before choosing a slug, filter on path to see whether it was used: a " <>
+                    "published record moved onto a redirected path replaces that redirect. " <>
+                    "Returns a page at a time, so filter rather than scan."
+    end
+
     # Payload links (R8): the same `:create_link` / `:update_link` actions
     # `/api/json/content-links` serves, so a link is authorized as an edit of
     # its source record and `kind: :reference` is refused. No destroy tool,
@@ -507,6 +528,7 @@ defmodule KilnCMS.CMS do
       define :list_menus, action: :read
       define :get_menu, action: :read, get_by: [:id]
       define :get_menu_by_key, action: :by_key, args: [:key, :locale]
+      define :list_delivered_menus, action: :delivered
       define :create_menu, action: :create
       define :update_menu, action: :update
       define :destroy_menu, action: :destroy

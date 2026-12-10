@@ -169,6 +169,8 @@ config :kiln_cms,
     :create_category,
     :update_tag,
     :update_category,
+    :read_menus,
+    :read_redirects,
     :read_content_links,
     :create_content_link,
     :update_content_link
