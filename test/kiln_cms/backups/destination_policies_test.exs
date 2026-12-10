@@ -22,6 +22,8 @@ defmodule KilnCMS.Backups.DestinationPoliciesTest do
   defp refused_people,
     do: [user(:editor), user(:viewer), site_admin(), nil, SystemActor.new(:firing)]
 
+  @fingerprint "SHA256:" <> String.duplicate("T", 43)
+
   defp label(actor), do: inspect(actor && Map.get(actor, :role, actor))
 
   defp new_attrs,
@@ -63,6 +65,10 @@ defmodule KilnCMS.Backups.DestinationPoliciesTest do
         assert {:error, %Ash.Error.Forbidden{}} =
                  Backups.record_backup_destination_test(d, %{ok: true}, actor: actor),
                "record_test_result must refuse #{label(actor)}"
+
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 Backups.record_backup_destination_host_key_refused(d, @fingerprint, actor: actor),
+               "record_host_key_refused must refuse #{label(actor)}"
       end
 
       assert [%{enabled: true, last_tested_at: nil, position: 0}] =
@@ -109,6 +115,19 @@ defmodule KilnCMS.Backups.DestinationPoliciesTest do
                Backups.record_backup_destination_test(d, %{ok: true}, actor: system)
     end
 
+    test "may record a refused contact, which stamps only a row trusting that key (#3427)" do
+      # A Fake row trusts no key: authorized, but no row matches the write.
+      d = destination!()
+
+      assert {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Changes.StaleRecord{} | _]}} =
+               Backups.record_backup_destination_host_key_refused(d, @fingerprint,
+                 actor: Backups.system()
+               )
+
+      assert %{host_key_refused_at: nil} =
+               Backups.get_backup_destination!(d.id, actor: Backups.system())
+    end
+
     test "can't create, update or destroy" do
       d = destination!()
       system = Backups.system()
@@ -151,6 +170,15 @@ defmodule KilnCMS.Backups.DestinationPoliciesTest do
 
       assert {:error, %Ash.Error.Forbidden{}} =
                Backups.record_backup_destination_test(d, %{ok: true}, actor: platform_admin())
+    end
+
+    test "can't record a refused contact" do
+      d = destination!()
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Backups.record_backup_destination_host_key_refused(d, @fingerprint,
+                 actor: platform_admin()
+               )
     end
   end
 end

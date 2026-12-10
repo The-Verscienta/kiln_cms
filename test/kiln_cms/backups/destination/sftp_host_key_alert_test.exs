@@ -4,7 +4,7 @@ defmodule KilnCMS.Backups.Destination.SftpHostKeyAlertTest do
   (#3201): two servers whose keys change inside one alert window each raise
   an alert naming them, while one server failing again inside the hour
   raises neither a second event nor a second alert. The rows stay platform
-  alerts.
+  alerts. `refused/2` stamps the refusal on the row every time (#3427).
 
   `async: false`: it turns security alerts on, sets the alert window length
   and `BACKUP_SFTP_PRIVATE_HOSTS` (all application env, VM-global).
@@ -12,6 +12,8 @@ defmodule KilnCMS.Backups.Destination.SftpHostKeyAlertTest do
   use KilnCMS.DataCase, async: false
 
   @moduletag :capture_log
+
+  import ExUnit.CaptureLog
 
   alias KilnCMS.Backups
   alias KilnCMS.Backups.Destination.Sftp
@@ -179,5 +181,66 @@ defmodule KilnCMS.Backups.Destination.SftpHostKeyAlertTest do
 
     assert [_event] = events()
     assert alert_rows() == []
+  end
+
+  describe "refused/2 (#3427)" do
+    defp trusting!(row, fingerprint, actor) do
+      {:ok, row} =
+        Backups.trust_backup_destination_host_key(
+          row,
+          "ssh-ed25519",
+          fingerprint,
+          :entered,
+          %{previous_fingerprint: nil, scanned_for: Sftp.Target.server(row.settings)},
+          actor: actor
+        )
+
+      row
+    end
+
+    defp refused_at(row),
+      do: Backups.get_backup_destination!(row.id, actor: Backups.system()).host_key_refused_at
+
+    test "stamps every refusal, even when the hour's alert is already claimed", ctx do
+      row = ctx.platform |> destination!() |> trusting!(@trusted, ctx.platform)
+      assert refused_at(row) == nil
+
+      mismatch!(row)
+      assert :ok = HostKeyAlert.refused(row.id, @trusted)
+      first = refused_at(row)
+      assert %DateTime{} = first
+
+      # The hourly claim is taken: no second event, but a second stamp.
+      mismatch!(row)
+      assert :ok = HostKeyAlert.refused(row.id, @trusted)
+      assert DateTime.compare(refused_at(row), first) == :gt
+      assert [_one_event] = events()
+    end
+
+    test "a refusal of a key the row no longer trusts changes nothing", ctx do
+      row = ctx.platform |> destination!() |> trusting!(@trusted, ctx.platform)
+      before = Backups.get_backup_destination!(row.id, actor: Backups.system())
+
+      log = capture_log(fn -> assert :ok = HostKeyAlert.refused(row.id, @offered) end)
+
+      refute log =~ "not stamped"
+      after_ = Backups.get_backup_destination!(row.id, actor: Backups.system())
+      assert after_.host_key_refused_at == nil
+      assert after_.updated_at == before.updated_at
+    end
+
+    test "a row with no trusted key, a gone row and no id stamp nothing", ctx do
+      row = destination!(ctx.platform)
+      assert :ok = HostKeyAlert.refused(row.id, @trusted)
+      assert refused_at(row) == nil
+
+      assert :ok = HostKeyAlert.refused(Ash.UUID.generate(), @trusted)
+      assert :ok = HostKeyAlert.refused(nil, @trusted)
+    end
+
+    test "a failed write is logged, never raised" do
+      log = capture_log(fn -> assert :ok = HostKeyAlert.refused("not-a-uuid", @trusted) end)
+      assert log =~ "an SFTP host key refusal was not stamped"
+    end
   end
 end

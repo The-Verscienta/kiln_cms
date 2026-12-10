@@ -67,19 +67,41 @@ Every summary line below that was shortened links to its own entry there.
   Older releases can't parse such a rule. The recurrence engine version goes to 4, so the first boot queues the occurrence backfill; it changes no stored dates. No migration.
   ([#3761](https://github.com/The-Verscienta/kiln_cms/pull/3761) · [long form](docs/changelog/unreleased.md#yearly-byday-ordinal-rollback))
 
+- **Two SFTP destinations on different servers whose paths nest only when case is ignored (`/Backups` and `/backups/kiln`) stop pruning until both trust host keys and pass a Test, or one folder is renamed.**
+  Retention's possible-overlap check now ignores case; the save-time overlap check is unchanged. No migration; rolling back is safe.
+  ([#3764](https://github.com/The-Verscienta/kiln_cms/pull/3764) · [long form](docs/changelog/unreleased.md#sftp-possible-overlap-ignores-case))
+- **Two nested SFTP destinations proven to be different servers may need a Test on both rows after upgrading, when either row's last Test was within 30 seconds of the later trust.**
+  The tab shows "Press Test on both destinations to let them prune."; the migration adds two nullable columns, and rolling back is safe.
+  ([#3764](https://github.com/The-Verscienta/kiln_cms/pull/3764) · [long form](docs/changelog/unreleased.md#sftp-distinct-server-proof-upgrade))
+
 ### Added
 
 - **Events: a yearly rule without BYMONTH accepts a BYDAY ordinal up to ±53 (`FREQ=YEARLY;BYDAY=20MO` is every 20th Monday of the year); monthly rules and yearly rules with BYMONTH stay at ±1..5.**
   ([#3761](https://github.com/The-Verscienta/kiln_cms/pull/3761) · [long form](docs/changelog/unreleased.md#yearly-byday-ordinals))
 - **Events: the editor warns, without blocking the save, when an event's start date isn't one of its recurrence rule's dates, and names the first date the site will show.**
   ([#3761](https://github.com/The-Verscienta/kiln_cms/pull/3761) · [long form](docs/changelog/unreleased.md#recurrence-start-warning))
+- **An SFTP destination's path may hold letters and digits of any script (`/volume1/Sauvegardes Société`), stored in composed Unicode form (NFC).**
+  A folder the server already has in decomposed form is used as it is, with no twin made beside it.
+  ([#3764](https://github.com/The-Verscienta/kiln_cms/pull/3764) · [long form](docs/changelog/unreleased.md#sftp-unicode-folder-names))
 
 ### Changed
 
+- **A passing SFTP Test records the host key it verified and is dated from its start, and any contact refused for a changed host key blocks pruning on nested SFTP pairs until both pass a Test again.**
+  ([#3764](https://github.com/The-Verscienta/kiln_cms/pull/3764) · [long form](docs/changelog/unreleased.md#sftp-distinct-server-proof))
+
+- **Record cards: the cap of 10 open cards counts the whole page, across every field with "Let editors edit the related record here", not each field on its own.**
+  ([#3769](https://github.com/The-Verscienta/kiln_cms/pull/3769) · [long form](docs/changelog/unreleased.md#record-cards-cap-per-page))
+- **Record cards: Restore on a version and Reload latest are refused while a card has unsaved edits ("Save or discard the changes to the related records first.").**
+  ([#3769](https://github.com/The-Verscienta/kiln_cms/pull/3769) · [long form](docs/changelog/unreleased.md#record-cards-restore-reload-refused))
 - **Search: `GET /api/search`'s `Server-Timing` times the term-evidence gate as its own `gate` metric, so `fuzzy` no longer includes it; compare `fuzzy` across this upgrade only with `gate` added back.**
   ([#3773](https://github.com/The-Verscienta/kiln_cms/pull/3773) · [long form](docs/changelog/unreleased.md#search-gate-server-timing))
 - **Search: the compound leg reads only rows whose stored names hold every word of a spaced rewrite (`huang qi` for the query `huangqi`), cutting its cost on catalogs of pinyin names; it no longer finds a record by a searchable name that repeats the record's SEO fields, excerpt or block text.**
   ([#3773](https://github.com/The-Verscienta/kiln_cms/pull/3773) · [long form](docs/changelog/unreleased.md#compound-prefilter-whole-span))
+
+### Fixed
+
+- **After a record card stops a save or publish, text waiting to be autosaved on the page is autosaved again instead of waiting for the next keystroke.**
+  ([#3769](https://github.com/The-Verscienta/kiln_cms/pull/3769) · [long form](docs/changelog/unreleased.md#record-cards-autosave-after-stopped-cascade))
 
 ## [1.15.1] - 2026-12-10
 

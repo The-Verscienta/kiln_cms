@@ -464,7 +464,7 @@ defmodule KilnCMS.Backups.Destination do
   prefix inside the other, whatever their endpoint host or port, in any
   reading `overlap?/2` makes of them (#3141); two SFTP
   locations one path inside the other, whatever their host, port or user
-  (#2222). One bucket
+  (#2222), compared without regard to case (#3426). One bucket
   answers to many hosts (AWS's global and regional endpoints, an R2
   account's jurisdiction hosts, a MinIO by name and by IP), and the app
   can't tell those from two stores that each hold a bucket of that name.
@@ -481,16 +481,25 @@ defmodule KilnCMS.Backups.Destination do
 
   # One SFTP server answers to many names and logins (a NAS by name and by
   # IP, two users on one disk), so two SFTP paths one inside the other may
-  # be the same folder whatever host, port or user they name (#2222).
+  # be the same folder whatever host, port or user they name (#2222). Many
+  # such servers match names without regard to case (a NAS's SMB-style
+  # shares, macOS), so the paths are compared case-folded (#3426):
+  # `:string.casefold/1`, which folds `Straße` and `STRASSE` alike, where
+  # `String.downcase/1` would not. `overlap?/2` stays exact.
   def possible_overlap?(
         {:sftp, _host_a, _port_a, _user_a, a},
         {:sftp, _host_b, _port_b, _user_b, b}
       ),
-      do: nested?(a, b)
+      do: nested?(casefold(a), casefold(b))
 
   def possible_overlap?(a, b), do: overlap?(a, b)
 
   defp nested?(a, b), do: List.starts_with?(a, b) or List.starts_with?(b, a)
+
+  # `location/1` reads settings as stored, valid or not: a segment that
+  # isn't UTF-8 is compared as it is.
+  defp casefold(segments),
+    do: Enum.map(segments, &if(String.valid?(&1), do: :string.casefold(&1), else: &1))
 
   defp same_s3_place?({:s3, host, port, bucket, a}, {:s3, host, port, bucket, b}),
     do: nested?(a, b)

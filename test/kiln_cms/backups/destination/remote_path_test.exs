@@ -69,14 +69,82 @@ defmodule KilnCMS.Backups.Destination.RemotePathTest do
             "a$b",
             "a;b",
             "a'b",
-            "a\"b",
-            "café"
+            "a\"b"
           ] do
         assert {:error, message} = RemotePath.folder_segments(hostile, "the path"),
                inspect(hostile)
 
         assert message =~ "the path"
       end
+    end
+
+    test "letters and digits of any script are allowed (#3426)" do
+      for {path, segments} <- [
+            {"/volume1/Sauvegardes Société", ["volume1", "Sauvegardes Société"]},
+            {"/Ünïcödé/kiln", ["Ünïcödé", "kiln"]},
+            {"/备份/站点", ["备份", "站点"]},
+            {"/Резервные копии", ["Резервные копии"]},
+            {"/Straße 12", ["Straße 12"]}
+          ] do
+        assert RemotePath.folder_segments(path, "the path") == {:ok, segments}, inspect(path)
+      end
+    end
+
+    test "decomposed text, marks, look-alikes and invisible characters are refused (#3426)" do
+      nfd = :unicode.characters_to_nfd_binary("/Société")
+      assert nfd != "/Société"
+
+      for hostile <- [
+            # NFD: e + U+0301 COMBINING ACUTE ACCENT.
+            nfd,
+            # A combining mark on its own.
+            "/a/\u0301",
+            # U+212B ANGSTROM SIGN, whose NFC is U+00C5.
+            "/\u212B",
+            # NO-BREAK SPACE, RIGHT-TO-LEFT OVERRIDE, ZERO WIDTH JOINER.
+            "/a\u00A0b",
+            "/a\u202Eb",
+            "/a\u200Db",
+            # Other spaces and separators.
+            "/a\u2028b",
+            "/a\u3000b",
+            # Invalid UTF-8.
+            "/a" <> <<0xFF>> <> "b",
+            "/é/../x",
+            "/é\0",
+            "/é\x1f",
+            "/~é",
+            "/é\\x"
+          ] do
+        assert {:error, message} = RemotePath.folder_segments(hostile, "the path"),
+               inspect(hostile)
+
+        assert message =~ "the path"
+      end
+
+      assert {:error, "the path must be written in composed (NFC) form"} =
+               RemotePath.folder_segments("/\u212B", "the path")
+    end
+
+    test "a folder name is at most 255 bytes, however few characters" do
+      # "é" is two bytes in UTF-8.
+      assert {:ok, [_]} =
+               RemotePath.folder_segments("/" <> String.duplicate("é", 127), "the path")
+
+      assert {:error, _} =
+               RemotePath.folder_segments("/" <> String.duplicate("é", 128), "the path")
+
+      assert {:error, "the path is too long"} =
+               RemotePath.folder_segments(
+                 String.duplicate("/" <> String.duplicate("é", 100), 3),
+                 "the path"
+               )
+    end
+
+    test "S3's prefix and a call's file names stay ASCII" do
+      assert {:error, _} = RemotePath.segments("Société", "the prefix")
+      assert {:error, _} = RemotePath.safe_ref("db", "kiln-db-é.dump")
+      refute RemotePath.segment?("é")
     end
 
     test "a folder name may not start or end with a space" do
