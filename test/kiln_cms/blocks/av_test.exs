@@ -15,9 +15,10 @@ defmodule KilnCMS.Blocks.AVTest do
   defp web(block), do: block |> Blocks.render(:web) |> IO.iodata_to_binary()
 
   describe "an empty (just-inserted) block" do
-    test "renders a placeholder rather than a player with no source" do
-      assert web(video(%{})) == "<div class=\"kiln-video\"></div>"
-      assert web(audio(%{})) == "<div class=\"kiln-audio\"></div>"
+    # Nothing, not an empty `kiln-video`/`kiln-audio` box (#3290).
+    test "renders nothing rather than a player with no source" do
+      assert web(video(%{})) == ""
+      assert web(audio(%{})) == ""
     end
 
     test "the :json surface carries no src either" do
@@ -54,8 +55,8 @@ defmodule KilnCMS.Blocks.AVTest do
     end
 
     test "a javascript: url is rejected outright, not rendered" do
-      assert web(video(%{url: "javascript:alert(1)"})) == "<div class=\"kiln-video\"></div>"
-      assert web(audio(%{url: "javascript:alert(1)"})) == "<div class=\"kiln-audio\"></div>"
+      assert web(video(%{url: "javascript:alert(1)"})) == ""
+      assert web(audio(%{url: "javascript:alert(1)"})) == ""
     end
   end
 
