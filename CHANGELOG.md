@@ -134,6 +134,9 @@ else.
 - **Federation: a document published, unpublished and published again now goes out under new `Create` and `Delete` activity ids, so servers that deduplicate on the id no longer drop it.**
   Both ids end with the publish's time; the object id is unchanged, so Mastodon still refuses the re-publish (#3712).
   ([#3734](https://github.com/The-Verscienta/kiln_cms/pull/3734) · [long form](docs/changelog/unreleased.md#federation-republish-ids))
+- **The security-page publisher writes notices to a `security_notice` type that has no `affected` field, instead of stopping.**
+  The run logs a note to add the field; readers fall back to `affected_versions` meanwhile. A mistyped `affected` still fails the run.
+  ([#3733](https://github.com/The-Verscienta/kiln_cms/pull/3733))
 
 ### Security
 

@@ -26,7 +26,11 @@ defmodule PublishSecurity do
   @core_package "kiln_cms"
 
   # The custom fields the `security_notice` type must define, by machine
-  # name, and the field types each may have.
+  # name, and the field types each may have. An `optional:` field may be
+  # missing from the type: the notices are written without it and the log
+  # says so. It must still have the right type when it is there. `affected`
+  # is optional because kilncms.dev's type predates it (#3613), and readers
+  # fall back to the joined `affected_versions` when it is absent.
   @fields [
     %{
       name: "package",
@@ -44,7 +48,8 @@ defmodule PublishSecurity do
       name: "affected",
       types: ["json"],
       label: "Affected packages",
-      note: "per-package ranges; structured counterpart of affected_versions"
+      note: "per-package ranges; structured counterpart of affected_versions",
+      optional: true
     },
     %{
       name: "patched_versions",
@@ -352,9 +357,11 @@ defmodule PublishSecurity do
 
   `cve_id` is left out rather than written empty when the advisory has none:
   `custom_fields` merges per key, so a CVE assigned after publication fills
-  in on the next run.
+  in on the next run. `omit` names fields the site's type does not define
+  (the optional ones `check_type/2` reports as `missing`), which are left out
+  too.
   """
-  def entry_attrs(notice) do
+  def entry_attrs(notice, omit \\ []) do
     fields =
       %{
         "package" => notice.package,
@@ -368,6 +375,7 @@ defmodule PublishSecurity do
       }
 
     fields = if notice.cve_id, do: Map.put(fields, "cve_id", notice.cve_id), else: fields
+    fields = Map.drop(fields, omit)
 
     %{
       "title" => notice.title,
@@ -487,8 +495,9 @@ defmodule PublishSecurity do
 
   @doc """
   Checks a `GET /type-definitions/by-name/:name?include=field_definitions`
-  body against `fields/0`: `{:ok, %{id, path_segment, feed?}}`, or `{:error,
-  message}` naming every missing or mistyped field.
+  body against `fields/0`: `{:ok, %{id, path_segment, feed?, missing}}`, or
+  `{:error, message}` naming every missing or mistyped field. `missing` lists
+  the optional fields the type does not define, which the run writes without.
   """
   def check_type(%{"data" => %{"id" => id, "attributes" => attrs}} = body, type_name) do
     defined =
@@ -496,7 +505,10 @@ defmodule PublishSecurity do
           into: %{},
           do: {field["name"], to_string(field["field_type"])}
 
-    problems = Enum.flat_map(@fields, &field_problem(&1, Map.get(defined, &1.name)))
+    {missing, required} =
+      Enum.split_with(@fields, &(&1[:optional] == true and not Map.has_key?(defined, &1.name)))
+
+    problems = Enum.flat_map(required, &field_problem(&1, Map.get(defined, &1.name)))
 
     case problems do
       [] ->
@@ -504,7 +516,8 @@ defmodule PublishSecurity do
          %{
            id: id,
            path_segment: attrs["path_segment"],
-           feed?: attrs["has_published_feed"] == true
+           feed?: attrs["has_published_feed"] == true,
+           missing: Enum.map(missing, & &1.name)
          }}
 
       _ ->
@@ -528,7 +541,8 @@ defmodule PublishSecurity do
   def type_setup(type_name) do
     fields =
       Enum.map_join(@fields, "\n", fn f ->
-        "    #{f.name}  (#{hd(f.types)}, label \"#{f.label}\"): #{f.note}"
+        optional = if f[:optional], do: " (optional)", else: ""
+        "    #{f.name}  (#{hd(f.types)}, label \"#{f.label}\"): #{f.note}#{optional}"
       end)
 
     """
@@ -566,6 +580,15 @@ defmodule PublishSecurity do
           "  note  \"#{type_name}\" has no published feed: tick it in /editor/types, or /#{type.path_segment}/feed.xml is a 404"
         )
 
+    for name <- type.missing do
+      field = Enum.find(@fields, &(&1.name == name))
+
+      IO.puts(
+        "  note  \"#{type_name}\" has no \"#{name}\" field, so notices are written without it: " <>
+          "add it in /editor/types (#{hd(field.types)}, label \"#{field.label}\")"
+      )
+    end
+
     entries = {"/entries", "entry", [{"type_name", type_name}]}
     pages = {"/pages", "page", []}
     create_entry = &%{"slug" => &1, "type_definition_id" => type.id}
@@ -574,7 +597,7 @@ defmodule PublishSecurity do
       Enum.map(notices, fn notice ->
         API.report(
           notice.slug,
-          API.upsert(req, entries, notice.slug, entry_attrs(notice), create_entry)
+          API.upsert(req, entries, notice.slug, entry_attrs(notice, type.missing), create_entry)
         )
       end)
 
