@@ -101,6 +101,33 @@ choices that carry weight:
 Added in part 2b: the unsaved-changes guard, the cascade on the parent's Save and
 workflow steps, and expanding a record on create.
 
+## What the part 2b follow-ups settle
+
+[#3256](https://github.com/The-Verscienta/kiln_cms/issues/3256),
+[#3251](https://github.com/The-Verscienta/kiln_cms/issues/3251),
+[#3252](https://github.com/The-Verscienta/kiln_cms/issues/3252) and
+[#3254](https://github.com/The-Verscienta/kiln_cms/issues/3254) close the gaps
+part 2b left, without changing the decision above:
+
+- **Every action that writes the parent runs the cascade first, except the
+  draft autosave.** Move to trash and the two publish confirms joined Save and
+  the workflow steps (#3256). The autosave stays parent-only, as part 2b built
+  it, and a dirty card keeps its edits through it (#3251). The cascade holds
+  the parent's autosave while it runs; a cascade that stops gives a parent
+  with text still waiting its autosave back, so that text is not left unsaved
+  until the next keystroke.
+- **Restore and reload are refused while a card is dirty, not cascaded
+  (#3254).** A version restore and the edit conflict's *Reload latest*
+  replace the parent's form while the cards keep their own state, and a
+  reference they take out of a field would take its card, and the edits in
+  it, without a prompt. Refusing (*Save or discard the changes to the related
+  records first.*) is the explicit choice, the same one part 2b made for
+  removing a dirty row. A clean open card is left open.
+- **The cap of ten open cards is per form (#3252)**, as the plan set it. The
+  editor adds up the open cards of every `edit_inline` field, and each picker
+  checks that total before opening a card, including on create. A field
+  hidden by a condition stays on the page, so its cards still count.
+
 ## Rejected
 
 - **A new `widget` value.** A zero-migration shortcut, but it would make

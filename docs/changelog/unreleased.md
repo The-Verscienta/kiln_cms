@@ -58,3 +58,18 @@ carries the reasoning.
   - **Clock skew.** A Test's start, a trust and a refusal are stamped by the clocks of the nodes that did them; nodes whose clocks disagree can order them wrongly. Keep the nodes on NTP.
   - **Why a separate stamp.** ADR 0079 suggested clearing `last_test_ok` on a failing send. That would record a failed Test that never ran; a stamp of its own keeps the Test record truthful.
   - Upgrade behavior: [above](#sftp-distinct-server-proof-upgrade). See [Let two SFTP destinations on different servers both prune](../backups.md#let-two-sftp-destinations-on-different-servers-both-prune).
+
+<a id="record-cards-cap-per-page"></a>
+
+- **The cap of 10 open record cards is per page, not per field (#3252).** The plan for inline editing of related records (#2283) set the cap per parent form, to bound the LiveView's memory, but it shipped per field: each reference picker counted only its own cards, so a page with three fields that have "Let editors edit the related record here" could hold 30. Each picker already reported its open cards to the editor (#3582); the editor now keeps a count per picker and tells each one how many the others hold, and a picker refuses an 11th card on the page with the existing *Close a record before opening another.* A record made with **Add new** opens its card only while the page is under the cap. A field hidden by a condition stays on the page with its cards, so they still count; a field removed from the content type stops counting.
+
+<a id="record-cards-restore-reload-refused"></a>
+
+- **Restore and Reload latest wait until the record cards are saved or discarded (#3254).** A version restore and the edit conflict's **Reload latest** replace the parent's form while each record card keeps its own state, so a reference they took out of a field would also close its card and lose the edits in it, with no prompt. While any card has unsaved edits, **Restore**, **Restore this version** and **Reload latest** (on the "Someone else saved changes" banner and on the restored-from-trash banner) now leave the page as it is and say *Save or discard the changes to the related records first.* The Restore buttons stay enabled; the message comes on the click. An open card with no unsaved edits stays open through a restore or reload whose form still links its record. Unlike Save, publish and Move to trash, these actions don't save the cards first: they discard the parent's own edits, and refusing is the same choice the editor already makes for removing a row with a dirty card. The draft autosave still writes the parent only and leaves a dirty card's edits in place.
+
+## Fixed
+
+<a id="record-cards-autosave-after-stopped-cascade"></a>
+
+- **Text waiting for the autosave is saved after a record card stops a save or publish (#3251).** Before a save, publish or Move to trash, the editor saves each record card with unsaved edits and cancels the page's pending autosave so it can't write the parent halfway through. When a card failed and stopped the run, the autosave stayed cancelled, and the page's waiting text was not saved until the next keystroke. A stopped run now restarts the autosave timer when the page still had text waiting, and leaves a page with nothing waiting as it was.
+

@@ -21663,6 +21663,11 @@ msgstr "Enregistrer le type d'élément"
 msgid "Save key source"
 msgstr "Enregistrer la source de la clé"
 
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Save or discard the changes to the related records first."
+msgstr "Enregistrez ou annulez d’abord les modifications des enregistrements liés."
+
 #: lib/kiln_cms_web/components/content_editor/reference_picker.ex
 #, elixir-autogen, elixir-format
 msgid "Save or discard the changes to this record before closing it."

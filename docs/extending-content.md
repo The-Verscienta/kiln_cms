@@ -2595,10 +2595,13 @@ What to know before relying on it:
 - **Unsaved card edits are guarded like the parent's own.** A card with
   unsaved changes turns on the editor's leave-page warning (closing the tab,
   reloading, following a link), and it stays on until every such card is saved
-  or discarded. The parent's save indicator does not change, and nothing is
-  autosaved for the parent. A row with unsaved card edits cannot be removed or
-  replaced until you save or discard them. Restoring another version of the
-  parent is not guarded by this: save or discard the cards first.
+  or discarded. The parent's save indicator does not change, nothing is
+  autosaved for the parent, and the parent's own autosave never saves a card.
+  A row with unsaved card edits cannot be removed or replaced until you save
+  or discard them, and neither **Restore** on one of the parent's versions nor
+  **Reload latest** (after someone else saved the page) runs while any card
+  has unsaved edits. An open card with no unsaved edits stays open through
+  both, as long as the restored or reloaded page still links its record.
 - **Draft or working copy.** A draft is updated in place. A published record
   gets `save_working_copy` with the title as `working_title`; its live text
   does not change until that record's own **Publish changes**.
@@ -2614,9 +2617,11 @@ What to know before relying on it:
   governs only the connection, not the related record. The server checks again
   when a card opens, and a private field the editor's read grant hides is not
   shown.
-- **A cap.** At most 10 cards are open at once on one field (*Close a record
-  before opening another.*). This is counted per field on the page; the page
-  as a whole has no cap yet.
+- **A cap.** At most 10 cards are open at once on the page, across all its
+  fields with this option (*Close a record before opening another.*). Close
+  one, in any field, to open another. A field hidden by a condition keeps its
+  open cards, and they still count. A record made with **Add new** opens its
+  card only while the page is under the cap.
 - **A disabled parent field disables the card.** If the field is read-only
   for the editor (a read-only grant, a held list or a localization lock), the
   card opens with disabled inputs and Save, because the picker sits in a
@@ -2638,9 +2643,13 @@ What the editor can see go wrong:
   permissions changed.* The record was gone or no longer writable by the
   editor when the card opened.
 - *Close a record before opening another.* Ten cards are already open on the
-  field.
+  page.
 - *Save or discard the changes to this record before closing it.* The card
   has unsaved edits.
+- *Save or discard the changes to the related records first.* You chose
+  **Restore** or **Restore this version** on one of the parent's versions, or
+  **Reload latest**, while a card had unsaved edits. Save or discard each such
+  card, then try again.
 - *N problems on this record. Nothing was saved.* with messages under the
   inputs: the record's own validation refused the save. *Give it a title.*
   means the title was blank, which a card refuses because a blank working

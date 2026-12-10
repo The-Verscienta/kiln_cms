@@ -1,6 +1,6 @@
 # Inline editing of related records: plan
 
-Status: PR 1 built (the `edit_inline` option, fields-admin checkbox, schema export and a read-only card); PR 2a built (Card Save, mock in [inline-reference-card-mock.html](inline-reference-card-mock.html)); PR 2b built (dirty tracking, expand-on-create, and the cascade on Save and workflow steps, pulled forward from PR 3); the rest of PR 3 is not built. Tracking issue: #2283. Written 2026-11-16 against
+Status: PR 1 built (the `edit_inline` option, fields-admin checkbox, schema export and a read-only card); PR 2a built (Card Save, mock in [inline-reference-card-mock.html](inline-reference-card-mock.html)); PR 2b built (dirty tracking, expand-on-create, and the cascade on Save and workflow steps, pulled forward from PR 3); the 2b follow-ups #3251, #3252 and #3254 built; the rest of PR 3 is not built. Tracking issue: #2283. Written 2026-11-16 against
 `main` after #2285 (reference selection and create-on-type, all four PRs) and
 the #2282 plan ([flexible-content-plan.md](../flexible-content-plan.md)). Nothing
 here is a decision until the PR that carries it merges; the questions for the
@@ -338,7 +338,7 @@ children is N child versions plus the parent's, by design.
   only the raw `custom_fields` read differs; documented. PR 3's cascade removes
   the lag for draft children only.
 * **LiveView memory.** One card component per open card, holding a params map
-  (no `AshPhoenix.Form`, see Deviations); capped at 10 per field.
+  (no `AshPhoenix.Form`, see Deviations); capped at 10 per form.
 * **Plugin and dynamic types.** The child's field list comes from the same
   `field_definitions` call as "Add new" (dynamic or compiled); a plugin field
   type is read-only (I4). A removed type makes its row read-only, as the picker
@@ -482,11 +482,15 @@ PR 2b (dirty tracking and expand-on-create) differs from the plan in these place
    it, the parent is not written, and its edits stay in the form. A card that
    does not answer within 20 s counts as a failure. The parent write
    uses the params of the click: typing during the cascade (usually well
-   under a second) is not in that write. Not covered: autosave (it writes the parent
-   only), *Move to trash*, and the publish paths that do not go through the
-   `workflow` event; the lost-update panel and `flag_conflict` handling are
-   unchanged and not re-pinned with cards. The flash names how many cards
-   saved; there is no per-card result list beyond each card's own chip.
+   under a second) is not in that write. *Move to trash*, the change-severity
+   question's *Publish* and the lost-update panel's *Publish* run the same
+   cascade first (#3256). The draft autosave does not: it writes the parent
+   only, by design, and leaves a dirty card dirty with its edits (#3251, pinned
+   by a test). The cascade cancels the parent's autosave timer while it runs; a
+   stopped cascade gives a parent that still had text waiting (`:pending`) its
+   timer back, as a keystroke would, and leaves a saved parent as it was
+   (#3251). The flash names how many cards saved; there is no per-card result
+   list beyond each card's own chip.
 2. **The parent assign is `inline_dirty`, a map of field name to the sorted
    row keys with a dirty card.** The picker sends the whole set, only when it
    changed (`{ReferencePicker, {:inline_dirty, field, keys}}`); the editor
@@ -496,15 +500,28 @@ PR 2b (dirty tracking and expand-on-create) differs from the plan in these place
 3. **"Every exit path" is the existing `UnsavedGuard`.** `beforeunload`, live
    links and `data-guard-nav` controls all read `data-dirty`, so one attribute
    covers them. Version restore and the conflict reload are in-page actions, not
-   exits, and are not separately guarded; whether a card's edits survive them
-   is not pinned by a test yet.
+   exits, so they have their own guard (#3254): while any card is dirty, the
+   restore preview, the restore confirm and *Reload latest* on the
+   edit-conflict banner (the same button on the restored-from-trash banner)
+   are refused with *Save or discard the changes to the related records
+   first.* The Restore buttons stay offered; the click says what to do. A clean
+   open card whose reference the restored or reloaded form still holds stays
+   open, showing the record as stored (pinned by tests). A reload after a lock
+   takeover (`Session`) is not guarded.
 4. **A dirty row cannot be removed or replaced.** Not in the plan: *Remove*,
    a single-reference pick over it and a dropdown change are refused with
    *Save or discard the changes to this record before removing it.*, because
    they would unmount the card and drop its edits without a prompt.
 5. **Expand-on-create (I11)** is decided on the first picker update after the
    create (`expand_new`), so it opens only if the row is actually connected,
-   the actor may write it, and the field has fewer than 10 cards open.
-6. **The cap of 10 is still per picker.** Counting across fields needs the
-   parent to know each picker's open cards; only dirty state was lifted, so
-   this stays a deviation.
+   the actor may write it, and the form has fewer than 10 cards open (per
+   field until #3252, see 6).
+6. **The cap of 10 is per form, as planned (#3252).** Each picker already
+   reports its open cards to the editor (`{ReferencePicker, {:inline_open,
+   picker_id, card_ids}}`, from #3582); the editor keeps a count per picker in
+   `inline_open`, and the custom fields panel passes each picker the others'
+   total as `open_elsewhere`. Opening a card, and expand-on-create, check
+   `own + open_elsewhere < 10`. Only the custom fields panel's pickers take
+   part, since only a top-level reference can be `edit_inline`. A field hidden
+   by a condition stays mounted, so its open cards still count; a picker whose
+   field left the type stops counting.
