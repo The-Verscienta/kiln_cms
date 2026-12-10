@@ -5,7 +5,7 @@ defmodule KilnCMS.Firing.SiteRefireWorker do
 
   Enqueued by `KilnCMS.Accounts.Changes.BustSiteUrls` once a new `slug` or
   `custom_domain` commits. Fired artifacts bake absolute URLs in when they fire
-  (a byline's link, `KilnCMS.Firing.Bylines.url/3`), so without this a fired
+  (a byline's link, built in `KilnCMS.Firing.Bylines`), so without this a fired
   document linked to the old host until it was next published, edited or
   re-fired by hand.
 
