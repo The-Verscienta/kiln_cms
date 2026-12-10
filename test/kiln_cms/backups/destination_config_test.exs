@@ -721,6 +721,154 @@ defmodule KilnCMS.Backups.DestinationConfigTest do
       assert Backups.test_destination(Ash.UUID.generate(), actor: platform_admin()) ==
                {:error, :not_found}
     end
+
+    test "is dated when it began, not when it was recorded (#3427)" do
+      admin = platform_admin()
+
+      d =
+        destination!(
+          %{settings: %{"mode" => "ok", "test_mode" => "sleep", "sleep_ms" => 300}},
+          admin
+        )
+
+      before = DateTime.utc_now()
+      assert {:ok, tested} = Backups.test_destination(d.id, actor: admin)
+      assert tested.last_test_ok == true
+
+      assert DateTime.compare(tested.last_tested_at, before) in [:gt, :eq]
+      assert DateTime.diff(DateTime.utc_now(), tested.last_tested_at, :millisecond) >= 300
+
+      # No host key on a Fake: no fingerprint.
+      assert tested.last_test_fingerprint == nil
+    end
+  end
+
+  # #3427: a passing SFTP Test names the key it verified.
+  describe "test_destination/2 on an SFTP server" do
+    alias KilnCMS.Backups.Destination.Sftp
+    alias KilnCMS.Test.SftpServer
+
+    @other "SHA256:" <> String.duplicate("D", 43)
+
+    setup do
+      previous = Application.get_env(:kiln_cms, Sftp, [])
+      Application.put_env(:kiln_cms, Sftp, Keyword.put(previous, :private_hosts, ["127.0.0.1"]))
+      server = SftpServer.start!(write_delay_ms: 400)
+
+      on_exit(fn ->
+        Application.put_env(:kiln_cms, Sftp, previous)
+
+        try do
+          SftpServer.stop(server)
+        catch
+          :exit, _already_stopped -> :ok
+        end
+      end)
+
+      %{server: server}
+    end
+
+    defp sftp!(server) do
+      admin = platform_admin()
+
+      row =
+        Backups.create_backup_destination!(
+          %{
+            name: "NAS #{System.unique_integer([:positive])}",
+            kind: "sftp",
+            enabled: false,
+            settings: %{
+              "host" => "127.0.0.1",
+              "port" => server.port,
+              "username" => SftpServer.user(),
+              "path" => "/backups"
+            },
+            secrets: %{"password" => SftpServer.password()}
+          },
+          actor: admin
+        )
+
+      trust!(row, server.fingerprint, nil)
+    end
+
+    defp trust!(row, fingerprint, previous) do
+      {:ok, row} =
+        Backups.trust_backup_destination_host_key(
+          row,
+          row.host_key["algorithm"] || "ssh-ed25519",
+          fingerprint,
+          :entered,
+          %{previous_fingerprint: previous, scanned_for: Sftp.Target.server(row.settings)},
+          actor: platform_admin()
+        )
+
+      row
+    end
+
+    test "a passing Test records the trusted key's fingerprint", %{server: server} do
+      row = sftp!(server)
+
+      assert {:ok, %{last_test_ok: true} = tested} =
+               Backups.test_destination(row.id, actor: platform_admin())
+
+      assert tested.last_test_fingerprint == server.fingerprint
+    end
+
+    test "a failed Test records none", %{server: server} do
+      row = sftp!(server)
+
+      assert {:ok, %{last_test_ok: true}} =
+               Backups.test_destination(row.id, actor: platform_admin())
+
+      SftpServer.stop(server)
+
+      assert {:ok, %{last_test_ok: false} = tested} =
+               Backups.test_destination(row.id, actor: platform_admin())
+
+      assert tested.last_test_fingerprint == nil
+    end
+
+    test "a Test in flight across a re-trust records the key it ran under, and proves nothing",
+         %{server: server} do
+      row = sftp!(server)
+      admin = platform_admin()
+
+      task = Task.async(fn -> Backups.test_destination(row.id, actor: admin) end)
+
+      # Logged in, writing its probe (held 400 ms): another key is trusted.
+      assert_receive {:sftp_auth, :password, _user}, 5_000
+      retrusted = trust!(row, @other, server.fingerprint)
+
+      assert {:ok, %{last_test_ok: true}} = Task.await(task, 10_000)
+      tested = Backups.get_backup_destination!(row.id, actor: admin)
+      assert tested.last_test_fingerprint == server.fingerprint
+      assert tested.host_key["fingerprint"] == @other
+
+      {:ok, trusted_at, _offset} = DateTime.from_iso8601(retrusted.host_key["trusted_at"])
+      assert DateTime.compare(tested.last_tested_at, trusted_at) == :lt
+
+      # Beside a row on another server tested well after both trusts, the
+      # pair stays blocked: this row's Test never saw the key it trusts now.
+      partner = %{
+        id: Ash.UUID.generate(),
+        kind: "sftp",
+        settings: %{row.settings | "host" => "nas-b.test"},
+        host_key: %{
+          "algorithm" => tested.host_key["algorithm"],
+          "fingerprint" => "SHA256:" <> String.duplicate("B", 43),
+          "trusted_at" => DateTime.to_iso8601(DateTime.add(trusted_at, -3600))
+        },
+        last_test_ok: true,
+        last_tested_at: DateTime.add(DateTime.utc_now(), 3600),
+        last_test_fingerprint: "SHA256:" <> String.duplicate("B", 43),
+        host_key_refused_at: nil
+      }
+
+      {:ok, config} = DestinationConfig.to_config(tested)
+
+      assert KilnCMS.Backups.Retention.prune_blocker(config, [tested, partner], nil) ==
+               :destination_overlap_possible_sftp
+    end
   end
 
   describe "the audit log" do

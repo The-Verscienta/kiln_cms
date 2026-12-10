@@ -314,8 +314,15 @@ defmodule KilnCMSWeb.BackupDestinationsSftpLiveTest do
       if is_nil(tested_ok), do: row, else: tested!(row, tested_ok)
     end
 
+    # As a Test records it: the trusted key's fingerprint, which it ran
+    # under (#3427).
     defp tested!(row, ok),
-      do: Backups.record_backup_destination_test!(row, %{ok: ok}, actor: Backups.system())
+      do:
+        Backups.record_backup_destination_test!(
+          row,
+          %{ok: ok, fingerprint: row.host_key["fingerprint"]},
+          actor: Backups.system()
+        )
 
     @fp_a "SHA256:" <> String.duplicate("A", 43)
     @fp_b "SHA256:" <> String.duplicate("B", 43)
@@ -351,8 +358,9 @@ defmodule KilnCMSWeb.BackupDestinationsSftpLiveTest do
                  "#backup-destination-#{row.id} [data-role=prune-blocked]",
                  "Not pruned: another SFTP destination uses a folder inside or around this " <>
                    "one's; the app can't tell whether it is the same server until both trust " <>
-                   "host keys of the same type that differ, and each has passed a Test since " <>
-                   "the later of the two was trusted"
+                   "host keys of the same type that differ, and each has passed a Test of " <>
+                   "its trusted key since the later of the two was trusted, and since either " <>
+                   "last refused a contact"
                )
 
         # A Test can't tell one server from itself: no hint to press it.
@@ -418,6 +426,30 @@ defmodule KilnCMSWeb.BackupDestinationsSftpLiveTest do
                ~s(<a id="let-two-sftp-destinations-on-different-servers-both-prune"></a>)
 
       assert guide =~ "##### Let two SFTP destinations on different servers both prune"
+    end
+
+    test "a contact refused for another key after both Tests blocks the pair, and says to press Test (#3427)",
+         %{conn: conn} do
+      [a, b] = [trusted!(2201, "ssh-ed25519", @fp_a, nil), trusted!(2202, "ssh-ed25519", @fp_b)]
+      a = tested!(a, true)
+
+      assert {:ok, _b} =
+               Backups.record_backup_destination_host_key_refused(b, @fp_b,
+                 actor: Backups.system()
+               )
+
+      lv = mount(conn)
+
+      for row <- [a, b] do
+        refute has_element?(lv, "#backup-destination-#{row.id} [data-role=prunes]")
+        assert has_element?(lv, "#backup-destination-#{row.id} [data-role=prune-blocked]")
+
+        assert has_element?(
+                 lv,
+                 "#backup-destination-#{row.id} [data-role=prune-test-hint]",
+                 "Press Test on both destinations to let them prune."
+               )
+      end
     end
 
     test "a failed Test blocks the pair", %{conn: conn} do

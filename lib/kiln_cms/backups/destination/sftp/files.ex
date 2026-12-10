@@ -45,6 +45,112 @@ defmodule KilnCMS.Backups.Destination.Sftp.Files do
   end
 
   @doc """
+  `target` with each base folder spelled as the server already has it
+  (#3426). A path is stored in composed Unicode form (NFC), but a folder
+  made on macOS or by some NAS software is often in decomposed form (NFD):
+  the same name in other bytes, which a server comparing names byte for
+  byte (most Linux file systems) treats as another folder.
+
+  A folder that answers under the stored spelling is used as it is, and a
+  plain-ASCII one is never looked up. One that doesn't is looked for among
+  its parent's entries by NFC: exactly one entry that reads the same is
+  used under its own spelling, so no twin is made beside it; none leaves
+  the stored spelling, for `ensure_dir/3` to create; more than one is a
+  permanent error, since the app can't tell which is meant. Once a folder
+  is missing, nothing below it is looked up.
+
+  Every call resolves the base this way before it builds a path, so a
+  listing, a read and a delete find what a send wrote.
+  """
+  @spec resolve_base(Session.t(), Target.t()) :: {:ok, Target.t()} | {:error, term()}
+  def resolve_base(session, %Target{segments: segments} = target) do
+    if Enum.all?(segments, &ascii?/1) do
+      {:ok, target}
+    else
+      with {:ok, resolved} <- resolve(session, "", segments, []),
+           do: {:ok, %{target | segments: resolved}}
+    end
+  end
+
+  defp resolve(_session, _parent, [], acc), do: {:ok, Enum.reverse(acc)}
+
+  defp resolve(session, parent, [segment | rest] = segments, acc) do
+    path = parent <> "/" <> segment
+
+    case present?(session, path) do
+      true -> resolve(session, path, rest, [segment | acc])
+      false -> look_up(session, parent, segments, acc)
+      {:error, _reason} = error -> error
+    end
+  end
+
+  # Only a folder with non-ASCII characters can have another spelling.
+  # Missing as written and under no other spelling, it and everything
+  # below it are left as stored, for `ensure_dir/3` to create.
+  defp look_up(session, parent, [segment | rest] = segments, acc) do
+    with false <- ascii?(segment),
+         {:ok, names} <- parent_names(session, parent),
+         {:ok, spelling} <- spelling(names, segment) do
+      resolve(session, parent <> "/" <> spelling, rest, [spelling | acc])
+    else
+      {:error, _reason} = error -> error
+      _missing -> {:ok, Enum.reverse(acc, segments)}
+    end
+  end
+
+  defp present?(session, path) do
+    case Session.sftp(session, :read_file_info, [String.to_charlist(path)]) do
+      {:ok, _info} -> true
+      {:error, reason} when reason in [:no_such_file, :no_such_path] -> false
+      {:error, reason} -> {:error, Errors.op(:read, "reading the path", reason)}
+    end
+  end
+
+  # A parent that can't be listed (permission denied on a NAS's volume
+  # root, say) is no other spelling found.
+  defp parent_names(session, parent) do
+    dir = if parent == "", do: "/", else: parent
+
+    case Session.sftp(session, :list_dir, [String.to_charlist(dir)]) do
+      {:ok, names} -> {:ok, Enum.map(names, &to_string/1)}
+      {:error, _reason} -> :unlisted
+    end
+  end
+
+  @doc """
+  The one entry of `names` that is `segment` in another Unicode
+  composition (NFC compared): `{:ok, name}`, `:none`, or a permanent error
+  when there are more than one. See `resolve_base/2`.
+  """
+  @spec spelling([String.t()], String.t()) ::
+          {:ok, String.t()} | :none | {:error, {:permanent, String.t()}}
+  def spelling(names, segment) do
+    case Enum.filter(names, &(nfc(&1) == segment)) do
+      [name] ->
+        {:ok, name}
+
+      [] ->
+        :none
+
+      _twins ->
+        {:error,
+         {:permanent,
+          "two folders on the server named #{inspect(segment)} differ only in Unicode " <>
+            "composition; rename one of them"}}
+    end
+  end
+
+  # A name that isn't UTF-8 reads as no folder name the path can hold.
+  defp nfc(name) do
+    case :unicode.characters_to_nfc_binary(name) do
+      normalized when is_binary(normalized) -> normalized
+      _error_or_incomplete -> nil
+    end
+  end
+
+  defp ascii?(segment), do: segment =~ ~r/\A[\x00-\x7f]*\z/
+
+  @doc """
   The base directory and `subdir` under it, created where missing. The
   base's own components are created but not inspected (see the moduledoc);
   `subdir` must be a directory, never a link.

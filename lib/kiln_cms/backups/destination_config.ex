@@ -66,6 +66,13 @@ defmodule KilnCMS.Backups.DestinationConfig do
   (`Validations.AdapterSettings`). `to_config/1` passes it to the adapter in
   the settings, under keys no form can set.
 
+  A passing Test records the fingerprint it verified
+  (`last_test_fingerprint`, #3427), and a contact the server refused for
+  offering another key stamps `host_key_refused_at`
+  (`:record_host_key_refused`, the `:backups` system actor's alone).
+  Retention reads both to tell two nested SFTP destinations apart
+  (`KilnCMS.Backups.Retention.prune_blocker/3`).
+
   ## A stale save is refused
 
   `:update` writes only while the row's `updated_at` is the one the caller
@@ -262,6 +269,11 @@ defmodule KilnCMS.Backups.DestinationConfig do
       argument :error, :string
       argument :node, :string
 
+      # The SFTP host key fingerprint the Test connected under (#3427), and
+      # when it began: a Test proves only the key it verified, from its start.
+      argument :fingerprint, :string
+      argument :started_at, :utc_datetime_usec
+
       change Changes.SetTestResult
       change Changes.KeepUpdatedAt
 
@@ -272,6 +284,22 @@ defmodule KilnCMS.Backups.DestinationConfig do
               user: &Audit.tested_by/2,
               target: &Audit.target/2,
               metadata: &Audit.tested/2}
+    end
+
+    # An SFTP server refused for offering another key than the trusted one
+    # (#3427), on any contact: a backup, retention, a Test. Stamped only
+    # while the row still trusts `fingerprint`, the key that contact
+    # expected, so a refusal of a key since replaced changes nothing. The
+    # `:backups` system actor's alone (`Sftp.HostKeyAlert.refused/2`); the
+    # security event is `Sftp.HostKeyAlert.mismatch/4`'s.
+    update :record_host_key_refused do
+      accept []
+      require_atomic? false
+
+      argument :fingerprint, :string, allow_nil?: false
+
+      change Changes.RecordHostKeyRefused
+      change Changes.KeepUpdatedAt
     end
   end
 
@@ -300,6 +328,12 @@ defmodule KilnCMS.Backups.DestinationConfig do
     # Only `test_destination/2` records a Test, as the system actor, after
     # reading the row as the admin who asked.
     policy action(:record_test_result) do
+      authorize_if {KilnCMS.Checks.SystemActor, subsystem: :backups}
+    end
+
+    # Only the SFTP adapter's refused contact (`Sftp.HostKeyAlert.refused/2`),
+    # as the system actor: a person could otherwise clear or keep a proof.
+    policy action(:record_host_key_refused) do
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :backups}
     end
   end
@@ -384,6 +418,17 @@ defmodule KilnCMS.Backups.DestinationConfig do
       constraints max_length: KilnCMS.Limits.identifier()
       public? true
     end
+
+    # The SFTP host key fingerprint a passing Test verified (#3427), `nil`
+    # for a failed Test, another kind, or a Test recorded before it existed.
+    attribute :last_test_fingerprint, :string do
+      constraints max_length: 100
+      public? true
+    end
+
+    # When an SFTP contact last met another key than the trusted one, while
+    # that key was still trusted (#3427, `:record_host_key_refused`).
+    attribute :host_key_refused_at, :utc_datetime_usec, public?: true
 
     timestamps()
   end

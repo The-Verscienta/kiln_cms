@@ -13,10 +13,14 @@ defmodule KilnCMS.Backups.Destination.Sftp.Target do
       (`KilnCMS.Backups.Destination.HostPolicy`, ADR 0069);
     * `port` — 1 to 65535, 22 when blank;
     * `username` — no control characters, no `@`, at most 255 bytes;
-    * `path` — absolute (`/backups/kiln`, `/volume1/Backup Share/kiln`),
-      segments of `A-Z a-z 0-9 . _ - + @ ,` and the space, none `.` or `..`
-      and none starting or ending with a space
-      (`KilnCMS.Backups.Destination.RemotePath.folder_segments/2`, #3199).
+    * `path` — absolute (`/backups/kiln`, `/volume1/Backup Share/kiln`,
+      `/volume1/Sauvegardes Société`), segments of letters and digits of
+      any script, `. _ - + @ ,` and the space, none `.` or `..`, none
+      starting or ending with a space, in composed Unicode form (NFC)
+      (`KilnCMS.Backups.Destination.RemotePath.folder_segments/2`, #3199,
+      #3426). A folder the server already has in another composition is
+      used under its own spelling
+      (`KilnCMS.Backups.Destination.Sftp.Files.resolve_base/2`).
       Absolute only: a path relative to the login directory names the same
       place as an absolute one, which the overlap check could not see.
 
