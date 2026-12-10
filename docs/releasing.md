@@ -250,6 +250,15 @@ agents and stops before committing. The steps:
    proves, paragraph by paragraph, that nothing was dropped on the way — run
    it before you commit, not after.
 
+   `--condense` rewrites only `## [Unreleased]` and the release you are
+   cutting. Every section whose `vX.Y.Z` tag exists is written back byte for
+   byte, and its `docs/changelog/vX.Y.Z.md` is left alone, because a released
+   section is never edited. So run it before you tag, and with the tags
+   fetched (`git fetch --tags`): without them every section counts as
+   unreleased and is condensed. Released sections are not condensed
+   retroactively. 1.12.1 through 1.14.1 shipped while `--condense` was broken
+   (#3404), so they keep their entries in full; they stay that way (#3653).
+
    In every section but Upgrade notes, Breaking and Known issues, only `- `
    bullets and their two-space-indented continuation lines count as entries.
    `mix kiln.changelog --check` fails on any other non-blank line there

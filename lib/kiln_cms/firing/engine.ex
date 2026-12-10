@@ -264,6 +264,10 @@ defmodule KilnCMS.Firing.Engine do
         {:ok, body}
 
       :miss ->
+        # Before the read: a re-fire that commits after it keeps this body
+        # out of the cache (`Cache.fill/6`, #3433).
+        began = Cache.begin()
+
         # The artifact read runs as the fire path's system actor (#1402):
         # `PublishedArtifact`'s read policy admits it alongside editors and
         # `DocumentReadable`. Whoever asked for this body was authorized for
@@ -273,7 +277,7 @@ defmodule KilnCMS.Firing.Engine do
             # Cache BEFORE enqueuing: a job cannot start before its insert
             # returns, so this ordering guarantees the re-fire's fresh body is
             # written after ours rather than being clobbered by it.
-            Cache.put(org_id, type, id, surface, body)
+            Cache.fill(org_id, type, id, surface, body, began)
             migrate_if_stale(org_id, type, id, artifact)
             {:ok, body}
 
@@ -508,8 +512,15 @@ defmodule KilnCMS.Firing.Engine do
       # the earlier ones replaced, and the other nodes must still drop them.
       # After the commit when there is an outer one, as in `purge/3`: evicted
       # before it, a reader there re-caches the artifact this fire has not yet
-      # made visible.
-      KilnCMS.AfterCommit.run(fn -> Cache.evict_elsewhere(org_id, type, document.id) end)
+      # made visible. Inside an outer transaction this node evicts too: its
+      # `Cache.put` above ran before that commit, so a read on this node
+      # between the two still saw the old row and may have cached it.
+      evict =
+        if KilnCMS.Repo.in_transaction?(),
+          do: &Cache.evict/3,
+          else: &Cache.evict_elsewhere/3
+
+      KilnCMS.AfterCommit.run(fn -> evict.(org_id, type, document.id) end)
     end
 
     Phoenix.PubSub.broadcast(KilnCMS.PubSub, "firing", {:fired, type, document.id})
@@ -636,7 +647,7 @@ defmodule KilnCMS.Firing.Engine do
   defp compose(document, typed, _custom, :web) do
     html =
       KilnCMS.CodeBlocks.with_content_locale(Map.get(document, :locale), fn ->
-        typed |> Enum.map(&Blocks.render(&1, :web)) |> IO.iodata_to_binary()
+        typed |> Blocks.Outline.render_web() |> IO.iodata_to_binary()
       end)
 
     %{"html" => html}
