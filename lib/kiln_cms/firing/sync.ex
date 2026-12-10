@@ -658,6 +658,10 @@ defmodule KilnCMS.Firing.Sync do
   # type: the same system actor, the same caching, the same re-fire of a stale
   # row, and the same split of "not fired" (absent) from "database down".
   defp stored_artifacts(org_id, type, ids, surface) do
+    # Before the read: a re-fire that commits after it keeps that document's
+    # body out of the cache (`Cache.fill/6`, #3433).
+    began = Cache.begin()
+
     case Firing.artifacts_for_documents(type, ids, surface,
            actor: SystemActor.new(:delivery),
            tenant: org_id
@@ -665,9 +669,10 @@ defmodule KilnCMS.Firing.Sync do
       {:ok, artifacts} ->
         {:ok,
          Map.new(artifacts, fn %{document_id: id, body: body} = artifact ->
-           # `put/5` has just encoded the body; serve that rather than encode
-           # it a second time for the response.
-           Cache.put(org_id, type, id, surface, body)
+           # `fill/6` has just encoded the body; serve that rather than
+           # encode it a second time for the response. A fill a re-fire
+           # discarded misses here, and the body is served as it was read.
+           Cache.fill(org_id, type, id, surface, body, began)
            Engine.migrate_if_stale(org_id, type, id, artifact)
 
            case Cache.get_json(org_id, type, id, surface) do
