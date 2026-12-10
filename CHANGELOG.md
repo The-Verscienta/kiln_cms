@@ -71,12 +71,18 @@ else.
 - **An uploaded animated GIF or WebP keeps its animation.**
   Stripping its metadata on upload wrote every frame as one tall still image. Frame count, frame delays and loop count now survive, and EXIF, XMP and IPTC are still removed. Files already uploaded stay as they are; upload them again to get the animation back.
   ([#3729](https://github.com/The-Verscienta/kiln_cms/pull/3729) · [long form](docs/changelog/unreleased.md#animated-upload-keeps-frames))
+- **Newsletter emails link video, audio, file and other site paths absolutely, and block titles nest under the heading before them.**
+  Gallery, accordion, FAQ, how-to and sign-up titles were always `<h2>`; a media block with nothing picked no longer leaves an empty box. v1.15.0 shipped with the newsletter links as a known issue.
+  ([#3744](https://github.com/The-Verscienta/kiln_cms/pull/3744) · [long form](docs/changelog/unreleased.md#block-render-gaps))
 - **In a collaborative-editing room, only the tab that saves the room sends other people's rich text to the server, and that relay no longer keeps a session awake.**
   Every open tab used to push the whole body on each remote keystroke, so a viewer who wasn't typing never timed out and one letter became a save check per tab.
   ([#3462](https://github.com/The-Verscienta/kiln_cms/issues/3462) · [long form](docs/changelog/unreleased.md#collab-remote-edits-relay))
 - **A target that changes again while a referrer's re-fire is running now re-fires that referrer once more. Before, the change was absorbed by the running re-fire, which had already read the old target, and the referrer kept the old expansion until the next change.**
   The queued re-fire waits for the running one, so two re-fires of one document never run side by side, and the wave stays bounded. v1.15.0 shipped this as a known issue. No migration, no API change.
   ([#3674](https://github.com/The-Verscienta/kiln_cms/issues/3674) · [#3675](https://github.com/The-Verscienta/kiln_cms/issues/3675) · [long form](docs/changelog/unreleased.md#refire-change-while-running))
+- **On a multi-node deployment, a read that refills a document's compiled artifact while it is re-fired no longer caches the old body.**
+  The read could store the body it read before the re-fire, on its own node, for up to an hour. Resolves the [#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433) known issue from 1.14.0 and 1.15.0. No migration.
+  ([#3745](https://github.com/The-Verscienta/kiln_cms/pull/3745) · [long form](docs/changelog/unreleased.md#firing-cache-fill-guard))
 
 ### Security
 
@@ -163,7 +169,7 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
   ([#3550](https://github.com/The-Verscienta/kiln_cms/issues/3550))
 
 - **On a multi-node deployment, a document's API artifact, sync, feeds and newsletters can show its previous body for up to an hour after an edit.** Only nodes that served the document before the edit are affected; unpublished documents are never served. Run `mix kiln.refire_all` or restart the nodes if it matters sooner.
-  ([#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433))
+  Fixed in [Unreleased]. ([#3433](https://github.com/The-Verscienta/kiln_cms/issues/3433))
 
 - **In a collaborative-editing room, a viewer who isn't typing never times out for being idle, and every open tab saves the rich text on each remote edit.** Affects collaborative editing with several tabs open on one document; suspected from the code, not yet confirmed in a browser. Close tabs you aren't using.
   ([#3462](https://github.com/The-Verscienta/kiln_cms/issues/3462))
