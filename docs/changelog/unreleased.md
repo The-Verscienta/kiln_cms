@@ -133,6 +133,13 @@ carries the reasoning.
   - The object id (`/ap/object/<document id>`) is unchanged. A changing object id would also orphan every document already federated: its next `Update` would name an object receivers have never seen. So Mastodon, which refuses a `Create` of an object it has tombstoned after a `Delete`, still drops a re-published document. That stays a known issue, tracked in [#3712](https://github.com/The-Verscienta/kiln_cms/issues/3712).
   - Nothing serves `/ap/activity/…` URLs, so no route changes. Activities queued before the upgrade keep their old ids.
 
+<a id="public-form-site-storage-csp"></a>
+
+- **Form answer pages and newsletter pages admit the site's own bucket in their CSP (#3266).** Since #2338 these pages render the site's full public chrome: a form's on-site thank-you, not-found and 422 re-render pages, and the `/newsletter` sign-up and unsubscribe pages. They are served by the `:public_form` pipeline, which set the nonce policy like `:browser` (#2715) but never ran `KilnCMSWeb.Plugs.SiteStorageCsp`. A site that brings its own object storage (#1559) serves its media from that bucket's origin, so on these pages the browser blocked a logo or brand image stored there.
+  - `:public_form` now runs `SiteStorageCsp` right after `put_browser_csp`, as `:browser` does. It widens only `img-src` and `media-src`, and only with this site's own bucket origins.
+  - A site with no storage profile, nearly all of them, keeps its header byte for byte.
+  - An embedded form submission still swaps in the embed CSP, which replaces the widened header; that page draws no site chrome.
+
 ## Security
 
 <a id="libvips-untrusted-loaders"></a>
