@@ -604,6 +604,114 @@ defmodule KilnCMS.Backups.Destination.SftpTest do
     end
   end
 
+  describe "Unicode letters in the path (#3426)" do
+    @accented "/volume1/Sauvegardes Société"
+
+    test "a path typed in NFD is stored in NFC, and backs up into a UTF-8 folder", %{
+      server: server,
+      tmp_dir: tmp
+    } do
+      nfd = :unicode.characters_to_nfd_binary(@accented)
+      assert nfd != @accented
+
+      row = stored_destination(server, nfd)
+      assert row.settings["path"] == @accented
+      config = trusted_config(server, row)
+
+      file = local_file(tmp, @db, 1_000)
+      assert :ok = Sftp.put(config, file, [])
+
+      # OTP's client sent the name as UTF-8, NFC as stored: the very bytes
+      # are on the server's disk.
+      volume = Path.join(server.root, "volume1")
+      assert SftpServer.raw_names(volume) == ["Sauvegardes Société"]
+
+      dir = Path.join([volume, "Sauvegardes Société", "db"])
+      assert File.read!(Path.join(dir, @db)) == File.read!(file.path)
+
+      assert {:ok, [%{subdir: "db", name: @db, bytes: 1_000}]} = Sftp.list(config)
+
+      to = Path.join(tmp, "back")
+      assert :ok = Sftp.get(config, %{subdir: "db", name: @db}, to)
+      assert File.read!(to) == File.read!(file.path)
+
+      assert :ok = Sftp.delete(config, %{subdir: "db", name: @db})
+      assert {:ok, []} = Sftp.list(config)
+      assert :ok = Sftp.test(config)
+    end
+
+    test "the same path in the other composition is the same place, and refused", %{
+      server: server
+    } do
+      stored_destination(server, @accented)
+
+      assert {:error, error} =
+               Backups.create_backup_destination(
+                 destination_attrs(server, :unicode.characters_to_nfd_binary(@accented) <> "/x"),
+                 actor: BackupSchedules.platform_admin()
+               )
+
+      assert Exception.message(error) =~ "inside another destination"
+    end
+
+    @tag server: [exact_names: true]
+    test "a folder the server has in NFD is used, and no NFC twin is made", %{
+      server: server,
+      tmp_dir: tmp
+    } do
+      nfd = :unicode.characters_to_nfd_binary("Sauvegardes Société")
+      File.mkdir_p!(Path.join([server.root, "volume1", nfd]))
+
+      config = trusted_config(server, stored_destination(server, @accented <> "/kiln"))
+
+      file = local_file(tmp, @db, 1_000)
+      assert :ok = Sftp.put(config, file, [])
+
+      volume = Path.join(server.root, "volume1")
+      assert SftpServer.raw_names(volume) == [nfd]
+
+      assert File.read!(Path.join([volume, nfd, "kiln", "db", @db])) == File.read!(file.path)
+      assert {:ok, [%{name: @db}]} = Sftp.list(config)
+      assert :ok = Sftp.delete(config, %{subdir: "db", name: @db})
+      assert {:ok, []} = Sftp.list(config)
+    end
+
+    @tag server: [exact_names: true]
+    test "an ASCII or a missing folder is created as stored", %{server: server, tmp_dir: tmp} do
+      config = trusted_config(server, stored_destination(server, "/volume1/Été/kiln"))
+
+      assert :ok = Sftp.put(config, local_file(tmp, @db, 10), [])
+      assert File.exists?(Path.join([server.root, "volume1", "Été", "kiln", "db", @db]))
+    end
+
+    test "an entry in another composition is picked, never two of them" do
+      nfc = "Société"
+      nfd = :unicode.characters_to_nfd_binary(nfc)
+
+      assert Files.spelling(["other", nfd], nfc) == {:ok, nfd}
+      assert Files.spelling([nfc], nfc) == {:ok, nfc}
+      assert Files.spelling(["Societe", "société", <<0xFF>>], nfc) == :none
+
+      assert {:error, {:permanent, message}} = Files.spelling([nfc, nfd], nfc)
+      assert message =~ "differ only in Unicode composition"
+    end
+  end
+
+  defp trusted_config(server, row) do
+    {:ok, row} =
+      Backups.trust_backup_destination_host_key(
+        row,
+        server.type,
+        server.fingerprint,
+        :scanned,
+        %{previous_fingerprint: nil, scanned_for: Target.server(row.settings)},
+        actor: BackupSchedules.platform_admin()
+      )
+
+    {:ok, config} = DestinationConfig.to_config(row)
+    %{config | secrets: %{"password" => SftpServer.password()}}
+  end
+
   # A raw row's timestamps are naive UTC.
   defp utc(%NaiveDateTime{} = at), do: DateTime.from_naive!(at, "Etc/UTC")
 

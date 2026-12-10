@@ -60,16 +60,30 @@ defmodule KilnCMS.Test.SftpServer do
     @impl true
     def is_dir(path, test), do: {:ssh_sftpd_file.is_dir(path, []) |> elem(0), test}
     @impl true
-    def list_dir(path, test), do: {:ssh_sftpd_file.list_dir(path, []) |> elem(0), test}
+    def list_dir(path, {_test, _delay, nil} = state),
+      do: {:ssh_sftpd_file.list_dir(path, []) |> elem(0), state}
+
+    # Erlang on macOS answers a listing in NFC whatever is on disk; a
+    # byte-exact server answers the names as they are.
+    def list_dir(path, state) do
+      exact(path, state, fn ->
+        names = path |> :unicode.characters_to_binary() |> KilnCMS.Test.SftpServer.raw_names()
+        # As `:ssh_sftpd_file` answers: `{result, file_state}`.
+        {{:ok, Enum.map(names, &:unicode.characters_to_list/1)}, []}
+      end)
+    end
+
     @impl true
-    def make_dir(path, test), do: {:ssh_sftpd_file.make_dir(path, []) |> elem(0), test}
+    def make_dir(path, test),
+      do: exact(:filename.dirname(path), test, fn -> :ssh_sftpd_file.make_dir(path, []) end)
 
     @impl true
     def make_symlink(a, b, test),
       do: {:ssh_sftpd_file.make_symlink(a, b, []) |> elem(0), test}
 
     @impl true
-    def open(path, flags, test), do: {:ssh_sftpd_file.open(path, flags, []) |> elem(0), test}
+    def open(path, flags, test),
+      do: exact(:filename.dirname(path), test, fn -> :ssh_sftpd_file.open(path, flags, []) end)
 
     @impl true
     def position(io, offset, test),
@@ -85,11 +99,11 @@ defmodule KilnCMS.Test.SftpServer do
 
     @impl true
     def read_link_info(path, test),
-      do: {:ssh_sftpd_file.read_link_info(path, []) |> elem(0), test}
+      do: exact(path, test, fn -> :ssh_sftpd_file.read_link_info(path, []) end)
 
     @impl true
     def read_file_info(path, test),
-      do: {:ssh_sftpd_file.read_file_info(path, []) |> elem(0), test}
+      do: exact(path, test, fn -> :ssh_sftpd_file.read_file_info(path, []) end)
 
     @impl true
     def rename(from, to, test) do
@@ -102,8 +116,8 @@ defmodule KilnCMS.Test.SftpServer do
 
     # As OpenSSH: a message over 256 KiB ends nothing here, but is refused.
     @impl true
-    # The state is `{test_pid, write_delay_ms}`.
-    def write(io, data, {test, delay} = state) do
+    # The state is `{test_pid, write_delay_ms, exact_root}`.
+    def write(io, data, {test, delay, _exact_root} = state) do
       bytes = IO.iodata_length(data)
       send(test, {:sftp_write, bytes})
       if delay > 0, do: Process.sleep(delay)
@@ -116,6 +130,62 @@ defmodule KilnCMS.Test.SftpServer do
     @impl true
     def write_file_info(path, info, test),
       do: {:ssh_sftpd_file.write_file_info(path, info, []) |> elem(0), test}
+
+    # With `exact_names: true`, a path below the root is found only when
+    # each of its names has the very bytes of an entry on disk, as on a
+    # Linux file system; macOS's APFS would also find a folder by another
+    # Unicode composition of its name. A path is written to disk in the
+    # bytes the client sent, on either system.
+    defp exact(_path, {_test, _delay, nil} = state, fun), do: {elem(fun.(), 0), state}
+
+    defp exact(path, {_test, _delay, root} = state, fun) do
+      if exact?(:unicode.characters_to_binary(path), root),
+        do: {elem(fun.(), 0), state},
+        else: {{:error, :enoent}, state}
+    end
+
+    defp exact?(path, root) do
+      case String.split(path, root <> "/", parts: 2) do
+        ["", rest] ->
+          rest
+          |> String.split("/", trim: true)
+          |> Enum.reduce_while(root, &on_disk/2)
+          |> is_binary()
+
+        _outside_or_root ->
+          true
+      end
+    end
+
+    defp on_disk(name, dir) do
+      if name in KilnCMS.Test.SftpServer.raw_names(dir),
+        do: {:cont, Path.join(dir, name)},
+        else: {:halt, false}
+    end
+  end
+
+  @doc """
+  The names in `dir` as the bytes on disk (`[]` when it can't be listed).
+  Erlang's own listing can't show them on macOS, where it answers every
+  name in composed Unicode form (NFC).
+  """
+  def raw_names(dir) do
+    # In a process of its own, unlinked: the server's channel process traps
+    # exits, and the `ls` port's exit would end its session.
+    {pid, ref} =
+      spawn_monitor(fn ->
+        names =
+          case System.cmd("ls", ["-1A", dir], stderr_to_stdout: true) do
+            {out, 0} -> String.split(out, "\n", trim: true)
+            {_error, _status} -> []
+          end
+
+        exit({:names, names})
+      end)
+
+    receive do
+      {:DOWN, ^ref, :process, ^pid, {:names, names}} -> names
+    end
   end
 
   @doc "The username the server accepts."
@@ -129,7 +199,10 @@ defmodule KilnCMS.Test.SftpServer do
   a fresh Ed25519 one by default), `:root` (a fresh temporary directory by
   default), `:write_delay_ms` (a pause in every write, to hold an upload
   mid-file), `:drop_on_login` (the server's side of the connection dies when
-  a password is checked, after the host key was). Returns a map: `daemon`, `port`, `root`, `host_key`, `type`,
+  a password is checked, after the host key was), `:exact_names` (names are
+  matched byte for byte, as on Linux, not by Unicode composition, as on
+  macOS), `:port` (a free one by default; another server's, once stopped, to
+  stand in for it under another key). Returns a map: `daemon`, `port`, `root`, `host_key`, `type`,
   `fingerprint`, and `client_key`, the PEM of a key the server authorizes.
   """
   def start!(opts \\ []) do
@@ -151,7 +224,7 @@ defmodule KilnCMS.Test.SftpServer do
     end
 
     {:ok, daemon} =
-      :ssh.daemon({127, 0, 0, 1}, 0,
+      :ssh.daemon({127, 0, 0, 1}, Keyword.get(opts, :port, 0),
         system_dir: String.to_charlist(system_dir),
         key_cb: {KeyCb, host_key: host_key, authorized: public(client), test: test},
         pwdfun: pwdfun,
@@ -160,7 +233,10 @@ defmodule KilnCMS.Test.SftpServer do
           :ssh_sftpd.subsystem_spec(
             root: String.to_charlist(root),
             cwd: ~c"/",
-            file_handler: {Files, {test, Keyword.get(opts, :write_delay_ms, 0)}}
+            file_handler:
+              {Files,
+               {test, Keyword.get(opts, :write_delay_ms, 0),
+                if(Keyword.get(opts, :exact_names, false), do: physical(root))}}
           )
         ]
       )
@@ -194,6 +270,13 @@ defmodule KilnCMS.Test.SftpServer do
 
   @doc "A private key as an unencrypted PKCS#8 PEM."
   def pem(key), do: :public_key.pem_encode([:public_key.pem_entry_encode(:PrivateKeyInfo, key)])
+
+  # The root as the server names it in a call, with no link in it (macOS's
+  # `/var` is `/private/var`).
+  defp physical(dir) do
+    {path, 0} = System.cmd("pwd", ["-P"], cd: dir)
+    String.trim_trailing(path, "\n")
+  end
 
   defp tmp_dir do
     dir = Path.join(System.tmp_dir!(), "kiln-sftp-#{System.unique_integer([:positive])}")

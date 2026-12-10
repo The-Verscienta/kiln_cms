@@ -19,6 +19,10 @@ defmodule KilnCMS.Backups.Destination.Sftp.HostKeyAlert do
 
   Unlike every other instance event this one has no person behind it: it is
   the server's act, so it has no actor and no address.
+
+  `refused/2` stamps the refusal on the destination (#3427) on every
+  mismatch, outside the hourly claim: retention needs the latest one to
+  stop treating two nested SFTP destinations as proven distinct.
   """
 
   require Logger
@@ -54,6 +58,47 @@ defmodule KilnCMS.Backups.Destination.Sftp.HostKeyAlert do
     error -> failed(error)
   catch
     :exit, reason -> failed(reason)
+  end
+
+  @doc """
+  Stamps destination `id`'s `host_key_refused_at` (#3427), as the
+  `:backups` system actor, while it still trusts `trusted` (a fingerprint).
+  On every refused contact, never throttled. `:ok` whether it wrote, the
+  row trusts another key or is gone, or the write failed (logged).
+  """
+  @spec refused(String.t() | nil, String.t()) :: :ok
+  def refused(nil, _trusted), do: :ok
+
+  def refused(id, trusted) when is_binary(id) and is_binary(trusted) do
+    with {:ok, %{} = row} <-
+           Backups.get_backup_destination(id, actor: Backups.system(), authorize_with: :error),
+         {:ok, _row} <-
+           Backups.record_backup_destination_host_key_refused(row, trusted,
+             actor: Backups.system()
+           ) do
+      :ok
+    else
+      {:ok, nil} -> :ok
+      {:error, error} -> if stale?(error), do: :ok, else: refused_failed(error)
+    end
+  rescue
+    error -> refused_failed(error)
+  catch
+    :exit, reason -> refused_failed(reason)
+  end
+
+  # Re-trusted since the contact began: that key's proof stands.
+  defp stale?(%Ash.Error.Invalid{errors: errors}),
+    do: Enum.any?(errors, &match?(%Ash.Error.Changes.StaleRecord{}, &1))
+
+  defp stale?(_error), do: false
+
+  defp refused_failed(error) do
+    Logger.error(
+      "Backups: an SFTP host key refusal was not stamped (#{inspect(error_kind(error))})"
+    )
+
+    :ok
   end
 
   defp record(id, kind, offered, trusted) do
