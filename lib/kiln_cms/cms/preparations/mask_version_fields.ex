@@ -12,7 +12,19 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
 
   Mixed into every version resource by `KilnCMS.CMS.VersionPolicies`. Skipped
   for `authorize?: false` reads (the governance chain, point-in-time, workers),
-  a system actor and admins. Non-editors cannot read versions at all.
+  a system actor and admins.
+
+  ## Below editor
+
+  The one reader below editor that reaches a version is a `:draft_write` key,
+  on its own drafts (`Checks.DraftWriteOwnDrafts`, #3341 serves it over
+  `/mcp`). It gets what `Preparations.MaskPrivateFields` and
+  `Preparations.MaskUnreadableReferences` leave it on the document itself:
+  every private field dropped from `changes` (`PrivateFields.all/1`), and each
+  `:reference` snapshot shown only when the key may read its target
+  (`Checks.LinkEndsReadable.readable_labels/4`). It also does not learn
+  other people's account ids: `user_id` is kept only when it is the key's own
+  owner.
 
   A read that is going to be WRITTEN BACK carries
   `context: %{kiln_raw_versions: true}` and is returned whole
@@ -26,9 +38,13 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
   """
   use Ash.Resource.Preparation
 
+  alias KilnCMS.Accounts
   alias KilnCMS.Accounts.Scoping
+  alias KilnCMS.CMS.Checks.LinkEndsReadable
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.HiddenFields
+  alias KilnCMS.CMS.PrivateFields
+  alias KilnCMS.CMS.ReferenceSnapshots
 
   require Ash.Query
 
@@ -42,6 +58,13 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
           {:ok, mask(versions, actor, query.resource)}
         end)
 
+      {:private, actor} ->
+        query
+        |> Ash.Query.ensure_selected([:org_id, :version_source_id, :changes])
+        |> Ash.Query.after_action(fn query, versions ->
+          {:ok, mask_private(versions, actor, query.resource)}
+        end)
+
       :skip ->
         query
     end
@@ -53,10 +76,95 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
   defp mode(_query, %{actor: %KilnCMS.SystemActor{}}), do: :skip
 
   defp mode(query, %{actor: actor}) do
-    cond do
-      query.context[:kiln_raw_versions] == true -> :skip
-      Scoping.effective_tier(actor, query) == :editor -> {:editor, actor}
-      true -> :skip
+    if query.context[:kiln_raw_versions] == true,
+      do: :skip,
+      else: tier_mode(Scoping.effective_tier(actor, query), actor)
+  end
+
+  defp mode(_query, _context), do: :skip
+
+  defp tier_mode(:admin, _actor), do: :skip
+  defp tier_mode(:editor, actor), do: {:editor, actor}
+  # The version read policy admits nobody else below editor today but a
+  # draft-write key; a reader added later is masked too rather than served
+  # whole.
+  defp tier_mode(_below_editor, actor), do: {:private, actor}
+
+  defp mask_private([], _actor, _version_module), do: []
+
+  defp mask_private(versions, actor, version_module) do
+    org_id = versions |> List.first() |> Map.get(:org_id)
+    scopes = scopes(versions, source_resource(version_module))
+    private = PrivateFields.all(org_id)
+
+    versions =
+      Enum.map(versions, fn version ->
+        {scope, _type} = Map.fetch!(scopes, version.version_source_id)
+        hidden = Map.get(private, scope, [])
+
+        %{
+          version
+          | changes: HiddenFields.drop_changes(version.changes, hidden),
+            user_id: own_user_id(version.user_id, actor)
+        }
+      end)
+
+    present_references(versions, actor, org_id)
+  end
+
+  defp own_user_id(user_id, %{id: user_id}) when is_binary(user_id), do: user_id
+  defp own_user_id(user_id, _actor) when is_binary(user_id), do: nil
+  defp own_user_id(other, _actor), do: other
+
+  # One read for the whole batch, as `MaskUnreadableReferences` does: the
+  # targets the actor may read, with their current labels.
+  defp present_references(versions, actor, org_id) do
+    case versions |> Enum.flat_map(&snapshot_ids(&1.changes)) |> Enum.uniq() do
+      [] ->
+        versions
+
+      ids ->
+        labels = LinkEndsReadable.readable_labels(actor, Accounts.org_id(org_id), ids)
+        Enum.map(versions, &%{&1 | changes: present_changes(&1.changes, labels)})
+    end
+  end
+
+  defp snapshot_ids(%{} = changes) when not is_struct(changes) do
+    Enum.flat_map(custom_field_maps(changes), &ReferenceSnapshots.ids/1)
+  end
+
+  defp snapshot_ids(_changes), do: []
+
+  defp custom_field_maps(changes) do
+    [
+      Map.get(changes, "custom_fields"),
+      get_in_map(changes, ["working_fields", "custom_fields"])
+    ]
+    |> Enum.filter(&(is_map(&1) and not is_struct(&1)))
+  end
+
+  defp get_in_map(map, [key | rest]) do
+    case Map.get(map, key) do
+      %{} = value when not is_struct(value) and rest != [] -> get_in_map(value, rest)
+      value when rest == [] -> value
+      _other -> nil
+    end
+  end
+
+  defp present_changes(%{} = changes, labels) when not is_struct(changes) do
+    changes
+    |> update_map("custom_fields", &ReferenceSnapshots.present(&1, labels))
+    |> update_map("working_fields", fn working ->
+      update_map(working, "custom_fields", &ReferenceSnapshots.present(&1, labels))
+    end)
+  end
+
+  defp present_changes(changes, _labels), do: changes
+
+  defp update_map(map, key, fun) do
+    case Map.get(map, key) do
+      %{} = value when not is_struct(value) -> Map.put(map, key, fun.(value))
+      _other -> map
     end
   end
 

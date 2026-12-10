@@ -38,6 +38,18 @@ defmodule KilnCMS.CMS.McpLoads do
 
   def update(_other), do: [:tags, :category]
 
+  @doc """
+  Load list for an MCP version-history read (#3341): `[:changes]` only when the
+  call set the tool's `include_changes` argument.
+
+  A version's `changes` is the delta of one write — on a body edit, the whole
+  block tree — so a history listing carries it only on request. The tool's
+  `select` leaves it out otherwise.
+  """
+  @spec version(map()) :: [atom()]
+  def version(%{"include_changes" => flag}) when flag in [true, "true"], do: [:changes]
+  def version(_input), do: []
+
   defp touches_related?(input) do
     input
     |> Map.keys()

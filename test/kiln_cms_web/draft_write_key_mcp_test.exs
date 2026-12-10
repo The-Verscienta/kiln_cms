@@ -9,52 +9,13 @@ defmodule KilnCMSWeb.DraftWriteKeyMcpTest do
   """
   use KilnCMSWeb.ConnCase, async: true
 
-  alias KilnCMS.Accounts
+  import KilnCMSWeb.McpHelpers, only: [user: 1, mint: 3, call: 3, refused?: 1, tool_names: 1]
+
   alias KilnCMS.CMS
 
-  defp user(role) do
-    Ash.Seed.seed!(KilnCMS.Accounts.User, %{
-      email: "dw-mcp-#{role}-#{System.unique_integer([:positive])}@example.com",
-      hashed_password: Bcrypt.hash_pwd_salt("password123456"),
-      confirmed_at: DateTime.utc_now(),
-      role: role
-    })
-  end
-
-  defp mint(owner) do
-    owner.id
-    |> Accounts.mint_api_key!(
-      "svc",
-      DateTime.add(DateTime.utc_now(), 7, :day),
-      %{access: :draft_write},
-      actor: user(:admin)
-    )
-    |> Ash.Resource.get_metadata(:plaintext_api_key)
-  end
+  defp mint(owner), do: mint(owner, :draft_write, "svc")
 
   defp slug, do: "dw-mcp-#{System.unique_integer([:positive])}"
-
-  defp call(key, name, arguments) do
-    conn =
-      build_conn()
-      |> put_req_header("authorization", "Bearer #{key}")
-      |> put_req_header("content-type", "application/json")
-      |> post(
-        ~p"/mcp",
-        Jason.encode!(%{
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: %{name: name, arguments: arguments}
-        })
-      )
-
-    json_response(conn, 200)
-  end
-
-  defp refused?(%{"result" => %{"isError" => true}}), do: true
-  defp refused?(%{"error" => _}), do: true
-  defp refused?(_), do: false
 
   setup do
     owner = user(:viewer)
@@ -145,17 +106,7 @@ defmodule KilnCMSWeb.DraftWriteKeyMcpTest do
   end
 
   test "the toolset offers no publish or destroy tool, and no authoring beyond drafting", ctx do
-    conn =
-      build_conn()
-      |> put_req_header("authorization", "Bearer #{ctx.key}")
-      |> put_req_header("content-type", "application/json")
-      |> post(
-        ~p"/mcp",
-        Jason.encode!(%{jsonrpc: "2.0", id: 1, method: "tools/list", params: %{}})
-      )
-
-    %{"result" => %{"tools" => tools}} = json_response(conn, 200)
-    names = MapSet.new(tools, & &1["name"])
+    names = tool_names(ctx.key)
 
     # What it may do: read, and draft.
     for name <- ~w(read_posts create_post update_post create_page update_entry) do
@@ -165,7 +116,8 @@ defmodule KilnCMSWeb.DraftWriteKeyMcpTest do
     # What it may not is not even offered (and tools/call refuses a hidden
     # tool, so the calls above are a second layer, not the only one).
     for name <- ~w(submit_post_for_review submit_page_for_review submit_entry_for_review
-                   create_tag create_category publish_post destroy_post) do
+                   create_tag create_category update_tag update_category
+                   publish_post destroy_post) do
       refute name in names, "unexpected #{name}"
     end
   end
@@ -219,19 +171,10 @@ defmodule KilnCMSWeb.DraftWriteKeyMcpTest do
       [post] = CMS.list_posts!(actor: ctx.admin, query: [filter: [slug: s]])
       assert post.state == :draft
 
-      conn =
-        build_conn()
-        |> put_req_header("authorization", "Bearer #{ctx.key}")
-        |> put_req_header("content-type", "application/json")
-        |> post(
-          ~p"/mcp",
-          Jason.encode!(%{jsonrpc: "2.0", id: 1, method: "tools/list", params: %{}})
-        )
+      names = tool_names(ctx.key)
 
-      %{"result" => %{"tools" => tools}} = json_response(conn, 200)
-      names = MapSet.new(tools, & &1["name"])
-
-      for name <- ~w(submit_post_for_review create_tag create_category) do
+      for name <- ~w(submit_post_for_review create_tag create_category update_tag
+                     update_category) do
         refute name in names, "unexpected #{name}"
       end
     end
