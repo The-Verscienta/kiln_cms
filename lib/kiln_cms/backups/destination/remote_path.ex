@@ -9,12 +9,19 @@ defmodule KilnCMS.Backups.Destination.RemotePath do
       either end dropped, at most 512 bytes. No other character reaches a
       remote path, so none needs quoting or can climb out;
     * `folder_segments/2` — a folder on a file server (SFTP's `path`, #3199),
-      where share names such as `Backup Share` are common: the same, with
-      the space, `+`, `@` and `,` allowed too, and no segment starting or
-      ending with a space. Still ASCII only, and still no `~`, `\\`, NUL or
+      where share names such as `Backup Share` or `Sauvegardes Société` are
+      common: letters and digits of any script (`\\p{L}`, `\\p{N}`, #3426),
+      the space, `. _ - + @ ,`, and no segment starting or ending with a
+      space. Combining marks (`\\p{M}`) are refused, so a script that
+      needs them (Devanagari, Thai) can't be written yet, and so are every
+      space but U+0020, format characters (bidi overrides, joiners) and
+      look-alike compatibility characters (U+212B ANGSTROM SIGN): the
+      path must be in composed form (NFC), which
+      `KilnCMS.Backups.DestinationConfig.Changes.Normalize` makes it on
+      save. Each segment is at most 255 bytes. Still no `~`, `\\`, NUL or
       control character: a path goes to the server as a length-prefixed
-      string, never through a shell, so the separators and the names that
-      climb are all that could do harm;
+      UTF-8 string, never through a shell, so the separators and the names
+      that climb are all that could do harm;
     * `safe_ref/2` — a file a call names: `subdir` is `"db"` or `"media"`,
       and `name` one segment of those characters;
     * `listed_name?/1` — a name a listing may answer: one segment, no NUL,
@@ -25,7 +32,7 @@ defmodule KilnCMS.Backups.Destination.RemotePath do
 
   @subdirs ["db", "media"]
   @segment ~r/\A[A-Za-z0-9._-]{1,255}\z/
-  @folder_segment ~r/\A[A-Za-z0-9._+@,-](?:[A-Za-z0-9._+@, -]{0,253}[A-Za-z0-9._+@,-])?\z/
+  @folder_segment ~r/\A[\p{L}\p{N}._+@,-](?:[\p{L}\p{N}._+@, -]{0,253}[\p{L}\p{N}._+@,-])?\z/u
   @max_path 512
 
   @doc "The subdirectories a destination keeps backups in."
@@ -84,6 +91,9 @@ defmodule KilnCMS.Backups.Destination.RemotePath do
       byte_size(trimmed) > @max_path ->
         {:error, "#{noun} is too long"}
 
+      not String.valid?(trimmed) ->
+        {:error, "#{noun} must be text"}
+
       Enum.any?(segments, &(&1 != "" and String.trim(&1) != &1)) ->
         {:error, "#{noun} must not have a space at the start or end of a folder name"}
 
@@ -92,6 +102,9 @@ defmodule KilnCMS.Backups.Destination.RemotePath do
          "#{noun} must be folder names of letters, digits, spaces and . _ - + @ , " <>
            "separated by /"}
 
+      not nfc?(trimmed) ->
+        {:error, "#{noun} must be written in composed (NFC) form"}
+
       true ->
         {:ok, segments}
     end
@@ -99,8 +112,16 @@ defmodule KilnCMS.Backups.Destination.RemotePath do
 
   def folder_segments(_raw, noun), do: {:error, "#{noun} must be text"}
 
-  defp folder_segment?(segment),
-    do: segment not in [".", ".."] and Regex.match?(@folder_segment, segment)
+  # The regex counts characters; a name is limited in bytes on disk.
+  defp folder_segment?(segment) do
+    segment not in [".", ".."] and byte_size(segment) <= 255 and
+      Regex.match?(@folder_segment, segment)
+  end
+
+  # A segment that passed the regex is valid UTF-8 of letters and the like;
+  # the same name in decomposed form (NFD) would be a second spelling of one
+  # folder.
+  defp nfc?(string), do: :unicode.characters_to_nfc_binary(string) == string
 
   @doc "Whether `segment` is one folder or file name of the allowed characters."
   @spec segment?(term()) :: boolean()

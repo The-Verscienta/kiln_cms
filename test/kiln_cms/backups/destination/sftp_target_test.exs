@@ -285,6 +285,37 @@ defmodule KilnCMS.Backups.Destination.SftpTargetTest do
       refute Destination.possible_overlap?(a, {:s3, "nas", 22, "backups", []})
     end
 
+    test "an accented path parses and is located as the same segments (#3426)" do
+      path = "/volume1/Sauvegardes Société"
+
+      assert {:ok, %Target{segments: ["volume1", "Sauvegardes Société"] = segments}} =
+               parse(%{"path" => path})
+
+      config = %Config{kind: "sftp", settings: %{@settings | "path" => path}}
+      assert Destination.location(config) == {:sftp, "nas.example.com", 22, "kiln", segments}
+      assert Sftp.describe(config) == "sftp://kiln@nas.example.com:22/volume1/Sauvegardes Société"
+
+      # Normalize stores NFC; NFD reaching parse unnormalized is refused.
+      assert {:error, _message} = parse(%{"path" => :unicode.characters_to_nfd_binary(path)})
+    end
+
+    test "possible overlap is case-folded, exact overlap is not (#3426)" do
+      a = {:sftp, "nas", 22, "kiln", ["Backups", "Société"]}
+      b = {:sftp, "10.0.0.5", 22, "kiln", ["backups", "SOCIÉTÉ", "site"]}
+
+      assert Destination.possible_overlap?(a, b)
+      assert Destination.possible_overlap?(b, a)
+      refute Destination.overlap?(a, {:sftp, "nas", 22, "kiln", ["backups", "société"]})
+
+      # Full case folding: ß folds to ss, which downcasing would miss.
+      assert Destination.possible_overlap?(
+               {:sftp, "nas", 22, "kiln", ["Straße"]},
+               {:sftp, "other", 22, "kiln", ["STRASSE", "kiln"]}
+             )
+
+      refute Destination.possible_overlap?(a, {:sftp, "nas", 22, "kiln", ["backups", "Societe"]})
+    end
+
     test "retention: SFTP can't be compared with BACKUP_RCLONE_REMOTE either way" do
       row = %{id: "a", kind: "sftp", settings: @settings}
       config = %Config{id: "a", key: "dest:a", kind: "sftp", settings: @settings}
