@@ -591,11 +591,9 @@ defmodule KilnCMSWeb.ContentController do
           teaser_alias(conn, path, locale, org_id)
 
       {ct, record} ->
-        payload = %{
-          record: record,
-          blocks: blocks(record, org_id, audiences),
-          translations: translations(ct, record.slug, org_id, audiences)
-        }
+        # The same build as the slug route (#3193), so the alias renders the
+        # page's bylines and inherited `:fallback` fields too.
+        payload = build_payload(record, ct, org_id, audiences)
 
         serve(conn, alias_view(ct), to_string(ct.type), payload, ct, audiences)
     end
@@ -1014,22 +1012,29 @@ defmodule KilnCMSWeb.ContentController do
         nil
 
       record ->
-        # Field-level localization (#1327): the page renders the record live,
-        # so an empty `:fallback` field is filled here the way firing fills
-        # it for the artifacts. Cached with the rest of the payload; a
-        # sibling's publish busts every locale key of the slug.
-        {record, _inherited} = KilnCMS.I18n.FieldFallback.fill(record)
-
-        %{
-          record: record,
-          blocks: blocks(record, org_id, audiences),
-          translations: translations(ct, record.slug, org_id, audiences),
-          # The public byline (#2044): the people its flagged `:reference`
-          # fields name, resolved as firing resolves them. Cached with the
-          # rest; a target's re-fire wave busts this record's keys.
-          bylines: KilnCMS.Firing.Bylines.for_document(record)
-        }
+        build_payload(record, ct, org_id, audiences)
     end
+  end
+
+  # The delivery payload of one published record, shared by the slug route
+  # (`payload/5`, cached) and the alias route (`serve_alias/2`, uncached), so a
+  # page renders the same at either URL (#3193).
+  defp build_payload(record, ct, org_id, audiences) do
+    # Field-level localization (#1327): the page renders the record live,
+    # so an empty `:fallback` field is filled here the way firing fills
+    # it for the artifacts. Cached with the rest of the payload; a
+    # sibling's publish busts every locale key of the slug.
+    {record, _inherited} = KilnCMS.I18n.FieldFallback.fill(record)
+
+    %{
+      record: record,
+      blocks: blocks(record, org_id, audiences),
+      translations: translations(ct, record.slug, org_id, audiences),
+      # The public byline (#2044): the people its flagged `:reference`
+      # fields name, resolved as firing resolves them. Cached with the
+      # rest; a target's re-fire wave busts this record's keys.
+      bylines: KilnCMS.Firing.Bylines.for_document(record)
+    }
   end
 
   defp with_digest(nil), do: nil

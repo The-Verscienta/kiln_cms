@@ -67,6 +67,12 @@ carries the reasoning.
   - **The wave stays bounded.** The extra job exists only because a target fired while the document ran, so it adds at most one fire per target fire. A second fire of a document nothing changed for comes out the same and stops there, and the hop cap still applies, since the job carries the path it came by. A new test runs a complete graph of eight pages that reference each other, every artifact stale, the queue an hour behind, and a target changing under each document's first re-fire. Every document runs again after that change, and the wave ends after 23 runs, none of a document more than three times (the test allows twice the page count, where the routes of up to four hops between two pages number in the hundreds).
   - **Upgrade.** No migration, no API change; rolling the pin back is safe. Jobs queued by an older release run unchanged.
 
+<a id="alias-page-bylines-fallback"></a>
+
+- **A document served at its path alias renders the same as at its slug (#3193).** `ContentController.serve_alias/2` assembled its own payload (`record`, `blocks`, `translations`) instead of the one `payload/5` builds for the slug route, so it never ran `KilnCMS.I18n.FieldFallback.fill/1` and carried no `:bylines`. A page or post at its `path_alias` therefore showed no public byline from its flagged `:reference` fields (#2044), its JSON-LD named no author from them, and a translation's empty `:fallback` fields (#1327), including a record attribute opted in through `:field_localization` such as `seo_description`, rendered blank instead of inheriting along the locale chain. v1.15.0 shipped this as a known issue.
+  - Both routes now build the payload through one function, `build_payload/4`. The alias payload is still uncached; its ETag digest is computed at render time, as since #2765, so the added fields move the validator the same way they do on the slug route.
+  - No configuration or data change: the next request to an aliased page renders the byline and inherited fields.
+
 <a id="firing-cache-fill-guard"></a>
 
 - **A read that refills a compiled artifact while it is re-fired no longer caches the old body (#3433).** `KilnCMS.Firing.Cache` is refilled from the artifact table on a miss (`Firing.Engine.read/4`, `Firing.Delivery`, `Firing.Sync`). A refill that read the table just before a re-fire committed could store what it read after the fire stored, or after the eviction reached its node, so that node served the old body until the 60-minute TTL. 1.15.0 made the evictions reach every node; this closes the rest of #3433.
