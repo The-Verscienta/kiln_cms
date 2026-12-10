@@ -5,6 +5,14 @@ The long-form entries behind the Unreleased section of
 merged. `CHANGELOG.md` carries the one-line summary of each; this file
 carries the reasoning.
 
+## Upgrade notes
+
+<a id="custom-domain-lowercase-upgrade"></a>
+
+- **Multi-site installs: run `mix kiln.org_domains` once after upgrading, and `--fix` if it lists any site (#3281).** From this release a site's custom domain is stored in lower case, without a trailing dot, when it is created or changed ([the fix](#custom-domain-lowercase)). A domain saved by an earlier release is left as it was, because changing a live site's host is the operator's call, as with slugs. Kiln warns at boot (`org_domains`) while any is left.
+  - **What to do.** Run `mix kiln.org_domains`, or on a release `bin/kiln_cms eval 'KilnCMS.Release.org_domains()'`. It lists each site whose stored domain has capitals or a trailing dot. `--fix` (`KilnCMS.Release.org_domains(fix: true)`) stores those in lower case and logs each one. Such a domain never resolved, so nothing that worked stops working. A site whose domain, in lower case, is already another site's is listed but not changed: decide which site keeps the domain and change the other one's yourself.
+  - **Rolling back.** Safe. There is no migration; an older release reads the lower-case value as before.
+
 ## Changed
 
 <a id="dependency-refresh-2026-12"></a>
@@ -42,6 +50,10 @@ carries the reasoning.
   - `Changes.RestoreVersion` moves each former key to its field's current name (`KilnCMS.CMS.FormerNames`) before the registry pass, in the restored `custom_fields` and in a published record's held copy (`working_fields`), whose lost-update base moves with it as a rename's own rewrite does. It does the same for group sub-fields and for flexible items' types and sub-fields. A link field's values are not translated.
   - A key moves only when no current field declares it and exactly one field lists it as a former name. A name a new field has taken since means the new field; a name two fields once had is dropped, as before.
   - Renames made before this release are in no ledger, so a version saved before one of those still drops that value.
+
+<a id="custom-domain-lowercase"></a>
+
+- **A site's custom domain saved with capital letters now resolves on that domain (#3281).** Tenant resolution downcases the request host, drops a trailing dot, and then matches `custom_domain` exactly, but the domain was stored as typed. A site saved as `WWW.Acme.com` was therefore never found at the `www.acme.com` a browser sends: its requests fell back to the default site, or were refused under strict host matching, with no error at save. The create and update actions now normalize the domain before storing it (`KilnCMS.Accounts.Changes.NormalizeCustomDomain`), as they already did the slug, so the unique index also refuses a domain that differs from another site's only in case. Rows saved before are reported by `mix kiln.org_domains` ([upgrade note](#custom-domain-lowercase-upgrade)). v1.15.0 shipped this as a known issue.
 
 <a id="block-render-gaps"></a>
 

@@ -57,6 +57,12 @@ else.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Multi-site installs: run `mix kiln.org_domains` once after upgrading, and `--fix` if it lists any site, so a custom domain saved with capital letters starts resolving.**
+  New saves are stored in lower case; rows saved before are only reported (Kiln also warns at boot). No migration; rolling back is safe.
+  ([#3741](https://github.com/The-Verscienta/kiln_cms/pull/3741) · [long form](docs/changelog/unreleased.md#custom-domain-lowercase-upgrade))
+
 ### Changed
 
 - **`mix kiln.changelog --condense` leaves every release that has a `vX.Y.Z` tag exactly as written, archive included, and condenses only Unreleased and the release being cut.** Run it with the tags fetched (#3653).
@@ -81,6 +87,9 @@ else.
 - **Importing a Kiln export copies its body images onto the new site instead of leaving them loading from the old one.**
   Images the export's media list resolved were never downloaded, so they kept hotlinking the old site and media usage did not count them. v1.15.0 shipped this as a known issue; content imported before is not repaired, so import it again into a clean site.
   ([#3749](https://github.com/The-Verscienta/kiln_cms/pull/3749))
+- **A site's custom domain saved with capital letters now resolves on that domain.**
+  It is stored in lower case on create and update; before, requests fell back to the default site, or were refused under strict host matching. v1.15.0 shipped this as a known issue.
+  ([#3741](https://github.com/The-Verscienta/kiln_cms/pull/3741) · [long form](docs/changelog/unreleased.md#custom-domain-lowercase))
 - **Newsletter emails link video, audio, file and other site paths absolutely, and block titles nest under the heading before them.**
   Gallery, accordion, FAQ, how-to and sign-up titles were always `<h2>`; a media block with nothing picked no longer leaves an empty box. v1.15.0 shipped with the newsletter links as a known issue.
   ([#3744](https://github.com/The-Verscienta/kiln_cms/pull/3744) · [long form](docs/changelog/unreleased.md#block-render-gaps))
