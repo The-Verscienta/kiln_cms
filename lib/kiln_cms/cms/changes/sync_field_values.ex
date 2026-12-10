@@ -117,8 +117,10 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
       fields touch disjoint keys and edges and run side by side.
 
   Versions are not rewritten (they are hash-chained, #671): a version saved
-  before a rename still names the old key, and restoring it does not bring
-  that value back.
+  before a rename still names the old key. A rename is written down in the
+  definition's `former_names` instead (`Changes.RecordFormerName`), and a
+  restore moves such a key to the current name (`KilnCMS.CMS.FormerNames`,
+  #3371).
 
   ## When, and what a failure does
 

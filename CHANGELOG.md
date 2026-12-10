@@ -75,6 +75,9 @@ else.
 - **After a form entry is stored, a failed or slow read no longer shows the visitor an error page or a timeout.**
   An embed's thank-you page whose framing policy can't be read is shown with framing closed to other sites, and the redirect check has a 2-second overall limit; either way the visitor sees the success message.
   ([#3748](https://github.com/The-Verscienta/kiln_cms/pull/3748) · [long form](docs/changelog/unreleased.md#forms-after-save-reads))
+- **Restoring a version saved before a custom field was renamed keeps that field's value.**
+  A field definition now remembers its former names, and a version restore or release rollback moves a value stored under one to the field's current name instead of dropping it. v1.15.0 shipped this as a known issue.
+  ([#3371](https://github.com/The-Verscienta/kiln_cms/issues/3371) · [long form](docs/changelog/unreleased.md#restore-renamed-field))
 - **Newsletter emails link video, audio, file and other site paths absolutely, and block titles nest under the heading before them.**
   Gallery, accordion, FAQ, how-to and sign-up titles were always `<h2>`; a media block with nothing picked no longer leaves an empty box. v1.15.0 shipped with the newsletter links as a known issue.
   ([#3744](https://github.com/The-Verscienta/kiln_cms/pull/3744) · [long form](docs/changelog/unreleased.md#block-render-gaps))

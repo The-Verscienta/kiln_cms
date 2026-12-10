@@ -35,6 +35,14 @@ carries the reasoning.
   - **One refusal is logged.** If the `Refresh` header refuses an address that passed the check (`Redirect.refresh_header/2`), the visitor still sees the success message, and the log now says so, with the form's ID and a reason but not the address. Normal checks never reach it.
   - This was a known issue of 1.14 and 1.15.0.
 
+<a id="restore-renamed-field"></a>
+
+- **Restoring a version saved before a custom field was renamed keeps that field's value (#3371).** Versions keep the key each custom field had when they were saved, and they are hash-chained, so a rename never rewrites them. Restoring one from before a rename, by hand or through a release rollback (`prior_version_id`), put the old key back, and the registry pass (`ApplyCustomFields.apply_restored/2`) dropped it as undeclared with a log warning, so the value was lost.
+  - `FieldDefinition` gains `former_names`, a rename ledger, most recent first. `Changes.RecordFormerName` writes the old name into it whenever an update renames the field; renaming back to a former name takes it off the list. It keeps at most 50 names and is never accepted from input or exposed in the APIs. The migration adds one column with a default of `{}`, so rolling back is safe.
+  - `Changes.RestoreVersion` moves each former key to its field's current name (`KilnCMS.CMS.FormerNames`) before the registry pass, in the restored `custom_fields` and in a published record's held copy (`working_fields`), whose lost-update base moves with it as a rename's own rewrite does. It does the same for group sub-fields and for flexible items' types and sub-fields. A link field's values are not translated.
+  - A key moves only when no current field declares it and exactly one field lists it as a former name. A name a new field has taken since means the new field; a name two fields once had is dropped, as before.
+  - Renames made before this release are in no ledger, so a version saved before one of those still drops that value.
+
 <a id="block-render-gaps"></a>
 
 - **Block rendering gaps left from #2767 and #2769 (#3744).**
