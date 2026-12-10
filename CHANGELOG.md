@@ -219,6 +219,9 @@ A fixes release: it closes 26 of the 1.15.0 known issues and refreshes every dep
 
 ### Security
 
+- **Phoenix moves to 1.8.18 for EEF-CVE-2026-121807 (GHSA-mp48-9ff3-7rrv, high): decoding a socket message could use excessive memory.**
+  `plug` moves to 1.20.5 with it. No config or API change.
+  ([#3759](https://github.com/The-Verscienta/kiln_cms/pull/3759) · [long form](docs/changelog/v1.15.1.md#phoenix-1-8-18))
 - **Image processing blocks libvips' untrusted loaders (SVG, CSV, raw, libvips' own format and, in other libvips builds, ImageMagick and the rest) for the whole VM at boot; Kiln accepts none of those formats.**
   `image` 1.0 found that its own attempt to block them never took effect. A boot on libvips older than 8.13, which cannot block them, now fails. Static analysis moves to `sobelow` 0.19, with every new finding reviewed.
   ([#3728](https://github.com/The-Verscienta/kiln_cms/pull/3728) · [long form](docs/changelog/v1.15.1.md#libvips-untrusted-loaders))
