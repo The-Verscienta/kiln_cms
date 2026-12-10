@@ -47,33 +47,7 @@ defmodule KilnCMS.Blocks.Accordion do
   # Match a plain variable, not %__MODULE__{} — see the note in divider.ex: the
   # block struct isn't available when these heads compile (clean-compile only).
   @impl Kiln.Block.Renderer
-  def render(block, :web) do
-    entries =
-      block
-      |> pairs()
-      |> Enum.with_index()
-      |> Enum.map(fn {{t, c}, index} ->
-        open = if index == 0 and block.first_open, do: " open", else: ""
-
-        [
-          "<details class=\"kiln-accordion-item\"",
-          open,
-          "><summary>",
-          esc(t),
-          "</summary><div class=\"kiln-accordion-body\"><p>",
-          esc(c),
-          "</p></div></details>"
-        ]
-      end)
-
-    title =
-      case Text.optional(block.title) do
-        nil -> []
-        title -> ["<h2>", esc(title), "</h2>"]
-      end
-
-    ["<section class=\"kiln-accordion\">", title, entries, "</section>"]
-  end
+  def render(block, :web), do: render_web(block, 2)
 
   def render(block, :json),
     do: %{
@@ -150,4 +124,40 @@ defmodule KilnCMS.Blocks.Accordion do
   end
 
   defp esc(value), do: value |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
+
+  @doc """
+  The `:web` render with its title at `title_level`, the level
+  `KilnCMS.Blocks.Outline` places it at (#3290). `render(block, :web)` is
+  this at level 2, directly under the page title.
+  """
+  @spec render_web(struct(), 2..6) :: iodata()
+  def render_web(block, title_level) when title_level in 2..6 do
+    tag = "h" <> Integer.to_string(title_level)
+
+    entries =
+      block
+      |> pairs()
+      |> Enum.with_index()
+      |> Enum.map(fn {{t, c}, index} ->
+        open = if index == 0 and block.first_open, do: " open", else: ""
+
+        [
+          "<details class=\"kiln-accordion-item\"",
+          open,
+          "><summary>",
+          esc(t),
+          "</summary><div class=\"kiln-accordion-body\"><p>",
+          esc(c),
+          "</p></div></details>"
+        ]
+      end)
+
+    title =
+      case Text.optional(block.title) do
+        nil -> []
+        title -> ["<", tag, ">", esc(title), "</", tag, ">"]
+      end
+
+    ["<section class=\"kiln-accordion\">", title, entries, "</section>"]
+  end
 end

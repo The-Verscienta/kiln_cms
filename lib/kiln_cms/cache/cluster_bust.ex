@@ -49,16 +49,10 @@ defmodule KilnCMS.Cache.ClusterBust do
 
   That second delete is not what keeps a fill that read before the commit out
   of the cache: it can land before that fill stores. `KilnCMS.Cache.FillGuard`
-  does that, on both ends: `broadcast_in/2` (#2972), and `broadcast/1`,
-  `broadcast_prefix/1` and `broadcast_clear/0` for `KilnCMS.Cache`'s settings
-  and published-content entries (#3431). One cache is not guarded yet, and
-  the TTL is still its backstop:
-
-    * `KilnCMS.Firing.Cache` artifact bodies are evicted on every node through
-      `broadcast_in/2` and `broadcast_in_elsewhere/2` (#3433), with a plain
-      delete: its read-through fills do not go through `FillGuard.put/6` yet,
-      so a fill that straddles a re-fire can still store the old body on its
-      node.
+  does that, on both ends: `broadcast_in/2` and `broadcast_in_elsewhere/2`
+  (#2972, and `KilnCMS.Firing.Cache`'s artifact bodies since #3433), and
+  `broadcast/1`, `broadcast_prefix/1` and `broadcast_clear/0` for
+  `KilnCMS.Cache`'s settings and published-content entries (#3431).
 
   ## Single-node deployments
 
@@ -109,12 +103,6 @@ defmodule KilnCMS.Cache.ClusterBust do
   value after the delete (#2972). `cache` must therefore be a fill-guarded
   instance, started with `transactions: true`. The message is unchanged, so a
   node on an earlier release still honors it with a plain delete.
-
-  The one exception is `KilnCMS.Firing.Cache` (#3433), whose fills do not store
-  through `FillGuard.put/6` yet: both ends delete its keys with a plain
-  `Cachex.del/2`. A bust mark there would protect nothing, and a fire evicts
-  on every node, so a re-fire wave would fill the uncapped mark store and the
-  lock queues for nothing. Its marks go on together with its fill guarding.
   """
   @spec broadcast_in(atom(), [term()]) :: :ok
   def broadcast_in(cache, keys) when is_atom(cache) and is_list(keys) do
@@ -288,14 +276,8 @@ defmodule KilnCMS.Cache.ClusterBust do
   # understand for as long as it takes to restart.
   def handle_info(_other, state), do: {:noreply, state}
 
-  # `broadcast_in/2`'s delete, on either end. A cache whose fills are not
-  # guarded gets a plain delete and no marks (see `broadcast_in/2`); every
-  # other one goes through `FillGuard.bust/2`.
-  defp delete_in(cache, keys) do
-    if cache == KilnCMS.Firing.Cache.cache_name(),
-      do: Enum.each(keys, &Cachex.del(cache, &1)),
-      else: FillGuard.bust(cache, keys)
-  end
+  # `broadcast_in/2`'s delete, on either end.
+  defp delete_in(cache, keys), do: FillGuard.bust(cache, keys)
 
   defp put_routed(entries) do
     Enum.each(entries, fn {key, value} -> KilnCMS.Cache.put_routed(key, value) end)
