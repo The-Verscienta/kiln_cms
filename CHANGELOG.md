@@ -68,7 +68,7 @@ Every summary line below that was shortened links to its own entry there.
   ([#3761](https://github.com/The-Verscienta/kiln_cms/pull/3761) · [long form](docs/changelog/unreleased.md#yearly-byday-ordinal-rollback))
 - **MCP: a project that overrides `config :kiln_cms, :mcp_tools` must add the nine new tool names, or `/mcp` doesn't serve them.**
   No migration; rolling the pin back is safe.
-  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#mcp-tools-override-new-names))
+  ([#3774](https://github.com/The-Verscienta/kiln_cms/pull/3774) · [long form](docs/changelog/unreleased.md#mcp-tools-override-new-names))
 - **Two SFTP destinations on different servers whose paths nest only when case is ignored (`/Backups` and `/backups/kiln`) stop pruning until both trust host keys and pass a Test, or one folder is renamed.**
   Retention's possible-overlap check now ignores case; the save-time overlap check is unchanged. No migration; rolling back is safe.
   ([#3764](https://github.com/The-Verscienta/kiln_cms/pull/3764) · [long form](docs/changelog/unreleased.md#sftp-possible-overlap-ignores-case))
@@ -86,13 +86,13 @@ Every summary line below that was shortened links to its own entry there.
   A folder the server already has in decomposed form is used as it is, with no twin made beside it.
   ([#3764](https://github.com/The-Verscienta/kiln_cms/pull/3764) · [long form](docs/changelog/unreleased.md#sftp-unicode-folder-names))
 - **MCP: `update_tag` and `update_category` rename a tag or category, live at once; a slug change moves its feed URLs with no redirect.**
-  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#mcp-update-taxonomy))
+  ([#3774](https://github.com/The-Verscienta/kiln_cms/pull/3774) · [long form](docs/changelog/unreleased.md#mcp-update-taxonomy))
 - **MCP: `read_menus` lists menus as the site serves them, and `read_redirects` lists the site's redirects.**
-  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#mcp-read-menus-redirects))
+  ([#3774](https://github.com/The-Verscienta/kiln_cms/pull/3774) · [long form](docs/changelog/unreleased.md#mcp-read-menus-redirects))
 - **MCP: `read_media` and `search_media` find images and files to attach; uploads still being processed are never listed.**
-  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#mcp-read-media))
+  ([#3774](https://github.com/The-Verscienta/kiln_cms/pull/3774) · [long form](docs/changelog/unreleased.md#mcp-read-media))
 - **MCP: `read_page_versions`, `read_post_versions` and `read_entry_versions` list one document's history, newest first, with each write's changes on request.**
-  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#mcp-version-history))
+  ([#3774](https://github.com/The-Verscienta/kiln_cms/pull/3774) · [long form](docs/changelog/unreleased.md#mcp-version-history))
 
 ### Changed
 
