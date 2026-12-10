@@ -1241,7 +1241,7 @@ defmodule KilnCMS.Search do
   # What a leg that never ran contributes.
   @leg_defaults %{
     keyword: {[], [], []},
-    fuzzy: {[], nil},
+    fuzzy: {[], nil, nil},
     block: {[], %{}},
     tag: {[], %{}}
   }
@@ -1264,10 +1264,18 @@ defmodule KilnCMS.Search do
       ran
     else
       {micros, value} = :timer.tc(fn -> run_named_leg(leg, context, ran) end)
-      if sweep.emit, do: sweep.emit.(leg, {value, micros})
-      Map.put(ran, leg, {value, micros})
+      timed = {value, leg_micros(leg, value, micros)}
+      if sweep.emit, do: sweep.emit.(leg, timed)
+      Map.put(ran, leg, timed)
     end
   end
+
+  # A leg's own time. The fuzzy step's excludes the term-evidence gate it
+  # also ran, which the sweep reports apart, as `:gate` (`leg_timings/1`).
+  defp leg_micros(:fuzzy, {_fuzzy, _evidence, gate}, micros) when is_integer(gate),
+    do: micros - gate
+
+  defp leg_micros(_leg, _value, micros), do: micros
 
   # Everything a section's legs read, from its options alone — so the sweep
   # can rebuild it for a section it cut off, and assemble the legs that section
@@ -1342,9 +1350,12 @@ defmodule KilnCMS.Search do
   # read the keyword leg's result, and the verdict is consulted only when that
   # leg is empty — a keyword hit means every term is in the vocabulary. A
   # step the deadline cut leaves no verdict, so a partial answer is ungated.
+  # The step carries the gate's own microseconds as its third element, `nil`
+  # when the gate did not run; the verdict and that time arrive with the step
+  # or not at all.
   defp run_named_leg(:fuzzy, c, ran) do
     {keyword, _relaxed, _han} = leg_value(ran, :keyword)
-    evidence = gate_evidence(c.resource, c.query, c.locale, keyword, c.read_opts)
+    {gate_micros, evidence} = gate_evidence(c.resource, c.query, c.locale, keyword, c.read_opts)
 
     fuzzy =
       if c.filters == %{} and length(keyword) < @fuzzy_fallback_threshold do
@@ -1353,7 +1364,7 @@ defmodule KilnCMS.Search do
         []
       end
 
-    {fuzzy, evidence}
+    {fuzzy, evidence, gate_micros}
   end
 
   defp run_named_leg(:semantic, c, _ran),
@@ -1381,7 +1392,7 @@ defmodule KilnCMS.Search do
     {blocks, block_distances} = leg_value(ran, :block)
     {tagged, tag_distances} = leg_value(ran, :tag)
     synonyms = leg_value(ran, :synonym)
-    {fuzzy, evidence} = leg_value(ran, :fuzzy)
+    {fuzzy, evidence, _gate_micros} = leg_value(ran, :fuzzy)
 
     %{
       resource: c.resource,
@@ -1430,9 +1441,21 @@ defmodule KilnCMS.Search do
         semantic: semantic,
         filters: c.filters
       },
-      timings: Map.new(ran, fn {leg, {_value, micros}} -> {leg, micros} end),
+      timings: leg_timings(ran),
       missing: Enum.reject(@leg_order, &Map.has_key?(ran, &1))
     }
+  end
+
+  # Each finished leg's microseconds, plus `:gate` when the fuzzy step ran
+  # the term-evidence gate. The gate is not a leg: it is never in `missing`.
+  defp leg_timings(ran) do
+    Enum.reduce(ran, %{}, fn
+      {:fuzzy, {{_fuzzy, _evidence, gate}, micros}}, timings when is_integer(gate) ->
+        Map.merge(timings, %{fuzzy: micros, gate: gate})
+
+      {leg, {_value, micros}}, timings ->
+        Map.put(timings, leg, micros)
+    end)
   end
 
   # The floor's inputs: its own, plus the section's fields it reads, taken
@@ -1943,17 +1966,22 @@ defmodule KilnCMS.Search do
     end
   end
 
-  # The gate's verdict for this section, or `nil` when there is nothing to
-  # judge: the gate off, or a keyword hit (every term matched). A type with
-  # no `search_vector` has an empty keyword leg and nothing for the gate to
-  # read either; it is answered ungated, as it was.
+  # `{microseconds, verdict}` for this section's gate, or `{nil, nil}` when
+  # there is nothing to judge: the gate off, or a keyword hit (every term
+  # matched). A type with no `search_vector` has an empty keyword leg and
+  # nothing for the gate to read either; it is answered ungated, as it was,
+  # though the attempt is still timed.
   defp gate_evidence(resource, query, locale, [], read_opts) do
-    with gate when is_map(gate) <- term_gate() do
-      assess_terms(resource, query, locale, read_opts, gate)
+    case term_gate() do
+      gate when is_map(gate) ->
+        :timer.tc(fn -> assess_terms(resource, query, locale, read_opts, gate) end)
+
+      nil ->
+        {nil, nil}
     end
   end
 
-  defp gate_evidence(_resource, _query, _locale, _keyword, _read_opts), do: nil
+  defp gate_evidence(_resource, _query, _locale, _keyword, _read_opts), do: {nil, nil}
 
   defp assess_terms(resource, query, locale, read_opts, gate) do
     KilnCMS.Search.TermEvidence.assess(resource, query, locale, read_opts, gate)
@@ -3032,8 +3060,11 @@ defmodule KilnCMS.Search do
   not partial. `:partial` is empty when the sweep finished.
 
   `:timings` is `[{name, microseconds}]`: `:embed` (the query embedding),
-  each leg summed over the content sections, `:fuse` (fusion, the relevance
-  floor and the read of the kept hits) and `:rerank` summed the same way,
+  each leg summed over the content sections — `:fuzzy` without `:gate`, the
+  term-evidence gate (`term_gate/0`), timed apart after it and present only
+  when some section ran it (the gate on and the keyword leg empty) — `:fuse`
+  (fusion, the relevance floor and the read of the kept hits) and `:rerank`
+  summed the same way,
   then `:total`, the sweep's wall time. The sections run concurrently, so a
   summed leg can exceed `:total`. `GET /api/search` sends these as its
   `Server-Timing` header.
@@ -3263,7 +3294,14 @@ defmodule KilnCMS.Search do
     Enum.into(cut_plain, content, fn {key, _run} -> {key, [:section]} end)
   end
 
-  # Each leg's time summed over the sections, in `@leg_order`, then fusion's.
+  # Each leg's time summed over the sections, in `@leg_order` with the
+  # term-evidence gate after `:fuzzy`, then fusion's. A name no section
+  # timed is left out, so `:gate` appears only when some section ran it.
+  @timing_order Enum.flat_map(@leg_order, fn
+                  :fuzzy -> [:fuzzy, :gate]
+                  leg -> [leg]
+                end)
+
   defp sweep_timings(collected, fused) do
     sum = fn timings, name ->
       timings |> Enum.map(&Map.get(&1, name)) |> Enum.reject(&is_nil/1) |> Enum.sum()
@@ -3272,7 +3310,7 @@ defmodule KilnCMS.Search do
     legs = Enum.map(Map.values(collected), & &1.timings)
     fuses = Enum.map(Map.values(fused), &elem(&1, 1).timings)
 
-    for(leg <- @leg_order, Enum.any?(legs, &Map.has_key?(&1, leg)), do: {leg, sum.(legs, leg)}) ++
+    for(leg <- @timing_order, Enum.any?(legs, &Map.has_key?(&1, leg)), do: {leg, sum.(legs, leg)}) ++
       for name <- [:fuse, :rerank],
           Enum.any?(fuses, &Map.has_key?(&1, name)),
           do: {name, sum.(fuses, name)}

@@ -93,6 +93,10 @@ Every summary line below that was shortened links to its own entry there.
   ([#3769](https://github.com/The-Verscienta/kiln_cms/pull/3769) · [long form](docs/changelog/unreleased.md#record-cards-cap-per-page))
 - **Record cards: Restore on a version and Reload latest are refused while a card has unsaved edits ("Save or discard the changes to the related records first.").**
   ([#3769](https://github.com/The-Verscienta/kiln_cms/pull/3769) · [long form](docs/changelog/unreleased.md#record-cards-restore-reload-refused))
+- **Search: `GET /api/search`'s `Server-Timing` times the term-evidence gate as its own `gate` metric, so `fuzzy` no longer includes it; compare `fuzzy` across this upgrade only with `gate` added back.**
+  ([#3773](https://github.com/The-Verscienta/kiln_cms/pull/3773) · [long form](docs/changelog/unreleased.md#search-gate-server-timing))
+- **Search: the alias and compound legs check a row's stored names before unpacking its custom fields (with two or more flagged name fields the check used to run last), and the compound check needs every word of a rewrite; the compound leg no longer finds a record by a searchable name that repeats its SEO fields, excerpt or block text.**
+  ([#3773](https://github.com/The-Verscienta/kiln_cms/pull/3773) · [long form](docs/changelog/unreleased.md#compound-prefilter-whole-span))
 
 ### Fixed
 

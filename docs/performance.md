@@ -258,6 +258,35 @@ small node, then tune from the `kiln_cms.repo.query.queue_time` metric (rising q
 pool too small). Tune individual queue limits per deployment; cap the most bursty (`search`)
 lower if embeddings dominate.
 
+**Finished jobs stay for a week.** `Oban.Plugins.Pruner` deletes a finished job seven days
+after it finished (`max_age: 60 * 60 * 24 * 7` in `config/config.exs`; there is no
+environment variable for it). The week bounds how long job args, which can carry personal
+data and sign-in links, sit in the database. It also means a burst of jobs stays in
+`oban_jobs` for a week. The re-fire storms of releases before 1.15.0 (#3632) left one
+install with a million-plus finished jobs and a 4.8 GB table. Since 1.15.0 the wave is bounded,
+but upgrading does not shrink the table. To check it:
+
+```sql
+SELECT pg_size_pretty(pg_total_relation_size('oban_jobs'));
+SELECT queue, state, count(*) FROM oban_jobs GROUP BY 1, 2 ORDER BY 3 DESC;
+```
+
+If finished `RefireWorker` jobs are most of it, you can delete them without waiting for the
+Pruner. A finished re-fire is not among its worker's unique states, so its row deduplicates
+nothing:
+
+```sql
+DELETE FROM oban_jobs
+WHERE worker = 'KilnCMS.Firing.RefireWorker' AND state IN ('completed', 'cancelled', 'discarded');
+```
+
+A `DELETE` frees the space for Postgres to reuse but does not return it to the disk. Plain
+`VACUUM oban_jobs` runs alongside the queues. `VACUUM FULL oban_jobs` returns the space, but
+holds an exclusive lock on the table while it rewrites it: no job is picked up or finished
+until it is done, and a backup's `pg_dump` waits on it too
+([backups.md](backups.md#when-pg_dump-waits-for-a-table-lock-2844)). Run it in a quiet
+window.
+
 **Change-feed streams.** Each open `GET /api/feed` stream holds one request
 process on its node for as long as the client stays connected, but no database
 connection while it waits for events. A resume replays from the database, and
@@ -271,14 +300,15 @@ settings are in [api.md → Change feed (SSE)](api.md#change-feed-sse).
 
 A search is the heaviest anonymous read Kiln serves: `KilnCMS.Search.global/2` runs a
 section per content type, taxonomy resource and (outside `/api/search`) media, and each
-content section fuses up to eight legs. Since #1712 it is built to share the pool:
+content section fuses up to nine legs. Since #1712 it is built to share the pool:
 
 - **At most two sections in flight.** `section_concurrency` (`config :kiln_cms,
   KilnCMS.Search`) caps how many sections run at once, and so how many connections one
   search can hold. It defaults to **2**. It was 4, which filled the default 10-connection
   pool at two and a half concurrent searches. At 1 a lone search takes about twice as long,
   so 2 is the default. Raise it only on a pool sized for `section_concurrency × concurrent
-  searches` on top of Oban and every other request.
+  searches` on top of Oban and every other request. See
+  [Size the section concurrency for a site with many sections](#size-the-section-concurrency-for-a-site-with-many-sections).
 - **A connection per query, not per search.** Each query checks a connection out and gives
   it back. Holding one checkout for a whole search was tried and made things worse. The
   connection sat idle between queries, and a cache fallback inside the search, which then
@@ -294,6 +324,26 @@ content section fuses up to eight legs. Since #1712 it is built to share the poo
 - **The title leg is indexed.** `<table>_title_lexemes_index` is a GIN index on each
   title's lexemes. A rare-word title lookup on 1,700 posts went from a 7.4 ms sequential
   scan to 0.04 ms.
+- **The compound and alias legs check names cheaply first** (#3760). The compound leg
+  matches a query that writes a name spaced or joined differently (`huangqi` for Huang
+  Qi); the alias leg matches a query that contains a record's flagged name. Each tests a
+  row's names with one `EXISTS` per flagged field, which unpacks `custom_fields` every
+  time, so both put a check on the row's stored name lexemes in front of it. Two things
+  changed:
+  - **The check runs first.** With two or more flagged fields, the SQL used to put it
+    after the `EXISTS`, so it spared nothing: on one production install with three
+    flagged fields, every row ran all three, about 0.5 s for one compound read over 2,000
+    herbs that matched nothing. It now comes first.
+  - **The compound check is stricter.** It used to pass a row holding any one lexeme of
+    any rewrite, which on a catalog of short pinyin syllables is most rows. Now a row
+    passes only if it holds every lexeme of at least one rewrite, and the title half
+    rechecks the title the same way. The check is built once per query, not per row. A
+    rewrite of one lexeme (`huang qi` joined to `huangqi`) filters as before.
+- **The term-evidence gate is timed on its own** (#3760). When the gate is on and the keyword leg finds
+  nothing, the fuzzy step first asks the gate whether the query is junk or a typo. Its
+  time is the `gate` entry in `Server-Timing`, and `fuzzy` is the trigram reads alone, so
+  a slow `fuzzy` and a slow gate no longer look the same
+  ([api.md](api.md#search-budget-and-server-timing)).
 - **Analytics off the request.** The `search_queries` upsert runs on the task supervisor.
 - **A budget per search** (#2166). `query_budget` (`config :kiln_cms, KilnCMS.Search`,
   milliseconds, default **1500**, `:infinity` for none) caps how long one sweep may take.
@@ -346,6 +396,66 @@ throughput rather than by the pool: with 50 closed-loop clients at 206 req/s, ea
 waits about 240 ms by Little's law. What is left per request is CPU, the Ash
 query-building for about thirteen reads, and, for a word on every document, ranking every
 match before the top-N sort (#1712, cause 3).
+
+### Turn off JIT for search-heavy sites
+
+Postgres compiles a statement to machine code (JIT) when the planner's cost estimate
+passes `jit_above_cost` (100,000 by default). The compound and alias reads on a large
+content type can be estimated far above that, because the planner cannot tell how few
+rows the name check lets through, even when they return nothing. On one install (#3760)
+JIT added 60 to 100 ms to each such statement, on top of its execution time, in every
+section where it ran. If `Server-Timing` shows the `alias` or `compound` legs costing tens
+of milliseconds per section, check a plan with `EXPLAIN (ANALYZE)`: a `JIT:` block with a
+`Total` near the execution time means the compile is the cost. Turn it off for the
+database Kiln uses (the database named in `DATABASE_URL`):
+
+```sql
+ALTER DATABASE your_kiln_database SET jit = off;
+```
+
+New connections pick it up; restart Kiln, or wait for the pool to recycle its
+connections. Kiln's own queries are short OLTP reads and writes that gain nothing from
+JIT. Turning it off globally (`jit = off` in `postgresql.conf`) is also fine if the
+server runs nothing that does.
+
+### Size the section concurrency for a site with many sections
+
+Each leg is its own query, and every query pays a fixed cost before it does any work:
+building the Ash query, the policy check, a connection checkout and the round trip to
+Postgres. The benchmark above has its content in two types. With many types, that floor adds up. One
+production install (#3760) sweeps 22 sections; there the indexed title leg, which takes
+0.04 ms in Postgres, took 4 to 5 ms per section, and each leg pays a similar floor. A content
+section runs up to nine legs, so the floor alone is about:
+
+```
+floor ≈ sections × legs per section × per-query floor ÷ section_concurrency
+```
+
+At 22 sections, nine legs, 5 ms and the default of 2, that is about half a second before
+any leg does real work. On such a site, a search that takes far longer than the "tens of
+milliseconds" above is mostly floor, and `Server-Timing` shows it as every leg costing
+roughly the same small amount per section.
+
+The default stays at 2, because it is the one that is safe on the default 10-connection
+pool. A larger pool can take more:
+
+1. Add up what the pool already has to serve at peak: the Oban queues that do database
+   work and the other web requests (the formula in Oban queues and pool sizing, above).
+2. Take the connections left over and divide them by the searches you expect at once. That
+   is the most `section_concurrency` can be before searches queue for connections or make
+   other requests queue.
+3. Set it in your overlay's config. There is no environment variable for it:
+
+   ```elixir
+   config :kiln_cms, KilnCMS.Search, section_concurrency: 4
+   ```
+
+4. Watch `kiln_cms.repo.query.queue_time` after the change. If it rises, the pool is
+   now too small for what runs on it: lower `section_concurrency` again or raise
+   `POOL_SIZE`.
+
+More concurrency divides the floor; it does not remove it. Going from 2 to 4 roughly halves
+the floor's share of a lone search and doubles the connections each search can hold.
 
 ## Telemetry to watch
 

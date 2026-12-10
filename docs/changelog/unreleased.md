@@ -67,6 +67,22 @@ carries the reasoning.
 
 - **Restore and Reload latest wait until the record cards are saved or discarded (#3254).** A version restore and the edit conflict's **Reload latest** replace the parent's form while each record card keeps its own state, so a reference they took out of a field would also close its card and lose the edits in it, with no prompt. While any card has unsaved edits, **Restore**, **Restore this version** and **Reload latest** (on the "Someone else saved changes" banner and on the restored-from-trash banner) now leave the page as it is and say *Save or discard the changes to the related records first.* The Restore buttons stay enabled; the message comes on the click. An open card with no unsaved edits stays open through a restore or reload whose form still links its record. Unlike Save, publish and Move to trash, these actions don't save the cards first: they discard the parent's own edits, and refusing is the same choice the editor already makes for removing a row with a dirty card. The draft autosave still writes the parent only and leaves a dirty card's edits in place.
 
+<a id="search-gate-server-timing"></a>
+
+- **`GET /api/search` times the term-evidence gate as its own `gate` metric, and `fuzzy` no longer includes it (#3760).** When a section's keyword leg finds nothing and the gate is on (`SEARCH_TERM_GATE`, `KilnCMS.Search.term_gate/0`), the fuzzy step first asks the gate whether the query is junk or a typo. Its time used to count toward `fuzzy;dur`, so a slow gate and a slow trigram read looked the same: one production install saw `fuzzy` at 1.3 s for a nonsense query and could not tell which half it was.
+  - **New metric.** `Server-Timing` now sends `gate;dur=…` right after `fuzzy`, summed over the sections that ran the gate, and only when at least one did. `KilnCMS.Search.global_report/2` reports the same time as `timings[:gate]`.
+  - **Changed meaning.** `fuzzy;dur` and `timings[:fuzzy]` are now the trigram reads alone. A dashboard or script that compares `fuzzy` across this upgrade will see it drop with no work saved; add `gate` to the new figure to compare like with like.
+  - **Not a leg.** The gate is never listed in `incomplete` (or `report.partial`), and a deadline that cuts the fuzzy step loses the gate's time with it, as it always lost fuzzy's.
+  - No migration, no setting.
+
+<a id="compound-prefilter-whole-span"></a>
+
+- **The alias and compound search legs check a row's stored names before unpacking its custom fields, and the compound check needs every word of a rewrite (#3760).** Both legs match a record by a flagged name field, with one `EXISTS` per field that unpacks `custom_fields`; a cheap check on the row's stored name lexemes is meant to skip rows first.
+  - **The check now runs first.** With two or more flagged name fields, the generated SQL put it after the `EXISTS`, so every row ran every per-field match and the check never ran. On one production install with three flagged fields, a compound read over 2,000 herbs took about 0.5 s and matched nothing; the alias leg had the same shape. Both now test the stored names first.
+  - **The compound check is stricter.** It used to pass a row holding any one lexeme of any rewrite, which on a catalog of short pinyin syllables is most rows. A row now passes only if it holds every lexeme of at least one rewrite, and the title half rechecks the title the same way, before the phrase match. The check is built once per query, not per row. A rewrite of one lexeme (`huang qi` joined to `huangqi`) filters as before.
+  - **Narrower in one case (compound leg).** A custom field flagged both `searchable` and `names_record` is stored once, wherever its text first appears. When its value equals the record's SEO title, SEO description, SEO keywords, excerpt, one of its blocks' text, or an earlier `searchable` field that is not a name, or when a `SearchableFields` extractor rewrites it, or (an Entry) its own type leaves a same-named field unflagged, the text is not among the record's stored names. Before, such a record could still pass the check through another of its names sharing a word with the rewrite; now the compound leg does not find it by that name. The keyword legs still find it by the repeated text. See [search-roadmap.md](../search-roadmap.md) ("Custom fields").
+  - No migration, no setting, nothing to re-index.
+
 ## Fixed
 
 <a id="record-cards-autosave-after-stopped-cascade"></a>
