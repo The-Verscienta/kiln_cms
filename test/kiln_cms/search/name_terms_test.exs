@@ -387,4 +387,58 @@ defmodule KilnCMS.Search.NameTermsTest do
       assert compound_read(["the with", "huang qi"], ["the with", "huang qi"]) == [herb.id]
     end
   end
+
+  describe "the name guards run before the per-name match (#3760)" do
+    # Postgres evaluates `a AND b` as written, so the guard has to come first
+    # in the SQL to spare the `EXISTS` that unpacks `custom_fields` once per
+    # flagged field. With two flagged fields the match is an `or`, the shape
+    # Ash reordered: the guard landed after every `EXISTS` and never ran.
+    test "in the alias leg and the compound leg, with two flagged fields" do
+      admin = admin()
+      name_field(admin, "pinyin")
+      name_field(admin, "latin")
+      tenant = KilnCMS.Accounts.default_org_id()
+
+      for {action, args} <- [
+            {:search_alias, %{query: "huang qi", locale: "en"}},
+            {:search_compound, %{variants: ["huang qi"], spans: ["huang qi"], locale: "en"}}
+          ] do
+        # authorize?: false — as `compound_read/2` above: the legs are
+        # internal to fusion, and the subject is the SQL's shape.
+        sql =
+          capture_sql(fn ->
+            KilnCMS.CMS.Page
+            |> Ash.Query.for_read(action, args)
+            |> Ash.read!(authorize?: false, tenant: tenant)
+          end)
+
+        {guard, _} = :binary.match(sql, "name_lexemes IS NULL")
+        {unpack, _} = :binary.match(sql, "jsonb_array_elements_text")
+        assert guard < unpack, "#{action}: the name guard follows the per-name match"
+      end
+    end
+
+    defp capture_sql(fun) do
+      test = self()
+      handler = "nt-sql-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler,
+        [:kiln_cms, :repo, :query],
+        fn _event, _measurements, meta, _config ->
+          if self() == test and meta[:source] == "pages", do: send(test, {:sql, meta[:query]})
+        end,
+        nil
+      )
+
+      try do
+        fun.()
+      after
+        :telemetry.detach(handler)
+      end
+
+      assert_received {:sql, sql}
+      sql
+    end
+  end
 end

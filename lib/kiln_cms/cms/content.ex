@@ -138,10 +138,23 @@ defmodule KilnCMS.CMS.Content do
         names
         |> Enum.map(&name_match(&1, locale, text, KilnCMS.Search.HanGrams.han?(text)))
         |> Enum.reduce(&Ash.Expr.expr(^&2 or ^&1))
-        |> then(&Ash.Query.do_filter(query, Ash.Expr.expr(^names_guard(locale, text) and ^&1)))
+        |> then(&Ash.Query.do_filter(query, guard_first(names_guard(locale, text), &1)))
         |> Ash.Query.sort([{:inserted_at, :desc}])
         |> cap_unbounded()
     end
+  end
+
+  # `guard AND match`, in that order in the SQL. Postgres evaluates a
+  # boolean expression's operands as written, so the cheap name-lexeme guard
+  # must come first to spare the per-name `EXISTS`, which unpacks
+  # `custom_fields` once per flagged field per row. `Ash.Expr.expr(^guard and
+  # ^match)` does not keep that order: when `match` is itself an `or` (two or
+  # more flagged fields), Ash's `BooleanExpression.optimized_new/3` swaps the
+  # operands, and the guard ran after every `EXISTS` (#3760: `loops=2061` on
+  # each, the guard's InitPlan "never executed"). A fragment is rendered as
+  # written.
+  defp guard_first(guard, match) do
+    Ash.Expr.expr(fragment("(? AND ?)", ^guard, ^match))
   end
 
   # The alias leg's prefilter, what the title leg's lexeme overlap is to it:
@@ -410,7 +423,7 @@ defmodule KilnCMS.CMS.Content do
       )
     end)
     |> Enum.reduce(&Ash.Expr.expr(^&2 or ^&1))
-    |> then(&[Ash.Expr.expr(^names_span_guard(locale, spans) and ^&1)])
+    |> then(&[guard_first(names_span_guard(locale, spans), &1)])
   end
 
   @doc false

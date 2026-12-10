@@ -324,15 +324,21 @@ content section fuses up to nine legs. Since #1712 it is built to share the pool
 - **The title leg is indexed.** `<table>_title_lexemes_index` is a GIN index on each
   title's lexemes. A rare-word title lookup on 1,700 posts went from a 7.4 ms sequential
   scan to 0.04 ms.
-- **The compound leg reads only rows that hold a whole rewrite** (#3760). The compound leg
+- **The compound and alias legs check names cheaply first** (#3760). The compound leg
   matches a query that writes a name spaced or joined differently (`huangqi` for Huang
-  Qi). Before its per-row phrase match it skips rows by their stored name lexemes. That
-  check used to pass a row holding any one lexeme of any rewrite, which on a catalog of
-  pinyin names is most rows: `huangqi` rewrites to `huang qi`, and every name with a `qi`
-  in it passed. Now a row passes only if it holds every lexeme of at least one rewrite,
-  and the title half rechecks the title the same way. The check is built once per query,
-  not per row. A joined rewrite (`huang qi` to `huangqi`) is one lexeme, so it filters as
-  before.
+  Qi); the alias leg matches a query that contains a record's flagged name. Each tests a
+  row's names with one `EXISTS` per flagged field, which unpacks `custom_fields` every
+  time, so both put a check on the row's stored name lexemes in front of it. Two things
+  changed:
+  - **The check runs first.** With two or more flagged fields, the SQL used to put it
+    after the `EXISTS`, so it spared nothing: on one production install with three
+    flagged fields, every row ran all three, about 0.5 s for one compound read over 2,000
+    herbs that matched nothing. It now comes first.
+  - **The compound check is stricter.** It used to pass a row holding any one lexeme of
+    any rewrite, which on a catalog of short pinyin syllables is most rows. Now a row
+    passes only if it holds every lexeme of at least one rewrite, and the title half
+    rechecks the title the same way. The check is built once per query, not per row. A
+    rewrite of one lexeme (`huang qi` joined to `huangqi`) filters as before.
 - **The term-evidence gate is timed on its own** (#3760). When the gate is on and the keyword leg finds
   nothing, the fuzzy step first asks the gate whether the query is junk or a typo. Its
   time is the `gate` entry in `Server-Timing`, and `fuzzy` is the trigram reads alone, so
@@ -390,6 +396,27 @@ throughput rather than by the pool: with 50 closed-loop clients at 206 req/s, ea
 waits about 240 ms by Little's law. What is left per request is CPU, the Ash
 query-building for about thirteen reads, and, for a word on every document, ranking every
 match before the top-N sort (#1712, cause 3).
+
+### Turn off JIT for search-heavy sites
+
+Postgres compiles a statement to machine code (JIT) when the planner's cost estimate
+passes `jit_above_cost` (100,000 by default). The compound and alias reads on a large
+content type can be estimated far above that, because the planner cannot tell how few
+rows the name check lets through, even when they return nothing. On one install (#3760)
+JIT added 60 to 100 ms to each such statement, on top of its execution time, in every
+section where it ran. If `Server-Timing` shows the `alias` or `compound` legs costing tens
+of milliseconds per section, check a plan with `EXPLAIN (ANALYZE)`: a `JIT:` block with a
+`Total` near the execution time means the compile is the cost. Turn it off for the
+database Kiln uses (the database named in `DATABASE_URL`):
+
+```sql
+ALTER DATABASE your_kiln_database SET jit = off;
+```
+
+New connections pick it up; restart Kiln, or wait for the pool to recycle its
+connections. Kiln's own queries are short OLTP reads and writes that gain nothing from
+JIT. Turning it off globally (`jit = off` in `postgresql.conf`) is also fine if the
+server runs nothing that does.
 
 ### Size the section concurrency for a site with many sections
 
