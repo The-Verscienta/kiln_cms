@@ -68,6 +68,9 @@ else.
 
 ### Fixed
 
+- **Newsletter emails link video, audio, file and other site paths absolutely, and block titles nest under the heading before them.**
+  Gallery, accordion, FAQ, how-to and sign-up titles were always `<h2>`; a media block with nothing picked no longer leaves an empty box. v1.15.0 shipped with the newsletter links as a known issue.
+  ([#3744](https://github.com/The-Verscienta/kiln_cms/pull/3744) · [long form](docs/changelog/unreleased.md#block-render-gaps))
 - **In a collaborative-editing room, only the tab that saves the room sends other people's rich text to the server, and that relay no longer keeps a session awake.**
   Every open tab used to push the whole body on each remote keystroke, so a viewer who wasn't typing never timed out and one letter became a save check per tab.
   ([#3462](https://github.com/The-Verscienta/kiln_cms/issues/3462) · [long form](docs/changelog/unreleased.md#collab-remote-edits-relay))

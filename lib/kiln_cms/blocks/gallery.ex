@@ -105,48 +105,7 @@ defmodule KilnCMS.Blocks.Gallery do
   # Match a plain variable, not %__MODULE__{} — see the note in divider.ex: the
   # block struct isn't available when these heads compile (clean-compile only).
   @impl Kiln.Block.Renderer
-  def render(block, :web) do
-    figures =
-      for image <- images(block), image["url"] != "" do
-        # Same guard the `image` block applies: reject non-http(s)/relative
-        # schemes so fired `:web` HTML is safe for headless innerHTML consumers.
-        src = KilnCMS.HTMLSanitizer.safe_image_src(image["url"]) || ""
-
-        caption =
-          case image["caption"] do
-            "" -> []
-            caption -> ["<figcaption>", esc(caption), "</figcaption>"]
-          end
-
-        [
-          "<figure class=\"kiln-gallery-item\"><img src=\"",
-          esc(src),
-          "\" alt=\"",
-          esc(image["alt"]),
-          "\" loading=\"lazy\"/>",
-          caption,
-          "</figure>"
-        ]
-      end
-
-    title =
-      case Text.optional(block.title) do
-        nil -> []
-        title -> ["<h2>", esc(title), "</h2>"]
-      end
-
-    [
-      "<section class=\"kiln-gallery\">",
-      title,
-      "<div class=\"kiln-gallery-items\" style=\"",
-      esc(layout_style(block.layout)),
-      "\"",
-      scroll_attrs(block.layout),
-      ">",
-      figures,
-      "</div></section>"
-    ]
-  end
+  def render(block, :web), do: render_web(block, 2)
 
   def render(block, :json),
     do: %{
@@ -287,4 +246,55 @@ defmodule KilnCMS.Blocks.Gallery do
   defp put_if(map, key, value), do: Map.put(map, key, value)
 
   defp esc(value), do: value |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
+
+  @doc """
+  The `:web` render with its title at `title_level`, the level
+  `KilnCMS.Blocks.Outline` places it at (#3290). `render(block, :web)` is
+  this at level 2, directly under the page title.
+  """
+  @spec render_web(struct(), 2..6) :: iodata()
+  def render_web(block, title_level) when title_level in 2..6 do
+    tag = "h" <> Integer.to_string(title_level)
+
+    figures =
+      for image <- images(block), image["url"] != "" do
+        # Same guard the `image` block applies: reject non-http(s)/relative
+        # schemes so fired `:web` HTML is safe for headless innerHTML consumers.
+        src = KilnCMS.HTMLSanitizer.safe_image_src(image["url"]) || ""
+
+        caption =
+          case image["caption"] do
+            "" -> []
+            caption -> ["<figcaption>", esc(caption), "</figcaption>"]
+          end
+
+        [
+          "<figure class=\"kiln-gallery-item\"><img src=\"",
+          esc(src),
+          "\" alt=\"",
+          esc(image["alt"]),
+          "\" loading=\"lazy\"/>",
+          caption,
+          "</figure>"
+        ]
+      end
+
+    title =
+      case Text.optional(block.title) do
+        nil -> []
+        title -> ["<", tag, ">", esc(title), "</", tag, ">"]
+      end
+
+    [
+      "<section class=\"kiln-gallery\">",
+      title,
+      "<div class=\"kiln-gallery-items\" style=\"",
+      esc(layout_style(block.layout)),
+      "\"",
+      scroll_attrs(block.layout),
+      ">",
+      figures,
+      "</div></section>"
+    ]
+  end
 end

@@ -32,14 +32,18 @@ defmodule Kiln.Advisory.Checks.HeadingsTest do
       assert find([prose(), faq(nil)], :no_headings)
     end
 
-    test "a block title between two headings closes a gap or opens one" do
+    test "a block title between two headings closes a gap" do
       # H1 → H3 alone skips a level; the FAQ's H2 is rendered between them.
       refute find([heading(1, "Top"), faq("Q"), heading(3, "Sub")], :heading_levels_skipped)
+    end
 
-      # H3 → H4 alone is fine; the FAQ's H2 makes the page read H2 → H4.
+    # A block title nests one level under the heading before it (#3290). It
+    # used to render as H2 wherever it sat, so after an H3 it made the page
+    # read H2 → H4 here.
+    test "a block title after a deeper heading opens no gap" do
       blocks = [heading(2, "A"), heading(3, "B"), faq("Q"), heading(4, "C")]
 
-      assert find(blocks, :heading_levels_skipped).args == %{from: 2, to: 4, indexes: [3]}
+      refute find(blocks, :heading_levels_skipped)
     end
 
     test "a block title takes no part in anchor numbering" do

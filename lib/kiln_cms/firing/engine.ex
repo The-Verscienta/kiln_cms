@@ -647,7 +647,7 @@ defmodule KilnCMS.Firing.Engine do
   defp compose(document, typed, _custom, :web) do
     html =
       KilnCMS.CodeBlocks.with_content_locale(Map.get(document, :locale), fn ->
-        typed |> Enum.map(&Blocks.render(&1, :web)) |> IO.iodata_to_binary()
+        typed |> Blocks.Outline.render_web() |> IO.iodata_to_binary()
       end)
 
     %{"html" => html}
