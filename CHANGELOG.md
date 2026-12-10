@@ -77,9 +77,9 @@ Every summary line below that was shortened links to its own entry there.
 ### Changed
 
 - **Search: `GET /api/search`'s `Server-Timing` times the term-evidence gate as its own `gate` metric, so `fuzzy` no longer includes it; compare `fuzzy` across this upgrade only with `gate` added back.**
-  ([long form](docs/changelog/unreleased.md#search-gate-server-timing))
+  ([#3773](https://github.com/The-Verscienta/kiln_cms/pull/3773) · [long form](docs/changelog/unreleased.md#search-gate-server-timing))
 - **Search: the compound leg reads only rows whose stored names hold every word of a spaced rewrite (`huang qi` for the query `huangqi`), cutting its cost on catalogs of pinyin names; it no longer finds a record by a searchable name that repeats the record's SEO fields, excerpt or block text.**
-  ([long form](docs/changelog/unreleased.md#compound-prefilter-whole-span))
+  ([#3773](https://github.com/The-Verscienta/kiln_cms/pull/3773) · [long form](docs/changelog/unreleased.md#compound-prefilter-whole-span))
 
 ## [1.15.1] - 2026-12-10
 
