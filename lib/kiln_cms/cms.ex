@@ -369,7 +369,9 @@ defmodule KilnCMS.CMS do
                     "the site serves them: nested label, url, link_type and children, plus " <>
                     "target_type and target_id for a link to content. Hidden items and links " <>
                     "to unpublished content (or content outside your audiences) are not shown, " <>
-                    "with their children. Filter by key (main, footer) and locale."
+                    "with their children. Filter by key (main, footer) and locale. Resolves at " <>
+                    "most #{KilnCMS.CMS.Menus.max_delivered()} menus per call: past that the " <>
+                    "call is refused, so pass key or locale."
     end
 
     tool :read_redirects, KilnCMS.CMS.Redirect, :read do

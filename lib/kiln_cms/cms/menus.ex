@@ -57,6 +57,9 @@ defmodule KilnCMS.CMS.Menus do
   # for writes the change modules cannot see (a restore, direct SQL).
   @public_ttl :timer.minutes(5)
 
+  # `delivered/3`'s cap (#3343): menus resolved per `/mcp` `read_menus` call.
+  @max_delivered 50
+
   @doc """
   The cached anonymous-audience tree for the menu `key` in `locale` (#1318) —
   what the delivery header/footer render. `[]` both when the menu is empty and
@@ -159,24 +162,48 @@ defmodule KilnCMS.CMS.Menus do
   an actor whose membership is pending, gets the public tree.
 
   No locale fallback: it lists the variants that exist.
+
+  At most `max_delivered/0` menus per call. Each costs a read of its items and
+  one per content type it links to, so a call that matches more is refused
+  with `{:error, :too_many_menus}` rather than resolving them all; narrowing by
+  `:key` or `:locale` is the way through. Refused, not truncated: a cut-off
+  list reads as "the site has no such menu".
   """
-  @spec delivered(map() | nil, Ash.UUID.t(), keyword()) :: [map()]
+  @spec delivered(map() | nil, Ash.UUID.t(), keyword()) ::
+          {:ok, [map()]} | {:error, :too_many_menus}
   def delivered(actor, org_id, filters \\ []) do
-    audiences = Enum.uniq([:public | KilnCMS.Accounts.Scoping.audiences(actor, org_id)])
     filter = Keyword.take(filters, [:key, :locale]) |> Enum.reject(&is_nil(elem(&1, 1)))
 
     # Under the policies with no actor, as `resolve/4` reads: `Menu` is
-    # world-readable, and the menu's identity is not what is gated.
-    [query: [filter: filter], authorize_with: :error, tenant: org_id]
+    # world-readable, and the menu's identity is not what is gated. One row
+    # past the cap tells "exactly at the cap" from "over it".
+    [
+      query: [filter: filter, limit: @max_delivered + 1],
+      authorize_with: :error,
+      tenant: org_id
+    ]
     |> CMS.list_menus!()
-    |> Enum.map(fn menu ->
-      %{
-        key: menu.key,
-        name: menu.name,
-        locale: menu.locale,
-        items: tree(menu, org_id, audiences: audiences, targets?: true)
-      }
-    end)
+    |> case do
+      menus when length(menus) > @max_delivered ->
+        {:error, :too_many_menus}
+
+      menus ->
+        audiences = Enum.uniq([:public | KilnCMS.Accounts.Scoping.audiences(actor, org_id)])
+        {:ok, Enum.map(menus, &delivered_menu(&1, org_id, audiences))}
+    end
+  end
+
+  @doc "The most menus `delivered/3` resolves in one call."
+  @spec max_delivered() :: pos_integer()
+  def max_delivered, do: @max_delivered
+
+  defp delivered_menu(menu, org_id, audiences) do
+    %{
+      key: menu.key,
+      name: menu.name,
+      locale: menu.locale,
+      items: tree(menu, org_id, audiences: audiences, targets?: true)
+    }
   end
 
   @doc """

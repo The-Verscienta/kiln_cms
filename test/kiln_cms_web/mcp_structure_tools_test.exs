@@ -157,6 +157,38 @@ defmodule KilnCMSWeb.McpStructureToolsTest do
     end
   end
 
+  describe "read_menus' cap" do
+    defp seed_menus(count, key_prefix) do
+      for n <- 1..count do
+        Ash.Seed.seed!(CMS.Menu, %{key: "#{key_prefix}-#{n}", name: "Menu #{n}"})
+      end
+    end
+
+    test "up to the cap every menu is resolved; past it the call is refused unless narrowed" do
+      cap = KilnCMS.CMS.Menus.max_delivered()
+      key = mint(user(:viewer), :read)
+
+      seed_menus(cap, "capped-#{uniq()}")
+      assert length(read_menus(key)) == cap
+
+      [extra] = seed_menus(1, "over-#{uniq()}")
+      resp = call(key, "read_menus", %{input: %{}})
+      assert refused?(resp)
+      assert inspect(resp) =~ "pass key or locale"
+
+      assert [%{"key" => key_name}] = read_menus(key, %{key: extra.key})
+      assert key_name == extra.key
+    end
+
+    test "the description states the cap" do
+      %{"result" => %{"tools" => tools}} =
+        build_conn() |> rpc(mint(user(:viewer), :read), "tools/list") |> json_response(200)
+
+      tool = Enum.find(tools, &(&1["name"] == "read_menus"))
+      assert tool["description"] =~ "at most #{KilnCMS.CMS.Menus.max_delivered()} menus"
+    end
+  end
+
   describe "read_redirects" do
     test "filtering on path finds the 301 a published slug rename left" do
       admin = user(:admin)

@@ -109,13 +109,24 @@ defmodule KilnCMS.CMS.Menu do
       end
 
       run fn input, context ->
-        {:ok,
-         KilnCMS.CMS.Menus.delivered(
-           context.actor,
-           KilnCMS.Accounts.org_id(context.tenant),
-           key: input.arguments[:key],
-           locale: input.arguments[:locale]
-         )}
+        case KilnCMS.CMS.Menus.delivered(
+               context.actor,
+               KilnCMS.Accounts.org_id(context.tenant),
+               key: input.arguments[:key],
+               locale: input.arguments[:locale]
+             ) do
+          {:ok, menus} ->
+            {:ok, menus}
+
+          {:error, :too_many_menus} ->
+            {:error,
+             Ash.Error.Action.InvalidArgument.exception(
+               field: :key,
+               message:
+                 "more than #{KilnCMS.CMS.Menus.max_delivered()} menus match; " <>
+                   "pass key or locale to narrow the call"
+             )}
+        end
       end
     end
   end
