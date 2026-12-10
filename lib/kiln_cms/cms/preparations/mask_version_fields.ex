@@ -76,10 +76,9 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
   defp mode(_query, %{actor: %KilnCMS.SystemActor{}}), do: :skip
 
   defp mode(query, %{actor: actor}) do
-    cond do
-      query.context[:kiln_raw_versions] == true -> :skip
-      true -> tier_mode(Scoping.effective_tier(actor, query), actor)
-    end
+    if query.context[:kiln_raw_versions] == true,
+      do: :skip,
+      else: tier_mode(Scoping.effective_tier(actor, query), actor)
   end
 
   defp mode(_query, _context), do: :skip
