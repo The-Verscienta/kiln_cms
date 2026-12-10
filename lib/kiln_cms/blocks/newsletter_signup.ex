@@ -49,29 +49,7 @@ defmodule KilnCMS.Blocks.NewsletterSignup do
   # Match plain variables, never `%__MODULE__{}` — the struct is built at
   # @before_compile, so matching it breaks clean compiles (see divider.ex).
   @impl Kiln.Block.Renderer
-  def render(block, :web) do
-    [
-      ~s(<form class="kiln-newsletter-signup" method="post" action="),
-      @action,
-      ~s(">),
-      optional("h2", block.heading),
-      optional("p", block.intro),
-      name_input(block),
-      ~s(<label>),
-      esc(gettext("Email")),
-      ~s( <input type="email" name="email" required autocomplete="email"/></label>),
-      # Hidden from people, filled by bots; `subscribe/2` answers a filled one
-      # with the same page and stores nothing.
-      ~s(<div style="position:absolute;left:-9999px" aria-hidden="true"><label>),
-      esc(gettext("Leave this field empty")),
-      ~s( <input type="text" name="),
-      KilnCMS.Forms.honeypot_field(),
-      ~s(" tabindex="-1" autocomplete="off"/></label></div>),
-      ~s(<button type="submit">),
-      esc(button_label(block)),
-      ~s(</button></form>)
-    ]
-  end
+  def render(block, :web), do: render_web(block, 2)
 
   def render(block, :json),
     do: %{
@@ -145,4 +123,36 @@ defmodule KilnCMS.Blocks.NewsletterSignup do
   defp trimmed(_value), do: nil
 
   defp esc(value), do: value |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
+
+  @doc """
+  The `:web` render with its title at `title_level`, the level
+  `KilnCMS.Blocks.Outline` places it at (#3290). `render(block, :web)` is
+  this at level 2, directly under the page title.
+  """
+  @spec render_web(struct(), 2..6) :: iodata()
+  def render_web(block, title_level) when title_level in 2..6 do
+    tag = "h" <> Integer.to_string(title_level)
+
+    [
+      ~s(<form class="kiln-newsletter-signup" method="post" action="),
+      @action,
+      ~s(">),
+      optional(tag, block.heading),
+      optional("p", block.intro),
+      name_input(block),
+      ~s(<label>),
+      esc(gettext("Email")),
+      ~s( <input type="email" name="email" required autocomplete="email"/></label>),
+      # Hidden from people, filled by bots; `subscribe/2` answers a filled one
+      # with the same page and stores nothing.
+      ~s(<div style="position:absolute;left:-9999px" aria-hidden="true"><label>),
+      esc(gettext("Leave this field empty")),
+      ~s( <input type="text" name="),
+      KilnCMS.Forms.honeypot_field(),
+      ~s(" tabindex="-1" autocomplete="off"/></label></div>),
+      ~s(<button type="submit">),
+      esc(button_label(block)),
+      ~s(</button></form>)
+    ]
+  end
 end
