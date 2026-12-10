@@ -28,6 +28,7 @@ defmodule Kiln.Advisory.Walk do
 
   alias Kiln.Advisory.Body
   alias KilnCMS.Blocks.Columns
+  alias KilnCMS.Blocks.Outline
   alias KilnCMS.CMS.BlockText
   alias KilnCMS.CMS.ImageAltText
   alias KilnCMS.CMS.TypedBlocks
@@ -61,7 +62,10 @@ defmodule Kiln.Advisory.Walk do
   @spec from_indexed([{struct(), non_neg_integer()}]) :: Body.t()
   def from_indexed(indexed) when is_list(indexed) do
     text = indexed |> Enum.map(&elem(&1, 0)) |> BlockText.to_text()
-    walked = Enum.reduce(indexed, empty_walk(), &walk_top_level/2)
+    # Each top-level block's place in the outline (#3290): a block title is
+    # judged at the level it renders at.
+    levels = indexed |> Enum.map(&elem(&1, 0)) |> Outline.with_levels() |> Enum.map(&elem(&1, 1))
+    walked = indexed |> Enum.zip(levels) |> Enum.reduce(empty_walk(), &walk_top_level/2)
 
     # Every accumulator is built by prepending, so each is reversed exactly once
     # here to restore document order.
@@ -193,21 +197,48 @@ defmodule Kiln.Advisory.Walk do
 
   # Every block in a top-level slot — the block itself plus any `columns`
   # descendants — reports against that slot's index.
-  defp walk_top_level({block, index}, acc) do
-    block
+  defp walk_top_level({{block, index}, level}, acc) do
+    {block, level}
     |> flatten()
-    |> Enum.reduce(acc, fn block, acc ->
+    |> Enum.reduce(acc, fn {block, level}, acc ->
       block
       |> ImageAltText.images()
-      |> Enum.reduce(collect(block, index, acc), &add_image(&2, &1, index))
+      |> Enum.reduce(collect(block, level, index, acc), &add_image(&2, &1, index))
     end)
   end
 
-  defp flatten(%Columns{} = block) do
-    [block | block |> Columns.child_blocks_flat() |> Enum.flat_map(&flatten/1)]
+  # Each cell is walked from the level the grid sits at, as it renders
+  # (`KilnCMS.Blocks.Outline`).
+  defp flatten({%Columns{} = block, level}) do
+    children =
+      block
+      |> Columns.column_blocks()
+      |> Enum.flat_map(fn cell ->
+        cell |> Outline.with_levels(level) |> Enum.flat_map(&flatten/1)
+      end)
+
+    [{block, level} | children]
   end
 
-  defp flatten(block), do: [block]
+  defp flatten(placed), do: [placed]
+
+  # Blocks that render a title, at the level `Outline` placed it (#3290).
+  defp collect(%KilnCMS.Blocks.Gallery{title: title}, level, index, acc),
+    do: add_block_title(acc, title, level, index)
+
+  defp collect(%KilnCMS.Blocks.Accordion{title: title}, level, index, acc),
+    do: add_block_title(acc, title, level, index)
+
+  defp collect(%KilnCMS.Blocks.Faq{title: title}, level, index, acc),
+    do: add_block_title(acc, title, level, index)
+
+  defp collect(%KilnCMS.Blocks.HowTo{name: name}, level, index, acc),
+    do: add_block_title(acc, name, level, index)
+
+  defp collect(%KilnCMS.Blocks.NewsletterSignup{heading: heading}, level, index, acc),
+    do: add_block_title(acc, heading, level, index)
+
+  defp collect(block, _level, index, acc), do: collect(block, index, acc)
 
   defp collect(%KilnCMS.Blocks.Heading{} = block, index, acc) do
     add_heading(acc, clamp_level(block.level), to_string(block.text || ""), index)
@@ -224,22 +255,6 @@ defmodule Kiln.Advisory.Walk do
       body -> Enum.reduce(body, acc, &collect_pt(&1, index, &2))
     end
   end
-
-  # Blocks that render their title as an `<h2>` (#3290 item 2).
-  defp collect(%KilnCMS.Blocks.Gallery{title: title}, index, acc),
-    do: add_block_title(acc, title, index)
-
-  defp collect(%KilnCMS.Blocks.Accordion{title: title}, index, acc),
-    do: add_block_title(acc, title, index)
-
-  defp collect(%KilnCMS.Blocks.Faq{title: title}, index, acc),
-    do: add_block_title(acc, title, index)
-
-  defp collect(%KilnCMS.Blocks.HowTo{name: name}, index, acc),
-    do: add_block_title(acc, name, index)
-
-  defp collect(%KilnCMS.Blocks.NewsletterSignup{heading: heading}, index, acc),
-    do: add_block_title(acc, heading, index)
 
   # A video with nothing to play is a placeholder the author hasn't filled in
   # yet, so it isn't counted. `Video` decides, so this matches what renders.
@@ -341,22 +356,19 @@ defmodule Kiln.Advisory.Walk do
     end
   end
 
-  # The level every block title renders at.
-  @block_title_level 2
-
   # Into `outline` only. `headings` is what anchors are numbered from, and
   # `HeadingAnchors.anchor_tree/1` gives these titles no id; it also feeds the
   # keyphrase check and the AI prompts. A blank title is optional, not empty.
   #
   # The title is whatever the struct holds: `nil` when the author set none, or
   # any value at all, because `TypedBlocks.to_typed/1` does not cast.
-  defp add_block_title(acc, title, index) do
+  defp add_block_title(acc, title, level, index) do
     text = scalar_text(title)
 
     if blank?(text) do
       acc
     else
-      heading = %{level: @block_title_level, text: String.trim(text), index: index}
+      heading = %{level: level, text: String.trim(text), index: index}
       %{acc | outline: [heading | acc.outline]}
     end
   end
