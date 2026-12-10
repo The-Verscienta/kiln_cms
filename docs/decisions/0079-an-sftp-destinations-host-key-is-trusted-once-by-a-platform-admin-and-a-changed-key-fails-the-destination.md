@@ -173,8 +173,10 @@ and that path is theirs.
 - A server whose key is rotated fails every backup to it until a platform
   admin checks and trusts the new key, and the admins hear of it once an
   hour at most.
-- Two SFTP destinations whose paths nest are treated by retention as
-  possibly the same folder whatever host, port or login they name, and
+- Two SFTP destinations whose paths nest, compared without regard to case
+  (#3426: a NAS share or macOS server often matches names that way), are
+  treated by retention as possibly the same folder whatever host, port or
+  login they name, and
   neither is pruned (as #3088 does for S3), unless they prove they are
   different servers (#3200, below).
 
@@ -194,18 +196,38 @@ and that path is theirs.
   row's trust all keep the pair blocked. Known residuals, accepted because
   ADR 0064 bounds the damage to shortened retention of this installation's
   own units:
-  - a Test in flight across the other row's re-trust (at most 30 s) counts,
-    since `last_tested_at` is stamped when it finishes;
-  - a key that changes after both rows are proven isn't seen until the next
-    Test or trust: a backup that meets it fails the destination but doesn't
-    write `last_test_ok`;
+  - ~~a Test in flight across the other row's re-trust (at most 30 s)
+    counts, since `last_tested_at` is stamped when it finishes~~. Closed by
+    #3427: `last_tested_at` is the Test's start, taken before the row is
+    read, and a passing Test records the fingerprint it connected under
+    (`last_test_fingerprint`), which must be the row's trusted one. A Test
+    recorded before #3427 (no fingerprint) still counts when it was
+    recorded more than one Test timeout (30 s) after the later trust, since
+    it must then have begun after it;
+  - ~~a key that changes after both rows are proven isn't seen until the
+    next Test or trust: a backup that meets it fails the destination but
+    doesn't write `last_test_ok`~~. Closed by #3427: every contact refused
+    for another key (a backup, retention, a Test) stamps
+    `host_key_refused_at` through `:record_host_key_refused`, the
+    `:backups` system actor's alone, and only while the row still trusts
+    the key that contact expected. Retention counts the stamp with the
+    trusts, so the pair is blocked until both rows pass a Test again. The
+    suggestion above, clearing `last_test_ok` on a failing send, was not
+    taken: the row would then claim a Test failed that never ran, and a
+    separate stamp keeps the Test record truthful. A server nothing contacts
+    (a disabled row) still isn't seen;
+  - the stamps come from different nodes' clocks: `trusted_at` from the
+    node that trusted the key, a Test's start from the node that ran it,
+    `host_key_refused_at` from the node that met the refusal. Skew between
+    them can order a refusal before a Test that preceded it, and the pair
+    counts as proven. Kiln assumes the nodes keep time (NTP);
   - two SSH daemons with different keys in front of one disk, or an HA pair
     with a key per node, look like two servers;
   - SFTP still can't be compared with S3, rclone, a directory or
     `BACKUP_RCLONE_REMOTE`.
 
-  Revisit if any of these is seen in practice: a failing send could clear
-  `last_test_ok`, or retention could re-read each server's key itself
-  before pruning.
+  The first two were closed because they were cheap to close, not because
+  either was seen in practice. Revisit the others if seen: retention could
+  re-read each server's key itself before pruning.
 - If OTP's SFTP client gains an exclusive create, use it for the temporary
   file.

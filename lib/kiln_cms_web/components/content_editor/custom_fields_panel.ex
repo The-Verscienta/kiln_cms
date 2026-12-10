@@ -59,6 +59,8 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
   # Names of the top-level fields the editor's role may read but not change
   # (`KilnCMS.CMS.HiddenFields.console_access/4`, #2281).
   attr :read_only, :list, default: []
+  # Open record cards per reference picker id (#3252), from the editor.
+  attr :inline_open, :map, default: %{}
 
   # What every field row needs from the panel.
   @row_assigns [
@@ -73,7 +75,8 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
     :tenant,
     :record,
     :conditions,
-    :recurrence_notes
+    :recurrence_notes,
+    :inline_open
   ]
 
   def custom_fields_panel(assigns) do
@@ -85,6 +88,7 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
         Conditional.effective(assigns.field_definitions, &custom_field_value(assigns.form, &1))
       )
       |> assign(:recurrence_notes, recurrence_notes(assigns.form, assigns.field_definitions))
+      |> assign(:inline_open, inline_open(assigns.inline_open, assigns.field_definitions))
 
     ~H"""
     <section
@@ -193,6 +197,23 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
 
   defp row_assigns(assigns), do: Map.take(assigns, @row_assigns)
 
+  # The open record cards that count toward the form's cap (#3252): only the
+  # pickers of fields that are still on the form. A field dropped from the
+  # type took its picker, and its cards, with it.
+  defp inline_open(open, definitions) do
+    ids =
+      for %{field_type: :reference, edit_inline: true} = definition <- definitions,
+          do: picker_id(definition)
+
+    Map.take(open, ids)
+  end
+
+  defp picker_id(definition), do: "reference-picker-#{definition.name}"
+
+  # How many cards the form's other pickers hold open (#3252).
+  defp open_elsewhere(open, definition),
+    do: open |> Map.delete(picker_id(definition)) |> Map.values() |> Enum.sum()
+
   attr :definitions, :list, required: true
   attr :form, :any, required: true
   attr :localization, :map, required: true
@@ -206,6 +227,7 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
   attr :read_only, :list, default: []
   attr :conditions, :map, required: true
   attr :recurrence_notes, :map, required: true
+  attr :inline_open, :map, required: true
 
   # A group's field rows. While every field takes the whole row they render
   # bare, as they always have; once one is narrower (`width`, #2280) the
@@ -260,6 +282,7 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
   attr :conditions, :map, required: true
   # `recurrence_notes/2`: the series' first date, by recurrence field name.
   attr :recurrence_notes, :map, required: true
+  attr :inline_open, :map, required: true
 
   # One field's input, its localization note, and — a shared field on a
   # translation (#1327) — the disabled fieldset that keeps it out of the
@@ -295,7 +318,7 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
         <.live_component
           :if={@definition.field_type == :reference}
           module={KilnCMSWeb.ContentEditor.ReferencePicker}
-          id={"reference-picker-#{@definition.name}"}
+          id={picker_id(@definition)}
           definition={@definition}
           name={"#{@form.name}[custom_fields][#{@definition.name}]"}
           link_name={"#{@form.name}[_kiln_ref_link][#{@definition.name}]"}
@@ -305,6 +328,7 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
           actor={@actor}
           tenant={@tenant}
           source={%{id: @record && @record.id, type: to_string(@kind)}}
+          open_elsewhere={open_elsewhere(@inline_open, @definition)}
         />
         <FlexibleComponents.flexible_field
           :if={@definition.field_type == :flexible}

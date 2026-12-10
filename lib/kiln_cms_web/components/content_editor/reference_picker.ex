@@ -238,6 +238,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
       |> assign_new(:key, fn -> assigns.definition.name end)
       |> assign_new(:address, fn -> nil end)
       |> assign_new(:link_name, fn -> link_name(assigns.name) end)
+      |> assign_new(:open_elsewhere, fn -> 0 end)
       |> assign(:link_fields, FieldDefinition.link_fields(assigns.definition))
       |> assign(:links, ReferenceValues.links(assigns.value, assigns.definition))
 
@@ -353,7 +354,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
 
     if Map.get(socket.assigns.inline_ok, key) == true and
          not Map.has_key?(socket.assigns.inline_open, key) and
-         map_size(socket.assigns.inline_open) < ReferenceInline.max_open(),
+         not cards_full?(socket),
        do: open_card(socket, key),
        else: socket
   end
@@ -426,6 +427,14 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   end
 
   defp report_open(socket), do: socket
+
+  # The cap on open cards is per parent form, across all its `edit_inline`
+  # fields (#3252): the editor counts every picker's open cards (from
+  # `report_open/1`) and passes each the others' total as `open_elsewhere`.
+  defp cards_full?(socket),
+    do:
+      map_size(socket.assigns.inline_open) + socket.assigns.open_elsewhere >=
+        ReferenceInline.max_open()
 
   # The live component id of the card on row `key`.
   defp card_id(picker_id, key), do: "#{picker_id}-inline-#{key}"
@@ -694,7 +703,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
       key not in ids or Map.get(decided, key) != true ->
         {:noreply, socket}
 
-      map_size(open) >= ReferenceInline.max_open() ->
+      cards_full?(socket) ->
         {:noreply,
          assign(socket, :announcement, gettext("Close a record before opening another."))}
 

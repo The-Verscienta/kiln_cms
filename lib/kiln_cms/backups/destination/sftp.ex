@@ -279,14 +279,13 @@ defmodule KilnCMS.Backups.Destination.Sftp do
           credentials,
           trusted,
           Keyword.take(opts, [:deadline]),
-          fn session ->
-            fun.(session, target)
-          end
+          &on_base(&1, target, fun)
         )
 
       case opened do
         {:error, {:host_key_mismatch, _type, offered}} ->
           {_type, trusted_fingerprint} = trusted
+          HostKeyAlert.refused(config.id, trusted_fingerprint)
           HostKeyAlert.mismatch(config.id, kind(), offered, trusted_fingerprint)
           {:error, Errors.mismatch(offered, trusted_fingerprint)}
 
@@ -294,6 +293,11 @@ defmodule KilnCMS.Backups.Destination.Sftp do
           other
       end
     end
+  end
+
+  # The base as the server spells it (#3426), for every call alike.
+  defp on_base(session, target, fun) do
+    with {:ok, target} <- Files.resolve_base(session, target), do: fun.(session, target)
   end
 
   defp trusted(settings) do
