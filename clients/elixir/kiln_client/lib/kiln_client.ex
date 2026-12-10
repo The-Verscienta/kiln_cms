@@ -1397,7 +1397,9 @@ defmodule KilnClient do
   [null]}`) is `{:error, %KilnClient.Error{reason: :unexpected_body}}` with
   the decoded body in `:body`. `{"data": null}` with no errors is
   `{:ok, %{}}`. Entries of `errors` that aren't maps are skipped: `:errors`
-  holds the maps, and `:code` is the first one's.
+  holds the maps, and `:code` is the first one's. A 400 whose `errors` list
+  holds at least one map (Absinthe's answer to an unparseable document) is
+  `reason: :graphql` too; any other 400 is `reason: :validation`.
 
   Ash mutations report a refused write *inside* `data` — the payload's own
   `errors` field, with `result: nil` — not as a top-level error, so select
@@ -1428,9 +1430,13 @@ defmodule KilnClient do
         graphql_result(body, status)
 
       # Absinthe refuses an unparseable document with a 400 whose body is
-      # still GraphQL-shaped; surface it as the GraphQL error it is.
-      {:ok, %Req.Response{status: 400, body: %{"errors" => [_ | _]} = body}} ->
-        graphql_error(body, 400)
+      # still GraphQL-shaped; surface it as the GraphQL error it is. A 400
+      # whose `errors` list holds no error object is not one, and reads as
+      # the 400 it is (`:validation`), as in the JS client.
+      {:ok, %Req.Response{status: 400, body: body}} = response ->
+        if graphql_errors?(body),
+          do: graphql_error(body, 400),
+          else: to_error(response, :post, "/gql")
 
       other ->
         to_error(other, :post, "/gql")
@@ -1458,19 +1464,11 @@ defmodule KilnClient do
   defp graphql_data?(_body), do: false
 
   # Error objects only, as the JS client's `graphqlErrors()` keeps them, so
-  # `[nil, %{"code" => "forbidden"}]` reads its code from the object. The 400
-  # path can still carry a list with no object at all; that list stays as is.
-  defp graphql_error(%{"errors" => [_ | _] = all} = body, status) do
-    errors =
-      case Enum.filter(all, &is_map/1) do
-        [] -> all
-        objects -> objects
-      end
-
-    first = hd(errors)
-
-    code =
-      if is_map(first), do: first["code"] || get_in(first, ["extensions", "code"])
+  # `[nil, %{"code" => "forbidden"}]` reads its code from the object. Both
+  # callers check `graphql_errors?/1` first, so there is at least one.
+  defp graphql_error(%{"errors" => all} = body, status) do
+    [first | _] = errors = Enum.filter(all, &is_map/1)
+    code = first["code"] || get_in(first, ["extensions", "code"])
 
     {:error,
      %Error{
