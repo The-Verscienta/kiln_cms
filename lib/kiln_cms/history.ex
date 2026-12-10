@@ -252,7 +252,7 @@ defmodule KilnCMS.History do
     html =
       blocks
       |> TypedBlocks.to_typed()
-      |> Enum.map(&Blocks.render(&1, :web))
+      |> Blocks.Outline.render_web()
       |> IO.iodata_to_binary()
 
     {:ok, %{blocks: blocks, web: %{"html" => html}}}

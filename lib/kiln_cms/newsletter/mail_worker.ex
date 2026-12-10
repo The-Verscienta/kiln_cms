@@ -223,6 +223,10 @@ defmodule KilnCMS.Newsletter.MailWorker do
   defp deliver(send, subscriber) do
     case Newsletter.artifact_html(send) do
       {:ok, html} ->
+        # The artifact's `/media/...` and other site paths point nowhere in an
+        # inbox (#3290).
+        html = KilnCMS.Newsletter.EmailLinks.absolutize(html, send.org_id)
+
         send
         |> build_email(subscriber, html)
         # Stable Message-ID across retries (keyed on send + subscriber), so a
