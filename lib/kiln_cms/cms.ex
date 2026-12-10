@@ -221,6 +221,28 @@ defmodule KilnCMS.CMS do
       description "Create a category (check read_categories first to avoid duplicates)."
     end
 
+    # Taxonomy edits (#3344). Unlike content there is no draft: a tag or a
+    # category is one live row, so the descriptions say so up front. The same
+    # policy as create_* (a write key on an editor or admin account) governs
+    # them, and `KilnCMS.CMS.Taxonomy`'s `:update` fires the webhook and drops
+    # the delivery payloads that render the old name.
+    tool :update_tag, KilnCMS.CMS.Tag, :update do
+      description "Rename a tag, change its slug or move it to another tag_group_id. " <>
+                    "LIVE AT ONCE: tags have no draft, so published content shows the new " <>
+                    "name immediately and a tag.updated webhook fires. A slug change moves " <>
+                    "the tag's feed and calendar URLs with no redirect from the old ones; " <>
+                    "change the slug only when asked to."
+    end
+
+    tool :update_category, KilnCMS.CMS.Category, :update do
+      description "Rename a category or change its slug or description. LIVE AT ONCE: " <>
+                    "categories have no draft, so published content (and any SEO title " <>
+                    "that includes the category name) changes immediately and a " <>
+                    "category.updated webhook fires. A slug change moves the category's " <>
+                    "feed URLs with no redirect from the old ones; change the slug only " <>
+                    "when asked to."
+    end
+
     # Payload links (R8): the same `:create_link` / `:update_link` actions
     # `/api/json/content-links` serves, so a link is authorized as an edit of
     # its source record and `kind: :reference` is refused. No destroy tool,

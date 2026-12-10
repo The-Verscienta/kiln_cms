@@ -167,6 +167,8 @@ config :kiln_cms,
     :submit_entry_for_review,
     :create_tag,
     :create_category,
+    :update_tag,
+    :update_category,
     :read_content_links,
     :create_content_link,
     :update_content_link

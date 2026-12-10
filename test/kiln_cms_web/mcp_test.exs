@@ -5,40 +5,8 @@ defmodule KilnCMSWeb.McpTest do
   """
   use KilnCMSWeb.ConnCase, async: true
 
-  alias KilnCMS.Accounts
-
-  defp user(role) do
-    Ash.Seed.seed!(KilnCMS.Accounts.User, %{
-      email: "mcp-#{System.unique_integer([:positive])}@example.com",
-      hashed_password: Bcrypt.hash_pwd_salt("password123456"),
-      confirmed_at: DateTime.utc_now(),
-      role: role
-    })
-  end
-
-  defp mint(owner, access) do
-    key =
-      Accounts.mint_api_key!(
-        owner.id,
-        "mcp",
-        DateTime.add(DateTime.utc_now(), 30, :day),
-        %{access: access},
-        actor: user(:admin)
-      )
-
-    Ash.Resource.get_metadata(key, :plaintext_api_key)
-  end
-
-  defp rpc(conn, plaintext, method, params \\ %{}) do
-    conn
-    |> then(fn conn ->
-      if plaintext,
-        do: put_req_header(conn, "authorization", "Bearer #{plaintext}"),
-        else: conn
-    end)
-    |> put_req_header("content-type", "application/json")
-    |> post(~p"/mcp", Jason.encode!(%{jsonrpc: "2.0", id: 1, method: method, params: params}))
-  end
+  # `call/4` here is this file's own (conn first); the shared one is not imported.
+  import KilnCMSWeb.McpHelpers, only: [user: 1, mint: 2, rpc: 3, rpc: 4, tool_names: 1]
 
   test "rejects requests without an API key", %{conn: conn} do
     conn = rpc(conn, nil, "tools/list")
@@ -147,6 +115,61 @@ defmodule KilnCMSWeb.McpTest do
            "listed in config :kiln_cms, :mcp_tools but not declared on KilnCMS.CMS"
   end
 
+  # Listing invariants, derived from the declared tools rather than a list of
+  # names, so a tool added later is held to them without anyone remembering to
+  # add it here.
+  describe "listing invariants" do
+    # Tools that are not a `:read` action but write nothing: generic actions
+    # that only read.
+    @read_only_generic ~w(search_content)
+
+    # name => {resource, action type}, for every tool the forward serves.
+    defp served_tools do
+      served = :kiln_cms |> Application.fetch_env!(:mcp_tools) |> MapSet.new(&to_string/1)
+
+      for tool <- AshAi.Info.tools(KilnCMS.CMS), to_string(tool.name) in served, into: %{} do
+        {to_string(tool.name),
+         {tool.resource, Ash.Resource.Info.action(tool.resource, tool.action).type}}
+      end
+    end
+
+    defp read_only?({name, {_resource, type}}), do: type == :read or name in @read_only_generic
+
+    test "no served tool destroys or publishes" do
+      for {name, {_resource, type}} <- served_tools() do
+        refute type == :destroy, "#{name} is a destroy action"
+        refute String.starts_with?(name, ["publish_", "destroy_", "delete_"]), "#{name} is served"
+      end
+    end
+
+    test "a :read key lists only reads, even on an admin account" do
+      tools = served_tools()
+      names = tool_names(mint(user(:admin), :read))
+
+      assert "read_pages" in names
+
+      for name <- names do
+        assert read_only?({name, Map.fetch!(tools, name)}), "#{name} is listed for a :read key"
+      end
+    end
+
+    test "a :draft_write key lists reads plus content create_*/update_* only" do
+      tools = served_tools()
+      names = tool_names(mint(user(:viewer), :draft_write))
+      content = [KilnCMS.CMS.Page, KilnCMS.CMS.Post, KilnCMS.CMS.Entry]
+
+      assert "create_post" in names
+
+      for name <- names do
+        {resource, type} = Map.fetch!(tools, name)
+
+        assert read_only?({name, {resource, type}}) or
+                 (type in [:create, :update] and resource in content),
+               "#{name} is listed for a :draft_write key"
+      end
+    end
+  end
+
   # #521 — the MCP surface is the sharpest case: a model asked to "tag this as
   # Elixir" sends the one id it knows. The merge verbs have to be in the tool's
   # input schema, and the description has to point at them, or the model keeps
@@ -160,11 +183,14 @@ defmodule KilnCMSWeb.McpTest do
     # Derived, not a literal list: the file already learned this lesson for the
     # declared-vs-served check below — a hand-kept list only proves the names
     # someone remembered, so a future `update_<type>` tool would ship without
-    # the hint and stay green.
+    # the hint and stay green. Taggable resources only: `update_tag` and
+    # `update_category` edit taxonomy itself, which carries no tags.
     update_tools =
       KilnCMS.CMS
       |> AshAi.Info.tools()
-      |> Enum.filter(&(&1.action == :update))
+      |> Enum.filter(
+        &(&1.action == :update and Ash.Resource.Info.relationship(&1.resource, :tags))
+      )
       |> Enum.map(&to_string(&1.name))
 
     assert length(update_tools) >= 3

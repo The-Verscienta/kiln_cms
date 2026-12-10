@@ -33,7 +33,18 @@ defmodule KilnCMS.CMS.Changes.BustTaxonomyPayloads do
   # groups reach no delivered page, so their renames bust nothing.
   def change(changeset, _opts, _context), do: changeset
 
+  # A bulk atomic update (how the `/mcp` `update_category` tool writes) loads
+  # no row, so there is no stored name to compare against. Declining the
+  # atomic form there makes Ash stream the row; a single-record update still
+  # runs atomically with its data.
   @impl true
+  def atomic(
+        %{resource: KilnCMS.CMS.Category, data: %Ash.Changeset.OriginalDataNotAvailable{}},
+        _opts,
+        _context
+      ),
+      do: {:not_atomic, "comparing the stored name needs the row"}
+
   def atomic(changeset, opts, context), do: {:ok, change(changeset, opts, context)}
 
   # The stored name before and after, not `changing_attribute?/2`: on the

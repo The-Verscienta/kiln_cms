@@ -66,8 +66,18 @@ defmodule KilnCMS.CMS.Changes.NotifyTaxonomyWebhooks do
     end)
   end
 
+  # A bulk atomic update (`Ash.bulk_update/4`, which is how the `/mcp`
+  # `update_*` tools write) runs as one UPDATE query with no row loaded, so
+  # `changeset.data` is `OriginalDataNotAvailable` and `previous_slug` would
+  # be read off nothing. Declining the atomic form there makes Ash stream the
+  # row instead; a single-record update still runs atomically with its data.
   @impl true
-  def atomic(changeset, opts, context), do: {:ok, change(changeset, opts, context)}
+  def atomic(changeset, opts, context) do
+    if Keyword.get(opts, :event) == "updated" and
+         is_struct(changeset.data, Ash.Changeset.OriginalDataNotAvailable),
+       do: {:not_atomic, "the updated payload needs the previous values"},
+       else: {:ok, change(changeset, opts, context)}
+  end
 
   @doc false
   # The `data` of a webhook: what identifies the term, plus what changed.
