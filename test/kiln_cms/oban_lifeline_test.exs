@@ -211,7 +211,7 @@ defmodule KilnCMS.ObanLifelineTest do
   # is covered without being listed here.
   defp reads_its_job?(module) do
     {:ok, {^module, [debug_info: {:debug_info_v1, backend, data}]}} =
-      :beam_lib.chunks(:code.which(module), [:debug_info])
+      :beam_lib.chunks(beam_file(module), [:debug_info])
 
     {:ok, %{definitions: definitions}} = backend.debug_info(:elixir_v1, module, data, [])
     {{:timeout, 1}, :def, _meta, clauses} = List.keyfind(definitions, {:timeout, 1}, 0)
@@ -219,6 +219,15 @@ defmodule KilnCMS.ObanLifelineTest do
     Enum.any?(clauses, fn {_meta, [pattern], _guards, body} ->
       not ignored?(pattern) and not oban_default?(body)
     end)
+  end
+
+  # The compiled file, read from the app's ebin rather than via `:code.which/1`,
+  # which says `:cover_compiled` when the suite runs with coverage (as CI does).
+  defp beam_file(module) do
+    :kiln_cms
+    |> :code.lib_dir()
+    |> Path.join("ebin/#{module}.beam")
+    |> String.to_charlist()
   end
 
   # `use Oban.Worker`'s own clause, `Worker.timeout(job)`: no ceiling at all
