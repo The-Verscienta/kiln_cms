@@ -63,6 +63,11 @@ else.
   New saves are stored in lower case; rows saved before are only reported (Kiln also warns at boot). No migration; rolling back is safe.
   ([#3741](https://github.com/The-Verscienta/kiln_cms/pull/3741) · [long form](docs/changelog/unreleased.md#custom-domain-lowercase-upgrade))
 
+### Known issues
+
+- **A document published, unpublished and published again doesn't reach its Mastodon followers.** Affects sites with federation on: Mastodon refuses a re-`Create` of a post it was told was deleted. Other servers now get it. Publish it under a new slug if it must reach Mastodon.
+  ([#3712](https://github.com/The-Verscienta/kiln_cms/issues/3712))
+
 ### Changed
 
 - **`mix kiln.changelog --condense` leaves every release that has a `vX.Y.Z` tag exactly as written, archive included, and condenses only Unreleased and the release being cut.** Run it with the tags fetched (#3653).
@@ -123,6 +128,9 @@ else.
 - **A new site slug or custom domain re-fires the site's published documents, so their bylines link to the new host.**
   Fired artifacts kept the old host until each document was published again; the org update now queues a background re-fire of the site, as `mix kiln.refire_all` does for every site. v1.15.0 shipped this as a known issue.
   ([#3751](https://github.com/The-Verscienta/kiln_cms/pull/3751))
+- **Federation: a document published, unpublished and published again now goes out under new `Create` and `Delete` activity ids, so servers that deduplicate on the id no longer drop it.**
+  Both ids end with the publish's time; the object id is unchanged, so Mastodon still refuses the re-publish (#3712).
+  ([#3734](https://github.com/The-Verscienta/kiln_cms/pull/3734) · [long form](docs/changelog/unreleased.md#federation-republish-ids))
 
 ### Security
 

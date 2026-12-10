@@ -118,6 +118,14 @@ carries the reasoning.
   - **For API consumers.** Only the value under Off changes, from `true` to `false`; the field, its type and every other case are as before. The summary was already silent about sign-in under Off (#3439).
   - **Upgrade.** No migration, environment variable or API shape change. Rolling the pin back is safe.
 
+<a id="federation-republish-ids"></a>
+
+- **A re-published document federates under new `Create` and `Delete` ids (#3677).** `KilnCMS.Federation.Activity` built both as `<origin>/ap/activity/<verb>/<document id>`, one id per document and verb. Publish, unpublish and publish again sent the first publish's `Create` id a second time, and a second unpublish repeated the first `Delete` id. A receiver that deduplicates on activity id dropped both.
+  - Both ids now end with the publish's `published_at` in unix microseconds: `<origin>/ap/activity/create/<document id>/<microseconds>`. An unpublish keeps `published_at`, so each `Delete` carries the suffix of the publish it withdraws. A `Delete` for a record that has since been hard-deleted gets a random suffix.
+  - `published_at`, not `updated_at`: the outbox rebuilds each `Create` on every request, and its id has to match the delivered one through later edits. A retried announce repeats its id.
+  - The object id (`/ap/object/<document id>`) is unchanged. A changing object id would also orphan every document already federated: its next `Update` would name an object receivers have never seen. So Mastodon, which refuses a `Create` of an object it has tombstoned after a `Delete`, still drops a re-published document. That stays a known issue, tracked in [#3712](https://github.com/The-Verscienta/kiln_cms/issues/3712).
+  - Nothing serves `/ap/activity/…` URLs, so no route changes. Activities queued before the upgrade keep their old ids.
+
 ## Security
 
 <a id="libvips-untrusted-loaders"></a>

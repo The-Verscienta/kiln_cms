@@ -191,7 +191,7 @@ defmodule KilnCMSWeb.FederationControllerTest do
           actor: actor
         )
 
-      KilnCMS.CMS.publish_post!(post, actor: actor)
+      published = KilnCMS.CMS.publish_post!(post, actor: actor)
 
       body = conn |> get("/actor/outbox") |> response(200) |> Jason.decode!()
 
@@ -203,6 +203,12 @@ defmodule KilnCMSWeb.FederationControllerTest do
       # Built from the pinned origin, not the request host — the outbox and the
       # delivered activities must agree on the object id.
       assert item["object"]["id"] == "#{@origin}/ap/object/#{post.id}"
+
+      # The outbox rebuilds the `Create` per request, so its id is the
+      # delivered one: the publish's `published_at`, not a fresh value (#3677).
+      assert item["id"] ==
+               "#{@origin}/ap/activity/create/#{post.id}/" <>
+                 "#{DateTime.to_unix(published.published_at, :microsecond)}"
     end
 
     test "a draft never reaches the outbox", %{conn: conn} do
