@@ -488,6 +488,54 @@ defmodule KilnCMS.Blocks.HtmlTest do
     end
   end
 
+  # A link that holds an image and words was lifted into an image block, and
+  # the words were dropped with no warning (#3644). It is prose, not an
+  # image-only paragraph, so it stays a paragraph and keeps everything.
+  describe "linked image with text in the same link (#3644)" do
+    defp link_hrefs(body),
+      do: body |> Enum.flat_map(&(&1["markDefs"] || [])) |> Enum.map(& &1["href"])
+
+    test "the text beside the image survives, inside the link" do
+      html =
+        ~s(<p><a href="https://x.test/full.jpg"><img src="https://x.test/thumb.jpg" alt="Lake"> Our lake at dawn</a></p>)
+
+      assert [%{"type" => "rich_text", "value" => %{"body" => body}}] = blocks(html)
+      assert PortableText.to_plain_text(body) == "Lake Our lake at dawn"
+      assert link_hrefs(body) == ["https://x.test/full.jpg"]
+    end
+
+    test "text before the image survives too" do
+      html =
+        ~s(<p><a href="https://x.test/p"><strong>Read more</strong><img src="https://x.test/t.jpg" alt="arrow"></a></p>)
+
+      assert types(html) == ["rich_text"]
+      assert text(html) =~ "Read more"
+    end
+
+    test "two images in one link both survive" do
+      html =
+        ~s(<p><a href="https://x.test/p"><img src="https://x.test/1.jpg" alt="One"><img src="https://x.test/2.jpg" alt="Two"></a></p>)
+
+      assert types(html) == ["rich_text"]
+      assert text(html) =~ "One"
+      assert text(html) =~ "Two"
+    end
+
+    test "whitespace beside the image is not text: still an image block" do
+      html =
+        ~s(<p><a href="https://x.test/full.jpg">\n  <img src="https://x.test/thumb.jpg">\n</a></p>)
+
+      assert [%{"type" => "image"}] = blocks(html)
+    end
+
+    test "Html.to_tiptap keeps the text as well" do
+      html =
+        ~s(<p><a href="https://x.test/full.jpg"><img src="https://x.test/thumb.jpg" alt="Lake"> Our lake at dawn</a></p>)
+
+      assert Jason.encode!(Html.to_tiptap(html)) =~ "Our lake at dawn"
+    end
+  end
+
   describe "empty and nil input" do
     test "nil and empty produce nothing" do
       assert Html.to_portable_text(nil) == []

@@ -55,6 +55,12 @@ carries the reasoning.
 
 - **A site's custom domain saved with capital letters now resolves on that domain (#3281).** Tenant resolution downcases the request host, drops a trailing dot, and then matches `custom_domain` exactly, but the domain was stored as typed. A site saved as `WWW.Acme.com` was therefore never found at the `www.acme.com` a browser sends: its requests fell back to the default site, or were refused under strict host matching, with no error at save. The create and update actions now normalize the domain before storing it (`KilnCMS.Accounts.Changes.NormalizeCustomDomain`), as they already did the slug, so the unique index also refuses a domain that differs from another site's only in case. Rows saved before are reported by `mix kiln.org_domains` ([upgrade note](#custom-domain-lowercase-upgrade)). v1.15.0 shipped this as a known issue.
 
+<a id="html-import-linked-image-text"></a>
+
+- **HTML import keeps the text beside an image inside a link (#3644).** `KilnCMS.Blocks.Html` lifts a paragraph whose only content is one link into an image block when that link holds an image. It did so whenever the link held *any* image, so `<p><a href="…"><img …> Our lake at dawn</a></p>` became an image block and "Our lake at dawn" was dropped with no warning; a link holding two images kept only the first. This affected WordPress (WXR), Ghost, envelope and portability imports. v1.15.0 shipped this as a known issue.
+  - Only a link whose content is exactly one image (whitespace aside) is lifted now. Anything else stays a paragraph, where each image is labeled with its alt text inside the link, as #3407 does for an inline image, and the words keep their link.
+  - Already-imported content is not changed; re-import the affected posts to get the text back.
+
 <a id="block-render-gaps"></a>
 
 - **Block rendering gaps left from #2767 and #2769 (#3744).**

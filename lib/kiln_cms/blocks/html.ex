@@ -501,8 +501,15 @@ defmodule KilnCMS.Blocks.Html do
 
     cond do
       # `<a href="…"><img …></a>` — a linked image is still an image block.
-      Enum.any?(children, &match?({"img", _, _}, &1)) ->
+      match?([{"img", _, _}], Enum.reject(children, &blank_text?/1)) ->
         {:media, Enum.find(children, &match?({"img", _, _}, &1)), nil}
+
+      # A link that holds an image AND words, or more than one image, is not
+      # an image-only paragraph: lifting it kept one picture and dropped the
+      # rest with no warning (#3644). As prose every image stays inline as a
+      # labeled link (#3407) beside the text.
+      Enum.any?(children, &match?({"img", _, _}, &1)) ->
+        {:prose, node}
 
       embeddable?(href) and link_text_is_url?(link, href) ->
         {:embed, href}

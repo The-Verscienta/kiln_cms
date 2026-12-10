@@ -90,6 +90,9 @@ else.
 - **A site's custom domain saved with capital letters now resolves on that domain.**
   It is stored in lower case on create and update; before, requests fell back to the default site, or were refused under strict host matching. v1.15.0 shipped this as a known issue.
   ([#3741](https://github.com/The-Verscienta/kiln_cms/pull/3741) · [long form](docs/changelog/unreleased.md#custom-domain-lowercase))
+- **HTML import keeps the text beside an image inside a link.**
+  A paragraph whose one link held an image and words, or two images, was lifted into an image block and the rest dropped; it now stays prose, with each image inline as its alt text. v1.15.0 shipped this as a known issue.
+  ([#3742](https://github.com/The-Verscienta/kiln_cms/pull/3742) · [long form](docs/changelog/unreleased.md#html-import-linked-image-text))
 - **Newsletter emails link video, audio, file and other site paths absolutely, and block titles nest under the heading before them.**
   Gallery, accordion, FAQ, how-to and sign-up titles were always `<h2>`; a media block with nothing picked no longer leaves an empty box. v1.15.0 shipped with the newsletter links as a known issue.
   ([#3744](https://github.com/The-Verscienta/kiln_cms/pull/3744) · [long form](docs/changelog/unreleased.md#block-render-gaps))
@@ -215,7 +218,7 @@ What's new, with examples and migration steps: [docs/whats-new/v1.15.md](docs/wh
   ([#3627](https://github.com/The-Verscienta/kiln_cms/issues/3627))
 
 - **Importing HTML drops the text beside an image when both sit inside the same link.** Affects WordPress, Ghost, envelope and portability imports; check imported pages with linked images and add the caption back.
-  ([#3644](https://github.com/The-Verscienta/kiln_cms/issues/3644))
+  Fixed in [Unreleased]. ([#3644](https://github.com/The-Verscienta/kiln_cms/issues/3644))
 
 - **With semantic search on, a long document matched by any search term can be dropped when its matching passage sits deep in the text.** Affects `KILN_ML=1` builds only; search with all the terms, or use keyword search.
   ([#3646](https://github.com/The-Verscienta/kiln_cms/issues/3646))
