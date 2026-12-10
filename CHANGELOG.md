@@ -117,6 +117,9 @@ else.
 - **The posture endpoint's `breached_passwords.facts.sign_in_check` is false under the Off policy.**
   It read `true` whenever the sign-in box was ticked, but under Off nothing is looked up at sign-in; the fact now says what happens, as it already did with `BREACHED_PASSWORD_CHECK=false`.
   ([#3737](https://github.com/The-Verscienta/kiln_cms/pull/3737) · [long form](docs/changelog/unreleased.md#posture-sign-in-check-off))
+- **A new site slug or custom domain re-fires the site's published documents, so their bylines link to the new host.**
+  Fired artifacts kept the old host until each document was published again; the org update now queues a background re-fire of the site, as `mix kiln.refire_all` does for every site. v1.15.0 shipped this as a known issue.
+  ([#3751](https://github.com/The-Verscienta/kiln_cms/pull/3751))
 
 ### Security
 
