@@ -98,6 +98,9 @@ defmodule KilnCMS.Events.RecurrenceTest.RFC do
        "FREQ=YEARLY;INTERVAL=2;COUNT=10;BYMONTH=1,2,3", ~N[1997-03-10 09:00:00],
        d(1997, 3, [10]) ++
          for(y <- [1999, 2001, 2003], m <- [1, 2, 3], do: Date.new!(y, m, 10))},
+      # Refused until #2863: a year-scoped ordinal past ±5.
+      {"every 20th Monday of the year, forever", "FREQ=YEARLY;BYDAY=20MO",
+       ~N[1997-05-19 09:00:00], d(1997, 5, [19]) ++ d(1998, 5, [18]) ++ d(1999, 5, [17])},
       {"every Thursday in March, forever", "FREQ=YEARLY;BYMONTH=3;BYDAY=TH",
        ~N[1997-03-13 09:00:00],
        d(1997, 3, [13, 20, 27]) ++ d(1998, 3, [5, 12, 19, 26]) ++ d(1999, 3, [4, 11, 18, 25])},
@@ -150,9 +153,6 @@ defmodule KilnCMS.Events.RecurrenceTest.RFC do
   def refused do
     [
       {"FREQ=YEARLY;INTERVAL=3;COUNT=10;BYYEARDAY=1,100,200", "BYYEARDAY"},
-      # Ordinals stay ±1..5: widening them now would let a rule be saved that
-      # an older release, after a rollback, cannot parse.
-      {"FREQ=YEARLY;BYDAY=20MO", "1..5"},
       {"FREQ=YEARLY;BYWEEKNO=20;BYDAY=MO", "BYWEEKNO"},
       {"FREQ=MONTHLY;COUNT=3;BYDAY=TU,WE,TH;BYSETPOS=3", "BYSETPOS"},
       {"FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-2", "BYSETPOS"},
@@ -245,7 +245,21 @@ defmodule KilnCMS.Events.RecurrenceTest.Golden do
       {"FREQ=YEARLY;INTERVAL=2;BYMONTH=1,2,3;BYMONTHDAY=10", ~N[2023-03-10 09:00:00], ny},
       {"FREQ=YEARLY;COUNT=5;BYMONTH=3,9;EXDATE=20250910", ~N[2024-03-10 12:00:00], ny},
       {"FREQ=YEARLY;UNTIL=20270101;BYMONTHDAY=31", ~N[2024-01-31 12:00:00], "Asia/Tokyo"}
-    ] ++ datetime_until_rows()
+    ] ++ datetime_until_rows() ++ year_ordinal_rows()
+  end
+
+  # Added with engine 4 (#2863), when a yearly rule without BYMONTH took
+  # ordinals up to ±53: the RFC's 20th Monday, and a 53rd Monday and a -53rd
+  # one, which only 2024 (a leap year starting on a Monday) has in the window.
+  # Engines 1 to 3 refused these rules.
+  defp year_ordinal_rows do
+    ny = "America/New_York"
+
+    [
+      {"FREQ=YEARLY;BYDAY=20MO", ~N[2024-01-01 09:00:00], ny},
+      {"FREQ=YEARLY;BYDAY=53MO", ~N[2024-01-01 09:00:00], ny},
+      {"FREQ=YEARLY;BYDAY=-53MO,-1SU", ~N[2024-01-01 09:00:00], "Europe/London"}
+    ]
   end
 
   # Added with engine 3 (#2861), when a date-time UNTIL stopped being cut to
@@ -1087,6 +1101,67 @@ defmodule KilnCMS.Events.RecurrenceTest do
     |> Enum.map(&DateTime.to_date/1)
   end
 
+  describe "a yearly ordinal BYDAY without BYMONTH reaches ±53 (#2863)" do
+    test "the 20th Monday of each year" do
+      assert dates("FREQ=YEARLY;BYDAY=20MO", ~N[2024-01-01 09:00:00], ~D[2027-12-31]) ==
+               [~D[2024-05-13], ~D[2025-05-19], ~D[2026-05-18], ~D[2027-05-17]]
+    end
+
+    test "a 53rd Monday is no date in a year with 52, not some other Monday" do
+      # 2024 is a leap year starting on a Monday, so it has 53 Mondays; 2025
+      # to 2028 have 52. A -53rd counts from the end the same way.
+      assert dates("FREQ=YEARLY;BYDAY=53MO", ~N[2024-01-01 09:00:00], ~D[2028-12-31]) ==
+               [~D[2024-12-30]]
+
+      assert dates("FREQ=YEARLY;BYDAY=-53MO", ~N[2024-01-01 09:00:00], ~D[2028-12-31]) ==
+               [~D[2024-01-01]]
+    end
+
+    test "the bound is read after the whole rule, whatever the part order" do
+      assert {:ok, %{by_day: [{20, 1}]}} = Recurrence.parse("BYDAY=20MO;FREQ=YEARLY")
+      assert {:ok, %{by_day: [{-53, 7}]}} = Recurrence.parse("FREQ=YEARLY;BYDAY=-53SU")
+
+      assert {:error, message} = Recurrence.parse("BYDAY=20MO;FREQ=YEARLY;BYMONTH=5")
+      assert message =~ "1..5 or -1..-5 in a yearly rule with BYMONTH"
+    end
+
+    test "to_rrule/2 re-emits the ordinal unchanged" do
+      assert "FREQ=YEARLY;BYDAY=20MO" |> rule!() |> Recurrence.to_rrule() ==
+               "FREQ=YEARLY;BYDAY=20MO"
+    end
+
+    for {rrule, bound} <- [
+          {"FREQ=MONTHLY;BYDAY=6MO", "1..5 or -1..-5 in a monthly rule"},
+          {"FREQ=MONTHLY;BYDAY=-6MO", "1..5 or -1..-5 in a monthly rule"},
+          {"FREQ=YEARLY;BYMONTH=5;BYDAY=20MO", "1..5 or -1..-5 in a yearly rule with BYMONTH"},
+          {"FREQ=YEARLY;BYMONTH=5;BYDAY=6MO", "1..5 or -1..-5 in a yearly rule with BYMONTH"},
+          {"FREQ=YEARLY;BYDAY=54MO", "1..53 or -1..-53 in a yearly rule without BYMONTH"},
+          {"FREQ=YEARLY;BYDAY=-54MO", "1..53 or -1..-53 in a yearly rule without BYMONTH"},
+          {"FREQ=YEARLY;BYDAY=0MO", "1..53 or -1..-53 in a yearly rule without BYMONTH"}
+        ] do
+      test "refuses #{rrule}, naming #{bound}" do
+        assert {:error, message} = Recurrence.parse(unquote(rrule))
+        assert message =~ unquote(bound)
+        assert message =~ "BYDAY"
+      end
+    end
+
+    test "an ordinal with DAILY or WEEKLY still names the frequency, not a bound" do
+      assert {:error, message} = Recurrence.parse("FREQ=WEEKLY;BYDAY=20MO")
+      assert message =~ "only works with MONTHLY or YEARLY"
+    end
+
+    test "the recurrence field casts and stores it" do
+      assert {:ok, %{"rrule" => "FREQ=YEARLY;BYDAY=20MO"}} =
+               KilnCMS.CMS.FieldTypes.Recurrence.cast("FREQ=YEARLY;BYDAY=20MO", nil)
+
+      assert {:error, message} =
+               KilnCMS.CMS.FieldTypes.Recurrence.cast("FREQ=MONTHLY;BYDAY=6MO", nil)
+
+      assert message =~ "1..5"
+    end
+  end
+
   describe "yearly rules expand over the year (#2750)" do
     test "EXDATE removes a real yearly occurrence and leaves the rest" do
       # The RFC table's Friday-the-13th row carries an EXDATE that matches no
@@ -1262,11 +1337,9 @@ defmodule KilnCMS.Events.RecurrenceTest do
       end
     end
 
-    test "an ordinal past ±5 names the range" do
-      assert {:error, message} = Recurrence.parse("FREQ=YEARLY;BYDAY=20MO")
-      assert message =~ "1..5"
+    test "an ordinal past its scope's bound names the bound that applies" do
       assert {:error, message} = Recurrence.parse("FREQ=MONTHLY;BYDAY=0TU")
-      assert message =~ "1..5"
+      assert message =~ "1..5 or -1..-5 in a monthly rule"
     end
 
     test "to_rrule/2 re-emits these rules byte for byte, so storage does not move" do
@@ -1342,10 +1415,18 @@ defmodule KilnCMS.Events.RecurrenceTest do
     # against the corpus with `datetime_until_rows/0` added; without those
     # rows it reproduces engine 2's checksum exactly, so no date-only rule
     # moved.
+    #
+    # Engine 4 (#2863) accepts a year-scoped ordinal up to ±53. It is recorded
+    # against the corpus with `year_ordinal_rows/0` added; without those rows
+    # it reproduces engine 3's checksum exactly, so no rule that parsed before
+    # moved. The bump is what recomputes stored values on a release's first
+    # boot, which here changes nothing: no stored rule could carry such an
+    # ordinal.
     @golden %{
       1 => "9c4b1bb6c0b0c91c2fbf9429280863a56a21d7db961eff2e59b182b7b43c4010",
       2 => "6485393050e5c1781083b339cc1832bdaafea016aa5d5247a0e646233b214b40",
-      3 => "aa6f3a632d93af1fe4df6cd4d5dda43ddc1d32096a5babd23ba763115a79a201"
+      3 => "aa6f3a632d93af1fe4df6cd4d5dda43ddc1d32096a5babd23ba763115a79a201",
+      4 => "df7b615f1d25ae9863067233a44d9a3341483be1f8d04962dad5171a49840870"
     }
 
     test "the corpus checksum is the one recorded for this engine" do

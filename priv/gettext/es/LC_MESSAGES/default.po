@@ -26477,6 +26477,11 @@ msgstr "El idioma de origen se actualizó después de esta traducción."
 msgid "The standing role, which applies instance-wide. A per-site tier overrides it on that site."
 msgstr "El rol permanente, que se aplica a toda la instancia. Un nivel por sitio prevalece sobre él en ese sitio."
 
+#: lib/kiln_cms_web/components/content_editor/custom_fields_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The start date isn't one of this rule's dates. The first date shown will be %{date}; some calendar apps also show the start date."
+msgstr "La fecha de inicio no es una de las fechas de esta regla. La primera fecha que se mostrará será el %{date}; algunas aplicaciones de calendario también muestran la fecha de inicio."
+
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
 msgid "The start of a text, cut to a length."

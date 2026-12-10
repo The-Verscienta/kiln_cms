@@ -36,7 +36,8 @@ defmodule KilnCMS.Events.Recurrence do
 
   `FREQ` (`DAILY` `WEEKLY` `MONTHLY` `YEARLY`), `INTERVAL`, `COUNT`, `UNTIL`,
   `BYMONTH`, `BYDAY` (with an optional ordinal for monthly and yearly rules —
-  `2TU`, `-1FR`, bounded to ±1..5), `BYMONTHDAY`, and `EXDATE`. Deliberately
+  `2TU`, `-1FR`, bounded to ±1..5, or ±1..53 for a yearly rule without
+  `BYMONTH`), `BYMONTHDAY`, and `EXDATE`. Deliberately
   not the whole spec: `BYSETPOS`, `BYWEEKNO`, `BYYEARDAY`, `BYHOUR`/`BYMINUTE`/
   `BYSECOND`, a week start other than Monday and sub-daily frequencies are
   rejected at parse time rather than silently ignored, because an editor whose
@@ -60,7 +61,11 @@ defmodule KilnCMS.Events.Recurrence do
       Friday the 13th — and `BYMONTH` limits DAILY and WEEKLY rules too.
     * **An ordinal `BYDAY`** counts within the month for MONTHLY, and for
       YEARLY with `BYMONTH`; within the year for YEARLY without it.
-      `FREQ=YEARLY;BYDAY=2TU` is the second Tuesday of the year, in January.
+      `FREQ=YEARLY;BYDAY=2TU` is the second Tuesday of the year, in January,
+      and `FREQ=YEARLY;BYDAY=20MO` the twentieth Monday of the year. The
+      ordinal is bounded by its scope: ±1..5 within a month, ±1..53 within a
+      year. An nth weekday a scope does not have (a 53rd Monday in a year
+      with 52) is no date that period, not some other weekday.
     * **Defaults from DTSTART**, applied only when nothing narrower is given:
       WEEKLY recurs on DTSTART's weekday; MONTHLY on its day of the month;
       YEARLY on its month and day, or on its day of the `BYMONTH` months. A
@@ -119,7 +124,7 @@ defmodule KilnCMS.Events.Recurrence do
 
   # See `engine_version/0`. Bump it with any change to what `expand/6` returns
   # for a rule `parse/1` accepts.
-  @engine_version 3
+  @engine_version 4
 
   @doc "The default ceiling on how many occurrences a single expansion returns."
   @spec default_max() :: pos_integer()
@@ -429,9 +434,6 @@ defmodule KilnCMS.Events.Recurrence do
         {:ok, parsed} ->
           {:cont, {:ok, [parsed | acc]}}
 
-        {:error, :ordinal} ->
-          {:halt, {:error, "BYDAY #{day}: the number before the weekday must be 1..5 or -1..-5"}}
-
         :error ->
           {:halt, {:error, "BYDAY #{day} isn't a weekday like TU or 2TU"}}
       end
@@ -522,7 +524,38 @@ defmodule KilnCMS.Events.Recurrence do
     end
   end
 
-  defp validate(rule), do: validate_ignored(rule)
+  defp validate(rule) do
+    with :ok <- validate_ordinals(rule), do: validate_ignored(rule)
+  end
+
+  # The ordinal's bound depends on its scope (`ordinal_scopes/2`): the nth
+  # weekday of a month is at most the 5th, of a year the 53rd. It is checked
+  # here, once the whole rule is read, because FREQ and BYMONTH can come
+  # after BYDAY in the rule text. `0TU` has no meaning in any scope.
+  #
+  # The year scope widened from ±1..5 to ±1..53 with engine 4 (#2863). A rule
+  # saved with such an ordinal does not parse on an older release, so rolling
+  # back past it turns that event into a one-off (`FieldTypes.Recurrence.rule/1`
+  # answers nil on a parse failure).
+  defp validate_ordinals(%{by_day: by_day} = rule) do
+    {bound, scope} = ordinal_bound(rule)
+
+    case Enum.find(by_day, fn {n, _weekday} -> not is_nil(n) and (n == 0 or abs(n) > bound) end) do
+      nil ->
+        :ok
+
+      day ->
+        {:error,
+         "BYDAY #{render_day(day)}: the number before the weekday must be " <>
+           "1..#{bound} or -1..-#{bound} #{scope}"}
+    end
+  end
+
+  defp ordinal_bound(%{freq: :yearly, by_month: []}),
+    do: {53, "in a yearly rule without BYMONTH"}
+
+  defp ordinal_bound(%{freq: :yearly}), do: {5, "in a yearly rule with BYMONTH"}
+  defp ordinal_bound(_rule), do: {5, "in a monthly rule"}
 
   # A part the chosen frequency does not read is a part that would be *silently
   # reinterpreted*: `FREQ=DAILY;BYDAY=MO,WE,FR` expanded to every day here while
@@ -539,14 +572,15 @@ defmodule KilnCMS.Events.Recurrence do
 
   defp validate_ignored(rule), do: {:ok, rule}
 
-  # The ordinal is bounded to ±1..5. `0TU` has no meaning, and both it and an
-  # out-of-range `-6TU` used to reach `Enum.at/2`, whose *negative* indexing
-  # counts from the end — so `-6TU` in a four-Tuesday month silently became the
-  # third Tuesday, and `0TU` made the event vanish from every surface.
+  # The ordinal's range is checked in `validate_ordinals/1`, once FREQ and
+  # BYMONTH are known. `0TU` and an out-of-range `-6TU` used to reach
+  # `Enum.at/2`, whose *negative* indexing counts from the end — so `-6TU` in a
+  # four-Tuesday month silently became the third Tuesday, and `0TU` made the
+  # event vanish from every surface.
   defp parse_day(day) do
     case Regex.run(~r/\A(-?\d{1,2})?(MO|TU|WE|TH|FR|SA|SU)\z/, day) do
       [_, "", code] -> {:ok, {nil, @weekdays[code]}}
-      [_, ordinal, code] -> ordinal_day(String.to_integer(ordinal), @weekdays[code])
+      [_, ordinal, code] -> {:ok, {String.to_integer(ordinal), @weekdays[code]}}
       [_, code] -> {:ok, {nil, @weekdays[code]}}
       _other -> :error
     end
@@ -596,12 +630,6 @@ defmodule KilnCMS.Events.Recurrence do
         :error
     end
   end
-
-  # Kept at ±1..5 for YEARLY too, though RFC 5545 allows ±53 there ("every 20th
-  # Monday of the year"): a rule saved under a wider parser becomes a one-off
-  # event, silently, on a release rolled back to a narrower one.
-  defp ordinal_day(n, weekday) when n in -5..5 and n != 0, do: {:ok, {n, weekday}}
-  defp ordinal_day(_n, _weekday), do: {:error, :ordinal}
 
   defp render_day({nil, weekday}), do: weekday_code(weekday)
   defp render_day({ordinal, weekday}), do: "#{ordinal}#{weekday_code(weekday)}"
@@ -729,8 +757,9 @@ defmodule KilnCMS.Events.Recurrence do
   defp ordinal_scopes(_rule, days), do: Enum.chunk_by(days, & &1.month)
 
   # `Enum.at/2` only after the range check: the parser bounds the ordinal to
-  # ±1..5, and a fifth Tuesday a month does not have is no date, not some other
-  # Tuesday counted from the other end.
+  # its scope's ±5 or ±53, and a fifth Tuesday a month does not have (or a
+  # 53rd Monday a year does not have) is no date, not some other weekday
+  # counted from the other end.
   defp nth_weekday(scope, n, weekday) do
     matching = Enum.filter(scope, &(Date.day_of_week(&1) == weekday))
     index = if n > 0, do: n - 1, else: length(matching) + n

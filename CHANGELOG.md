@@ -63,6 +63,10 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Upgrade notes
 
+- **Events: rolling back past this release turns any yearly rule with a BYDAY ordinal beyond ±5 (`FREQ=YEARLY;BYDAY=20MO`) into a one-off event.**
+  Older releases can't parse such a rule. The recurrence engine version goes to 4, so the first boot queues the occurrence backfill; it changes no stored dates. No migration.
+  ([#3761](https://github.com/The-Verscienta/kiln_cms/pull/3761) · [long form](docs/changelog/unreleased.md#yearly-byday-ordinal-rollback))
+
 - **Two SFTP destinations on different servers whose paths nest only when case is ignored (`/Backups` and `/backups/kiln`) stop pruning until both trust host keys and pass a Test, or one folder is renamed.**
   Retention's possible-overlap check now ignores case; the save-time overlap check is unchanged. No migration; rolling back is safe.
   ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#sftp-possible-overlap-ignores-case))
@@ -71,6 +75,11 @@ Every summary line below that was shortened links to its own entry there.
   ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#sftp-distinct-server-proof-upgrade))
 
 ### Added
+
+- **Events: a yearly rule without BYMONTH accepts a BYDAY ordinal up to ±53 (`FREQ=YEARLY;BYDAY=20MO` is every 20th Monday of the year); monthly rules and yearly rules with BYMONTH stay at ±1..5.**
+  ([#3761](https://github.com/The-Verscienta/kiln_cms/pull/3761) · [long form](docs/changelog/unreleased.md#yearly-byday-ordinals))
+- **Events: the editor warns, without blocking the save, when an event's start date isn't one of its recurrence rule's dates, and names the first date the site will show.**
+  ([#3761](https://github.com/The-Verscienta/kiln_cms/pull/3761) · [long form](docs/changelog/unreleased.md#recurrence-start-warning))
 
 - **An SFTP destination's path may hold letters and digits of any script (`/volume1/Sauvegardes Société`), stored in composed Unicode form (NFC).**
   A folder the server already has in decomposed form is used as it is, with no twin made beside it.
