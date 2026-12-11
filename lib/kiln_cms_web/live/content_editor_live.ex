@@ -406,6 +406,9 @@ defmodule KilnCMSWeb.ContentEditorLive do
     # => count: the cap of `ReferenceInline.max_open/0` is per form, so each
     # picker is told how many the others hold.
     |> assign(:inline_open, %{})
+    # The live component ids of each top-level picker's open cards, picker id
+    # => card ids: a cascade only asks a card that is mounted (#3249).
+    |> assign(:inline_cards, %{})
     |> assign(:cascade, nil)
     # The lost-update guard's question (#1815): the keys the live page changed
     # after the draft was saved, and what the editor chose for each, while the
@@ -861,6 +864,11 @@ defmodule KilnCMSWeb.ContentEditorLive do
         if card_ids == [],
           do: Map.delete(open, picker_id),
           else: Map.put(open, picker_id, length(card_ids))
+      end)
+      |> update(:inline_cards, fn cards ->
+        if card_ids == [],
+          do: Map.delete(cards, picker_id),
+          else: Map.put(cards, picker_id, card_ids)
       end)
 
     {:noreply, socket}
@@ -2476,7 +2484,12 @@ defmodule KilnCMSWeb.ContentEditorLive do
       |> FlexibleItems.normalize(socket.assigns.field_definitions)
 
     {params, socket} = sync_slug(params, event["_target"], socket)
-    socket = assign(socket, :form, AshPhoenix.Form.validate(socket.assigns.form, params))
+
+    socket =
+      socket
+      |> assign(:form, AshPhoenix.Form.validate(socket.assigns.form, params))
+      |> keep_typed_for_cascade(params)
+
     broadcast_preview(socket)
     {:noreply, mark_dirty(socket, dirty_scope(event["_target"]))}
   end
@@ -3973,7 +3986,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
     case begin_cascade(socket, {:save, params}) do
       {:started, socket} -> {:noreply, socket}
-      :none -> save_params(socket, params)
+      {:none, socket} -> save_params(socket, params)
     end
   end
 
@@ -4054,7 +4067,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   def handle_event("workflow", %{"action" => action}, socket) when is_binary(action) do
     case begin_cascade(socket, {:workflow, action}) do
       {:started, socket} -> {:noreply, socket}
-      :none -> {:noreply, run_workflow(socket, action)}
+      {:none, socket} -> {:noreply, run_workflow(socket, action)}
     end
   end
 
@@ -4111,7 +4124,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
       %{may_write?: true, severity_ask: %{} = ask, severity_choice: choice} when choice != nil ->
         case begin_cascade(socket, {:publish_asked, ask}) do
           {:started, socket} -> {:noreply, socket}
-          :none -> {:noreply, publish_asked(socket, ask)}
+          {:none, socket} -> {:noreply, publish_asked(socket, ask)}
         end
 
       %{severity_ask: %{}} ->
@@ -4129,7 +4142,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
     if map_size(choices) == length(keys) do
       case begin_cascade(socket, {:publish_changes, choices}) do
         {:started, socket} -> {:noreply, socket}
-        :none -> {:noreply, publish_changes(socket, choices)}
+        {:none, socket} -> {:noreply, publish_changes(socket, choices)}
       end
     else
       {:noreply,
@@ -4276,7 +4289,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
          ContentTypes.can_destroy?(kind, record, actor, tenant: record.org_id) do
       case begin_cascade(socket, :trash) do
         {:started, socket} -> {:noreply, socket}
-        :none -> {:noreply, settle_then_trash(socket)}
+        {:none, socket} -> {:noreply, settle_then_trash(socket)}
       end
     else
       {:noreply,
@@ -6162,24 +6175,72 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
   @cascade_timeout :timer.seconds(20)
 
-  defp begin_cascade(%{assigns: %{cascade: %{}}} = socket, _then), do: {:started, socket}
+  # A second Save while a cascade runs (#3250) is the newer click: the parent
+  # is written with its params, not the first click's. Any other step that
+  # arrives then is not queued behind the cascade; the person is told to try
+  # again instead of the click doing nothing.
+  defp begin_cascade(
+         %{assigns: %{cascade: %{then: {:save, _}} = cascade}} = socket,
+         {:save, _} = then
+       ),
+       do: {:started, assign(socket, :cascade, Map.merge(cascade, %{then: then, typed: nil}))}
+
+  defp begin_cascade(%{assigns: %{cascade: %{}}} = socket, _then) do
+    {:started,
+     put_flash(
+       socket,
+       :info,
+       gettext("Still saving the related records. Try again when they are done.")
+     )}
+  end
 
   defp begin_cascade(socket, continuation) do
+    socket = drop_unmounted_dirty(socket)
     order = Enum.map(socket.assigns.field_definitions, & &1.name)
 
     queue =
       socket.assigns.inline_dirty
       |> Enum.sort_by(fn {name, _} -> Enum.find_index(order, &(&1 == name)) || length(order) end)
       |> Enum.flat_map(fn {_name, {picker_id, keys}} ->
-        Enum.map(keys, &"#{picker_id}-inline-#{&1}")
+        Enum.map(keys, &card_id(picker_id, &1))
       end)
 
     if queue == [] do
-      :none
+      {:none, socket}
     else
-      cascade = %{ref: make_ref(), queue: queue, saved: 0, then: continuation, step: 0}
+      cascade = %{
+        ref: make_ref(),
+        queue: queue,
+        saved: 0,
+        then: continuation,
+        step: 0,
+        typed: nil
+      }
+
       {:started, socket |> cancel_autosave_timer() |> advance_cascade(cascade)}
     end
+  end
+
+  defp card_id(picker_id, key), do: "#{picker_id}-inline-#{key}"
+
+  # A dirty row whose card is not mounted (#3249) — its row left the field, or
+  # its picker was re-rendered away, between the dirty report and the Save —
+  # would never answer the cascade, and Save would wait out `@cascade_timeout`
+  # for nothing. Its edits went with the card, so the row is dropped here, from
+  # the unsaved-changes guard as well as from the queue.
+  defp drop_unmounted_dirty(socket) do
+    mounted = socket.assigns.inline_cards
+
+    dirty =
+      socket.assigns.inline_dirty
+      |> Enum.map(fn {name, {picker_id, keys}} ->
+        cards = Map.get(mounted, picker_id, [])
+        {name, {picker_id, Enum.filter(keys, &(card_id(picker_id, &1) in cards))}}
+      end)
+      |> Enum.reject(fn {_name, {_picker_id, keys}} -> keys == [] end)
+      |> Map.new()
+
+    assign(socket, :inline_dirty, dirty)
   end
 
   defp advance_cascade(socket, %{queue: [card | rest]} = cascade) do
@@ -6190,11 +6251,23 @@ defmodule KilnCMSWeb.ContentEditorLive do
     assign(socket, :cascade, %{cascade | queue: rest, step: step})
   end
 
+  # A stop after the cards committed (a parent conflict, a refused workflow
+  # step) still says how many related records were saved (#3247), the way the
+  # success path's `saved_message/2` does: they stay saved either way. A
+  # leftover message from before the click (or a "Still saving" from
+  # during it) is cleared first, so only this step's error carries the note.
   defp advance_cascade(socket, %{then: continuation} = cascade) do
-    socket = assign(socket, :cascade, nil)
+    socket
+    |> assign(:cascade, nil)
+    |> clear_flash()
+    |> continue_cascade(continuation, cascade)
+    |> note_cascade_saved(cascade.saved)
+  end
 
+  defp continue_cascade(socket, continuation, cascade) do
     case continuation do
       {:save, params} ->
+        params = cascade_save_params(socket, params, Map.get(cascade, :typed))
         {:noreply, saved} = save_params(assign(socket, :cascade_saved, cascade.saved), params)
         assign(saved, :cascade_saved, 0)
 
@@ -6216,9 +6289,55 @@ defmodule KilnCMSWeb.ContentEditorLive do
     end
   end
 
+  # A change while a Save cascade runs (#3250): the parent's write, once the
+  # cards are saved, uses the form as it is then, so the latest params wait
+  # on the cascade.
+  defp keep_typed_for_cascade(
+         %{assigns: %{cascade: %{then: {:save, _}} = cascade}} = socket,
+         params
+       ),
+       do: assign(socket, :cascade, Map.put(cascade, :typed, params))
+
+  defp keep_typed_for_cascade(socket, _params), do: socket
+
+  # The parent is written with the form as it is once the last card saved
+  # (#3250), not as it was at the click. A change event while the cascade ran
+  # carries the whole form, so its params replace the click's; nothing typed
+  # leaves the click's own. Columns children and rich-text bodies live in
+  # socket state, so their current values are laid over either way (both
+  # overlays replace by block, so a second pass is harmless).
+  defp cascade_save_params(socket, params, typed) do
+    (typed || params)
+    |> inject_children(socket.assigns.block_children)
+    |> inject_rich_bodies(socket.assigns.rich_bodies)
+  end
+
+  defp note_cascade_saved(socket, saved) when saved > 0 do
+    case Phoenix.Flash.get(socket.assigns.flash, :error) do
+      message when is_binary(message) and message != "" ->
+        put_flash(
+          socket,
+          :error,
+          message <>
+            " " <>
+            ngettext(
+              "Also saved %{count} related record.",
+              "Also saved %{count} related records.",
+              saved
+            )
+        )
+
+      _none ->
+        socket
+    end
+  end
+
+  defp note_cascade_saved(socket, _saved), do: socket
+
   defp fail_cascade(socket, cascade, title) do
     socket
     |> assign(:cascade, nil)
+    |> clear_flash(:info)
     |> resume_autosave()
     |> put_flash(:error, cascade_message(cascade.saved, title))
   end
@@ -6248,6 +6367,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
     socket
     |> assign(:cascade, nil)
+    |> clear_flash(:info)
     |> resume_autosave()
     |> put_flash(:error, message)
   end

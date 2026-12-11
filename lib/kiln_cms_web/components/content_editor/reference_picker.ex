@@ -394,7 +394,14 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   defp report_dirty(%{assigns: %{rows: true, definition: %{edit_inline: true}}} = socket) do
     %{inline_dirty: dirty, inline_reported: reported, definition: definition} = socket.assigns
     # In row order: the cascade saves cards in the order they are on screen.
-    keys = for item <- socket.assigns.items, Map.has_key?(dirty, item.id), do: item.id
+    # Only a row whose card is open: one that is not can't answer the
+    # cascade (#3249).
+    open = socket.assigns.inline_open
+
+    keys =
+      for item <- socket.assigns.items,
+          Map.has_key?(dirty, item.id) and Map.has_key?(open, item.id),
+          do: item.id
 
     cond do
       keys == reported ->

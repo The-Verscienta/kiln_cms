@@ -494,7 +494,7 @@ defmodule KilnCMSWeb.ReferenceInlineGuardsTest do
     end
   end
 
-  # ── #3248: around a running cascade ─────────────────────────────────────────
+  # ── #3247 – #3250: around a running cascade ───────────────────────────────
 
   # A cascade the editor started and whose card has not answered yet: the
   # test answers for it with `answer/3`.
@@ -513,6 +513,58 @@ defmodule KilnCMSWeb.ReferenceInlineGuardsTest do
     end)
 
     ref
+  end
+
+  defp answer(lv, ref, page) do
+    send(
+      lv.pid,
+      {KilnCMSWeb.ContentEditor.ReferenceInline, {:cascade, ref, page.id, :ok, page.title}}
+    )
+
+    settle(lv)
+  end
+
+  defp error_flash(lv), do: Phoenix.Flash.get(assigns(lv).flash, :error)
+
+  describe "a parent conflict after the cards saved (#3247)" do
+    test "the conflict says how many related records were saved", ctx do
+      field!(ctx.admin, "rgd_conf")
+      a = page!(ctx.admin)
+      post = post_with!(ctx.admin, %{"rgd_conf" => [a]})
+      lv = open_editor(build_conn(), ctx.admin, post)
+
+      toggle(lv, "rgd_conf", a)
+      edit(lv, "rgd_conf", a, %{"title" => "Kept"})
+
+      CMS.update_post!(CMS.get_post!(post.id, actor: ctx.admin), %{title: "Theirs"},
+        actor: ctx.admin
+      )
+
+      lv |> form("#post-editor", form: %{title: "Mine"}) |> render_submit()
+      html = settle(lv)
+
+      assert title_of(a, ctx.admin) == "Kept"
+      assert CMS.get_post!(post.id, actor: ctx.admin).title == "Theirs"
+      assert assigns(lv).conflict
+      assert error_flash(lv) =~ "This content changed elsewhere."
+      assert error_flash(lv) =~ "Also saved 1 related record."
+      assert html =~ "Also saved 1 related record."
+    end
+
+    test "a stop with nothing saved yet adds no note", ctx do
+      field!(ctx.admin, "rgd_conf0")
+      a = page!(ctx.admin)
+      post = post_with!(ctx.admin, %{"rgd_conf0" => [a]})
+      lv = open_editor(build_conn(), ctx.admin, post)
+
+      toggle(lv, "rgd_conf0", a)
+      edit(lv, "rgd_conf0", a, %{"title" => ""})
+      lv |> form("#post-editor", form: %{title: "Mine"}) |> render_submit()
+      settle(lv)
+
+      assert error_flash(lv) =~ "this record was not saved"
+      refute error_flash(lv) =~ "Also saved"
+    end
   end
 
   describe "the autosave during a cascade (#3248)" do
@@ -540,6 +592,116 @@ defmodule KilnCMSWeb.ReferenceInlineGuardsTest do
 
       assert %{save_state: :pending, autosave_timer: timer, cascade: nil} = assigns(lv)
       assert is_reference(timer)
+    end
+  end
+
+  describe "a dirty row with no mounted card (#3249)" do
+    test "is dropped, and Save writes the parent at once", ctx do
+      field!(ctx.admin, "rgd_ghost")
+      a = page!(ctx.admin)
+      post = post_with!(ctx.admin, %{"rgd_ghost" => [a]})
+      lv = open_editor(build_conn(), ctx.admin, post)
+
+      # A dirty report for a card that is not open (it went between the
+      # report and the Save).
+      send(
+        lv.pid,
+        {KilnCMSWeb.ContentEditor.ReferencePicker,
+         {:inline_dirty, "rgd_ghost", "reference-picker-rgd_ghost", [a.id]}}
+      )
+
+      render(lv)
+      assert assigns(lv).inline_dirty != %{}
+
+      lv |> form("#post-editor", form: %{title: "Host at once"}) |> render_submit()
+
+      assert assigns(lv).cascade == nil
+      assert assigns(lv).inline_dirty == %{}
+      assert CMS.get_post!(post.id, actor: ctx.admin).title == "Host at once"
+    end
+
+    test "an open dirty card is still saved first", ctx do
+      field!(ctx.admin, "rgd_ghost2")
+      a = page!(ctx.admin)
+      b = page!(ctx.admin)
+      post = post_with!(ctx.admin, %{"rgd_ghost2" => [a, b]})
+      lv = open_editor(build_conn(), ctx.admin, post)
+
+      toggle(lv, "rgd_ghost2", a)
+      edit(lv, "rgd_ghost2", a, %{"title" => "A saved"})
+
+      # And a stray report for b, whose card is closed, alongside it.
+      send(
+        lv.pid,
+        {KilnCMSWeb.ContentEditor.ReferencePicker,
+         {:inline_dirty, "rgd_ghost2", "reference-picker-rgd_ghost2", [a.id, b.id]}}
+      )
+
+      lv |> form("#post-editor", form: %{title: "Host after A"}) |> render_submit()
+      html = settle(lv)
+
+      assert title_of(a, ctx.admin) == "A saved"
+      assert CMS.get_post!(post.id, actor: ctx.admin).title == "Host after A"
+      assert html =~ "Also saved 1 related record."
+      assert assigns(lv).inline_dirty == %{}
+    end
+  end
+
+  describe "the parent's write after the cascade (#3250)" do
+    test "uses what was typed while the cards saved, not the click's params", ctx do
+      field!(ctx.admin, "rgd_late")
+      a = page!(ctx.admin)
+      post = post_with!(ctx.admin, %{"rgd_late" => [a]})
+      lv = open_editor(build_conn(), ctx.admin, post)
+
+      toggle(lv, "rgd_late", a)
+      edit(lv, "rgd_late", a, %{"title" => "Card typed"})
+      ref = running_cascade!(lv, {:save, %{}})
+
+      # A Save while the cascade runs is the newer click: it replaces the
+      # params the parent will be written with.
+      lv |> form("#post-editor", form: %{title: "Clicked"}) |> render_submit()
+      assert {:save, %{"title" => "Clicked"}} = assigns(lv).cascade.then
+
+      # Then the person types on while the card saves.
+      lv |> form("#post-editor", form: %{title: "Typed after"}) |> render_change()
+
+      html = answer(lv, ref, a)
+
+      assert CMS.get_post!(post.id, actor: ctx.admin).title == "Typed after"
+      assert html =~ "Also saved 1 related record."
+      assert assigns(lv).cascade == nil
+    end
+
+    test "with nothing typed, the click's params are written", ctx do
+      field!(ctx.admin, "rgd_late0")
+      a = page!(ctx.admin)
+      post = post_with!(ctx.admin, %{"rgd_late0" => [a]})
+      lv = open_editor(build_conn(), ctx.admin, post)
+
+      ref = running_cascade!(lv, {:save, %{}})
+      lv |> form("#post-editor", form: %{title: "Clicked only"}) |> render_submit()
+      answer(lv, ref, a)
+
+      assert CMS.get_post!(post.id, actor: ctx.admin).title == "Clicked only"
+    end
+
+    test "a workflow step during a cascade says so instead of doing nothing", ctx do
+      field!(ctx.admin, "rgd_busy")
+      a = page!(ctx.admin)
+      post = post_with!(ctx.admin, %{"rgd_busy" => [a]})
+      lv = open_editor(build_conn(), ctx.admin, post)
+
+      running_cascade!(lv, {:save, %{}})
+
+      html =
+        lv
+        |> element(~s(button[phx-click="workflow"][phx-value-action="publish"]))
+        |> render_click()
+
+      assert html =~ "Still saving the related records."
+      assert CMS.get_post!(post.id, actor: ctx.admin).state == :draft
+      assert {:save, %{}} = assigns(lv).cascade.then
     end
   end
 
