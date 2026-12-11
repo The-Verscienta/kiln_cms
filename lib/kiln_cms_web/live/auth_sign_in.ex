@@ -24,7 +24,7 @@ defmodule KilnCMSWeb.AuthSignIn do
   by nothing but `autocomplete`, so an upstream change fails that test rather
   than going stale here.
 
-  Rendered by `KilnCMSWeb.SignInLive.render/1`.
+  Rendered by `KilnCMSWeb.SignInLive`.
   """
   use KilnCMSWeb, :live_component
 
@@ -177,6 +177,9 @@ defmodule KilnCMSWeb.AuthSignIn do
   defp component_for_strategy(%Strategy.MagicLink{}), do: KilnCMSWeb.AuthMagicLinkForm
   defp component_for_strategy(%{strategy_module: Strategy.Apple}), do: Components.Apple
 
+  # The module is built from the strategy's own struct, which comes from the
+  # resource's compiled DSL, never from a request: upstream does the same.
+  # sobelow_skip ["DOS.ModuleConcat"]
   defp component_for_strategy(strategy) do
     strategy.__struct__
     |> Module.split()
