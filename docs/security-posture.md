@@ -59,7 +59,9 @@ You need to be an administrator of the site.
    "and N more" when there are more.
 5. Select **Fix** to go to the screen that changes the setting. Lines about
    the installation often have no **Fix** link, because the setting is an
-   environment variable. Use **Learn more** to open the section of this guide
+   environment variable: Kiln's own such lines (HTTPS, exposed endpoints,
+   human verification, backups before risky operations) say **Set in the
+   environment** instead. Use **Learn more** to open the section of this guide
    that describes the check.
 6. After changing a setting, come back and select **Run checks again**. The
    line should move to **OK**.
@@ -275,6 +277,12 @@ Each check has an id, used in logs, telemetry and by plugins. A check with no
 | Security notices for Kiln (`core.security_notices`) | This installation | The cached security notices feed, against the running Kiln's version | A notice of any severity covers this version | | Unknown: no answer yet, the feed didn't answer or its URL is invalid, a notice names Kiln but can't be matched, or this build's version can't be read. N/A: `KILN_UPDATE_CHECK=false`, or the notices feed is off | **Operations → System** (`/editor/system`) |
 | Backups before risky operations (`core.pre_operation_backups`) | This installation | `BACKUP_ENABLED`, `BACKUP_BEFORE_MIGRATE` and `BACKUP_BEFORE_ALLOW_FAILURE` | | `BACKUP_BEFORE_ALLOW_FAILURE` names any operation | N/A: `BACKUP_ENABLED=false` or `BACKUP_BEFORE_MIGRATE=false` | Environment |
 | Installed plugins (`core.plugin_health`) | This installation | The cached answer of the plugin health check: each plugin against hex.pm and the security notices feed | A plugin's package changed on Hex since this build, a high, critical or unrated security notice covers it, or Hex retired it for security | A low or medium notice, not on Hex, retired for another reason, no release on Hex for 24 months, or a `kiln_plugin` requirement this Kiln doesn't meet | Unknown: no answer yet, or Hex or the notices feed didn't answer. N/A: no plugin from Hex, git or a path, or plugin checks are off | **Operations → System** (`/editor/system`) |
+
+One more line, **Plugin security checks** (`core.plugin_checks_unread`),
+appears under **This site** only when a plugin's checks could not be read
+(see [How the checks are run](#how-the-checks-are-run)). It is always
+**Could not run**, and its **Details** name the plugins. It stands in for
+their missing checks, so the page is never **OK** while they are missing.
 
 Every check is **OK** when none of its other conditions hold. A check that
 reads people or keys from the database (the three two-step sign-in checks and
@@ -739,6 +747,16 @@ so the page waits at most as long as the slowest deadline.
   check `<id>` (`<module>`) failed with ..."), never shown on the page.
 - **The deadline holds without the page.** Each check's process stops itself
   at its deadline, even if the page that started it has been closed.
+- **A plugin's names are read under a deadline too.** Each plugin's
+  `security_checks/0` and its checks' titles, descriptions, scopes and
+  timeouts are read in a process of their own, one per plugin, with one
+  second for the lot. A plugin that blocks there, or whose reading fails or
+  finds no room, is stopped and logged, and its checks are replaced by one
+  **Plugin security checks** line (`core.plugin_checks_unread`) that could
+  not run, naming the plugin, rather than holding up the page. The core's
+  own checks are not affected. Why the checks run this way, with no actor and a
+  sanitized result, is in
+  [ADR 0107](decisions/0107-a-posture-check-reads-the-enforcing-resolver-and-a-plugin-check-runs-with-no-actor-under-a-deadline.md).
 - **Work a check hands off is not stopped.** If a check starts another
   process or calls a long-running server, that work is not part of the
   check's process and is not stopped at the deadline.
@@ -921,10 +939,20 @@ plugin shipped as a Mix dependency as well as from an overlay. The lines show
 **Callbacks.** `id/0`, `title/0`, `scope/0` and `run/1` are required;
 `description/0` and `timeout/0` are optional. The core calls `id/0`,
 `title/0`, `scope/0`, `description/0` and `timeout/0` every time the page
-runs its checks, before any check starts and outside every deadline, so a
-slow one holds up the whole page. They must return constants and must not
-block. Only `run/1` runs under the
-deadline.
+runs its checks, before any check starts. They must return constants and
+must not block. They are read in the reader's locale (`Gettext.get_locale/0`
+answers it, so a plugin's own `gettext` translates the title), in one process
+per plugin with a deadline of one second for all of that plugin's checks
+together. A plugin whose callbacks take longer has all its checks replaced, in that
+report, by one **Plugin security checks** line that could not run, and the
+server log says "Security posture: the checks of `<plugin>` could not be
+read (it took longer than 1000 ms)". `run/1` has its
+own deadline, below.
+
+**`security_checks/0`.** It must return a list of modules. One that raises,
+or returns anything else, adds no checks, and the server logs it once per
+plugin on each server until it restarts ("`<plugin>`.security_checks/0
+raised"). `mix kiln.plugins.doctor` reports it on every run.
 
 **Ids.** Lowercase, dotted, at most 64 characters: a letter, then letters,
 digits or `_`, then at least one `.segment` (`my_plugin.webhook_secret`). Use

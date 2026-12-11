@@ -20,8 +20,8 @@ defmodule KilnCMS.Security.Posture.Runner do
 
   Each task arms `:timer.kill_after/1` for its own deadline before it calls
   the check, so it dies on time even if the process that started it (the
-  LiveView's async task, say) is gone and nobody is left to shut it down.
-  Work a check hands to another process is not covered: it is not this
+  LiveView's async task, say) is gone and nobody is left to shut it down,
+  and cancels it once the check has returned. Work a check hands to another process is not covered: it is not this
   task's to kill.
 
   ## Telemetry
@@ -73,7 +73,7 @@ defmodule KilnCMS.Security.Posture.Runner do
   # can outlive its deadline; the locale comes next, so a check's own gettext
   # calls answer in the reader's language.
   defp run_check(descriptor, %Context{} = context) do
-    {:ok, _timer} = :timer.kill_after(descriptor.timeout)
+    {:ok, timer} = :timer.kill_after(descriptor.timeout)
     Gettext.put_locale(KilnCMSWeb.Gettext, context.locale)
     started = System.monotonic_time()
 
@@ -92,7 +92,10 @@ defmodule KilnCMS.Security.Posture.Runner do
           {:crashed, kind}
       end
 
-    {outcome, System.monotonic_time() - started}
+    duration = System.monotonic_time() - started
+    # Done in time: the kill is no longer wanted (#2523).
+    :timer.cancel(timer)
+    {outcome, duration}
   end
 
   defp log_crash(descriptor, kind, formatted) do

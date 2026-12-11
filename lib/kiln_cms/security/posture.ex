@@ -211,16 +211,14 @@ defmodule KilnCMS.Security.Posture do
     locale = Keyword.get(opts, :locale) || "en"
     build_env = Application.get_env(:kiln_cms, :compile_env, :prod)
 
-    descriptors =
-      Gettext.with_locale(KilnCMSWeb.Gettext, locale, fn ->
-        Enum.filter(CheckRegistry.checks(), &(&1.scope in scopes))
-      end)
+    {all, unread} = CheckRegistry.read(locale: locale)
+    descriptors = Enum.filter(all, &(&1.scope in scopes))
 
     entries =
       Runner.run(descriptors, fn
         :site -> %Context{org_id: org_id, build_env: build_env, now: now, locale: locale}
         :deployment -> %Context{org_id: nil, build_env: build_env, now: now, locale: locale}
-      end)
+      end) ++ unread_entries(unread, locale)
 
     %Report{
       org_id: org_id,
@@ -230,6 +228,46 @@ defmodule KilnCMS.Security.Posture do
       counts: counts(entries),
       ran_at: now
     }
+  end
+
+  @unread_id "core.plugin_checks_unread"
+
+  @doc """
+  The id of the line that stands in for plugin checks whose metadata could
+  not be read (#2523, `KilnCMS.Security.Posture.Registry.read/1`). It is in
+  a report only when something could not be read; then it is an `:error`
+  line under **This site** (a site's administrators see the plugins' site
+  checks too, and which scope the unread ones have is not known), naming the
+  plugins in its description, so the report is never green while a plugin's
+  checks are missing.
+  """
+  @spec unread_id() :: String.t()
+  def unread_id, do: @unread_id
+
+  defp unread_entries([], _locale), do: []
+
+  defp unread_entries(unread, locale) do
+    names = Enum.map_join(unread, ", ", &elem(&1, 0))
+    reasons = Enum.map(unread, &elem(&1, 1))
+    error = Enum.find([:busy, :crashed, :timeout], :timeout, &(&1 in reasons))
+
+    Gettext.with_locale(KilnCMSWeb.Gettext, locale, fn ->
+      [
+        %Entry{
+          id: @unread_id,
+          title: gettext("Plugin security checks"),
+          description:
+            gettext(
+              "These plugins' security checks could not be read in time, so they did not run: %{plugins}. The server log says why.",
+              plugins: names
+            ),
+          scope: :site,
+          source: :core,
+          status: :error,
+          error: error
+        }
+      ]
+    end)
   end
 
   @doc """

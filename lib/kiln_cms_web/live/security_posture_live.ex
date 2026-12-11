@@ -143,6 +143,15 @@ defmodule KilnCMSWeb.SecurityPostureLive do
 
   defp error_text(:busy), do: gettext("This check could not run: the server was busy.")
 
+  # A core installation row with nothing to fix in the console (transport,
+  # exposed endpoints, human verification, backups): it is changed in the
+  # environment, which "Learn more" explains (#2523). Never said of a
+  # plugin's row: the core can't know where a plugin's setting lives.
+  defp set_in_environment?(%{source: :core, scope: :deployment, result: %{} = result}),
+    do: is_nil(result.fix_path) and is_binary(result.docs_url)
+
+  defp set_in_environment?(_entry), do: false
+
   defp source_text({:plugin, name}), do: gettext("From the %{plugin} plugin", plugin: name)
   defp source_text(_core), do: nil
 
@@ -277,6 +286,9 @@ defmodule KilnCMSWeb.SecurityPostureLive do
             >
               {gettext("Fix")}
             </.link>
+            <span :if={set_in_environment?(entry)} class="text-base-content/70">
+              {gettext("Set in the environment")}
+            </span>
             <a
               :if={entry.result && entry.result.docs_url}
               href={entry.result.docs_url}

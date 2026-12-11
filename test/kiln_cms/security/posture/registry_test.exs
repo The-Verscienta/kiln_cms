@@ -80,7 +80,42 @@ defmodule KilnCMS.Security.Posture.RegistryTest do
     def security_checks, do: [Slow, "not a module", {Slow, []}]
   end
 
+  defmodule BlocksTitle do
+    use Kiln.Security.Check
+    def id, do: "test.blocks_title"
+
+    def title do
+      Process.sleep(:infinity)
+      "never"
+    end
+
+    def scope, do: :site
+    def run(_context), do: pass("ok")
+  end
+
+  defmodule LocaleTitle do
+    use Kiln.Security.Check
+    def id, do: "test.locale_title"
+    # A plugin's own backend reads the process's default locale.
+    def title, do: "in " <> Gettext.get_locale()
+    def scope, do: :site
+    def run(_context), do: pass("ok")
+  end
+
+  defmodule RaisesOncePlugin do
+    use Kiln.Plugin
+    def security_checks, do: raise("boom")
+  end
+
+  defmodule NotAListPlugin do
+    use Kiln.Plugin
+    def security_checks, do: :nope
+  end
+
   setup do
+    for plugin <- [RaisesOncePlugin, NotAListPlugin],
+        do: :persistent_term.erase({Registry, :security_checks_logged, plugin})
+
     original = Application.get_env(:kiln_cms, KilnCMS.Security.Posture, [])
     on_exit(fn -> Application.put_env(:kiln_cms, KilnCMS.Security.Posture, original) end)
     :ok
@@ -156,6 +191,44 @@ defmodule KilnCMS.Security.Posture.RegistryTest do
     assert Registry.of_plugin(NotLoadedAnywhere) == []
     assert Registry.of_plugin(RaisingPlugin) == []
     assert Registry.of_plugin(SloppyPlugin) == [Slow]
+  end
+
+  test "a raising security_checks/0 is logged, once per plugin on the node" do
+    first = capture_log(fn -> assert Registry.of_plugin(RaisesOncePlugin) == [] end)
+    again = capture_log(fn -> assert Registry.of_plugin(RaisesOncePlugin) == [] end)
+
+    assert first =~ "RaisesOncePlugin.security_checks/0 raised"
+    refute again =~ "RaisesOncePlugin"
+  end
+
+  test "a security_checks/0 that answers a non-list is logged once too" do
+    log = capture_log(fn -> assert Registry.of_plugin(NotAListPlugin) == [] end)
+    assert log =~ "NotAListPlugin.security_checks/0 answered :nope, not a list"
+  end
+
+  test "metadata that blocks is cut off at the deadline, and the rest are kept" do
+    seam!([BlocksTitle, Slow])
+
+    {micros, {{checks, unread}, log}} =
+      :timer.tc(fn -> with_log(fn -> Registry.read(timeout: 200) end) end)
+
+    ids = Enum.map(checks, & &1.id)
+    assert unread == [{inspect(BlocksTitle), :timeout}]
+    assert "test.slow" in ids
+    refute "test.blocks_title" in ids
+    assert "core.second_factor" in ids
+    assert log =~ "BlocksTitle could not be read (it took longer than 200 ms)"
+    assert micros < 2_000_000
+  end
+
+  test "a plugin's metadata is read in the reader's locale" do
+    seam!([LocaleTitle])
+
+    assert Enum.find(Registry.checks(locale: "fr"), &(&1.id == "test.locale_title")).title ==
+             "in fr"
+
+    assert Enum.find(Registry.checks(locale: "es"), &(&1.id == "test.locale_title")).title ==
+             "in es"
   end
 
   test "a title that is not valid UTF-8 is repaired, and the check kept" do
