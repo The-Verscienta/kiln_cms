@@ -4479,6 +4479,15 @@ because other files cite them by number.
     names the backup directory, so the server's paths stay part of this
     residual ([The Settings tab](backups.md#the-settings-tab)).
 
+    **Backup setup (part of #2231).** The setup page adds no write of its
+    own: its schedule presets, Test and **Back up now** call the same
+    actions as the Schedule, Destinations and Backups tabs, refused under
+    the same rule at the click and in the action. Its hand-off to the
+    Destinations tab (`?new=<kind>&return=setup`) opens only a kind that
+    tab offers, through the same refusal, and compares `return` with the
+    literal `setup`, never using it as an address, so it is no open
+    redirect ([Set up backups](backups.md#set-up-backups)).
+
 17. **Queued mail carries sign-in links, sealed under `SECRET_KEY_BASE`
     (#1843).** Account confirmations, password resets, magic links and
     newsletter confirmations are queued on the `:mail` queue with their

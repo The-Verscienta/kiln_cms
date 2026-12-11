@@ -5186,7 +5186,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
-msgid "BACKUP_RCLONE_REMOTE needs no test here: host cron copies to it already. You can test it on the Destinations tab."
+msgid "BACKUP_RCLONE_REMOTE needs no test here: every backup is copied to it. You can test it on the Destinations tab."
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex

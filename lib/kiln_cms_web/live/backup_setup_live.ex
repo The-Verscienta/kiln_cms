@@ -961,7 +961,7 @@ defmodule KilnCMSWeb.BackupSetupLive do
     <div id="setup-test" class="space-y-4 text-sm">
       <p :if={@step.reason == :env} data-role="done">
         {gettext(
-          "BACKUP_RCLONE_REMOTE needs no test here: host cron copies to it already. You can test it on the Destinations tab."
+          "BACKUP_RCLONE_REMOTE needs no test here: every backup is copied to it. You can test it on the Destinations tab."
         )}
       </p>
       <p :if={@step.state == :skipped} class="text-base-content/70">

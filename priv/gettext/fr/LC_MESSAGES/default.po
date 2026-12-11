@@ -5186,8 +5186,8 @@ msgstr "BACKUP_RCLONE_REMOTE est défini : chaque sauvegarde y est copiée."
 
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
-msgid "BACKUP_RCLONE_REMOTE needs no test here: host cron copies to it already. You can test it on the Destinations tab."
-msgstr "BACKUP_RCLONE_REMOTE n'a pas besoin de test ici : le cron de l'hôte y copie déjà. Vous pouvez le tester dans l'onglet Destinations."
+msgid "BACKUP_RCLONE_REMOTE needs no test here: every backup is copied to it. You can test it on the Destinations tab."
+msgstr "BACKUP_RCLONE_REMOTE n'a pas besoin de test ici : chaque sauvegarde y est copiée. Vous pouvez le tester dans l'onglet Destinations."
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format

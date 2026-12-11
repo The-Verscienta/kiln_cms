@@ -102,6 +102,19 @@ carries the reasoning.
 
   See [The Settings tab](../backups.md#the-settings-tab).
 
+<a id="backup-setup-page"></a>
+
+- **Backups have a setup page (part of #2231).** A deployment with in-app backups on, no enabled schedule and no good backup from the last 8 days shows a **Backups aren't set up yet** banner on the Backups tab, and the overview's "Backups aren't set up yet" strip gains a **Set up backups** link. Both open `/editor/backups/setup` (`KilnCMSWeb.BackupSetupLive`, platform admins only), four steps that each count as done from what the server already knows:
+  - **Schedule**: done when every part of the server (database, and media when there is a `MEDIA_DIR`) is on an enabled schedule that can run here, or host cron backed it up in the last 8 days. Two presets add schedules as the admin, in the default time zone: **Daily** (everything at 03:00, kept 14 days) and, with media, **Database daily, files weekly** (database daily at 03:00 for 14 days, media weekly at 04:00 for 28 days). With `KILN_BACKUP_SCHEDULER_CRON=false` the step stays open and says why.
+  - **Off-site copy**: done with `BACKUP_RCLONE_REMOTE` set or an enabled stored destination. Each kind's button opens the Destinations tab's own form (`?new=<kind>&return=setup`), which returns to setup once the destination is saved enabled; an SFTP destination stays there until its host key is trusted and it is enabled. **Not now** keeps backups local and skips the Test step.
+  - **Test**: done when an enabled destination's last Test passed; `BACKUP_RCLONE_REMOTE` counts without one.
+  - **First backup**: **Back up now**, the Backups tab's own request; done when every part has a verified good backup.
+  - **Nothing is stored.** The steps are worked out on each read, so a reload or another admin sees the same; only `?step=` and `?offsite=later` live in the address. The page says backups are set up only when the Backups tab shows no alarm.
+  - **While the console shares an origin**, the presets, adding and testing destinations, and Back up now are off, as on the other Backups pages.
+  - `KilnCMS.Backups.Setup` holds the step rules, and `KilnCMS.Backups.cron_backup_seen/1` answers whether host cron backed a component up lately with a failed read as `{:error, _}`. No migration; rolling the pin back is safe.
+
+  See [Set up backups](../backups.md#set-up-backups).
+
 ## Changed
 
 <a id="sftp-distinct-server-proof"></a>
