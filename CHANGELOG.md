@@ -109,6 +109,8 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Fixed
 
+- **Search: a query word is split into a name only when one title or flagged name holds the parts side by side, so ordinary words on a pinyin catalog (`huang` → `hua ng`, `pain` → `pa in`) no longer run the compound leg.**
+  ([#3760](https://github.com/The-Verscienta/kiln_cms/issues/3760) · [long form](docs/changelog/unreleased.md#name-terms-split-needs-one-name))
 - **After a record card stops a save or publish, text waiting to be autosaved on the page is autosaved again instead of waiting for the next keystroke.**
   ([#3769](https://github.com/The-Verscienta/kiln_cms/pull/3769) · [long form](docs/changelog/unreleased.md#record-cards-autosave-after-stopped-cascade))
 
