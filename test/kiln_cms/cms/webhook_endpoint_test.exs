@@ -245,6 +245,103 @@ defmodule KilnCMS.CMS.WebhookEndpointTest do
     end
   end
 
+  describe "writes stay in the request's org (#2385)" do
+    defp other_org do
+      Ash.Seed.seed!(KilnCMS.Accounts.Organization, %{
+        name: "Org Scope",
+        slug: "wh-scope-#{System.unique_integer([:positive])}",
+        status: :active
+      })
+    end
+
+    # Another org's endpoint, as a default-org admin's TENANT-LESS read returns
+    # it in the fail-open build: no tenant on the row's metadata, so a write
+    # on it is tenant-less too, and the admin check judges the default org.
+    defp foreign_endpoint(admin) do
+      org = other_org()
+
+      created =
+        CMS.create_webhook_endpoint!(%{url: "https://example.test/foreign"},
+          actor: admin,
+          tenant: org,
+          authorize?: false
+        )
+
+      read = CMS.get_webhook_endpoint!(created.id, actor: admin)
+      assert read.org_id == org.id
+      assert read.__metadata__[:tenant] == nil
+      {org, read}
+    end
+
+    defp reload(endpoint, org),
+      do: CMS.get_webhook_endpoint!(endpoint.id, authorize?: false, tenant: org)
+
+    defp scope_error?(%Ash.Error.Invalid{} = error),
+      do: Exception.message(error) =~ "is not a webhook endpoint of this site"
+
+    defp scope_error?(_error), do: false
+
+    test "a tenant-less rotate of another org's endpoint is refused and logs nothing" do
+      admin = admin()
+      {org, endpoint} = foreign_endpoint(admin)
+      old = WebhookEndpoint.secret(endpoint)
+
+      assert {:error, error} = CMS.rotate_webhook_secret(endpoint, actor: admin)
+      assert scope_error?(error)
+
+      assert WebhookEndpoint.secret(reload(endpoint, org)) == old
+
+      assert KilnCMS.Security.list_events!(%{type: :webhook_secret_rotated},
+               authorize?: false,
+               tenant: org
+             ) == []
+    end
+
+    test "a tenant-less update of another org's endpoint is refused" do
+      admin = admin()
+      {org, endpoint} = foreign_endpoint(admin)
+
+      assert {:error, error} =
+               CMS.update_webhook_endpoint(endpoint, %{url: "https://evil.test/x"}, actor: admin)
+
+      assert scope_error?(error)
+      assert reload(endpoint, org).url == "https://example.test/foreign"
+    end
+
+    test "a tenant-less destroy of another org's endpoint is refused" do
+      admin = admin()
+      {org, endpoint} = foreign_endpoint(admin)
+
+      assert {:error, error} = CMS.destroy_webhook_endpoint(endpoint, actor: admin)
+      assert scope_error?(error)
+      assert reload(endpoint, org).id == endpoint.id
+    end
+
+    test "tenant-less writes to the default org's own endpoint still work" do
+      admin = admin()
+      endpoint = CMS.create_webhook_endpoint!(%{url: "https://example.test/own"}, actor: admin)
+      endpoint = CMS.get_webhook_endpoint!(endpoint.id, actor: admin)
+
+      assert {:ok, _} = CMS.rotate_webhook_secret(endpoint, actor: admin)
+
+      assert {:ok, updated} =
+               CMS.update_webhook_endpoint(endpoint, %{active: false}, actor: admin)
+
+      assert :ok = CMS.destroy_webhook_endpoint(updated, actor: admin)
+    end
+
+    test "with its own org as the tenant, the endpoint's org admin writes it" do
+      admin = admin()
+      {org, endpoint} = foreign_endpoint(admin)
+
+      # Read inside its org: the record carries the tenant, so the write does.
+      scoped = CMS.get_webhook_endpoint!(endpoint.id, authorize?: false, tenant: org)
+      assert scoped.__metadata__[:tenant] != nil
+
+      assert {:ok, _} = CMS.rotate_webhook_secret(scoped, authorize?: false, tenant: org)
+    end
+  end
+
   describe "security events (#2245)" do
     test "a site's endpoint can subscribe to the site alert kinds and the silencing notice" do
       events = WebhookEndpoint.events()

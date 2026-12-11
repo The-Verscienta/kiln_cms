@@ -281,6 +281,8 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
     destroy :destroy do
       primary? true
       require_atomic? false
+      # Only an endpoint of the request's org (#2385).
+      validate KilnCMS.CMS.Validations.WebhookEndpointInRequestOrg
       change KilnCMS.Security.Changes.NoticeWebhookSilenced
     end
 
@@ -322,6 +324,8 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
     update :update do
       primary? true
       require_atomic? false
+      # Only an endpoint of the request's org (#2385).
+      validate KilnCMS.CMS.Validations.WebhookEndpointInRequestOrg
       validate KilnCMS.CMS.Validations.WebhookUrl
       validate KilnCMS.CMS.Validations.WebhookFormatEvents
       # Any edit gives the endpoint a clean failure count. The auto-disable
@@ -353,6 +357,10 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
     update :rotate_secret do
       require_atomic? false
       accept []
+
+      # Only an endpoint of the request's org (#2385): the admin check judges
+      # that org, not the endpoint's.
+      validate KilnCMS.CMS.Validations.WebhookEndpointInRequestOrg
 
       change set_attribute(:secret_encrypted, &__MODULE__.generate_encrypted_secret/0)
 
