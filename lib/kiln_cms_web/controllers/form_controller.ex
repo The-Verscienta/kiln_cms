@@ -130,17 +130,14 @@ defmodule KilnCMSWeb.FormController do
   def embed(conn, %{"slug" => slug} = params) do
     conn = put_embed_locale(conn, params)
 
-    # The deployment-wide policy goes on FIRST, then the form's replaces it once
-    # the form is known. Two headers where one would do, but the first one is
-    # what a 500 carries: `Tenant.current_org_id/1` raises by design when the
-    # tenant is unresolved (#563), and `RenderErrors` re-uses this conn — so
-    # without it a crash renders the error page under the site-wide
-    # `frame-ancestors 'self'`, i.e. blank inside the iframe, which is exactly
-    # the invisible failure #650 exists to stop.
-    conn = put_embed_csp(conn, nil)
-
-    # Since #648 it is the form that says who may frame it. A 404 keeps the
-    # deployment-wide policy already on the conn: naming a form's own allowlist
+    # One header, once the form is known. A raise before it (`Tenant.current_org_id/1`
+    # raises by design when the tenant is unresolved, #563) could not carry an
+    # earlier one to its 500 anyway: `Phoenix.Controller.Pipeline` hands the
+    # error renderer the conn from before this action ran, so an error page is
+    # sent under the `:form_embed` pipeline's own policy (#3267).
+    #
+    # Since #648 it is the form that says who may frame it. A 404 (`form` is
+    # nil) gets the deployment-wide policy: naming a form's own allowlist
     # for a slug that does not exist would answer whether it exists.
     form = Forms.get_active(slug, Tenant.current_org_id(conn))
     conn = put_embed_csp(conn, form)
@@ -345,12 +342,11 @@ defmodule KilnCMSWeb.FormController do
     params = submission_params(conn)
     embedded? = embedded?(params)
 
-    # Deployment-wide policy up front, the form's over the top of it once known.
-    # The first one is what a raise inside `run/3` — a DB error, a failed notify
-    # enqueue — carries into the 500, so the error page still renders inside the
-    # iframe instead of being discarded as a framing violation.
-    conn = if embedded?, do: put_embed_csp(conn, nil), else: conn
-
+    # The embed policy goes on after `run/3`, below. A raise inside `run/3` (a
+    # DB error, a failed notify enqueue) could not carry an earlier one into
+    # its 500: the error renderer gets the conn from before this action ran, so
+    # the page is sent under the `:public_form` pipeline's own policy (#3267).
+    #
     # The thank-you page has to stay framable by the same parents as the form it
     # was posted from, and since #648 that is the *form's* policy — which needs
     # the form. `run/3` reads `conn` and returns a result; it does not build one,

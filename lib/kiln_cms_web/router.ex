@@ -349,9 +349,12 @@ defmodule KilnCMSWeb.Router do
   pipeline :preview do
     plug :accepts, ["json", "html"]
     # The html branch only ever redirects to the live view, but set the secure
-    # browser headers + CSP regardless (harmless on the JSON responses).
+    # browser headers + CSP regardless (harmless on the JSON responses). The
+    # nonce policy, not a nonce-less one (#3267): a raise in the action reaches
+    # the error renderer with the conn this pipeline built, and its page renders
+    # the root layout, whose inline theme script runs only under its nonce.
     plug :put_secure_browser_headers, @browser_csp_headers
-    plug :put_static_browser_csp
+    plug :put_browser_csp
     plug KilnCMSWeb.Plugs.RateLimit, :preview
   end
 
@@ -477,13 +480,22 @@ defmodule KilnCMSWeb.Router do
   # gets the generous `:delivery` ceiling rather than the tight `:form` bucket.
   # The controller replaces the CSP with `KilnCMSWeb.Embed.content_security_policy/1`,
   # whose `frame-ancestors` permits the parents that form allows (#648).
+  #
+  # The pipeline's own policy carries a per-request nonce (#3267). The action
+  # replaces it with the embed policy, which has none, on every page it sends,
+  # so the shared-cacheable form page never carries a nonce. What does carry
+  # this one is an error page: a raise in the action reaches the error renderer
+  # with the conn as this pipeline left it (`Phoenix.Controller.Pipeline`
+  # reraises with the conn from before the action), and that page renders the
+  # root layout, whose inline theme script runs only under its nonce. It is
+  # never shared-cacheable: `put_public` only runs inside the action.
   # The CSP map below is a static policy that sobelow cannot evaluate (it interpolates
   # @base_csp); the put_*_csp plug after it sets the final header on every response.
   # sobelow_skip ["Config.CSP"]
   pipeline :form_embed do
     plug :accepts, ["html"]
     plug :put_secure_browser_headers, @browser_csp_headers
-    plug :put_static_browser_csp
+    plug :put_browser_csp
     plug KilnCMSWeb.Plugs.RateLimit, :delivery
   end
 
@@ -1823,20 +1835,16 @@ defmodule KilnCMSWeb.Router do
   defp widen(csp, directive, hosts),
     do: String.replace(csp, directive, directive <> " " <> Enum.join(hosts, " "))
 
-  # For pipelines that keep the static (nonce-less) `script-src 'self'` policy:
-  # re-issue the same header as `@browser_csp_headers`, but with the runtime
-  # img-src so preview/public pages can render externally-hosted media too.
-  defp put_static_browser_csp(conn, _opts) do
-    Plug.Conn.put_resp_header(conn, "content-security-policy", "script-src 'self'; #{base_csp()}")
-  end
-
   # Swagger UI CSP: strict same-origin everything except swagger-ui's cdnjs
-  # bundle, plus a per-request nonce for its inline boot script.
+  # bundle, plus a per-request nonce for its inline boot script. The same nonce
+  # is `:csp_nonce` too (#3267): an error raised in the explorer renders the
+  # root layout under this policy, and its theme script carries that assign.
   defp put_swagger_csp(conn, _opts) do
     nonce = generate_csp_nonce()
 
     conn
     |> Plug.Conn.assign(:swagger_script_nonce, nonce)
+    |> Plug.Conn.assign(:csp_nonce, nonce)
     |> Plug.Conn.put_resp_header(
       "content-security-policy",
       "script-src 'self' 'nonce-#{nonce}' https://cdnjs.cloudflare.com; #{@swagger_csp}"
