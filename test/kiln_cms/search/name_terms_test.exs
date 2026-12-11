@@ -211,4 +211,234 @@ defmodule KilnCMS.Search.NameTermsTest do
              )
     end
   end
+
+  # The compound leg's prefilters (#3760): a row is read only if its title,
+  # or its stored names (`name_lexemes`), hold every lexeme of some span —
+  # not merely one lexeme of one, which on a pinyin catalog is every row
+  # with a `qi` in it.
+  describe "the compound leg's span prefilter" do
+    defp compound_ids(query) do
+      for hit <- Search.hybrid(:page, query, actor: nil),
+          :compound in Search.hit_legs(hit),
+          do: hit.id
+    end
+
+    # The leg itself, with rewrites given rather than made from the site's
+    # dictionary: what a span of stop words does is a question about the
+    # read, not about which rewrites `variants/2` would make. authorize?:
+    # false — the leg is internal to fusion (no code interface; `hybrid/3`
+    # reads it the same way) and the subject here is its filter, not its
+    # read policy, which every row below would pass as published.
+    defp compound_read(variants, spans) do
+      KilnCMS.CMS.Page
+      |> Ash.Query.for_read(:search_compound, %{variants: variants, spans: spans, locale: "en"})
+      |> Ash.read!(authorize?: false, tenant: KilnCMS.Accounts.default_org_id())
+      |> Enum.map(& &1.id)
+    end
+
+    # Stands in for a row whose names were stored before a field was flagged
+    # or under the dedup below: its `name_lexemes` hold `names` and no more.
+    defp store_names(page, names) do
+      KilnCMS.Repo.query!("UPDATE pages SET search_weighted[1] = $2 WHERE id = $1", [
+        Ecto.UUID.dump!(page.id),
+        names
+      ])
+    end
+
+    # Like the title test below, this pins results the phrase match already
+    # decides; the `store_names` test after it is the one the guard decides.
+    test "a name holding the whole span is found among names sharing one syllable of it" do
+      admin = admin()
+      name_field(admin, "pinyin")
+
+      herb = publish(admin, %{title: "Astragalus", custom_fields: %{"pinyin" => "Huang Qi"}})
+
+      for {title, pinyin} <- [
+            {"Ginseng", "Ren Shen"},
+            {"Tonic", "Bu Qi"},
+            {"Coptis", "Huang Lian"}
+          ],
+          do: publish(admin, %{title: title, custom_fields: %{"pinyin" => pinyin}})
+
+      publish(admin, %{title: "Qi Gong"})
+      KilnCMS.DataCase.drain_oban()
+
+      assert compound_ids("huangqi") == [herb.id]
+    end
+
+    test "a row whose stored names share only one lexeme of a span is not read" do
+      admin = admin()
+      name_field(admin, "pinyin")
+
+      herb = publish(admin, %{title: "Astragalus", custom_fields: %{"pinyin" => "Huang Qi"}})
+      stale = publish(admin, %{title: "Tonic", custom_fields: %{"pinyin" => "Huang Qi"}})
+      KilnCMS.DataCase.drain_oban()
+
+      # Its field still says Huang Qi, so the match alone would name it; its
+      # stored names say only `qi`, which the old overlap let through.
+      store_names(stale, "Tonic Qi")
+
+      assert compound_read(["huang qi"], ["huang qi"]) == [herb.id]
+    end
+
+    # The accepted narrowing: `SetSearchText` keeps one copy of a text, so a
+    # name field that is also `searchable`, equal to the SEO title, is stored
+    # under the summary, not among the names. The row's other names share
+    # `qi` with the span, which passed the old overlap; they do not hold
+    # `huang`, so the guard turns the row away. Every other leg still reads
+    # the SEO title.
+    test "a searchable name equal to the SEO title is not among the stored names, and is not matched" do
+      admin = admin()
+
+      CMS.create_field_definition!(
+        %{
+          content_type: :page,
+          name: "pinyin",
+          label: "pinyin",
+          field_type: :string,
+          names_record: true,
+          searchable: true
+        },
+        actor: admin
+      )
+
+      page =
+        publish(admin, %{
+          title: "Qi Tonic",
+          seo_title: "Huang Qi",
+          custom_fields: %{"pinyin" => "Huang Qi"}
+        })
+
+      KilnCMS.DataCase.drain_oban()
+
+      %{rows: [[lexemes]]} =
+        KilnCMS.Repo.query!("SELECT name_lexemes FROM pages WHERE id = $1", [
+          Ecto.UUID.dump!(page.id)
+        ])
+
+      assert "qi" in lexemes
+      refute "huang" in lexemes
+
+      refute page.id in compound_read(["huang qi"], ["huang qi"])
+    end
+
+    test "a row without stored names skips the guard and takes the full match" do
+      admin = admin()
+      name_field(admin, "pinyin")
+
+      herb = publish(admin, %{title: "Astragalus", custom_fields: %{"pinyin" => "Huang Qi"}})
+      KilnCMS.DataCase.drain_oban()
+
+      KilnCMS.Repo.query!("UPDATE pages SET search_weighted = NULL WHERE id = $1", [
+        Ecto.UUID.dump!(herb.id)
+      ])
+
+      assert compound_read(["huang qi"], ["huang qi"]) == [herb.id]
+    end
+
+    # `name_lexemes` carries the names' runs of Han beside their lexemes;
+    # neither gets in the way of the containment, and a span of Han is
+    # contained like any other.
+    test "a record with Han among its names is found, by a pinyin span and by a Han one" do
+      admin = admin()
+      name_field(admin, "pinyin")
+      name_field(admin, "hanzi")
+
+      herb =
+        publish(admin, %{
+          title: "Astragalus",
+          custom_fields: %{"pinyin" => "Huang Qi", "hanzi" => "黄芪"}
+        })
+
+      formula =
+        publish(admin, %{title: "Coptis Formula", custom_fields: %{"pinyin" => "黄连 解毒"}})
+
+      KilnCMS.DataCase.drain_oban()
+
+      assert compound_read(["huang qi"], ["huang qi"]) == [herb.id]
+      assert compound_read(["黄连 解毒"], ["黄连 解毒"]) == [formula.id]
+    end
+
+    # The phrase `EXISTS` already turns these neighbors away, so this pins the
+    # results, not the title half's containment recheck: that one only saves
+    # work, and no result changes without it.
+    test "a title holding the span is found, one sharing a syllable of it is not" do
+      admin = admin()
+      herb = publish(admin, %{title: "Huang Qi"})
+      publish(admin, %{title: "Qi Gong"})
+      publish(admin, %{title: "Huang Lian"})
+      KilnCMS.DataCase.drain_oban()
+
+      assert compound_read(["huang qi"], ["huang qi"]) == [herb.id]
+    end
+
+    test "spans of stop words alone match nothing and do not fail the read" do
+      admin = admin()
+      name_field(admin, "pinyin")
+      publish(admin, %{title: "The Way", custom_fields: %{"pinyin" => "The Way"}})
+      KilnCMS.DataCase.drain_oban()
+
+      assert compound_read(["the with", "of"], ["the with", "of"]) == []
+
+      # One span of stop words beside a real one drops out; the real one
+      # still names its record.
+      herb = publish(admin, %{title: "Huang Qi"})
+      KilnCMS.DataCase.drain_oban()
+      assert compound_read(["the with", "huang qi"], ["the with", "huang qi"]) == [herb.id]
+    end
+  end
+
+  describe "the name guards run before the per-name match (#3760)" do
+    # Postgres evaluates `a AND b` as written, so the guard has to come first
+    # in the SQL to spare the `EXISTS` that unpacks `custom_fields` once per
+    # flagged field. With two flagged fields the match is an `or`, the shape
+    # Ash reordered: the guard landed after every `EXISTS` and never ran.
+    test "in the alias leg and the compound leg, with two flagged fields" do
+      admin = admin()
+      name_field(admin, "pinyin")
+      name_field(admin, "latin")
+      tenant = KilnCMS.Accounts.default_org_id()
+
+      for {action, args} <- [
+            {:search_alias, %{query: "huang qi", locale: "en"}},
+            {:search_compound, %{variants: ["huang qi"], spans: ["huang qi"], locale: "en"}}
+          ] do
+        # authorize?: false — as `compound_read/2` above: the legs are
+        # internal to fusion, and the subject is the SQL's shape.
+        sql =
+          capture_sql(fn ->
+            KilnCMS.CMS.Page
+            |> Ash.Query.for_read(action, args)
+            |> Ash.read!(authorize?: false, tenant: tenant)
+          end)
+
+        {guard, _} = :binary.match(sql, "name_lexemes IS NULL")
+        {unpack, _} = :binary.match(sql, "jsonb_array_elements_text")
+        assert guard < unpack, "#{action}: the name guard follows the per-name match"
+      end
+    end
+
+    defp capture_sql(fun) do
+      test = self()
+      handler = "nt-sql-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler,
+        [:kiln_cms, :repo, :query],
+        fn _event, _measurements, meta, _config ->
+          if self() == test and meta[:source] == "pages", do: send(test, {:sql, meta[:query]})
+        end,
+        nil
+      )
+
+      try do
+        fun.()
+      after
+        :telemetry.detach(handler)
+      end
+
+      assert_received {:sql, sql}
+      sql
+    end
+  end
 end

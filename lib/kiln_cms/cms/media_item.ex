@@ -27,7 +27,12 @@ defmodule KilnCMS.CMS.MediaItem do
       AshJsonApi.Resource,
       AshGraphql.Resource,
       AshAdmin.Resource
-    ]
+    ],
+    # The primary `:read` carries `Preparations.ExcludeQuarantinedOnMcp`
+    # (#3340), on purpose. It is a no-op unless the query is a `/mcp` tool's
+    # own, so the relationship loads and policy checks that run the primary
+    # read are unchanged.
+    primary_read_warning?: false
 
   graphql do
     type :media_item
@@ -196,6 +201,9 @@ defmodule KilnCMS.CMS.MediaItem do
                  required?: false,
                  max_page_size: 100,
                  default_limit: 25
+
+      # `/mcp` (`read_media`) never lists a quarantined upload, whoever asks.
+      prepare KilnCMS.CMS.Preparations.ExcludeQuarantinedOnMcp
     end
 
     # No `:audience` (unlike `default_accept`, below, which every other
@@ -544,6 +552,9 @@ defmodule KilnCMS.CMS.MediaItem do
         ])
         |> KilnCMS.CMS.Content.cap_unbounded()
       end
+
+      # `/mcp` (`search_media`) never lists a quarantined upload, whoever asks.
+      prepare KilnCMS.CMS.Preparations.ExcludeQuarantinedOnMcp
     end
   end
 

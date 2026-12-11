@@ -7,7 +7,15 @@ defmodule KilnCMSWeb.Plugs.McpSurface do
   `AshAi.Mcp.Router` runs each tool with `Ash.PlugHelpers.get_context/1`, so
   the mark reaches the changeset as `changeset.context.kiln_surface`. It is
   read by `KilnCMS.CMS.Validations.McpDraftOnly`, which keeps `update_*` off
-  live records (docs/mcp.md, "Live records").
+  live records (docs/mcp.md, "Live records"), and by
+  `KilnCMS.CMS.Preparations.ExcludeQuarantinedOnMcp`, which keeps quarantined
+  uploads out of `read_media`/`search_media`.
+
+  Only the tool's own query or changeset sees it. Ash hands a relationship
+  load the `shared` context alone, so a rule keyed on this mark does not
+  apply to records loaded *through* another resource: a tool that loads
+  media (or anything else guarded this way) as a relationship needs its own
+  guard.
 
   The key is top-level context, not `shared`: a change that builds its own
   changeset (the working copy's `:update` probe in

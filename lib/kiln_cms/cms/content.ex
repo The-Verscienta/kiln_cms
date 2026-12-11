@@ -138,10 +138,23 @@ defmodule KilnCMS.CMS.Content do
         names
         |> Enum.map(&name_match(&1, locale, text, KilnCMS.Search.HanGrams.han?(text)))
         |> Enum.reduce(&Ash.Expr.expr(^&2 or ^&1))
-        |> then(&Ash.Query.do_filter(query, Ash.Expr.expr(^names_guard(locale, text) and ^&1)))
+        |> then(&Ash.Query.do_filter(query, guard_first(names_guard(locale, text), &1)))
         |> Ash.Query.sort([{:inserted_at, :desc}])
         |> cap_unbounded()
     end
+  end
+
+  # `guard AND match`, in that order in the SQL. Postgres evaluates a
+  # boolean expression's operands as written, so the cheap name-lexeme guard
+  # must come first to spare the per-name `EXISTS`, which unpacks
+  # `custom_fields` once per flagged field per row. `Ash.Expr.expr(^guard and
+  # ^match)` does not keep that order: when `match` is itself an `or` (two or
+  # more flagged fields), Ash's `BooleanExpression.optimized_new/3` swaps the
+  # operands, and the guard ran after every `EXISTS` (#3760: `loops=2061` on
+  # each, the guard's InitPlan "never executed"). A fragment is rendered as
+  # written.
+  defp guard_first(guard, match) do
+    Ash.Expr.expr(fragment("(? AND ?)", ^guard, ^match))
   end
 
   # The alias leg's prefilter, what the title leg's lexeme overlap is to it:
@@ -174,12 +187,46 @@ defmodule KilnCMS.CMS.Content do
     )
   end
 
-  # The same prefilter for the compound leg's alias half: a name that holds a
-  # span holds its lexemes.
+  # The same prefilter for the compound leg's alias half, tighter than the
+  # alias leg's: a name the compound leg matches holds a span as a phrase, so
+  # it holds every lexeme of that span, and `name_lexemes`, the union over
+  # the row's names, holds them too. The guard asks for that — all of one
+  # span's lexemes, for some span — rather than any one lexeme of any span,
+  # which on a catalog whose names share pinyin syllables let through every
+  # row with a `qi` in it for `huangqi` (#3760).
+  #
+  # The test is `array_to_tsvector(name_lexemes) @@ <tsquery>`, the tsquery
+  # being each span's lexemes AND-ed (`plainto_tsquery`) and the spans OR-ed.
+  # It is built in a scalar subselect that names nothing of the row, so it
+  # runs once per statement as an InitPlan, never per row per span (#2367).
+  # A span of stop words alone has no lexemes and drops out: it can match no
+  # name. If every span does, the subselect is `NULL` rather than an empty
+  # tsquery, so `@@` is `NULL` (the row is not passed, as the old overlap with
+  # `{}` did not pass it) and no empty tsquery reaches `@@`, which would
+  # raise a notice per row (#2205); building the span's tsquery raises its
+  # one notice per statement, as the match's own `phraseto_tsquery` does.
+  # Which spans are all stop words depends on the locale's text-search
+  # config, which only the database knows, so this is decided there.
+  #
+  # The alias leg's own guard (`names_guard/2`) stays an overlap: there the
+  # query holds the name, not the name the query, and a union over several
+  # names neither contains nor is contained by any one of them.
+  #
+  # Accepted narrowing: `name_lexemes` is `search_weighted`'s `A` bucket,
+  # which `KilnCMS.CMS.Changes.SetSearchText` dedups. A name field that is
+  # also `searchable` and equal to the record's `seo_title`,
+  # `seo_description`, `seo_keywords`, `excerpt` or one of its blocks' text,
+  # or to an earlier `searchable` field that is not a name (a `common_name`
+  # that repeats the `pinyin`: the dedup keeps the first by position, as a
+  # field), one a `SearchableFields` extractor rewrites, or (an Entry) a
+  # same-named field left unflagged on the row's own type, is not in the
+  # bucket. The overlap still let such a row through when another of its
+  # names shared a lexeme with a span; this guard does not. The title half
+  # has no such gap: it reads the title itself.
   defp names_span_guard(query_locale, spans) do
     Ash.Expr.expr(
       fragment(
-        "(name_lexemes IS NULL OR name_lexemes && (SELECT coalesce(array_agg(lexeme), '{}') FROM unnest(?::text[]) AS compound(span), unnest(tsvector_to_array(to_tsvector(kiln_regconfig(?), compound.span))) AS lexeme))",
+        "(name_lexemes IS NULL OR array_to_tsvector(name_lexemes) @@ (SELECT string_agg('(' || span_query.q::text || ')', ' | ')::tsquery FROM unnest(?::text[]) AS compound(span), plainto_tsquery(kiln_regconfig(?), compound.span) AS span_query(q) WHERE numnode(span_query.q) > 0))",
         ^spans,
         ^query_locale
       )
@@ -300,7 +347,12 @@ defmodule KilnCMS.CMS.Content do
   # The title half keeps the title leg's GIN prefilter: the title's lexemes
   # overlap the spans' — implied, since a title that contains a span carries
   # its lexemes — so with no name field flagged the leg is index-served.
-  # The alias half takes the alias leg's prefilter (`names_span_guard/2`).
+  # Behind it, a recheck the index cannot answer but a row reads cheaply:
+  # the title holds every lexeme of some span, the containment
+  # `names_span_guard/2` asks of the names, with its tsquery built once per
+  # statement the same way. It runs before the per-row phrase `EXISTS` and
+  # turns away a title sharing only one syllable of a span.
+  # The alias half takes the compound prefilter (`names_span_guard/2`).
   def compound_filter(query) do
     locale = Ash.Query.get_argument(query, :locale)
     variants = Ash.Query.get_argument(query, :variants) || []
@@ -315,6 +367,13 @@ defmodule KilnCMS.CMS.Content do
           ^spans,
           ^locale
         ) and
+          fragment(
+            "to_tsvector(kiln_regconfig(?), ?) @@ (SELECT string_agg('(' || span_query.q::text || ')', ' | ')::tsquery FROM unnest(?::text[]) AS compound(span), plainto_tsquery(kiln_regconfig(?), compound.span) AS span_query(q) WHERE numnode(span_query.q) > 0)",
+            locale,
+            title,
+            ^spans,
+            ^locale
+          ) and
           fragment(
             "EXISTS (SELECT 1 FROM (SELECT to_tsvector(kiln_regconfig(?), ?) AS tv, phraseto_tsquery(kiln_regconfig(?), ?) AS tq OFFSET 0) AS t, unnest((SELECT array_agg(to_tsvector(kiln_regconfig(?), u.q) ORDER BY u.n) FROM unnest(?::text[]) WITH ORDINALITY AS u(q, n)), (SELECT array_agg(phraseto_tsquery(kiln_regconfig(?), u.s) ORDER BY u.n) FROM unnest(?::text[]) WITH ORDINALITY AS u(s, n))) AS compound(qv, sq) WHERE compound.qv @@ t.tq AND t.tv @@ compound.sq)",
             ^locale,
@@ -364,7 +423,7 @@ defmodule KilnCMS.CMS.Content do
       )
     end)
     |> Enum.reduce(&Ash.Expr.expr(^&2 or ^&1))
-    |> then(&[Ash.Expr.expr(^names_span_guard(locale, spans) and ^&1)])
+    |> then(&[guard_first(names_span_guard(locale, spans), &1)])
   end
 
   @doc false

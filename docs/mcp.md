@@ -64,7 +64,11 @@ Enforcement is layered, all before the admin policy bypass:
 
 Reads (all policy-scoped — drafts are visible only if the owner is an editor):
 `read_pages`, `read_posts`, `read_entries`, `read_type_definitions`,
-`read_field_definitions`, `read_tags`, `read_tag_groups`, `read_categories`.
+`read_field_definitions`, `read_tags`, `read_tag_groups`, `read_categories`,
+`read_menus`, `read_redirects`, `read_media`, `search_media`, and
+`read_page_versions`, `read_post_versions` and `read_entry_versions`. The last
+seven are described under [Menus and redirects](#menus-and-redirects),
+[The media library](#the-media-library) and [Version history](#version-history).
 
 > **Custom fields: `custom_filter`, `custom_where`, `custom_sort`.**
 > `read_pages`, `read_posts` and `read_entries` take these under `input`.
@@ -130,7 +134,9 @@ Authoring (require a write key + editor role): `create_page` / `update_page` /
 and dynamic-type entries (`create_entry` needs a `type_definition_id` —
 discover them with `read_type_definitions`), plus `create_tag` and
 `create_category`. `create_tag` takes an optional `tag_group_id` — discover
-the groups with `read_tag_groups`.
+the groups with `read_tag_groups`. `update_tag` and `update_category` change an
+existing tag or category, and go live at once (see
+[Tags and categories](#tags-and-categories)).
 
 ### Live records
 
@@ -382,6 +388,256 @@ written.
 > own key, where the file is the integration's deliberate act rather than a
 > model's.
 
+### Tags and categories
+
+`update_tag` and `update_category` change a tag or a category in place. They
+take the record's `id` and, under `input`, the fields to change: `name`,
+`slug` and `tag_group_id` for a tag; `name`, `slug` and `description` for a
+category. They are listed for the same keys as `create_tag` and
+`create_category`: a read + write key whose owner is an editor or admin of
+the site. A read key (whatever the owner's role), a viewer's write key and a
+`draft_write` key are not offered them, and a call from one writes nothing.
+
+Unlike content, **a tag or category edit is live at once.** Taxonomy has no
+draft and no review, so:
+
+- Published content shows the new name immediately. A category's name can
+  appear in page titles through an SEO pattern, so renaming one changes those
+  titles too.
+- A `tag.updated` or `category.updated` webhook fires. Its payload carries the
+  new `slug` and, when the slug changed, `previous_slug` (and
+  `previous_tag_group_id` when a tag moved group).
+- **A slug change moves the term's public URLs, with no redirect from the old
+  ones.** A category's feeds are at `/<type>/category/<slug>/feed.xml` and
+  `feed.json`; a tag's at `/<type>/tags/<slug>/feed.xml`, `feed.json` and
+  `calendar.ics`. Anyone subscribed to the old address stops getting updates.
+  The tool descriptions tell the model to change a slug only when asked to.
+
+To rename a tag, find it, then update it:
+
+```json
+{"name": "read_tags", "arguments": {"filter": {"slug": {"eq": "elixir-lang"}}}}
+```
+
+```json
+{"name": "update_tag", "arguments": {"id": "<tag id>",
+  "input": {"name": "Elixir"}}}
+```
+
+The result is the updated tag. An id from another site, or one that doesn't
+exist, comes back with `isError: true` and nothing is written.
+
+### Menus and redirects
+
+`read_menus` lists the site's navigation menus **as the site serves them**,
+never the stored rows, whatever the key. Each menu is `key`, `name`, `locale`
+and `items`; each item is `id`, `label`, `url`, `link_type`,
+`open_in_new_tab` and `children`, and an item that links to content adds
+`target_type` and `target_id`, so the model can go on to read or edit the
+linked record. It takes two optional arguments under `input`:
+
+- `key`: one menu (`main`, `footer`).
+- `locale`: one locale's variant. There is no fallback to another locale: a
+  locale with no variant of the menu returns `[]`.
+
+What is left out is what delivery leaves out: hidden items, links to content
+that isn't published, and links to content outside the key owner's audiences,
+each with all its children. An editor's key gets the same tree as a viewer's,
+so to see or change the stored items, use the menu editor at
+`/editor/menus`.
+
+The tree is resolved with the **key owner's audiences** on the site
+(`:public` plus any audience the owner holds there). It can therefore show
+more than the site header, which always renders the public tree: a key whose
+owner holds the `member` audience sees links to member-only pages.
+
+One call resolves at most 50 menus. If more match, the call is refused with
+`more than 50 menus match; pass key or locale to narrow the call` rather than
+returning part of the list; pass `key` or `locale`.
+
+```json
+{"name": "read_menus", "arguments": {"input": {"key": "main", "locale": "en"}}}
+```
+
+returns a list such as:
+
+```json
+[{"key": "main", "name": "Main", "locale": "en", "items": [
+  {"id": "…", "label": "About", "url": "/about", "link_type": "content",
+   "open_in_new_tab": false, "target_type": "page", "target_id": "…",
+   "children": []},
+  {"id": "…", "label": "Docs", "url": "https://example.com/docs",
+   "link_type": "url", "open_in_new_tab": false, "children": []}]}]
+```
+
+`read_redirects` lists the site's 301 redirects, which are world-readable on
+JSON:API and GraphQL already. A redirect's `path` is the retired address: the
+type's path prefix plus the old slug, with no locale prefix (`/blog/old-slug`,
+`/old-page`); `target_type` and `target_id` name the record it leads to now.
+A published record whose slug is changed leaves one behind, and a published
+record moved onto a redirected path replaces that redirect. The tool returns
+25 redirects a page (up to 250 with `limit`, the next page with `after`), so
+filter on `path` rather than reading the list through:
+
+```json
+{"name": "read_redirects", "arguments": {
+  "filter": {"path": {"eq": "/blog/old-slug"}}}}
+```
+
+Every key is offered both tools, a `draft_write` key included.
+
+### The media library
+
+`read_media` lists and filters the media library; `search_media` searches it
+by the words in each item's filename, alt text and caption (`input.query`),
+best match first. Use them to find an image or file whose `id` goes in
+`featured_image_id`, a media custom field or an image block. Both return the
+same fields per item: `id`, `filename`, `content_type`, `url`, `alt`,
+`caption`, `decorative`, `width`, `height`, `duration_seconds`, `focal_x`,
+`focal_y`, `audience`, `byte_size` and `kind` (`image`, `video`, `audio`,
+`captions` or `document`). A field with no value is left out of the item. The
+size variants, the download count, the storage columns and the upload time
+are not returned. Both page at 25 items (up to 100 with `limit`).
+
+```json
+{"name": "read_media", "arguments": {
+  "filter": {"kind": {"eq": "image"}, "alt": {"eq": "Kitchen at night"}}}}
+```
+
+```json
+{"name": "search_media", "arguments": {"input": {"query": "kitchen"}}}
+```
+
+They read under the key owner's media policy: an item gated to an audience
+shows only to a key whose owner holds that audience. One rule is MCP's own:
+**an upload that is still being processed (quarantined) is never listed over
+`/mcp`, for any role.** The library in `/editor/media` and the other APIs
+show it to editors, but its `url` points at nothing a reader can fetch yet,
+so a model that picked it would link a broken file. It appears once
+processing finishes.
+
+There is still no upload tool; see the note above.
+
+### Version history
+
+`read_page_versions`, `read_post_versions` and `read_entry_versions` list one
+document's history, newest first. They take the document's id as
+`input.document_id`. Each version carries:
+
+| Field | What it is |
+|---|---|
+| `id` | The version's id. |
+| `version_source_id` | The document's id. |
+| `version_action_type` | `create`, `update` or `destroy`. |
+| `version_action_name` | The action that wrote it (`create`, `update`, `autosave`, `publish_changes`, …). |
+| `version_inserted_at` | When it was written. |
+| `user_id` | The account that wrote it. |
+| `change_severity` | `critical`, `notable` or `routine`, when the write recorded one. |
+| `change_note` | The editor's reason, when one was given. |
+
+A field with no value is left out of the version. No other API returns
+`version_inserted_at` or `user_id`.
+
+`include_changes: true` under `input` adds each version's `changes`: the
+fields **that write** set, not a snapshot of the whole document. A body edit's
+`changes` holds the whole `block_tree`, so a page of them can be large; filter
+on `id` to get one version's. You can filter on `id`, `version_action_type`,
+`version_action_name` and `change_severity`, and on nothing else: a filter
+on `changes` is refused with ``Cannot filter on `changes` ``. The tools take no
+`sort`; the order is always newest first.
+
+Who reads what:
+
+- **An editor or admin of the site** reads the history of any document whose
+  type it may read, with a read key or a write key. An editor limited to some
+  content types gets `[]` for the others.
+- **A `draft_write` key** reads the history of its own drafts only, and gets
+  `[]` for anyone else's. In what it gets, private custom fields are removed
+  from `changes`, a reference field's snapshot is shown only when the key may
+  read its target, and `user_id` is left out except where it is the key
+  owner's own.
+- **A viewer's key** is offered the three tools but reads no version, of a
+  draft or of a published document: every call returns `[]`. History holds
+  draft text, so it follows the editorial read scope. `tools/list` offers
+  a read tool whenever its policy might return rows, which is why the tools
+  are listed.
+
+#### Read a post's history and one version's changes
+
+You need a key whose owner is an editor or admin of the site (a read key is
+enough), and the post's id.
+
+1. **Find the post.** Call `read_posts` filtered on its slug; the result
+   carries its `id`:
+
+   ```json
+   {"name": "read_posts", "arguments": {"input": {},
+     "filter": {"slug": {"eq": "spring-menu"}}}}
+   ```
+
+2. **List its versions.** Call `read_post_versions` with the id:
+
+   ```json
+   {"name": "read_post_versions", "arguments": {
+     "input": {"document_id": "<post id>"}}}
+   ```
+
+   The result is a page of up to 20 versions, newest first:
+
+   ```json
+   {"results": [
+     {"id": "<version id>", "version_source_id": "<post id>",
+      "version_action_type": "update", "version_action_name": "update",
+      "version_inserted_at": "2026-12-10T09:14:02.118000Z",
+      "user_id": "<user id>"},
+     {"id": "<version id>", "version_source_id": "<post id>",
+      "version_action_type": "create", "version_action_name": "create",
+      "version_inserted_at": "2026-12-09T16:40:55.301000Z",
+      "user_id": "<user id>"}],
+    "limit": 20, "has_more": false,
+    "start_keyset": "…", "end_keyset": "…"}
+   ```
+
+3. **Get the next page,** when `has_more` is `true`: pass the page's
+   `end_keyset` as `after` (and `limit`, up to 100, for a different page
+   size):
+
+   ```json
+   {"name": "read_post_versions", "arguments": {
+     "input": {"document_id": "<post id>"}, "after": "<end_keyset>"}}
+   ```
+
+4. **See what one version changed.** Add `include_changes` and filter on the
+   version's id:
+
+   ```json
+   {"name": "read_post_versions", "arguments": {
+     "input": {"document_id": "<post id>", "include_changes": true},
+     "filter": {"id": {"eq": "<version id>"}}}}
+   ```
+
+   The one result now has `changes`, such as `{"title": "Spring menu"}` for
+   a title edit.
+
+What can go wrong:
+
+- **`results` is `[]`** for a document that has history. The key's owner is
+  a viewer, an editor whose read scope doesn't cover the type, or the key is
+  a `draft_write` key and the document isn't its own draft. Nothing says
+  which: a refused read is an empty one. A wrong `document_id`, or one from
+  another site, also returns `[]`.
+- **`document_id` missing** is refused: it is required.
+- **A filter or sort on `changes`** (or on `user_id`, `version_inserted_at`)
+  is refused with `isError: true`.
+- **`after` together with `offset`** is refused; use one or the other.
+
+`:history` is declared once in `KilnCMS.CMS.VersionPolicies`, so an overlay's
+own version tiers have it too. Their history is served over `/mcp` only once
+the overlay declares a tool for it (`tool :read_recipe_versions,
+MyApp.Recipe.Version, :history`) in its domain's `tools` block and adds the
+name to `:mcp_tools`. In Elixir the action is `CMS.list_page_history/2`,
+`list_post_history/2` and `list_entry_history/2`, taking the document id.
+
 The tool set lives in the `tools` block on `KilnCMS.CMS` and the
 `config :kiln_cms, :mcp_tools` list in `config/config.exs` (read at compile
 time by the `/mcp` forward in `KilnCMSWeb.Router`) — add a tool in both places.
@@ -396,6 +652,12 @@ until you add the three names. One written before the working-copy tools lacks
 `save_page_working_copy`, `save_post_working_copy` and
 `save_entry_working_copy`: without them a model can't edit a published record
 over `/mcp` at all, since `update_*` refuses one.
+
+An override written before the release that added them lacks `update_tag`,
+`update_category`, `read_menus`, `read_redirects`, `read_media`,
+`search_media`, `read_page_versions`, `read_post_versions` and
+`read_entry_versions`. Add the nine names to serve them; until then `/mcp`
+simply doesn't list them.
 
 ## Connecting a client
 

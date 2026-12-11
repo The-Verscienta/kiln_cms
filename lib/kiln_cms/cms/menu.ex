@@ -89,6 +89,46 @@ defmodule KilnCMS.CMS.Menu do
       argument :locale, :string, allow_nil?: false
       filter expr(key == ^arg(:key) and locale == ^arg(:locale))
     end
+
+    # The resolved trees, as delivery serves them (#3343) — what the `/mcp`
+    # `read_menus` tool returns. A generic action rather than a load on
+    # `:read`: the visibility rules prune whole subtrees and check each target's
+    # publish state and audience (`KilnCMS.CMS.Menus.delivered/3`), which no row
+    # filter on `MenuItem` reproduces.
+    action :delivered, {:array, :map} do
+      description "Every menu (or those matching key/locale), resolved as delivery serves it."
+
+      argument :key, :string do
+        description "Only the menu with this key (e.g. main, footer)."
+        constraints max_length: KilnCMS.Limits.identifier()
+      end
+
+      argument :locale, :string do
+        description "Only this locale's variant (no fallback to another locale)."
+        constraints max_length: KilnCMS.Limits.identifier()
+      end
+
+      run fn input, context ->
+        case KilnCMS.CMS.Menus.delivered(
+               context.actor,
+               KilnCMS.Accounts.org_id(context.tenant),
+               key: input.arguments[:key],
+               locale: input.arguments[:locale]
+             ) do
+          {:ok, menus} ->
+            {:ok, menus}
+
+          {:error, :too_many_menus} ->
+            {:error,
+             Ash.Error.Action.InvalidArgument.exception(
+               field: :key,
+               message:
+                 "more than #{KilnCMS.CMS.Menus.max_delivered()} menus match; " <>
+                   "pass key or locale to narrow the call"
+             )}
+        end
+      end
+    end
   end
 
   policies do
@@ -106,6 +146,13 @@ defmodule KilnCMS.CMS.Menu do
     end
 
     bypass KilnCMS.CMS.Checks.OrgAdmin do
+      authorize_if always()
+    end
+
+    # Open like the read: what it returns is decided per item by
+    # `Menus.delivered/3` (published targets in the caller's audiences, hidden
+    # items dropped), not by who may call it.
+    policy action(:delivered) do
       authorize_if always()
     end
 

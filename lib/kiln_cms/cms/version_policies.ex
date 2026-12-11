@@ -58,6 +58,27 @@ defmodule KilnCMS.CMS.VersionPolicies do
 
       actions do
         destroy :destroy
+
+        # One document's history, newest first (#3341) — what the `/mcp`
+        # `read_*_versions` tools read. A named action rather than the primary
+        # read because AshPaperTrail makes `version_inserted_at` private, so a
+        # caller outside Elixir cannot sort on it; the order is decided here.
+        # Appended rather than prepended: a prepended sort in a read hook
+        # collides with the keyset cursor's own sort keys (#1746).
+        #
+        # Same policies as `:read` (the mixin's `action_type(:read)`), and
+        # `MaskVersionFields` runs on it too.
+        read :history do
+          argument :document_id, :uuid, allow_nil?: false
+          filter expr(^ref(:version_source_id) == ^arg(:document_id))
+          prepare build(sort: [version_inserted_at: :desc, id: :desc])
+
+          pagination offset?: true,
+                     keyset?: true,
+                     required?: false,
+                     default_limit: 20,
+                     max_page_size: 100
+        end
       end
 
       # The row's own signature (#598/#670). It is what lets `Chain.verify/4`

@@ -85,6 +85,46 @@ defmodule KilnCMS.CMS do
   # echoed already — a create's links are fully determined by the request that
   # made it.
 
+  # What `read_media`/`search_media` return per item (#3340).
+  @media_tool_fields [
+    :id,
+    :filename,
+    :content_type,
+    :url,
+    :alt,
+    :caption,
+    :decorative,
+    :width,
+    :height,
+    :duration_seconds,
+    :focal_x,
+    :focal_y,
+    :audience,
+    :byte_size
+  ]
+
+  # What `read_*_versions` return per version (#3341), and what they filter on.
+  @version_tool_fields [
+    :id,
+    :version_source_id,
+    :version_action_type,
+    :version_action_name,
+    :version_inserted_at,
+    :user_id,
+    :change_severity,
+    :change_note
+  ]
+
+  @version_filterable_fields [:id, :version_action_type, :version_action_name, :change_severity]
+
+  @version_hint "List one %s's version history, newest first: pass the %s's id as " <>
+                  "document_id. Each version names the action that wrote it, when " <>
+                  "(version_inserted_at) and by whom (user_id), with its change severity and " <>
+                  "note. include_changes: true adds the fields each write set (the delta of " <>
+                  "that write, the whole block_tree when the body changed), so filter on id " <>
+                  "for one version rather than paging through them. Pages of 20 by default; " <>
+                  "pass the returned end_keyset as after for the next."
+
   # LLM-facing tools, served over the `/mcp` endpoint (see docs/mcp.md and
   # `KilnCMSWeb.Router`). Every call runs as the API-key's owning user through
   # the same policies as any other caller: reads are role/state/audience-scoped,
@@ -221,6 +261,129 @@ defmodule KilnCMS.CMS do
       description "Create a category (check read_categories first to avoid duplicates)."
     end
 
+    # Taxonomy edits (#3344). Unlike content there is no draft: a tag or a
+    # category is one live row, so the descriptions say so up front. The same
+    # policy as create_* (a write key on an editor or admin account) governs
+    # them, and `KilnCMS.CMS.Taxonomy`'s `:update` fires the webhook and drops
+    # the delivery payloads that render the old name.
+    tool :update_tag, KilnCMS.CMS.Tag, :update do
+      description "Rename a tag, change its slug or move it to another tag_group_id. " <>
+                    "LIVE AT ONCE: tags have no draft, so published content shows the new " <>
+                    "name immediately and a tag.updated webhook fires. A slug change moves " <>
+                    "the tag's feed and calendar URLs with no redirect from the old ones; " <>
+                    "change the slug only when asked to."
+    end
+
+    tool :update_category, KilnCMS.CMS.Category, :update do
+      description "Rename a category or change its slug or description. LIVE AT ONCE: " <>
+                    "categories have no draft, so published content (and any SEO title " <>
+                    "that includes the category name) changes immediately and a " <>
+                    "category.updated webhook fires. A slug change moves the category's " <>
+                    "feed URLs with no redirect from the old ones; change the slug only " <>
+                    "when asked to."
+    end
+
+    # The media library (#3340), read-only. `select` keeps the payload to what
+    # a model picks an asset by: not `variants` (a map of derivative URLs per
+    # size), `download_count`, nor the private storage columns.
+    # `ExcludeQuarantinedOnMcp` on both actions leaves out uploads still being
+    # processed, which the read policy shows editors in the library.
+    tool :read_media, KilnCMS.CMS.MediaItem, :read do
+      description "List/filter the media library to find an image or file: its id goes in " <>
+                    "featured_image_id, a media custom field or an image block. Filter on " <>
+                    "kind (image, video, audio, captions, document), filename, content_type " <>
+                    "or alt. Items still being processed are not listed."
+
+      select @media_tool_fields
+      load [:kind]
+    end
+
+    tool :search_media, KilnCMS.CMS.MediaItem, :search do
+      description "Search the media library by words in the filename, alt text and caption, " <>
+                    "best match first. Same fields as read_media; items still being processed " <>
+                    "are not listed."
+
+      select @media_tool_fields
+      load [:kind]
+    end
+
+    # Version history (#3341), read-only: one document's versions, newest first
+    # (`:history` in `KilnCMS.CMS.VersionPolicies`). Under the version read
+    # policy — editors whose read scope covers the type, admins, and a
+    # draft-write key for its own drafts. ash_ai lists every read tool to every
+    # key, so a viewer's key is offered these too, and every call returns [].
+    #
+    # `version_inserted_at` and `user_id` are private on the version resource
+    # (AshPaperTrail generates them so); the tool selects them for its own
+    # payload without widening any other surface. Neither they nor `changes`
+    # are filterable or sortable: `MaskVersionFields` masks `changes` after
+    # the read, so a SQL filter on it would see the values it hides.
+
+    tool :read_page_versions, KilnCMS.CMS.Page.Version, :history do
+      description String.replace(@version_hint, "%s", "page")
+      select @version_tool_fields
+      load &KilnCMS.CMS.McpLoads.version/1
+      filterable_fields @version_filterable_fields
+      sortable_fields []
+
+      argument :include_changes, :boolean do
+        allow_nil? true
+
+        description "Add each version's changes: the fields that write set (large on a body edit)."
+      end
+    end
+
+    tool :read_post_versions, KilnCMS.CMS.Post.Version, :history do
+      description String.replace(@version_hint, "%s", "post")
+      select @version_tool_fields
+      load &KilnCMS.CMS.McpLoads.version/1
+      filterable_fields @version_filterable_fields
+      sortable_fields []
+
+      argument :include_changes, :boolean do
+        allow_nil? true
+
+        description "Add each version's changes: the fields that write set (large on a body edit)."
+      end
+    end
+
+    tool :read_entry_versions, KilnCMS.CMS.Entry.Version, :history do
+      description String.replace(@version_hint, "%s", "entry")
+      select @version_tool_fields
+      load &KilnCMS.CMS.McpLoads.version/1
+      filterable_fields @version_filterable_fields
+      sortable_fields []
+
+      argument :include_changes, :boolean do
+        allow_nil? true
+
+        description "Add each version's changes: the fields that write set (large on a body edit)."
+      end
+    end
+
+    # Site structure (#3343), read-only. Menus come resolved — the stored rows
+    # carry hidden items and links to unpublished content, so the tool serves
+    # every key the tree a visitor holding the owner's audiences is served.
+    # Redirects are world-readable rows already (JSON:API, GraphQL).
+    tool :read_menus, KilnCMS.CMS.Menu, :delivered do
+      description "List the site's navigation menus (key, name, locale) with their items as " <>
+                    "the site serves them: nested label, url, link_type and children, plus " <>
+                    "target_type and target_id for a link to content. Hidden items and links " <>
+                    "to unpublished content (or content outside your audiences) are not shown, " <>
+                    "with their children. Filter by key (main, footer) and locale. Resolves at " <>
+                    "most #{KilnCMS.CMS.Menus.max_delivered()} menus per call: past that the " <>
+                    "call is refused, so pass key or locale."
+    end
+
+    tool :read_redirects, KilnCMS.CMS.Redirect, :read do
+      description "List the site's 301 redirects. path is the retired address: the type's " <>
+                    "path prefix plus the old slug, with no locale prefix (e.g. /blog/old-slug, " <>
+                    "/old-page); target_type and target_id name the record it now leads to. " <>
+                    "Before choosing a slug, filter on path to see whether it was used: a " <>
+                    "published record moved onto a redirected path replaces that redirect. " <>
+                    "Returns a page at a time, so filter rather than scan."
+    end
+
     # Payload links (R8): the same `:create_link` / `:update_link` actions
     # `/api/json/content-links` serves, so a link is authorized as an edit of
     # its source record and `kind: :reference` is refused. No destroy tool,
@@ -294,6 +457,7 @@ defmodule KilnCMS.CMS do
 
     resource KilnCMS.CMS.Page.Version do
       define :list_page_versions, action: :read
+      define :list_page_history, action: :history, args: [:document_id]
     end
 
     resource KilnCMS.CMS.Post do
@@ -343,6 +507,7 @@ defmodule KilnCMS.CMS do
 
     resource KilnCMS.CMS.Post.Version do
       define :list_post_versions, action: :read
+      define :list_post_history, action: :history, args: [:document_id]
     end
 
     # The generic entry tier backing admin-defined dynamic content types
@@ -409,6 +574,7 @@ defmodule KilnCMS.CMS do
 
     resource KilnCMS.CMS.Entry.Version do
       define :list_entry_versions, action: :read
+      define :list_entry_history, action: :history, args: [:document_id]
     end
 
     resource KilnCMS.CMS.MediaItem do
@@ -485,6 +651,7 @@ defmodule KilnCMS.CMS do
       define :list_menus, action: :read
       define :get_menu, action: :read, get_by: [:id]
       define :get_menu_by_key, action: :by_key, args: [:key, :locale]
+      define :list_delivered_menus, action: :delivered
       define :create_menu, action: :create
       define :update_menu, action: :update
       define :destroy_menu, action: :destroy

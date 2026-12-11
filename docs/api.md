@@ -3007,13 +3007,28 @@ durations in milliseconds:
 server-timing: embed;dur=11.8, keyword;dur=6.2, title;dur=1.9, alias;dur=1.4, compound;dur=0.0, synonym;dur=0.0, fuzzy;dur=0.0, semantic;dur=4.1, block;dur=3.0, tag;dur=0.0, fuse;dur=3.3, sweep;dur=24.7, suggest;dur=0.0, total;dur=26.0
 ```
 
+When the term-evidence gate ran in any section (below), the header also
+carries `gate`, right after `fuzzy`. Across a full sweep that is most
+queries, since some section's keyword leg usually finds nothing:
+
+```
+server-timing: embed;dur=10.9, keyword;dur=5.8, title;dur=1.7, alias;dur=1.3, compound;dur=0.0, synonym;dur=0.0, fuzzy;dur=7.2, gate;dur=9.4, semantic;dur=4.0, block;dur=2.9, tag;dur=0.0, fuse;dur=0.4, sweep;dur=31.0, suggest;dur=2.1, total;dur=34.5
+```
+
 `embed` is the query embedding. Each leg (`keyword`, `title`, `alias`,
 `compound` — names written spaced or joined, near zero when the query has
 nothing to rewrite — `synonym` — the site's search synonyms, near zero when
 none applies —
-`fuzzy`, `semantic`, `block`, `tag`), `fuse` (fusion, the relevance floor and
-reading the kept hits) and `rerank` (only when reranking is on) are summed
-over the content sections. The sections run concurrently, so these can add up
+`fuzzy`, `semantic`, `block`, `tag`), `gate`, `fuse` (fusion, the relevance
+floor and reading the kept hits) and `rerank` (only when reranking is on) are
+summed over the content sections. `gate` is the term-evidence gate
+(`KilnCMS.Search.term_gate/0`, `SEARCH_TERM_GATE`), which decides whether a
+query is junk or a typo. It runs in a section only when the gate is on and that
+section's keyword leg found nothing, so the metric is sent only when at least
+one section ran it. It is not a leg: it never appears in `incomplete`. Since
+#3760 `fuzzy` is the trigram reads alone; before, it included the gate's time,
+so a `fuzzy` figure from an earlier release is not comparable with one from
+this release unless you add `gate` to it. The sections run concurrently, so these can add up
 to more than `sweep`, the wall time of the whole search. `suggest` is the
 "did you mean" lookup, `facets` is there with `facets=true`, and `total` is
 the whole request inside Kiln. A browser shows the header in its network

@@ -255,6 +255,47 @@ defmodule KilnCMS.Search.QueryBudgetTest do
     assert Enum.all?(report.timings, fn {_name, micros} -> is_integer(micros) and micros >= 0 end)
   end
 
+  describe "the term-evidence gate's time (#3760)" do
+    test "a query with no keyword hit times the gate apart from the fuzzy leg",
+         %{admin: admin} do
+      report = Search.global_report("zzqqxx vbnmwq", actor: admin, sections: [:pages])
+
+      names = Keyword.keys(report.timings)
+      # Its own entry, straight after the fuzzy step it ran in: `:fuzzy`
+      # counts the trigram reads alone.
+      assert [:fuzzy, :gate] == Enum.drop_while(names, &(&1 != :fuzzy)) |> Enum.take(2)
+      assert is_integer(report.timings[:gate]) and report.timings[:gate] >= 0
+      # The gate is not a leg: a finished sweep is not partial for it.
+      assert report.partial == %{}
+    end
+
+    test "a keyword hit leaves the gate unrun, so it is not timed",
+         %{admin: admin, page: page} do
+      report = Search.global_report("alpha", actor: admin, sections: [:pages])
+
+      assert Enum.map(report.sections.pages, & &1.id) == [page.id]
+      assert Keyword.has_key?(report.timings, :fuzzy)
+      refute Keyword.has_key?(report.timings, :gate)
+    end
+
+    test "with the gate off there is no gate time", %{admin: admin} do
+      put_search_env(term_gate: false)
+
+      report = Search.global_report("zzqqxx vbnmwq", actor: admin, sections: [:pages])
+
+      assert Keyword.has_key?(report.timings, :fuzzy)
+      refute Keyword.has_key?(report.timings, :gate)
+    end
+
+    test "a budget already spent reports the gate neither timed nor partial",
+         %{admin: admin} do
+      report = Search.global_report("zzqqxx vbnmwq", actor: admin, budget: 0)
+
+      refute Keyword.has_key?(report.timings, :gate)
+      refute Enum.any?(report.partial, fn {_section, cut} -> :gate in cut end)
+    end
+  end
+
   test "budget: :infinity waits for a slow embedding", %{admin: admin} do
     Application.put_env(:kiln_cms, :budget_test_delay, 300)
     put_search_env(query_budget: 50)
