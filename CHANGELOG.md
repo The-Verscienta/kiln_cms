@@ -93,6 +93,8 @@ Every summary line below that was shortened links to its own entry there.
   ([#3774](https://github.com/The-Verscienta/kiln_cms/pull/3774) · [long form](docs/changelog/unreleased.md#mcp-read-media))
 - **MCP: `read_page_versions`, `read_post_versions` and `read_entry_versions` list one document's history, newest first, with each write's changes on request.**
   ([#3774](https://github.com/The-Verscienta/kiln_cms/pull/3774) · [long form](docs/changelog/unreleased.md#mcp-version-history))
+- **Backups: a read-only Settings tab (`/editor/backups/settings`, platform admins) shows each `BACKUP_*` setting this server runs with and whether it came from the environment, the default, or a refused value.**
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#backup-settings-tab))
 
 ### Changed
 
