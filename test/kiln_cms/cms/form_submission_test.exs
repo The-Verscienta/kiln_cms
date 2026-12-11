@@ -234,6 +234,210 @@ defmodule KilnCMS.CMS.FormSubmissionTest do
     end
   end
 
+  describe "rename_key (#2344)" do
+    defp field!(form, name, opts \\ []) do
+      CMS.create_form_field!(
+        %{form_id: form.id, name: name, label: name, field_type: :text},
+        Keyword.put(opts, :authorize?, false)
+      )
+    end
+
+    defp rename_field!(field, name, opts \\ []),
+      do: CMS.update_form_field!(field, %{name: name}, Keyword.put(opts, :authorize?, false))
+
+    defp stored(submission),
+      do: CMS.get_form_submission!(submission.id, authorize?: false).data
+
+    test "moves the old key's value to the new one in this form's entries only" do
+      admin = admin()
+      form = form!(admin)
+      other = form!(admin)
+      field = form |> field!("string") |> rename_field!("full_name")
+
+      values = [
+        "Ada",
+        42,
+        1.5,
+        true,
+        nil,
+        ["a", "b"],
+        %{"street" => "Main", "city" => "X"}
+      ]
+
+      moved = for v <- values, do: keyed_submission!(form, %{"string" => v, "message" => "hi"})
+
+      spam =
+        form
+        |> keyed_submission!(%{"string" => "spam"})
+        |> CMS.mark_form_submission_spam!(%{}, actor: admin)
+
+      untouched = keyed_submission!(form, %{"message" => "no key"})
+      elsewhere = keyed_submission!(other, %{"string" => "other form"})
+
+      assert {:ok, %{renamed: 8, skipped: 0}} =
+               CMS.rename_form_submission_key(form.id, field.id, "string", "full_name",
+                 actor: admin
+               )
+
+      for {submission, value} <- Enum.zip(moved, values) do
+        assert stored(submission) == %{"full_name" => value, "message" => "hi"}
+      end
+
+      assert stored(spam) == %{"full_name" => "spam"}
+      assert stored(untouched) == %{"message" => "no key"}
+      assert stored(elsewhere) == %{"string" => "other form"}
+
+      assert {:ok, 0} = CMS.count_form_submissions_with_key(form.id, "string", actor: admin)
+    end
+
+    test "an entry already holding the new key is skipped, never overwritten" do
+      admin = admin()
+      form = form!(admin)
+      field = form |> field!("email") |> rename_field!("work_email")
+
+      both = keyed_submission!(form, %{"email" => "old@x", "work_email" => "kept@x"})
+      one = keyed_submission!(form, %{"email" => "moved@x"})
+
+      assert {:ok, %{renamed: 1, skipped: 1}} =
+               CMS.rename_form_submission_key(form.id, field.id, "email", "work_email",
+                 actor: admin
+               )
+
+      assert stored(both) == %{"email" => "old@x", "work_email" => "kept@x"}
+      assert stored(one) == %{"work_email" => "moved@x"}
+    end
+
+    test "swapping two names through a temporary one keeps each value with its field" do
+      admin = admin()
+      form = form!(admin)
+      a = field!(form, "a")
+      b = field!(form, "b")
+      entry = keyed_submission!(form, %{"a" => "value of a", "b" => "value of b"})
+
+      rename = fn field, from, to ->
+        renamed = rename_field!(field, to)
+
+        assert {:ok, %{skipped: 0}} =
+                 CMS.rename_form_submission_key(form.id, field.id, from, to, actor: admin)
+
+        renamed
+      end
+
+      a = rename.(a, "a", "tmp")
+      _b = rename.(b, "b", "a")
+      _a = rename.(a, "tmp", "b")
+
+      assert stored(entry) == %{"a" => "value of b", "b" => "value of a"}
+    end
+
+    test "is refused when the rename no longer stands, and writes nothing" do
+      admin = admin()
+      form = form!(admin)
+      field = form |> field!("email") |> rename_field!("work_email")
+      entry = keyed_submission!(form, %{"email" => "a@x"})
+
+      # The field was renamed again since.
+      renamed_again = rename_field!(field, "contact")
+
+      assert {:error, %Ash.Error.Invalid{}} =
+               CMS.rename_form_submission_key(form.id, field.id, "email", "work_email",
+                 actor: admin
+               )
+
+      # Another field took the old name: its values are not ours to move.
+      _taken = field!(form, "email")
+
+      assert {:error, %Ash.Error.Invalid{}} =
+               CMS.rename_form_submission_key(form.id, renamed_again.id, "email", "contact",
+                 actor: admin
+               )
+
+      # A different field of the new name is not the renamed one.
+      replaced = field!(form, "work_email")
+
+      assert {:error, %Ash.Error.Invalid{}} =
+               CMS.rename_form_submission_key(form.id, field.id, "email", "work_email",
+                 actor: admin
+               )
+
+      # The same name both ways.
+      assert {:error, %Ash.Error.Invalid{}} =
+               CMS.rename_form_submission_key(form.id, replaced.id, "work_email", "work_email",
+                 actor: admin
+               )
+
+      assert stored(entry) == %{"email" => "a@x"}
+    end
+
+    test "is refused for anyone but an admin" do
+      admin = admin()
+      form = form!(admin)
+      field = form |> field!("email") |> rename_field!("work_email")
+      entry = keyed_submission!(form, %{"email" => "a@x"})
+
+      for actor <- [editor(), viewer(), nil, KilnCMS.Forms.system()] do
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 CMS.rename_form_submission_key(form.id, field.id, "email", "work_email",
+                   actor: actor
+                 ),
+               "expected #{inspect(actor)} to be refused"
+      end
+
+      assert stored(entry) == %{"email" => "a@x"}
+    end
+
+    test "an admin of another org can rename nothing in this org's form, and audits it in theirs" do
+      org_a = KilnCMS.OrgFixtures.org("fs-rename-a")
+      org_b = KilnCMS.OrgFixtures.org("fs-rename-b")
+
+      form =
+        CMS.create_form!(%{name: "A", slug: "fs-ra-#{System.unique_integer([:positive])}"},
+          actor: admin(),
+          tenant: org_a
+        )
+
+      field = form |> field!("email", tenant: org_a) |> rename_field!("work_email", tenant: org_a)
+      entry = keyed_submission!(form, %{"email" => "a@x"}, tenant: org_a)
+      admin_b = org_admin(org_b)
+
+      # In its own site the form has no such field: refused, not an empty success.
+      assert {:error, %Ash.Error.Invalid{}} =
+               CMS.rename_form_submission_key(form.id, field.id, "email", "work_email",
+                 actor: admin_b,
+                 tenant: org_b
+               )
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               CMS.rename_form_submission_key(form.id, field.id, "email", "work_email",
+                 actor: admin_b,
+                 tenant: org_a
+               )
+
+      assert stored(entry) == %{"email" => "a@x"}
+
+      admin_a = org_admin(org_a)
+
+      assert {:ok, %{renamed: 1, skipped: 0}} =
+               CMS.rename_form_submission_key(form.id, field.id, "email", "work_email",
+                 actor: admin_a,
+                 tenant: org_a
+               )
+
+      assert stored(entry) == %{"work_email" => "a@x"}
+
+      assert [event] =
+               KilnCMS.Security.list_events!(
+                 %{type: :org_setting_changed, actor_id: admin_a.id},
+                 tenant: org_a,
+                 authorize?: false
+               )
+
+      assert event.target_type == "form"
+      assert event.target_id == form.id
+      assert event.metadata == %{"setting" => "form_entries", "updated" => 1}
+    end
+  end
+
   describe "retention" do
     test "the prune trigger's window only ever matches :spam rows past the cutoff" do
       admin = admin()

@@ -661,6 +661,62 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
     assert updated.description == "Say hi."
   end
 
+  defp save_general(lv, attrs) do
+    lv |> element(~s(#form-builder-tabs button[phx-value-tab="general"])) |> render_click()
+
+    lv
+    |> form("section form[phx-submit=save_form]", %{form: attrs})
+    |> render_submit()
+  end
+
+  describe "changing the slug (#2339)" do
+    test "the slug input carries the no-redirect hint", %{conn: conn} do
+      {_form, [], lv, _html} = builder(conn, authed_user(:admin))
+      lv |> element(~s(#form-builder-tabs button[phx-value-tab="general"])) |> render_click()
+
+      assert has_element?(lv, ~s(#gf-slug[aria-describedby="gf-slug-hint"]))
+
+      assert lv |> element("#gf-slug-hint") |> render() =~
+               "Links and embeds that use the old slug stop working"
+    end
+
+    test "on an active form, the save names the address that stopped answering",
+         %{conn: conn} do
+      {form, [], lv, _html} = builder(conn, authed_user(:admin))
+      new = form.slug <> "-new"
+
+      html = save_general(lv, %{name: form.name, slug: new, active: "true"})
+
+      assert html =~ "Saved. The form&#39;s address is now /forms/#{new}."
+      assert html =~ "use /forms/#{form.slug} no longer work"
+      assert CMS.get_form!(form.id, authorize?: false).slug == new
+    end
+
+    test "deactivating in the same save names only the old address", %{conn: conn} do
+      {form, [], lv, _html} = builder(conn, authed_user(:admin))
+      new = form.slug <> "-off"
+
+      html = save_general(lv, %{name: form.name, slug: new, active: "false"})
+
+      assert html =~ "Saved. Links and embed code that use /forms/#{form.slug} no longer work"
+      refute html =~ "address is now"
+    end
+
+    test "on an inactive form, or without a slug change, the save just says Saved.",
+         %{conn: conn} do
+      {form, [], lv, _html} = builder(conn, authed_user(:admin), %{active: false})
+
+      html = save_general(lv, %{name: form.name, slug: form.slug <> "-x", active: "false"})
+      assert html =~ "Saved."
+      refute html =~ "no longer work"
+
+      {form, [], lv, _html} = builder(conn, authed_user(:admin))
+      html = save_general(lv, %{name: "Renamed", slug: form.slug, active: "true"})
+      assert html =~ "Saved."
+      refute html =~ "no longer work"
+    end
+  end
+
   test "the confirmations tab saves the autoresponder settings", %{conn: conn} do
     {form, [field], lv, _html} =
       builder(conn, authed_user(:admin), %{}, [
@@ -1216,6 +1272,110 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
       html = render(lv)
       assert html =~ "value 1"
       assert html =~ "Linus"
+    end
+
+    test "the entries can be renamed too, on request (#2344)", %{conn: conn} do
+      admin = authed_user(:admin)
+
+      {form, [field], lv, _html} =
+        builder(conn, admin, %{}, [
+          %{name: "string", label: "Single line text", field_type: :string}
+        ])
+
+      entries!(form, 2, "string")
+
+      CMS.create_form_submission!(
+        %{form_id: form.id, data: %{"string" => "kept", "name" => "x"}},
+        authorize?: false
+      )
+
+      selector = open_settings(lv, field)
+      change(lv, selector, field, %{"name" => "name"}, "name")
+
+      button = element(lv, ~s(#rename-entry-keys button[phx-click="rename_entry_keys"]))
+      assert render(button) =~ "Rename the key in these 3 entries too"
+
+      render_click(button)
+
+      assert status(lv) =~ "Renamed the key “string” to “name” in 2 entries."
+      assert status(lv) =~ "1 entry already had a value under “name” and keeps “string”."
+      refute has_element?(lv, "#rename-entry-keys")
+
+      data = form.id |> CMS.recent_form_submissions!(authorize?: false) |> Enum.map(& &1.data)
+
+      assert Enum.count(data, &(&1 == %{"name" => "value 1"} or &1 == %{"name" => "value 2"})) ==
+               2
+
+      assert %{"string" => "kept", "name" => "x"} in data
+
+      assert [event] =
+               KilnCMS.Security.list_events!(%{type: :org_setting_changed, actor_id: admin.id},
+                 authorize?: false
+               )
+
+      assert event.metadata == %{"setting" => "form_entries", "updated" => 2}
+    end
+
+    test "when every entry already holds the new key, nothing is said to be renamed (#2344)",
+         %{conn: conn} do
+      {form, [field], lv, _html} =
+        builder(conn, authed_user(:admin), %{}, [
+          %{name: "string", label: "Single line text", field_type: :string}
+        ])
+
+      CMS.create_form_submission!(
+        %{form_id: form.id, data: %{"string" => "kept", "name" => "x"}},
+        authorize?: false
+      )
+
+      selector = open_settings(lv, field)
+      change(lv, selector, field, %{"name" => "name"}, "name")
+      lv |> element(~s(#rename-entry-keys button)) |> render_click()
+
+      refute status(lv) =~ "Renamed the key"
+      assert status(lv) =~ "1 entry already had a value under “name” and keeps “string”."
+    end
+
+    test "no rename button without entries under the old key, nor after another save (#2344)",
+         %{conn: conn} do
+      {form, [field], lv, _html} =
+        builder(conn, authed_user(:admin), %{}, [
+          %{name: "string", label: "Single line text", field_type: :string}
+        ])
+
+      selector = open_settings(lv, field)
+      change(lv, selector, field, %{"name" => "name"}, "name")
+      refute has_element?(lv, "#rename-entry-keys")
+
+      entries!(form, 1, "name")
+      change(lv, selector, reload(form), %{"name" => "title"}, "name")
+      assert has_element?(lv, "#rename-entry-keys")
+
+      change(lv, selector, reload(form), %{"label" => "Title"}, "label")
+      refute has_element?(lv, "#rename-entry-keys")
+    end
+
+    test "a rename that no longer stands is refused and rewrites nothing (#2344)",
+         %{conn: conn} do
+      {form, [field], lv, _html} =
+        builder(conn, authed_user(:admin), %{}, [
+          %{name: "string", label: "Single line text", field_type: :string}
+        ])
+
+      entries!(form, 1, "string")
+      selector = open_settings(lv, field)
+      change(lv, selector, field, %{"name" => "name"}, "name")
+
+      # Another admin renames the field again before the click.
+      CMS.update_form_field!(reload(form), %{name: "other"}, authorize?: false)
+
+      lv |> element(~s(#rename-entry-keys button)) |> render_click()
+
+      assert render(lv) =~ "The entries were not changed"
+      refute has_element?(lv, "#rename-entry-keys")
+
+      assert [%{data: %{"string" => "value 1"}}] =
+               CMS.recent_form_submissions!(form.id, authorize?: false)
     end
 
     test "entries received before the field existed are not said to keep its old key (#2345)",

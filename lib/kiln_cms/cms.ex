@@ -1062,6 +1062,10 @@ defmodule KilnCMS.CMS do
         action: :count_with_key,
         args: [:form_id, :key]
 
+      define :rename_form_submission_key,
+        action: :rename_key,
+        args: [:form_id, :field_id, :from, :to]
+
       define :mark_form_submission_spam, action: :mark_spam
       define :mark_form_submission_reviewed, action: :mark_reviewed
       define :destroy_form_submission, action: :destroy

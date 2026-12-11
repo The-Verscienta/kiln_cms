@@ -329,7 +329,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
        |> assign_embed_policy(form)
        |> assign_redirect_status(form)
        |> assign(:page_title, form.name)
-       |> put_flash(:info, gettext("Saved."))}
+       |> put_flash(:info, saved_message(fresh, form))}
     else
       {:error, {:changed, fresh, keys}} ->
         {:noreply, refuse_changed(socket, fresh, params, keys)}
@@ -351,6 +351,20 @@ defmodule KilnCMSWeb.FormBuilderLive do
                forbidden: gettext("You don't have permission to change this form.")
              )
          )}
+    end
+  end
+
+  # The opt-in rewrite of a rename's entries (#2344). Acts on the rename the
+  # panel last reported (`@pending_key_rename`), never on names from the
+  # client; `CMS.rename_form_submission_key/4` re-checks it against the
+  # form's fields as they are now, and is admin-only.
+  def handle_event("rename_entry_keys", _params, socket) do
+    case socket.assigns[:pending_key_rename] do
+      %{field_id: field_id, from: from, to: to} when field_id == socket.assigns.selected_id ->
+        {:noreply, rename_entry_keys(socket, field_id, from, to)}
+
+      _none ->
+        {:noreply, socket}
     end
   end
 
@@ -427,6 +441,95 @@ defmodule KilnCMSWeb.FormBuilderLive do
 
   def handle_event("copied", _params, socket),
     do: {:noreply, put_flash(socket, :info, gettext("Embed code copied to clipboard."))}
+
+  defp rename_entry_keys(socket, field_id, from, to) do
+    opts = Keyword.put(actor_opts(socket), :context, socket.assigns[:security_context] || %{})
+
+    case CMS.rename_form_submission_key(socket.assigns.form.id, field_id, from, to, opts) do
+      {:ok, %{renamed: renamed, skipped: skipped}} ->
+        notices =
+          Enum.reject(
+            [
+              renamed > 0 &&
+                ngettext(
+                  "Renamed the key “%{old}” to “%{new}” in %{count} entry.",
+                  "Renamed the key “%{old}” to “%{new}” in %{count} entries.",
+                  renamed,
+                  old: from,
+                  new: to
+                ),
+              skipped > 0 &&
+                ngettext(
+                  "%{count} entry already had a value under “%{new}” and keeps “%{old}”.",
+                  "%{count} entries already had a value under “%{new}” and keep “%{old}”.",
+                  skipped,
+                  old: from,
+                  new: to
+                )
+            ],
+            &(&1 in [nil, false])
+          )
+
+        socket
+        |> assign(:field_notices, notices)
+        |> assign(:pending_key_rename, nil)
+        |> reload_submissions()
+
+      {:error, %Ash.Error.Forbidden{}} ->
+        put_flash(socket, :error, gettext("You don't have permission to change these entries."))
+
+      {:error, %Ash.Error.Invalid{} = error} ->
+        if stale_rename?(error) do
+          socket
+          |> assign(:pending_key_rename, nil)
+          |> put_flash(
+            :error,
+            gettext(
+              "The entries were not changed: the field's machine name has changed again since. Rename it once more to see what is left under the old key."
+            )
+          )
+        else
+          entries_not_changed(socket)
+        end
+
+      {:error, _failed} ->
+        entries_not_changed(socket)
+    end
+  end
+
+  # The rename no longer stands: `RenameKey` refused it on `from` or `to`.
+  defp stale_rename?(%Ash.Error.Invalid{errors: errors}) do
+    Enum.any?(errors, fn
+      %Ash.Error.Changes.InvalidArgument{field: field} -> field in [:from, :to]
+      _other -> false
+    end)
+  end
+
+  defp entries_not_changed(socket),
+    do:
+      put_flash(socket, :error, gettext("The entries could not be changed. Nothing was written."))
+
+  # A slug change moves an active form's public page, its embed document and
+  # its API path, and Kiln leaves no redirect behind (#2339): `CMS.Redirect`
+  # points at content records, never at a form. So the save says which
+  # address stopped answering, at the moment it happens. A form that was
+  # inactive had no public address to break.
+  defp saved_message(%{active: true, slug: old}, %{slug: new} = form) when old != new do
+    if form.active do
+      gettext(
+        "Saved. The form's address is now /forms/%{new}. Links and embed code that use /forms/%{old} no longer work: Kiln does not redirect them.",
+        new: new,
+        old: old
+      )
+    else
+      gettext(
+        "Saved. Links and embed code that use /forms/%{old} no longer work: Kiln does not redirect them.",
+        old: old
+      )
+    end
+  end
+
+  defp saved_message(_before, _after), do: gettext("Saved.")
 
   # The form's public page (#2138), on the org's own host like the snippet.
   defp public_url(form, org), do: KilnCMSWeb.Tenant.base_url(org) <> "/forms/" <> form.slug
@@ -831,6 +934,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
         # A later change to the field: what an earlier rename meant is no
         # longer the news.
         |> assign(:field_notices, [])
+        |> assign(:pending_key_rename, nil)
 
       {:error, error} ->
         {slotted, unslotted} = Map.split(input_errors(error), ["condition"])
@@ -1017,6 +1121,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
     # notices stay until the next save that changes something.
     |> assign(:field_status, nil)
     |> assign(:field_notices, [])
+    # The rename whose entries the panel offers to rewrite (#2344), or nil.
+    |> assign(:pending_key_rename, nil)
     |> assign_condition(id)
   end
 
@@ -1122,6 +1228,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
         socket
         |> assign(:field_status, gettext("Saved."))
         |> assign(:field_notices, [])
+        |> assign(:pending_key_rename, nil)
     end
   end
 
@@ -1139,8 +1246,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
         {socket, drafts_rewritten?} =
           rename_token_drafts(socket, socket.assigns.form, form, old_name, new_name)
 
+        entries = count_old_key(socket, form.id, old_name)
+
         notices = [
-          entries_notice(socket, form.id, old_name),
+          entries_notice(entries, old_name),
           autoresponder_notice(socket.assigns.form, form, old_name, new_name),
           if(drafts_rewritten?,
             do: gettext("Your unsaved autoresponder text now uses [field:%{new}].", new: new_name)
@@ -1151,31 +1260,45 @@ defmodule KilnCMSWeb.FormBuilderLive do
         socket
         |> assign(:form, form)
         |> assign(:field_notices, Enum.reject(notices, &is_nil/1))
+        |> assign(:pending_key_rename, pending_key_rename(entries, updated, old_name))
 
       {:error, _error} ->
-        assign(socket, :field_notices, [])
+        socket
+        |> assign(:field_notices, [])
+        |> assign(:pending_key_rename, nil)
     end
   end
+
+  # What the panel's "Rename the key in these entries" button (#2344) acts on:
+  # the rename just saved, kept here so the click carries no names a stale or
+  # forged event could swap. Offered only with a count to show.
+  defp pending_key_rename(count, updated, old_name) when is_integer(count) and count > 0,
+    do: %{field_id: updated.id, from: old_name, to: updated.name, count: count}
+
+  defp pending_key_rename(_none_or_refused, _updated, _old_name), do: nil
 
   # Entries already received are keyed by the name they were submitted under;
   # a rename does not rewrite them. Said only when entries carry the old key
   # (#2345), counted by key name, so spam and the entries of a deleted field
   # of the same name count too. No line when the count is refused: the claim
   # is never made without it.
-  defp entries_notice(socket, form_id, old_name) do
+  defp count_old_key(socket, form_id, old_name) do
     case CMS.count_form_submissions_with_key(form_id, old_name, actor_opts(socket)) do
-      {:ok, count} when is_integer(count) and count > 0 ->
-        ngettext(
-          "%{count} entry already received keeps the old key “%{old}”.",
-          "%{count} entries already received keep the old key “%{old}”.",
-          count,
-          old: old_name
-        )
-
-      _none_or_refused ->
-        nil
+      {:ok, count} when is_integer(count) -> count
+      _refused -> nil
     end
   end
+
+  defp entries_notice(count, old_name) when is_integer(count) and count > 0 do
+    ngettext(
+      "%{count} entry already received keeps the old key “%{old}”.",
+      "%{count} entries already received keep the old key “%{old}”.",
+      count,
+      old: old_name
+    )
+  end
+
+  defp entries_notice(_none_or_refused, _old_name), do: nil
 
   # The conditions a rename carried along (#2262,
   # `Changes.RewriteConditionReferences`), by the labels of their fields.
@@ -2346,6 +2469,30 @@ defmodule KilnCMSWeb.FormBuilderLive do
                       <span :for={notice <- @field_notices} class="block">{notice}</span>
                     </p>
                   </div>
+                  <%!-- The opt-in rewrite of the rename just reported (#2344). --%>
+                  <div :if={@pending_key_rename} id="rename-entry-keys" class="space-y-1">
+                    <button
+                      type="button"
+                      phx-click="rename_entry_keys"
+                      data-confirm={
+                        ngettext(
+                          "Move the value of the %{count} entry holding “%{old}” to “%{new}”, unless it already has one under “%{new}”? That includes a value left by a deleted field of that name. Webhooks already sent and exports already downloaded keep “%{old}”, and the builder cannot undo this.",
+                          "Move the values of up to %{count} entries holding “%{old}” to “%{new}”? Entries that already have a value under “%{new}” are left as they are. That includes values left by a deleted field of that name. Webhooks already sent and exports already downloaded keep “%{old}”, and the builder cannot undo this.",
+                          @pending_key_rename.count,
+                          old: @pending_key_rename.from,
+                          new: @pending_key_rename.to
+                        )
+                      }
+                      class="btn btn-ghost btn-sm"
+                    >
+                      <.icon name="hero-arrow-path" class="size-4" />
+                      {ngettext(
+                        "Rename the key in this entry too",
+                        "Rename the key in these %{count} entries too",
+                        @pending_key_rename.count
+                      )}
+                    </button>
+                  </div>
                 </form>
 
                 <.condition_settings
@@ -2388,8 +2535,15 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   value={shown(@form_draft, "slug", @form.slug)}
                   phx-debounce="300"
                   required
+                  aria-describedby="gf-slug-hint"
                   class="field-input mt-1"
                 />
+                <%!-- No redirect follows a slug change (#2339). --%>
+                <p id="gf-slug-hint" class="mt-1 text-xs text-base-content/70">
+                  {gettext(
+                    "Changing the slug changes the form's public address, its embed code and its API path. Links and embeds that use the old slug stop working: Kiln does not redirect them."
+                  )}
+                </p>
               </div>
               <div class="sm:col-span-2">
                 <label for="gf-description" class="text-sm font-medium">{gettext("Description")}</label>
