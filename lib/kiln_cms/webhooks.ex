@@ -320,6 +320,11 @@ defmodule KilnCMS.Webhooks do
     # updated" rules against a tag, and federation would try to announce one.
     if full? and not CMS.WebhookEndpoint.taxonomy_event?(event) do
       editorial_consumers(event, payload, org)
+
+      # IndexNow (#2257): tell search engines a public URL changed. Not for a
+      # re-fire sweep (`:delivery`), which would submit the whole site.
+      # Enqueue-only and non-raising, like the consumers above.
+      KilnCMS.IndexNow.handle_event(event, payload, org, Keyword.get(opts, :withdraws, true))
     end
 
     # The optional CDN purge (`KILN_CDN_PURGE_URL`) is the fourth consumer: a
