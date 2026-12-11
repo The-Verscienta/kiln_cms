@@ -598,7 +598,12 @@ Team and, for a site admin, on Registrations.
 - **Resend** mails a new link and restarts the 7 days. The previous link stops
   working. You see "Invitation sent again to (address)." A standing admin
   only, as for inviting: a site admin may resend invitations below admin with
-  no custom role, and may not change one to admin or add a custom role.
+  no custom role, and may not change one to admin or add a custom role. A
+  resend makes you the invitation's sender. When a site admin resends one a
+  platform admin sent, it becomes the site admin's: from then on, accepting it
+  no longer raises someone who is already a member at a lower tier, and a
+  single sign-on through the deployment's own provider no longer admits the
+  address on it (the site's own provider and the link still do).
 - The **×** button ("Revoke the invitation to (address)") asks "Revoke this
   invitation? Its link will stop working." Confirm, and you see "Invitation
   revoked." The row is gone.

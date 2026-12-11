@@ -2336,7 +2336,13 @@ creates an account and grants a site tier.
   capped the same way on both the row and the new values, so a site admin
   can't touch an admin-tier or custom-role invitation, or resend one up to
   either; they may resend or revoke any other invitation on their site,
-  whoever sent it. An `:admin` invitation is honored at accept time only while
+  whoever sent it. The row's cap is asked again of the stored row, locked in
+  the transaction (`Changes.LockInvitationWithinCap`), so a struct loaded
+  before a platform admin re-invited the address at `:admin` does not carry
+  the site admin past it. A resend makes its actor the sender
+  (`invited_by` is re-stamped): once a site admin resends a platform admin's
+  invitation, it no longer raises an existing member and the operator's
+  provider no longer admits on it. An `:admin` invitation is honored at accept time only while
   its sender is still a standing platform admin, not erased and not deleted.
   A `:viewer` or `:editor` invitation is honored whatever has happened to its
   sender since: a removed site admin's pending invitations stay (at most

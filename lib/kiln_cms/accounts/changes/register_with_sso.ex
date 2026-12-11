@@ -143,10 +143,9 @@ defmodule KilnCMS.Accounts.Changes.RegisterWithSso do
 
   # Runs after `refuse_held/2` and before the identity link and the token. The
   # gate admitted this address as unknown; the row must be the one this write
-  # inserted, which alone carries the fresh random hash `maybe_unusable_password/2`
-  # set (a matched row keeps its own: `upsert_fields` is `[:email]`). An
-  # account that appeared meanwhile is refused like an uninvited address, and a
-  # retry finds it known.
+  # inserted, which alone carries the id the create generated (a matched row
+  # keeps its own: `upsert_fields` is `[:email]`). An account that appeared
+  # meanwhile is refused like an uninvited address, and a retry finds it known.
   defp honour_invitations(changeset, user) do
     if inserted?(changeset, user) do
       write_context = Map.take(changeset.context, [Recorder.context_key(), Recorder.tenant_key()])
@@ -165,8 +164,12 @@ defmodule KilnCMS.Accounts.Changes.RegisterWithSso do
     end
   end
 
-  defp inserted?(changeset, user),
-    do: user.hashed_password == Ash.Changeset.get_attribute(changeset, :hashed_password)
+  # The primary key's default is generated before the action's hooks run, so
+  # the changeset an `after_action` sees carries it.
+  defp inserted?(changeset, user) do
+    id = Ash.Changeset.get_attribute(changeset, :id)
+    is_binary(id) and user.id == id
+  end
 
   # Every live invitation the address holds, locked, of which those a standing
   # platform admin sent (checked again under the lock) are honoured.

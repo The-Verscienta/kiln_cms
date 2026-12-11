@@ -1172,7 +1172,12 @@ refused too, so a script on B's pages cannot act on A through a visiting
 admin's session. The tier is `:editor` or `:viewer` and `role_id` is nil; for
 `resend` both the row and the values it would write are checked, so a site
 admin can neither resend an admin or custom-role invitation nor resend one up
-to either. A refusal is `Forbidden`. A site admin's `:add_or_invite`
+to either. The row is checked again as stored, locked inside the transaction
+(`Changes.LockInvitationWithinCap`), so a stale struct cannot carry a site
+admin past the cap. A refusal is `Forbidden`. A resend re-stamps
+`invited_by` with the actor: a site admin's resend of a platform admin's
+invitation makes it the site admin's, so from then on it no longer raises an
+existing member and the operator's provider no longer admits on it. A site admin's `:add_or_invite`
 (`Invitations.AddOrInvite`) never looks up an account or membership: it never
 adds or approves anyone, and answers alike whether or not the address has an
 account here. Their invitation never raises an existing member at accept: only

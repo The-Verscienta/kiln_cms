@@ -79,20 +79,23 @@ defmodule KilnCMS.Accounts.SsoInvitationTest do
     )
   end
 
-  defp register(address, extra \\ %{}) do
+  defp register(address, extra \\ %{}),
+    do: address |> register_changeset(extra) |> Ash.create()
+
+  # Built, not run: the invite-only gate decides when the changeset is built.
+  defp register_changeset(address, extra \\ %{}) do
     info =
       Map.merge(
         %{"email" => address, "email_verified" => true, "sub" => "sub-#{uniq()}"},
         extra
       )
 
-    User
-    |> Ash.Changeset.for_create(
+    Ash.Changeset.for_create(
+      User,
       :register_with_sso,
       %{user_info: info, oauth_tokens: %{"access_token" => "tok"}},
       context: %{private: %{ash_authentication?: true}}
     )
-    |> Ash.create()
   end
 
   defp invite_only! do
@@ -250,6 +253,28 @@ defmodule KilnCMS.Accounts.SsoInvitationTest do
       assert user.id == squatted.id
       refute is_nil(Accounts.get_user!(user.id, authorize?: false).confirmed_at)
       assert memberships(user) == []
+      assert still_there?(invitation)
+      assert accepted(site, platform_admin) == []
+    end
+
+    test "an account that appears after the gate admitted the address is refused, not invited",
+         %{site: site, platform_admin: platform_admin} do
+      address = email()
+      invitation = invitation!(site, address, platform_admin)
+
+      changeset = register_changeset(address)
+      assert changeset.valid?
+
+      # Created between the gate and the write: the upsert matches it, so the
+      # row the write returns is not the one it inserted.
+      appeared = user!(:viewer, %{email: address})
+
+      assert {:error, error} = Ash.create(changeset)
+
+      assert [{Ash.Error.Changes.InvalidAttribute, :email, "self-registration is disabled" <> _}] =
+               refusal(error)
+
+      assert memberships(appeared) == []
       assert still_there?(invitation)
       assert accepted(site, platform_admin) == []
     end

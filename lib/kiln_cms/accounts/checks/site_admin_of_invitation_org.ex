@@ -31,7 +31,9 @@ defmodule KilnCMS.Accounts.Checks.SiteAdminOfInvitationOrg do
       neither resend an `:admin` invitation nor resend one up to `:admin`.
       `:admin` invitations stay platform-only (a site admin cannot otherwise
       make a site admin), and custom roles are a platform admin's to read and
-      assign.
+      assign. The row here is the struct the caller passed, which may be
+      stale, so `KilnCMS.Accounts.Changes.LockInvitationWithinCap` asks the
+      same of the stored row again, locked, inside the transaction.
 
   A refusal is the policy's `Forbidden`, not a field error: the Registrations
   form offers only *Editor* and *Viewer*, so another value is a crafted
@@ -54,6 +56,10 @@ defmodule KilnCMS.Accounts.Checks.SiteAdminOfInvitationOrg do
   @doc "The actions this check can match."
   @spec actions() :: [atom()]
   def actions, do: @actions
+
+  @doc "Whether a tier and custom role are within a site admin's cap."
+  @spec below_admin?(atom() | nil, Ecto.UUID.t() | nil) :: boolean()
+  def below_admin?(role, role_id), do: allowed?(role, role_id)
 
   @impl Ash.Policy.Check
   def describe(_opts),

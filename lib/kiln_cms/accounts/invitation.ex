@@ -125,6 +125,10 @@ defmodule KilnCMS.Accounts.Invitation do
       accept [:role, :role_id]
       require_atomic? false
 
+      # First, so the cap is judged on the stored row and nothing is sent or
+      # recorded for a stale struct (`Changes.LockInvitationWithinCap`).
+      change KilnCMS.Accounts.Changes.LockInvitationWithinCap
+
       validate KilnCMS.Accounts.Validations.StandingAdminOnly
       validate KilnCMS.Accounts.Validations.RoleBelongsToOrg
 
@@ -145,6 +149,10 @@ defmodule KilnCMS.Accounts.Invitation do
     destroy :revoke do
       description "Withdraw a pending invitation; its link stops working (platform admins; site admins below admin)."
       require_atomic? false
+
+      # The row re-read and locked, the site-admin cap asked of it, and the
+      # event below records its role (`Changes.LockInvitationWithinCap`).
+      change KilnCMS.Accounts.Changes.LockInvitationWithinCap
 
       change {KilnCMS.Security.Changes.Record,
               type: :invitation_revoked,

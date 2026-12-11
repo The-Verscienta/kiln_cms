@@ -362,10 +362,18 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
         {:error, :invitation_gone}
 
       {:error, error} ->
-        Logger.warning("Site single sign-on could not provision an account: #{inspect(error)}")
+        # The error's kind only: an Ash error can carry the address.
+        Logger.warning(
+          "Site single sign-on could not provision an invited account: " <>
+            inspect(error_kind(error))
+        )
+
         {:error, :sign_in_failed}
     end
   end
+
+  defp error_kind(%{__struct__: kind}), do: kind
+  defp error_kind(other), do: other
 
   defp create_invited(org_id, email, claims, write_context) do
     with {:ok, user} <- register(email, claims, true),

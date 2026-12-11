@@ -216,6 +216,80 @@ defmodule KilnCMS.Accounts.SiteAdminInvitationTest do
     end
   end
 
+  describe "resend and revoke: the cap is judged on the stored row, not the struct passed" do
+    # The Registrations page holds the rows it read at mount. A platform admin
+    # re-inviting the address at admin resends the same row, so the struct the
+    # site admin clicks on still says editor.
+    setup ctx do
+      stale = seed_invitation(ctx.site, %{invited_by_id: user(:admin).id})
+      %{stale: stale}
+    end
+
+    test "a row raised to admin behind the struct is neither resent nor revoked", ctx do
+      Ash.Seed.update!(ctx.stale, %{role: :admin})
+      assert_refused_on_stale_struct(ctx)
+      assert reread(ctx.stale).role == :admin
+    end
+
+    test "a row given a custom role behind the struct is neither resent nor revoked", ctx do
+      Ash.Seed.update!(ctx.stale, %{role_id: custom_role(ctx.site).id})
+      assert_refused_on_stale_struct(ctx)
+      refute is_nil(reread(ctx.stale).role_id)
+    end
+
+    test "a row still below admin is resent and revoked from the struct", ctx do
+      opts = [actor: ctx.admin, tenant: ctx.site]
+
+      assert {:ok, resent} = Accounts.resend_invitation(ctx.stale, %{}, opts)
+      assert resent.role == :editor
+      assert :ok = Accounts.revoke_invitation(ctx.stale, opts)
+    end
+
+    @tag :console_host_declared
+    test "a platform admin may, and the events record the stored row's role", ctx do
+      platform_admin = user(:admin)
+      Ash.Seed.update!(ctx.stale, %{role: :admin})
+      opts = [actor: platform_admin, tenant: ctx.site]
+
+      assert {:ok, resent} = Accounts.resend_invitation(ctx.stale, %{}, opts)
+      assert resent.role == :admin
+      assert :ok = Accounts.revoke_invitation(ctx.stale, opts)
+
+      events =
+        KilnCMS.Security.list_events!(
+          actor: platform_admin,
+          tenant: ctx.site.id,
+          page: [limit: 50]
+        )
+        |> then(fn
+          %{results: results} -> results
+          list -> list
+        end)
+
+      assert [%{metadata: %{"role" => "admin", "resent" => true}}] =
+               Enum.filter(events, &(&1.type == :member_invited))
+
+      assert [%{metadata: %{"role" => "admin"}}] =
+               Enum.filter(events, &(&1.type == :invitation_revoked))
+    end
+  end
+
+  defp assert_refused_on_stale_struct(ctx) do
+    opts = [actor: ctx.admin, tenant: ctx.site]
+
+    for attrs <- [%{}, %{role: :viewer}] do
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Accounts.resend_invitation(ctx.stale, attrs, opts)
+    end
+
+    assert {:error, %Ash.Error.Forbidden{}} = Accounts.revoke_invitation(ctx.stale, opts)
+
+    fresh = reread(ctx.stale)
+    assert fresh.token_hash == ctx.stale.token_hash
+    assert fresh.invited_by_id == ctx.stale.invited_by_id
+    assert fresh.sent_count == ctx.stale.sent_count
+  end
+
   describe "the check's cap on a resend, on its own" do
     # `RoleBelongsToOrg` refuses a site admin's new `role_id` before the
     # policies run, so the check's own branch for it is pinned here directly,
