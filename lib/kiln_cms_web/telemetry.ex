@@ -290,6 +290,22 @@ defmodule KilnCMSWeb.Telemetry do
             "connect) and reason " <>
             "(expired / malformed / invalid). No token, user or address is a tag."
       ),
+      # Account-recovery requests dropped because their task supervisor was
+      # full (#2511). Each was already answered with the usual sentence (or a
+      # headless 202), so a drop is invisible to the requester; this is the
+      # only place it shows. Neither event carries an address.
+      counter("kiln_cms.accounts.sign_in_unlock_shed.count",
+        description:
+          "Sign-in unlock requests dropped because KilnCMS.Accounts.SignInUnlock." <>
+            "TaskSupervisor was full or restarting (#2250, #2511). No address is a tag."
+      ),
+      counter("kiln_cms.accounts.recovery_request_shed.count",
+        tags: [:kind],
+        description:
+          "Headless password-reset and magic-link requests (POST /api/auth/recovery) " <>
+            "dropped because KilnCMS.Accounts.RecoveryRequest.TaskSupervisor was full " <>
+            "or restarting (#2511), by kind (password_reset / magic_link). No address is a tag."
+      ),
       counter("kiln_cms.admin_allowlist.refused.count",
         tags: [:surface, :reason],
         description:

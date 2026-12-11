@@ -58,6 +58,8 @@ defmodule KilnCMSWeb.AccountsLive do
 
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.AccountRemoval
+  alias KilnCMS.Accounts.AccountThrottle
+  alias KilnCMS.Accounts.AdminSignInUnlock
   alias KilnCMS.Accounts.RestoreHold
   alias KilnCMS.Accounts.RoleGrant
   alias KilnCMS.Accounts.SessionEviction
@@ -84,15 +86,17 @@ defmodule KilnCMSWeb.AccountsLive do
   # name — so these get one early no-op clause instead of dereferencing `nil`.
   @account_events ~w(save_access save_audiences grant_role revoke_grant send_password_reset
                      sign_out_everywhere confirm_removal cancel_removal remove_account
-                     approve_restore_hold)
+                     approve_restore_hold lift_sign_in_pause)
 
   # The writes refused while the console shares an origin (ADR 0093,
   # `ConsoleOriginComponents.gate_events/2`). `revoke_grant` is not one: ending a
   # grant only takes power away (`KilnCMS.Accounts.ConsoleOrigin.power_reducing/0`).
   # `approve_restore_hold` lets an account back in, so it is one of them.
+  # `lift_sign_in_pause` gives the account its sign-in attempts back, so it is
+  # one too (#2511).
   @origin_gated_events ~w(save_access save_audiences grant_role send_password_reset
                           sign_out_everywhere confirm_removal remove_account
-                          approve_restore_hold)
+                          approve_restore_hold lift_sign_in_pause)
 
   @impl true
   def mount(_params, _session, socket) do
@@ -347,6 +351,34 @@ defmodule KilnCMSWeb.AccountsLive do
     end
   end
 
+  # The emailed unlock link's remedy, from the console (#2511): clears the
+  # account's sign-in counter, and records it in this site's security log. The
+  # action re-checks everything (standing platform admin, a live member of this
+  # site); the button only explains in advance what it would refuse.
+  def handle_event("lift_sign_in_pause", _params, socket) do
+    %{actor: actor, account: account} = socket.assigns
+
+    case Accounts.lift_user_sign_in_pause(account.id,
+           actor: actor,
+           context: socket.assigns.security_context
+         ) do
+      {:ok, :lifted} ->
+        {:noreply, reload_account(socket, gettext("Sign-in pause lifted."))}
+
+      {:ok, :not_paused} ->
+        {:noreply,
+         reload_account(
+           socket,
+           gettext(
+             "This account's sign-in wasn't paused. Its sign-in attempts were reset anyway."
+           )
+         )}
+
+      {:error, error} ->
+        {:noreply, put_flash(socket, :error, ash_error_message(error))}
+    end
+  end
+
   # Revoking the stored tokens ends every browser session on the account's next
   # request; the eviction drops the sockets that are connected right now. Both,
   # because either alone leaves the account signed in somewhere — see the
@@ -524,6 +556,15 @@ defmodule KilnCMSWeb.AccountsLive do
     |> assign(
       :stored_audiences,
       SiteAudiences.stored(user, memberships, socket.assigns.current_org.id)
+    )
+    # Shown to a platform admin only (#2511): the pause stays undisclosed to
+    # everyone else (ADR 0023).
+    |> assign(:sign_in_paused?, AccountThrottle.sign_in_paused?(to_string(user.email)))
+    # A temporary admin's lift is refused by the action (#2511); say so first.
+    |> assign(:standing_admin?, Map.get(actor, :role) == :admin)
+    |> assign(
+      :can_lift_pause_here?,
+      AdminSignInUnlock.liftable_here?(user, socket.assigns.current_org.id)
     )
     |> assign(:passkey_count, length(Accounts.list_passkeys!(user.id, actor: actor)))
     |> assign(:api_key_count, length(Accounts.list_api_keys!(user.id, actor: actor)))
@@ -859,6 +900,7 @@ defmodule KilnCMSWeb.AccountsLive do
           id="account-status"
           totp?={KilnCMS.Accounts.totp_enabled?(@account)}
           you?={own_account?(assigns)}
+          paused?={@sign_in_paused?}
           explain
         />
         <p :if={own_account?(assigns)} class="mt-1 text-sm text-base-content/70">
@@ -1205,6 +1247,8 @@ defmodule KilnCMSWeb.AccountsLive do
   attr :totp?, :boolean, default: false
   attr :you?, :boolean, default: false
   attr :explain, :boolean, default: false
+  # Only the detail page reads the throttle (#2511); the register does not.
+  attr :paused?, :boolean, default: false
 
   # The account's status, kept apart from its role: none of it changes what the
   # role allows. "Email not confirmed" in particular is not a sign-in block —
@@ -1216,12 +1260,16 @@ defmodule KilnCMSWeb.AccountsLive do
 
     ~H"""
     <div
-      :if={is_nil(@user.confirmed_at) or not is_nil(@user.anonymized_at) or @totp? or @you? or @held?}
+      :if={
+        is_nil(@user.confirmed_at) or not is_nil(@user.anonymized_at) or @totp? or @you? or @held? or
+          @paused?
+      }
       id={@id}
       class="space-y-0.5"
     >
       <p class="flex flex-wrap items-center gap-1" aria-label={gettext("Account status")}>
         <.badge :if={@held?} variant="warning">{gettext("Held after restore")}</.badge>
+        <.badge :if={@paused?} variant="warning">{gettext("Sign-in paused")}</.badge>
         <.badge :if={is_nil(@user.confirmed_at)} variant="outline">
           {gettext("Email not confirmed")}
         </.badge>
@@ -1256,6 +1304,22 @@ defmodule KilnCMSWeb.AccountsLive do
         </button>
         <button
           type="button"
+          id="lift-sign-in-pause"
+          phx-click="lift_sign_in_pause"
+          data-confirm={
+            gettext(
+              "Lift the sign-in pause on %{email}? Anyone who knows the password can then try it again right away.",
+              email: @account.email
+            )
+          }
+          disabled={not @can_lift_pause_here? or not @standing_admin? or @origin_refusal != nil}
+          aria-describedby="lift-sign-in-pause-hint"
+          class="btn btn-sm btn-default disabled:opacity-40"
+        >
+          {gettext("Lift sign-in pause")}
+        </button>
+        <button
+          type="button"
           phx-click="sign_out_everywhere"
           data-confirm={gettext("Sign this account out of every browser and session?")}
           disabled={@origin_refusal != nil}
@@ -1273,6 +1337,26 @@ defmodule KilnCMSWeb.AccountsLive do
           {gettext("Delete account…")}
         </button>
       </div>
+      <p id="lift-sign-in-pause-hint" class="text-xs text-base-content/70">
+        <%= cond do %>
+          <% @account.anonymized_at -> %>
+            {gettext("This account has been erased, so it has no sign-in pause to lift.")}
+          <% not @standing_admin? -> %>
+            {gettext("Only a standing platform admin can lift a sign-in pause.")}
+          <% not @can_lift_pause_here? -> %>
+            {gettext(
+              "This account isn't a member of this site. Lift its sign-in pause from the console of a site it belongs to, where it is recorded in that site's security log."
+            )}
+          <% @sign_in_paused? -> %>
+            {gettext(
+              "Sign-in is paused after too many attempts. Lifting it does what the emailed unlock link does: it resets the attempts and nothing else, and is recorded in this site's security log."
+            )}
+          <% true -> %>
+            {gettext(
+              "Sign-in isn't paused. It pauses for a while after too many attempts; the owner can lift it with an emailed link from the sign-in page, or you can lift it here."
+            )}
+        <% end %>
+      </p>
       <p id="sign-out-everywhere-hint" class="text-xs text-base-content/70">
         {gettext(
           "“Sign out everywhere” also closes the collaborative-editing rooms this account has open on any device."

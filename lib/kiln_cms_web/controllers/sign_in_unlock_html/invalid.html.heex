@@ -8,6 +8,13 @@
         "This link has already been used or is no longer valid. If you still can't sign in, request a new one."
       )}
     </p>
+    <%!-- A link opened on another site's address is refused without being
+          spent (#2511), so the email's own link still works. --%>
+    <p id="sign-in-unlock-wrong-site-hint" class="auth-muted mb-6 text-sm">
+      {gettext(
+        "If you opened the link on a different site's address, open it again from the email."
+      )}
+    </p>
 
     <a href={~p"/sign-in/unlock"} class="btn btn-primary btn-block">
       {gettext("Request a new link")}

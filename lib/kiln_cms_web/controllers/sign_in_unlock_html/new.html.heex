@@ -39,7 +39,13 @@
         </button>
       </.form>
 
-      <p class="auth-muted mt-6 text-sm">
+      <%!-- The link is bound to the site it was asked on (#2511): asked
+            elsewhere, it opens nowhere useful. --%>
+      <p id="sign-in-unlock-site-hint" class="auth-muted mt-6 text-sm">
+        {gettext("Ask on the site you sign in to; the link only works there.")}
+      </p>
+
+      <p class="auth-muted mt-2 text-sm">
         {gettext("Waiting also works: the pause lifts on its own after a few minutes.")}
       </p>
     </div>

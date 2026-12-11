@@ -863,6 +863,7 @@ by name; see [The system actor](#the-system-actor).
 | `change_password` | ✅ | ✅ (own) | ❌ | ❌ |
 | `manage_access`, `grant_temporary_role`, `send_password_reset` | ✅ | ❌ | ❌ | ❌ |
 | `approve_restore_hold` | ✅ standing admin only; refuses an erased account | ❌ | ❌ | ❌ |
+| `lift_sign_in_pause` | ✅ standing admin only; refuses an erased account and one that is not a member of the site in the action context | ❌ | ❌ | ❌ |
 | `restore_held_accounts` (read) | ✅ (admin bypass only) | ❌ | ❌ | ❌ |
 | `anonymize` | ✅ | ❌ | ❌ | ❌ (⚙️ system actor, `:registrations`, guarded) |
 | `expire_role_grant` | ✅ | ❌ | ❌ | ❌ (⚙️ AshOban sweep) |
@@ -879,6 +880,15 @@ loads fail too, because `:get_by_subject` filters held accounts out.
 `ConsoleOrigin.power_reducing/0`, and it is refused while the console shares
 an origin. `:restore_held_accounts` is `forbid_if always()` for everyone, so
 only the admin bypass admits it, the same as `:legacy_audience_accounts`.
+
+`:lift_sign_in_pause` (#2511) is in the same `PlatformAdmin` policy. It is a
+generic action, which has no validation hook, so its run
+(`KilnCMS.Accounts.AdminSignInUnlock`) refuses a temporary admin itself, with
+the same reason: it takes the per-account bound on password guessing off an
+account. It also refuses an erased account and an account that is not a
+member of the site in the action context, so its `sign_in_pause_lifted`
+event lands in the log of a site the account belongs to. Like
+`:approve_restore_hold`, it is refused while the console shares an origin.
 
 "admin" throughout this section is `KilnCMS.Accounts.Checks.PlatformAdmin`: the
 **effective** platform role, which counts a temporary admin grant only until it
@@ -911,7 +921,7 @@ everyone, admins included:
 | `:sync_billing_audiences` | Entitlements are recomputed by `KilnCMS.Billing.Entitlements` alone; the change module refuses an actor-carrying call, so no authorized path grants an audience by hand |
 | `:register_with_invitation`, `:accept_invitation_with_password` | Accepting a site invitation (#2135): the first creates a confirmed account, the second sets a new password over an unconfirmed one, revokes its tokens, and forgets every other credential it held (#2453): its two-step verification and recovery codes, passkeys, identity-provider links, push devices and API keys, as the account-takeover system actor. The emailed token is the credential, so only `KilnCMSWeb.InviteLive` calls them (`authorize?: false`), and `Changes.AcceptInvitation` refuses any actor-carrying call, since the admin bypass would pass `forbid_if always()`. Neither checks `:registration_enabled`: an invite-only site is where invitations are how accounts arrive |
 | `:take_over_by_magic_link` | A magic-link sign-in to an unconfirmed account (#2594): confirms it, replaces its password with a random one, clears its display name, revokes every token but the link, and forgets every other credential it held, as an invitation's takeover does. Only `Preparations.ClaimUnconfirmedAccount` on `:sign_in_with_magic_link` calls it (`authorize?: false`), and `Changes.ClaimUnconfirmedAccount` refuses any actor-carrying call, since the admin bypass would pass `forbid_if always()` |
-| `:request_sign_in_unlock`, `:redeem_sign_in_unlock` | The emailed link that lifts a sign-in pause (#2250): the first mails a link to a paused account, if there is one, and the second clears the account's sign-in counter. An anonymous request and the emailed token are the only ways in, so only `KilnCMSWeb.SignInUnlockController` calls them (`authorize?: false`, the request host's site in `context:`), and `SignInUnlockAction` refuses any actor-carrying call, since the admin bypass would pass `forbid_if always()`. No signed-in person, an operator included, can mint or spend a link. See [Lift a sign-in pause by email](account-administration.md#lift-a-sign-in-pause-by-email) |
+| `:request_sign_in_unlock`, `:redeem_sign_in_unlock` | The emailed link that lifts a sign-in pause (#2250): the first mails a link to a paused account, if there is one, and the second clears the account's sign-in counter. An anonymous request and the emailed token are the only ways in, so only `KilnCMSWeb.SignInUnlockController` calls them, and `KilnCMS.Accounts.RecoveryRequest` (`POST /api/auth/recovery`, #2511) calls the request (`authorize?: false`, the request host's site in `context:`), and `SignInUnlockAction` refuses any actor-carrying call, since the admin bypass would pass `forbid_if always()`. No signed-in person, an operator included, can mint or spend a link. See [Lift a sign-in pause by email](account-administration.md#lift-a-sign-in-pause-by-email) |
 
 `NotLastAdmin` sits on `:manage_access` and `:anonymize` as a **validation**, not
 a policy: admins bypass `User`'s policies wholesale, so a `forbid_if` would never

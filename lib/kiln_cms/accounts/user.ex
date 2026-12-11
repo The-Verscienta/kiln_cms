@@ -500,6 +500,17 @@ defmodule KilnCMS.Accounts.User do
       run KilnCMS.Accounts.AdminPasswordReset
     end
 
+    # Lift a named account's sign-in pause on an operator's behalf (#2511): what
+    # the emailed unlock link does, from `/editor/accounts`. A standing platform
+    # admin's, for a member of the console's site; recorded in that site's
+    # security log. See KilnCMS.Accounts.AdminSignInUnlock.
+    action :lift_sign_in_pause, :atom do
+      description "Lift a named account's sign-in pause (standing platform admin only)."
+      constraints one_of: [:lifted, :not_paused]
+      argument :user_id, :uuid, allow_nil?: false
+      run KilnCMS.Accounts.AdminSignInUnlock
+    end
+
     # Billing-derived read entitlements (#337 Phase 2). Written only by
     # `KilnCMS.Billing.Entitlements` — the declarative recompute — as a system
     # call. NOT a general audience editor: `:manage_access` above remains the
@@ -1779,12 +1790,17 @@ defmodule KilnCMS.Accounts.User do
     #
     # `:approve_restore_hold` lets an account held after a restore back in, so it
     # is the same lever again, and carries `StandingAdminOnly` too.
+    #
+    # `:lift_sign_in_pause` (#2511) takes the per-account bound on password
+    # guessing off an account, so its run (`AdminSignInUnlock`) refuses a
+    # temporary admin the same way; a generic action has no validation hook.
     policy action([
              :manage_access,
              :grant_temporary_role,
              :revoke_temporary_role,
              :send_password_reset,
-             :approve_restore_hold
+             :approve_restore_hold,
+             :lift_sign_in_pause
            ]) do
       authorize_if KilnCMS.Accounts.Checks.PlatformAdmin
     end

@@ -241,6 +241,12 @@ defmodule KilnCMS.Application do
       # challenge gate or analytics, and they cannot crowd it out. A full
       # supervisor drops the request (`KilnCMS.Accounts.SignInUnlock`).
       {Task.Supervisor, name: KilnCMS.Accounts.SignInUnlock.TaskSupervisor, max_children: 20},
+      # The headless password-reset and magic-link requests' hand-off (#2511,
+      # `KilnCMS.Accounts.RecoveryRequest`), apart for the same reason. The two
+      # kinds share it; a headless unlock request uses the unlock supervisor
+      # above, as the browser form does. So a reset or magic-link flood cannot
+      # shed unlock requests, but can shed each other.
+      {Task.Supervisor, name: KilnCMS.Accounts.RecoveryRequest.TaskSupervisor, max_children: 20},
       # Media downloads bounded by `Ingest.store_url/2`'s `:fetch_timeout`
       # (#3327): API imports and the importers' sideloads, each up to a minute.
       # Apart from the shared supervisor so slow downloads cannot crowd out S3

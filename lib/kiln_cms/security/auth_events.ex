@@ -272,6 +272,9 @@ defmodule KilnCMS.Security.AuthEvents do
   An unlock link was mailed (#2250). Only ever called once the mail is queued,
   off the request path, so the log names no address that was not mailed. The
   account is labelled only when it belongs to the request's site.
+
+  `surface` is `"api"` for a request through `POST /api/auth/recovery` (#2511,
+  which puts `recovery_surface` in the context), otherwise `"browser"`.
   """
   @spec sign_in_unlock_requested(map(), Accounts.User.t()) :: :ok
   def sign_in_unlock_requested(context, user) do
@@ -281,8 +284,10 @@ defmodule KilnCMS.Security.AuthEvents do
       if is_binary(tenant) do
         Recorder.record_after_commit(
           :sign_in_unlock_requested,
-          [user: fn -> member_of(user, tenant) end, metadata: %{"surface" => "browser"}] ++
-            opts(context)
+          [
+            user: fn -> member_of(user, tenant) end,
+            metadata: %{"surface" => request_surface(context)}
+          ] ++ opts(context)
         )
       end
     end)
@@ -307,6 +312,26 @@ defmodule KilnCMS.Security.AuthEvents do
   end
 
   @doc """
+  A platform admin lifted `user`'s sign-in pause from the console (#2511), on
+  the site `org_id` the account belongs to. `admin` is the actor; the account
+  is the target. `was_locked` is whether a pause was on.
+  """
+  @spec sign_in_pause_lifted(map(), String.t(), Accounts.User.t(), Accounts.User.t(), boolean()) ::
+          :ok
+  def sign_in_pause_lifted(context, org_id, admin, user, was_locked) do
+    safe(:sign_in_pause_lifted, fn ->
+      Recorder.record_after_commit(:sign_in_pause_lifted,
+        tenant: org_id,
+        user: admin,
+        target_type: "user",
+        target_id: user.id,
+        metadata: %{"was_locked" => to_string(was_locked)},
+        request: context[Recorder.context_key()]
+      )
+    end)
+  end
+
+  @doc """
   An unlock link was refused (#2250), sampled per IP like a failed sign-in.
   `user` is the account a *verified* link names, or nil; it is labelled only
   when it belongs to the request's site.
@@ -325,6 +350,9 @@ defmodule KilnCMS.Security.AuthEvents do
       end
     end)
   end
+
+  defp request_surface(%{recovery_surface: "api"}), do: "api"
+  defp request_surface(_context), do: "browser"
 
   defp opts(context) do
     [tenant: context[Recorder.tenant_key()], request: context[Recorder.context_key()]]

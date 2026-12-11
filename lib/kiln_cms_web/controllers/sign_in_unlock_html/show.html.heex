@@ -9,6 +9,10 @@
       )}
     </p>
 
+    <p :if={@error} id="sign-in-unlock-retry" role="alert" class="mb-4 text-sm text-error">
+      {@error}
+    </p>
+
     <.form for={%{}} id="sign-in-unlock-confirm-form" action={@action} method="post">
       <button type="submit" class="btn btn-primary btn-block">
         {gettext("Lift the pause")}

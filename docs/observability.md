@@ -153,22 +153,38 @@ can be an admin whose address changed, or a proxy that stopped being trusted.
 A request for a [sign-in unlock link](account-administration.md#lift-a-sign-in-pause-by-email)
 (#2250) is answered at once and handed to a task under its own supervisor,
 `KilnCMS.Accounts.SignInUnlock.TaskSupervisor`, which runs at most 20 at a
-time. When it is full, or restarting, the request is dropped: the person was
-already shown the usual answer and can ask again. Each drop emits
-`[:kiln_cms, :accounts, :sign_in_unlock_shed]` (measurement `count`, always
-`1`; no metadata, so no address) and, at most once a minute, logs a warning:
+time. A headless password-reset or magic-link request
+(`POST /api/auth/recovery`, #2511) is handed off the same way, to
+`KilnCMS.Accounts.RecoveryRequest.TaskSupervisor` (also 20, shared by those
+two kinds), so they cannot crowd out unlock requests; a headless unlock request
+goes through the unlock supervisor like the browser form. When a supervisor is full, or
+restarting, the request is dropped: the person was already shown the usual
+answer (or the API's `202`) and can ask again. Each drop emits a telemetry
+event, and each supervisor logs a warning at most once a minute:
+
+| Event | Prometheus counter | Metadata |
+|-------|--------------------|----------|
+| `[:kiln_cms, :accounts, :sign_in_unlock_shed]` | `kiln_cms_accounts_sign_in_unlock_shed_count` | none |
+| `[:kiln_cms, :accounts, :recovery_request_shed]` | `kiln_cms_accounts_recovery_request_shed_count` | `kind`: `password_reset` or `magic_link` |
+
+The measurement is `count`, always `1`. Neither carries an address. The log
+lines are:
 
 ```text
 Dropped a sign-in unlock request: the unlock task supervisor is full. Further drops are not logged for a minute.
+Dropped a headless recovery request: the recovery task supervisor is full. Further drops are not logged for a minute.
 ```
 
-The event is not in `KilnCMSWeb.Telemetry.metrics/0`, so it is not exported
-to Prometheus; attach a `:telemetry` handler to count it. Each task looks up
-one account and sends at most one mail, so the supervisor fills only under a
-flood of requests to `/sign-in/unlock`, which the per-IP `:auth` limit (40 a
-minute) already slows. Sustained drops mean a flood from many addresses, or
-tasks running slowly because the database is; check both before anything
-else.
+Useful Grafana panel:
+`sum(rate(kiln_cms_accounts_sign_in_unlock_shed_count[5m]))` beside
+`sum(rate(kiln_cms_accounts_recovery_request_shed_count[5m])) by (kind)`.
+
+Each task looks up one account and sends at most one mail, so a supervisor
+fills only under a flood of requests to `/sign-in/unlock` or
+`/api/auth/recovery`, which the per-IP `:auth` limit (40 a minute) already
+slows. Any sustained non-zero rate is worth an alert: it means a flood from
+many addresses, or tasks running slowly because the database is; check both
+before anything else.
 
 ## Sessions refused for held accounts
 

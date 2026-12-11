@@ -61,6 +61,9 @@ defmodule KilnCMS.Security.Event do
     :sign_in_unlock_requested,
     :sign_in_unlocked,
     :sign_in_unlock_refused,
+    # A platform admin lifted a member's sign-in pause from the console
+    # (#2511). The actor is the admin, the target the account.
+    :sign_in_pause_lifted,
     :registration_queued,
     :registration_approved,
     :registration_rejected,
@@ -138,7 +141,10 @@ defmodule KilnCMS.Security.Event do
     admin_allowlist_overridden: ~w(change count),
     sign_in_unlock_requested: ~w(surface),
     sign_in_unlocked: ~w(was_locked),
+    # `reason`: "invalid", "expired", "used", "wrong_site", "account_changed"
+    # or "unavailable" (#2511: the counters could not be cleared; not spent).
     sign_in_unlock_refused: ~w(reason),
+    sign_in_pause_lifted: ~w(was_locked),
     registration_queued: ~w(method),
     registration_approved: ~w(role via),
     registration_rejected: ~w(outcome),

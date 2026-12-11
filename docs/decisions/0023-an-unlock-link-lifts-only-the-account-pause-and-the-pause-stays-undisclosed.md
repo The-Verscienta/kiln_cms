@@ -1,6 +1,9 @@
 # 0023. An unlock link lifts only the account pause, and the pause stays undisclosed
 
-- **Status** — accepted (2026-11-09).
+- **Status** — accepted (2026-11-09); amended 2026-12-11 by
+  [#2511](https://github.com/The-Verscienta/kiln_cms/issues/2511) (a headless
+  request, a console lift shown only to platform admins, and lift before
+  revoke; see "Amendment (2026-12-11, #2511)").
 - **References** — [#2250](https://github.com/The-Verscienta/kiln_cms/issues/2250),
   following #478 (`KilnCMS.Accounts.AccountThrottle`) and
   [ADR 0020](0020-human-verification-is-deployment-wide-and-fails-open-only-within-the-sign-in-budget.md)
@@ -95,3 +98,44 @@ the same mailbox can already ask for.
   use, and the mail budget bounds how many exist.
 - A link revoked by a password change is recorded as `used` in the security
   log, not as revoked.
+
+## Amendment (2026-12-11, #2511): a headless request, a console lift, and lift before revoke
+
+Three parts of the decision above changed. The text above is left as it was
+decided; where it disagrees with this section, this section holds.
+
+- **There is now a JSON request endpoint.** The rejection of "A JSON request
+  endpoint" was about a one-off route while reset and magic-link had no
+  headless request either. #2511 adds one surface for all three:
+  `POST /api/auth/recovery` with `kind` `password_reset`, `magic_link` or
+  `sign_in_unlock` (`KilnCMS.Accounts.RecoveryRequest`). It keeps every
+  property the browser request has: `202` with the same body for every
+  address, handed off before any lookup, charged once to the per-IP `:auth`
+  limit, behind the admin allowlist's sign-in setting, and the unlock link it
+  mails is bound to the site the request was made on. Redeeming is still
+  browser-only; there is no JSON redeem endpoint. The security event's
+  `surface` says `api`.
+- **The pause is disclosed to platform admins.** An account's page in
+  `/editor/accounts` shows a **Sign-in paused** badge, and a standing platform
+  admin can lift the pause there (`User.:lift_sign_in_pause`,
+  `KilnCMS.Accounts.AdminSignInUnlock`). Every public surface still answers
+  the same for a paused account, so the pause is still no oracle for anyone
+  who can't already read every account on the instance. The lift is
+  restricted the way the link is: it clears what `AccountThrottle.unlock/1`
+  clears and nothing else; it refuses a temporary admin, an erased account
+  and an account that is not a member of the console's site; and it is
+  recorded as `sign_in_pause_lifted` in that site's log, with the admin as
+  actor. "No signed-in person can mint or spend a link" still holds: the
+  console lift uses no link.
+- **Single use no longer comes from revoking first.** A redeem now lifts the
+  pause and then revokes the token. Revoking first, then lifting and ignoring
+  the result, meant a counter store fault spent the link, left the account
+  paused, and still showed the success page. Lifting only deletes counter
+  rows, so lifting twice is harmless: two concurrent redeems both lift and
+  exactly one wins the atomic revoke, which keeps the link single use. A lift
+  the store could not take is refused as `unavailable` and leaves the link
+  unspent, and the page asks the person to try again (a `503`, the one
+  refusal with a page of its own; only a link that passed every other check
+  reaches it). A revoke that fails for a reason other than a concurrent
+  redeem, after the lift succeeded, is logged and treated as a success, since
+  the pause is gone; that link then stays usable until it expires.

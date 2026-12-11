@@ -195,6 +195,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def type_label(:sign_in_unlock_requested), do: gettext("Sign-in unlock link sent")
   def type_label(:sign_in_unlocked), do: gettext("Sign-in pause lifted by email")
   def type_label(:sign_in_unlock_refused), do: gettext("Sign-in unlock link refused")
+  def type_label(:sign_in_pause_lifted), do: gettext("Sign-in pause lifted by an admin")
   def type_label(:registration_queued), do: gettext("Registration awaiting approval")
   def type_label(:registration_approved), do: gettext("Registration approved")
   def type_label(:registration_rejected), do: gettext("Registration rejected")
@@ -255,4 +256,53 @@ defmodule KilnCMSWeb.SecurityLog do
   def second_factor_label("passkey"), do: gettext("Passkey")
   def second_factor_label("recovery"), do: gettext("Recovery code")
   def second_factor_label(_other), do: nil
+
+  @doc """
+  The `{label, explanation}` a refused sign-in unlock link's `reason` metadata
+  reads as in the log (#2511), or nil for a reason this release does not know.
+  The explanation is the row's tooltip: what the refusal means, and whether the
+  person can still use the link.
+  """
+  @spec unlock_refusal_reason(String.t() | nil) :: {String.t(), String.t()} | nil
+  def unlock_refusal_reason("invalid"),
+    do:
+      {gettext("Not a valid link"),
+       gettext(
+         "The link was made up, damaged in transit, or is not an unlock link. Nothing was lifted."
+       )}
+
+  def unlock_refusal_reason("expired"),
+    do:
+      {gettext("Link expired"),
+       gettext("The link was opened after it expired. The person can ask for a new one.")}
+
+  def unlock_refusal_reason("used"),
+    do:
+      {gettext("Link already used"),
+       gettext(
+         "The link was redeemed before, or a password change or reset cancelled it. A mail scanner clicking through can look like this too."
+       )}
+
+  def unlock_refusal_reason("wrong_site"),
+    do:
+      {gettext("Opened on another site"),
+       gettext(
+         "The link was asked for on a different site and opened here. It is not used up, and still works on its own site."
+       )}
+
+  def unlock_refusal_reason("account_changed"),
+    do:
+      {gettext("Account changed"),
+       gettext(
+         "The account's email address changed, or the account was erased, after the link was sent."
+       )}
+
+  def unlock_refusal_reason("unavailable"),
+    do:
+      {gettext("Couldn't lift the pause"),
+       gettext(
+         "The link was valid, but the sign-in counters could not be reached. The link is not used up; the person can try it again."
+       )}
+
+  def unlock_refusal_reason(_other), do: nil
 end

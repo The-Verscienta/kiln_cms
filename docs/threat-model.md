@@ -63,6 +63,7 @@ the router so preflights are answered before route matching).
 | GraphQL SDL | `GET /api/graphql/schema.graphql` | none where introspection is on; **API key required** in prod unless `GRAPHQL_INTROSPECTION_ENABLED` | `:docs` |
 | Headless sign-in | `POST /api/auth/sign_in` | credentials → JWT, or a pending token for a 2FA account | `:auth` + per-account (#478) |
 | Headless second factor | `POST /api/auth/sign_in/verify` | encrypted pending token + TOTP or recovery code | `:auth`; the same per-account second-factor budget as the browser prompt (#714, #726) |
+| Headless recovery request (#2511) | `POST /api/auth/recovery` (`kind`: `password_reset`, `magic_link` or `sign_in_unlock`) | none; answers `202` for every well-formed request, before any lookup, and redeems nothing (the mailed links are the browser ones) | `:auth`, once (the reset and magic-link actions' own `ClientIpBudget` charge needs a client address in the context, which this path does not set); then each kind's per-address mail budget, applied silently; behind the admin allowlist's sign-in setting |
 | Content unlock | `POST /api/content/:type/:slug/unlock`, `POST /_unlock` (CSRF) | passphrase | `:unlock` (`POST /_unlock` also `:delivery`) |
 | Media upload | `POST /api/media`, `/api/media/import-url`, `/api/media/uploads[/complete]` | JWT / API key; `:read_write` + editor, checked **before** `POST /api/media`'s body is parsed (the endpoint leaves it unread) | `:api` + `:media_upload` |
 | MCP (LLM authoring) | `/mcp` | **API key required** | `:api` |
@@ -80,9 +81,9 @@ the router so preflights are answered before route matching).
 | Membership (paid audiences) | `/membership` | optional session | `:delivery` |
 | Auth flows | `/sign-in`, `/register`, `/reset`, `/auth/**`, `/auth/passkey/*`, `/auth/site-sso[/callback]` | varies | `:auth`, except `POST /auth/*/password/register`, which takes `:register` **instead** so the two registration doors agree (#724) |
 | Second factor | `GET`/`POST /sign-in/verify`; `POST /sign-in/verify/passkey/options` and `/sign-in/verify/passkey` (#2247) | signed `:pending_2fa` token + TOTP or recovery code, or an assertion from one of that account's own passkeys | `:auth`; a submitted code or passkey assertion also per-account, tighter than sign-in (#714), one bucket for both |
-| Sign-in unlock (#2250) | `GET`/`POST /sign-in/unlock` (ask for a link), `GET`/`POST /auth/unlock/:unlock_token` (the emailed link) | none to ask; the signed, stored `sign_in_unlock` token is the credential, and only the `POST` spends it | `:auth`; the mail also `mail:sign_in_unlock` per address (3/h), charged only for a paused member of the site |
+| Sign-in unlock (#2250) | `GET`/`POST /sign-in/unlock` (ask for a link), `POST /api/auth/recovery` with `kind: "sign_in_unlock"` (ask headlessly, #2511), `GET`/`POST /auth/unlock/:unlock_token` (the emailed link) | none to ask; the signed, stored `sign_in_unlock` token is the credential, and only the `POST` spends it | `:auth`; the mail also `mail:sign_in_unlock` per address (3/h), charged only for a paused member of the site |
 | Credential submits over `/live` | LiveView `"submit"` on the sign-in, register, reset-request and magic-link forms — **all four render on all three auth pages** | credentials → session / account / mail | charged on the *action*, since no plug can reach them: sign-in `:auth` (#715) + per-account (#478); registration `:register` (#724); reset and magic-link `:auth` (#724) + the per-address mail budget |
-| Editor / admin LiveViews | `/editor/**`, `/media` | session cookie + role | none, except the three TOTP actions on `/editor/settings`: per-account, the second factor's own bucket (#727) |
+| Editor / admin LiveViews | `/editor/**`, `/media` | session cookie + role; **Lift sign-in pause** on `/editor/accounts/:id` (#2511) is a standing platform admin's, for a member of the console's site | none, except the three TOTP actions on `/editor/settings`: per-account, the second factor's own bucket (#727) |
 | Media bytes | `/media/:id/download`, `/media/:id/stream` | session (a gated item needs its audience) | `:delivery` |
 | Image transforms | `/media/:id/t/:ops` | session (same read as the download); unsigned URLs allowlisted, signed ones HMAC-checked | `:media_transform` per request + `:media_render` per cache miss, plus a per-node render gate |
 | Media blobs | `/uploads/*` (`Plug.Static`) | none | none (and not covered by the IP block list) |
@@ -2423,10 +2424,13 @@ The how-to is
   `challenge:free_signin`, the `2fa` budget, the alert windows, `ip:auth` or
   the challenge gate's IP axes. It signs no one in, mints no session, confirms
   nothing and touches no other token.
-- **The pause stays undisclosed.** The sign-in page shows the same link to
-  everyone, the request page answers one sentence for every address, and
-  `POST /api/auth/sign_in` still answers a paused account with the generic
-  `401`. There is no JSON request or redeem endpoint.
+- **The pause stays undisclosed to the public.** The sign-in page shows the
+  same link to everyone, the request page answers one sentence for every
+  address, `POST /api/auth/recovery` answers `202` for every address (#2511),
+  and `POST /api/auth/sign_in` still answers a paused account with the
+  generic `401`. There is no JSON redeem endpoint. The one place a pause
+  shows is the **Sign-in paused** badge on an account's page in
+  `/editor/accounts`, which only platform admins can open (#2511).
 - **The request does the same work for every address.** `request/2` hands
   the address to a task under its own `Task.Supervisor` (at most 20 children,
   apart from the shared `KilnCMS.TaskSupervisor`) and returns. The task mails
@@ -2436,9 +2440,17 @@ The how-to is
   never mailed writes no counter row. The mail echoes nothing from the request
   (no IP, no attempt count), so it cannot carry a phisher's text.
 - **The token.** An AshAuthentication JWT, purpose and `act`
-  `sign_in_unlock`, 15 minutes, stored like every token. Single use through
-  the token resource's atomic revoke (two concurrent redeems: exactly one
-  wins), and revoked with every other token on a password change or reset. It
+  `sign_in_unlock`, 15 minutes, stored like every token. A redeem lifts the
+  pause first and then spends the token through the token resource's atomic
+  revoke (#2511; two concurrent redeems both lift, which is idempotent, and
+  exactly one wins the revoke). A lift the counter store could not take
+  (`AccountThrottle.unlock/1` answering `{:error, :unavailable}`, from
+  `ThrottleStore.clear/2`) leaves the token unspent and is refused as
+  `unavailable`, so a store fault no longer leaves a spent link and a paused
+  account behind a success page. A revoke that fails for any reason other
+  than a concurrent redeem is logged and reported as a success, since the
+  lift happened; the token then stays usable until it expires. It is revoked
+  with every other token on a password change or reset. It
   is refused as a bearer credential and by the reset, confirmation,
   magic-link and token sign-in routes. Its claims, also stored in
   `tokens.extra_data`, bind it to the requesting site (`org`: refused
@@ -2452,9 +2464,22 @@ The how-to is
   `:redeem_sign_in_unlock` are `forbid_if always()`, and
   `SignInUnlockAction` refuses an actor-carrying call because the admin bypass
   would pass that ([policy-matrix.md](policy-matrix.md)). No signed-in person,
-  an operator included, can mint or spend a link.
-- **Audit.** `sign_in_unlock_requested` only once a mail is queued,
-  `sign_in_unlocked`, and `sign_in_unlock_refused` (sampled per IP like a
+  an operator included, can mint or spend a link. The request is reached from
+  `/sign-in/unlock` and from `POST /api/auth/recovery`
+  (`KilnCMS.Accounts.RecoveryRequest`), both with `authorize?: false` and the
+  request host's site in the context.
+- **The console lift (#2511).** `User` `:lift_sign_in_pause` calls the same
+  `AccountThrottle.unlock/1` for a named account, without a link. The policy
+  admits platform admins; `KilnCMS.Accounts.AdminSignInUnlock` also refuses a
+  temporary one (a grantee could otherwise take the per-account guessing
+  bound off any account, an admin's included), an erased account, and an
+  account that is not a member of the site in the action context, so the
+  `sign_in_pause_lifted` event always lands in the log of a site the account
+  belongs to. It is refused while the console shares an origin (ADR 0093).
+- **Audit.** `sign_in_unlock_requested` only once a mail is queued
+  (`surface` `browser` or `api`), `sign_in_unlocked`, `sign_in_pause_lifted`
+  (the console lift: the admin as actor, the account as target), and
+  `sign_in_unlock_refused` (sampled per IP like a
   failed sign-in, with the account named only when the link's signature
   verified and the account belongs to the site). See
   [security-events.md](security-events.md).
@@ -2474,8 +2499,9 @@ The how-to is
   (they receive the 3 the attacker caused). A password reset, which has its
   own mail budget, and waiting are still open, and an attacker still guessing
   re-pauses the account within seconds of any unlock anyway.
-  (3) *The node-local fallback.* An unlock is a `forget` of the shared
-  Postgres counter, so it reaches every node (`ThrottleStorePeerTest`). A node
+  (3) *The node-local fallback.* An unlock is a `clear` of the shared
+  Postgres counter, so it reaches every node (`ThrottleStorePeerTest`), and
+  it is reported as failed when the shared store does not take it (#2511). A node
   that counted attempts in its own ETS fallback while the database was
   unreachable keeps those counts through an unlock made elsewhere, until its
   window rolls. That is `ThrottleStore`'s documented bound, not a new one.
@@ -3360,7 +3386,8 @@ was named, never to the person who named it.
 | REST and author routes | No route serves accounts by name, address or slug outside the console and the sign-in flow. WebFinger answers a registered and an unregistered `acct:` handle with the same 404. A published post by a known account carries no address on HTML, feeds or the JSON:API. | `enumeration_author_routes_test.exs` | None. |
 | Site invitation link (`/auth/invite/:invite_token`, #2135) | A made-up, expired, revoked and used token open the same page, "This invitation is no longer valid", on the dead render and the connected one. A token is mailed only to the address it names. | `enumeration_invitation_test.exs` | An admin-tier invitation whose sender lost the role gets the same page. |
 | Admin lookups (`get_user_by_email`, `list_users`, `get_user`, admin password reset, add-or-invite) | Any actor but an admin, or none, finds nothing for a registered address and for an unregistered one alike; the admin-only reset and add-or-invite (#2135) refuse a non-admin before they look at the account. | `accounts/enumeration_lookups_test.exs` | Admin-only oracles (below). |
-| Sign-in unlock (`/sign-in/unlock`, `/auth/unlock/:unlock_token`, #2250) | An unknown address, a known one that is not paused, a paused one, a paused one whose unlock-mail budget is spent and an erased one get the same page and the same sentence. The request hands the address to a background task before anything is looked up, so the request process does the same work for each. The sign-in page shows the same "Paused after too many attempts?" link to everyone, paused or not. The link's page is the same for a real and a made-up token, and every refused redeem renders one page. | `enumeration_unlock_test.exs` (the request); `accounts/sign_in_unlock_async_test.exs` (equal work on the request process); `controllers/sign_in_unlock_controller_test.exs` (the link's page, the sign-in page) | Owner-only mail (below). |
+| Sign-in unlock (`/sign-in/unlock`, `/auth/unlock/:unlock_token`, #2250) | An unknown address, a known one that is not paused, a paused one, a paused one whose unlock-mail budget is spent and an erased one get the same page and the same sentence. The request hands the address to a background task before anything is looked up, so the request process does the same work for each. The sign-in page shows the same "Paused after too many attempts?" link to everyone, paused or not. The link's page is the same for a real and a made-up token, and every refused redeem renders one page (`422`), except `unavailable` (#2511): a `503` with `Retry-After: 60` that shows the button again. Only a token whose signature verifies, that is stored and unrevoked, unexpired, minted for this site and for the account's current address reaches it, so it tells the holder nothing the mail did not. | `enumeration_unlock_test.exs` (the request); `accounts/sign_in_unlock_async_test.exs` (equal work on the request process); `controllers/sign_in_unlock_controller_test.exs` (the link's page, the sign-in page); `accounts/sign_in_unlock_test.exs` (`unavailable` leaves the link unspent) | Owner-only mail (below). |
+| Headless recovery request (`POST /api/auth/recovery`, #2511) | For each `kind` (`password_reset`, `magic_link`, `sign_in_unlock`), an unknown address, a known one, a paused one, an erased one and one held after a restore get the same `202` `{"status": "accepted"}`. The request hands off before any lookup: the unlock kind through `SignInUnlock`'s supervisor, the other two in a task under `KilnCMS.Accounts.RecoveryRequest.TaskSupervisor`. A `422` (`missing_parameters`, `invalid_kind`) depends only on the input. | `enumeration_recovery_api_test.exs` | Owner-only mail (below). |
 
 ### What registration does now
 
@@ -3382,9 +3409,11 @@ reset and magic-link mail) and is dropped silently once spent.
   registration-notice or sign-in unlock mail that a stranger's does not. The requester never
   sees it; the owner does. The per-address mail budget bounds how much
   of it anyone can cause.
-- **Reset and magic-link request time is not equalised.** A known address mints
-  a token, inserts it and enqueues an Oban job; an unknown address performs only
-  a read. The response is identical, the work is not. Mail goes on the `mail`
+- **Reset and magic-link request time is not equalised** on the browser forms.
+  A known address mints a token, inserts it and enqueues an Oban job; an
+  unknown address performs only a read. The response is identical, the work
+  is not. The headless `POST /api/auth/recovery` (#2511) does that work in a
+  task after answering, so its response time does not depend on it. Mail goes on the `mail`
   queue and is never sent inline, so the SMTP round trip is on neither path.
 - **Concurrent registration race.** Two simultaneous registrations of the same
   new address can both pass the lookup; the loser may then see the

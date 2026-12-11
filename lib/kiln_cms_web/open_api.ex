@@ -329,6 +329,76 @@ defmodule KilnCMSWeb.OpenApi do
           }
         }
       },
+      "/api/auth/recovery" => %OpenApiSpex.PathItem{
+        post: %OpenApiSpex.Operation{
+          tags: ["Authentication"],
+          operationId: "requestRecovery",
+          summary: "Ask for a password-reset, magic sign-in or sign-in unlock email",
+          description:
+            "Starts an account recovery for a headless front end. `kind` picks the " <>
+              "email: `password_reset` (a link to choose a new password), " <>
+              "`magic_link` (a one-time sign-in link) or `sign_in_unlock` (a link " <>
+              "that lifts the pause sign-in takes after too many attempts; it only " <>
+              "opens on the site this request was made on).\n\n" <>
+              "Answers **202** with the same body for every address, whether or not " <>
+              "it has an account, and without waiting for the lookup: only the " <>
+              "mailbox learns whether anything was sent. Each kind keeps its own " <>
+              "per-address email limit, which is applied silently. The links open " <>
+              "in a browser; there is no API route that redeems one. Public; " <>
+              "charged to the per-IP `auth` limit.",
+          security: [],
+          requestBody: %OpenApiSpex.RequestBody{
+            required: true,
+            content: %{
+              "application/json" => %OpenApiSpex.MediaType{
+                schema: %OpenApiSpex.Schema{
+                  type: :object,
+                  required: [:email, :kind],
+                  properties: %{
+                    email: %OpenApiSpex.Schema{
+                      type: :string,
+                      description:
+                        "The address to recover. Any non-blank string is accepted; " <>
+                          "one with no account is answered the same way."
+                    },
+                    kind: %OpenApiSpex.Schema{
+                      type: :string,
+                      enum: ["password_reset", "magic_link", "sign_in_unlock"]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          responses: %{
+            202 => %OpenApiSpex.Response{
+              description:
+                "Accepted. The same for every address; an email goes out only " <>
+                  "where the account exists and the kind applies to it.",
+              content: %{
+                "application/json" => %OpenApiSpex.MediaType{
+                  schema: %OpenApiSpex.Schema{
+                    type: :object,
+                    required: [:status],
+                    properties: %{
+                      status: %OpenApiSpex.Schema{type: :string, enum: ["accepted"]}
+                    }
+                  }
+                }
+              }
+            },
+            422 => %OpenApiSpex.Response{
+              description:
+                "`missing_parameters` (no `email` or `kind`, or an `email` that is " <>
+                  "not a non-empty string) or `invalid_kind`. Says nothing about " <>
+                  "any account."
+            },
+            429 => %OpenApiSpex.Response{
+              description: "Rate limited — per-IP `auth` bucket. See `Retry-After`."
+            }
+          }
+        }
+      },
       "/api/keys/rotate" => %OpenApiSpex.PathItem{
         post: %OpenApiSpex.Operation{
           tags: ["Authentication"],
