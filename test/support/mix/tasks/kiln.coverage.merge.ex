@@ -97,8 +97,11 @@ defmodule Mix.Tasks.Kiln.Coverage.Merge do
         Mix.raise(
           "Expected #{expected} shard coverdata files in #{dir}/, found #{length(files)}: " <>
             Enum.map_join(files, ", ", &Path.basename/1) <>
-            ". A merge over a subset would report a misleading coverage number — " <>
-            "re-run the test shards (their artifacts expire) rather than trusting this one."
+            ". A merge over a subset would report a misleading coverage number. " <>
+            "If a `Test (shard N)` job is missing from the run's job list, GitHub never " <>
+            "scheduled it: re-run the WHOLE workflow (`gh run rerun <run id>`), since " <>
+            "\"Re-run failed jobs\" (`--failed`) cannot recreate a job that never existed. " <>
+            "Otherwise re-run the test shards (their artifacts expire) rather than trusting this one."
         )
 
       true ->

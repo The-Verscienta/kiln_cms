@@ -478,6 +478,26 @@ jobs:
           # finds every sibling. ~5 MB each.
           retention-days: 7
 
+      # The shard's proof that it ran, for `ci` (#2525). Last, and on the
+      # default `success()`: a red or cancelled shard leaves none. GitHub has
+      # dropped whole matrix jobs from a run (42673799478 never created shards
+      # 2 and 4); a job that never existed does not turn `needs.test.result`
+      # red, so `ci` counts these instead. Independent of coverage on purpose.
+      - name: Write this shard's success marker
+        run: mkdir -p shard-ok && echo "${{ github.run_attempt }}" > "shard-ok/shard-ok-$MIX_TEST_PARTITION"
+
+      - name: Upload this shard's success marker
+        uses: actions/upload-artifact@v7
+        with:
+          name: shard-ok-${{ matrix.partition }}
+          path: shard-ok/shard-ok-${{ matrix.partition }}
+          if-no-files-found: error
+          # A partial re-run keeps the earlier attempt's markers, which is
+          # what lets "re-run failed jobs" after a RED shard go green: the
+          # shards that passed the first time are not re-run.
+          overwrite: true
+          retention-days: 7
+
   coverage:
     name: Coverage (full suite)
     runs-on: ubuntu-24.04
@@ -515,7 +535,9 @@ jobs:
       # `--shards` is the completeness check: download-artifact does not fail
       # when a pattern matches fewer artifacts than expected, and a merge over
       # five of six shards would report a plausible number against the floor.
-      # The task refuses instead, naming the files it found. Then, as before
+      # The task refuses instead, naming the files it found. (`ci` checks the
+      # shards' success markers itself, so a skipped coverage job cannot hide
+      # a missing shard either; #2525.) Then, as before
       # (#1314): json feeds the rollup below and the artifact, html is the
       # report — and the html reporter is the one that checks
       # `minimum_coverage`, so it is the gate and it runs last.
@@ -651,11 +673,37 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: echo "$RESULTS"
 
+      # For the shard check below: the script, not the app.
+      - uses: actions/checkout@v7
+
+      # Every shard that succeeded uploaded `shard-ok-N` (see `test`).
+      # download-artifact does not fail when the pattern matches fewer
+      # artifacts than there are shards, and `continue-on-error` covers a
+      # download that fails outright: either way the check below then finds
+      # markers missing and fails, so neither can turn into a pass.
+      - name: Download the test shards' success markers
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: shard-ok-*
+          path: shard-ok
+          merge-multiple: true
+
+      # `needs.test.result` is the matrix's combined result over the jobs
+      # GitHub CREATED. A shard it never scheduled is in no state at all, so
+      # that result can be `success` with two shards missing (#2525). This
+      # names the missing shards and says to re-run the whole workflow, the
+      # only re-run that recreates a job that never existed.
+      - name: Fail unless every test shard reported success
+        if: ${{ !cancelled() }}
+        run: scripts/ci/check_shard_markers.sh shard-ok "$SHARD_COUNT" "${{ github.run_id }}"
+
       # `needs.test.result` is the matrix's combined result, so one red shard
       # is enough. `skipped` is listed although nothing above is conditional
       # today: a future `if:` on one of them must not turn into a silent pass.
+      # `!cancelled()` so it still reports when the shard check above failed.
       - name: Fail unless every job succeeded
-        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
+        if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')) }}
         run: |
           echo "::error::A required job did not succeed — see the jobs above."
           exit 1
