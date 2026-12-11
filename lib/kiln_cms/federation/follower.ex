@@ -23,6 +23,25 @@ defmodule KilnCMS.Federation.Follower do
   postgres do
     table "federation_followers"
     repo KilnCMS.Repo
+
+    # `:at_inbox`, the read a shared-inbox delivery settles against (#3187).
+    # Its filter is an OR of two arms, one per column, so it takes both: with
+    # only the shared-inbox index the personal-inbox arm has no index path and
+    # the whole read scans the org's followers (up to `max_followers`) on
+    # every settle. The planner combines the two in a BitmapOr. The personal
+    # one is a full index, not partial on `shared_inbox_uri IS NULL`: the arm
+    # also matches `''`, and a partial predicate Postgres cannot prove from
+    # the arm's clauses would never be used. Built concurrently so a deploy
+    # does not block follower writes.
+    custom_indexes do
+      index [:org_id, :shared_inbox_uri],
+        name: "federation_followers_org_shared_inbox_index",
+        concurrently: true
+
+      index [:org_id, :inbox_uri],
+        name: "federation_followers_org_inbox_index",
+        concurrently: true
+    end
   end
 
   actions do

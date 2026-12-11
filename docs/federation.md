@@ -313,8 +313,13 @@ run. An `Accept`'s ledger row and its job are written in one
 transaction the same way.
 
 Matching a shared row to its followers reads the site's followers by inbox on
-every settle; there is no index on the shared inbox column yet
-([#3187](https://github.com/The-Verscienta/kiln_cms/issues/3187)).
+every settle. `federation_followers` has an index for each arm of that read,
+`(org_id, shared_inbox_uri)` and `(org_id, inbox_uri)` (#3187), so a settle
+does not scan the site's whole follower list.
+
+An `Accept` that fails charges its follower's **Failures** count like any other
+delivery, though it went to the personal inbox and publishes go to the shared
+one. The next successful publish to that shared inbox resets the count.
 
 Why a row settles at settle time, why unique jobs and a ledger identity were
 rejected for deduplication, and why the crash-after-commit window is left
