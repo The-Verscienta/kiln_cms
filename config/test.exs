@@ -593,3 +593,9 @@ config :ash, keyset_signing_secret: "06muyXbZ82dU1MsRnKdDa4cI6pIq4YZFSyG2etImfJY
 # A backup schedule's dead-man's-switch ping (#2229) answers from a stub too.
 config :kiln_cms, KilnCMS.Backups.PingWorker,
   req_options: [plug: {Req.Test, KilnCMS.Backups.PingWorker}]
+
+# IndexNow (#2257): never submits in test unless a test turns `submit` on, and
+# then only to this stub.
+config :kiln_cms, KilnCMS.IndexNow,
+  submit: false,
+  req_options: [plug: {Req.Test, KilnCMS.IndexNow}]

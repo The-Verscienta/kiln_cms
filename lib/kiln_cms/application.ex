@@ -614,6 +614,9 @@ defmodule KilnCMS.Application do
      "search engines' published crawler IP ranges will NOT be fetched at all (no " <>
        "boot or stale-list fetch either): once a list is stale, DuckDuckBot stays " <>
        "unverified and other engines fall back to DNS. See #2586."},
+    {:index_now_sweep_cron, KilnCMS.IndexNow.SweepWorker, "KILN_INDEXNOW_SWEEP_CRON",
+     "IndexNow URLs left by a failed or capped submission will wait for the next " <>
+       "publish instead of being retried. See docs/seo.md."},
     # Only ever set when KILN_DEMO_RESET=confirm (config/runtime.exs).
     {:demo_reset_cron, KilnCMS.Demo.ResetWorker, "KILN_DEMO_RESET_CRON",
      "the demo will NOT reset on a schedule. See docs/demo-mode.md."}

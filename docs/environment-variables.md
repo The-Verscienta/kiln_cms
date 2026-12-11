@@ -35,7 +35,7 @@ into whichever one holds the read.
 > `KILN_OCCURRENCE_SWEEP_CRON` / `KILN_OCCURRENCE_BACKFILL_ON_BOOT`,
 > `KILN_FEDERATION_NONCE_SWEEP_CRON`, `KILN_HEALTH_SWEEP_CRON`,
 > `KILN_SECURITY_LOG_PRUNE_CRON` / `KILN_INSTANCE_SECURITY_LOG_RETENTION_DAYS`,
-> `KILN_CRAWLER_RANGES_CRON`, `KILN_PRIVATE_ARGS_SCRUB_CRON`, `PRESENTATION_PREVIEW_URL`, the `KILN_UPDATE_*`
+> `KILN_CRAWLER_RANGES_CRON`, `KILN_PRIVATE_ARGS_SCRUB_CRON`, `KILN_INDEXNOW_SWEEP_CRON`, `PRESENTATION_PREVIEW_URL`, the `KILN_UPDATE_*`
 > group (plus `KILN_PIN_PATH`), `KILN_PLUGIN_HEALTH_CHECK` /
 > `KILN_SECURITY_NOTICES_URL` / `KILN_PLUGIN_STALE_MONTHS`, `KILN_ANALYTICS_REFERRERS`,
 > `KILN_ANALYTICS_LOW_COUNT_THRESHOLD`, `SENTRY_DSN` / `SENTRY_ENV` /
@@ -179,6 +179,16 @@ request carrying a credential is `private, no-store` (see
 | `KILN_CDN_PURGE_TOKEN` | unset | Credential for the purge request. Resolved at call time through the `KilnCMS.Keys` env provider; never logged. | [`config/runtime/delivery.exs:79`](../config/runtime/delivery.exs#L79) |
 | `KILN_CDN_PURGE_TOKEN_HEADER` | `authorization` | Header the token goes in. `authorization` sends `Bearer <token>` (Cloudflare API tokens); any other name sends the bare token in that header, e.g. `fastly-key` for Fastly. | [`config/runtime/delivery.exs:82`](../config/runtime/delivery.exs#L82) |
 | `KILN_API_REJECT_INVALID_BEARER` | `true` | When on (the default), an `Authorization: Bearer …` header whose token does not verify (a garbled, expired or foreign JWT) is answered `401` in the standard error envelope (`invalid_token`, with `WWW-Authenticate: Bearer error="invalid_token"`) on `/api/json`, `/gql` and the other `/api` routes, and refuses the connect (a `403` handshake) on the GraphQL WebSocket `/ws/gql`, where a `kiln_` API key counts as such a token, since that socket accepts only JWTs (#2634), and on the visual-editing bridge socket `/ws/bridge` for an `api_key` connect param that is not a `kiln_` key (a JWT, garbage, an empty value; #2870). Off, the request or connect is quietly served as anonymous, so a client with a broken credential reads public content and takes it for success (#2161); that was the default for the one release that introduced the flag. The scheme is matched case-insensitively, so a valid JWT under `bearer` or `BEARER` authenticates (#2632), and a bare `Bearer` counts as invalid; the `401` is `private, no-store` with `Vary: Authorization`, and on `/gql` its body is `{"errors":[{"message":…,"extensions":{"code":"unauthenticated"}}]}`. A request with **no** `Authorization` header, or another scheme, stays anonymous either way; a bad `Bearer kiln_…` API key is always `401`, and a bad `kiln_…` `api_key` on `/ws/bridge` is always refused: the flag never covers API keys. **On by default since the release after it shipped; `false` is an escape hatch kept for one more release, then removed, if the stale-token count is zero** (see [ADR 0017](decisions/0017-an-unverifiable-bearer-flips-on-a-minor-with-a-breaking-note-and-is-counted-first.md) and [ADR 0012](decisions/0012-headless-services-get-a-draft-write-api-key-scope-not-oidc-pass-through.md)), so use it only while you fix the client sending the stale token. That count is the `kiln_cms_api_invalid_bearer_count` metric (with `KILN_METRICS_ENABLED` on; see [Refused API credentials](observability.md#refused-api-credentials)). Parsed by the shared [on/off rules](#boolean-variables). See [`KilnCMSWeb.Plugs.ApiKeyAuth`](../lib/kiln_cms_web/plugs/api_key_auth.ex). | [`config/runtime/delivery.exs:91`](../config/runtime/delivery.exs#L91) |
+
+### IndexNow (#2257)
+
+Each site turns IndexNow on for itself at `/editor/indexnow`; these decide
+whether the deployment submits at all. See [IndexNow](seo.md#indexnow).
+
+| Variable | Default | Purpose | Where it's read |
+|----------|---------|---------|-----------------|
+| `KILN_INDEXNOW` | unset (`:auto`) | Whether publishing may submit changed URLs to `api.indexnow.org` (**an outbound HTTPS request** per site, at most one in flight, after a 60-second debounce). Unset, a production build submits unless `KILN_ENV_LABEL` is set: a labelled staging, preview or demo deployment does not. `true` or `false` decides outright. A demo never submits, whatever this says. Dev and test never submit. Parsed by the shared [on/off rules](#boolean-variables). Read in production only. | [`config/runtime/delivery.exs:184`](../config/runtime/delivery.exs#L184) |
+| `KILN_INDEXNOW_SWEEP_CRON` | `*/10 * * * *` | Oban cron expression for the sweep that queues a flush for each site with IndexNow URLs still waiting: after a failed submission's backoff, past the 10,000-URL cap, or queued while that site's flush was running. `false` (also `off`, `no`, `0` or blank) removes it, and waiting URLs then go only with the next publish's flush. Read in every environment; the end-to-end config turns it off. | [`config/runtime/schedules.exs:157`](../config/runtime/schedules.exs#L157) |
 
 ### smart 404 blocking (#2253)
 

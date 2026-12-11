@@ -218,6 +218,8 @@ A public demo lets anyone trigger whatever a visitor can reach, so:
   whatever `MAIL_MODE` says, which logs the recipient and delivers nothing. That
   covers newsletters, form notifications, invitations and password resets.
 - **Federation is off**, whatever `KILN_FEDERATION_ENABLED` says.
+- **IndexNow never submits**, whatever `KILN_INDEXNOW` says: visitors' pages
+  would otherwise be sent to search engines under the demo's host.
 - **The operator's job:** webhooks, social posting, Web Push, outbound link
   checking and LLM features are all configured by an admin or through
   environment keys. Leave them out of the golden snapshot and the demo's

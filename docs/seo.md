@@ -424,6 +424,90 @@ them copied, so a copy never makes a hidden page indexable. Defaults are not ret
 keep what they have, and changing a default touches only documents created
 afterwards.
 
+## IndexNow
+
+[IndexNow](https://www.indexnow.org) lets a site tell search engines that a
+URL changed, so they recrawl it now instead of whenever they next pass. One
+submission to `api.indexnow.org` reaches every engine that takes part (Bing,
+Yandex, Seznam, Naver, Yep and others); Google does not take part and keeps
+reading `/sitemap.xml`.
+
+```
+Editor → Configure → Outbound → IndexNow (/editor/indexnow)
+```
+
+An admin ticks **Submit this site's changed pages to IndexNow** and saves.
+That generates the site's key, and the site starts serving it at
+**`/indexnow.txt`**, which the engines fetch to check that a submission naming
+your host came from you. Nothing else needs setting up.
+
+### What is submitted
+
+A page's URL is queued when it is **published**, **edited while published**
+(including publishing a working copy), **restored** from the trash or archive
+straight onto the site, and when a live page is **unpublished**, **archived**
+or **trashed**, so the engines learn it is gone. Scheduled publishes and
+content releases count the same way. The URL is the one `/sitemap.xml` lists:
+the page's path alias when it has one, under `/<locale>` for a non-default
+locale.
+
+These are never submitted:
+
+- drafts and pages in review, and an archive or trash of a page that was never
+  live;
+- pages hidden from search engines (**noindex**, see above);
+- members-only and passphrase-locked pages;
+- pages whose canonical URL names a different page;
+- a re-render of the whole site (a re-fire sweep), which changes no page's
+  content.
+
+### When it is sent
+
+Not from the publish itself. Each URL waits in a per-site queue, where a page
+saved ten times is one entry, and about a minute after the first change the
+whole queue goes in one request (at most 10,000 URLs, the protocol's limit).
+A content release of 500 pages is one request, not 500.
+
+### Status and failures
+
+The page shows the last submission: when, accepted or failed, how many URLs,
+how many are still waiting, and the engine's answer when it refused.
+
+- **429** (too many requests), a **5xx** or a network error: the URLs stay
+  queued and the site backs off, for as long as the engine's `Retry-After`
+  asks, else 5 minutes doubling with each failure in a row, at most a day. No
+  request is sent for the site until then, however much is published. A sweep
+  every 10 minutes sends what is waiting once the backoff has passed.
+- **403** (the engine could not verify the key): check that
+  `https://<your host>/indexnow.txt` answers with the key shown on the page,
+  and that nothing in front of Kiln blocks it. **400** and **422** (URLs not on
+  the key's host) mean the same request can never succeed, so that batch is
+  dropped.
+- URLs still waiting after a week are dropped and counted on the page.
+
+**Generate a new key** replaces the key and the file at once; the engines
+check the new one on the next submission.
+
+### Which deployments submit
+
+Only production. A deployment labelled with `KILN_ENV_LABEL` (staging,
+preview) does not submit unless the operator sets `KILN_INDEXNOW=true`, and
+`KILN_INDEXNOW=false` stops submission everywhere. A demo never submits. The
+staging scrub deletes every site's IndexNow setting, so a production clone
+cannot submit under production's key. See
+[environment-variables.md](environment-variables.md#indexnow-2257).
+
+### A separate frontend
+
+IndexNow submits the URLs Kiln itself serves, under the site's own host. If
+your public site is a separate frontend on another host (Astro, Next.js),
+those are not the URLs your readers see: leave this off and submit from the
+frontend's build, triggered by a [webhook](webhooks.md).
+
+The key file lives at `/indexnow.txt` rather than `/<key>.txt`, and every
+submission names it as its `keyLocation`. The protocol accepts both, and a
+key file at the root vouches for every URL on the host.
+
 ## Link previews: Open Graph and X (Twitter) cards
 
 When someone shares a link, the app they share it in (X, Slack, LinkedIn,

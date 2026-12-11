@@ -77,6 +77,7 @@ config :kiln_cms,
   backup_scheduler_cron: false,
   backup_hold_sweep_cron: false,
   crawler_ranges_cron: false,
+  index_now_sweep_cron: false,
   private_args_scrub_cron: false
 
 # No journey checks a crawler against a published range list, and a browser

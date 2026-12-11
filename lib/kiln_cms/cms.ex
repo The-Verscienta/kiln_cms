@@ -1198,6 +1198,24 @@ defmodule KilnCMS.CMS do
       define :reset_site_security_txt, action: :destroy
     end
 
+    # IndexNow (#2257): the settings page writes the row; `KilnCMS.IndexNow`
+    # and its workers read it and record submissions as the `:index_now`
+    # system actor.
+    resource KilnCMS.CMS.SiteIndexNow do
+      define :list_site_index_now, action: :read
+      define :save_site_index_now, action: :save
+      define :regenerate_site_index_now_key, action: :regenerate_key
+      define :record_index_now_submission, action: :record_submission
+    end
+
+    # The per-URL queue behind it, written only by the pipeline.
+    resource KilnCMS.CMS.IndexNowPending do
+      define :list_index_now_pending, action: :read
+      define :enqueue_index_now_url, action: :enqueue, args: [:url]
+      define :destroy_index_now_pending, action: :destroy
+      define :list_index_now_pending_orgs, action: :orgs_with_pending
+    end
+
     # Taxonomy: categories (one-to-many to content) and tags (many-to-many).
     resource KilnCMS.CMS.Category do
       define :list_categories, action: :read

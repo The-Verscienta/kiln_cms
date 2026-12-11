@@ -104,21 +104,11 @@ defmodule KilnCMSWeb.SitemapController do
 
     Enum.map(records, fn record ->
       %{
-        loc: "#{base_url}#{locale_prefix(record.locale)}#{public_path(record, prefix)}",
+        # One rule for the sitemap and IndexNow (#2257): `KilnCMS.PublicUrl`.
+        loc: KilnCMS.PublicUrl.url(base_url, record, prefix),
         lastmod: DateTime.to_iso8601(record.updated_at)
       }
     end)
-  end
-
-  # A record's canonical path: its multi-segment alias (#485) when set.
-  defp public_path(%{path_alias: alias_path}, _prefix) when is_binary(alias_path),
-    do: alias_path
-
-  defp public_path(record, prefix), do: "#{prefix}/#{record.slug}"
-
-  # Non-default locales are served under a `/<locale>` URL prefix.
-  defp locale_prefix(locale) do
-    if locale == KilnCMS.I18n.default_locale(), do: "", else: "/#{locale}"
   end
 
   defp sitemap_xml(urls) do

@@ -171,3 +171,18 @@ if config_env() != :test do
     config :kiln_cms, KilnCMS.CrawlerVerification.Ranges, enabled: enabled?
   end
 end
+
+# ## IndexNow (KilnCMS.IndexNow, #2257)
+#
+# Whether publishing may tell search engines about changed URLs at all; each
+# site still turns it on for itself (/editor/indexnow). Unset: production
+# submits unless KILN_ENV_LABEL marks the deployment as staging/preview/demo.
+# `true` or `false` decides outright. Dev and test never submit.
+if config_env() == :prod do
+  config :kiln_cms, KilnCMS.IndexNow,
+    submit:
+      (case Env.fetch("KILN_INDEXNOW") do
+         {:ok, submit?} -> submit?
+         _unset -> :auto
+       end)
+end

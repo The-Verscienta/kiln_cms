@@ -238,6 +238,11 @@ defmodule KilnCMS.Staging.Scrub do
     # First sightings of crawler claims (#2852): keyed on hashed client
     # addresses, and production's traffic, not the clone's.
     {:crawler_sightings_purged, KilnCMS.Security.CrawlerSighting},
+    # IndexNow (#2257): the key is production's identity with the search
+    # engines, and a clone must not submit its own host's URLs under it, nor
+    # send production's queue. Deleting the row turns IndexNow off.
+    {:index_now_pending_purged, KilnCMS.CMS.IndexNowPending},
+    {:index_now_settings_purged, KilnCMS.CMS.SiteIndexNow},
     {:idempotent_requests_purged, KilnCMS.Accounts.IdempotentRequest}
   ]
 

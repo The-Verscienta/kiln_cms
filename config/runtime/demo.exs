@@ -44,5 +44,8 @@ if config_env() != :test do
     # golden snapshot and the environment (docs/demo-mode.md).
     config :kiln_cms, KilnCMS.Mailer, adapter: Swoosh.Adapters.Logger
     config :kiln_cms, KilnCMS.Federation, enabled: false
+    # IndexNow (#2257) would submit visitor-written pages to search engines
+    # under the demo's host, whatever KILN_INDEXNOW says.
+    config :kiln_cms, KilnCMS.IndexNow, submit: false
   end
 end

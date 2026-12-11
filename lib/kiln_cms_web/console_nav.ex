@@ -585,6 +585,15 @@ defmodule KilnCMSWeb.ConsoleNav do
             description: gettext("This site as an ActivityPub actor, and its followers."),
             keywords: ["activitypub", "fediverse", "mastodon", "followers", "actor"]
           },
+          # IndexNow (#2257): what this site tells search engines on publish.
+          %{
+            key: :index_now,
+            label: gettext("IndexNow"),
+            path: ~p"/editor/indexnow",
+            icon: "hero-magnifying-glass-circle",
+            description: gettext("Tell search engines when a public page changes."),
+            keywords: ["seo", "search engine", "bing", "yandex", "crawl", "index"]
+          },
           %{
             key: :automation,
             label: gettext("Automation"),
