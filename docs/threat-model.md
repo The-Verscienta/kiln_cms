@@ -2325,17 +2325,44 @@ creates an account and grants a site tier.
   untouched; any other failure fails the sign-in. All three paths share the
   `:account_takeover` grant and record `via` `password_reset` or
   `magic_link`.
-- **Who can send, and for how long it counts.** Only a standing platform admin
-  can invite or resend (`StandingAdminOnly`): a temporary admin's invitation
-  would outlast the grant. An `:admin` invitation is honored at accept time
-  only while its sender is still a standing platform admin, not erased and not
-  deleted. A `:viewer` or `:editor` invitation is honored whatever has
-  happened to its sender since, and that now includes raising a lower
-  membership (below), as it already included creating one.
+- **Who can send, and for how long it counts.** A standing platform admin can
+  invite or resend at any tier (`StandingAdminOnly`: a temporary admin's
+  invitation would outlast the grant). Since #2451 a **standing site admin**
+  can too, on their own site only (`Checks.SiteAdminOfInvitationOrg`, from
+  **Registrations**): at `:editor` or `:viewer` with no custom role, and only
+  with that site as the request's tenant. A live temporary grant to site admin
+  does not count, and a standing site admin who is a temporary platform admin
+  is refused by `StandingAdminOnly` (failing closed). Resend and revoke are
+  capped the same way on both the row and the new values, so a site admin
+  can't touch an admin-tier or custom-role invitation, or resend one up to
+  either; they may resend or revoke any other invitation on their site,
+  whoever sent it. An `:admin` invitation is honored at accept time only while
+  its sender is still a standing platform admin, not erased and not deleted.
+  A `:viewer` or `:editor` invitation is honored whatever has happened to its
+  sender since: a removed site admin's pending invitations stay (at most
+  `:editor`, 7 days, listed with the sender) until revoked or expired, as a
+  platform admin's do. But only one a standing platform admin sent can raise
+  an existing membership (below).
+- **A site admin's invite reveals nothing about accounts (#2451).** For anyone
+  the platform-admin bypass does not admit, `Invitation.:add_or_invite` goes
+  straight to the invitation (`Invitations.AddOrInvite`): no account or
+  membership is read, nothing is added, no registration approved, and the
+  answer is `:invited`, `:reinvited` or `:already_invited` (a row the same
+  page lists) whatever the address holds. A suppressed address is refused to
+  them as `:undeliverable`, not `:suppressed`
+  (`Changes.SendInvitation`): the instance-wide list records other tenants'
+  bounces and complaints. Accepting their invitation as an existing account
+  is the one-click accept every invitee gets.
 - **An invitation raises, never lowers, and a later decision retires it
   (#2452).** Accepting over an active membership below the invited tier raises
   it (`OrgMembership.:raise_role_by_invitation`, admitted only for the
-  `:invitations` system actor and a platform admin). The comparison is made on
+  `:invitations` system actor and a platform admin), but only when the
+  invitation's sender is still a standing platform admin
+  (`Invitations.sent_by_platform_admin?/1`, #2451). A site admin's invitation,
+  or one whose sender's account is gone, leaves the member's tier as it is and
+  reports `:already_member`, so a site admin can't undo a platform admin's
+  demotion with a link (membership tiers stay a platform admin's), and a
+  deleted sender fails closed. The comparison is made on
   the membership row locked `FOR UPDATE`, against its standing tier, so a site
   admin's edit between the page load and the click is what is judged; an equal
   or higher tier is refused before any write and the invitation is simply
@@ -2363,8 +2390,10 @@ creates an account and grants a site tier.
   membership change as the actor, so an invitation never vanishes untraced.
 - **Mail as a weapon.** The admin names any address. Invitation mail is budgeted
   per address (`mail:invitation`, the shared mail budget, 5 per hour by
-  default), and a spent budget or a suppressed address is refused by name, so
-  the admin is not told "sent" for mail that will not arrive. The "you were
+  default) and, since site admins can invite (#2451), per sender
+  (`mail:invitation_sender`, 30 per hour per person, every inviter), and a
+  spent budget or a suppressed address is refused by name, so the admin is
+  not told "sent" for mail that will not arrive. The "you were
   added" notice to a confirmed account has its own budget
   (`mail:membership_notice`) and is dropped silently when spent. The mail
   carries no free text from the inviter (that would be a phishing channel from
@@ -4457,6 +4486,15 @@ because other files cite them by number.
     unconfigured multi-org install can't invite, onboard, grant roles or
     mint keys from the console until `KILN_CONSOLE_HOST` is set
     ([ADR 0093](decisions/0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md)).
+
+    Inviting is one such site-admin power (#2451): a script on a site's
+    pages driving a visiting admin of **that** site can invite people to it
+    at editor or viewer tier, as that admin could. It cannot act for any
+    other site: the check requires the invitation's org to be the request's
+    tenant, so a script on site A cannot invite to, list, resend or revoke
+    site B's invitations through an admin of B (or a platform admin who
+    stands admin of B) who visits A. Without that tenant equality, such a
+    script could have reached every site the visitor administers.
 
     What stays open on an unconfigured multi-org deployment is what a
     same-origin script can do with an **ordinary site admin's** session on

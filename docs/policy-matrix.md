@@ -1138,22 +1138,52 @@ enrollment from a password-only session that has not confirmed the emailed
 code (`Changes.RequireEnrolmentProof`).
 
 `Invitation` (#2135, `lib/kiln_cms/accounts/invitation.ex`) — a pending
-invitation to a site by email. Global like `OrgMembership`: the Team page reads
-one org's rows by `organization_id`.
+invitation to a site by email. Global like `OrgMembership`: the Team and
+Registrations pages read one org's rows by `organization_id`.
 
-| Action | admin | editor | viewer | anonymous |
-|--------|:-----:|:------:|:------:|:---------:|
-| `read`, `for_org`, `invite`, `resend`, `revoke`, `add_or_invite` | ✅ | ❌ | ❌ | ❌ |
-| `by_token`, `consume`, `accept_existing` | ⚙️ | ⚙️ | ⚙️ | ⚙️ |
-| `retire` | ❌ | ❌ | ❌ | ❌ (⚙️ system actor, `:invitations`) |
-| `prune_expired` | ✅ | ❌ | ❌ | ❌ (⚙️ AshOban sweep) |
+| Action | platform admin | site admin (standing) | editor | viewer | anonymous |
+|--------|:-----:|:-----:|:------:|:------:|:---------:|
+| `read` | ✅ | ❌ | ❌ | ❌ | ❌ |
+| `for_org` | ✅ | ✅ own site, on its host | ❌ | ❌ | ❌ |
+| `invite`, `resend`, `revoke` | ✅ | ✅ own site, on its host, editor/viewer tier, no custom role | ❌ | ❌ | ❌ |
+| `add_or_invite` | ✅ | ✅ as above, and it only invites | ❌ | ❌ | ❌ |
+| `by_token`, `consume`, `accept_existing` | ⚙️ | ⚙️ | ⚙️ | ⚙️ | ⚙️ |
+| `retire` | ❌ | ❌ | ❌ | ❌ | ❌ (⚙️ system actor, `:invitations`) |
+| `prune_expired` | ✅ | ❌ | ❌ | ❌ | ❌ (⚙️ AshOban sweep) |
 
-"admin" is `KilnCMS.Accounts.Checks.PlatformAdmin`, as for memberships: a site
-admin who is not a platform admin cannot invite. `:invite` and `:resend` also
-carry `Validations.StandingAdminOnly`, so a temporary platform admin is refused
-there (an accepted invitation would outlast the grant); `:revoke` and the reads
-are open to them. `:add_or_invite` runs every read and write as the calling
-actor, so `User`'s, `OrgMembership`'s and `Invitation`'s own policies decide.
+"platform admin" is `KilnCMS.Accounts.Checks.PlatformAdmin`, as for
+memberships. `:invite` and `:resend` also carry `Validations.StandingAdminOnly`,
+so a temporary platform admin is refused there (an accepted invitation would
+outlast the grant), even one who is a standing admin of the site; `:revoke` and
+the reads are open to them. A platform admin's `:add_or_invite` runs every read
+and write as the calling actor, so `User`'s, `OrgMembership`'s and
+`Invitation`'s own policies decide.
+
+"site admin" is `KilnCMS.Accounts.Checks.SiteAdminOfInvitationOrg` (#2451),
+below the platform-admin bypass, and it matches only these five actions. The
+actor holds an `:active` membership on the org whose **standing** `role` is
+`:admin`: a live temporary grant to site admin does not count, for the reason
+`StandingAdminOnly` gives. The org is the row's (`resend`, `revoke`), the
+`organization_id` attribute's (`invite`) or argument's (`for_org`,
+`add_or_invite`), and it must also be the request's tenant (the org the host
+resolved, passed as `tenant:`): a site admin of B is refused A's invitations
+whichever host they ask from, and a site admin of A asking from B's host is
+refused too, so a script on B's pages cannot act on A through a visiting
+admin's session. The tier is `:editor` or `:viewer` and `role_id` is nil; for
+`resend` both the row and the values it would write are checked, so a site
+admin can neither resend an admin or custom-role invitation nor resend one up
+to either. A refusal is `Forbidden`. A site admin's `:add_or_invite`
+(`Invitations.AddOrInvite`) never looks up an account or membership: it never
+adds or approves anyone, and answers alike whether or not the address has an
+account here. Their invitation never raises an existing member at accept: only
+one whose sender is still a standing platform admin does
+(`Invitations.grant_membership/4`). The check is not gated by the shared
+console origin (ADR 0093), which withholds platform power only: a platform
+admin who is also a standing admin of the request's site passes it there. A
+suppressed address is refused to anyone the platform bypass does not admit as
+`:undeliverable`, without the reason (`Changes.SendInvitation`), and every
+person's sends draw on a per-sender budget
+(`AccountThrottle.allow_invitation_from?/1`).
 
 The three system-only actions are `forbid_if always()` declared **above** the
 platform-admin bypass, because a passing bypass skips every policy below it.

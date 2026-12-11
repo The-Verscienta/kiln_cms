@@ -30,21 +30,40 @@ defmodule KilnCMSWeb.RegistrationsLive do
   takes its row out of the list in place rather than reloading from the first
   page.
 
+  **Invite someone** (#2451) is how a site admin brings people onto their own
+  site: an address and a tier, *Editor* or *Viewer*, sent through
+  `Invitation.:add_or_invite`, with this site's invitations listed beneath to
+  resend or revoke. Shown to an actor the action would admit: a standing
+  admin of this site (`KilnCMS.Accounts.Checks.SiteAdminOfInvitationOrg`) or
+  a platform admin. A site admin's invite never adds an account or approves
+  a registration and says nothing about whether the address has an account
+  (`KilnCMS.Accounts.Invitations.AddOrInvite`); a platform admin's does what
+  the Team page's "Add or invite" does, where admin-tier invitations and
+  custom roles are sent. Resend and revoke show on the rows the actor may act
+  on (`can_resend_invitation?/3`, `can_revoke_invitation?/3`): for a site
+  admin, those below admin tier with no custom role.
+
   Scoped to the request's org, in the `:admin_routes` live session. Nothing here
   decides who may act: the queue read and both decisions are
   `OrgMembership` actions run as the signed-in user, whose policies admit an
-  admin of the membership's own org, so every event is re-authorized by the
-  action it runs.
+  admin of the membership's own org, and the invitations are `Invitation`
+  actions run as the signed-in user with the request's org as the tenant, so
+  every event is re-authorized by the action it runs.
   """
   use KilnCMSWeb, :live_view
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.Errors.InvitationRefused
   alias KilnCMS.Accounts.Errors.RegistrationRefused
+  alias KilnCMS.Accounts.Invitations
   alias KilnCMS.Accounts.Registrations
   alias KilnCMS.Accounts.Registrations.Erasure
   alias KilnCMS.CMS
   alias KilnCMS.Notifications
   alias KilnCMSWeb.PromotionWarning
+  alias KilnCMSWeb.RoleGrantForm
+
+  import KilnCMSWeb.RoleDisplay, only: [role_label: 1]
 
   @impl true
   def mount(_params, _session, socket) do
@@ -65,7 +84,9 @@ defmodule KilnCMSWeb.RegistrationsLive do
      |> assign(:status, :pending)
      |> assign(:lists, %{})
      |> assign(:counts, %{})
-     |> load_settings()}
+     |> assign(:invite_form, invite_form())
+     |> load_settings()
+     |> load_invitations()}
   end
 
   @impl true
@@ -122,11 +143,148 @@ defmodule KilnCMSWeb.RegistrationsLive do
     end
   end
 
+  # "Invite someone" (#2451). Viewer unless the form says Editor, the two it
+  # offers: anything else a client sends is the least-privileged tier (the
+  # action would refuse a site admin any other anyway).
+  def handle_event("invite", %{"invite" => %{"email" => email} = params}, socket)
+      when is_binary(email) do
+    %{current_user: actor, current_org: org} = socket.assigns
+    email = String.trim(email)
+
+    result =
+      Accounts.add_or_invite_member(
+        %{organization_id: org.id, email: email, role: invite_tier(params["role"])},
+        actor: actor,
+        tenant: org,
+        context: socket.assigns.security_context
+      )
+
+    {:noreply, invited(socket, email, result)}
+  end
+
+  # Looked up in the loaded `@invitations` (this org's rows only), so a
+  # crafted id from another site matches nothing; the action re-authorizes.
+  def handle_event("resend_invitation", %{"id" => id}, socket) when is_binary(id) do
+    socket =
+      with {:ok, invitation} <- get_invitation(socket, id),
+           {:ok, _resent} <-
+             Accounts.resend_invitation(invitation, %{}, invitation_opts(socket)) do
+        socket
+        |> load_invitations()
+        |> put_flash(
+          :info,
+          gettext("Invitation sent again to %{email}.", email: invitation.email)
+        )
+      else
+        {:error, :not_found} -> socket
+        {:error, error} -> put_flash(socket, :error, invite_error_message(error))
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("revoke_invitation", %{"id" => id}, socket) when is_binary(id) do
+    socket =
+      with {:ok, invitation} <- get_invitation(socket, id),
+           :ok <- Accounts.revoke_invitation(invitation, invitation_opts(socket)) do
+        socket |> load_invitations() |> put_flash(:info, gettext("Invitation revoked."))
+      else
+        {:error, :not_found} -> socket
+        _error -> put_flash(socket, :error, gettext("Couldn't revoke that invitation."))
+      end
+
+    {:noreply, socket}
+  end
+
   # A pushed payload is client-chosen; give the guarded heads above somewhere
   # to fall (#764).
   def handle_event(event, _params, socket)
-      when event in ~w(approve reject save_settings load_more),
+      when event in ~w(approve reject save_settings load_more invite resend_invitation revoke_invitation),
       do: {:noreply, socket}
+
+  defp invite_tier("editor"), do: :editor
+  defp invite_tier(_viewer_or_anything_else), do: :viewer
+
+  defp invitation_opts(socket),
+    do: [
+      actor: socket.assigns.current_user,
+      tenant: socket.assigns.current_org,
+      context: socket.assigns.security_context
+    ]
+
+  defp get_invitation(socket, id) do
+    case Enum.find(socket.assigns.invitations, &(&1.invitation.id == id)) do
+      nil -> {:error, :not_found}
+      %{invitation: invitation} -> {:ok, invitation}
+    end
+  end
+
+  # A platform admin's add may have approved a registration listed above, so
+  # the queue is read again whenever someone became a member.
+  defp invited(socket, email, {:ok, %{outcome: outcome}})
+       when outcome in [:invited, :reinvited] do
+    socket
+    |> assign(:invite_form, invite_form())
+    |> load_invitations()
+    |> put_flash(:info, gettext("Invitation sent to %{email}.", email: email))
+  end
+
+  defp invited(socket, _email, {:ok, %{outcome: outcome}}) do
+    socket
+    |> assign(:invite_form, invite_form())
+    |> load_invitations()
+    |> load_queue()
+    |> put_flash(:info, added_message(outcome))
+  end
+
+  defp invited(socket, _email, {:error, error}),
+    do: put_flash(socket, :error, invite_error_message(error))
+
+  defp added_message(:approved),
+    do: gettext("Their registration on this site is approved, and they are now a member.")
+
+  defp added_message(:approved_over_rejection),
+    do:
+      gettext(
+        "Their registration on this site had been rejected; it's now approved, and they are a member."
+      )
+
+  defp added_message(_added), do: gettext("Member added to this site.")
+
+  # What the inviter is told when an address could not be invited. A site
+  # admin never sees `:suppressed` or `:already_member`: the action answers
+  # them `:undeliverable` and never looks the address up.
+  defp invite_error_message(error) do
+    case InvitationRefused.reason(error) do
+      :already_member ->
+        gettext("That person is already on this site.")
+
+      :already_invited ->
+        gettext("That address is already invited — resend it from Pending invitations.")
+
+      :suppressed ->
+        gettext(
+          "That address is on the mail suppression list, so the invitation would not arrive. Clear it under Mail first."
+        )
+
+      :undeliverable ->
+        gettext("Couldn't send an invitation to that address.")
+
+      :mail_budget ->
+        gettext(
+          "That address has been sent too many invitations in the last hour. Try again later."
+        )
+
+      :sender_budget ->
+        gettext("You've sent too many invitations in the last hour. Try again later.")
+
+      _other ->
+        ash_error_message(error,
+          forbidden: gettext("You don't have permission to invite people to this site."),
+          fallback: gettext("Couldn't send that invitation.")
+        )
+    end
+  end
 
   # Anything but the one value that erases keeps.
   defp rejected_accounts("erase_unconfirmed"), do: :erase_unconfirmed
@@ -361,6 +519,58 @@ defmodule KilnCMSWeb.RegistrationsLive do
 
   defp format_time(%DateTime{} = at), do: Calendar.strftime(at, "%Y-%m-%d %H:%M UTC")
 
+  defp invite_form, do: to_form(%{"email" => "", "role" => "viewer"}, as: :invite)
+
+  # This site's invitations, when the actor may invite here. Whether they may
+  # is the action's own decision, asked of a placeholder address (the
+  # policies read the org, the tier and the custom role, never the address).
+  # Each row carries whether the actor may resend or revoke it.
+  defp load_invitations(socket) do
+    %{current_user: actor, current_org: org} = socket.assigns
+    can_opts = [tenant: org]
+
+    can_invite? =
+      Accounts.can_add_or_invite_member?(
+        actor,
+        %{organization_id: org.id, email: "invitee@example.com", role: :viewer},
+        can_opts
+      )
+
+    invitations =
+      with true <- can_invite?,
+           {:ok, invitations} <-
+             Accounts.list_invitations_for_org(org.id,
+               actor: actor,
+               tenant: org,
+               load: [:invited_by]
+             ) do
+        Enum.map(invitations, fn invitation ->
+          %{
+            invitation: invitation,
+            resend?: Accounts.can_resend_invitation?(actor, invitation, %{}, can_opts),
+            revoke?: Accounts.can_revoke_invitation?(actor, invitation, can_opts)
+          }
+        end)
+      else
+        _refused -> []
+      end
+
+    socket
+    |> assign(:can_invite?, can_invite?)
+    |> assign(:invitations, invitations)
+  end
+
+  defp invitation_status(invitation) do
+    if Invitations.live?(invitation),
+      do: gettext("Expires %{when}", when: RoleGrantForm.format(invitation.expires_at)),
+      else: gettext("Expired")
+  end
+
+  # The inviter's account, when the actor may read it: a platform admin reads
+  # every one, a site admin only their own.
+  defp inviter(%{invited_by: %{} = user}), do: user.name || to_string(user.email)
+  defp inviter(_invitation), do: nil
+
   attr :list, :atom, required: true
 
   defp load_more(assigns) do
@@ -568,6 +778,112 @@ defmodule KilnCMSWeb.RegistrationsLive do
           />
         </ul>
         <.load_more :if={more?(@lists, :rejected)} list={:rejected} />
+      </section>
+
+      <section
+        :if={@can_invite?}
+        id="registrations-invite"
+        class="mt-12 border-t border-base-300 pt-8"
+        aria-labelledby="registrations-invite-heading"
+      >
+        <h2 id="registrations-invite-heading" class="text-lg font-medium">
+          {gettext("Invite someone")}
+        </h2>
+        <p class="mt-1 max-w-2xl text-sm text-base-content/70">
+          {gettext(
+            "Email someone a link to join this site as an editor or a viewer. The link works for %{days} days. To invite an admin or give a custom role, ask a platform admin.",
+            days: Invitations.ttl_days()
+          )}
+        </p>
+
+        <.form
+          for={@invite_form}
+          id="registrations-invite-form"
+          phx-submit="invite"
+          class="mt-4 flex max-w-2xl flex-wrap items-end gap-3"
+        >
+          <div class="min-w-64 flex-1">
+            <.input
+              field={@invite_form[:email]}
+              type="email"
+              required
+              label={gettext("Email")}
+              placeholder="colleague@example.com"
+            />
+          </div>
+          <div>
+            <.input
+              field={@invite_form[:role]}
+              type="select"
+              label={gettext("Site tier")}
+              options={[{role_label(:viewer), "viewer"}, {role_label(:editor), "editor"}]}
+            />
+          </div>
+          <.button variant="primary" phx-disable-with={gettext("Sending…")}>
+            {gettext("Send invitation")}
+          </.button>
+        </.form>
+
+        <h3 class="mt-8 text-sm font-semibold">
+          {gettext("Pending invitations")} ({length(@invitations)})
+        </h3>
+        <p
+          :if={@invitations == []}
+          id="registrations-invitations-empty"
+          class="mt-2 text-sm text-base-content/70"
+        >
+          {gettext("No pending invitations.")}
+        </p>
+        <ul
+          :if={@invitations != []}
+          id="registrations-invitations"
+          class="mt-3 divide-y divide-base-300"
+        >
+          <li
+            :for={%{invitation: invitation} = row <- @invitations}
+            id={"registrations-invitation-#{invitation.id}"}
+            class="flex flex-wrap items-center justify-between gap-4 py-3"
+          >
+            <div class="min-w-0">
+              <p class="truncate font-medium">{invitation.email}</p>
+              <p class="mt-0.5 flex flex-wrap items-center gap-1 text-xs text-base-content/70">
+                <.badge variant="outline">{role_label(invitation.role)}</.badge>
+                <span :if={inviter(invitation)}>
+                  {gettext("Invited by %{name}.", name: inviter(invitation))}
+                </span>
+                <span class={!Invitations.live?(invitation) && "text-warning"}>
+                  {invitation_status(invitation)}
+                </span>
+              </p>
+            </div>
+            <div class="flex shrink-0 items-center gap-1">
+              <.button
+                :if={row.resend?}
+                id={"registrations-resend-#{invitation.id}"}
+                type="button"
+                size="sm"
+                phx-click="resend_invitation"
+                phx-value-id={invitation.id}
+                aria-label={gettext("Resend the invitation to %{email}", email: invitation.email)}
+              >
+                {gettext("Resend")}
+              </.button>
+              <.button
+                :if={row.revoke?}
+                id={"registrations-revoke-#{invitation.id}"}
+                type="button"
+                variant="ghost"
+                size="sm"
+                phx-click="revoke_invitation"
+                phx-value-id={invitation.id}
+                data-confirm={gettext("Revoke this invitation? Its link will stop working.")}
+                aria-label={gettext("Revoke the invitation to %{email}", email: invitation.email)}
+              >
+                <.icon name="hero-x-mark" class="size-4" />
+              </.button>
+            </div>
+          </li>
+        </ul>
       </section>
 
       <section class="mt-12 border-t border-base-300 pt-8">

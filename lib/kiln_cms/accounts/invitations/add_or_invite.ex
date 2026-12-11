@@ -31,6 +31,24 @@ defmodule KilnCMS.Accounts.Invitations.AddOrInvite do
   never lowers (`Invitations.grant_membership/4`), because no one chose the
   lower tier for that account.
 
+  ## A site admin only invites
+
+  A standing site admin inviting to their own site (#2451,
+  `KilnCMS.Accounts.Checks.SiteAdminOfInvitationOrg`) gets the last three rows
+  of the table and nothing else: the address is invited (`:invited`), or an
+  expired invitation sent again (`:reinvited`), or a live one reported
+  (`:already_invited`, a row their own Registrations page lists). No account
+  or membership is looked up, so nothing is added, no registration is
+  approved, and the answer is the same whether the address has an account,
+  or a membership on the site, or neither. Membership writes stay a platform
+  admin's. Accepting decides the rest, as for any invitation
+  (`Invitations.grant_membership/4`; such an invitation never raises an
+  existing member). The path is chosen by the decision the policies' bypass
+  makes (`KilnCMS.Accounts.Checks.PlatformAdmin`): anyone it does not admit,
+  a platform admin whose power the shared console origin withholds included,
+  takes the site-admin path, with the request's tenant passed on to every
+  read and write so the same check decides each one.
+
   ## As the actor, all the way down
 
   Every read and write here runs as the calling admin with authorization on —
@@ -48,6 +66,7 @@ defmodule KilnCMS.Accounts.Invitations.AddOrInvite do
   require Logger
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.Checks.PlatformAdmin
   alias KilnCMS.Accounts.Errors.InvitationRefused
   alias KilnCMS.Accounts.Invitation
   alias KilnCMS.Accounts.Invitations
@@ -68,6 +87,13 @@ defmodule KilnCMS.Accounts.Invitations.AddOrInvite do
       context: Map.take(input.context, [Recorder.context_key(), Recorder.tenant_key()])
     ]
 
+    if PlatformAdmin.match?(context.actor, %{resource: input.resource, action: input.action}, []),
+      do: add_or_invite(args, opts),
+      else: invite(args, Keyword.put(opts, :tenant, input.tenant))
+  end
+
+  # A platform admin: the whole table.
+  defp add_or_invite(args, opts) do
     with {:ok, user} <- find_user(args.email, opts),
          {:ok, membership} <- membership(user, args.organization_id, opts) do
       cond do

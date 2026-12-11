@@ -266,6 +266,8 @@ config :kiln_cms, KilnCMS.Accounts.AccountThrottle,
   window: :timer.minutes(15),
   mail_budget: 1_000_000,
   mail_window: :timer.hours(1),
+  # Per sender (#2451): the suite's seeded admins send many invitations.
+  invitation_sender_budget: 1_000_000,
   # The second-factor budget (#714) keys on a user id rather than an email, so
   # it cannot collide across test files the way the others can — but the 2FA
   # controller suite drives several attempts against one seeded user, and the

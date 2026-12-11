@@ -6,15 +6,24 @@ defmodule KilnCMS.Accounts.Invitation do
   own rather than an account written up front, and for the token's rules.
 
   Global, not tenant-scoped, like `KilnCMS.Accounts.OrgMembership`: the accept
-  page looks a token up whichever host it is opened on, and the Team page reads
-  and acts on one org's rows by `organization_id` (`:for_org`).
+  page looks a token up whichever host it is opened on, and the Team and
+  Registrations pages read and act on one org's rows by `organization_id`
+  (`:for_org`).
 
   ## Who may do what
 
-    * **Invite, resend, revoke, list** — platform admins only, as for
-      memberships. A temporary platform admin cannot invite or resend
-      (`Validations.StandingAdminOnly`): an accepted invitation outlasts the
-      grant that sent it.
+    * **Invite, resend, revoke, list** — platform admins, on every site and at
+      every tier, as for memberships. A temporary platform admin cannot invite
+      or resend (`Validations.StandingAdminOnly`): an accepted invitation
+      outlasts the grant that sent it.
+    * **The same, on one site** — a standing admin of that site (#2451,
+      `Checks.SiteAdminOfInvitationOrg`), asking with that site as the
+      request's tenant, at `:editor` or `:viewer` tier with no custom role:
+      for a resend, both the row and the new values. A temporary grant to
+      site admin does not count. Their `:add_or_invite` only invites
+      (`Invitations.AddOrInvite`), and their invitation never raises an
+      existing member at accept (`Invitations.grant_membership/4`). The
+      Registrations page (`KilnCMSWeb.RegistrationsLive`) is where they do it.
     * **Retire** — the invitations system actor only, when a membership
       change supersedes the invitation (#2452); recorded as
       `invitation_revoked`.
@@ -79,7 +88,7 @@ defmodule KilnCMS.Accounts.Invitation do
     defaults [:read]
 
     create :invite do
-      description "Invite an address to a site at a tier (platform admins)."
+      description "Invite an address to a site at a tier (platform admins; site admins below admin)."
       accept [:organization_id, :email, :role, :role_id]
 
       # A temporary admin's invitation would outlast its grant; a client-chosen
@@ -108,7 +117,7 @@ defmodule KilnCMS.Accounts.Invitation do
     # A new token (the old link stops working) and the clock restarted. Also
     # what inviting an address with an expired invitation does.
     update :resend do
-      description "Send an invitation again with a new token (platform admins)."
+      description "Send an invitation again with a new token (platform admins; site admins below admin)."
       # The tier may be re-chosen: inviting an address whose invitation expired
       # resends it with what the admin picked this time.
       accept [:role, :role_id]
@@ -132,7 +141,7 @@ defmodule KilnCMS.Accounts.Invitation do
     end
 
     destroy :revoke do
-      description "Withdraw a pending invitation; its link stops working (platform admins)."
+      description "Withdraw a pending invitation; its link stops working (platform admins; site admins below admin)."
       require_atomic? false
 
       change {KilnCMS.Security.Changes.Record,
@@ -168,7 +177,7 @@ defmodule KilnCMS.Accounts.Invitation do
     end
 
     read :for_org do
-      description "A site's invitations, live and expired (backs the Team page)."
+      description "A site's invitations, live and expired (backs the Team and Registrations pages)."
       argument :organization_id, :uuid, allow_nil?: false
       filter expr(organization_id == ^arg(:organization_id))
       prepare build(sort: [inserted_at: :asc])
@@ -200,9 +209,10 @@ defmodule KilnCMS.Accounts.Invitation do
     end
 
     # The Team page's "Add or invite": an address with a confirmed account is
-    # added straight away; any other is invited.
+    # added straight away; any other is invited. A site admin's (the
+    # Registrations page's "Invite someone") only ever invites (#2451).
     action :add_or_invite, :map do
-      description "Add an existing account to a site, or invite the address (platform admins)."
+      description "Add an existing account to a site, or invite the address (platform admins; a site admin's only invites)."
       argument :organization_id, :uuid, allow_nil?: false
       argument :email, :ci_string, allow_nil?: false
       argument :role, :atom, constraints: [one_of: [:admin, :editor, :viewer]], default: :viewer
@@ -245,15 +255,39 @@ defmodule KilnCMS.Accounts.Invitation do
       authorize_if always()
     end
 
+    # Each policy below names its actions rather than an `action_type`, so a
+    # site admin's invitations (#2451) are decided by their own policies
+    # alone: Ash ANDs every policy that applies, and a blanket refusal would
+    # otherwise refuse them too. An action no policy names is refused
+    # outright.
+
     # Reads: nobody's, except, while the console shares an origin, a platform
     # admin's of the request's own org's invitations (ADR 0093,
     # `Checks.PlatformAdminOnRequestOrg`). Until then the bypass above admits
-    # them.
-    policy action_type(:read) do
+    # them. `:by_token` is refused to everyone above.
+    policy action(:read) do
       authorize_if KilnCMS.Accounts.Checks.PlatformAdminOnRequestOrg
     end
 
-    policy action_type([:create, :update, :destroy, :action]) do
+    # A site's own invitations, also to a standing admin of that site asking
+    # from its own host (#2451, `Checks.SiteAdminOfInvitationOrg`).
+    policy action(:for_org) do
+      authorize_if KilnCMS.Accounts.Checks.PlatformAdminOnRequestOrg
+      authorize_if KilnCMS.Accounts.Checks.SiteAdminOfInvitationOrg
+    end
+
+    # Inviting to a site, and resending or revoking its invitations: a
+    # standing admin of that site, on that site's host, at editor or viewer
+    # tier with no custom role (#2451). `:admin` invitations and custom roles
+    # stay a platform admin's (the bypass above). A site admin's
+    # `:add_or_invite` only ever invites (`Invitations.AddOrInvite`).
+    policy action([:invite, :resend, :revoke, :add_or_invite]) do
+      authorize_if KilnCMS.Accounts.Checks.SiteAdminOfInvitationOrg
+    end
+
+    # The system-only writes, refused to every person. `:retire` repeats its
+    # grant from above; `:prune_expired` is the AshOban sweep's (above).
+    policy action([:consume, :accept_existing, :retire, :prune_expired]) do
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :invitations, action: :retire}
       forbid_if always()
     end

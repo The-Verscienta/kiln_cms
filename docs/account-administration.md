@@ -15,7 +15,7 @@ because they are about different objects:
 | Lists | `OrgMembership` rows for **this site** | every `User` on the **instance** |
 | Answers | who may author what *here* | who has registered at all |
 | Sets | site tier, custom role, per-member scope axes | platform role, temporary role, audiences on this site |
-| Can do | add an existing account to this site, or [invite an address by email](#invite-someone-to-a-site) | create nothing — accounts arrive by sign-up, SSO, an accepted invitation or the first-run wizard |
+| Can do | add an existing account to this site, or [invite an address by email](#invite-someone-to-a-site) (a site admin invites from Registrations) | create nothing — accounts arrive by sign-up, SSO, an accepted invitation or the first-run wizard |
 | Also | publishing policy for the site | password resets, session revocation, account removal |
 
 Both offer **temporary tiers** — the team page for the site tier, this page for
@@ -387,9 +387,21 @@ an invitation, and grant nothing before that.
 ## Invite someone to a site
 
 Bring a person onto one site with the tier they should have there, whether or
-not they have an account yet. You need the platform admin role, and it must be
-your **standing** role: a temporary admin can open Team but cannot invite or
-resend, because an accepted invitation would outlast the grant.
+not they have an account yet. Who can invite, and from where:
+
+| You are | Invite from | Tiers | Custom role | Resend and revoke |
+|---|---|---|---|---|
+| a platform admin | **Team** (`/editor/team`), or **Registrations** | any | yes, on Team | every invitation |
+| an admin of this site | **Registrations** (`/editor/registrations`), on this site's host | *Editor*, *Viewer* | no | invitations below admin with no custom role, whoever sent them |
+
+Either way the role must be your **standing** one: a temporary admin, of the
+platform or of the site, cannot invite or resend, because an accepted
+invitation would outlast the grant. A temporary platform admin who stands admin
+of the site is refused too. A site admin invites only to their own site, and
+only from that site's own host: asking from another site's host is refused, so
+a script on another site's pages can't use your session to invite people to
+yours. Site admins invite from [Registrations](#invite-someone-as-a-site-admin);
+the steps below are the platform admin's, on Team.
 
 Invitations work on an invite-only site (`:registration_enabled` false) too:
 that is what they are for there.
@@ -535,13 +547,58 @@ sessions end as the accept commits.
 A **confirmed** account accepting with one click keeps all of it, as does a
 confirmed account resetting its password or signing in by magic link.
 
+### Invite someone as a site admin
+
+As a standing admin of a site, you invite people to it from
+**Registrations** (`/editor/registrations`), on the site's own host (#2451).
+Team stays a platform admin's page.
+
+1. Open **Registrations** on the site's host. Below the registration lists is
+   **Invite someone**: "Email someone a link to join this site as an editor
+   or a viewer. The link works for 7 days. To invite an admin or give a
+   custom role, ask a platform admin."
+2. Enter the address in **Email** and pick a **Site tier**, *Viewer* (the
+   default) or *Editor*.
+3. Click **Send invitation**. You see "Invitation sent to (address)." and the
+   address appears under **Pending invitations (n)** with its tier, "Invited
+   by (you)." on your own invitations, and "Expires (date and time, UTC)".
+
+The invitee then accepts as in steps 4 to 6 above. Three things differ from a
+platform admin's **Add or invite**:
+
+- **It always sends an invitation.** An address that already has an account,
+  is already a member here, or has a registration waiting here is invited all
+  the same: nothing is added or approved, and the page says the same thing
+  whatever the address holds, so it can't be used to find out who has an
+  account. Approving a waiting registration is done in the list above, with
+  **Approve**.
+- **It never raises anyone.** If the invitee is already a member here at a
+  lower tier, accepting leaves their tier as it is and the page says "You're
+  already a member of (site) as (tier); nothing changed."
+  ([If the invitee is already a member](#if-the-invitee-is-already-a-member)).
+- **A suppressed address is not named as one.** You see "Couldn't send an
+  invitation to that address.": the suppression list is instance-wide and
+  records other sites' bounces. Ask a platform admin if it should be cleared.
+
+Each pending invitation below admin tier with no custom role has **Resend** and
+the **×** revoke button, whoever sent it; an admin-tier invitation, or one
+naming a custom role, has neither (a platform admin manages it on Team). A
+temporary site admin sees no **Invite someone** at all.
+
+If you stop being an admin of the site, the invitations you sent stay pending
+until someone revokes them or they expire (7 days), as a platform admin's do:
+they are listed with you as the sender. They are at most *Editor*, and they
+never raise anyone who is already a member.
+
 ### Resend or revoke an invitation
 
-Both buttons are on the invitation's row under **Pending invitations**.
+Both buttons are on the invitation's row under **Pending invitations**, on
+Team and, for a site admin, on Registrations.
 
 - **Resend** mails a new link and restarts the 7 days. The previous link stops
-  working. You see "Invitation sent again to (address)." A standing platform
-  admin only, as for inviting.
+  working. You see "Invitation sent again to (address)." A standing admin
+  only, as for inviting: a site admin may resend invitations below admin with
+  no custom role, and may not change one to admin or add a custom role.
 - The **×** button ("Revoke the invitation to (address)") asks "Revoke this
   invitation? Its link will stop working." Confirm, and you see "Invitation
   revoked." The row is gone.
@@ -564,14 +621,19 @@ person can join between the invitation and the accept: through the site's own
 single sign-on, or by registering and being approved. Accepting then compares
 the invited tier with the one they hold:
 
-- **Lower than the invited tier:** the membership is raised to it. If the
+- **Lower than the invited tier, and a standing platform admin sent it:** the
+  membership is raised to it. If the
   invitation names a custom role, the membership takes that too; if not, it
   keeps its own. Everything else on the row stays: audiences, content type
   scopes, field grants. The member's sessions are signed out once the accept
   commits, so their next request runs with the new tier. The security log
   records *Role granted*, with the previous role and no person.
-- **The invited tier or higher:** nothing changes, and the invitation is used
-  up. An invitation never lowers anyone.
+- **The invited tier or higher, or anyone else sent it:** nothing changes,
+  and the invitation is used up. An invitation never lowers anyone, and one a
+  site admin sent never raises anyone (#2451): membership tiers are a platform
+  admin's to change, so a site admin's link can't undo a platform admin's
+  demotion. The same holds for an invitation whose sender's account was
+  deleted. Before this, such an invitation raised the member.
 
 An account that has **no membership at all** but still carries a legacy
 editor or admin role (the account was created before site memberships and
@@ -658,9 +720,13 @@ registration on the site approved with the chosen tier, with `membership:`),
 `{:error, %Ash.Error.Invalid{}}` carrying a
 `KilnCMS.Accounts.Errors.InvitationRefused`;
 `InvitationRefused.reason/1` returns `:already_member`, `:already_invited`,
-`:suppressed` or `:mail_budget`. Every read and write runs as `actor`, so an
+`:suppressed`, `:undeliverable` (a suppressed address, said to a site admin),
+`:mail_budget` or `:sender_budget`. Every read and write runs as `actor`, so an
 editor, a viewer or no actor gets `Ash.Error.Forbidden` before the address is
-looked up. `invite_to_org/2`, `resend_invitation/3`, `revoke_invitation/2` and
+looked up. A standing site admin passes `tenant:` the site
+(`tenant: org` or its id) as well, and gets only `:invited`, `:reinvited` or
+`:already_invited`; without the tenant, or at admin tier, or with a
+`role_id`, they get `Ash.Error.Forbidden`. `invite_to_org/2`, `resend_invitation/3`, `revoke_invitation/2` and
 `list_invitations_for_org/2` are the single steps. The accept actions are
 system-only; only the invitation page calls them.
 
@@ -680,6 +746,16 @@ On the Team page:
 - **"That address has been sent too many invitations in the last hour. Try
   again later."** Each address has a mail budget (5 invitations per hour by
   default), so the form cannot be used to flood someone's inbox.
+
+On Registrations, a site admin can also see:
+
+- **"Couldn't send an invitation to that address."** No mail would go out to
+  it (it is on a suppression list). A platform admin can tell you why.
+- **"You've sent too many invitations in the last hour. Try again later."**
+  Each person can send 30 invitations an hour, whatever the addresses; the
+  same budget applies to platform admins.
+- **"You don't have permission to invite people to this site."** Your admin
+  role here is temporary, or you are not on this site's own host.
 - **An error ending "must be a valid email address".** The address has no `@`,
   more than one, a space in the domain, or is over 254 characters.
 - **An error saying the tier "can only be granted by a standing admin".** Your
