@@ -43,6 +43,7 @@ import {watchLiveness} from "./liveness"
 import {watchConnectionNotices} from "./connection_notice"
 import {safeStorage} from "./safe_storage"
 import {BackupDownload} from "./backup_download"
+import {Clipboard} from "./clipboard_copy"
 
 const clamp01 = (n) => Math.min(Math.max(n, 0), 1)
 
@@ -401,15 +402,9 @@ const Hooks = {
       }
     },
   },
-  Clipboard: {
-    mounted() {
-      this.el.addEventListener("click", () => {
-        navigator.clipboard
-          .writeText(this.el.dataset.clipboardText || "")
-          .then(() => this.pushEvent("copied", {}))
-      })
-    },
-  },
+  // A Copy button with `data-clipboard-text`; a refused copy falls back,
+  // selects the text and says so (#2348) — see assets/js/clipboard_copy.js.
+  Clipboard,
   // Copy preview link (content editor): the link is minted on click, so there
   // is nothing to copy until the server replies. A refused write (the reply
   // arrived after the click's user activation lapsed) is not an error — the

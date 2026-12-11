@@ -86,10 +86,14 @@ What can go wrong:
   has. Click **Rotate secret** and give the receiver the new secret
   ([Rotate a webhook signing secret](#rotate-a-webhook-signing-secret),
   [secrets rotation](secrets-rotation.md)).
-- **Copy does nothing and no "copied" message appears**: the browser refused
-  the clipboard write, which it does on a page not served over HTTPS (other
-  than `localhost`) or when clipboard access is blocked. Select the revealed
-  secret and copy it by hand.
+- **"Your browser did not allow copying. The text is selected: press Ctrl+C
+  (⌘C on a Mac) to copy it."**: the browser refused the clipboard write, which
+  it does on a page not served over HTTPS (other than `localhost`), when
+  clipboard access is blocked, or in an older browser. Kiln selects the
+  revealed secret for you; press Ctrl+C (⌘C) to copy it. If the message says
+  "Select the text and copy it by hand." instead, nothing could be selected:
+  select the revealed secret yourself and copy it. Serving the editor over
+  HTTPS makes **Copy** work again.
 
 ## Rotate a webhook signing secret
 

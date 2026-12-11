@@ -174,6 +174,89 @@ defmodule KilnCMS.Delivery.Feed.RelayTest do
     end
   end
 
+  describe "a relay's paced fan-out" do
+    test "reaches every subscriber, a chunk at a time, pausing between chunks", %{site: site} do
+      topic = Feed.topic(site)
+      test = self()
+      # The test process is subscribed in setup; four more make five
+      # subscribers, three chunks of two.
+      forwarders = for n <- 1..4, do: forwarder(topic, test, n)
+      on_exit(fn -> Enum.each(forwarders, &Process.exit(&1, :kill)) end)
+
+      {elapsed_us, :ok} = :timer.tc(fn -> Relay.fan_out(KilnCMS.PubSub, topic, :event, 2, 40) end)
+
+      assert_received :event
+      for n <- 1..4, do: assert_receive({:forwarded, ^n, :event}, 1_000)
+      # Two pauses, between the three chunks.
+      assert elapsed_us >= 80_000
+    end
+
+    test "does not pause when the subscribers fit in one chunk", %{site: site} do
+      {elapsed_us, :ok} =
+        :timer.tc(fn -> Relay.fan_out(KilnCMS.PubSub, Feed.topic(site), :event, 2, 5_000) end)
+
+      assert_received :event
+      assert elapsed_us < 5_000_000
+    end
+
+    test "keeps one site's events in order across chunks", %{site: site} do
+      topic = Feed.topic(site)
+      test = self()
+      forwarder = forwarder(topic, test, 1)
+      on_exit(fn -> Process.exit(forwarder, :kill) end)
+
+      put_relay_config(chunk_size: 1, pause_ms: 0)
+
+      ids = for _ <- 1..20, do: Ecto.UUID.generate()
+      Enum.each(ids, &publish!(site, &1))
+      :ok = Feed.sync(site)
+
+      assert drain() == ids
+
+      forwarded =
+        for _ <- ids do
+          assert_receive {:forwarded, 1, {:kiln_feed, %Event{id: id}}}, 1_000
+          id
+        end
+
+      assert forwarded == ids
+    end
+  end
+
+  # A process subscribed to `topic` that forwards what it receives to `test`,
+  # tagged with `n`. Returns once it is subscribed.
+  defp forwarder(topic, test, n) do
+    pid =
+      spawn(fn ->
+        :ok = Phoenix.PubSub.subscribe(KilnCMS.PubSub, topic)
+        send(test, {:subscribed, n})
+        forward(test, n)
+      end)
+
+    assert_receive {:subscribed, ^n}, 1_000
+    pid
+  end
+
+  defp forward(test, n) do
+    receive do
+      message -> send(test, {:forwarded, n, message})
+    end
+
+    forward(test, n)
+  end
+
+  defp put_relay_config(config) do
+    previous = Application.fetch_env(:kiln_cms, Relay)
+    Application.put_env(:kiln_cms, Relay, config)
+
+    on_exit(fn ->
+      case previous do
+        {:ok, value} -> Application.put_env(:kiln_cms, Relay, value)
+        :error -> Application.delete_env(:kiln_cms, Relay)
+      end
+    end)
+  end
+
   defp publish_from_bare_process!(site, id) do
     test = self()
 

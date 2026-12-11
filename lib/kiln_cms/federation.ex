@@ -176,7 +176,9 @@ defmodule KilnCMS.Federation do
   `follower_id` says whose bookkeeping its outcome lands on:
 
     * set — the inbox had exactly one follower when the row was written, and
-      the outcome is exactly that follower's;
+      the outcome is exactly that follower's. An `Accept` (written by
+      `KilnCMS.Federation.Inbox`, not here) always sets it, and goes to the
+      follower's personal inbox (#3186);
     * `nil` — several followers shared the inbox, and the outcome is every
       follower whose `delivery_inbox/1` is the row's `inbox_uri` when the
       delivery settles (`Follower`'s `:at_inbox`).

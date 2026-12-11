@@ -534,14 +534,39 @@ defmodule KilnCMS.Cache do
   def name_terms_key(org_id), do: "search:name_terms:v2:#{org_id}"
 
   @doc """
+  Cache key for one owner's custom-field definitions on a site
+  (`KilnCMS.CMS.CustomFieldRegistry`, #2357). `owner` is built by that module
+  (`type:<type>`, `definition:<uuid>`, `all_dynamic`), never taken from a
+  request. Busted, every owner of the site at once, by
+  `bust_type_registry/1`.
+  """
+  @spec field_definitions_key(Ash.UUID.t(), String.t()) :: String.t()
+  def field_definitions_key(org_id, owner), do: field_definitions_prefix(org_id) <> owner
+
+  # The one place the shape of that key's site segment is written, so the bust
+  # below cannot drift from it and silently match nothing.
+  defp field_definitions_prefix(org_id), do: "content_types:field_definitions:#{org_id}:"
+
+  @doc """
   Drop a site's cached dynamic-type registry so a `TypeDefinition` write is
   visible on the next request instead of waiting out the TTL. Like the sitemap
   key, this aggregate isn't touched by per-record `bust/3`, so
   `Changes.BustTypeRegistry` calls it explicitly with the writing record's org.
+
+  Also drops the site's cached custom-field definitions
+  (`field_definitions_key/2`) on **every node**, through
+  `KilnCMS.Cache.ClusterBust.broadcast_prefix/1`: they decide which fields a
+  `custom_filter` may name, so a field made private stops answering anonymous
+  filters on every node, not only on the one that took the write. The rest of
+  this bust (the type registry, private and name fields among it) stays
+  node-local, as it was. The prefix walk is one more per field or type write
+  on each node, beside `bust_all_feeds/1`'s.
   """
   @spec bust_type_registry(Ash.UUID.t()) :: :ok
   def bust_type_registry(org_id) do
     if enabled?() do
+      ClusterBust.broadcast_prefix(field_definitions_prefix(org_id))
+
       # The list the controller accepts, so a new format cannot miss its bust.
       formats =
         for format <- KilnCMS.SchemaExport.served_formats(),

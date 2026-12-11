@@ -162,6 +162,7 @@ defmodule KilnCMSWeb.AuthLandmarksTest do
       {"/sign-in", "user-password-register-with-password_password", "new-password"},
       {"/sign-in", "user-password-register-with-password_password_confirmation", "new-password"},
       {"/sign-in", "user-password-request-password-reset-token_email", "email"},
+      {"/sign-in", "user-magic-link-request-magic-link_email", "email"},
       {"/register", "user-password-register-with-password_password", "new-password"},
       {"/reset", "user-password-request-password-reset-token_email", "email"},
       {"/password-reset/sometoken", "user-password-reset-password-with-token_password",
@@ -181,20 +182,13 @@ defmodule KilnCMSWeb.AuthLandmarksTest do
     end
 
     # The remember-me box and the hidden tokens are left alone, and no other
-    # visible text-like input on these pages goes without a hint.
-    #
-    # Except the magic-link request's email box: the library renders it from
-    # `Components.MagicLink`, which `Components.SignIn` names by module with no
-    # override to re-point it, so it has no hint yet. Left out by name rather
-    # than by a looser selector, so a second gap still fails.
+    # visible text-like input on these pages goes without a hint. The
+    # magic-link request's email box included (#2388): `KilnCMSWeb.AuthSignIn`
+    # draws it from `KilnCMSWeb.AuthMagicLinkForm`.
     test "every other email and password input on /sign-in carries autocomplete", %{conn: conn} do
       d = conn |> get("/sign-in") |> html_response(200) |> doc()
 
-      for input <-
-            LazyHTML.query(
-              d,
-              "input[type=email]:not(#user-magic-link-request-magic-link_email), input[type=password]"
-            ) do
+      for input <- LazyHTML.query(d, "input[type=email], input[type=password]") do
         assert LazyHTML.attribute(input, "autocomplete") != [],
                "missing autocomplete: #{LazyHTML.to_html(input)}"
       end

@@ -26,6 +26,28 @@ defmodule KilnCMS.Delivery.Feed.Relay do
   When no relay can be found (the supervisor is not running, or the
   partition's child is restarting), the local half is broadcast inline as
   before.
+
+  ## Paced fan-out
+
+  Moving the send loop into the relay was not enough on its own. A broadcast
+  to 10,000 subscribers makes all of them runnable at once, and the
+  publisher's remaining work (the other `after_transaction` hooks, its reply)
+  then waits in the schedulers' run queues behind them: publish p95 stayed at
+  about 124 ms against 33 ms with no subscribers.
+
+  So a relay sends to at most `chunk_size` subscribers at a time and pauses
+  `pause_ms` between chunks (default: 1,000 and 1 ms), which keeps the run
+  queues short enough for other processes to get through. A topic with no more
+  subscribers than one chunk gets them all in one go, as
+  `Phoenix.PubSub.local_broadcast/3` would send them. The cost moves to the
+  subscribers: the last of 10,000 hears an event nine pauses (some 10–20 ms)
+  later, and the sites sharing the relay's partition wait for it too.
+
+  The chunks are sent from the PubSub registry's subscriber list as it stood
+  when the relay took the event, so a process that subscribes mid-event gets
+  the next event, not this one. A PubSub started with a custom dispatcher is
+  broadcast unpaced. Both settings are read from
+  `config :kiln_cms, #{inspect(__MODULE__)}`, for tuning and tests.
   """
   use GenServer
 
@@ -33,6 +55,8 @@ defmodule KilnCMS.Delivery.Feed.Relay do
 
   @pubsub KilnCMS.PubSub
   @relays KilnCMS.Delivery.Feed.Relays
+  @chunk_size 1_000
+  @pause_ms 1
 
   @doc "The `PartitionSupervisor` the application starts the relays under."
   def supervisor, do: @relays
@@ -90,7 +114,17 @@ defmodule KilnCMS.Delivery.Feed.Relay do
 
   @impl true
   def handle_cast({:broadcast, topic, message}, state) do
-    Phoenix.PubSub.local_broadcast(@pubsub, topic, message)
+    config = Application.get_env(:kiln_cms, __MODULE__, [])
+
+    :ok =
+      fan_out(
+        @pubsub,
+        topic,
+        message,
+        Keyword.get(config, :chunk_size, @chunk_size),
+        Keyword.get(config, :pause_ms, @pause_ms)
+      )
+
     {:noreply, state}
   rescue
     # One malformed event must not crash-loop the relay every other event of
@@ -105,4 +139,33 @@ defmodule KilnCMS.Delivery.Feed.Relay do
 
   @impl true
   def handle_call(:sync, _from, state), do: {:reply, :ok, state}
+
+  # What `Phoenix.PubSub.local_broadcast/3` does with the default dispatcher
+  # (`Phoenix.PubSub.dispatch/3` over every entry registered on `topic`), a
+  # chunk at a time with a pause between chunks. Called in the relay, never in the publisher.
+  @doc false
+  @spec fan_out(atom(), String.t(), term(), pos_integer(), non_neg_integer()) :: :ok
+  def fan_out(pubsub, topic, message, chunk_size, pause_ms)
+      when is_atom(pubsub) and is_binary(topic) and is_integer(chunk_size) and chunk_size > 0 do
+    case Registry.meta(pubsub, :pubsub) do
+      {:ok, {_adapter, _name, Phoenix.PubSub}} ->
+        pubsub
+        |> Registry.lookup(topic)
+        |> Enum.chunk_every(chunk_size)
+        |> Enum.with_index()
+        |> Enum.each(&send_chunk(&1, message, pause_ms))
+
+      _custom_dispatcher ->
+        Phoenix.PubSub.local_broadcast(pubsub, topic, message)
+    end
+  end
+
+  # Every chunk after the first waits `pause_ms` first. Each chunk goes
+  # through the default dispatcher's own `dispatch/3`, so a subscriber
+  # registered with `sender:` (a channel's fastlane) still gets its sender's
+  # encoded message and `finalize/1`, exactly as `local_broadcast/3` gives it.
+  defp send_chunk({chunk, index}, message, pause_ms) do
+    if index > 0, do: Process.sleep(pause_ms)
+    Phoenix.PubSub.dispatch(chunk, :none, message)
+  end
 end

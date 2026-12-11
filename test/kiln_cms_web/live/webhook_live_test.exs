@@ -691,6 +691,62 @@ defmodule KilnCMSWeb.WebhookLiveTest do
       assert {:error, _} = CMS.get_webhook_endpoint(endpoint.id, authorize?: false)
     end
 
+    # #2331: every row's Delete was named "Delete webhook", so a screen
+    # reader could not tell which endpoint a button acted on. Each row action
+    # now names its endpoint by the masked URL, after its visible label.
+    test "each row's actions name their own endpoint", %{conn: conn} do
+      first = seed_endpoint()
+
+      second =
+        Ash.Seed.seed!(WebhookEndpoint, %{
+          url: "https://other.test/hook",
+          events: ["page.published"],
+          active: false,
+          secret_encrypted: KilnCMS.Keys.Vault.encrypt("s3cret")
+        })
+
+      {:ok, lv, html} = conn |> log_in(authed_user(:admin)) |> live(~p"/editor/webhooks")
+
+      labels = fn endpoint ->
+        doc = LazyHTML.from_fragment(html)
+
+        for click <- ~w(ping toggle_active edit rotate_secret delete reveal_url), into: %{} do
+          node =
+            LazyHTML.query(
+              doc,
+              ~s(#webhook-#{endpoint.id} button[phx-click="#{click}"][phx-value-id="#{endpoint.id}"])
+            )
+
+          [label] = LazyHTML.attribute(node, "aria-label")
+          {click, label}
+        end
+      end
+
+      first_labels = labels.(first)
+      second_labels = labels.(second)
+
+      assert first_labels == %{
+               "ping" => "Ping #{@masked_url}",
+               "toggle_active" => "Disable #{@masked_url}",
+               "edit" => "Edit #{@masked_url}",
+               "rotate_secret" => "Rotate secret for #{@masked_url}",
+               "delete" => "Delete webhook #{@masked_url}",
+               "reveal_url" => "Reveal URL for #{@masked_url}"
+             }
+
+      assert second_labels["toggle_active"] == "Enable https://other.test"
+      assert second_labels["delete"] == "Delete webhook https://other.test"
+      assert first_labels["delete"] != second_labels["delete"]
+      refute html =~ @secret_segment
+
+      lv |> element("#reveal-url-#{first.id}") |> render_click()
+
+      assert has_element?(
+               lv,
+               ~s(#reveal-url-#{first.id}[phx-click="hide_url"][aria-label="Hide URL for #{@masked_url}"])
+             )
+    end
+
     # #2136: Delete used to be an unlabelled trash icon, easy to miss beside
     # three text buttons. It is a labelled button whatever the endpoint's state.
     test "the row offers a labelled Delete on an active endpoint", %{conn: conn} do

@@ -216,6 +216,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
      |> assign(:inline_reported, nil)
      |> assign(:inline_open_reported, nil)
      |> assign(:expand_new, nil)
+     |> assign(:refusals, 0)
      |> assign(:announcement, "")}
   end
 
@@ -393,7 +394,14 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   defp report_dirty(%{assigns: %{rows: true, definition: %{edit_inline: true}}} = socket) do
     %{inline_dirty: dirty, inline_reported: reported, definition: definition} = socket.assigns
     # In row order: the cascade saves cards in the order they are on screen.
-    keys = for item <- socket.assigns.items, Map.has_key?(dirty, item.id), do: item.id
+    # Only a row whose card is open: one that is not can't answer the
+    # cascade (#3249).
+    open = socket.assigns.inline_open
+
+    keys =
+      for item <- socket.assigns.items,
+          Map.has_key?(dirty, item.id) and Map.has_key?(open, item.id),
+          do: item.id
 
     cond do
       keys == reported ->
@@ -446,12 +454,18 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   defp replaces_dirty?(socket),
     do: not multiple?(socket) and Enum.any?(socket.assigns.ids || [], &card_dirty?(socket, &1))
 
+  # A refused dropdown change (#3253) leaves the server's pick as it was, so
+  # nothing in the `<select>` would re-render and it would keep showing the
+  # refused option. `refusals` is rendered on the select: the changed
+  # attribute makes LiveView patch it even while focused (a select that
+  # differs is patched and blurred), back to the option it holds.
   defp refuse_dirty(socket) do
-    assign(
-      socket,
+    socket
+    |> assign(
       :announcement,
       gettext("Save or discard the changes to this record before removing it.")
     )
+    |> update(:refusals, &(&1 + 1))
   end
 
   defp parent?(item, %{source: %{id: id, type: type}}) when is_binary(id),
@@ -1685,6 +1699,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
         candidates={@candidates}
         current={List.first(@items)}
         errors={@errors}
+        refusals={@refusals}
         target={@myself}
       />
 
@@ -2009,6 +2024,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   attr :candidates, :list, required: true
   attr :current, :map, default: nil
   attr :errors, :list, required: true
+  attr :refusals, :integer, default: 0
   attr :target, :any, required: true
 
   # The dropdown widget (#2284): the candidates as options, grouped by type
@@ -2036,6 +2052,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
         aria-describedby={@errors != [] && "#{@root}-errors"}
         phx-change="ref_select"
         phx-target={@target}
+        data-refusals={@refusals}
         class="field-select"
       >
         <option value="">{gettext("— None —")}</option>

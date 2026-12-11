@@ -51,12 +51,14 @@ end
 # ## On-the-fly image transforms (`/media/:id/t/…`)
 #
 # KILN_IMAGE_TRANSFORM_KEY is the HMAC key for signed transform URLs. Unset,
-# Kiln derives one from SECRET_KEY_BASE — enough for its own templates, which
-# sign server-side. Set it to let a server-side frontend sign URLs with the
-# SDKs (any size, not just the allowlist). It is a secret: it must never reach
-# a browser. Refused below 32 characters, because a short key is a guessable
-# one and the only thing between a stranger and every render the endpoint can
-# be made to do. `mix phx.gen.secret 32` makes one.
+# Kiln derives one from SECRET_KEY_BASE — enough for a theme or overlay that
+# signs in-process through `KilnCMSWeb.MediaComponents.transform_img/1` (the
+# stock templates sign nothing; they serve stored variants). Set it to let a
+# server-side frontend sign URLs with the SDKs (any size, not just the
+# allowlist). It is a secret: it must never reach a browser. Refused below 32
+# characters, because a short key is a guessable one and the only thing
+# between a stranger and every render the endpoint can be made to do.
+# `mix phx.gen.secret 32` makes one.
 case System.get_env("KILN_IMAGE_TRANSFORM_KEY") do
   blank when blank in [nil, ""] ->
     :ok

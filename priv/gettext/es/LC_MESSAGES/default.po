@@ -9245,6 +9245,11 @@ msgstr "Eliminar vista"
 msgid "Delete webhook"
 msgstr "Eliminar webhook"
 
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "Delete webhook %{url}"
+msgstr "Eliminar webhook %{url}"
+
 #: lib/kiln_cms_web/live/taxonomy_live.ex
 #, elixir-autogen, elixir-format
 msgid "Delete “%{name}”?"
@@ -9511,6 +9516,11 @@ msgstr "Directorio"
 #, elixir-autogen, elixir-format
 msgid "Disable"
 msgstr "Desactivar"
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "Disable %{url}"
+msgstr "Desactivar %{url}"
 
 #: lib/kiln_cms_web/live/federation_live.ex
 #, elixir-autogen, elixir-format
@@ -10135,6 +10145,11 @@ msgstr "Editar %{kind}"
 msgid "Edit %{name}"
 msgstr "Editar %{name}"
 
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "Edit %{url}"
+msgstr "Editar %{url}"
+
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Edit URL"
@@ -10597,6 +10612,11 @@ msgstr "Vaciar papelera"
 #, elixir-autogen, elixir-format
 msgid "Enable"
 msgstr "Activar"
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "Enable %{url}"
+msgstr "Activar %{url}"
 
 #: lib/kiln_cms_web/live/federation_live.ex
 #, elixir-autogen, elixir-format
@@ -12864,6 +12884,11 @@ msgstr "Ocultar"
 msgid "Hide URL"
 msgstr "Ocultar URL"
 
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "Hide URL for %{url}"
+msgstr "Ocultar URL de %{url}"
+
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
 #: lib/kiln_cms_web/live/content_editor/shared.ex
@@ -13311,6 +13336,11 @@ msgstr "Si la comprobación no carga, puedes enviar este formulario igualmente: 
 #, elixir-autogen, elixir-format
 msgid "If the link doesn't open, copy this address into your browser:"
 msgstr "Si el enlace no se abre, copia esta dirección en tu navegador:"
+
+#: lib/kiln_cms_web/controllers/auth_controller.ex
+#, elixir-autogen, elixir-format
+msgid "If this user exists in our database, you will be contacted with a sign-in link shortly."
+msgstr "Si este usuario existe en nuestra base de datos, recibirá en breve un enlace de inicio de sesión."
 
 #: lib/kiln_cms_web/controllers/auth_controller.ex
 #, elixir-autogen, elixir-format
@@ -19222,6 +19252,11 @@ msgstr "Imagen con texto alternativo y leyenda"
 msgid "Ping"
 msgstr "Probar"
 
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "Ping %{url}"
+msgstr "Probar %{url}"
+
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
 msgid "Ping URL"
@@ -21489,6 +21524,11 @@ msgstr "Mostrar URL"
 
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
+msgid "Reveal URL for %{url}"
+msgstr "Mostrar URL de %{url}"
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
 msgid "Reveal signing secret for %{url}"
 msgstr "Mostrar el secreto de firma de %{url}"
 
@@ -21707,6 +21747,11 @@ msgstr "Girar a la derecha"
 #, elixir-autogen, elixir-format
 msgid "Rotate secret"
 msgstr "Rotar secreto"
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "Rotate secret for %{url}"
+msgstr "Rotar secreto de %{url}"
 
 #: lib/kiln_cms_web/live/mail_settings_live.ex
 #, elixir-autogen, elixir-format
@@ -24549,6 +24594,11 @@ msgstr "Los pasos se cuentan de forma independiente — esto no es una tasa de c
 #, elixir-autogen, elixir-format
 msgid "Still in grace"
 msgstr "Aún en periodo de gracia"
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Still saving the related records. Try again when they are done."
+msgstr "Aún se están guardando los registros relacionados. Inténtalo de nuevo cuando terminen."
 
 #: lib/kiln_cms_web/live/branding_live.ex
 #, elixir-autogen, elixir-format
@@ -31449,6 +31499,16 @@ msgstr "Tu dirección: %{ip} (incluida)"
 msgid "Your address: %{ip} (not included)"
 msgstr "Tu dirección: %{ip} (no incluida)"
 
+#: lib/kiln_cms_web/clipboard_feedback.ex
+#, elixir-autogen, elixir-format
+msgid "Your browser did not allow copying. Select the text and copy it by hand."
+msgstr "Su navegador no permitió copiar. Seleccione el texto y cópielo manualmente."
+
+#: lib/kiln_cms_web/clipboard_feedback.ex
+#, elixir-autogen, elixir-format
+msgid "Your browser did not allow copying. The text is selected: press Ctrl+C (⌘C on a Mac) to copy it."
+msgstr "Su navegador no permitió copiar. El texto está seleccionado: pulse Ctrl+C (⌘C en Mac) para copiarlo."
+
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "Your browser is blocking notifications for this site. Allow them in the site settings, then try again."
@@ -34488,6 +34548,11 @@ msgstr[1] "%{count} encabezados enlazan con un número añadido: “%{example}�
 #, elixir-autogen, elixir-format
 msgid "“%{name}” holds %{count} tag(s). Delete the group anyway? The tags are kept and become ungrouped."
 msgstr "«%{name}» contiene %{count} etiqueta(s). ¿Eliminar el grupo de todos modos? Las etiquetas se conservan y quedan sin grupo."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "“%{name}” is also a built-in field of %{types}. In the API, filter[%{name}] means the built-in one: use custom_filter[%{name}] and custom_sort=%{name} for this field."
+msgstr "«%{name}» también es un campo integrado de %{types}. En la API, filter[%{name}] se refiere al campo integrado: usa custom_filter[%{name}] y custom_sort=%{name} para este campo."
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format

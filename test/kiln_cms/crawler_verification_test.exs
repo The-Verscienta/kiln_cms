@@ -545,7 +545,7 @@ defmodule KilnCMS.CrawlerVerificationTest do
         assert CrawlerVerification.check(:google, blocker, opts) == {:unverified, :pending}
         assert_receive {Stub, :blocked, resolver, _callers, :ptr, ^blocker}, 2_000
 
-        ip = address(family)
+        [ip, sibling] = in_one_network(family)
         before = spent(ip, opts)
         assert before["node"] == 1
 
@@ -562,7 +562,7 @@ defmodule KilnCMS.CrawlerVerificationTest do
 
         # Every one of its networks is at a cap of 1, and the node at 2: the
         # next address in them still gets its lookup.
-        assert CrawlerVerification.check(:google, neighbor(ip), opts) == {:unverified, :pending}
+        assert CrawlerVerification.check(:google, sibling, opts) == {:unverified, :pending}
       end
     end
 
@@ -605,8 +605,7 @@ defmodule KilnCMS.CrawlerVerificationTest do
     test "an IPv4 /24 is capped", %{opts: opts} do
       attach(@skipped)
       opts = Keyword.put(opts, :prefix_lookups_per_minute, inet: [{24, 2}, {16, 100}])
-      {a, b, c, _} = v4()
-      [first, second, third] = for d <- [1, 2, 3], do: fresh({a, b, c, d})
+      [first, second, third] = v4_in_one_24(3)
 
       assert CrawlerVerification.check(:google, first, opts) == {:unverified, :pending}
       assert CrawlerVerification.check(:google, second, opts) == {:unverified, :pending}
@@ -2152,6 +2151,29 @@ defmodule KilnCMS.CrawlerVerificationTest do
   # Inside Google's crawler /48, each in a /64 of its own.
   defp v6, do: fresh(PublicAddress.v6())
 
+  # `count` addresses in one /24, each one `v4/0` handed out, so no other test
+  # has used it (#3296). Addresses made by hand inside a drawn /24 (`.1`,
+  # `.2`, ...) were handed to earlier tests, and a lookup of theirs can still
+  # be running: its in-flight claim answers `:pending` without charging a cap,
+  # and `fresh/1` cannot clear a claim. The counter walks each /24 in order,
+  # so consecutive draws share one unless they cross a boundary, which a
+  # redraw steps past.
+  defp v4_in_one_24(count) do
+    ips = for _ <- 1..count, do: v4()
+
+    if ips |> Enum.uniq_by(&put_elem(&1, 3, 0)) |> length() == 1,
+      do: ips,
+      else: v4_in_one_24(count)
+  end
+
+  # Two unused addresses in one /24 (IPv4) or /64 (IPv6).
+  defp in_one_network(:inet), do: v4_in_one_24(2)
+
+  defp in_one_network(:inet6) do
+    ip = v6()
+    [ip, neighbor(ip)]
+  end
+
   defp fresh(ip) do
     CrawlerVerification.forget(ip)
     Stub.reset(ip)
@@ -2250,7 +2272,9 @@ defmodule KilnCMS.CrawlerVerificationTest do
   defp other_family(:inet), do: :inet6
   defp other_family(:inet6), do: :inet
 
-  # Another address in `ip`'s /24 (IPv4) or /64 (IPv6), never used before.
+  # Another address in `ip`'s /24 (IPv4) or /64 (IPv6). The IPv6 one is never
+  # used before; the IPv4 one may have been handed to an earlier test, so it
+  # only suits a check that starts no lookup. For a lookup, `in_one_network/1`.
   defp neighbor({a, b, c, d}), do: fresh({a, b, c, rem(d + 128, 254) + 1})
   defp neighbor({a, b, c, d, e, f, g, h}), do: fresh({a, b, c, d, e, f, g, h + 0x8000})
 

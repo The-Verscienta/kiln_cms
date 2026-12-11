@@ -468,6 +468,13 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   defp perform_autosave(%{assigns: %{restored: true}} = socket),
     do: assign(socket, :autosave_timer, nil)
 
+  # Nor while a Save cascade (#2283) is saving the record cards (#3248): the
+  # parent is written once they are, and a second write now would race it.
+  # The text stays `:pending`; the cascade's own write takes it, and a stopped
+  # cascade re-arms the timer (`ContentEditorLive`'s `resume_autosave/1`).
+  defp perform_autosave(%{assigns: %{cascade: %{}}} = socket),
+    do: assign(socket, :autosave_timer, nil)
+
   defp perform_autosave(%{assigns: %{save_state: :pending}} = socket) do
     cond do
       not autosaves?(socket) ->
