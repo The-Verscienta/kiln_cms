@@ -593,8 +593,6 @@ defmodule KilnCMSWeb.TeamLive do
     )
   end
 
-  defp site_admin?(user), do: RoleGrant.effective_role(user) == :admin
-
   defp erased?(%{anonymized_at: %DateTime{}}), do: true
   defp erased?(_user), do: false
 
@@ -1031,9 +1029,6 @@ defmodule KilnCMSWeb.TeamLive do
                   label={gettext("On this site:")}
                   access={@access[user.id]}
                 />
-                <p class="text-sm text-base-content/70">
-                  <.badge variant="info">{gettext("Site admin")}</.badge>
-                </p>
                 <p class="text-xs text-base-content/60">
                   {gettext(
                     "Admin on every site through their account role, so there is no site tier to set here."
@@ -1081,15 +1076,14 @@ defmodule KilnCMSWeb.TeamLive do
                       )}
                     </span>
                   </p>
+                  <%!-- No "Site admin" badge: the summary above already
+                        says admin, and the note why (#2364). --%>
                   <p
-                    :if={site_admin?(membership.user) or membership.custom_role}
+                    :if={membership.custom_role}
                     class="flex flex-wrap items-center gap-1 text-xs text-base-content/60"
                   >
-                    <.badge :if={site_admin?(membership.user)} variant="info">
-                      {gettext("Site admin")}
-                    </.badge>
-                    <span :if={membership.custom_role}>{gettext("Custom role:")}</span>
-                    <.badge :if={membership.custom_role} variant="outline">
+                    <span>{gettext("Custom role:")}</span>
+                    <.badge variant="outline">
                       {membership.custom_role.name}
                     </.badge>
                   </p>

@@ -121,6 +121,11 @@ You need the platform admin role.
    "Site tier Viewer, overridden by the platform admin role." A custom role is
    listed under the badge as **Custom role:**.
 
+   An account with no memberships at all (one made by `/setup`, or before
+   per-site memberships existed) shows **On the default site:** instead, with
+   the tier it holds there, and "No memberships: on the default site this
+   account uses its platform role." It has no tier on any other site.
+
 ### Check a team member's role on this site
 
 You need the platform admin role: **Team** is a platform-admin screen, and an
@@ -129,10 +134,12 @@ admin of one site is sent to the access-denied page.
 1. Open **Team** (`/editor/team`). Each member row shows **On this site:** and
    the tier that applies now, with the grant line when a temporary tier is
    live.
-2. A platform admin's row carries the *Site admin* badge and the
+2. A platform admin's row reads **On this site:** *Admin* with the
    "Site tier …, overridden by the platform admin role." note. Platform admins
    with no membership on the site are listed too, each with
-   **On this site:** *Admin*.
+   **On this site:** *Admin* and a line saying they are admin on every site
+   through their account role. Neither carries a separate *Site admin* badge:
+   the summary already says it.
 
 ### Check your own access
 
@@ -153,7 +160,9 @@ Anyone who can reach the console (editor or admin on the site) can do this.
   moment it expired, whatever the page still says.
 - **A standing viewer with an admin grant doesn't appear under the *Admin*
   filter.** The **Standing role** filter matches the stored role, not the
-  badge. Use the *Temporary role* status filter to find live grants.
+  badge, and says so under the select: "Matches the stored role; a temporary
+  grant doesn't count." That viewer is listed under *Viewer* while their badge
+  reads *Admin*. Use the *Temporary role* status filter to find live grants.
 - **The accounts list says *Viewer*, but the person edits a site.** **Platform:**
   is the platform role. Their tier on a site is under **Sites** on the account
   page, or on that site's **Team** page.
@@ -219,7 +228,10 @@ platform admin is refused here, for the reason in
 3. To grant a higher role for a while instead: under **Temporary role**, pick
    the **Grant role** and a duration in **For** (6 hours to 30 days), or a
    time in **Or until (UTC)**, and click **Grant**. The page says, for
-   example, "Admin until 2026-11-21 17:00 UTC." **End it now** ends it early.
+   example, "Admin until 2026-11-21 17:00 UTC." The header's **Platform:**
+   line then says until when and what follows; the **Temporary role** panel
+   doesn't repeat it. **End it now** ends it early. To extend it or grant a
+   different role, end it and grant a new one.
 
 **An erased account can't be given a platform role** (#3010). On an erased
 account's page, **Save access** and **Grant** fail with "belongs to an
