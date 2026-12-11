@@ -551,6 +551,12 @@ expiry, when a daily job deletes it. Entering the same address in **Add or
 invite** while it is expired resends it with the tier and custom role you
 picked this time.
 
+Below **Pending invitations** the page also says: "Changing a member's tier or
+custom role, or removing them, deletes their pending invitation. So does adding
+an invited address directly." Each of those deletes the invitation and records
+*Invitation revoked* in the security log with you as the person
+([If the invitee is already a member](#if-the-invitee-is-already-a-member)).
+
 ### If the invitee is already a member
 
 **Add or invite** refuses an address that is already on the site, but a
@@ -609,6 +615,15 @@ as the person. Otherwise a member you
 had just demoted could use the old link to raise themselves back, and one you
 had just removed could rejoin with it. Editing only a member's audiences or
 type scopes, or giving them a temporary role, leaves the invitation alone.
+Adding an invited address directly with **Add or invite** (it has a confirmed
+account now) deletes its pending invitation too, also recorded as *Invitation
+revoked* with you as the person.
+
+Every accept is recorded as *Invitation accepted*, with the invitee as the
+person and whether they joined, were raised, or already held the tier
+(`outcome` `joined`, `raised` or `already_member`), so an invitation that drops
+off **Pending invitations** without changing anything is still on the record
+([security-events.md](security-events.md)).
 
 Removing someone's last membership, on any site, also lowers their
 account-wide role to viewer and ends a temporary role below admin on the

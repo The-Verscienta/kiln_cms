@@ -22,10 +22,11 @@ defmodule KilnCMS.Accounts.Invitations.AcceptExisting do
     2. the invitation, re-read by token under a row lock — two clicks on one
        link serialize here and the second finds nothing;
     3. an `:admin` invitation still needs its sender to be a standing admin;
-    4. the membership (`Invitations.grant_membership/4`): added, or, if the
-       account is already on the site below the invited tier, raised to it
-       (#2452); at that tier or above, left as it is;
-    5. the invitation, consumed — whichever of those it was.
+    4. the invitation honoured (`Invitations.honour/4`, `via: :link`): the
+       membership added, or, if the account is already on the site below the
+       invited tier, raised to it (#2452), at that tier or above left as it
+       is; then the invitation consumed and `invitation_accepted` recorded,
+       whichever of those it was (#2575).
 
   It returns what happened, `%{outcome: :joined | :raised | :already_member,
   role: tier}`, `role` being the tier the account now holds on the site, so
@@ -71,10 +72,8 @@ defmodule KilnCMS.Accounts.Invitations.AcceptExisting do
       with {:ok, invitation} <- locked(token),
            true <- Invitations.inviter_still_admin?(invitation) || invalid(),
            {:ok, user} <- confirmed_account(invitation),
-           {:ok, %{outcome: outcome, membership: membership}} <-
-             Invitations.grant_membership(user, invitation, write_context),
-           :ok <- consume(invitation) do
-        %{outcome: outcome, role: membership.role}
+           {:ok, accepted} <- Invitations.honour(user, invitation, write_context, via: :link) do
+        accepted
       else
         {:error, error} -> KilnCMS.Repo.rollback(error)
       end
@@ -115,15 +114,6 @@ defmodule KilnCMS.Accounts.Invitations.AcceptExisting do
     if RestoreHold.held?(user),
       do: {:error, InvitationRefused.exception(field: :token, reason: :restore_held)},
       else: {:ok, user}
-  end
-
-  defp consume(invitation) do
-    # authorize?: false — the system-only consume of the invitation this
-    # transaction just honoured.
-    case Accounts.consume_invitation(invitation, authorize?: false) do
-      :ok -> :ok
-      {:error, error} -> {:error, error}
-    end
   end
 
   defp invalid, do: {:error, InvitationRefused.exception(field: :token, reason: :invalid)}

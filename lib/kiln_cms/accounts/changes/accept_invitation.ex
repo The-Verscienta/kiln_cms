@@ -23,9 +23,10 @@ defmodule KilnCMS.Accounts.Changes.AcceptInvitation do
       under a lock, so two submits of one link serialize and the second finds
       nothing; an `:admin` invitation re-checks that its sender is still a
       standing admin.
-    * **`after_action`**, in the same transaction: the membership the
-      invitation names (`KilnCMS.Accounts.Invitations.grant_membership/4`), then
-      the row consumed. All of it commits with the account or none of it does.
+    * **`after_action`**, in the same transaction: the invitation honoured
+      (`KilnCMS.Accounts.Invitations.honour/4`, `via: :link`): the membership
+      it names, the row consumed, and `invitation_accepted` recorded (#2575).
+      All of it commits with the account or none of it does.
       An unconfirmed account may already be on the site: a lower membership is
       raised to the invited tier, an equal or higher one left alone (#2452).
       What happened rides back on the returned user's metadata, under
@@ -117,13 +118,7 @@ defmodule KilnCMS.Accounts.Changes.AcceptInvitation do
     # action's own commit — `replay/2` below.
     {result, effects} =
       AfterCommit.capture(fn ->
-        with {:ok, %{outcome: outcome, membership: membership}} <-
-               Invitations.grant_membership(user, invitation, write_context, grant_opts),
-             # authorize?: false — the system-only consume of the invitation
-             # this transaction just honoured.
-             :ok <- Accounts.consume_invitation(invitation, authorize?: false) do
-          {:ok, %{outcome: outcome, role: membership.role}}
-        end
+        Invitations.honour(user, invitation, write_context, [via: :link] ++ grant_opts)
       end)
 
     with {:ok, outcome} <- result do

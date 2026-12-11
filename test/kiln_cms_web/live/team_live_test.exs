@@ -276,6 +276,26 @@ defmodule KilnCMSWeb.TeamLiveTest do
                "Expired invitations stay listed for #{Invitations.prune_after_days()} days, and inviting the address again resends it."
     end
 
+    test "Pending invitations says which member edits delete an invitation (#2575)", %{
+      conn: conn
+    } do
+      {:ok, view, _html} = live(conn, ~p"/editor/team")
+      refute has_element?(view, "#team-invitations-retire-hint")
+
+      view
+      |> form("#add-member-form", %{
+        "member" => %{"email" => "hint-#{System.unique_integer([:positive])}@example.com"}
+      })
+      |> render_submit()
+
+      hint = view |> element("#team-invitations-retire-hint") |> render()
+
+      assert hint =~
+               "Changing a member&#39;s tier or custom role, or removing them, deletes their pending invitation."
+
+      assert hint =~ "So does adding an invited address directly."
+    end
+
     test "the add form links to the invitation guide, at a heading that exists (#2454)", %{
       conn: conn
     } do

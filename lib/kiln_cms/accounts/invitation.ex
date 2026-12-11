@@ -145,8 +145,9 @@ defmodule KilnCMS.Accounts.Invitation do
     # An invitation a membership change has superseded (#2452): a platform
     # admin changed the tier or custom role of the person it names on its
     # site, or removed them, and `Changes.RetirePendingInvitation` retires it
-    # in that write's transaction so the link cannot undo the decision.
-    # System-only (as `SystemActor.new(:invitations)`). Recorded as the
+    # in that write's transaction so the link cannot undo the decision. A
+    # direct add of the address (`Invitations.AddOrInvite`) retires it too
+    # (#2575). System-only (as `SystemActor.new(:invitations)`). Recorded as the
     # revocation it is, with the admin who made the change as the actor when
     # the write carried one (`:retired_by` in the context).
     destroy :retire do
@@ -181,8 +182,9 @@ defmodule KilnCMS.Accounts.Invitation do
       prepare KilnCMS.Accounts.Preparations.InvitationByToken
     end
 
-    # An invitation used up by its acceptance. No audit event of its own: the
-    # membership it became records `role_granted`.
+    # An invitation used up by its acceptance. No audit event of its own:
+    # `Invitations.honour/4`, its one caller on the accept paths, records
+    # `invitation_accepted` beside it (#2575).
     destroy :consume do
       description "Remove an invitation that was accepted (system-only)."
     end

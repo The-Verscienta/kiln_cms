@@ -225,7 +225,8 @@ a type may carry only the keys below; anything else is dropped.
 | `role_granted` | Role granted | A membership was created, or a role was raised | `role`, `previous_role`, `level`, `via` |
 | `role_revoked` | Role revoked | A role was lowered, a membership removed, a temporary elevation ended early, or a live temporary admin grant replaced by a lower one | `role`, `level`, `change` |
 | `member_invited` | Member invited | An admin invited an address to the site, or resent an invitation | `role`, `resent` |
-| `invitation_revoked` | Invitation revoked | An admin revoked a pending invitation, or changed the tier or custom role of the person it names, or removed them, which retires it | `role` |
+| `invitation_revoked` | Invitation revoked | An admin revoked a pending invitation, or changed the tier or custom role of the person it names, or removed them, or added the address directly, which retires it | `role` |
+| `invitation_accepted` | Invitation accepted | Someone accepted an invitation to the site, whatever it changed: recorded beside the `role_granted` or `registration_approved` of the membership, and on its own when they already held the invited tier or a higher one. The person is the invitee | `outcome`, `role`, `via` |
 | `elevation_granted` | Temporary elevation granted | A time-boxed role was granted | `role`, `minutes`, `level`, `via` |
 | `api_key_created` | API key created | A key was minted, or a draft-write key was rotated into a new one | `name`, `scope`, `via` |
 | `api_key_revoked` | API key revoked | A key was revoked by an admin, or when an invitation took over its unconfirmed account (a repeat revoke records nothing) | `name` |
@@ -481,12 +482,18 @@ existing account. An invitee who was already a member at a lower tier is
 raised to the invited one (`OrgMembership` `:raise_role_by_invitation`,
 #2452), also recorded as `role_granted` with no person, with `role` and
 `previous_role`; one who already held the invited tier or a higher one is left
-as they were, and nothing is recorded. When an admin changes a member's tier
+as they were, and no role event is recorded. Every accept, whatever it changed,
+also records `invitation_accepted` (#2575), with the invitee as the person, the
+invitation as the target, `outcome` (`joined`, `raised` or `already_member`),
+`role` (the tier they now hold) and `via` (`link`), so an accept that changed
+nothing still shows in the log. When an admin changes a member's tier
 or custom role, or removes them, the invitation still pending for that
 person's address on that site is retired (`Invitation` `:retire`, #2452) and
 recorded as `invitation_revoked`, with that admin as the person and the
 invitation's tier as `role`, beside the `role_granted` or `role_revoked` of
-the change itself.
+the change itself. Adding the address directly with **Add or invite** retires
+its pending invitation the same way, recorded as `invitation_revoked` with the
+admin who added it as the person (#2575).
 When the invitee had a waiting or rejected registration on
 the site, accepting approves that row instead, recorded as
 `registration_approved` with `via` `invitation` and no `role_granted`.
@@ -616,7 +623,8 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 | `passkey_removed` | `Accounts.Passkey` `:destroy`, and `:forget_on_takeover` (#2453, #2594, from `Changes.ForgetPriorCredentials`, as `SystemActor.new(:account_takeover)`) | in txn; `name`; target is the owner; from a takeover, also `via` (`"invitation"`, `"password_reset"` or `"magic_link"`) and no person |
 | `role_granted` / `role_revoked` | `lib/kiln_cms/security/changes/record_role_change.ex`, on `User` `:manage_access` and `OrgMembership` `:create`, `:update`, `:destroy`, `:raise_role_by_invitation` (`lib/kiln_cms/accounts/org_membership.ex`) | in txn; an edit that leaves the role alone (audiences, type scopes) writes nothing |
 | `member_invited` | `Accounts.Invitation` `:invite` and `:resend` (`lib/kiln_cms/accounts/invitation.ex`), also reached through `:add_or_invite` | in txn; `role`, `resent`; tenant is the invitation's site |
-| `invitation_revoked` | `Accounts.Invitation` `:revoke`, and `:retire` (#2452, from `Changes.RetirePendingInvitation` on `OrgMembership` `:update` and `:destroy`, as `SystemActor.new(:invitations)`) | in txn; `role` is the invitation's tier; for `:retire`, the person is the admin who made the membership change, or none when system code made it |
+| `invitation_revoked` | `Accounts.Invitation` `:revoke`, and `:retire` (#2452, from `Changes.RetirePendingInvitation` on `OrgMembership` `:update` and `:destroy`, and from `Invitations.AddOrInvite` when a direct add supersedes the invitation, both as `SystemActor.new(:invitations)`) | in txn (for a direct add, just after the membership commits); `role` is the invitation's tier; for `:retire`, the person is the admin who made the membership change or the add, or none when system code made it |
+| `invitation_accepted` | `KilnCMS.Accounts.Invitations.honour/4` (#2575), from `Invitation` `:accept_existing` (`Invitations.AcceptExisting`) and `User` `:register_with_invitation` and `:accept_invitation_with_password` (`Changes.AcceptInvitation`) | in txn, after the membership and the consume; `outcome` is `joined`, `raised` or `already_member`; `role` is the tier the invitee now holds; `via` is `link` (the mailed token); target is the invitation; a refused or rolled-back accept records nothing |
 | `elevation_granted`, and `role_revoked` when cleared early or when a live admin grant is replaced by a lower one | `lib/kiln_cms/security/changes/record_elevation.ex`, on `User` and `OrgMembership` `:grant_temporary_role` | in txn; `minutes` until it lapses; `level`; `change: "grant_revoked"` on the `role_revoked` |
 | `api_key_created` | `Accounts.ApiKey` `:create` and `:rotate` (`lib/kiln_cms/accounts/api_key.ex`) | in txn; `name`, `scope` (the key's `access`), and `via: "rotate"` from `:rotate`; never the key or its hash |
 | `api_key_revoked` | `Accounts.ApiKey` `:revoke` and `:retire_rotated`; `:revoke` is also called by `Changes.ForgetPriorCredentials` (#2453) for each live key of an account an invitation takes over, with no person | in txn; only when the key was not already revoked; target is the key |
@@ -688,7 +696,7 @@ recorded as long as it names a user actor and a tenant.
 | Temporary elevation lapsing | Not recorded | `OrgMembership` `:expire_role_grant` and `User` `:expire_role_grant` clear a dead column. Expiry is a comparison, not an act; `elevation_granted` already carried the end time (`minutes`). |
 | Erasing a user | Not recorded as an event | `User` `:anonymize` forces the role through a different action and writes no event, and the recorder refuses any event whose acting user is the one being erased. The erasure scrubs the log instead (below). |
 | Changing a member's audiences or type scopes | Not recorded | Only a changed role is. `SiteAudiences.set/4` and an `OrgMembership` `:update` that leaves `role` alone write nothing. |
-| An invitation used up, or pruned | Not recorded | Accepting destroys the row through `Invitation` `:consume`; the `role_granted` of the membership it became or raised is the record. An accept by someone who already held the invited tier or higher changes nothing and records nothing. (An invitation retired by a membership change is recorded, as `invitation_revoked`.) The daily `:prune_expired` sweep removes rows long past expiry, which no one decided. |
+| An invitation pruned | Not recorded | The daily `:prune_expired` sweep removes rows long past expiry, which no one decided. An accepted invitation is recorded as `invitation_accepted` (#2575), and one retired by a membership change or a direct add as `invitation_revoked`. |
 | A session signed out by an earlier "sign out everyone" when it is next used | Not recorded | A session that recorded no site (signed in before #2246) is caught later, on its next use on the site. `all_sessions_revoked` already records the decision; the late catch is its consequence. |
 | Who signed a site's people out with **Sign out everyone on every site**, and from where | Not in the site's log | The site's `all_sessions_revoked_by_platform` says only that it happened and how many. `all_sessions_revoked_everywhere` in the instance log, which only platform admins read, names the admin and the address, and is the record. |
 | A session used on another site's host | Not recorded | The cookie was copied; it is served signed out there and nothing is written to it. |

@@ -45,6 +45,8 @@ defmodule KilnCMS.Accounts.Invitations.AddOrInvite do
   """
   use Ash.Resource.Actions.Implementation
 
+  require Logger
+
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.Errors.InvitationRefused
   alias KilnCMS.Accounts.Invitation
@@ -140,18 +142,42 @@ defmodule KilnCMS.Accounts.Invitations.AddOrInvite do
 
   # An invitation for an address that has just been added directly is moot;
   # left behind, its link would still work and show a page for a membership
-  # that already exists.
+  # that already exists. Retired as `Changes.RetirePendingInvitation` retires
+  # one (#2575): `Invitation.:retire` as the invitations system actor, the one
+  # actor it admits, with the admin who added the address as the person in
+  # the `invitation_revoked` it records.
+  #
+  # The membership has already committed (this action is not one
+  # transaction), so a failure here cannot undo the add: it is logged and the
+  # add still reported. The leftover link stays harmless: accepting it finds
+  # the membership and changes nothing.
   defp retire_pending(args, opts) do
-    case pending(args, opts) do
-      {:ok, %Invitation{} = invitation} ->
-        # authorize?: false — `:consume` is system-only; the admin's membership
-        # write for this address just succeeded, and this removes the
-        # invitation that write supersedes on the same site.
-        Accounts.consume_invitation(invitation, authorize?: false)
+    with {:ok, %Invitation{} = invitation} <- pending(args, opts),
+         :ok <- retire(invitation, opts) do
+      :ok
+    else
+      {:ok, nil} ->
+        :ok
 
-      _none ->
+      # The error's kind only: an Ash error can carry the address.
+      {:error, error} ->
+        Logger.warning(
+          "Could not retire the invitation a direct add superseded on site " <>
+            "#{args.organization_id}: #{inspect(error_kind(error))}"
+        )
+
         :ok
     end
+  end
+
+  defp error_kind(%{__struct__: kind}), do: kind
+  defp error_kind(other), do: other
+
+  defp retire(invitation, opts) do
+    Accounts.retire_invitation(invitation,
+      actor: KilnCMS.SystemActor.new(:invitations),
+      context: Map.put(Keyword.get(opts, :context, %{}), :retired_by, opts[:actor])
+    )
   end
 
   defp notify(user, membership, opts) do

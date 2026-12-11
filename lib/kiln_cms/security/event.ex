@@ -88,7 +88,12 @@ defmodule KilnCMS.Security.Event do
     :socket_session_ended,
     # An admin replaced a webhook endpoint's signing secret (#2383). The
     # target is the endpoint; never the secret or the URL.
-    :webhook_secret_rotated
+    :webhook_secret_rotated,
+    # An invitation accepted (#2575), whatever it changed: recorded beside
+    # the `role_granted` or `registration_approved` of the membership, and on
+    # its own when the invitee already held the tier. The person is the
+    # invitee; the target is the invitation.
+    :invitation_accepted
   ]
 
   # The only metadata keys each type may carry. None names a person: who is in
@@ -161,7 +166,11 @@ defmodule KilnCMS.Security.Event do
     # `surface`: which socket re-check closed it — "gql" today.
     socket_session_ended: ~w(surface),
     # `format`: the endpoint's delivery format, "kiln" or "slack".
-    webhook_secret_rotated: ~w(format)
+    webhook_secret_rotated: ~w(format),
+    # `outcome`: "joined", "raised" or "already_member". `role`: the tier the
+    # invitee now holds on the site. `via`: how the address was proved,
+    # "link" (the mailed token) or "sso".
+    invitation_accepted: ~w(outcome role via)
   }
 
   @max_metadata_keys 8

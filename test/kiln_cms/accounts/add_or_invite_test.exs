@@ -160,6 +160,63 @@ defmodule KilnCMS.Accounts.AddOrInviteTest do
     end
   end
 
+  describe "a direct add retires the pending invitation it supersedes, on the record (#2575)" do
+    # The address was invited, then registered and confirmed on its own: the
+    # one way a confirmed account comes to have a pending invitation here.
+    defp invited_then_registered(admin, site, opts) do
+      email = address()
+      {:ok, %{outcome: :invited, invitation: invitation}} = add_or_invite(admin, site.id, email)
+
+      if opts[:expired?] do
+        Ash.Seed.update!(invitation, %{expires_at: DateTime.add(DateTime.utc_now(), -1, :day)})
+      end
+
+      account = user(:viewer, %{email: email})
+
+      if opts[:registration?] do
+        Ash.Seed.seed!(KilnCMS.Accounts.OrgMembership, %{
+          organization_id: site.id,
+          user_id: account.id,
+          role: :viewer,
+          status: :pending
+        })
+      end
+
+      {invitation, email}
+    end
+
+    defp revocations(admin, site, invitation) do
+      KilnCMS.Security.list_events!(actor: admin, tenant: site.id, page: [limit: 200])
+      |> Map.get(:results)
+      |> Enum.filter(&(&1.type == :invitation_revoked and &1.target_id == invitation.id))
+    end
+
+    for {path, registration?, outcome} <- [
+          {"add", false, :added},
+          {"approve", true, :approved}
+        ],
+        {state, expired?} <- [{"live", false}, {"expired", true}] do
+      @tag :console_host_declared
+      test "#{path} path, #{state} invitation: retired, with the admin as the person" do
+        admin = user(:admin)
+        site = org("retire")
+
+        {invitation, email} =
+          invited_then_registered(admin, site,
+            registration?: unquote(registration?),
+            expired?: unquote(expired?)
+          )
+
+        assert {:ok, %{outcome: unquote(outcome)}} = add_or_invite(admin, site.id, email)
+
+        assert Accounts.list_invitations_for_org!(site.id, actor: admin) == []
+        assert [event] = revocations(admin, site, invitation)
+        assert event.actor_id == admin.id
+        assert event.metadata == %{"role" => "viewer"}
+      end
+    end
+  end
+
   describe "an existing member" do
     @tag :console_host_declared
     test "is refused, and nothing is mailed" do

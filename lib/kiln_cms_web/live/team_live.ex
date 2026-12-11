@@ -954,6 +954,13 @@ defmodule KilnCMSWeb.TeamLive do
                 keep: Invitations.prune_after_days()
               )}
             </p>
+            <%!-- `Changes.RetirePendingInvitation` and `AddOrInvite`'s
+                  retire, both recorded as `invitation_revoked` (#2452, #2575). --%>
+            <p id="team-invitations-retire-hint" class="text-xs text-base-content/70">
+              {gettext(
+                "Changing a member's tier or custom role, or removing them, deletes their pending invitation. So does adding an invited address directly."
+              )}
+            </p>
             <ul class="card divide-y divide-base-content/10 overflow-hidden">
               <li
                 :for={invitation <- @invitations}
