@@ -139,15 +139,23 @@ What to expect:
   still holds the old secret ([Auto-disable](#auto-disable)). Update the
   receiver promptly, and check the row afterwards. Rotating does not
   re-enable an auto-disabled endpoint; tick **Active** for that.
+- **Why no window, and why the counters stay.** The reasoning, and what would
+  reopen it, is in [ADR 0106](decisions/0106-a-webhook-secret-rotation-replaces-the-secret-at-once-and-leaves-the-endpoints-health-counters-alone.md).
 - **An unreadable secret can be rotated.** Kiln never opens the old value, so
   an endpoint whose secret was encrypted under a lost `SECRET_KEY_BASE` gets a
   working one, and the receiver then needs it ([secrets rotation](secrets-rotation.md)).
-- **The record is a log line.** Each rotation logs at info level
-  `webhook secret rotated endpoint_id=… org_id=… actor_id=…`, never the
-  secret. When the endpoint is subscribed to any `security.*` event, the
-  rotation also sends the site's admins a `webhook_secret_rotated`
-  [silencing notice](security-alerts.md#silencing-notices), because its
-  receiver stops verifying security deliveries until it has the new secret.
+- **Each rotation is in the security log.** Open **Security log**
+  (`/editor/security-log`) and filter by **Webhook signing secret rotated**:
+  each entry names the admin who rotated, when, from which address, and the
+  endpoint (target `webhook_endpoint` and the first characters of its id),
+  never the secret or the URL ([The security log](security-events.md)). The
+  entry is written with the rotation, so a rotation that could not be logged
+  does not happen. Kiln also logs `webhook secret rotated endpoint_id=…
+  org_id=… actor_id=…` at info level. When the endpoint is subscribed to any
+  `security.*` event, the rotation also sends the site's admins a
+  `webhook_secret_rotated` [silencing notice](security-alerts.md#silencing-notices),
+  because its receiver stops verifying security deliveries until it has the
+  new secret.
 
 What can go wrong:
 
@@ -911,3 +919,25 @@ config :kiln_cms, KilnCMS.Webhooks.SafeUrl,
 Endpoints and deliveries belong to one organization ([epic #336](https://github.com/The-Verscienta/kiln_cms/issues/336)): a publish only fans out to
 its own site's subscribed endpoints, and the admin panel only ever shows the
 current org's endpoints and history.
+
+### Calling the endpoint actions from code
+
+`KilnCMS.CMS.update_webhook_endpoint/3`, `destroy_webhook_endpoint/2` and
+`rotate_webhook_secret/2` are admin acts on one site's endpoint. Read the
+endpoint inside that site (`tenant:` set on the read) and pass the same
+`tenant:` to the write, as the console does. Ash takes a write's tenant from
+the caller's `tenant:`, else from the read that returned the record, so a
+record read without a tenant gives a write with none.
+
+- **A release is strict.** Every release is compiled with strict tenancy
+  (`config :kiln_cms, :strict_tenancy, true`): a read or write with no tenant
+  is refused, and a write with one only reaches that site's rows.
+- **A fail-open build refuses the cross-site write too (#2385).** A build
+  compiled with `strict_tenancy: false` (the legacy rollout setting, and the
+  main test suite) answers a tenant-less read with every site's endpoints.
+  The admin check on these three actions judges the request's site (the
+  default site when there is no tenant), never the endpoint's, so each action
+  also refuses an endpoint that is not in the request's site, with "is not a
+  webhook endpoint of this site". Reads are not covered: in that build a
+  tenant-less read of any admin-only resource crosses sites, so keep it
+  strict.

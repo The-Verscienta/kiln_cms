@@ -382,6 +382,32 @@ defmodule KilnCMSWeb.WebhookLiveTest do
              )
     end
 
+    test "the rotation is in the security log with the admin and the request (#2383)", %{
+      conn: conn
+    } do
+      endpoint = seed_endpoint(@long_secret)
+      admin = authed_user(:admin)
+
+      {:ok, lv, _html} =
+        conn
+        |> Plug.Conn.put_req_header("user-agent", "rotation-test-agent")
+        |> log_in(admin)
+        |> live(~p"/editor/webhooks")
+
+      lv |> element("#rotate-secret-#{endpoint.id}") |> render_click()
+
+      assert [event] =
+               KilnCMS.Security.list_events!(%{type: :webhook_secret_rotated},
+                 authorize?: false,
+                 tenant: endpoint.org_id
+               )
+               |> Enum.filter(&(&1.target_id == endpoint.id))
+
+      assert event.actor_id == admin.id
+      assert is_binary(event.ip)
+      assert event.user_agent == "rotation-test-agent"
+    end
+
     test "an endpoint with an unreadable secret can be rotated", %{conn: conn} do
       endpoint = seed_endpoint()
       Ash.Seed.update!(endpoint, %{secret_encrypted: :crypto.strong_rand_bytes(60)})

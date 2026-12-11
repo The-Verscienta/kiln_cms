@@ -85,7 +85,10 @@ defmodule KilnCMS.Security.Event do
     # ended — revoked, deleted or expired — with no idle timeout involved
     # (#3519). Sampled: anyone can trigger it by reconnecting with a dead
     # token. No jti and no target id.
-    :socket_session_ended
+    :socket_session_ended,
+    # An admin replaced a webhook endpoint's signing secret (#2383). The
+    # target is the endpoint; never the secret or the URL.
+    :webhook_secret_rotated
   ]
 
   # The only metadata keys each type may carry. None names a person: who is in
@@ -156,7 +159,9 @@ defmodule KilnCMS.Security.Event do
     # "passkey_host" or "headless_passkey".
     second_factor_required: ~w(tier surface reason),
     # `surface`: which socket re-check closed it — "gql" today.
-    socket_session_ended: ~w(surface)
+    socket_session_ended: ~w(surface),
+    # `format`: the endpoint's delivery format, "kiln" or "slack".
+    webhook_secret_rotated: ~w(format)
   }
 
   @max_metadata_keys 8
