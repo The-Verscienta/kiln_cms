@@ -129,6 +129,15 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="name-terms-split-needs-one-name"></a>
+
+- **Search splits a query word into a name only when one name holds the parts side by side, in that order (#3760, #3779).** The compound leg finds a record whose name the query writes spaced or joined differently. `KilnCMS.Search.NameTerms` rewrites the query against the site's name words, taken from each published title and each value of a field flagged `names_record`. A split such as `xiaoyaosan` → `xiao yao san` was kept whenever every part was a name word. On a catalog of pinyin names, syllables such as `hua`, `ng`, `pa`, `in`, `low` and `er` are all name words, so ordinary queries split into rewrites no record can match: `huang qi` became `hua ng qi`, and `lower back pain with cold` gave `low er back pain with cold` and `lower back pa in with cold`. Each such query ran the compound leg for nothing.
+  - **The rule.** A split is kept only when one name (a title, one flagged value, or one item of a flagged list) holds the parts as adjacent words, in order: `huangqi` splits when some record is named "Huang Qi", not when one is named "Huang Lian" and another "Bu Qi", and not from "Qi Huang". No run of words crosses from a title into a field, or from one list item into the next. A flagged value holding a line break is still one name.
+  - **Joins are unchanged.** `he gu` → `hegu` still needs only `hegu` to be a word of some name.
+  - **Narrower in one case.** The compound leg matches a split by phrase after stemming and stop-word removal, so it would have found `milk vetch` in "Milk Vetches" or `bai in zhu` in "Bai of Zhu". The new rule refuses those splits, because no name holds those exact words. The title and alias legs still find such records by the spelling the name uses.
+  - **Larger dictionary.** The dictionary now holds each name's runs of two and three adjacent words as well as its words. On 2,000 records with a title and three flagged fields it grew from 2,330 entries (about 124 KB) to 12,490 (about 775 KB) and built in about 26 ms. It is cached per site for 5 minutes, as before.
+  - No migration, no setting, nothing to re-index.
+
 <a id="record-cards-autosave-after-stopped-cascade"></a>
 
 - **Text waiting for the autosave is saved after a record card stops a save or publish (#3251).** Before a save, publish or Move to trash, the editor saves each record card with unsaved edits and cancels the page's pending autosave so it can't write the parent halfway through. When a card failed and stopped the run, the autosave stayed cancelled, and the page's waiting text was not saved until the next keystroke. A stopped run now restarts the autosave timer when the page still had text waiting, and leaves a page with nothing waiting as it was.

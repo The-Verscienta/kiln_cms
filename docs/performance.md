@@ -339,6 +339,15 @@ content section fuses up to nine legs. Since #1712 it is built to share the pool
     passes only if it holds every lexeme of at least one rewrite, and the title half
     rechecks the title the same way. The check is built once per query, not per row. A
     rewrite of one lexeme (`huang qi` joined to `huangqi`) filters as before.
+  - **Fewer queries reach it.** A query word is split into a name only when one name (a
+    title, one flagged value, or one item of a flagged list) holds the parts as adjacent
+    words, in order. Before, every part being a word of some name was enough, and on a
+    catalog of pinyin names that cut ordinary words into syllables: `huang` into
+    `hua ng`, `pain` into `pa in`. So the compound leg ran, and matched nothing, on
+    queries such as `huang qi` or `lower back pain with cold`. Now neither query is
+    rewritten. The site's name dictionary holds each name's runs of two and three words
+    to check this: on 2,000 records with a title and three flagged fields, about 775 KB
+    instead of 124 KB, built in about 26 ms and cached per site for 5 minutes.
 - **The term-evidence gate is timed on its own** (#3760). When the gate is on and the keyword leg finds
   nothing, the fuzzy step first asks the gate whether the query is junk or a typo. Its
   time is the `gate` entry in `Server-Timing`, and `fuzzy` is the trigram reads alone, so

@@ -8,15 +8,30 @@ defmodule KilnCMS.Search.NameTerms do
   matched only whatever spelling the body text happened to use.
 
   This module rewrites the query instead of the index. `variants/2` takes a
-  query and the site's **name terms** — every word of every published
-  title and every value of a field flagged `names_record`
-  (`KilnCMS.CMS.NameFields`), lower-cased and accent-folded — and returns
-  the query rewritten one span at a time:
+  query and the site's **name terms**, and returns the query rewritten one
+  span at a time. The terms come from every *name*: each published title,
+  and each value of a field flagged `names_record` (`KilnCMS.CMS.NameFields`;
+  each element of a list field is a name of its own), lower-cased and
+  accent-folded. A name contributes its words and every run of two or three
+  adjacent words, space-joined (`terms/1`) — "Gui Zi Tang" gives `gui`,
+  `zi`, `tang`, `gui zi`, `zi tang` and `gui zi tang`. No run crosses from
+  one name to the next.
 
     * **joins** — two or three adjacent query words concatenated, kept only
-      when the concatenation is itself a name term (`he gu` → `hegu`);
+      when the concatenation is itself a name word (`he gu` → `hegu`);
     * **splits** — one query word cut into two or three parts, kept only
-      when every part is a name term (`xiaoyaosan` → `xiao yao san`).
+      when one name holds the parts as adjacent words, i.e. their run is a
+      term (`xiaoyaosan` → `xiao yao san`, from the name "Xiao Yao San").
+
+  Every part of a split being a name word is not enough: on a catalog of
+  pinyin names, syllables such as `hua`, `ng`, `pa` and `in` are all words,
+  and would cut `huang` into `hua ng` and `pain` into `pa in`, rewrites no
+  record can match. Requiring the run narrows splits to the ones the
+  compound leg can confirm, up to the text-search configuration: the leg
+  matches a span by phrase after stemming and stop-word removal, so it
+  would find `milk vetch` in "Milk Vetches" or `bai in zhu` in "Bai of
+  Zhu", which the run rule refuses. That is an accepted narrowing; the
+  title and alias legs still find those records by their own spelling.
 
   Each variant carries its **span**: the joined word, or the split parts as
   a phrase. The compound leg (`:search_compound`, built by `KilnCMS.CMS.Content`)
@@ -61,8 +76,9 @@ defmodule KilnCMS.Search.NameTerms do
   @type variant :: {query :: String.t(), span :: String.t()}
 
   @doc """
-  The site's name terms, a `MapSet` of lower-cased, accent-folded words.
-  `tenant` is an organization, its id, or `nil` for the default org.
+  The site's name terms, a `MapSet` of lower-cased, accent-folded words and
+  adjacent-word runs (`terms/1`). `tenant` is an organization, its id, or
+  `nil` for the default org.
   """
   @spec dictionary(KilnCMS.Accounts.Organization.t() | Ash.UUID.t() | nil) :: MapSet.t()
   def dictionary(tenant) do
@@ -109,6 +125,26 @@ defmodule KilnCMS.Search.NameTerms do
   end
 
   @doc false
+  # The name terms of `names`, each name folded and split as `words/1` folds
+  # the query: its words, and every run of two or three adjacent words,
+  # space-joined. A word never holds a space, so a run never collides with a
+  # word or a join. Public for the unit tests, which build their
+  # dictionaries from names.
+  @spec terms([String.t()]) :: MapSet.t()
+  def terms(names) do
+    names
+    |> Enum.flat_map(fn name ->
+      words = words(name)
+
+      runs =
+        for n <- [2, 3], run <- Enum.chunk_every(words, n, 1, :discard), do: Enum.join(run, " ")
+
+      words ++ runs
+    end)
+    |> MapSet.new()
+  end
+
+  @doc false
   # The query's words as `variants/2` sees them. Public for the dictionary's
   # own tests, which fold a title through it to predict the terms.
   @spec words(String.t()) :: [String.t()]
@@ -125,7 +161,8 @@ defmodule KilnCMS.Search.NameTerms do
   defp replace(words, i, n, with),
     do: (Enum.take(words, i) ++ with ++ Enum.drop(words, i + n)) |> Enum.join(" ")
 
-  # Every cut of `word` into two or three name terms.
+  # Every cut of `word` into two or three name words that one name holds
+  # adjacent, in that order.
   defp splits(word, dictionary) do
     length = String.length(word)
 
@@ -138,7 +175,9 @@ defmodule KilnCMS.Search.NameTerms do
           rest = String.slice(word, a..-1//1),
           parts <- [[rest] | three_way(rest, dictionary)],
           Enum.all?(parts, &part?(&1, dictionary)),
-          do: [first | parts]
+          parts = [first | parts],
+          MapSet.member?(dictionary, Enum.join(parts, " ")),
+          do: parts
     end
   end
 
@@ -168,31 +207,34 @@ defmodule KilnCMS.Search.NameTerms do
   defp load(org_id) do
     KilnCMS.Search.content_resources()
     |> Enum.reject(&(&1 == KilnCMS.CMS.Entry and ContentTypes.dynamic_all(org_id) == []))
-    |> Enum.flat_map(&texts(&1, org_id))
-    |> Enum.flat_map(&String.split(&1, ~r/[^\p{L}\p{N}]+/u, trim: true))
-    |> MapSet.new()
+    |> Enum.flat_map(&names(&1, org_id))
+    |> terms()
   end
 
-  # Each published row's title and flagged names as one folded string —
-  # computed in the database, so a row's `custom_fields` never leaves it.
-  defp texts(resource, org_id) do
+  # Each published row's names, folded: its title, then each flagged value
+  # (each element of a list value), one string per name — so no run of
+  # words spans two names, and a value holding a newline is still one name,
+  # as the compound leg matches it. Computed in the database, so a row's
+  # `custom_fields` never leaves it.
+  defp names(resource, org_id) do
     names = KilnCMS.CMS.NameFields.for_resource(resource, org_id)
 
     resource
     |> Ash.Query.new()
     |> Ash.Query.filter(state == :published)
     |> Ash.Query.select([:id])
-    |> Ash.Query.calculate(:name_terms_text, :string, name_text(names))
+    |> Ash.Query.calculate(:name_terms_names, {:array, :string}, name_texts(names))
     # authorize?: false — terms only steer rewrites; the compound leg reads under the caller's policies
     |> Ash.read!(tenant: org_id, authorize?: false)
-    |> Enum.map(& &1.calculations.name_terms_text)
+    |> Enum.flat_map(&(&1.calculations.name_terms_names || []))
+    |> Enum.reject(&is_nil/1)
   end
 
-  defp name_text(names) do
-    Enum.reduce(names, expr(fragment("lower(unaccent(?))", title)), fn name, acc ->
+  defp name_texts(names) do
+    Enum.reduce(names, expr(fragment("ARRAY[lower(unaccent(?))]", title)), fn name, acc ->
       expr(
         fragment(
-          "? || ' ' || lower(unaccent(coalesce((SELECT string_agg(value, ' ') FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(? -> ?::text) = 'array' THEN ? -> ?::text ELSE jsonb_build_array(coalesce(? ->> ?::text, '')) END)), '')))",
+          "? || coalesce((SELECT array_agg(lower(unaccent(value))) FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(? -> ?::text) = 'array' THEN ? -> ?::text ELSE jsonb_build_array(coalesce(? ->> ?::text, '')) END)), ARRAY[]::text[])",
           ^acc,
           custom_fields,
           ^name,
