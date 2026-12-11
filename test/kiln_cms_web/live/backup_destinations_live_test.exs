@@ -1212,4 +1212,104 @@ defmodule KilnCMSWeb.BackupDestinationsLiveTest do
       refute html =~ "hunter2envform"
     end
   end
+
+  # Part of #2231: the setup page links here as `?new=<kind>&return=setup`.
+  describe "the hand-off from the setup page" do
+    defp handoff(conn, query, user \\ platform_admin()) do
+      {:ok, lv, _html} = conn |> log_in(user) |> live(@path <> query)
+      lv
+    end
+
+    defp submit_new(lv, attrs \\ %{}) do
+      lv
+      |> form("#destination-form",
+        destination:
+          Map.merge(
+            %{name: "From setup", settings: %{mode: "ok"}, secrets: %{token: @secret}},
+            attrs
+          )
+      )
+      |> render_submit()
+    end
+
+    test "?new=<kind> opens that kind's form, with the way back", %{conn: conn} do
+      lv = handoff(conn, "?new=fake&return=setup")
+
+      assert has_element?(lv, "#destination-form")
+      assert has_element?(lv, "#destination-new-mode")
+      assert has_element?(lv, "#destinations-from-setup")
+      assert has_element?(lv, "#destinations-back-to-setup[href='/editor/backups/setup']")
+    end
+
+    test "a kind this page doesn't offer opens nothing" do
+      # Local is installed but offered only where BACKUP_LOCAL_DESTINATION_ROOTS allows.
+      for kind <- ["nope", "local", "../fake", ""] do
+        lv = handoff(build_conn(), "?" <> URI.encode_query(%{new: kind, return: "setup"}))
+
+        refute has_element?(lv, "#destination-form"), kind
+        refute has_element?(lv, "#destination-kind-fake"), kind
+      end
+    end
+
+    test "a save that leaves an enabled destination goes back to setup", %{conn: conn} do
+      lv = handoff(conn, "?new=fake&return=setup")
+
+      assert {:error, {:live_redirect, %{to: "/editor/backups/setup"}}} = submit_new(lv)
+      assert %{"info" => "Destination added."} = assert_redirect(lv, "/editor/backups/setup")
+      assert [%{name: "From setup", enabled: true}] = all_destinations()
+    end
+
+    test "a refused save stays on the form", %{conn: conn} do
+      lv = handoff(conn, "?new=fake&return=setup")
+
+      submit_new(lv, %{settings: %{}})
+      assert has_element?(lv, "#destination-form", "mode is required")
+      assert all_destinations() == []
+    end
+
+    test "a destination saved disabled stays here until it is enabled", %{conn: conn} do
+      lv = handoff(conn, "?new=fake&return=setup")
+
+      assert submit_new(lv, %{enabled: "false"}) =~ "Destination added."
+      assert [%{enabled: false} = row] = all_destinations()
+
+      assert {:error, {:live_redirect, %{to: "/editor/backups/setup"}}} =
+               render_click(lv, "toggle", %{"id" => row.id})
+    end
+
+    test "any other return is ignored: the admin stays here" do
+      for return <- ["/editor/accounts", "https://evil.example", "Setup", "setup/"] do
+        lv = handoff(build_conn(), "?" <> URI.encode_query(%{new: "fake", return: return}))
+
+        refute has_element?(lv, "#destinations-from-setup"), return
+
+        assert submit_new(lv, %{name: "Kept #{System.unique_integer([:positive])}"}) =~
+                 "Destination added."
+      end
+    end
+
+    test "a later patch never reopens a form the admin closed", %{conn: conn} do
+      lv = handoff(conn, "?new=fake&return=setup")
+      render_click(lv, "cancel", %{})
+      refute has_element?(lv, "#destination-form")
+
+      render_patch(lv, @path <> "?new=fake&return=setup")
+      refute has_element?(lv, "#destination-form")
+      refute has_element?(lv, "#destination-kind-fake")
+    end
+
+    test "under a shared origin the form is not opened", %{conn: conn} do
+      Ash.Seed.seed!(KilnCMS.Accounts.Organization, %{
+        name: "Second #{System.unique_integer([:positive])}",
+        slug: "handoff-#{System.unique_integer([:positive])}",
+        status: :active
+      })
+
+      lv = handoff(conn, "?new=fake&return=setup")
+
+      refute has_element?(lv, "#destination-form")
+      refute has_element?(lv, "#destination-kind-fake")
+      assert render(lv) =~ "That&#39;s off while the console shares its address"
+    end
+  end
 end

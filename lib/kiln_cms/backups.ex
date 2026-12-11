@@ -2234,6 +2234,20 @@ defmodule KilnCMS.Backups do
   """
   @spec cron_backs_up?(component()) :: boolean()
   def cron_backs_up?(component) do
+    case cron_backup_seen(component) do
+      {:ok, seen?} -> seen?
+      {:error, _} -> true
+    end
+  end
+
+  @doc """
+  Whether host cron backed `component` up here in the last eight days, as
+  `cron_backs_up?/1` reads it, but with a read that fails as
+  `{:error, error}` rather than a yes: for a caller that must not say "done"
+  on a guess (the setup page, `KilnCMS.Backups.Setup`).
+  """
+  @spec cron_backup_seen(component()) :: {:ok, boolean()} | {:error, term()}
+  def cron_backup_seen(component) do
     name = Atom.to_string(component)
     since = DateTime.add(DateTime.utc_now(), -@cron_evidence_days * 86_400, :second)
 
@@ -2247,8 +2261,8 @@ defmodule KilnCMS.Backups do
       |> Ash.Query.select([:id])
 
     case list_runs(query: query, actor: system(), authorize_with: :error) do
-      {:ok, runs} -> runs != []
-      {:error, _} -> true
+      {:ok, runs} -> {:ok, runs != []}
+      {:error, error} -> {:error, error}
     end
   end
 

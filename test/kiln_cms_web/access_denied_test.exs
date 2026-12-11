@@ -176,6 +176,7 @@ defmodule KilnCMSWeb.AccessDeniedTest do
     {"/editor/backups/destinations", KilnCMSWeb.BackupDestinationsLive},
     {"/editor/backups/log", KilnCMSWeb.BackupLogLive},
     {"/editor/backups/settings", KilnCMSWeb.BackupSettingsLive},
+    {"/editor/backups/setup", KilnCMSWeb.BackupSetupLive},
     {"/editor/billing", KilnCMSWeb.BillingLive},
     {"/editor/system/image-backend", KilnCMSWeb.ImageBackendLive},
     {"/editor/instance-security-log", KilnCMSWeb.InstanceSecurityLogLive},

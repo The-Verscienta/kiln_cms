@@ -1015,6 +1015,164 @@ the other never has, when the last backup reached only some of its
 destinations, or when retention was skipped or stopped part-way
 ([When retention is skipped or stops](#when-retention-is-skipped-or-stops)); a neutral "Backups aren't set up yet" strip when neither
 ever has ([Check the last backup of each component](#check-the-last-backup-of-each-component)).
+That strip's first link, **Set up backups**, opens the setup page
+([Set up backups](#set-up-backups)).
+
+### Set up backups
+
+The setup page (`/editor/backups/setup`, part of #2231) takes a new
+deployment from "nothing is backed up" to a scheduled, off-site, verified
+backup in four steps: **Schedule**, **Off-site copy**, **Test** and **First
+backup**. Each step is a shortcut to what the Backups tabs already do, so
+everything it sets up can be changed there afterwards. Like the rest of the
+Backups pages it is for platform admins only; anyone else is sent to the
+access-denied page.
+
+**Where to find it.** The page is not a tab. Two places link to it:
+
+- the **Backups** tab (`/editor/backups`), which shows a **Backups aren't set
+  up yet** banner with a **Set up backups** button while in-app backups are
+  on (`BACKUP_ENABLED` not `false`), no schedule is enabled, and no part of
+  this server (database or media) has a good backup from the last 8 days,
+  cron's included. The banner goes away once a schedule is enabled or a
+  backup succeeds; it is not shown while the schedules can't be read;
+- the overview's "Backups aren't set up yet" strip, shown to platform admins
+  when no backup of any part has ever been recorded: its **Set up backups**
+  link.
+
+You can also open `/editor/backups/setup` directly at any time, including
+after setup is done.
+
+**Nothing about setup is stored.** Each time the page opens, and after each
+thing you do on it, it works out every step's state from the server: the
+schedules, the destinations and their last Test, whether
+`BACKUP_RCLONE_REMOTE` is set, and the backups on record (the same status
+the Backups tab reads). A reload, a restart or another admin sees the same
+steps. The only choices it keeps are in the address: `?step=<step>` (which
+step's panel is open) and `?offsite=later` (**Not now** on the off-site
+step). **Skip setup** goes to the Backups tab, which keeps its banner until
+there is a schedule or a recent backup.
+
+**Before you start:** a platform admin account, and `KILN_CONSOLE_HOST` set or
+a single organization (otherwise the presets, adding and testing
+destinations and **Back up now** are off; see
+[While the console shares an origin](#while-the-console-shares-an-origin)).
+
+1. On **Backups**, click **Set up backups**. The page is headed **Set up
+   backups**. Under the heading, a row of the four steps shows each one as
+   **Done**, **Next**, **To do** or **Skipped**, and a line above it reads
+   "Step 1 of 4: Schedule" (the first step not done). The panel below is the
+   current step's; click any step to look at its panel instead.
+2. **Schedule.** The panel reads "Nothing backs this server up on a
+   schedule yet. Pick one:" and offers two presets, both in the deployment's
+   default time zone (`Etc/UTC` unless
+   `config :kiln_cms, KilnCMS.Events, time_zone: …` sets another), starting
+   today:
+
+   | Preset | What it adds |
+   |---|---|
+   | **Daily, database and files** (**Daily** when there is no media directory) | One schedule: everything this server backs up, every day at 03:00, each backup kept 14 days. |
+   | **Database daily, files weekly** (only when there is a media directory, `MEDIA_DIR`) | Two schedules: the database every day at 03:00, kept 14 days; the media every week at 04:00, on today's weekday, kept 28 days. |
+
+   Click one. The page flashes "Schedule added." and the schedules are on the
+   Schedule tab like any other (each recorded in the security log as **Backup
+   schedule created**). The step is done once every part of this server is
+   on an enabled schedule that can run here: the panel then reads "Backups
+   are scheduled. Next: in 16 hours." with **Open the schedule**.
+   - For a different cadence, click **Customize on the Schedule tab** and
+     add one there ([Schedule backups in the app](#schedule-backups-in-the-app)).
+   - If host cron backs this server up, click **I use host cron**. It writes
+     nothing: it explains that `scripts/backup.sh` runs from the host's
+     crontab, and the step is done once a cron backup of every part of this
+     server has been imported in the last 8 days ("Host cron backed up every
+     part of this server in the last 8 days."). **Check again** reads the
+     steps again.
+3. **Off-site copy.** The panel reads "Backups are kept on this server only
+   so far. Add somewhere they are copied after each backup:" and has one
+   button per kind of destination this server offers (the same list as the
+   Destinations tab's **Add a destination**: **Rclone remote**,
+   **S3-compatible storage**, **SFTP server**, **WebDAV server**, **Directory
+   on this server** where `BACKUP_LOCAL_DESTINATION_ROOTS` allows it, and a
+   plugin's kinds). Click one: the **Destinations** tab opens with that
+   kind's form, and a note at the top, "You came here from backup setup. …",
+   with **Back to setup**. Fill it in and click **Save destination**
+   ([Send backups to several destinations](#send-backups-to-several-destinations)).
+   Saved with **Enabled** ticked, you are taken back to the setup page; the
+   step reads "Backups are copied to:" and the destination's name.
+   - **An SFTP server** is saved disabled until its host key is trusted
+     ([Back up to an SFTP server](#back-up-to-an-sftp-server)), so you stay
+     on the Destinations tab: choose **Check host key**, **Trust this key**,
+     then **Enable**, which takes you back to setup. Until then the step
+     reads "An SFTP destination is waiting for its host key: check and trust
+     it on the Destinations tab, then enable it." with **Open Destinations**.
+   - **With `BACKUP_RCLONE_REMOTE` set** the step is already done:
+     "BACKUP_RCLONE_REMOTE is set: every backup is copied there."
+   - **Not now (keep backups on this server only)** skips this step and the
+     Test step. The panel warns "Backups stay on this server only. A failed
+     disk or a lost server takes them with it.", with **Add an off-site
+     destination after all**. The choice is only in the address
+     (`?offsite=later`): open setup again from the banner or the overview
+     and the step is offered again.
+4. **Test.** Each enabled destination has a row with its last result
+   ("Not tested yet", "Passed 2026-12-11 10:42 UTC", "Failed: …") and a
+   **Test** button, which runs the same check as the Destinations tab's
+   Test and reads **Testing…** meanwhile. "NAS: the test passed (on
+   kiln@node1)." marks the step done ("A destination passed its test.").
+   One passed Test is enough, whenever it was run, and with several
+   enabled destinations one passing is enough. `BACKUP_RCLONE_REMOTE`
+   counts as tested without one ("BACKUP_RCLONE_REMOTE needs no test here:
+   every backup is copied to it. You can test it on the Destinations
+   tab.").
+5. **First backup.** Click **Back up now**. It is the Backups tab's
+   **Back up now**: the same lock and queue, recorded the same way. The page
+   flashes "Backup started — this page updates when it finishes." and shows
+   "A backup is running. This page updates when it finishes." You can leave
+   the page; the backup carries on. The step is done once every part of
+   this server has a verified good backup, listed as "Database: 2026-12-11
+   03:00 UTC".
+
+When every step is done and the **Backups** tab shows no alarm, the page
+says "Backups are set up: on a schedule, with an off-site destination and a
+verified backup." With the off-site steps skipped it says "Backups are set
+up on this server only: scheduled and verified, but not copied off-site."
+The page never says either while the Backups tab's status is red (a
+component stale or failed, an off-site copy that failed, a destination no
+backup has reached lately, or retention skipped or stopped): it says
+"Every step is done, but the Backups tab reports a problem." with **See
+what's wrong** instead.
+
+**While the console shares an origin** (`KILN_CONSOLE_HOST` unset and more
+than one organization), the page shows the shared-origin notice ("On this
+page, the schedule presets, adding and testing destinations, and Back up now
+are off. What is already set up keeps running."). The preset, **Test** and
+**Back up now** buttons are disabled, the off-site step has no add buttons,
+and a click that gets through is refused with the same flash as the other
+Backups pages. The check is made again at each click.
+
+**With the in-app scheduler off** (`KILN_BACKUP_SCHEDULER_CRON=false`,
+[The scheduler job](#the-scheduler-job)), a schedule can't run on this server,
+so the Schedule step stays open after a preset is added, reading "A schedule
+is on, but the in-app scheduler is off on this server
+(KILN_BACKUP_SCHEDULER_CRON), so it doesn't run. Turn the scheduler on, or
+back up with host cron." Back up with host cron or turn the scheduler on.
+
+**What can go wrong:**
+
+| Message | Meaning |
+|---|---|
+| "Couldn't read where backups stand. Reload the page to try again." | The page's first read didn't answer within 5 seconds, or failed. It reads the backup directory's `manifest.json`, so a backup directory on a mount that hangs is the usual cause. |
+| "A backup schedule is already on, so the preset wasn't added. Change it on the Schedule tab." | A schedule was enabled since the page opened (another tab, another admin). Presets only add to a server with none enabled. |
+| "The database schedule was added and kept, but the files schedule wasn't (…). Add the files schedule on the Schedule tab." | **Database daily, files weekly** added its first schedule and the second was refused. Nothing is rolled back. |
+| "Only a platform admin can change backup schedules." | The schedule's policy refused the write. |
+| "That's off while the console shares its address with your organizations' sites. …" | See **While the console shares an origin** above. |
+| "A schedule is on, but it can't run here: …" | An enabled schedule exists, but backups can't run on this deployment; the reason follows. |
+| "Not every part of this server is scheduled yet: Media." | The enabled schedules leave a part uncovered. Add one for it on the Schedule tab. |
+| "Couldn't check whether host cron backs this server up. Check again in a moment." | The read of cron's imported runs failed. The step is not counted done on a guess. |
+| "Every destination is disabled. Enable one on the Destinations tab." | Stored destinations exist but none is enabled. |
+| "NAS: the test failed (on kiln@node1): …" | The node serving the page couldn't write, read back or delete the test file at the destination; the reason follows. Fix the destination on the Destinations tab and test again. |
+| "The test didn't finish. Try again." | The Test crashed before answering. |
+| "The last backup failed." | The newest backup failed. **See why on Backups** opens the Backups tab with the error. |
+| **Back up now** grayed out | A backup is running, backups can't run on this deployment, or the console shares an origin. |
 
 ### It reports on cron's backups too
 
@@ -4220,6 +4378,22 @@ change. **Enable** or **Disable** clicked on a row that changed in the same
 instant says "That destination was changed meanwhile. Nothing was saved;
 try again."
 
+**Coming from the setup page.** The setup page's off-site step
+([Set up backups](#set-up-backups)) links here as
+`/editor/backups/destinations?new=<kind>&return=setup`:
+
+- `new=<kind>` opens the form for that kind, as clicking **Add a
+  destination** and then the kind would. Only a kind the tab offers opens
+  anything, it never replaces a form already open, and it opens once per
+  visit: a form you close stays closed. While the console shares an origin
+  it is refused like the click.
+- `return=setup` shows "You came here from backup setup. Once a destination
+  is saved and enabled, you go back to it. An SFTP destination is saved
+  disabled: check and trust its host key, then enable it." with **Back to
+  setup**. A **Save destination** or **Enable** that leaves the destination
+  enabled then takes you to `/editor/backups/setup`. Any other `return`
+  value is ignored; it is never used as an address.
+
 **Where a destination writes can't be changed.** On **Edit**, the location
 fields (a directory's **Path**; a remote's **Remote name** and **Path**; an
 S3 destination's **Endpoint**, **Bucket** and **Prefix**; a WebDAV
@@ -6903,6 +7077,8 @@ is refused by the server then:
   **Trust this key**, and adopting another backup directory;
 * on the Schedule tab: adding, editing, pausing, resuming and deleting a
   schedule (the schedules already set keep running);
+* on the setup page: the schedule presets, adding and testing destinations,
+  and **Back up now** ([Set up backups](#set-up-backups));
 * the [instance security log](security-events.md#the-instance-log) page and its CSV download.
 
 These are part of a wider rule: under a shared origin a platform admin's
@@ -6939,7 +7115,7 @@ What still works:
   release console;
 * **Cancel** on a backup, a resume or a re-send;
 * deleting a destination and reordering destinations;
-* reading the Backups, Destinations and Schedule pages, and the Settings tab
+* reading the Backups, Destinations and Schedule pages, the setup page, and the Settings tab
   with the backup directory and media exclusion patterns hidden
   ([The Settings tab](#the-settings-tab)).
 

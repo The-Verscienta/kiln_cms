@@ -220,7 +220,8 @@ defmodule KilnCMSWeb.BackupLive do
     OperationHold,
     Presence,
     Progress,
-    Resend
+    Resend,
+    Setup
   }
 
   alias KilnCMS.Backups.Run.Changes.{Cancel, CancelResend, CancelResume}
@@ -241,9 +242,12 @@ defmodule KilnCMSWeb.BackupLive do
       freshness_lines: 1,
       held_deleted_warning: 1,
       offsite_headline: 1,
+      queue_busy_message: 2,
+      queued_message: 2,
       retention_lines: 1,
       run_destination_label: 2,
       run_status_label: 1,
+      setup_banner: 1,
       threshold_label: 1,
       unavailable_message: 1,
       until: 1
@@ -926,44 +930,6 @@ defmodule KilnCMSWeb.BackupLive do
     |> poll()
   end
 
-  defp queued_message(:queued, _asked),
-    do: gettext("A backup is running; this one starts when it finishes.")
-
-  # A request folds only into a queued one of its own kind (#2540).
-  defp queued_message(:folded, :backup),
-    do:
-      gettext(
-        "A backup is running and another is already queued; that queued backup covers this request."
-      )
-
-  defp queued_message(:folded, :resume),
-    do:
-      gettext(
-        "A backup is running and a resume of this backup is already queued; that queued resume covers this request."
-      )
-
-  # A request of another kind than the queued one is refused, not folded: the
-  # queued one would not do its work (#2540). Nothing was queued.
-  defp queue_busy_message(:backup, {:resume, stamp}),
-    do:
-      gettext(
-        "A backup is running and a resume of %{stamp} is queued after it, so this backup was not queued. Try again once the queue clears.",
-        stamp: stamp
-      )
-
-  defp queue_busy_message(:resume, {:resume, stamp}),
-    do:
-      gettext(
-        "A backup is running and a resume of %{stamp} is queued after it, so this resume was not queued. Try again once the queue clears.",
-        stamp: stamp
-      )
-
-  defp queue_busy_message(:resume, :backup),
-    do:
-      gettext(
-        "A backup is running and a new backup is queued after it, so this resume was not queued. Try again once the queue clears."
-      )
-
   defp resume_message(:in_flight),
     do: gettext("That backup is running right now.")
 
@@ -1561,6 +1527,11 @@ defmodule KilnCMSWeb.BackupLive do
         class="mx-auto max-w-3xl space-y-6 p-4 sm:p-6"
       >
         <.tabs active={:history} />
+
+        <%!-- Part of #2231: no enabled schedule and no backup from the last
+              eight days (`Backups.Setup.banner?/2`). Shown once the status
+              has landed, never on a guess. --%>
+        <.setup_banner :if={@status && Setup.banner?(@status)} />
 
         <div class="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -3184,10 +3155,8 @@ defmodule KilnCMSWeb.BackupLive do
   # The off-site alarm is exactly when there is an off-site line (#2951): a
   # failed destination removed since doesn't hold it up.
   # A destination no backup has reached lately (#2229) too.
-  defp alarming?(status),
-    do:
-      status.stale? or status.failed? or offsite_headline(status.offsite) != nil or
-        status.destinations_stale != [] or status.retention != []
+  # The same predicate the setup page's "protected" asks (#2231).
+  defp alarming?(status), do: Setup.alarm?(status, offsite_headline(status.offsite) != nil)
 
   # One component's line (#2219).
   defp headline(%{failed?: true}), do: gettext("The last backup failed")

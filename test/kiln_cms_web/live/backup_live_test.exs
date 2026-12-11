@@ -2032,8 +2032,23 @@ defmodule KilnCMSWeb.BackupLiveTest do
                "#overview-backup-setup a[data-role=open-backups][href='/editor/backups']"
              )
 
+      # Part of #2231: the setup page, first.
+      assert has_element?(
+               lv,
+               "#overview-backup-setup a[data-role=open-setup][href='/editor/backups/setup']"
+             )
+
       refute has_element?(lv, "#overview-backup-warning")
       refute render(lv) =~ "No backup has ever been recorded"
+    end
+
+    # The alarm strip is about a backup that broke: setup doesn't fix that.
+    test "the alarm strip doesn't link to the setup page", %{conn: conn, dir: dir} do
+      seed_manifest!(dir, ok: false)
+      {:ok, lv, _html} = conn |> log_in(authed_user(:admin)) |> live(~p"/editor/overview")
+
+      assert has_element?(lv, "#overview-backup-warning")
+      refute has_element?(lv, "a[data-role=open-setup]")
     end
 
     # #1772: without an in-app schedule (part of #2219), the schedule is the
@@ -3125,6 +3140,28 @@ defmodule KilnCMSWeb.BackupLiveTest do
              )
 
       refute has_element?(lv, "#backup-tab-schedule[aria-current]")
+    end
+
+    # Part of #2231: `Backups.Setup.banner?/2`.
+    test "the Set up backups banner shows until a schedule is on", %{conn: conn} do
+      admin = authed_user(:admin)
+      lv = mount_backups(conn, admin)
+
+      assert has_element?(
+               lv,
+               "#backup-setup-banner a[data-role=open-setup][href='/editor/backups/setup']"
+             )
+
+      schedule!(%{enabled: false}, admin)
+      assert has_element?(mount_backups(build_conn(), admin), "#backup-setup-banner")
+
+      schedule!(%{}, admin)
+      refute has_element?(mount_backups(build_conn(), admin), "#backup-setup-banner")
+    end
+
+    test "a good backup from the last 8 days hides the banner", %{conn: conn, dir: dir} do
+      seed_manifest!(dir, ok: true)
+      refute has_element?(mount_backups(conn, authed_user(:admin)), "#backup-setup-banner")
     end
 
     test "no schedules: the environment's threshold, and no next scheduled backup", %{conn: conn} do
