@@ -15,7 +15,8 @@ defmodule KilnCMS.Provenance.Settings do
   it, and replacing this one would leave every manifest signed with it
   unverifiable unless its public half were registered as retired first. An
   operator who wants another key mounts it and registers this one's public
-  half (`public_key_pem/0`) through `KILN_PROVENANCE_RETIRED_KEY_FILES`.
+  half (the `public_key_pem` attribute) through
+  `KILN_PROVENANCE_RETIRED_KEY_FILES`.
 
   The one thing that removes the row is the staging scrub
   (`KilnCMS.Staging.Scrub`, #2974): on a clone of production it deletes it,

@@ -52,8 +52,11 @@ defmodule KilnCMS.Media.ImageTransform do
     * **Signed URLs may use any in-range value.** `s` is an HMAC-SHA256 over
       `"<id>/<canonical ops>"`, truncated to 128 bits. The key is
       `KILN_IMAGE_TRANSFORM_KEY` when set (share it with a server-side
-      frontend to let it sign), else derived from `SECRET_KEY_BASE` — which
-      Kiln's own templates can use but no one else can.
+      frontend to let it sign), else derived from `SECRET_KEY_BASE`, which
+      only code running inside Kiln can compute. Kiln's stock templates sign
+      nothing (they serve the stored variants); the in-process signer is a
+      theme or overlay calling `KilnCMSWeb.MediaComponents.transform_img/1`
+      or `url/2`.
 
   `KILN_IMAGE_TRANSFORM_UNSIGNED=false` turns the allowlist path off.
   Independent of both: `max_dimension` bounds every output side, a source
@@ -674,7 +677,10 @@ defmodule KilnCMS.Media.ImageTransform do
   `"url"`, `"focal_x"`, `"focal_y"`).
 
   Signed by default with this deployment's key, so any value within the hard
-  limits works — which is what Kiln's own templates want. `sign: false`
+  limits works — which is what a theme or overlay rendering
+  `KilnCMSWeb.MediaComponents.transform_img/1` wants (that component is this
+  function's caller; Kiln's stock templates use the stored variants and sign
+  nothing). `sign: false`
   builds an unsigned URL instead, snapping `:width`/`:height` up to the
   allowlist (`snap: false` to leave them alone).
   """
