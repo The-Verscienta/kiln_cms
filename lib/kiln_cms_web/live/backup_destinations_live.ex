@@ -110,6 +110,20 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   at each click. The actions and functions they call refuse server-side as
   well. Delete and the arrows still work.
 
+  ## From the setup page (part of #2231)
+
+  `KilnCMSWeb.BackupSetupLive` links here as
+  `?new=<kind>&return=setup`. `new` opens the form for that kind as a click
+  on Add and then on the kind would: only a kind `offered_adapters/0` lists,
+  through the same console-origin refusal as the "pick" click, never over a
+  form already open, and only on the first `handle_params/3` of the mount,
+  so a later patch never reopens a form the admin closed. `return` is
+  compared with the literal `"setup"` and never used as a path: with it, a
+  save or an Enable that leaves an enabled destination goes back to
+  `/editor/backups/setup`. An SFTP destination is saved disabled until a
+  host key is trusted, so the admin stays here, told so, until it is
+  enabled; a "Back to setup" link is always there.
+
   ## Test
 
   The **Test** button runs `Backups.test_destination/2` in a `start_async/3`
@@ -139,6 +153,8 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
        |> assign(:env_test, nil)
        |> assign(:other_dirs, %{})
        |> assign(:origin_refusal, Backups.console_origin_refusal(socket.assigns.current_user))
+       |> assign(:return_setup?, false)
+       |> assign(:handoff_done?, false)
        |> close_form()
        |> load()}
     else
@@ -148,12 +164,49 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
     end
   end
 
+  # The setup page's hand-off (part of #2231): `?new=<kind>` opens the form
+  # for that kind, once, as a click on Add and then on the kind would, and
+  # `?return=setup` sends the admin back to setup after a save that leaves
+  # an enabled destination. See "From the setup page" in the moduledoc.
   @impl true
-  def handle_params(_params, _uri, socket) do
-    if KilnCMSWeb.LiveUserAuth.platform_admin?(socket),
-      do: {:noreply, socket},
-      else: deny(socket)
+  def handle_params(params, _uri, socket) do
+    if KilnCMSWeb.LiveUserAuth.platform_admin?(socket) do
+      {:noreply,
+       socket
+       |> assign(:return_setup?, params["return"] == "setup")
+       |> open_handoff(params)}
+    else
+      deny(socket)
+    end
   end
+
+  # At most once per mount, so a later patch never reopens a form the admin
+  # closed; never over a form already open; only a kind this page offers;
+  # and through the same origin gate as the "pick" click.
+  defp open_handoff(%{assigns: %{handoff_done?: true}} = socket, _params), do: socket
+
+  defp open_handoff(socket, %{"new" => kind}) when is_binary(kind) do
+    socket = assign(socket, :handoff_done?, true)
+
+    if is_nil(socket.assigns.editing) and Enum.any?(offered_adapters(), &(&1.kind == kind)) do
+      {:noreply, socket} =
+        if_origin_allowed("pick", %{"kind" => kind}, assign(socket, :picking?, true))
+
+      socket
+    else
+      socket
+    end
+  end
+
+  defp open_handoff(socket, _params), do: assign(socket, :handoff_done?, true)
+
+  # Back to the setup page after a write that leaves `row` enabled, when the
+  # admin came from there. An SFTP destination is saved disabled until its
+  # host key is trusted (#2222), so the admin stays here until it is enabled.
+  defp after_write(%{assigns: %{return_setup?: true}} = socket, %DestinationConfig{enabled: true}),
+       do: {:noreply, push_navigate(socket, to: ~p"/editor/backups/setup")}
+
+  defp after_write(socket, _row), do: {:noreply, load(socket)}
 
   @events ~w(new pick edit cancel validate save toggle delete move test test_env adopt
               scan_host_key match_host_key trust_host_key dismiss_host_key)
@@ -324,8 +377,8 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   defp event("toggle", %{"id" => id}, socket) when is_binary(id) do
     with_destination(socket, id, fn row ->
       case Backups.update_backup_destination(row, %{enabled: not row.enabled}, write_opts(socket)) do
-        {:ok, %{enabled: true}} ->
-          {:noreply, socket |> put_flash(:info, gettext("Destination enabled.")) |> load()}
+        {:ok, %{enabled: true} = row} ->
+          socket |> put_flash(:info, gettext("Destination enabled.")) |> after_write(row)
 
         {:ok, %{enabled: false}} ->
           {:noreply, socket |> put_flash(:info, gettext("Destination disabled.")) |> load()}
@@ -670,8 +723,8 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
     end
   end
 
-  defp saved(socket, {:ok, _row}, message),
-    do: {:noreply, socket |> close_form() |> put_flash(:info, message) |> load()}
+  defp saved(socket, {:ok, row}, message),
+    do: socket |> close_form() |> put_flash(:info, message) |> after_write(row)
 
   defp saved(socket, {:error, %Ash.Error.Invalid{} = error}, _message) do
     if stale?(error),
@@ -973,10 +1026,14 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
     Backups.list_backup_destinations(query: query, actor: user)
   end
 
-  # The adapters a new destination may use: every installed one, Local only
-  # where `BACKUP_LOCAL_DESTINATION_ROOTS` names somewhere it may write, and
-  # none whose `fields/0` is broken.
-  defp offered_adapters do
+  @doc """
+  The adapters a new destination may use, as `%{kind, label, fields}`: every
+  installed one, Local only where `BACKUP_LOCAL_DESTINATION_ROOTS` names
+  somewhere it may write, and none whose `fields/0` is broken. The setup
+  page (`KilnCMSWeb.BackupSetupLive`) links to the same list.
+  """
+  @spec offered_adapters() :: [%{kind: String.t(), label: String.t(), fields: list()}]
+  def offered_adapters do
     for module <- Destination.registry(),
         {:ok, kind} <- [Destination.kind_of(module)],
         kind != Local.kind() or Local.available?(),
@@ -1218,6 +1275,21 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
           id="destinations-origin-refused"
           page={:destinations}
         />
+
+        <p
+          :if={@return_setup?}
+          id="destinations-from-setup"
+          class="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-base-content/10 bg-base-200/40 p-3 text-sm"
+        >
+          <span>
+            {gettext(
+              "You came here from backup setup. Once a destination is saved and enabled, you go back to it. An SFTP destination is saved disabled: check and trust its host key, then enable it."
+            )}
+          </span>
+          <.link navigate={~p"/editor/backups/setup"} id="destinations-back-to-setup" class="link">
+            {gettext("Back to setup")}
+          </.link>
+        </p>
 
         <div class="flex flex-wrap items-start justify-between gap-4">
           <div>

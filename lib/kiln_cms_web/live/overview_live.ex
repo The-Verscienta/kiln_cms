@@ -541,7 +541,7 @@ defmodule KilnCMSWeb.OverviewLive do
               "Scheduled backups run from the in-app schedules on the Schedule tab of Backups or from a cron job set up by whoever runs this server. You can take the first one now from Backups."
             )}
           </span>
-          <.backup_strip_links scheduled?={@backup_scheduled?} />
+          <.backup_strip_links scheduled?={@backup_scheduled?} setup?={true} />
         </.overview_strip>
 
         <.overview_strip
@@ -1087,14 +1087,25 @@ defmodule KilnCMSWeb.OverviewLive do
   # read the manifest) and the operator guide that owns the schedule.
   @backup_guide_url "https://github.com/The-Verscienta/kiln_cms/blob/main/docs/backups.md"
 
-  # With in-app schedules (part of #2219), a third: the Schedule tab.
+  # With in-app schedules (part of #2219), a third: the Schedule tab. On the
+  # never-backed-up strip only, the setup page first (part of #2231): the
+  # alarm strip is about a backup that broke, which setup doesn't fix.
   attr :scheduled?, :boolean, default: false
+  attr :setup?, :boolean, default: false
 
   defp backup_strip_links(assigns) do
     assigns = assign(assigns, :guide_url, @backup_guide_url)
 
     ~H"""
     <span class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs font-medium">
+      <.link
+        :if={@setup?}
+        navigate={~p"/editor/backups/setup"}
+        data-role="open-setup"
+        class="underline"
+      >
+        {gettext("Set up backups")}
+      </.link>
       <.link navigate={~p"/editor/backups"} data-role="open-backups" class="underline">
         {gettext("Open Backups")}
       </.link>

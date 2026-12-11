@@ -1,0 +1,300 @@
+defmodule KilnCMS.Backups.SetupTest do
+  @moduledoc """
+  Where backup setup stands (`KilnCMS.Backups.Setup`, part of #2231), from
+  `Backups.status/0`-shaped maps: each step's rule, the current step, when
+  "protected" is said, and the Backups tab's banner.
+  """
+  use ExUnit.Case, async: true
+
+  alias KilnCMS.Backups.Setup
+
+  @now ~U[2026-12-11 12:00:00Z]
+
+  defp good(days_ago), do: %{at: DateTime.add(@now, -days_ago * 86_400, :second)}
+
+  defp component(attrs \\ %{}),
+    do: Map.merge(%{last_good: nil, next_at: nil, stale?: true, failed?: false}, attrs)
+
+  defp status(attrs \\ %{}) do
+    Map.merge(
+      %{
+        configured?: true,
+        available?: true,
+        reason: nil,
+        expected: [:db],
+        components: %{db: component()},
+        stale?: true,
+        failed?: false,
+        scheduler_enabled?: true,
+        schedules: :none,
+        next_at: nil,
+        offsite: %{state: :none},
+        destinations_stale: []
+      },
+      attrs
+    )
+  end
+
+  defp schedule_entry(enabled?), do: %{schedule: %{enabled: enabled?}, next_at: nil}
+
+  defp row(attrs),
+    do:
+      Map.merge(
+        %{
+          id: Ecto.UUID.generate(),
+          name: "Remote",
+          kind: "fake",
+          enabled: true,
+          host_key: nil,
+          last_test_ok: nil
+        },
+        attrs
+      )
+
+  defp input(attrs) do
+    Map.merge(
+      %{
+        status: status(),
+        cron: %{db: {:ok, false}},
+        destinations: [],
+        env_remote?: false,
+        offsite_later?: false,
+        offsite_alarm?: false
+      },
+      attrs
+    )
+  end
+
+  defp step(input, key), do: input |> Setup.steps() |> Enum.find(&(&1.key == key))
+
+  defp states(input), do: input |> Setup.steps() |> Enum.map(&{&1.key, &1.state})
+
+  describe "a server never backed up" do
+    test "the schedule is the current step and the rest are to do" do
+      assert states(input(%{})) ==
+               [schedule: :current, destination: :todo, test: :todo, backup: :todo]
+
+      assert step(input(%{}), :schedule).reason == :none
+      assert Setup.current(Setup.steps(input(%{}))) == :schedule
+      assert Setup.protected(Setup.steps(input(%{})), input(%{})) == :no
+    end
+  end
+
+  describe "the schedule step" do
+    test "is done when every expected component has a next window" do
+      s =
+        status(%{
+          expected: [:db, :media],
+          components: %{db: component(%{next_at: @now}), media: component(%{next_at: @now})}
+        })
+
+      assert step(input(%{status: s, cron: %{}}), :schedule) ==
+               %{key: :schedule, state: :done, reason: :scheduled}
+    end
+
+    test "is not done while one component has no window, naming it" do
+      s =
+        status(%{
+          expected: [:db, :media],
+          components: %{db: component(%{next_at: @now}), media: component()}
+        })
+
+      assert %{state: :current, reason: {:partial, [:media]}} =
+               step(
+                 input(%{status: s, cron: %{db: {:ok, false}, media: {:ok, false}}}),
+                 :schedule
+               )
+    end
+
+    test "is not done while the scheduler is off, even with an enabled schedule" do
+      s = status(%{scheduler_enabled?: false, schedules: [schedule_entry(true)]})
+
+      assert %{state: :current, reason: :scheduler_off} = step(input(%{status: s}), :schedule)
+    end
+
+    test "says backups can't run here when an enabled schedule can't fire for that" do
+      s =
+        status(%{available?: false, reason: :no_pg_dump, schedules: [schedule_entry(true)]})
+
+      assert %{state: :current, reason: :unavailable} = step(input(%{status: s}), :schedule)
+    end
+
+    test "a paused schedule is not a schedule" do
+      s = status(%{schedules: [schedule_entry(false)]})
+      assert %{state: :current, reason: :none} = step(input(%{status: s}), :schedule)
+    end
+
+    test "unreadable schedules say so" do
+      s = status(%{schedules: :unreadable})
+
+      assert %{state: :current, reason: :schedules_unreadable} =
+               step(input(%{status: s}), :schedule)
+    end
+
+    test "host cron that backed every component up lately is done" do
+      assert %{state: :done, reason: :cron} =
+               step(input(%{cron: %{db: {:ok, true}}}), :schedule)
+    end
+
+    test "a cron read that failed is never done, and says why" do
+      assert %{state: :current, reason: :cron_unknown} =
+               step(input(%{cron: %{db: {:error, :boom}}}), :schedule)
+    end
+
+    test "cron for one component and a schedule for the other is done" do
+      s =
+        status(%{
+          expected: [:db, :media],
+          components: %{db: component(), media: component(%{next_at: @now})}
+        })
+
+      assert %{state: :done, reason: :scheduled} =
+               step(input(%{status: s, cron: %{db: {:ok, true}, media: {:ok, false}}}), :schedule)
+    end
+  end
+
+  describe "the destination and test steps" do
+    test "the env remote is done without a test" do
+      i = input(%{env_remote?: true})
+
+      assert %{state: :done, reason: :env} = step(i, :destination)
+      assert %{state: :done, reason: :env} = step(i, :test)
+    end
+
+    test "an enabled stored destination is done; its test is what decides the test step" do
+      untested = input(%{destinations: [row(%{})]})
+      assert %{state: :done, reason: :stored} = step(untested, :destination)
+      assert %{reason: :untested} = step(untested, :test)
+
+      failed = input(%{destinations: [row(%{last_test_ok: false})]})
+      assert %{reason: :failed} = step(failed, :test)
+      refute step(failed, :test).state == :done
+
+      passed = input(%{destinations: [row(%{last_test_ok: false}), row(%{last_test_ok: true})]})
+      assert %{state: :done, reason: :passed} = step(passed, :test)
+    end
+
+    test "a disabled destination's passed test doesn't count" do
+      i = input(%{destinations: [row(%{enabled: false, last_test_ok: true})]})
+
+      assert %{reason: :disabled} = step(i, :destination)
+      assert %{reason: :no_destination} = step(i, :test)
+
+      # Beside an enabled one that wasn't tested, it still doesn't.
+      i =
+        input(%{
+          destinations: [row(%{enabled: false, last_test_ok: true}), row(%{last_test_ok: nil})]
+        })
+
+      assert %{reason: :untested} = step(i, :test)
+    end
+
+    test "an SFTP destination waiting for its host key is trust-pending, not done" do
+      i = input(%{destinations: [row(%{kind: "sftp", enabled: false, host_key: nil})]})
+      assert %{reason: :trust_pending} = step(i, :destination)
+      refute step(i, :destination).state == :done
+
+      trusted = input(%{destinations: [row(%{kind: "sftp", enabled: false, host_key: %{}})]})
+      assert %{reason: :disabled} = step(trusted, :destination)
+    end
+
+    test "unreadable destinations are not done" do
+      assert %{state: :todo, reason: :unreadable} =
+               step(input(%{destinations: :unreadable}), :destination)
+    end
+
+    test "Not now skips both, unless there is a destination already" do
+      later = input(%{offsite_later?: true})
+      assert %{state: :skipped, reason: :later} = step(later, :destination)
+      assert %{state: :skipped, reason: :later} = step(later, :test)
+
+      assert %{state: :done} =
+               step(input(%{offsite_later?: true, destinations: [row(%{})]}), :destination)
+
+      assert %{state: :done} = step(input(%{offsite_later?: true, env_remote?: true}), :test)
+    end
+  end
+
+  describe "the backup step" do
+    test "is done when every expected component has a good backup" do
+      s =
+        status(%{
+          expected: [:db, :media],
+          components: %{db: component(%{last_good: good(1)}), media: component()}
+        })
+
+      refute step(input(%{status: s}), :backup).state == :done
+
+      s = put_in(s.components.media.last_good, good(2))
+      assert %{state: :done, reason: :verified} = step(input(%{status: s}), :backup)
+    end
+
+    test "says a failure, or why backups can't run here" do
+      assert %{reason: :failed} = step(input(%{status: status(%{failed?: true})}), :backup)
+
+      s = status(%{available?: false, reason: :disabled})
+      assert %{reason: {:unavailable, :disabled}} = step(input(%{status: s}), :backup)
+    end
+  end
+
+  describe "protected" do
+    defp healthy(attrs \\ %{}) do
+      s =
+        status(%{
+          components: %{db: component(%{next_at: @now, last_good: good(0), stale?: false})},
+          stale?: false
+        })
+
+      input(Map.merge(%{status: s, env_remote?: true}, attrs))
+    end
+
+    test "every step done and the alarm quiet is :yes" do
+      i = healthy()
+      assert Enum.all?(Setup.steps(i), &(&1.state == :done))
+      assert Setup.current(Setup.steps(i)) == nil
+      assert Setup.protected(Setup.steps(i), i) == :yes
+    end
+
+    test "off-site skipped is :local_only" do
+      i = healthy(%{env_remote?: false, offsite_later?: true})
+      assert Setup.protected(Setup.steps(i), i) == :local_only
+    end
+
+    test "never while the alarm says otherwise" do
+      for i <- [
+            put_in(healthy().status.stale?, true),
+            put_in(healthy().status.failed?, true),
+            healthy(%{offsite_alarm?: true}),
+            put_in(healthy().status.destinations_stale, [%{key: "env"}])
+          ] do
+        assert Setup.protected(Setup.steps(i), i) == :no
+      end
+    end
+
+    test "never while a step is open" do
+      i = healthy(%{env_remote?: false})
+      assert Setup.protected(Setup.steps(i), i) == :no
+    end
+  end
+
+  describe "the banner" do
+    test "shows with no enabled schedule and no backup from the last 8 days" do
+      assert Setup.banner?(status(), @now)
+      assert Setup.banner?(status(%{schedules: [schedule_entry(false)]}), @now)
+
+      old = status(%{components: %{db: component(%{last_good: good(9)})}})
+      assert Setup.banner?(old, @now)
+    end
+
+    test "hides once a schedule is on or a backup (cron's included) is recent" do
+      refute Setup.banner?(status(%{schedules: [schedule_entry(true)]}), @now)
+      refute Setup.banner?(status(%{components: %{db: component(%{last_good: good(8)})}}), @now)
+      refute Setup.banner?(status(%{components: %{db: component(%{last_good: good(1)})}}), @now)
+    end
+
+    test "never when backups are off here or the schedules can't be read" do
+      refute Setup.banner?(status(%{configured?: false}), @now)
+      refute Setup.banner?(status(%{schedules: :unreadable}), @now)
+    end
+  end
+end

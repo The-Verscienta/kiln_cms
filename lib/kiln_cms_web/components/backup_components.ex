@@ -13,7 +13,9 @@ defmodule KilnCMSWeb.BackupComponents do
   `/editor/backups/<tab>`, so the tabs #2231 adds slot in as one more entry
   each, as Destinations (`KilnCMSWeb.BackupDestinationsLive`, #2220) and Log
   (`KilnCMSWeb.BackupLogLive`, part of #2230) and Settings
-  (`KilnCMSWeb.BackupSettingsLive`, part of #2231) did.
+  (`KilnCMSWeb.BackupSettingsLive`, part of #2231) did. The setup page
+  (`KilnCMSWeb.BackupSetupLive`, part of #2231) is not a tab: the Backups
+  tab links to it (`setup_banner/1`) while setup is incomplete.
   """
   use KilnCMSWeb, :html
 
@@ -523,6 +525,87 @@ defmodule KilnCMSWeb.BackupComponents do
   def unavailable_message(:console_shares_origin), do: console_origin_flash()
 
   def unavailable_message(_reason), do: gettext("A backup can't run on this deployment.")
+
+  @doc """
+  The flash for a backup request `KilnCMS.Backups.request/2` queued or
+  folded (`status`), for a fresh backup (`:backup`) or a resume
+  (`:resume`). The Backups tab and the setup page both say it.
+  """
+  @spec queued_message(:queued | :folded, :backup | :resume) :: String.t()
+  def queued_message(:queued, _asked),
+    do: gettext("A backup is running; this one starts when it finishes.")
+
+  # A request folds only into a queued one of its own kind (#2540).
+  def queued_message(:folded, :backup),
+    do:
+      gettext(
+        "A backup is running and another is already queued; that queued backup covers this request."
+      )
+
+  def queued_message(:folded, :resume),
+    do:
+      gettext(
+        "A backup is running and a resume of this backup is already queued; that queued resume covers this request."
+      )
+
+  @doc """
+  The flash for a request refused as `{:queue_busy, queued}` (#2540): one of
+  another kind is queued, so nothing was. `asked` is what was asked for.
+  """
+  @spec queue_busy_message(:backup | :resume, :backup | {:resume, String.t()}) :: String.t()
+  def queue_busy_message(:backup, {:resume, stamp}),
+    do:
+      gettext(
+        "A backup is running and a resume of %{stamp} is queued after it, so this backup was not queued. Try again once the queue clears.",
+        stamp: stamp
+      )
+
+  def queue_busy_message(:resume, {:resume, stamp}),
+    do:
+      gettext(
+        "A backup is running and a resume of %{stamp} is queued after it, so this resume was not queued. Try again once the queue clears.",
+        stamp: stamp
+      )
+
+  def queue_busy_message(:resume, :backup),
+    do:
+      gettext(
+        "A backup is running and a new backup is queued after it, so this resume was not queued. Try again once the queue clears."
+      )
+
+  @doc """
+  The Backups tab's "Set up backups" banner (part of #2231), linking to the
+  setup page. The tab shows it while `KilnCMS.Backups.Setup.banner?/2` holds.
+  """
+  attr :id, :string, default: "backup-setup-banner"
+
+  def setup_banner(assigns) do
+    ~H"""
+    <section
+      id={@id}
+      class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/5 p-4 text-sm"
+    >
+      <div class="flex min-w-0 items-start gap-2">
+        <.icon name="hero-shield-check" class="mt-0.5 size-5 shrink-0 text-primary-ink" />
+        <div class="min-w-0">
+          <p class="font-medium">{gettext("Backups aren't set up yet")}</p>
+          <p class="text-base-content/70">
+            {gettext(
+              "No schedule backs this server up, and there is no backup from the last 8 days. Setup walks you through a schedule, an off-site copy, a test and the first backup."
+            )}
+          </p>
+        </div>
+      </div>
+      <.link
+        navigate={~p"/editor/backups/setup"}
+        data-role="open-setup"
+        class="btn btn-primary btn-sm"
+      >
+        {gettext("Set up backups")}
+      </.link>
+    </section>
+    """
+  end
 
   @sub_daily_hours %{every_2h: 2, every_4h: 4, every_8h: 8, every_12h: 12}
 

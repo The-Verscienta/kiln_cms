@@ -1280,11 +1280,13 @@ msgid "%{name}: the package Hex publishes at %{version} differs from the one thi
 msgstr "%{name}: el paquete que Hex publica en la versión %{version} difiere del que se usó para compilar esta versión."
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{name}: the test failed (on %{node}): %{error}"
 msgstr "%{name}: la prueba falló (en %{node}): %{error}"
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{name}: the test passed (on %{node})."
 msgstr "%{name}: la prueba se superó (en %{node})."
@@ -1323,6 +1325,11 @@ msgstr "%{n} unidad(es) no coincidieron con nada: %{ids}"
 #, elixir-autogen, elixir-format
 msgid "%{option} (removed)"
 msgstr "%{option} (eliminada)"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{part}: %{when}"
+msgstr "%{part}: %{when}"
 
 #: lib/kiln_cms_web/components/advisory_components.ex
 #, elixir-autogen, elixir-format
@@ -1703,6 +1710,7 @@ msgstr "(no encontrado)"
 #: lib/kiln_cms_web/live/backup_live.ex
 #: lib/kiln_cms_web/live/backup_log_live.ex
 #: lib/kiln_cms_web/live/backup_settings_live.ex
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #: lib/kiln_cms_web/live/bot_budgets_live.ex
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
 #: lib/kiln_cms_web/live/content_editor_live.ex
@@ -2011,32 +2019,37 @@ msgstr "No se puede crear una copia de seguridad en esta instalación."
 msgid "A backup failed"
 msgstr "Una copia de seguridad falló"
 
-#: lib/kiln_cms_web/live/backup_live.ex
+#: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
 msgid "A backup is running and a new backup is queued after it, so this resume was not queued. Try again once the queue clears."
 msgstr "Hay una copia de seguridad en curso y otra nueva está en cola detrás de ella, así que esta reanudación no se ha puesto en cola. Inténtalo de nuevo cuando la cola se vacíe."
 
-#: lib/kiln_cms_web/live/backup_live.ex
+#: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
 msgid "A backup is running and a resume of %{stamp} is queued after it, so this backup was not queued. Try again once the queue clears."
 msgstr "Hay una copia de seguridad en curso y una reanudación de %{stamp} está en cola detrás de ella, así que esta copia no se ha puesto en cola. Inténtalo de nuevo cuando la cola se vacíe."
 
-#: lib/kiln_cms_web/live/backup_live.ex
+#: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
 msgid "A backup is running and a resume of %{stamp} is queued after it, so this resume was not queued. Try again once the queue clears."
 msgstr "Hay una copia de seguridad en curso y una reanudación de %{stamp} está en cola detrás de ella, así que esta reanudación no se ha puesto en cola. Inténtalo de nuevo cuando la cola se vacíe."
 
-#: lib/kiln_cms_web/live/backup_live.ex
+#: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
 msgid "A backup is running and a resume of this backup is already queued; that queued resume covers this request."
 msgstr "Hay una copia de seguridad en curso y ya hay una reanudación de esta copia en cola; esa reanudación en cola cubre esta solicitud."
 
-#: lib/kiln_cms_web/live/backup_live.ex
+#: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
 msgid "A backup is running and another is already queued; that queued backup covers this request."
 msgstr "Hay una copia de seguridad en curso y otra ya en cola; la copia en cola cubre esta solicitud."
 
-#: lib/kiln_cms_web/live/backup_live.ex
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "A backup is running. This page updates when it finishes."
+msgstr "Hay una copia de seguridad en curso. Esta página se actualiza cuando termine."
+
+#: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
 msgid "A backup is running; this one starts when it finishes."
 msgstr "Hay una copia de seguridad en curso; esta empezará cuando termine."
@@ -2055,6 +2068,11 @@ msgstr "Hay una copia de seguridad u otro reenvío en curso. Reenvía esta copia
 #, elixir-autogen, elixir-format
 msgid "A backup reached only some destinations"
 msgstr "Una copia de seguridad llegó solo a algunos destinos"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "A backup schedule is already on, so the preset wasn't added. Change it on the Schedule tab."
+msgstr "Ya hay una programación de copias de seguridad activa, así que no se añadió el ajuste predefinido. Cámbiala en la pestaña Programación."
 
 #: lib/kiln_cms/security/alert_text.ex
 #, elixir-autogen, elixir-format
@@ -2170,6 +2188,11 @@ msgstr "Una fecha y una hora en formato de 24 horas, como 2026-12-01T14:30, para
 #, elixir-autogen, elixir-format
 msgid "A date and a time of day. For when something opens, happened or expires."
 msgstr "Una fecha con su hora. Para cuándo algo abre, ocurrió o caduca."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "A destination passed its test."
+msgstr "Un destino superó su prueba."
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
@@ -2574,6 +2597,21 @@ msgstr "Un icono del mismo origen tiene que venir de la biblioteca multimedia. S
 #, elixir-autogen, elixir-format
 msgid "A sample title"
 msgstr "Un título de ejemplo"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "A schedule is on, but it can't run here: %{reason}"
+msgstr "Hay una programación activa, pero no puede ejecutarse aquí: %{reason}"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "A schedule is on, but the in-app scheduler is off on this server (KILN_BACKUP_SCHEDULER_CRON), so it doesn't run. Turn the scheduler on, or back up with host cron."
+msgstr "Hay una programación activa, pero el programador de la aplicación está desactivado en este servidor (KILN_BACKUP_SCHEDULER_CRON), así que no se ejecuta. Activa el programador o haz las copias con el cron del host."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "A schedule, a copy off this server, a test of it, and a first backup. Leave whenever you like: this page works out where you are each time you open it."
+msgstr "Una programación, una copia fuera de este servidor, una prueba de ella y una primera copia de seguridad. Sal cuando quieras: esta página calcula en qué punto estás cada vez que la abres."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -3269,6 +3307,11 @@ msgstr "Añadir una condición"
 msgid "Add a destination"
 msgstr "Añadir un destino"
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Add a destination first."
+msgstr "Añade primero un destino."
+
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
 msgid "Add a destination: %{kind}"
@@ -3402,6 +3445,11 @@ msgstr "Añadir un tipo de elemento"
 #, elixir-autogen, elixir-format
 msgid "Add an item…"
 msgstr "Añadir un elemento…"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Add an off-site destination after all"
+msgstr "Añadir un destino externo, después de todo"
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -3676,6 +3724,11 @@ msgstr "Añadido al lanzamiento."
 msgid "Added to the working copy — publish changes to make it live"
 msgstr "Añadido a la copia de trabajo — publique los cambios para que sea visible"
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Adding a destination is off while the console shares its address."
+msgstr "Añadir un destino está desactivado mientras la consola comparte su dirección."
+
 #: lib/kiln_cms_web/components/field_selection_components.ex
 #, elixir-autogen, elixir-format
 msgid "Adding new records"
@@ -3685,6 +3738,11 @@ msgstr "Añadir registros nuevos"
 #, elixir-autogen, elixir-format
 msgid "Adding, editing, enabling, testing and trusting destinations is off: the console shares its address with your organizations' sites (KILN_CONSOLE_HOST is unset and there is more than one organization), so a site's injected code could send your backups somewhere of its choosing. Set KILN_CONSOLE_HOST to turn it back on. Deleting a destination still works."
 msgstr "Añadir, editar, activar, probar y confiar en destinos está desactivado: la consola comparte su dirección con los sitios de tus organizaciones (KILN_CONSOLE_HOST no está definido y hay más de una organización), así que el código inyectado de un sitio podría enviar tus copias de seguridad a donde quisiera. Define KILN_CONSOLE_HOST para volver a activarlo. Eliminar un destino sigue funcionando."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Adding…"
+msgstr "Añadiendo…"
 
 #: lib/kiln_cms/cms/field_types/link.ex
 #, elixir-autogen, elixir-format
@@ -4152,6 +4210,11 @@ msgstr "Una clave de API funciona sin contraseña ni segundo factor mientras sea
 #, elixir-autogen, elixir-format
 msgid "An OpenAPI spec and a browsable API explorer"
 msgstr "Una especificación OpenAPI y un explorador de API navegable"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "An SFTP destination is waiting for its host key: check and trust it on the Destinations tab, then enable it."
+msgstr "Un destino SFTP está esperando su clave de host: compruébala y confía en ella en la pestaña Destinos, y después actívalo."
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
@@ -5116,6 +5179,16 @@ msgstr "BACKUP_BEFORE_ALLOW_FAILURE permite que estas se ejecuten tras una copia
 msgid "BACKUP_RCLONE_REMOTE is no longer set on this server."
 msgstr "BACKUP_RCLONE_REMOTE ya no está definido en este servidor."
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "BACKUP_RCLONE_REMOTE is set: every backup is copied there."
+msgstr "BACKUP_RCLONE_REMOTE está definido: cada copia de seguridad se copia allí."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "BACKUP_RCLONE_REMOTE needs no test here: host cron copies to it already. You can test it on the Destinations tab."
+msgstr "BACKUP_RCLONE_REMOTE no necesita prueba aquí: el cron del host ya copia en él. Puedes probarlo en la pestaña Destinos."
+
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
 msgid "BACKUP_RCLONE_REMOTE_PRUNE is on, but nothing is pruned here: %{reason}"
@@ -5138,6 +5211,11 @@ msgstr "Volver al contenido"
 #, elixir-autogen, elixir-format
 msgid "Back to custom fields"
 msgstr "Volver a los campos personalizados"
+
+#: lib/kiln_cms_web/live/backup_destinations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Back to setup"
+msgstr "Volver a la configuración"
 
 #: lib/kiln_cms_web/controllers/sign_in_unlock_html/invalid.html.heex
 #: lib/kiln_cms_web/controllers/sign_in_unlock_html/new.html.heex
@@ -5168,6 +5246,7 @@ msgid "Back up before migrations"
 msgstr "Copia de seguridad antes de las migraciones"
 
 #: lib/kiln_cms_web/live/backup_live.ex
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Back up now"
 msgstr "Hacer copia ahora"
@@ -5314,6 +5393,7 @@ msgid "Backup settings"
 msgstr "Ajustes de copias de seguridad"
 
 #: lib/kiln_cms_web/live/backup_live.ex
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Backup started — this page updates when it finishes."
 msgstr "Copia iniciada: esta página se actualizará cuando termine."
@@ -5325,12 +5405,52 @@ msgstr "Copia iniciada: esta página se actualizará cuando termine."
 msgid "Backups"
 msgstr "Copias de seguridad"
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Backups are copied to:"
+msgstr "Las copias de seguridad se copian a:"
+
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
 msgid "Backups are kept for BACKUP_KEEP_DAYS (%{count} day) unless a schedule keeps its own longer or shorter; the newest finished backup of each component is always kept."
 msgid_plural "Backups are kept for BACKUP_KEEP_DAYS (%{count} days) unless a schedule keeps its own longer or shorter; the newest finished backup of each component is always kept."
 msgstr[0] "Las copias de seguridad se conservan BACKUP_KEEP_DAYS (%{count} día), salvo que una programación conserve las suyas más o menos tiempo; la copia terminada más reciente de cada componente se conserva siempre."
 msgstr[1] "Las copias de seguridad se conservan BACKUP_KEEP_DAYS (%{count} días), salvo que una programación conserve las suyas más o menos tiempo; la copia terminada más reciente de cada componente se conserva siempre."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Backups are kept on this server only so far. Add somewhere they are copied after each backup:"
+msgstr "Por ahora las copias de seguridad se guardan solo en este servidor. Añade un lugar al que se copien tras cada copia:"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Backups are scheduled. Next: %{when}."
+msgstr "Las copias de seguridad están programadas. Siguiente: %{when}."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Backups are set up on this server only."
+msgstr "Las copias de seguridad están configuradas solo en este servidor."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Backups are set up on this server only: scheduled and verified, but not copied off-site."
+msgstr "Las copias de seguridad están configuradas solo en este servidor: programadas y verificadas, pero no copiadas fuera."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Backups are set up."
+msgstr "Las copias de seguridad están configuradas."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Backups are set up: scheduled, copied off-site, tested and verified."
+msgstr "Las copias de seguridad están configuradas: programadas, copiadas fuera, probadas y verificadas."
+
+#: lib/kiln_cms_web/components/backup_components.ex
+#, elixir-autogen, elixir-format
+msgid "Backups aren't set up yet"
+msgstr "Las copias de seguridad aún no están configuradas"
 
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
@@ -5346,6 +5466,11 @@ msgstr "Copias de seguridad antes de operaciones de riesgo"
 #, elixir-autogen, elixir-format
 msgid "Backups from other backup directories (%{count})"
 msgstr "Copias de seguridad de otros directorios de copias (%{count})"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Backups stay on this server only. A failed disk or a lost server takes them with it."
+msgstr "Las copias de seguridad se quedan solo en este servidor. Un disco averiado o un servidor perdido se las lleva consigo."
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
@@ -6121,6 +6246,7 @@ msgid "Characters"
 msgstr "Caracteres"
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #: lib/kiln_cms_web/live/image_backend_live.ex
 #: lib/kiln_cms_web/live/site_sso_live.ex
 #, elixir-autogen, elixir-format
@@ -7564,6 +7690,11 @@ msgstr "No se pudo añadir ese elemento."
 msgid "Couldn't add that tag."
 msgstr "No se pudo añadir esa etiqueta."
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't add the schedule: %{reason}"
+msgstr "No se pudo añadir la programación: %{reason}"
+
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Couldn't analyze this content. Please try again."
@@ -7610,6 +7741,7 @@ msgid "Couldn't change the backup destination."
 msgstr "No se pudo cambiar el destino de copias de seguridad."
 
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Couldn't change the backup schedule."
 msgstr "No se pudo cambiar la programación de copias de seguridad."
@@ -7638,6 +7770,11 @@ msgstr "No se pudo comprobar a tiempo el estado de las copias de seguridad de es
 #, elixir-autogen, elixir-format
 msgid "Couldn't check when the scheduler last ran."
 msgstr "No se pudo comprobar cuándo se ejecutó el planificador por última vez."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't check whether host cron backs this server up. Check again in a moment."
+msgstr "No se pudo comprobar si el cron del host hace copia de este servidor. Vuelve a comprobarlo en un momento."
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
@@ -7878,10 +8015,20 @@ msgstr "No se pudo acceder al feed de versiones upstream. Esto no indica si exis
 msgid "Couldn't read %{name}: %{reason}."
 msgstr "No se pudo leer %{name}: %{reason}."
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't read the backup destinations. Check again in a moment."
+msgstr "No se pudieron leer los destinos de las copias de seguridad. Vuelve a comprobarlo en un momento."
+
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Couldn't read the backup destinations. Try again in a moment."
 msgstr "No se pudieron leer los destinos de las copias de seguridad. Inténtalo de nuevo en un momento."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't read the backup schedules. Check again in a moment."
+msgstr "No se pudieron leer las programaciones de copias de seguridad. Vuelve a comprobarlo en un momento."
 
 #: lib/kiln_cms_web/live/backup_log_live.ex
 #, elixir-autogen, elixir-format
@@ -7893,6 +8040,11 @@ msgstr "No se pudo volver a leer el registro de esta copia de seguridad. La pág
 #, elixir-autogen, elixir-format
 msgid "Couldn't read this server's backup status. Reload the page to try again."
 msgstr "No se pudo leer el estado de las copias de seguridad de este servidor. Recarga la página para intentarlo de nuevo."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't read where backups stand. Reload the page to try again."
+msgstr "No se pudo leer el estado de las copias de seguridad. Recarga la página para volver a intentarlo."
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
@@ -8105,6 +8257,11 @@ msgstr "No se pudo iniciar la configuración de doble factor."
 #, elixir-autogen, elixir-format
 msgid "Couldn't test that account."
 msgstr "No se ha podido probar esa cuenta."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't test that destination."
+msgstr "No se pudo probar ese destino."
 
 #: lib/kiln_cms_web/live/social_live.ex
 #, elixir-autogen, elixir-format
@@ -8590,6 +8747,11 @@ msgstr "Rol personalizado:"
 msgid "Custom roles"
 msgstr "Roles personalizados"
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Customize on the Schedule tab"
+msgstr "Personalizar en la pestaña Programación"
+
 #: lib/kiln_cms_web/components/content_editor/advisory_panel_components.ex
 #, elixir-autogen, elixir-format
 msgid "Cut to fit the length limit."
@@ -8620,10 +8782,20 @@ msgstr "Firma DKIM"
 msgid "DNS records"
 msgstr "Registros DNS"
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Daily"
+msgstr "Diaria"
+
 #: lib/kiln_cms_web/live/analytics_live.ex
 #, elixir-autogen, elixir-format
 msgid "Daily buckets use UTC calendar days; today's bar is still filling. History starts when this feature was deployed."
 msgstr "Los intervalos diarios usan días naturales UTC; la barra de hoy aún se está llenando. El historial comienza cuando se implementó esta función."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Daily, database and files"
+msgstr "Diaria, base de datos y archivos"
 
 #: lib/kiln_cms_web/components/layouts.ex
 #: lib/kiln_cms_web/live/setup_live.ex
@@ -8647,6 +8819,11 @@ msgstr "Base de datos"
 #, elixir-autogen, elixir-format
 msgid "Database (encrypted)"
 msgstr "Base de datos (cifrada)"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Database daily, files weekly"
+msgstr "Base de datos diaria, archivos semanal"
 
 #: lib/kiln_cms/cms/computed/recipes.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
@@ -9510,6 +9687,11 @@ msgstr "No permitirlo"
 #, elixir-autogen, elixir-format
 msgid "Don't use a path, or a full address on this site, that redirects to a different host or port. Some browsers block that after the entry is saved, and the visitor may send the form again. Enter the final address in full instead, and list its site in Form settings unless it's this site's main address."
 msgstr "No uses una ruta ni una dirección completa de este sitio que redirija a otro host o puerto. Algunos navegadores lo bloquean después de guardar la respuesta, y el visitante podría volver a enviar el formulario. En su lugar, escribe la dirección final completa e incluye su sitio en la lista de Configuración de formularios, a menos que sea la dirección principal de este sitio."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Done"
+msgstr "Hecho"
 
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
@@ -10840,10 +11022,20 @@ msgstr "Cada día"
 msgid "Every day at %{time} (%{zone})"
 msgstr "Todos los días a las %{time} (%{zone})"
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Every day at 03:00 (%{zone}), each backup kept 14 days."
+msgstr "Cada día a las 03:00 (%{zone}); cada copia se conserva 14 días."
+
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
 msgid "Every delivery attempt is recorded; failures retry with backoff, and %{count} exhausted deliveries in a row disable an endpoint. History is kept for %{days} days."
 msgstr "Se registra cada intento de entrega; los fallos se reintentan con espera progresiva y %{count} entregas agotadas seguidas desactivan un endpoint. El historial se conserva %{days} días."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Every destination is disabled. Enable one on the Destinations tab."
+msgstr "Todos los destinos están desactivados. Activa uno en la pestaña Destinos."
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
@@ -10879,6 +11071,11 @@ msgstr "Todas las opciones a la vista como una fila de botones: para unas pocas 
 #, elixir-autogen, elixir-format
 msgid "Every option on view, one per line."
 msgstr "Todas las opciones a la vista, una por línea."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Every part of this server has a verified backup:"
+msgstr "Todas las partes de este servidor tienen una copia de seguridad verificada:"
 
 #: lib/kiln_cms/security/posture/checks/operator_second_factor.ex
 #, elixir-autogen, elixir-format
@@ -10941,6 +11138,16 @@ msgstr "Cada pantalla de configuración, y para qué sirve."
 #, elixir-autogen, elixir-format
 msgid "Every signed-in account, readers included."
 msgstr "Todas las cuentas con sesión iniciada, lectores incluidos."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Every step is done, but the Backups tab reports a problem."
+msgstr "Todos los pasos están hechos, pero la pestaña Copias de seguridad informa de un problema."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Every step is done."
+msgstr "Todos los pasos están hechos."
 
 #: lib/kiln_cms_web/components/field_selection_components.ex
 #, elixir-autogen, elixir-format
@@ -11279,6 +11486,11 @@ msgstr "Inicios de sesión fallidos"
 #, elixir-autogen, elixir-format
 msgid "Failed sign-ins reached the alert threshold"
 msgstr "Los inicios de sesión fallidos alcanzaron el umbral de alerta"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Failed: %{error}"
+msgstr "Falló: %{error}"
 
 #: lib/kiln_cms_web/live/federation_live.ex
 #, elixir-autogen, elixir-format
@@ -11654,6 +11866,11 @@ msgstr "Finalizando"
 #, elixir-autogen, elixir-format
 msgid "Finishing the human-verification check…"
 msgstr "Terminando la comprobación de verificación humana…"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "First backup"
+msgstr "Primera copia de seguridad"
 
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
@@ -12737,6 +12954,11 @@ msgstr "Host"
 msgid "Host cron also backs up %{components} here, and this schedule keeps backups past BACKUP_KEEP_DAYS. Replace the host's scripts/backup.sh with this release's copy first: an older copy deletes them after BACKUP_KEEP_DAYS."
 msgstr "El cron del host también hace copias de %{components} aquí, y esta programación conserva copias más allá de BACKUP_KEEP_DAYS. Sustituya antes el scripts/backup.sh del host por el de esta versión: una copia anterior las elimina tras BACKUP_KEEP_DAYS."
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Host cron backed up every part of this server in the last 8 days."
+msgstr "El cron del host hizo copia de seguridad de todas las partes de este servidor en los últimos 8 días."
+
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
 msgid "Host key not confirmed: nothing is sent to this server until it is."
@@ -12912,6 +13134,7 @@ msgstr "Cómo funciona la procedencia"
 msgid "How renaming works"
 msgstr "Cómo funciona el cambio de nombre"
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
 msgid "How scheduled backups are set up"
@@ -12982,6 +13205,11 @@ msgstr "Proveedores de verificación humana"
 #, elixir-autogen, elixir-format
 msgid "I have a team — review before publishing"
 msgstr "Tengo un equipo — revisión antes de publicar"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "I use host cron"
+msgstr "Uso el cron del host"
 
 #: lib/kiln_cms_web/live/totp_enrolment.ex
 #, elixir-autogen, elixir-format
@@ -15918,6 +16146,7 @@ msgstr "Los boletines siguen la versión en el idioma predeterminado, y esto es 
 #: lib/kiln_cms_web/components/content_editor/reverse_field.ex
 #: lib/kiln_cms_web/live/accounts_live.ex
 #: lib/kiln_cms_web/live/backup_live.ex
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Next"
 msgstr "Siguiente"
@@ -16685,6 +16914,11 @@ msgstr "No se aplica ninguna regla, así que cada documento se informa como no c
 msgid "No saved versions yet."
 msgstr "Aún no hay versiones guardadas."
 
+#: lib/kiln_cms_web/components/backup_components.ex
+#, elixir-autogen, elixir-format
+msgid "No schedule backs this server up, and there is no backup from the last 8 days. Setup walks you through a schedule, an off-site copy, a test and the first backup."
+msgstr "Ninguna programación hace copias de seguridad de este servidor y no hay ninguna copia de los últimos 8 días. La configuración te guía por una programación, una copia externa, una prueba y la primera copia de seguridad."
+
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
 msgid "No scheduled run yet"
@@ -17011,6 +17245,11 @@ msgstr "Sin configurar"
 msgid "Not enough data to call a leader: every variant needs at least %{floor} impressions first. Rates on fewer are shown but not compared."
 msgstr "No hay datos suficientes para declarar una líder: cada variante necesita al menos %{floor} impresiones. Las tasas con menos se muestran pero no se comparan."
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Not every part of this server is scheduled yet: %{parts}."
+msgstr "Aún no están programadas todas las partes de este servidor: %{parts}."
+
 #: lib/kiln_cms_web/components/scope_pickers.ex
 #, elixir-autogen, elixir-format
 msgid "Not found on this site"
@@ -17040,6 +17279,11 @@ msgstr "No instalado"
 #, elixir-autogen, elixir-format
 msgid "Not now"
 msgstr "Ahora no"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Not now (keep backups on this server only)"
+msgstr "Ahora no (mantener las copias solo en este servidor)"
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
@@ -17102,12 +17346,18 @@ msgstr "Sin definir"
 msgid "Not set here"
 msgstr "No se configura aquí"
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Not set in the environment"
+msgstr "No definido en el entorno"
+
 #: lib/kiln_cms_web/controllers/page_html/developers.html.heex
 #, elixir-autogen, elixir-format
 msgid "Not sure which surface to use? Start with the consumer guide:"
 msgstr "¿No sabe qué superficie usar? Empiece por la guía del consumidor:"
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Not tested yet"
 msgstr "Aún no probado"
@@ -17170,6 +17420,11 @@ msgstr "Nada"
 #, elixir-autogen, elixir-format
 msgid "Nothing announced yet."
 msgstr "Todavía no se ha anunciado nada."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Nothing backs this server up on a schedule yet. Pick one:"
+msgstr "Nada hace todavía copias de seguridad programadas de este servidor. Elige una:"
 
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format
@@ -17505,6 +17760,11 @@ msgstr "Si está desactivado, una alerta muestra solo la red de la dirección: s
 msgid "Off-site"
 msgstr "Fuera del servidor"
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Off-site copy"
+msgstr "Copia externa"
+
 #: lib/kiln_cms_web/live/backup_settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "Off-site rclone remote"
@@ -17617,6 +17877,11 @@ msgstr "Al publicar: dejarla abierta (ajuste del sitio)"
 #, elixir-autogen, elixir-format
 msgid "On this page"
 msgstr "En esta página"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "On this page, the schedule presets, adding and testing destinations, and Back up now are off. What is already set up keeps running."
+msgstr "En esta página están desactivados los ajustes predefinidos de programación, añadir y probar destinos, y Hacer copia ahora. Lo que ya está configurado sigue funcionando."
 
 #: lib/kiln_cms_web/live/accounts_live.ex
 #: lib/kiln_cms_web/live/settings_live.ex
@@ -17840,6 +18105,7 @@ msgid "Only a platform admin can change backup destinations."
 msgstr "Solo un administrador de la plataforma puede cambiar los destinos de copias de seguridad."
 
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Only a platform admin can change backup schedules."
 msgstr "Solo un administrador de la plataforma puede cambiar las programaciones de copias de seguridad."
@@ -18058,10 +18324,16 @@ msgstr "Abrir %{type}"
 msgid "Open (expanded)"
 msgstr "Abierta (desplegada)"
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
 msgid "Open Backups"
 msgstr "Abrir Copias de seguridad"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Open Destinations"
+msgstr "Abrir Destinos"
 
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
@@ -18153,6 +18425,7 @@ msgstr "Abrir el panel de Cumplimiento del editor"
 msgid "Open the full editor"
 msgstr "Abrir el editor completo"
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
 msgid "Open the schedule"
@@ -18546,6 +18819,11 @@ msgstr "Parcialmente fuera del servidor"
 #, elixir-autogen, elixir-format
 msgid "Parts download one at a time; at most 10 downloads a minute."
 msgstr "Las partes se descargan de una en una; como máximo 10 descargas por minuto."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Passed %{when}"
+msgstr "Superada %{when}"
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -19876,6 +20154,11 @@ msgstr "Tiempo de lectura"
 msgid "Reading time is an estimate at %{wpm} words per minute."
 msgstr "El tiempo de lectura es una estimación a %{wpm} palabras por minuto."
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Reading where backups stand…"
+msgstr "Leyendo el estado de las copias de seguridad…"
+
 #: lib/kiln_cms_web/live/setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Ready to finish"
@@ -20883,6 +21166,7 @@ msgid "Request changes"
 msgstr "Solicitar cambios"
 
 #: lib/kiln_cms_web/live/backup_live.ex
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Requesting…"
 msgstr "Solicitando…"
@@ -21527,6 +21811,11 @@ msgstr "Volver a comprobar"
 msgid "Run it on your own servers"
 msgstr "Ejecútelo en sus propios servidores"
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Run scripts/backup.sh from the host's crontab. This step is done once a cron backup of every part of this server has been imported here in the last 8 days."
+msgstr "Ejecuta scripts/backup.sh desde el crontab del host. Este paso queda hecho cuando se haya importado aquí, en los últimos 8 días, una copia de cron de todas las partes de este servidor."
+
 #: lib/kiln_cms_web/live/automation_live/preview.ex
 #, elixir-autogen, elixir-format
 msgid "Run the analysis on this content and deliver what it finds. A preview doesn't run it: it costs what the real rule costs, and may send the page to an outside AI provider."
@@ -22048,6 +22337,7 @@ msgid "Scan the QR code (or add the key) in your authenticator app, then enter t
 msgstr "Escanee el código QR (o añada la clave) en su aplicación de autenticación y luego introduzca el código de 6 dígitos para confirmar."
 
 #: lib/kiln_cms_web/components/backup_components.ex
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #: lib/kiln_cms_web/live/release_live.ex
 #, elixir-autogen, elixir-format
 msgid "Schedule"
@@ -22057,6 +22347,11 @@ msgstr "Programar"
 #, elixir-autogen, elixir-format
 msgid "Schedule a publish, set an embargo end, or give content a review cadence."
 msgstr "Programe una publicación, fije un fin de embargo o asigne una cadencia de revisión al contenido."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Schedule added."
+msgstr "Programación añadida."
 
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
@@ -22537,10 +22832,20 @@ msgstr "Vea qué se publica y cuándo, y arrastre un elemento para reprogramarlo
 msgid "See what this rule would do. Nothing is sent or saved."
 msgstr "Mira lo que haría esta regla. No se envía ni se guarda nada."
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "See what's wrong"
+msgstr "Ver qué falla"
+
 #: lib/kiln_cms_web/controllers/page_html.ex
 #, elixir-autogen, elixir-format
 msgid "See who can do what"
 msgstr "Vea quién puede hacer qué"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "See why on Backups"
+msgstr "Ver el motivo en Copias de seguridad"
 
 #: lib/kiln_cms_web/live/newsletter_live.ex
 #, elixir-autogen, elixir-format
@@ -22932,6 +23237,13 @@ msgstr "Configura una nueva app de autenticación para seguir iniciando sesión 
 msgid "Set up an authenticator app"
 msgstr "Configurar una aplicación de autenticación"
 
+#: lib/kiln_cms_web/components/backup_components.ex
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "Set up backups"
+msgstr "Configurar copias de seguridad"
+
 #: lib/kiln_cms_web/live/invite_live.ex
 #, elixir-autogen, elixir-format
 msgid "Set up my account"
@@ -22996,6 +23308,11 @@ msgstr "Ajustes que se aplican a todos los formularios de este sitio. La pestañ
 #, elixir-autogen, elixir-format
 msgid "Setup key"
 msgstr "Clave de configuración"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Setup steps"
+msgstr "Pasos de la configuración"
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -23702,12 +24019,18 @@ msgstr "Los sitios deberían mostrarlo de forma destacada, como una corrección 
 msgid "Size"
 msgstr "Tamaño"
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Skip setup"
+msgstr "Omitir la configuración"
+
 #: lib/kiln_cms_web/components/layouts/root.html.heex
 #, elixir-autogen, elixir-format
 msgid "Skip to main content"
 msgstr "Saltar al contenido principal"
 
 #: lib/kiln_cms_web/components/backup_components.ex
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #: lib/kiln_cms_web/live/newsletter_live.ex
 #: lib/kiln_cms_web/live/release_live.ex
 #, elixir-autogen, elixir-format
@@ -23718,6 +24041,11 @@ msgstr "Omitido"
 #, elixir-autogen, elixir-format
 msgid "Skipped, because they were removed or disabled since: %{names}."
 msgstr "Omitidos, porque se eliminaron o desactivaron desde entonces: %{names}."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Skipped: backups stay on this server only."
+msgstr "Omitido: las copias de seguridad se quedan solo en este servidor."
 
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
@@ -24190,6 +24518,11 @@ msgstr "Sigue abierta al publicarse"
 #, elixir-autogen, elixir-format
 msgid "Step"
 msgstr "Paso"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Step %{n} of %{total}: %{title}"
+msgstr "Paso %{n} de %{total}: %{title}"
 
 #: lib/kiln_cms_web/components/content_editor/block_canvas_components.ex
 #, elixir-autogen, elixir-format
@@ -24826,6 +25159,7 @@ msgstr "Términos"
 
 #: lib/kiln_cms_web/components/conditions_builder_components.ex
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Test"
@@ -24868,6 +25202,7 @@ msgid "Testing “%{title}”"
 msgstr "Probando «%{title}»"
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #: lib/kiln_cms_web/live/site_storage_live.ex
 #, elixir-autogen, elixir-format
 msgid "Testing…"
@@ -25175,6 +25510,7 @@ msgid "That delivery's endpoint was deleted, so it can't be redelivered."
 msgstr "El endpoint de esa entrega se eliminó, así que no se puede volver a entregar."
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "That destination no longer exists."
 msgstr "Ese destino ya no existe."
@@ -25775,6 +26111,11 @@ msgstr "La base de datos y los medios subidos, y cuándo se guardaron por últim
 msgid "The database and, on local storage, your uploaded media."
 msgstr "La base de datos y, con almacenamiento local, los archivos que has subido."
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The database every day at 03:00, kept 14 days; files every week at 04:00, kept 28 days (%{zone})."
+msgstr "La base de datos cada día a las 03:00, conservada 14 días; los archivos cada semana a las 04:00, conservados 28 días (%{zone})."
+
 #: lib/kiln_cms/cms/computed.ex
 #, elixir-autogen, elixir-format
 msgid "The date written out: \"%B %-d, %Y\" → October 17, 2026."
@@ -25942,6 +26283,11 @@ msgstr[1] "El archivo se convierte en %{count} bloques."
 msgid "The filter changed during the run, so its proposals were set aside. Propose again for this selection."
 msgstr "El filtro cambió durante la ejecución, así que sus propuestas se dejaron de lado. Vuelve a proponer para esta selección."
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The first backup can take a while on a large site; you can leave this page."
+msgstr "La primera copia de seguridad puede tardar en un sitio grande; puedes salir de esta página."
+
 #: lib/kiln_cms_web/components/seo_components.ex
 #, elixir-autogen, elixir-format
 msgid "The first heading is H%{level}, but the page title is the H1 — start the content at H2."
@@ -26106,6 +26452,11 @@ msgstr[1] "La última copia de seguridad (%{component}) fue hace %{count} horas.
 #, elixir-autogen, elixir-format
 msgid "The last backup failed"
 msgstr "La última copia de seguridad falló"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The last backup failed."
+msgstr "La última copia de seguridad falló."
 
 #: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
@@ -26651,6 +27002,7 @@ msgid "The target's blocks are inlined where this block sits. Editing the target
 msgstr "Los bloques del destino se insertan donde está este bloque. Editar el destino actualiza todas las páginas que lo incrustan; un destino no publicado o restringido no muestra nada."
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The test didn't finish. Try again."
 msgstr "La prueba no terminó. Inténtelo de nuevo."
@@ -28235,6 +28587,11 @@ msgstr "Para adoptarlas, ejecuta estos comandos en el servidor. El primero solo 
 #, elixir-autogen, elixir-format
 msgid "To date"
 msgstr "Hasta la fecha"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "To do"
+msgstr "Pendiente"
 
 #: lib/kiln_cms_web/controllers/page_html/access_denied.html.heex
 #, elixir-autogen, elixir-format
@@ -30484,6 +30841,11 @@ msgstr "Has iniciado sesión como %{role} en %{site}."
 #, elixir-autogen, elixir-format
 msgid "You are signed in, but your account has no role on %{site}."
 msgstr "Has iniciado sesión, pero tu cuenta no tiene ningún rol en %{site}."
+
+#: lib/kiln_cms_web/live/backup_destinations_live.ex
+#, elixir-autogen, elixir-format
+msgid "You came here from backup setup. Once a destination is saved and enabled, you go back to it. An SFTP destination is saved disabled: check and trust its host key, then enable it."
+msgstr "Llegaste aquí desde la configuración de copias de seguridad. Cuando un destino quede guardado y activado, volverás a ella. Un destino SFTP se guarda desactivado: comprueba su clave de host, confía en ella y después actívalo."
 
 #: lib/kiln_cms_web/controllers/two_factor_html/new.html.heex
 #, elixir-autogen, elixir-format
@@ -34218,8 +34580,3 @@ msgstr "⌘K"
 #, elixir-autogen, elixir-format
 msgid "⌘Z"
 msgstr "⌘Z"
-
-#: lib/kiln_cms_web/live/backup_settings_live.ex
-#, elixir-autogen, elixir-format
-msgid "Not set in the environment"
-msgstr "No definido en el entorno"
