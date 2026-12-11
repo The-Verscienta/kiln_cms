@@ -149,6 +149,10 @@ Every summary line below that was shortened links to its own entry there.
 - **The `ImageTransform` and `Provenance.Settings` docs, the `KILN_IMAGE_TRANSFORM_KEY` comment and its env-var row now describe the code as it is.**
   ([#3698](https://github.com/The-Verscienta/kiln_cms/issues/3698) · [long form](docs/changelog/unreleased.md#image-transform-docs-current))
 
+### Security
+
+- **`decimal` moves to 3.2.1 for EEF-CVE-2026-137152 (GHSA-qmqp-j3wm-3563, medium): `Decimal.parse/1` on a long run of fraction zeros could raise or exhaust CPU.** Lock-only upgrade; no migration, no API change. ([#3794](https://github.com/The-Verscienta/kiln_cms/pull/3794))
+
 ## [1.15.1] - 2026-12-10
 
 Long form: [docs/changelog/v1.15.1.md](docs/changelog/v1.15.1.md) —
