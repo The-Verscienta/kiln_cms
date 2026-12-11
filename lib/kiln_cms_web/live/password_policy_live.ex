@@ -14,7 +14,10 @@ defmodule KilnCMSWeb.PasswordPolicyLive do
 
   A deployment that has switched the check off (`BREACHED_PASSWORD_CHECK=false`)
   makes this setting inert; the page says so rather than letting an admin think
-  they are protected.
+  they are protected, and its controls are disabled (#2410): the menu, the
+  sign-in box, **Save** and **Use the default**. `"save"` and `"reset"` re-read
+  the switch and write nothing while it is off, so a pushed event or a tab
+  opened before the restart cannot change a setting the page calls inert.
   """
   use KilnCMSWeb, :live_view
 
@@ -32,12 +35,32 @@ defmodule KilnCMSWeb.PasswordPolicyLive do
   end
 
   @impl true
-  def handle_event(
-        "save",
-        %{"password_policy" => %{"breached_password_policy" => value} = params},
-        socket
-      )
-      when value in @policies do
+  def handle_event(event, params, socket) when event in ["save", "reset"] do
+    # Read now, not from the assign: the page may have been open since before
+    # the operator's last restart.
+    if BreachedPassword.enabled?() do
+      policy_event(event, params, socket)
+    else
+      {:noreply, socket |> put_flash(:error, switched_off(event)) |> load_settings()}
+    end
+  end
+
+  defp switched_off("save") do
+    gettext("The breached-password check is switched off for this server, so nothing was saved.")
+  end
+
+  defp switched_off("reset") do
+    gettext(
+      "The breached-password check is switched off for this server, so the policy was not reset."
+    )
+  end
+
+  defp policy_event(
+         "save",
+         %{"password_policy" => %{"breached_password_policy" => value} = params},
+         socket
+       )
+       when value in @policies do
     # Both fields, always: `:save` upserts every accepted field, so one left
     # out would be reset to its default rather than kept.
     case CMS.save_site_password_policy(
@@ -58,9 +81,9 @@ defmodule KilnCMSWeb.PasswordPolicyLive do
     end
   end
 
-  def handle_event("save", _params, socket), do: {:noreply, socket}
+  defp policy_event("save", _params, socket), do: {:noreply, socket}
 
-  def handle_event("reset", _params, socket) do
+  defp policy_event("reset", _params, socket) do
     # Re-read rather than destroying the struct assigned at mount: a second tab
     # may already have dropped it.
     case current_row(socket) do
@@ -178,97 +201,118 @@ defmodule KilnCMSWeb.PasswordPolicyLive do
         </div>
       </div>
 
-      <.form for={@form} id="password-policy-form" phx-submit="save" class="mt-8 max-w-2xl space-y-6">
-        <.input
-          field={@form[:breached_password_policy]}
-          type="select"
-          label={gettext("When a new password is in a known breach")}
-          options={options()}
-        />
+      <.form for={@form} id="password-policy-form" phx-submit="save" class="mt-8 max-w-2xl">
+        <%!-- Disabled as a whole while the operator's switch is off (#2410):
+              the setting is inert then, and controls that look live would
+              say otherwise. The handlers refuse too. --%>
+        <fieldset
+          id="password-policy-fields"
+          disabled={!@check_enabled?}
+          aria-describedby={!@check_enabled? && "password-policy-disabled"}
+          class="min-w-0 space-y-6"
+        >
+          <.input
+            field={@form[:breached_password_policy]}
+            type="select"
+            label={gettext("When a new password is in a known breach")}
+            options={options()}
+          />
 
-        <ul class="-mt-2 space-y-2 text-sm text-base-content/70">
-          <%!-- Off is this site's egress switch only, and only while its row
+          <ul class="-mt-2 space-y-2 text-sm text-base-content/70">
+            <%!-- Off is this site's egress switch only, and only while its row
                 can be read (`CheckBreachedPassword` falls back to :warn);
                 the server-wide one is BREACHED_PASSWORD_CHECK=false (#2868).
                 An administrator of several sites is held to the strictest of
                 their policies (#2408, `PasswordPolicy.resolve_for/3`). --%>
-          <li id="password-policy-off">
-            <span class="font-medium">{gettext("Off")}</span>
-            - {gettext(
-              "Passwords set on this site are not checked, and nothing about them is sent to Have I Been Pwned. If this setting can't be read, Warn applies instead; only the server's operator can stop the check for every site (BREACHED_PASSWORD_CHECK=false)."
-            )}
-            {gettext(
-              "The exception is someone who also administers another site: their password is held to the strictest policy among the sites they administer, so it may still be checked here."
-            )}
-          </li>
-          <li>
-            <span class="font-medium">{gettext("Warn")}</span>
-            - {gettext(
-              "The password is accepted and the person is told it appears in a breach and that they should consider another. This is the default."
-            )}
-          </li>
-          <li>
-            <span class="font-medium">{gettext("Block")}</span>
-            - {gettext(
-              "Administrator accounts cannot use a breached password. Block applies to administrators; editors and everyone else are warned instead, so a visitor is never locked out of signing up."
-            )}
-          </li>
-        </ul>
+            <li id="password-policy-off">
+              <span class="font-medium">{gettext("Off")}</span>
+              - {gettext(
+                "Passwords set on this site are not checked, and nothing about them is sent to Have I Been Pwned. If this setting can't be read, Warn applies instead; only the server's operator can stop the check for every site (BREACHED_PASSWORD_CHECK=false)."
+              )}
+              {gettext(
+                "The exception is someone who also administers another site: their password is held to the strictest policy among the sites they administer, so it may still be checked here."
+              )}
+            </li>
+            <li>
+              <span class="font-medium">{gettext("Warn")}</span>
+              - {gettext(
+                "The password is accepted and the person is told it appears in a breach and that they should consider another. This is the default."
+              )}
+            </li>
+            <li id="password-policy-block">
+              <span class="font-medium">{gettext("Block")}</span>
+              - {gettext(
+                "Administrator accounts cannot use a breached password. Block applies to administrators; editors and everyone else are warned instead, so a visitor is never locked out of signing up."
+              )}
+              {gettext(
+                "Someone with a temporary administrator grant counts as an administrator while the grant lasts."
+              )}
+            </li>
+          </ul>
 
-        <div id="password-policy-sign-in" class="space-y-1">
-          <.input
-            field={@form[:check_on_sign_in]}
-            type="checkbox"
-            label={gettext("Also check administrators' passwords when they sign in")}
-          />
-          <p class="text-sm text-base-content/70">
+          <div id="password-policy-sign-in" class="space-y-1">
+            <.input
+              field={@form[:check_on_sign_in]}
+              type="checkbox"
+              label={gettext("Also check administrators' passwords when they sign in")}
+            />
+            <p class="text-sm text-base-content/70">
+              {gettext(
+                "Applies to the people who administer this site. When one of them signs in, their password is looked up too, and this site's policy decides what happens: Block sends them to choose a new password (a reset link is emailed), Warn signs them in with a warning, and Off does nothing. Editors and other members are never checked at sign-in."
+              )}
+              <a
+                id="password-policy-sign-in-docs"
+                href={docs_url("account-administration.md#check-administrator-passwords-at-sign-in")}
+                target="_blank"
+                rel="noopener"
+                class="link inline-flex items-center gap-1 font-medium text-primary-ink"
+              >
+                {gettext("Learn more")}
+                <.icon name="hero-arrow-top-right-on-square" class="size-3.5" />
+                <span class="sr-only">{gettext("(opens in a new tab)")}</span>
+              </a>
+            </p>
+          </div>
+
+          <p class="text-xs text-base-content/70">
             {gettext(
-              "Applies to the people who administer this site. When one of them signs in, their password is looked up too, and this site's policy decides what happens: Block sends them to choose a new password (a reset link is emailed), Warn signs them in with a warning, and Off does nothing. Editors and other members are never checked at sign-in."
+              "If the breach service can't be reached the password is accepted, so an outage never stops anyone setting one or signing in. This applies to registering, accepting an invitation, changing or resetting a password, the first-run setup, and administrators signing in when the box above is ticked."
             )}
-            <a
-              id="password-policy-sign-in-docs"
-              href={docs_url("account-administration.md#check-administrator-passwords-at-sign-in")}
-              target="_blank"
-              rel="noopener"
-              class="link inline-flex items-center gap-1 font-medium text-primary-ink"
-            >
-              {gettext("Learn more")}
-              <.icon name="hero-arrow-top-right-on-square" class="size-3.5" />
-              <span class="sr-only">{gettext("(opens in a new tab)")}</span>
-            </a>
           </p>
-        </div>
 
-        <p class="text-xs text-base-content/70">
-          {gettext(
-            "If the breach service can't be reached the password is accepted, so an outage never stops anyone setting one or signing in. This applies to registering, changing or resetting a password, the first-run setup, and administrators signing in when the box above is ticked."
-          )}
-        </p>
+          <p id="password-policy-default" class="text-xs text-base-content/70">
+            <%= if @row do %>
+              {gettext("This site sets its own policy. Without it the default would be: %{policy}.",
+                policy: policy_name(@default_policy)
+              )}
+            <% else %>
+              {gettext("No policy has been set for this site, so the default applies: %{policy}.",
+                policy: policy_name(@default_policy)
+              )}
+            <% end %>
+          </p>
 
-        <p id="password-policy-default" class="text-xs text-base-content/70">
-          <%= if @row do %>
-            {gettext("This site sets its own policy. Without it the default would be: %{policy}.",
-              policy: policy_name(@default_policy)
-            )}
-          <% else %>
-            {gettext("No policy has been set for this site, so the default applies: %{policy}.",
-              policy: policy_name(@default_policy)
-            )}
-          <% end %>
-        </p>
-
-        <div class="flex flex-wrap items-center gap-3">
-          <.button phx-disable-with={gettext("Saving…")}>{gettext("Save")}</.button>
-          <button
-            :if={@row}
-            type="button"
-            phx-click="reset"
-            data-confirm={gettext("Go back to the default policy for this site?")}
-            class="btn btn-ghost btn-sm"
-          >
-            {gettext("Use the default")}
-          </button>
-        </div>
+          <div class="flex flex-wrap items-center gap-3">
+            <.button
+              id="password-policy-save"
+              disabled={!@check_enabled?}
+              phx-disable-with={gettext("Saving…")}
+            >
+              {gettext("Save")}
+            </.button>
+            <button
+              :if={@row}
+              id="password-policy-reset"
+              type="button"
+              disabled={!@check_enabled?}
+              phx-click="reset"
+              data-confirm={gettext("Go back to the default policy for this site?")}
+              class="btn btn-ghost btn-sm"
+            >
+              {gettext("Use the default")}
+            </button>
+          </div>
+        </fieldset>
       </.form>
     </Layouts.console>
     """

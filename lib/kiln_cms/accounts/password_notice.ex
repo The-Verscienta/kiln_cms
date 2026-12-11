@@ -34,7 +34,14 @@ defmodule KilnCMS.Accounts.PasswordNotice do
   sign-in may land on a node that never saw the note, and the warning is simply
   not shown; a restart loses pending notes. The password was accepted and the
   check is advisory, so a missed warning is the right way to fail.
-  `take/1` is atomic: a note is shown at most once.
+  `take/1` is atomic: a note is shown at most once. Session affinity at the
+  load balancer keeps the warning on a cluster; the telemetry event is the
+  record either way (`docs/deploy.md`, "Several nodes and the
+  breached-password warning", #2410).
+
+  Not in Postgres, deliberately (#2410): a row saying "this account's
+  password is in a breach" would reach backups, staging copies and exports,
+  and outlive the ten minutes it is worth anything.
   """
 
   use Gettext, backend: KilnCMSWeb.Gettext

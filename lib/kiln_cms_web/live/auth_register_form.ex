@@ -30,6 +30,14 @@ defmodule KilnCMSWeb.AuthRegisterForm do
   renders it with the toggle off against upstream's and asserts the two are
   identical, so an upstream change fails a test instead of going stale here.
 
+  Under the password box, `KilnCMSWeb.AuthPasswordInput.breach_hint/1` says
+  that a password found in a public breach is flagged (#2410): never refused
+  here, since a registration is judged as a viewer and Block refuses only
+  administrators,
+  whenever the deployment's check runs. The `breach_hint` assign carries that,
+  so `KilnCMSWeb.AuthOverridesTest` can switch it off with the eye button to
+  compare against upstream.
+
   The human-verification widget (#2249) sits above the submit button and
   renders nothing until a challenge is needed — see
   `KilnCMSWeb.ChallengeComponents`.
@@ -41,6 +49,7 @@ defmodule KilnCMSWeb.AuthRegisterForm do
   alias AshAuthentication.Phoenix.Components.Password.Input
   alias AshAuthentication.Phoenix.Utils.Flash
   alias AshPhoenix.Form
+  alias KilnCMS.Accounts.BreachedPassword
   alias KilnCMS.Accounts.Errors.AlreadyRegistered
 
   alias KilnCMSWeb.{
@@ -62,6 +71,7 @@ defmodule KilnCMSWeb.AuthRegisterForm do
     {:ok,
      socket
      |> assign_new(:password_reveal, fn -> true end)
+     |> assign_new(:breach_hint, fn -> BreachedPassword.enabled?() end)
      |> assign_new(:challenge, fn -> ChallengeComponents.initial(:register, assigns[:context]) end)}
   end
 
@@ -100,6 +110,12 @@ defmodule KilnCMSWeb.AuthRegisterForm do
           overrides={@overrides}
           gettext_fn={@gettext_fn}
           reveal={@password_reveal}
+          describedby={@breach_hint && "#{@form.id}-breach-hint"}
+        />
+        <AuthPasswordInput.breach_hint
+          id={"#{@form.id}-breach-hint"}
+          show={@breach_hint}
+          refusable={false}
         />
 
         <%= if @strategy.confirmation_required? do %>

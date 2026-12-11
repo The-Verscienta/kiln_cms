@@ -1575,6 +1575,8 @@ Requires the admin role.
    - **Block - refuse it for administrators.** An administrator's new password
      that is in a breach is refused with "This password has appeared in a known
      data breach. Choose a different one." Editors and viewers are only warned.
+     Someone with a temporary administrator grant counts as an administrator
+     while the grant lasts.
 3. Click **Save**. You see "Password policy saved." and the new choice applies to the next
    password set; nothing is re-checked retroactively.
 
@@ -1706,16 +1708,29 @@ the event goes to the log of the site whose address they used instead.
 
 ### What people see
 
+- **Before they choose:** a one-line hint under the new-password box says a
+  password found in a public breach may be flagged. On `/register`, and when
+  a new account accepts an invitation to edit or view, it says "may be
+  flagged", because those passwords are never refused. On the reset link's
+  form, on an invitation to administer, and when an invitation takes over an
+  unconfirmed account, it says "may be flagged or refused". The reset form shows that
+  wording to everyone, so it doesn't reveal which accounts are
+  administrators. The hint never reflects a lookup. It is hidden while the
+  operator has switched the check off.
 - **Blocked:** an error under the password field; they pick another.
 - **After changing a password, or first-run setup:** the notice appears
   with the redirect to sign-in.
 - **After registering or resetting:** the notice appears after their next
   password sign-in. It is a one-time, best-effort note kept for ten minutes, and
-  it can be missed on a multi-node deployment.
+  it can be missed on a multi-node deployment without session affinity
+  ([deploy](deploy.md#several-nodes-and-the-breached-password-warning)).
 
 ### When the check does nothing
 
-- The operator set `BREACHED_PASSWORD_CHECK=false` (the page says so).
+- The operator set `BREACHED_PASSWORD_CHECK=false`. The page says so, and its
+  menu, checkbox, **Save** and **Use the default** are disabled. The policy
+  can't be changed until the check is back on, not even to **Off**. Set it
+  after the operator turns the check back on.
 - The site's policy is **Off**: nothing is sent, except for someone who also
   administers a site that checks
   ([Someone who administers several sites](#someone-who-administers-several-sites)).
