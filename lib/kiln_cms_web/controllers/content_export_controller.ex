@@ -28,14 +28,24 @@ defmodule KilnCMSWeb.ContentExportController do
   With `type=all` the types are exported one after another, not merged into
   one order as the list does.
 
-  Logged as metadata only (user, org, type, row count, column names, whether
-  private fields were included) — never a value or the filter text.
+  Every export that starts streaming leaves a `content_exported` entry in the
+  site's security log (#2377): who, from where, the type scope, format, rows
+  written, column names, whether private fields were included and how it ended
+  (`complete`, `disconnected`, `time_limit`, `row_limit` or `failed`) — never a
+  value or the filter text. It is written when the stream ends, aborted ones
+  included, best-effort: a failed audit write is logged and counted
+  (`[:kiln_cms, :security, :event_failed]`), never turned into a failed
+  download. A refusal before the first byte (403, 400, 413, 429) and a HEAD
+  export nothing and record nothing. The same metadata goes to a Logger line
+  and the `[:kiln_cms, :content_export, :stop]` telemetry event.
   """
   use KilnCMSWeb, :controller
 
   require Logger
 
   alias KilnCMS.I18n
+  alias KilnCMS.Security.Event
+  alias KilnCMS.Security.Recorder
   alias KilnCMSWeb.ContentExport
   alias KilnCMSWeb.CSV
   alias KilnCMSWeb.EditorLive.Filters
@@ -113,7 +123,8 @@ defmodule KilnCMSWeb.ContentExportController do
         filters: filters,
         extra: if(ids, do: [filter: [id: [in: ids]]], else: []),
         columns: columns,
-        options: options
+        options: options,
+        selected: if(ids, do: length(ids))
       }
 
       {:ok, plan, filters["type"]}
@@ -213,63 +224,154 @@ defmodule KilnCMSWeb.ContentExportController do
 
   # The body is a text/csv or application/json attachment, never a document
   # (and `put_secure_browser_headers` sets nosniff).
+  #
+  # The audit entry is written however the stream ends. Rows are counted in a
+  # `:counters` ref rather than the reduce's accumulator, so an exception
+  # mid-stream still knows how many left; it is then re-raised unchanged, which
+  # leaves the download visibly unfinished as before.
   # sobelow_skip ["XSS.SendResp"]
   defp stream(conn, plan, format, type, private?) do
     conn = conn |> put_download_headers(format, type) |> send_chunked(200)
+    rows = :counters.new(1, [])
+    audit = %{conn: conn, plan: plan, format: format, type: type, private?: private?}
 
-    {conn, rows} =
-      case chunk(conn, opening(format, plan)) do
-        {:ok, conn} -> write_pages(conn, plan, format)
-        {:error, _} -> {conn, 0}
+    result =
+      try do
+        case chunk(conn, opening(format, plan)) do
+          {:ok, conn} -> write_pages(conn, plan, format, rows)
+          {:error, _} -> {conn, :disconnected}
+        end
+      catch
+        kind, reason -> {:raised, kind, reason, __STACKTRACE__}
       end
+
+    case result do
+      {:raised, kind, reason, stacktrace} ->
+        record(audit, outcome(kind, reason), rows,
+          kind: kind,
+          reason: reason,
+          stacktrace: stacktrace
+        )
+
+        :erlang.raise(kind, reason, stacktrace)
+
+      {conn, outcome} ->
+        record(audit, outcome, rows)
+        conn
+    end
+  end
+
+  @doc false
+  # How a raise, throw or exit out of the stream reads in the audit entry.
+  @spec outcome(:error | :throw | :exit, term()) :: :time_limit | :row_limit | :failed
+  def outcome(:error, %ContentExport.AbortedError{reason: "time limit"}), do: :time_limit
+  def outcome(:error, %ContentExport.AbortedError{reason: "row limit"}), do: :row_limit
+  def outcome(_kind, _reason), do: :failed
+
+  defp record(audit, outcome, rows, raised \\ []) do
+    %{conn: conn, plan: plan, format: format, type: type, private?: private?} = audit
+    rows = :counters.get(rows, 1)
+    org_id = KilnCMS.Accounts.org_id(plan.org)
+    names = Enum.map(plan.columns, & &1.name)
+    # What left, not what was asked: `private=1` with no private field among
+    # the columns (or `type=all`, which has no field columns) exported none.
+    private_exported? = Enum.any?(plan.columns, &(Map.get(&1, :private) == true))
 
     metadata = [
       user_id: plan.actor.id,
-      org_id: KilnCMS.Accounts.org_id(plan.org),
+      org_id: org_id,
       type: type,
       format: format,
       rows: rows,
-      columns: Enum.map(plan.columns, & &1.name),
-      include_private: private?
+      columns: names,
+      include_private: private?,
+      outcome: outcome
     ]
 
     Logger.info("content export", metadata)
 
+    # `:stop` for a download that ended (finished, or the client left);
+    # `:exception` for one the stream aborted, with `kind`, `reason` and
+    # `stacktrace` as a `:telemetry` span's would carry.
+    event = if raised == [], do: :stop, else: :exception
+
     :telemetry.execute(
-      [:kiln_cms, :content_export, :stop],
+      [:kiln_cms, :content_export, event],
       %{rows: rows},
-      Map.new(metadata)
+      Map.new(metadata ++ raised)
     )
 
-    conn
+    Recorder.record_after_commit(:content_exported,
+      tenant: org_id,
+      user: plan.actor,
+      request: Recorder.request_context(conn),
+      metadata: %{
+        "type" => type_scope(type),
+        "format" => format,
+        "rows" => rows,
+        "columns" => column_list(names),
+        "column_count" => length(names),
+        "include_private" => private_exported?,
+        "outcome" => outcome,
+        "selected" => plan.selected
+      }
+    )
+  end
+
+  defp type_scope(type) when type in [nil, ""], do: "all"
+  defp type_scope(type), do: to_string(type)
+
+  @doc false
+  # The column names for the audit entry: comma-joined, as many whole names
+  # as fit the metadata cap, so a long list is cut between names, never inside
+  # one (`column_count` has the full count). `nil` for none.
+  @spec column_list([String.t()]) :: String.t() | nil
+  def column_list([]), do: nil
+
+  def column_list(names) do
+    max = Event.max_metadata_value()
+
+    names
+    |> Enum.reduce_while("", fn name, acc ->
+      joined = if acc == "", do: name, else: acc <> "," <> name
+      if String.length(joined) <= max, do: {:cont, joined}, else: {:halt, acc}
+    end)
+    |> case do
+      "" -> nil
+      joined -> joined
+    end
   end
 
   defp opening(:csv, plan), do: CSV.bom() <> CSV.line(ContentExport.header(plan))
   defp opening(:json, _plan), do: "["
 
-  defp write_pages(conn, plan, format) do
-    {conn, rows, _first?} =
+  defp write_pages(conn, plan, format, rows) do
+    {conn, outcome, _first?} =
       plan
       |> ContentExport.stream()
-      |> Enum.reduce_while({conn, 0, true}, fn
+      |> Enum.reduce_while({conn, :complete, true}, fn
         {_descriptor, [], _labels}, acc ->
           {:cont, acc}
 
-        {descriptor, records, labels}, {conn, rows, first?} ->
+        {descriptor, records, labels}, {conn, outcome, first?} ->
           body = page_body(plan, format, descriptor, records, labels, first?)
 
           case chunk(conn, body) do
-            {:ok, conn} -> {:cont, {conn, rows + length(records), false}}
+            {:ok, conn} ->
+              :counters.add(rows, 1, length(records))
+              {:cont, {conn, outcome, false}}
+
             # The client went away mid-download; there is nobody to finish for.
-            {:error, _} -> {:halt, {conn, rows, first?}}
+            {:error, _} ->
+              {:halt, {conn, :disconnected, first?}}
           end
       end)
 
     # Reached only when the whole stream was read: a failure raises out of the
     # reduce above, leaving the JSON array unclosed and the body unterminated.
-    case format do
-      :json -> {close_json(conn), rows}
-      :csv -> {conn, rows}
+    case {format, outcome} do
+      {:json, :complete} -> close_json(conn)
+      _other -> {conn, outcome}
     end
   end
 
@@ -283,8 +385,8 @@ defmodule KilnCMSWeb.ContentExportController do
 
   defp close_json(conn) do
     case chunk(conn, "]") do
-      {:ok, conn} -> conn
-      {:error, _} -> conn
+      {:ok, conn} -> {conn, :complete}
+      {:error, _} -> {conn, :disconnected}
     end
   end
 

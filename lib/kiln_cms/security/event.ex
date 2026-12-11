@@ -88,7 +88,11 @@ defmodule KilnCMS.Security.Event do
     :socket_session_ended,
     # An admin replaced a webhook endpoint's signing secret (#2383). The
     # target is the endpoint; never the secret or the URL.
-    :webhook_secret_rotated
+    :webhook_secret_rotated,
+    # A content-list download (#2377), `GET /editor/content/export.csv|json`:
+    # written when the stream ends, finished or not. What was asked for and
+    # how far it got; never a cell value or the filter text.
+    :content_exported
   ]
 
   # The only metadata keys each type may carry. None names a person: who is in
@@ -161,7 +165,15 @@ defmodule KilnCMS.Security.Event do
     # `surface`: which socket re-check closed it — "gql" today.
     socket_session_ended: ~w(surface),
     # `format`: the endpoint's delivery format, "kiln" or "slack".
-    webhook_secret_rotated: ~w(format)
+    webhook_secret_rotated: ~w(format),
+    # `type`: the export's type scope ("all" or a type's identifier).
+    # `format`: "csv" or "json". `rows`: rows written. `columns`: the field
+    # column names, comma-joined, whole names only up to the value cap;
+    # `column_count` is the full count. `include_private`: whether private
+    # fields were among the columns written. `outcome`: "complete", "disconnected",
+    # "time_limit", "row_limit" or "failed". `selected`: how many ids an
+    # `ids=` selection named; absent for a filtered export.
+    content_exported: ~w(type format rows columns column_count include_private outcome selected)
   }
 
   @max_metadata_keys 8

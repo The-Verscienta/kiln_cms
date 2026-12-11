@@ -299,6 +299,13 @@ defmodule KilnCMSWeb.SecurityLogLive do
                 <div :if={second_factor_label} class="mt-1 text-xs text-base-content/70">
                   {second_factor_label}
                 </div>
+                <% export_summary = SecurityLog.export_summary(event) %>
+                <div
+                  :if={export_summary}
+                  class="mt-1 max-w-xs break-words text-xs text-base-content/70"
+                >
+                  {export_summary}
+                </div>
               </td>
               <td class="py-2 pr-3 break-all">{event.actor_label || "-"}</td>
               <td class="py-2 pr-3 break-all text-base-content/70">{target_text(event) || "-"}</td>

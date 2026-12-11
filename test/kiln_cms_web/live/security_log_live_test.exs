@@ -337,6 +337,65 @@ defmodule KilnCMSWeb.SecurityLogLiveTest do
     end
   end
 
+  describe "content export sub-line (#2377)" do
+    test "names format, scope, rows, private fields and columns", %{conn: conn, org: org} do
+      event =
+        record!(org, %{
+          type: :content_exported,
+          actor_label: "exporter@example.com",
+          metadata: %{
+            "type" => "page",
+            "format" => "csv",
+            "rows" => 214,
+            "columns" => "price,secret",
+            "column_count" => 2,
+            "include_private" => true,
+            "outcome" => "complete"
+          }
+        })
+
+      {:ok, lv, _html} = admin_conn(conn, org) |> live(~p"/editor/security-log")
+
+      row = lv |> element("#security-event-#{event.id}") |> render()
+      assert row =~ "Content exported"
+      assert row =~ "CSV · page · 214 rows · private fields included · columns: price,secret"
+    end
+
+    test "an aborted export says how it ended, and a cut column list how many more", %{
+      conn: conn,
+      org: org
+    } do
+      event =
+        record!(org, %{
+          type: :content_exported,
+          metadata: %{
+            "type" => "all",
+            "format" => "json",
+            "rows" => 1,
+            "selected" => 3,
+            "columns" => "a,b",
+            "column_count" => 5,
+            "include_private" => false,
+            "outcome" => "time_limit"
+          }
+        })
+
+      {:ok, lv, _html} = admin_conn(conn, org) |> live(~p"/editor/security-log")
+
+      row = lv |> element("#security-event-#{event.id}") |> render()
+
+      assert row =~
+               "JSON · all types · 1 row · selection of 3 · stopped at the time limit · columns: a,b, and 3 more"
+
+      refute row =~ "private fields included"
+    end
+
+    test "the filter offers the type", %{conn: conn, org: org} do
+      {:ok, _lv, html} = admin_conn(conn, org) |> live(~p"/editor/security-log")
+      assert html =~ ~s(value="content_exported")
+    end
+  end
+
   describe "retention" do
     test "shows the window and saves a new one", %{conn: conn, org: org} do
       {:ok, lv, html} = admin_conn(conn, org) |> live(~p"/editor/security-log")
