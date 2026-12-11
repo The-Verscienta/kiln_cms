@@ -3,7 +3,8 @@ defmodule Mix.Tasks.Kiln.Fields.Import do
 
   @moduledoc """
   Plan, and with `--apply` write, a document made by `mix kiln.fields.export`
-  (#2288). A **dry run is the default**: it prints the diff and checks every
+  (#2288), or the role field grants document `mix kiln.fields.export --grants`
+  makes (#2439; told apart by its `"format"`). A **dry run is the default**: it prints the diff and checks every
   write inside a transaction it rolls back. See `KilnCMS.CMS.FieldSync` and
   docs/field-sync.md.
 
@@ -20,6 +21,8 @@ defmodule Mix.Tasks.Kiln.Fields.Import do
       --allow-data-loss   proceed with changes that drop values records hold
                           (a delete, a type change, a list made single), or
                           that archive a type with entries
+      --allow-widening    (a role grants document) let the file remove a type
+                          from a role's grants, lifting that restriction
       --actor EMAIL       act as this user, who must be an admin (default: the first admin)
       --org SLUG          import into this organization (default: the default org)
   """
@@ -36,6 +39,7 @@ defmodule Mix.Tasks.Kiln.Fields.Import do
           prune: :boolean,
           prune_types: :boolean,
           allow_data_loss: :boolean,
+          allow_widening: :boolean,
           actor: :string,
           org: :string
         ]

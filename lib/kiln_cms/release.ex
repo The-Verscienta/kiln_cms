@@ -603,7 +603,9 @@ defmodule KilnCMS.Release do
 
   A dry run is the default. Options are the task's flags as a keyword list
   (`apply:`, `prune:`, `prune_types:`, `allow_data_loss:`, `actor: "email"`,
-  `org: "slug"`).
+  `org: "slug"`). A role field grants document (`--grants`, #2439) is read
+  too, told apart by its `"format"`; its only flags are `apply:` and
+  `allow_widening:`.
   Runs through `rpc` for the reason `import_wordpress/2` does.
   """
   @spec import_field_definitions(Path.t(), keyword()) :: {:ok, map()} | {:error, String.t()}
@@ -616,6 +618,10 @@ defmodule KilnCMS.Release do
   custom-field definitions to `path`.
 
       bin/kiln_cms rpc 'KilnCMS.Release.export_field_definitions("/data/fields.json")'
+      bin/kiln_cms rpc 'KilnCMS.Release.export_field_definitions("/data/grants.json", grants: true)'
+
+  `grants: true` writes the custom roles' field grants instead (#2439;
+  platform admin only).
   """
   @spec export_field_definitions(Path.t(), keyword()) :: {:ok, map()} | {:error, String.t()}
   def export_field_definitions(path, opts \\ []) do

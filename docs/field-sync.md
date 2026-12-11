@@ -18,6 +18,9 @@ define fields).
 A **flexible field** (`:flexible`, #2282) travels with its item types and
 their sub-fields: see [Flexible fields](#flexible-fields) below.
 
+Which custom role may write or read which field travels in a **second
+document**, made with `--grants`: see [Role field grants](#role-field-grants).
+
 ## Export
 
 ```bash
@@ -81,6 +84,7 @@ must fail on a refused import.
 | `--prune` | Also delete fields the file does not list (in the owners it does list), and section layouts the file does not list (in the owners that carry a `"sections"` key). |
 | `--prune-types` | Also archive the admin-defined types the file does not list ([below](#archiving-types-the-file-does-not-list)). |
 | `--allow-data-loss` | Proceed with a change that would drop stored values (below), or archive a type that has entries. |
+| `--allow-widening` | A [role grants](#role-field-grants) document only: let it remove a type from a role's grants. |
 | `--actor EMAIL` | Act as this admin (default: the first admin). |
 | `--org SLUG` | The organization (default: the default one). |
 
@@ -470,9 +474,10 @@ A hand-written entry may leave out `field_type` and `multiple` on an item type
 
 ### What it does not carry
 
-- **Per-field role grants.** "Role X may read/write field Y" lives on roles and
-  memberships (see [granular-rbac.md](granular-rbac.md)); export and re-apply
-  those with the roles.
+- **Per-field role grants.** "Role X may read/write field Y" lives on roles
+  and memberships (see [granular-rbac.md](granular-rbac.md)), not on the
+  fields. A custom role's grants travel in their own document, below
+  ([Role field grants](#role-field-grants)); a membership's never do.
 - **A reference field's `selection`** (which records it accepts and
   create-on-type, [Limit what can be picked](extending-content.md#limit-what-can-be-picked)).
   It names tag and category ids, which differ per site, and fields of its
@@ -485,9 +490,112 @@ A hand-written entry may leave out `field_type` and `multiple` on an item type
   type (and any plugin field type it uses) installed in the target; otherwise the
   import reports the field with the reason and writes nothing.
 
+## Role field grants
+
+A custom role's per-field grants (`field_grants`, which fields its members
+may change, and `field_read_grants`, which private fields they may see; see
+[granular-rbac.md](granular-rbac.md#per-custom-field-grants-and-read-restrictions))
+travel in a document of their own, written with `--grants` and read by the
+same import:
+
+```bash
+mix kiln.fields.export --out fields.json
+mix kiln.fields.export --grants --out grants.json
+
+# in the target: definitions first, then the grants that name them
+mix kiln.fields.import fields.json --apply
+mix kiln.fields.import grants.json            # dry run
+mix kiln.fields.import grants.json --apply
+```
+
+```json
+{
+  "format": "kiln-role-field-grants",
+  "version": 1,
+  "roles": [
+    { "name": "Blog editor",
+      "field_grants": { "post": ["title", "custom_fields.summary"] },
+      "field_read_grants": { "post": ["custom_fields.internal_notes"] } }
+  ]
+}
+```
+
+```text
+── DRY RUN — nothing was written ──
+~ role/Blog editor: field_grants.post
+? role/Interns (not in the file)
+1 role(s) to update, 2 unchanged, 1 not in the file (kept)
+WARNING role/Blog editor: field_grants.post: no custom field "rating" on post yet; the grant stays unused until there is one
+```
+
+Both directions need a **platform admin**, the same right that edits roles
+under Team. The import tells the document apart by its `"format"`, so the
+definitions flags (`--prune`, `--prune-types`, `--allow-data-loss`) are
+refused with it, and `--allow-widening` is refused with a definitions file.
+On a release, `KilnCMS.Release.export_field_definitions(path, grants: true)`
+writes it and `KilnCMS.Release.import_field_definitions/2` reads either
+document.
+
+### How it matches and what it writes
+
+- **Roles are matched by name**, which is unique per site. A role the file
+  lists and the target does not have is refused, and nothing is written:
+  add it under Team first. An import never creates or deletes a role.
+- **A role the file leaves out is kept**, and listed as `?`.
+- **A listed role gets exactly the file's two maps.** Both keys are
+  required on every role (`{}` for none): a missing one is refused, because
+  read as "no grants" it would lift every restriction the role has. A
+  role's other settings (its types, description and members) are not in
+  the file and do not change.
+- **Removing a type is blocked.** A role with no entry for a type is
+  unrestricted on it, so a file that drops a type the role has an entry for
+  widens access. Nothing is written unless you pass `--allow-widening`:
+
+  ```text
+  BLOCKED role/Blog editor: the file removes field_read_grants.post, which lifts the role's restriction on that type (pass --allow-widening)
+  ```
+
+  Every other difference (an entry added or removed, a type added) is
+  written as the file says.
+- **A grant naming a type or field the target lacks is stored**, with a
+  warning, as the Team screen stores it. It grants nothing until a field of
+  that name exists. A read grant on a field the target has that is not
+  private is refused by the role, with the role's path.
+- **One transaction, dry run first.** The dry run rolls the whole import
+  back. Members of a role whose grants changed are signed out of their open
+  console tabs when the apply commits, as after an edit under Team; a dry
+  run or a refused import signs nobody out.
+
+Like a definitions import from the command line, a grants import is not
+recorded in the security log.
+
+### Why a document of its own
+
+Decided for #2439, from the code as it stands:
+
+- **Different authority.** Field definitions are any site admin's to
+  change; roles are platform-admin only. In one file, every field import
+  would need the stronger right, or fail on the roles in it.
+- **An older build refuses it instead of dropping it.** A definitions
+  import ignores a top-level key it does not know, so a `"roles"` key in the
+  definitions file would be dropped without a word by an older target, and
+  the target would keep its old access rules. A grants file given to such a
+  build is refused as "not a kiln-field-definitions document".
+- **Different readers.** A definitions diff is about the model; a grants
+  diff is about who may see and change what. Keeping them apart keeps each
+  diff short enough to read.
+
+### Why memberships are not carried
+
+A membership's own `field_grants` overrides belong to one person on one
+site. People differ between environments, and the only key two
+environments could share is an email address: matching on it would let a
+staging file change a production account's access. Set a person's
+overrides in each environment's Team screen, or give them a role.
+
 ## YAML
 
-The document is JSON only. #2440 asked for an optional `--format yaml`;
+Both documents are JSON only. #2440 asked for an optional `--format yaml`;
 it is not built, because this release has no YAML reader it could use in
 production (the one in the dependency tree is a development-only tool's),
 and adding one is a new dependency for a format `yq` converts losslessly:

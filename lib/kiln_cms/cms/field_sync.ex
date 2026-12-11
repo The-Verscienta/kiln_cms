@@ -34,7 +34,8 @@ defmodule KilnCMS.CMS.FieldSync do
   `"item_types"` down to the depth cap). A key a hand-written file
   leaves out takes the attribute's default, so a file means the same thing to
   every environment. Role and membership field *grants* are not field
-  attributes — they live on roles and are not part of this document.
+  attributes — they live on roles and are not part of this document; a
+  role's travel in a document of their own (`KilnCMS.CMS.FieldGrantSync`).
 
   A reference field's `selection` (which records it may add, #2285) is **not**
   part of the document either: it names tag and category ids, which are per
@@ -99,6 +100,7 @@ defmodule KilnCMS.CMS.FieldSync do
   alias KilnCMS.CMS.Changes.SyncFieldValues
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.FieldDefinition
+  alias KilnCMS.CMS.FieldGrantSync
   alias KilnCMS.CMS.FieldSection
   alias KilnCMS.CMS.FlexiblePath
   alias KilnCMS.CMS.SectionLayouts
@@ -1487,12 +1489,53 @@ defmodule KilnCMS.CMS.FieldSync do
 
   # --- command line glue (mix tasks and the release) ---------------------------
 
-  @shell_opts [:actor, :org, :out, :apply, :prune, :prune_types, :allow_data_loss]
+  @shell_opts [
+    :actor,
+    :org,
+    :out,
+    :apply,
+    :prune,
+    :prune_types,
+    :allow_data_loss,
+    :grants,
+    :allow_widening
+  ]
+  # Flags that mean something to one document only (#2439): refused with the
+  # other, so a flag is never silently ignored.
+  @definition_flags [:prune, :prune_types, :allow_data_loss]
+  @grant_flags [:allow_widening]
 
-  @doc "`mix kiln.fields.export` for both the task and the release."
+  @doc """
+  `mix kiln.fields.export` for both the task and the release. With
+  `grants: true` it writes the roles' field grants document
+  (`KilnCMS.CMS.FieldGrantSync`) instead of the definitions.
+  """
   @spec export_file(Path.t() | nil, keyword(), (String.t() -> any())) ::
           {:ok, map()} | {:error, String.t()}
   def export_file(path, opts, shell) do
+    if Keyword.get(opts, :grants) == true,
+      do: export_grants(path, Keyword.delete(opts, :grants), shell),
+      else: export_definitions(path, Keyword.delete(opts, :grants), shell)
+  end
+
+  defp export_grants(path, opts, shell) do
+    with {:ok, opts} <- known(opts),
+         {:ok, scope} <- KilnCMS.Portability.CLI.scope(opts, shell),
+         {:ok, doc} <- grants_forbidden(FieldGrantSync.export(scope), scope) do
+      json = Jason.encode!(doc, pretty: true)
+
+      if path do
+        write(path, json)
+        shell.("Wrote the field grants of #{length(doc["roles"])} role(s) to #{path}")
+      else
+        shell.(json)
+      end
+
+      {:ok, doc}
+    end
+  end
+
+  defp export_definitions(path, opts, shell) do
     with {:ok, opts} <- known(opts),
          {:ok, scope} <- KilnCMS.Portability.CLI.scope(opts, shell),
          {:ok, doc} <- export(scope) |> forbidden() do
@@ -1509,12 +1552,51 @@ defmodule KilnCMS.CMS.FieldSync do
     end
   end
 
-  @doc "`mix kiln.fields.import` for both the task and the release."
+  @doc """
+  `mix kiln.fields.import` for both the task and the release. A role field
+  grants document (its `"format"`, #2439) goes to `KilnCMS.CMS.FieldGrantSync`.
+  """
   @spec import_file(Path.t(), keyword(), (String.t() -> any())) ::
           {:ok, report()} | {:error, String.t()}
   def import_file(path, opts, shell) do
     with {:ok, opts} <- known(opts),
-         {:ok, doc} <- read(path),
+         {:ok, doc} <- read(path) do
+      if is_map(doc) and doc["format"] == FieldGrantSync.format(),
+        do: import_grants(doc, opts, shell),
+        else: import_definitions(doc, opts, shell)
+    end
+  end
+
+  defp import_grants(doc, opts, shell) do
+    with :ok <- only_flags(opts, @definition_flags ++ [:grants], "a role field grants document"),
+         {:ok, scope} <- KilnCMS.Portability.CLI.scope(opts, shell) do
+      run_opts =
+        scope ++
+          [
+            apply?: Keyword.get(opts, :apply, false) == true,
+            allow_widening?: Keyword.get(opts, :allow_widening, false) == true
+          ]
+
+      case FieldGrantSync.import_doc(doc, run_opts) do
+        {:error, :forbidden} ->
+          {:error, FieldGrantSync.forbidden_message(scope[:actor])}
+
+        {:ok, report} ->
+          shell.(banner(report))
+          shell.(FieldGrantSync.describe(report))
+          {:ok, report}
+
+        {:error, report} ->
+          shell.(FieldGrantSync.describe(report))
+
+          {:error,
+           "Nothing was written. Fix the problems above, or pass --allow-widening for a blocked change."}
+      end
+    end
+  end
+
+  defp import_definitions(doc, opts, shell) do
+    with :ok <- only_flags(opts, @grant_flags ++ [:grants], "a field definitions document"),
          {:ok, scope} <- KilnCMS.Portability.CLI.scope(opts, shell) do
       run_opts =
         scope ++
@@ -1529,13 +1611,28 @@ defmodule KilnCMS.CMS.FieldSync do
     end
   end
 
+  defp banner(%{applied?: true}), do: "── APPLIED ──"
+  defp banner(_report), do: "── DRY RUN — nothing was written ──"
+
+  defp only_flags(opts, refused, document) do
+    case for(flag <- refused, Keyword.get(opts, flag) not in [nil, false], do: flag) do
+      [] ->
+        :ok
+
+      flags ->
+        {:error,
+         "#{Enum.map_join(flags, ", ", &("--" <> String.replace(to_string(&1), "_", "-")))} " <>
+           "does not apply to #{document}"}
+    end
+  end
+
+  defp grants_forbidden({:error, :forbidden}, scope),
+    do: {:error, FieldGrantSync.forbidden_message(scope[:actor])}
+
+  defp grants_forbidden(other, _scope), do: other
+
   defp report_import({:ok, report}, shell) do
-    shell.(
-      if(report.applied?,
-        do: "── APPLIED ──",
-        else: "── DRY RUN — nothing was written ──"
-      )
-    )
+    shell.(banner(report))
 
     shell.(describe(report))
     {:ok, report}
