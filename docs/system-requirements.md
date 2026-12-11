@@ -81,7 +81,7 @@ refused and form submissions held, see
 [Check that each node can look up its provider](human-verification.md#check-that-each-node-can-look-up-its-provider)), the `BACKUP_RCLONE_REMOTE`
 remote and every [backup destination](backups.md#send-backups-to-several-destinations)
 (Kiln calls an S3-compatible store itself, not through rclone, and an SFTP
-server over SSH, on port 22 unless the destination names another; a destination on a private or LAN address must be listed in `BACKUP_S3_PRIVATE_HOSTS` or `BACKUP_SFTP_PRIVATE_HOSTS`, see [Reach a store on your own network](backups.md#reach-a-store-on-your-own-network) and [Reach an SFTP server on your own network](backups.md#reach-an-sftp-server-on-your-own-network)),
+server over SSH, on port 22 unless the destination names another, and a WebDAV server over HTTPS, on port 443 unless its URL names another; a destination on a private or LAN address must be listed in `BACKUP_S3_PRIVATE_HOSTS`, `BACKUP_SFTP_PRIVATE_HOSTS` or `BACKUP_WEBDAV_PRIVATE_HOSTS`, see [Reach a store on your own network](backups.md#reach-a-store-on-your-own-network), [Reach an SFTP server on your own network](backups.md#reach-an-sftp-server-on-your-own-network) and [Reach a WebDAV server on your own network](backups.md#reach-a-webdav-server-on-your-own-network)),
 `KILN_CDN_PURGE_URL`, webhooks (a Slack-format endpoint posts to the chat
 tool's incoming-webhook URL, such as `hooks.slack.com`), mail, S3,
 Meilisearch, Sentry, OpenTelemetry, and the AI providers.

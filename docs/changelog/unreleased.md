@@ -34,7 +34,25 @@ carries the reasoning.
   - No migration. Rolling the pin back is safe: an older release just doesn't serve the tools.
   - Overlay content types get the `:history` read on their own version tiers automatically (it is declared in `KilnCMS.CMS.VersionPolicies`); exposing it over `/mcp` still needs a `tool` in the overlay's domain and its name in `:mcp_tools`.
 
+<a id="webdav-reserved-kind-upgrade"></a>
+
+- **The `webdav` destination kind is now Kiln's own (part of #2222).** `webdav` joins `local`, `rclone`, `s3` and `sftp` as a kind no plugin can register. A plugin's backup destination of kind `webdav` is displaced by Kiln's adapter, and `mix kiln.plugins.doctor` reports it: "…: backup destination … takes the kind "webdav" of one of Kiln's own destinations". The destinations that plugin saved are read by Kiln's adapter from then on. Their settings don't match its fields (`url` and `username`, secret `password`), so saving, Test and every backup to them fail with a settings error.
+  - **Who is affected.** Only installs with a plugin that registers a backup destination of kind `webdav`.
+  - **What to do.** Write down each such destination's server, folder and account, delete it on **Backups → Destinations**, and add it again under **WebDAV server** ([Back up to a WebDAV server](../backups.md#back-up-to-a-webdav-server)). A server on your own network also needs its host in `BACKUP_WEBDAV_PRIVATE_HOSTS`.
+  - **Rolling back.** Safe: there is no migration. A release without the adapter treats a WebDAV destination as one whose plugin was removed, and each backup records it failed until it is disabled or deleted ([Rolling back past WebDAV destinations](../releasing.md#rolling-back-past-webdav-destinations)).
+
 ## Added
+
+<a id="webdav-backup-destination"></a>
+
+- **WebDAV backup destination (part of #2222).** **Backups → Destinations** offers **WebDAV server**, for Nextcloud, ownCloud, a NAS's WebDAV service, Apache's `mod_dav` or nginx with `nginx-dav-ext-module`. Kiln sends the requests itself over `Req`, with no new dependency and nothing in the image.
+  - **Settings.** **Folder URL** (`https://` only), **Username** and **Password** (stored encrypted, never shown again; with two-factor sign-in, an app password). The URL and the username are where it writes, since two accounts can see different folders at one URL, and both are locked on **Edit**. A path pasted with spaces or accented letters is read as percent-encoded and stored in NFC, with the same folder-name rules as an SFTP path. Nextcloud's older `/remote.php/webdav/<folder>` is compared as the same place as `/remote.php/dav/files/<username>/<folder>`.
+  - **Host policy.** As for S3 and SFTP (ADR 0069, amended): a host that resolves to a private or loopback address needs `BACKUP_WEBDAV_PRIVATE_HOSTS`, a list of its own; link-local and metadata addresses are never allowed; DNS is checked on save and pinned on every call; no redirect is followed. Unlike S3's list, listing a host never allows `http://`, since Basic auth would send the password in the clear. The certificate must verify: a self-signed one can't be used yet.
+  - **Uploads.** One whole-file `PUT` with its `Content-Length` to `<name>.<tag>.partial`, a size check, then a `MOVE` into place, so no listing sees half a file. There is no resume: an interrupted upload starts over. Folders are made only below the deepest folder on the path that answers, and a path where nothing answers fails for good ("check the URL").
+  - **Errors.** A fixed table that never repeats the server's words. Permanent: `401`, `403`, `405`, `412`, `413`, any `3xx`, `501`, `507`, a failed TLS handshake; to a `PUT`, `MKCOL` or `PROPFIND` also `400`, `411`, `414` and `415`; `409` to a `PUT` or a `MOVE`; `400` to a `MOVE`. A `502` to a `MOVE` is retried, and its final message points at a proxy changing the scheme or port. Any other `4xx` but `404`, and any other `5xx`, is retried within the step. A server that answers `413` before reading the upload and closes the connection looks like a dropped connection: it is retried, and the whole file is sent each time.
+  - **Retention.** Listing, download and delete work for retention and rescan. A WebDAV destination can't be compared with `BACKUP_RCLONE_REMOTE`, so neither prunes while both exist. Two WebDAV folders one inside the other, on any host, port or account, block retention on both (`destination_overlap_possible_webdav`), and no Test lifts it; a destination at a server's root therefore blocks every other WebDAV destination.
+  - **Telemetry.** Each request emits `[:kiln_cms, :backups, :webdav, :request]` with its duration, operation, method, status and class, never a URL, header or body.
+  - See [Back up to a WebDAV server](../backups.md#back-up-to-a-webdav-server).
 
 <a id="yearly-byday-ordinals"></a>
 
@@ -121,6 +139,15 @@ carries the reasoning.
   - No migration, no setting, nothing to re-index.
 
 ## Fixed
+
+<a id="name-terms-split-needs-one-name"></a>
+
+- **Search splits a query word into a name only when one name holds the parts side by side, in that order (#3760, #3779).** The compound leg finds a record whose name the query writes spaced or joined differently. `KilnCMS.Search.NameTerms` rewrites the query against the site's name words, taken from each published title and each value of a field flagged `names_record`. A split such as `xiaoyaosan` → `xiao yao san` was kept whenever every part was a name word. On a catalog of pinyin names, syllables such as `hua`, `ng`, `pa`, `in`, `low` and `er` are all name words, so ordinary queries split into rewrites no record can match: `huang qi` became `hua ng qi`, and `lower back pain with cold` gave `low er back pain with cold` and `lower back pa in with cold`. Each such query ran the compound leg for nothing.
+  - **The rule.** A split is kept only when one name (a title, one flagged value, or one item of a flagged list) holds the parts as adjacent words, in order: `huangqi` splits when some record is named "Huang Qi", not when one is named "Huang Lian" and another "Bu Qi", and not from "Qi Huang". No run of words crosses from a title into a field, or from one list item into the next. A flagged value holding a line break is still one name.
+  - **Joins are unchanged.** `he gu` → `hegu` still needs only `hegu` to be a word of some name.
+  - **Narrower in one case.** The compound leg matches a split by phrase after stemming and stop-word removal, so it would have found `milk vetch` in "Milk Vetches" or `bai in zhu` in "Bai of Zhu". The new rule refuses those splits, because no name holds those exact words. The title and alias legs still find such records by the spelling the name uses.
+  - **Larger dictionary.** The dictionary now holds each name's runs of two and three adjacent words as well as its words. On 2,000 records with a title and three flagged fields it grew from 2,330 entries (about 124 KB) to 12,490 (about 775 KB) and built in about 26 ms. It is cached per site for 5 minutes, as before.
+  - No migration, no setting, nothing to re-index.
 
 <a id="record-cards-autosave-after-stopped-cascade"></a>
 

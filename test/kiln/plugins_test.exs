@@ -1186,6 +1186,22 @@ defmodule Kiln.PluginsTest do
         def describe(_config), do: "x"
       end
 
+      # #2222: a plugin that shipped a `webdav` kind before KilnCMS had one is
+      # displaced by the core's adapter, and told so here.
+      defmodule WebdavImpostor do
+        use Kiln.BackupDestination
+        def kind, do: "webdav"
+        def label, do: "x"
+        def fields, do: []
+        def validate(_config), do: :ok
+        def test(_config), do: :ok
+        def put(_config, _file, _opts), do: :ok
+        def list(_config), do: {:ok, []}
+        def get(_config, _ref, _to), do: :ok
+        def delete(_config, _ref), do: :ok
+        def describe(_config), do: "x"
+      end
+
       defmodule TwinDestination do
         use Kiln.BackupDestination
         def kind, do: "dep_fixture_dir"
@@ -1223,6 +1239,7 @@ defmodule Kiln.PluginsTest do
             NotADestination,
             BadKindDestination,
             LocalImpostor,
+            WebdavImpostor,
             TwinDestination,
             UnabortableDestination
           ]
@@ -1241,6 +1258,7 @@ defmodule Kiln.PluginsTest do
 
       assert Enum.any?(problems, &(&1 =~ "BadKindDestination needs a kind/0"))
       assert Enum.any?(problems, &(&1 =~ ~s(LocalImpostor takes the kind "local")))
+      assert Enum.any?(problems, &(&1 =~ ~s(WebdavImpostor takes the kind "webdav")))
 
       assert Enum.any?(
                problems,

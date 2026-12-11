@@ -925,7 +925,7 @@ backup directory, the command exits `1`:
 | `would_delete` | What retention would delete here: `stamp`, `kind`, `sub` (`"db"` or `"media"`), `files` and `reason_code` (`"expired"`). `null` when retention couldn't plan. |
 | `kept` | How many units it would keep, or `null`. |
 | `last_good` | `{"db": …, "media": …}`: the newest verified stamp of each, or `null`, which the `.good` markers would name. |
-| `destinations` | Each enabled destination, `BACKUP_RCLONE_REMOTE` first when it is set: `key`, `name`, `kind`, `state` (`"on"`, `"off"` or `"blocked"`), `reason_code` and `reason` (both `null` unless blocked). |
+| `destinations` | Each enabled destination, `BACKUP_RCLONE_REMOTE` first when it is set: `key`, `name`, `kind`, `state` (`"on"`, `"off"` or `"blocked"`), `reason_code` and `reason` (both `null` unless blocked). `reason_code` names why retention can't run there, for example `"env_overlap_unknown"` (a destination that can't be compared with `BACKUP_RCLONE_REMOTE`), `"destination_overlap_possible_sftp"` or `"destination_overlap_possible_webdav"` (another SFTP or WebDAV destination's folder is inside or around this one's), or, on the `BACKUP_RCLONE_REMOTE` row, `"destination_s3"`, `"destination_sftp"` or `"destination_webdav"` (a stored destination of that kind exists); `reason` is the sentence the run's log gives. |
 | `in_flight` | As in `list`. |
 
 ### rescan (provisional)

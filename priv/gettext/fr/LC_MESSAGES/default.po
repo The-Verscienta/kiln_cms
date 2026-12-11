@@ -11755,6 +11755,11 @@ msgstr "La densité de l'expression clé cible est de %{density}% — au-delà d
 msgid "Focus keyphrase density is %{density}% — below the %{min}% guideline."
 msgstr "La densité de l'expression clé cible est de %{density}% — en dessous du seuil recommandé de %{min}%."
 
+#: lib/kiln_cms_web/live/backup_destinations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Folder URL"
+msgstr "URL du dossier"
+
 #: lib/kiln_cms_web/live/federation_live.ex
 #, elixir-autogen, elixir-format
 msgid "Follower removed."
@@ -31277,6 +31282,11 @@ msgstr "Option par défaut sans exploitation : générez une clé ici même. Chi
 msgid "Zero-ops default: paste the secret here. Encrypted with a key derived from SECRET_KEY_BASE — rotate that secret only as the secrets rotation guide describes, or it is lost."
 msgstr "Option par défaut sans configuration : collez le secret ici. Chiffré avec une clé dérivée de SECRET_KEY_BASE — ne changez ce secret qu’en suivant le guide de rotation des secrets, sinon il est perdu."
 
+#: lib/kiln_cms_web/live/backup_destinations_live.ex
+#, elixir-autogen, elixir-format
+msgid "a WebDAV destination can't be compared with it"
+msgstr "une destination WebDAV ne peut pas lui être comparée"
+
 #: lib/kiln_cms/backups/destination_config/changes/adopt.ex
 #, elixir-autogen, elixir-format
 msgid "a backup directory is adopted twice"
@@ -31506,6 +31516,11 @@ msgstr "une autre destination S3 utilise un bucket du même nom ; l’applicatio
 #, elixir-autogen, elixir-format
 msgid "another SFTP destination uses a folder inside or around this one's; the app can't tell whether it is the same server until both trust host keys of the same type that differ, and each has passed a Test of its trusted key since the later of the two was trusted, and since either last refused a contact"
 msgstr "une autre destination SFTP utilise un dossier à l'intérieur ou autour de celui-ci ; l'application ne peut pas savoir s'il s'agit du même serveur tant que les deux ne font pas confiance à des clés d'hôte du même type qui diffèrent, et que chacune ait réussi un test de sa clé approuvée depuis que la plus récente des deux a été approuvée, et depuis le dernier refus d'une connexion par l'une ou l'autre"
+
+#: lib/kiln_cms_web/live/backup_destinations_live.ex
+#, elixir-autogen, elixir-format
+msgid "another WebDAV destination uses a folder inside or around this one's on another host, port or account; the app can't tell whether it is the same server. Give each a folder of its own."
+msgstr "une autre destination WebDAV utilise un dossier à l'intérieur ou autour de celui-ci sur un autre hôte, port ou compte ; l'application ne peut pas savoir s'il s'agit du même serveur. Donnez à chacune son propre dossier."
 
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
@@ -32363,6 +32378,11 @@ msgstr "masqué"
 #, elixir-autogen, elixir-format
 msgid "high"
 msgstr "élevée"
+
+#: lib/kiln_cms_web/live/backup_destinations_live.ex
+#, elixir-autogen, elixir-format
+msgid "https:// only. A server with a self-signed certificate can't be used yet. Each upload is sent whole; an interrupted one starts over."
+msgstr "https:// uniquement. Un serveur avec un certificat auto-signé ne peut pas encore être utilisé. Chaque envoi est transmis en entier ; un envoi interrompu recommence depuis le début."
 
 #: lib/kiln_cms_web/controllers/page_html/developers.html.heex
 #, elixir-autogen, elixir-format

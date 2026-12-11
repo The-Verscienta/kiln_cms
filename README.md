@@ -572,6 +572,9 @@ and a database restore with `scripts/restore.sh` holds every staff account but t
 admin you name, for you to let the others back in one by one
 ([`docs/account-administration.md`](docs/account-administration.md#approve-accounts-held-after-a-restore)).
 
+Since 1.16, also: in-app backups sent to a Nextcloud, a NAS or any other WebDAV server
+over HTTPS ([`docs/backups.md`](docs/backups.md#back-up-to-a-webdav-server)).
+
 > **Note:** clone this project to a path **without spaces**. One dependency,
 > `picosat_elixir`, cannot compile under a spaced path such as iCloud Drive's
 > `Mobile Documents` (fixed upstream in

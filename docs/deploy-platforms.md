@@ -359,7 +359,9 @@ cover:
   ([Keep destination credentials outside Kiln](backups.md#keep-destination-credentials-outside-kiln)).
   An **SFTP server** destination works the same way, for a storage box or
   a server you reach over SSH
-  ([Back up to an SFTP server](backups.md#back-up-to-an-sftp-server)).
+  ([Back up to an SFTP server](backups.md#back-up-to-an-sftp-server)), and
+  so does a **WebDAV server** destination, for a Nextcloud or a NAS
+  ([Back up to a WebDAV server](backups.md#back-up-to-a-webdav-server)).
 
 **Retention on a destination, with a `BACKUP_DIR` the platform wipes.** A
 destination's retention deletes only the backups this backup directory's

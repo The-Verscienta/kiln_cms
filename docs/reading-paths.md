@@ -65,8 +65,8 @@ You install, run and upgrade a Kiln site.
    which ones you must set.
 4. [Backups and restore](backups.md): what to back up, how to schedule it in
    the app or with cron, where to send it (a directory, an rclone remote,
-   S3-compatible storage or an SFTP server), the database backup taken before
-   a boot migrates, and how to bring a site back, with every staff account
+   S3-compatible storage, an SFTP server or a WebDAV server), the database
+   backup taken before a boot migrates, and how to bring a site back, with every staff account
    but one admin held until you approve it.
    [Backups from the command line](backup-cli.md) covers `bin/backup`, for
    scripts and for checking a backup before a restore.

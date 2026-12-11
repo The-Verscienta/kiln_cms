@@ -50,7 +50,7 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   ## The form
 
   Generated from the adapter's `fields/0`. Kiln's own adapters' fields
-  (Local, Rclone, S3) have translated labels (#2952, #3087); a plugin's are
+  (Local, Rclone, S3, SFTP, WebDAV) have translated labels (#2952, #3087); a plugin's are
   its field names, humanized. A `:secret` field is a password input that is
   never filled in: the stored value never leaves the vault column, so on
   edit a blank one keeps it. Its input is `phx-update="ignore"`, so what the admin typed
@@ -125,7 +125,7 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   alias Kiln.BackupDestination.Config
   alias KilnCMS.Backups
   alias KilnCMS.Backups.{Destination, DestinationConfig, Retention}
-  alias KilnCMS.Backups.Destination.{Local, Rclone, S3, Sftp}
+  alias KilnCMS.Backups.Destination.{Local, Rclone, S3, Sftp, Webdav}
   alias KilnCMS.Backups.DestinationConfig.Fields
 
   @impl true
@@ -1059,7 +1059,7 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   # `kind` when Kiln's own adapter answers it, else nil.
   defp builtin_kind(kind) do
     case Destination.adapter(kind) do
-      {:ok, module} when module in [Local, Rclone, S3, Sftp] -> kind
+      {:ok, module} when module in [Local, Rclone, S3, Sftp, Webdav] -> kind
       _other -> nil
     end
   end
@@ -1080,6 +1080,9 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   defp builtin_label("sftp", "path"), do: gettext("Path")
   defp builtin_label("sftp", "password"), do: gettext("Password")
   defp builtin_label("sftp", "private_key"), do: gettext("Private key")
+  defp builtin_label("webdav", "url"), do: gettext("Folder URL")
+  defp builtin_label("webdav", "username"), do: gettext("Username")
+  defp builtin_label("webdav", "password"), do: gettext("Password")
   defp builtin_label(_kind, _name), do: nil
 
   # The help under a checkbox: the field's own, and for S3's Path style when
@@ -1130,6 +1133,13 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   defp location_text(%DestinationConfig{kind: "sftp"} = row),
     do: Sftp.describe(%Kiln.BackupDestination.Config{kind: "sftp", settings: row.settings || %{}})
 
+  defp location_text(%DestinationConfig{kind: "webdav"} = row),
+    do:
+      Webdav.describe(%Kiln.BackupDestination.Config{
+        kind: "webdav",
+        settings: row.settings || %{}
+      })
+
   defp location_text(_row), do: nil
 
   defp stamp(%DateTime{} = at), do: Calendar.strftime(at, "%Y-%m-%d %H:%M UTC")
@@ -1162,6 +1172,15 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
     do:
       gettext(
         "another SFTP destination uses a folder inside or around this one's; the app can't tell whether it is the same server until both trust host keys of the same type that differ, and each has passed a Test of its trusted key since the later of the two was trusted, and since either last refused a contact"
+      )
+
+  defp blocker_text(:destination_webdav),
+    do: gettext("a WebDAV destination can't be compared with it")
+
+  defp blocker_text(:destination_overlap_possible_webdav),
+    do:
+      gettext(
+        "another WebDAV destination uses a folder inside or around this one's on another host, port or account; the app can't tell whether it is the same server. Give each a folder of its own."
       )
 
   defp blocker_text(:unreadable), do: gettext("the destinations couldn't be read")
@@ -1955,6 +1974,11 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
         <p :if={@kind == "sftp"} id="destination-sftp-hint" class="text-xs text-base-content/70">
           {gettext(
             "An SFTP destination stays disabled until you confirm its host key, from its row once it is saved."
+          )}
+        </p>
+        <p :if={@kind == "webdav"} id="destination-webdav-hint" class="text-xs text-base-content/70">
+          {gettext(
+            "https:// only. A server with a self-signed certificate can't be used yet. Each upload is sent whole; an interrupted one starts over."
           )}
         </p>
         <p :if={@kind == "s3"} id="destination-s3-hint" class="text-xs text-base-content/70">

@@ -25,8 +25,10 @@ defmodule KilnCMS.Backups.DestinationConfig do
 
   ## Where it writes never changes
 
-  The location settings (Local `path`; Rclone `remote_name` and `path`) are
-  fixed at create (critic change 2): retention on a destination deletes only
+  The location settings (`KilnCMS.Backups.Destination.location_fields/1`:
+  Local `path`; Rclone `remote_name` and `path`; S3 `endpoint`, `bucket`
+  and `prefix`; SFTP `host`, `port`, `username` and `path`; WebDAV `url`
+  and `username`) are fixed at create (critic change 2): retention on a destination deletes only
   what this installation recorded sending to that destination's key, so
   moving the key to another place would let it delete what it never sent
   there. Moving a destination is adding a new one. A new destination may not

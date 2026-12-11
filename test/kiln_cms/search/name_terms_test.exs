@@ -12,41 +12,107 @@ defmodule KilnCMS.Search.NameTermsTest do
   alias KilnCMS.Search
   alias KilnCMS.Search.NameTerms
 
-  defp dict(words), do: MapSet.new(words)
+  # A dictionary built from names, as the site's is.
+  defp dict(names), do: NameTerms.terms(names)
 
-  describe "variants/2" do
-    test "joins adjacent words into a name term, two or three at a time" do
-      assert NameTerms.variants("He Gu", dict(~w(hegu))) == [{"hegu", "hegu"}]
-
-      assert NameTerms.variants("xiao yao san pills", dict(~w(xiaoyaosan))) ==
-               [{"xiaoyaosan pills", "xiaoyaosan"}]
-
-      assert NameTerms.variants("SP 9", dict(~w(sp9))) == [{"sp9", "sp9"}]
+  describe "terms/1" do
+    test "holds each name's words and its runs of two and three adjacent words" do
+      assert NameTerms.terms(["Gui Zi Tang Wan"]) ==
+               MapSet.new([
+                 "gui",
+                 "zi",
+                 "tang",
+                 "wan",
+                 "gui zi",
+                 "zi tang",
+                 "tang wan",
+                 "gui zi tang",
+                 "zi tang wan"
+               ])
     end
 
-    test "splits a word into two or three name terms" do
-      assert NameTerms.variants("huangqi", dict(~w(huang qi))) == [{"huang qi", "huang qi"}]
+    test "no run crosses from one name to the next" do
+      terms = NameTerms.terms(["Huang Qi", "Bai Zhu"])
+      assert MapSet.member?(terms, "huang qi")
+      refute MapSet.member?(terms, "qi bai")
+    end
+  end
 
-      assert NameTerms.variants("is xiaoyaosan safe", dict(~w(xiao yao san))) ==
+  describe "variants/2" do
+    test "joins adjacent words into a name word, two or three at a time" do
+      assert NameTerms.variants("He Gu", dict(["Hegu"])) == [{"hegu", "hegu"}]
+
+      assert NameTerms.variants("xiao yao san pills", dict(["Xiaoyaosan"])) ==
+               [{"xiaoyaosan pills", "xiaoyaosan"}]
+
+      assert NameTerms.variants("SP 9", dict(["SP9"])) == [{"sp9", "sp9"}]
+    end
+
+    test "splits a word into two or three words one name holds adjacent" do
+      assert NameTerms.variants("huangqi", dict(["Huang Qi"])) == [{"huang qi", "huang qi"}]
+
+      assert NameTerms.variants("is xiaoyaosan safe", dict(["Xiao Yao San"])) ==
                [{"is xiao yao san safe", "xiao yao san"}]
 
-      assert NameTerms.variants("hegu", dict(~w(he gu))) == [{"he gu", "he gu"}]
+      assert NameTerms.variants("guizitang", dict(["Gui Zi Tang"])) ==
+               [{"gui zi tang", "gui zi tang"}]
+
+      assert NameTerms.variants("hegu", dict(["He Gu"])) == [{"he gu", "he gu"}]
     end
 
     test "a one-character part must be a number" do
-      assert NameTerms.variants("SP9", dict(~w(sp 9))) == [{"sp 9", "sp 9"}]
-      assert NameTerms.variants("spa", dict(~w(sp a))) == []
+      assert NameTerms.variants("SP9", dict(["SP 9"])) == [{"sp 9", "sp 9"}]
+      assert NameTerms.variants("spa", dict(["Sp A"])) == []
     end
 
     test "accents and case are folded the way the dictionary is" do
-      assert NameTerms.variants("Huángqí", dict(~w(huang qi))) == [{"huang qi", "huang qi"}]
+      assert NameTerms.variants("Huángqí", dict(["Huang Qi"])) == [{"huang qi", "huang qi"}]
+      assert NameTerms.variants("huangqi", dict(["Huáng Qí"])) == [{"huang qi", "huang qi"}]
+    end
+
+    test "parts that are name words, but adjacent in no one name, are no split" do
+      d = dict(["Huang Lian", "Bu Qi"])
+      assert MapSet.member?(d, "huang") and MapSet.member?(d, "qi")
+      assert NameTerms.variants("huangqi", d) == []
+
+      # Adjacent, but the other way round.
+      assert NameTerms.variants("huangqi", dict(["Qi Huang"])) == []
+    end
+
+    # #3760: on a pinyin catalog the syllables are all name words, and a
+    # split kept whenever every part was one cut `huang` into `hua ng` and
+    # `pain` into `pa in`, so the compound leg ran on ordinary queries and
+    # matched nothing.
+    test "a pinyin catalog's syllables do not split ordinary words" do
+      d =
+        dict([
+          "Huang Qi",
+          "Hua Jiao",
+          "Ng Ka Py",
+          "Low Tide",
+          "Er Cha",
+          "Pa Yue",
+          "Bai In",
+          "Gui Zi Tang",
+          "Back Cold Pain"
+        ])
+
+      assert MapSet.subset?(MapSet.new(~w(hua ng low er pa in huang qi)), d)
+
+      assert NameTerms.variants("huang qi", d) == []
+      assert NameTerms.variants("lower back pain with cold", d) == []
+      assert NameTerms.variants("zzzzqx", d) == []
+
+      # The names the catalog does hold adjacent still split.
+      assert NameTerms.variants("huangqi", d) == [{"huang qi", "huang qi"}]
+      assert NameTerms.variants("guizitang", d) == [{"gui zi tang", "gui zi tang"}]
     end
 
     test "nothing to join or split is no variants" do
-      assert NameTerms.variants("huang qi tea", dict(~w(huang qi tea))) == []
-      assert NameTerms.variants("huangqi", dict(~w(huang))) == []
+      assert NameTerms.variants("huang qi tea", dict(["Huang Qi Tea"])) == []
+      assert NameTerms.variants("huangqi", dict(["Huang"])) == []
       assert NameTerms.variants("huangqi", MapSet.new()) == []
-      assert NameTerms.variants("", dict(~w(huang qi))) == []
+      assert NameTerms.variants("", dict(["Huang Qi"])) == []
     end
   end
 
@@ -80,7 +146,47 @@ defmodule KilnCMS.Search.NameTermsTest do
       publish(admin, %{title: "Astragalus Root", custom_fields: %{"pinyin" => "Huáng Qí"}})
 
       terms = NameTerms.dictionary(nil)
-      assert MapSet.subset?(dict(~w(astragalus root huang qi)), terms)
+      assert MapSet.subset?(dict(["Astragalus Root", "Huang Qi"]), terms)
+      assert MapSet.member?(terms, "huang qi")
+      # The title and the field are two names: no run spans them.
+      refute MapSet.member?(terms, "root huang")
+      refute MapSet.member?(terms, "astragalus root huang")
+    end
+
+    test "each value of a list field is a name of its own" do
+      admin = admin()
+
+      CMS.create_field_definition!(
+        %{
+          content_type: :page,
+          name: "pinyin",
+          label: "pinyin",
+          field_type: :string,
+          multiple: true,
+          names_record: true
+        },
+        actor: admin
+      )
+
+      publish(admin, %{title: "Two Herbs", custom_fields: %{"pinyin" => ["Huang Qi", "Bai Zhu"]}})
+
+      terms = NameTerms.dictionary(nil)
+      assert MapSet.member?(terms, "huang qi")
+      assert MapSet.member?(terms, "bai zhu")
+      refute MapSet.member?(terms, "qi bai")
+      refute MapSet.member?(terms, "herbs huang")
+    end
+
+    # The compound leg matches a value holding a newline as one name, so the
+    # dictionary keeps it one name too.
+    test "a value holding a newline is still one name" do
+      admin = admin()
+      name_field(admin, "pinyin")
+      publish(admin, %{title: "Astragalus", custom_fields: %{"pinyin" => "Huang\nQi"}})
+
+      terms = NameTerms.dictionary(nil)
+      assert MapSet.member?(terms, "huang qi")
+      assert NameTerms.variants("huangqi", terms) == [{"huang qi", "huang qi"}]
     end
 
     test "no split is made from text that is not a name" do
@@ -189,8 +295,8 @@ defmodule KilnCMS.Search.NameTermsTest do
 
     test "a split names only a record holding the whole of it" do
       admin = admin()
-      # "Car" and "Pet" are both name terms, so `carpet` splits — but only
-      # a name containing "car pet" confirms the split.
+      # "Car" and "Pet" are name terms, and "Car Pet" holds them adjacent,
+      # so `carpet` splits — and only the record holding "car pet" matches.
       car = publish(admin, %{title: "Car"})
       publish(admin, %{title: "Pet"})
       car_pet = publish(admin, %{title: "Car Pet"})

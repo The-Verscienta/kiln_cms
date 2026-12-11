@@ -4118,7 +4118,7 @@ copies them to `BACKUP_RCLONE_REMOTE`. On the **Destinations** tab of the
 Backups page a platform admin adds more places to copy them to (#2220): a
 directory on this server (a NAS mount, a second disk), a remote already
 named in rclone's configuration, an S3-compatible bucket, a folder on an
-SFTP server, or a kind a plugin adds. Each backup is
+SFTP server or a WebDAV server, or a kind a plugin adds. Each backup is
 then sent to every enabled destination, one after another, and a
 destination that fails doesn't stop the others.
 
@@ -4146,6 +4146,9 @@ and what the kind of destination needs:
   `BACKUP_SFTP_PRIVATE_HOSTS` for a server on your own network. Its fields
   and the host-key step are in
   [Back up to an SFTP server](#back-up-to-an-sftp-server).
+- **WebDAV server:** the folder's `https://` URL, an account and its
+  password, and `BACKUP_WEBDAV_PRIVATE_HOSTS` for a server on your own
+  network ([Back up to a WebDAV server](#back-up-to-a-webdav-server)).
 
 1. Open **Backups** (`/editor/backups`) and click the **Destinations** tab.
    The page is headed **Backup destinations**. When `BACKUP_RCLONE_REMOTE`
@@ -4160,7 +4163,7 @@ and what the kind of destination needs:
    only."
 2. Click **Add a destination**. Under **What kind of destination?** pick
    **Directory on this server**, **Rclone remote**, **S3-compatible
-   storage**, **SFTP server**, or a plugin's kind.
+   storage**, **SFTP server**, **WebDAV server**, or a plugin's kind.
    **Directory on this server** is missing, with "A directory on this server
    can be added once BACKUP_LOCAL_DESTINATION_ROOTS lists where it may
    write.", until that variable is set.
@@ -4219,7 +4222,8 @@ try again."
 
 **Where a destination writes can't be changed.** On **Edit**, the location
 fields (a directory's **Path**; a remote's **Remote name** and **Path**; an
-S3 destination's **Endpoint**, **Bucket** and **Prefix**) are read-only, with "Where a destination writes can't be changed. To move
+S3 destination's **Endpoint**, **Bucket** and **Prefix**; a WebDAV
+destination's **Folder URL** and **Username**) are read-only, with "Where a destination writes can't be changed. To move
 it, add a new destination and delete this one." Retention deletes only what
 this server's backup directory sent to a destination, recorded against the
 destination itself, so
@@ -5084,6 +5088,249 @@ On **Check host key**, a Test or a backup:
 | "db on the server is a symbolic link; Kiln doesn't follow links there" | Replace the link with a real folder, or point **Path** at the folder the link names. |
 | "two folders on the server named … differ only in Unicode composition; rename one of them" | The server has two spellings of a folder in **Path** and neither is the one Kiln stores, so it can't tell which you mean. Rename or remove one on the server ([What a path may hold](#what-an-sftp-path-may-hold)). |
 
+### Back up to a WebDAV server
+
+A destination of the kind **WebDAV server** sends each in-app backup to a
+folder on a server that speaks WebDAV over HTTPS: Nextcloud or ownCloud, a
+NAS's WebDAV service, Apache with `mod_dav`, or nginx with
+`nginx-dav-ext-module` (part of #2222). Kiln sends the requests itself, so
+nothing extra goes in the image. Each file is sent whole: an upload that is
+cut off starts over on the next try instead of resuming.
+
+**Before you start:**
+
+- a running release and a platform admin account. There is no migration to
+  apply;
+- the folder's `https://` URL. Plain `http://` is never accepted, since
+  Basic auth would send the password in the clear. The server's certificate
+  must verify against the CA certificates of the operating system Kiln runs
+  on, for the host name in the URL: a self-signed certificate can't be used
+  yet;
+- an account on the server that may create folders in that folder and
+  write, read, rename and delete files there, and its password. On a
+  Nextcloud with two-factor sign-in, an app password
+  ([Nextcloud and ownCloud](#nextcloud-and-owncloud));
+- for a server on your own network, its host name in
+  `BACKUP_WEBDAV_PRIVATE_HOSTS` on every node
+  ([Reach a WebDAV server on your own network](#reach-a-webdav-server-on-your-own-network)).
+
+**Steps:**
+
+1. Open **Backups** (`/editor/backups`), click the **Destinations** tab, then
+   **Add a destination**.
+2. Under **What kind of destination?** pick **WebDAV server**. Under the
+   form you see "https:// only. A server with a self-signed certificate
+   can't be used yet. Each upload is sent whole; an interrupted one starts
+   over."
+3. Fill in the form:
+
+   | Field | What it takes |
+   |---|---|
+   | **Name** | Required, unique, at most 80 characters, for example `Cloud`. |
+   | **Folder URL** | The folder's `https://` URL, for example `https://cloud.example.com/remote.php/dav/files/alice/Backups` or `https://nas.example.com/backups/kiln`. Port 443 unless the URL names one. No user name or password, query (`?…`) or fragment (`#…`) in it. A path pasted with spaces or accented letters (`…/Sauvegardes Société`) is read as if it were percent-encoded, and its folder names follow the same rules as an SFTP path ([What a path may hold](#what-an-sftp-path-may-hold)). Kiln keeps files in `<url>/db` and `<url>/media`, and creates the folders it needs. |
+   | **Username** | The account's login. No `:` and no control character. |
+   | **Password** | The account's password, or an app password. Stored encrypted and never shown again; on **Edit**, leave it blank to keep the stored one. |
+   | **Enabled**, **Delete its old backups (retention)** | As for every destination ([above](#send-backups-to-several-destinations)). |
+
+4. Click **Save destination**. While it reads **Checking…**, Kiln checks the
+   URL and looks its host up in DNS. It doesn't contact the server yet.
+   Then "Destination added." appears, and the row shows where it writes,
+   with the path decoded: `https://alice@cloud.example.com/remote.php/dav/files/alice/Backups`.
+5. Click **Test** on the row. In at most 30 seconds it finds the folder (and
+   makes it where it is missing), writes `kiln-test-<random>.txt` under
+   `<url>/.kiln-test/`, reads it back, and deletes it (the delete is tried
+   even when the read fails). "Cloud: the test passed (on kiln@node1)."
+   means a backup can be sent there. A failure reads "Cloud: the test
+   failed (on kiln@node1): …", with the step that failed and why, for
+   example "the server refused the username and password (HTTP 401)"
+   ([What can go wrong with a WebDAV destination](#what-can-go-wrong-with-a-webdav-destination)).
+6. Click **Back up now** on the **Backups** tab. When it finishes, the
+   History row has the chip "Cloud · ok", and the folder holds
+   `db/kiln-db-<stamp>.dump` and its `.sha256`, and the media files under
+   `media/`, laid out as in `BACKUP_DIR`.
+
+**Folder URL** and **Username** can't be changed after saving: two accounts
+on one server can see different folders at the same URL, so the account is
+part of where a destination writes. To move a destination or switch
+accounts, add a new one and delete the old. The password can be changed on
+**Edit**.
+
+<a id="nextcloud-and-owncloud"></a>
+
+#### Nextcloud and ownCloud
+
+The folder's URL is `https://<host>/remote.php/dav/files/<user>/<folder>`,
+where `<user>` is the account's user id. Nextcloud's Files app shows the
+start of it under **Files settings**, as **WebDAV**. For an account
+`alice` keeping backups in her `Backups/kiln` folder:
+
+| Field | Value |
+|---|---|
+| **Folder URL** | `https://cloud.example.com/remote.php/dav/files/alice/Backups/kiln` |
+| **Username** | `alice` |
+| **Password** | An app password |
+
+- **Use an app password.** With two-factor sign-in on, the account's own
+  password is refused over WebDAV, and Test fails with "the server refused
+  the username and password (HTTP 401)". Create one under **Personal
+  settings → Security → Devices & sessions**, and paste it into
+  **Password**. An app password also leaves the account's own password out
+  of Kiln.
+- **The older URL works too.** `https://<host>/remote.php/webdav/<folder>`
+  is the same folder as `/remote.php/dav/files/<user>/<folder>`. Kiln
+  compares the two as one place, with the **Username** you entered as
+  `<user>`, so the second of two such destinations is refused as inside the
+  first. When the login isn't the user id (a login by email address), the
+  two spellings aren't recognized as one: don't add both.
+- **Deleted files still count against the quota.** A delete through WebDAV
+  moves the file to Nextcloud's trash, and overwriting a file keeps the old
+  one as a version. Both count toward the account's quota until Nextcloud
+  expires them, so the space retention frees here comes back only later.
+  An account near its quota then fails backups with "the server is out of
+  space or the account is over its quota (HTTP 507)". Give the account room
+  for a few more backups than you keep, or shorten how long the server
+  keeps them (`trashbin_retention_obligation` and
+  `versions_retention_obligation` in Nextcloud's `config.php`).
+
+<a id="apache-and-nginx"></a>
+
+#### Apache and nginx
+
+- **nginx needs `nginx-dav-ext-module`.** nginx's own `dav_methods`
+  handles `PUT`, `DELETE`, `MKCOL` and `MOVE`, but not `PROPFIND`, which
+  Kiln uses to find folders and list files. Without the module
+  (`dav_ext_methods PROPFIND OPTIONS;`), Test fails with "the URL doesn't
+  answer WebDAV (HTTP 405 to PROPFIND); check the URL".
+- **Apache behind a proxy that ends TLS.** Apache compares a `MOVE`'s
+  `Destination` header, which Kiln sends as the `https://` URL, with its own
+  scheme and port. When a proxy in front of it speaks plain HTTP to it, the
+  two differ and Apache answers `502`. Kiln retries, then fails the file
+  with "moving db/… into place: the server failed the rename; a proxy in
+  front of it may be changing the scheme or port (HTTP 502)". Have the
+  proxy, or Apache itself, rewrite the header to the scheme Apache sees
+  (with `mod_headers`: `RequestHeader edit Destination ^https: http: early`),
+  or serve TLS on Apache directly.
+
+<a id="reach-a-webdav-server-on-your-own-network"></a>
+
+#### Reach a WebDAV server on your own network
+
+As for S3 ([above](#reach-a-store-on-your-own-network)), the host must
+resolve only to public addresses unless the operator lists it, here in
+`BACKUP_WEBDAV_PRIVATE_HOSTS`, on every node:
+
+```bash
+BACKUP_WEBDAV_PRIVATE_HOSTS=nas.lan,10.0.0.5
+```
+
+- **Its own list.** A host in `BACKUP_S3_PRIVATE_HOSTS` or
+  `BACKUP_SFTP_PRIVATE_HOSTS` is not open to WebDAV, and listing a host here
+  opens neither of those.
+- **Exact names or IP addresses**, comma-separated, case-insensitive. An
+  entry with a scheme, a port, a path or a `*` is ignored.
+- **Still `https://` only.** Unlike S3's list, listing a host doesn't allow
+  `http://`. The certificate must be valid for the name in the URL (for an
+  IP address, the certificate must name that address) and issued by a CA
+  the operating system trusts, so a NAS with a self-signed certificate
+  can't be used yet. A certificate from your own CA works once that CA is
+  in the system's trust store on every node.
+- **Nothing opens** a link-local or cloud-metadata address, nor a metadata
+  host name.
+
+The host is resolved when the destination is saved and again before every
+call, and each call connects to the address checked, with the host name
+kept for the certificate check and the `Host` header. A redirect is never
+followed.
+
+<a id="how-an-upload-to-a-webdav-server-works"></a>
+
+#### How an upload to a WebDAV server works
+
+1. The folder is found or made. Kiln asks for each folder from the one it
+   wants upward (`PROPFIND`) until one answers, then makes the missing ones
+   (`MKCOL`) downward from there only, so it never asks to make a folder
+   above the server's WebDAV root.
+2. A temporary file a stopped node left there (`<name>.<tag>.partial`) is
+   deleted once it is old enough; one whose age the server doesn't give is
+   left alone.
+3. A file already in place with the same size and sha256 is not sent again.
+4. The file is sent whole with one `PUT` to `<name>.<tag>.partial`, with its
+   size in `Content-Length` (many servers refuse a chunked upload).
+5. The temporary file's size must match. Then it is moved into place
+   (`MOVE` with `Overwrite: T`), so no listing ever sees half a file.
+
+There is no resume: a retry, or the next backup, sends the whole file
+again. What lands is checked by its size, not read back. A failure after
+the upload began deletes the temporary file, best-effort.
+
+<a id="retention-on-a-webdav-server"></a>
+
+#### Retention on a WebDAV server
+
+As on any destination ([Retention on a destination](#retention-on-a-destination)),
+with these limits:
+
+- **Not while `BACKUP_RCLONE_REMOTE` is set**, which can name the same
+  server under any name. The row shows **Not pruned:** "it can't be
+  compared with BACKUP_RCLONE_REMOTE". The env remote is not pruned while
+  any WebDAV destination exists, enabled or not: with
+  `BACKUP_RCLONE_REMOTE_PRUNE` on, its row says "… nothing is pruned here:
+  a WebDAV destination can't be compared with it".
+- **Two WebDAV destinations overlap** when they have the same host, port
+  and username and one folder is inside the other. Such a destination can't
+  be saved.
+- **Another WebDAV folder inside or around this one blocks retention on
+  both**, whatever its host, port or username: one server answers to many
+  names, and one account's files can be shared into another's. The paths
+  are compared without regard to case. The row shows **Not pruned:**
+  "another WebDAV destination uses a folder inside or around this one's on
+  another host, port or account; the app can't tell whether it is the same
+  server. Give each a folder of its own." Unlike SFTP, no Test lifts it: a
+  WebDAV server has nothing like a host key to tell it from another.
+- **A destination at a server's root blocks all the others.** A **Folder
+  URL** with no path (`https://nas.example.com/`) is around every other
+  WebDAV folder, so no WebDAV destination prunes while it exists. Give
+  every destination a folder of its own below the root.
+
+<a id="what-can-go-wrong-with-a-webdav-destination"></a>
+
+#### What can go wrong with a WebDAV destination
+
+When saving:
+
+| Message | Meaning |
+|---|---|
+| "the URL must use https:// (Basic auth over http:// would send the password in the clear)" | Use the server's `https://` address. No setting allows `http://`. |
+| "the URL must be a folder's https:// URL, e.g. https://cloud.example.com/remote.php/dav/files/alice/Backups" | The URL couldn't be read, or isn't `https://`. |
+| "the URL must not hold a username or password; use the fields for them", "the URL must not have a query (?…) or a fragment (#…)" | Remove them from the URL. |
+| "the URL's host must be a host name or an IP address", "the URL's port must be a number from 1 to 65535" | As it says. |
+| "the host resolves to a private or loopback address; list its host in BACKUP_WEBDAV_PRIVATE_HOSTS to allow it" | A server on your network. Have the operator list it ([above](#reach-a-webdav-server-on-your-own-network)). |
+| "the host must not be a .local or .internal host unless BACKUP_WEBDAV_PRIVATE_HOSTS lists it", "the host must not be a loopback host" | As it says. |
+| "the host resolves to a link-local or metadata address, which no setting allows", "the host must not be a metadata host" | No listing allows these. |
+| "the URL's path must be folder names of letters, digits, spaces and . _ - + @ , separated by /", "the URL's path is too long" | As for an SFTP path ([What a path may hold](#what-an-sftp-path-may-hold)). |
+| "the URL's path must not hold an encoded / or NUL", "the URL's path must be text", "the URL's path has a % that isn't followed by two hex digits" | A `%2F`, a `%00`, or a `%` sequence that isn't UTF-8 text. Type the folder names as they read. |
+| "the URL's path must not have a space at the start or end of a folder name" | Remove the space (or `%20`) next to the `/`. |
+| "the username is missing", "the username must not contain : or control characters", "the password is missing" | As it says. |
+| "this is, contains or is inside another destination; choose a place of its own" | Another WebDAV destination with this host, port and username has a folder inside or around this one. |
+
+On a Test or a backup:
+
+| Error | What to do |
+|---|---|
+| "the server refused the username and password (HTTP 401)" | Check the username, and enter the password again on **Edit**. On Nextcloud with two-factor sign-in, use an app password. The server's own message is never shown. |
+| "the server asks for an authentication other than Basic (HTTP 401); Kiln signs in with Basic auth only" | The server offers only Digest, NTLM, Negotiate or Bearer. Turn on Basic auth for the WebDAV share. |
+| "the server refused access (HTTP 403); check the account's permissions on the folder" | The account can't read or write there. |
+| "the URL doesn't answer WebDAV (HTTP 405 to PROPFIND); check the URL", "the URL doesn't answer WebDAV (HTTP 200 to PROPFIND, not 207); check the URL" | The URL is a web page or a server without WebDAV. On nginx, add `nginx-dav-ext-module` ([Apache and nginx](#apache-and-nginx)). |
+| "no folder on the URL's path answers WebDAV, not even the server's root; check the URL" | Every folder from the URL up to the server's root answered "not found". The path is wrong, for example the user id in a Nextcloud URL. Nothing was made. |
+| "the URL answered with a redirect (HTTP 301); check the URL" | Kiln never follows a redirect. Use the address the server redirects to. |
+| "the server's certificate couldn't be verified (self-signed certificates aren't supported yet)" | The certificate is self-signed, from a CA the system doesn't trust, or for another name than the one in the URL. |
+| "the server is out of space or the account is over its quota (HTTP 507)" | Free space or raise the quota. On Nextcloud, see the trash and versions note ([above](#nextcloud-and-owncloud)). |
+| "the server refused the request as too large (HTTP 413); it may limit the size of an upload" | Raise the server's upload limit (nginx's `client_max_body_size`, Apache's `LimitRequestBody`, or the proxy's in front of it) above your largest backup file. A server that refuses before reading the upload and closes the connection may instead show as "couldn't reach the server (…)": Kiln retries and sends the whole file each time, until the step's time runs out. |
+| "the server failed the rename; a proxy in front of it may be changing the scheme or port (HTTP 502)" | See [Apache and nginx](#apache-and-nginx). |
+| "the server doesn't support WebDAV MOVE (HTTP 501)", or the same for another method | The server's WebDAV support is incomplete. |
+| "the file is locked on the server (HTTP 423)", "the server failed the request (HTTP 503)", "couldn't reach the server (…)", "the server didn't answer in time" | Retried within the step; check the server and the network if they persist. |
+| "two folders on the server named … differ only in Unicode composition; rename one of them" | As for SFTP ([What a path may hold](#what-an-sftp-path-may-hold)). |
+
 ### Manage destinations from a release console
 
 The tab's code interfaces work from a release console too, with an actor
@@ -5110,7 +5357,8 @@ IO.inspect(Map.take(d, [:name, :kind, :enabled, :prune, :settings, :last_test_ok
 `"s3"` (settings `"endpoint"`, `"region"`, `"bucket"`, `"prefix"` and
 `"path_style"`, a boolean; secrets `"access_key_id"` and
 `"secret_access_key"`), `"sftp"` (settings `"host"`, `"port"`,
-`"username"` and `"path"`; secrets `"password"` and `"private_key"`), or a
+`"username"` and `"path"`; secrets `"password"` and `"private_key"`),
+`"webdav"` (settings `"url"` and `"username"`; secret `"password"`), or a
 plugin's kind; secret fields go in a `secrets:` map beside `settings`. A refused save is `{:error, %Ash.Error.Invalid{}}` with the
 messages in the table [below](#what-can-go-wrong-with-a-destination). The
 other calls, each with `actor: admin`:
@@ -5508,7 +5756,8 @@ there would prune; a row whose retention is ticked but can't run shows
 **Not pruned:** and why (it overlaps `BACKUP_RCLONE_REMOTE` or another
 destination, another S3 destination uses a bucket of the same name,
 another SFTP destination uses a folder inside or around it and the two
-haven't been proven different servers, it can't be
+haven't been proven different servers, another WebDAV destination uses a
+folder inside or around it, it can't be
 compared with `BACKUP_RCLONE_REMOTE`, or its adapter can't list and
 delete), the same check each pass makes. What it did
 is on the run's log:
@@ -5522,7 +5771,8 @@ is on the run's log:
 | "Retention on NAS skipped: it overlaps another backup destination; nothing was deleted" | Two destinations share a place. Delete one. |
 | "Retention on Bucket skipped: another S3 backup destination uses a bucket of the same name; the app can't tell whether it is the same store; nothing was deleted" | Another S3 destination names a bucket of the same name on another endpoint host or port, with a prefix inside or around this one ([Retention on an S3 bucket](#retention-on-an-s3-bucket)). Give the two separate prefixes, or untick retention on both. |
 | "Retention on NAS skipped: another SFTP backup destination uses a folder inside or around this one's; the app can't tell whether it is the same server until both trust host keys of the same type that differ, and each has passed a Test of its trusted key since the later of the two was trusted, and since either last refused a contact; nothing was deleted" | Another SFTP destination's path is inside or around this one's, on any host, port or login ([Retention on an SFTP server](#retention-on-an-sftp-server)). If they are different servers, press **Test** on both ([Let two SFTP destinations on different servers both prune](#let-two-sftp-destinations-on-different-servers-both-prune)); otherwise give the two folders side by side, or untick retention on both. |
-| "Retention on NAS skipped: can't confirm it doesn't overlap BACKUP_RCLONE_REMOTE; nothing was deleted" | A plugin's destination, whose location Kiln can't compare, or an S3 or SFTP destination, which can't be compared with an rclone remote, while `BACKUP_RCLONE_REMOTE` is set ([Retention on an S3 bucket](#retention-on-an-s3-bucket), [Retention on an SFTP server](#retention-on-an-sftp-server)). Untick retention on it and prune it yourself, or unset the env remote. |
+| "Retention on Cloud skipped: another WebDAV backup destination uses a folder inside or around this one's on another host, port or account; the app can't tell whether it is the same server; nothing was deleted" | Another WebDAV destination's folder is inside or around this one's, on any host, port or username ([Retention on a WebDAV server](#retention-on-a-webdav-server)). Give the two folders side by side, or untick retention on both. No Test lifts it. |
+| "Retention on NAS skipped: can't confirm it doesn't overlap BACKUP_RCLONE_REMOTE; nothing was deleted" | A plugin's destination, whose location Kiln can't compare, or an S3, SFTP or WebDAV destination, which can't be compared with an rclone remote, while `BACKUP_RCLONE_REMOTE` is set ([Retention on an S3 bucket](#retention-on-an-s3-bucket), [Retention on an SFTP server](#retention-on-an-sftp-server), [Retention on a WebDAV server](#retention-on-a-webdav-server)). Untick retention on it and prune it yourself, or unset the env remote. |
 | "Retention on NAS skipped: couldn't list the destination (…); nothing was deleted" | The listing failed, or took longer than 10 minutes ("… timed out after 10 min"). Nothing is deleted on a guess. |
 | "Retention on NAS removed … , then stopped: couldn't delete … (…)" | A delete failed, or took longer than 60 seconds; the pass stopped there. The next backup tries again. A delete stopped at its time limit may still have removed that file at the store: the next pass no longer lists it, so nothing is lost. |
 
@@ -5574,8 +5824,8 @@ there: when you move to a new server, copy `.kiln-dir-id` with the rest of
 - **It is refused while any stored destination could share the remote's
   place.** Every row on the Destinations tab counts, enabled or not: one
   that overlaps the remote, an S3 destination (the remote could name the
-  same bucket), an SFTP destination (the remote could reach the same
-  server), or a plugin's destination (whose location can't be told).
+  same bucket), an SFTP or WebDAV destination (the remote could reach the
+  same server), or a plugin's destination (whose location can't be told).
   Each pass is then skipped with "Retention on r2:kiln skipped: …;
   nothing was deleted", and the env row on the Destinations tab says
   "BACKUP_RCLONE_REMOTE_PRUNE is on, but nothing is pruned here: …".
@@ -5611,6 +5861,9 @@ where it writes, and its credentials.
   or private key, and the server's fingerprint (`ssh-keygen -lf` on the
   server) outside Kiln. Its password and private key are secret fields,
   stored as below.
+- **A WebDAV destination's** folder URL and username are on its row. Keep
+  them and the password (or a way to make a new app password) outside
+  Kiln. Its password is a secret field, stored as below.
 - **A plugin's destination** may have secret fields. Those are stored in
   the database, encrypted with a key derived from `SECRET_KEY_BASE`, and
   never shown again. Rotating `SECRET_KEY_BASE` keeps them with
@@ -5625,8 +5878,10 @@ where it writes, and its credentials.
 
 An S3 destination's own messages are in
 [What can go wrong with an S3 destination](#what-can-go-wrong-with-an-s3-destination),
-and an SFTP destination's in
-[What can go wrong with an SFTP destination](#what-can-go-wrong-with-an-sftp-destination).
+an SFTP destination's in
+[What can go wrong with an SFTP destination](#what-can-go-wrong-with-an-sftp-destination),
+and a WebDAV destination's in
+[What can go wrong with a WebDAV destination](#what-can-go-wrong-with-a-webdav-destination).
 
 When saving (the form shows the message under the field, or above the form):
 
@@ -5702,7 +5957,8 @@ file again (#2223).
 ([Back up to S3-compatible storage](#back-up-to-s3-compatible-storage)), and
 a plugin's adapter that opts in ([below](#a-plugin-opts-in)). A **Directory
 on this server**, an **Rclone remote** and `BACKUP_RCLONE_REMOTE` send each
-file whole, as before. There is nothing to configure. The upgrade only needs
+file whole, as before, and so does a **WebDAV server**
+([How an upload to a WebDAV server works](#how-an-upload-to-a-webdav-server-works)). There is nothing to configure. The upgrade only needs
 `mix ash.migrate`, which creates the `backup_uploads` table.
 
 **What is recorded, and where.** One row in `backup_uploads`, in Kiln's
@@ -6541,7 +6797,7 @@ What is offered, and what isn't:
   archive or media part, and each component's `.sha256` sidecar. Never
   `manifest.json`, a marker, `.work/`, a `.partial` file, or a copy on a
   destination: fetch those with the provider's own tools (`rclone copy`, the
-  S3 console, `sftp`).
+  S3 console, `sftp`, a WebDAV client).
 - **Not while a backup is written.** A running backup has no Download menu.
   A backup whose stamp the backup lock holds (a resume or a re-send of it) is
   refused at the click with "This backup is still being written. Download it
@@ -8978,6 +9234,7 @@ The app reads them in production only.
 | `BACKUP_RCLONE_REMOTE_PRUNE` | app | `true` lets in-app backups prune `BACKUP_RCLONE_REMOTE`, deleting only what this backup directory's in-app backups sent there (default `false`; `scripts/backup.sh` never prunes the remote) ([details](#pruning-backup_rclone_remote)) |
 | `BACKUP_S3_PRIVATE_HOSTS` | app | comma-separated exact host names or IP addresses an **S3-compatible storage** destination may reach on a private or loopback address, or over `http://` (default unset) ([details](#reach-a-store-on-your-own-network)). Read in every environment |
 | `BACKUP_SFTP_PRIVATE_HOSTS` | app | the same for an **SFTP server** destination, its own list: a host in `BACKUP_S3_PRIVATE_HOSTS` is not open to SFTP (default unset) ([details](#reach-an-sftp-server-on-your-own-network)). Read in every environment |
+| `BACKUP_WEBDAV_PRIVATE_HOSTS` | app | the same for a **WebDAV server** destination, its own list, and it never allows `http://` (default unset) ([details](#reach-a-webdav-server-on-your-own-network)). Read in every environment |
 | `BACKUP_PING_URL` | backup | dead-man's-switch ping, requested by `scripts/backup.sh` after a successful run. Cron's alone: the app never requests it, and an in-app schedule pings a URL of its own ([ping URL](#ping-an-outside-check-after-each-scheduled-backup)) |
 | `BACKUP_DATABASE_URL` | app | connection string the in-app backup dumps, for a connection the app cannot derive from `DATABASE_URL` or the Repo config (a unix-socket repo). Unset, it uses `DATABASE_URL` when that names the connected database, else a URL rebuilt from the Repo. Any of them may be `ecto://`; `ssl=false` becomes `sslmode=disable` and Ecto's pool options are dropped ([connection URLs](#which-database-url-the-backup-tools-accept-2719)). The tools' TLS follows the app's unless this URL sets `sslmode` ([TLS](#how-the-backup-tools-choose-tls-2830)). The [pre-migrate backup](#which-database-the-pre-migrate-backup-dumps) dumps through it only after checking, with `psql`, that it reaches the database being migrated |
 | `BACKUP_BEFORE_MIGRATE` | app | `false` takes no database backup before the release migrations at boot (default true) ([details](#backups-before-risky-operations-2228)) |

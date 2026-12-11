@@ -2154,4 +2154,91 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
                Backups.status().retention
     end
   end
+
+  # #2222: a WebDAV server, against the in-memory FakeWebdav.
+  describe "WebDAV destinations" do
+    alias KilnCMS.Test.FakeWebdav
+
+    @webdav_root "/remote.php/dav/files/alice"
+
+    defp webdav_row(url, username \\ "alice"),
+      do: row("webdav", %{"url" => url, "username" => username})
+
+    test "prune_blocker/3: the env remote can't be compared with a WebDAV folder either way" do
+      own = webdav_row("https://cloud.test/dav/kiln")
+
+      assert Retention.prune_blocker(:env, [own], @env) == :destination_webdav
+      assert Retention.prune_blocker(stored_config(own), [own], @env) == :env_overlap_unknown
+      assert Retention.prune_blocker(stored_config(own), [own], nil) == nil
+    end
+
+    test "prune_blocker/3: nested on one account is an overlap; on another host, port or " <>
+           "account, possibly one" do
+      own = webdav_row("https://cloud.test/dav/kiln")
+      config = stored_config(own)
+
+      inner = webdav_row("https://cloud.test/dav/kiln/inner")
+      assert Retention.prune_blocker(config, [own, inner], nil) == :destination_overlap
+
+      for other <- [
+            webdav_row("https://10.0.0.5/DAV/Kiln/inner"),
+            webdav_row("https://cloud.test:8443/dav"),
+            webdav_row("https://cloud.test/dav/kiln", "bob")
+          ] do
+        assert Retention.prune_blocker(config, [own, other], nil) ==
+                 :destination_overlap_possible_webdav,
+               inspect(other.settings)
+      end
+
+      apart = webdav_row("https://cloud.test/dav/other")
+      assert Retention.prune_blocker(config, [own, apart], nil) == nil
+
+      # Never compared with another kind.
+      sftp =
+        row("sftp", %{
+          "host" => "cloud.test",
+          "port" => 22,
+          "username" => "alice",
+          "path" => "/dav/kiln"
+        })
+
+      assert Retention.prune_blocker(config, [own, sftp], nil) == nil
+    end
+
+    test "run_on_destination/3 deletes only owned, aged units from the server", %{
+      dir: dir,
+      key: key
+    } do
+      fake = FakeWebdav.start(dav_root: @webdav_root)
+      old = DateTime.from_unix!(@now - 400 * @day)
+      base = @webdav_root <> "/Backups"
+      other = "20200105-000000"
+
+      run!(@a, [key])
+      run!(other, [key], :succeeded, %{dir_id: Ecto.UUID.generate()})
+      run!(@b, [key])
+
+      for stamp <- [@a, other, @b], name <- dump_and_sidecar(stamp) do
+        FakeWebdav.put_file(fake, "#{base}/db/#{name}", "x", old)
+      end
+
+      config = %Config{
+        id: nil,
+        key: key,
+        kind: "webdav",
+        settings: %{"url" => "https://dav.test" <> base, "username" => "alice"},
+        secrets: %{"password" => "app-password-123"}
+      }
+
+      assert {:ok, %{deleted: deleted}} = prune(dir, config)
+      assert Enum.sort(deleted) == Enum.sort(dump_and_sidecar(@a))
+
+      remaining =
+        for path <- FakeWebdav.paths(fake),
+            String.starts_with?(path, base <> "/db/"),
+            do: Path.basename(path)
+
+      assert remaining == Enum.sort(dump_and_sidecar(other) ++ dump_and_sidecar(@b))
+    end
+  end
 end
