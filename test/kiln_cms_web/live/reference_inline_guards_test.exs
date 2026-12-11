@@ -494,6 +494,55 @@ defmodule KilnCMSWeb.ReferenceInlineGuardsTest do
     end
   end
 
+  # ── #3248: around a running cascade ─────────────────────────────────────────
+
+  # A cascade the editor started and whose card has not answered yet: the
+  # test answers for it with `answer/3`.
+  defp running_cascade!(lv, then) do
+    ref = make_ref()
+
+    :sys.replace_state(lv.pid, fn state ->
+      put_in(state, [Access.key(:socket), Access.key(:assigns), :cascade], %{
+        ref: ref,
+        queue: [],
+        saved: 0,
+        then: then,
+        step: 1,
+        typed: nil
+      })
+    end)
+
+    ref
+  end
+
+  describe "the autosave during a cascade (#3248)" do
+    test "waits: the parent is not written, and a stop gives the timer back", ctx do
+      field!(ctx.admin, "rgd_wait")
+      a = page!(ctx.admin)
+      post = post_with!(ctx.admin, %{"rgd_wait" => [a]})
+      lv = open_editor(build_conn(), ctx.admin, post)
+
+      toggle(lv, "rgd_wait", a)
+      edit(lv, "rgd_wait", a, %{"title" => "Card typed"})
+      ref = running_cascade!(lv, {:workflow, "publish"})
+
+      edit_parent(lv, "Host mid-cascade")
+      assert assigns(lv).save_state == :pending
+
+      send(lv.pid, :autosave)
+      render(lv)
+
+      assert CMS.get_post!(post.id, actor: ctx.admin).title == "Host"
+      assert %{save_state: :pending, autosave_timer: nil} = assigns(lv)
+
+      send(lv.pid, {:cascade_timeout, ref, 1})
+      render(lv)
+
+      assert %{save_state: :pending, autosave_timer: timer, cascade: nil} = assigns(lv)
+      assert is_reference(timer)
+    end
+  end
+
   # ── #3253 ──────────────────────────────────────────────────────────────────
 
   @pick_select "#custom-field-rgd_pick-select"
