@@ -546,8 +546,10 @@ and to every destination a platform admin adds on the Backups page's
 Kiln's own kinds are a directory on the server, a named rclone remote, an
 S3-compatible bucket
 ([Back up to S3-compatible storage](backups.md#back-up-to-s3-compatible-storage))
-and an SFTP server
-([Back up to an SFTP server](backups.md#back-up-to-an-sftp-server)). A
+an SFTP server
+([Back up to an SFTP server](backups.md#back-up-to-an-sftp-server)) and a
+WebDAV server
+([Back up to a WebDAV server](backups.md#back-up-to-a-webdav-server)). A
 plugin adds another store from its entry module, with
 `backup_destinations/0` (`kiln_plugin` 1.5; require
 `{:kiln_plugin, "~> 1.5"}`). It works from a Mix dependency: the contract,
@@ -628,9 +630,10 @@ What the core holds an adapter to:
   is set, retention on a plugin's destination is skipped.
 - **`kind/0` is stored on every destination of the adapter**, so it never
   changes once released: lowercase letters, digits and `_`, at most 32
-  characters. `local`, `rclone`, `s3` and `sftp` are Kiln's (`sftp` since
-  KilnCMS 1.12: rows a plugin saved under that kind are read by Kiln's own
-  adapter from then on, and must be added again), and of two modules declaring
+  characters. `local`, `rclone`, `s3`, `sftp` and `webdav` are Kiln's
+  (`sftp` since KilnCMS 1.12, `webdav` since KilnCMS 1.16: rows a plugin
+  saved under that kind are read by Kiln's own adapter from then on, and
+  must be added again), and of two modules declaring
   one kind the first registered wins. `mix kiln.plugins.doctor` reports a
   module that doesn't implement the behaviour, an unusable kind, and a kind
   that is taken; `mix kiln.plugins.list` counts each plugin's backup

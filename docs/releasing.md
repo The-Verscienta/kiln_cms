@@ -1344,6 +1344,23 @@ read from v1.11's code rather than tried on a v1.11 deployment:
   server's backup, untick "Delete its old backups (retention)" on the
   shared destinations for as long as it runs v1.11.
 
+### Rolling back past WebDAV destinations
+
+The release that adds the **WebDAV server** destination (part of #2222)
+has no migration: a WebDAV destination is a row of the existing
+`backup_destinations` table, with its URL and username in `settings` and
+its password in `secrets_encrypted`. A rollback needs nothing run first.
+Once you are back on a release without it:
+
+- that release has no adapter for the `webdav` kind, so it treats a WebDAV
+  destination as one whose plugin was removed: the row stays listed, and
+  each backup records it failed until a platform admin disables or deletes
+  it. If a plugin of yours registers a `webdav` kind, the rows go to that
+  plugin's adapter instead, with settings it may not understand;
+- `BACKUP_WEBDAV_PRIVATE_HOSTS` is ignored.
+
+Rolling forward again brings the destination back as it was.
+
 ### Rolling back past backup directory queues
 
 From v1.11.0 (#2845), a backup step that must run where

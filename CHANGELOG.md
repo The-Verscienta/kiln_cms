@@ -73,6 +73,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Two nested SFTP destinations proven to be different servers may need a Test on both rows after upgrading, when either row's last Test was within 30 seconds of the later trust.**
   The tab shows "Press Test on both destinations to let them prune."; the migration adds two nullable columns, and rolling back is safe.
   ([#3764](https://github.com/The-Verscienta/kiln_cms/pull/3764) · [long form](docs/changelog/unreleased.md#sftp-distinct-server-proof-upgrade))
+- **A plugin's backup destination of kind `webdav` is displaced by Kiln's own WebDAV adapter; delete its destinations and add them again under WebDAV server.**
+  No migration; rolling back is safe.
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#webdav-reserved-kind-upgrade))
 
 ### Added
 
@@ -83,6 +86,9 @@ Every summary line below that was shortened links to its own entry there.
 - **An SFTP destination's path may hold letters and digits of any script (`/volume1/Sauvegardes Société`), stored in composed Unicode form (NFC).**
   A folder the server already has in decomposed form is used as it is, with no twin made beside it.
   ([#3764](https://github.com/The-Verscienta/kiln_cms/pull/3764) · [long form](docs/changelog/unreleased.md#sftp-unicode-folder-names))
+- **Backups can go to a WebDAV server (Nextcloud, ownCloud, a NAS) over HTTPS; `BACKUP_WEBDAV_PRIVATE_HOSTS` opens hosts on your own network.**
+  Each file is sent whole and moved into place; an interrupted upload starts over.
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#webdav-backup-destination))
 
 ### Changed
 
