@@ -486,6 +486,22 @@ defmodule KilnCMSWeb.FormLiveTest do
 
       assert render_hook(element(lv, "#copy-embed-#{form.id}"), "copied", %{}) =~
                "Embed code copied to clipboard."
+
+      # A refused clipboard write (#2348): the hook pushes "copy_failed", which
+      # `KilnCMSWeb.ClipboardFeedback` answers for every LiveView, this one
+      # included, though it has no clause of its own.
+      assert render_hook(element(lv, "#copy-embed-#{form.id}"), "copy_failed", %{
+               "selected" => true
+             }) =~ "The text is selected: press Ctrl+C"
+
+      assert render_hook(element(lv, "#copy-embed-#{form.id}"), "copy_failed", %{
+               "selected" => false
+             }) =~ "Select the text and copy it by hand."
+
+      # A malformed payload still says the copy did not happen, and the view
+      # lives on.
+      assert render_hook(element(lv, "#copy-embed-#{form.id}"), "copy_failed", %{"x" => 1}) =~
+               "Select the text and copy it by hand."
     end
 
     test "an inactive form advertises no address, and says why", %{conn: conn} do
