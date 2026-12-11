@@ -21,6 +21,18 @@ defmodule KilnCMS.Seo.Checks.Meta do
   @title_min 30
   @description_min 70
 
+  @doc """
+  The shortest SEO title, in characters, this check passes. Public so the SEO
+  bulk editor (`KilnCMS.Seo.Bulk`) can filter for "too short" in SQL with the
+  same bound the check judges by.
+  """
+  @spec title_min() :: pos_integer()
+  def title_min, do: @title_min
+
+  @doc "The shortest meta description this check passes. See `title_min/0`."
+  @spec description_min() :: pos_integer()
+  def description_min, do: @description_min
+
   @impl Kiln.Advisory
   def check(%Context{} = context) do
     [

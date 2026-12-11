@@ -1062,6 +1062,10 @@ defmodule KilnCMS.CMS do
         action: :count_with_key,
         args: [:form_id, :key]
 
+      define :rename_form_submission_key,
+        action: :rename_key,
+        args: [:form_id, :field_id, :from, :to]
+
       define :mark_form_submission_spam, action: :mark_spam
       define :mark_form_submission_reviewed, action: :mark_reviewed
       define :destroy_form_submission, action: :destroy
@@ -1196,6 +1200,24 @@ defmodule KilnCMS.CMS do
       define :list_site_security_txt, action: :read
       define :save_site_security_txt, action: :save
       define :reset_site_security_txt, action: :destroy
+    end
+
+    # IndexNow (#2257): the settings page writes the row; `KilnCMS.IndexNow`
+    # and its workers read it and record submissions as the `:index_now`
+    # system actor.
+    resource KilnCMS.CMS.SiteIndexNow do
+      define :list_site_index_now, action: :read
+      define :save_site_index_now, action: :save
+      define :regenerate_site_index_now_key, action: :regenerate_key
+      define :record_index_now_submission, action: :record_submission
+    end
+
+    # The per-URL queue behind it, written only by the pipeline.
+    resource KilnCMS.CMS.IndexNowPending do
+      define :list_index_now_pending, action: :read
+      define :enqueue_index_now_url, action: :enqueue, args: [:url]
+      define :destroy_index_now_pending, action: :destroy
+      define :list_index_now_pending_orgs, action: :orgs_with_pending
     end
 
     # Taxonomy: categories (one-to-many to content) and tags (many-to-many).

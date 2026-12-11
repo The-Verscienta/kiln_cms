@@ -168,6 +168,10 @@ defmodule KilnCMSWeb.GraphqlLimits do
   `#{@unlimited_list_rows}` rows, not 1. The price never drops to 0: `limit: 0`
   still costs a row, so an empty limit cannot make its subtree free (ash_graphql
   prices that at 0, which would make the whole subtree free).
+
+  A relationship list takes its destination read's arguments, `customFilter`
+  and `customWhere` among them, so it pays for their conditions as the root
+  list queries do (`custom_where_complexity/3`, #2446).
   """
   @spec list_complexity(map(), non_neg_integer(), term()) :: pos_integer()
   def list_complexity(args, child_complexity, _info) do
@@ -179,7 +183,7 @@ defmodule KilnCMSWeb.GraphqlLimits do
         _no_row_count -> @unlimited_list_rows
       end
 
-    rows * max(child_complexity, 1)
+    rows * max(child_complexity, 1) + custom_condition_price(args)
   end
 
   @doc """
@@ -200,19 +204,59 @@ defmodule KilnCMSWeb.GraphqlLimits do
   def max_custom_field_names, do: @max_custom_field_names
 
   @doc """
-  The complexity of a list query that takes `customWhere` (#2290): what
-  ash_graphql charges for it, plus `#{@custom_condition_cost}` per condition,
-  because each one is a predicate over the whole `custom_fields` column that no
-  index backs. More than `max_custom_conditions/0` is refused by the read.
+  The complexity of a list query that takes `customWhere` (#2290) and
+  `customFilter`: what ash_graphql charges for it, plus
+  `#{@custom_condition_cost}` per condition, because each one is a predicate
+  over the whole `custom_fields` column that no index backs. More than
+  `max_custom_conditions/0` in a `customWhere` is refused by the read.
+
+  A `customFilter` condition is one key other than `_or` / `_and` / `_not` /
+  `_native` — a custom field, a `field.link.name` edge or a relationship name —
+  at the top level or inside a group (#2355, #2446), however deep. A key pays
+  once whatever operators it holds, as a `customWhere` condition does.
+  `_native` (built-in columns) is free, as the `filter` argument is.
   """
   @spec custom_where_complexity(map(), non_neg_integer(), term()) :: non_neg_integer()
   def custom_where_complexity(args, child_complexity, info) do
-    conditions = Map.get(args, :custom_where)
-    count = condition_count(conditions)
-
     AshGraphql.Graphql.Resolver.query_complexity(args, child_complexity, info) +
-      count * @custom_condition_cost
+      custom_condition_price(args)
   end
+
+  defp custom_condition_price(args) when is_map(args) do
+    count =
+      condition_count(Map.get(args, :custom_where)) +
+        filter_condition_count(Map.get(args, :custom_filter))
+
+    count * @custom_condition_cost
+  end
+
+  defp custom_condition_price(_args), do: 0
+
+  # The custom field names in a `customFilter` (#2446), groups included. The
+  # keys arrive as strings (a `JsonString` variable or literal is decoded by
+  # Jason); atom keys are counted too, as `CustomFieldQuery` reads them. A group
+  # takes a list or, as a query string spells one, a position-keyed map.
+  defp filter_condition_count(map) when is_map(map) and not is_struct(map) do
+    map
+    |> Enum.map(fn {key, value} ->
+      case to_string(key) do
+        group when group in ~w(_or _and) -> value |> group_members() |> filter_members_count()
+        "_not" -> filter_condition_count(value)
+        "_native" -> 0
+        _field -> 1
+      end
+    end)
+    |> Enum.sum()
+  end
+
+  defp filter_condition_count(_other), do: 0
+
+  defp filter_members_count(members),
+    do: members |> Enum.map(&filter_condition_count/1) |> Enum.sum()
+
+  defp group_members(list) when is_list(list), do: list
+  defp group_members(map) when is_map(map) and not is_struct(map), do: Map.values(map)
+  defp group_members(_other), do: []
 
   # Every leaf condition prices alike, however deep a group (#2445) nests it.
   defp condition_count(nodes) when is_list(nodes),

@@ -401,9 +401,13 @@ You need the **admin** role: the Forms pages are admin-only.
 5. If entries already received carry the field's old name, the panel also
    says how many, for example *3 entries already received keep the old key
    “email”.* (*1 entry already received keeps …* for one). Kiln does not
-   rewrite stored submissions: entries received before the rename are keyed
-   by the old name, and entries from now on by the new one. The hint under
-   **Machine name** links to this section (**How renaming works**).
+   rewrite stored submissions on its own: entries received before the rename
+   are keyed by the old name, and entries from now on by the new one. Under
+   the line, **Rename the key in these 3 entries too** moves them to the new
+   name if you ask; see
+   [Rename the key in existing entries](#rename-the-key-in-existing-entries).
+   The hint under **Machine name** links to this section (**How renaming
+   works**).
 6. If the **Confirmations** subject or body used the field's old token, the
    panel also says *The autoresponder now uses [field:full_name] where it used
    [field:string].* (with the two names). Kiln has rewritten the template in
@@ -513,8 +517,58 @@ next **Save** on that tab goes through. See
   matches it. **Export CSV** merges them the same way: they land in the
   `email` column, with no `email (renamed or removed)` column.
 
-Kiln has no option to rewrite the keys in existing entries
-([#2344](https://github.com/The-Verscienta/kiln_cms/issues/2344)).
+Both of these go away if you rename the key in the old entries too
+(next section).
+
+### Rename the key in existing entries
+
+After a rename that leaves entries under the old key, you can move their
+values to the new key, so the **Entries** tab and **Export CSV** show them
+under the field again. It is opt-in: nothing changes until you click.
+
+1. Rename the field (above). The panel says how many entries keep the old
+   key, and shows **Rename the key in these 3 entries too** under it (*…in
+   this entry too* for one).
+2. Click it. The browser asks you to confirm, naming the count and both
+   keys. Click **OK**.
+3. The panel says *Renamed the key “email” to “work_email” in 3 entries.*
+   The entries now read `{"work_email": "…"}`, exactly as if they had been
+   received after the rename.
+
+What it does, and does not, touch:
+
+- **Every entry of this form holding the old key**: spam included, and
+  values left by an earlier, deleted field of the same name too, since they
+  were counted the same way. Other forms' entries are never touched.
+- **A value is never overwritten.** An entry that already has a value under
+  the new key (from an earlier field of that name) keeps both keys as they
+  are, and the panel says so: *1 entry already had a value under
+  “work_email” and keeps “email”.* Those entries still show the old key under
+  **From a renamed or removed field**.
+- **All or nothing.** The move is one database statement, recorded in the
+  same transaction as its audit entry, so a form with many entries never ends
+  up half renamed.
+- **Outside Kiln, nothing changes.** `form.submitted` webhooks already sent,
+  and CSV files already downloaded, keep the old key; integrations that
+  stored them now differ from Kiln's copy. The builder cannot undo the move:
+  to go back, rename the field back and click the button again.
+- **The button acts only on the rename just made.** It disappears with the
+  rename's notices (the next save of the field that changes something, or
+  selecting another field). If the field has been renamed again since (by
+  you in another tab, or by another admin), or another field has taken the
+  old name, the move is refused with *The entries were not changed: the
+  field's machine name has changed again since.* and nothing is written.
+- **Audit.** Each move is recorded in the site's **Security log** as **Site
+  setting changed** (`form_entries`), with who did it, the form, and how many
+  entries changed.
+
+**Swapping two names.** Machine names are unique, so swapping `a` and `b`
+takes three renames: `a` to `tmp`, `b` to `a`, then `tmp` to `b`. Click
+**Rename the key in these entries too** after each one, and each value stays
+with its field. If you skip it on a step, the later steps find entries that
+hold both keys and leave them alone rather than mix the values up.
+
+You need the **admin** role, like the rest of the builder.
 
 ### Delete a field the autoresponder uses
 
@@ -1331,7 +1385,26 @@ You need the **admin** role: the Forms pages are admin-only.
 
 The address follows the form's **Slug** (General tab). Change the slug and
 the old address stops answering, so shared links break; Kiln does not add a
-redirect for it.
+redirect for it. The same goes for the embed code (`/forms/<slug>/embed`)
+and the JSON API address (`/api/forms/<slug>`), which use the slug too.
+
+The builder warns you on both sides of the change:
+
+- Under **Slug**, the hint says *Changing the slug changes the form's public
+  address, its embed code and its API path. Links and embeds that use the old
+  slug stop working: Kiln does not redirect them.*
+- When you save a new slug on an active form, the message names both
+  addresses, for example *Saved. The form's address is now
+  /forms/contact-us. Links and embed code that use /forms/contact no longer
+  work: Kiln does not redirect them.* If the same save also turns the form
+  off, it names only the old address. A form that was inactive had no public
+  address, so its save just says *Saved.*
+
+Before changing the slug of a form you have shared, update the links, QR
+codes and embed snippets that use it, or plan to: the old address answers 404
+from the moment you save. The misses show on the **404s** tab of
+`/editor/redirects`, but a redirect added there cannot point at a form, only
+at content.
 
 On a multilingual site the page answers under each language prefix too:
 `/fr/forms/contact` renders the form in French and posts back to

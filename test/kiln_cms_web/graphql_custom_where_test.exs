@@ -606,6 +606,171 @@ defmodule KilnCMSWeb.GraphqlCustomWhereTest do
     end
   end
 
+  describe "customFilter price (#2446)" do
+    defp filter_price(filter),
+      do:
+        KilnCMSWeb.GraphqlLimits.custom_where_complexity(%{custom_filter: filter}, 3, nil) -
+          KilnCMSWeb.GraphqlLimits.custom_where_complexity(%{}, 3, nil)
+
+    test "each custom field name adds 5, at the top level or in a group" do
+      assert filter_price(%{"price" => %{"gt" => 1}, "count" => 2}) == 2 * 5
+
+      # One field pays once, however many operators it holds.
+      assert filter_price(%{"price" => %{"gt" => 1, "lt" => 9}}) == 5
+
+      assert filter_price(%{
+               "price" => 1,
+               "_or" => [
+                 %{"count" => 1},
+                 %{"_not" => %{"_and" => [%{"count" => 2}, %{"on" => "2026-01-01"}]}}
+               ]
+             }) == 4 * 5
+    end
+
+    test "groups are counted in every spelling the read accepts" do
+      # Position-keyed (a query string's list) and atom keys (an Elixir caller).
+      assert filter_price(%{"_or" => %{"0" => %{"a" => 1}, "1" => %{"b" => 1}}}) == 2 * 5
+      assert filter_price(%{_or: [%{a: 1}, %{_not: %{b: 1}}]}) == 2 * 5
+    end
+
+    test "_native is free and a malformed filter costs nothing extra" do
+      assert filter_price(%{"_native" => %{"title" => "x"}}) == 0
+      assert filter_price(%{"_or" => [%{"_native" => %{"title" => "x"}}, %{"a" => 1}]}) == 5
+      assert filter_price(nil) == 0
+      assert filter_price(%{"_or" => "nope", "_not" => 1}) == 0
+    end
+
+    test "customFilter and customWhere add up" do
+      both =
+        KilnCMSWeb.GraphqlLimits.custom_where_complexity(
+          %{custom_filter: %{"a" => 1}, custom_where: [%{}, %{}]},
+          3,
+          nil
+        )
+
+      assert both - KilnCMSWeb.GraphqlLimits.custom_where_complexity(%{}, 3, nil) == 3 * 5
+    end
+
+    test "the endpoint's cap refuses a wide group the read would accept" do
+      query = """
+      query ($f: JsonString) {
+        publishedPosts(limit: 2, customFilter: $f) { results { id } }
+      }
+      """
+
+      capped = fn filter ->
+        Absinthe.run(
+          query,
+          @schema,
+          [variables: %{"f" => Jason.encode!(filter)}, context: %{actor: nil}] ++
+            KilnCMSWeb.GraphqlLimits.options()
+        )
+      end
+
+      narrow = %{"_or" => [%{"count" => 1}, %{"count" => 10}]}
+      assert {:ok, %{data: %{"publishedPosts" => %{"results" => [_, _]}}}} = capped.(narrow)
+
+      # 50 members is within the read's own cap; at 5 each it is over 200.
+      wide = %{"_or" => List.duplicate(%{"count" => 1}, 50)}
+      assert is_list(filter_ids!(wide))
+      assert {:ok, %{errors: [_ | _] = errors} = result} = capped.(wide)
+      refute Map.has_key?(result, :data)
+      assert Enum.any?(errors, &(&1.message =~ "complexity")), inspect(errors)
+    end
+
+    test "a relationship list pays for its conditions too" do
+      limits = KilnCMSWeb.GraphqlLimits
+
+      assert limits.list_complexity(%{limit: 1, custom_filter: %{"a" => 1, "b" => 2}}, 1, nil) -
+               limits.list_complexity(%{limit: 1}, 1, nil) == 2 * 5
+
+      assert limits.list_complexity(%{custom_where: [%{_or: [%{}, %{}]}]}, 1, nil) -
+               limits.list_complexity(%{}, 1, nil) == 2 * 5
+    end
+
+    test "the documented boundary: 5 fields on a default page fit, a sixth does not" do
+      query = """
+      query ($f: JsonString) {
+        publishedPosts(customFilter: $f) { results { title tags { name } } }
+      }
+      """
+
+      capped = fn filter ->
+        Absinthe.run(
+          query,
+          @schema,
+          [variables: %{"f" => Jason.encode!(filter)}, context: %{actor: nil}] ++
+            KilnCMSWeb.GraphqlLimits.options()
+        )
+      end
+
+      five = %{
+        "title_text" => %{"not_eq" => "z"},
+        "count" => %{"gte" => 0},
+        "price" => %{"gte" => 0},
+        "on" => %{"gte" => "2000-01-01"},
+        "at" => %{"gte" => "2000-01-01T00:00:00Z"}
+      }
+
+      assert {:ok, %{data: %{"publishedPosts" => _}} = ok} = capped.(five)
+      refute ok[:errors]
+
+      six = Map.put(five, "_or", [%{"featured" => true}])
+      assert {:ok, %{errors: [_ | _] = errors} = result} = capped.(six)
+      refute Map.has_key?(result, :data)
+      assert Enum.any?(errors, &(&1.message =~ "complexity")), inspect(errors)
+    end
+
+    test "a nested list's conditions are paid once per parent row" do
+      query = fn limit ->
+        """
+        query ($f: JsonString) {
+          publishedPosts#{limit} { results { title relatedPosts(customFilter: $f) { id } } }
+        }
+        """
+      end
+
+      capped = fn limit ->
+        Absinthe.run(
+          query.(limit),
+          @schema,
+          [variables: %{"f" => ~s({"count": 1})}, context: %{actor: nil}] ++
+            KilnCMSWeb.GraphqlLimits.options()
+        )
+      end
+
+      # 25 × (1 + (5 × 1 + 5) + 1) = 300 on the default page; 10 rows is 120.
+      assert {:ok, %{errors: [_ | _] = errors}} = capped.("")
+      assert Enum.any?(errors, &(&1.message =~ "complexity")), inspect(errors)
+      assert {:ok, %{data: %{"publishedPosts" => _}} = ok} = capped.("(limit: 10)")
+      refute ok[:errors]
+    end
+
+    test "the endpoint's cap refuses a wide group on a nested relationship list" do
+      query = """
+      query ($f: JsonString) {
+        publishedPosts(limit: 1) { results { relatedPosts(limit: 1, customFilter: $f) { id } } }
+      }
+      """
+
+      capped = fn filter ->
+        Absinthe.run(
+          query,
+          @schema,
+          [variables: %{"f" => Jason.encode!(filter)}, context: %{actor: nil}] ++
+            KilnCMSWeb.GraphqlLimits.options()
+        )
+      end
+
+      assert {:ok, %{data: %{"publishedPosts" => _}}} = capped.(%{"count" => 1})
+
+      wide = %{"_or" => List.duplicate(%{"count" => 1}, 50)}
+      assert {:ok, %{errors: [_ | _] = errors} = result} = capped.(wide)
+      refute Map.has_key?(result, :data)
+      assert Enum.any?(errors, &(&1.message =~ "complexity")), inspect(errors)
+    end
+  end
+
   describe "boolean groups (#2445)" do
     defp cond_count(n), do: %{"name" => "count", "int" => %{"eq" => n}}
 

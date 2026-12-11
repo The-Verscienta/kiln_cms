@@ -180,6 +180,38 @@ defmodule KilnCMS.CMS.FormSubmission do
         |> Ash.count(Ash.Context.to_opts(context))
       end
     end
+
+    # Moves one form's stored values from key `from` to key `to` (#2344): the
+    # form builder's opt-in "rename the key in these entries" after a field's
+    # machine name changed. One SQL `UPDATE`, in the action's transaction with
+    # the audit event, so it is all or nothing however many entries the form
+    # has. A row that already holds `to` is
+    # left as it is and counted as skipped: a value is never overwritten.
+    #
+    # Admin-only under the policy below, like `:count_with_key`. The checks it
+    # makes before writing (`to` is a current field, `from` is not) are in
+    # `KilnCMS.CMS.FormSubmission.RenameKey`.
+    action :rename_key, :map do
+      constraints fields: [
+                    renamed: [type: :integer, allow_nil?: false],
+                    skipped: [type: :integer, allow_nil?: false]
+                  ]
+
+      argument :form_id, :uuid, allow_nil?: false
+      # The field that was renamed: it must still be named `to`.
+      argument :field_id, :uuid, allow_nil?: false
+
+      argument :from, :string,
+        allow_nil?: false,
+        constraints: [max_length: KilnCMS.Limits.identifier()]
+
+      argument :to, :string,
+        allow_nil?: false,
+        constraints: [max_length: KilnCMS.Limits.identifier()]
+
+      transaction? true
+      run KilnCMS.CMS.FormSubmission.RenameKey
+    end
   end
 
   policies do

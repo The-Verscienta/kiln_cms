@@ -78,7 +78,9 @@ Platform alerts:
 - **Every other security event**: sign-ins (whichever second factor they
   passed), invitations, passkeys, recovery codes, API key revocations, the
   admin allowlist, other site settings, a subscription socket closed because
-  its sign-in ended (`socket_session_ended`), and a platform admin approving
+  its sign-in ended (`socket_session_ended`), a webhook signing secret
+  rotated (`webhook_secret_rotated`; an endpoint subscribed to `security.*`
+  events also raises a silencing notice), and a platform admin approving
   an account held after a restore (`restore_hold_approved`, in the instance
   log). They stay in the log.
 

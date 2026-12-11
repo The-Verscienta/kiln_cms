@@ -1120,6 +1120,13 @@ config :kiln_cms, :backup_hold_sweep_cron, "*/5 * * * *"
 # docs/environment-variables.md keeps into this file stay put.
 config :kiln_cms, :crawler_ranges_cron, "17 */6 * * *"
 
+# IndexNow (#2257, `KilnCMS.IndexNow`). Off here, so dev and test never submit;
+# config/runtime/delivery.exs turns production to `:auto` (on unless the
+# deployment carries a KILN_ENV_LABEL, or KILN_INDEXNOW says otherwise). The
+# sweep picks up URLs a failed or capped flush left, every 10 minutes.
+config :kiln_cms, KilnCMS.IndexNow, submit: false
+config :kiln_cms, :index_now_sweep_cron, "*/10 * * * *"
+
 # Private job arguments (#2992, `KilnCMS.Jobs.PrivateArgsScrub`): drops form
 # submission data and automation payloads from finished jobs that still hold
 # them, once ten minutes after boot (deduplicated for an hour) and daily.

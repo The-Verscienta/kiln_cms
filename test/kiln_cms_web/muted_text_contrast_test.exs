@@ -8,18 +8,29 @@ defmodule KilnCMSWeb.MutedTextContrastTest do
   misses it on the dark theme's raised surfaces. `/70` is the floor: it clears
   4.5:1 on every surface in both themes.
 
-  Three halves:
+  Three parts:
 
     1. the contrast math, computed from the css tokens (oklch to sRGB, alpha
        blend in sRGB like a browser), pinned to the measured table;
     2. a lexical scan of `lib/kiln_cms_web/**/*.{ex,heex}` for muted text
-       classes below the floor. Public paths (`@public`) must be at zero; the
+       classes below the floor. Public paths (`@public_globs`) must be at
+       zero, and so must the public components of the files that mix public
+       and console markup (`@public_functions`, checked per function); the
        console is a ratchet against `muted_text_console_baseline.txt`, which
        may only go down;
     3. a self-test of the scanner on fixture strings.
 
-  The guard is lexical (class names), not rendered: it does not run axe, and
-  templates authored outside this repo (plugins) are not covered. A legitimate
+  `opacity-N` below the floor is flagged with or without a variant prefix
+  (`hover:opacity-50`, `group-hover/x:opacity-60`), because a state that
+  dims text that way fails the same way (#2395). The one accepted prefix is a
+  disabled state (`disabled:`, `aria-disabled:`, `group-disabled:`,
+  `peer-disabled:` …): WCAG 1.4.3 exempts inactive controls, and dimming is
+  how they say so.
+
+  The guard is lexical (class names), not rendered, and templates authored
+  outside this repo (plugins) are not covered. The rendered check is
+  `e2e/tests/public_contrast.spec.js` (axe-core on public pages, both
+  themes; #2394). A legitimate
   non-text use (an icon glyph, a disabled control) carries a `contrast-ok:`
   comment on the same line or the line above, saying why.
 
@@ -42,9 +53,19 @@ defmodule KilnCMSWeb.MutedTextContrastTest do
   @public_globs [
     "lib/kiln_cms_web/controllers/**/*.{ex,heex}",
     "lib/kiln_cms_web/components/block_components.ex",
+    "lib/kiln_cms_web/components/core_components.ex",
     "lib/kiln_cms_web/live/{release_preview,setup,form,preview,token_preview,membership,confirm,reset,magic_sign_in,sign_in,sign_out}_live.ex",
     "lib/kiln_cms_web/live/auth_*.ex"
   ]
+
+  # Files that mix public and console markup: the named function components
+  # render before sign-in and are held at zero; the rest of the file is
+  # ratcheted with the console (#2395).
+  @public_functions %{
+    "lib/kiln_cms_web/components/layouts.ex" =>
+      ~w(auth auth_brand brand_mark brand_or_unbranded app public environment_banner
+         flash_group connection_notice locale_switcher)a
+  }
 
   describe "contrast math" do
     setup do
@@ -106,6 +127,22 @@ defmodule KilnCMSWeb.MutedTextContrastTest do
       """
     end
 
+    test "public components in mixed files have no muted text below the floor" do
+      offenders =
+        for {path, names} <- @public_functions,
+            name <- names,
+            {line, token} <- function_offending(path, name),
+            do: "#{path}:#{line}  #{token}  (#{name}/1)"
+
+      assert offenders == [], """
+      These function components render on public pages, so they are held at
+      zero like the public paths. Use `text-base-content/#{@floor}`, or mark a
+      non-text use with `#{@marker}:`.
+
+      #{Enum.join(offenders, "\n")}
+      """
+    end
+
     test "the console never gains muted text below the floor" do
       baseline = read_baseline()
       counts = console_counts()
@@ -144,6 +181,9 @@ defmodule KilnCMSWeb.MutedTextContrastTest do
       <p class="opacity-70 opacity-100 opacity-0 hover:opacity-50 disabled:opacity-40">g</p>
       <p class="text-base-content/25 text-base-content/5">h</p>
       <p class="x-text-base-content/40 bg-opacity-50 fill-opacity-40">i</p>
+      <p class="hover:opacity-50 group-hover/ins:opacity-60 md:focus:opacity-30">j</p>
+      <button class="disabled:opacity-40 aria-disabled:opacity-50 group-disabled:opacity-30">k</button>
+      <p class="hover:opacity-70 group-hover:opacity-100 data-[x]:opacity-0">l</p>
       '''
 
       assert offending(source) == [
@@ -152,16 +192,46 @@ defmodule KilnCMSWeb.MutedTextContrastTest do
                {4, "hover:text-base-content/65"},
                {5, "text-base-content/[0.55]"},
                {10, "opacity-60"},
+               {11, "hover:opacity-50"},
                {12, "text-base-content/25"},
-               {12, "text-base-content/5"}
+               {12, "text-base-content/5"},
+               {14, "hover:opacity-50"},
+               {14, "group-hover/ins:opacity-60"},
+               {14, "md:focus:opacity-30"}
              ]
+    end
+
+    test "the per-function check reads one function's body" do
+      source = ~S'''
+        def public(assigns) do
+          ~H"""
+          <p class="text-base-content/50">a</p>
+          """
+        end
+
+        defp console(assigns) do
+          ~H"""
+          <p class="text-base-content/40">b</p>
+          """
+        end
+      '''
+
+      assert function_tokens(source, :public) == [{3, "text-base-content/50"}]
+      assert function_tokens(source, :console) == [{9, "text-base-content/40"}]
+
+      assert_raise RuntimeError, ~r/no function component `missing`/, fn ->
+        function_tokens(source, :missing)
+      end
     end
   end
 
   # -- scan ---------------------------------------------------------------
 
   @text_class ~r/(?<![\w-])((?:[\w-]+:)*)text-base-content\/(?:(\d+)|\[([\d.]+)%?\])/
-  @opacity_class ~r/(?<![\w:-])opacity-(\d+)(?![\w-])/
+  # A variant chain (`hover:`, `group-hover/name:`, `data-[x]:`) is captured so
+  # a disabled state can be told apart; the lookbehind stops a match starting
+  # inside a longer class (`bg-opacity-50`) or partway along a chain.
+  @opacity_class ~r/(?<![^\s"'{\[(,])((?:[^\s"'{}:]+:)*)opacity-(\d+)(?![\w-])/
 
   # [{line, token}] for each class below the floor, minus marked lines.
   defp offending(source) do
@@ -181,8 +251,9 @@ defmodule KilnCMSWeb.MutedTextContrastTest do
           do: whole
 
     opacity =
-      for [whole, n] <- Regex.scan(@opacity_class, line),
+      for [whole, prefix, n] <- Regex.scan(@opacity_class, line),
           String.to_integer(n) in 1..(@floor - 1)//1,
+          not String.contains?(prefix, "disabled"),
           do: whole
 
     text ++ opacity
@@ -194,6 +265,32 @@ defmodule KilnCMSWeb.MutedTextContrastTest do
   defp percent(arb) do
     {value, _} = Float.parse(arb)
     if String.contains?(arb, ".") and value <= 1.0, do: value * 100, else: value
+  end
+
+  # Offending tokens inside `def name(assigns) do … end`, line numbers in the
+  # file. A function's body runs from its `def` line to the first `end` at the
+  # same indent; every clause of the name is read.
+  defp function_offending(path, name), do: function_tokens(File.read!(path), name)
+
+  defp function_tokens(source, name) do
+    lines = String.split(source, "\n")
+    head = ~r/^(\s*)defp? #{name}\(/
+
+    starts =
+      for {line, i} <- Enum.with_index(lines),
+          [_, indent] <- [Regex.run(head, line)],
+          do: {i, indent}
+
+    if starts == [], do: raise("no function component `#{name}` to check")
+
+    for {start, indent} <- starts,
+        stop = Enum.find(start..(length(lines) - 1), &(Enum.at(lines, &1) == indent <> "end")),
+        stop != nil,
+        body = lines |> Enum.slice(0..stop) |> Enum.join("\n"),
+        {line, token} <- offending(body),
+        line > start,
+        uniq: true,
+        do: {line, token}
   end
 
   defp public_paths do

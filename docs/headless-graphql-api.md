@@ -120,7 +120,9 @@ consumers never need the plain, credential-widened list.
 > `customFilter` also takes boolean groups: `customFilter: {_or: [{price: {gt:
 > 100}}, {color: "red"}]}`, `_and`, `_not: {color: "red"}`, and `_native: {title:
 > "Sale"}` inside a condition for built-in columns (snake_case names) — see
-> [json-api.md](json-api.md) → "Boolean groups". `customSort` may put a built-in
+> [json-api.md](json-api.md) → "Boolean groups". Each custom field name in a
+> `customFilter`, inside a group or not, adds 5 to the query's
+> [complexity](#query-cost). `customSort` may put a built-in
 > after a custom key with `_native:`: `customSort: "-price,_native:title"`. A
 > single-valued reference or media field sorts by its target's current title
 > (filename for media), last where the caller cannot read the target; a list of
@@ -1086,6 +1088,16 @@ A list costs its row count times the cost of one row:
   you pass one. Without `limit` it
   counts five, however many it returns. That makes a list nested inside itself
   (`relatedPosts { relatedPosts { … } }`) expensive quickly.
+- **A custom-field condition** adds 5, because most of them run over the
+  whole `custom_fields` column with no index behind it. In `customFilter`
+  that is each key other than `_or` / `_and` / `_not` / `_native`, at the top
+  level or inside a group at any depth, whatever operators it holds;
+  `_native` is free, as `filter` is. In `customWhere` it is each condition,
+  groups included. `customFilter: {_or: [{price: {gt: 100}}, {color: "red"}]}`
+  adds 10. A relationship list that takes these arguments (`relatedPosts`,
+  a category's `posts`, a media item's `featuredPosts`) pays the same on top
+  of its rows, and like the rest of a row it is paid once per parent row,
+  since each parent runs its own filtered read.
 
 `relatedPosts` (and every `related<Type>s`) returns its records in the order
 the editor set, and a `limit` takes the first of that order for each parent.
@@ -1103,9 +1115,14 @@ the editor set, and a `limit` takes the first of that order for each parent.
 | the same with `references(…, limit: 20)` | 2 + 20 × 4 = 82 |
 | `publishedPosts(limit: 10) { results { title references(field: "ingredients") { target { title } } } }` | 10 × 12 = 120 |
 | `references { target { references { target { references { target { … } } } } } }`, unlimited | over 200, **refused** |
+| `publishedPosts { results { title tags { name } } }` with a `customFilter` of 5 fields | 175 + 5 × 5 = 200 |
+| the same with a sixth field, in a group or not | 205, **refused** |
+| `publishedPosts { results { title relatedPosts(customFilter: "{\"count\": 1}") { id } } }` | 25 × (1 + (5 + 5) + 1) = 300, **refused** |
+| the same with `limit: 10` | 10 × 12 = 120 |
 
 If a listing page goes over, ask for a smaller page, pass `limit` on its
-relationships, or fetch the per-item detail separately.
+relationships, or fetch the per-item detail separately. A filter with many
+custom-field conditions leaves less room for the page: pass a smaller `limit`.
 
 **Rate limit.** Each document counts once against a budget of 60 a minute per
 client address. The budget is shared by `/gql` and `/ws/gql`: a document sent

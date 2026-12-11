@@ -356,6 +356,15 @@ defmodule KilnCMSWeb.ConsoleNav do
         label: gettext("Links"),
         path: ~p"/editor/links",
         icon: "hero-link-slash"
+      },
+      # The SEO bulk editor (#2259). Editorial, beside the link report: the
+      # page writes through each document's own Save, so its policies decide.
+      %{
+        key: :seo_bulk,
+        label: gettext("SEO bulk editor"),
+        path: ~p"/editor/seo",
+        icon: "hero-magnifying-glass-circle",
+        keywords: ["seo", "meta description", "titles", "keyphrase", "bulk", "yoast"]
       }
     ]
     |> Enum.filter(& &1)
@@ -584,6 +593,15 @@ defmodule KilnCMSWeb.ConsoleNav do
             icon: "hero-globe-alt",
             description: gettext("This site as an ActivityPub actor, and its followers."),
             keywords: ["activitypub", "fediverse", "mastodon", "followers", "actor"]
+          },
+          # IndexNow (#2257): what this site tells search engines on publish.
+          %{
+            key: :index_now,
+            label: gettext("IndexNow"),
+            path: ~p"/editor/indexnow",
+            icon: "hero-magnifying-glass-circle",
+            description: gettext("Tell search engines when a public page changes."),
+            keywords: ["seo", "search engine", "bing", "yandex", "crawl", "index"]
           },
           %{
             key: :automation,

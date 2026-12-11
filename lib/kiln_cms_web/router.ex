@@ -614,6 +614,9 @@ defmodule KilnCMSWeb.Router do
       # rather than under the admin session; the opt-in switch on the page is
       # admin-gated by the resource policy, not by the route.
       live "/editor/links", LinkReportLive, :index
+      # SEO bulk editor (#2259): titles, descriptions, keyphrases and social
+      # images across one type's documents, saved per row as the editor saves.
+      live "/editor/seo", SeoBulkLive, :index
       live "/editor/settings", SettingsLive, :index
       # Generic editor route — works for any content type (incl. ones generated
       # by `mix kiln.gen.content`).
@@ -706,6 +709,9 @@ defmodule KilnCMSWeb.Router do
       # The site's `/.well-known/security.txt` (RFC 9116, #1873). Org-scoped and
       # admin-only: a security contact is a statement on the whole site's behalf.
       live "/editor/security-txt", SecurityTxtLive, :index
+      # IndexNow (#2257): whether publishing tells search engines which URLs
+      # changed. Org-scoped and admin-only: it speaks for the whole site.
+      live "/editor/indexnow", IndexNowLive, :index
       # What happens when a new password is in a known breach (#2240). Org-scoped
       # and admin-only: it decides whether the site's administrators can be
       # refused a password.
@@ -1303,6 +1309,10 @@ defmodule KilnCMSWeb.Router do
     # top-level path redirects (RFC 9116 §3) rather than serving a second copy.
     get "/.well-known/security.txt", SecurityTxtController, :show
     get "/security.txt", SecurityTxtController, :legacy
+
+    # The site's IndexNow key (#2257): 404 unless the site turned it on at
+    # `/editor/indexnow`. Submissions name it as their `keyLocation`.
+    get "/indexnow.txt", IndexNowController, :show
 
     # LLM content index (llmstxt.org convention) — the GEO analogue of the sitemap.
     get "/llms.txt", LlmsController, :index

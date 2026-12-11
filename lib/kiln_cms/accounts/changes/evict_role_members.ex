@@ -25,7 +25,10 @@ defmodule KilnCMS.Accounts.Changes.EvictRoleMembers do
     reason = Keyword.get(opts, :reason, changeset.action.name)
 
     Ash.Changeset.after_action(changeset, fn _changeset, record ->
-      evict_members(record.id, reason)
+      # Held until commit inside a `KilnCMS.AfterCommit.deferring/1` block
+      # (a role grants import, #2439), so a dry run or a rolled-back import
+      # ends nobody's session; at once everywhere else, as before.
+      KilnCMS.AfterCommit.run(fn -> evict_members(record.id, reason) end)
       {:ok, record}
     end)
   end

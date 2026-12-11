@@ -53,6 +53,80 @@ Implementation: `KilnCMS.Seo.Analyzer` (pure) over `Kiln.Advisory.Walk` (the
 body walk). Findings carry codes and numbers, never prose — messages live in
 `KilnCMSWeb.SeoComponents.finding_message/2`, so they translate.
 
+## Bulk editing
+
+The SEO panel works one document at a time. To fix many at once, open
+**Editor → SEO bulk editor** (`/editor/seo`): a table of one content type's
+documents with the SEO title, meta description, keywords and social image
+editable in place.
+
+1. Pick the **Content type**. Only the types you may author are offered.
+2. Narrow it if you like: **Locale**, **Status**, and **Problem**, which lists
+   the documents with a missing, too-short or too-long SEO title or
+   description, no focus keyphrase, or no social image. The bounds are the
+   analysis panel's own: 30–`title_max` characters for a title (60 by
+   default), 70–`description_max` for a description (160).
+3. Type into the cells. Each one shows its character count and the panel's
+   findings for that field as you type.
+4. Click **Save changes**. Each edited document is saved on its own, and its
+   row says how it went.
+
+Fifty documents a page; **Previous** and **Next** page through the rest.
+Save or discard your edits before changing filters or pages.
+
+**Keywords** is the whole `seo_keywords` list, comma-separated. The first entry
+is the focus keyphrase, so put the phrase the page should rank for first.
+
+### Saves are the editor's Save
+
+Each row is saved exactly as **Save draft** in the content editor saves it:
+
+- **A draft or in-review document** is updated directly.
+- **A published document** keeps your edit in its
+  [working copy](working-copy.md). Readers see nothing new until someone
+  opens the document and clicks **Publish changes**. The row says *Saved to
+  the working copy* and gets the *edited since publishing* marker. The bulk
+  editor never publishes, because Publish changes promotes the whole working
+  copy, body included.
+
+So everything a Save checks is checked for each row: your permissions on the
+type, per-field grants, the version history, and conflicts. Open editors of
+the document are told about the save, as they are about each other's.
+
+### When a row isn't saved
+
+- **Someone else changed the document** since the page loaded, saved it or
+  changed its status. The row reloads with their version and keeps your edits
+  on top, unsaved. Check them and click **Save changes** again, or click
+  **Drop my edits**. Nothing is overwritten silently.
+- **Validation errors** (an invalid social image URL, a value too long) are
+  listed under the row's title. The other rows are saved regardless.
+- **A cell you can't edit** is greyed out. That happens when your field
+  grants leave the field out, when the document is a translation and the type
+  shares the field across languages (edit it on the original), or when you
+  can't edit the document at all (*Read-only for you*).
+
+### Suggest with AI
+
+When [drafting](#drafting-optional) is configured for the site, each row has
+**Suggest with AI**. The proposal for the title, description and keywords
+appears under the row. **Use suggestion** copies it into the cells as an
+ordinary unsaved edit, and nothing is saved until you click **Save changes**.
+Suggestions count against the same rate limits as the editor's. At most three
+run on a page at once, and a row needs enough body text to draft from.
+
+### Differences from the editor
+
+- No change note is asked for, even on a type the Safety fields page lists
+  as asking for one. Like an API write, the bulk editor saves without a note
+  rather than refuse. Edits to a published document go to its working copy,
+  and the note is asked for when someone publishes them from the editor.
+- Changing the focus keyphrase of a draft does not re-derive its slug, as the
+  editor does for an underived slug. Open the document to update the slug.
+- The **Problem** filter counts characters as code points, while the panel
+  counts what you see. For emoji or combining accents the two can disagree by
+  a character or two near a bound.
+
 ## Per-type default patterns
 
 Neither half above writes anything. If you want every record of a type to get a
@@ -423,6 +497,93 @@ ignore the default; an editor whose field grant leaves the flags out still gets
 them copied, so a copy never makes a hidden page indexable. Defaults are not retroactive: documents that already exist
 keep what they have, and changing a default touches only documents created
 afterwards.
+
+## IndexNow
+
+[IndexNow](https://www.indexnow.org) lets a site tell search engines that a
+URL changed, so they recrawl it now instead of whenever they next pass. One
+submission to `api.indexnow.org` reaches every engine that takes part (Bing,
+Yandex, Seznam, Naver, Yep and others); Google does not take part and keeps
+reading `/sitemap.xml`.
+
+```
+Editor → Configure → Outbound → IndexNow (/editor/indexnow)
+```
+
+An admin ticks **Submit this site's changed pages to IndexNow** and saves.
+That generates the site's key, and the site starts serving it at
+**`/indexnow.txt`**, which the engines fetch to check that a submission naming
+your host came from you. Nothing else needs setting up.
+
+### What is submitted
+
+A page's URL is queued when it is **published**, **edited while published**
+(including publishing a working copy), **restored** from the trash or archive
+straight onto the site, and when a live page is **unpublished**, **archived**
+or **trashed**, so the engines learn it is gone. Scheduled publishes and
+content releases count the same way. The URL is the one `/sitemap.xml` lists:
+the page's path alias when it has one, under `/<locale>` for a non-default
+locale.
+
+These are never submitted:
+
+- drafts and pages in review, and an archive or trash of a page that was never
+  live;
+- pages hidden from search engines (**noindex**, see above);
+- members-only and passphrase-locked pages;
+- pages whose canonical URL names a different page;
+- a re-render of the whole site (a re-fire sweep), which changes no page's
+  content.
+
+### When it is sent
+
+Not from the publish itself. Each URL waits in a per-site queue, where a page
+saved ten times is one entry, and about a minute after the first change the
+whole queue goes in one request (at most 10,000 URLs, the protocol's limit).
+A content release of 500 pages is one request, not 500.
+
+### Status and failures
+
+The page shows the last submission: when, accepted or failed, how many URLs,
+how many are still waiting, and the engine's answer when it refused.
+
+- **429** (too many requests), a **5xx** or a network error: the URLs stay
+  queued and the site backs off, for as long as the engine's `Retry-After`
+  asks, else 5 minutes doubling with each failure in a row, at most a day. No
+  request is sent for the site until then, however much is published. A sweep
+  every 10 minutes sends what is waiting once the backoff has passed.
+- **403** (the engine could not verify the key): the URLs stay queued and the
+  site backs off, as above. Check that `https://<your host>/indexnow.txt`
+  answers with the key shown on the page, and that nothing in front of Kiln
+  blocks it or caches an old answer (Kiln sends it with `no-cache`).
+- **400** and **422** (URLs not on the key's host) mean the same request can
+  never succeed, so that batch is dropped.
+- URLs queued for a host the site no longer answers on (after a custom-domain
+  change) are dropped and counted on the page.
+- URLs still waiting after a week are dropped and counted on the page.
+
+**Generate a new key** replaces the key and the file at once; the engines
+check the new one on the next submission.
+
+### Which deployments submit
+
+Only production. A deployment labelled with `KILN_ENV_LABEL` (staging,
+preview) does not submit unless the operator sets `KILN_INDEXNOW=true`, and
+`KILN_INDEXNOW=false` stops submission everywhere. A demo never submits. The
+staging scrub deletes every site's IndexNow setting, so a production clone
+cannot submit under production's key. See
+[environment-variables.md](environment-variables.md#indexnow-2257).
+
+### A separate frontend
+
+IndexNow submits the URLs Kiln itself serves, under the site's own host. If
+your public site is a separate frontend on another host (Astro, Next.js),
+those are not the URLs your readers see: leave this off and submit from the
+frontend's build, triggered by a [webhook](webhooks.md).
+
+The key file lives at `/indexnow.txt` rather than `/<key>.txt`, and every
+submission names it as its `keyLocation`. The protocol accepts both, and a
+key file at the root vouches for every URL on the host.
 
 ## Link previews: Open Graph and X (Twitter) cards
 

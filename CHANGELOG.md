@@ -79,6 +79,12 @@ Every summary line below that was shortened links to its own entry there.
   No migration; rolling back is safe.
   ([#3775](https://github.com/The-Verscienta/kiln_cms/pull/3775) · [long form](docs/changelog/unreleased.md#webdav-reserved-kind-upgrade))
 
+- **IndexNow (#2257): the upgrade adds two tables, `site_index_now` and `index_now_pending`; nothing is sent until a site's admin turns IndexNow on, and only a production deployment submits (`KILN_INDEXNOW=true|false` overrides).**
+  Rolling back is safe: an older release ignores both tables.
+  ([#2257](https://github.com/The-Verscienta/kiln_cms/issues/2257) · [long form](docs/changelog/unreleased.md#indexnow-upgrade))
+- **GraphQL: `customFilter` conditions, and `customFilter`/`customWhere` on relationship lists such as `relatedPosts`, now count toward the 200 complexity cap, so a query close to the cap can be refused; pass a smaller `limit:`.**
+  ([#2446](https://github.com/The-Verscienta/kiln_cms/issues/2446) · [long form](docs/changelog/unreleased.md#graphql-customfilter-complexity-upgrade))
+
 ### Added
 
 - **Events: a yearly rule without BYMONTH accepts a BYDAY ordinal up to ±53 (`FREQ=YEARLY;BYDAY=20MO` is every 20th Monday of the year); monthly rules and yearly rules with BYMONTH stay at ±1..5.**
@@ -107,6 +113,19 @@ Every summary line below that was shortened links to its own entry there.
 - **The field editor warns when a new field's machine name is also a built-in column, and says how the API reaches it.**
   ([#2358](https://github.com/The-Verscienta/kiln_cms/issues/2358) · [long form](docs/changelog/unreleased.md#builtin-name-warning))
 
+- **IndexNow: a site can tell Bing, Yandex and the other IndexNow engines when a public page is published, changed or taken down (Configure → Outbound → IndexNow, `/editor/indexnow`).**
+  ([#2257](https://github.com/The-Verscienta/kiln_cms/issues/2257) · [long form](docs/changelog/unreleased.md#indexnow))
+- **SEO bulk editor (`/editor/seo`): fix SEO titles, meta descriptions, focus keyphrases and social images across many documents, filtered by locale, status and SEO problem.**
+  ([#2259](https://github.com/The-Verscienta/kiln_cms/issues/2259) · [long form](docs/changelog/unreleased.md#seo-bulk-editor))
+- **Form builder: after renaming a field's machine name, "Rename the key in these N entries too" moves the stored values to the new key; opt-in, never overwrites, recorded in the security log.**
+  ([#2344](https://github.com/The-Verscienta/kiln_cms/issues/2344) · [long form](docs/changelog/unreleased.md#form-entry-key-rename))
+- **Webhook signing-secret rotations are recorded in the site's security log (`webhook_secret_rotated`), never with the secret or the URL.**
+  ([#2383](https://github.com/The-Verscienta/kiln_cms/issues/2383) · [long form](docs/changelog/unreleased.md#webhook-rotation-security-log))
+- **`mix kiln.fields.export --grants` writes custom roles' per-field grants to a `kiln-role-field-grants` document, and `mix kiln.fields.import` applies it, matching roles by name (platform admin only).**
+  ([#2439](https://github.com/The-Verscienta/kiln_cms/issues/2439) · [long form](docs/changelog/unreleased.md#field-grant-sync))
+- **`mix kiln.fields.import --prune-types` archives the admin-defined types the file does not list; a type with entries needs `--allow-data-loss`.**
+  ([#2440](https://github.com/The-Verscienta/kiln_cms/issues/2440) · [long form](docs/changelog/unreleased.md#field-sync-prune-types))
+
 ### Changed
 
 - **A passing SFTP Test records the host key it verified and is dated from its start, and any contact refused for a changed host key blocks pruning on nested SFTP pairs until both pass a Test again.**
@@ -126,6 +145,15 @@ Every summary line below that was shortened links to its own entry there.
   ([#2083](https://github.com/The-Verscienta/kiln_cms/issues/2083) · [long form](docs/changelog/unreleased.md#feed-relay-paced-fan-out))
 - **Settling a shared-inbox federation delivery no longer scans the site's follower list: `federation_followers` gets indexes on `(org_id, shared_inbox_uri)` and `(org_id, inbox_uri)`, built concurrently.**
   ([#3187](https://github.com/The-Verscienta/kiln_cms/issues/3187) · [long form](docs/changelog/unreleased.md#federation-follower-inbox-indexes))
+
+- **Role display: the Team page drops the redundant *Site admin* badge, the Temporary role panel no longer repeats the header, a membership-less account shows its tier "On the default site", and the Standing role filter says it ignores temporary grants.**
+  ([#2364](https://github.com/The-Verscienta/kiln_cms/issues/2364) · [long form](docs/changelog/unreleased.md#role-display-polish))
+- **Sign-up, password-reset and invitation forms say a password found in a public breach may be flagged or refused, and the Password policy page disables its controls while `BREACHED_PASSWORD_CHECK=false`.**
+  ([#2410](https://github.com/The-Verscienta/kiln_cms/issues/2410) · [long form](docs/changelog/unreleased.md#breached-password-hints))
+- **The form builder warns, under the Slug and in the save message, that changing an active form's slug breaks links and embeds that use the old address.**
+  ([#2339](https://github.com/The-Verscienta/kiln_cms/issues/2339) · [long form](docs/changelog/unreleased.md#form-slug-change-warning))
+- **GraphQL: each `customFilter` key, at the top level or inside an `_or`/`_and`/`_not` group, adds 5 to a query's complexity, as `customWhere` conditions do; filters on relationship lists are priced per parent row.**
+  ([#2446](https://github.com/The-Verscienta/kiln_cms/issues/2446) · [long form](docs/changelog/unreleased.md#graphql-customfilter-complexity))
 
 ### Fixed
 
@@ -148,6 +176,11 @@ Every summary line below that was shortened links to its own entry there.
   ([#3267](https://github.com/The-Verscienta/kiln_cms/issues/3267) · [long form](docs/changelog/unreleased.md#error-page-theme-nonce))
 - **The `ImageTransform` and `Provenance.Settings` docs, the `KILN_IMAGE_TRANSFORM_KEY` comment and its env-var row now describe the code as it is.**
   ([#3698](https://github.com/The-Verscienta/kiln_cms/issues/3698) · [long form](docs/changelog/unreleased.md#image-transform-docs-current))
+
+- **Webhook endpoint update, delete and secret rotation refuse an endpoint outside the request's site in builds compiled without strict tenancy; releases were not affected.**
+  ([#2385](https://github.com/The-Verscienta/kiln_cms/issues/2385) · [long form](docs/changelog/unreleased.md#webhook-endpoint-request-org))
+- **Editing a custom role inside a transaction that rolls back (a field-grants dry run) no longer signs its members out; the sign-out waits for the commit.**
+  ([#2439](https://github.com/The-Verscienta/kiln_cms/issues/2439) · [long form](docs/changelog/unreleased.md#role-eviction-after-commit))
 
 ### Security
 

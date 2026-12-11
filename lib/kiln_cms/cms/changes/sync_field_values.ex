@@ -1072,7 +1072,10 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   `entries` table (D17), so that one narrows by type as well as by org.
   Shared with `KilnCMS.CMS.SelectTerms`, which reads the same rows.
   """
-  @spec target(KilnCMS.CMS.FieldDefinition.t()) ::
+  @spec target(
+          KilnCMS.CMS.FieldDefinition.t()
+          | %{required(:type_definition_id) => Ecto.UUID.t(), required(:org_id) => Ecto.UUID.t()}
+        ) ::
           {:ok, String.t(), (non_neg_integer() -> String.t()), list()} | :error
   def target(%{type_definition_id: id} = definition) when not is_nil(id) do
     {:ok, table(KilnCMS.CMS.Entry),

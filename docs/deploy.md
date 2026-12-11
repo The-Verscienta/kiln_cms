@@ -630,6 +630,28 @@ later release during a rolling deploy, count each client on separate rows
 The flood ceilings (`:api`, `:delivery`, …) stay per node
 by design, so an N-node cluster admits N times each of those.
 
+### Several nodes and the breached-password warning
+
+Some warnings that a password is in a known breach show up on a later
+request. These include the warning after someone registers or resets a
+password, and an administrator's warned sign-in. Until that request arrives,
+the warning is held in memory on the node that checked the password, for ten
+minutes (`KilnCMS.Accounts.PasswordNotice`). If the sign-in that follows
+reaches a different node, the warning isn't shown. A restart loses it too.
+The password was accepted either way.
+
+To keep it, turn on **session affinity** (sticky sessions) at your load
+balancer, keyed on a cookie, so one browser keeps reaching the same node.
+Without affinity, the `[:kiln_cms, :password, :breach_check]` telemetry
+event is the record of what was found
+([observability](observability.md#breached-password-checks)). Nothing else
+in Kiln needs affinity.
+
+The note is kept out of Postgres on purpose. Stored there, "this account's
+password is in a breach" would end up in backups, staging copies and exports.
+A node-local entry that expires in ten minutes leaves no such trail. See the
+[threat model](threat-model.md#breached-passwords).
+
 ## The reference `docker-compose.prod.yml`
 
 [`docker-compose.prod.yml`](../docker-compose.prod.yml) runs the app and a

@@ -31,6 +31,16 @@ defmodule KilnCMSWeb.InviteLive do
   mean minting tokens outside the password flow (`KilnCMSWeb.SetupLive` makes
   the same choice), so success sends the invitee to `/sign-in`.
 
+  Under the password box sits the same breached-password hint as the register
+  and reset forms (#2410, `KilnCMSWeb.AuthPasswordInput.breach_hint/1`): fixed
+  text, shown whenever the deployment's check runs. It says the password may
+  be refused for an admin invitation (Block refuses administrators) and for
+  the unconfirmed-account takeover (that sets the password on an existing
+  account, which may already administer a site that blocks); a new account
+  invited to edit or view is only ever flagged. The page names the invited
+  tier and shows the takeover branch already, so this tells the invitee
+  nothing new.
+
   The link is built on the invited site's host for the invited tier
   (`KilnCMSWeb.Plugs.ConsoleHost.tier_url/3`). Opened on another site's host,
   or on the wrong kind of host, the page sends the browser to the right one, so
@@ -42,10 +52,12 @@ defmodule KilnCMSWeb.InviteLive do
   require Logger
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.BreachedPassword
   alias KilnCMS.Accounts.Errors.AddressThrottled
   alias KilnCMS.Accounts.Errors.InvitationRefused
   alias KilnCMS.Accounts.Invitations
   alias KilnCMS.Accounts.Preparations.ThrottleSignIn
+  alias KilnCMSWeb.AuthPasswordInput
   alias KilnCMSWeb.Plugs.ClientIp
   alias KilnCMSWeb.Plugs.ConsoleHost
   alias KilnCMSWeb.RateLimit
@@ -58,6 +70,7 @@ defmodule KilnCMSWeb.InviteLive do
       |> assign(:token, token)
       |> assign(:form, blank_form())
       |> assign(:error, nil)
+      |> assign(:breach_hint, BreachedPassword.enabled?())
       |> assign(:context, action_context(socket))
       |> load(token)
 
@@ -479,7 +492,13 @@ defmodule KilnCMSWeb.InviteLive do
               label={gettext("Password")}
               autocomplete="new-password"
               hint={gettext("At least 8 characters.")}
+              aria-describedby={@breach_hint && "invite-breach-hint"}
               required
+            />
+            <AuthPasswordInput.breach_hint
+              id="invite-breach-hint"
+              show={@breach_hint}
+              refusable={@role == :admin or @branch == :unconfirmed}
             />
             <.input
               id="invite-password-confirmation"

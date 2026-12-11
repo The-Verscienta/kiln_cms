@@ -41,6 +41,20 @@ carries the reasoning.
   - **What to do.** Write down each such destination's server, folder and account, delete it on **Backups → Destinations**, and add it again under **WebDAV server** ([Back up to a WebDAV server](../backups.md#back-up-to-a-webdav-server)). A server on your own network also needs its host in `BACKUP_WEBDAV_PRIVATE_HOSTS`.
   - **Rolling back.** Safe: there is no migration. A release without the adapter treats a WebDAV destination as one whose plugin was removed, and each backup records it failed until it is disabled or deleted ([Rolling back past WebDAV destinations](../releasing.md#rolling-back-past-webdav-destinations)).
 
+<a id="indexnow-upgrade"></a>
+
+- **IndexNow adds two tables (#2257).** The migration `add_index_now` creates `site_index_now` (one row per site: on/off, key, last submission) and `index_now_pending` (the per-site queue of URLs waiting to be sent). It only adds; nothing is sent until a site's admin turns IndexNow on at `/editor/indexnow`.
+  - **Production only.** A deployment with `KILN_ENV_LABEL` set does not submit unless `KILN_INDEXNOW=true`; `KILN_INDEXNOW=false` turns submission off everywhere. Demo mode never submits, and the staging scrub deletes both tables' rows.
+  - **New settings.** `KILN_INDEXNOW` (unset = automatic) and `KILN_INDEXNOW_SWEEP_CRON` (default `*/10 * * * *`), in [docs/environment-variables.md](../environment-variables.md).
+  - **Rolling back.** Safe: an older release ignores both tables.
+
+<a id="graphql-customfilter-complexity-upgrade"></a>
+
+- **GraphQL queries that use `customFilter` cost more (#2446).** Each `customFilter` key now adds 5 to a query's complexity, at the top level and inside `_or`/`_and`/`_not` groups at any depth, as `customWhere` conditions already did. `customFilter` and `customWhere` on relationship lists (`relatedPosts`, a category's `posts`, a media item's `featuredPosts`, …) are priced too, once per parent row, because each parent runs its own filtered read.
+  - **Who is affected.** Headless GraphQL clients whose queries already come close to the 200 cap. Example: `publishedPosts { results { title tags { name } } }` on the default 25-row page costs 175, so it takes at most 5 `customFilter` keys; a `relatedPosts(customFilter: …)` inside a default page costs 300.
+  - **What to do.** Pass a smaller `limit:` on the page and/or the relationship. JSON:API and MCP are unchanged. See [Query cost](../headless-graphql-api.md).
+
+
 ## Added
 
 <a id="webdav-backup-destination"></a>
@@ -121,6 +135,39 @@ carries the reasoning.
 
   See [Name a field like a built-in column](../extending-content.md#name-a-field-like-a-built-in-column).
 
+<a id="indexnow"></a>
+
+- **IndexNow notifications on publish (#2257).** An admin can turn on IndexNow at **Configure → Outbound → IndexNow** (`/editor/indexnow`). Kiln then generates the site's key, serves it at `/indexnow.txt`, and submits a page's URL to `api.indexnow.org` (shared with Bing, Yandex, Seznam, Naver, Yep and others) when a public page is published, edited while live, unpublished, archived or trashed — scheduled publishes and content releases included.
+  - **Never submitted:** drafts, `noindex`, members-only and passphrase-locked pages, and pages whose canonical URL is another page.
+  - **Batched.** URLs are queued per site and sent in one request about a minute after the first change (at most 10,000), so a release of 500 pages is one request. A failure backs the site off (the engine's `Retry-After`, else 5 minutes doubling, at most a day); a sweep (`KILN_INDEXNOW_SWEEP_CRON`) retries what is left.
+  - **Visible.** The page shows the last submission, its outcome, what is waiting and the engine's answer. See [IndexNow](../seo.md#indexnow).
+
+<a id="seo-bulk-editor"></a>
+
+- **SEO bulk editor (#2259).** The SEO panel worked one document at a time. **Editor → SEO bulk editor** (`/editor/seo`) shows one content type's documents, 50 a page, with the SEO title, meta description, keywords and social image editable in place, each cell with its character count and the analysis panel's findings as you type. Filter by locale, status, or problem: missing, too short or too long SEO title or description, no focus keyphrase, or no social image. The bounds are the panel's own.
+  - **Saved like Save draft.** A draft is updated directly; a published document gets the edit in its working copy, and readers see nothing until someone clicks **Publish changes** in the editor. So permissions, field grants, version history and conflict detection apply to every row. A row someone changed since the page loaded is not saved: it reloads with their version and keeps your edits on top. Shared fields on a translation are read-only.
+  - **AI.** When AI drafting is configured, **Suggest with AI** proposes a title, description and keywords per row; **Use suggestion** fills the cells, and nothing is saved until **Save changes**. See [Bulk editing](../seo.md).
+
+<a id="form-entry-key-rename"></a>
+
+- **Rename a form field's key in the entries already received (#2344).** Renaming a field's machine name used to leave every earlier entry under the old key. After such a rename the field panel now offers **Rename the key in these N entries too**, with a confirmation. It moves the values in one transaction, under locks on the form and its fields, and refuses if the field has been renamed again or the old name is taken again. An entry that already holds a value under the new key is left as it is and counted as skipped: a value is never overwritten. The change is recorded in the site's security log. Webhooks already sent and exports already downloaded keep the old key. See [Rename the key in existing entries](../forms.md).
+
+<a id="webhook-rotation-security-log"></a>
+
+- **Webhook signing-secret rotations are in the security log (#2383).** Each rotation on `/editor/webhooks` writes a `webhook_secret_rotated` entry to the site's security log, with the admin, their address and browser, the endpoint and its format — never the secret or the URL. The entry is written with the rotation, so a rotation that can't be logged doesn't happen. Filter by **Webhook signing secret rotated** on `/editor/security-log`. No migration; on a rollback older releases show these entries as "Unrecognized event". The decision not to keep a dual-secret window, and to leave the endpoint's health counters alone, is recorded in [ADR 0106](../decisions/0106-a-webhook-secret-rotation-replaces-the-secret-at-once-and-leaves-the-endpoints-health-counters-alone.md) (#2382).
+
+<a id="field-grant-sync"></a>
+
+- **Field grants travel between environments (#2439).** Per-field read and write grants live on custom roles, not on field definitions, so a field sync carried the fields but not who may use them. `mix kiln.fields.export --grants` writes each custom role's `field_grants` and `field_read_grants` to a separate `kiln-role-field-grants` document, and `mix kiln.fields.import` applies it with the same diff and dry run (`KilnCMS.Release` takes `grants: true`).
+  - Roles are matched by name; a role the target lacks is refused, and roles are never created or deleted. Membership overrides are not carried.
+  - Platform admin only, both ways. Removing a type from a role widens access, so it is blocked without `--allow-widening`.
+  - Run order in a target: definitions first, then grants. See [Role field grants](../field-sync.md).
+
+<a id="field-sync-prune-types"></a>
+
+- **`--prune-types` archives admin-defined types (#2440).** `mix kiln.fields.import --prune-types` archives every admin-defined type the file does not list; compiled types are never touched. A type with entries needs `--allow-data-loss`. Archiving is a soft delete: entries are kept and the type can be restored. A file listing a type that is in the trash is refused with "restore it first". `--prune` is unchanged and still acts only inside the types the file lists. The YAML format the issue also asked for is not added: the only YAML parser in the dependency tree is a dev/test-only one, so a release could not read the file; [docs/field-sync.md](../field-sync.md) suggests `yq`.
+
+
 ## Changed
 
 <a id="sftp-distinct-server-proof"></a>
@@ -177,6 +224,32 @@ carries the reasoning.
 
 - **`federation_followers` is indexed by inbox (#3187).** Since #2753, settling a delivery to a shared inbox reads every follower at that inbox (`Follower :at_inbox`, an OR over `shared_inbox_uri` and `inbox_uri`), which scanned the site's followers. Two indexes, `(org_id, shared_inbox_uri)` and `(org_id, inbox_uri)`, are added by an additive migration that builds them concurrently. A build that fails or is cancelled leaves an `INVALID` index; `docs/releasing.md` covers dropping it and rerunning. No config or API change.
 
+<a id="role-display-polish"></a>
+
+- **Role display polish (#2364).** Since #2142 every role surface leads with one tier badge. Four older pieces repeated it or fell short:
+  - **Team**: platform admins' rows no longer carry a *Site admin* badge next to "On this site: Admin" and its note.
+  - **Accounts → an account → Temporary role**: with a live grant, the panel no longer repeats the header's line. It says the grant ends on its own, and that extending it or changing the role means ending it and granting a new one.
+  - **Accounts → an account → Sites**: an account with no memberships shows **On the default site:** with the tier it holds there, the same decision the policies make.
+  - **Accounts → Standing role** filter: a hint reads "Matches the stored role; a temporary grant doesn't count."
+
+  Display only: no role, policy or stored value changes. See [account administration](../account-administration.md).
+
+<a id="breached-password-hints"></a>
+
+- **Breached-password hints and an inert policy page (#2410).** When the breached-password check is on, a one-line hint appears under the new-password box. On `/register`, and when a new account accepts an editor or viewer invitation, it says such a password may be flagged; on the reset-link form, an admin invitation and the takeover of an unconfirmed account, it says the password may be flagged or refused. The text depends only on the form and reveals nothing about the account or the password.
+  - The Password policy page's **Block** option says a temporary administrator grant counts.
+  - With `BREACHED_PASSWORD_CHECK=false` the page's menu, checkbox, **Save** and **Use the default** are disabled, and a save or reset sent anyway is refused.
+  - **Operators on several nodes:** the warning shown after registering or resetting a password is held on one node for ten minutes; turn on session affinity to keep it ([docs/deploy.md](../deploy.md)).
+
+<a id="form-slug-change-warning"></a>
+
+- **The form builder warns before a slug change breaks a shared form link (#2339).** Since #2138 `/forms/<slug>` is a shareable page, and changing the slug silently stopped the old address answering. The Slug input now says that changing it changes the form's public address, embed code and API path, and that Kiln does not redirect the old one. Saving a new slug on an active form says which address stopped working and names the new one. A real redirect from the old slug is a follow-up: it needs a record of a form's earlier slugs.
+
+<a id="graphql-customfilter-complexity"></a>
+
+- **GraphQL prices `customFilter` (#2446).** `customWhere` conditions cost 5 each; `customFilter`, including its `_or`/`_and`/`_not` groups of up to 50 members, was free. Each `customFilter` key (custom fields, `x.link.y` edges and relationship names) now costs 5, wherever it appears; one key with several operators pays once, and `_native` is free, as `filter:` is. Relationship lists that take a filtered read (`relatedPosts`, a category's `posts`, a media item's `featuredPosts`) now price both arguments, once per parent row. See the upgrade note above and [Query cost](../headless-graphql-api.md).
+
+
 ## Fixed
 
 <a id="name-terms-split-needs-one-name"></a>
@@ -228,3 +301,11 @@ carries the reasoning.
 <a id="image-transform-docs-current"></a>
 
 - **Image-transform docs describe who signs (#3698).** Kiln's stock templates sign no image-transform URLs; they serve the stored variants. A signed URL comes from a theme or overlay that renders `KilnCMSWeb.MediaComponents.transform_img/1` or calls `KilnCMS.Media.ImageTransform.url/2`. The `ImageTransform` docs, the `KILN_IMAGE_TRANSFORM_KEY` comment in `config/runtime/media.exs`, its row in the environment-variables reference and the media-pipeline guide now say so, and the `KilnCMS.Provenance.Settings` moduledoc names the `public_key_pem` attribute, not a function.
+
+<a id="webhook-endpoint-request-org"></a>
+
+- **Webhook endpoint writes stay in the request's site (#2385).** `update_webhook_endpoint`, `destroy_webhook_endpoint` and `rotate_webhook_secret` now refuse an endpoint outside the request's site ("is not a webhook endpoint of this site"). Releases compile strict tenancy and were not affected; this closes the gap for builds compiled with `strict_tenancy: false`, where an endpoint read without a tenant could be written by an admin of the default site. Code callers should read an endpoint with `tenant:` and pass the same `tenant:` to the write. See [Calling the endpoint actions from code](../webhooks.md#calling-the-endpoint-actions-from-code).
+
+<a id="role-eviction-after-commit"></a>
+
+- **A rolled-back role edit no longer signs anyone out (#2439).** Editing a custom role signs its members out so their sessions pick up the change. That sign-out ran at once, even inside a transaction that then rolled back — a field-grants dry run, or an import that failed part way. It now waits for the commit inside such a transaction; everywhere else, the Team page included, it still runs at once.

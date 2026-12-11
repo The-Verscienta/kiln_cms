@@ -978,6 +978,83 @@ defmodule KilnCMSWeb.AccountsLiveTest do
              )
 
       assert has_element?(view, ~s(#account-filters option[value="viewer"]), "Viewer")
+
+      # The standing-role filter says what it matches (#2364).
+      assert has_element?(
+               view,
+               "#account-filters",
+               "Matches the stored role; a temporary grant doesn't count."
+             )
+    end
+
+    # A standing viewer with a live admin grant is listed under Viewer while
+    # the badge reads Admin; the hint above is what explains that (#2364).
+    test "the standing-role filter lists a granted viewer under Viewer", %{conn: conn} do
+      granted =
+        seeded(:viewer, %{granted_role: :admin, granted_role_expires_at: in_hours(5)})
+
+      {:ok, view, _html} = live(conn, ~p"/editor/accounts")
+
+      view
+      |> form("#account-filters", %{"q" => to_string(granted.email), "role" => "viewer"})
+      |> render_change()
+
+      assert has_element?(view, "#account-#{granted.id}")
+      assert badge_text(view, "#account-#{granted.id}-role") == "Admin"
+
+      view
+      |> form("#account-filters", %{"q" => to_string(granted.email), "role" => "admin"})
+      |> render_change()
+
+      refute has_element?(view, "#account-#{granted.id}")
+    end
+
+    test "the temporary role panel manages a live grant instead of restating it (#2364)",
+         %{conn: conn} do
+      subject = seeded(:viewer, %{granted_role: :editor, granted_role_expires_at: in_hours(5)})
+
+      {:ok, view, _html} = live(conn, ~p"/editor/accounts/#{subject.id}")
+
+      # The header carries the sentence; the panel points at it and offers the
+      # ways to change it.
+      assert has_element?(view, "#account-role-grant", "Editor is temporary: until")
+      assert has_element?(view, "#temporary-role-live", "To extend it or change the role")
+      assert has_element?(view, "#temporary-role-live button", "End it now")
+      refute has_element?(view, "#temporary-role-live", "Editor until")
+      refute has_element?(view, "#temporary-role-live", "hours left")
+    end
+
+    test "an account with no memberships shows its default-site tier (#2364)", %{conn: conn} do
+      subject = seeded(:editor)
+
+      {:ok, view, _html} = live(conn, ~p"/editor/accounts/#{subject.id}")
+
+      assert has_element?(view, "#site-default-role", "On the default site:")
+      assert badge_text(view, "#site-default-role") == "Editor"
+
+      assert has_element?(
+               view,
+               "#sites-none",
+               "No memberships: on the default site this account uses its platform role."
+             )
+    end
+
+    test "a membership-less account's default-site line follows a live grant", %{conn: conn} do
+      subject = seeded(:viewer, %{granted_role: :admin, granted_role_expires_at: in_hours(5)})
+
+      {:ok, view, _html} = live(conn, ~p"/editor/accounts/#{subject.id}")
+
+      assert badge_text(view, "#site-default-role") == "Admin"
+      assert has_element?(view, "#site-default-role-grant", "then Viewer.")
+    end
+
+    test "an account with memberships has no default-site line", %{conn: conn} do
+      subject = seeded(:viewer)
+      member_of(subject, Accounts.default_org_id())
+
+      {:ok, view, _html} = live(conn, ~p"/editor/accounts/#{subject.id}")
+
+      refute has_element?(view, "#site-default-role")
     end
 
     test "a site row explains a live membership grant", %{conn: conn} do

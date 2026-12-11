@@ -121,6 +121,11 @@ You need the platform admin role.
    "Site tier Viewer, overridden by the platform admin role." A custom role is
    listed under the badge as **Custom role:**.
 
+   An account with no memberships at all (one made by `/setup`, or before
+   per-site memberships existed) shows **On the default site:** instead, with
+   the tier it holds there, and "No memberships: on the default site this
+   account uses its platform role." It has no tier on any other site.
+
 ### Check a team member's role on this site
 
 You need the platform admin role: **Team** is a platform-admin screen, and an
@@ -129,10 +134,12 @@ admin of one site is sent to the access-denied page.
 1. Open **Team** (`/editor/team`). Each member row shows **On this site:** and
    the tier that applies now, with the grant line when a temporary tier is
    live.
-2. A platform admin's row carries the *Site admin* badge and the
+2. A platform admin's row reads **On this site:** *Admin* with the
    "Site tier …, overridden by the platform admin role." note. Platform admins
    with no membership on the site are listed too, each with
-   **On this site:** *Admin*.
+   **On this site:** *Admin* and a line saying they are admin on every site
+   through their account role. Neither carries a separate *Site admin* badge:
+   the summary already says it.
 
 ### Check your own access
 
@@ -153,7 +160,9 @@ Anyone who can reach the console (editor or admin on the site) can do this.
   moment it expired, whatever the page still says.
 - **A standing viewer with an admin grant doesn't appear under the *Admin*
   filter.** The **Standing role** filter matches the stored role, not the
-  badge. Use the *Temporary role* status filter to find live grants.
+  badge, and says so under the select: "Matches the stored role; a temporary
+  grant doesn't count." That viewer is listed under *Viewer* while their badge
+  reads *Admin*. Use the *Temporary role* status filter to find live grants.
 - **The accounts list says *Viewer*, but the person edits a site.** **Platform:**
   is the platform role. Their tier on a site is under **Sites** on the account
   page, or on that site's **Team** page.
@@ -219,7 +228,10 @@ platform admin is refused here, for the reason in
 3. To grant a higher role for a while instead: under **Temporary role**, pick
    the **Grant role** and a duration in **For** (6 hours to 30 days), or a
    time in **Or until (UTC)**, and click **Grant**. The page says, for
-   example, "Admin until 2026-11-21 17:00 UTC." **End it now** ends it early.
+   example, "Admin until 2026-11-21 17:00 UTC." The header's **Platform:**
+   line then says until when and what follows; the **Temporary role** panel
+   doesn't repeat it. **End it now** ends it early. To extend it or grant a
+   different role, end it and grant a new one.
 
 **An erased account can't be given a platform role** (#3010). On an erased
 account's page, **Save access** and **Grant** fail with "belongs to an
@@ -1575,6 +1587,8 @@ Requires the admin role.
    - **Block - refuse it for administrators.** An administrator's new password
      that is in a breach is refused with "This password has appeared in a known
      data breach. Choose a different one." Editors and viewers are only warned.
+     Someone with a temporary administrator grant counts as an administrator
+     while the grant lasts.
 3. Click **Save**. You see "Password policy saved." and the new choice applies to the next
    password set; nothing is re-checked retroactively.
 
@@ -1706,16 +1720,29 @@ the event goes to the log of the site whose address they used instead.
 
 ### What people see
 
+- **Before they choose:** a one-line hint under the new-password box says a
+  password found in a public breach may be flagged. On `/register`, and when
+  a new account accepts an invitation to edit or view, it says "may be
+  flagged", because those passwords are never refused. On the reset link's
+  form, on an invitation to administer, and when an invitation takes over an
+  unconfirmed account, it says "may be flagged or refused". The reset form shows that
+  wording to everyone, so it doesn't reveal which accounts are
+  administrators. The hint never reflects a lookup. It is hidden while the
+  operator has switched the check off.
 - **Blocked:** an error under the password field; they pick another.
 - **After changing a password, or first-run setup:** the notice appears
   with the redirect to sign-in.
 - **After registering or resetting:** the notice appears after their next
   password sign-in. It is a one-time, best-effort note kept for ten minutes, and
-  it can be missed on a multi-node deployment.
+  it can be missed on a multi-node deployment without session affinity
+  ([deploy](deploy.md#several-nodes-and-the-breached-password-warning)).
 
 ### When the check does nothing
 
-- The operator set `BREACHED_PASSWORD_CHECK=false` (the page says so).
+- The operator set `BREACHED_PASSWORD_CHECK=false`. The page says so, and its
+  menu, checkbox, **Save** and **Use the default** are disabled. The policy
+  can't be changed until the check is back on, not even to **Off**. Set it
+  after the operator turns the check back on.
 - The site's policy is **Off**: nothing is sent, except for someone who also
   administers a site that checks
   ([Someone who administers several sites](#someone-who-administers-several-sites)).

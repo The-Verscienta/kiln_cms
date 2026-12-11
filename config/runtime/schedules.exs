@@ -148,3 +148,12 @@ end
 if cron = System.get_env("KILN_BACKUP_HOLD_SWEEP_CRON") do
   config :kiln_cms, :backup_hold_sweep_cron, cron
 end
+
+# ## IndexNow sweep (#2257)
+#
+# When to queue a flush for each site with IndexNow URLs still waiting (after a
+# failure's backoff, past the 10,000-URL cap). Every 10 minutes by default;
+# `false` turns it off, and URLs then go only with the next publish's flush.
+if cron = System.get_env("KILN_INDEXNOW_SWEEP_CRON") do
+  config :kiln_cms, :index_now_sweep_cron, cron
+end
