@@ -415,9 +415,17 @@ defmodule KilnCMS.Backups.Destination.Webdav.Target do
   end
 
   # Nextcloud's and ownCloud's legacy endpoint is the user's own files
-  # folder under another name.
-  defp canonical(["remote.php", "webdav" | rest], username) when username != "",
-    do: ["remote.php", "dav", "files", username | rest]
+  # folder under another name, at the root or below a subdirectory install
+  # (`/nextcloud/remote.php/webdav/...`). The username goes in as typed;
+  # `Destination.possible_overlap?/2` compares it case-folded.
+  defp canonical(segments, ""), do: segments
+  defp canonical(segments, username), do: canonical(segments, username, [])
 
-  defp canonical(segments, _username), do: segments
+  defp canonical(["remote.php", "webdav" | rest], username, before),
+    do: Enum.reverse(before, ["remote.php", "dav", "files", username | rest])
+
+  defp canonical([segment | rest], username, before),
+    do: canonical(rest, username, [segment | before])
+
+  defp canonical([], _username, before), do: Enum.reverse(before)
 end

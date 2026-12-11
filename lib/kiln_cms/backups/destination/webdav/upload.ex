@@ -151,8 +151,16 @@ defmodule KilnCMS.Backups.Destination.Webdav.Upload do
           do: moved_before?(client, target, dest, file, what, missing),
           else: {:error, Errors.step(what, missing)}
 
-      {:error, reason} ->
+      # A MOVE that failed for a reason that may pass (a proxy's `502`, a
+      # timeout) may still have happened: its temporary file is left. The
+      # next run finds the file in place (`present/4`) or sends it again
+      # under a new temporary name; a temporary file left over is swept
+      # once older than the grace.
+      {:error, %Error{class: :permanent} = reason} ->
         Files.delete(client, partial, partial_name)
+        {:error, Errors.step(what, reason)}
+
+      {:error, reason} ->
         {:error, Errors.step(what, reason)}
     end
   end

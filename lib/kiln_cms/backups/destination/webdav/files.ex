@@ -48,8 +48,11 @@ defmodule KilnCMS.Backups.Destination.Webdav.Files do
           {:error, :malformed} -> {:error, "the server's folder listing couldn't be read"}
         end
 
+      # A plain web server answers `PROPFIND` like a `GET`: a `200` page.
       {:ok, %{status: status}} ->
-        {:error, "the server answered a folder listing with HTTP #{status}, not 207"}
+        {:error,
+         {:permanent,
+          "the URL doesn't answer WebDAV (HTTP #{status} to PROPFIND, not 207); check the URL"}}
 
       {:error, %Error{class: :not_found}} ->
         :absent
@@ -86,11 +89,17 @@ defmodule KilnCMS.Backups.Destination.Webdav.Files do
       {:ok, target}
     else
       with {:ok, found} <- deepest(client, target, base_chain(segments)),
-           {:ok, resolved} <- respell(client, target, Enum.take(segments, found), found, segments) do
+           {:ok, resolved} <- respell_from(client, target, found, segments) do
         {:ok, %{target | segments: resolved}}
       end
     end
   end
+
+  # Nothing answers: kept as stored; `ensure_dir/3` says so, and makes nothing.
+  defp respell_from(_client, _target, :none, segments), do: {:ok, segments}
+
+  defp respell_from(client, target, found, segments),
+    do: respell(client, target, Enum.take(segments, found), found, segments)
 
   # From `known` (resolved, answering) down: each missing segment looked up
   # by NFC among its parent's entries while one is found.
@@ -151,22 +160,34 @@ defmodule KilnCMS.Backups.Destination.Webdav.Files do
   def ensure_dir(client, target, subdir) do
     chain = Target.ancestors(target) ++ [target.segments ++ [subdir]]
 
-    with {:ok, found} <- deepest(client, target, chain),
-         :ok <- make_below(client, target, chain, found) do
-      {:ok, Target.collection_url(target, [subdir])}
+    case deepest(client, target, chain) do
+      {:ok, :none} ->
+        {:error,
+         {:permanent,
+          "no folder on the URL's path answers WebDAV, not even the server's root; " <>
+            "check the URL"}}
+
+      {:ok, found} ->
+        with :ok <- make_below(client, target, chain, found) do
+          {:ok, Target.collection_url(target, [subdir])}
+        end
+
+      {:error, _reason} = error ->
+        error
     end
   end
 
   # The index in `chain` (folder segment lists, root first) of the deepest
-  # folder that answers, walking up from the last. `0`, the server's root,
-  # when nothing below it does. A level that answers anything but `404`
+  # folder that answers, walking up from the last, or `:none` when every
+  # level up to the server's root answers `404`: a mistyped WebDAV root,
+  # where nothing may be made. A level that answers anything but `404`
   # above the folder wanted ends the walk there (a level above the WebDAV
   # root may answer `403` or `501`); at the folder wanted itself, only a
   # folder or a `404` goes on.
   defp deepest(client, target, chain) do
     last = length(chain) - 1
 
-    Enum.reduce_while(last..0//-1, {:ok, 0}, fn at, acc ->
+    Enum.reduce_while(last..0//-1, {:ok, :none}, fn at, acc ->
       path = Enum.at(chain, at)
       walk(folder(client, target, path), at, at == last, path, acc)
     end)
@@ -211,7 +232,7 @@ defmodule KilnCMS.Backups.Destination.Webdav.Files do
 
   defp make_below(client, target, chain, found) do
     chain
-    |> Enum.drop(max(found, 0) + 1)
+    |> Enum.drop(found + 1)
     |> Enum.reduce_while(:ok, fn path, :ok ->
       case mkcol(client, target, path) do
         :ok -> {:cont, :ok}
@@ -306,12 +327,22 @@ defmodule KilnCMS.Backups.Destination.Webdav.Files do
     end
   end
 
+  # An answer that names entries but not the folder asked about is about
+  # some other path (a proxy or rewrite in between): nothing in it is
+  # trusted as this folder's, and it is not read as empty either.
+  defp children([], _path, _subdir), do: {:ok, []}
+
   defp children(entries, path, subdir) do
     case Enum.find(entries, &(href_is?(&1.href, path) == :self)) do
       %{collection?: false} ->
         {:error, {:permanent, "#{subdir} on the server is not a folder"}}
 
-      _folder_or_unnamed ->
+      nil ->
+        {:error,
+         {:permanent,
+          "listing #{subdir}: the server's listing names other paths than the folder's"}}
+
+      _folder ->
         {:ok,
          entries
          |> Enum.flat_map(fn entry ->

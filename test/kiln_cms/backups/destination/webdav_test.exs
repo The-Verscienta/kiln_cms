@@ -51,8 +51,6 @@ defmodule KilnCMS.Backups.Destination.WebdavTest do
 
   defp put(file, opts \\ []), do: Webdav.put(config(), file, opts)
 
-  defp methods(fake), do: Enum.map(FakeWebdav.requests(fake), &{&1.method, &1.path})
-
   defp text(reason), do: Destination.format_reason(reason)
 
   describe "validate/1" do
@@ -131,6 +129,32 @@ defmodule KilnCMS.Backups.Destination.WebdavTest do
       assert message =~ "the URL doesn't answer WebDAV"
     end
 
+    test "a plain web page answering PROPFIND with 200 is permanent, and nothing is made" do
+      fake = fake()
+
+      FakeWebdav.inject(fake, :propfind, {:raw, 200, "<html>SERVER-MESSAGE</html>"},
+        times: :infinity
+      )
+
+      assert {:error, {:permanent, message}} = Webdav.test(config())
+      assert message =~ "the URL doesn't answer WebDAV (HTTP 200 to PROPFIND, not 207)"
+      refute message =~ "SERVER-MESSAGE"
+      assert FakeWebdav.count(fake, :propfind) == 1
+      assert FakeWebdav.count(fake, :mkcol) == 0
+    end
+
+    test "a refusal with a page past the size bound is still read by its status" do
+      fake = fake()
+
+      FakeWebdav.inject(fake, :propfind, {:raw, 403, :binary.copy("x", 9 * 1024 * 1024)},
+        times: :infinity
+      )
+
+      assert {:error, {:permanent, message}} = Webdav.test(config())
+      assert message =~ "the server refused access (HTTP 403)"
+      assert FakeWebdav.count(fake, :propfind) == 1
+    end
+
     test "a certificate that can't be verified is permanent" do
       fake = fake()
 
@@ -148,6 +172,21 @@ defmodule KilnCMS.Backups.Destination.WebdavTest do
   end
 
   describe "folders (ensure_dir)" do
+    test "a mistyped WebDAV root, where every level answers 404, makes nothing",
+         %{tmp_dir: dir} do
+      fake = fake(dav_root: "/dav", above_root: 404)
+      config = config(%{"url" => "https://dav.test/dva/a"})
+
+      for result <- [Webdav.put(config, file!(dir, 10), []), Webdav.test(config)] do
+        assert {:error, {:permanent, message}} = result
+        assert message =~ "no folder on the URL's path answers WebDAV"
+        assert message =~ "check the URL"
+      end
+
+      assert FakeWebdav.count(fake, :mkcol) == 0
+      assert FakeWebdav.count(fake, :put) == 0
+    end
+
     for above <- [403, 404, 501] do
       test "levels above the WebDAV root answering #{above} are never made", %{tmp_dir: dir} do
         fake = fake(dav_root: "/dav", above_root: unquote(above))
@@ -374,14 +413,33 @@ defmodule KilnCMS.Backups.Destination.WebdavTest do
       assert FakeWebdav.file(fake, @base <> "/db/" <> @db) == nil
     end
 
-    test "a proxy's 502 to the MOVE is permanent and says what to check", %{tmp_dir: dir} do
+    test "a 502 to the MOVE is retried, and one that passes is done", %{tmp_dir: dir} do
       fake = fake()
-      FakeWebdav.inject(fake, :move, {:status, 502, []}, times: :infinity)
+      file = file!(dir, 100)
+      FakeWebdav.inject(fake, :move, {:status, 502, []})
 
-      assert {:error, {:permanent, message}} = put(file!(dir, 100))
-      assert message =~ "a proxy in front of it may be changing the scheme or port"
-      assert FakeWebdav.count(fake, :move) == 1
-      refute Enum.any?(FakeWebdav.paths(fake), &String.ends_with?(&1, ".partial"))
+      assert put(file) == :ok
+      assert FakeWebdav.count(fake, :move) == 2
+      assert FakeWebdav.file(fake, @base <> "/db/" <> @db) == File.read!(file.path)
+    end
+
+    test "a 502 to the MOVE that doesn't pass says what to check, and keeps the temporary " <>
+           "file; the next run sends the file again",
+         %{tmp_dir: dir} do
+      fake = fake()
+      file = file!(dir, 100)
+      FakeWebdav.inject(fake, :move, {:status, 502, []}, times: 6)
+
+      assert {:error, message} = put(file, tag: "7-1")
+      assert is_binary(message), "transient, not permanent: #{inspect(message)}"
+      assert message =~ "a proxy in front of it may be changing the scheme or port (HTTP 502)"
+      assert FakeWebdav.count(fake, :move) == 6
+      assert FakeWebdav.count(fake, :delete) == 0
+      assert FakeWebdav.file(fake, @base <> "/db/#{@db}.7-1.partial")
+
+      # The next attempt: not in place, so sent again under its own name.
+      assert put(file, tag: "7-2") == :ok
+      assert FakeWebdav.file(fake, @base <> "/db/" <> @db) == File.read!(file.path)
     end
 
     test "a MOVE answered 400 is permanent", %{tmp_dir: dir} do
@@ -421,7 +479,7 @@ defmodule KilnCMS.Backups.Destination.WebdavTest do
   end
 
   describe "list/1" do
-    defp seed(fake, count \\ 1) do
+    defp seed(fake, count) do
       for n <- 1..count do
         stamp =
           "2026#{String.pad_leading(Integer.to_string(rem(n, 12) + 1), 2, "0")}10-" <>
@@ -454,6 +512,24 @@ defmodule KilnCMS.Backups.Destination.WebdavTest do
       FakeWebdav.put_file(fake, "#{@base}/kiln-db-20261213-000000.dump", "data")
 
       assert {:ok, [%{subdir: "db", name: @db, bytes: 4}]} = Webdav.list(config())
+    end
+
+    test "a listing that names entries but not the folder itself is no listing" do
+      fake = fake()
+      FakeWebdav.mkdir(fake, "#{@base}/db")
+
+      body =
+        ~s(<d:multistatus xmlns:d="DAV:">) <>
+          for href <- ["/elsewhere/db/", "/elsewhere/db/#{@db}"], into: "" do
+            "<d:response><d:href>#{href}</d:href><d:propstat><d:prop>" <>
+              "<d:getcontentlength>4</d:getcontentlength><d:resourcetype/></d:prop>" <>
+              "<d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"
+          end <> "</d:multistatus>"
+
+      FakeWebdav.inject(fake, :propfind, {:raw, 207, body}, path: "#{@base}/db")
+
+      assert {:error, {:permanent, message}} = Webdav.list(config())
+      assert message =~ "the server's listing names other paths than the folder's"
     end
 
     test "a missing subfolder is none" do
@@ -566,6 +642,21 @@ defmodule KilnCMS.Backups.Destination.WebdavTest do
 
       assert message =~ "sent more than its size"
       refute File.exists?(to)
+    end
+
+    test "a refusal of the read with a page past the error bound is still a refusal", %{
+      tmp_dir: dir
+    } do
+      fake = fake()
+      FakeWebdav.put_file(fake, "#{@base}/db/#{@db}", "the backup")
+      FakeWebdav.inject(fake, :get, {:raw, 403, :binary.copy("x", 128 * 1024)}, times: :infinity)
+      to = Path.join(dir, "out")
+
+      assert {:error, {:permanent, message}} =
+               Webdav.get(config(), %{subdir: "db", name: @db}, to)
+
+      assert message =~ "the server refused access (HTTP 403)"
+      assert FakeWebdav.count(fake, :get) == 1
     end
 
     test "a missing file is an error", %{tmp_dir: dir} do

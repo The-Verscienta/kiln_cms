@@ -12,18 +12,20 @@ defmodule KilnCMS.Backups.Destination.Webdav.Errors do
       `3xx` (redirects are never followed), `405` to a `PROPFIND` (the URL
       doesn't answer WebDAV); to a `PUT`, `MKCOL` or `PROPFIND` also `400`,
       `411`, `413`, `414` and `415`, and `409` to a `PUT` (its folder is
-      missing) or a `MOVE`; to a `MOVE`, `400` and `502` (a proxy in front of
-      the server rewrote its `Destination`); a certificate that can't be
+      missing) or a `MOVE`; to a `MOVE`, `400`; a certificate that can't be
       verified;
     * **transient** (retried, bounded by `KilnCMS.Backups.Retry`): `408`,
-      `423`, `425`, `429`, any other `5xx`, every other `4xx` (ADR 0069), a
-      connection refused, reset or timed out, named by its reason atom only;
+      `423`, `425`, `429`, any other `5xx` (a `502` to a `MOVE` too, whose
+      message names a proxy that may be rewriting its `Destination`), every
+      other `4xx` (ADR 0069), a connection refused, reset or timed out,
+      named by its reason atom only;
     * **not_found**: `404`, the caller's to read (a `DELETE` of nothing is
       done, a listing of a missing folder is empty, a read is an error).
 
   `MKCOL`'s `405` (already there) and `409` (parent missing) are asked for
-  by the caller (`KilnCMS.Backups.Destination.Webdav.Client.request/5`'s
-  `:expect`), and never reach this table.
+  by the caller (the `:expect` option of
+  `KilnCMS.Backups.Destination.Webdav.Client.request/4`), and never reach
+  this table.
   """
 
   defmodule Error do
@@ -99,11 +101,13 @@ defmodule KilnCMS.Backups.Destination.Webdav.Errors do
   def classify(:move, 400, _headers),
     do: permanent(400, "the server refused the rename (HTTP 400)")
 
+  # Retried: a proxy's 502 may pass. If it doesn't, the message says what
+  # to check.
   def classify(:move, 502, _headers),
     do:
-      permanent(
+      transient(
         502,
-        "the server refused the rename; a proxy in front of it may be changing the scheme " <>
+        "the server failed the rename; a proxy in front of it may be changing the scheme " <>
           "or port (HTTP 502)"
       )
 

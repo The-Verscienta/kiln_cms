@@ -10,7 +10,7 @@ defmodule KilnCMS.Backups.Destination.Webdav.Client do
     * **Sent** to the address the host was pinned to when the client was
       made (`Target.pin/2`), with SNI, the certificate's host name check and
       the `Host` header pointed back at the name
-      (`KilnCMS.SafeFetch.connect_target/3`, `KilnCMS.SafeFetch.host_header/2`).
+      (KilnCMS.SafeFetch's connect_target and host_header).
       A self-signed certificate is not accepted.
     * **Read** into memory only up to a bound: 8 MiB for an XML answer, the
       file's own size for a download, which is written to disk as it
@@ -225,6 +225,16 @@ defmodule KilnCMS.Backups.Destination.Webdav.Client do
 
   defp to_string_body(body) when is_binary(body), do: body
   defp to_string_body(_body), do: ""
+
+  # A refusal's page is never read anyway: past the cap, its status alone
+  # says what it means (a `403` with a large page is still "refused").
+  defp response(
+         {:ok, %Req.Response{body: {:too_large, _limit}, status: status} = response},
+         method,
+         expect
+       )
+       when status not in 200..299,
+       do: response({:ok, %{response | body: ""}}, method, expect)
 
   defp response({:ok, %Req.Response{body: {:too_large, limit}} = response}, _method, _expect) do
     {:error,

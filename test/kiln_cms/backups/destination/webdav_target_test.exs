@@ -200,6 +200,32 @@ defmodule KilnCMS.Backups.Destination.WebdavTargetTest do
       assert Destination.overlap?(legacy, files)
     end
 
+    test "so is it under a subdirectory install, and a username typed in another case may be" do
+      legacy =
+        location(%{"url" => "https://cloud.example.com/nextcloud/remote.php/webdav/Backups"})
+
+      files =
+        location(%{
+          "url" => "https://cloud.example.com/nextcloud/remote.php/dav/files/alice/Backups"
+        })
+
+      assert legacy == files
+      assert Destination.overlap?(legacy, files)
+
+      upper =
+        location(%{
+          "url" => "https://cloud.example.com/nextcloud/remote.php/webdav/Backups/kiln",
+          "username" => "Alice"
+        })
+
+      refute Destination.overlap?(upper, files)
+      assert Destination.possible_overlap?(upper, files)
+
+      # Only the endpoint's own two segments are rewritten.
+      assert {:webdav, _, _, _, ["a", "remote.php", "webdavx"]} =
+               location(%{"url" => "https://cloud.example.com/a/remote.php/webdavx"})
+    end
+
     test "overlap: same host, port and account, one path inside the other" do
       a = location(%{"url" => "https://nas.example.com/dav/kiln"})
 
