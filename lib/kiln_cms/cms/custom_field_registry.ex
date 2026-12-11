@@ -77,12 +77,11 @@ defmodule KilnCMS.CMS.CustomFieldRegistry do
   such type.
 
   Where this module caches, the name is resolved through the cached type
-  registry alone: a name it does not hold is `[]` without a read, so an
-  anonymous `filter[type_name]=<junk>` costs nothing. The registry and the
-  `:by_name` read leave out the same archived types. A type created on another
-  node is found here once this node's registry entry is busted or expires,
-  as everything else that reads that registry already waits. Uncached, the
-  name is read as before.
+  registry first, and a name it holds costs no read. A name it does not hold
+  is read by name, as uncached: the type registry is busted only on the node
+  that took the write, so a type just created on another node is still found
+  here at once. The registry and the `:by_name` read leave out the same
+  archived types.
   """
   @spec for_type_name(String.t(), term()) :: [struct()]
   def for_type_name(name, tenant) do
@@ -90,15 +89,19 @@ defmodule KilnCMS.CMS.CustomFieldRegistry do
       {:ok, org_id} ->
         case org_id |> ContentTypes.dynamic_all() |> Enum.find(&(&1.type == name)) do
           %{definition: %{id: id}} -> for_definition(id, tenant)
-          nil -> []
+          nil -> read_type_name(name, tenant)
         end
 
       :error ->
-        case CMS.get_type_definition_by_name(name, opts(tenant)) do
-          {:ok, definition} -> for_definition(definition.id, tenant)
-          {:error, %Ash.Error.Forbidden{} = error} -> raise error
-          _not_found -> []
-        end
+        read_type_name(name, tenant)
+    end
+  end
+
+  defp read_type_name(name, tenant) do
+    case CMS.get_type_definition_by_name(name, opts(tenant)) do
+      {:ok, definition} -> for_definition(definition.id, tenant)
+      {:error, %Ash.Error.Forbidden{} = error} -> raise error
+      _not_found -> []
     end
   end
 

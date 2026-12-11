@@ -6269,7 +6269,11 @@ defmodule KilnCMSWeb.ContentEditorLive do
       {:save, params} ->
         params = cascade_save_params(socket, params, Map.get(cascade, :typed))
         {:noreply, saved} = save_params(assign(socket, :cascade_saved, cascade.saved), params)
-        assign(saved, :cascade_saved, 0)
+
+        # The cascade held the autosave (#3248). A write that failed (a
+        # validation error, a conflict) leaves the text `:pending`, so re-arm
+        # the timer the way a stopped cascade does.
+        saved |> assign(:cascade_saved, 0) |> resume_autosave()
 
       {:workflow, action} ->
         run_workflow(socket, action)

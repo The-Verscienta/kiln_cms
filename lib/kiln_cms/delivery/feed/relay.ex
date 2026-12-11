@@ -141,8 +141,8 @@ defmodule KilnCMS.Delivery.Feed.Relay do
   def handle_call(:sync, _from, state), do: {:reply, :ok, state}
 
   # What `Phoenix.PubSub.local_broadcast/3` does with the default dispatcher
-  # (a send to every pid registered on `topic`), a chunk at a time with a
-  # pause between chunks. Called in the relay, never in the publisher.
+  # (`Phoenix.PubSub.dispatch/3` over every entry registered on `topic`), a
+  # chunk at a time with a pause between chunks. Called in the relay, never in the publisher.
   @doc false
   @spec fan_out(atom(), String.t(), term(), pos_integer(), non_neg_integer()) :: :ok
   def fan_out(pubsub, topic, message, chunk_size, pause_ms)
@@ -160,9 +160,12 @@ defmodule KilnCMS.Delivery.Feed.Relay do
     end
   end
 
-  # Every chunk after the first waits `pause_ms` first.
+  # Every chunk after the first waits `pause_ms` first. Each chunk goes
+  # through the default dispatcher's own `dispatch/3`, so a subscriber
+  # registered with `sender:` (a channel's fastlane) still gets its sender's
+  # encoded message and `finalize/1`, exactly as `local_broadcast/3` gives it.
   defp send_chunk({chunk, index}, message, pause_ms) do
     if index > 0, do: Process.sleep(pause_ms)
-    Enum.each(chunk, fn {pid, _metadata} -> send(pid, message) end)
+    Phoenix.PubSub.dispatch(chunk, :none, message)
   end
 end

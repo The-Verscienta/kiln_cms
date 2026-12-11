@@ -162,7 +162,7 @@ carries the reasoning.
 - **Custom-field filters and sorts read field definitions from a per-site cache (#2357).** Every request with `custom_filter` or `custom_sort` used to read the field registry first, even an anonymous typo that ends in a 400. `KilnCMS.CMS.CustomFieldRegistry` now caches the definitions per site and type for 5 minutes, and `CustomFieldQuery` reads through it, so JSON:API, GraphQL, MCP, search sorting and the code interface all use it.
   - Every field or type create, update or delete clears it on every node after commit (`Cache.bust_type_registry/1`), so the next request sees the change.
   - Which private or hidden fields a caller may name is still decided per request; the cached definitions are read as the system actor and are the same for everyone.
-  - Tenant-less reads and unknown type ids are not cached; an unknown type name costs no read.
+  - Tenant-less reads and unknown type ids and names are not cached. A type name this node's registry doesn't hold yet (a type just created on another node) is read by name, so it is found at once.
   - Nothing to configure, no migration.
 
 <a id="feed-relay-paced-fan-out"></a>
@@ -216,7 +216,7 @@ carries the reasoning.
 - **Record cards and the parent's Save (#3247, #3248, #3249, #3250, #3253).** When Save, a workflow step, Move to trash or a publish dialog first saves the record cards:
   - an error after cards were saved ends with "Also saved N related records." (#3247);
   - the parent's autosave waits for the cards instead of firing mid-cascade (#3248);
-  - a dirty card that is no longer open no longer holds Save for 15 s (#3249);
+  - a dirty card that is no longer open no longer holds Save for 20 s (#3249);
   - the parent is saved with what was typed while the cards saved, a second Save uses the newer form, and any other click says "Still saving the related records. Try again when they are done." (#3250);
   - a dropdown reference field whose change is refused snaps back to the record it holds (#3253).
   - No upgrade steps, environment variables or breaking changes.

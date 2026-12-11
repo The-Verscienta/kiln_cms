@@ -201,27 +201,23 @@ defmodule KilnCMS.CMS.CustomFieldRegistryTest do
       assert CustomFieldRegistry.for_type_name("cfr-no-such-type", ctx.org_id) == []
     end
 
-    test "an unknown type name is answered from the cached registry, without a read", ctx do
-      # Warm the registry, then count the queries the lookup makes.
-      ContentTypes.dynamic_all(ctx.org_id)
-      ref = make_ref()
-      parent = self()
-      handler = "cfr-#{inspect(ref)}"
+    test "a type missing from this node's registry is still found by name", ctx do
+      # The type registry is busted only on the node that took the write, so
+      # another node can hold a registry that predates a new type. Stand in
+      # for that node: keep the registry from before the type was created.
+      stale = ContentTypes.dynamic_all(ctx.org_id)
+      type = dynamic_type!(ctx.admin)
+      name = "cfr_stale_#{System.unique_integer([:positive])}"
 
-      :telemetry.attach(
-        handler,
-        [:kiln_cms, :repo, :query],
-        fn _event, _measurements, meta, _ ->
-          if meta[:source] in ["type_definitions", "field_definitions"],
-            do: send(parent, {ref, meta.source})
-        end,
-        nil
+      CMS.create_field_definition!(
+        %{type_definition_id: type.id, label: "Stale", name: name, field_type: :string},
+        actor: ctx.admin
       )
 
-      on_exit(fn -> :telemetry.detach(handler) end)
+      Cache.put(Cache.type_registry_key(ctx.org_id), stale, :timer.minutes(5))
+      refute Enum.any?(ContentTypes.dynamic_all(ctx.org_id), &(&1.type == type.name))
 
-      assert CustomFieldRegistry.for_type_name("cfr-no-such-type", ctx.org_id) == []
-      refute_received {^ref, _source}
+      assert name in names(CustomFieldRegistry.for_type_name(type.name, ctx.org_id))
     end
 
     test "an archived type's id reads uncached", ctx do
