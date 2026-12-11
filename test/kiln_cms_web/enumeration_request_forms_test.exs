@@ -24,6 +24,12 @@ defmodule KilnCMSWeb.EnumerationRequestFormsTest do
 
   alias KilnCMS.Accounts.User
 
+  @magic_link_sentence "If this user exists in our database, you will be contacted with a sign-in link shortly."
+  @reset_sentence "If this user exists in our system, you will be contacted with password reset instructions shortly."
+
+  defp sentence(:magic_link), do: @magic_link_sentence
+  defp sentence(:reset), do: @reset_sentence
+
   defp address(tag), do: "#{tag}-#{System.unique_integer([:positive])}@example.com"
 
   defp seed_user(address) do
@@ -96,9 +102,10 @@ defmodule KilnCMSWeb.EnumerationRequestFormsTest do
   describe "the plain POST routes behind them" do
     # These routes are the no-JavaScript fallback for the two forms.
     # `AuthController.success/4` is handed a nil user by a request activity;
-    # the reset request has its own clause and answers a redirect with the
-    # reset form's sentence. A raise is still observed rather than rescued
-    # away, so known and unknown are held to the same bar either way.
+    # each request has its own clause and answers a redirect with its form's
+    # sentence (#2684). A raise is still observed rather than rescued away, so
+    # known and unknown are held to the same bar either way, and the pins below
+    # say which answer that bar is.
     defp post_request(path, address) do
       build_conn()
       |> Plug.Test.init_test_session(%{})
@@ -134,11 +141,55 @@ defmodule KilnCMSWeb.EnumerationRequestFormsTest do
       unknown = address("unknown")
       seed_user(known)
 
-      assert_indistinguishable(
-        fn -> post_request("/auth/user/magic_link/request", known) end,
-        fn -> post_request("/auth/user/magic_link/request", unknown) end,
-        [known, unknown]
-      )
+      seen =
+        assert_indistinguishable(
+          fn -> post_request("/auth/user/magic_link/request", known) end,
+          fn -> post_request("/auth/user/magic_link/request", unknown) end,
+          [known, unknown]
+        )
+
+      # A redirect with the magic-link form's own sentence, not a raise (#2684).
+      assert seen.status == 302
+      assert seen.headers == [{"location", "/sign-in"}]
+      assert seen.flash == %{"info" => @magic_link_sentence}
+    end
+
+    test "POST /auth/user/magic_link/request still mails the owner, and only the owner" do
+      known = address("known")
+      stranger = address("stranger")
+      seed_user(known)
+
+      post_request("/auth/user/magic_link/request", stranger)
+      KilnCMS.DataCase.drain_oban()
+      refute_email_sent()
+
+      post_request("/auth/user/magic_link/request", known)
+      KilnCMS.DataCase.drain_oban()
+      assert_delivered([&(&1.subject =~ "sign-in link" and &1.to == [{"", known}])])
+    end
+
+    # A request the action refuses (here a blank address, which the action's
+    # required argument rejects; for a known address, a link that failed to
+    # mint or send) answers like an accepted one: not "Incorrect email or
+    # password", for a form no one typed a password into.
+    for {path, sentence} <- [
+          {"/auth/user/magic_link/request", :magic_link},
+          {"/auth/user/password/reset_request", :reset}
+        ] do
+      test "a refused POST #{path} answers like an accepted one" do
+        accepted = address("accepted")
+
+        seen =
+          assert_indistinguishable(
+            fn -> post_request(unquote(path), accepted) end,
+            fn -> post_request(unquote(path), "") end,
+            [accepted]
+          )
+
+        assert seen.status == 302
+        assert seen.headers == [{"location", "/sign-in"}]
+        assert seen.flash == %{"info" => sentence(unquote(sentence))}
+      end
     end
   end
 
