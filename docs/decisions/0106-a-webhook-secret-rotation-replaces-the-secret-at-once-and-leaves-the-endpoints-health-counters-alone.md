@@ -82,8 +82,11 @@ alternative that a later change will be tempted to take:
   reach an auto-disabled endpoint (#1926), so a document taken down during the
   gap is retracted once the receiver has the new secret.
 - A receiver without the two-secret overlap rejects every delivery between the
-  click and its own update. Those deliveries retry with backoff for about a
-  day and can be redelivered from the console.
+  click and its own update. An ordinary delivery gets 5 attempts over about a
+  minute and a half (`KilnCMS.Webhooks.DeliveryWorker`, Oban's default
+  backoff), then is marked failed and counts once toward auto-disable; only a
+  retraction retries for about a day. Failed deliveries can be redelivered
+  from the console once the receiver has the new secret.
 - The rotation is an admin act recorded in the site's security log
   (`webhook_secret_rotated`, #2383), in the rotation's own transaction, and,
   for an endpoint subscribed to `security.*` events, raises the
