@@ -15,8 +15,12 @@ defmodule KilnCMS.Federation.FollowerInboxIndexTest do
   actually issues, captured off the repo's telemetry, so a change to the
   filter that stops matching the indexes fails here.
   """
-  use KilnCMS.DataCase, async: true
+  # Not async: the ANALYZE below writes `pg_class.reltuples` in place, which
+  # the sandbox does not roll back, and holds a lock on the table until the
+  # test ends. This module owns the table's statistics while it runs.
+  use KilnCMS.DataCase, async: false
 
+  alias KilnCMS.Federation
   alias KilnCMS.Federation.Follower
   alias KilnCMS.Repo
 
@@ -61,7 +65,8 @@ defmodule KilnCMS.Federation.FollowerInboxIndexTest do
 
       # Statistics for the rows just written, so the planner costs the table
       # it has rather than the near-empty one it last sampled. Its
-      # `pg_statistic` rows roll back with the sandbox.
+      # `pg_statistic` rows roll back with the sandbox; `reltuples` does not
+      # (written in place), which only moves the planner's row estimate.
       Repo.query!("ANALYZE federation_followers")
 
       %{org_id: org_id}
@@ -89,11 +94,11 @@ defmodule KilnCMS.Federation.FollowerInboxIndexTest do
         capture_query("federation_followers", fn ->
           Follower
           |> Ash.Query.for_read(:at_inbox, %{inbox_uri: "https://i7.example/inbox"},
-            authorize?: false,
+            actor: Federation.system(),
             tenant: org_id
           )
-          |> KilnCMS.Federation.record_follower_failure(
-            authorize?: false,
+          |> Federation.record_follower_failure(
+            actor: Federation.system(),
             tenant: org_id,
             bulk_options: [strategy: :atomic, return_records?: true]
           )
@@ -123,10 +128,10 @@ defmodule KilnCMS.Federation.FollowerInboxIndexTest do
     end
   end
 
+  # As the delivery worker reads it: the federation system actor, through the
+  # policy it passes.
   defp read_at_inbox(inbox_uri, org_id) do
-    Follower
-    |> Ash.Query.for_read(:at_inbox, %{inbox_uri: inbox_uri})
-    |> Ash.read!(authorize?: false, tenant: org_id)
+    Federation.followers_at_inbox!(inbox_uri, actor: Federation.system(), tenant: org_id)
   end
 
   defp at_inbox_plan(inbox_uri, org_id) do
