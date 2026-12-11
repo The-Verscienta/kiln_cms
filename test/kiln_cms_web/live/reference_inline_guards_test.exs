@@ -9,7 +9,13 @@ defmodule KilnCMSWeb.ReferenceInlineGuardsTest do
     * a version restore and the lost-update "Reload latest" are refused while
       a card is dirty (#3254);
     * the cap of `ReferenceInline.max_open/0` open cards is per form, across
-      every `edit_inline` field (#3252).
+      every `edit_inline` field (#3252);
+    * around a running Save cascade: a parent conflict still says how many
+      related records were saved (#3247), the autosave waits for it (#3248),
+      a dirty row with no mounted card does not stall it (#3249), and the
+      parent is written with the form as it is when the cards are done
+      (#3250);
+    * a refused dropdown change re-renders the select (#3253).
   """
   use KilnCMSWeb.ConnCase, async: true
 
@@ -485,6 +491,72 @@ defmodule KilnCMSWeb.ReferenceInlineGuardsTest do
       [created] = Enum.reject(CMS.list_pages!(actor: ctx.admin), &(&1.id in ids))
       assert has_element?(lv, "#cf-ref-rgd_new-#{created.id}-inline-toggle")
       refute open?(lv, "rgd_new", created)
+    end
+  end
+
+  # ── #3253 ──────────────────────────────────────────────────────────────────
+
+  @pick_select "#custom-field-rgd_pick-select"
+
+  describe "a refused dropdown change (#3253)" do
+    setup ctx do
+      field!(ctx.admin, "rgd_pick", %{multiple: false, widget: "dropdown"})
+      a = page!(ctx.admin)
+      b = page!(ctx.admin)
+
+      post =
+        CMS.create_post!(
+          %{
+            title: "Host",
+            slug: "rgd-#{uniq()}",
+            custom_fields: %{"rgd_pick" => %{"id" => a.id, "type" => "page"}}
+          },
+          actor: ctx.admin
+        )
+
+      %{a: a, b: b, post: post}
+    end
+
+    test "re-renders the select on the option it still holds", ctx do
+      lv = open_editor(build_conn(), ctx.admin, ctx.post)
+      toggle(lv, "rgd_pick", ctx.a)
+      edit(lv, "rgd_pick", ctx.a, %{"title" => "Unsaved"})
+
+      assert has_element?(lv, ~s(#{@pick_select}[data-refusals="0"]))
+
+      html =
+        lv
+        |> element(@pick_select)
+        |> render_change(%{"_kiln_ref_pick" => %{"rgd_pick" => ctx.b.id}})
+
+      assert html =~ "Save or discard the changes to this record before removing it."
+      # The changed attribute is what makes LiveView patch the focused select.
+      assert has_element?(lv, ~s(#{@pick_select}[data-refusals="1"]))
+      assert has_element?(lv, ~s(#{@pick_select} option[value="#{ctx.a.id}"][selected]))
+      refute has_element?(lv, ~s(#{@pick_select} option[value="#{ctx.b.id}"][selected]))
+    end
+
+    test "the refused option the select posted is ignored by the next change and Save",
+         ctx do
+      lv = open_editor(build_conn(), ctx.admin, ctx.post)
+      toggle(lv, "rgd_pick", ctx.a)
+      edit(lv, "rgd_pick", ctx.a, %{"title" => "Unsaved"})
+
+      lv
+      |> element(@pick_select)
+      |> render_change(%{"_kiln_ref_pick" => %{"rgd_pick" => ctx.b.id}})
+
+      # The editor form's next change carries the select's stray value too.
+      lv
+      |> form("#post-editor", form: %{title: "Host next"})
+      |> render_change(%{"_kiln_ref_pick" => %{"rgd_pick" => ctx.b.id}})
+
+      lv |> form("#post-editor") |> render_submit()
+      settle(lv)
+
+      stored = CMS.get_post!(ctx.post.id, actor: ctx.admin).custom_fields["rgd_pick"]
+      assert stored["id"] == ctx.a.id
+      assert title_of(ctx.a, ctx.admin) == "Unsaved"
     end
   end
 end
