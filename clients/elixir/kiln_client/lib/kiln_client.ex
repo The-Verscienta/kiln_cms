@@ -675,7 +675,8 @@ defmodule KilnClient do
 
   An unknown or inactive form is `reason: :not_found`, except an inactive
   form with a closed message on newer servers, which answers with
-  `"accepting" => false` and no `"fields"`. Options: `:req`.
+  `"accepting" => false`, its `"closed_message"` and `"fields" => []`.
+  Options: `:req`.
   """
   @spec form(String.t(), keyword()) :: {:ok, map()} | {:error, Error.t()}
   def form(slug, opts \\ []), do: json_get("/api/forms/" <> segment(slug), [], opts)

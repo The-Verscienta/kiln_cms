@@ -591,7 +591,7 @@ export interface FormSchema {
    * What to show in place of the fields while `accepting` is `false`: the
    * form's own message, or the server's default. `null` while it accepts
    * (absent from older servers). An inactive form that has a message answers
-   * with `accepting: false` and no `fields`; one without stays a 404.
+   * with `accepting: false` and an empty `fields`; one without stays a 404.
    */
   closed_message?: string | null;
   /** When the form opens, as ISO 8601 in UTC, or `null` (absent from older servers). */

@@ -78,7 +78,8 @@ config :kiln_cms,
   backup_hold_sweep_cron: false,
   crawler_ranges_cron: false,
   index_now_sweep_cron: false,
-  private_args_scrub_cron: false
+  private_args_scrub_cron: false,
+  form_retention_cron: false
 
 # No journey checks a crawler against a published range list, and a browser
 # run must make no outbound request to a search engine (#2586): nothing

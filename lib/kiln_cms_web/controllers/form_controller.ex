@@ -436,12 +436,19 @@ defmodule KilnCMSWeb.FormController do
 
       # Closed by its schedule, full, or inactive with a message (#2264).
       {:closed, form, reason} ->
-        message = Availability.closed_text(form, reason)
-
-        if embedded?,
-          do: html(conn, embed_page(message, :closed)),
-          else: render_message(conn, 200, :closed, message, back(conn))
+        render_closed(conn, form, reason, embedded?)
     end
+  end
+
+  # The XSS.HTML warning is the same false positive as `submit/2`'s:
+  # `embed_page/2` HTML-escapes the admin's closed message.
+  # sobelow_skip ["XSS.HTML"]
+  defp render_closed(conn, form, reason, embedded?) do
+    message = Availability.closed_text(form, reason)
+
+    if embedded?,
+      do: html(conn, embed_page(message, :closed)),
+      else: render_message(conn, 200, :closed, message, back(conn))
   end
 
   # After `run/3`, so the entry is already stored. Never raises, and takes

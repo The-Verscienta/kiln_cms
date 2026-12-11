@@ -38,24 +38,59 @@ defmodule KilnCMS.CMS.Changes.EnforceFormEntryLimits do
   end
 
   defp enforce(changeset) do
-    form_id = Ash.Changeset.get_attribute(changeset, :form_id)
-    tenant = changeset.tenant
+    if limited?(changeset) do
+      form = read_form(changeset)
 
-    # As the form pipeline (`Forms.system/0`), whoever runs the create, with
-    # `authorize_with: :error`: a refused read must not read as "no limits".
-    form =
-      CMS.get_form!(form_id,
-        actor: KilnCMS.Forms.system(),
-        authorize_with: :error,
-        tenant: tenant
-      )
-
-    if is_nil(form.max_entries) and is_nil(form.max_entries_per_email) do
-      changeset
+      if no_limits?(form) do
+        changeset
+      else
+        lock(form.id)
+        check(changeset, form, changeset.tenant)
+      end
     else
-      lock(form.id)
-      check(changeset, form, tenant)
+      changeset
     end
+  end
+
+  # `KilnCMS.Forms.submit/3` hands over the limits of the form it just read
+  # (`limits_context/1`), so a form without any is not read again here: one
+  # read fewer per submission. A form that has a limit is always re-read
+  # inside the transaction, so a limit lowered a moment ago applies. A create
+  # with no such context (none but the pipeline and admins may create) reads.
+  defp limited?(changeset) do
+    case changeset.context do
+      %{kiln_form_limits: %{max_entries: nil, max_entries_per_email: nil}} -> false
+      _unknown_or_limited -> true
+    end
+  end
+
+  @doc """
+  The changeset context `KilnCMS.Forms.submit/3` passes with a submission's
+  create: the limits of the form it read, so a form with none skips the
+  re-read and the lock.
+  """
+  @spec limits_context(map()) :: map()
+  def limits_context(form) do
+    %{
+      kiln_form_limits: %{
+        max_entries: Map.get(form, :max_entries),
+        max_entries_per_email: Map.get(form, :max_entries_per_email)
+      }
+    }
+  end
+
+  defp no_limits?(form), do: is_nil(form.max_entries) and is_nil(form.max_entries_per_email)
+
+  # As the form pipeline (`Forms.system/0`), whoever runs the create, with
+  # `authorize_with: :error`: a refused read must not read as "no limits".
+  defp read_form(changeset) do
+    changeset
+    |> Ash.Changeset.get_attribute(:form_id)
+    |> CMS.get_form!(
+      actor: KilnCMS.Forms.system(),
+      authorize_with: :error,
+      tenant: changeset.tenant
+    )
   end
 
   defp check(changeset, form, tenant) do
@@ -131,22 +166,19 @@ defmodule KilnCMS.CMS.Changes.EnforceFormEntryLimits do
     )
     |> KilnCMS.Forms.known_fields()
     |> Enum.find_value(fn
-      %{field_type: :email, name: name} ->
-        case Map.get(data, name) do
-          value when is_binary(value) ->
-            case value |> String.trim() |> String.downcase() do
-              "" -> nil
-              address -> {name, address}
-            end
-
-          _blank ->
-            nil
-        end
-
-      _other ->
-        nil
+      %{field_type: :email, name: name} -> normalized_email(name, Map.get(data, name))
+      _other -> nil
     end)
   end
+
+  defp normalized_email(name, value) when is_binary(value) do
+    case value |> String.trim() |> String.downcase() do
+      "" -> nil
+      address -> {name, address}
+    end
+  end
+
+  defp normalized_email(_name, _blank), do: nil
 
   # authorize?: false — a count of one form's stored entries, inside the
   # create that is recording a submission to it, scoped to the form's own

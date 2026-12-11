@@ -1135,6 +1135,11 @@ config :kiln_cms, :index_now_sweep_cron, "*/10 * * * *"
 config :kiln_cms, :private_args_scrub_on_boot, true
 config :kiln_cms, :private_args_scrub_cron, "50 4 * * *"
 
+# Form entry retention (#2265, `KilnCMS.Forms.RetentionWorker`): deletes form
+# entries past their form's retention, or the site default, daily. `false`
+# turns it off. Down here for the same line-anchor reason as the entry above.
+config :kiln_cms, :form_retention_cron, "40 3 * * *"
+
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.
 import_config "#{config_env()}.exs"

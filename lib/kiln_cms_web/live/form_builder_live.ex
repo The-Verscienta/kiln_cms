@@ -26,9 +26,11 @@ defmodule KilnCMSWeb.FormBuilderLive do
   alias KilnCMS.Forms.FieldOrder
   alias KilnCMS.Forms.Logic
   alias KilnCMS.Forms.Redirect
+  alias KilnCMS.Forms.Retention
   alias KilnCMSWeb.BackupComponents
   alias KilnCMSWeb.FormConditionsBuilder
   alias KilnCMSWeb.FormRedirectMessages
+  alias KilnCMSWeb.FormRetentionOptions
 
   import KilnCMSWeb.BlockComponents, only: [public_form_field: 1, field_width_class: 1]
 
@@ -57,6 +59,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
     "max_entries" => :general,
     "max_entries_per_email" => :general,
     "closed_message" => :general,
+    "retention_days" => :general,
     "notify_email" => :notifications,
     "success_message" => :confirmations,
     "redirect_url" => :confirmations,
@@ -108,6 +111,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
          # The entries `max_entries` counts (#2264), read with the Entries tab
          # when the form has a limit; nil otherwise.
          |> assign(:accepted_count, nil)
+         # The site's retention default (#2265): `{:ok, days}` (nil = forever)
+         # or `:error`, for the General tab's choice and the Entries tab's
+         # deletion dates.
+         |> assign(:site_retention, site_retention(actor, socket.assigns.current_org))
          # Entries moderation (#477): nil = every status; a submission id set
          # for the bulk mark actions, cleared on every filter change or reload
          # so a stale selection can't act on rows no longer in view.
@@ -686,6 +693,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp draft_label("max_entries"), do: gettext("Maximum entries")
   defp draft_label("max_entries_per_email"), do: gettext("Maximum entries per email address")
   defp draft_label("closed_message"), do: gettext("Message while closed")
+  defp draft_label("retention_days"), do: gettext("Keep entries")
   defp draft_label("notify_email"), do: gettext("Notify email")
   defp draft_label("success_message"), do: gettext("Success message")
   defp draft_label("redirect_url"), do: gettext("Redirect after submission (optional)")
@@ -802,16 +810,17 @@ defmodule KilnCMSWeb.FormBuilderLive do
 
     Enum.reduce_while(~w(opens_at closes_at), {:ok, params}, fn key, {:ok, acc} ->
       case Map.fetch(acc, key) do
-        :error ->
-          {:cont, {:ok, acc}}
-
-        {:ok, typed} ->
-          case utc_from_local(typed, zone) do
-            {:ok, value} -> {:cont, {:ok, Map.put(acc, key, value)}}
-            :error -> {:halt, {:error, schedule_error(key)}}
-          end
+        :error -> {:cont, {:ok, acc}}
+        {:ok, typed} -> put_schedule_utc(acc, key, typed, zone)
       end
     end)
+  end
+
+  defp put_schedule_utc(params, key, typed, zone) do
+    case utc_from_local(typed, zone) do
+      {:ok, value} -> {:cont, {:ok, Map.put(params, key, value)}}
+      :error -> {:halt, {:error, schedule_error(key)}}
+    end
   end
 
   defp schedule_error("opens_at"),
@@ -822,11 +831,12 @@ defmodule KilnCMSWeb.FormBuilderLive do
 
   # Blank limits clear them, rather than reaching the integer cast as "".
   defp limit_params(params) do
-    Enum.reduce(~w(max_entries max_entries_per_email closed_message), params, fn key, acc ->
-      case acc do
-        %{^key => typed} -> Map.put(acc, key, blank_to_nil(typed))
-        _absent -> acc
-      end
+    Enum.reduce(~w(max_entries max_entries_per_email closed_message retention_days), params, fn
+      key, acc ->
+        case acc do
+          %{^key => typed} -> Map.put(acc, key, blank_to_nil(typed))
+          _absent -> acc
+        end
     end)
   end
 
@@ -1102,6 +1112,38 @@ defmodule KilnCMSWeb.FormBuilderLive do
     socket
     |> assign(:submissions, submissions)
     |> assign(:accepted_count, accepted_count(socket))
+  end
+
+  # Read as the admin, with `authorize_with: :error`: a refused read would
+  # answer "no row", which means "forever", and the Entries tab would then say
+  # entries are kept when they are not.
+  defp site_retention(actor, org) do
+    case CMS.list_form_retention_settings(
+           actor: actor,
+           tenant: org,
+           authorize_with: :error
+         ) do
+      {:ok, []} -> {:ok, nil}
+      {:ok, [%{retention_days: days} | _rest]} -> {:ok, days}
+      _unreadable -> :error
+    end
+  end
+
+  # How long this form keeps entries (#2265): `{:ok, days}` (nil = forever),
+  # or `:error` when it follows a site default that couldn't be read.
+  defp form_retention(%{retention_days: nil}, :error), do: :error
+
+  defp form_retention(form, site_retention),
+    do: {:ok, Retention.effective_days(form, elem_or_nil(site_retention))}
+
+  defp elem_or_nil({:ok, days}), do: days
+  defp elem_or_nil(:error), do: nil
+
+  defp deleted_on(inserted_at, days) do
+    case Retention.deletes_at(inserted_at, days) do
+      nil -> nil
+      at -> Calendar.strftime(at, "%Y-%m-%d")
+    end
   end
 
   # What `max_entries` counts (#2264), only for a form that has the limit.
@@ -2823,7 +2865,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 </div>
                 <p id="gf-schedule-help" class="sm:col-span-2 -mt-1 text-xs text-base-content/70">
                   {gettext(
-                    "Times are in %{zone}, the form's time zone. Leave either blank for no limit on that side. Pages can take up to a minute to show the change; submissions are refused on time.",
+                    "Times are in %{zone}, the form's time zone. Leave either blank for no limit on that side. Pages can take a few minutes to show the change; submissions are refused on time.",
                     zone: DateLimits.time_zone(@form)
                   )}
                 </p>
@@ -2871,7 +2913,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     {if Enum.any?(@fields, &(&1.field_type == :email)),
                       do:
                         gettext(
-                          "Counted by the first email field a visitor fills in. A visitor over the limit is told that address has already been used."
+                          "Counted by the first email field a visitor fills in. A visitor over the limit is told that address has already been used, so anyone who types an address learns whether it has sent this form."
                         ),
                       else:
                         gettext(
@@ -2895,6 +2937,27 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   <p id="gf-closed-message-help" class="mt-1 text-xs text-base-content/70">
                     {gettext(
                       "Shown in place of the fields before the form opens, after it closes and once it is full. With a message, an inactive form shows it too, instead of a page that isn't found."
+                    )}
+                  </p>
+                </div>
+                <div class="sm:col-span-2">
+                  <label for="gf-retention" class="text-sm font-medium">
+                    {gettext("Keep entries")}
+                  </label>
+                  <select
+                    id="gf-retention"
+                    name="form[retention_days]"
+                    aria-describedby="gf-retention-help"
+                    class="field-select mt-1"
+                  >
+                    {Phoenix.HTML.Form.options_for_select(
+                      FormRetentionOptions.form_options(@form.retention_days, @site_retention),
+                      to_string(shown(@form_draft, "retention_days", @form.retention_days))
+                    )}
+                  </select>
+                  <p id="gf-retention-help" class="mt-1 text-xs text-base-content/70">
+                    {gettext(
+                      "Entries are deleted this long after they arrive, spam included, by a job that runs once a day. The site default is set in Form settings."
                     )}
                   </p>
                 </div>
@@ -3212,6 +3275,24 @@ defmodule KilnCMSWeb.FormBuilderLive do
           </section>
 
           <section :if={@tab == :entries} class="max-w-3xl space-y-3">
+            <% retention = form_retention(@form, @site_retention) %>
+            <p
+              :if={retention != :error}
+              id="entries-retention"
+              class="flex items-center gap-1.5 text-sm text-base-content/80"
+            >
+              <.icon name="hero-clock" class="size-4 shrink-0" />
+              <span :if={elem(retention, 1)}>
+                {ngettext(
+                  "Entries are deleted %{count} day after they arrive.",
+                  "Entries are deleted %{count} days after they arrive.",
+                  elem(retention, 1)
+                )}
+              </span>
+              <span :if={is_nil(elem(retention, 1))}>
+                {gettext("Entries are kept until you delete them.")}
+              </span>
+            </p>
             <p
               :if={@form.max_entries && @accepted_count}
               id="entries-limit"
@@ -3371,6 +3452,18 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     {Calendar.strftime(submission.inserted_at, "%Y-%m-%d %H:%M")} UTC
                   </time>
                 </div>
+                <p
+                  :if={
+                    retention != :error &&
+                      deleted_on(submission.inserted_at, elem(retention, 1))
+                  }
+                  id={"submission-#{submission.id}-deletes"}
+                  class="mt-1 text-xs text-base-content/70"
+                >
+                  {gettext("Deleted on %{date}",
+                    date: deleted_on(submission.inserted_at, elem(retention, 1))
+                  )}
+                </p>
                 <% {current, orphaned} = entry_rows(submission.data, @fields) %>
                 <dl class="mt-1 grid gap-x-4 gap-y-0.5 sm:grid-cols-2">
                   <div :for={{field, value} <- current} class="flex gap-2">

@@ -489,7 +489,8 @@ defmodule KilnCMS.Forms do
         challenge: Keyword.get(opts, :challenge)
       },
       actor: system(),
-      tenant: form.org_id
+      tenant: form.org_id,
+      context: KilnCMS.CMS.Changes.EnforceFormEntryLimits.limits_context(form)
     )
     |> case do
       {:ok, submission} -> {:ok, after_record(form, form_fields, data, params, submission)}

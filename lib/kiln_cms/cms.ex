@@ -1067,6 +1067,9 @@ defmodule KilnCMS.CMS do
         action: :rename_key,
         args: [:form_id, :field_id, :from, :to]
 
+      define :prune_expired_form_submissions, action: :prune_expired, args: [:form_id]
+      define :erase_form_submissions_by_email, action: :erase_by_email, args: [:email]
+
       define :mark_form_submission_spam, action: :mark_spam
       define :mark_form_submission_reviewed, action: :mark_reviewed
       define :destroy_form_submission, action: :destroy

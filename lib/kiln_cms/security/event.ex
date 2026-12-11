@@ -88,7 +88,12 @@ defmodule KilnCMS.Security.Event do
     :socket_session_ended,
     # An admin replaced a webhook endpoint's signing secret (#2383). The
     # target is the endpoint; never the secret or the URL.
-    :webhook_secret_rotated
+    :webhook_secret_rotated,
+    # Form entries deleted in bulk (#2265): by the daily retention prune, one
+    # per form that lost any (no person), or by an admin's erasure request,
+    # one per request even when nothing matched. Never the address asked
+    # for, never an entry's data.
+    :form_entries_deleted
   ]
 
   # The only metadata keys each type may carry. None names a person: who is in
@@ -161,7 +166,11 @@ defmodule KilnCMS.Security.Event do
     # `surface`: which socket re-check closed it — "gql" today.
     socket_session_ended: ~w(surface),
     # `format`: the endpoint's delivery format, "kiln" or "slack".
-    webhook_secret_rotated: ~w(format)
+    webhook_secret_rotated: ~w(format),
+    # `reason`: "retention" or "erasure". `form_id`/`form_slug`: the form a
+    # retention prune deleted from; absent for an erasure, which spans the
+    # site's forms.
+    form_entries_deleted: ~w(deleted form_id form_slug reason)
   }
 
   @max_metadata_keys 8

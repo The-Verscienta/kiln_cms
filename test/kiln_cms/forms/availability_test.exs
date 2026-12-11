@@ -169,15 +169,30 @@ defmodule KilnCMS.Forms.AvailabilityTest do
     end
 
     test "a limit lowered after the form was read applies to the next submission" do
-      form = form!(%{})
+      form = form!(%{max_entries: 5})
       assert {:ok, _} = Forms.submit(form, %{"email" => "a@example.com"})
 
       CMS.update_form!(CMS.get_form!(form.id, authorize?: false), %{max_entries: 1},
         authorize?: false
       )
 
-      # `form` is the struct read before the limit was set.
+      # `form` is the struct read before the limit was lowered.
       assert {:error, {:closed, :full}} = Forms.submit(form, %{"email" => "b@example.com"})
+    end
+
+    # A form read with no limit skips the re-read (one read fewer per
+    # submission): a limit set in the moment between that read and the insert
+    # applies from the next read on.
+    test "a limit set after a limit-less form was read applies once the form is read again" do
+      form = form!(%{})
+      assert {:ok, _} = Forms.submit(form, %{"email" => "a@example.com"})
+
+      updated =
+        CMS.update_form!(CMS.get_form!(form.id, authorize?: false), %{max_entries: 1},
+          authorize?: false
+        )
+
+      assert {:error, {:closed, :full}} = Forms.submit(updated, %{"email" => "b@example.com"})
     end
   end
 
