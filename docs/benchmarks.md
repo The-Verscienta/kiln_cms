@@ -146,8 +146,8 @@ Measured on 2026-10-24 against `main` at `c4946b059` (the feed's server side,
   fan-out. #2083 moved the local fan-out to a relay: p99 is now 143 ms, but
   p95 was still about four times the 0-subscriber leg (see
   [With the feed relay](#with-the-feed-relay)). The relay now paces its
-  sends ([With a paced relay](#with-a-paced-relay)); not yet re-measured
-  here.
+  sends, and 10,000-subscriber publish p95 is within noise of the
+  0-subscriber leg ([With a paced relay](#with-a-paced-relay)).
 - **The fan-out goes the other way.** One live edit of the story re-fires
   every update that references it: 486–513 re-fires, drained in 1.4–1.7 s,
   at about 30 queries and 20 commits each. Its single feed event lists all
@@ -297,9 +297,8 @@ The relay now sends to at most 1,000 subscribers at a time and pauses 1 ms
 between chunks (`KilnCMS.Delivery.Feed.Relay`, "Paced fan-out"), so the
 subscribers an event wakes never fill the run queues all at once.
 
-**The live-blog benchmark has not been re-run on it.** What was measured is
-a stand-alone model of the problem, on 2026-12-11, on the same machine while
-it was heavily shared (load average about 60): a bare `Phoenix.PubSub`,
+First, a stand-alone model of the problem, on 2026-12-11, on the same
+machine while it was heavily shared (load average about 60): a bare `Phoenix.PubSub`,
 10,000 subscribers that each update one shared ETS counter per event (as the
 benchmark's do), and a "publisher" that hands the event to a relay process
 and then makes 30 message round trips, standing in for the rest of the
@@ -313,9 +312,30 @@ publish. 40 events per row; milliseconds.
 The publisher's tail behind the fan-out is gone; the last subscriber's
 latency did not measurably change on a machine this loaded (it is dominated
 by the subscribers' own work, and the nine pauses add about 10–20 ms).
-Whether this meets #2083's goal (10,000-subscriber publish p95 within noise
-of the 0-subscriber leg) needs `BENCH_SUBSCRIBERS=0,10000
-scripts/benchmarks/live_blog.sh` on a quiet machine.
+
+**The live-blog benchmark**, re-run on 2026-12-11 with
+`BENCH_SUBSCRIBERS=0,10000 scripts/benchmarks/live_blog.sh`: 30-minute legs
+(as in the first table), both in one session, same machine, Erlang/OTP 29,
+Elixir 1.20.5. Load average 2–5 at the start, up to 14 by the end of the
+10,000 leg. Milliseconds.
+
+| Feed subscribers | Updates | Publish p50 / p95 / p99 | Fire p50 / p95 | Feed event p95 | Last subscriber p50 / p95 |
+|---|---|---|---|---|---|
+| 0 | 509 | 30.9 / 81.9 / 136.2 | 56.4 / 127.5 | 114.9 | – |
+| 10,000 | 502 | 42.8 / 83.9 / 341.9 | 107.3 / 185.9 | 51.7 | 123.5 / 200.6 |
+
+- **Publish p95 is within noise of the 0-subscriber leg** (83.9 against
+  81.9 ms), which is #2083's goal. Before pacing it was 123.5 against
+  32.9 ms; on `main` before the relay, 356.8 against 35.9 ms.
+- **The baseline was noisier than in earlier runs.** The 0-subscriber leg's
+  p95 is 82 ms here against 33–36 ms before: during it a backlog of
+  undeliverable mail jobs (no mail server is configured in the benchmark)
+  kept retrying, and other queues peaked at 669 jobs against 13 in the
+  10,000 leg. Read the p95 match with that in mind.
+- **Some cost is left at the median and in the tail.** Publish p50 is 12 ms
+  higher and p99 206 ms higher with 10,000 subscribers, and fire p50 roughly
+  doubles: the subscribers' own work still takes CPU from the node, only no
+  longer all at once in front of the publisher.
 
 ### Change feed over SSE: fan-out
 
