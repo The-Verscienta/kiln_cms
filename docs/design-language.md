@@ -84,10 +84,21 @@ line or the line above (`<%!-- contrast-ok: decorative glyph --%>`). Opacity
 on an icon that carries meaning (the flash close button) is still `/70`.
 
 `test/kiln_cms_web/muted_text_contrast_test.exs` enforces this by scanning
-`lib/kiln_cms_web` for `text-base-content/N` and bare `opacity-N` below 70:
+`lib/kiln_cms_web` for `text-base-content/N` and `opacity-N` below 70. A
+variant prefix does not hide a hit: `hover:opacity-50` and
+`group-hover/x:opacity-60` dim text in that state and are flagged like bare
+`opacity-50`. The one accepted prefix is a disabled state (`disabled:`,
+`aria-disabled:`, `group-disabled:`, `peer-disabled:`): WCAG 1.4.3 exempts
+inactive controls, and the dimming is how they say so.
 
-- Public paths (controller templates, block components, and the live views
-  that render before sign-in) must have **zero** hits.
+- Public paths (controller templates, `core_components.ex`, block
+  components, and the live views that render before sign-in) must have
+  **zero** hits.
+- `layouts.ex` mixes public and console markup, so its public function
+  components (`auth`, `app`, `public`, `flash_group`, `locale_switcher`, …,
+  listed in the test's `@public_functions`) are checked one function at a
+  time and must have zero hits; the rest of the file is ratcheted with the
+  console. A new public component in a mixed file goes on that list.
 - The console is a **ratchet** against
   `test/kiln_cms_web/muted_text_console_baseline.txt`: a file may not gain
   hits. When you lower a count, regenerate the baseline with
