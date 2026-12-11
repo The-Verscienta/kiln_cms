@@ -210,7 +210,7 @@ defmodule KilnCMSWeb.BackupSettingsLiveTest do
       assert source_of(lv, "BACKUP_STALE_AFTER_HOURS") =~ "36 hours"
 
       assert has_element?(lv, "#backup-setting-BACKUP_BEFORE_ALLOW_FAILURE[data-source=refused]")
-      assert source_of(lv, "BACKUP_LOCK_WAIT_SECONDS") =~ "Default"
+      assert source_of(lv, "BACKUP_LOCK_WAIT_SECONDS") =~ "Not set in the environment"
 
       refute html =~ "raw-refused-text"
       refute render(lv) =~ "raw-refused-text"

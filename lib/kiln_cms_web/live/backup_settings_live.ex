@@ -22,13 +22,20 @@ defmodule KilnCMSWeb.BackupSettingsLive do
 
   ## While the console shares an origin
 
-  `BACKUP_DIR` and the `BACKUP_MEDIA_EXCLUDE` globs are paths on this server,
-  which a site's injected code could read off this page while the console
-  shares its address with several organizations' sites (threat model,
-  residual 16). Then the page shows the shared notice
-  (`KilnCMSWeb.ConsoleOriginComponents.notice/1`) and hides those two values,
-  asking `KilnCMSWeb.ConsoleOriginComponents.refusal/0` (fail-closed) again on
-  every patch.
+  `BACKUP_DIR` and the `BACKUP_MEDIA_EXCLUDE` globs are paths on this server.
+  While the console shares its address with several organizations' sites
+  (threat model, residual 16) the page shows the shared notice
+  (`KilnCMSWeb.ConsoleOriginComponents.notice/1`) and leaves those two values
+  out, asking `KilnCMSWeb.ConsoleOriginComponents.refusal/0` (fail-closed)
+  again on every patch. This keeps the new page from adding to what a
+  shared origin exposes; it is not, on its own, a guarantee: the History
+  tab (`KilnCMSWeb.BackupLive`) still names the backup directory.
+
+  ## Sources
+
+  A row's source is "Environment" only when the environment set the value.
+  Anything else, a default or a value set by another config file, reads
+  "Not set in the environment" (see `KilnCMS.Backups.Settings`).
   """
   use KilnCMSWeb, :live_view
 
@@ -234,7 +241,7 @@ defmodule KilnCMSWeb.BackupSettingsLive do
 
   defp source_label(:env), do: gettext("Environment")
   defp source_label(:refused), do: gettext("Your value was refused, default used")
-  defp source_label(_default), do: gettext("Default")
+  defp source_label(_default), do: gettext("Not set in the environment")
 
   defp source_variant(:env), do: "info"
   defp source_variant(:refused), do: "warning"

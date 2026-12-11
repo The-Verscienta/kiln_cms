@@ -10,7 +10,10 @@ defmodule KilnCMS.Backups.Settings do
   `sources:` map from the variable's name to one of:
 
     * `:env`: the environment set a value, and it was used;
-    * `:default`: the variable is unset or blank, so the default stands;
+    * `:default`: the variable is unset or blank, so the value comes from
+      elsewhere: the default, or another config file (a project's
+      `config/prod.exs`, say). So `:default` means "not from the
+      environment", not "equal to the default";
     * `:refused`: the variable was set to something the reader refused, so
       the default stands (the boot warned about it).
 
@@ -26,7 +29,7 @@ defmodule KilnCMS.Backups.Settings do
   `BACKUP_RCLONE_REMOTE` is only "set" or "not set" (a remote can carry
   credentials), and `BACKUP_DATABASE_URL` has no row at all. `BACKUP_DIR`
   and the `BACKUP_MEDIA_EXCLUDE` globs are paths on this server; the page
-  decides whether to show them (threat model, residual 16).
+  decides whether to show them.
   """
 
   alias KilnCMS.Backups
