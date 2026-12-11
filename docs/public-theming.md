@@ -200,7 +200,10 @@ Every code block and every table on a public page is a keyboard stop, so a
 reader without a mouse can Tab to it and scroll it with the arrow keys:
 
 - a code block is `<pre tabindex="0" role="group" aria-label="Code sample">`
-  ([#2164](https://github.com/The-Verscienta/kiln_cms/issues/2164));
+  ([#2164](https://github.com/The-Verscienta/kiln_cms/issues/2164)),
+  including one inside a block a plugin contributes, which keeps the
+  attributes its plugin wrote and gains the ones it lacks
+  ([#2466](https://github.com/The-Verscienta/kiln_cms/issues/2466));
 - a table sits in
   `<div class="kiln-table-wrap" tabindex="0" role="group" aria-label="Scrollable table">`
   ([#2464](https://github.com/The-Verscienta/kiln_cms/issues/2464)).

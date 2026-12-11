@@ -42,6 +42,19 @@ defmodule KilnCMS.CodeBlocks do
   The `:json` artifact is data and carries the stored prose unchanged; a
   consumer rendering from it adds its own.
 
+  ## Plugin blocks
+
+  A plugin-contributed block (D18) renders its own `:web` HTML, which never
+  passes through the rich-text renderer. `KilnCMS.Blocks.render/2` runs
+  `plugin_focusable/2` over that HTML instead (#2466), so a plugin's `<pre>`
+  takes focus and a name the same way, in delivery, every preview, `columns`
+  cells and the fired `:web` artifact. A plugin does nothing to opt in.
+
+  Plugin HTML is not scrubbed, so its `<pre>` can carry any attributes; that
+  pass therefore reads any `<pre …>` start tag and only adds what the tag
+  lacks. A tag that already has a `tabindex` is the plugin's own decision
+  and is left as it is.
+
   ## Locale
 
   The label is translated in the calling process's Gettext locale. Delivery
@@ -81,6 +94,72 @@ defmodule KilnCMS.CodeBlocks do
     else
       html
     end
+  end
+
+  # Either a span whose text is not markup (a comment, or the content of a
+  # `script`, `style`, `textarea` or `title` element), kept as it is so a
+  # `"<pre>"` in a script's string stays valid JavaScript; or any `<pre>` start
+  # tag, attributes and all. A quoted attribute value may hold a `>`, so the
+  # attributes are read value by value rather than up to the first `>`.
+  # `(?=[\s>/])` keeps `<prefix>` and `<pre-x>` out.
+  @any_pre ~r{(<!--.*?-->|<(script|style|textarea|title)\b.*?</\2\s*>)|<pre(?=[\s>/])((?:[^>"']|"[^"]*"|'[^']*')*?)(\s*/?)>}is
+
+  @doc """
+  The pass for a plugin block's `:web` HTML (#2466): adds `tabindex="0"`,
+  `role="group"` and an `aria-label` to every `<pre>` start tag, whatever
+  other attributes it has. Text that is not markup (comments, and the
+  content of `script`, `style`, `textarea` and `title`) is left alone.
+
+  It only adds what is missing. A tag that already has a `tabindex` is left
+  alone; one with its own `role` keeps it; one with an `aria-label` or
+  `aria-labelledby` keeps its name. A second pass changes nothing. The label
+  is HTML-escaped.
+
+      iex> KilnCMS.CodeBlocks.plugin_focusable(~s(<pre class="x"><code>y</code></pre>), "Code")
+      ~s(<pre class="x" tabindex="0" role="group" aria-label="Code"><code>y</code></pre>)
+  """
+  @spec plugin_focusable(String.t(), String.t()) :: String.t()
+  def plugin_focusable(html, label \\ gettext("Code sample"))
+
+  def plugin_focusable(html, label) when is_binary(html) and is_binary(label) do
+    if Regex.match?(~r/<pre/i, html) do
+      Regex.replace(@any_pre, html, fn
+        match, kept, _element, _attrs, _close when kept != "" -> match
+        tag, _kept, _element, attrs, close -> name_pre(tag, attrs, close, label)
+      end)
+    else
+      html
+    end
+  end
+
+  defp name_pre(tag, attrs, close, label) do
+    names = attr_names(attrs)
+
+    if "tabindex" in names do
+      tag
+    else
+      added = [
+        ~s( tabindex="0"),
+        if("role" in names, do: [], else: ~s( role="group")),
+        if("aria-label" in names or "aria-labelledby" in names,
+          do: [],
+          else: ~s( aria-label="#{escape(label)}")
+        )
+      ]
+
+      # Keep the tag's own spelling of `pre` (`<PRE` stays `<PRE`).
+      IO.iodata_to_binary([binary_part(tag, 0, 4), attrs, added, close, ">"])
+    end
+  end
+
+  # The attribute names in a start tag's attribute text, lowercased. Every
+  # `=value`, quoted or not, is dropped first, so neither `title="tabindex"`
+  # nor `data-x=tabindex` names a `tabindex`.
+  defp attr_names(attrs) do
+    ~r/\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]*)/
+    |> Regex.replace(attrs, " ")
+    |> String.split(~r/[\s\/]+/, trim: true)
+    |> Enum.map(&String.downcase/1)
   end
 
   @doc """

@@ -161,13 +161,32 @@ defmodule KilnCMS.Blocks do
   maps a rendered value back to — the same id the in-context editor exposes as
   `data-kiln-block-id`. It recurses for free: container blocks (e.g. `columns`)
   render their children through this same function. Non-map renders (`nil`) and
-  the `:web`/`:json_ld` surfaces are untouched.
+  the `:json_ld` surface are untouched.
+
+  On the `:web` surface a **plugin** block's HTML gets its `<pre>`s made
+  keyboard-focusable and named (`KilnCMS.CodeBlocks.plugin_focusable/2`,
+  #2466), as core rich text already does for its own. Core blocks' `:web`
+  renders are untouched.
   """
   @spec render(struct(), Kiln.Block.Renderer.surface()) :: iodata() | map() | nil
   def render(%module{} = block, :json) do
     case module.render(block, :json) do
       %{} = map -> maybe_put_id(map, Map.get(block, :id))
       other -> other
+    end
+  end
+
+  # A plugin block's `:web` HTML gets the code-block focus pass the core
+  # rich-text renderer runs on its own output (#2466, `KilnCMS.CodeBlocks`).
+  # Delivery, the previews, `columns` cells and the fired artifact all render
+  # a block through here, so this is the one place it needs to run.
+  def render(%module{} = block, :web) do
+    html = module.render(block, :web)
+
+    if (is_binary(html) or is_list(html)) and module in Kiln.Plugins.blocks() do
+      html |> IO.iodata_to_binary() |> KilnCMS.CodeBlocks.plugin_focusable()
+    else
+      html
     end
   end
 
