@@ -27,10 +27,12 @@ defmodule KilnCMS.Accounts.Invitation do
     * **Retire** — the invitations system actor only, when a membership
       change supersedes the invitation (#2452); recorded as
       `invitation_revoked`.
-    * **Look a token up, accept, consume** — the system only. Forbidden to every
+    * **Look a token up, list an address's live invitations, accept,
+      consume** — the system only. Forbidden to every
       authorized caller *before* the admin bypass, so not even an admin can
       call them with an actor; the accept paths call them with
-      `authorize?: false` once the token is in hand.
+      `authorize?: false` once the token is in hand, and single sign-on
+      once the provider has verified the address (#2450).
     * **Prune** — the daily AshOban sweep.
 
   Nothing here is an API surface: no JSON:API, GraphQL or MCP exposure.
@@ -191,6 +193,20 @@ defmodule KilnCMS.Accounts.Invitation do
       prepare KilnCMS.Accounts.Preparations.InvitationByToken
     end
 
+    # The live invitations an address holds, on one site or on every site
+    # (#2450): what a single sign-on for an address with no account honours.
+    # System-only (see the preparation). Site SSO asks for its own site; the
+    # operator's provider for every site, and honours only the ones a
+    # standing platform admin sent. Callers lock the rows `:for_update` inside
+    # the transaction that honours them.
+    read :live_for_address do
+      description "The live invitations an address holds, on one site or every site (system-only)."
+      argument :email, :ci_string, allow_nil?: false
+      argument :organization_id, :uuid
+      prepare KilnCMS.Accounts.Preparations.LiveInvitationsForAddress
+      prepare build(sort: [inserted_at: :asc])
+    end
+
     # An invitation used up by its acceptance. No audit event of its own:
     # `Invitations.honour/4`, its one caller on the accept paths, records
     # `invitation_accepted` beside it (#2575).
@@ -238,7 +254,7 @@ defmodule KilnCMS.Accounts.Invitation do
     # admitted. Up here it binds everyone; the accept paths pass
     # `authorize?: false` once they hold the token. The preparation and the
     # accept implementation refuse an actor-carrying call as well.
-    policy action([:by_token, :consume, :accept_existing]) do
+    policy action([:by_token, :live_for_address, :consume, :accept_existing]) do
       forbid_if always()
     end
 
@@ -283,6 +299,12 @@ defmodule KilnCMS.Accounts.Invitation do
     # `:add_or_invite` only ever invites (`Invitations.AddOrInvite`).
     policy action([:invite, :resend, :revoke, :add_or_invite]) do
       authorize_if KilnCMS.Accounts.Checks.SiteAdminOfInvitationOrg
+    end
+
+    # The system-only reads, named here too so no policy below the bypass
+    # can be read as admitting them (refused above already).
+    policy action([:by_token, :live_for_address]) do
+      forbid_if always()
     end
 
     # The system-only writes, refused to every person. `:retire` repeats its

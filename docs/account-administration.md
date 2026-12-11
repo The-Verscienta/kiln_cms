@@ -788,8 +788,13 @@ On the invitation page:
   ([If the invitee is already a member](#if-the-invitee-is-already-a-member)).
   To change their tier, edit their row on Team.
 
-Accepting *through* single sign-on is not supported: the invitee accepts with a
-password or with an account they already have.
+An invitee with no account can also accept by signing in with single sign-on
+(#2450): through the site's own provider, for any invitation to that site, or
+through the instance's provider, for invitations a platform admin sent (all of
+them at once). The account is created with the invited tier and the invitation
+is used up, as with the link, and the site's log records `invitation_accepted`
+with `via` `sso`. Someone who already has an account accepts with the link. See
+[Single sign-on](sso.md).
 
 ## What happens when someone registers
 

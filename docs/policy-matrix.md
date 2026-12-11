@@ -1147,7 +1147,7 @@ Registrations pages read one org's rows by `organization_id`.
 | `for_org` | ✅ | ✅ own site, on its host | ❌ | ❌ | ❌ |
 | `invite`, `resend`, `revoke` | ✅ | ✅ own site, on its host, editor/viewer tier, no custom role | ❌ | ❌ | ❌ |
 | `add_or_invite` | ✅ | ✅ as above, and it only invites | ❌ | ❌ | ❌ |
-| `by_token`, `consume`, `accept_existing` | ⚙️ | ⚙️ | ⚙️ | ⚙️ | ⚙️ |
+| `by_token`, `live_for_address`, `consume`, `accept_existing` | ⚙️ | ⚙️ | ⚙️ | ⚙️ | ⚙️ |
 | `retire` | ❌ | ❌ | ❌ | ❌ | ❌ (⚙️ system actor, `:invitations`) |
 | `prune_expired` | ✅ | ❌ | ❌ | ❌ | ❌ (⚙️ AshOban sweep) |
 
@@ -1185,13 +1185,19 @@ suppressed address is refused to anyone the platform bypass does not admit as
 person's sends draw on a per-sender budget
 (`AccountThrottle.allow_invitation_from?/1`).
 
-The three system-only actions are `forbid_if always()` declared **above** the
+The four system-only actions are `forbid_if always()` declared **above** the
 platform-admin bypass, because a passing bypass skips every policy below it.
 They are reached only with `authorize?: false`, by `KilnCMS.Accounts.Invitations`,
 `Invitations.AcceptExisting`, `Invitations.AddOrInvite` (retiring an invitation a
 direct add superseded) and `Changes.AcceptInvitation`, once the token is in hand.
-`:by_token`'s preparation and `:accept_existing`'s implementation also refuse any
-actor-carrying call. The AshOban bypass is unconditional and first, as on
+`:live_for_address` (#2450), an address's live invitations on one site or on
+every site, is read the same way by single sign-on once the provider has
+verified the address: `SiteSso.Admission` for the site's own invitation, and
+`Changes.RegisterWithSso` for those a standing platform admin sent; each locks
+the rows `:for_update` inside the transaction that honours them. The two reads
+are also named in a `forbid_if always()` policy below the bypass. `:by_token`'s
+and `:live_for_address`'s preparations and `:accept_existing`'s implementation
+also refuse any actor-carrying call. The AshOban bypass is unconditional and first, as on
 `OrgMembership`, because the scheduler reads before its worker destroys.
 
 `UserIdentity` — every action is forbidden to every role; only

@@ -2409,6 +2409,49 @@ creates an account and grants a site tier.
 - **Invite-only sites.** Accepting deliberately skips the `:registration_enabled`
   check: on an invite-only site this is how accounts arrive. The admin's
   choice to invite is the control.
+- **Accepting through single sign-on (#2450).** An address with **no
+  account** and a live invitation is admitted by single sign-on, and the
+  invitation is honoured (`Invitations.honour/4`, `via` `sso` on
+  `invitation_accepted`).
+  - *The proof is the provider-verified address*, in place of the mailed
+    token: the identity provider asserts the address and `email_verified`,
+    as for every SSO sign-in. A site's own provider must also vouch for a
+    domain the site verified by DNS and whose record is still published
+    (`SiteSso.Admission`, rules 1 and 2), so a site admin's provider can only
+    speak for that site's own domains.
+  - *Site SSO honours the site's own invitation, from any sender*
+    (`SiteSso.Admission`, rule 5): the (site, address) invitation, in either
+    registration mode, at the invited tier and not queued by
+    `approval_for_site_sso` (the invitation is the admin's decision). An
+    `:admin` invitation needs its sender to still be a standing platform
+    admin. The new account holds that site's membership and nothing else, so
+    rule 3 (no access elsewhere) holds.
+  - *The operator's SSO honours only invitations a standing platform admin
+    sent* (`Changes.RegisterWithSso`, `Invitations.sent_by_platform_admin?/1`),
+    and only under invite-only. That provider signs in to the whole
+    deployment, not to the site that invited: a site admin's invitation must
+    not silently enrol someone in that site through a sign-in made for
+    another, so it needs its link or that site's own provider. Under open
+    registration nothing is honoured there, and the link still works.
+  - *Single use.* The invitations are re-read `FOR UPDATE` inside the
+    transaction that creates the account, with each sender checked again,
+    and consumed in it; the account, the memberships and the consumption
+    commit together or not at all. An invitation gone by then (revoked, or
+    accepted by its link meanwhile) leaves site SSO judging the address as
+    uninvited, and makes the operator's SSO refuse it with nothing created.
+  - *Expired or revoked invitations admit nobody*: the read
+    (`Invitation.:live_for_address`, system-only) returns only rows not past
+    `expires_at`, and a revoked one is gone.
+  - *Identical refusals.* An uninvited address, an expired or revoked
+    invitation, another site's invitation (site SSO), an `:admin` invitation
+    whose sender was demoted, and a site admin's invitation on the operator's
+    SSO are refused exactly as an uninvited address is, so nothing can be
+    learnt about who is invited (`site_sso_invitation_test.exs`,
+    `sso_invitation_test.exs`).
+  - *Existing accounts are unchanged*, an unconfirmed one taken over by the
+    operator's SSO included: it signs in as before and its invitation stays
+    live for the link (an unconfirmed account's takeover does not also
+    honour an invitation).
 - **Residuals.** (1) *The token is in the request path.* The request log line
   shows it as `[FILTERED]` (`GET /auth/invite/[FILTERED]`), and the missed-path
   list never records a path that carries it (#2449), as for `/magic_link/…` and
@@ -2418,9 +2461,10 @@ creates an account and grants a site tier.
   days later, as for reset and magic-link mail. (3) *Whoever holds the mail
   holds the invitation.* A forwarded or intercepted link is accepted by
   whoever opens it first; the account it creates has the invited address,
-  and an admin can remove the membership from Team. (4) *Accepting through single sign-on is not supported*, so an
-  invitee whose organization signs in by SSO must still accept with a password
-  or an existing account first. (5) *Pending invitations from before #2452.*
+  and an admin can remove the membership from Team. (4) *Accepting through
+  single sign-on covers new accounts only* (#2450, above): an invitee who
+  already has an account accepts with the link, and a site admin's
+  invitation is not honoured by the operator's provider. (5) *Pending invitations from before #2452.*
   A tier change or removal made on a build that had invitations but not #2452
   did not retire the member's pending invitation, so for up to 7 days after
   upgrading such a link raises a demoted member back (and, as before, re-adds
@@ -3381,8 +3425,8 @@ was named, never to the person who named it.
 | Registration with self-registration off | A known and an unknown address are refused with the same error, and nobody is mailed. | `enumeration_registration_test.exs` | None. |
 | Email confirmation link | A made-up token, a used one and one for a deleted account are refused alike; the page the link opens is the same for a real token and a made-up one. | `enumeration_confirmation_test.exs` | None. A token is mailed only to the address it names. |
 | Newsletter subscribe | New, pending, confirmed and unsubscribed addresses get the same page. A malformed address is the one distinct answer and says nothing about anyone. | `enumeration_newsletter_test.exs` | Owner-only mail; pending address can be re-mailed (below). |
-| Site SSO (`/editor/site-sso`) | An existing account, an account with access only on another site, an unconfirmed account and an invite-only refusal share one answer; an existing and a new account are both signed in with the same response. | `enumeration_site_sso_test.exs` | Server logs; `register_with_sso` (below). |
-| `register_with_sso` | Covered by the site SSO test: the caller has already proved, at the provider, that they hold the address. | `enumeration_site_sso_test.exs` | Invite-only refusal (below). |
+| Site SSO (`/editor/site-sso`) | An existing account, an account with access only on another site, an unconfirmed account and an invite-only refusal share one answer; an existing and a new account are both signed in with the same response. Under invite-only, an expired, revoked or other site's invitation, or an `:admin` one whose sender was demoted, is refused as `:registration_disabled`, like no invitation (#2450, `site_sso_invitation_test.exs`). | `enumeration_site_sso_test.exs` | Server logs; `register_with_sso` (below). |
+| `register_with_sso` | Covered by the site SSO test: the caller has already proved, at the provider, that they hold the address. Under invite-only, an expired or revoked invitation, an `:admin` one whose sender was demoted and a site admin's invitation get the uninvited address's error (#2450, `sso_invitation_test.exs`). | `enumeration_site_sso_test.exs` | Invite-only refusal (below). |
 | Passkey options and verify | `options` ignores any identifier and offers no credential list. `verify` answers one 401 and one sentence for an unknown credential, one that fails verification, a regressed counter, a malformed payload and a missing challenge. | `enumeration_passkey_test.exs` | An unknown credential skips signature work (below). |
 | API key sign-in | A key that never existed, an expired key and a revoked key are refused with the same status, challenge header and envelope. | `enumeration_api_key_test.exs` | None. A key is a random secret, not an address. |
 | JSON:API, GraphQL, MCP reads | `User` is not a JSON:API resource, a GraphQL type or an MCP tool. A filter or sort through the content's `author` relationship (`filter[author][email]`, `sort=author.email`, an MCP `author.email` filter) answers an anonymous reader, a viewer and an editor the same for a registered and an unregistered address. An admin control proves the question is answerable, so the empty result comes from the read policy. | `enumeration_api_reads_test.exs` | None. |

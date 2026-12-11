@@ -1067,8 +1067,15 @@ defmodule KilnCMS.Accounts.User do
       argument :email, :ci_string, allow_nil?: false
       argument :name, :string, constraints: [max_length: KilnCMS.Limits.line()]
 
-      # Invite-only mode applies here exactly as on every other registration.
-      validate KilnCMS.Accounts.Validations.RegistrationEnabled
+      # Set by `Admission` for an address holding a live invitation to the site
+      # (#2450), which it honours in the same transaction: an invitation is how
+      # accounts arrive on an invite-only site, as `:register_with_invitation`.
+      argument :invited?, :boolean, default: false, allow_nil?: false
+
+      # Invite-only mode applies here exactly as on every other registration,
+      # unless the address was invited.
+      validate KilnCMS.Accounts.Validations.RegistrationEnabled,
+        where: [argument_equals(:invited?, false)]
 
       change set_attribute(:email, arg(:email))
       change KilnCMS.Accounts.Changes.RegisterWithSiteSso
