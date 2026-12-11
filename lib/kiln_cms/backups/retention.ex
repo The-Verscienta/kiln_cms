@@ -617,8 +617,7 @@ defmodule KilnCMS.Backups.Retention do
   def describe(:destination_overlap_possible_webdav),
     do:
       "another WebDAV backup destination uses a folder inside or around this one's on " <>
-        "another host, port or account; the app can't tell whether it is the same server. " <>
-        "Give each a folder of its own."
+        "another host, port or account; the app can't tell whether it is the same server"
 
   def describe({:dir_id, reason}),
     do: "couldn't read the backup directory's id (#{inspect(reason)})"

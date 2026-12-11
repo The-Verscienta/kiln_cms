@@ -295,7 +295,9 @@ defmodule KilnCMS.Backups.Destination.WebdavTargetTest do
 
     test "retention: WebDAV can't be compared with BACKUP_RCLONE_REMOTE either way" do
       assert Retention.describe(:destination_webdav) =~ "WebDAV"
-      assert Retention.describe(:destination_overlap_possible_webdav) =~ "folder of its own"
+
+      assert Retention.describe(:destination_overlap_possible_webdav) =~
+               "can't tell whether it is the same server"
     end
   end
 end
