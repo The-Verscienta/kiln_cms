@@ -34,7 +34,8 @@ defmodule KilnCMS.CMS.FieldSync do
   `"item_types"` down to the depth cap). A key a hand-written file
   leaves out takes the attribute's default, so a file means the same thing to
   every environment. Role and membership field *grants* are not field
-  attributes — they live on roles and are not part of this document.
+  attributes — they live on roles and are not part of this document; a
+  role's travel in a document of their own (`KilnCMS.CMS.FieldGrantSync`).
 
   A reference field's `selection` (which records it may add, #2285) is **not**
   part of the document either: it names tag and category ids, which are per
@@ -83,8 +84,13 @@ defmodule KilnCMS.CMS.FieldSync do
   written unless `allow_data_loss?: true`. The check is one existence query
   per such field; a link or group sub-field is judged by its parent's key.
 
-  Types are never deleted or archived by an import, and without `prune?` a
-  field absent from the file is left alone (and listed).
+  Without `prune?` a field absent from the file is left alone (and listed).
+  An admin-defined type the file does not list is archived only with
+  `prune_types?: true` (#2440), a flag of its own because `prune?` acts only
+  inside the owners the file lists. Archiving is the type's own destroy, a
+  soft delete: its entries and fields stay stored and the trash restores it.
+  A type with entries is *blocked* like a field holding values, since its
+  entries leave the site. Compiled types are never touched.
 
   Admin only: both directions need the actor to be able to define fields.
   """
@@ -94,6 +100,7 @@ defmodule KilnCMS.CMS.FieldSync do
   alias KilnCMS.CMS.Changes.SyncFieldValues
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.FieldDefinition
+  alias KilnCMS.CMS.FieldGrantSync
   alias KilnCMS.CMS.FieldSection
   alias KilnCMS.CMS.FlexiblePath
   alias KilnCMS.CMS.SectionLayouts
@@ -305,7 +312,8 @@ defmodule KilnCMS.CMS.FieldSync do
   any `:error` case.
 
   Options: `actor:` (an admin), `tenant:`, `apply?:` (default `false` — a dry
-  run), `prune?:` (delete fields absent from the file), `allow_data_loss?:`,
+  run), `prune?:` (delete fields absent from the file), `prune_types?:`
+  (archive the admin-defined types the file does not list), `allow_data_loss?:`,
   `expect_digest:` (a `digest/1` of the plan the caller showed; when the plan
   computed now differs, nothing runs and the result is `{:error, :stale}` —
   how the console screen applies exactly the diff the admin confirmed).
@@ -315,14 +323,14 @@ defmodule KilnCMS.CMS.FieldSync do
   def import_doc(doc, opts) do
     scope = Keyword.take(opts, [:actor, :tenant])
     apply? = Keyword.get(opts, :apply?, false)
-    prune? = Keyword.get(opts, :prune?, false)
+    prune = {Keyword.get(opts, :prune?, false), Keyword.get(opts, :prune_types?, false)}
     allow? = Keyword.get(opts, :allow_data_loss?, false)
     expect = Keyword.get(opts, :expect_digest)
 
     with :ok <- authorize(scope) do
       case parse(doc) do
         {:error, problems} -> {:error, invalid_report(problems, apply?)}
-        {:ok, owners} -> plan_and_run(owners, scope, {apply?, prune?, allow?, expect})
+        {:ok, owners} -> plan_and_run(owners, scope, {apply?, prune, allow?, expect})
       end
     end
   end
@@ -332,8 +340,8 @@ defmodule KilnCMS.CMS.FieldSync do
     %{empty_report(apply?) | errors: errors}
   end
 
-  defp plan_and_run(owners, scope, {apply?, prune?, allow?, expect}) do
-    {ops, errors} = plan(owners, scope, prune?)
+  defp plan_and_run(owners, scope, {apply?, prune, allow?, expect}) do
+    {ops, errors} = plan(owners, scope, prune)
     report = %{build_report(ops, apply?) | errors: errors}
 
     cond do
@@ -627,14 +635,17 @@ defmodule KilnCMS.CMS.FieldSync do
 
   # One op per row, parents before children. `existing` is the stored record.
   # Returns the ops and the problems that refuse the whole plan.
-  defp plan(owners, scope, prune?) do
+  defp plan(owners, scope, {prune?, prune_types?}) do
     types = Map.new(CMS.list_type_definitions!(scope), &{&1.name, &1})
     fields = CMS.list_field_definitions!(scope)
     sections = CMS.list_field_sections!(scope)
     by_children = Enum.group_by(fields, &FieldDefinition.parent_id/1)
     hidden = unregistered_fields(scope, fields)
 
-    type_ops = Enum.flat_map(owners, &type_op(&1, types))
+    type_ops =
+      Enum.flat_map(owners, &type_op(&1, types)) ++ type_prunes(owners, types, prune_types?)
+
+    trashed = trashed_types(owners, types, scope)
 
     # The stored fields an import keeps whatever the file says: a field of
     # an unregistered type always, and every other one unless it prunes.
@@ -657,7 +668,7 @@ defmodule KilnCMS.CMS.FieldSync do
 
     {type_ops ++
        Enum.flat_map(planned, &elem(&1, 0)) ++ Enum.flat_map(planned, &elem(&1, 1)),
-     Enum.flat_map(planned, &elem(&1, 2))}
+     trashed ++ Enum.flat_map(planned, &elem(&1, 2))}
   end
 
   # The section names an owner's top-level fields carry once the import is
@@ -820,6 +831,51 @@ defmodule KilnCMS.CMS.FieldSync do
 
   defp type_op(_owner, _types), do: []
 
+  # A dynamic owner the site has only in the trash (archived, perhaps by a
+  # `prune_types?` import): its name is still taken, so a create would fail on
+  # the unique name. Refused up front with what to do instead.
+  defp trashed_types(owners, types, scope) do
+    wanted =
+      for %{kind: "dynamic", type: name} <- owners, not Map.has_key?(types, name), do: name
+
+    case wanted do
+      [] ->
+        []
+
+      _some ->
+        trashed = MapSet.new(CMS.list_archived_type_definitions!(scope), & &1.name)
+
+        for name <- wanted, MapSet.member?(trashed, name) do
+          %{
+            path: "type:#{name}",
+            messages: [
+              "the type is in the trash; restore it under Types (Archived types) first, then import again"
+            ]
+          }
+        end
+    end
+  end
+
+  # The admin-defined types no owner of the file names (#2440), archived only
+  # when asked: `prune?` stays inside the owners the file lists, so a partial
+  # file run with it never reaches a type it does not mention.
+  defp type_prunes(_owners, _types, false), do: []
+
+  defp type_prunes(owners, types, true) do
+    listed = MapSet.new(owners, & &1.type)
+
+    for {name, type} <- Enum.sort_by(types, &elem(&1, 0)),
+        not MapSet.member?(listed, name),
+        do: %{
+          op: :delete,
+          kind: :type,
+          path: "type:#{name}",
+          attrs: nil,
+          changes: %{},
+          existing: type
+        }
+  end
+
   defp existing_top(owner, types, fields),
     do: existing_owned(owner, types, Enum.filter(fields, &is_nil(FieldDefinition.parent_id(&1))))
 
@@ -955,6 +1011,17 @@ defmodule KilnCMS.CMS.FieldSync do
   # A layout holds no values.
   defp data_loss(%{kind: :section}), do: nil
 
+  # Archiving keeps the entries stored, but takes every one of them off the
+  # site until the type is restored: guarded like a field's values (#2440).
+  defp data_loss(%{kind: :type, op: :delete, existing: type}),
+    do:
+      if(entries_stored?(type),
+        do:
+          "archiving it takes its entries off the site (they stay stored; " <>
+            "restore the type from the trash to bring them back)",
+        else: nil
+      )
+
   defp data_loss(%{op: :delete, existing: record}),
     do: if(holds_data?(record), do: "deleting it drops the values records hold", else: nil)
 
@@ -1045,6 +1112,19 @@ defmodule KilnCMS.CMS.FieldSync do
 
       :error ->
         false
+    end
+  end
+
+  # Any entry of the type, draft or archived, counts. Fails closed: a read that
+  # failed must not let the archive through as "no entries".
+  # sobelow_skip ["SQL.Query"]
+  defp entries_stored?(type) do
+    {:ok, table, filter, params} =
+      SyncFieldValues.target(%{type_definition_id: type.id, org_id: type.org_id})
+
+    case Repo.query("SELECT EXISTS (SELECT 1 FROM #{table} WHERE TRUE#{filter.(0)})", params) do
+      {:ok, %{rows: [[false]]}} -> false
+      _some_or_unreadable -> true
     end
   end
 
@@ -1207,6 +1287,7 @@ defmodule KilnCMS.CMS.FieldSync do
   defp in_phase?(%{kind: :field, op: op}, :fields), do: op in [:create, :update]
   defp in_phase?(%{kind: :field, op: op} = o, :rules), do: op in [:create, :update] and rules?(o)
   defp in_phase?(%{kind: :field, op: :delete}, :deletes), do: true
+  defp in_phase?(%{kind: :type, op: :delete}, :deletes), do: true
   defp in_phase?(_op, _phase), do: false
 
   defp rules?(%{op: :create, attrs: attrs}), do: Enum.any?(@rules, &(attrs[&1] != nil))
@@ -1290,6 +1371,11 @@ defmodule KilnCMS.CMS.FieldSync do
 
   defp run_op(%{kind: :section, op: :delete, existing: record}, :deletes, ids, opts) do
     with :ok <- CMS.destroy_field_section(record, opts), do: {:ok, ids}
+  end
+
+  # The type's own destroy: an AshArchival soft delete (#2440).
+  defp run_op(%{kind: :type, op: :delete, existing: type}, :deletes, ids, opts) do
+    with :ok <- CMS.destroy_type_definition(type, opts), do: {:ok, ids}
   end
 
   defp run_op(%{kind: :field, op: :delete, existing: record}, :deletes, ids, opts) do
@@ -1397,17 +1483,59 @@ defmodule KilnCMS.CMS.FieldSync do
   defp line(%{op: :update, path: path, changes: changes}),
     do: "~ #{path}: #{changes |> Map.keys() |> Enum.sort() |> Enum.join(", ")}"
 
+  defp line(%{op: :delete, kind: :type, path: path}), do: "- #{path} (archive)"
   defp line(%{op: :delete, path: path}), do: "- #{path}"
   defp line(%{op: :untouched, path: path}), do: "? #{path} (not in the file)"
 
   # --- command line glue (mix tasks and the release) ---------------------------
 
-  @shell_opts [:actor, :org, :out, :apply, :prune, :allow_data_loss]
+  @shell_opts [
+    :actor,
+    :org,
+    :out,
+    :apply,
+    :prune,
+    :prune_types,
+    :allow_data_loss,
+    :grants,
+    :allow_widening
+  ]
+  # Flags that mean something to one document only (#2439): refused with the
+  # other, so a flag is never silently ignored.
+  @definition_flags [:prune, :prune_types, :allow_data_loss]
+  @grant_flags [:allow_widening]
 
-  @doc "`mix kiln.fields.export` for both the task and the release."
+  @doc """
+  `mix kiln.fields.export` for both the task and the release. With
+  `grants: true` it writes the roles' field grants document
+  (`KilnCMS.CMS.FieldGrantSync`) instead of the definitions.
+  """
   @spec export_file(Path.t() | nil, keyword(), (String.t() -> any())) ::
           {:ok, map()} | {:error, String.t()}
   def export_file(path, opts, shell) do
+    if Keyword.get(opts, :grants) == true,
+      do: export_grants(path, Keyword.delete(opts, :grants), shell),
+      else: export_definitions(path, Keyword.delete(opts, :grants), shell)
+  end
+
+  defp export_grants(path, opts, shell) do
+    with {:ok, opts} <- known(opts),
+         {:ok, scope} <- KilnCMS.Portability.CLI.scope(opts, shell),
+         {:ok, doc} <- grants_forbidden(FieldGrantSync.export(scope), scope) do
+      json = Jason.encode!(doc, pretty: true)
+
+      if path do
+        write(path, json)
+        shell.("Wrote the field grants of #{length(doc["roles"])} role(s) to #{path}")
+      else
+        shell.(json)
+      end
+
+      {:ok, doc}
+    end
+  end
+
+  defp export_definitions(path, opts, shell) do
     with {:ok, opts} <- known(opts),
          {:ok, scope} <- KilnCMS.Portability.CLI.scope(opts, shell),
          {:ok, doc} <- export(scope) |> forbidden() do
@@ -1424,18 +1552,58 @@ defmodule KilnCMS.CMS.FieldSync do
     end
   end
 
-  @doc "`mix kiln.fields.import` for both the task and the release."
+  @doc """
+  `mix kiln.fields.import` for both the task and the release. A role field
+  grants document (its `"format"`, #2439) goes to `KilnCMS.CMS.FieldGrantSync`.
+  """
   @spec import_file(Path.t(), keyword(), (String.t() -> any())) ::
           {:ok, report()} | {:error, String.t()}
   def import_file(path, opts, shell) do
     with {:ok, opts} <- known(opts),
-         {:ok, doc} <- read(path),
+         {:ok, doc} <- read(path) do
+      if is_map(doc) and doc["format"] == FieldGrantSync.format(),
+        do: import_grants(doc, opts, shell),
+        else: import_definitions(doc, opts, shell)
+    end
+  end
+
+  defp import_grants(doc, opts, shell) do
+    with :ok <- only_flags(opts, @definition_flags ++ [:grants], "a role field grants document"),
+         {:ok, scope} <- KilnCMS.Portability.CLI.scope(opts, shell) do
+      run_opts =
+        scope ++
+          [
+            apply?: Keyword.get(opts, :apply, false) == true,
+            allow_widening?: Keyword.get(opts, :allow_widening, false) == true
+          ]
+
+      case FieldGrantSync.import_doc(doc, run_opts) do
+        {:error, :forbidden} ->
+          {:error, FieldGrantSync.forbidden_message(scope[:actor])}
+
+        {:ok, report} ->
+          shell.(banner(report))
+          shell.(FieldGrantSync.describe(report))
+          {:ok, report}
+
+        {:error, report} ->
+          shell.(FieldGrantSync.describe(report))
+
+          {:error,
+           "Nothing was written. Fix the problems above, or pass --allow-widening for a blocked change."}
+      end
+    end
+  end
+
+  defp import_definitions(doc, opts, shell) do
+    with :ok <- only_flags(opts, @grant_flags ++ [:grants], "a field definitions document"),
          {:ok, scope} <- KilnCMS.Portability.CLI.scope(opts, shell) do
       run_opts =
         scope ++
           [
             apply?: Keyword.get(opts, :apply, false) == true,
             prune?: Keyword.get(opts, :prune, false) == true,
+            prune_types?: Keyword.get(opts, :prune_types, false) == true,
             allow_data_loss?: Keyword.get(opts, :allow_data_loss, false) == true
           ]
 
@@ -1443,13 +1611,28 @@ defmodule KilnCMS.CMS.FieldSync do
     end
   end
 
+  defp banner(%{applied?: true}), do: "── APPLIED ──"
+  defp banner(_report), do: "── DRY RUN — nothing was written ──"
+
+  defp only_flags(opts, refused, document) do
+    case for(flag <- refused, Keyword.get(opts, flag) not in [nil, false], do: flag) do
+      [] ->
+        :ok
+
+      flags ->
+        {:error,
+         "#{Enum.map_join(flags, ", ", &("--" <> String.replace(to_string(&1), "_", "-")))} " <>
+           "does not apply to #{document}"}
+    end
+  end
+
+  defp grants_forbidden({:error, :forbidden}, scope),
+    do: {:error, FieldGrantSync.forbidden_message(scope[:actor])}
+
+  defp grants_forbidden(other, _scope), do: other
+
   defp report_import({:ok, report}, shell) do
-    shell.(
-      if(report.applied?,
-        do: "── APPLIED ──",
-        else: "── DRY RUN — nothing was written ──"
-      )
-    )
+    shell.(banner(report))
 
     shell.(describe(report))
     {:ok, report}

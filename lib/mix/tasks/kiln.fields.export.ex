@@ -8,10 +8,13 @@ defmodule Mix.Tasks.Kiln.Fields.Export do
 
       mix kiln.fields.export --out fields.json
       mix kiln.fields.export > fields.json
+      mix kiln.fields.export --grants --out grants.json   # roles' field grants (#2439)
 
   Options:
 
       --out FILE     write here (default: stdout)
+      --grants       write the custom roles' per-field grants instead, a
+                     document of its own (platform admin only)
       --actor EMAIL  read as this user, who must be an admin (default: the first admin)
       --org SLUG     export this organization (default: the default org)
   """
@@ -22,7 +25,9 @@ defmodule Mix.Tasks.Kiln.Fields.Export do
   @impl Mix.Task
   def run(argv) do
     {opts, _args} =
-      OptionParser.parse!(argv, strict: [out: :string, actor: :string, org: :string])
+      OptionParser.parse!(argv,
+        strict: [out: :string, grants: :boolean, actor: :string, org: :string]
+      )
 
     # Progress goes to stderr so `> fields.json` stays a clean document.
     case KilnCMS.CMS.FieldSync.export_file(
