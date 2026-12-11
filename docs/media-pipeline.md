@@ -382,7 +382,10 @@ layer:
   HMAC-SHA256 over `"<id>/<canonical ops>"`, truncated to 16 bytes and
   base64url-encoded. The key is `KILN_IMAGE_TRANSFORM_KEY` when set (share it
   with a *server-side* frontend so it can sign), else derived from
-  `SECRET_KEY_BASE` — which Kiln's own templates can use and nobody else can.
+  `SECRET_KEY_BASE`, which only code running inside Kiln can compute: a theme
+  or overlay rendering `<KilnCMSWeb.MediaComponents.transform_img>` (or
+  calling `ImageTransform.url/2`). Kiln's stock templates sign nothing; they
+  serve the stored variants.
   A bad signature is a 403. A derived key changes with `SECRET_KEY_BASE`, so
   rotating that secret turns every signed URL already rendered into a 403;
   set `KILN_IMAGE_TRANSFORM_KEY` to keep the two apart
