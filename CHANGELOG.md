@@ -77,7 +77,7 @@ Every summary line below that was shortened links to its own entry there.
   ([#3764](https://github.com/The-Verscienta/kiln_cms/pull/3764) · [long form](docs/changelog/unreleased.md#sftp-distinct-server-proof-upgrade))
 - **A plugin's backup destination of kind `webdav` is displaced by Kiln's own WebDAV adapter; delete its destinations and add them again under WebDAV server.**
   No migration; rolling back is safe.
-  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#webdav-reserved-kind-upgrade))
+  ([#3775](https://github.com/The-Verscienta/kiln_cms/pull/3775) · [long form](docs/changelog/unreleased.md#webdav-reserved-kind-upgrade))
 
 ### Added
 
@@ -98,7 +98,7 @@ Every summary line below that was shortened links to its own entry there.
   ([#3774](https://github.com/The-Verscienta/kiln_cms/pull/3774) · [long form](docs/changelog/unreleased.md#mcp-version-history))
 - **Backups can go to a WebDAV server (Nextcloud, ownCloud, a NAS) over HTTPS; `BACKUP_WEBDAV_PRIVATE_HOSTS` opens hosts on your own network.**
   Each file is sent whole and moved into place; an interrupted upload starts over.
-  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#webdav-backup-destination))
+  ([#3775](https://github.com/The-Verscienta/kiln_cms/pull/3775) · [long form](docs/changelog/unreleased.md#webdav-backup-destination))
 
 ### Changed
 
