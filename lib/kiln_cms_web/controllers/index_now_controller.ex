@@ -19,15 +19,21 @@ defmodule KilnCMSWeb.IndexNowController do
       %{key: key} ->
         conn
         |> put_resp_content_type("text/plain", "utf-8")
-        |> put_resp_header("cache-control", "public, max-age=300")
+        # Revalidated on every read: an engine must see a new key, or the
+        # file appearing when IndexNow is turned on, at once.
+        |> put_resp_header("cache-control", "no-cache")
         |> send_resp(200, key)
 
       nil ->
-        conn |> put_resp_content_type("text/plain", "utf-8") |> send_resp(404, "Not Found\n")
+        conn
+        |> put_resp_content_type("text/plain", "utf-8")
+        |> put_resp_header("cache-control", "no-store")
+        |> send_resp(404, "Not Found\n")
 
       :unavailable ->
         conn
         |> put_resp_content_type("text/plain", "utf-8")
+        |> put_resp_header("cache-control", "no-store")
         |> put_resp_header("retry-after", "60")
         |> send_resp(503, "Service Unavailable\n")
     end

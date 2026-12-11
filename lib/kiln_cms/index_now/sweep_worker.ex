@@ -15,6 +15,8 @@ defmodule KilnCMS.IndexNow.SweepWorker do
   """
   use Oban.Worker, queue: :webhooks, max_attempts: 1, unique: [period: 300]
 
+  require Logger
+
   alias KilnCMS.CMS
   alias KilnCMS.IndexNow
 
@@ -33,7 +35,20 @@ defmodule KilnCMS.IndexNow.SweepWorker do
     :ok
   end
 
+  # One site whose settings can't be read must not stop the sweep for the
+  # sites after it.
   defp maybe_flush(org_id, now) do
+    do_maybe_flush(org_id, now)
+  rescue
+    error ->
+      Logger.warning(
+        "IndexNow sweep skipped org #{org_id}: #{Exception.format_banner(:error, error)}"
+      )
+
+      :ok
+  end
+
+  defp do_maybe_flush(org_id, now) do
     case IndexNow.settings(org_id) do
       # Turned off with URLs still queued: the flush drops them.
       nil ->

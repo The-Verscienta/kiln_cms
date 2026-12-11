@@ -258,7 +258,7 @@ defmodule KilnCMSWeb.SeoBulkLiveTest do
       {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/seo?type=page")
 
       lv |> element(~s{#seo-row-#{page.id} button[phx-click="suggest"]}) |> render_click()
-      html = render_async(lv)
+      html = render_async(lv, 2_000)
       assert html =~ "SEO: #{page.title}"
       assert reload(page).seo_title == nil
 

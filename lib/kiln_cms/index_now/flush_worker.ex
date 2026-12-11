@@ -30,9 +30,12 @@ defmodule KilnCMS.IndexNow.FlushWorker do
     * `200`/`202`: the sent rows are deleted (unless a newer publish re-queued
       one while the request was out) and the failure count resets.
     * `429`, `5xx`, a transport error: the rows stay; backoff.
-    * Any other `4xx` (`400` bad request, `403` key not verified, `422` URLs not
-      on the key's host): sending the same request again cannot succeed, so the
-      batch is dropped; backoff.
+    * `403` (key not verified): the rows stay; backoff. The engine may have
+      read a key file a cache still held from before the key changed or
+      IndexNow was turned on, so the same request can succeed later.
+    * Any other `4xx` (`400` bad request, `422` URLs not on the key's host):
+      sending the same request again cannot succeed, so the batch is dropped;
+      backoff.
   """
   use Oban.Worker,
     queue: :webhooks,
@@ -87,7 +90,8 @@ defmodule KilnCMS.IndexNow.FlushWorker do
       |> pending()
       |> Enum.split_with(&(URI.parse(&1.url).host == host))
 
-    destroy(off_host, org.id)
+    # URLs of a host the site no longer answers on: dropped, and counted.
+    dropped = dropped + destroy(off_host, org.id)
 
     case on_host do
       [] ->
@@ -142,7 +146,7 @@ defmodule KilnCMS.IndexNow.FlushWorker do
   end
 
   defp settle({:ok, %{status: status} = response}, rows, settings, _started_at, dropped) do
-    retry? = status == 429 or status >= 500
+    retry? = status in [403, 429] or status >= 500
     unless retry?, do: destroy(rows, settings.org_id)
     failed(settings, rows, dropped, status, status_message(status), retry_after(response))
   end

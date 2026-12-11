@@ -31,6 +31,14 @@ defmodule KilnCMSWeb.IndexNowControllerTest do
     conn = conn |> org_conn(org) |> get(~p"/indexnow.txt")
     assert response(conn, 200) == row.key
     assert response_content_type(conn, :txt)
+    # Revalidated every time, so a new key is seen at once.
+    assert get_resp_header(conn, "cache-control") == ["no-cache"]
+  end
+
+  test "the 404 is never cached, so turning IndexNow on shows at once", %{conn: conn, org: org} do
+    conn = conn |> org_conn(org) |> get(~p"/indexnow.txt")
+    assert response(conn, 404)
+    assert get_resp_header(conn, "cache-control") == ["no-store"]
   end
 
   test "each host serves its own site's key", %{conn: conn, org: org, other: other} do

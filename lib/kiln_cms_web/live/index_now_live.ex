@@ -179,11 +179,12 @@ defmodule KilnCMSWeb.IndexNowLive do
             {@base_url <> IndexNow.key_path()}
           </a>
         </p>
-        <pre
+        <p
           id="index-now-key-value"
-          tabindex="0"
-          class="mt-3 overflow-x-auto rounded-lg bg-base-200 p-4 font-mono text-xs"
-        >{@row.key}</pre>
+          class="mt-3 break-all rounded-lg bg-base-200 p-4 font-mono text-xs"
+        >
+          {@row.key}
+        </p>
         <button
           type="button"
           id="index-now-regenerate"

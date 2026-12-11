@@ -129,6 +129,9 @@ defmodule KilnCMS.CMS.FormSubmission.RenameKey do
   # One statement: drop `from`, add `to` with its value, on the form's rows
   # that hold `from` and not `to`. The tenant clause is skipped only where
   # tenancy is not strict and no tenant was given, as Ash's own reads do.
+  # The only interpolation is a constant clause; every value is a bound
+  # parameter.
+  # sobelow_skip ["SQL.Query"]
   defp move(form_id, from, to, tenant) do
     {tenant_sql, tenant_params} =
       case tenant do

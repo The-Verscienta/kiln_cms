@@ -211,7 +211,7 @@ defmodule KilnCMSWeb.SeoBulkLive do
     {:noreply, assign(socket, :rows, rows)}
   end
 
-  def handle_event("reload_row", %{"id" => id}, socket) do
+  def handle_event("reload_row", %{"id" => id}, socket) when is_binary(id) do
     case socket.assigns.rows do
       %{^id => _row} -> {:noreply, reload_row(socket, id, :discard)}
       _not_here -> {:noreply, socket}
@@ -225,7 +225,7 @@ defmodule KilnCMSWeb.SeoBulkLive do
   # `@max_suggesting` in flight on the page. The record is re-read as the actor
   # and its write permission asked again, so a document they lost access to
   # since the page loaded is refused before anything is billed.
-  def handle_event("suggest", %{"id" => id}, socket) do
+  def handle_event("suggest", %{"id" => id}, socket) when is_binary(id) do
     %{descriptor: descriptor, actor: actor, current_org: org} = socket.assigns
 
     with %{^id => %{writable?: true, suggesting?: false} = row} <- socket.assigns.rows,
@@ -254,7 +254,7 @@ defmodule KilnCMSWeb.SeoBulkLive do
     end
   end
 
-  def handle_event("use_suggestion", %{"id" => id}, socket) do
+  def handle_event("use_suggestion", %{"id" => id}, socket) when is_binary(id) do
     case socket.assigns.rows do
       %{^id => %{writable?: true, suggestion: %Draft{} = draft} = row} ->
         proposed =
@@ -274,7 +274,7 @@ defmodule KilnCMSWeb.SeoBulkLive do
     end
   end
 
-  def handle_event("dismiss_suggestion", %{"id" => id}, socket) do
+  def handle_event("dismiss_suggestion", %{"id" => id}, socket) when is_binary(id) do
     case socket.assigns.rows do
       %{^id => _row} ->
         {:noreply, update_row(socket, id, &%{&1 | suggestion: nil, suggestion_error: nil})}

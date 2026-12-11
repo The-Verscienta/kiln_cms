@@ -552,11 +552,14 @@ how many are still waiting, and the engine's answer when it refused.
   asks, else 5 minutes doubling with each failure in a row, at most a day. No
   request is sent for the site until then, however much is published. A sweep
   every 10 minutes sends what is waiting once the backoff has passed.
-- **403** (the engine could not verify the key): check that
-  `https://<your host>/indexnow.txt` answers with the key shown on the page,
-  and that nothing in front of Kiln blocks it. **400** and **422** (URLs not on
-  the key's host) mean the same request can never succeed, so that batch is
-  dropped.
+- **403** (the engine could not verify the key): the URLs stay queued and the
+  site backs off, as above. Check that `https://<your host>/indexnow.txt`
+  answers with the key shown on the page, and that nothing in front of Kiln
+  blocks it or caches an old answer (Kiln sends it with `no-cache`).
+- **400** and **422** (URLs not on the key's host) mean the same request can
+  never succeed, so that batch is dropped.
+- URLs queued for a host the site no longer answers on (after a custom-domain
+  change) are dropped and counted on the page.
 - URLs still waiting after a week are dropped and counted on the page.
 
 **Generate a new key** replaces the key and the file at once; the engines

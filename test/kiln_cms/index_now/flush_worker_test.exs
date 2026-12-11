@@ -181,17 +181,29 @@ defmodule KilnCMS.IndexNow.FlushWorkerTest do
     assert settings().last_http_status == nil
   end
 
-  test "403 (key not verified) drops the batch: the same request cannot succeed" do
+  test "403 (key not verified) keeps the batch: a cached old key file can clear" do
     enable()
     queue(@base <> "/a")
     stub(&Plug.Conn.send_resp(&1, 403, "<html>whatever the engine says</html>"))
 
     flush()
-    assert queued() == []
+    assert queued() == [@base <> "/a"]
     status = settings()
     assert status.last_outcome == :failed
     assert status.last_error =~ "verify the key"
     refute status.last_error =~ "whatever the engine says"
+    assert status.consecutive_failures == 1
+    assert %DateTime{} = status.next_attempt_after
+  end
+
+  test "400 drops the batch: the same request cannot succeed" do
+    enable()
+    queue(@base <> "/a")
+    stub(&Plug.Conn.send_resp(&1, 400, ""))
+
+    flush()
+    assert queued() == []
+    assert settings().last_outcome == :failed
   end
 
   test "a site that turned IndexNow off has its queue dropped, unsent" do
@@ -219,7 +231,8 @@ defmodule KilnCMS.IndexNow.FlushWorkerTest do
     flush()
     assert_received {:urls, [@base <> "/fresh"]}
     assert queued() == []
-    assert settings().last_dropped_count == 1
+    # The week-old URL and the old host's URL.
+    assert settings().last_dropped_count == 2
   end
 
   test "at most max_urls go in one request, oldest first; the rest wait" do
