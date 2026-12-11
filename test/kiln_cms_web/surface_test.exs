@@ -42,6 +42,7 @@ defmodule KilnCMSWeb.SurfaceTest do
     /editor/overview /editor/pages/:id /editor/password-policy /editor/posts/:id /editor/presentation/:type/:slug
     /editor/preview/:kind/:id /editor/redirects /editor/registrations /editor/releases /editor/releases/:id /editor/safety-fields
     /editor/search /editor/search-synonyms /editor/security-alerts /editor/security-log /editor/security-log/export.csv /editor/security-posture /editor/security-txt /editor/sessions /editor/settings /editor/site-ai /editor/site-mail /editor/site-push
+    /editor/seo
     /editor/site-search /editor/site-sso /editor/site/:type/:slug /editor/slugs
     /editor/social /editor/structure/:type
     /editor/site-storage /editor/system /editor/system/image-backend /editor/tasks

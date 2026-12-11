@@ -356,6 +356,15 @@ defmodule KilnCMSWeb.ConsoleNav do
         label: gettext("Links"),
         path: ~p"/editor/links",
         icon: "hero-link-slash"
+      },
+      # The SEO bulk editor (#2259). Editorial, beside the link report: the
+      # page writes through each document's own Save, so its policies decide.
+      %{
+        key: :seo_bulk,
+        label: gettext("SEO bulk editor"),
+        path: ~p"/editor/seo",
+        icon: "hero-magnifying-glass-circle",
+        keywords: ["seo", "meta description", "titles", "keyphrase", "bulk", "yoast"]
       }
     ]
     |> Enum.filter(& &1)

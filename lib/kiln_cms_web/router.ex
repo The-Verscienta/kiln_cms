@@ -614,6 +614,9 @@ defmodule KilnCMSWeb.Router do
       # rather than under the admin session; the opt-in switch on the page is
       # admin-gated by the resource policy, not by the route.
       live "/editor/links", LinkReportLive, :index
+      # SEO bulk editor (#2259): titles, descriptions, keyphrases and social
+      # images across one type's documents, saved per row as the editor saves.
+      live "/editor/seo", SeoBulkLive, :index
       live "/editor/settings", SettingsLive, :index
       # Generic editor route — works for any content type (incl. ones generated
       # by `mix kiln.gen.content`).
