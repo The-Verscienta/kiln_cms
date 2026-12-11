@@ -182,6 +182,13 @@ The `Accept` sent back is rebuilt from four known fields rather than echoing the
 inbound activity, so a caller cannot choose the size of what this server stores
 for 30 days and POSTs back.
 
+The `Accept` goes to the follower's **personal** inbox, even when its server
+publishes a `sharedInbox` (#3186). It is addressed to that one actor, and a
+server that routes only public or followers-addressed activities through its
+shared inbox may drop a direct one there, which leaves the follow pending on
+its side. Mastodon sends an `Accept` the same way. Everything a publish sends
+still goes to the shared inbox (see [One POST per inbox](#one-post-per-inbox-2753)).
+
 ### The fetch comes after every check that needs no network
 
 The checks above are not run in the order listed. Everything that can be
@@ -271,7 +278,8 @@ instance to rate-limit the site.
 The row's `follower_id` says whose bookkeeping its outcome lands on:
 
 - **set**: exactly that follower. An inbox only one follower used when the row
-  was written gets this, and so does every `Accept`.
+  was written gets this, and so does every `Accept`, which is sent to the
+  follower's personal inbox rather than the shared one.
 - **empty**: every follower whose deliveries go to the row's `inbox_uri` **when
   the delivery settles** (`Follower`'s `:at_inbox` read). A follower who
   arrived at that inbox after the row was written is counted too; it is the
