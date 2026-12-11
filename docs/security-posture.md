@@ -51,7 +51,10 @@ You need to be an administrator of the site.
 2. Read the summary box. Its badge is the worst line on the page, followed by
    a sentence ("Something needs fixing.", "Some settings are worth a look." or
    "Every check passed.") and a count of each kind of line, such as
-   "1 to fix · 2 to review · 5 OK".
+   "1 to fix · 2 to review · 5 OK". Below it, a line points monitoring
+   tools at the same checks as JSON ("Monitoring? The same checks are
+   available as JSON at GET /api/security/posture."), with **How to set up a
+   monitor** linking to the API guide.
 3. Start with the lines marked **Fix now**. They are listed first, then
    **Review**, **Could not run**, **Unknown**, **OK** and **Not applicable**.
 4. Open **Details** on a line to see why it matters and, where the check

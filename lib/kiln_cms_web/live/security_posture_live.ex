@@ -32,6 +32,10 @@ defmodule KilnCMSWeb.SecurityPostureLive do
   # task per check, so a held-down button must not become a flood (#2252).
   @rerun_interval_ms 5_000
 
+  # Where the JSON endpoint is documented (#2645): the page names it, the
+  # guide says how to point a monitor at it.
+  @json_docs_url "https://github.com/The-Verscienta/kiln_cms/blob/main/docs/api.md#security-posture-monitoring"
+
   @impl true
   def mount(_params, _session, socket) do
     socket =
@@ -41,6 +45,7 @@ defmodule KilnCMSWeb.SecurityPostureLive do
       |> assign(:report, AsyncResult.loading())
       |> assign(:running?, false)
       |> assign(:last_rerun_at, nil)
+      |> assign(:json_docs_url, @json_docs_url)
 
     {:ok, if(connected?(socket), do: start_report(socket), else: socket)}
   end
@@ -226,6 +231,20 @@ defmodule KilnCMSWeb.SecurityPostureLive do
             {count_line(report.counts)}
           </p>
         </div>
+
+        <p id="security-posture-json" class="mt-2 text-xs text-base-content/70">
+          {gettext("Monitoring? The same checks are available as JSON at %{endpoint}.",
+            endpoint: "GET /api/security/posture"
+          )}
+          <a
+            href={@json_docs_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="font-medium text-primary-ink hover:underline"
+          >
+            {gettext("How to set up a monitor")}
+          </a>
+        </p>
 
         <section id="security-posture-site" class="mt-8">
           <h2 class="text-sm font-semibold">{gettext("This site")}</h2>

@@ -113,6 +113,14 @@ defmodule KilnCMSWeb.SecurityPostureLiveTest do
 
     # The dependency plugin's check is a row, credited to its plugin.
     assert has_element?(lv, "#posture-dep_fixture-build_env", "kiln_dep_fixture")
+
+    # The same checks for monitoring (#2645): named, and linked to the guide.
+    assert has_element?(lv, "#security-posture-json", "GET /api/security/posture")
+
+    assert has_element?(
+             lv,
+             ~s(#security-posture-json a[target="_blank"][href$="docs/api.md#security-posture-monitoring"])
+           )
   end
 
   defmodule BlocksTitle do
