@@ -662,7 +662,7 @@ defmodule KilnCMSWeb.CoreComponents do
         aria-label={gettext("On this page")}
         class="mb-6 lg:sticky lg:top-24 lg:col-start-2 lg:row-start-1 lg:mb-0"
       >
-        <p class="mb-2 text-xs font-semibold uppercase tracking-wide text-base-content/60">
+        <p class="mb-2 text-xs font-semibold uppercase tracking-wide text-base-content/70">
           {gettext("On this page")}
         </p>
         <ul class="flex flex-wrap gap-1.5 lg:flex-col lg:gap-0.5 lg:border-l lg:border-base-content/10">
