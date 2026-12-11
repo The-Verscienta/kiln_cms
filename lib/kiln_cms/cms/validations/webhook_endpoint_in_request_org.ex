@@ -18,7 +18,9 @@ defmodule KilnCMS.CMS.Validations.WebhookEndpointInRequestOrg do
   re-point, delete or rotate another org's endpoint. Here the two orgs must
   agree, so the write is judged against the endpoint the admin check judged.
 
-  A no-op whenever a tenant is set: Ash has already scoped the write to it.
+  It also runs when a tenant is set, and then agrees with Ash's own scoping
+  (the write is already filtered to the tenant): keep it on every write
+  action, tenanted callers included.
   Reads are not covered: in a fail-open build a tenant-less read of any
   `OrgAdmin` resource crosses orgs, which is a property of that build.
   """
