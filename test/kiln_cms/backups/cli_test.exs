@@ -773,6 +773,34 @@ defmodule KilnCMS.Backups.CLITest do
       {0, text} = main(["prune"], retention: retention)
       assert text =~ "Outer (local): pruning blocked: it overlaps another backup destination"
     end
+
+    test "two WebDAV folders nested on different hosts may be one server" do
+      # Seeded: no request is made, and the create validation would contact
+      # the servers to check them.
+      for {name, url} <- [
+            {"Nas", "https://nas.example.com/dav/kiln"},
+            {"Alias", "https://10.0.0.5/dav/kiln/inner"}
+          ] do
+        Ash.Seed.seed!(KilnCMS.Backups.DestinationConfig, %{
+          name: name,
+          kind: "webdav",
+          settings: %{"url" => url, "username" => "alice"},
+          enabled: true
+        })
+      end
+
+      retention = fn _dir, _opts ->
+        {:ok, %{plan: %{delete: [], keep: [], last_good: %{db: nil, media: nil}}}}
+      end
+
+      {0, decoded} = json(["prune"], retention: retention)
+      by_name = Map.new(decoded["destinations"], &{&1["name"], &1})
+
+      for name <- ["Nas", "Alias"] do
+        assert %{"state" => "blocked", "reason_code" => "destination_overlap_possible_webdav"} =
+                 by_name[name]
+      end
+    end
   end
 
   describe "rescan" do

@@ -27,8 +27,9 @@ defmodule KilnCMS.Backups.DestinationConfig.Validations.AdapterSettings do
        secrets);
    11. for an S3 destination (#2221), its endpoint resolves only to
        addresses it may reach (`KilnCMS.Backups.Destination.S3.Endpoint.pin/2`),
-       and for an SFTP destination (#2222) its host does
-       (`KilnCMS.Backups.Destination.Sftp.Target.pin/2`): `validate/1` stays
+       and for an SFTP or WebDAV destination (#2222) its host does
+       (`KilnCMS.Backups.Destination.Sftp.Target.pin/2`,
+       `KilnCMS.Backups.Destination.Webdav.Target.pin/2`): `validate/1` stays
        offline, as the contract asks, so the DNS check is the core's, here,
        and again before every call.
 
@@ -57,7 +58,7 @@ defmodule KilnCMS.Backups.DestinationConfig.Validations.AdapterSettings do
   alias Kiln.BackupDestination.Config
   alias KilnCMS.Backups
   alias KilnCMS.Backups.{Destination, DestinationConfig}
-  alias KilnCMS.Backups.Destination.{S3, Sftp}
+  alias KilnCMS.Backups.Destination.{S3, Sftp, Webdav}
   alias KilnCMS.Backups.DestinationConfig.Changes.{EnabledCap, StoreSecrets}
   alias KilnCMS.Backups.DestinationConfig.Fields
 
@@ -366,6 +367,15 @@ defmodule KilnCMS.Backups.DestinationConfig.Validations.AdapterSettings do
   defp reachable(%Config{kind: "sftp", settings: settings}) do
     with {:ok, target} <- Sftp.Target.parse(settings),
          {:ok, _address} <- Sftp.Target.pin(target) do
+      :ok
+    else
+      {:error, reason} -> error(:settings, Destination.format_reason(reason), [])
+    end
+  end
+
+  defp reachable(%Config{kind: "webdav", settings: settings}) do
+    with {:ok, target} <- Webdav.Target.parse(settings),
+         {:ok, _address} <- Webdav.Target.pin(target) do
       :ok
     else
       {:error, reason} -> error(:settings, Destination.format_reason(reason), [])

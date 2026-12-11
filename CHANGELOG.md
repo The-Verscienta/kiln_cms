@@ -75,6 +75,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Two nested SFTP destinations proven to be different servers may need a Test on both rows after upgrading, when either row's last Test was within 30 seconds of the later trust.**
   The tab shows "Press Test on both destinations to let them prune."; the migration adds two nullable columns, and rolling back is safe.
   ([#3764](https://github.com/The-Verscienta/kiln_cms/pull/3764) · [long form](docs/changelog/unreleased.md#sftp-distinct-server-proof-upgrade))
+- **A plugin's backup destination of kind `webdav` is displaced by Kiln's own WebDAV adapter; delete its destinations and add them again under WebDAV server.**
+  No migration; rolling back is safe.
+  ([#3775](https://github.com/The-Verscienta/kiln_cms/pull/3775) · [long form](docs/changelog/unreleased.md#webdav-reserved-kind-upgrade))
 
 ### Added
 
@@ -93,6 +96,9 @@ Every summary line below that was shortened links to its own entry there.
   ([#3774](https://github.com/The-Verscienta/kiln_cms/pull/3774) · [long form](docs/changelog/unreleased.md#mcp-read-media))
 - **MCP: `read_page_versions`, `read_post_versions` and `read_entry_versions` list one document's history, newest first, with each write's changes on request.**
   ([#3774](https://github.com/The-Verscienta/kiln_cms/pull/3774) · [long form](docs/changelog/unreleased.md#mcp-version-history))
+- **Backups can go to a WebDAV server (Nextcloud, ownCloud, a NAS) over HTTPS; `BACKUP_WEBDAV_PRIVATE_HOSTS` opens hosts on your own network.**
+  Each file is sent whole and moved into place; an interrupted upload starts over.
+  ([#3775](https://github.com/The-Verscienta/kiln_cms/pull/3775) · [long form](docs/changelog/unreleased.md#webdav-backup-destination))
 
 ### Changed
 

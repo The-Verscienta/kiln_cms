@@ -26,6 +26,12 @@
   check stays on cron's `BACKUP_PING_URL`. See
   [Backup ping URL](../threat-model.md#backup-ping-url-part-of-2229) in the
   threat model.
+  Amended 2026-12-10 for the WebDAV destination (part of
+  [#2222](https://github.com/The-Verscienta/kiln_cms/issues/2222)): the
+  same host rule with its own variable, `BACKUP_WEBDAV_PRIVATE_HOSTS`,
+  `https://` only, and an error table that departs from S3's where WebDAV
+  can't resume an upload; see
+  [WebDAV (amended 2026-12-10)](#webdav-amended-2026-12-10).
 - **Changelog** — the Unreleased section of
   [CHANGELOG.md](../../CHANGELOG.md): Added
   ([long form](../changelog/v1.11.0.md#s3-backup-destination)).
@@ -124,6 +130,52 @@ backoff: up to six tries, each wait random up to `min(30 s, 1 s ×
 2^(n-1))`, and no wait that would end within 30 seconds of the call's
 deadline, which then answers `{:error, :deadline}` with the progress saved.
 
+## WebDAV (amended 2026-12-10)
+
+**The same host rule, with a variable of its own.**
+`KilnCMS.Backups.Destination.Webdav.Target` checks a WebDAV destination's
+folder URL through `KilnCMS.Backups.Destination.HostPolicy`, on save and at
+the start of every call, and `KilnCMS.Backups.Destination.Webdav.Client`
+connects to the pinned address with the host name kept for SNI, the
+certificate's host name check and the `Host` header. Only
+`BACKUP_WEBDAV_PRIVATE_HOSTS` opens a private or loopback host to it: a
+host in `BACKUP_S3_PRIVATE_HOSTS` or `BACKUP_SFTP_PRIVATE_HOSTS` is not
+open to WebDAV. Link-local and metadata addresses stay closed, listed or
+not. No redirect is followed.
+
+**`https://` only, even for a listed host.** S3 signs its requests, so a
+listed MinIO over `http://` exposes the traffic but never the secret key.
+WebDAV signs in with Basic auth, which sends the password with every
+request; over `http://` that is the password in the clear on the LAN. The
+certificate must verify against the system's CA certificates, so a
+self-signed one is refused for now.
+
+**Its answers are classified from a fixed table too**
+(`KilnCMS.Backups.Destination.Webdav.Errors`), naming only the method, the
+status and, for a `401`, an authentication scheme from a fixed list. It
+departs from S3's in three ways:
+
+- **Not every `5xx` is transient.** `501` (the server doesn't support the
+  method) and `507` (out of space, or over the account's quota) are
+  permanent: no retry adds a method or frees space.
+- **A `502` to a `MOVE` stays transient, with a hint.** It is retried like
+  any `5xx`, but its message says that a proxy in front of the server may
+  be changing the scheme or port: Apache answers `502` when the `MOVE`'s
+  `Destination` header doesn't match the scheme it sees behind a proxy
+  that ends TLS, and then no retry passes.
+- **A few `4xx` are permanent that S3's default would retry.** An unknown
+  `4xx` is still transient, for the reason given under Rejected below.
+  The exceptions are answers no retry fixes: to a `PUT`, `MKCOL` or
+  `PROPFIND`, `400`, `411`, `414` and `415`; `409` to a `PUT` (a folder
+  above it is missing) or a `MOVE`; `400` to a `MOVE`; and, for any
+  method, `401`, `403`, `405`, `412`, `413`, any `3xx`, and a failed TLS
+  handshake (a certificate that can't be verified among them). WebDAV has no resume: an S3 retry re-sends one part, a WebDAV
+  retry re-sends the whole file, so an answer known to repeat is better
+  failed at once.
+
+A `404` stays the caller's to read, as S3's `NoSuchKey` is: a delete of
+nothing is done, a listing of a missing folder is empty.
+
 ## Rejected
 
 - **Trusting platform admins with any endpoint**, as `S3_ENDPOINT_HOST`
@@ -159,7 +211,10 @@ deadline, which then answers `{:error, :deadline}` with the progress saved.
   and a name with only IPv6 (AAAA) addresses reads as not resolving, since
   the lookup asks for IPv4. An IPv6 literal works.
 - An unknown `4xx` costs up to six tries before the destination fails for
-  that attempt.
+  that attempt. On WebDAV each try sends the whole file again, and a
+  server that answers `413` before reading an upload and closes the
+  connection looks like a dropped connection, so it too is retried until
+  the step's deadline.
 - Every error a store causes is one of a fixed set of sentences, so an
   operator searching the docs for one finds it.
 - Two names for one store (`s3.amazonaws.com` and
@@ -175,6 +230,12 @@ deadline, which then answers `{:error, :deadline}` with the progress saved.
 - If a store Kiln supports answers a common `4xx` code that no retry fixes,
   add it to the permanent table rather than changing the default.
 - If DNS resolution learns IPv6, AAAA-only hosts can be saved.
-- A new network adapter (WebDAV, #2222) takes the rule from
+- A new network adapter takes the rule from
   `KilnCMS.Backups.Destination.HostPolicy` with a variable of its own,
-  rather than a copy of it.
+  rather than a copy of it, as WebDAV did.
+- If WebDAV destinations need a self-signed certificate (a NAS on the
+  LAN), accept one pinned per destination, the way an SFTP destination's
+  host key is trusted, rather than turning verification off.
+- If a WebDAV upload can resume (Nextcloud's chunked upload, or ranged
+  `PUT`), the transient set for `PUT` can widen again: a retry would no
+  longer cost the whole file.

@@ -58,7 +58,7 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
             GRAPHQL_INTROSPECTION_ENABLED KILN_API_REJECT_INVALID_BEARER
             BACKUP_ENABLED OEMBED_ENABLED BACKUP_MEDIA_PART_MB BACKUP_MEDIA_EXCLUDE
             BACKUP_LOCK_WAIT_SECONDS BACKUP_RCLONE_REMOTE_PRUNE
-            BACKUP_S3_PRIVATE_HOSTS BACKUP_SFTP_PRIVATE_HOSTS
+            BACKUP_S3_PRIVATE_HOSTS BACKUP_SFTP_PRIVATE_HOSTS BACKUP_WEBDAV_PRIVATE_HOSTS
             KILN_READING_TIME_WPM BACKUP_KEEP_DAYS BACKUP_STALE_AFTER_HOURS
             KILN_EXPERIMENTS_STICKY_DAYS REQUIRE_AV_METADATA_STRIP
             BRAND_PRIMARY_COLOR ASK_RERANK SEARCH_CHUNK_LONG_DOCUMENTS
@@ -398,6 +398,30 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
 
       assert get_in(config, [:kiln_cms, KilnCMS.Backups.Destination.S3, :private_hosts]) ==
                ["minio.lan"]
+    end
+  end
+
+  describe "BACKUP_WEBDAV_PRIVATE_HOSTS" do
+    test "unset writes nothing" do
+      assert get_in(eval(%{}), [:kiln_cms, KilnCMS.Backups.Destination.Webdav]) == nil
+    end
+
+    test "a list of exact names, apart from S3's and SFTP's" do
+      config =
+        eval(%{
+          "BACKUP_WEBDAV_PRIVATE_HOSTS" => " NAS.lan, 10.0.0.5, https://x.lan ",
+          "BACKUP_S3_PRIVATE_HOSTS" => "minio.lan",
+          "BACKUP_SFTP_PRIVATE_HOSTS" => "sftp.lan"
+        })
+
+      assert get_in(config, [:kiln_cms, KilnCMS.Backups.Destination.Webdav, :private_hosts]) ==
+               ["nas.lan", "10.0.0.5"]
+
+      assert get_in(config, [:kiln_cms, KilnCMS.Backups.Destination.S3, :private_hosts]) ==
+               ["minio.lan"]
+
+      assert get_in(config, [:kiln_cms, KilnCMS.Backups.Destination.Sftp, :private_hosts]) ==
+               ["sftp.lan"]
     end
   end
 

@@ -7,7 +7,7 @@ defmodule KilnCMS.Backups.Destination do
   The behaviour every adapter implements is `Kiln.BackupDestination`, in the
   plugin SDK, so Kiln's own adapters (`KilnCMS.Backups.Destination.Rclone`,
   `KilnCMS.Backups.Destination.Local`, `KilnCMS.Backups.Destination.S3`,
-  `KilnCMS.Backups.Destination.Sftp`) and
+  `KilnCMS.Backups.Destination.Sftp`, `KilnCMS.Backups.Destination.Webdav`) and
   a plugin's are the same kind of thing. This module is the core's side of it:
 
     * `registry/0` — every installed adapter, by `kind/0`;
@@ -35,13 +35,13 @@ defmodule KilnCMS.Backups.Destination do
   alias Kiln.BackupDestination.Config
   alias KilnCMS.Backups
   alias KilnCMS.Backups.{Artifact, DestinationConfig, RcloneRemote, Redact, RunDestination}
-  alias KilnCMS.Backups.Destination.{Local, Rclone, S3, Sftp}
+  alias KilnCMS.Backups.Destination.{Local, Rclone, S3, Sftp, Webdav}
 
   require Logger
 
   # Kiln's own adapters. First in the registry, so a plugin can never take
   # over the kind a stored destination of Kiln's carries.
-  @core [Rclone, Local, S3, Sftp]
+  @core [Rclone, Local, S3, Sftp, Webdav]
 
   # The bound on one adapter call made outside a backup step (a Test, a
   # task), unless the caller passes `:timeout` or `:deadline`. A step passes
@@ -82,7 +82,8 @@ defmodule KilnCMS.Backups.Destination do
   A module that does not load, does not implement `Kiln.BackupDestination`,
   or answers no usable `kind/0` is left out, and so is one whose kind an
   earlier module already has: the first one listed keeps it, so a plugin
-  cannot displace Kiln's own `local`, `rclone`, `s3` or `sftp` (`core_kinds/0`). `mix kiln.plugins.doctor`
+  cannot displace Kiln's own `local`, `rclone`, `s3`, `sftp` or `webdav` (`core_kinds/0`).
+  `mix kiln.plugins.doctor`
   reports both.
   """
   @spec registry() :: [module()]
@@ -100,8 +101,8 @@ defmodule KilnCMS.Backups.Destination do
   end
 
   @doc """
-  The kinds of Kiln's own adapters: `"rclone"`, `"local"`, `"s3"` and
-  `"sftp"`. No plugin can take one over.
+  The kinds of Kiln's own adapters: `"rclone"`, `"local"`, `"s3"`, `"sftp"`
+  and `"webdav"`. No plugin can take one over.
   """
   @spec core_kinds() :: [String.t()]
   def core_kinds, do: Enum.map(@core, & &1.kind())
@@ -392,6 +393,7 @@ defmodule KilnCMS.Backups.Destination do
           Rclone.location()
           | {:s3, String.t(), non_neg_integer(), String.t(), [String.t()]}
           | {:sftp, String.t(), non_neg_integer(), String.t(), [String.t()]}
+          | {:webdav, String.t(), non_neg_integer(), String.t(), [String.t()]}
           | :unknown
 
   @doc """
@@ -409,9 +411,10 @@ defmodule KilnCMS.Backups.Destination do
 
   @doc """
   Where `config` writes, normalized for `overlap?/2`: `{:rclone, name,
-  segments}`, `{:local, segments}`, `{:s3, host, port, bucket, segments}` or
-  `{:sftp, host, port, username, segments}` for Kiln's own adapters, `:unknown` for a plugin's, whose settings mean
-  nothing here. Retention's `KilnCMS.Backups.Retention.prune_blocker/3`
+  segments}`, `{:local, segments}`, `{:s3, host, port, bucket, segments}`,
+  `{:sftp, host, port, username, segments}` or `{:webdav, host, port,
+  username, segments}` for Kiln's own adapters, `:unknown` for a plugin's,
+  whose settings mean nothing here. Retention's `KilnCMS.Backups.Retention.prune_blocker/3`
   decides from these whether a destination may be pruned.
   """
   @spec location(Config.t()) :: location()
@@ -419,6 +422,7 @@ defmodule KilnCMS.Backups.Destination do
   def location(%Config{kind: "local"} = config), do: Local.location(config)
   def location(%Config{kind: "s3"} = config), do: S3.location(config)
   def location(%Config{kind: "sftp"} = config), do: Sftp.location(config)
+  def location(%Config{kind: "webdav"} = config), do: Webdav.location(config)
   def location(%Config{}), do: :unknown
 
   @doc """
@@ -432,6 +436,7 @@ defmodule KilnCMS.Backups.Destination do
   def location_fields("local"), do: ["path"]
   def location_fields("s3"), do: ["endpoint", "bucket", "prefix"]
   def location_fields("sftp"), do: ["host", "port", "username", "path"]
+  def location_fields("webdav"), do: ["url", "username"]
   def location_fields(_kind), do: []
 
   @doc """
@@ -455,7 +460,16 @@ defmodule KilnCMS.Backups.Destination do
     do: any_reading?(a, b, &same_s3_place?/2)
 
   # The same server, port and login, one path inside the other (#2222).
+  # Never compared with another kind: a WebDAV folder and an SFTP path on
+  # one NAS may be the same folder, which no location can show.
   def overlap?({:sftp, host, port, user, a}, {:sftp, host, port, user, b}), do: nested?(a, b)
+
+  # The same server, port and account, one path inside the other (#2222).
+  # Two accounts see different folders under one path (a Nextcloud's
+  # `remote.php/webdav/`), so another login is never the same place here.
+  def overlap?({:webdav, host, port, user, a}, {:webdav, host, port, user, b}),
+    do: nested?(a, b)
+
   def overlap?(_a, _b), do: false
 
   @doc """
@@ -464,7 +478,8 @@ defmodule KilnCMS.Backups.Destination do
   prefix inside the other, whatever their endpoint host or port, in any
   reading `overlap?/2` makes of them (#3141); two SFTP
   locations one path inside the other, whatever their host, port or user
-  (#2222), compared without regard to case (#3426). One bucket
+  (#2222), compared without regard to case (#3426); and two WebDAV
+  locations the same way (#2222). One bucket
   answers to many hosts (AWS's global and regional endpoints, an R2
   account's jurisdiction hosts, a MinIO by name and by IP), and the app
   can't tell those from two stores that each hold a bucket of that name.
@@ -489,6 +504,17 @@ defmodule KilnCMS.Backups.Destination do
   def possible_overlap?(
         {:sftp, _host_a, _port_a, _user_a, a},
         {:sftp, _host_b, _port_b, _user_b, b}
+      ),
+      do: nested?(casefold(a), casefold(b))
+
+  # So may two WebDAV folders one inside the other, whatever host, port or
+  # account they name (#2222): one server answers to many names, and one
+  # account's files may be shared into another's. Case-folded too. Unlike
+  # SFTP's, no host key can show two such servers apart, so the pair stays
+  # blocked; a folder at a server's root is inside every other.
+  def possible_overlap?(
+        {:webdav, _host_a, _port_a, _user_a, a},
+        {:webdav, _host_b, _port_b, _user_b, b}
       ),
       do: nested?(casefold(a), casefold(b))
 

@@ -99,6 +99,51 @@ defmodule KilnCMS.Backups.DestinationPoliciesTest do
       assert {:error, %Ash.Error.Forbidden{}} =
                Backups.create_backup_destination(new_attrs(), actor: expired_grant)
     end
+
+    # #2222: a WebDAV destination carries a password and receives every
+    # site's data; the same rule as every other kind.
+    test "is refused a WebDAV destination on create, update, destroy and Test" do
+      admin = platform_admin()
+
+      attrs = fn ->
+        %{
+          name: "Cloud #{System.unique_integer([:positive])}",
+          kind: "webdav",
+          enabled: false,
+          settings: %{"url" => "https://cloud.example.com/dav/kiln", "username" => "alice"},
+          secrets: %{"password" => "webdav-app-password-123"}
+        }
+      end
+
+      for actor <- refused_people() do
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 Backups.create_backup_destination(attrs.(), actor: actor),
+               "create must refuse #{label(actor)}"
+      end
+
+      assert {:ok, d} = Backups.create_backup_destination(attrs.(), actor: admin)
+
+      for actor <- refused_people() do
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 Backups.update_backup_destination(d, %{name: "Taken"}, actor: actor),
+               "update must refuse #{label(actor)}"
+
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 Backups.destroy_backup_destination(d, actor: actor),
+               "destroy must refuse #{label(actor)}"
+
+        assert {:error, %Ash.Error.Forbidden{}} = Backups.test_destination(d.id, actor: actor),
+               "test_destination must refuse #{label(actor)}"
+      end
+
+      assert %{name: name, last_tested_at: nil} =
+               Backups.get_backup_destination!(d.id, actor: admin)
+
+      refute name == "Taken"
+
+      assert {:ok, d} = Backups.update_backup_destination(d, %{name: "Kept"}, actor: admin)
+      assert :ok = Backups.destroy_backup_destination(d, actor: admin)
+    end
   end
 
   describe "the :backups system actor" do

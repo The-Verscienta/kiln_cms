@@ -5,8 +5,9 @@ defmodule KilnCMS.Backups.Destination.HostPolicy do
   types the host into a form, so it is treated like a webhook URL
   (`KilnCMS.Webhooks.SafeUrl`), with one opening the operator controls: an
   exact-name list of private hosts, one environment variable per adapter
-  (`BACKUP_S3_PRIVATE_HOSTS`, `BACKUP_SFTP_PRIVATE_HOSTS`), so allowing a
-  host for one protocol opens no other port of it.
+  (`BACKUP_S3_PRIVATE_HOSTS`, `BACKUP_SFTP_PRIVATE_HOSTS`,
+  `BACKUP_WEBDAV_PRIVATE_HOSTS`), so allowing a host for one protocol opens
+  no other port of it.
 
     * `check_host/3` decides without contacting anything (an adapter's
       `validate/1`, and the start of every call): an unlisted host is no

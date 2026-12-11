@@ -15,6 +15,14 @@ Releases are tagged `kiln_plugin-vX.Y.Z` in the
 
 ## Unreleased
 
+### Changed
+
+- **`c:Kiln.BackupDestination.kind/0`'s doc lists `webdav` among Kiln's own
+  kinds, from KilnCMS 1.16 (part of kiln_cms#2222).** Documentation only: no
+  callback or return shape changed. On KilnCMS 1.16 a plugin adapter of kind
+  `webdav` is displaced by the core's, and `mix kiln.plugins.doctor` reports
+  it; the destinations it saved are read by Kiln's adapter from then on.
+
 ## 1.7.0
 
 ### Added

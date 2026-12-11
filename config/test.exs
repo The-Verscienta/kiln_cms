@@ -574,6 +574,12 @@ config :kiln_cms, KilnCMS.Backups.Destination.S3,
 
 config :kiln_cms, KilnCMS.Backups.Retry, base_ms: 1, cap_ms: 4, margin_ms: 1_000
 
+# WebDAV backup destinations (#2222): requests go to their own `Req.Test`
+# stub (`KilnCMS.Test.FakeWebdav`). Down here so docs/environment-variables.md's
+# line anchor into this file stays put.
+config :kiln_cms, KilnCMS.Backups.Destination.Webdav,
+  req_options: [plug: {Req.Test, KilnCMS.Backups.Destination.Webdav}]
+
 # What the lock sweep records after it interrupts a backup (#3078) runs in
 # the caller, so a test sees it once the sweep returns. The tests of the
 # hand-off itself switch it back to `KilnCMS.Backups.Interrupts`' task.

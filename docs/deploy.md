@@ -577,6 +577,10 @@ Five more things the two paths need from a deployment:
   ([Reach an SFTP server on your own network](backups.md#reach-an-sftp-server-on-your-own-network)).
   Each node then needs outbound SSH to that server, on port 22 unless the
   destination names another.
+  A **WebDAV server** on your own network must be named in
+  `BACKUP_WEBDAV_PRIVATE_HOSTS`, again its own list, and is still reached
+  over `https://` only, with a certificate the nodes trust
+  ([Reach a WebDAV server on your own network](backups.md#reach-a-webdav-server-on-your-own-network)).
   `scripts/backup.sh` never sends to these destinations.
 - **A `BACKUP_DIR` that survives a redeploy, for destination retention.**
   Retention on a destination deletes only what this backup directory's

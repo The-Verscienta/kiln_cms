@@ -3130,8 +3130,9 @@ decides for those.
 - **Bounded.** One `GET` per schedule per scheduled backup, on the
   `webhooks` queue (the outbound HTTP to hosts an admin chose), with 5 s to
   connect and 5 s to answer, and five attempts.
-- **No private-host allowlist.** Unlike `BACKUP_S3_PRIVATE_HOSTS` and
-  `BACKUP_SFTP_PRIVATE_HOSTS`, nothing opens a private host to a ping URL.
+- **No private-host allowlist.** Unlike `BACKUP_S3_PRIVATE_HOSTS`,
+  `BACKUP_SFTP_PRIVATE_HOSTS` and `BACKUP_WEBDAV_PRIVATE_HOSTS`, nothing
+  opens a private host to a ping URL.
   An operator whose check is on the internal network keeps it on cron's
   `BACKUP_PING_URL`, which only `scripts/backup.sh` requests.
 - **The URL is a credential**
