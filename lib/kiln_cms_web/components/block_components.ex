@@ -14,6 +14,7 @@ defmodule KilnCMSWeb.BlockComponents do
   alias KilnCMS.Blocks
   alias KilnCMS.Blocks.Outline
   alias KilnCMS.CMS.TypedBlocks
+  alias KilnCMS.Forms.Availability
   alias KilnCMS.Forms.DateLimits
   alias KilnCMS.Forms.Logic
   alias KilnCMS.HTMLSanitizer
@@ -301,7 +302,8 @@ defmodule KilnCMSWeb.BlockComponents do
         <% @type == "divider" -> %>
           <hr class="border-base-300" />
         <% @type == "form" -> %>
-          <%!-- nil form (inactive/unknown slug) renders nothing on-site. --%>
+          <%!-- nil form (unknown slug, or inactive with no closed message)
+                renders nothing on-site. --%>
           <.public_form
             :if={@block[:form]}
             form={@block[:form]}
@@ -405,6 +407,35 @@ defmodule KilnCMSWeb.BlockComponents do
   attr :action, :string, default: nil
 
   def public_form(assigns) do
+    # A closed form (#2264) shows why in place of its fields: inactive (only
+    # one with a closed message is ever loaded for a public page), or outside
+    # its schedule. Decided here, at render time, from the form this page
+    # holds, so a page from the cache opens and closes on time. A full form
+    # is not known here: its fields render until a submission is refused.
+    case Availability.status(assigns.form) do
+      :open ->
+        open_public_form(assigns)
+
+      {:closed, reason} ->
+        closed_public_form(
+          assign(assigns, :closed_text, Availability.closed_text(assigns.form, reason))
+        )
+    end
+  end
+
+  defp closed_public_form(assigns) do
+    ~H"""
+    <div
+      data-kiln-form-closed={@form.slug}
+      class="kiln-form-closed rounded-lg border border-base-300 p-4"
+      role="status"
+    >
+      <p class="text-sm text-base-content/80">{@closed_text}</p>
+    </div>
+    """
+  end
+
+  defp open_public_form(assigns) do
     # A field whose type this release doesn't know (a newer release's) is not
     # drawn (#2262); each field comes with the condition this release applies.
     fields = assigns.form.fields |> KilnCMS.Forms.known_fields() |> Logic.effective_all()
@@ -990,6 +1021,9 @@ defmodule KilnCMSWeb.BlockComponents do
     do: gettext("Enter a web address starting with http:// or https://.")
 
   defp form_error_message("must be a number"), do: gettext("Enter a number.")
+
+  defp form_error_message("has already been used to send this form"),
+    do: gettext("This email address has already been used to send this form.")
 
   defp form_error_message("did not pass the human-verification check"),
     do:

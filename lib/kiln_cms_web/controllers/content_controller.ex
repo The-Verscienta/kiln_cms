@@ -40,6 +40,7 @@ defmodule KilnCMSWeb.ContentController do
   alias KilnCMS.CMS.StarterContent
   alias KilnCMS.Experiments
   alias KilnCMS.Feeds
+  alias KilnCMS.Forms.Availability
   alias KilnCMS.Forms.DateLimits
   alias KilnCMS.I18n
   alias KilnCMS.I18n.Fallback
@@ -216,9 +217,13 @@ defmodule KilnCMSWeb.ContentController do
   # The form read goes through `KilnCMS.Forms.get_active/2` — the form's own
   # policies, scoped to this site's org — so an inactive form, or another
   # site's slug, falls through to the normal 404 and its missed-path tracking.
+  # An inactive form with a closed message (#2264, `Forms.get_closed/2`) is
+  # the exception: its page shows that message.
   defp form_page(conn, "forms", slug) do
     fn ->
-      case KilnCMS.Forms.get_active(slug, current_org_id(conn)) do
+      org_id = current_org_id(conn)
+
+      case KilnCMS.Forms.get_active(slug, org_id) || KilnCMS.Forms.get_closed(slug, org_id) do
         nil -> nil
         form -> render_form_page(conn, form)
       end
@@ -234,6 +239,8 @@ defmodule KilnCMSWeb.ContentController do
     |> widen_for_forms([form])
     # Same window as the event index's: the page changes only when an admin
     # edits the form, and a form deactivated inside it refuses the POST anyway.
+    # A form that opens or closes on a schedule (#2264) can show the wrong
+    # state for as long, and its POST decides by the clock.
     |> SharedCache.put_public()
     |> put_resp_header("vary", "Accept-Language")
     # Matches the embed document's `<meta name="robots" content="noindex">`: a
@@ -1250,7 +1257,8 @@ defmodule KilnCMSWeb.ContentController do
           end
 
         challenge = if Challenge.form_required?(config, form), do: "always", else: "off"
-        "#{form.id}@#{form.updated_at}@#{challenge}[#{fields}]#{form_day(form)}"
+
+        "#{form.id}@#{form.updated_at}@#{challenge}[#{fields}]#{form_day(form)}#{form_window(form)}"
       end)
 
     parts =
@@ -1270,6 +1278,20 @@ defmodule KilnCMSWeb.ContentController do
   end
 
   defp form_day(_form), do: ""
+
+  # A form with an open/close schedule (#2264) renders its fields or its
+  # closed message by the clock, so its state is part of the ETag. `""` for
+  # a form with no schedule.
+  defp form_window(form) do
+    if Availability.scheduled?(form) do
+      case Availability.schedule_status(form) do
+        :open -> "@open"
+        {:closed, reason} -> "@" <> Atom.to_string(reason)
+      end
+    else
+      ""
+    end
+  end
 
   # Applying the patch to the STORED blocks and re-running the pipeline, rather
   # than patching the enriched output: the patch addresses blocks by their `_id`
@@ -1501,7 +1523,10 @@ defmodule KilnCMSWeb.ContentController do
   end
 
   # Batch-load the active forms referenced by form blocks (fields included),
-  # keyed by slug — inactive/unknown slugs simply don't enrich.
+  # keyed by slug — inactive/unknown slugs simply don't enrich, except an
+  # inactive form with a closed message (#2264), which renders that message.
+  # Which forms those are changes only on a form write, which busts this
+  # payload's cache (`Changes.BustFormCache`).
   defp load_block_forms(blocks, org_id) do
     slugs =
       for b <- blocks,
@@ -1512,7 +1537,9 @@ defmodule KilnCMSWeb.ContentController do
           do: slug
 
     # Tenant-scoped so a page only embeds forms from its own site (#336).
-    Map.new(slugs, &{&1, KilnCMS.Forms.get_active(&1, org_id)})
+    Map.new(slugs, fn slug ->
+      {slug, KilnCMS.Forms.get_active(slug, org_id) || KilnCMS.Forms.get_closed(slug, org_id)}
+    end)
   end
 
   # Batch-load the media items referenced by image and gallery blocks (so we

@@ -72,11 +72,30 @@ defmodule KilnCMSWeb.FormController do
       what to do with it.
 
   A tripped honeypot gets the same answers.
+
+  ## Closed forms (#2264)
+
+  A form outside its open/close schedule, one that holds `max_entries`
+  entries, and an inactive one with a `closed_message`
+  (`KilnCMS.Forms.get_closed/2`) are closed (`KilnCMS.Forms.Availability`).
+  The embed draws the message in place of the fields. A submission gets:
+
+    * on Kiln's own page, a 200 page with the message;
+    * in an embed, the iframe's own page with the message;
+    * over JSON, a 422 with `closed: true`, `reason` (`"not_open_yet"`,
+      `"ended"`, `"full"` or `"inactive"`), `message` and
+      `errors.form`, the same text an inactive form was always refused with.
+
+  The schema says whether the form is `accepting` now by its schedule and
+  `active` flag. A full form reads `accepting: true` until a submission is
+  refused: counting entries is a read of visitor data the schema does not
+  make.
   """
   use KilnCMSWeb, :controller
 
   alias KilnCMS.Challenge
   alias KilnCMS.Forms
+  alias KilnCMS.Forms.Availability
   alias KilnCMS.Forms.DateLimits
   alias KilnCMS.Forms.EmbedPolicy
   alias KilnCMS.Forms.Logic
@@ -139,7 +158,7 @@ defmodule KilnCMSWeb.FormController do
     # Since #648 it is the form that says who may frame it. A 404 (`form` is
     # nil) gets the deployment-wide policy: naming a form's own allowlist
     # for a slug that does not exist would answer whether it exists.
-    form = Forms.get_active(slug, Tenant.current_org_id(conn))
+    form = active_or_closed(slug, Tenant.current_org_id(conn))
     conn = put_embed_csp(conn, form)
 
     # The response is about to be 200 and then discarded by the browser if this
@@ -246,46 +265,79 @@ defmodule KilnCMSWeb.FormController do
   # friendly CSP — otherwise it would render blank inside the iframe.
   defp embedded?(params), do: params["_kiln_embed"] == "1"
 
+  # The active form by its slug, else an inactive one with a closed message
+  # (#2264), which renders that message and nothing else.
+  defp active_or_closed(slug, org_id),
+    do: Forms.get_active(slug, org_id) || Forms.get_closed(slug, org_id)
+
   def schema(conn, %{"slug" => slug}) do
-    case Forms.get_active(slug, Tenant.current_org_id(conn)) do
+    case active_or_closed(slug, Tenant.current_org_id(conn)) do
       nil ->
         ApiError.send(conn, :not_found, "not_found", "Form not found.")
 
+      %{active: false} = form ->
+        json(conn, Map.merge(schema_head(form), %{challenge: nil, fields: []}))
+
       form ->
-        json(conn, %{
-          slug: form.slug,
-          name: form.name,
-          description: form.description,
-          success_message: form.success_message,
-          submit_label: form.submit_label,
-          honeypot_field: Forms.honeypot_field(),
-          submit_url: "/forms/#{form.slug}",
-          challenge: schema_challenge(form),
-          fields:
-            form.fields
-            |> Forms.known_fields()
-            |> Logic.effective_all()
-            |> Enum.map(fn {field, condition} ->
-              %{
-                name: field.name,
-                label: field.label,
-                type: field.field_type,
-                required: field.required,
-                options: field.options,
-                help_text: field.help_text,
-                placeholder: field.placeholder,
-                default_value: field.default_value,
-                width: field.width,
-                min: schema_min(field),
-                max: schema_max(field),
-                step: schema_step(field),
-                # Additive, like the rest: null unless the field has a limit.
-                limits: DateLimits.schema(field, form),
-                condition: schema_condition(condition)
-              }
-            end)
-        })
+        json(
+          conn,
+          Map.merge(schema_head(form), %{
+            challenge: schema_challenge(form),
+            fields: schema_fields(form)
+          })
+        )
     end
+  end
+
+  # What every schema carries. `accepting`, `closed_message`, `opens_at` and
+  # `closes_at` are additive (#2264): whether the form takes submissions now
+  # by its schedule and `active` flag, and the text to show while it does
+  # not (nil while it does).
+  defp schema_head(form) do
+    {accepting, closed_message} =
+      case Availability.status(form) do
+        :open -> {true, nil}
+        {:closed, reason} -> {false, Availability.closed_text(form, reason)}
+      end
+
+    %{
+      slug: form.slug,
+      name: form.name,
+      description: form.description,
+      success_message: form.success_message,
+      submit_label: form.submit_label,
+      honeypot_field: Forms.honeypot_field(),
+      submit_url: "/forms/#{form.slug}",
+      accepting: accepting,
+      closed_message: closed_message,
+      opens_at: form.opens_at && DateTime.to_iso8601(form.opens_at),
+      closes_at: form.closes_at && DateTime.to_iso8601(form.closes_at)
+    }
+  end
+
+  defp schema_fields(form) do
+    form.fields
+    |> Forms.known_fields()
+    |> Logic.effective_all()
+    |> Enum.map(fn {field, condition} ->
+      %{
+        name: field.name,
+        label: field.label,
+        type: field.field_type,
+        required: field.required,
+        options: field.options,
+        help_text: field.help_text,
+        placeholder: field.placeholder,
+        default_value: field.default_value,
+        width: field.width,
+        min: schema_min(field),
+        max: schema_max(field),
+        step: schema_step(field),
+        # Additive, like the rest: null unless the field has a limit.
+        limits: DateLimits.schema(field, form),
+        condition: schema_condition(condition)
+      }
+    end)
   end
 
   # `min`/`max`/`step` are additive (#2261): null for every type that has no
@@ -381,6 +433,14 @@ defmodule KilnCMSWeb.FormController do
 
       {:error, form, errors} ->
         render_invalid(conn, form, errors, params, embedded?)
+
+      # Closed by its schedule, full, or inactive with a message (#2264).
+      {:closed, form, reason} ->
+        message = Availability.closed_text(form, reason)
+
+        if embedded?,
+          do: html(conn, embed_page(message, :closed)),
+          else: render_message(conn, 200, :closed, message, back(conn))
     end
   end
 
@@ -589,6 +649,19 @@ defmodule KilnCMSWeb.FormController do
 
       {:error, _form, errors} ->
         conn |> put_status(422) |> json(%{ok: false, errors: errors})
+
+      # Additive (#2264): `errors.form` is what an inactive form was always
+      # refused with, so a client that reads only `errors` still shows it.
+      {:closed, form, reason} ->
+        conn
+        |> put_status(422)
+        |> json(%{
+          ok: false,
+          closed: true,
+          reason: Availability.reason_text(reason),
+          message: Availability.closed_text(form, reason),
+          errors: %{"form" => "is no longer accepting submissions"}
+        })
     end
   end
 
@@ -627,17 +700,21 @@ defmodule KilnCMSWeb.FormController do
   # The form a `run/3` result was about, if it found one — the thank-you page's
   # framing policy comes from it (#648).
   #
-  # No catch-all: `run/3` is twenty lines below and returns exactly these three,
+  # No catch-all: `run/3` is twenty lines below and returns exactly these four,
   # and a fourth one added later should fail loudly in the suite rather than
   # quietly fall back to the deployment policy on a public route.
   defp submitted_form({:ok, form, _submission}), do: form
   defp submitted_form({:error, form, _errors}), do: form
+  defp submitted_form({:closed, form, _reason}), do: form
   defp submitted_form(:not_found), do: nil
 
   defp run(conn, slug, params) do
-    case Forms.get_active(slug, Tenant.current_org_id(conn)) do
+    case active_or_closed(slug, Tenant.current_org_id(conn)) do
       nil ->
         :not_found
+
+      %{active: false} = form ->
+        {:closed, form, :inactive}
 
       form ->
         opts = [locale: Params.string(params, "locale"), remote_ip: client_ip(conn)]
@@ -645,6 +722,7 @@ defmodule KilnCMSWeb.FormController do
         case Forms.submit(form, params, opts) do
           # A tripped honeypot reports success too — bots learn nothing.
           {:ok, submission_or_discarded} -> {:ok, form, submission_or_discarded}
+          {:error, {:closed, reason}} -> {:closed, form, reason}
           {:error, errors} -> {:error, form, errors}
         end
     end
@@ -705,6 +783,7 @@ defmodule KilnCMSWeb.FormController do
 
   defp embed_tone(:error), do: {"text-error", gettext("Something needs fixing")}
   defp embed_tone(:ok), do: {"text-base-content", gettext("Thank you")}
+  defp embed_tone(:closed), do: {"text-base-content", gettext("This form is closed")}
 
   # Only same-origin referers are offered as a back link (an open redirect
   # otherwise). Anything else falls back to no link.

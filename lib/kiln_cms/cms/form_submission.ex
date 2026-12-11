@@ -98,6 +98,10 @@ defmodule KilnCMS.CMS.FormSubmission do
         constraints: [one_of: [:passed, :missing, :wrong_host, :unavailable]]
 
       change KilnCMS.CMS.Changes.ScoreFormSubmission
+
+      # The form's entry limits (#2264), after scoring: a full form refuses
+      # spam too, but spam never counts and is never refused per address.
+      change KilnCMS.CMS.Changes.EnforceFormEntryLimits
     end
 
     # Confirmed spam: the scorer missed it, or an admin caught something new.

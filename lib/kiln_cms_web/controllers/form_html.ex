@@ -110,14 +110,15 @@ defmodule KilnCMSWeb.FormHTML do
   @doc """
   What an on-site submission (`POST /forms/:slug`) answers when it does not
   hand the form back (#2338): the thank-you page (a tripped honeypot's fake
-  success included, so a bot cannot tell them apart) and the 404 for a form
-  that is unknown or inactive. Inside the site's public chrome, under the same
+  success included, so a bot cannot tell them apart), the 404 for a form
+  that is unknown or inactive, and the closed message of a form that takes no
+  submissions now (#2264). Inside the site's public chrome, under the same
   org and locale as `invalid/1`; the controller supplies the root layout.
 
   The embedded equivalents stay a chrome-free iframe document built by
   `KilnCMSWeb.FormController`.
   """
-  attr :kind, :atom, required: true, values: [:ok, :not_found]
+  attr :kind, :atom, required: true, values: [:ok, :not_found, :closed]
   attr :message, :string, required: true
   # A same-origin path only; the controller checks the referer before it
   # gets here. nil draws no link.
@@ -131,7 +132,7 @@ defmodule KilnCMSWeb.FormHTML do
       <div class="card card-pad">
         <h1 class={[
           "text-2xl font-semibold tracking-tight",
-          if(@kind == :ok, do: "text-base-content", else: "text-error-ink")
+          if(@kind == :not_found, do: "text-error-ink", else: "text-base-content")
         ]}>
           {message_heading(@kind)}
         </h1>
@@ -196,9 +197,10 @@ defmodule KilnCMSWeb.FormHTML do
   @doc """
   The heading of a `message/1` page, also its `page_title`.
   """
-  @spec message_heading(:ok | :not_found) :: String.t()
+  @spec message_heading(:ok | :not_found | :closed) :: String.t()
   def message_heading(:ok), do: gettext("Thank you")
   def message_heading(:not_found), do: gettext("Form not found")
+  def message_heading(:closed), do: gettext("This form is closed")
 
   attr :form, :map, required: true
   attr :values, :map, default: %{}

@@ -666,7 +666,16 @@ defmodule KilnClient do
   `"earliest_time"`, or from midnight, each day. `"time_zone"` is the one
   `"no_past"` uses. The server checks them all on submit.
 
-  An unknown or inactive form is `reason: :not_found`. Options: `:req`.
+  Newer servers also say whether the form takes submissions now:
+  `"accepting"` (by its open/close schedule and whether it is active),
+  `"closed_message"` (what to show in place of the fields while it does not,
+  `nil` while it does), and `"opens_at"` / `"closes_at"` (ISO 8601 in UTC, or
+  `nil`). A form that holds its maximum number of entries still reads
+  `"accepting" => true`: only a submission finds that out.
+
+  An unknown or inactive form is `reason: :not_found`, except an inactive
+  form with a closed message on newer servers, which answers with
+  `"accepting" => false` and no `"fields"`. Options: `:req`.
   """
   @spec form(String.t(), keyword()) :: {:ok, map()} | {:error, Error.t()}
   def form(slug, opts \\ []), do: json_get("/api/forms/" <> segment(slug), [], opts)
@@ -702,6 +711,14 @@ defmodule KilnClient do
   must start with one `/`, and still be on your origin once resolved. Use a
   full address only if its origin is on a list your app chose. The server's
   list isn't that list.
+
+  On newer servers, a form that takes no submissions now is refused with
+  `status: 422` and a body that also carries `"closed" => true`, `"reason"`
+  (`"not_open_yet"`, `"ended"`, `"full"` or `"inactive"`) and `"message"`,
+  the text to show the visitor. Its `"errors"` hold `"form" => "is no longer
+  accepting submissions"`, as an inactive form's always did. An address that
+  has sent the form as often as it allows is refused on its email field:
+  `"has already been used to send this form"`.
 
   Options: `:locale` (recorded on the submission), `:req`.
   """

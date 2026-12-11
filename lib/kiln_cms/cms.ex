@@ -1034,6 +1034,7 @@ defmodule KilnCMS.CMS do
       define :list_forms, action: :read
       define :get_form, action: :read, get_by: [:id]
       define :get_active_form_by_slug, action: :active_by_slug, args: [:slug]
+      define :get_closed_form_by_slug, action: :closed_by_slug, args: [:slug]
       define :create_form, action: :create
       define :update_form, action: :update
       define :destroy_form, action: :destroy
@@ -1093,6 +1094,15 @@ defmodule KilnCMS.CMS do
       define :save_site_form_redirects, action: :save
       define :update_site_form_redirects, action: :update
       define :reset_site_form_redirects, action: :destroy
+    end
+
+    # How long this site keeps form entries by default (#2265). A form's own
+    # `retention_days` overrides it.
+    resource KilnCMS.CMS.FormRetentionSettings do
+      define :list_form_retention_settings, action: :read
+      define :save_form_retention_settings, action: :save
+      define :update_form_retention_settings, action: :update
+      define :reset_form_retention_settings, action: :destroy
     end
 
     # Per-org syndication policy (#719): which types appear in this site's feeds

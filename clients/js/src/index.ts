@@ -57,6 +57,7 @@ export type {
   FormFieldLimits,
   FormSchema,
   FormValue,
+  FormSubmitRefusal,
   FormSubmitResult,
   GraphQLOptions,
   GraphQLResponse,
