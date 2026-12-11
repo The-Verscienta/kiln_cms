@@ -17102,6 +17102,11 @@ msgstr "Non défini"
 msgid "Not set here"
 msgstr "Non réglé ici"
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Not set in the environment"
+msgstr "Non défini dans l'environnement"
+
 #: lib/kiln_cms_web/controllers/page_html/developers.html.heex
 #, elixir-autogen, elixir-format
 msgid "Not sure which surface to use? Start with the consumer guide:"
@@ -34218,8 +34223,3 @@ msgstr "⌘K"
 #, elixir-autogen, elixir-format
 msgid "⌘Z"
 msgstr "⌘Z"
-
-#: lib/kiln_cms_web/live/backup_settings_live.ex
-#, elixir-autogen, elixir-format
-msgid "Not set in the environment"
-msgstr "Non défini dans l'environnement"
