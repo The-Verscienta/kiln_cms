@@ -189,6 +189,17 @@ metric "headless API p95 under 50 ms" (#1546).
     (#3432), so a page read during the write no longer caches the media as it was.
   - Cluster messages are best effort: a node that misses one (a partition, a restart at
     that moment) keeps its entries until their TTL.
+- **Custom-field filters resolve against a cached registry** (#2357). A list read with
+  `custom_filter`, `custom_sort` or `custom_where` (and a `filter[x]` / `sort=x` the API
+  rewrites to one) looks its field names up in the site's field definitions. That lookup
+  is cached per site and per type for 5 minutes (`KilnCMS.CMS.CustomFieldRegistry`), so
+  a hot filtered list, or an anonymous `filter[typo]=1` that ends in a `400`, no longer
+  pays one or two registry reads before the query. Every create, update or delete of a
+  field or a dynamic content type drops the site's entries on every node once it commits,
+  so the next request sees the change; the TTL only covers a missed cluster message.
+  Which private fields a caller may name is still decided per request. A
+  `filter[type_definition_id]` that names no live dynamic type of the site is read, not
+  cached, so random ids cannot fill the cache. There is nothing to configure.
 - **Analytics never block or exhaust the pool.** `track_view` and search-query recording —
   from the editor palette and from `GET /api/search` alike (`Search.record_query_async/3`;
   until #1712 the API wrote it inline, inside the request) — run on a bounded

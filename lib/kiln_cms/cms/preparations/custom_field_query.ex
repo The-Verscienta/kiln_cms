@@ -128,6 +128,7 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
   require Ash.Sort
 
   alias Ash.Error.Query.InvalidArgument
+  alias KilnCMS.CMS.CustomFieldRegistry
   alias KilnCMS.CMS.FieldKind
   alias KilnCMS.CMS.FieldValue
   alias KilnCMS.CMS.IndexedCustomFields
@@ -211,14 +212,16 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
   # Compiled types own a fixed content-type atom; the entry tier's schema
   # depends on which dynamic type the query is scoped to (see moduledoc). All
   # definition reads run under the query's org (epic #336) so a filter/sort only
-  # ever resolves against the requesting site's field schema.
+  # ever resolves against the requesting site's field schema. They are cached
+  # per site and owner (`CustomFieldRegistry`, #2357), busted on every field or
+  # type write.
   defp definitions(%{resource: resource} = query) do
     tenant = query.to_tenant
 
     if function_exported?(resource, :__kiln_dynamic_entry__, 0) do
       entry_definitions(query, tenant)
     else
-      KilnCMS.CMS.field_definitions_for!(resource.__kiln_content_type__(), registry_opts(tenant))
+      CustomFieldRegistry.for_type(resource.__kiln_content_type__(), tenant)
     end
   end
 
@@ -288,24 +291,13 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
   defp entry_definitions(query, tenant) do
     cond do
       id = equality_filter_value(query, :type_definition_id) ->
-        KilnCMS.CMS.field_definitions_for_definition!(id, registry_opts(tenant))
+        CustomFieldRegistry.for_definition(id, tenant)
 
       name = equality_filter_value(query, :type_name) ->
-        case KilnCMS.CMS.get_type_definition_by_name(name, registry_opts(tenant)) do
-          {:ok, definition} ->
-            KilnCMS.CMS.field_definitions_for_definition!(definition.id, registry_opts(tenant))
-
-          {:error, %Ash.Error.Forbidden{} = error} ->
-            raise error
-
-          _ ->
-            []
-        end
+        CustomFieldRegistry.for_type_name(name, tenant)
 
       true ->
-        KilnCMS.CMS.list_field_definitions!(
-          [query: [filter: [type_definition_id: [is_nil: false]]]] ++ registry_opts(tenant)
-        )
+        CustomFieldRegistry.for_all_dynamic(tenant)
     end
   end
 
