@@ -109,7 +109,9 @@ defmodule KilnCMSWeb.ContentEditorReleaseTest do
     html = render_click(lv, "release_add")
 
     assert [%{action: :unpublish}] = CMS.list_release_items_for!(rel.id, authorize?: false)
-    assert html =~ "Will be unpublished when the release goes live"
+    # Team → Publishing is off by default, so this editor's takedown is a
+    # request an admin carries out at go-live (#2474).
+    assert html =~ "Takedown requested."
   end
 
   test "picking a specific release when several are open", %{conn: conn} do
@@ -260,5 +262,72 @@ defmodule KilnCMSWeb.ContentEditorReleaseTest do
     page = page!(admin)
 
     assert_raise Ash.Error.Invalid, fn -> open(conn, scoped, page) end
+  end
+
+  # #2474 item 2: an editor who may not publish keeps the Unpublish option, as
+  # a request, because only an admin takes a release live; the copy says so
+  # instead of reading like a takedown that is refused later.
+  describe "unpublish items for an editor who may not publish (#2474)" do
+    defp set_editors_can_publish!(value) do
+      {:ok, _} =
+        KilnCMS.CMS.EditorialSettings.save(%{editors_can_publish: value},
+          actor: authed_user(:admin),
+          tenant: KilnCMS.Accounts.default_org_id()
+        )
+    end
+
+    defp queue_unpublish(conn, user, page) do
+      {:ok, lv, html} = open(conn, user, page)
+      render_change(lv, "release_draft_change", %{"release_action" => "unpublish"})
+      {html, render_click(lv, "release_add")}
+    end
+
+    test "with Team → Publishing off, the option and note say an admin carries it out",
+         %{conn: conn} do
+      set_editors_can_publish!(false)
+      editor = authed_user(:editor)
+      rel = CMS.create_release!(%{name: "Request #{n()}"}, actor: editor)
+      page = page!(editor)
+
+      {picker, html} = queue_unpublish(conn, editor, page)
+
+      assert picker =~ "Ask an admin to unpublish on go-live"
+      # Case-sensitive: the request label's "unpublish" is lower-case.
+      refute picker =~ "Unpublish on go-live"
+
+      # Still queued: the request is real, go-live is what an admin decides.
+      assert [%{action: :unpublish}] = CMS.list_release_items_for!(rel.id, authorize?: false)
+
+      assert html =~
+               "Takedown requested. An admin unpublishes this when they take the release live."
+
+      refute html =~ "Will be unpublished when the release goes live"
+    end
+
+    test "with Team → Publishing on, the editor gets the plain takedown copy", %{conn: conn} do
+      set_editors_can_publish!(true)
+      editor = authed_user(:editor)
+      _rel = CMS.create_release!(%{name: "Direct #{n()}"}, actor: editor)
+      page = page!(editor)
+
+      {picker, html} = queue_unpublish(conn, editor, page)
+
+      assert picker =~ "Unpublish on go-live"
+      refute picker =~ "Ask an admin to unpublish"
+      assert html =~ "Will be unpublished when the release goes live"
+      refute html =~ "Takedown requested"
+    end
+
+    test "an admin gets the plain takedown copy with the switch off", %{conn: conn} do
+      set_editors_can_publish!(false)
+      admin = authed_user(:admin)
+      _rel = CMS.create_release!(%{name: "Admin #{n()}"}, actor: admin)
+      page = page!(admin)
+
+      {picker, html} = queue_unpublish(conn, admin, page)
+
+      refute picker =~ "Ask an admin to unpublish"
+      assert html =~ "Will be unpublished when the release goes live"
+    end
   end
 end

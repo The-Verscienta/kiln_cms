@@ -848,7 +848,10 @@ defmodule KilnCMSWeb.TeamLive do
                 gettext(
                   "Editors publish their own work. Submitting for review stays available, and admins can always publish."
                 ),
-              else: gettext("Editors submit their work for review, and an admin publishes it.")}
+              else:
+                gettext(
+                  "Editors submit their work for review, and an admin publishes it or takes it down."
+                )}
           </p>
           <button
             id="team-toggle-publishing"
