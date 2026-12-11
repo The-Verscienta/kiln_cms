@@ -99,6 +99,8 @@ Every summary line below that was shortened links to its own entry there.
 - **Backups can go to a WebDAV server (Nextcloud, ownCloud, a NAS) over HTTPS; `BACKUP_WEBDAV_PRIVATE_HOSTS` opens hosts on your own network.**
   Each file is sent whole and moved into place; an interrupted upload starts over.
   ([#3775](https://github.com/The-Verscienta/kiln_cms/pull/3775) · [long form](docs/changelog/unreleased.md#webdav-backup-destination))
+- **Backups: a read-only Settings tab (`/editor/backups/settings`, platform admins) shows each `BACKUP_*` setting this server runs with and whether it came from the environment, the default, or a refused value.**
+  ([#3782](https://github.com/The-Verscienta/kiln_cms/pull/3782) · [long form](docs/changelog/unreleased.md#backup-settings-tab))
 
 ### Changed
 

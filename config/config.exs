@@ -207,7 +207,11 @@ config :kiln_cms, KilnCMS.Backups,
   free_space_margin_bytes: 256 * 1_048_576,
   # Each node's backup heartbeat (#2218, `KilnCMS.Backups.Heartbeat`): beats
   # every 30 s, frees the backup lock from a node that stopped. Off in test.
-  heartbeat?: true
+  heartbeat?: true,
+  # Where each `BACKUP_*` value came from (`KilnCMS.Backups.Settings`), which
+  # `config/runtime/prod/backups.exs` records. Empty here, so dev and test
+  # read every source as the default.
+  sources: %{}
 
 # Media blob storage. Swap the adapter for S3/MinIO in production (configure
 # the bucket/endpoint/credentials in runtime.exs).

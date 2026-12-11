@@ -91,6 +91,17 @@ carries the reasoning.
 
   See [MCP](../mcp.md#version-history).
 
+<a id="backup-settings-tab"></a>
+
+- **The Backups pages have a read-only Settings tab (part of #2231).** Platform admins open it from the tab bar, between Destinations and Log (`/editor/backups/settings`, `KilnCMSWeb.BackupSettingsLive`). It lists the backup settings this server runs with, one row each, with the variable's name and where the value came from: **Environment** (set there and used), **Not set in the environment** (unset or blank, so the default, or a value another config file set) or **Your value was refused, default used** (set to something the boot refused with a warning). Until now the only way to see what a deployment ran with was to read its environment and the boot log. The rows are `BACKUP_ENABLED`, `BACKUP_DIR`, `BACKUP_KEEP_DAYS`, `BACKUP_STALE_AFTER_HOURS`, `BACKUP_MEDIA_PART_MB`, `BACKUP_MEDIA_EXCLUDE`, `BACKUP_LOCK_WAIT_SECONDS`, `BACKUP_FREE_SPACE_CHECK`, `BACKUP_RCLONE_REMOTE`, `BACKUP_RCLONE_REMOTE_PRUNE` and the four `BACKUP_BEFORE_*` variables. Below them is the admin's own backup-email choice, with a link to change it.
+  - **What it never shows.** `BACKUP_RCLONE_REMOTE`'s value (a remote can carry credentials; the row says only **Set** or **Not set**), `BACKUP_DATABASE_URL` (no row) and a refused value's raw text.
+  - **While the console shares an origin** (`KILN_CONSOLE_HOST` unset and more than one organization), the page shows the shared-origin notice and hides `BACKUP_DIR` and the `BACKUP_MEDIA_EXCLUDE` patterns, which are paths on the server. The History tab still shows the backup directory, so this keeps the new page from adding to what a shared origin exposes, nothing more.
+  - **Read-only.** The settings are environment variables: change one on the server and restart. The page has no form.
+  - **Where the source comes from.** `config/runtime/prod/backups.exs` now reads each `BACKUP_*` variable once and records a `sources:` map (variable name to `:env`, `:default` or `:refused`) under `KilnCMS.Backups` and `KilnCMS.Backups.Before`, read by `KilnCMS.Backups.Settings.rows/0`. The values and the boot warnings are unchanged. The map is only written in production, so in development and test every row reads **Not set in the environment**.
+  - No migration; rolling the pin back is safe.
+
+  See [The Settings tab](../backups.md#the-settings-tab).
+
 ## Changed
 
 <a id="sftp-distinct-server-proof"></a>

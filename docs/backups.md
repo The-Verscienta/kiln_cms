@@ -6939,7 +6939,9 @@ What still works:
   release console;
 * **Cancel** on a backup, a resume or a re-send;
 * deleting a destination and reordering destinations;
-* reading the Backups, Destinations and Schedule pages.
+* reading the Backups, Destinations and Schedule pages, and the Settings tab
+  with the backup directory and media exclusion patterns hidden
+  ([The Settings tab](#the-settings-tab)).
 
 Canceling and deleting or reordering a destination stay because they only
 take something away: none of them sends a backup anywhere, and **Cancel** is
@@ -6948,6 +6950,73 @@ how you stop one that shouldn't run.
 To lift it, set `KILN_CONSOLE_HOST` to a host no organization controls
 ([environment-variables.md](environment-variables.md),
 [code-injection.md](code-injection.md)) and restart.
+
+### The Settings tab
+
+The **Settings** tab (`/editor/backups/settings`, part of #2231) lists the
+backup settings this server runs with, so you can check a deployment without
+reading its environment or its boot log. Like the other Backups tabs it is
+for platform admins only; anyone else is sent to the access-denied page.
+
+1. Open **Backups** (`/editor/backups`) and click **Settings** in the tab
+   bar, between **Destinations** and **Log**.
+2. Read the rows. Each one shows a plain label (for example **Keep local
+   backups for**), the variable behind it (`BACKUP_KEEP_DAYS`), its value as
+   this node uses it (**14 days**), and a badge saying where that value came
+   from:
+   - **Environment**: the variable is set, and its value was used.
+   - **Not set in the environment**: the variable is unset or blank, so the
+     value is the default, or one another config file set (a project's
+     `config/prod.exs`, say). It does not mean the value equals the default.
+   - **Your value was refused, default used**: the variable is set to
+     something Kiln refused at boot (`BACKUP_KEEP_DAYS=0`, say), so the
+     default applies. The boot log has the warning that names the problem.
+3. Below the rows, **Backup emails** shows your own choice of
+   backup emails (**Failures only**, **Every run** or **Off**; see *Choose
+   which backups you are emailed about* above), with **Change it in your
+   settings** when your settings page offers that choice.
+
+The rows are `BACKUP_ENABLED`, `BACKUP_DIR`, `BACKUP_KEEP_DAYS`,
+`BACKUP_STALE_AFTER_HOURS`, `BACKUP_MEDIA_PART_MB`, `BACKUP_MEDIA_EXCLUDE`
+(**Nothing** when no pattern is set), `BACKUP_LOCK_WAIT_SECONDS`,
+`BACKUP_FREE_SPACE_CHECK`, `BACKUP_RCLONE_REMOTE`,
+`BACKUP_RCLONE_REMOTE_PRUNE`, `BACKUP_BEFORE_MIGRATE`,
+`BACKUP_BEFORE_MIGRATE_REUSE_MINUTES`, `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES`
+and `BACKUP_BEFORE_ALLOW_FAILURE` (**Never** when no operation is let
+through). Each is described in
+[environment-variables.md](environment-variables.md#in-app-backups-484),
+which **All backup variables** at the top of the tab opens.
+
+**Back up before migrations** shows `BACKUP_BEFORE_MIGRATE` alone. With
+**In-app backups** off (`BACKUP_ENABLED=false`) the boot takes no backup
+before migrating either, even while that row reads **On**.
+
+What the tab never shows:
+
+* `BACKUP_RCLONE_REMOTE`'s value. A remote can carry credentials, so the row
+  says only **Set** or **Not set**, with a link to the **Destinations** tab.
+* `BACKUP_DATABASE_URL`. It has no row.
+* A refused value's text. The row says only that it was refused and the
+  default used.
+
+While the console shares an origin (`KILN_CONSOLE_HOST` unset and more than
+one organization, see [above](#while-the-console-shares-an-origin)), the tab
+shows the same note as the other pages, adding "The backup directory and the
+media exclusion patterns are hidden too.", and the `BACKUP_DIR` and
+`BACKUP_MEDIA_EXCLUDE` rows read **Hidden**. Both are paths on the server.
+The check is made again each time the page is opened or patched, so a second
+organization created while it is open hides them at the next visit. The
+History tab still shows the backup directory, so hiding it here keeps this
+tab from adding to what a shared origin exposes. It does not keep the path
+secret.
+
+The tab is read-only. The settings are environment variables: to change
+one, set it on the server (on every node) and restart. The tab shows what
+the node that served the page read at its boot.
+
+In development and test, every row reads **Not set in the environment**:
+Kiln records where each value came from only when it reads the production
+environment (`config/runtime/prod/backups.exs`).
 
 ### Read and download the log of a backup
 

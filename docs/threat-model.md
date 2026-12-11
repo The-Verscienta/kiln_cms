@@ -4472,6 +4472,13 @@ because other files cite them by number.
     is not, and stays part of this residual
     ([ADR 0092](decisions/0092-a-backup-runs-log-is-shown-and-downloaded-redacted-refused-while-the-console-shares-an-origin-without-an-audit-event.md)).
 
+    **Backup settings (part of #2231).** The Settings tab hides
+    `BACKUP_DIR` and the `BACKUP_MEDIA_EXCLUDE` patterns, paths on the
+    server, under the same rule, and never shows `BACKUP_RCLONE_REMOTE`'s
+    value, `BACKUP_DATABASE_URL` or a refused value's text; History still
+    names the backup directory, so the server's paths stay part of this
+    residual ([The Settings tab](backups.md#the-settings-tab)).
+
 17. **Queued mail carries sign-in links, sealed under `SECRET_KEY_BASE`
     (#1843).** Account confirmations, password resets, magic links and
     newsletter confirmations are queued on the `:mail` queue with their

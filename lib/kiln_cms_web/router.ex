@@ -755,6 +755,9 @@ defmodule KilnCMSWeb.Router do
       # the LiveView as for `/editor/backups`, and hidden while the console
       # shares an origin. The download is the controller route below.
       live "/editor/backups/log", BackupLogLive, :index
+      # The backup settings, read-only (part of #2231): platform admins only,
+      # checked in the LiveView as for `/editor/backups`.
+      live "/editor/backups/settings", BackupSettingsLive, :index
       live "/editor/mail", MailSettingsLive, :index
       # A site's own object storage (#1559). Org-scoped; the operator's `S3_*`
       # storage stays underneath for every site without one.

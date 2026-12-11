@@ -28,26 +28,55 @@ backup_env = fn var ->
   end
 end
 
-# `Env.flag/2` for the boolean and `Env.positive_integer/1` for the counts —
-# one shared parser each, see this file's header. The counts used to be a
-# hand-rolled `Integer.parse` here and in three other places (#1009). An
-# unparseable or non-positive value keeps the default and warns rather than
-# being interpreted: `BACKUP_KEEP_DAYS=0` read literally would delete every
-# backup it had just taken.
-backup_int = fn var, default ->
-  case Env.positive_integer(var) do
-    {:ok, parsed} -> parsed
-    _unset_or_unrecognized -> default
-  end
+# Where each value below came from, for the Backups page's Settings tab
+# (#2231, `KilnCMS.Backups.Settings`): `:env` (the environment's value was
+# used), `:default` (unset or blank) or `:refused` (set, refused with a boot
+# warning, so the default stands). Never the raw value. Each variable is read
+# ONCE, by the reader whose answer decides both the value and the source: a
+# second read would warn twice and add a second `:config_warnings` entry.
+source = fn
+  {:ok, _value} -> :env
+  :unset -> :default
+  :unrecognized -> :refused
 end
+
+present = fn
+  nil -> :default
+  _value -> :env
+end
+
+# `Env.fetch/1` for the booleans and `Env.positive_integer/1` for the counts —
+# one shared parser each, see this file's header — with the answer's value,
+# else the default (what `Env.flag/2` does, split so the same answer also
+# gives the source). The counts used to be a hand-rolled `Integer.parse` here
+# and in three other places (#1009). An unparseable or non-positive value
+# keeps the default and warns rather than being interpreted:
+# `BACKUP_KEEP_DAYS=0` read literally would delete every backup it had just
+# taken.
+value_or = fn
+  {:ok, value}, _default -> value
+  _unset_or_unrecognized, default -> default
+end
+
+enabled = Env.fetch("BACKUP_ENABLED")
+dir = backup_env.("BACKUP_DIR")
+keep_days = Env.positive_integer("BACKUP_KEEP_DAYS")
+stale_after_hours = Env.positive_integer("BACKUP_STALE_AFTER_HOURS")
 
 backup_opts =
   [
-    enabled: Env.flag("BACKUP_ENABLED", true),
-    dir: backup_env.("BACKUP_DIR") || "/var/backups/kiln",
-    keep_days: backup_int.("BACKUP_KEEP_DAYS", 14),
-    stale_after_hours: backup_int.("BACKUP_STALE_AFTER_HOURS", 36)
+    enabled: value_or.(enabled, true),
+    dir: dir || "/var/backups/kiln",
+    keep_days: value_or.(keep_days, 14),
+    stale_after_hours: value_or.(stale_after_hours, 36)
   ]
+
+sources = %{
+  "BACKUP_ENABLED" => source.(enabled),
+  "BACKUP_DIR" => present.(dir),
+  "BACKUP_KEEP_DAYS" => source.(keep_days),
+  "BACKUP_STALE_AFTER_HOURS" => source.(stale_after_hours)
+}
 
 # Media archives are written as independent `.partNN.tar.gz` parts (#2218);
 # this is the target ceiling on one part's INPUT bytes, in MB. Bounded on both
@@ -55,8 +84,11 @@ backup_opts =
 # entry, 10240 MB (10 GB) is past what a single request to most off-site
 # stores survives. Out of range keeps the default and warns, never clamps.
 # Stored in BYTES so tests can use a few KiB.
+media_part_mb = Env.integer_in("BACKUP_MEDIA_PART_MB", 16, 10_240)
+sources = Map.put(sources, "BACKUP_MEDIA_PART_MB", source.(media_part_mb))
+
 backup_opts =
-  case Env.integer_in("BACKUP_MEDIA_PART_MB", 16, 10_240) do
+  case media_part_mb do
     {:ok, mb} -> Keyword.put(backup_opts, :media_part_bytes, mb * 1_048_576)
     _unset_or_unrecognized -> backup_opts
   end
@@ -68,34 +100,48 @@ backup_opts =
 # the error recorded; no 0, which pg_dump would read as "wait forever". Out of
 # range keeps the default (600) and warns, never clamps. Stored in
 # milliseconds, what `--lock-wait-timeout` takes.
+lock_wait_seconds = Env.integer_in("BACKUP_LOCK_WAIT_SECONDS", 1, 3600)
+sources = Map.put(sources, "BACKUP_LOCK_WAIT_SECONDS", source.(lock_wait_seconds))
+
 backup_opts =
-  case Env.integer_in("BACKUP_LOCK_WAIT_SECONDS", 1, 3600) do
+  case lock_wait_seconds do
     {:ok, seconds} -> Keyword.put(backup_opts, :lock_wait_ms, seconds * 1000)
     _unset_or_unrecognized -> backup_opts
   end
 
 # Comma-separated globs, matched against the path relative to the media
-# directory. Unset (or blank) leaves exclusions off.
-backup_opts =
+# directory. Unset (or blank, or only separators) leaves exclusions off, and
+# its source is the default.
+media_exclude =
   case backup_env.("BACKUP_MEDIA_EXCLUDE") do
     nil ->
-      backup_opts
+      []
 
     raw ->
-      globs =
-        raw
-        |> String.split(",")
-        |> Enum.map(&String.trim/1)
-        |> Enum.reject(&(&1 == ""))
+      raw
+      |> String.split(",")
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+  end
 
-      if globs == [], do: backup_opts, else: Keyword.put(backup_opts, :media_exclude, globs)
+{backup_opts, sources} =
+  case media_exclude do
+    [] ->
+      {backup_opts, Map.put(sources, "BACKUP_MEDIA_EXCLUDE", :default)}
+
+    globs ->
+      {Keyword.put(backup_opts, :media_exclude, globs),
+       Map.put(sources, "BACKUP_MEDIA_EXCLUDE", :env)}
   end
 
 # Same variable the script uses, so the app path copies off-site too — a
 # backup that exists only on the machine being backed up is not a backup of
 # that machine.
+rclone_remote = backup_env.("BACKUP_RCLONE_REMOTE")
+sources = Map.put(sources, "BACKUP_RCLONE_REMOTE", present.(rclone_remote))
+
 backup_opts =
-  case backup_env.("BACKUP_RCLONE_REMOTE") do
+  case rclone_remote do
     nil -> backup_opts
     remote -> Keyword.put(backup_opts, :rclone_remote, remote)
   end
@@ -103,8 +149,11 @@ backup_opts =
 # Opt-in pruning of that remote by in-app backups (#2950, ADR 0064): only
 # what this backup directory's in-app runs sent there. App-only:
 # `scripts/backup.sh` never reads it, so cron never prunes the remote.
+rclone_remote_prune = Env.fetch("BACKUP_RCLONE_REMOTE_PRUNE")
+sources = Map.put(sources, "BACKUP_RCLONE_REMOTE_PRUNE", source.(rclone_remote_prune))
+
 backup_opts =
-  Keyword.put(backup_opts, :rclone_remote_prune, Env.flag("BACKUP_RCLONE_REMOTE_PRUNE", false))
+  Keyword.put(backup_opts, :rclone_remote_prune, value_or.(rclone_remote_prune, false))
 
 # Escape hatch for a connection `KilnCMS.Backups.database_url/0` can't
 # derive — a unix-socket repo, or one whose `DATABASE_URL` reaches the
@@ -166,8 +215,13 @@ backup_opts =
 # On by default; off for a library the estimate refuses although it fits
 # (its input size is an upper bound). `scripts/backup.sh` reads the same
 # variable. An unrecognized value keeps it on and warns.
+free_space_check = Env.fetch("BACKUP_FREE_SPACE_CHECK")
+sources = Map.put(sources, "BACKUP_FREE_SPACE_CHECK", source.(free_space_check))
+
 backup_opts =
-  Keyword.put(backup_opts, :free_space_check, Env.flag("BACKUP_FREE_SPACE_CHECK", true))
+  backup_opts
+  |> Keyword.put(:free_space_check, value_or.(free_space_check, true))
+  |> Keyword.put(:sources, sources)
 
 config :kiln_cms, KilnCMS.Backups, backup_opts
 
@@ -176,31 +230,44 @@ config :kiln_cms, KilnCMS.Backups, backup_opts
 # names it; an unknown name there refuses the whole value (so nothing is
 # overridden), never reads as `all`. Out-of-range counts keep the default
 # and warn, never clamp. The timeout is stored in milliseconds so a test can
-# use a fraction of a second.
-before_opts = [migrate: Env.flag("BACKUP_BEFORE_MIGRATE", true)]
+# use a fraction of a second. Each variable is read once, and its source
+# goes beside the values, as above.
+migrate = Env.fetch("BACKUP_BEFORE_MIGRATE")
+reuse_minutes = Env.integer_in("BACKUP_BEFORE_MIGRATE_REUSE_MINUTES", 0, 1440)
+timeout_minutes = Env.integer_in("BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES", 1, 1440)
+
+allow_failure =
+  Env.list_of("BACKUP_BEFORE_ALLOW_FAILURE", KilnCMS.Backups.Before.allow_failure_names())
+
+before_opts = [migrate: value_or.(migrate, true)]
 
 before_opts =
-  case Env.integer_in("BACKUP_BEFORE_MIGRATE_REUSE_MINUTES", 0, 1440) do
+  case reuse_minutes do
     {:ok, minutes} -> Keyword.put(before_opts, :migrate_reuse_minutes, minutes)
     _unset_or_unrecognized -> before_opts
   end
 
 before_opts =
-  case Env.integer_in("BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES", 1, 1440) do
+  case timeout_minutes do
     {:ok, minutes} -> Keyword.put(before_opts, :migrate_timeout_ms, minutes * 60_000)
     _unset_or_unrecognized -> before_opts
   end
 
 before_opts =
-  case Env.list_of(
-         "BACKUP_BEFORE_ALLOW_FAILURE",
-         KilnCMS.Backups.Before.allow_failure_names()
-       ) do
+  case allow_failure do
     {:ok, names} ->
       Keyword.put(before_opts, :allow_failure, KilnCMS.Backups.Before.parse_allow_failure(names))
 
     _unset_or_unrecognized ->
       before_opts
   end
+
+before_opts =
+  Keyword.put(before_opts, :sources, %{
+    "BACKUP_BEFORE_MIGRATE" => source.(migrate),
+    "BACKUP_BEFORE_MIGRATE_REUSE_MINUTES" => source.(reuse_minutes),
+    "BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES" => source.(timeout_minutes),
+    "BACKUP_BEFORE_ALLOW_FAILURE" => source.(allow_failure)
+  })
 
 config :kiln_cms, KilnCMS.Backups.Before, before_opts
