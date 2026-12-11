@@ -1331,7 +1331,27 @@ You need the **admin** role: the Forms pages are admin-only.
 
 The address follows the form's **Slug** (General tab). Change the slug and
 the old address stops answering, so shared links break; Kiln does not add a
-redirect for it.
+redirect for it. The same goes for the embed code (`/forms/<slug>/embed`)
+and the JSON API address (`/api/forms/<slug>`), which use the slug too.
+
+The builder warns you on both sides of the change:
+
+- Under **Slug**, the hint says *Changing the slug changes the form's public
+  address, its embed code and its API path. Links and embeds that use the old
+  slug stop working: Kiln does not redirect them.*
+- When you save a new slug on an active form, the message names both
+  addresses, for example *Saved. The form's address is now
+  /forms/contact-us. Links and embed code that use /forms/contact no longer
+  work: Kiln does not redirect them.* If the same save also turns the form
+  off, it names only the old address. A form that was inactive had no public
+  address, so its save just says *Saved.*
+
+Before changing the slug of a form you have shared, update the links, QR
+codes and embed snippets that use it, or plan to: the old address answers 404
+from the moment you save. The misses show on the **404s** tab of
+`/editor/redirects`, but a redirect added there cannot point at a form, only
+at content.
+
 
 On a multilingual site the page answers under each language prefix too:
 `/fr/forms/contact` renders the form in French and posts back to

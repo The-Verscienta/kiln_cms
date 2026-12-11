@@ -661,6 +661,62 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
     assert updated.description == "Say hi."
   end
 
+  defp save_general(lv, attrs) do
+    lv |> element(~s(#form-builder-tabs button[phx-value-tab="general"])) |> render_click()
+
+    lv
+    |> form("section form[phx-submit=save_form]", %{form: attrs})
+    |> render_submit()
+  end
+
+  describe "changing the slug (#2339)" do
+    test "the slug input carries the no-redirect hint", %{conn: conn} do
+      {_form, [], lv, _html} = builder(conn, authed_user(:admin))
+      lv |> element(~s(#form-builder-tabs button[phx-value-tab="general"])) |> render_click()
+
+      assert has_element?(lv, ~s(#gf-slug[aria-describedby="gf-slug-hint"]))
+
+      assert lv |> element("#gf-slug-hint") |> render() =~
+               "Links and embeds that use the old slug stop working"
+    end
+
+    test "on an active form, the save names the address that stopped answering",
+         %{conn: conn} do
+      {form, [], lv, _html} = builder(conn, authed_user(:admin))
+      new = form.slug <> "-new"
+
+      html = save_general(lv, %{name: form.name, slug: new, active: "true"})
+
+      assert html =~ "Saved. The form&#39;s address is now /forms/#{new}."
+      assert html =~ "use /forms/#{form.slug} no longer work"
+      assert CMS.get_form!(form.id, authorize?: false).slug == new
+    end
+
+    test "deactivating in the same save names only the old address", %{conn: conn} do
+      {form, [], lv, _html} = builder(conn, authed_user(:admin))
+      new = form.slug <> "-off"
+
+      html = save_general(lv, %{name: form.name, slug: new, active: "false"})
+
+      assert html =~ "Saved. Links and embed code that use /forms/#{form.slug} no longer work"
+      refute html =~ "address is now"
+    end
+
+    test "on an inactive form, or without a slug change, the save just says Saved.",
+         %{conn: conn} do
+      {form, [], lv, _html} = builder(conn, authed_user(:admin), %{active: false})
+
+      html = save_general(lv, %{name: form.name, slug: form.slug <> "-x", active: "false"})
+      assert html =~ "Saved."
+      refute html =~ "no longer work"
+
+      {form, [], lv, _html} = builder(conn, authed_user(:admin))
+      html = save_general(lv, %{name: "Renamed", slug: form.slug, active: "true"})
+      assert html =~ "Saved."
+      refute html =~ "no longer work"
+    end
+  end
+
   test "the confirmations tab saves the autoresponder settings", %{conn: conn} do
     {form, [field], lv, _html} =
       builder(conn, authed_user(:admin), %{}, [

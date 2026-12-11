@@ -329,7 +329,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
        |> assign_embed_policy(form)
        |> assign_redirect_status(form)
        |> assign(:page_title, form.name)
-       |> put_flash(:info, gettext("Saved."))}
+       |> put_flash(:info, saved_message(fresh, form))}
     else
       {:error, {:changed, fresh, keys}} ->
         {:noreply, refuse_changed(socket, fresh, params, keys)}
@@ -427,6 +427,28 @@ defmodule KilnCMSWeb.FormBuilderLive do
 
   def handle_event("copied", _params, socket),
     do: {:noreply, put_flash(socket, :info, gettext("Embed code copied to clipboard."))}
+
+  # A slug change moves an active form's public page, its embed document and
+  # its API path, and Kiln leaves no redirect behind (#2339): `CMS.Redirect`
+  # points at content records, never at a form. So the save says which
+  # address stopped answering, at the moment it happens. A form that was
+  # inactive had no public address to break.
+  defp saved_message(%{active: true, slug: old}, %{slug: new} = form) when old != new do
+    if form.active do
+      gettext(
+        "Saved. The form's address is now /forms/%{new}. Links and embed code that use /forms/%{old} no longer work: Kiln does not redirect them.",
+        new: new,
+        old: old
+      )
+    else
+      gettext(
+        "Saved. Links and embed code that use /forms/%{old} no longer work: Kiln does not redirect them.",
+        old: old
+      )
+    end
+  end
+
+  defp saved_message(_before, _after), do: gettext("Saved.")
 
   # The form's public page (#2138), on the org's own host like the snippet.
   defp public_url(form, org), do: KilnCMSWeb.Tenant.base_url(org) <> "/forms/" <> form.slug
@@ -2388,8 +2410,15 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   value={shown(@form_draft, "slug", @form.slug)}
                   phx-debounce="300"
                   required
+                  aria-describedby="gf-slug-hint"
                   class="field-input mt-1"
                 />
+                <%!-- No redirect follows a slug change (#2339). --%>
+                <p id="gf-slug-hint" class="mt-1 text-xs text-base-content/70">
+                  {gettext(
+                    "Changing the slug changes the form's public address, its embed code and its API path. Links and embeds that use the old slug stop working: Kiln does not redirect them."
+                  )}
+                </p>
               </div>
               <div class="sm:col-span-2">
                 <label for="gf-description" class="text-sm font-medium">{gettext("Description")}</label>
