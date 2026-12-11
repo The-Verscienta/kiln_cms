@@ -195,7 +195,7 @@ defmodule KilnCMS.IndexNow.FlushWorker do
 
   # `Retry-After` in seconds, within (0, a day]. An HTTP date is not parsed;
   # the default backoff applies.
-  defp retry_after(%{headers: headers}) when is_map(headers) do
+  defp retry_after(%{headers: headers}) do
     with [value | _] <- Map.get(headers, "retry-after"),
          {seconds, ""} when seconds > 0 <- Integer.parse(String.trim(value)) do
       min(seconds, @max_backoff_seconds)
@@ -203,8 +203,6 @@ defmodule KilnCMS.IndexNow.FlushWorker do
       _other -> nil
     end
   end
-
-  defp retry_after(_response), do: nil
 
   defp backing_off?(%{next_attempt_after: %DateTime{} = at}, now),
     do: DateTime.compare(at, now) == :gt
