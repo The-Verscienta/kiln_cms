@@ -128,6 +128,13 @@ defmodule KilnCMS.Backups.Before do
   def skip_reason(operation) when operation in [:empty_trash, :delete_form],
     do: if(Backups.enabled?(), do: nil, else: :disabled)
 
+  @doc """
+  Whether the boot backs up before release migrations (`BACKUP_BEFORE_MIGRATE`,
+  default true). `skip_reason/1` also asks `BACKUP_ENABLED`; this doesn't.
+  """
+  @spec migrate?() :: boolean()
+  def migrate?, do: config(:migrate, true) != false
+
   @doc "The operations whose failed backup does not block them (`BACKUP_BEFORE_ALLOW_FAILURE`)."
   @spec allow_failure() :: [atom()]
   def allow_failure do

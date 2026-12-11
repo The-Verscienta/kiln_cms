@@ -98,7 +98,8 @@ defmodule KilnCMSWeb.ConsoleOriginLiveTest do
     test "every platform-admin page shows the notice", %{conn: conn} do
       for path <-
             ~w(/editor/accounts /editor/api-keys /editor/billing /editor/mail /editor/system
-               /editor/team /editor/backups/schedules /editor/security-alerts) do
+               /editor/team /editor/backups/schedules /editor/backups/settings
+               /editor/security-alerts) do
         {:ok, view, _html} = live(conn, path)
         assert has_element?(view, "#console-origin-notice"), path
       end

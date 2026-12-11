@@ -58,6 +58,10 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
             GRAPHQL_INTROSPECTION_ENABLED KILN_API_REJECT_INVALID_BEARER
             BACKUP_ENABLED OEMBED_ENABLED BACKUP_MEDIA_PART_MB BACKUP_MEDIA_EXCLUDE
             BACKUP_LOCK_WAIT_SECONDS BACKUP_RCLONE_REMOTE_PRUNE
+            BACKUP_DIR BACKUP_RCLONE_REMOTE BACKUP_DATABASE_URL BACKUP_FREE_SPACE_CHECK
+            BACKUP_LOCAL_DESTINATION_ROOTS BACKUP_BEFORE_MIGRATE
+            BACKUP_BEFORE_MIGRATE_REUSE_MINUTES BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES
+            BACKUP_BEFORE_ALLOW_FAILURE
             BACKUP_S3_PRIVATE_HOSTS BACKUP_SFTP_PRIVATE_HOSTS
             KILN_READING_TIME_WPM BACKUP_KEEP_DAYS BACKUP_STALE_AFTER_HOURS
             KILN_EXPERIMENTS_STICKY_DAYS REQUIRE_AV_METADATA_STRIP
@@ -1181,6 +1185,128 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
       for value <- [nil, "", "  ", " , ,"] do
         assert get_in(eval(%{"BACKUP_MEDIA_EXCLUDE" => value}), @exclude_path) == nil
       end
+    end
+  end
+
+  # #2231: the Settings tab says where each backup value came from. Recording it
+  # must not change a value, a boot warning or a `:config_warnings` entry: each
+  # variable is still read once, by the same reader.
+  describe "backup setting sources (#2231)" do
+    @backup_sources [:kiln_cms, KilnCMS.Backups, :sources]
+    @before_sources [:kiln_cms, KilnCMS.Backups.Before, :sources]
+
+    @backup_rows ~w(BACKUP_ENABLED BACKUP_DIR BACKUP_KEEP_DAYS BACKUP_STALE_AFTER_HOURS
+                    BACKUP_MEDIA_PART_MB BACKUP_LOCK_WAIT_SECONDS BACKUP_MEDIA_EXCLUDE
+                    BACKUP_RCLONE_REMOTE BACKUP_RCLONE_REMOTE_PRUNE BACKUP_FREE_SPACE_CHECK)
+    @before_rows ~w(BACKUP_BEFORE_MIGRATE BACKUP_BEFORE_MIGRATE_REUSE_MINUTES
+                    BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES BACKUP_BEFORE_ALLOW_FAILURE)
+
+    @good %{
+      "BACKUP_ENABLED" => "false",
+      "BACKUP_DIR" => "/srv/backups",
+      "BACKUP_KEEP_DAYS" => "7",
+      "BACKUP_STALE_AFTER_HOURS" => "48",
+      "BACKUP_MEDIA_PART_MB" => "64",
+      "BACKUP_LOCK_WAIT_SECONDS" => "30",
+      "BACKUP_MEDIA_EXCLUDE" => "tmp/**",
+      "BACKUP_RCLONE_REMOTE" => "r2:bucket",
+      "BACKUP_RCLONE_REMOTE_PRUNE" => "yes",
+      "BACKUP_FREE_SPACE_CHECK" => "off",
+      "BACKUP_BEFORE_MIGRATE" => "no",
+      "BACKUP_BEFORE_MIGRATE_REUSE_MINUTES" => "0",
+      "BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES" => "5",
+      "BACKUP_BEFORE_ALLOW_FAILURE" => "migrate"
+    }
+
+    # Every variable that has a reader that can refuse, set to something it
+    # refuses.
+    @refused %{
+      "BACKUP_ENABLED" => "nah",
+      "BACKUP_KEEP_DAYS" => "0",
+      "BACKUP_STALE_AFTER_HOURS" => "soon",
+      "BACKUP_MEDIA_PART_MB" => "1",
+      "BACKUP_LOCK_WAIT_SECONDS" => "0",
+      "BACKUP_RCLONE_REMOTE_PRUNE" => "prune",
+      "BACKUP_FREE_SPACE_CHECK" => "maybe",
+      "BACKUP_BEFORE_MIGRATE" => "perhaps",
+      "BACKUP_BEFORE_MIGRATE_REUSE_MINUTES" => "-1",
+      "BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES" => "0",
+      "BACKUP_BEFORE_ALLOW_FAILURE" => "migrate,bogus"
+    }
+
+    defp sources(config),
+      do: Map.merge(get_in(config, @backup_sources), get_in(config, @before_sources))
+
+    test "unset or blank is the default for every row, silently" do
+      for vars <- [%{}, Map.new(@backup_rows ++ @before_rows, &{&1, "  "})] do
+        {config, stderr} = eval_io(vars, :prod)
+
+        assert sources(config) == Map.new(@backup_rows ++ @before_rows, &{&1, :default})
+        refute stderr =~ "BACKUP_"
+      end
+    end
+
+    test "a value the reader used is the environment's" do
+      config = eval(@good)
+
+      assert sources(config) == Map.new(@backup_rows ++ @before_rows, &{&1, :env})
+      # The values themselves, unchanged by the recording.
+      assert get_in(config, [:kiln_cms, KilnCMS.Backups, :keep_days]) == 7
+      assert get_in(config, [:kiln_cms, KilnCMS.Backups, :media_exclude]) == ["tmp/**"]
+      assert get_in(config, [:kiln_cms, KilnCMS.Backups.Before, :migrate]) == false
+    end
+
+    test "a refused value is :refused, never its raw text, and still warns exactly once" do
+      {config, stderr} = eval_io(@refused, :prod)
+      sources = sources(config)
+
+      for {var, raw} <- @refused do
+        assert sources[var] == :refused, var
+        refute inspect(sources) =~ raw
+
+        # Read once: one stderr line and one :config_warnings entry each, as
+        # before the sources were recorded.
+        assert length(String.split(stderr, "warning: #{var} is set to")) == 2,
+               "#{var} warned other than once"
+
+        assert [{^var, ^raw, _expected}] =
+                 config
+                 |> get_in([:kiln_cms, :config_warnings])
+                 |> Enum.filter(&(elem(&1, 0) == var))
+      end
+
+      assert length(get_in(config, [:kiln_cms, :config_warnings])) == map_size(@refused)
+
+      # The defaults stand.
+      backups = get_in(config, [:kiln_cms, KilnCMS.Backups])
+      assert backups[:enabled] == true
+      assert backups[:keep_days] == 14
+      assert backups[:stale_after_hours] == 36
+      assert backups[:rclone_remote_prune] == false
+      assert backups[:free_space_check] == true
+
+      assert get_in(config, [:kiln_cms, KilnCMS.Backups.Before]) |> Keyword.delete(:sources) ==
+               [migrate: true]
+    end
+
+    test "only separators in BACKUP_MEDIA_EXCLUDE is the default, not the environment's" do
+      config = eval(%{"BACKUP_MEDIA_EXCLUDE" => " , "})
+
+      assert get_in(config, @backup_sources)["BACKUP_MEDIA_EXCLUDE"] == :default
+      assert get_in(config, [:kiln_cms, KilnCMS.Backups, :media_exclude]) == nil
+    end
+
+    test "BACKUP_DATABASE_URL has no source, and a set remote is only :env" do
+      config =
+        eval(%{
+          "BACKUP_DATABASE_URL" => "ecto://u:hunter2@db/kiln",
+          "BACKUP_RCLONE_REMOTE" => ":s3,secret_access_key=hunter2:bucket"
+        })
+
+      sources = sources(config)
+      refute Map.has_key?(sources, "BACKUP_DATABASE_URL")
+      assert sources["BACKUP_RCLONE_REMOTE"] == :env
+      refute inspect(sources) =~ "hunter2"
     end
   end
 

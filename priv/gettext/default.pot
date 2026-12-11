@@ -81,6 +81,11 @@ msgstr ""
 msgid "%{component} backup of %{date}"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} MB"
+msgstr ""
+
 #: lib/kiln_cms_web/live/security_posture_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} OK"
@@ -1697,6 +1702,7 @@ msgstr ""
 #: lib/kiln_cms_web/components/layouts.ex
 #: lib/kiln_cms_web/live/backup_live.ex
 #: lib/kiln_cms_web/live/backup_log_live.ex
+#: lib/kiln_cms_web/live/backup_settings_live.ex
 #: lib/kiln_cms_web/live/bot_budgets_live.ex
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
 #: lib/kiln_cms_web/live/content_editor_live.ex
@@ -1764,6 +1770,13 @@ msgid_plural "%{count} accounts are held after a database restore and can't sign
 msgstr[0] ""
 msgstr[1] ""
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "1 day"
+msgid_plural "%{count} days"
+msgstr[0] ""
+msgstr[1] ""
+
 #: lib/kiln_cms_web/live/site_push_live.ex
 #, elixir-autogen, elixir-format
 msgid "1 device is subscribed with it."
@@ -1803,6 +1816,13 @@ msgstr[1] ""
 #, elixir-autogen, elixir-format
 msgid "1 heading is empty — it adds a level to the outline without a topic."
 msgid_plural "%{count} headings are empty — they add levels to the outline without a topic."
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "1 hour"
+msgid_plural "%{count} hours"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -1848,6 +1868,13 @@ msgid_plural "%{count} links have no text — there's nothing to click and nothi
 msgstr[0] ""
 msgstr[1] ""
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "1 minute"
+msgid_plural "%{count} minutes"
+msgstr[0] ""
+msgstr[1] ""
+
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "1 of these has a scheduled unpublish date:"
@@ -1885,6 +1912,13 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "1 registration is waiting for approval"
 msgid_plural "%{count} registrations are waiting for approval"
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "1 second"
+msgid_plural "%{count} seconds"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -3867,6 +3901,11 @@ msgstr ""
 msgid "All accounts"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "All backup variables"
+msgstr ""
+
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #: lib/kiln_cms_web/live/presentation_live.ex
 #, elixir-autogen, elixir-format
@@ -5123,6 +5162,11 @@ msgstr ""
 msgid "Back to the list"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Back up before migrations"
+msgstr ""
+
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Back up now"
@@ -5183,11 +5227,17 @@ msgstr ""
 msgid "Backup destinations"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Backup directory"
+msgstr ""
+
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Backup downloaded"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "Backup emails"
@@ -5256,6 +5306,11 @@ msgstr ""
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Backup server host key trusted"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Backup settings"
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_live.ex
@@ -5976,6 +6031,11 @@ msgstr ""
 #: lib/kiln_cms_web/components/content_editor/block_canvas_components.ex
 #, elixir-autogen, elixir-format
 msgid "Change captions"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Change it in your settings"
 msgstr ""
 
 #: lib/kiln_cms_web/live/settings_live.ex
@@ -8651,6 +8711,7 @@ msgstr ""
 
 #: lib/kiln_cms/cms/field_types/link.ex
 #: lib/kiln_cms_web/live/automation_live/config_fields.ex
+#: lib/kiln_cms_web/live/backup_settings_live.ex
 #: lib/kiln_cms_web/live/bot_budgets_live.ex
 #, elixir-autogen, elixir-format
 msgid "Default"
@@ -9175,6 +9236,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/components/backup_components.ex
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
+#: lib/kiln_cms_web/live/backup_settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "Destinations"
 msgstr ""
@@ -10568,6 +10630,11 @@ msgstr ""
 msgid "Entries per feed"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Environment"
+msgstr ""
+
 #: lib/kiln_cms_web/live/billing_live.ex
 #: lib/kiln_cms_web/live/mail_settings_live.ex
 #, elixir-autogen, elixir-format
@@ -10844,6 +10911,7 @@ msgstr ""
 msgid "Every request re-reads the database until the cache warms again, so on a busy site this is a deliberate load spike. This clears the cache for every organization on this deployment, not just the one you are viewing. On a multi-node deployment it reaches every node; the count shown is from the node that served you."
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "Every run"
@@ -11218,6 +11286,7 @@ msgstr ""
 msgid "Failures"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "Failures only"
@@ -11861,6 +11930,11 @@ msgstr ""
 msgid "Fragment"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Free-space check"
+msgstr ""
+
 #: lib/kiln_cms_web/components/core_components.ex
 #, elixir-autogen, elixir-format
 msgid "Fresh"
@@ -12102,6 +12176,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Give the view a name, up to 255 characters."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Go ahead when the backup fails"
 msgstr ""
 
 #: lib/kiln_cms_web/live/password_policy_live.ex
@@ -12528,6 +12607,7 @@ msgstr ""
 msgid "Hex or the notices feed could not be reached; these results are unknown, not OK."
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
 #: lib/kiln_cms_web/live/menu_live.ex
 #, elixir-autogen, elixir-format
 msgid "Hidden"
@@ -13193,6 +13273,11 @@ msgstr ""
 msgid "In use (CHALLENGE_PROVIDER=%{id})"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "In-app backups"
+msgstr ""
+
 #: lib/kiln_cms/security/posture/checks/pre_operation_backups.ex
 #, elixir-autogen, elixir-format
 msgid "In-app backups are off (BACKUP_ENABLED=false), so none is taken before migrations."
@@ -13759,6 +13844,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
 msgid "Keep for (days)"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Keep local backups for"
 msgstr ""
 
 #: lib/kiln_cms_web/live/session_policy_live.ex
@@ -14943,9 +15033,19 @@ msgstr ""
 msgid "Media"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Media archive part size"
+msgstr ""
+
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
 msgid "Media isn't archived on this deployment, so a schedule can't include it."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Media left out"
 msgstr ""
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
@@ -15602,6 +15702,7 @@ msgstr ""
 msgid "Networks that can open the console and sign in."
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "Never"
@@ -16987,6 +17088,7 @@ msgid "Not sent: its segment was deleted."
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
+#: lib/kiln_cms_web/live/backup_settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "Not set"
 msgstr ""
@@ -17053,6 +17155,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/release_live.ex
 #, elixir-autogen, elixir-format
 msgid "Notes (optional)"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Nothing"
 msgstr ""
 
 #: lib/kiln_cms_web/live/social_live.ex
@@ -17365,6 +17472,7 @@ msgid "October"
 msgstr ""
 
 #: lib/kiln_cms_web/live/api_key_live.ex
+#: lib/kiln_cms_web/live/backup_settings_live.ex
 #: lib/kiln_cms_web/live/password_policy_live.ex
 #: lib/kiln_cms_web/live/settings_live.ex
 #: lib/kiln_cms_web/live/site_ai_live.ex
@@ -17391,6 +17499,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Off-site"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Off-site rclone remote"
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_live.ex
@@ -17436,6 +17549,11 @@ msgstr ""
 #: lib/kiln_cms_web/controllers/content_html/blog_index.html.heex
 #, elixir-autogen, elixir-format
 msgid "Older posts →"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "On"
 msgstr ""
 
 #: lib/kiln_cms_web/components/backup_components.ex
@@ -19340,6 +19458,11 @@ msgstr ""
 msgid "Provisioning URI"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Prune the rclone remote"
+msgstr ""
+
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
 msgid "Prunes its old backups"
@@ -21061,6 +21184,11 @@ msgstr ""
 msgid "Reusable content kept in one place — edit it once, every page using it updates"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Reuse a backup before migrations from the last"
+msgstr ""
+
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
 msgid "Reveal"
@@ -22717,6 +22845,11 @@ msgstr ""
 msgid "Sessions from before this was available are signed out the next time they're used here. Collaborative-editing rooms open on the signed-out devices close too."
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Set"
+msgstr ""
+
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
 msgid "Set KILN_CONSOLE_HOST to a host no organization controls, such as console under your main host, point it and every subdomain of it at Kiln in DNS and TLS, and restart. Each organization's console then gets its own host, its slug followed by the console host. Otherwise, grant organization admin only to people you would trust with the console."
@@ -22829,6 +22962,7 @@ msgstr ""
 msgid "Setting up…"
 msgstr ""
 
+#: lib/kiln_cms_web/components/backup_components.ex
 #: lib/kiln_cms_web/components/content_editor/flexible_components.ex
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #: lib/kiln_cms_web/components/layouts.ex
@@ -25496,6 +25630,11 @@ msgstr ""
 msgid "The backup changed meanwhile. Try again."
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "The backup directory and the media exclusion patterns are hidden too."
+msgstr ""
+
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The backups held before an editor operation couldn't be read, so this page doesn't show them. Backups below may still be held. This goes away once they can be read."
@@ -28012,6 +28151,11 @@ msgstr ""
 msgid "Time"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Time limit for the backup before migrations"
+msgstr ""
+
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -29446,6 +29590,11 @@ msgstr ""
 msgid "Visual separator between sections"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Wait for a table lock"
+msgstr ""
+
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
 msgid "Waiting"
@@ -29520,6 +29669,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/password_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "Warn - allow it, with a warning"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Warn when the newest backup is older than"
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_log_live.ex
@@ -29746,6 +29900,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/content_editor/shared.ex
 #, elixir-autogen, elixir-format
 msgid "What they had typed stays in their editor, unsaved, until they save it."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "What this server backs up with. These are environment variables: change one on the server and restart to apply it."
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
@@ -30936,6 +31095,11 @@ msgstr ""
 msgid "Your choice could not be saved."
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Your choice: %{choice}. Each platform admin picks their own."
+msgstr ""
+
 #: lib/kiln_cms_web/live/account_live.ex
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
@@ -31082,6 +31246,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Your unsaved autoresponder text now uses [field:%{new}]."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Your value was refused, default used"
 msgstr ""
 
 #: lib/kiln_cms_web/live/editor_live.ex

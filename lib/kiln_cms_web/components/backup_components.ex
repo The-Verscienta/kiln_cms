@@ -12,13 +12,14 @@ defmodule KilnCMSWeb.BackupComponents do
   The tabs are links to separate pages, each its own LiveView at
   `/editor/backups/<tab>`, so the tabs #2231 adds slot in as one more entry
   each, as Destinations (`KilnCMSWeb.BackupDestinationsLive`, #2220) and Log
-  (`KilnCMSWeb.BackupLogLive`, part of #2230) did. Settings is still to come.
+  (`KilnCMSWeb.BackupLogLive`, part of #2230) and Settings
+  (`KilnCMSWeb.BackupSettingsLive`, part of #2231) did.
   """
   use KilnCMSWeb, :html
 
   alias KilnCMS.Types.UnknownAtom
 
-  @tabs [:history, :schedule] ++ [:destinations, :log]
+  @tabs [:history, :schedule] ++ [:destinations, :settings, :log]
 
   @doc "The tab keys, in the order they are shown."
   @spec tab_keys() :: [atom()]
@@ -56,6 +57,9 @@ defmodule KilnCMSWeb.BackupComponents do
       path: ~p"/editor/backups/destinations",
       label: gettext("Destinations")
     }
+
+  defp tab(:settings),
+    do: %{key: :settings, path: ~p"/editor/backups/settings", label: gettext("Settings")}
 
   defp tab(:log), do: %{key: :log, path: ~p"/editor/backups/log", label: gettext("Log")}
 
