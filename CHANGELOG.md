@@ -185,6 +185,7 @@ Every summary line below that was shortened links to its own entry there.
 ### Security
 
 - **`decimal` moves to 3.2.1 for EEF-CVE-2026-137152 (GHSA-qmqp-j3wm-3563, medium): `Decimal.parse/1` on a long run of fraction zeros could raise or exhaust CPU.** Lock-only upgrade; no migration, no API change. ([#3794](https://github.com/The-Verscienta/kiln_cms/pull/3794))
+- **`hpax` (HTTP/2 header compression, used by Bandit and Mint) moves to 1.1.1 for three medium advisories: never-indexed header values leaking through block size (EEF-CVE-2026-129527), encoding cost that grows with a peer-chosen table size (EEF-CVE-2026-139970), and table entries holding whole socket reads in memory (EEF-CVE-2026-144493).** Lock-only upgrade; no migration, no API change. ([#PR](https://github.com/The-Verscienta/kiln_cms/pull/PR))
 
 ## [1.15.1] - 2026-12-10
 
