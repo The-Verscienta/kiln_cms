@@ -53,6 +53,80 @@ Implementation: `KilnCMS.Seo.Analyzer` (pure) over `Kiln.Advisory.Walk` (the
 body walk). Findings carry codes and numbers, never prose — messages live in
 `KilnCMSWeb.SeoComponents.finding_message/2`, so they translate.
 
+## Bulk editing
+
+The SEO panel works one document at a time. To fix many at once, open
+**Editor → SEO bulk editor** (`/editor/seo`): a table of one content type's
+documents with the SEO title, meta description, keywords and social image
+editable in place.
+
+1. Pick the **Content type**. Only the types you may author are offered.
+2. Narrow it if you like: **Locale**, **Status**, and **Problem**, which lists
+   the documents with a missing, too-short or too-long SEO title or
+   description, no focus keyphrase, or no social image. The bounds are the
+   analysis panel's own: 30–`title_max` characters for a title (60 by
+   default), 70–`description_max` for a description (160).
+3. Type into the cells. Each one shows its character count and the panel's
+   findings for that field as you type.
+4. Click **Save changes**. Each edited document is saved on its own, and its
+   row says how it went.
+
+Fifty documents a page; **Previous** and **Next** page through the rest.
+Save or discard your edits before changing filters or pages.
+
+**Keywords** is the whole `seo_keywords` list, comma-separated. The first entry
+is the focus keyphrase, so put the phrase the page should rank for first.
+
+### Saves are the editor's Save
+
+Each row is saved exactly as **Save draft** in the content editor saves it:
+
+- **A draft or in-review document** is updated directly.
+- **A published document** keeps your edit in its
+  [working copy](working-copy.md). Readers see nothing new until someone
+  opens the document and clicks **Publish changes**. The row says *Saved to
+  the working copy* and gets the *edited since publishing* marker. The bulk
+  editor never publishes, because Publish changes promotes the whole working
+  copy, body included.
+
+So everything a Save checks is checked for each row: your permissions on the
+type, per-field grants, the version history, and conflicts. Open editors of
+the document are told about the save, as they are about each other's.
+
+### When a row isn't saved
+
+- **Someone else changed the document** since the page loaded, saved it or
+  changed its status. The row reloads with their version and keeps your edits
+  on top, unsaved. Check them and click **Save changes** again, or click
+  **Drop my edits**. Nothing is overwritten silently.
+- **Validation errors** (an invalid social image URL, a value too long) are
+  listed under the row's title. The other rows are saved regardless.
+- **A cell you can't edit** is greyed out. That happens when your field
+  grants leave the field out, when the document is a translation and the type
+  shares the field across languages (edit it on the original), or when you
+  can't edit the document at all (*Read-only for you*).
+
+### Suggest with AI
+
+When [drafting](#drafting-optional) is configured for the site, each row has
+**Suggest with AI**. The proposal for the title, description and keywords
+appears under the row. **Use suggestion** copies it into the cells as an
+ordinary unsaved edit, and nothing is saved until you click **Save changes**.
+Suggestions count against the same rate limits as the editor's. At most three
+run on a page at once, and a row needs enough body text to draft from.
+
+### Differences from the editor
+
+- No change note is asked for, even on a type the Safety fields page lists
+  as asking for one. Like an API write, the bulk editor saves without a note
+  rather than refuse. Edits to a published document go to its working copy,
+  and the note is asked for when someone publishes them from the editor.
+- Changing the focus keyphrase of a draft does not re-derive its slug, as the
+  editor does for an underived slug. Open the document to update the slug.
+- The **Problem** filter counts characters as code points, while the panel
+  counts what you see. For emoji or combining accents the two can disagree by
+  a character or two near a bound.
+
 ## Per-type default patterns
 
 Neither half above writes anything. If you want every record of a type to get a
