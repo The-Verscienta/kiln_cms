@@ -74,6 +74,10 @@ defmodule KilnCMSWeb do
       on_mount KilnCMSWeb.AdminAllowlist
       on_mount KilnCMSWeb.LiveRouteGuard
 
+      # Answers the `Clipboard` hook's `"copy_failed"` with a flash, so no view
+      # needs its own clause for a refused clipboard write (#2348).
+      on_mount KilnCMSWeb.ClipboardFeedback
+
       # Appends a catch-all `handle_event/3` after the module body, so a pushed
       # event whose payload arrived in a shape no clause matches is ignored
       # rather than crashing the view (#764). Must be `@before_compile`, not a
