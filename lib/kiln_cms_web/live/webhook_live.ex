@@ -687,11 +687,16 @@ defmodule KilnCMSWeb.WebhookLive do
                     rotated={MapSet.member?(@rotated, endpoint.id)}
                   />
                 </div>
+                <%!-- Every row's actions name their endpoint (#2331): a
+                     screen reader listing buttons otherwise hears the same
+                     "Delete" once per row. Each name starts with the visible
+                     label (WCAG 2.5.3) and carries the masked URL (#2245). --%>
                 <div class="flex shrink-0 flex-wrap items-center gap-1">
                   <button
                     type="button"
                     phx-click="ping"
                     phx-value-id={endpoint.id}
+                    aria-label={gettext("Ping %{url}", url: Webhooks.display_url(endpoint.url))}
                     class="btn btn-sm btn-default"
                   >
                     {gettext("Ping")}
@@ -700,6 +705,7 @@ defmodule KilnCMSWeb.WebhookLive do
                     type="button"
                     phx-click="toggle_active"
                     phx-value-id={endpoint.id}
+                    aria-label={toggle_label(endpoint)}
                     class="btn btn-sm btn-default"
                   >
                     {if endpoint.active, do: gettext("Disable"), else: gettext("Enable")}
@@ -708,6 +714,7 @@ defmodule KilnCMSWeb.WebhookLive do
                     type="button"
                     phx-click="edit"
                     phx-value-id={endpoint.id}
+                    aria-label={gettext("Edit %{url}", url: Webhooks.display_url(endpoint.url))}
                     class="btn btn-sm btn-default"
                   >
                     {gettext("Edit")}
@@ -723,6 +730,9 @@ defmodule KilnCMSWeb.WebhookLive do
                     phx-value-id={endpoint.id}
                     phx-disable-with={gettext("Rotating…")}
                     data-confirm={rotate_confirmation()}
+                    aria-label={
+                      gettext("Rotate secret for %{url}", url: Webhooks.display_url(endpoint.url))
+                    }
                     class="btn btn-sm btn-default"
                   >
                     {gettext("Rotate secret")}
@@ -736,7 +746,9 @@ defmodule KilnCMSWeb.WebhookLive do
                     phx-click="delete"
                     phx-value-id={endpoint.id}
                     data-confirm={delete_confirmation()}
-                    aria-label={gettext("Delete webhook")}
+                    aria-label={
+                      gettext("Delete webhook %{url}", url: Webhooks.display_url(endpoint.url))
+                    }
                     class="btn btn-sm btn-danger"
                   >
                     <.icon name="hero-trash" class="size-4" />
@@ -994,6 +1006,12 @@ defmodule KilnCMSWeb.WebhookLive do
     if String.length(secret) >= 16, do: @mask <> " " <> String.slice(secret, -4, 4), else: @mask
   end
 
+  defp toggle_label(%{active: true} = endpoint),
+    do: gettext("Disable %{url}", url: Webhooks.display_url(endpoint.url))
+
+  defp toggle_label(endpoint),
+    do: gettext("Enable %{url}", url: Webhooks.display_url(endpoint.url))
+
   defp delivery_status_label(:succeeded), do: gettext("Delivered")
   defp delivery_status_label(:failed), do: gettext("Failed")
   defp delivery_status_label(:pending), do: gettext("Retrying")
@@ -1014,6 +1032,7 @@ defmodule KilnCMSWeb.WebhookLive do
       id={"reveal-url-#{@endpoint.id}"}
       phx-click="reveal_url"
       phx-value-id={@endpoint.id}
+      aria-label={gettext("Reveal URL for %{url}", url: Webhooks.display_url(@endpoint.url))}
       class="btn btn-sm btn-default px-2 py-0.5 text-xs"
     >
       <.icon name="hero-eye" class="size-3.5" />
@@ -1025,6 +1044,7 @@ defmodule KilnCMSWeb.WebhookLive do
       id={"reveal-url-#{@endpoint.id}"}
       phx-click="hide_url"
       phx-value-id={@endpoint.id}
+      aria-label={gettext("Hide URL for %{url}", url: Webhooks.display_url(@endpoint.url))}
       class="btn btn-sm btn-default px-2 py-0.5 text-xs"
     >
       <.icon name="hero-eye-slash" class="size-3.5" />
