@@ -31,6 +31,11 @@ defmodule KilnCMSWeb.AuthController do
   # happened.
   def success(conn, {:password, :reset_request}, _user, _token), do: reset_requested(conn)
 
+  # The no-JavaScript fallback of the magic-link form on `/sign-in` (#2684), on
+  # the same terms as the reset request above: no user, and one answer whether
+  # or not the address has an account.
+  def success(conn, {:magic_link, :request}, _user, _token), do: magic_link_requested(conn)
+
   def success(conn, activity, user, token) do
     conn = carry_password_notice(conn, activity, user)
 
@@ -427,6 +432,18 @@ defmodule KilnCMSWeb.AuthController do
   # A refused reset request answers like an accepted one, for the same reason.
   def failure(conn, {:password, :reset_request}, _reason), do: reset_requested(conn)
 
+  # And a refused magic-link request (#2684). A known address can fail where an
+  # unknown one cannot (its link failed to mint or send), so answering
+  # "Incorrect email or password" here would say which addresses have an
+  # account. The refusal goes to the log by its kind only, since the reason can
+  # carry the address, and at `:info`: anyone can cause one per request (a
+  # blank address, the per-client budget), so `:warning` would bury real ones.
+  def failure(conn, {:magic_link, :request}, reason) do
+    require Logger
+    Logger.info("Magic-link request refused: #{inspect(error_kind(reason))}")
+    magic_link_requested(conn)
+  end
+
   def failure(conn, activity, reason), do: rejected(conn, activity, reason)
 
   defp password_refused?(%AshAuthentication.Errors.AuthenticationFailed{field: :password}),
@@ -439,6 +456,16 @@ defmodule KilnCMSWeb.AuthController do
 
   defp password_refused?(%{caused_by: cause}) when is_map(cause), do: password_refused?(cause)
   defp password_refused?(_other), do: false
+
+  # An error's kind and its inner errors' kinds, and nothing they carry.
+  defp error_kind(%{__struct__: kind, errors: errors}) when is_list(errors),
+    do: {kind, Enum.map(errors, &error_kind/1)}
+
+  defp error_kind(%{__struct__: kind, caused_by: cause}) when is_map(cause),
+    do: {kind, error_kind(cause)}
+
+  defp error_kind(%{__struct__: kind}), do: kind
+  defp error_kind(_other), do: :unknown
 
   defp confirm_token(%{"user" => %{"confirm" => token}}) when is_binary(token), do: token
   defp confirm_token(%{"confirm" => token}) when is_binary(token), do: token
@@ -491,6 +518,19 @@ defmodule KilnCMSWeb.AuthController do
       :info,
       gettext(
         "If this user exists in our system, you will be contacted with password reset instructions shortly."
+      )
+    )
+    |> redirect(to: ~p"/sign-in")
+  end
+
+  # The sentence `KilnCMSWeb.AuthOverrides` sets as the magic-link form's
+  # `request_flash_text`, so both doors answer alike (#2684).
+  defp magic_link_requested(conn) do
+    conn
+    |> put_flash(
+      :info,
+      gettext(
+        "If this user exists in our database, you will be contacted with a sign-in link shortly."
       )
     )
     |> redirect(to: ~p"/sign-in")

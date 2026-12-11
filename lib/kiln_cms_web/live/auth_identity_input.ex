@@ -1,7 +1,7 @@
 defmodule KilnCMSWeb.AuthIdentityInput do
   @moduledoc """
-  The email box on the sign-in, register and reset-request forms, with an
-  `autocomplete` attribute (#2162).
+  The email box on the sign-in, register, reset-request and magic-link request
+  forms, with an `autocomplete` attribute (#2162, #2388).
 
   This is `AshAuthentication.Phoenix.Components.Password.Input.identity_field/1`,
   copied, with one addition: `autocomplete="email"`. Upstream builds the
@@ -12,7 +12,7 @@ defmodule KilnCMSWeb.AuthIdentityInput do
   Every setting is read under upstream's name through
   `KilnCMSWeb.AuthOverrides.override_for/4`, so the `override
   Components.Password.Input` block keeps styling it. `KilnCMSWeb.AuthOverridesTest`
-  renders the sign-in, register and `/reset` request forms that use this
+  renders the sign-in, register, `/reset` request and magic-link forms that use this
   against upstream's and asserts they differ by nothing but this attribute, so
   an upstream change to the field fails that test rather than going stale here.
 

@@ -30,7 +30,8 @@ defmodule KilnCMSWeb.AuthOverrides do
   `KilnCMSWeb.AuthOverridesTest` re-renders against upstream's so a library
   bump shows up there: `KilnCMSWeb.AuthSignInForm`,
   `KilnCMSWeb.AuthRegisterForm`, `KilnCMSWeb.AuthResetForm`,
-  `KilnCMSWeb.AuthResetRequestForm`, and the input copies
+  `KilnCMSWeb.AuthResetRequestForm`, `KilnCMSWeb.AuthSignIn` and
+  `KilnCMSWeb.AuthMagicLinkForm` (#2388), and the input copies
   `KilnCMSWeb.AuthPasswordInput` and `KilnCMSWeb.AuthIdentityInput` (#2162).
   """
   @spec override_for([module], module, atom, any) :: any

@@ -16,7 +16,9 @@ defmodule KilnCMSWeb.AuthOverridesTest do
   `KilnCMSWeb.AuthResetForm`. The third holds the other forms Kiln renders
   from a copy — sign-in and register, copied to put an eye button beside their
   password boxes (#1806), and the `/reset` request form, copied to put
-  `autocomplete` on its email box (#2162) — to the same standard.
+  `autocomplete` on its email box (#2162) — to the same standard. The fourth
+  does the same for the sign-in tree and magic-link form copied to put
+  `autocomplete` on the magic-link email box (#2388).
   """
   use KilnCMSWeb.ConnCase, async: true
 
@@ -25,10 +27,12 @@ defmodule KilnCMSWeb.AuthOverridesTest do
   alias AshAuthentication.Phoenix.Components
 
   alias KilnCMSWeb.{
+    AuthMagicLinkForm,
     AuthOverrides,
     AuthRegisterForm,
     AuthResetForm,
     AuthResetRequestForm,
+    AuthSignIn,
     AuthSignInForm
   }
 
@@ -151,6 +155,102 @@ defmodule KilnCMSWeb.AuthOverridesTest do
       {:ok, _view, html} = live(conn, ~p"/sign-in")
       assert html =~ "data-password-reveal"
     end
+  end
+
+  describe "Kiln's copies of the sign-in tree, for the magic-link form (#2388)" do
+    # `KilnCMSWeb.AuthMagicLinkForm` is upstream's form with the email box
+    # swapped for `KilnCMSWeb.AuthIdentityInput`'s, whose one change is
+    # `autocomplete`, which `squash/1` drops.
+    test "the magic-link form renders exactly what upstream's does" do
+      assigns = %{
+        id: "sign-in-user-with-magic-link",
+        strategy: AshAuthentication.Info.strategy!(KilnCMS.Accounts.User, :magic_link),
+        auth_routes_prefix: "/auth",
+        current_tenant: nil,
+        context: %{},
+        gettext_fn: nil,
+        overrides: [AuthOverrides]
+      }
+
+      kiln = render_component(AuthMagicLinkForm, assigns)
+
+      assert kiln =~ ~s(autocomplete="email")
+      assert squash(kiln) == squash(render_component(Components.MagicLink, assigns))
+    end
+
+    # `KilnCMSWeb.AuthSignIn` is upstream's `Components.SignIn` drawing the
+    # magic-link strategy with Kiln's form. The whole tree is rendered, every
+    # strategy's form inside it, so anything upstream changes in it shows up.
+    test "the sign-in tree renders exactly what upstream's does" do
+      for live_action <- [:sign_in, :register, :reset] do
+        assigns = %{
+          id: "sign-in",
+          otp_app: :kiln_cms,
+          resources: [KilnCMS.Accounts.User],
+          live_action: live_action,
+          path: "/sign-in",
+          reset_path: "/reset",
+          register_path: "/register",
+          auth_routes_prefix: "/auth",
+          current_tenant: nil,
+          context: %{},
+          gettext_fn: nil,
+          overrides: [AuthOverrides]
+        }
+
+        kiln = render_component(AuthSignIn, assigns)
+
+        assert kiln =~ ~s(id="user-magic-link-request-magic-link_email")
+
+        assert squash(kiln) == squash(render_component(Components.SignIn, assigns)),
+               "KilnCMSWeb.AuthSignIn drifted from Components.SignIn on #{live_action}"
+      end
+    end
+
+    # `KilnCMSWeb.SignInLive.page/1` is upstream's page template naming
+    # `AuthSignIn`. Its component cannot be rendered outside a LiveView, so
+    # what it is handed is compared instead: the same assigns, the same id,
+    # inside the same root.
+    test "the page hands Kiln's tree exactly what upstream's hands its own" do
+      assigns = %{
+        otp_app: :kiln_cms,
+        resources: [KilnCMS.Accounts.User],
+        live_action: :sign_in,
+        path: "/sign-in",
+        reset_path: "/reset",
+        register_path: "/register",
+        auth_routes_prefix: "/auth",
+        current_tenant: nil,
+        context: %{marker: :context},
+        gettext_fn: nil,
+        overrides: [AuthOverrides]
+      }
+
+      kiln = assigns |> KilnCMSWeb.SignInLive.page() |> page_component()
+      upstream = assigns |> AshAuthentication.Phoenix.SignInLive.render() |> page_component()
+
+      assert {kiln.component, upstream.component} == {AuthSignIn, Components.SignIn}
+      assert kiln.id == upstream.id
+      assert kiln.assigns == upstream.assigns
+      assert kiln.static == upstream.static
+      assert kiln.others == upstream.others
+    end
+  end
+
+  # The one live component a page template renders, with what it is handed and
+  # the markup around it.
+  defp page_component(%Phoenix.LiveView.Rendered{static: static} = rendered) do
+    {[component], others} =
+      rendered.dynamic.(false)
+      |> Enum.split_with(&match?(%Phoenix.LiveView.Component{}, &1))
+
+    %{
+      component: component.component,
+      id: component.id,
+      assigns: component.assigns,
+      static: static,
+      others: others
+    }
   end
 
   defp password_form_assigns(id) do
