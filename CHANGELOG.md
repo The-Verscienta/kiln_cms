@@ -104,6 +104,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Backups: a setup page (`/editor/backups/setup`, platform admins) walks a new deployment through a schedule preset, an off-site destination, its Test and the first backup; the Backups tab and the overview link to it while nothing is set up.**
   ([#3783](https://github.com/The-Verscienta/kiln_cms/pull/3783) · [long form](docs/changelog/unreleased.md#backup-setup-page))
 
+- **The field editor warns when a new field's machine name is also a built-in column, and says how the API reaches it.**
+  ([#2358](https://github.com/The-Verscienta/kiln_cms/issues/2358) · [long form](docs/changelog/unreleased.md#builtin-name-warning))
+
 ### Changed
 
 - **A passing SFTP Test records the host key it verified and is dated from its start, and any contact refused for a changed host key blocks pruning on nested SFTP pairs until both pass a Test again.**
@@ -117,12 +120,34 @@ Every summary line below that was shortened links to its own entry there.
 - **Search: the alias and compound legs check a row's stored names before unpacking its custom fields (with two or more flagged name fields the check used to run last), and the compound check needs every word of a rewrite; the compound leg no longer finds a record by a searchable name that repeats its SEO fields, excerpt or block text.**
   ([#3773](https://github.com/The-Verscienta/kiln_cms/pull/3773) · [long form](docs/changelog/unreleased.md#compound-prefilter-whole-span))
 
+- **Custom-field filters and sorts look up field names in a per-site cache instead of reading the field registry on every request.**
+  ([#2357](https://github.com/The-Verscienta/kiln_cms/issues/2357) · [long form](docs/changelog/unreleased.md#custom-field-definitions-cached))
+- **The change feed's relay paces its local fan-out (1,000 subscribers at a time, 1 ms apart), so a publish to a site with thousands of feed subscribers no longer waits behind them in the schedulers.**
+  ([#2083](https://github.com/The-Verscienta/kiln_cms/issues/2083) · [long form](docs/changelog/unreleased.md#feed-relay-paced-fan-out))
+- **Settling a shared-inbox federation delivery no longer scans the site's follower list: `federation_followers` gets indexes on `(org_id, shared_inbox_uri)` and `(org_id, inbox_uri)`, built concurrently.**
+  ([#3187](https://github.com/The-Verscienta/kiln_cms/issues/3187) · [long form](docs/changelog/unreleased.md#federation-follower-inbox-indexes))
+
 ### Fixed
 
 - **Search: a query word is split into a name only when one title or flagged name holds the parts side by side, so ordinary words on a pinyin catalog (`huang` → `hua ng`, `pain` → `pa in`) no longer run the compound leg.**
   ([#3779](https://github.com/The-Verscienta/kiln_cms/pull/3779) · [long form](docs/changelog/unreleased.md#name-terms-split-needs-one-name))
 - **After a record card stops a save or publish, text waiting to be autosaved on the page is autosaved again instead of waiting for the next keystroke.**
   ([#3769](https://github.com/The-Verscienta/kiln_cms/pull/3769) · [long form](docs/changelog/unreleased.md#record-cards-autosave-after-stopped-cascade))
+
+- **Webhook row buttons on /editor/webhooks now name the endpoint they act on, so screen-reader users can tell rows apart.**
+  ([#2331](https://github.com/The-Verscienta/kiln_cms/issues/2331) · [long form](docs/changelog/unreleased.md#webhook-row-action-names))
+- **A Copy button now says when the browser refuses the copy, and selects the text so you can copy it by hand.**
+  ([#2348](https://github.com/The-Verscienta/kiln_cms/issues/2348) · [long form](docs/changelog/unreleased.md#clipboard-copy-refused))
+- **Without JavaScript, requesting a magic link no longer shows a server error, and the magic-link email box has `autocomplete="email"`.**
+  ([#2684](https://github.com/The-Verscienta/kiln_cms/issues/2684) · [#2388](https://github.com/The-Verscienta/kiln_cms/issues/2388) · [long form](docs/changelog/unreleased.md#magic-link-no-js-and-autocomplete))
+- **Federation sends a Follow's Accept to the follower's own inbox, not its sharedInbox.**
+  ([#3186](https://github.com/The-Verscienta/kiln_cms/issues/3186) · [long form](docs/changelog/unreleased.md#federation-accept-personal-inbox))
+- **Record cards: a stopped save says how many related records were saved, autosave waits for the cards, an unopened card no longer stalls Save, the parent saves what was typed meanwhile, and a refused dropdown change snaps back.**
+  ([#3247](https://github.com/The-Verscienta/kiln_cms/issues/3247) · [#3248](https://github.com/The-Verscienta/kiln_cms/issues/3248) · [#3249](https://github.com/The-Verscienta/kiln_cms/issues/3249) · [#3250](https://github.com/The-Verscienta/kiln_cms/issues/3250) · [#3253](https://github.com/The-Verscienta/kiln_cms/issues/3253) · [long form](docs/changelog/unreleased.md#record-card-cascade-fixes))
+- **Error pages under the token preview, embedded forms and the API explorer now follow the visitor's light or dark theme.**
+  ([#3267](https://github.com/The-Verscienta/kiln_cms/issues/3267) · [long form](docs/changelog/unreleased.md#error-page-theme-nonce))
+- **The `ImageTransform` and `Provenance.Settings` docs, the `KILN_IMAGE_TRANSFORM_KEY` comment and its env-var row now describe the code as it is.**
+  ([#3698](https://github.com/The-Verscienta/kiln_cms/issues/3698) · [long form](docs/changelog/unreleased.md#image-transform-docs-current))
 
 ## [1.15.1] - 2026-12-10
 

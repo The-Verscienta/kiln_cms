@@ -115,6 +115,12 @@ carries the reasoning.
 
   See [Set up backups](../backups.md#set-up-backups).
 
+<a id="builtin-name-warning"></a>
+
+- **The field editor warns when a new field's machine name is also a built-in column (#2358).** A built-in name always wins on the API (#2292): `filter[title]` means the built-in column. When a new field's machine name is also a built-in column of a selected type (`title`, `tags`, `type_name`), the Add form at `/editor/fields` shows a warning that names the types and gives the `custom_filter[name]` / `custom_sort=name` spelling. It is a warning only; the field still saves.
+
+  See [Name a field like a built-in column](../extending-content.md#name-a-field-like-a-built-in-column).
+
 ## Changed
 
 <a id="sftp-distinct-server-proof"></a>
@@ -151,6 +157,26 @@ carries the reasoning.
   - **Narrower in one case (compound leg).** A custom field flagged both `searchable` and `names_record` is stored once, wherever its text first appears. When its value equals the record's SEO title, SEO description, SEO keywords, excerpt, one of its blocks' text, or an earlier `searchable` field that is not a name, or when a `SearchableFields` extractor rewrites it, or (an Entry) its own type leaves a same-named field unflagged, the text is not among the record's stored names. Before, such a record could still pass the check through another of its names sharing a word with the rewrite; now the compound leg does not find it by that name. The keyword legs still find it by the repeated text. See [search-roadmap.md](../search-roadmap.md) ("Custom fields").
   - No migration, no setting, nothing to re-index.
 
+<a id="custom-field-definitions-cached"></a>
+
+- **Custom-field filters and sorts read field definitions from a per-site cache (#2357).** Every request with `custom_filter` or `custom_sort` used to read the field registry first, even an anonymous typo that ends in a 400. `KilnCMS.CMS.CustomFieldRegistry` now caches the definitions per site and type for 5 minutes, and `CustomFieldQuery` reads through it, so JSON:API, GraphQL, MCP, search sorting and the code interface all use it.
+  - Every field or type create, update or delete clears it on every node after commit (`Cache.bust_type_registry/1`), so the next request sees the change.
+  - Which private or hidden fields a caller may name is still decided per request; the cached definitions are read as the system actor and are the same for everyone.
+  - Tenant-less reads and unknown type ids are not cached; an unknown type name costs no read.
+  - Nothing to configure, no migration.
+
+<a id="feed-relay-paced-fan-out"></a>
+
+- **The change feed's relay paces its local fan-out (#2083).** #2327 moved the feed's send loop off the publisher, but a broadcast still made every subscriber runnable at once, and the publisher's remaining work waited behind them: with 10,000 subscribers, publish p95 stayed about four times the 0-subscriber figure. `KilnCMS.Delivery.Feed.Relay` now sends to at most 1,000 subscribers at a time with a 1 ms pause between chunks.
+  - Topics with up to 1,000 subscribers are unchanged.
+  - With 10,000, the last subscriber hears an event nine pauses (about 10–20 ms) later, and other sites in the same relay partition wait for that fan-out.
+  - Optional tuning: `config :kiln_cms, KilnCMS.Delivery.Feed.Relay, chunk_size: …, pause_ms: …`. No migration.
+  - The live-blog benchmark has not been re-run against this change yet; see [Benchmarks](../benchmarks.md).
+
+<a id="federation-follower-inbox-indexes"></a>
+
+- **`federation_followers` is indexed by inbox (#3187).** Since #2753, settling a delivery to a shared inbox reads every follower at that inbox (`Follower :at_inbox`, an OR over `shared_inbox_uri` and `inbox_uri`), which scanned the site's followers. Two indexes, `(org_id, shared_inbox_uri)` and `(org_id, inbox_uri)`, are added by an additive migration that builds them concurrently. A build that fails or is cancelled leaves an `INVALID` index; `docs/releasing.md` covers dropping it and rerunning. No config or API change.
+
 ## Fixed
 
 <a id="name-terms-split-needs-one-name"></a>
@@ -166,3 +192,39 @@ carries the reasoning.
 
 - **Text waiting for the autosave is saved after a record card stops a save or publish (#3251).** Before a save, publish or Move to trash, the editor saves each record card with unsaved edits and cancels the page's pending autosave so it can't write the parent halfway through. When a card failed and stopped the run, the autosave stayed cancelled, and the page's waiting text was not saved until the next keystroke. A stopped run now restarts the autosave timer when the page still had text waiting, and leaves a page with nothing waiting as it was.
 
+<a id="webhook-row-action-names"></a>
+
+- **Webhook row actions name their endpoint (#2331).** Each endpoint row's Ping, Disable/Enable, Edit, Rotate secret, Delete and Reveal/Hide URL buttons on `/editor/webhooks` now has an accessible name that starts with the button's visible label and ends with the endpoint's masked URL, for example "Delete webhook https://hooks.example/…/Zq9x". Before, every row's Delete was announced as "Delete webhook", and the other buttons only as their visible text.
+
+<a id="clipboard-copy-refused"></a>
+
+- **A refused copy is reported (#2348).** Copy buttons (webhook signing secret, form embed code, media URL, mail DNS records, SEO links) did nothing when the browser refused the clipboard. The `Clipboard` hook now falls back to the browser's older copy command, which also works on plain HTTP. If that fails too, it selects the text on screen and a flash says to press Ctrl+C (⌘C on a Mac); every LiveView answers it through `KilnCMSWeb.ClipboardFeedback`. A new Copy button can name its on-screen text with `data-clipboard-select` when the automatic lookup wouldn't find it.
+
+<a id="magic-link-no-js-and-autocomplete"></a>
+
+- **The sign-in page's magic-link request (#2684, #2388).**
+  - **Without JavaScript**, posting the magic-link request form raised a server error for every address. It now redirects to `/sign-in` with the form's own message. Known and unknown addresses, and a refused request, all get the same answer.
+  - **The magic-link email box** now has `autocomplete="email"`, so browsers and password managers can fill it. The auth library offers no setting for it, so Kiln draws the sign-in component and the magic-link form from its own copies (`KilnCMSWeb.AuthSignIn`, `KilnCMSWeb.AuthMagicLinkForm`), held to upstream's output by parity tests.
+  - No env vars, no migration.
+
+<a id="federation-accept-personal-inbox"></a>
+
+- **A Follow's Accept goes to the follower's personal inbox (#3186).** Since #2753, the Accept was sent to the follower's sharedInbox when its server published one. It is addressed to one actor, so it now goes to that actor's inbox, as Mastodon does; a server that routes only public activities through its shared inbox could drop it and leave the follow pending. The ledger row keeps `follower_id`, and publishes still use the shared inbox. No migration.
+
+<a id="record-card-cascade-fixes"></a>
+
+- **Record cards and the parent's Save (#3247, #3248, #3249, #3250, #3253).** When Save, a workflow step, Move to trash or a publish dialog first saves the record cards:
+  - an error after cards were saved ends with "Also saved N related records." (#3247);
+  - the parent's autosave waits for the cards instead of firing mid-cascade (#3248);
+  - a dirty card that is no longer open no longer holds Save for 15 s (#3249);
+  - the parent is saved with what was typed while the cards saved, a second Save uses the newer form, and any other click says "Still saving the related records. Try again when they are done." (#3250);
+  - a dropdown reference field whose change is refused snaps back to the record it holds (#3253).
+  - No upgrade steps, environment variables or breaking changes.
+
+<a id="error-page-theme-nonce"></a>
+
+- **Error pages follow the visitor's theme on three more pipelines (#3267).** An error raised while serving `/preview/:token`, `/forms/:slug/embed` or the API explorer was rendered under a Content-Security-Policy with no nonce, which blocked the root layout's theme script, so the page always rendered light. Those pipelines now carry a per-request nonce, as every other page does. No `'unsafe-inline'` was added, and the shared-cacheable embed page still carries no nonce.
+
+<a id="image-transform-docs-current"></a>
+
+- **Image-transform docs describe who signs (#3698).** Kiln's stock templates sign no image-transform URLs; they serve the stored variants. A signed URL comes from a theme or overlay that renders `KilnCMSWeb.MediaComponents.transform_img/1` or calls `KilnCMS.Media.ImageTransform.url/2`. The `ImageTransform` docs, the `KILN_IMAGE_TRANSFORM_KEY` comment in `config/runtime/media.exs`, its row in the environment-variables reference and the media-pipeline guide now say so, and the `KilnCMS.Provenance.Settings` moduledoc names the `public_key_pem` attribute, not a function.
