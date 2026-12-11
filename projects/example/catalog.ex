@@ -56,6 +56,7 @@ defmodule Example.Catalog do
       define :restore_product, action: :restore
       define :purge_product, action: :purge
       define :list_published_products, action: :published
+      define :retag_product, action: :retag
     end
 
     resource Example.Catalog.Product.Version do

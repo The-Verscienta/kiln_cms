@@ -860,7 +860,10 @@ defmodule KilnCMS.CMS.Content do
       AshArchival.Resource,
       AshJsonApi.Resource,
       AshGraphql.Resource,
-      AshAdmin.Resource
+      AshAdmin.Resource,
+      # Warns at compile time (an error under `--warnings-as-errors`) about a
+      # `Changes.AllowTrashedWrites` marker that would not do what it says (#2530).
+      KilnCMS.CMS.TrashedWritesExtension
     ]
 
     excerpt_attribute =

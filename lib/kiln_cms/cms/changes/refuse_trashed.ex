@@ -51,6 +51,13 @@ defmodule KilnCMS.CMS.Changes.RefuseTrashed do
       (`Changes.FireArtifacts`, `skip_trashed: true`): a trashed row's
       artifacts were purged when it was trashed.
 
+  An update action an overlay adds to its own content type is refused too,
+  unless it carries `KilnCMS.CMS.Changes.AllowTrashedWrites` in its own
+  `change` list, with the reason (#2530). The marker is read off the action
+  definition, never off the changeset's context or arguments, so no caller
+  can switch the guard off. `exempt?/1` answers for one action and
+  `exempt_actions/1` lists a resource's.
+
   Not exempt, deliberately: `:set_next_occurrence`. The value it writes is
   relative to the clock, so one written into a trashed row is stale again by
   the time the row is restored; `:restore` recomputes it instead (#2621).
@@ -61,16 +68,49 @@ defmodule KilnCMS.CMS.Changes.RefuseTrashed do
 
   @exempt [:restore, :clear_reference_target, :convert_custom_field, :resnapshot_media]
 
-  @doc "The update actions allowed to write a trashed row. See the moduledoc."
+  @doc """
+  Core's update actions allowed to write a trashed row, on every content
+  resource. See the moduledoc. An overlay's own opt-outs are not here:
+  `exempt_actions/1` lists them with these.
+  """
   @spec exempt_actions() :: [atom()]
   def exempt_actions, do: @exempt
 
-  @impl true
-  def change(%Ash.Changeset{action: %{name: name}} = changeset, _opts, _context)
-      when name in @exempt,
-      do: changeset
+  @doc """
+  The update actions of `resource` allowed to write a trashed row: core's
+  exemptions it has, and every update action marked with
+  `KilnCMS.CMS.Changes.AllowTrashedWrites`.
+  """
+  @spec exempt_actions(Ash.Resource.t()) :: [atom()]
+  def exempt_actions(resource) do
+    for %{type: :update} = action <- Ash.Resource.Info.actions(resource),
+        exempt?(action),
+        do: action.name
+  end
 
-  def change(changeset, _opts, _context) do
+  @doc """
+  Whether `action` may write a trashed row: it is one of core's exemptions,
+  or its own `change` list carries `KilnCMS.CMS.Changes.AllowTrashedWrites`.
+  """
+  @spec exempt?(Ash.Resource.Actions.action()) :: boolean()
+  def exempt?(%{name: name}) when name in @exempt, do: true
+
+  def exempt?(%{changes: changes}) when is_list(changes),
+    do: Enum.any?(changes, &marker?/1)
+
+  def exempt?(_action), do: false
+
+  defp marker?(%Ash.Resource.Change{change: {KilnCMS.CMS.Changes.AllowTrashedWrites, _opts}}),
+    do: true
+
+  defp marker?(_change), do: false
+
+  @impl true
+  def change(%Ash.Changeset{action: action} = changeset, _opts, _context) do
+    if exempt?(action), do: changeset, else: refuse(changeset)
+  end
+
+  defp refuse(changeset) do
     attribute = AshArchival.Resource.Info.archive_attribute!(changeset.resource)
     Ash.Changeset.filter(changeset, Ash.Expr.expr(is_nil(^Ash.Expr.ref(attribute))))
   end
