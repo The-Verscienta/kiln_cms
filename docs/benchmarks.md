@@ -144,8 +144,10 @@ Measured on 2026-10-24 against `main` at `c4946b059` (the feed's server side,
   went from 36 ms to 357 ms, and p99 from 81 ms to 1.5 s. The feed broadcast
   from the publisher's own process, so the editor's request paid for the
   fan-out. #2083 moved the local fan-out to a relay: p99 is now 143 ms, but
-  p95 is still about four times the 0-subscriber leg (see
-  [With the feed relay](#with-the-feed-relay)).
+  p95 was still about four times the 0-subscriber leg (see
+  [With the feed relay](#with-the-feed-relay)). The relay now paces its
+  sends ([With a paced relay](#with-a-paced-relay)); not yet re-measured
+  here.
 - **The fan-out goes the other way.** One live edit of the story re-fires
   every update that references it: 486–513 re-fires, drained in 1.4–1.7 s,
   at about 30 queries and 20 commits each. Its single feed event lists all
@@ -285,10 +287,35 @@ On `main` (the table above) the 10,000-subscriber leg had publish p95
   subscribers made runnable at once, each of which updates one shared ETS
   counter. Fire p50 rises the same way, from 47 to 141 ms: the whole node
   is busy for about 140 ms per event, not just the publisher.
-- **What could close the gap.** Pacing the relay's local fan-out in chunks
-  (which needs `Registry.dispatch` on PubSub's internals, or its deprecated
-  custom dispatcher API), or having the 2.2 transports pace or batch
-  delivery. Neither is done.
+- **What could close the gap.** Pacing the relay's local fan-out in chunks,
+  or having the 2.2 transports pace or batch delivery. The first is now done;
+  see the next section.
+
+### With a paced relay
+
+The relay now sends to at most 1,000 subscribers at a time and pauses 1 ms
+between chunks (`KilnCMS.Delivery.Feed.Relay`, "Paced fan-out"), so the
+subscribers an event wakes never fill the run queues all at once.
+
+**The live-blog benchmark has not been re-run on it.** What was measured is
+a stand-alone model of the problem, on 2026-12-11, on the same machine while
+it was heavily shared (load average about 60): a bare `Phoenix.PubSub`,
+10,000 subscribers that each update one shared ETS counter per event (as the
+benchmark's do), and a "publisher" that hands the event to a relay process
+and then makes 30 message round trips, standing in for the rest of the
+publish. 40 events per row; milliseconds.
+
+| Relay sends | Publisher's remaining work p50 / p95 | Last subscriber p50 / p95 |
+|---|---|---|
+| all at once (before) | 0.06 / 358.4 | 449.5 / 898.4 |
+| 1,000 at a time, 1 ms pause | 0.04 / 0.2 | 454.0 / 1,106.1 |
+
+The publisher's tail behind the fan-out is gone; the last subscriber's
+latency did not measurably change on a machine this loaded (it is dominated
+by the subscribers' own work, and the nine pauses add about 10–20 ms).
+Whether this meets #2083's goal (10,000-subscriber publish p95 within noise
+of the 0-subscriber leg) needs `BENCH_SUBSCRIBERS=0,10000
+scripts/benchmarks/live_blog.sh` on a quiet machine.
 
 ### Change feed over SSE: fan-out
 

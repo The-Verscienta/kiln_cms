@@ -113,7 +113,9 @@ defmodule KilnCMS.Delivery.Feed do
   event to the site's relay (`KilnCMS.Delivery.Feed.Relay`, #2083), which
   broadcasts it locally, and sends one message per remote node, whose PubSub
   server fans it out there. The publisher's cost is the same with no
-  subscribers or ten thousand. A site's events reach its subscribers in the
+  subscribers or ten thousand. The relay paces its sends (see "Paced fan-out"
+  in the relay's docs), so the subscribers an event wakes don't crowd the
+  publisher's remaining work out of the schedulers. A site's events reach its subscribers in the
   order they reached its relay, so one publisher's events stay in order. A
   burst (a release going live, a bulk publish, `KilnCMS.Portability.Import`)
   queues in the site's relay instead of slowing the publisher.
