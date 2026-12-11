@@ -4,7 +4,12 @@ defmodule KilnCMSWeb.PasswordPolicyLiveTest do
   request's org only, the default shown when nothing is set, and the notice when
   the operator has switched the check off for the deployment.
 
-  `async: false`: the kill-switch test edits application env, which is node-wide.
+  The check runs for every test here (`enable!/2` in `setup`) except those
+  tagged `:check_off`, which see the suite's default: switched off by the
+  operator, where the page's controls are disabled and its handlers refuse
+  (#2410).
+
+  `async: false`: the kill-switch tests edit application env, which is node-wide.
   """
   use KilnCMSWeb.ConnCase, async: false
 
@@ -17,7 +22,8 @@ defmodule KilnCMSWeb.PasswordPolicyLiveTest do
 
   @password "password1234!"
 
-  setup do
+  setup context do
+    unless context[:check_off], do: enable!(&ok(&1, ""), [])
     %{org: org("pwpolicylive")}
   end
 
@@ -41,6 +47,31 @@ defmodule KilnCMSWeb.PasswordPolicyLiveTest do
     # The role-explanatory copy.
     assert html =~ "Block applies to administrators"
     assert html =~ "editors and everyone else are warned"
+  end
+
+  # #2410: `PasswordPolicy.target_tier/2` and `Scoping.admin_org_ids/1` both
+  # count a live temporary grant, so Block's copy says so.
+  test "Block's copy says a temporary admin grant counts", %{conn: conn, org: org} do
+    {:ok, lv, _html} = admin_live(conn, org)
+
+    assert has_element?(
+             lv,
+             "#password-policy-block",
+             "Someone with a temporary administrator grant counts as an administrator while the grant lasts."
+           )
+  end
+
+  test "the controls are live while the check runs", %{conn: conn, org: org} do
+    CMS.save_site_password_policy!(%{breached_password_policy: :off},
+      authorize?: false,
+      tenant: org.id
+    )
+
+    {:ok, lv, _html} = admin_live(conn, org)
+
+    refute has_element?(lv, "#password-policy-fields[disabled]")
+    assert has_element?(lv, "#password-policy-save:not([disabled])")
+    assert has_element?(lv, "#password-policy-reset:not([disabled])")
   end
 
   # #2868: Off stops this site's lookups, only while the saved policy can be
@@ -118,6 +149,8 @@ defmodule KilnCMSWeb.PasswordPolicyLiveTest do
   end
 
   describe "the operator's kill switch" do
+    @describetag :check_off
+
     test "is announced when the check is off for the deployment", %{conn: conn, org: org} do
       # Off in the suite by default (`config/test.exs`).
       {:ok, lv, _html} = admin_live(conn, org)
@@ -131,6 +164,62 @@ defmodule KilnCMSWeb.PasswordPolicyLiveTest do
       {:ok, lv, _html} = admin_live(conn, org)
 
       refute has_element?(lv, "#password-policy-disabled")
+    end
+
+    # #2410: the setting is inert, so nothing on the page may look live.
+    test "disables the menu, the sign-in box, Save and Use the default", %{conn: conn, org: org} do
+      CMS.save_site_password_policy!(%{breached_password_policy: :block},
+        authorize?: false,
+        tenant: org.id
+      )
+
+      {:ok, lv, _html} = admin_live(conn, org)
+
+      assert has_element?(
+               lv,
+               ~s(#password-policy-fields[disabled][aria-describedby="password-policy-disabled"])
+             )
+
+      assert has_element?(lv, "#password-policy-fields select")
+      assert has_element?(lv, "#password-policy-fields input[type=checkbox]")
+      assert has_element?(lv, "#password-policy-save[disabled]", "Save")
+      assert has_element?(lv, "#password-policy-reset[disabled]", "Use the default")
+    end
+
+    # Valid params pushed straight at the handler, so the test reaches the
+    # refusal rather than the catch-all that ignores a malformed save.
+    test "a save pushed anyway writes nothing and says why", %{conn: conn, org: org} do
+      {:ok, lv, _html} = admin_live(conn, org)
+
+      html =
+        render_submit(lv, "save", %{
+          "password_policy" => %{
+            "breached_password_policy" => "block",
+            "check_on_sign_in" => "true"
+          }
+        })
+
+      assert html =~
+               "The breached-password check is switched off for this server, so nothing was saved."
+
+      assert {:ok, []} = CMS.list_site_password_policy(tenant: org, authorize?: false)
+    end
+
+    test "a reset pushed anyway keeps the row and says why", %{conn: conn, org: org} do
+      CMS.save_site_password_policy!(%{breached_password_policy: :off, check_on_sign_in: true},
+        authorize?: false,
+        tenant: org.id
+      )
+
+      {:ok, lv, _html} = admin_live(conn, org)
+
+      html = render_click(lv, "reset", %{})
+
+      assert html =~
+               "The breached-password check is switched off for this server, so the policy was not reset."
+
+      assert {:ok, [%{breached_password_policy: :off, check_on_sign_in: true}]} =
+               CMS.list_site_password_policy(tenant: org, authorize?: false)
     end
   end
 

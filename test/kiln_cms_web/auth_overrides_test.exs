@@ -95,7 +95,8 @@ defmodule KilnCMSWeb.AuthOverridesTest do
       # that into a failing test: anything upstream changes in this form — a
       # field, a class, the hidden token — shows up here as a difference. With
       # the eye buttons (#1806) off; `KilnCMSWeb.PasswordRevealTest` covers them.
-      assigns = Map.put(form_assigns(), :password_reveal, false)
+      # The breached-password hint (#2410) is Kiln's too, and off here.
+      assigns = Map.merge(form_assigns(), %{password_reveal: false, breach_hint: false})
 
       kiln = render_component(AuthResetForm, assigns)
       upstream = render_component(Components.Reset.Form, assigns)
@@ -115,7 +116,8 @@ defmodule KilnCMSWeb.AuthOverridesTest do
             {AuthSignInForm, Components.Password.SignInForm, "user-password-sign-in-form"},
             {AuthRegisterForm, Components.Password.RegisterForm, "user-password-register-form"}
           ] do
-        assigns = Map.merge(password_form_assigns(id), %{password_reveal: false})
+        assigns =
+          Map.merge(password_form_assigns(id), %{password_reveal: false, breach_hint: false})
 
         assert squash(render_component(kiln, assigns)) ==
                  squash(render_component(upstream, assigns)),

@@ -41,6 +41,11 @@ defmodule KilnCMSWeb.AuthResetForm do
   is now an ordinary setting on `Components.Reset.Form` and this render passes
   it exactly as upstream's does.
 
+  Under the password box sits the breached-password hint (#2410,
+  `KilnCMSWeb.AuthPasswordInput.breach_hint/1`), on the same terms as the
+  register form's: fixed text, shown whenever the deployment's check runs,
+  switched off by the `breach_hint` assign for the comparison below.
+
   `KilnCMSWeb.AuthOverridesTest` pins it: it renders this component and upstream's
   with the same assigns (the eye button off) and asserts they are identical.
   An upstream change to this form fails that test rather than going stale here.
@@ -52,6 +57,7 @@ defmodule KilnCMSWeb.AuthResetForm do
 
   alias AshAuthentication.Phoenix.Components.Password.Input
   alias AshAuthentication.Phoenix.Web
+  alias KilnCMS.Accounts.BreachedPassword
   alias KilnCMSWeb.{AuthConfirmationFeedback, AuthOverrides, AuthPasswordInput}
 
   # Aliased, not spelled out: the template below names it, and inside `~H` a
@@ -62,7 +68,10 @@ defmodule KilnCMSWeb.AuthResetForm do
   def update(assigns, socket) do
     {:ok, socket} = Upstream.update(assigns, socket)
 
-    {:ok, assign_new(socket, :password_reveal, fn -> true end)}
+    {:ok,
+     socket
+     |> assign_new(:password_reveal, fn -> true end)
+     |> assign_new(:breach_hint, fn -> BreachedPassword.enabled?() end)}
   end
 
   @impl true
@@ -110,6 +119,12 @@ defmodule KilnCMSWeb.AuthResetForm do
           overrides={@overrides}
           gettext_fn={@gettext_fn}
           reveal={@password_reveal}
+          describedby={@breach_hint && "#{@form.id}-breach-hint"}
+        />
+        <AuthPasswordInput.breach_hint
+          id={"#{@form.id}-breach-hint"}
+          show={@breach_hint}
+          refusable={true}
         />
 
         <%= if @strategy.confirmation_required? do %>
