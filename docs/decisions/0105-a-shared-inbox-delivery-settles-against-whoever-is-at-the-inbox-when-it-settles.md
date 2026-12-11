@@ -115,3 +115,14 @@ id in it, a deduplicated job still strands its ledger row, and Basic's
 re-run fan-out of an edit still carries that edit's `Update` id, because the
 id is built from the record rather than minted per run, and an actor
 `Update` from a re-key still gets a fresh id on each run.
+
+#3187 (2026-12-11) indexed the settle's read: `federation_followers` has
+`(org_id, shared_inbox_uri)` and `(org_id, inbox_uri)`, one per arm of
+`:at_inbox`'s `OR`, so matching a shared row to its followers no longer scans
+the org's followers. The consequence above about the missing index no longer
+holds.
+
+#3186 (2026-12-11) sends every `Accept` to the follower's personal inbox
+rather than its shared one, since it is addressed to that actor alone. It
+still carries `follower_id`, so its outcome lands on that follower only, as
+above.

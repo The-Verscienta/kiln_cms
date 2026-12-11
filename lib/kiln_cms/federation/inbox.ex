@@ -337,6 +337,13 @@ defmodule KilnCMS.Federation.Inbox do
   #
   # The ledger row and its job are written together (#2753): a row with no job
   # would sit `:pending` until the prune, claiming an Accept is on its way.
+  #
+  # It goes to the follower's personal inbox, never its shared one (#3186):
+  # the Accept is addressed to that one actor (`to: [actor]`), and a server
+  # that routes only public or followers-addressed activities through its
+  # shared inbox may drop a direct one there, leaving the follow pending on
+  # its side. Mastodon sends an Accept the same way. `follower_id` keeps the
+  # outcome on this follower alone.
   defp enqueue_accept(activity, identity, follower, org_id) do
     accept = Activity.accept_follow(activity, identity)
 
@@ -345,7 +352,7 @@ defmodule KilnCMS.Federation.Inbox do
              Federation.create_federation_delivery(
                %{
                  follower_id: follower.id,
-                 inbox_uri: Follower.delivery_inbox(follower),
+                 inbox_uri: follower.inbox_uri,
                  activity_type: :accept,
                  activity: accept
                },

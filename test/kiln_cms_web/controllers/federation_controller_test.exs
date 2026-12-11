@@ -321,6 +321,39 @@ defmodule KilnCMSWeb.FederationControllerTest do
       assert delivery.activity["object"]["type"] == "Follow"
     end
 
+    # #3186: the Accept is addressed to the follower alone (`to: [actor]`), so
+    # it goes to the personal inbox even when the actor publishes a
+    # sharedInbox. Mastodon does the same; a server that routes only public or
+    # followers-addressed activities through its shared inbox may drop a
+    # direct one there, which leaves the follow pending on its side.
+    test "the Accept goes to the follower's personal inbox, not its sharedInbox", %{
+      conn: conn,
+      org_id: org_id,
+      remote_pem: remote_pem
+    } do
+      {:ok, key} = Keys.rsa_private_key(remote_pem)
+      shared = "https://remote.example/inbox"
+
+      stub_remote_actor(Keys.rsa_public_key_pem(key), %{
+        "endpoints" => %{"sharedInbox" => shared}
+      })
+
+      assert conn |> post_signed(follow_activity(), remote_pem) |> response(202)
+
+      assert [follower] = Ash.read!(Follower, authorize?: false, tenant: org_id)
+      # Publishes still go to the shared inbox: that part is unchanged.
+      assert follower.shared_inbox_uri == shared
+      assert Follower.delivery_inbox(follower) == shared
+
+      assert [delivery] =
+               Ash.read!(KilnCMS.Federation.Delivery, authorize?: false, tenant: org_id)
+
+      assert delivery.activity_type == :accept
+      assert delivery.inbox_uri == @remote_actor <> "/inbox"
+      # Only this follower's bookkeeping rides on the Accept's outcome.
+      assert delivery.follower_id == follower.id
+    end
+
     test "a Follow signed with a key the actor does not own is refused", %{
       conn: conn,
       org_id: org_id,
