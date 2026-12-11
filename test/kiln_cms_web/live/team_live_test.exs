@@ -84,7 +84,10 @@ defmodule KilnCMSWeb.TeamLiveTest do
 
       {:ok, view, html} = live(conn, ~p"/editor/team")
 
-      assert has_element?(view, "#site-admin-#{admin.id}", "Site admin")
+      # The summary says admin; no separate "Site admin" badge repeats it (#2364).
+      assert has_element?(view, "#site-admin-#{admin.id}-role", "On this site:")
+      assert has_element?(view, "#site-admin-#{admin.id}", "Admin on every site")
+      refute has_element?(view, "#site-admin-#{admin.id}", "Site admin")
       assert has_element?(view, "#site-admin-#{admin.id}", to_string(admin.email))
       refute has_element?(view, "#site-admin-#{admin.id} button")
       refute html =~ "No members on this site yet."
@@ -206,7 +209,12 @@ defmodule KilnCMSWeb.TeamLiveTest do
       {:ok, view, html} = live(conn, ~p"/editor/team")
 
       refute has_element?(view, "#site-admin-#{other_admin.id}")
-      assert has_element?(view, "#member-#{membership.id}", "Site admin")
+
+      assert has_element?(
+               view,
+               "#member-#{membership.id}",
+               "overridden by the platform admin role"
+             )
 
       # Counted in rows, not in raw HTML: the row's action names carry the
       # address too (#1774), so a string count would see it three times on
@@ -1117,7 +1125,8 @@ defmodule KilnCMSWeb.TeamLiveTest do
 
       assert badge_text(view, row) == "Admin"
       assert has_element?(view, row, "Site tier Viewer, overridden by the platform admin role.")
-      assert has_element?(view, "#member-#{membership.id}", "Site admin")
+      # The summary already says it: no "Site admin" badge beside it (#2364).
+      refute has_element?(view, "#member-#{membership.id}", "Site admin")
     end
 
     # A temporary platform admin with no membership here reaches this site only

@@ -503,6 +503,7 @@ defmodule KilnCMSWeb.AccountsLive do
 
     socket
     |> assign(:memberships, memberships)
+    |> assign(:default_site_access, default_site_access(user, memberships))
     # The account's tier on each of its sites, through the same decision the
     # policies make — a platform admin is admin there whatever the membership
     # says — but from the rows just read, never the policy checks' memo, so a
@@ -527,6 +528,13 @@ defmodule KilnCMSWeb.AccountsLive do
     |> assign(:passkey_count, length(Accounts.list_passkeys!(user.id, actor: actor)))
     |> assign(:api_key_count, length(Accounts.list_api_keys!(user.id, actor: actor)))
   end
+
+  # Only read when the account has no membership: the default-site tier it
+  # falls back to, from the same decision with no row (#2364).
+  defp default_site_access(user, []),
+    do: RoleDisplay.site_access_for_membership(user, Accounts.default_org_id(), nil)
+
+  defp default_site_access(_user, _memberships), do: nil
 
   defp memberships(user, actor) do
     Accounts.list_memberships_for_user!(user.id,
@@ -760,11 +768,13 @@ defmodule KilnCMSWeb.AccountsLive do
             phx-debounce="300"
           />
           <.input
+            id="account-filters-role"
             name="role"
             value={to_string(@role_filter)}
             type="select"
             label={gettext("Standing role")}
             options={role_filter_options()}
+            hint={gettext("Matches the stored role; a temporary grant doesn't count.")}
           />
           <.input
             name="status"
@@ -1061,12 +1071,23 @@ defmodule KilnCMSWeb.AccountsLive do
         </p>
       </div>
 
-      <div :if={live_grant?(@account)} class="space-y-3">
-        <p class="text-sm">
-          {gettext("%{role} until %{when} — %{remaining}.",
+      <%!-- The header's "Platform:" line already says the role, until when
+            and what follows (#2142), so this panel manages the grant instead
+            of restating it (#2364). It restates only when the header has no
+            line to point at: a grant of the role the account already
+            stands at changes nothing, so the header shows none. --%>
+      <div :if={live_grant?(@account)} id="temporary-role-live" class="space-y-3">
+        <p :if={RoleDisplay.temporary?(RoleDisplay.platform_access(@account))} class="text-sm">
+          {gettext(
+            "The temporary role under the platform role above ends on its own. To extend it or change the role, end it now and grant a new one."
+          )}
+        </p>
+        <p :if={not RoleDisplay.temporary?(RoleDisplay.platform_access(@account))} class="text-sm">
+          {gettext(
+            "%{role} until %{when} (%{left}): the same as the standing role, so it changes nothing.",
             role: role_label(@account.granted_role),
             when: format_datetime(@account.granted_role_expires_at),
-            remaining: time_left(@account.granted_role_expires_at)
+            left: time_left(@account.granted_role_expires_at)
           )}
         </p>
         <button
@@ -1137,9 +1158,21 @@ defmodule KilnCMSWeb.AccountsLive do
         </p>
       </div>
 
-      <p :if={@memberships == []} class="text-sm text-base-content/60">
-        {gettext("This account belongs to no site, so it authorizes from its platform role alone.")}
-      </p>
+      <%!-- A membership-less account (what `/setup` and pre-#336 accounts
+            are) still holds a tier on the default site: its platform role,
+            through the legacy branch of `Scoping.tier_source/2`. Rendered
+            from that decision with no membership, so the line says what the
+            policies decide (#2364). --%>
+      <div :if={@memberships == []} id="sites-none" class="space-y-1">
+        <.role_summary
+          id="site-default-role"
+          label={gettext("On the default site:")}
+          access={@default_site_access}
+        />
+        <p class="text-xs text-base-content/60">
+          {gettext("No memberships: on the default site this account uses its platform role.")}
+        </p>
+      </div>
 
       <ul :if={@memberships != []} class="divide-y divide-base-content/10">
         <li :for={membership <- @memberships} class="flex items-center justify-between gap-4 py-2">
