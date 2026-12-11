@@ -105,11 +105,23 @@ inactive controls, and the dimming is how they say so.
   `KILN_UPDATE_CONTRAST_BASELINE=1 mix test test/kiln_cms_web/muted_text_contrast_test.exs`
   and commit it.
 
-Limits: the guard reads class names, not rendered contrast. It does not run
-axe (the repo has none), it cannot see text colours set another way (a custom
-class, an inline style, a different token), and it does not cover templates
-authored outside this repo, such as a plugin's. Check those by eye in both
-themes.
+Limits: the guard reads class names, not rendered contrast. It cannot see
+text colours set another way (a custom class, an inline style, a different
+token, a translucent surface over another), and it does not cover templates
+authored outside this repo, such as a plugin's.
+
+The rendered check is `e2e/tests/public_contrast.spec.js` (#2394). It runs
+axe-core's `color-contrast` rule (`@axe-core/playwright`, pinned in
+`e2e/package.json`) on `/`, `/search`, `/developers` and `/blog`, once with
+the system theme light and once dark, and fails on any serious or critical
+violation. Known violations go in the spec's `KNOWN` set, keyed
+`<theme> <path> <selector>`. `KNOWN` is a ratchet: an entry that stops
+occurring fails the spec too, so a fix has to delete it. A last test injects
+a low-contrast paragraph and checks that axe flags it, so a page cannot pass
+just because axe never ran. To run it on its own:
+`cd e2e && npx playwright test tests/public_contrast.spec.js --project=chromium`.
+Console pages, plugin pages and other public routes are still checked by eye,
+in both themes.
 
 ### Scrolling code blocks
 
