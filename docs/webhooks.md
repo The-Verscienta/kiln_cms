@@ -142,12 +142,18 @@ What to expect:
 - **An unreadable secret can be rotated.** Kiln never opens the old value, so
   an endpoint whose secret was encrypted under a lost `SECRET_KEY_BASE` gets a
   working one, and the receiver then needs it ([secrets rotation](secrets-rotation.md)).
-- **The record is a log line.** Each rotation logs at info level
-  `webhook secret rotated endpoint_id=… org_id=… actor_id=…`, never the
-  secret. When the endpoint is subscribed to any `security.*` event, the
-  rotation also sends the site's admins a `webhook_secret_rotated`
-  [silencing notice](security-alerts.md#silencing-notices), because its
-  receiver stops verifying security deliveries until it has the new secret.
+- **Each rotation is in the security log.** Open **Security log**
+  (`/editor/security-log`) and filter by **Webhook signing secret rotated**:
+  each entry names the admin who rotated, when, from which address, and the
+  endpoint (target `webhook_endpoint` and the first characters of its id),
+  never the secret or the URL ([The security log](security-events.md)). The
+  entry is written with the rotation, so a rotation that could not be logged
+  does not happen. Kiln also logs `webhook secret rotated endpoint_id=…
+  org_id=… actor_id=…` at info level. When the endpoint is subscribed to any
+  `security.*` event, the rotation also sends the site's admins a
+  `webhook_secret_rotated` [silencing notice](security-alerts.md#silencing-notices),
+  because its receiver stops verifying security deliveries until it has the
+  new secret.
 
 What can go wrong:
 

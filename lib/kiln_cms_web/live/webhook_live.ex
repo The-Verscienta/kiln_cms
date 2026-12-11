@@ -177,7 +177,12 @@ defmodule KilnCMSWeb.WebhookLive do
 
     socket =
       with {:ok, endpoint} <- CMS.get_webhook_endpoint(id, actor: actor, tenant: org),
-           {:ok, rotated} <- CMS.rotate_webhook_secret(endpoint, actor: actor, tenant: org) do
+           {:ok, rotated} <-
+             CMS.rotate_webhook_secret(endpoint,
+               actor: actor,
+               tenant: org,
+               context: socket.assigns.security_context
+             ) do
         socket
         |> load_endpoints()
         |> update(:revealed, &MapSet.put(&1, rotated.id))

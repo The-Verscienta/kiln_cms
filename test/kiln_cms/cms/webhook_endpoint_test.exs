@@ -109,6 +109,16 @@ defmodule KilnCMS.CMS.WebhookEndpointTest do
       )
     end
 
+    # The security log's `webhook_secret_rotated` entries for `endpoint`, read
+    # by `reader`, an admin of the endpoint's site.
+    defp rotation_events(endpoint, reader \\ admin()) do
+      KilnCMS.Security.list_events!(%{type: :webhook_secret_rotated},
+        actor: reader,
+        tenant: endpoint.org_id
+      )
+      |> Enum.filter(&(&1.target_id == endpoint.id))
+    end
+
     defp user(role) do
       Ash.Seed.seed!(KilnCMS.Accounts.User, %{
         email: "wh-rot-#{System.unique_integer([:positive])}@example.com",
@@ -189,6 +199,39 @@ defmodule KilnCMS.CMS.WebhookEndpointTest do
 
       reloaded = CMS.get_webhook_endpoint!(endpoint.id, actor: admin)
       assert reloaded.url == "https://example.test/hook"
+    end
+
+    test "a rotation is recorded in the site's security log, without the secret (#2383)" do
+      admin = admin()
+      endpoint = endpoint!(admin)
+      old = WebhookEndpoint.secret(endpoint)
+
+      rotated = CMS.rotate_webhook_secret!(endpoint, actor: admin)
+      new = WebhookEndpoint.secret(rotated)
+
+      assert [event] = rotation_events(endpoint)
+      assert event.actor_id == admin.id
+      assert event.actor_label == to_string(admin.email)
+      assert event.target_type == "webhook_endpoint"
+      assert event.metadata == %{"format" => "kiln"}
+
+      # Nothing on the row carries either secret or the URL.
+      for column <- [:actor_label, :target_type, :ip, :user_agent, :metadata] do
+        text = inspect(Map.get(event, column))
+        refute text =~ old
+        refute text =~ new
+        refute text =~ "example.test"
+      end
+    end
+
+    test "a refused rotation records nothing (#2383)" do
+      admin = admin()
+      endpoint = endpoint!(admin)
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               CMS.rotate_webhook_secret(endpoint, actor: user(:editor))
+
+      assert rotation_events(endpoint) == []
     end
 
     test "an endpoint whose ciphertext no longer opens can be rotated" do

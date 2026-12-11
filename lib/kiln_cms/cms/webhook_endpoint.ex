@@ -360,6 +360,16 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
       # new secret (#2245).
       change KilnCMS.Security.Changes.NoticeWebhookSilenced
 
+      # The durable record (#2383): an entry in the site's security log, in
+      # this transaction, so a rotation that cannot be logged rolls back. Who
+      # and which endpoint; never the secret, old or new, nor the URL.
+      change {KilnCMS.Security.Changes.Record,
+              type: :webhook_secret_rotated,
+              target: fn endpoint, _changeset -> {"webhook_endpoint", endpoint.id} end,
+              metadata: fn endpoint, _changeset ->
+                %{"format" => __MODULE__.format_name(endpoint.format)}
+              end}
+
       change after_action(fn _changeset, endpoint, context ->
                actor = context.actor
 
@@ -546,6 +556,12 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
       public? false
     end
   end
+
+  # The format as the security log stores it: a string, and the stored text of
+  # a format this release does not know.
+  @doc false
+  def format_name(%KilnCMS.Types.UnknownAtom{value: value}), do: value
+  def format_name(format) when is_atom(format), do: Atom.to_string(format)
 
   @doc false
   def generate_secret, do: 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)

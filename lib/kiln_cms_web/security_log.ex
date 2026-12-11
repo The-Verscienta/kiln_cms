@@ -233,6 +233,7 @@ defmodule KilnCMSWeb.SecurityLog do
     do: gettext("Two-step sign-in requirement changed")
 
   def type_label(:second_factor_required), do: gettext("Held for two-step sign-in setup")
+  def type_label(:webhook_secret_rotated), do: gettext("Webhook signing secret rotated")
 
   def type_label(%UnknownAtom{value: value}),
     do: gettext("Unrecognized event (%{type})", type: value)
