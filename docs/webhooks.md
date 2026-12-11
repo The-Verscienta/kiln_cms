@@ -139,6 +139,8 @@ What to expect:
   still holds the old secret ([Auto-disable](#auto-disable)). Update the
   receiver promptly, and check the row afterwards. Rotating does not
   re-enable an auto-disabled endpoint; tick **Active** for that.
+- **Why no window, and why the counters stay.** The reasoning, and what would
+  reopen it, is in [ADR 0106](decisions/0106-a-webhook-secret-rotation-replaces-the-secret-at-once-and-leaves-the-endpoints-health-counters-alone.md).
 - **An unreadable secret can be rotated.** Kiln never opens the old value, so
   an endpoint whose secret was encrypted under a lost `SECRET_KEY_BASE` gets a
   working one, and the receiver then needs it ([secrets rotation](secrets-rotation.md)).
