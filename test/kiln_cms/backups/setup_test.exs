@@ -29,7 +29,8 @@ defmodule KilnCMS.Backups.SetupTest do
         schedules: :none,
         next_at: nil,
         offsite: %{state: :none},
-        destinations_stale: []
+        destinations_stale: [],
+        retention: []
       },
       attrs
     )
@@ -265,10 +266,21 @@ defmodule KilnCMS.Backups.SetupTest do
             put_in(healthy().status.stale?, true),
             put_in(healthy().status.failed?, true),
             healthy(%{offsite_alarm?: true}),
-            put_in(healthy().status.destinations_stale, [%{key: "env"}])
+            put_in(healthy().status.destinations_stale, [%{key: "env"}]),
+            put_in(healthy().status.retention, [%{scope: :local, outcome: :skipped}])
           ] do
         assert Setup.protected(Setup.steps(i), i) == :no
       end
+    end
+
+    test "alarm?/2 is quiet only when nothing alarms" do
+      quiet = healthy().status
+      refute Setup.alarm?(quiet, false)
+      assert Setup.alarm?(quiet, true)
+      assert Setup.alarm?(%{quiet | retention: [%{scope: :cron, outcome: :stopped}]}, false)
+      assert Setup.alarm?(%{quiet | destinations_stale: [%{key: "env"}]}, false)
+      assert Setup.alarm?(%{quiet | stale?: true}, false)
+      assert Setup.alarm?(%{quiet | failed?: true}, false)
     end
 
     test "never while a step is open" do

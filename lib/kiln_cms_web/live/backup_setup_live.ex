@@ -246,30 +246,46 @@ defmodule KilnCMSWeb.BackupSetupLive do
     {:noreply, reload(socket)}
   end
 
-  # Created one after another, as the admin; the first refusal stops the
-  # rest and is said.
+  # Created one after another, as the admin, with no transaction: the first
+  # refusal stops the rest and is said, along with what was already added.
   defp create_preset(socket, preset) do
     user = socket.assigns.current_user
     opts = [actor: user, context: socket.assigns[:security_context] || %{}]
 
     result =
-      Enum.reduce_while(preset_schedules(preset), :ok, fn attrs, :ok ->
+      Enum.reduce_while(preset_schedules(preset), {:ok, 0}, fn attrs, {:ok, added} ->
         case Backups.create_backup_schedule(attrs, opts) do
-          {:ok, _schedule} -> {:cont, :ok}
-          {:error, error} -> {:halt, {:error, error}}
+          {:ok, _schedule} -> {:cont, {:ok, added + 1}}
+          {:error, error} -> {:halt, {:error, added, error}}
         end
       end)
 
     case result do
-      :ok ->
+      {:ok, _added} ->
         {:noreply,
          socket
          |> put_flash(:info, gettext("Schedule added."))
          |> reload()}
 
-      {:error, error} ->
-        {:noreply, socket |> put_flash(:error, schedule_error(error, user)) |> reload()}
+      {:error, added, error} ->
+        {:noreply, socket |> put_flash(:error, preset_error(added, error, user)) |> reload()}
     end
+  end
+
+  @doc false
+  # The flash for a preset that stopped part-way. Public for the tests, as
+  # `schedule_error/2`: only the split preset has a second schedule, and a
+  # refusal of it after the first was added can't be provoked with fixed,
+  # valid values. Nothing is rolled back: the database schedule stays, and
+  # the flash says so.
+  @spec preset_error(non_neg_integer(), term(), term()) :: String.t()
+  def preset_error(0, error, user), do: schedule_error(error, user)
+
+  def preset_error(_added, error, user) do
+    gettext(
+      "The database schedule was added and kept, but the files schedule wasn't (%{reason}). Add the files schedule on the Schedule tab.",
+      reason: schedule_error(error, user)
+    )
   end
 
   # "Daily": every component each day at 03:00, kept 14 days. "Split": the
@@ -1070,7 +1086,9 @@ defmodule KilnCMSWeb.BackupSetupLive do
       class="rounded-lg border border-success/30 bg-success/10 p-4 text-sm text-success-ink"
     >
       <p class="font-medium">
-        {gettext("Backups are set up: scheduled, copied off-site, tested and verified.")}
+        {gettext(
+          "Backups are set up: on a schedule, with an off-site destination and a verified backup."
+        )}
       </p>
       <.link navigate={~p"/editor/backups"} class="link">{gettext("Open Backups")}</.link>
     </section>

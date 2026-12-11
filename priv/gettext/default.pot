@@ -5444,7 +5444,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
-msgid "Backups are set up: scheduled, copied off-site, tested and verified."
+msgid "Backups are set up: on a schedule, with an off-site destination and a verified backup."
 msgstr ""
 
 #: lib/kiln_cms_web/components/backup_components.ex
@@ -26114,6 +26114,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The database every day at 03:00, kept 14 days; files every week at 04:00, kept 28 days (%{zone})."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The database schedule was added and kept, but the files schedule wasn't (%{reason}). Add the files schedule on the Schedule tab."
 msgstr ""
 
 #: lib/kiln_cms/cms/computed.ex

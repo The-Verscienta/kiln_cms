@@ -79,7 +79,8 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
         schedules: :none,
         next_at: nil,
         offsite: %{state: :none},
-        destinations_stale: []
+        destinations_stale: [],
+        retention: []
       },
       attrs
     )
@@ -127,7 +128,7 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
   # Mounted, with the first read landed.
   defp mount(conn, user \\ platform_admin(), path \\ @path) do
     {:ok, lv, _html} = conn |> log_in(user) |> live(path)
-    render_async(lv)
+    render_async(lv, 2_000)
     lv
   end
 
@@ -390,6 +391,19 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
       refute has_element?(lv, "#setup-done")
       assert has_element?(lv, "#setup-alarm")
     end
+
+    # The Backups tab alarms on skipped or stopped retention (#2487), so
+    # this page doesn't say protected then either.
+    test "every step done but retention skipped is not protected", %{conn: conn} do
+      notice = %{scope: :local, outcome: :skipped, at: DateTime.utc_now(), reason: "disk"}
+      stub_status(%{components: verified(), stale?: false, retention: [notice]})
+      put_backups(rclone_remote: ":local:/tmp/kiln-setup-remote")
+      lv = mount(conn)
+
+      for key <- ~w(schedule destination test backup), do: assert(state_of(lv, key) == "done")
+      refute has_element?(lv, "#setup-done")
+      assert has_element?(lv, "#setup-alarm")
+    end
   end
 
   describe "the schedule presets" do
@@ -450,6 +464,19 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
                KilnCMSWeb.BackupComponents.console_origin_flash()
     end
 
+    test "a split preset refused after the database schedule says that one was kept" do
+      admin = platform_admin()
+      forbidden = Ash.Error.Forbidden.exception([])
+
+      assert BackupSetupLive.preset_error(0, forbidden, admin) ==
+               BackupSetupLive.schedule_error(forbidden, admin)
+
+      flash = BackupSetupLive.preset_error(1, forbidden, admin)
+      assert flash =~ "The database schedule was added and kept"
+      assert flash =~ "Add the files schedule on the Schedule tab."
+      assert flash =~ BackupSetupLive.schedule_error(forbidden, admin)
+    end
+
     test "an unknown preset does nothing", %{conn: conn} do
       lv = mount(conn)
       render_click(lv, "preset", %{"preset" => "hourly"})
@@ -473,7 +500,7 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
       })
 
       lv |> element("#setup-cron-check") |> render_click()
-      render_async(lv)
+      render_async(lv, 2_000)
 
       assert state_of(lv, :schedule) == "done"
       # The panel moved on to the next step; the schedule's says what did it.
@@ -551,8 +578,8 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
       assert has_element?(lv, "#setup-dest-#{row.id} [data-role=last-test]", "Not tested yet")
 
       lv |> element("#setup-test-#{row.id}") |> render_click()
-      render_async(lv)
-      render_async(lv)
+      render_async(lv, 2_000)
+      render_async(lv, 2_000)
 
       assert render(lv) =~ "Offsite fake: the test passed"
       assert state_of(lv, :test) == "done"
@@ -619,18 +646,34 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
       assert is_nil(Backups.get_backup_destination!(row.id, actor: admin).last_tested_at)
     end
 
-    test "a second organization added after the mount is asked about at the click", %{
-      conn: conn
-    } do
+    # Each write's own path refuses under a shared origin with the same
+    # flash, so the flash alone can't tell the page's gate ran. The notice
+    # can: only the gate sets it after the mount (a reload leaves it alone).
+    test "a second organization added after the mount is asked about at each click" do
       stub_status(%{})
-      lv = mount(conn)
-      refute has_element?(lv, "#console-origin-notice")
+      admin = platform_admin()
+      row = destination!(%{}, admin)
+
+      views =
+        for {event, params} <- [
+              {"preset", %{"preset" => "daily"}},
+              {"test", %{"id" => row.id}},
+              {"backup_now", %{}}
+            ] do
+          lv = mount(build_conn(), admin, @path)
+          refute has_element?(lv, "#console-origin-notice")
+          {lv, event, params}
+        end
 
       second_org!()
 
-      assert render_click(lv, "preset", %{"preset" => "daily"}) =~ @refused
-      assert has_element?(lv, "#console-origin-notice")
+      for {lv, event, params} <- views do
+        assert render_click(lv, event, params) =~ @refused
+        assert has_element?(lv, "#console-origin-notice"), "#{event} skipped the origin gate"
+      end
+
       assert schedules() == []
+      assert is_nil(Backups.get_backup_destination!(row.id, actor: admin).last_tested_at)
     end
 
     test "no Add links are offered", %{conn: conn} do

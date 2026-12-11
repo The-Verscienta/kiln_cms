@@ -3155,10 +3155,8 @@ defmodule KilnCMSWeb.BackupLive do
   # The off-site alarm is exactly when there is an off-site line (#2951): a
   # failed destination removed since doesn't hold it up.
   # A destination no backup has reached lately (#2229) too.
-  defp alarming?(status),
-    do:
-      status.stale? or status.failed? or offsite_headline(status.offsite) != nil or
-        status.destinations_stale != [] or status.retention != []
+  # The same predicate the setup page's "protected" asks (#2231).
+  defp alarming?(status), do: Setup.alarm?(status, offsite_headline(status.offsite) != nil)
 
   # One component's line (#2219).
   defp headline(%{failed?: true}), do: gettext("The last backup failed")

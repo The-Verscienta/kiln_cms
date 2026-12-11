@@ -2072,7 +2072,7 @@ msgstr "Une sauvegarde n'a atteint que certaines destinations"
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "A backup schedule is already on, so the preset wasn't added. Change it on the Schedule tab."
-msgstr "Une planification de sauvegarde est déjà active, le préréglage n'a donc pas été ajouté. Modifiez-la dans l'onglet Planification."
+msgstr "Une planification de sauvegarde est déjà active, le préréglage n'a donc pas été ajouté. Modifiez-la dans l'onglet « Planifier »."
 
 #: lib/kiln_cms/security/alert_text.ex
 #, elixir-autogen, elixir-format
@@ -5444,8 +5444,8 @@ msgstr "Les sauvegardes sont configurées."
 
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
-msgid "Backups are set up: scheduled, copied off-site, tested and verified."
-msgstr "Les sauvegardes sont configurées : planifiées, copiées hors site, testées et vérifiées."
+msgid "Backups are set up: on a schedule, with an off-site destination and a verified backup."
+msgstr "Les sauvegardes sont configurées : avec une planification, une destination hors site et une sauvegarde vérifiée."
 
 #: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
@@ -26115,6 +26115,11 @@ msgstr "La base de données et, en stockage local, vos fichiers importés."
 #, elixir-autogen, elixir-format
 msgid "The database every day at 03:00, kept 14 days; files every week at 04:00, kept 28 days (%{zone})."
 msgstr "La base de données chaque jour à 03:00, conservée 14 jours ; les fichiers chaque semaine à 04:00, conservés 28 jours (%{zone})."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The database schedule was added and kept, but the files schedule wasn't (%{reason}). Add the files schedule on the Schedule tab."
+msgstr "La planification de la base de données a été ajoutée et conservée, mais pas celle des fichiers (%{reason}). Ajoutez la planification des fichiers dans l'onglet « Planifier »."
 
 #: lib/kiln_cms/cms/computed.ex
 #, elixir-autogen, elixir-format

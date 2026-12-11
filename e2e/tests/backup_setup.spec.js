@@ -34,6 +34,7 @@ test("an admin walks through backup setup up to the first backup", async ({page}
 
   const before = await scheduleIds(page);
   let added = [];
+  let clicked = false;
 
   try {
     await openSetup(page);
@@ -47,14 +48,24 @@ test("an admin walks through backup setup up to the first backup", async ({page}
     await expect(page.locator("#setup-panel")).toHaveAttribute("data-step", "schedule");
 
     const preset = page.locator("#setup-preset-daily");
-    if (await preset.isVisible()) {
+    if ((await preset.isVisible()) && (await preset.isEnabled())) {
       await preset.click();
-      await expect(page.getByText("Schedule added.")).toBeVisible();
-      // No second preset beside an enabled schedule.
-      await expect(preset).toHaveCount(0);
+      clicked = true;
+      // Record what the click added before asserting anything, so the
+      // cleanup below always has it. The flash says the write landed; a
+      // missing one fails the assertion further down, not this wait.
+      const flashed = await page
+        .getByText("Schedule added.")
+        .waitFor({state: "visible"})
+        .then(() => true)
+        .catch(() => false);
       added = (await scheduleIds(page)).filter(id => !before.includes(id));
+
+      expect(flashed).toBe(true);
       expect(added.length).toBe(1);
+      // No second preset beside an enabled schedule.
       await openSetup(page, "?step=schedule");
+      await expect(preset).toHaveCount(0);
     }
 
     // The scheduler is off here: the step says why rather than "done".
@@ -102,6 +113,11 @@ test("an admin walks through backup setup up to the first backup", async ({page}
     await page.locator("#setup-skip").click();
     await expect(page).toHaveURL(/\/editor\/backups$/);
   } finally {
+    // The preset was clicked but reading what it added failed: read again.
+    if (clicked && added.length === 0) {
+      added = (await scheduleIds(page)).filter(id => !before.includes(id));
+    }
+
     for (const id of added) {
       await page.goto(SCHEDULES);
       const del = page.locator(`#${id} [data-role=delete]`);

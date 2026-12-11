@@ -2072,7 +2072,7 @@ msgstr "Una copia de seguridad llegó solo a algunos destinos"
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "A backup schedule is already on, so the preset wasn't added. Change it on the Schedule tab."
-msgstr "Ya hay una programación de copias de seguridad activa, así que no se añadió el ajuste predefinido. Cámbiala en la pestaña Programación."
+msgstr "Ya hay una programación de copias de seguridad activa, así que no se añadió el ajuste predefinido. Cámbiala en la pestaña «Programar»."
 
 #: lib/kiln_cms/security/alert_text.ex
 #, elixir-autogen, elixir-format
@@ -5444,8 +5444,8 @@ msgstr "Las copias de seguridad están configuradas."
 
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
-msgid "Backups are set up: scheduled, copied off-site, tested and verified."
-msgstr "Las copias de seguridad están configuradas: programadas, copiadas fuera, probadas y verificadas."
+msgid "Backups are set up: on a schedule, with an off-site destination and a verified backup."
+msgstr "Las copias de seguridad están configuradas: con una programación, un destino externo y una copia verificada."
 
 #: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
@@ -26115,6 +26115,11 @@ msgstr "La base de datos y, con almacenamiento local, los archivos que has subid
 #, elixir-autogen, elixir-format
 msgid "The database every day at 03:00, kept 14 days; files every week at 04:00, kept 28 days (%{zone})."
 msgstr "La base de datos cada día a las 03:00, conservada 14 días; los archivos cada semana a las 04:00, conservados 28 días (%{zone})."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The database schedule was added and kept, but the files schedule wasn't (%{reason}). Add the files schedule on the Schedule tab."
+msgstr "La programación de la base de datos se añadió y se conserva, pero la de los archivos no (%{reason}). Añade la programación de los archivos en la pestaña «Programar»."
 
 #: lib/kiln_cms/cms/computed.ex
 #, elixir-autogen, elixir-format

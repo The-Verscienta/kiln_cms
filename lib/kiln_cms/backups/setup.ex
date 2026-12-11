@@ -34,13 +34,15 @@ defmodule KilnCMS.Backups.Setup do
 
   ## Protected
 
-  `protected/1` is `:yes` only when every step is done (`:local_only` when
-  the off-site steps were skipped) **and** the backup alarm agrees: no
-  component stale or failed (`status.stale?`, `status.failed?`), no
+  `protected/2` is `:yes` only when every step is done (`:local_only` when
+  the off-site steps were skipped) **and** `alarm?/2` is false. `alarm?/2`
+  is the one predicate behind the Backups tab's red headline too: a
+  component stale or failed (`status.stale?`, `status.failed?`), an
   off-site alarm (`offsite_alarm?`, the caller's
-  `KilnCMSWeb.BackupComponents.offsite_headline/1`) and no destination left
-  stale (`status.destinations_stale`). So the page never says "protected"
-  while the alarm strip says otherwise.
+  `KilnCMSWeb.BackupComponents.offsite_headline/1`), a destination left
+  stale (`status.destinations_stale`) or retention skipped or stopped
+  (`status.retention`). So the page never says "protected" while the
+  Backups tab alarms.
 
   ## The banner
 
@@ -130,12 +132,23 @@ defmodule KilnCMS.Backups.Setup do
 
     cond do
       Enum.any?(states, fn {_key, state} -> state not in [:done, :skipped] end) -> :no
-      status.stale? or status.failed? -> :no
-      offsite_alarm? -> :no
-      Map.get(status, :destinations_stale, []) != [] -> :no
+      alarm?(status, offsite_alarm?) -> :no
       states.destination == :skipped -> :local_only
       true -> :yes
     end
+  end
+
+  @doc """
+  Whether `Backups.status/0` raises the backup alarm (see the moduledoc):
+  the Backups tab's red headline and `protected/2` both ask this.
+  `offsite_alarm?` is whether the caller shows an off-site headline for
+  `status.offsite`.
+  """
+  @spec alarm?(map(), boolean()) :: boolean()
+  def alarm?(status, offsite_alarm?) do
+    status.stale? or status.failed? or offsite_alarm? or
+      Map.get(status, :destinations_stale, []) != [] or
+      Map.get(status, :retention, []) != []
   end
 
   @doc """
