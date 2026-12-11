@@ -158,7 +158,7 @@ defmodule KilnCMSWeb.IndexNowLive do
           type="checkbox"
           label={gettext("Submit this site's changed pages to IndexNow")}
         />
-        <p class="-mt-4 text-xs text-base-content/60">
+        <p class="-mt-4 text-xs text-base-content/70">
           {gettext(
             "Only published, public pages that are not hidden from search engines (noindex) are submitted. Drafts, members-only and passphrase-locked pages never are."
           )}
@@ -168,7 +168,7 @@ defmodule KilnCMSWeb.IndexNowLive do
 
       <section :if={@row && @row.key} id="index-now-key" class="mt-10 max-w-2xl">
         <h2 class="text-sm font-medium">{gettext("Key")}</h2>
-        <p class="mt-1 text-xs text-base-content/60">
+        <p class="mt-1 text-xs text-base-content/70">
           {gettext("Search engines check submissions against this file on your site:")}
           <a
             href={@base_url <> IndexNow.key_path()}
@@ -200,10 +200,10 @@ defmodule KilnCMSWeb.IndexNowLive do
       <section :if={@row} id="index-now-status" class="mt-10 max-w-2xl">
         <h2 class="text-sm font-medium">{gettext("Last submission")}</h2>
         <dl class="mt-3 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 text-sm">
-          <dt class="text-base-content/60">{gettext("When")}</dt>
+          <dt class="text-base-content/70">{gettext("When")}</dt>
           <dd>{format_time(@row.last_submitted_at)}</dd>
 
-          <dt class="text-base-content/60">{gettext("Outcome")}</dt>
+          <dt class="text-base-content/70">{gettext("Outcome")}</dt>
           <dd>
             <.badge :if={@row.last_outcome == :ok} variant="success">
               {gettext("Accepted")}
@@ -214,16 +214,16 @@ defmodule KilnCMSWeb.IndexNowLive do
             <span :if={is_nil(@row.last_outcome)}>{gettext("Nothing submitted yet")}</span>
           </dd>
 
-          <dt :if={@row.last_url_count} class="text-base-content/60">{gettext("URLs")}</dt>
+          <dt :if={@row.last_url_count} class="text-base-content/70">{gettext("URLs")}</dt>
           <dd :if={@row.last_url_count}>{@row.last_url_count}</dd>
 
-          <dt class="text-base-content/60">{gettext("Waiting")}</dt>
+          <dt class="text-base-content/70">{gettext("Waiting")}</dt>
           <dd id="index-now-pending">{@pending}</dd>
 
-          <dt :if={@row.last_error} class="text-base-content/60">{gettext("Error")}</dt>
+          <dt :if={@row.last_error} class="text-base-content/70">{gettext("Error")}</dt>
           <dd :if={@row.last_error} id="index-now-error" class="text-error">{@row.last_error}</dd>
 
-          <dt :if={@row.next_attempt_after} class="text-base-content/60">
+          <dt :if={@row.next_attempt_after} class="text-base-content/70">
             {gettext("Next attempt")}
           </dt>
           <dd :if={@row.next_attempt_after}>
@@ -233,7 +233,7 @@ defmodule KilnCMSWeb.IndexNowLive do
             )}
           </dd>
 
-          <dt :if={(@row.last_dropped_count || 0) > 0} class="text-base-content/60">
+          <dt :if={(@row.last_dropped_count || 0) > 0} class="text-base-content/70">
             {gettext("Dropped")}
           </dt>
           <dd :if={(@row.last_dropped_count || 0) > 0}>

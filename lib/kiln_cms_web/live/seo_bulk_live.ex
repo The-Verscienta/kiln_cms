@@ -527,7 +527,7 @@ defmodule KilnCMSWeb.SeoBulkLive do
 
   defp finding_tone(%{severity: :error}), do: "text-error-ink"
   defp finding_tone(%{severity: :warning}), do: "text-warning-ink"
-  defp finding_tone(_finding), do: "text-base-content/60"
+  defp finding_tone(_finding), do: "text-base-content/70"
 
   defp editor_path(descriptor, row),
     do: ~p"/editor/content/#{ListScope.type_value(descriptor)}/#{row.id}"
@@ -670,7 +670,7 @@ defmodule KilnCMSWeb.SeoBulkLive do
                     {field_label(field)}
                     <span
                       :if={field == "seo_keywords"}
-                      class="block text-xs font-normal text-base-content/60"
+                      class="block text-xs font-normal text-base-content/70"
                     >
                       {gettext("The first one is the focus keyphrase.")}
                     </span>
@@ -762,7 +762,7 @@ defmodule KilnCMSWeb.SeoBulkLive do
         <ul :if={@row.status == :error} class="mt-2 space-y-1 text-xs text-error-ink" role="alert">
           <li :for={error <- @row.errors}>{error}</li>
         </ul>
-        <p :if={not @row.writable?} class="mt-2 text-xs text-base-content/60">
+        <p :if={not @row.writable?} class="mt-2 text-xs text-base-content/70">
           {gettext("Read-only for you.")}
         </p>
         <div :if={@ai? and @row.writable? and suggestable(@row, @writable_fields) != []} class="mt-2">
@@ -800,7 +800,7 @@ defmodule KilnCMSWeb.SeoBulkLive do
           aria-label={field_label(field)}
           phx-debounce="300"
         />
-        <p :if={field in @row.shared} class="mt-1 text-xs text-base-content/60">
+        <p :if={field in @row.shared} class="mt-1 text-xs text-base-content/70">
           {gettext("Shared with the other languages: edit it on the original.")}
         </p>
         <p
@@ -808,7 +808,7 @@ defmodule KilnCMSWeb.SeoBulkLive do
           class={[
             "mt-1 text-xs tabular-nums",
             String.length(@row.values[field]) > limit_for(field) && "text-warning-ink",
-            String.length(@row.values[field]) <= limit_for(field) && "text-base-content/50"
+            String.length(@row.values[field]) <= limit_for(field) && "text-base-content/70"
           ]}
         >
           {String.length(@row.values[field])}/{limit_for(field)}
