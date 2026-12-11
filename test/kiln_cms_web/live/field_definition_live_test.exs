@@ -71,6 +71,100 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
            |> Enum.any?(&(&1.name == "fdl_heel_height"))
   end
 
+  describe "a machine name that is also a built-in column (#2358)" do
+    test "warns, names the API spelling, and still saves", %{conn: conn} do
+      admin = authed_user(:admin)
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/fields")
+
+      html =
+        lv
+        |> form("#new-field-form",
+          field_definition: %{
+            scopes: ["page"],
+            label: "Title",
+            name: "title",
+            field_type: "string"
+          }
+        )
+        |> render_change()
+
+      assert html =~ ~s(id="new-field-builtin-name")
+      assert html =~ "custom_filter[title]"
+      assert html =~ "custom_sort=title"
+
+      lv
+      |> form("#new-field-form",
+        field_definition: %{scopes: ["page"], label: "Title", name: "title", field_type: "string"}
+      )
+      |> render_submit()
+
+      assert :page
+             |> CMS.field_definitions_for!(authorize?: false)
+             |> Enum.any?(&(&1.name == "title"))
+    end
+
+    test "a relationship, and a dynamic type's entry columns, are built-ins too", %{conn: conn} do
+      admin = authed_user(:admin)
+      type = CMS.create_type_definition!(%{name: "fdl_bi_type", label: "Recipes"}, actor: admin)
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/fields")
+
+      html =
+        lv
+        |> form("#new-field-form",
+          field_definition: %{scopes: ["post"], label: "Tags", name: "tags", field_type: "string"}
+        )
+        |> render_change()
+
+      assert html =~ ~s(id="new-field-builtin-name")
+
+      html =
+        lv
+        |> form("#new-field-form",
+          field_definition: %{
+            scopes: ["def:#{type.id}"],
+            # The label suggests the name, as on the page.
+            label: "Type name",
+            name: "type_name",
+            field_type: "string"
+          }
+        )
+        |> render_change()
+
+      assert html =~ ~s(id="new-field-builtin-name")
+      # The warning itself names the type: its checkbox label is on the page anyway.
+      assert lv |> element("#new-field-builtin-name") |> render() =~ "Recipes"
+    end
+
+    test "says nothing for a name no ticked type has", %{conn: conn} do
+      admin = authed_user(:admin)
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/fields")
+
+      html =
+        lv
+        |> form("#new-field-form",
+          field_definition: %{
+            scopes: ["page"],
+            label: "Heel",
+            name: "fdl_heel",
+            field_type: "string"
+          }
+        )
+        |> render_change()
+
+      refute html =~ ~s(id="new-field-builtin-name")
+
+      # Nor before a type is ticked: no resource, no built-ins.
+      html =
+        lv
+        |> form("#new-field-form",
+          field_definition: %{scopes: [""], label: "Title", name: "title", field_type: "string"}
+        )
+        |> render_change()
+
+      refute html =~ ~s(id="new-field-builtin-name")
+    end
+  end
+
   test "an admin flags a field as naming the record", %{conn: conn} do
     admin = authed_user(:admin)
     {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/fields")

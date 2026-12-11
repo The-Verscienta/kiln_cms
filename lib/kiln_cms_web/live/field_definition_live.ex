@@ -90,6 +90,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   alias KilnCMS.CMS.Validations.FieldCondition
   alias KilnCMSWeb.ComputedBuilder
   alias KilnCMSWeb.ConditionsBuilder
+  alias KilnCMSWeb.CustomFieldAliases
 
   @impl true
   def mount(_params, _session, socket) do
@@ -2440,6 +2441,65 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
     end
   end
 
+  # The labels of the ticked types on which `form`'s machine name is also a
+  # built-in `filter[...]` / `sort` name (#2358). On the API such a name always
+  # means the built-in (#2292), so the field is reachable only as
+  # `custom_filter[<name>]` / `custom_sort=<name>`. Classified by the same
+  # function the API's rewrite uses (`CustomFieldAliases`), so the warning and
+  # the API cannot disagree. A warning only: the name is still saved.
+  defp name_clash(form, scopes, content_types, dynamic_types) do
+    case form[:name].value do
+      name when is_binary(name) and name != "" ->
+        for scope <- scopes,
+            {resource, label} <- [scope_resource(scope, content_types, dynamic_types)],
+            resource != nil,
+            CustomFieldAliases.builtin_filter_name?(resource, name),
+            uniq: true,
+            do: label
+
+      _ ->
+        []
+    end
+  end
+
+  # The resource a ticked type's API reads run on: every dynamic type shares
+  # the entry tier (`KilnCMS.CMS.Entry`).
+  defp scope_resource("def:" <> id, _content_types, dynamic_types),
+    do: {KilnCMS.CMS.Entry, group_heading({:dynamic, id}, dynamic_types)}
+
+  defp scope_resource(scope, content_types, _dynamic_types) do
+    case Enum.find(content_types, &(to_string(&1.type) == scope)) do
+      %{resource: resource, label: label} -> {resource, label}
+      _ -> {nil, nil}
+    end
+  end
+
+  attr :id, :string, required: true
+  attr :name, :any, default: nil
+  attr :types, :list, default: []
+
+  # Non-blocking (#2358): a hard validation would refuse names existing sites
+  # already use. Says how the API reaches the field instead.
+  defp builtin_name_warning(assigns) do
+    ~H"""
+    <p
+      :if={@types != []}
+      id={@id}
+      role="status"
+      class="-mt-1 flex items-start gap-1.5 text-xs text-warning-ink"
+    >
+      <.icon name="hero-exclamation-triangle" class="mt-px size-3.5 shrink-0" />
+      <span>
+        {gettext(
+          "“%{name}” is also a built-in field of %{types}. In the API, filter[%{name}] means the built-in one: use custom_filter[%{name}] and custom_sort=%{name} for this field.",
+          name: @name,
+          types: Enum.join(@types, ", ")
+        )}
+      </span>
+    </p>
+    """
+  end
+
   attr :form, :any, required: true
   attr :id, :string, required: true
   # `{label, name}` pairs: every content type on the site, compiled or dynamic.
@@ -3089,6 +3149,8 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   attr :source, :string, default: nil
   # The add form fills the machine name from the label; the edit form keeps it.
   attr :name?, :boolean, default: false
+  # The ticked types the machine name shadows a built-in of (`name_clash/4`).
+  attr :name_clash, :list, default: []
 
   # Step 3 of a relationship: what each side calls it. This side's label is
   # the field's; the other side's is the reverse list (R4).
@@ -3115,6 +3177,12 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
               label={gettext("Machine name")}
               placeholder="ingredients"
               hint={gettext("Filled in from the label until you change it.")}
+            />
+            <.builtin_name_warning
+              :if={@name?}
+              id={"#{@id}-builtin"}
+              name={@form[:name].value}
+              types={@name_clash}
             />
           </div>
         </fieldset>
@@ -4782,6 +4850,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                 target_types={@target_types}
                 source={scopes_label(@scopes, @content_types, @dynamic_types)}
                 name?
+                name_clash={name_clash(@form, @scopes, @content_types, @dynamic_types)}
               />
               <.relationship_rules
                 form={@form}
@@ -4825,6 +4894,11 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                 label={gettext("Machine name")}
                 placeholder="shoe_size"
                 hint={gettext("Filled in from the label until you change it.")}
+              />
+              <.builtin_name_warning
+                id="new-field-builtin-name"
+                name={@form[:name].value}
+                types={name_clash(@form, @scopes, @content_types, @dynamic_types)}
               />
               <.input
                 field={@form[:field_type]}

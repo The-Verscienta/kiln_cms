@@ -745,7 +745,10 @@ GET /api/json/posts?filter[tags][has_none][]=<tag id>
 
 - **A built-in name always wins.** `filter[title]` is the column. Use
   `custom_filter[title]` / `custom_sort=title` for a custom field that shares a
-  column's name. They always mean a custom field.
+  column's name. They always mean a custom field. The field editor
+  (`/editor/fields`) warns when a new field's machine name is a built-in of a
+  ticked type, and saves the field anyway
+  ([Name a field like a built-in column](extending-content.md#name-a-field-like-a-built-in-column)).
 - **`custom_filter` / `custom_sort` are the stable form.** If a later release
   adds a built-in with your field's name, `filter[x]` silently starts meaning
   the built-in. Programmatic consumers should keep sending `custom_*`; the
@@ -768,8 +771,10 @@ GET /api/json/posts?filter[tags][has_none][]=<tag id>
   `invalid_argument`, detail `unknown custom field "ttile"`, with no `source`
   member. Before this, `filter[ttile]` got ash_json_api's own "No such field".
   A private field answers the same way for a caller below editor, so the
-  message does not reveal it exists. An anonymous typo costs one uncached
-  registry read before the `400`.
+  message does not reveal it exists. The names are checked against the site's
+  field definitions, cached per site and busted on every field or type write
+  ([performance.md](performance.md#how-the-targets-are-met)), so a typo costs no
+  registry read once the cache is warm.
 - **Built-in relations.** `filter[tags][has][]=…`, `has_all`, `has_none` and
   `count` work natively on `tags` and `related_<type>s`
   (`filter[related_posts][has_none]=<id>`). `filter[tags][slug]=x` stays the
