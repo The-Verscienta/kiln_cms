@@ -496,6 +496,41 @@ CMS.create_page!(%{title: "Habanero salsa", slug: "habanero-salsa",
   custom_fields: %{"spice_level" => "hot"}}, actor: editor)
 ```
 
+### Name a field like a built-in column
+
+A field may share its machine name with a built-in column of its type
+(`title`, `slug`, `tags`, a dynamic type's `type_name`). It saves and edits
+like any other field, but on the API's index routes `filter[title]` and
+`sort=title` always mean the built-in column, so this field is reached only as
+`custom_filter[title]` and `custom_sort=title`
+([Naming a custom field like a column](json-api.md#naming-a-custom-field-like-a-column)).
+The field editor tells you before you save. You need the admin role.
+
+1. Open `/editor/fields`. Under **Add a field**, tick a content type under
+   **Content types**, here **Page**.
+2. Type `title` in **Machine name** (or a **Label** that fills it in, such
+   as `Title`). A warning appears under the box: *“title” is also a built-in
+   field of Page. In the API, filter[title] means the built-in one: use
+   custom_filter[title] and custom_sort=title for this field.* With several
+   types ticked it names each type where the name is a built-in.
+3. Change the machine name to make the warning go away, or keep it and click
+   **Add field**. The warning never blocks the save.
+
+The check is the one the API uses to decide what `filter[...]` means
+(`KilnCMSWeb.CustomFieldAliases.builtin_filter_name?/2`): a public attribute,
+calculation, aggregate or relationship of the type, or `and`, `or`, `not`. Every
+dynamic type is checked against the shared entry columns
+(`KilnCMS.CMS.Entry`). The warning shows on the **Add a field** form, for a
+value field and for a relationship's machine name; editing an existing field
+does not show it.
+
+A request for such a field, and the column it would otherwise hit:
+
+```
+GET /api/json/pages?custom_filter[title][eq]=Spring&custom_sort=title   # the custom field
+GET /api/json/pages?filter[title]=Spring&sort=title                     # the built-in column
+```
+
 ### Show custom fields on the content list
 
 Editors and admins can put a few custom fields on each row of the content list
