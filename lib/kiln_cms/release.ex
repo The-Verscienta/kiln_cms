@@ -602,7 +602,8 @@ defmodule KilnCMS.Release do
       bin/kiln_cms rpc '{:ok, _} = KilnCMS.Release.import_field_definitions("/data/fields.json", apply: true)'
 
   A dry run is the default. Options are the task's flags as a keyword list
-  (`apply:`, `prune:`, `allow_data_loss:`, `actor: "email"`, `org: "slug"`).
+  (`apply:`, `prune:`, `prune_types:`, `allow_data_loss:`, `actor: "email"`,
+  `org: "slug"`).
   Runs through `rpc` for the reason `import_wordpress/2` does.
   """
   @spec import_field_definitions(Path.t(), keyword()) :: {:ok, map()} | {:error, String.t()}

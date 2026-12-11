@@ -15,8 +15,11 @@ defmodule Mix.Tasks.Kiln.Fields.Import do
 
       --apply             write (one transaction: all or nothing)
       --prune             also delete fields the file does not list
+      --prune-types       also archive the admin-defined types the file does not
+                          list (a type with entries needs --allow-data-loss)
       --allow-data-loss   proceed with changes that drop values records hold
-                          (a delete, a type change, a list made single)
+                          (a delete, a type change, a list made single), or
+                          that archive a type with entries
       --actor EMAIL       act as this user, who must be an admin (default: the first admin)
       --org SLUG          import into this organization (default: the default org)
   """
@@ -31,6 +34,7 @@ defmodule Mix.Tasks.Kiln.Fields.Import do
         strict: [
           apply: :boolean,
           prune: :boolean,
+          prune_types: :boolean,
           allow_data_loss: :boolean,
           actor: :string,
           org: :string
