@@ -344,7 +344,7 @@ defmodule KilnCMSWeb.SignInRateLimitTest do
       on_exit(fn -> AccountThrottle.reset(address) end)
 
       # The one test that walks the whole seam this change exists to create:
-      # the view's `@context` assign → `Components.SignIn` → `Components.Password`
+      # the view's `@context` assign → `KilnCMSWeb.AuthSignIn` → `Components.Password`
       # → `SignInForm` → `AshPhoenix.Form` → the `Ash.Query` context → the
       # preparation. Every other test in this file hand-builds the context and
       # so would stay green if any link in that chain were renamed or dropped —
@@ -377,7 +377,7 @@ defmodule KilnCMSWeb.SignInRateLimitTest do
     test "a real registration through the page charges :register exactly once", %{conn: conn} do
       # The seam that matters most: registration was the unbounded one, and the
       # form is reachable from every auth page. Walks view context ->
-      # Components.SignIn -> Components.Password -> RegisterForm ->
+      # KilnCMSWeb.AuthSignIn -> Components.Password -> RegisterForm ->
       # AshPhoenix.Form -> the changeset context -> the change.
       {conn, ip} = client_conn(conn)
       {:ok, view, _html} = live(conn, ~p"/register")

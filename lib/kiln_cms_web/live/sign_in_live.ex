@@ -47,6 +47,13 @@ defmodule KilnCMSWeb.SignInLive do
   rather than restating them means an upstream change to the sign-in page
   arrives with the dependency instead of being silently frozen here.
 
+  The one exception is the page template under `render/1` (`page/1`): it names
+  `KilnCMSWeb.AuthSignIn` where upstream's names `Components.SignIn`, because
+  that is the only way to draw the magic-link form with `autocomplete` on its
+  email box (#2388). It is upstream's fifteen lines, and both it and
+  `AuthSignIn` are held to upstream's by `KilnCMSWeb.AuthOverridesTest`, so a
+  library change shows up there as a failure rather than being frozen here.
+
   It also picks up `use KilnCMSWeb, :live_view`, which the library's view cannot
   use, and with it `KilnCMSWeb.LiveRouteGuard` (#688) — so a url-less join to
   `/sign-in`, `/register` or `/reset` is now refused rather than mounting
@@ -90,6 +97,7 @@ defmodule KilnCMSWeb.SignInLive do
 
   alias AshAuthentication.Phoenix.SignInLive, as: Upstream
   alias KilnCMS.Accounts.Preparations.ThrottleSignIn
+  alias KilnCMSWeb.AuthOverrides
   alias KilnCMSWeb.Plugs.ClientIp
   alias KilnCMSWeb.RateLimit
 
@@ -160,10 +168,38 @@ defmodule KilnCMSWeb.SignInLive do
   @impl true
   def render(assigns) do
     ~H"""
-    {Upstream.render(assigns)}
+    {page(assigns)}
     <.passkey_sign_in :if={@live_action == :sign_in and @passkey?} />
     <.site_sso :if={@live_action == :sign_in} option={@site_sso} />
     <.unlock_link :if={@live_action == :sign_in} />
+    """
+  end
+
+  @doc false
+  # Upstream's page template (`AshAuthentication.Phoenix.SignInLive.render/1`)
+  # with `Components.SignIn` swapped for `KilnCMSWeb.AuthSignIn` (#2388), which
+  # draws the magic-link form with `autocomplete` on its email box. Settings are
+  # read under upstream's name, and `KilnCMSWeb.AuthOverridesTest` checks that
+  # this hands its component exactly what upstream's hands `Components.SignIn`.
+  def page(assigns) do
+    ~H"""
+    <div class={AuthOverrides.override_for(@overrides, Upstream, :root_class)}>
+      <.live_component
+        module={KilnCMSWeb.AuthSignIn}
+        otp_app={@otp_app}
+        live_action={@live_action}
+        path={@path}
+        auth_routes_prefix={@auth_routes_prefix}
+        resources={@resources}
+        reset_path={@reset_path}
+        register_path={@register_path}
+        id={AuthOverrides.override_for(@overrides, Upstream, :sign_in_id, "sign-in")}
+        overrides={@overrides}
+        current_tenant={@current_tenant}
+        context={@context}
+        gettext_fn={@gettext_fn}
+      />
+    </div>
     """
   end
 
