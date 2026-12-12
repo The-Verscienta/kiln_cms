@@ -657,6 +657,13 @@ defmodule KilnCMSWeb.TeamLive do
           "That address has been sent too many invitations in the last hour. Try again later."
         )
 
+      # The per-sender budget (#2451) applies to platform admins too.
+      :sender_budget ->
+        gettext("You've sent too many invitations in the last hour. Try again later.")
+
+      :undeliverable ->
+        gettext("Couldn't send an invitation to that address.")
+
       _other ->
         ash_error_message(error,
           fallback: gettext("Couldn't add or invite that address.")
