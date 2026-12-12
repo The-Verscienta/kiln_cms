@@ -7396,6 +7396,16 @@ msgstr ""
 msgid "Connections"
 msgstr ""
 
+#: lib/kiln_cms/security/posture/checks/post_quantum.ex
+#, elixir-autogen, elixir-format
+msgid "Connections this installation opens offer hybrid post-quantum key exchange (ML-KEM with X25519)."
+msgstr ""
+
+#: lib/kiln_cms/security/posture/checks/post_quantum.ex
+#, elixir-autogen, elixir-format
+msgid "Connections this installation opens use classical key exchange only."
+msgstr ""
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "Connects each record to records of another type — a recipe's ingredients, a post's author."
@@ -19982,6 +19992,11 @@ msgstr ""
 msgid "Post town"
 msgstr ""
 
+#: lib/kiln_cms/security/posture/checks/post_quantum.ex
+#, elixir-autogen, elixir-format
+msgid "Post-quantum key exchange"
+msgstr ""
+
 #: lib/kiln_cms/cms/address_formats.ex
 #: lib/kiln_cms/cms/field_types/address.ex
 #, elixir-autogen, elixir-format
@@ -22543,6 +22558,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/mail_settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "SMTP relay"
+msgstr ""
+
+#: lib/kiln_cms/security/posture/checks/post_quantum.ex
+#, elixir-autogen, elixir-format
+msgid "SSH connections (SFTP backups) do not offer the hybrid key exchange %{kex}."
 msgstr ""
 
 #: lib/kiln_cms_web/live/site_mail_live.ex
@@ -25666,6 +25686,11 @@ msgstr ""
 msgid "TLS (usually port 465)"
 msgstr ""
 
+#: lib/kiln_cms/security/posture/checks/post_quantum.ex
+#, elixir-autogen, elixir-format
+msgid "TLS connections do not offer the hybrid group %{group}."
+msgstr ""
+
 #: lib/kiln_cms_web/live/site_sso_live.ex
 #, elixir-autogen, elixir-format
 msgid "TXT name"
@@ -28314,6 +28339,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
 msgid "This build reports no usable version, so it can't be compared against upstream."
+msgstr ""
+
+#: lib/kiln_cms/security/posture/checks/post_quantum.ex
+#, elixir-autogen, elixir-format
+msgid "This build's crypto has no ML-KEM (it runs on %{openssl}). OTP has to be compiled against OpenSSL 3.5 or later."
 msgstr ""
 
 #: lib/kiln_cms_web/live/editor_live.ex
@@ -31631,6 +31661,11 @@ msgstr ""
 msgid "Without HTTPS everywhere, a session cookie can be read off the network and replayed."
 msgstr ""
 
+#: lib/kiln_cms/security/posture/checks/post_quantum.ex
+#, elixir-autogen, elixir-format
+msgid "Without it, encrypted traffic recorded today can be decrypted once quantum computers can break today's key exchange."
+msgstr ""
+
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
 msgid "Witnessed by checkpoint #%{sequence} at anchor position %{position}"
@@ -32843,6 +32878,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/invite_live.ex
 #, elixir-autogen, elixir-format
 msgid "an editor"
+msgstr ""
+
+#: lib/kiln_cms/security/posture/checks/post_quantum.ex
+#, elixir-autogen, elixir-format
+msgid "an unknown OpenSSL"
 msgstr ""
 
 #: lib/kiln_cms_web/components/core_components.ex
