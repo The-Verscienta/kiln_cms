@@ -3,12 +3,13 @@
 - **Status** — accepted (2026-11-13), recording the rule #2528 shipped
   (merged 2026-11-09). It is written after the fact, so it argues against the
   code as it is now, which includes the two backfill exemptions #2533 added.
+  Amended 2026-12-11 by #2530, which gave overlays an opt-out at the action.
 - **References** — [#2332](https://github.com/The-Verscienta/kiln_cms/issues/2332)
   and [#2528](https://github.com/The-Verscienta/kiln_cms/pull/2528), which
   built it; [#2534](https://github.com/The-Verscienta/kiln_cms/issues/2534),
   which asked for this record; #2533 for the backfill exemptions; #2621 for
   `:set_next_occurrence`; [#2530](https://github.com/The-Verscienta/kiln_cms/issues/2530)
-  for the overlay opt-out, still open.
+  for the overlay opt-out.
 - **Changelog** — [1.9.0](../changelog/v1.9.0.md#trashed-row-update-actions-refuse)
   (Changed), with the [Fixed entry](../changelog/v1.9.0.md#trashed-row-updates-refused)
   for the bug.
@@ -95,10 +96,18 @@ instead (#2621).
 
 ## Consequences
 
-- **Overlays have no opt-out.** An update action an overlay adds to its own
-  content type is refused on a trashed row like any other, and an overlay
-  cannot add to `@exempt`. #2530 asks for an explicit opt-out; until then an
-  overlay that needs one has to ask.
+- **Overlays opt out at the action (#2530).** An update action an overlay
+  adds to its own content type is refused on a trashed row like any other,
+  unless its own `change` list carries
+  `KilnCMS.CMS.Changes.AllowTrashedWrites` with a `:reason`. The marker is
+  read off the action definition, never off what the caller passes, so it is
+  still a decision written down where the action is, not an option a caller
+  can set. It is for overlays only: core's exemptions stay in `@exempt`, and
+  `trashed_row_guard_test.exs` fails if a core action carries the marker.
+  Rejected for it: a context key or argument (any caller could set it), and
+  a `use KilnCMS.CMS.Content, trashed_writes: [...]` option (it names the
+  action away from where the action is written, and cannot check at the
+  `use` that the action exists).
 - **One gap.** A bulk update run with the stream strategy whose changeset
   changes nothing returns the record without consulting the filter, so a
   no-op bulk write on a trashed row is not reported as refused. It writes

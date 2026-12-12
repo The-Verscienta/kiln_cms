@@ -364,16 +364,69 @@ Stated rather than discovered later.
   declares `@behaviour` instead of using the `use` form gets missing-callback
   warnings when a callback is added, which `--warnings-as-errors` turns into a
   failed build. The `use` form is what makes additions safe; prefer it.
-- **An update action you add to a content resource refuses a trashed row.**
+- **An update action you add to a content resource refuses a trashed row,
+  unless you opt it out at the action.**
   `use KilnCMS.CMS.Content` registers `KilnCMS.CMS.Changes.RefuseTrashed` on
   every update action (#2332), yours included, so a write to a record in the
-  trash fails with `Ash.Error.Changes.StaleRecord`. Only the actions in
+  trash fails with `Ash.Error.Changes.StaleRecord`. Core's own exemptions are
   `KilnCMS.CMS.Changes.RefuseTrashed.exempt_actions/0` (`:restore`,
   `:clear_reference_target`, `:convert_custom_field`, `:resnapshot_media`)
-  may write one, and an overlay cannot add to that list today
-  ([ADR 0052](decisions/0052-a-trashed-content-row-refuses-every-update-by-default-through-a-row-filter.md)). The last two
-  mean `mix kiln.fields.convert` and `mix kiln.media.resnapshot` also write
-  your content types' trashed records (#2533).
+  ([ADR 0052](decisions/0052-a-trashed-content-row-refuses-every-update-by-default-through-a-row-filter.md)).
+  The last two mean `mix kiln.fields.convert` and `mix kiln.media.resnapshot`
+  also write your content types' trashed records (#2533).
+
+  An action of your own that must write trashed rows on purpose, such as a
+  maintenance pass that has to reach the trash or a restored record would
+  come back stale, carries `KilnCMS.CMS.Changes.AllowTrashedWrites` in its own
+  `change` list, with the reason (#2530):
+
+  ```elixir
+  defmodule MyApp.Catalog.Product do
+    use KilnCMS.CMS.Content, type: :product, domain: MyApp.Catalog
+
+    actions do
+      update :retag do
+        require_atomic? false
+        accept [:seo_keywords]
+
+        change {KilnCMS.CMS.Changes.AllowTrashedWrites,
+                reason: "the keyword sweep covers trashed products too"}
+
+        change KilnCMS.CMS.Changes.UnchangedSinceRead
+        change KilnCMS.CMS.Changes.SetSearchText
+        change KilnCMS.CMS.Changes.KeepUpdatedAt
+        change {KilnCMS.CMS.Changes.FireArtifacts, only_when: :published, skip_trashed: true}
+      end
+    end
+  end
+  ```
+
+  `Example.Catalog.Product.:retag` in `projects/example` is the worked
+  example. What the marker does and does not do:
+
+  - `:reason` is required. A marker without one, or with a blank one, is a
+    compile-time warning, so a `--warnings-as-errors` build fails on it.
+  - Only an update action's own `change` list is read. A marker in the
+    resource's `changes` block, or on a create or destroy action, exempts
+    nothing and is also a compile-time warning. So is a marker with a
+    `where:`: the exemption is for the whole action, never for some rows. Nothing a caller passes
+    (context, arguments) can switch the guard off.
+  - The action then takes live and trashed rows alike, including from a
+    struct loaded before someone trashed or restored the record. What it
+    does to either is up to you, and the example above is shaped like core's
+    backfills for that reason. Most rows a sweep touches are live, so keep
+    their derived state in step (`SetSearchText` when you write a searched
+    field) and lose to an editor's save rather than overwrite it
+    (`UnchangedSinceRead`). A trashed row's artifacts were purged when it was
+    trashed, so fire with `{KilnCMS.CMS.Changes.FireArtifacts, skip_trashed: true}`,
+    which judges the row the `UPDATE` returned. Don't send a webhook for a
+    trashed row; `KeepUpdatedAt` stops the sweep from bumping `updated_at`.
+  - Your other update actions, and the ones the macro generates, still
+    refuse a trashed row. `KilnCMS.CMS.Changes.RefuseTrashed.exempt_actions/1`
+    lists every exempt update action of a resource, core's and yours, and
+    `RefuseTrashed.exempt?/1` answers for one action. Core's four exemptions
+    go by action name; the macro defines those actions, so an overlay cannot
+    declare its own action under one of those names.
 
 ## Status of this document
 
