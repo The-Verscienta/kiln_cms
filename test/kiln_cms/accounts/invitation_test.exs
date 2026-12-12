@@ -374,6 +374,41 @@ defmodule KilnCMS.Accounts.InvitationBudgetTest do
     :ok
   end
 
+  test "a site admin over the address's budget is told only that it couldn't be sent" do
+    site = KilnCMS.OrgFixtures.org("budget-site")
+
+    site_admin =
+      Ash.Seed.seed!(Accounts.User, %{
+        email: "budget-site-admin-#{System.unique_integer([:positive])}@example.com",
+        hashed_password: Bcrypt.hash_pwd_salt("password123456"),
+        confirmed_at: DateTime.utc_now(),
+        role: :viewer
+      })
+
+    Ash.Seed.seed!(KilnCMS.Accounts.OrgMembership, %{
+      organization_id: site.id,
+      user_id: site_admin.id,
+      role: :admin
+    })
+
+    email = "budget-site-#{System.unique_integer([:positive])}@example.com"
+    on_exit(fn -> AccountThrottle.reset(email) end)
+
+    # Spent by other sites' invitations: the budget is per address, instance-wide.
+    assert AccountThrottle.allow_mail?(:invitation, email)
+    assert AccountThrottle.allow_mail?(:invitation, email)
+
+    assert {:error, error} =
+             Accounts.invite_to_org(
+               %{organization_id: site.id, email: email, role: :editor},
+               actor: site_admin,
+               tenant: site
+             )
+
+    assert InvitationRefused.in?(error, :undeliverable)
+    refute InvitationRefused.in?(error, :mail_budget)
+  end
+
   test "the third send within the window is refused by name" do
     admin =
       Ash.Seed.seed!(Accounts.User, %{

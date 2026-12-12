@@ -740,8 +740,8 @@ registration on the site approved with the chosen tier, with `membership:`),
 `{:error, %Ash.Error.Invalid{}}` carrying a
 `KilnCMS.Accounts.Errors.InvitationRefused`;
 `InvitationRefused.reason/1` returns `:already_member`, `:already_invited`,
-`:suppressed`, `:undeliverable` (a suppressed address, said to a site admin),
-`:mail_budget` or `:sender_budget`. Every read and write runs as `actor`, so an
+`:suppressed`, `:undeliverable` (a suppressed address or a spent per-address
+budget, said to a site admin), `:mail_budget` or `:sender_budget`. Every read and write runs as `actor`, so an
 editor, a viewer or no actor gets `Ash.Error.Forbidden` before the address is
 looked up.
 
@@ -793,7 +793,7 @@ On the Team page:
   admin role is temporary. Ask a standing platform admin to send it.
 
 On Registrations, a site admin sees the same messages for an address that is
-already invited, an address's spent budget and an invalid address, and also:
+already invited and an invalid address, and also:
 
 - **"You've sent too many invitations in the last hour. Try again later."**
   Your per-sender budget is spent: 30 invitations an hour per person, sends
@@ -803,9 +803,10 @@ already invited, an address's spent budget and an invalid address, and also:
   `config :kiln_cms, KilnCMS.Accounts.AccountThrottle, invitation_sender_budget: 30`;
   there is no environment variable for it.
 - **"Couldn't send an invitation to that address."** No mail would go out to
-  it (it is on a suppression list). The page doesn't say why, because the
-  instance-wide list records other sites' bounces. A platform admin can see
-  the reason and clear it.
+  it: it is on a suppression list, or it has been sent too many invitations
+  in the last hour (5 by default, counted across every site). The page
+  doesn't say which, because both record what other sites have mailed. Try
+  again later, or ask a platform admin, who sees the reason.
 - **"You don't have permission to invite people to this site."** Your
   standing admin tier on this site ended, or was replaced by a temporary one,
   after you opened the page. Reload: without a standing admin tier the form

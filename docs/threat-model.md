@@ -2356,10 +2356,12 @@ creates an account and grants a site tier.
   straight to the invitation (`Invitations.AddOrInvite`): no account or
   membership is read, nothing is added, no registration approved, and the
   answer is `:invited`, `:reinvited` or `:already_invited` (a row the same
-  page lists) whatever the address holds. A suppressed address is refused to
-  them as `:undeliverable`, not `:suppressed`
+  page lists) whatever the address holds. A suppressed address, or one whose
+  per-address invitation budget is spent, is refused to them as
+  `:undeliverable`, not `:suppressed` or `:mail_budget`
   (`Changes.SendInvitation`): the instance-wide list records other tenants'
-  bounces and complaints. Accepting their invitation as an existing account
+  bounces and complaints, and the budget is shared by every tenant's
+  invitations. Accepting their invitation as an existing account
   is the one-click accept every invitee gets.
 - **An invitation raises, never lowers, and a later decision retires it
   (#2452).** Accepting over an active membership below the invited tier raises

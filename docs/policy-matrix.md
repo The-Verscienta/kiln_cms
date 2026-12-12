@@ -1196,8 +1196,9 @@ one whose sender is still a standing platform admin does
 (`Invitations.grant_membership/4`). The check is not gated by the shared
 console origin (ADR 0093), which withholds platform power only: a platform
 admin who is also a standing admin of the request's site passes it there. A
-suppressed address is refused to anyone the platform bypass does not admit as
-`:undeliverable`, without the reason (`Changes.SendInvitation`), and every
+suppressed address, or one whose per-address invitation budget is spent, is
+refused to anyone the platform bypass does not admit as `:undeliverable`,
+without the reason (`Changes.SendInvitation`), and every
 person's sends draw on a per-sender budget
 (`AccountThrottle.allow_invitation_from?/1`).
 

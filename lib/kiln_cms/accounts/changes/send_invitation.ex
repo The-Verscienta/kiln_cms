@@ -19,8 +19,11 @@ defmodule KilnCMS.Accounts.Changes.SendInvitation do
     * the address's invitation budget is spent
       (`KilnCMS.Accounts.AccountThrottle`, purpose `:invitation`). An admin can
       name any address, and it is the mail that costs the recipient, so it is
-      bounded like the reset and magic-link mail. Reported by name, as
-      `KilnCMS.Accounts.AdminPasswordReset` reports a spent reset budget.
+      bounded like the reset and magic-link mail. A platform admin is told by
+      name (`:mail_budget`), as `KilnCMS.Accounts.AdminPasswordReset` reports
+      a spent reset budget. The budget is shared by every site's invitations,
+      so anyone else is told only `:undeliverable`, like a suppressed
+      address.
 
   Both from `before_transaction`: the budget lives in Postgres and
   `KilnCMS.Accounts.ThrottleStore.hit/5` refuses to run inside a transaction,
@@ -61,13 +64,13 @@ defmodule KilnCMS.Accounts.Changes.SendInvitation do
 
     cond do
       KilnCMS.Mail.suppressed?(address, org_id: org_id) ->
-        refuse(changeset, suppressed_reason(changeset, actor))
+        refuse(changeset, withheld_reason(changeset, actor, :suppressed))
 
       not sender_allowed?(actor) ->
         refuse(changeset, :sender_budget)
 
       not AccountThrottle.allow_mail?(:invitation, address) ->
-        refuse(changeset, :mail_budget)
+        refuse(changeset, withheld_reason(changeset, actor, :mail_budget))
 
       true ->
         # The site name, read here rather than in the transaction: a branding
@@ -79,12 +82,17 @@ defmodule KilnCMS.Accounts.Changes.SendInvitation do
     end
   end
 
-  # The platform-admin decision the policies' bypass makes for this action, so
-  # a platform admin whose power the shared console origin withholds is told
-  # no more than the site admin they are acting as.
-  defp suppressed_reason(changeset, actor) do
+  # A refusal that names a fact about the address beyond this site: the
+  # instance-wide suppression list, or the per-address budget every site's
+  # invitations share. A platform admin is told which; anyone else (a site
+  # admin, #2451) only that no invitation could be sent, so their own site's
+  # form can't tell them what other sites have mailed. The platform-admin
+  # decision is the one the policies' bypass makes for this action, so a
+  # platform admin whose power the shared console origin withholds is told no
+  # more than the site admin they are acting as.
+  defp withheld_reason(changeset, actor, reason) do
     if PlatformAdmin.match?(actor, %{resource: changeset.resource, action: changeset.action}, []),
-      do: :suppressed,
+      do: reason,
       else: :undeliverable
   end
 

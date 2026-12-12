@@ -109,7 +109,7 @@ defmodule KilnCMS.Security.EventTest do
 
     test "every type has an allowlist entry" do
       for type <- Event.types(), do: assert(is_list(Event.metadata_keys(type)))
-      assert length(Event.types()) == 38
+      assert length(Event.types()) == 41
     end
 
     test "every type has a label on the security log page" do
