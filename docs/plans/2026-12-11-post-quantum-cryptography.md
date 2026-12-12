@@ -1,0 +1,383 @@
+# Plan: post-quantum cryptography in Kiln
+
+Written 2026-12-11, against `main` at 04a6f13a9 (after v1.15.1). Like the other
+pages in `docs/plans/`, this is a plan and not a status board. Where it and the
+issues disagree, the issues win.
+
+## Summary
+
+**The threat that matters for medical sites is "harvest now, decrypt later".**
+Someone records encrypted traffic or copies encrypted backups today and keeps
+them until a quantum computer can break the key exchange. Health data stays
+sensitive for decades, and HIPAA documentation retention is six years at
+minimum. That makes confidentiality the urgent part. Signatures (who signed
+something) only fail once such a computer exists, so they come later.
+
+Most of the hard work is already done for us:
+
+- **OTP 29 has it.** On the toolchain Kiln pins (`.tool-versions`: OTP 29.1.1),
+  `:crypto` exposes ML-KEM-512/768/1024 (FIPS 203), ML-DSA-44/65/87 (FIPS 204)
+  and every SLH-DSA set (FIPS 205). `:ssl` offers the hybrid group
+  **`x25519mlkem768` first by default** in TLS 1.3. `:ssh` puts
+  **`mlkem768x25519-sha256` first** among its key exchanges. Checked locally on
+  2026-12-11, where OTP is linked to OpenSSL 4.1.
+- **No Kiln code overrides those defaults.** A grep for `supported_groups`,
+  `eccs:` and `ciphers:` in `lib/` and `config/` finds nothing. The direct-MX
+  mailer sets only `versions:`. So every TLS connection Kiln *opens* (Postgres,
+  S3, webhooks, SMTP, SSO, oEmbed, AI providers) and every SFTP backup should
+  already negotiate a hybrid post-quantum key exchange when the other side
+  supports one.
+
+**The one thing that probably stops this from being true in production is the
+release image.** The Dockerfile builds on `hexpm/elixir:…-debian-bookworm`
+(OpenSSL 3.0) and runs on `debian:trixie` (OpenSSL 3.5). OTP's crypto NIF
+decides what it supports when it is *compiled*. Built against 3.0 headers, it
+leaves out ML-KEM, even though the runtime library could do it. That has to be
+checked first (Phase 0). If it is confirmed, moving the builder to trixie turns
+on hybrid key exchange for every outbound connection with no application code.
+
+After that, the plan does four things:
+
+1. **Phase 0:** Prove what production actually does, and keep proving it in CI.
+2. **Phase 1:** Every link that carries health data uses hybrid key exchange,
+   plus an opt-in **strict profile** that refuses links that don't.
+3. **Phase 2:** Protect data at rest and data that leaves Kiln, where the key
+   exchange is not ours (backups, Web Push, email).
+4. **Phase 3:** Move the signatures Kiln owns (provenance) to
+   algorithm-agile, dual-signed formats.
+
+Phase 4 is a watch list for the parts other ecosystems control (WebAuthn, SSO,
+DKIM, ActivityPub, Web Push, public CA certificates).
+
+Phases 0–2 fit into roughly two minor releases.
+
+## Principles
+
+- **Hybrid, never post-quantum alone.** Every key exchange pairs ML-KEM with a
+  classical one (X25519). If either survives, the session is safe. This matches
+  what browsers, Cloudflare, OpenSSL 3.5, OpenSSH 10 and OTP ship by default.
+- **Key exchange first, signatures second.** A recorded session can be broken
+  later. A forged signature needs a quantum computer at the time of the forgery.
+- **Write no cryptography.** Only `:crypto`, `:ssl` and `:ssh` (OpenSSL
+  underneath). Kiln picks algorithms and labels formats. It does not implement
+  them.
+- **Symmetric primitives stay.** AES-256-GCM (`KilnCMS.Keys.Vault`),
+  HMAC-SHA256 (webhooks, client-key digests, JWT HS256, keyset signing), SHA-256
+  and bcrypt keep at least 128-bit security against Grover's algorithm. Nothing
+  in this plan replaces them.
+- **Algorithm agility over a one-time swap.** Every format Kiln owns that holds
+  a signature or a wrapped key gets an algorithm label and a key id, and
+  verification accepts a list. The next transition should then be config
+  rather than a migration.
+- **Additive only.** The default stays "prefer hybrid, fall back to classical".
+  Refusing classical connections is opt-in (the strict profile), because a
+  strict default would break every operator whose Postgres or SMTP relay can't
+  negotiate a hybrid key exchange yet.
+
+## Inventory: where Kiln uses public-key cryptography
+
+Found with `grep` for `:crypto.*`, `:public_key.*` and algorithm names in `lib/`,
+`config/` and `sdk/`. The **Risk** column says how a quantum computer hurts:
+
+- **HNDL:** recorded data can be decrypted later.
+- **Forge:** signatures can be forged once a quantum computer exists.
+- **None:** symmetric only.
+
+| Surface | Today | Who chooses | Risk | Priority |
+|---|---|---|---|---|
+| Inbound HTTPS (browsers → site/editor) | Terminated at the proxy (Fly, Render, Caddy, nginx, Cloudflare). Bandit listens on plain HTTP | Operator / platform | HNDL | **P0: document + check** |
+| Postgres link (Postgrex → DB) | `:ssl`, `verify_peer` (`config/runtime/prod/database.exs`) | Kiln + DB server | HNDL: **all PHI crosses it** | **P0** |
+| Outbound HTTPS (Req/Finch/Mint: S3, webhooks, SSO, AI, oEmbed, link checks) | `:ssl` defaults | Kiln + peer | HNDL | **P0** |
+| SMTP (gen_smtp STARTTLS, direct MX) | `:ssl`, TLS 1.2/1.3 (`lib/kiln_cms/mailer/direct_mx.ex:89`) | Kiln + relay | HNDL: form notifications may carry PHI | P1 |
+| SFTP backups (`:ssh`, `:ssh_sftp`) | OTP ssh defaults, ML-KEM kex first | Kiln + server | HNDL: **full DB dumps** | **P0** |
+| Backup artifacts at rest (rclone / local / SFTP) | Not encrypted by Kiln; the operator may use an rclone `crypt` remote | Operator | HNDL if the storage leaks | **P1** |
+| Vault (`KilnCMS.Keys.Vault`) | AES-256-GCM, key from `secret_key_base` | Kiln | None | — |
+| Session cookies, `Phoenix.Token`, AshAuth JWTs | HMAC / AES under `secret_key_base` | Kiln | None | — |
+| Web Push payloads (`lib/kiln_cms/push/encryption.ex`) | RFC 8291: ECDH P-256 + aes128gcm | Browser vendors (fixed by spec) | HNDL on payload contents | P1: minimise payloads |
+| VAPID (`lib/kiln_cms/push/vapid.ex`) | ES256 | Spec | Forge | P4 |
+| Provenance manifests (`lib/kiln_cms/provenance/signer.ex`) | RSA-2048 PKCS#1 v1.5, `alg: rsa-sha256` | **Kiln** | Forge; long-lived artifacts | **P3** |
+| DKIM (`KilnCMS.Keys`, RSA-2048) | RSA | Email ecosystem | Forge (short-lived) | P4 |
+| ActivityPub HTTP signatures (`lib/kiln_cms/federation/http_signature.ex`) | RSA-SHA256 | Fediverse | Forge | P4 |
+| WebAuthn / passkeys (`wax`) | ES256/RS256 COSE | Authenticators | Forge (live attack only) | P4 |
+| Site SSO (OIDC via Assent) | IdP's JWKS (RS256…) | IdP | Forge | P4 |
+| SFTP host-key pinning (`…/sftp/host_key.ex`) | Ed25519/ECDSA/RSA | Server | Forge (live MITM only) | P4 |
+| Release image / Hex packages | Hex package signing, container digests | Hex / registry | Forge | P4 |
+
+## Phase 0: know what production does (1–2 weeks, one PR + one ADR)
+
+**0.1 Check the release image.** Build the image and run:
+
+```bash
+docker run --rm --entrypoint /app/bin/kiln_cms kiln_cms:local eval ':crypto.supports(:kems) |> IO.inspect(); :ssl.groups(:default) |> IO.inspect(); :crypto.info_lib() |> IO.inspect()'
+```
+
+If `:kems` is empty, or `x25519mlkem768` is missing from the groups, the
+bookworm builder is the cause.
+
+**0.2 Align builder and runner on trixie.** Set `DEBIAN_VERSION` to the trixie
+`hexpm/elixir` tag for 1.20.4 / OTP 29.1.1. Check builds.hex.pm and Docker Hub
+first, as `.tool-versions` says. This also removes a builder/runner OpenSSL
+mismatch that exists today regardless of this plan. Because it changes what
+production runs, it ships in its own PR and in a release, per `.tool-versions`.
+
+**0.3 `KilnCMS.Crypto.Capabilities`.** A small module that reports, at runtime:
+
+- the OpenSSL version;
+- whether ML-KEM, ML-DSA and SLH-DSA are available;
+- the default TLS groups and SSH key exchanges;
+- the active crypto profile (Phase 1).
+
+It makes no network calls, so it honours ADR 0102: a monitoring read never
+makes an outbound request. It is shown on the platform admin's security
+posture page and logged once at boot.
+
+**0.4 CI guard.** A test that asserts `:mlkem768 in :crypto.supports(:kems)`
+and `:x25519mlkem768 in :ssl.groups(:default)`. Also a step in the
+release-image job that runs the same `eval` against the built image, so a
+future toolchain or base-image change cannot silently drop PQC. Mutation-test
+it: break the builder tag and watch it go red.
+
+**0.5 ADR `0107-…`.** Record these decisions:
+
+- hybrid only;
+- key exchange first;
+- `:crypto`/`:ssl`/`:ssh` only;
+- symmetric primitives stay;
+- the strict profile is opt-in.
+
+**0.6 `mix kiln.crypto.check` (and a release command).** Run from an operator's
+shell, never from a page. It does three things:
+
+- **Inbound check.** Connects to `PHX_HOST:443` offering *only*
+  `x25519mlkem768` and reports whether the edge accepts it.
+- **Postgres check.** Does the same against the Postgres host.
+- **SMTP and SFTP checks.** Do the same for the configured relay and each SFTP
+  destination. For SFTP it restricts the key exchanges to
+  `mlkem768x25519-sha256`.
+
+The output is a pass/fail table plus a fix for each failure. This is the tool
+an operator of a medical site runs before going live.
+
+## Phase 1: hybrid key exchange on every PHI link (2–4 weeks)
+
+**1.1 One place for client TLS options.** Add `KilnCMS.Crypto.TLS.client_opts/1`.
+Thread it through every outbound connection:
+
+- the Finch pools behind Req;
+- Postgrex `ssl:`;
+- the gen_smtp `tls_options`;
+- the S3 client.
+
+In the default profile it adds nothing and leaves OTP's defaults alone.
+
+**1.2 Strict profile: `KILN_CRYPTO_PROFILE=pq_required`** (default
+`pq_preferred`). When on:
+
+- TLS 1.3 only. Hybrid groups exist only in 1.3; TLS 1.2 has no hybrid key
+  exchange.
+- `supported_groups: [:x25519mlkem768]`, so a peer that cannot do hybrid fails
+  the handshake.
+- SSH key exchanges limited to `mlkem768x25519-sha256`.
+- **Boot refuses** if the runtime lacks ML-KEM (Capabilities, 0.3). A strict
+  profile that silently runs classical is worse than none.
+- What fails closed:
+  - **Postgres:** the node does not start.
+  - **Backups and SFTP:** the run fails and the operator gets a notice.
+  - **Webhooks:** delivery fails and counts toward auto-disable, which already
+    sends an alert (#3056).
+  - **Outbound mail:** refused, with a logged reason.
+- What stays `pq_preferred`, because the peer is outside the operator's
+  control: AI providers, oEmbed, link checks. The page says this plainly.
+
+Kiln can only fail closed on links it opens. The inbound edge is outside its
+control, so the strict profile checks it only through `mix kiln.crypto.check`.
+
+**1.3 Edge guidance in `docs/post-quantum.md`**, one section per supported
+platform. Mark each "verify" until someone checks it on a live deploy:
+
+- **Cloudflare:** hybrid by default.
+- **Caddy / Go ≥ 1.24:** hybrid by default.
+- **nginx / HAProxy on OpenSSL ≥ 3.5:** hybrid by default; check
+  `ssl_ecdh_curve` isn't pinned.
+- **Fly and Render proxies:** state what the check reports.
+
+**1.4 Postgres guidance.** The server must be built against OpenSSL ≥ 3.5, and
+its group setting must include `X25519MLKEM768`. On PG 18 that is `ssl_groups`.
+Check the default on your version, since it may list only classical groups.
+Managed providers differ, and the check tool reports what yours negotiates. A
+private network or Unix socket between app and DB is an equally good answer;
+say so.
+
+**1.5 Tests.**
+
+- A local `:ssl` server limited to `[:x25519mlkem768]`: the default and strict
+  client options both connect.
+- A server limited to `[:x25519]`: the default profile connects, the strict
+  profile refuses with the expected error.
+- The same for `:ssh` key exchange against an in-test `:ssh.daemon`.
+
+## Phase 2: data at rest and data that leaves Kiln (3–5 weeks)
+
+**2.1 Encrypt backup artifacts.** The highest-value item after transport,
+because a database dump is the whole PHI set in one file. Two modes:
+
+- **Symmetric (simplest, quantum-safe).** `BACKUP_ENCRYPTION_KEY` or
+  `_FILE`, a 256-bit key that encrypts each artifact with AES-256-GCM, chunked
+  for streaming. Restore needs the key.
+- **Recipient-based (hybrid KEM).** The node holds only a *public* key, so a
+  compromised node cannot read old backups. Kiln makes a random data key,
+  wraps it with **ML-KEM-768 + X25519** (both shared secrets go through HKDF,
+  as in X-Wing), and encrypts the artifact with AES-256-GCM. The header records
+  the algorithm ids and the recipient key id.
+  - First check whether `age` with post-quantum hybrid recipients is mature
+    enough to use as the format instead of our own. An existing,
+    independently implemented format beats ours for restoring without Kiln.
+
+Either way: `restore.sh` and the backup CLI learn to decrypt, verification
+decrypts and checks the dump, and existing unencrypted chains keep restoring.
+Pre-migrate backups (ADR 0098) and pre-operation backups (ADR 0099) are
+included.
+
+**2.2 Web Push: data-minimal payloads.** RFC 8291 key agreement is P-256 and
+fixed by browsers, so the protection here is to send nothing worth decrypting.
+Audit what Kiln pushes. Add a `push_payload: :minimal` setting, on by default
+under the strict profile. In that mode the payload is only an id and a generic
+title, and the client fetches the detail over TLS.
+
+**2.3 Email: no PHI in notification bodies.** Form-submission notifications
+and similar mail travel through relays Kiln does not control. Add a
+per-form or site-wide "notify without contents" option ("New submission —
+view it in Kiln"), on by default under the strict profile.
+
+**2.4 `SECRET_KEY_BASE` strength.** The vault, cookies and tokens are only as
+strong as this secret. Warn at boot if it has less than 256 bits of entropy
+(for example, it is shorter than 64 characters or was obviously not random).
+Document rotation (`docs/secrets-rotation.md` already covers the mechanics).
+
+## Phase 3: signatures Kiln owns (next quarter, 2–3 PRs)
+
+**3.1 Make `KilnCMS.Keys` algorithm-agnostic.** Today it holds RSA-only helpers
+(`generate_key({:rsa, 2048, …})`, `rsa_private_key/1`). Add typed keys:
+`{:rsa, …}`, `{:mldsa65, …}` and later `{:slhdsa, …}`. Add generation via
+`:crypto.generate_key(:mldsa65, …)` and PEM/PKCS#8 encoding. The OID handling
+must follow the IETF LAMPS documents for ML-DSA in X.509, not ad-hoc bytes.
+
+**3.2 Dual-signed provenance manifests.** The manifest's `"alg": "rsa-sha256"`
+becomes a list of signatures, for example `[{alg: "rsa-sha256", kid}, {alg:
+"ml-dsa-65", kid}]`.
+
+- Verifiers accept a manifest if all the signatures they understand verify.
+  Old verifiers keep working on the RSA signature.
+- Published verification keys gain the ML-DSA key.
+- The canonicalisation (`provenance/canonical.ex`) is unchanged.
+- `GenerateKeyWorker` creates both keys at `/setup`. Existing installs get an
+  ML-DSA key on upgrade through the same worker.
+- Manifests are meant to be checked years later, so this is the one signature
+  surface worth moving before a quantum computer exists.
+
+**3.3 Key rotation and revocation for provenance keys.** A `kid` on every
+signature, a published key history, and a "retire" that keeps old public keys
+verifiable.
+
+**3.4 SFTP host keys.** Accept new host-key types when OTP adds them. Nothing
+to build until then; host-key pinning only needs to resist a live attacker.
+
+## Phase 4: watch list (ecosystem-dependent)
+
+Check these each release during `release-docs`. Act when the dependency
+ships support, not before.
+
+| Surface | Waiting on | Kiln action when it lands |
+|---|---|---|
+| WebAuthn | ML-DSA COSE algorithms (IANA/IETF COSE) in authenticators and `wax` | Add the algorithms to the allowed list in `KilnCMS.Accounts.WebAuthn` |
+| Site SSO | IdPs publishing ML-DSA JWKs (JOSE drafts), Assent support | Nothing: accept what the JWKS offers |
+| DKIM | An IETF post-quantum DKIM algorithm | A new `KilnCMS.Keys` type + DNS record helper |
+| ActivityPub | RFC 9421 adoption, then PQ algorithms in the fediverse | Medical sites will usually leave federation off. Document that |
+| Web Push / VAPID | A new RFC 8291 successor | Swap in `push/encryption.ex` |
+| Public TLS certificates | CA/Browser Forum PQ certificates or Merkle Tree Certificates | Operator/edge concern. Update `docs/post-quantum.md` |
+| Hex packages, container images | Hex / Sigstore PQ signing | Adopt in the release workflow |
+
+## Medical sites: what an operator gets
+
+`docs/post-quantum.md` gets a "Running Kiln for health data" checklist:
+
+1. Run a release image built on trixie (Phase 0.2).
+2. Set `KILN_CRYPTO_PROFILE=pq_required`.
+3. Put the site behind an edge that negotiates `X25519MLKEM768`.
+4. Configure Postgres for hybrid groups, or reach it over a private network.
+5. Set a backup encryption key or recipient (2.1).
+6. Turn federation off, and keep push and notification payloads minimal.
+7. Run `mix kiln.crypto.check` and keep its output as evidence.
+
+**Compliance framing.** Be careful with wording here. HIPAA's Security Rule
+does not mention post-quantum cryptography. Transmission security
+(§164.312(e)) and encryption at rest are judged as "reasonable and
+appropriate" against current NIST guidance (SP 800-66r2, SP 800-52r2).
+
+The plan cites the timelines without overstating them:
+
+- NIST published FIPS 203/204/205 in August 2024.
+- NIST IR 8547 (draft) deprecates RSA/ECC key establishment after 2030 and
+  disallows it after 2035.
+- CNSA 2.0 sets similar dates for national-security systems.
+
+The honest claim is: "Kiln uses NIST-standardised hybrid key exchange wherever
+it controls the connection, and can refuse connections that don't." It is not
+a compliance guarantee. If an operator needs **FIPS 140-3 validated** modules,
+that is a separate build (an OpenSSL FIPS provider), and it is out of scope
+here.
+
+## Risks
+
+- **Bigger handshakes.** A hybrid key share adds about 1.2 KB to the
+  ClientHello, so it no longer fits one packet. A few middleboxes and old
+  servers mishandle that. In the default profile, OTP falls back through
+  HelloRetryRequest. In the strict profile, the connection fails and the error
+  message must point at the check tool.
+- **Base image moves.** OpenSSL 3.0→3.5 can change other defaults, such as
+  disabled legacy algorithms. Run the full suite plus E2E on the new image
+  before release. Anything that relied on SHA-1 or legacy renegotiation shows
+  up here.
+- **OTP behaviour drift.** These defaults belong to OTP, not Kiln. The Phase 0.4
+  CI guard is what keeps them from changing silently on a toolchain bump.
+- **A home-grown backup format.** Our own hybrid wrapping (2.1) is the one place
+  where Kiln combines primitives itself. It needs a written spec, test vectors,
+  a critic and code-review pass, and an outside reviewer if the budget allows.
+  This is why `age` gets evaluated first.
+- **Performance.** ML-KEM is faster than X25519+ECDSA on the server side. ML-DSA
+  signatures are about 3.3 KB, which matters only for provenance manifest size.
+  Measure, don't assume.
+
+## Proposed issues
+
+| # | Issue | Size | Phase | Target |
+|---|---|---|---|---|
+| 1 ([#3817](https://github.com/The-Verscienta/kiln_cms/issues/3817)) | Release image: build on trixie; assert ML-KEM in the image (0.1, 0.2, 0.4) | S | 0 | 1.16 |
+| 2 ([#3818](https://github.com/The-Verscienta/kiln_cms/issues/3818)) | `KilnCMS.Crypto.Capabilities` + posture page + boot log (0.3) | S | 0 | 1.16 |
+| 3 ([#3819](https://github.com/The-Verscienta/kiln_cms/issues/3819)) | ADR: post-quantum posture (0.5) | S | 0 | 1.16 |
+| 4 ([#3820](https://github.com/The-Verscienta/kiln_cms/issues/3820)) | `mix kiln.crypto.check` + release command (0.6) | M | 0 | 1.16 |
+| 5 ([#3821](https://github.com/The-Verscienta/kiln_cms/issues/3821)) | `KilnCMS.Crypto.TLS.client_opts/1` threaded through Finch/Postgrex/SMTP/S3/SSH (1.1) | M | 1 | 1.16 |
+| 6 ([#3822](https://github.com/The-Verscienta/kiln_cms/issues/3822)) | `KILN_CRYPTO_PROFILE=pq_required` with fail-closed behaviour + tests (1.2, 1.5) | M | 1 | 1.17 |
+| 7 ([#3823](https://github.com/The-Verscienta/kiln_cms/issues/3823)) | `docs/post-quantum.md`: edge, Postgres and medical checklist (1.3, 1.4) | S | 1 | 1.16 |
+| 8 ([#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824)) | Encrypted backup artifacts: symmetric mode, then recipient (hybrid KEM) mode (2.1) | L (2 PRs) | 2 | 1.17 |
+| 9 ([#3825](https://github.com/The-Verscienta/kiln_cms/issues/3825)) | Web Push minimal payloads (2.2) | S | 2 | 1.17 |
+| 10 ([#3826](https://github.com/The-Verscienta/kiln_cms/issues/3826)) | Notification mail without submission contents (2.3) | S | 2 | 1.17 |
+| 11 ([#3827](https://github.com/The-Verscienta/kiln_cms/issues/3827)) | `SECRET_KEY_BASE` entropy warning (2.4) | XS | 2 | 1.16 |
+| 12 ([#3828](https://github.com/The-Verscienta/kiln_cms/issues/3828)) | Algorithm-agnostic `KilnCMS.Keys` + ML-DSA keys (3.1) | M | 3 | 1.18 |
+| 13 ([#3829](https://github.com/The-Verscienta/kiln_cms/issues/3829)) | Dual-signed provenance manifests + key rotation (3.2, 3.3) | M | 3 | 1.18 |
+
+Filed 2026-12-11 under the "Operations & hardening" milestone. Issues 1, 2 and 11
+are independent. Issue 4 depends on 2, and issue 6 depends
+on 5. Issue 8 can run alongside Phase 1.
+
+## Open questions for the owner
+
+1. **Should the strict profile become the default in a future major?** The
+   plan says opt-in for 1.x.
+2. **Is FIPS 140-3 validation a requirement for any medical customer?** That
+   changes the build (OpenSSL FIPS provider) more than anything above.
+3. **Backup encryption: symmetric key, recipient key, or both in the first
+   release?** Recipient mode is the stronger story (a stolen node can't read
+   history) but it is the larger, riskier build.
+4. **Which hosting platforms do medical customers actually use?** Phase 1.3
+   should verify those first.
