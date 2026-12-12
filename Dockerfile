@@ -18,32 +18,36 @@
 # against in CI — never "the newest available". `DEBIAN_VERSION` is only the
 # builder's base: it has to be a date `hexpm/elixir` publishes for this exact
 # Elixir/OTP pair (check Docker Hub), which is why it moves with them.
+#
+# The builder is trixie, the same suite as the runner, because OTP's crypto NIF
+# decides what it supports when it is COMPILED (#3817). Built against
+# bookworm's OpenSSL 3.0, `:crypto.supports(:kems)` is `[]`, `:ssl` offers no
+# `x25519mlkem768` and `:ssh` no `mlkem768x25519-sha256`, even though the
+# trixie runner's OpenSSL 3.5 could do all three. So every connection the
+# release opened (Postgres, S3, webhooks, SMTP, SFTP backups) fell back to a
+# classical key exchange. Built on trixie, OTP 29 offers the hybrid ones first
+# by default. The runner stage asserts this against the shipped release; see
+# docs/plans/2026-12-11-post-quantum-cryptography.md.
 ARG ELIXIR_VERSION=1.20.4
 ARG OTP_VERSION=29.1.1
-ARG DEBIAN_VERSION=bookworm-20261005-slim
+ARG DEBIAN_VERSION=trixie-20261005-slim
 
 # Node builds the assets (`npm ci`, then esbuild/tailwind). It also restates
 # `.tool-versions` (`nodejs`), which CI's setup-node reads, and the toolchain
 # check holds the two together. It used to be Debian's `apt install nodejs`,
 # which on bookworm is Node 18, past end of life and four majors behind what
 # CI built the same assets with. The `node` stage below is only a source of
-# the binary: its codename has to match the builder's (bookworm), since the
+# the binary: its codename has to match the builder's (trixie), since the
 # binary is linked against that glibc and libstdc++.
 ARG NODE_VERSION=22.23.5
 
-# The runner tracks a NEWER Debian than the builder, deliberately (#807).
-#
-# PDF metadata stripping shells out to `qpdf --remove-info --remove-metadata`,
-# and those options landed in qpdf 11.10. Bookworm ships 11.3.0 and qpdf is not
-# in bookworm-backports, so on bookworm the option is "no stripping" — and
-# `KilnCMS.DocumentProcessor` refuses a PDF it cannot strip, which would mean
-# the released image could not accept PDFs at all. Trixie ships 12.2.0.
-#
-# Building on the older suite and running on the newer is the safe direction:
-# glibc is backward compatible, so a bookworm-built release runs on trixie, and
-# the reverse would not. The one thing ERTS needs from the runner is
-# `libtinfo.so.6` (verified with `ldd` on the builder's `beam.smp`), which
-# trixie's `libncurses6` provides.
+# The runner is Debian trixie. Until #3817 it was the one stage on trixie, a
+# suite newer than the bookworm builder, for PDF metadata stripping (#807):
+# `qpdf --remove-info --remove-metadata` landed in qpdf 11.10, bookworm ships
+# 11.3.0, and `KilnCMS.DocumentProcessor` refuses a PDF it cannot strip.
+# Trixie ships 12.2.0. Builder and runner are now the same suite, so the
+# glibc the release was linked against is the one it runs on. The one thing
+# ERTS needs from the runner is `libtinfo.so.6`, which `libncurses6` provides.
 #
 # The dated tag is NOT what keeps the shipped packages current. Debian's
 # security fixes land in trixie-security daily; the dated tag is only the base
@@ -61,7 +65,7 @@ ARG RUNNER_DEBIAN_VERSION=trixie-20261020-slim
 ARG BUILDER_IMAGE="hexpm/elixir:${ELIXIR_VERSION}-erlang-${OTP_VERSION}-debian-${DEBIAN_VERSION}"
 ARG RUNNER_IMAGE="debian:${RUNNER_DEBIAN_VERSION}"
 
-FROM node:${NODE_VERSION}-bookworm-slim AS node
+FROM node:${NODE_VERSION}-trixie-slim AS node
 
 # ---- rclone: the in-app backup's off-site copy (#2482) ----
 # With `BACKUP_RCLONE_REMOTE` set, an in-app backup copies each file with
@@ -355,8 +359,8 @@ FROM ${RUNNER_IMAGE} AS runner
 # the way ffmpeg is: `KilnCMS.DocumentProcessor` refuses a PDF it cannot strip,
 # because a privacy control that silently doesn't apply is worse than none.
 #
-# Three package names differ from bookworm's and every one of them is a build
-# break, not a warning: `libncurses5` does not exist in trixie (ERTS wants
+# Three package names differ from bookworm's (the runner's suite before #807)
+# and every one of them is a build break, not a warning: `libncurses5` does not exist in trixie (ERTS wants
 # `libtinfo.so.6`, which `libncurses6` provides), and the 64-bit `time_t`
 # transition renamed `libvips42` to `libvips42t64`.
 #
@@ -408,6 +412,36 @@ RUN mkdir -p /var/backups/kiln /app/media && chown nobody /app /var/backups/kiln
 ENV MIX_ENV="prod"
 
 COPY --from=builder --chown=nobody:root /app/_build/${MIX_ENV}/rel/kiln_cms ./
+
+# Assert the shipped release offers post-quantum key exchange (#3817): ML-KEM
+# in `:crypto`, the hybrid `x25519mlkem768` among `:ssl`'s default groups and
+# `mlkem768x25519-sha256` among `:ssh`'s default key exchanges. Run with the
+# release's own ERTS against this stage's libssl, which is the pair production
+# runs; the builder's answer could differ. A builder moved back to an OpenSSL
+# older than 3.5 compiles ML-KEM out of OTP's crypto, and nothing else would
+# notice: every connection would quietly fall back to classical key exchange.
+# `start_clean` boots kernel and stdlib only, so Kiln's runtime config is never
+# read. It may log an `ESOCK WARNING` about `libsctp.so.1`: socket's SCTP
+# support is optional and unused, and the warning is harmless. See
+# docs/plans/2026-12-11-post-quantum-cryptography.md.
+RUN set -eu; \
+  boot="$(ls /app/releases/*/start_clean.boot)"; \
+  /app/erts-*/bin/erl -noshell -boot "${boot%.boot}" -boot_var RELEASE_LIB /app/lib \
+    -pa /app/lib/*/ebin -eval ' \
+      Kems = proplists:get_value(kems, crypto:supports(), []), \
+      Tls = lists:member(x25519mlkem768, ssl:groups(default)), \
+      Ssh = lists:member('"'"'mlkem768x25519-sha256'"'"', \
+                         proplists:get_value(kex, ssh:default_algorithms(), [])), \
+      [{_, _, OpenSSL} | _] = crypto:info_lib(), \
+      case {lists:member(mlkem768, Kems), Tls, Ssh} of \
+        {true, true, true} -> \
+          io:format("post-quantum key exchange verified on ~s~n", [OpenSSL]), halt(0); \
+        Missing -> \
+          io:format(standard_error, \
+            "post-quantum key exchange missing on ~s: {ml_kem, hybrid_tls, hybrid_ssh} = ~p~n", \
+            [OpenSSL, Missing]), \
+          halt(1) \
+      end.'
 
 # Build stamp — how a running instance knows which Kiln it is (Kiln.Version).
 # Both are optional: an image built without them still boots, it just can't
