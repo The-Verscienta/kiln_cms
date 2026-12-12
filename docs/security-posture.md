@@ -273,6 +273,7 @@ Each check has an id, used in logs, telemetry and by plugins. A check with no
 | Security alerts reach someone (`core.security_alerts_reach_someone`) | This site | The site's security alert settings, its admins (or the platform administrators when it has none) and whether each muted the alert email, its active webhook endpoints subscribed to `security.*` events, and the deployment's alerts switch | | Alerts are off for the deployment; every kind is off; no admin and no webhook would get one; or no admin gets them and some kind on has no webhook | Unknown: the settings or the webhook endpoints can't be read | **Security alerts** (`/editor/security-alerts`), **Team** (`/editor/team`) or **Your settings** (`/editor/settings`), by case |
 | Two-step sign-in for platform administrators (`core.operator_second_factor`) | This installation | Every platform administrator and whether each has an authenticator app | A platform administrator has none | | N/A: no platform administrators | **Your settings** (`/editor/settings`), by each person |
 | HTTPS and secure cookies (`core.transport`) | This installation | What the running release was built with: `force_ssl`, HSTS, the public URL's scheme, the session cookie's `Secure` flag | Any of the four is off | | N/A: not a production build | Environment |
+| Post-quantum key exchange (`core.post_quantum`) | This installation | What this node's crypto offers: ML-KEM, the TLS groups `:ssl` offers by default, the SSH key exchanges `:ssh` offers by default | | No ML-KEM, or the hybrid TLS group or SSH key exchange is not offered | | Environment (the build) |
 | Exposed endpoints (`core.exposed_endpoints`) | This installation | The metrics listener's settings, `API_DOCS_ENABLED`, `GRAPHQL_INTROSPECTION_ENABLED` | Metrics on every interface with no token | The API explorer or GraphQL introspection is on | | Environment |
 | API keys (`core.api_keys`) | This installation | Every unrevoked, unexpired API key on the installation and its owner | A read-write key owned by an administrator | A key over 180 days old, expiring more than a year from now, or with a scope this release doesn't know | N/A: no valid keys, and none with an unknown scope | **Operations → API keys** (`/editor/api-keys`) |
 | Human verification (`core.human_verification`) | This installation | The human-verification settings | | No usable provider, both checks off, or `KILN_CHALLENGE_DISABLED` | | Environment |
@@ -458,6 +459,38 @@ On a production build, all four must hold, or the line is **Fix now**:
 Open **Details** to see which one is off. The check reads what the running
 release was built with, not the config files. On any other build the line is
 **Not applicable**, because development and test serve plain HTTP on purpose.
+
+### Post-quantum key exchange
+
+The line passes when every connection this installation opens offers a
+hybrid post-quantum key exchange, ML-KEM-768 together with X25519:
+
+- `:crypto` has ML-KEM;
+- TLS offers the group `x25519mlkem768` by default. This covers Postgres,
+  object storage, webhooks, mail and single sign-on;
+- SSH offers the key exchange `mlkem768x25519-sha256` by default. This covers
+  SFTP backups.
+
+Anything less is **Review**. Open **Details** to see which part is missing.
+Classical key exchange is still the standard today. But encrypted traffic
+someone records now can be decrypted once a quantum computer can break it.
+For health records and other data that stays sensitive for years, that is
+the risk to close first.
+
+The fix is the build, not a setting. OTP decides what its crypto supports
+when it is compiled, so it needs OpenSSL 3.5 or later at that point. The
+official image is built that way from #3817 on; before that, its builder had
+OpenSSL 3.0 and offered none of it. If you build your own image, check the
+boot log: a production node without hybrid key exchange logs a warning that
+starts "This release offers no post-quantum key exchange". Every other node
+logs one `Crypto:` line saying what it offers.
+
+The line says what this node *offers*. A connection only uses the hybrid
+when the other side supports it too: Postgres, your mail relay or your SFTP
+server need OpenSSL 3.5 or OpenSSH 9.9 or later. Inbound HTTPS is decided by
+whatever terminates TLS in front of Kiln (a proxy, a load balancer or a CDN),
+and this check doesn't read it. The line is shown on every build, since a
+developer's OTP can lack ML-KEM as well.
 
 ### Exposed endpoints
 
@@ -851,6 +884,9 @@ the same requests ([what is sent](data-flows.md)).
 - Security notices for `kiln_plugin`, the plugin SDK built into Kiln:
   neither notices line reads its version.
 - When an API key was last used.
+- Whether a connection actually negotiated post-quantum key exchange, and
+  what the proxy in front of Kiln offers browsers. Both need a network call,
+  which a posture check never makes.
 
 The report is also available as JSON for monitoring; see
 [Monitor the posture from a script](#monitor-the-posture-from-a-script).

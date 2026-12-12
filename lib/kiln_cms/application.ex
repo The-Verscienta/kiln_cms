@@ -5,6 +5,8 @@ defmodule KilnCMS.Application do
 
   use Application
 
+  require Logger
+
   @impl true
   def start(_type, _args) do
     assert_dev_routes_disabled_in_prod!()
@@ -37,6 +39,7 @@ defmodule KilnCMS.Application do
     warn_if_trace_redaction_missing()
     warn_if_challenge_provider_unusable()
     warn_if_challenge_test_keys_ignored()
+    log_crypto_capabilities()
 
     # Ensure custom AshPhoenix form error impls (e.g. for StaleRecord) are
     # loaded so they register with the protocol and prevent unhandled errors.
@@ -791,6 +794,30 @@ defmodule KilnCMS.Application do
       dev_routes: true` / `mailbox_preview: true` (they should only ever be set
       in config/dev.exs and config/e2e.exs).
       """
+    end
+  end
+
+  # What this node's cryptography can do against a quantum computer (#3818),
+  # once per boot. A :prod node that offers no hybrid key exchange warns: its
+  # OTP was built against an OpenSSL without ML-KEM (the release image until
+  # #3817, or a self-built one), and nothing else would say so. A warning, not
+  # a raise: classical key exchange still works, and a strict profile that
+  # refuses it is opt-in (#3822).
+  defp log_crypto_capabilities do
+    caps = KilnCMS.Crypto.Capabilities.report()
+    summary = KilnCMS.Crypto.Capabilities.summary(caps)
+
+    if Application.get_env(:kiln_cms, :compile_env) == :prod and
+         not KilnCMS.Crypto.Capabilities.post_quantum_key_exchange?(caps) do
+      KilnCMS.Config.Report.warn(
+        "crypto",
+        "This release offers no post-quantum key exchange (#{summary}). Connections it " <>
+          "opens to Postgres, storage, webhooks, mail and SFTP use classical key exchange " <>
+          "only. Rebuild on an OTP compiled against OpenSSL 3.5 or later; the official " <>
+          "image is. See docs/security-posture.md#post-quantum-key-exchange."
+      )
+    else
+      Logger.info("Crypto: " <> summary)
     end
   end
 
