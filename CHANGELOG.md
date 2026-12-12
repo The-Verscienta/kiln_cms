@@ -233,6 +233,7 @@ Every summary line below that was shortened links to its own entry there.
 - **Newsletter sign-up no longer re-mails the confirmation link without limit: each address gets at most one confirmation mail per ten minutes and three a day, per site.**
   A sign-up inside the cooldown still succeeds and sees the same page; an admin's add at Editor → Newsletter is exempt.
   ([#2500](https://github.com/The-Verscienta/kiln_cms/issues/2500) · [long form](docs/changelog/unreleased.md#newsletter-confirmation-cooldown))
+- **The astro-blog example forces `css-what` 8.1.0 for three medium advisories (GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff): CSS injection through re-emitted selector delimiters, and stack overflows on deeply nested selectors.** An npm override, since `svgo` 4.1.0 still pins `css-what` 7; build-time only, the CMS core is unaffected. ([#3831](https://github.com/The-Verscienta/kiln_cms/pull/3831))
 
 ## [1.15.1] - 2026-12-10
 
