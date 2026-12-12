@@ -181,6 +181,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
           releases={@releases}
           draft={@release_draft}
           live?={@record.state == :published}
+          may_publish?={@may_schedule?}
         />
       </.inspector_section>
 
