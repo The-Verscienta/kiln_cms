@@ -7396,6 +7396,16 @@ msgstr "La conexión funciona."
 msgid "Connections"
 msgstr "Conexiones"
 
+#: lib/kiln_cms/security/posture/checks/post_quantum.ex
+#, elixir-autogen, elixir-format
+msgid "Connections this installation opens offer hybrid post-quantum key exchange (ML-KEM with X25519)."
+msgstr "Las conexiones que abre esta instalación ofrecen un intercambio de claves poscuántico híbrido (ML-KEM con X25519)."
+
+#: lib/kiln_cms/security/posture/checks/post_quantum.ex
+#, elixir-autogen, elixir-format
+msgid "Connections this installation opens use classical key exchange only."
+msgstr "Las conexiones que abre esta instalación solo usan un intercambio de claves clásico."
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "Connects each record to records of another type — a recipe's ingredients, a post's author."
@@ -19982,6 +19992,11 @@ msgstr "Publicar en redes sociales"
 msgid "Post town"
 msgstr "Localidad postal"
 
+#: lib/kiln_cms/security/posture/checks/post_quantum.ex
+#, elixir-autogen, elixir-format
+msgid "Post-quantum key exchange"
+msgstr "Intercambio de claves poscuántico"
+
 #: lib/kiln_cms/cms/address_formats.ex
 #: lib/kiln_cms/cms/field_types/address.ex
 #, elixir-autogen, elixir-format
@@ -22544,6 +22559,11 @@ msgstr "Servidor SMTP"
 #, elixir-autogen, elixir-format
 msgid "SMTP relay"
 msgstr "Relé SMTP"
+
+#: lib/kiln_cms/security/posture/checks/post_quantum.ex
+#, elixir-autogen, elixir-format
+msgid "SSH connections (SFTP backups) do not offer the hybrid key exchange %{kex}."
+msgstr "Las conexiones SSH (copias de seguridad SFTP) no ofrecen el intercambio de claves híbrido %{kex}."
 
 #: lib/kiln_cms_web/live/site_mail_live.ex
 #, elixir-autogen, elixir-format
@@ -25666,6 +25686,11 @@ msgstr "TENANT_STRICT_HOST=false se está ignorando"
 msgid "TLS (usually port 465)"
 msgstr "TLS (normalmente el puerto 465)"
 
+#: lib/kiln_cms/security/posture/checks/post_quantum.ex
+#, elixir-autogen, elixir-format
+msgid "TLS connections do not offer the hybrid group %{group}."
+msgstr "Las conexiones TLS no ofrecen el grupo híbrido %{group}."
+
 #: lib/kiln_cms_web/live/site_sso_live.ex
 #, elixir-autogen, elixir-format
 msgid "TXT name"
@@ -28315,6 +28340,11 @@ msgstr "Este navegador no puede usar una clave de acceso. Vuelve a iniciar sesi�
 #, elixir-autogen, elixir-format
 msgid "This build reports no usable version, so it can't be compared against upstream."
 msgstr "Esta compilación no informa de una versión utilizable, por lo que no puede compararse con upstream."
+
+#: lib/kiln_cms/security/posture/checks/post_quantum.ex
+#, elixir-autogen, elixir-format
+msgid "This build's crypto has no ML-KEM (it runs on %{openssl}). OTP has to be compiled against OpenSSL 3.5 or later."
+msgstr "La criptografía de este build no tiene ML-KEM (se ejecuta sobre %{openssl}). OTP debe compilarse con OpenSSL 3.5 o posterior."
 
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
@@ -31631,6 +31661,11 @@ msgstr "Con ella activada, el editor muestra un panel Cumplimiento que cita las 
 msgid "Without HTTPS everywhere, a session cookie can be read off the network and replayed."
 msgstr "Sin HTTPS en todas partes, una cookie de sesión se puede leer en la red y reutilizar."
 
+#: lib/kiln_cms/security/posture/checks/post_quantum.ex
+#, elixir-autogen, elixir-format
+msgid "Without it, encrypted traffic recorded today can be decrypted once quantum computers can break today's key exchange."
+msgstr "Sin él, el tráfico cifrado que se grabe hoy podrá descifrarse cuando los ordenadores cuánticos puedan romper el intercambio de claves actual."
+
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
 msgid "Witnessed by checkpoint #%{sequence} at anchor position %{position}"
@@ -32844,6 +32879,11 @@ msgstr "un directorio de copias adoptado no está bien formado"
 #, elixir-autogen, elixir-format
 msgid "an editor"
 msgstr "un editor"
+
+#: lib/kiln_cms/security/posture/checks/post_quantum.ex
+#, elixir-autogen, elixir-format
+msgid "an unknown OpenSSL"
+msgstr "un OpenSSL desconocido"
 
 #: lib/kiln_cms_web/components/core_components.ex
 #, elixir-autogen, elixir-format

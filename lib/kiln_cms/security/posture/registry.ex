@@ -50,6 +50,7 @@ defmodule KilnCMS.Security.Posture.Registry do
     Checks.BreachedPasswords,
     Checks.OperatorSecondFactor,
     Checks.Transport,
+    Checks.PostQuantum,
     Checks.ExposedEndpoints,
     Checks.ApiKeys,
     Checks.HumanVerification,
