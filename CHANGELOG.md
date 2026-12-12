@@ -96,6 +96,9 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Added
 
+- **Security posture: a new installation line, Post-quantum key exchange (`core.post_quantum`), says whether connections Kiln opens offer hybrid ML-KEM-768 + X25519 over TLS and SSH; each boot logs what this node's crypto offers.**
+  It is Review, never Fix now, when ML-KEM or either hybrid is missing, and a production node without them also warns at boot. Read from `:crypto`, `:ssl` and `:ssh`; no network call.
+  ([#3818](https://github.com/The-Verscienta/kiln_cms/issues/3818) · [docs](docs/security-posture.md#post-quantum-key-exchange))
 - **Events: a yearly rule without BYMONTH accepts a BYDAY ordinal up to ±53 (`FREQ=YEARLY;BYDAY=20MO` is every 20th Monday of the year); monthly rules and yearly rules with BYMONTH stay at ±1..5.**
   ([#3761](https://github.com/The-Verscienta/kiln_cms/pull/3761) · [long form](docs/changelog/unreleased.md#yearly-byday-ordinals))
 - **Events: the editor warns, without blocking the save, when an event's start date isn't one of its recurrence rule's dates, and names the first date the site will show.**
