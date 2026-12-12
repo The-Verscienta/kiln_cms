@@ -234,6 +234,7 @@ defmodule KilnCMSWeb.SecurityLog do
 
   def type_label(:second_factor_required), do: gettext("Held for two-step sign-in setup")
   def type_label(:webhook_secret_rotated), do: gettext("Webhook signing secret rotated")
+  def type_label(:content_exported), do: gettext("Content exported")
 
   def type_label(%UnknownAtom{value: value}),
     do: gettext("Unrecognized event (%{type})", type: value)
@@ -255,4 +256,55 @@ defmodule KilnCMSWeb.SecurityLog do
   def second_factor_label("passkey"), do: gettext("Passkey")
   def second_factor_label("recovery"), do: gettext("Recovery code")
   def second_factor_label(_other), do: nil
+
+  @doc """
+  The line under a `content_exported` event (#2377): format, type scope, rows
+  written, the size of a selection, whether a private field was among the
+  columns and, unless it finished, how it ended — then the field columns. `nil` for any other event, or one with no
+  metadata to show.
+  """
+  @spec export_summary(map()) :: String.t() | nil
+  def export_summary(%{type: :content_exported, metadata: %{} = metadata}) do
+    parts =
+      [
+        metadata["format"] && String.upcase(to_string(metadata["format"])),
+        export_scope(metadata["type"]),
+        is_integer(metadata["rows"]) &&
+          ngettext("%{count} row", "%{count} rows", metadata["rows"]),
+        is_integer(metadata["selected"]) &&
+          gettext("selection of %{count}", count: metadata["selected"]),
+        metadata["include_private"] == true && gettext("private fields included"),
+        export_outcome(metadata["outcome"]),
+        export_columns(metadata["columns"], metadata["column_count"])
+      ]
+      |> Enum.filter(&is_binary/1)
+
+    if parts == [], do: nil, else: Enum.join(parts, " · ")
+  end
+
+  def export_summary(_event), do: nil
+
+  defp export_scope("all"), do: gettext("all types")
+  defp export_scope(type) when is_binary(type), do: type
+  defp export_scope(_type), do: nil
+
+  defp export_outcome("complete"), do: nil
+  defp export_outcome("disconnected"), do: gettext("download stopped by the browser")
+  defp export_outcome("time_limit"), do: gettext("stopped at the time limit")
+  defp export_outcome("row_limit"), do: gettext("stopped at the row limit")
+  defp export_outcome("failed"), do: gettext("stopped by an error")
+  defp export_outcome(_other), do: nil
+
+  defp export_columns(columns, count) when is_binary(columns) do
+    shown = columns |> String.split(",") |> length()
+
+    if is_integer(count) and count > shown,
+      do: gettext("columns: %{names}, and %{more} more", names: columns, more: count - shown),
+      else: gettext("columns: %{names}", names: columns)
+  end
+
+  defp export_columns(_columns, count) when is_integer(count) and count > 0,
+    do: ngettext("%{count} field column", "%{count} field columns", count)
+
+  defp export_columns(_columns, _count), do: nil
 end

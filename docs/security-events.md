@@ -31,7 +31,8 @@ and are refused if they open its address.
    links, a rotated API key used again, a request from a blocked address and
    an API key over a rate limit are marked with a warning badge. Under a
    sign-in or a failed one, a small line names the second factor it dealt
-   with (see below). **Load more** fetches the next 50.
+   with, and under a content export a small line says what was downloaded
+   (see below). **Load more** fetches the next 50.
 3. To narrow it, use the filters above the table and select **Apply**:
    - **Event**: one event type (the list below), or **All events**.
    - **Who (email)**: the address of the person who acted. It matches only
@@ -45,10 +46,23 @@ and are refused if they open its address.
 
 The extra detail an event stores (the `metadata` in the table below, such as a
 sign-in method or an API key's name) is kept in the database but is not put in
-the CSV, and the page shows only one piece of it: which second factor a
-sign-in passed, or which one a refused attempt came through, as a small line
-under the event's badge ("Authenticator app", "Passkey" or "Recovery code").
-See `second_factor` under [What is recorded](#what-is-recorded).
+the CSV. The page shows it for two kinds of event only, as a small line under
+the event's badge:
+
+- Under a sign-in or a refused one: which second factor it passed, or which
+  one the refused attempt came through ("Authenticator app", "Passkey" or
+  "Recovery code"). See `second_factor` under
+  [What is recorded](#what-is-recorded).
+- Under **Content exported**: the format, the content type (or "all types"),
+  the rows written, "selection of N" for an **Export selected** download,
+  "private fields included" when a private field was among the columns
+  written, how the download ended unless it finished, and the field columns,
+  for example
+  `CSV · product · 214 rows · private fields included · columns: price,cost`.
+  See [Find who exported private fields](#find-who-exported-private-fields).
+
+Because the CSV has no metadata column, an export's details are on the page
+only: the CSV shows that someone exported content, and when, but not what.
 
 ### What the page will not tell you
 
@@ -60,6 +74,54 @@ and neither can one whose account was erased (their label is gone).
 A failed sign-in for an address that has no account records no email at all:
 the row shows an empty **Who**. The log would otherwise confirm which addresses
 exist.
+
+### Find who exported private fields
+
+Every content-list download (**Export** on **Content**, see
+[Export the content list as CSV or JSON](extending-content.md#export-the-content-list-as-csv-or-json))
+leaves a **Content exported** entry, so you can answer "who downloaded the
+private fields last month?" from this page (#2377). You need the admin role;
+the editor who made the download cannot read the entry.
+
+1. Open **Security log** (`/editor/security-log`).
+2. Under **Event**, choose **Content exported**. Set **From (UTC)** and **To
+   (UTC)** to the period you are asking about, and select **Apply**. The table
+   now lists only content downloads, newest first.
+3. Read the line under each entry's badge. An entry whose line contains
+   **private fields included** is a download whose file held at least one
+   private field; the `columns:` part names the field columns it held. **Who**
+   is the person, **IP address** and **Browser** are where they downloaded
+   from.
+
+For example, `CSV · product · 214 rows · private fields included · columns:
+price,cost` is a finished CSV download of 214 `product` rows. A download that
+did not finish says how it ended instead: **download stopped by the browser**,
+**stopped at the time limit**, **stopped at the row limit** or **stopped by an
+error**, with the rows that had been sent by then. When the column names do
+not fit, the line ends `and N more`.
+
+There is no filter on what the line says, so read down the filtered list. The
+entries are kept for the site's retention period like every other event (see
+[Set how long events are kept](#set-how-long-events-are-kept)); an export older
+than that is gone. The downloaded **CSV** of the log carries no metadata, so it
+lists the exports but not the line under them.
+
+Things to know when reading it:
+
+- **private fields included** means a private field was among the columns
+  actually written, not only that **Include private fields** was ticked: a
+  download that asked for them (`private=1`) but had none to add (no private
+  field among the saved columns, a role that cannot see them, or **all
+  types**, which has no field columns) does not say it. The `columns:` part
+  is the list of what was in the file.
+- An entry is written when the download ends. A download refused before it
+  started (no editor role, a type you cannot author, a bad selection, over the
+  row cap, over the rate limit) and a `HEAD` request leave no entry, because
+  no content left the server. See [Not recorded, and why](#not-recorded-and-why).
+- Each download is one entry, so a script or person exporting often fills the
+  log with them. They count toward the row cap of the log's own CSV download
+  below; narrow the dates or choose one **Event** type if that download is
+  refused as too large.
 
 ## Download the log as CSV
 
@@ -76,7 +138,10 @@ rows (10,000 by default; `config :kiln_cms, :content_export, max_rows:`), and a
 rate limit per person. A log with more matching rows is not silently cut short;
 the request is refused with `413 Payload Too Large` and
 `{"error": "too_many_rows", ...}`. Narrow it with **From** and **To** and try
-again. Cells starting with `=`, `+`, `-`, `@`, a tab or a carriage return are
+again. Content-list downloads count too: each is a **Content exported** row,
+so a site that exports often reaches the cap sooner. The **Event** filter takes
+one type, not "all but exports", so narrow the dates or download one event
+type at a time. Cells starting with `=`, `+`, `-`, `@`, a tab or a carriage return are
 prefixed with `'`, so a hostile user agent or display name cannot run as a
 spreadsheet formula.
 
@@ -267,6 +332,7 @@ a type may carry only the keys below; anything else is dropped.
 | `second_factor_policy_changed` | Two-step sign-in requirement changed | A site's two-step sign-in requirement (who must hold a second factor, and the grace period) was saved, including turned off, or was turned off from the server with `KilnCMS.Release.second_factor_requirement_off/1` ([Turn the requirement off from the server](two-factor-auth.md#turn-the-requirement-off-from-the-server)). An admin's save names the admin; the server's names no person and has no IP address. The target is the setting (target type `site_second_factor_policy`). Saved at `/editor/two-factor` (#2247) | `required_for`, `grace_days`, `previous_required_for`, `change`, `via` |
 | `second_factor_required` | Held for two-step sign-in setup | A sign-in was held, or refused, because the site requires a second factor of the account (#2247): sent to set one up, or a passkey-only account's password refused where its passkey cannot be used. Recorded once per sign-in, at the sign-in doors only, never for each request a held session or token makes afterwards. The person is the account | `tier`, `surface`, `reason` |
 | `webhook_secret_rotated` | Webhook signing secret rotated | An admin [rotated a webhook endpoint's signing secret](webhooks.md#rotate-a-webhook-signing-secret) (#2383). The person is the admin; the target is the endpoint (target type `webhook_endpoint`). Never the secret, old or new, and never the endpoint's URL. Raises no security alert (an endpoint subscribed to `security.*` events also raises the `webhook_secret_rotated` [silencing notice](security-alerts.md#silencing-notices)) | `format` (`kiln` or `slack`) |
+| `content_exported` | Content exported | An editor or admin downloaded the content list as CSV or JSON ([Export the content list as CSV or JSON](extending-content.md#export-the-content-list-as-csv-or-json), #2377), written once when the download ends, finished or not. The person is the one who downloaded; there is no target. Never a cell value, the filter or search text, or the selected ids. Raises no security alert. The page shows a line under it (see [Find who exported private fields](#find-who-exported-private-fields)) | `type`, `format`, `rows`, `columns`, `column_count`, `include_private`, `outcome`, `selected` |
 
 `method` is `password`, `password_reset`, `magic_link`, `sso`, `passkey`,
 `second_factor` or `other`. `reason` is `invalid_credentials`,
@@ -295,6 +361,20 @@ second-factor prompt (a wrong password, a human-verification refusal, a
 breached password). The page shows it as a sub-line under the event
 ("Authenticator app", "Passkey" or "Recovery code"); like all metadata it is
 not in the CSV, whose columns are unchanged.
+
+On `content_exported` (#2377): `type` is the export's content type
+identifier, or `all` for all types; `format` is `csv` or `json`; `rows` is
+the number of rows sent to the browser; `columns` is the field column names,
+comma-joined, as many whole names as fit the 200-character cap (a name is never
+cut), and `column_count` the full number, so a cut list shows. With no field
+columns, `columns` is absent and `column_count` is `0`. `include_private` is
+`true` when a private field was among the columns written (asking with
+`private=1` alone is not enough). `outcome` is
+`complete`, `disconnected` (the browser went away before the end),
+`time_limit`, `row_limit` (the [export limits](extending-content.md#export-the-content-list-as-csv-or-json)
+stopped it part-way) or `failed` (anything else raised). `selected` is the
+number of distinct ids an **Export selected** download named, and is absent
+for a filtered one; the page shows it as "selection of N".
 
 The role events carry what the [security alerts](security-alerts.md) need to
 tell a new site admin from a new platform admin (#2245):
@@ -650,6 +730,7 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 | `second_factor_policy_changed` | `lib/kiln_cms/cms/changes/record_second_factor_policy_change.ex`, on `CMS.SiteSecondFactorPolicy` `:save` and `:update` (the `audit: {:change, ...}` option of `use KilnCMS.CMS.OrgSettings`) and on `:operator_override`, run by `KilnCMS.Release.second_factor_requirement_off/1` | in txn: if the event cannot be written the setting does not change. Only for a user actor (`via: "admin"`) or the override (`via: "console"`, no person); the row as it stood is read in the same transaction (`Changes.StampSecondFactorRequirement`), and if it cannot be read the write fails |
 | `second_factor_required` | `lib/kiln_cms/security/auth_events.ex`: `second_factor_required/4`, called by `KilnCMSWeb.SecondFactorGate.sign_in_destination/3` (every completed browser sign-in, `browser`, `not_enrolled`), `KilnCMSWeb.AuthController` (`passkey_host`) and `KilnCMSWeb.ApiAuthController.sign_in/2` (`api`) | after commit, once per sign-in; only when the request resolved a site |
 | `webhook_secret_rotated` | `CMS.WebhookEndpoint` `:rotate_secret` (`lib/kiln_cms/cms/webhook_endpoint.ex`), called by `KilnCMSWeb.WebhookLive` with the page's request context | in txn (a rotation that cannot be logged rolls back); `format`; never the secret or the URL |
+| `content_exported` | `lib/kiln_cms_web/controllers/content_export_controller.ex`: `stream/5` (through `record/3`), for `GET /editor/content/export.csv` and `export.json`, with the request's context | after commit, best effort, once the stream ends: finished, the client gone, or raised (the raise is caught, recorded and re-raised unchanged, so the download still ends unfinished). Rows are counted as each page is sent, so an aborted entry has the rows that left. A failed write is logged and counted, never a failed download. Not written for a refusal before the stream or a `HEAD`, and lost if the connection process is killed mid-stream |
 
 `org_setting_changed` covers every resource built with `use
 KilnCMS.CMS.OrgSettings`, so a new settings resource cannot forget it:
@@ -694,6 +775,8 @@ recorded as long as it names a user actor and a tenant.
 | A session used on another site's host | Not recorded | The cookie was copied; it is served signed out there and nothing is written to it. |
 | Identity-provider links and push devices removed when an invitation takes over an unconfirmed account | Not recorded | There is no event type for either, and none is recorded when one is made. The second factor, passkeys and API keys removed by the same takeover are recorded (#2453). |
 | An unlock request that mails nothing, or opening an unlock link | Not recorded | A request for an unknown, unpaused or non-member address is answered like any other and leaves no trace, so the log names no address that was not mailed. Opening the link only shows a button; mail scanners do it too. |
+| A content-list export refused before it streams (403 not an editor or a type you cannot author, 400 a bad selection, 413 over the row cap, 429 over the rate limit), or a `HEAD` request for one | Not recorded | No content left the server: the refusal comes before the first byte and `HEAD` answers with headers only. Only a download that started streaming writes `content_exported`. |
+| A content-list export whose connection process is killed or shut down mid-stream | Not recorded | The entry is written when the stream ends, by the process that streams it. A `:kill`, or a shutdown it does not trap (a node stopped during a deploy, for example), ends that process before it can write. A browser that goes away, a limit or a raised error is recorded. |
 | Unknown host | Not recorded | No site to attribute it to; the event is skipped. |
 | A save of the admin allowlist refused because it would lock you out | Not recorded | Nothing changed. |
 | A save of the two-step sign-in requirement refused for a missing or wrong second factor, or `second_factor_requirement_off/1` on a site that requires nothing | Not recorded | Nothing changed. A refusal because the account's second-factor budget ran out records `sign_in_locked` with `scope: "settings"`, as turning two-step sign-in off does. |
