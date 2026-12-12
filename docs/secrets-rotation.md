@@ -231,6 +231,26 @@ this section is long:
      a static export) holds a URL that answers `403` *Invalid signature.* once
      the secret changes. See [Signed image URLs](#signed-image-urls).
 
+### When the boot log says the value is weak
+
+Every key above derives from this one secret. AES-256 and HMAC-SHA256 keep
+their strength even against a quantum computer, but only up to the entropy
+the secret puts into them (ADR 0109, the post-quantum posture).
+A production boot therefore warns, starting `SECRET_KEY_BASE`, when the value:
+
+- is one of the values committed in `config/dev.exs` or `config/test.exs`.
+  Treat this as a leak, and follow [If the old value leaked](#if-the-old-value-leaked);
+- is shorter than 64 bytes. Phoenix's cookie store refuses it, so sign-in
+  fails on every request until it is replaced;
+- holds less than about 256 bits for its length and characters, for example
+  64 digits;
+- repeats itself or uses few distinct characters.
+
+It is a heuristic: it catches these mistakes, not every non-random value, and
+it never logs the value. Boot is not refused, so you can still rotate. Generate
+a replacement with `mix phx.gen.secret` (or `openssl rand -base64 48`) and
+follow the [procedure](#procedure-1) below.
+
 ### Data at rest: re-encrypt before you retire the old value
 
 These columns hold ciphertext under the current `secret_key_base`. Every one
