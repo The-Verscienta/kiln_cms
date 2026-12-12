@@ -391,7 +391,7 @@ not they have an account yet. Who can invite, and from where:
 
 | You are | Invite from | Tiers | Custom role | Resend and revoke |
 |---|---|---|---|---|
-| a platform admin | **Team** (`/editor/team`), or **Registrations** | any | yes, on Team | every invitation |
+| a platform admin | **Team** (`/editor/team`), or **Registrations** | any on Team; *Editor*, *Viewer* on Registrations | yes, on Team | every invitation |
 | an admin of this site | **Registrations** (`/editor/registrations`), on this site's host | *Editor*, *Viewer* | no | invitations below admin with no custom role, whoever sent them |
 
 Either way the role must be your **standing** one: a temporary admin, of the
@@ -459,7 +459,8 @@ Why an invitation is not an account until it is accepted: [ADR 0050](decisions/0
      account with the invited tier on this site.
    - **A confirmed account:** they click **Accept invitation**. Nothing else
      about the account changes. If they are already a member of the site at a
-     lower tier, accepting raises them to the invited tier
+     lower tier, accepting raises them to the invited tier, as long as you
+     are still a standing platform admin when they accept
      ([If the invitee is already a member](#if-the-invitee-is-already-a-member)).
    - **An account that was registered but never confirmed:** they see the
      password form, with a note that an unconfirmed account was already started
@@ -551,20 +552,26 @@ confirmed account resetting its password or signing in by magic link.
 
 As a standing admin of a site, you invite people to it from
 **Registrations** (`/editor/registrations`), on the site's own host (#2451).
-Team stays a platform admin's page.
+Team stays a platform admin's page. You need the admin tier on the site as
+your standing role; a temporary admin tier doesn't show the form.
 
-1. Open **Registrations** on the site's host. Below the registration lists is
-   **Invite someone**: "Email someone a link to join this site as an editor
-   or a viewer. The link works for 7 days. To invite an admin or give a
-   custom role, ask a platform admin."
+1. Open the console on the site's host, then **Registrations** under
+   **Sign-in & access** in the sidebar (`/editor/registrations`). Below the
+   registration lists is **Invite someone**: "Email someone a link to join
+   this site as an editor or a viewer. The link works for 7 days. To invite
+   an admin or give a custom role, ask a platform admin."
 2. Enter the address in **Email** and pick a **Site tier**, *Viewer* (the
    default) or *Editor*.
 3. Click **Send invitation**. You see "Invitation sent to (address)." and the
    address appears under **Pending invitations (n)** with its tier, "Invited
-   by (you)." on your own invitations, and "Expires (date and time, UTC)".
+   by (your name)." on your own invitations, and "Expires (date and time)
+   UTC" (or "Expired" once the 7 days are up).
+4. The invitee receives the same mail as for any invitation, naming you, the
+   site and the tier, and accepts as in steps 5 and 6 above. Once they have,
+   the row is gone from **Pending invitations** and the site's security log
+   records *Invitation accepted*.
 
-The invitee then accepts as in steps 4 to 6 above. Three things differ from a
-platform admin's **Add or invite**:
+Three things differ from a platform admin's **Add or invite**:
 
 - **It always sends an invitation.** An address that already has an account,
   is already a member here, or has a registration waiting here is invited all
@@ -586,9 +593,17 @@ naming a custom role, has neither (a platform admin manages it on Team). A
 temporary site admin sees no **Invite someone** at all.
 
 If you stop being an admin of the site, the invitations you sent stay pending
-until someone revokes them or they expire (7 days), as a platform admin's do:
-they are listed with you as the sender. They are at most *Editor*, and they
-never raise anyone who is already a member.
+until someone revokes them or they expire (7 days), as a platform admin's do.
+They are at most *Editor*, they never raise anyone who is already a member,
+and Team lists them with you as the sender. On Registrations another site
+admin sees the row without the "Invited by" line, since they can't read your
+account, and can still resend or revoke it.
+
+A platform admin sees **Invite someone** on Registrations too. Their send
+there does what **Add or invite** on Team does (it may add an account or
+approve a registration, with the messages in step 3 of
+[Invite someone to a site](#invite-someone-to-a-site)), at
+*Editor* or *Viewer*: the form offers no other tier.
 
 ### Resend or revoke an invitation
 
@@ -728,10 +743,26 @@ registration on the site approved with the chosen tier, with `membership:`),
 `:suppressed`, `:undeliverable` (a suppressed address, said to a site admin),
 `:mail_budget` or `:sender_budget`. Every read and write runs as `actor`, so an
 editor, a viewer or no actor gets `Ash.Error.Forbidden` before the address is
-looked up. A standing site admin passes `tenant:` the site
-(`tenant: org` or its id) as well, and gets only `:invited`, `:reinvited` or
-`:already_invited`; without the tenant, or at admin tier, or with a
-`role_id`, they get `Ash.Error.Forbidden`. `invite_to_org/2`, `resend_invitation/3`, `revoke_invitation/2` and
+looked up.
+
+A standing site admin passes `tenant:` the site as well, as the Registrations
+page does, and gets only `:invited` or `:reinvited`, or the `:already_invited`
+refusal; without the tenant, at admin tier, or with a `role_id`, they get
+`Ash.Error.Forbidden`:
+
+```elixir
+site_admin = Accounts.get_user_by_email!("site.admin@example.com", authorize?: false)
+org_id = Accounts.default_org_id()
+
+Accounts.add_or_invite_member(
+  %{organization_id: org_id, email: "new.viewer@example.com", role: :viewer},
+  actor: site_admin,
+  tenant: org_id
+)
+#=> {:ok, %{outcome: :invited, invitation: %KilnCMS.Accounts.Invitation{role: :viewer, ...}}}
+```
+
+`invite_to_org/2`, `resend_invitation/3`, `revoke_invitation/2` and
 `list_invitations_for_org/2` are the single steps. The accept actions are
 system-only; only the invitation page calls them.
 
@@ -752,19 +783,36 @@ On the Team page:
   again later."** Each address has a mail budget (5 invitations per hour by
   default), so the form cannot be used to flood someone's inbox.
 
-On Registrations, a site admin can also see:
-
-- **"Couldn't send an invitation to that address."** No mail would go out to
-  it (it is on a suppression list). A platform admin can tell you why.
-- **"You've sent too many invitations in the last hour. Try again later."**
-  Each person can send 30 invitations an hour, whatever the addresses; the
-  same budget applies to platform admins.
-- **"You don't have permission to invite people to this site."** Your admin
-  role here is temporary, or you are not on this site's own host.
+- **An error saying you have sent too many invitations in the last hour.**
+  Each person can send 30 invitations an hour (sends and resends), whatever
+  the addresses, so a single account can't make the instance mail out
+  invitation after invitation. See the next list.
 - **An error ending "must be a valid email address".** The address has no `@`,
   more than one, a space in the domain, or is over 254 characters.
 - **An error saying the tier "can only be granted by a standing admin".** Your
   admin role is temporary. Ask a standing platform admin to send it.
+
+On Registrations, a site admin sees the same messages for an address that is
+already invited, an address's spent budget and an invalid address, and also:
+
+- **"You've sent too many invitations in the last hour. Try again later."**
+  Your per-sender budget is spent: 30 invitations an hour per person, sends
+  and resends together, whatever the addresses (#2451). It bounds what one
+  account, a site admin's included, can make the instance mail out; the same
+  budget applies to platform admins. An operator can change it with
+  `config :kiln_cms, KilnCMS.Accounts.AccountThrottle, invitation_sender_budget: 30`;
+  there is no environment variable for it.
+- **"Couldn't send an invitation to that address."** No mail would go out to
+  it (it is on a suppression list). The page doesn't say why, because the
+  instance-wide list records other sites' bounces. A platform admin can see
+  the reason and clear it.
+- **"You don't have permission to invite people to this site."** Your
+  standing admin tier on this site ended, or was replaced by a temporary one,
+  after you opened the page. Reload: without a standing admin tier the form
+  is gone.
+- **"Couldn't revoke that invitation."** The revoke was refused, for the same
+  reason, or the invitation was accepted or revoked meanwhile. Reload the
+  page to see the list as it stands.
 
 On the invitation page:
 
@@ -903,12 +951,17 @@ records *Registration awaiting approval* with `method` `site_sso`.
   the provider as before, whatever this switch says.
 - **Someone still waiting** who signs in through the provider again is
   signed in and is still waiting.
+- **Someone invited to the site** is not held (#2450). An address with no
+  account and a live invitation here gets the invited tier at its first
+  sign-in through the provider, and the invitation is used up: the
+  invitation is already an admin's decision to let them in.
 - **Open registration off** (`:registration_enabled` false): the provider
-  creates no accounts, so this switch has nothing to act on.
+  creates no accounts except for invited addresses, so this switch has
+  nothing to act on.
 - **The setting can't be read**: a first sign-in through the provider is
   refused with "Single sign-on isn't available on this site right now. Sign
   in another way." and no account is created. Sign-ins of existing accounts
-  don't read the setting and are unaffected.
+  and of invited addresses don't read the setting and are unaffected.
 
 Operators: turn this on only once every node runs the release that has it.
 An older node ignores the switch and makes new single sign-on accounts

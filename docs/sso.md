@@ -58,8 +58,8 @@ The sign-in page then offers "Sign in with Sso" alongside password/magic-link.
   wait for an admin.
 - **Invite-only respected.** With `:registration_enabled` false, SSO signs in
   existing accounts only; unknown emails are refused, not auto-provisioned.
-  To let a new person in, a platform admin invites their address from **Team**
-  (`/editor/team`, see
+  To let a new person in, an admin invites their address: a platform admin
+  from **Team** (`/editor/team`), a site admin from **Registrations** (see
   [Invite someone to a site](account-administration.md#invite-someone-to-a-site)).
   An address with no account and a live invitation **a platform admin sent**
   is admitted through SSO (#2450): the account is created and every such
@@ -142,8 +142,9 @@ not trusted for everything it asserts:
   is refused rather than handed to the provider's user.
 - **New people** get an account (`:viewer`) and a `:viewer` membership on this
   site only — unless open registration is off, in which case only existing
-  accounts can sign in. On an invite-only site, invite new people from **Team**
-  instead: an address with no account and a live invitation to this site
+  accounts can sign in. On an invite-only site, invite new people instead,
+  from **Team** as a platform admin or from **Registrations** as a site admin
+  ([Invite someone as a site admin](account-administration.md#invite-someone-as-a-site-admin)): an address with no account and a live invitation to this site
   signs in through the site's provider and gets the invited tier straight
   away, from whoever sent the invitation, and the invitation is used up
   (#2450). That holds with open registration on or off, and the approval

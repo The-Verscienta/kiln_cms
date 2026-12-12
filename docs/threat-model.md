@@ -2236,7 +2236,8 @@ decision: [ADR 0030](decisions/0030-the-second-factor-requirement-fails-open-and
 
 ### Site invitations (`/auth/invite/:invite_token`, #2135)
 
-A platform admin invites an address to a site from `/editor/team`; the invitee
+A platform admin invites an address to a site from `/editor/team`, and a
+standing site admin to their own site from `/editor/registrations` (#2451); the invitee
 opens the mailed link and sets up an account, or adds the site to the account
 they have. The link is the only credential, so this is a bearer token that
 creates an account and grants a site tier.
