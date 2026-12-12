@@ -276,6 +276,36 @@ clicked, and a GET that unsubscribed would drop readers who never asked to go.
 Confirmation links mailed before this change still work: they open the page,
 one click from done.
 
+### Repeat sign-ups and the confirmation mail
+
+Signing up again with an address that is still waiting for confirmation mails
+the link again, because people lose the first one. Each address has a cooldown
+on that mail, per site (#2500):
+
+- at most **one confirmation mail per ten minutes**, and
+- at most **three a day**.
+
+A sign-up inside the cooldown still succeeds and gets the same "check your
+inbox" page. Only the mail is withheld, so the page doesn't reveal whether the
+address is waiting for confirmation. Any earlier mail's link still works,
+because a repeat sign-up never changes the token it carries. Without the
+cooldown, someone rotating IP addresses (past the `:form` bucket) could make
+the site mail an inbox that never asked for it, and harm the site's sender
+reputation. The same address on another site has its own budget.
+`name+tag@example.com` and `name@example.com.` spend `name@example.com`'s
+budget, though each is its own subscriber row: a variant's mail confirms the
+variant, not the plain address. Provider-specific aliases, such as Gmail's
+ignored dots, are not folded. An administrator adding a subscriber at
+`/editor/newsletter` is not subject to the cooldown, so that is the way to get
+someone a fresh link inside it.
+
+A withheld mail is logged without the address ("Withheld a newsletter
+confirmation mail"): at `info` level inside the ten minutes, and at `warning`
+once the day's three are spent. The windows are fixed and line up
+with the clock (`KilnCMS.Accounts.ThrottleStore`). So two mails can go out
+seconds apart across a ten-minute boundary, and up to six around midnight UTC.
+The limits are not configurable. See `KilnCMS.Newsletter.ConfirmationThrottle`.
+
 Everything but sign-up is authorized by an opaque per-subscriber token rather
 than a session. Sign-up needs no authorization because it can only ever produce
 a `:pending` row, which receives nothing until the address owner clicks the link

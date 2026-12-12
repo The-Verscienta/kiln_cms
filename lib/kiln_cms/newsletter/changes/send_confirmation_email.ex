@@ -59,8 +59,10 @@ defmodule KilnCMS.Newsletter.Changes.SendConfirmationEmail do
 
   @impl true
   def change(changeset, _opts, _context) do
-    Ash.Changeset.after_action(changeset, fn _changeset, record ->
-      maybe_send(record)
+    Ash.Changeset.after_action(changeset, fn changeset, record ->
+      # The per-address cooldown (#2500, `ThrottleConfirmation`) refused this
+      # mail: the sign-up still succeeds, exactly as one that mails.
+      unless changeset.context[:confirmation_throttled?], do: maybe_send(record)
       {:ok, record}
     end)
   end
