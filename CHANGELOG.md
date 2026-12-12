@@ -228,6 +228,9 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Security
 
+- **The release image offers post-quantum key exchange: its builder moves to Debian trixie (OpenSSL 3.5), so connections to Postgres, storage, webhooks, mail, SSO and SFTP offer hybrid ML-KEM-768 + X25519 first.**
+  Built on bookworm's OpenSSL 3.0, OTP's crypto had no ML-KEM; the image build now fails if any of it goes missing. No setting changes, and the other side has to support it too.
+  ([#3817](https://github.com/The-Verscienta/kiln_cms/issues/3817))
 - **`decimal` moves to 3.2.1 for EEF-CVE-2026-137152 (GHSA-qmqp-j3wm-3563, medium): `Decimal.parse/1` on a long run of fraction zeros could raise or exhaust CPU.** Lock-only upgrade; no migration, no API change. ([#3794](https://github.com/The-Verscienta/kiln_cms/pull/3794))
 - **`hpax` (HTTP/2 header compression, used by Bandit and Mint) moves to 1.1.1 for three medium advisories: never-indexed header values leaking through block size (EEF-CVE-2026-129527), encoding cost that grows with a peer-chosen table size (EEF-CVE-2026-139970), and table entries holding whole socket reads in memory (EEF-CVE-2026-144493).** Lock-only upgrade; no migration, no API change. ([#3808](https://github.com/The-Verscienta/kiln_cms/pull/3808))
 - **Newsletter sign-up no longer re-mails the confirmation link without limit: each address gets at most one confirmation mail per ten minutes and three a day, per site.**
