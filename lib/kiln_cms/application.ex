@@ -241,6 +241,12 @@ defmodule KilnCMS.Application do
       # challenge gate or analytics, and they cannot crowd it out. A full
       # supervisor drops the request (`KilnCMS.Accounts.SignInUnlock`).
       {Task.Supervisor, name: KilnCMS.Accounts.SignInUnlock.TaskSupervisor, max_children: 20},
+      # The headless password-reset and magic-link requests' hand-off (#2511,
+      # `KilnCMS.Accounts.RecoveryRequest`), apart for the same reason. The two
+      # kinds share it; a headless unlock request uses the unlock supervisor
+      # above, as the browser form does. So a reset or magic-link flood cannot
+      # shed unlock requests, but can shed each other.
+      {Task.Supervisor, name: KilnCMS.Accounts.RecoveryRequest.TaskSupervisor, max_children: 20},
       # Media downloads bounded by `Ingest.store_url/2`'s `:fetch_timeout`
       # (#3327): API imports and the importers' sideloads, each up to a minute.
       # Apart from the shared supervisor so slow downloads cannot crowd out S3
@@ -610,6 +616,9 @@ defmodule KilnCMS.Application do
     {:private_args_scrub_cron, KilnCMS.Jobs.PrivateArgsScrub, "KILN_PRIVATE_ARGS_SCRUB_CRON",
      "finished jobs discarded after a crash will keep form submissions and automation " <>
        "payloads in their args until the next boot. See #2992."},
+    {:form_retention_cron, KilnCMS.Forms.RetentionWorker, "KILN_FORM_RETENTION_CRON",
+     "form entries will NOT be deleted at the end of their retention, so they are kept " <>
+       "forever. See #2265."},
     {:crawler_ranges_cron, KilnCMS.CrawlerVerification.RangesWorker, "KILN_CRAWLER_RANGES_CRON",
      "search engines' published crawler IP ranges will NOT be fetched at all (no " <>
        "boot or stale-list fetch either): once a list is stale, DuckDuckBot stays " <>

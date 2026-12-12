@@ -14,8 +14,20 @@ and review submissions in the same builder.
   on/off toggle — see Side effects below), and `challenge` (`:off`, the
   default, or `:always`), whether visitors must complete a human-verification
   check (#2249, see [Abuse protection](#abuse-protection)). Also an
-  optional `time_zone`, which only decides when a date has passed (see
-  [Date and time limits](#date-and-time-limits)).
+  optional `time_zone`, which decides when a date has passed (see
+  [Date and time limits](#date-and-time-limits)) and which zone the builder
+  shows the schedule in. Since #2264 and #2265 it also has:
+  - `opens_at` and `closes_at`, the open/close schedule, stored in UTC
+    (see [Open and close a form on a schedule](#open-and-close-a-form-on-a-schedule));
+  - `max_entries` (1 to 1,000,000) and `max_entries_per_email` (1 to 1,000),
+    the entry limits (see [Limit how many entries a form takes](#limit-how-many-entries-a-form-takes));
+  - `closed_message`, up to 4,000 characters, shown in place of the fields
+    while the form is closed (see [Say why a form is closed](#say-why-a-form-is-closed));
+  - `retention_days` (0 to 3,650): empty uses the site default, `0` keeps
+    entries forever, and a number deletes each entry that many days after
+    it arrived (see [Delete old entries automatically](#delete-old-entries-automatically)).
+
+  Each is empty by default, so an existing form behaves as before.
 - `FormField` — machine name (the key in each submission), label, type
   (see [Field types](#field-types)), required flag, options (`select`,
   `radio`, `checkboxes`), `min_value` / `max_value` / `step` (`number`,
@@ -29,7 +41,9 @@ and review submissions in the same builder.
   `unavailable`, or empty when the form asked for none), plus a timestamp.
   **Privacy-first: no IP, no user agent** (rate limiting uses the IP
   transiently). Admin-only to read, moderate, or delete; deleting a form
-  removes its submissions.
+  removes its submissions. Entries can also be deleted on a schedule
+  ([Delete old entries automatically](#delete-old-entries-automatically))
+  or by email address ([Erase entries by email address](#erase-entries-by-email-address)).
 - `FormSpamSettings` — one row per org, a disallowed-keyword list for the
   spam scorer below. Admin-only, never delivered.
 - `SiteEmbedSettings` — one row per org, this org's default `frame-ancestors`
@@ -37,8 +51,13 @@ and review submissions in the same builder.
   delivered — same shape as `FormSpamSettings`.
 - `SiteFormRedirects` — one row per org, the other sites its forms may
   redirect to (#2264). Admin-only; the list itself is never delivered.
+- `FormRetentionSettings` — one row per org, how long this site keeps form
+  entries by default (#2265): `retention_days` from 1 to 3,650, or empty
+  (no row) to keep them forever. Admin-only to read and write. The daily
+  retention job reads it as its own system actor, `:form_retention`, which
+  may only read it.
 
-All three are edited on **`/editor/forms/settings`**
+All four are edited on **`/editor/forms/settings`**
 (`KilnCMSWeb.FormSettingsLive`, #1232), linked from the Forms page. The first
 two used to be reachable only through the generic Ash Admin resource UI, which
 `config/prod.exs` compiles out — so on a production deployment neither had any
@@ -198,7 +217,10 @@ The `:form` content block references a form by slug:
   active gets a 404 in the same layout. An inactive form renders
   nothing (a form or field edit drops the site's cached pages on every node
   at once, and a page that renders a form carries the form in its `ETag`, so
-  a revalidating client sees the edit too). Kiln's own text in the form (the
+  a revalidating client sees the edit too). The exception is an inactive form
+  with a closed message, and a form outside its schedule: the block shows the
+  message in place of the fields
+  ([Say why a form is closed](#say-why-a-form-is-closed)). Kiln's own text in the form (the
   **Submit** label, "required", **Select…**, error messages, the
   human-verification widget) is in the article's language, the one its
   `<article lang>` declares, which a fallback page can make differ from the
@@ -234,10 +256,15 @@ The `:form` content block references a form by slug:
   carries its `condition` (`null` when it has none), and a JSON answer lists
   under `discarded` the fields whose values were dropped because their
   condition hid them; see
-  [Headless front ends](#headless-front-ends).
+  [Headless front ends](#headless-front-ends). Since #2264 the schema also
+  says whether the form takes submissions now (`accepting`,
+  `closed_message`, `opens_at`, `closes_at`), and a closed form's POST
+  answers a 422 with `closed: true`; see
+  [Closed forms over the API](#closed-forms-over-the-api).
 - **The form's own page**, `GET /forms/<slug>` (#2138), renders an active
   form with no content around it: its name, description and fields inside the
-  site's layout. See [below](#share-a-form-at-its-own-address).
+  site's layout. See [below](#share-a-form-at-its-own-address). An inactive
+  form with a closed message renders that message there instead of a 404.
 - **A form with a field condition** loads one more small script, which
   shows and hides its fields as the visitor answers; with no script every
   field is shown. See
@@ -298,7 +325,9 @@ them instead of **Time**: the server then accepts nothing else.
 ## Save changes on the settings tabs
 
 The form's own settings live on four tabs of the builder: **General** (name,
-address, submit button, time zone, human verification), **Notifications**,
+address, submit button, time zone, human verification, and under
+**Availability** the schedule, entry limits, closed message and how long
+entries are kept), **Notifications**,
 **Confirmations** (success message, redirect, autoresponder) and **Embed**.
 Unlike a field, which saves as you edit it, each of these tabs saves only when
 you click its **Save** button. You need the **admin** role.
@@ -1283,6 +1312,300 @@ migration, v1.13.0's 530 form and org-settings tests passed.
 We also haven't tested the new admin controls with a keyboard or on narrow
 screens. Native speakers haven't reviewed the Spanish and French text.
 
+## Open and close a form on a schedule
+
+A form can take entries only between two times, such as a sign-up that opens
+on Monday at 09:00 and closes on Friday at 17:00 (#2264). You need the
+**admin** role.
+
+1. Open **Forms** (`/editor/forms`), click the form's name, then click
+   **General**.
+2. Find **Availability**. The badge beside it says what the form does now:
+   **Open now**, **Not open yet**, **Closed** or **Inactive**.
+3. In **Opens**, pick the date and time the form starts taking entries. In
+   **Closes**, pick when it stops. Leave either one blank for no limit on that
+   side. The line under them names the zone you are typing in, for example
+   *Times are in Europe/London, the form's time zone.* It is the form's
+   **Time zone** on the same tab, or the deployment's default when that is
+   empty. If you change **Time zone** in the same save, the times are read in
+   the new zone.
+4. Click **Save**. The message *Saved.* appears and the badge shows the new
+   state.
+
+How the schedule works:
+
+- **The form is open from Opens and closed from Closes.** With **Closes** at
+  17:00, a submission at 16:59:59 is stored and one at 17:00:00 is refused.
+- **Kiln stores both times in UTC.** A time that a clock change skips is
+  moved to just after the change. A time that happens twice when the clocks
+  go back means the first of the two.
+- **A closed form shows its message, not its fields**, on a page's form
+  block, on its own page and in the embed. See
+  [Say why a form is closed](#say-why-a-form-is-closed).
+- **The schedule is checked first.** A submission to a closed form is
+  refused before its fields are checked, and nothing is stored. A bot caught
+  by the honeypot gets the same answer as a person.
+- **Pages can take a few minutes to show the change. Submissions are refused
+  on time.** A form's own page is sent with
+  `Cache-Control: public, max-age=60, stale-while-revalidate=300`, so a
+  browser or a CDN can keep showing the fields for a few minutes after the
+  form closes, or the closed message after it opens. Kiln decides the state
+  when it renders a page, not when it caches the page's content, and a page
+  with a form block carries the state in its `ETag`. A visitor who sends the form from an
+  old page gets the closed message.
+
+What can go wrong:
+
+- **"must be later than the opening time".** **Closes** is at or before
+  **Opens**. Nothing on the tab is saved.
+- **"Enter the opening time as a date and a time, like 2026-12-01 09:00."**
+  (or the same for the closing time). The value isn't a date and a time.
+  Nothing on the tab is saved.
+
+## Limit how many entries a form takes
+
+A form can stop after a number of entries, or after one address has sent it
+a number of times (#2264). You need the **admin** role.
+
+1. Open the form in the builder and click **General**.
+2. Under **Availability**, fill in **Maximum entries** for the most entries
+   the form takes in total, or **Maximum entries per email address** for the
+   most one address may send. Leave a box empty for no limit.
+3. Click **Save**.
+4. Click **Entries**. With **Maximum entries** set, the tab says how many are
+   stored, for example *48 of 50 entries stored.* Once the form is full it
+   adds *The form is full and refuses new entries.*
+
+### How Maximum entries counts
+
+- **It counts the entries stored now, spam left out.** Deleting entries makes
+  room again, whether you delete them on the **Entries** tab, by
+  [retention](#delete-old-entries-automatically) or by
+  [erasure](#erase-entries-by-email-address). Marking an entry spam frees its
+  place too, and marking a spam entry reviewed takes one.
+- **A full form refuses every submission, spam included**, so a bot learns
+  nothing a person doesn't. Spam never counts toward the limit.
+- **Two visitors can't take the last place.** The count is made when the
+  entry is stored, and submissions to the same form wait for each other, so
+  a form never stores more than its limit.
+- **A full form keeps showing its fields until a submission is refused.**
+  Kiln doesn't count entries to draw a page, so a visitor can fill in a full
+  form and only learn it is full after sending it. They then see the closed
+  message, and what they typed is not stored. To stop people filling it in,
+  close the form once it is full: set **Closes**, or untick **Active** and
+  write a closed message. The API's `accepting` stays `true` for a full form
+  for the same reason.
+- **Lowering the limit below the stored count** makes the form full at once.
+  No entry is deleted.
+
+### How Maximum entries per email address counts
+
+- **It counts by the first email field the visitor fills in**, in the
+  form's field order. The address is compared with spaces around it removed
+  and capital letters ignored, so `Ada@Example.com` and `ada@example.com`
+  are one address. Only stored entries that aren't spam count, so once an
+  address's entries are deleted, by hand, by
+  [retention](#delete-old-entries-automatically) or by
+  [erasure](#erase-entries-by-email-address), it can send the form again. It
+  is not a lifetime limit.
+- **A visitor over the limit gets an error on that field:** *This email
+  address has already been used to send this form.* Nothing is stored.
+- **It needs an email field.** On a form without one, the box's help says
+  *This form has no email field, so this limit has nothing to count until you
+  add one.* A visitor who leaves an optional email field empty is not
+  limited.
+- **A submission scored as spam is never refused by this limit.** It is
+  stored as spam, and doesn't count.
+
+**The per-address limit tells people whether an address has been used.**
+Anyone who types an address and sends the form learns from the error that
+the address has already sent it. Kiln doesn't check that the visitor owns
+the address, so anyone can use someone else's address first, and that person
+is then turned away. Use it to cut down repeat sign-ups, not where being
+locked out matters, such as a vote. There is no limit per visitor or per
+browser: Kiln keeps no visitor state for forms.
+
+## Say why a form is closed
+
+A closed form can tell visitors why, in place of its fields (#2264). You need
+the **admin** role.
+
+1. Open the form in the builder and click **General**.
+2. Under **Availability**, write the text in **Message while closed**, for
+   example *Registration has closed. See you next year.*
+3. Click **Save**.
+
+The message is shown before the form opens, after it closes and once it is
+full. **With a message, an inactive form shows it too**: its page, its form
+blocks and its embed show the message, where a form with no message answers
+404 or shows nothing. The message is public: anyone who opens the form's
+address can read it, even while the form is inactive.
+
+Without a message, visitors read Kiln's own text:
+
+| The form is | Visitors read |
+| --- | --- |
+| not open yet | *This form isn't open yet.* |
+| full | *This form has received all the entries it can take.* |
+| past its closing time | *This form is no longer accepting submissions.* |
+| inactive | nothing: the form block is left out, and its page and embed answer 404 |
+
+Where visitors see it:
+
+| Where | Closed by its schedule, or inactive with a message | Full |
+| --- | --- | --- |
+| A form block on a page | the message, in place of the fields | the fields |
+| The form's own page, `/forms/<slug>` | the message | the fields |
+| The embed, `/forms/<slug>/embed` | the message | the fields |
+| After sending the form on the site | a page headed **This form is closed** with the message and a **Back** link (HTTP 200) | the same |
+| After sending the form in an embed | the frame shows **This form is closed** and the message | the same |
+
+The message is drawn as
+`<div class="kiln-form-closed" data-kiln-form-closed="<slug>" role="status">`,
+so a theme can style it.
+
+### Closed forms over the API
+
+`GET /api/forms/<slug>` has four more keys. Older clients ignore them.
+
+- `accepting`: `true` while the form takes entries by its schedule and its
+  **Active** flag. A full form reads `true` until a submission is refused.
+- `closed_message`: the text to show while `accepting` is `false` (the form's
+  own, or Kiln's default), and `null` while it is `true`.
+- `opens_at` and `closes_at`: ISO 8601 in UTC, such as
+  `"2026-12-01T09:00:00Z"`, or `null`.
+
+An inactive form with a closed message answers `200` with
+`"accepting": false`, `"challenge": null` and `"fields": []`. Without a
+message it is a 404, as before.
+
+A submission to a closed form, `POST /api/forms/<slug>`, answers `422`:
+
+```json
+{
+  "ok": false,
+  "closed": true,
+  "reason": "not_open_yet",
+  "message": "This form isn't open yet.",
+  "errors": {"form": "is no longer accepting submissions"}
+}
+```
+
+`reason` is `not_open_yet`, `ended`, `full` or `inactive`. `errors.form` is
+the text an inactive form was always refused with, so a client that reads
+only `errors` still shows something. An address over the per-address limit
+is an ordinary field error:
+
+```json
+{"ok": false, "errors": {"email": "has already been used to send this form"}}
+```
+
+See [Embeddable forms](api.md#embeddable-forms) for the rest of the API.
+
+## Delete old entries automatically
+
+Kiln can delete form entries a set time after they arrive, so a form doesn't
+keep visitors' data forever (#2265). Each form keeps its entries for its own
+setting, or else the site's default. With neither, entries are kept until you
+delete them, as before. You need the **admin** role.
+
+To set the site's default:
+
+1. Open **Forms** (`/editor/forms`) and click **Form settings**.
+2. Under **Keep form entries**, choose **Delete entries after**: **Forever**,
+   **30 days**, **90 days**, **180 days**, **365 days** or **730 days**.
+3. Click **Save**. The message *How long entries are kept saved.* appears.
+
+To set one form's own:
+
+1. Open the form in the builder and click **General**.
+2. In **Keep entries**, choose **Site default**, **Keep forever** or a number
+   of days. **Site default** names what the site uses now, for example
+   **Site default (90 days)**. **Keep forever** keeps this form's entries
+   whatever the site default says.
+3. Click **Save**.
+4. Click **Entries**. The tab says *Entries are deleted 90 days after they
+   arrive.* (or *Entries are kept until you delete them.*), and each entry
+   shows the day it will go, such as *Deleted on 2027-03-01*.
+
+A stored number of days that isn't one of the choices is listed with them,
+so the menu always shows what is stored.
+
+How the deleting works:
+
+- **A job runs once a day**, at 03:40 UTC by default
+  (`KilnCMS.Forms.RetentionWorker`; set
+  [`KILN_FORM_RETENTION_CRON`](environment-variables.md) to
+  change it, or `false` to stop it). It goes through every form of every
+  site, active or not, and deletes each entry that arrived that many days ago
+  or earlier. An entry goes at the first run on or after its date, so up to a
+  day after the date the **Entries** tab shows.
+- **Every entry is deleted, whatever its status**: new, reviewed and spam.
+  Spam is still also deleted after 30 days by the
+  [spam prune](#spam-moderation-477), so it goes at whichever comes first.
+- **The first run deletes the backlog.** Choose 90 days for a form with two
+  years of entries, and the next run deletes every entry older than 90 days.
+  Click **Export CSV** on the **Entries** tab first to keep a copy. Kiln
+  doesn't export entries before deleting them: there is no automatic export.
+- **Deleting entries makes room** under
+  [Maximum entries](#how-maximum-entries-counts).
+- **Each form that lost entries is recorded** as a `form_entries_deleted`
+  event in the site's security log, with how many went and which form; never
+  what they held. See [Security events](security-events.md).
+- **If the site default can't be read**, forms that use it lose nothing that
+  run. The job logs a warning and is retried. **Form settings** then says
+  *This setting couldn't be read, so it can't be changed right now.*
+
+## Erase entries by email address
+
+When someone asks you to delete their data, you can delete every entry on
+the site that holds their email address (#2265). You need the **admin** role.
+
+1. Open **Forms** (`/editor/forms`) and click **Form settings**.
+2. Under **Erase a visitor's entries**, type the address in **Email
+   address**.
+3. Click **Delete entries**. The browser asks *Delete every entry on this
+   site that holds this address? This can't be undone.* Confirm.
+4. The message says how many went, for example *Deleted 3 entries that held
+   that address.*, and the box is emptied.
+
+What it deletes:
+
+- **Every entry of every form on this site in which an answer is exactly
+  that address.** Spaces around it and capital letters don't matter. Every
+  status is deleted, spam included.
+- **Not an address inside a longer answer**, such as a message that mentions
+  it. Find those on the form's **Entries** tab and delete them by hand.
+- **This site only.** On a deployment with several sites, erase on each site
+  that has forms.
+
+Each request is recorded as a `form_entries_deleted` event in the site's
+security log, naming you and how many entries went, even when none matched.
+The address is never recorded or logged.
+
+What it does not reach:
+
+- **Mail already sent.** Notification and confirmation emails already
+  delivered keep their copies. One not sent yet finds no entry and sends
+  nothing.
+- **Webhook deliveries already made.** The receiving system keeps what it
+  got, and Kiln's webhook delivery log keeps the `form.submitted` payload
+  until it is pruned, after 30 days by default. See
+  [Data flows](data-flows.md#what-erasure-does-not-reach).
+- **Exports already downloaded**, and backups.
+- **Erasing an account doesn't do this.** Form entries aren't linked to
+  accounts, so erasing a user leaves them. Erase by address here as well.
+
+What can go wrong:
+
+- **"Enter an email address, like name@example.com."** The box doesn't hold
+  an address. Nothing was deleted, and the box keeps what you typed.
+- **"You don't have permission to delete this site's form entries."** You
+  aren't an admin of this site.
+- **"The entries could not be deleted. Nothing was deleted."** Something else
+  failed, such as writing the security event. The whole request was rolled
+  back.
+
 ## Duplicate a form
 
 A duplicate copies a form's settings and fields into a new, inactive form, so
@@ -1424,7 +1747,7 @@ What the page sends with it:
 
 | Header | Value | Why |
 | --- | --- | --- |
-| `Cache-Control` | `public, max-age=60, stale-while-revalidate=300` | The page changes only when an admin edits the form. A form deactivated within that minute refuses the submission anyway. |
+| `Cache-Control` | `public, max-age=60, stale-while-revalidate=300` | The page changes only when an admin edits the form, or when its schedule opens or closes it. A form deactivated or closed within that minute refuses the submission anyway. |
 | `Vary` | `Accept-Language` | Kept as published HTML sends it. The text Kiln adds around your form (the default **Submit** label, the site's chrome) follows the address's language prefix, which is already part of the cache key. |
 | `X-Robots-Tag` | `noindex` | A form is somewhere a link sends people, not content to find by search. The embed document carries `noindex` for the same reason, and forms are not listed in `sitemap.xml`. |
 
@@ -1437,7 +1760,8 @@ when none of those answer. Why it is not a route: [ADR 0059](decisions/0059-a-ge
 
 What can go wrong:
 
-- **404 at `/forms/<slug>`.** The form is inactive, the slug is wrong (slugs
+- **404 at `/forms/<slug>`.** The form is inactive and has no
+  [closed message](#say-why-a-form-is-closed), the slug is wrong (slugs
   are exact, so check the General tab), or the form belongs to another site:
   each site serves only its own forms, on its own host. The miss is recorded
   like any other 404, so it shows on the **404s** tab of
@@ -1449,7 +1773,9 @@ What can go wrong:
   given a new slug between the visitor opening the page and sending it. The
   answer is a 404 inside the site's header and footer, headed **Form not
   found**, saying *This form doesn't exist or no longer takes submissions.*
-  Nothing is stored.
+  Nothing is stored. A form deactivated with a closed message, or one that
+  closed on its schedule or filled up, answers a page headed **This form is
+  closed** with its message instead.
 - **No Back link on the thank-you page.** The link goes back to the page the
   visitor sent the form from, taken from the browser's `Referer`. It is left
   out when the browser sent none, when it names another host, or when its
@@ -1720,8 +2046,8 @@ Weights sum; a submission at or past `Kiln.Forms.SpamCheck.threshold/0`
 (default 50) is stored `:spam` — never a hard reject, since the score can be
 wrong and the row is still worth an admin's eyes. A `:spam` submission never
 reaches the autoresponder or the `form.submitted` webhook (see Side effects
-below); everything else about it — CSV export inclusion, retention — is an
-admin decision, not automatic.
+below); everything else about it, such as CSV export inclusion, is an admin
+decision, not automatic.
 
 A submission **held** by human verification (#2249) has the threshold added
 to its score, so it is always `:spam`. That is done by the scorer itself,
@@ -1736,8 +2062,9 @@ The builder's **Entries** tab filters by status, marks a submission
 spam/reviewed individually or in bulk, and exports a CSV
 (`/editor/forms/:id/entries/export.csv`, admin-gated, `?status=` filterable).
 `:spam` rows are pruned after `spam_retention_days` (config, default 30) by a
-nightly job; `:new`/`:reviewed` rows are kept indefinitely, same as before
-this feature.
+nightly job. `:new`/`:reviewed` rows are kept until an admin deletes them,
+unless the form or the site sets a retention
+([Delete old entries automatically](#delete-old-entries-automatically)).
 
 Marking an entry spam can also stop its mail. The notification and the
 confirmation are sent by jobs that read the entry when they run

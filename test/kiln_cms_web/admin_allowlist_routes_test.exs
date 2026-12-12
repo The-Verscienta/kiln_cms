@@ -28,7 +28,7 @@ defmodule KilnCMSWeb.AdminAllowlistRoutesTest do
 
   @gated @sign_in ++ ~w(/setup)
 
-  @sign_in_api ~w(/api/auth/sign_in /api/auth/sign_in/verify)
+  @sign_in_api ~w(/api/auth/recovery /api/auth/sign_in /api/auth/sign_in/verify)
   @console_api ~w(/api/security/posture /api/security/plugin-health)
   @gated_api @sign_in_api ++ @console_api
 

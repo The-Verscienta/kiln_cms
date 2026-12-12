@@ -189,6 +189,15 @@ tagged `kiln_client-vX.Y.Z` in the
   and is absent when there are none or from an older server. Documentation
   only: no code change.
 
+- **`form/2` and `submit_form/3` document the closed-form keys newer
+  servers send (kiln_cms#2264).** The schema may carry `"accepting"`,
+  `"closed_message"`, `"opens_at"` and `"closes_at"`. An inactive form with a
+  closed message answers with `"accepting" => false` and `"fields" => []`
+  instead of `:not_found`. A closed form's submission is a 422 whose body
+  adds `"closed" => true`, `"reason"` and `"message"`. An address over the
+  form's per-address limit gets an error on its email field. Documentation
+  only: bodies are passed through as before.
+
 ### Fixed
 
 - **A GraphQL `"errors"` list skips entries that aren't maps

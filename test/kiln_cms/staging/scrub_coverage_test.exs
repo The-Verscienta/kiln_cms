@@ -59,6 +59,7 @@ defmodule KilnCMS.Staging.ScrubCoverageTest do
     "field_definitions" => "content schema",
     "field_sections" => "content schema",
     "form_fields" => "form definitions (the submissions are purged)",
+    "form_retention_settings" => "site configuration",
     "form_spam_settings" => "site configuration",
     "funnel_steps" => "analytics funnel configuration",
     "funnels" => "analytics funnel configuration",

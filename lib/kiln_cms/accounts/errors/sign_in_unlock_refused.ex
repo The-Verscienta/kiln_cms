@@ -5,9 +5,11 @@ defmodule KilnCMS.Accounts.Errors.SignInUnlockRefused do
   `reason` is one of `:invalid` (made up, malformed, or not minted as an unlock
   link), `:expired`, `:used` (already redeemed, or revoked by a password change
   or reset), `:wrong_site` (minted for another site; not spent, so it still
-  works on its own site) or `:account_changed` (the address changed, or the
-  account was erased). The page that redeems shows one message for all of them;
-  the reason goes to the security log.
+  works on its own site), `:account_changed` (the address changed, or the
+  account was erased) or `:unavailable` (#2511: the link was good, but the
+  sign-in counters could not be cleared; not spent, so it can be tried again).
+  The page that redeems shows one message for all of them but `:unavailable`,
+  which only a genuine link reaches; the reason goes to the security log.
   """
   use Splode.Error, fields: [:reason], class: :invalid
 

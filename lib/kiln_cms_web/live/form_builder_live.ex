@@ -20,14 +20,17 @@ defmodule KilnCMSWeb.FormBuilderLive do
   alias KilnCMS.CMS.Conditions
   alias KilnCMS.CMS.FormField
   alias KilnCMS.Forms.Autoresponder
+  alias KilnCMS.Forms.Availability
   alias KilnCMS.Forms.DateLimits
   alias KilnCMS.Forms.EmbedPolicy
   alias KilnCMS.Forms.FieldOrder
   alias KilnCMS.Forms.Logic
   alias KilnCMS.Forms.Redirect
+  alias KilnCMS.Forms.Retention
   alias KilnCMSWeb.BackupComponents
   alias KilnCMSWeb.FormConditionsBuilder
   alias KilnCMSWeb.FormRedirectMessages
+  alias KilnCMSWeb.FormRetentionOptions
 
   import KilnCMSWeb.BlockComponents, only: [public_form_field: 1, field_width_class: 1]
 
@@ -51,6 +54,12 @@ defmodule KilnCMSWeb.FormBuilderLive do
     "active" => :general,
     "time_zone" => :general,
     "challenge" => :general,
+    "opens_at" => :general,
+    "closes_at" => :general,
+    "max_entries" => :general,
+    "max_entries_per_email" => :general,
+    "closed_message" => :general,
+    "retention_days" => :general,
     "notify_email" => :notifications,
     "success_message" => :confirmations,
     "redirect_url" => :confirmations,
@@ -99,6 +108,13 @@ defmodule KilnCMSWeb.FormBuilderLive do
          |> assign(:tab, :fields)
          |> select_field(nil)
          |> assign(:submissions, [])
+         # The entries `max_entries` counts (#2264), read with the Entries tab
+         # when the form has a limit; nil otherwise.
+         |> assign(:accepted_count, nil)
+         # The site's retention default (#2265): `{:ok, days}` (nil = forever)
+         # or `:error`, for the General tab's choice and the Entries tab's
+         # deletion dates.
+         |> assign(:site_retention, site_retention(actor, socket.assigns.current_org))
          # Entries moderation (#477): nil = every status; a submission id set
          # for the bulk mark actions, cleared on every filter change or reload
          # so a stale selection can't act on rows no longer in view.
@@ -318,7 +334,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
   def handle_event("save_form", %{"form" => params}, socket) when is_map(params) do
     opts = actor_opts(socket)
 
-    with {:ok, attrs} <- form_params(params),
+    with {:ok, attrs} <- form_params(params, socket.assigns.form),
          {:ok, fresh} <- CMS.get_form(socket.assigns.form.id, opts),
          :ok <- check_unchanged(socket, fresh, params),
          {:ok, form} <- CMS.update_form(fresh, attrs, opts) do
@@ -606,6 +622,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp stored_value(form, "autoresponder_enabled"), do: to_string(form.autoresponder_enabled)
   defp stored_value(form, "embed_mode"), do: embed_mode(form)
   defp stored_value(form, "embed_origins"), do: embed_origins_value(form)
+  defp stored_value(form, "opens_at"), do: local_input(form.opens_at, DateLimits.time_zone(form))
+
+  defp stored_value(form, "closes_at"),
+    do: local_input(form.closes_at, DateLimits.time_zone(form))
 
   defp stored_value(form, key) when is_map_key(@draft_tabs, key),
     do: Map.get(form, String.to_existing_atom(key))
@@ -668,6 +688,12 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp draft_label("active"), do: gettext("Active")
   defp draft_label("time_zone"), do: gettext("Time zone")
   defp draft_label("challenge"), do: gettext("Human verification")
+  defp draft_label("opens_at"), do: gettext("Opens")
+  defp draft_label("closes_at"), do: gettext("Closes")
+  defp draft_label("max_entries"), do: gettext("Maximum entries")
+  defp draft_label("max_entries_per_email"), do: gettext("Maximum entries per email address")
+  defp draft_label("closed_message"), do: gettext("Message while closed")
+  defp draft_label("retention_days"), do: gettext("Keep entries")
   defp draft_label("notify_email"), do: gettext("Notify email")
   defp draft_label("success_message"), do: gettext("Success message")
   defp draft_label("redirect_url"), do: gettext("Redirect after submission (optional)")
@@ -765,7 +791,98 @@ defmodule KilnCMSWeb.FormBuilderLive do
   # throw the list away; picking "only these sites" with an empty box would save
   # `[]`, which is *closed* — the opposite of the radio, and shown as the other
   # radio on the next render. Both are a refusal instead.
-  defp form_params(%{"embed_mode" => mode} = params) do
+  defp form_params(params, form) do
+    with {:ok, params} <- embed_params(params),
+         {:ok, params} <- schedule_params(params, form) do
+      {:ok, limit_params(params)}
+    end
+  end
+
+  # The schedule (#2264) is typed as wall-clock time in the form's zone: the
+  # zone this save sets, when the General tab sends one, else the stored one.
+  # Stored in UTC. A blank input clears its end of the window.
+  defp schedule_params(params, form) do
+    zone =
+      case params do
+        %{"time_zone" => zone} -> DateLimits.time_zone(%{time_zone: blank_to_nil(zone)})
+        _other -> DateLimits.time_zone(form)
+      end
+
+    Enum.reduce_while(~w(opens_at closes_at), {:ok, params}, fn key, {:ok, acc} ->
+      case Map.fetch(acc, key) do
+        :error -> {:cont, {:ok, acc}}
+        {:ok, typed} -> put_schedule_utc(acc, key, typed, zone)
+      end
+    end)
+  end
+
+  defp put_schedule_utc(params, key, typed, zone) do
+    case utc_from_local(typed, zone) do
+      {:ok, value} -> {:cont, {:ok, Map.put(params, key, value)}}
+      :error -> {:halt, {:error, schedule_error(key)}}
+    end
+  end
+
+  defp schedule_error("opens_at"),
+    do: gettext("Enter the opening time as a date and a time, like 2026-12-01 09:00.")
+
+  defp schedule_error("closes_at"),
+    do: gettext("Enter the closing time as a date and a time, like 2026-12-01 17:00.")
+
+  # Blank limits clear them, rather than reaching the integer cast as "".
+  defp limit_params(params) do
+    Enum.reduce(~w(max_entries max_entries_per_email closed_message retention_days), params, fn
+      key, acc ->
+        case acc do
+          %{^key => typed} -> Map.put(acc, key, blank_to_nil(typed))
+          _absent -> acc
+        end
+    end)
+  end
+
+  defp blank_to_nil(value) when is_binary(value),
+    do: if(String.trim(value) == "", do: nil, else: value)
+
+  defp blank_to_nil(value), do: value
+
+  # A `datetime-local` value (`2026-12-01T09:00`, seconds optional) in `zone`
+  # as UTC.
+  # A wall-clock time that a clock change skips is moved past the gap; one it
+  # repeats is the first of the two.
+  defp utc_from_local(typed, zone) do
+    with value when is_binary(value) <- blank_to_nil(typed),
+         {:ok, naive} <- parse_local(String.trim(value)) do
+      case DateTime.from_naive(naive, zone) do
+        {:ok, local} -> {:ok, DateTime.shift_zone!(local, "Etc/UTC")}
+        {:ambiguous, first, _second} -> {:ok, DateTime.shift_zone!(first, "Etc/UTC")}
+        {:gap, _before, just_after} -> {:ok, DateTime.shift_zone!(just_after, "Etc/UTC")}
+        {:error, _reason} -> :error
+      end
+    else
+      nil -> {:ok, nil}
+      _invalid -> :error
+    end
+  end
+
+  defp parse_local(<<_date::binary-size(10), "T", _hm::binary-size(5)>> = value),
+    do: NaiveDateTime.from_iso8601(value <> ":00")
+
+  defp parse_local(value), do: NaiveDateTime.from_iso8601(value)
+
+  # A stored UTC time as a `datetime-local` value in `zone`, to the minute.
+  defp local_input(nil, _zone), do: nil
+
+  defp local_input(%DateTime{} = utc, zone) do
+    local =
+      case DateTime.shift_zone(utc, zone) do
+        {:ok, local} -> local
+        {:error, _reason} -> utc
+      end
+
+    local |> DateTime.to_naive() |> NaiveDateTime.to_iso8601() |> binary_part(0, 16)
+  end
+
+  defp embed_params(%{"embed_mode" => mode} = params) do
     origins = KilnCMS.Config.OriginList.parse_list(params["embed_origins"])
 
     case {mode, origins} do
@@ -790,7 +907,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
     end
   end
 
-  defp form_params(params), do: {:ok, Map.delete(params, "embed_origins")}
+  defp embed_params(params), do: {:ok, Map.delete(params, "embed_origins")}
 
   # --- submissions: moderation helpers (#477) -----------------------------------
 
@@ -834,6 +951,16 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp status_badge_class(:new), do: "bg-info/15 text-info-ink"
   defp status_badge_class(:reviewed), do: "bg-success/15 text-success-ink"
   defp status_badge_class(:spam), do: "bg-error/15 text-error-ink"
+
+  # The General tab's availability badge (#2264), by the schedule and the
+  # `active` flag; whether the form is full shows on the Entries tab.
+  defp availability_badge_class(:open), do: "bg-success/15 text-success-ink"
+  defp availability_badge_class({:closed, _reason}), do: "bg-base-200 text-base-content/80"
+
+  defp availability_label(:open), do: gettext("Open now")
+  defp availability_label({:closed, :inactive}), do: gettext("Inactive")
+  defp availability_label({:closed, :not_open_yet}), do: gettext("Not open yet")
+  defp availability_label({:closed, :ended}), do: gettext("Closed")
 
   defp status_label(:new), do: gettext("New")
   defp status_label(:reviewed), do: gettext("Reviewed")
@@ -982,7 +1109,53 @@ defmodule KilnCMSWeb.FormBuilderLive do
         actor_opts(socket)
       )
 
-    assign(socket, :submissions, submissions)
+    socket
+    |> assign(:submissions, submissions)
+    |> assign(:accepted_count, accepted_count(socket))
+  end
+
+  # Read as the admin, with `authorize_with: :error`: a refused read would
+  # answer "no row", which means "forever", and the Entries tab would then say
+  # entries are kept when they are not.
+  defp site_retention(actor, org) do
+    case CMS.list_form_retention_settings(
+           actor: actor,
+           tenant: org,
+           authorize_with: :error
+         ) do
+      {:ok, []} -> {:ok, nil}
+      {:ok, [%{retention_days: days} | _rest]} -> {:ok, days}
+      _unreadable -> :error
+    end
+  end
+
+  # How long this form keeps entries (#2265): `{:ok, days}` (nil = forever),
+  # or `:error` when it follows a site default that couldn't be read.
+  defp form_retention(%{retention_days: nil}, :error), do: :error
+
+  defp form_retention(form, site_retention),
+    do: {:ok, Retention.effective_days(form, elem_or_nil(site_retention))}
+
+  defp elem_or_nil({:ok, days}), do: days
+  defp elem_or_nil(:error), do: nil
+
+  defp deleted_on(inserted_at, days) do
+    case Retention.deletes_at(inserted_at, days) do
+      nil -> nil
+      at -> Calendar.strftime(at, "%Y-%m-%d")
+    end
+  end
+
+  # What `max_entries` counts (#2264), only for a form that has the limit.
+  defp accepted_count(%{assigns: %{form: %{max_entries: nil}}}), do: nil
+
+  defp accepted_count(socket) do
+    opts = Keyword.put(actor_opts(socket), :load, [:accepted_submission_count])
+
+    case CMS.get_form(socket.assigns.form.id, opts) do
+      {:ok, form} -> form.accepted_submission_count
+      {:error, _error} -> nil
+    end
   end
 
   # Persist a full id ordering as 0-based positions, all or nothing (#2717):
@@ -2649,6 +2822,146 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   )}
                 </p>
               </div>
+              <%!-- Availability (#2264): a schedule, entry limits and what a
+                    visitor reads while the form is closed. --%>
+              <fieldset
+                id="gf-availability"
+                class="sm:col-span-2 grid gap-3 border-t border-base-300 pt-4 sm:grid-cols-2"
+              >
+                <legend class="sr-only">{gettext("Availability")}</legend>
+                <div class="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
+                  <h3 class="text-sm font-semibold">{gettext("Availability")}</h3>
+                  <span
+                    id="gf-availability-status"
+                    class={[
+                      "rounded px-2 py-0.5 text-xs",
+                      availability_badge_class(Availability.status(@form))
+                    ]}
+                  >
+                    {availability_label(Availability.status(@form))}
+                  </span>
+                </div>
+                <div>
+                  <label for="gf-opens-at" class="text-sm font-medium">{gettext("Opens")}</label>
+                  <input
+                    id="gf-opens-at"
+                    type="datetime-local"
+                    name="form[opens_at]"
+                    value={shown(@form_draft, "opens_at", stored_value(@form, "opens_at"))}
+                    aria-describedby="gf-schedule-help"
+                    class="field-input mt-1"
+                  />
+                </div>
+                <div>
+                  <label for="gf-closes-at" class="text-sm font-medium">{gettext("Closes")}</label>
+                  <input
+                    id="gf-closes-at"
+                    type="datetime-local"
+                    name="form[closes_at]"
+                    value={shown(@form_draft, "closes_at", stored_value(@form, "closes_at"))}
+                    aria-describedby="gf-schedule-help"
+                    class="field-input mt-1"
+                  />
+                </div>
+                <p id="gf-schedule-help" class="sm:col-span-2 -mt-1 text-xs text-base-content/70">
+                  {gettext(
+                    "Times are in %{zone}, the form's time zone. Leave either blank for no limit on that side. Pages can take a few minutes to show the change; submissions are refused on time.",
+                    zone: DateLimits.time_zone(@form)
+                  )}
+                </p>
+                <div>
+                  <label for="gf-max-entries" class="text-sm font-medium">
+                    {gettext("Maximum entries")}
+                  </label>
+                  <input
+                    id="gf-max-entries"
+                    type="number"
+                    min="1"
+                    max="1000000"
+                    step="1"
+                    name="form[max_entries]"
+                    value={shown(@form_draft, "max_entries", @form.max_entries)}
+                    phx-debounce="300"
+                    placeholder={gettext("No limit")}
+                    aria-describedby="gf-max-entries-help"
+                    class="field-input mt-1"
+                  />
+                  <p id="gf-max-entries-help" class="mt-1 text-xs text-base-content/70">
+                    {gettext(
+                      "Counts the entries stored now, spam left out. Deleting entries makes room again."
+                    )}
+                  </p>
+                </div>
+                <div>
+                  <label for="gf-max-per-email" class="text-sm font-medium">
+                    {gettext("Maximum entries per email address")}
+                  </label>
+                  <input
+                    id="gf-max-per-email"
+                    type="number"
+                    min="1"
+                    max="1000"
+                    step="1"
+                    name="form[max_entries_per_email]"
+                    value={shown(@form_draft, "max_entries_per_email", @form.max_entries_per_email)}
+                    phx-debounce="300"
+                    placeholder={gettext("No limit")}
+                    aria-describedby="gf-max-per-email-help"
+                    class="field-input mt-1"
+                  />
+                  <p id="gf-max-per-email-help" class="mt-1 text-xs text-base-content/70">
+                    {if Enum.any?(@fields, &(&1.field_type == :email)),
+                      do:
+                        gettext(
+                          "Counted by the first email field a visitor fills in. A visitor over the limit is told that address has already been used, so anyone who types an address learns whether it has sent this form."
+                        ),
+                      else:
+                        gettext(
+                          "This form has no email field, so this limit has nothing to count until you add one."
+                        )}
+                  </p>
+                </div>
+                <div class="sm:col-span-2">
+                  <label for="gf-closed-message" class="text-sm font-medium">
+                    {gettext("Message while closed")}
+                  </label>
+                  <textarea
+                    id="gf-closed-message"
+                    name="form[closed_message]"
+                    rows="2"
+                    phx-debounce="300"
+                    placeholder={gettext("This form is no longer accepting submissions.")}
+                    aria-describedby="gf-closed-message-help"
+                    class="field-input mt-1"
+                  >{shown(@form_draft, "closed_message", @form.closed_message)}</textarea>
+                  <p id="gf-closed-message-help" class="mt-1 text-xs text-base-content/70">
+                    {gettext(
+                      "Shown in place of the fields before the form opens, after it closes and once it is full. With a message, an inactive form shows it too, instead of a page that isn't found."
+                    )}
+                  </p>
+                </div>
+                <div class="sm:col-span-2">
+                  <label for="gf-retention" class="text-sm font-medium">
+                    {gettext("Keep entries")}
+                  </label>
+                  <select
+                    id="gf-retention"
+                    name="form[retention_days]"
+                    aria-describedby="gf-retention-help"
+                    class="field-select mt-1"
+                  >
+                    {Phoenix.HTML.Form.options_for_select(
+                      FormRetentionOptions.form_options(@form.retention_days, @site_retention),
+                      to_string(shown(@form_draft, "retention_days", @form.retention_days))
+                    )}
+                  </select>
+                  <p id="gf-retention-help" class="mt-1 text-xs text-base-content/70">
+                    {gettext(
+                      "Entries are deleted this long after they arrive, spam included, by a job that runs once a day. The site default is set in Form settings."
+                    )}
+                  </p>
+                </div>
+              </fieldset>
               <div class="sm:col-span-2 space-y-2">
                 <.draft_conflict conflicts={@draft_conflicts} tab={:general} />
                 <.button type="submit" variant="primary">{gettext("Save")}</.button>
@@ -2962,6 +3275,42 @@ defmodule KilnCMSWeb.FormBuilderLive do
           </section>
 
           <section :if={@tab == :entries} class="max-w-3xl space-y-3">
+            <% retention = form_retention(@form, @site_retention) %>
+            <p
+              :if={retention != :error}
+              id="entries-retention"
+              class="flex items-center gap-1.5 text-sm text-base-content/80"
+            >
+              <.icon name="hero-clock" class="size-4 shrink-0" />
+              <span :if={elem(retention, 1)}>
+                {ngettext(
+                  "Entries are deleted %{count} day after they arrive.",
+                  "Entries are deleted %{count} days after they arrive.",
+                  elem(retention, 1)
+                )}
+              </span>
+              <span :if={is_nil(elem(retention, 1))}>
+                {gettext("Entries are kept until you delete them.")}
+              </span>
+            </p>
+            <p
+              :if={@form.max_entries && @accepted_count}
+              id="entries-limit"
+              class="flex items-center gap-1.5 text-sm text-base-content/80"
+            >
+              <.icon name="hero-inbox-stack" class="size-4 shrink-0" />
+              <span>
+                {ngettext(
+                  "%{count} of %{max} entry stored.",
+                  "%{count} of %{max} entries stored.",
+                  @accepted_count,
+                  max: @form.max_entries
+                )}
+                <span :if={@accepted_count >= @form.max_entries} class="font-medium">
+                  {gettext("The form is full and refuses new entries.")}
+                </span>
+              </span>
+            </p>
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div role="group" aria-label={gettext("Filter by status")} class="flex gap-1">
                 <button
@@ -3103,6 +3452,18 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     {Calendar.strftime(submission.inserted_at, "%Y-%m-%d %H:%M")} UTC
                   </time>
                 </div>
+                <p
+                  :if={
+                    retention != :error &&
+                      deleted_on(submission.inserted_at, elem(retention, 1))
+                  }
+                  id={"submission-#{submission.id}-deletes"}
+                  class="mt-1 text-xs text-base-content/70"
+                >
+                  {gettext("Deleted on %{date}",
+                    date: deleted_on(submission.inserted_at, elem(retention, 1))
+                  )}
+                </p>
                 <% {current, orphaned} = entry_rows(submission.data, @fields) %>
                 <dl class="mt-1 grid gap-x-4 gap-y-0.5 sm:grid-cols-2">
                   <div :for={{field, value} <- current} class="flex gap-2">

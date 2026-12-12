@@ -21,13 +21,18 @@ defmodule KilnCMSWeb.SignInUnlockController do
   A `GET` of the link renders the same page for any token, real or not, and
   spends nothing: mail scanners follow links. The button posts back to the same
   path, and only that redeems. Every refusal renders one page, which allows for
-  a scanner that clicked through as well. A redeemed link signs nobody in: it
+  a scanner that clicked through as well. The one exception is a good link
+  whose pause could not be lifted because the sign-in counters were unreachable
+  (#2511): the link is not spent then, and the same confirm page asks again
+  with a `503`, rather than claiming success or sending the person for a new
+  link that the same fault would stop. A redeemed link signs nobody in: it
   redirects to `/sign-in` with a flash that promises nothing, because a
   challenge, the per-IP limit or a second factor may still stand in the way.
   """
   use KilnCMSWeb, :controller
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.Errors.SignInUnlockRefused
   alias KilnCMS.Accounts.SignInUnlock
   alias KilnCMS.Security.AuthEvents
 
@@ -64,11 +69,16 @@ defmodule KilnCMSWeb.SignInUnlockController do
   end
 
   def show(conn, %{"unlock_token" => token}) do
+    render_confirm(conn, 200, token, nil)
+  end
+
+  defp render_confirm(conn, status, token, error) do
     conn
-    |> put_status(200)
+    |> put_status(status)
     |> render_page(:show,
       page_title: gettext("Lift the sign-in pause"),
-      action: ~p"/auth/unlock/#{token}"
+      action: ~p"/auth/unlock/#{token}",
+      error: error
     )
   end
 
@@ -89,10 +99,28 @@ defmodule KilnCMSWeb.SignInUnlockController do
         )
         |> redirect(to: ~p"/sign-in")
 
-      {:error, _refused} ->
-        conn
-        |> put_status(422)
-        |> render_page(:invalid, page_title: gettext("Lift the sign-in pause"))
+      {:error, refused} ->
+        case SignInUnlockRefused.reason(refused) do
+          # The link was good but the pause could not be lifted (#2511). It is
+          # not spent, so the same page asks again rather than the "request a
+          # new link" one; only a genuine link gets this far, so it tells the
+          # holder nothing they did not know.
+          :unavailable ->
+            conn
+            |> put_resp_header("retry-after", "60")
+            |> render_confirm(
+              503,
+              token,
+              gettext(
+                "We couldn't lift the pause just now. Your link still works: try again in a minute."
+              )
+            )
+
+          _refused ->
+            conn
+            |> put_status(422)
+            |> render_page(:invalid, page_title: gettext("Lift the sign-in pause"))
+        end
     end
   end
 

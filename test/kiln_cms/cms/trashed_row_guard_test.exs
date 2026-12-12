@@ -151,6 +151,19 @@ defmodule KilnCMS.CMS.TrashedRowGuardTest do
       end
     end
 
+    # Core's own exemptions are the list above, with their reasons in the
+    # change module. `Changes.AllowTrashedWrites` is the opt-out for an
+    # overlay's own actions (#2530); a core action carrying it would be an
+    # exemption nobody added to that list.
+    test "no core update action opts out with AllowTrashedWrites" do
+      for resource <- @content_resources do
+        assert Enum.sort(RefuseTrashed.exempt_actions(resource)) ==
+                 Enum.sort(RefuseTrashed.exempt_actions()),
+               "#{inspect(resource)} has an update action marked AllowTrashedWrites; " <>
+                 "core's exemptions go in RefuseTrashed's list, with the reason"
+      end
+    end
+
     # Pins the exemption logic per action, without running each action: a new
     # update action refuses a trashed row unless someone adds it to the list.
     test "every other update action gets the archived_at row filter" do

@@ -36,6 +36,16 @@ defmodule Mix.Tasks.Kiln.Coverage.MergeTest do
                  end
   end
 
+  # #2525: GitHub can drop a matrix job outright, and only a whole-workflow
+  # re-run recreates it.
+  test "a subset of the shards says to re-run the whole workflow", %{tmp_dir: dir} do
+    File.write!(Path.join(dir, "shard-1.coverdata"), "")
+
+    error = assert_raise Mix.Error, fn -> Merge.shard_files!(dir, 6) end
+    assert error.message =~ "`gh run rerun <run id>`"
+    assert error.message =~ "cannot recreate a job that never existed"
+  end
+
   test "an empty directory is an error, with or without --shards", %{tmp_dir: dir} do
     assert_raise Mix.Error, ~r/No \*\.coverdata files/, fn -> Merge.shard_files!(dir, 6) end
     assert_raise Mix.Error, ~r/No \*\.coverdata files/, fn -> Merge.shard_files!(dir, nil) end

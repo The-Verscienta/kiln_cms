@@ -48,8 +48,12 @@ defmodule KilnCMSWeb.NewsletterController do
   address subscribes to this site. Only a syntactically invalid address gets a
   distinct response, since that leaks nothing about anyone.
 
-  Rate limiting is the `:form` bucket on the `:public_form` pipeline, which
-  bounds how fast anyone can make us mail an address they don't own.
+  Rate limiting is the `:form` bucket on the `:public_form` pipeline, per
+  client address. The confirmation mail also has a per-address, per-site
+  cooldown (#2500, `KilnCMS.Newsletter.ConfirmationThrottle`: one per
+  clock-aligned ten-minute window, three per day), which bounds how often anyone
+  can make us mail an address they don't own, from however many client
+  addresses. A sign-up inside it still gets the same page.
   """
   def subscribe(conn, params) do
     email = params |> Params.string("email", "") |> String.trim()

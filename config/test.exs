@@ -266,6 +266,8 @@ config :kiln_cms, KilnCMS.Accounts.AccountThrottle,
   window: :timer.minutes(15),
   mail_budget: 1_000_000,
   mail_window: :timer.hours(1),
+  # Per sender (#2451): the suite's seeded admins send many invitations.
+  invitation_sender_budget: 1_000_000,
   # The second-factor budget (#714) keys on a user id rather than an email, so
   # it cannot collide across test files the way the others can — but the 2FA
   # controller suite drives several attempts against one seeded user, and the
@@ -488,6 +490,10 @@ config :kiln_cms, KilnCMS.Challenge,
 # `:async_analytics` above, so they stay on the test's sandbox connection;
 # `KilnCMS.Accounts.SignInUnlockAsyncTest` turns the hand-off back on.
 config :kiln_cms, KilnCMS.Accounts.SignInUnlock, async: false
+
+# The headless recovery requests' hand-off (#2511) runs inline in tests too,
+# for the same reason: the task would not own a sandbox connection.
+config :kiln_cms, KilnCMS.Accounts.RecoveryRequest, async: false
 
 # Search's per-sweep time budget (#2166) is 1.5 s by default: a `Search.global/2`
 # sweep past it drops the legs it had not finished and answers those sections

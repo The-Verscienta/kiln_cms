@@ -29,7 +29,7 @@ summary, and the README carries the same table word for word.
 
 | Label | What it means | Surfaces |
 |---|---|---|
-| **Covered** | A rename, a removal or a change of meaning needs a major release and goes through the deprecation path. Additions are not breaking | The overlay contract: the `KilnCMS.CMS.Content` options and the two `*_pattern` token vocabularies; the `__kiln_*__/0` functions; the workflow action names on a content resource; the merge-argument convention; `Kiln.Plugin` callbacks; `Kiln.Block` and its DSL, the `_type` and `_version` attributes, `Kiln.Block.Renderer` and `Kiln.Block.Info`; `Kiln.FieldType`; `Kiln.Advisory` and `Kiln.Forms.SpamCheck`; `Kiln.SafeFetch`; `Kiln.Plugins`, `Kiln.Version`, `Kiln.Updates` and `Kiln.Tokens`; `KilnCMS.Blocks`, `KilnCMS.Blocks.Upcaster` and `KilnCMS.CMS.ContentTypes`; `KilnCMS.Firing.refire/3` and `refire!/3`; `KilnCMS.Migrations`; `KilnCMS.SchemaExport` and `KilnCMS.Branding`; `KilnCMSWeb.PluginRouter` and `KilnCMSWeb.AshJsonApiRouter`; the config keys; the build conventions; the `public-*` CSS hook classes; the documented environment variables; `mix kiln.update` with its documented flags, `mix kiln.plugins.doctor` and `mix kiln.search.check`. Over HTTP, under the [API guide](api.md)'s own, stricter policy: `/api/json` and `/gql`, reads and documented writes; `/api/auth/sign_in`; `/api/keys/rotate`; `/api/security/posture` and `/api/security/plugin-health` (each additive only, under its own `version`); `/api/content/:type/:slug` and `/api/content/:type/:id/revisions`; `/api/sync` and `/api/feed` (its event names, `data` fields and `busy` / `reset` reasons; ids are opaque); `/api/search` (the request and the response, not the order); `/api/resolve`; `/api/menus` and `/api/menus/:key`; `/api/ask`; `/api/locales`; `/api/site` (its three keys, each always present); `/api/schema`; `/api/provenance/verify/:type/:slug`, `/api/provenance/:type/:slug` and `/api/provenance/public-key` (provenance is on by default since 1.7); `/api/media`, `/api/media/import-url` and `/api/media/uploads[/complete]`; `/api/forms/:slug` and `embed.js`; `/mcp`; `bridge.js`; `/sitemap.xml`, `/news-sitemap.xml`, `/feed.xml` and `/feed.json`; `/preview/:token`; image transform URLs, `/media/:id/t/:ops`; and webhook deliveries: event names, payloads, and the `x-kilncms-webhook-signature` scheme |
+| **Covered** | A rename, a removal or a change of meaning needs a major release and goes through the deprecation path. Additions are not breaking | The overlay contract: the `KilnCMS.CMS.Content` options and the two `*_pattern` token vocabularies; the `__kiln_*__/0` functions; the workflow action names on a content resource; the merge-argument convention; `Kiln.Plugin` callbacks; `Kiln.Block` and its DSL, the `_type` and `_version` attributes, `Kiln.Block.Renderer` and `Kiln.Block.Info`; `Kiln.FieldType`; `Kiln.Advisory` and `Kiln.Forms.SpamCheck`; `Kiln.SafeFetch`; `Kiln.Plugins`, `Kiln.Version`, `Kiln.Updates` and `Kiln.Tokens`; `KilnCMS.Blocks`, `KilnCMS.Blocks.Upcaster` and `KilnCMS.CMS.ContentTypes`; `KilnCMS.Firing.refire/3` and `refire!/3`; `KilnCMS.Migrations`; `KilnCMS.SchemaExport` and `KilnCMS.Branding`; `KilnCMSWeb.PluginRouter` and `KilnCMSWeb.AshJsonApiRouter`; the config keys; the build conventions; the `public-*` CSS hook classes; the documented environment variables; `mix kiln.update` with its documented flags, `mix kiln.plugins.doctor` and `mix kiln.search.check`. Over HTTP, under the [API guide](api.md)'s own, stricter policy: `/api/json` and `/gql`, reads and documented writes; `/api/auth/sign_in` and `/api/auth/recovery`; `/api/keys/rotate`; `/api/security/posture` and `/api/security/plugin-health` (each additive only, under its own `version`); `/api/content/:type/:slug` and `/api/content/:type/:id/revisions`; `/api/sync` and `/api/feed` (its event names, `data` fields and `busy` / `reset` reasons; ids are opaque); `/api/search` (the request and the response, not the order); `/api/resolve`; `/api/menus` and `/api/menus/:key`; `/api/ask`; `/api/locales`; `/api/site` (its three keys, each always present); `/api/schema`; `/api/provenance/verify/:type/:slug`, `/api/provenance/:type/:slug` and `/api/provenance/public-key` (provenance is on by default since 1.7); `/api/media`, `/api/media/import-url` and `/api/media/uploads[/complete]`; `/api/forms/:slug` and `embed.js`; `/mcp`; `bridge.js`; `/sitemap.xml`, `/news-sitemap.xml`, `/feed.xml` and `/feed.json`; `/preview/:token`; image transform URLs, `/media/:id/t/:ops`; and webhook deliveries: event names, payloads, and the `x-kilncms-webhook-signature` scheme |
 | **Covered, off by default** | Not a fourth label. These ship switched off and are **supported when enabled**: bugs in them are fixed like any other, and "off" is a default, not a stability rating. Each one's switch is a covered environment variable or config key, its console screens are internal like every other admin path, and its HTTP surface, where it has one, is covered | AI block assist; the SEO generator; content experiments; oEmbed cards; demo mode; the compliance gates; referrer analytics; SSO (OIDC) and two-factor authentication, both compile-gated; the per-site integrations for AI, search, storage, push, SSO and mail |
 | **Internal** | May change in any release, including a patch, without a deprecation | Everything under `KilnCMSWeb.*` except the two routers above: LiveViews, components, the component kit's class names, and the `/editor/...` admin paths, including the per-site integration screens; AshAdmin at `/admin`; `KilnCMS.*` internals not named above (changes, calculations, workers, and anything `@doc false`); the internal write actions a content resource carries for its own bookkeeping; the console's `side-*` classes and admin design tokens; core Oban queue names; search ranking behaviour and its tuning defaults; the generated GraphQL schema module itself, as distinct from the schema it produces; seeds, fixtures, `projects/example/` and `test/support/`; `to_markdown/1` on a block module; a hand-rolled `@behaviour` when a callback is added; every other `mix kiln.*` task, and the code `mix kiln.gen.content` and `mix kiln.gen.plugin` write |
 | **Experimental** | Incomplete, or resting on a dependency that is not stable yet. May change or be withdrawn in a minor | Semantic and hybrid search and the Meilisearch backend (both feature-flagged off, and the models need a `KILN_ML=1` build); `/api/content/:type/:slug/related`, which is empty without semantic search; the Bumblebee cross-encoder reranker (`rerank: false`; its model path is not exercised in CI); the CRDT collaborative-editing prototype (`:collab_prototype`, dev and test only); GraphQL subscriptions over `/ws/gql` (on, but built on `ash_graphql`'s subscription DSL, which is still beta) |
@@ -364,16 +364,69 @@ Stated rather than discovered later.
   declares `@behaviour` instead of using the `use` form gets missing-callback
   warnings when a callback is added, which `--warnings-as-errors` turns into a
   failed build. The `use` form is what makes additions safe; prefer it.
-- **An update action you add to a content resource refuses a trashed row.**
+- **An update action you add to a content resource refuses a trashed row,
+  unless you opt it out at the action.**
   `use KilnCMS.CMS.Content` registers `KilnCMS.CMS.Changes.RefuseTrashed` on
   every update action (#2332), yours included, so a write to a record in the
-  trash fails with `Ash.Error.Changes.StaleRecord`. Only the actions in
+  trash fails with `Ash.Error.Changes.StaleRecord`. Core's own exemptions are
   `KilnCMS.CMS.Changes.RefuseTrashed.exempt_actions/0` (`:restore`,
   `:clear_reference_target`, `:convert_custom_field`, `:resnapshot_media`)
-  may write one, and an overlay cannot add to that list today
-  ([ADR 0052](decisions/0052-a-trashed-content-row-refuses-every-update-by-default-through-a-row-filter.md)). The last two
-  mean `mix kiln.fields.convert` and `mix kiln.media.resnapshot` also write
-  your content types' trashed records (#2533).
+  ([ADR 0052](decisions/0052-a-trashed-content-row-refuses-every-update-by-default-through-a-row-filter.md)).
+  The last two mean `mix kiln.fields.convert` and `mix kiln.media.resnapshot`
+  also write your content types' trashed records (#2533).
+
+  An action of your own that must write trashed rows on purpose, such as a
+  maintenance pass that has to reach the trash or a restored record would
+  come back stale, carries `KilnCMS.CMS.Changes.AllowTrashedWrites` in its own
+  `change` list, with the reason (#2530):
+
+  ```elixir
+  defmodule MyApp.Catalog.Product do
+    use KilnCMS.CMS.Content, type: :product, domain: MyApp.Catalog
+
+    actions do
+      update :retag do
+        require_atomic? false
+        accept [:seo_keywords]
+
+        change {KilnCMS.CMS.Changes.AllowTrashedWrites,
+                reason: "the keyword sweep covers trashed products too"}
+
+        change KilnCMS.CMS.Changes.UnchangedSinceRead
+        change KilnCMS.CMS.Changes.SetSearchText
+        change KilnCMS.CMS.Changes.KeepUpdatedAt
+        change {KilnCMS.CMS.Changes.FireArtifacts, only_when: :published, skip_trashed: true}
+      end
+    end
+  end
+  ```
+
+  `Example.Catalog.Product.:retag` in `projects/example` is the worked
+  example. What the marker does and does not do:
+
+  - `:reason` is required. A marker without one, or with a blank one, is a
+    compile-time warning, so a `--warnings-as-errors` build fails on it.
+  - Only an update action's own `change` list is read. A marker in the
+    resource's `changes` block, or on a create or destroy action, exempts
+    nothing and is also a compile-time warning. So is a marker with a
+    `where:`: the exemption is for the whole action, never for some rows. Nothing a caller passes
+    (context, arguments) can switch the guard off.
+  - The action then takes live and trashed rows alike, including from a
+    struct loaded before someone trashed or restored the record. What it
+    does to either is up to you, and the example above is shaped like core's
+    backfills for that reason. Most rows a sweep touches are live, so keep
+    their derived state in step (`SetSearchText` when you write a searched
+    field) and lose to an editor's save rather than overwrite it
+    (`UnchangedSinceRead`). A trashed row's artifacts were purged when it was
+    trashed, so fire with `{KilnCMS.CMS.Changes.FireArtifacts, skip_trashed: true}`,
+    which judges the row the `UPDATE` returned. Don't send a webhook for a
+    trashed row; `KeepUpdatedAt` stops the sweep from bumping `updated_at`.
+  - Your other update actions, and the ones the macro generates, still
+    refuse a trashed row. `KilnCMS.CMS.Changes.RefuseTrashed.exempt_actions/1`
+    lists every exempt update action of a resource, core's and yours, and
+    `RefuseTrashed.exempt?/1` answers for one action. Core's four exemptions
+    go by action name; the macro defines those actions, so an overlay cannot
+    declare its own action under one of those names.
 
 ## Status of this document
 

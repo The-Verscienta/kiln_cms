@@ -58,7 +58,7 @@ defmodule KilnCMS.Accounts.LastMembershipRemovalRaceTest do
   setup do
     start_supervised!({Latch, name: :last_membership_race, listener: self()})
 
-    {orgs, editor, rows, token} =
+    {orgs, editor, sender, rows, token} =
       unboxed(fn ->
         orgs = [seed_org("last-race-a"), seed_org("last-race-b")]
 
@@ -79,6 +79,15 @@ defmodule KilnCMS.Accounts.LastMembershipRemovalRaceTest do
             })
           end)
 
+        # Only a standing platform admin's invitation raises (#2451).
+        sender =
+          Ash.Seed.seed!(User, %{
+            email: "last-race-sender-#{uniq()}@example.com",
+            hashed_password: Bcrypt.hash_pwd_salt("last-membership-race-123"),
+            confirmed_at: DateTime.utc_now(),
+            role: :admin
+          })
+
         # A pending invitation to the first site, raising the account there:
         # the row `RetirePendingInvitation` locks on a removal from it.
         token = Invitations.generate_token()
@@ -90,13 +99,16 @@ defmodule KilnCMS.Accounts.LastMembershipRemovalRaceTest do
           token_hash: Invitations.hash(token),
           expires_at: Invitations.expiry(DateTime.utc_now()),
           last_sent_at: DateTime.utc_now(),
-          sent_count: 1
+          sent_count: 1,
+          invited_by_id: sender.id
         })
 
-        {orgs, editor, rows, token}
+        {orgs, editor, sender, rows, token}
       end)
 
-    on_exit(fn -> unboxed(fn -> cleanup(Enum.map(orgs, & &1.id), [editor.id]) end) end)
+    on_exit(fn ->
+      unboxed(fn -> cleanup(Enum.map(orgs, & &1.id), [editor.id, sender.id]) end)
+    end)
 
     %{editor: editor, rows: rows, token: token}
   end

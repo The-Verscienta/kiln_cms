@@ -83,6 +83,7 @@ defmodule KilnCMSWeb.ApiAuthController do
   alias KilnCMS.Accounts.Errors.ChallengeRequired
   alias KilnCMS.Accounts.Errors.PasswordResetRequired
   alias KilnCMS.Accounts.PendingSignIn
+  alias KilnCMS.Accounts.RecoveryRequest
   alias KilnCMS.Accounts.Scoping
   alias KilnCMS.Accounts.SecondFactor
   alias KilnCMS.Accounts.TwoFactorRequirement
@@ -161,6 +162,55 @@ defmodule KilnCMSWeb.ApiAuthController do
       # wrong type is a bad credential, not a missing field.
       _ ->
         unauthorized(conn)
+    end
+  end
+
+  @doc """
+  Ask for an account-recovery mail (#2511): a password-reset link, a magic
+  sign-in link, or a link that lifts a sign-in pause.
+
+  Body (`application/json`): `{"email": "...", "kind": "password_reset" |
+  "magic_link" | "sign_in_unlock"}`.
+
+  `202 Accepted {"status": "accepted"}` for every address — unknown, known,
+  held, paused, out of mail budget — in the same body and without waiting on
+  the lookup (`KilnCMS.Accounts.RecoveryRequest`). Only the mailbox learns
+  whether anything was sent. `422 missing_parameters` / `invalid_kind` for input
+  that names no address or no kind; those say nothing about any account.
+
+  Redeeming stays in the browser: the mail carries the browser link, and the
+  API has no route that spends one. The unlock link only opens on the site
+  this request was made on, as from `/sign-in/unlock`.
+  """
+  def recovery(conn, params) do
+    with :ok <- require_params([{"email", params["email"]}, {"kind", params["kind"]}]),
+         {:ok, kind} <- recovery_kind(params["kind"]),
+         :ok <- RecoveryRequest.request(kind, params["email"], AuthEvents.context(conn)) do
+      conn
+      |> put_status(:accepted)
+      |> json(%{status: "accepted"})
+    else
+      {:missing, detail} ->
+        missing_params(conn, detail)
+
+      {:invalid_kind, detail} ->
+        ApiError.send(conn, :unprocessable_entity, "invalid_kind", detail)
+
+      {:error, :invalid} ->
+        missing_params(conn, gettext("email must be a non-empty string"))
+    end
+  end
+
+  defp recovery_kind(kind) do
+    case RecoveryRequest.parse_kind(kind) do
+      {:ok, kind} ->
+        {:ok, kind}
+
+      :error ->
+        {:invalid_kind,
+         gettext("kind must be one of %{kinds}",
+           kinds: Enum.map_join(RecoveryRequest.kinds(), ", ", &Atom.to_string/1)
+         )}
     end
   end
 

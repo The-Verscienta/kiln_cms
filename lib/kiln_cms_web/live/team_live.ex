@@ -657,6 +657,13 @@ defmodule KilnCMSWeb.TeamLive do
           "That address has been sent too many invitations in the last hour. Try again later."
         )
 
+      # The per-sender budget (#2451) applies to platform admins too.
+      :sender_budget ->
+        gettext("You've sent too many invitations in the last hour. Try again later.")
+
+      :undeliverable ->
+        gettext("Couldn't send an invitation to that address.")
+
       _other ->
         ash_error_message(error,
           fallback: gettext("Couldn't add or invite that address.")
@@ -848,7 +855,10 @@ defmodule KilnCMSWeb.TeamLive do
                 gettext(
                   "Editors publish their own work. Submitting for review stays available, and admins can always publish."
                 ),
-              else: gettext("Editors submit their work for review, and an admin publishes it.")}
+              else:
+                gettext(
+                  "Editors submit their work for review, and an admin publishes it or takes it down."
+                )}
           </p>
           <button
             id="team-toggle-publishing"
@@ -952,6 +962,13 @@ defmodule KilnCMSWeb.TeamLive do
                 "Links work for %{days} days. Resending mails a new link and restarts the clock; the old link stops working. Expired invitations stay listed for %{keep} days, and inviting the address again resends it.",
                 days: Invitations.ttl_days(),
                 keep: Invitations.prune_after_days()
+              )}
+            </p>
+            <%!-- `Changes.RetirePendingInvitation` and `AddOrInvite`'s
+                  retire, both recorded as `invitation_revoked` (#2452, #2575). --%>
+            <p id="team-invitations-retire-hint" class="text-xs text-base-content/70">
+              {gettext(
+                "Changing a member's tier or custom role, or removing them, deletes their pending invitation. So does adding an invited address directly."
               )}
             </p>
             <ul class="card divide-y divide-base-content/10 overflow-hidden">

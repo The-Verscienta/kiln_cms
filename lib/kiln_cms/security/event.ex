@@ -61,6 +61,9 @@ defmodule KilnCMS.Security.Event do
     :sign_in_unlock_requested,
     :sign_in_unlocked,
     :sign_in_unlock_refused,
+    # A platform admin lifted a member's sign-in pause from the console
+    # (#2511). The actor is the admin, the target the account.
+    :sign_in_pause_lifted,
     :registration_queued,
     :registration_approved,
     :registration_rejected,
@@ -88,7 +91,21 @@ defmodule KilnCMS.Security.Event do
     :socket_session_ended,
     # An admin replaced a webhook endpoint's signing secret (#2383). The
     # target is the endpoint; never the secret or the URL.
-    :webhook_secret_rotated
+    :webhook_secret_rotated,
+    # A content-list download (#2377), `GET /editor/content/export.csv|json`:
+    # written when the stream ends, finished or not. What was asked for and
+    # how far it got; never a cell value or the filter text.
+    :content_exported,
+    # Form entries deleted in bulk (#2265): by the daily retention prune, one
+    # per form that lost any (no person), or by an admin's erasure request,
+    # one per request even when nothing matched. Never the address asked
+    # for, never an entry's data.
+    :form_entries_deleted,
+    # An invitation accepted (#2575), whatever it changed: recorded beside
+    # the `role_granted` or `registration_approved` of the membership, and on
+    # its own when the invitee already held the tier. The person is the
+    # invitee; the target is the invitation.
+    :invitation_accepted
   ]
 
   # The only metadata keys each type may carry. None names a person: who is in
@@ -138,7 +155,10 @@ defmodule KilnCMS.Security.Event do
     admin_allowlist_overridden: ~w(change count),
     sign_in_unlock_requested: ~w(surface),
     sign_in_unlocked: ~w(was_locked),
+    # `reason`: "invalid", "expired", "used", "wrong_site", "account_changed"
+    # or "unavailable" (#2511: the counters could not be cleared; not spent).
     sign_in_unlock_refused: ~w(reason),
+    sign_in_pause_lifted: ~w(was_locked),
     registration_queued: ~w(method),
     registration_approved: ~w(role via),
     registration_rejected: ~w(outcome),
@@ -161,7 +181,23 @@ defmodule KilnCMS.Security.Event do
     # `surface`: which socket re-check closed it — "gql" today.
     socket_session_ended: ~w(surface),
     # `format`: the endpoint's delivery format, "kiln" or "slack".
-    webhook_secret_rotated: ~w(format)
+    webhook_secret_rotated: ~w(format),
+    # `type`: the export's type scope ("all" or a type's identifier).
+    # `format`: "csv" or "json". `rows`: rows written. `columns`: the field
+    # column names, comma-joined, whole names only up to the value cap;
+    # `column_count` is the full count. `include_private`: whether private
+    # fields were among the columns written. `outcome`: "complete", "disconnected",
+    # "time_limit", "row_limit" or "failed". `selected`: how many ids an
+    # `ids=` selection named; absent for a filtered export.
+    content_exported: ~w(type format rows columns column_count include_private outcome selected),
+    # `reason`: "retention" or "erasure". `form_id`/`form_slug`: the form a
+    # retention prune deleted from; absent for an erasure, which spans the
+    # site's forms.
+    form_entries_deleted: ~w(deleted form_id form_slug reason),
+    # `outcome`: "joined", "raised" or "already_member". `role`: the tier the
+    # invitee now holds on the site. `via`: how the address was proved,
+    # "link" (the mailed token) or "sso".
+    invitation_accepted: ~w(outcome role via)
   }
 
   @max_metadata_keys 8

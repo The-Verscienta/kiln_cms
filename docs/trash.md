@@ -402,7 +402,7 @@ from the restored document.
   `Ash.Error.Changes.StaleRecord`, and nothing after it runs: no artifacts
   fired, no webhook, no job enqueued. Why a row filter, and how an action
   earns an exemption: [ADR 0052](decisions/0052-a-trashed-content-row-refuses-every-update-by-default-through-a-row-filter.md).
-- Four update actions are exempt, listed by
+- Four of core's update actions are exempt, listed by
   `KilnCMS.CMS.Changes.RefuseTrashed.exempt_actions/0`:
   - `:restore`, which instead requires the row to still be trashed (a second
     restore is refused);
@@ -420,7 +420,12 @@ from the restored document.
     `lock_version`.
 
   `:destroy` (the trash itself) also refuses a row that is already trashed.
-  An overlay action that must write a trashed row has no opt-out.
+- An update action an overlay adds to its own content type can opt out
+  (#2530): `change {KilnCMS.CMS.Changes.AllowTrashedWrites, reason: "…"}` in
+  the action's own `change` list. `RefuseTrashed` reads the marker off the
+  action definition, so no caller can switch the guard off, and
+  `RefuseTrashed.exempt_actions/1` lists a resource's exempt actions, core's
+  and the overlay's. See [the overlay contract](overlay-contract.md).
 - `:purge` (the hard delete) takes only a row that is still trashed (#2531).
   It filters the delete on the row (`not is_nil(archived_at)`), so a struct
   loaded while the record was in the trash is refused once someone restores

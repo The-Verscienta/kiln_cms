@@ -15,7 +15,7 @@ because they are about different objects:
 | Lists | `OrgMembership` rows for **this site** | every `User` on the **instance** |
 | Answers | who may author what *here* | who has registered at all |
 | Sets | site tier, custom role, per-member scope axes | platform role, temporary role, audiences on this site |
-| Can do | add an existing account to this site, or [invite an address by email](#invite-someone-to-a-site) | create nothing — accounts arrive by sign-up, SSO, an accepted invitation or the first-run wizard |
+| Can do | add an existing account to this site, or [invite an address by email](#invite-someone-to-a-site) (a site admin invites from Registrations) | create nothing — accounts arrive by sign-up, SSO, an accepted invitation or the first-run wizard |
 | Also | publishing policy for the site | password resets, session revocation, account removal |
 
 Both offer **temporary tiers** — the team page for the site tier, this page for
@@ -33,8 +33,8 @@ your platform-admin role authorizes none of that until `KILN_CONSOLE_HOST`
 is set:
 
 - **Off:** changing a platform role, granting a temporary role, audiences,
-  password resets, approving an account held after a restore, signing an
-  account out everywhere, deleting an account,
+  password resets, approving an account held after a restore, lifting a
+  sign-in pause, signing an account out everywhere, deleting an account,
   adding or inviting members, changing a member's tier or custom role,
   resending an invitation, and the custom roles.
 - **Still on:** on the team page, removing a member, revoking an invitation
@@ -387,9 +387,21 @@ an invitation, and grant nothing before that.
 ## Invite someone to a site
 
 Bring a person onto one site with the tier they should have there, whether or
-not they have an account yet. You need the platform admin role, and it must be
-your **standing** role: a temporary admin can open Team but cannot invite or
-resend, because an accepted invitation would outlast the grant.
+not they have an account yet. Who can invite, and from where:
+
+| You are | Invite from | Tiers | Custom role | Resend and revoke |
+|---|---|---|---|---|
+| a platform admin | **Team** (`/editor/team`), or **Registrations** | any on Team; *Editor*, *Viewer* on Registrations | yes, on Team | every invitation |
+| an admin of this site | **Registrations** (`/editor/registrations`), on this site's host | *Editor*, *Viewer* | no | invitations below admin with no custom role, whoever sent them |
+
+Either way the role must be your **standing** one: a temporary admin, of the
+platform or of the site, cannot invite or resend, because an accepted
+invitation would outlast the grant. A temporary platform admin who stands admin
+of the site is refused too. A site admin invites only to their own site, and
+only from that site's own host: asking from another site's host is refused, so
+a script on another site's pages can't use your session to invite people to
+yours. Site admins invite from [Registrations](#invite-someone-as-a-site-admin);
+the steps below are the platform admin's, on Team.
 
 Invitations work on an invite-only site (`:registration_enabled` false) too:
 that is what they are for there.
@@ -447,7 +459,8 @@ Why an invitation is not an account until it is accepted: [ADR 0050](decisions/0
      account with the invited tier on this site.
    - **A confirmed account:** they click **Accept invitation**. Nothing else
      about the account changes. If they are already a member of the site at a
-     lower tier, accepting raises them to the invited tier
+     lower tier, accepting raises them to the invited tier, as long as you
+     are still a standing platform admin when they accept
      ([If the invitee is already a member](#if-the-invitee-is-already-a-member)).
    - **An account that was registered but never confirmed:** they see the
      password form, with a note that an unconfirmed account was already started
@@ -535,13 +548,77 @@ sessions end as the accept commits.
 A **confirmed** account accepting with one click keeps all of it, as does a
 confirmed account resetting its password or signing in by magic link.
 
+### Invite someone as a site admin
+
+As a standing admin of a site, you invite people to it from
+**Registrations** (`/editor/registrations`), on the site's own host (#2451).
+Team stays a platform admin's page. You need the admin tier on the site as
+your standing role; a temporary admin tier doesn't show the form.
+
+1. Open the console on the site's host, then **Registrations** under
+   **Sign-in & access** in the sidebar (`/editor/registrations`). Below the
+   registration lists is **Invite someone**: "Email someone a link to join
+   this site as an editor or a viewer. The link works for 7 days. To invite
+   an admin or give a custom role, ask a platform admin."
+2. Enter the address in **Email** and pick a **Site tier**, *Viewer* (the
+   default) or *Editor*.
+3. Click **Send invitation**. You see "Invitation sent to (address)." and the
+   address appears under **Pending invitations (n)** with its tier, "Invited
+   by (your name)." on your own invitations, and "Expires (date and time)
+   UTC" (or "Expired" once the 7 days are up).
+4. The invitee receives the same mail as for any invitation, naming you, the
+   site and the tier, and accepts as in steps 5 and 6 above. Once they have,
+   the row is gone from **Pending invitations** and the site's security log
+   records *Invitation accepted*.
+
+Three things differ from a platform admin's **Add or invite**:
+
+- **It always sends an invitation.** An address that already has an account,
+  is already a member here, or has a registration waiting here is invited all
+  the same: nothing is added or approved, and the page says the same thing
+  whatever the address holds, so it can't be used to find out who has an
+  account. Approving a waiting registration is done in the list above, with
+  **Approve**.
+- **It never raises anyone.** If the invitee is already a member here at a
+  lower tier, accepting leaves their tier as it is and the page says "You're
+  already a member of (site) as (tier); nothing changed."
+  ([If the invitee is already a member](#if-the-invitee-is-already-a-member)).
+- **A suppressed address is not named as one.** You see "Couldn't send an
+  invitation to that address.": the suppression list is instance-wide and
+  records other sites' bounces. Ask a platform admin if it should be cleared.
+
+Each pending invitation below admin tier with no custom role has **Resend** and
+the **×** revoke button, whoever sent it; an admin-tier invitation, or one
+naming a custom role, has neither (a platform admin manages it on Team). A
+temporary site admin sees no **Invite someone** at all.
+
+If you stop being an admin of the site, the invitations you sent stay pending
+until someone revokes them or they expire (7 days), as a platform admin's do.
+They are at most *Editor*, they never raise anyone who is already a member,
+and Team lists them with you as the sender. On Registrations another site
+admin sees the row without the "Invited by" line, since they can't read your
+account, and can still resend or revoke it.
+
+A platform admin sees **Invite someone** on Registrations too. Their send
+there does what **Add or invite** on Team does (it may add an account or
+approve a registration, with the messages in step 3 of
+[Invite someone to a site](#invite-someone-to-a-site)), at
+*Editor* or *Viewer*: the form offers no other tier.
+
 ### Resend or revoke an invitation
 
-Both buttons are on the invitation's row under **Pending invitations**.
+Both buttons are on the invitation's row under **Pending invitations**, on
+Team and, for a site admin, on Registrations.
 
 - **Resend** mails a new link and restarts the 7 days. The previous link stops
-  working. You see "Invitation sent again to (address)." A standing platform
-  admin only, as for inviting.
+  working. You see "Invitation sent again to (address)." A standing admin
+  only, as for inviting: a site admin may resend invitations below admin with
+  no custom role, and may not change one to admin or add a custom role. A
+  resend makes you the invitation's sender. When a site admin resends one a
+  platform admin sent, it becomes the site admin's: from then on, accepting it
+  no longer raises someone who is already a member at a lower tier, and a
+  single sign-on through the deployment's own provider no longer admits the
+  address on it (the site's own provider and the link still do).
 - The **×** button ("Revoke the invitation to (address)") asks "Revoke this
   invitation? Its link will stop working." Confirm, and you see "Invitation
   revoked." The row is gone.
@@ -551,6 +628,12 @@ expiry, when a daily job deletes it. Entering the same address in **Add or
 invite** while it is expired resends it with the tier and custom role you
 picked this time.
 
+Below **Pending invitations** the page also says: "Changing a member's tier or
+custom role, or removing them, deletes their pending invitation. So does adding
+an invited address directly." Each of those deletes the invitation and records
+*Invitation revoked* in the security log with you as the person
+([If the invitee is already a member](#if-the-invitee-is-already-a-member)).
+
 ### If the invitee is already a member
 
 **Add or invite** refuses an address that is already on the site, but a
@@ -558,14 +641,19 @@ person can join between the invitation and the accept: through the site's own
 single sign-on, or by registering and being approved. Accepting then compares
 the invited tier with the one they hold:
 
-- **Lower than the invited tier:** the membership is raised to it. If the
+- **Lower than the invited tier, and a standing platform admin sent it:** the
+  membership is raised to it. If the
   invitation names a custom role, the membership takes that too; if not, it
   keeps its own. Everything else on the row stays: audiences, content type
   scopes, field grants. The member's sessions are signed out once the accept
   commits, so their next request runs with the new tier. The security log
   records *Role granted*, with the previous role and no person.
-- **The invited tier or higher:** nothing changes, and the invitation is used
-  up. An invitation never lowers anyone.
+- **The invited tier or higher, or anyone else sent it:** nothing changes,
+  and the invitation is used up. An invitation never lowers anyone, and one a
+  site admin sent never raises anyone (#2451): membership tiers are a platform
+  admin's to change, so a site admin's link can't undo a platform admin's
+  demotion. The same holds for an invitation whose sender's account was
+  deleted. Before this, such an invitation raised the member.
 
 An account that has **no membership at all** but still carries a legacy
 editor or admin role (the account was created before site memberships and
@@ -609,6 +697,15 @@ as the person. Otherwise a member you
 had just demoted could use the old link to raise themselves back, and one you
 had just removed could rejoin with it. Editing only a member's audiences or
 type scopes, or giving them a temporary role, leaves the invitation alone.
+Adding an invited address directly with **Add or invite** (it has a confirmed
+account now) deletes its pending invitation too, also recorded as *Invitation
+revoked* with you as the person.
+
+Every accept is recorded as *Invitation accepted*, with the invitee as the
+person and whether they joined, were raised, or already held the tier
+(`outcome` `joined`, `raised` or `already_member`), so an invitation that drops
+off **Pending invitations** without changing anything is still on the record
+([security-events.md](security-events.md)).
 
 Removing someone's last membership, on any site, also lowers their
 account-wide role to viewer and ends a temporary role below admin on the
@@ -643,9 +740,29 @@ registration on the site approved with the chosen tier, with `membership:`),
 `{:error, %Ash.Error.Invalid{}}` carrying a
 `KilnCMS.Accounts.Errors.InvitationRefused`;
 `InvitationRefused.reason/1` returns `:already_member`, `:already_invited`,
-`:suppressed` or `:mail_budget`. Every read and write runs as `actor`, so an
+`:suppressed`, `:undeliverable` (a suppressed address or a spent per-address
+budget, said to a site admin), `:mail_budget` or `:sender_budget`. Every read and write runs as `actor`, so an
 editor, a viewer or no actor gets `Ash.Error.Forbidden` before the address is
-looked up. `invite_to_org/2`, `resend_invitation/3`, `revoke_invitation/2` and
+looked up.
+
+A standing site admin passes `tenant:` the site as well, as the Registrations
+page does, and gets only `:invited` or `:reinvited`, or the `:already_invited`
+refusal; without the tenant, at admin tier, or with a `role_id`, they get
+`Ash.Error.Forbidden`:
+
+```elixir
+site_admin = Accounts.get_user_by_email!("site.admin@example.com", authorize?: false)
+org_id = Accounts.default_org_id()
+
+Accounts.add_or_invite_member(
+  %{organization_id: org_id, email: "new.viewer@example.com", role: :viewer},
+  actor: site_admin,
+  tenant: org_id
+)
+#=> {:ok, %{outcome: :invited, invitation: %KilnCMS.Accounts.Invitation{role: :viewer, ...}}}
+```
+
+`invite_to_org/2`, `resend_invitation/3`, `revoke_invitation/2` and
 `list_invitations_for_org/2` are the single steps. The accept actions are
 system-only; only the invitation page calls them.
 
@@ -665,10 +782,38 @@ On the Team page:
 - **"That address has been sent too many invitations in the last hour. Try
   again later."** Each address has a mail budget (5 invitations per hour by
   default), so the form cannot be used to flood someone's inbox.
+
+- **An error saying you have sent too many invitations in the last hour.**
+  Each person can send 30 invitations an hour (sends and resends), whatever
+  the addresses, so a single account can't make the instance mail out
+  invitation after invitation. See the next list.
 - **An error ending "must be a valid email address".** The address has no `@`,
   more than one, a space in the domain, or is over 254 characters.
 - **An error saying the tier "can only be granted by a standing admin".** Your
   admin role is temporary. Ask a standing platform admin to send it.
+
+On Registrations, a site admin sees the same messages for an address that is
+already invited and an invalid address, and also:
+
+- **"You've sent too many invitations in the last hour. Try again later."**
+  Your per-sender budget is spent: 30 invitations an hour per person, sends
+  and resends together, whatever the addresses (#2451). It bounds what one
+  account, a site admin's included, can make the instance mail out; the same
+  budget applies to platform admins. An operator can change it with
+  `config :kiln_cms, KilnCMS.Accounts.AccountThrottle, invitation_sender_budget: 30`;
+  there is no environment variable for it.
+- **"Couldn't send an invitation to that address."** No mail would go out to
+  it: it is on a suppression list, or it has been sent too many invitations
+  in the last hour (5 by default, counted across every site). The page
+  doesn't say which, because both record what other sites have mailed. Try
+  again later, or ask a platform admin, who sees the reason.
+- **"You don't have permission to invite people to this site."** Your
+  standing admin tier on this site ended, or was replaced by a temporary one,
+  after you opened the page. Reload: without a standing admin tier the form
+  is gone.
+- **"Couldn't revoke that invitation."** The revoke was refused, for the same
+  reason, or the invitation was accepted or revoked meanwhile. Reload the
+  page to see the list as it stands.
 
 On the invitation page:
 
@@ -697,8 +842,13 @@ On the invitation page:
   ([If the invitee is already a member](#if-the-invitee-is-already-a-member)).
   To change their tier, edit their row on Team.
 
-Accepting *through* single sign-on is not supported: the invitee accepts with a
-password or with an account they already have.
+An invitee with no account can also accept by signing in with single sign-on
+(#2450): through the site's own provider, for any invitation to that site, or
+through the instance's provider, for invitations a platform admin sent (all of
+them at once). The account is created with the invited tier and the invitation
+is used up, as with the link, and the site's log records `invitation_accepted`
+with `via` `sso`. Someone who already has an account accepts with the link. See
+[Single sign-on](sso.md).
 
 ## What happens when someone registers
 
@@ -802,12 +952,17 @@ records *Registration awaiting approval* with `method` `site_sso`.
   the provider as before, whatever this switch says.
 - **Someone still waiting** who signs in through the provider again is
   signed in and is still waiting.
+- **Someone invited to the site** is not held (#2450). An address with no
+  account and a live invitation here gets the invited tier at its first
+  sign-in through the provider, and the invitation is used up: the
+  invitation is already an admin's decision to let them in.
 - **Open registration off** (`:registration_enabled` false): the provider
-  creates no accounts, so this switch has nothing to act on.
+  creates no accounts except for invited addresses, so this switch has
+  nothing to act on.
 - **The setting can't be read**: a first sign-in through the provider is
   refused with "Single sign-on isn't available on this site right now. Sign
   in another way." and no account is created. Sign-ins of existing accounts
-  don't read the setting and are unaffected.
+  and of invited addresses don't read the setting and are unaffected.
 
 Operators: turn this on only once every node runs the release that has it.
 An older node ignores the switch and makes new single sign-on accounts
@@ -1449,7 +1604,11 @@ password sign-in for that address until the window ends. Anyone can cause
 the pause by typing someone's address, so the person who is paused is often
 the owner, after mistyping a password. They can wait, reset their password
 (which lifts the pause too), or have a link emailed that lifts only the pause.
-No admin is involved and there is nothing to turn on.
+No admin is involved and there is nothing to turn on. A person who can't
+reach their mailbox can ask a platform admin instead
+([Lift a sign-in pause for someone](#lift-a-sign-in-pause-for-someone)), and
+an app with its own sign-in screen can ask for the link through the API
+([`POST /api/auth/recovery`](api.md#start-an-account-recovery-from-your-app)).
 
 Anyone can follow these steps; they need access to the account's mailbox.
 
@@ -1457,7 +1616,9 @@ Anyone can follow these steps; they need access to the account's mailbox.
    me an unlock link** (after "Paused after too many attempts?"). The page
    **Lift a sign-in pause** opens (`/sign-in/unlock`).
 2. Enter the address you sign in with in **Email** and click **Email me an
-   unlock link**. The page reads: "If an account with that address is paused
+   unlock link**. Do this on the site you sign in to; the page says so under
+   the form: "Ask on the site you sign in to; the link only works there." The
+   page then reads: "If an account with that address is paused
    after too many sign-in attempts, we've emailed it a link to lift the pause.
    The link works once, within 15 minutes."
 3. Open the mail **Lift the sign-in pause on your (site) account** and click
@@ -1484,7 +1645,10 @@ was incorrect". The unlock link on the sign-in page is shown to everyone,
 paused or not, and the request page answers every address with the same
 sentence. If any of these changed when an account was paused, a stranger could
 type an address and learn that it has an account, and that someone is
-guessing at it. The account owner is told by mail instead.
+guessing at it. The account owner is told by mail instead. The one place
+that shows a pause is an account's page in `/editor/accounts`, which only
+platform admins can open
+([Lift a sign-in pause for someone](#lift-a-sign-in-pause-for-someone)).
 
 ### It adds no new trust
 
@@ -1537,7 +1701,15 @@ not cancel an older one.
   sign in, request a new one." The link was used, is older than 15 minutes,
   was opened on another site's host, or was canceled by a password or email
   change. Some mail security scanners click links as well as open them; if
-  yours does, the scanner may have used it. Click **Request a new link**.
+  yours does, the scanner may have used it. The page adds "If you opened the
+  link on a different site's address, open it again from the email.": a link
+  opened on the wrong site is not used up, and still works from the email.
+  Otherwise click **Request a new link**.
+- "We couldn't lift the pause just now. Your link still works: try again in a
+  minute." Shown above the **Lift the pause** button again. The link is good,
+  but Kiln could not reach the store that counts sign-in attempts, so the
+  pause is still on. The link is not used up: click **Lift the pause** again
+  after a minute. (The page answers with HTTP `503` and `Retry-After: 60`.)
 - "Too many requests" after submitting. Your IP address made more than 40
   requests to the sign-in pages in a minute. Wait for the time it shows.
 - The sign-in still fails after the pause is lifted. Check the password. If
@@ -1550,14 +1722,94 @@ Admins see each link sent, used or refused in the site's
 
 For developers: the two actions behind these pages,
 `KilnCMS.Accounts.request_sign_in_unlock/2` and
-`KilnCMS.Accounts.redeem_sign_in_unlock/2`, are system-only. Only
-`KilnCMSWeb.SignInUnlockController` calls them, with `authorize?: false` and
-the request's site in `context:` (`KilnCMS.Security.AuthEvents.context/2`); a
-call that carries an actor is refused, an admin's included. The link's
+`KilnCMS.Accounts.redeem_sign_in_unlock/2`, are system-only.
+`KilnCMSWeb.SignInUnlockController` calls both, and
+`KilnCMS.Accounts.RecoveryRequest` (behind `POST /api/auth/recovery`) calls
+the request, each with `authorize?: false` and the request's site in
+`context:` (`KilnCMS.Security.AuthEvents.context/2`); a call that carries an
+actor is refused, an admin's included. A redeem lifts the pause first and
+then spends the link, so a lift that fails leaves the link usable
+(`KilnCMS.Accounts.Errors.SignInUnlockRefused` with reason `:unavailable`). The link's
 lifetime is `config :kiln_cms, KilnCMS.Accounts.SignInUnlock, ttl: {15,
 :minutes}`, and the hourly mail budget is `config :kiln_cms,
 KilnCMS.Accounts.AccountThrottle, unlock_mail_budget: 3`. The reasoning is in
 [ADR 0023](decisions/0023-an-unlock-link-lifts-only-the-account-pause-and-the-pause-stays-undisclosed.md).
+
+## Lift a sign-in pause for someone
+
+The emailed link above is the owner's own way out. When they can't use it,
+because they can't reach the mailbox right now or a mail scanner keeps using
+the link up, they can ask you instead. The button does exactly what the link
+does: it clears the account's sign-in counter, and nothing else
+([What it lifts and what it does not](#what-it-lifts-and-what-it-does-not)).
+
+You need the platform admin role as your **standing** role; a temporary
+platform admin is refused. The account must be a member of the site whose
+console you are on (or a legacy account with no membership, when you are on
+the default site), and must not be erased. On an install with several sites
+and `KILN_CONSOLE_HOST` unset, the button is turned off
+([While the console shares an origin](#while-the-console-shares-an-origin)).
+
+Before you start, make sure it is the owner asking, by a channel you already
+trust. If someone else has been guessing the password, lifting the pause gives
+them 20 more attempts: send a password reset instead.
+
+1. Open **Accounts** (`/editor/accounts`) and click the account's email.
+   A paused account shows a **Sign-in paused** badge next to its status.
+2. Find **Credentials and removal**. The line under its buttons says "Sign-in
+   is paused after too many attempts. Lifting it does what the emailed unlock
+   link does: it resets the attempts and nothing else, and is recorded in this
+   site's security log."
+3. Click **Lift sign-in pause**. Your browser asks "Lift the sign-in pause on
+   sam@example.com? Anyone who knows the password can then try it again right
+   away." Confirm.
+4. The page says "Sign-in pause lifted." and the **Sign-in paused** badge goes
+   away. If the pause had already ended, it says "This account's sign-in
+   wasn't paused. Its sign-in attempts were reset anyway."
+5. Tell the person they can sign in again. They still pass any
+   human-verification check, the per-network limits and their second factor
+   as usual.
+
+Each lift is recorded in that site's [security log](security-events.md#what-is-recorded)
+as **Sign-in pause lifted by an admin** (`sign_in_pause_lifted`), naming you
+and the account, also when the account wasn't paused. That is why the
+account has to belong to the site: the site's own admins see who lifted
+their member's pause, and when.
+
+The badge is the only place Kiln shows that an account is paused. It is on
+this page because only platform admins can open it; the sign-in pages still
+never say ([Why the sign-in page never says an account is paused](#why-the-sign-in-page-never-says-an-account-is-paused)).
+
+### If the pause won't lift
+
+| The page says | What it means |
+|---|---|
+| The button is greyed out, with "This account isn't a member of this site. Lift its sign-in pause from the console of a site it belongs to, where it is recorded in that site's security log." | The account has no membership on this site. Open the console of a site it belongs to and lift it there. |
+| The button is greyed out on an erased account | An erased account never signs in again, so there is no pause to lift. |
+| The console-origin notice, and the button is greyed out | The console shares an origin with your sites. Set `KILN_CONSOLE_HOST`. |
+| "…only a standing admin can lift a sign-in pause — a temporary admin cannot" | Your admin role is temporary. Ask an admin whose standing role is admin. A pause bounds password guessing on one account, so a temporary grant can't take it off. |
+| "…the sign-in counters couldn't be reached, so the pause is still on — try again" | Kiln could not reach the database table that counts sign-in attempts. The pause is still on, and nothing was recorded. Try again in a minute. |
+| "…this account is not a member of this site — lift its pause from its own site" | The account left this site after the page loaded. Reload the page. |
+
+### From code
+
+`KilnCMS.Accounts.lift_user_sign_in_pause/2` takes the account's id. Pass a
+standing platform admin as `actor:` and the site in `context:`; the event goes
+to that site's log:
+
+```elixir
+KilnCMS.Accounts.lift_user_sign_in_pause(user.id,
+  actor: admin,
+  context: %{KilnCMS.Security.Recorder.tenant_key() => org_id}
+)
+#=> {:ok, :lifted}       # it was paused
+#=> {:ok, :not_paused}   # it wasn't; the counter was cleared anyway
+#=> {:error, %Ash.Error.Invalid{}}    # see the table above
+#=> {:error, %Ash.Error.Forbidden{}}  # not a platform admin
+```
+
+`KilnCMS.Accounts.can_lift_user_sign_in_pause?/2` answers the policy half.
+The run is `KilnCMS.Accounts.AdminSignInUnlock`.
 
 ## Breached passwords
 

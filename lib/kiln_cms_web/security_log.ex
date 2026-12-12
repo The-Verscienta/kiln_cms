@@ -173,6 +173,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def type_label(:role_revoked), do: gettext("Role revoked")
   def type_label(:member_invited), do: gettext("Member invited")
   def type_label(:invitation_revoked), do: gettext("Invitation revoked")
+  def type_label(:invitation_accepted), do: gettext("Invitation accepted")
   def type_label(:elevation_granted), do: gettext("Temporary elevation granted")
   def type_label(:api_key_created), do: gettext("API key created")
   def type_label(:api_key_revoked), do: gettext("API key revoked")
@@ -195,6 +196,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def type_label(:sign_in_unlock_requested), do: gettext("Sign-in unlock link sent")
   def type_label(:sign_in_unlocked), do: gettext("Sign-in pause lifted by email")
   def type_label(:sign_in_unlock_refused), do: gettext("Sign-in unlock link refused")
+  def type_label(:sign_in_pause_lifted), do: gettext("Sign-in pause lifted by an admin")
   def type_label(:registration_queued), do: gettext("Registration awaiting approval")
   def type_label(:registration_approved), do: gettext("Registration approved")
   def type_label(:registration_rejected), do: gettext("Registration rejected")
@@ -234,6 +236,8 @@ defmodule KilnCMSWeb.SecurityLog do
 
   def type_label(:second_factor_required), do: gettext("Held for two-step sign-in setup")
   def type_label(:webhook_secret_rotated), do: gettext("Webhook signing secret rotated")
+  def type_label(:content_exported), do: gettext("Content exported")
+  def type_label(:form_entries_deleted), do: gettext("Form entries deleted")
 
   def type_label(%UnknownAtom{value: value}),
     do: gettext("Unrecognized event (%{type})", type: value)
@@ -255,4 +259,104 @@ defmodule KilnCMSWeb.SecurityLog do
   def second_factor_label("passkey"), do: gettext("Passkey")
   def second_factor_label("recovery"), do: gettext("Recovery code")
   def second_factor_label(_other), do: nil
+
+  @doc """
+  The line under a `content_exported` event (#2377): format, type scope, rows
+  written, the size of a selection, whether a private field was among the
+  columns and, unless it finished, how it ended — then the field columns. `nil` for any other event, or one with no
+  metadata to show.
+  """
+  @spec export_summary(map()) :: String.t() | nil
+  def export_summary(%{type: :content_exported, metadata: %{} = metadata}) do
+    parts =
+      [
+        metadata["format"] && String.upcase(to_string(metadata["format"])),
+        export_scope(metadata["type"]),
+        is_integer(metadata["rows"]) &&
+          ngettext("%{count} row", "%{count} rows", metadata["rows"]),
+        is_integer(metadata["selected"]) &&
+          gettext("selection of %{count}", count: metadata["selected"]),
+        metadata["include_private"] == true && gettext("private fields included"),
+        export_outcome(metadata["outcome"]),
+        export_columns(metadata["columns"], metadata["column_count"])
+      ]
+      |> Enum.filter(&is_binary/1)
+
+    if parts == [], do: nil, else: Enum.join(parts, " · ")
+  end
+
+  def export_summary(_event), do: nil
+
+  defp export_scope("all"), do: gettext("all types")
+  defp export_scope(type) when is_binary(type), do: type
+  defp export_scope(_type), do: nil
+
+  defp export_outcome("complete"), do: nil
+  defp export_outcome("disconnected"), do: gettext("download stopped by the browser")
+  defp export_outcome("time_limit"), do: gettext("stopped at the time limit")
+  defp export_outcome("row_limit"), do: gettext("stopped at the row limit")
+  defp export_outcome("failed"), do: gettext("stopped by an error")
+  defp export_outcome(_other), do: nil
+
+  defp export_columns(columns, count) when is_binary(columns) do
+    shown = columns |> String.split(",") |> length()
+
+    if is_integer(count) and count > shown,
+      do: gettext("columns: %{names}, and %{more} more", names: columns, more: count - shown),
+      else: gettext("columns: %{names}", names: columns)
+  end
+
+  defp export_columns(_columns, count) when is_integer(count) and count > 0,
+    do: ngettext("%{count} field column", "%{count} field columns", count)
+
+  defp export_columns(_columns, _count), do: nil
+
+  @doc """
+  The `{label, explanation}` a refused sign-in unlock link's `reason` metadata
+  reads as in the log (#2511), or nil for a reason this release does not know.
+  The explanation is the row's tooltip: what the refusal means, and whether the
+  person can still use the link.
+  """
+  @spec unlock_refusal_reason(String.t() | nil) :: {String.t(), String.t()} | nil
+  def unlock_refusal_reason("invalid"),
+    do:
+      {gettext("Not a valid link"),
+       gettext(
+         "The link was made up, damaged in transit, or is not an unlock link. Nothing was lifted."
+       )}
+
+  def unlock_refusal_reason("expired"),
+    do:
+      {gettext("Link expired"),
+       gettext("The link was opened after it expired. The person can ask for a new one.")}
+
+  def unlock_refusal_reason("used"),
+    do:
+      {gettext("Link already used"),
+       gettext(
+         "The link was redeemed before, or a password change or reset cancelled it. A mail scanner clicking through can look like this too."
+       )}
+
+  def unlock_refusal_reason("wrong_site"),
+    do:
+      {gettext("Opened on another site"),
+       gettext(
+         "The link was asked for on a different site and opened here. It is not used up, and still works on its own site."
+       )}
+
+  def unlock_refusal_reason("account_changed"),
+    do:
+      {gettext("Account changed"),
+       gettext(
+         "The account's email address changed, or the account was erased, after the link was sent."
+       )}
+
+  def unlock_refusal_reason("unavailable"),
+    do:
+      {gettext("Couldn't lift the pause"),
+       gettext(
+         "The link was valid, but the sign-in counters could not be reached. The link is not used up; the person can try it again."
+       )}
+
+  def unlock_refusal_reason(_other), do: nil
 end

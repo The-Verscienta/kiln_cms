@@ -2561,13 +2561,22 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
     """
   end
 
-  defp release_item_note(:unpublish, _live?),
+  # An editor who may not publish can still queue an unpublish item (#2474
+  # item 2): `ReleaseItem`'s `:add` is open to every org editor, and only an
+  # admin takes a release live, so the item is a takedown *request* the admin
+  # carries out, not a takedown the editor performs. The option is kept, so a
+  # non-publisher has a way to ask for content to come down, and the copy says
+  # who acts on it rather than reading like a control that is refused later.
+  defp release_item_note(:unpublish, _live?, true),
     do: gettext("Will be unpublished when the release goes live.")
 
-  defp release_item_note(_publish, true),
+  defp release_item_note(:unpublish, _live?, _may_publish?),
+    do: gettext("Takedown requested. An admin unpublishes this when they take the release live.")
+
+  defp release_item_note(_publish, true, _may_publish?),
     do: gettext("Live now. Changes you save go live with the release.")
 
-  defp release_item_note(_publish, _live?),
+  defp release_item_note(_publish, _live?, _may_publish?),
     do: gettext("Will be published when the release goes live.")
 
   attr :item, :map, default: nil
@@ -2576,6 +2585,10 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   attr :draft, :map, required: true
   # A live record's Save holds its changes for the release to publish (#1815).
   attr :live?, :boolean, default: false
+  # Whether the viewer may publish and take content down themselves (admin, or
+  # editor with Team → Publishing on). Only changes the unpublish copy; see
+  # `release_item_note/3`.
+  attr :may_publish?, :boolean, default: false
 
   # Content releases (#500 / #836): which release this record is queued in, or a
   # picker to put it in one — the editor-side half of "add to release", which
@@ -2597,7 +2610,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
             <span :if={!@release}>{gettext("In a release")}</span>
           </p>
           <p class="mt-1 text-base-content/70">
-            {release_item_note(@item.action, @live?)}
+            {release_item_note(@item.action, @live?, @may_publish?)}
           </p>
           <button
             type="button"
@@ -2638,7 +2651,9 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
               {gettext("Publish on go-live")}
             </option>
             <option value="unpublish" selected={@draft["action"] == "unpublish"}>
-              {gettext("Unpublish on go-live")}
+              {if @may_publish?,
+                do: gettext("Unpublish on go-live"),
+                else: gettext("Ask an admin to unpublish on go-live")}
             </option>
           </select>
           <button type="button" phx-click="release_add" class="btn btn-sm btn-default w-full">

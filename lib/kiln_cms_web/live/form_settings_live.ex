@@ -2,8 +2,10 @@ defmodule KilnCMSWeb.FormSettingsLive do
   @moduledoc """
   Per-site form settings (`/editor/forms/settings`, #1232): the org-wide embed
   allowlist (`KilnCMS.CMS.SiteEmbedSettings`, #1131), the sites forms may
-  redirect to (`KilnCMS.CMS.SiteFormRedirects`, #2264) and the spam-check
-  keyword list (`KilnCMS.CMS.FormSpamSettings`, #477).
+  redirect to (`KilnCMS.CMS.SiteFormRedirects`, #2264), the spam-check
+  keyword list (`KilnCMS.CMS.FormSpamSettings`, #477), how long form entries
+  are kept (`KilnCMS.CMS.FormRetentionSettings`, #2265) and erasing a
+  visitor's entries by email address (`FormSubmission` `:erase_by_email`).
 
   The first and last shipped managed only through the generic AshAdmin UI — which
   `config/prod.exs` compiles out (`dev_routes: false`), so on a production
@@ -54,12 +56,22 @@ defmodule KilnCMSWeb.FormSettingsLive do
   site only. The list is read with `authorize_with: :error`. If it can't be
   read, the page says so and offers no box to save. An empty box in its place
   would erase the list on the next save.
+
+  ## Keeping and erasing entries (#2265)
+
+  The retention default is read the same way, with `authorize_with: :error`:
+  a refused read would answer "no row", which means "forever", and a save from
+  that screen would put "forever" over the stored number. Erasing by email
+  runs as the admin, so the action's own policy decides it, and the address is
+  sent nowhere else: not to the log, not to the security event, and the box is
+  emptied once the entries are gone.
   """
   use KilnCMSWeb, :live_view
 
   alias KilnCMS.CMS
   alias KilnCMS.Forms.EmbedCeiling
   alias KilnCMSWeb.FormRedirectMessages
+  alias KilnCMSWeb.FormRetentionOptions
 
   @impl true
   def mount(_params, _session, socket) do
@@ -70,6 +82,7 @@ defmodule KilnCMSWeb.FormSettingsLive do
      |> assign(:keywords_draft, nil)
      |> assign(:redirects_draft, nil)
      |> assign(:redirects_error, nil)
+     |> assign(:erase_email, "")
      |> load_settings()}
   end
 
@@ -150,6 +163,76 @@ defmodule KilnCMSWeb.FormSettingsLive do
   def handle_event("save_redirects", _params, socket),
     do: {:noreply, put_flash(socket, :error, gettext("Something went wrong."))}
 
+  # ── keeping entries (#2265) ────────────────────────────────────────────────
+
+  # Refused while the stored default can't be read, like the redirect list.
+  def handle_event(
+        "save_retention",
+        %{"retention" => %{"days" => raw}},
+        %{assigns: %{retention: {:ok, _days}}} = socket
+      )
+      when is_binary(raw) do
+    with {:ok, days} <- retention_param(raw),
+         {:ok, _row} <-
+           CMS.save_form_retention_settings(%{retention_days: days},
+             actor: socket.assigns.current_user,
+             tenant: socket.assigns.current_org,
+             context: socket.assigns.security_context
+           ) do
+      {:noreply,
+       socket
+       |> put_flash(:info, gettext("How long entries are kept saved."))
+       |> load_settings()}
+    else
+      :error ->
+        {:noreply, put_flash(socket, :error, gettext("Choose how long to keep entries."))}
+
+      {:error, error} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           error_message(error, gettext("How long entries are kept could not be saved."))
+         )}
+    end
+  end
+
+  def handle_event("save_retention", _params, socket),
+    do: {:noreply, put_flash(socket, :error, gettext("Something went wrong."))}
+
+  # ── erasing a visitor's entries (#2265) ────────────────────────────────────
+
+  def handle_event("erase_entries", %{"erase" => %{"email" => email}}, socket)
+      when is_binary(email) do
+    case CMS.erase_form_submissions_by_email(email,
+           actor: socket.assigns.current_user,
+           tenant: socket.assigns.current_org,
+           context: socket.assigns.security_context
+         ) do
+      {:ok, count} ->
+        {:noreply,
+         socket
+         |> assign(:erase_email, "")
+         |> put_flash(
+           :info,
+           ngettext(
+             "Deleted %{count} entry that held that address.",
+             "Deleted %{count} entries that held that address.",
+             count
+           )
+         )}
+
+      {:error, error} ->
+        {:noreply,
+         socket
+         |> assign(:erase_email, email)
+         |> put_flash(:error, erase_error(error))}
+    end
+  end
+
+  def handle_event("erase_entries", _params, socket),
+    do: {:noreply, put_flash(socket, :error, gettext("Something went wrong."))}
+
   # ── spam keywords ──────────────────────────────────────────────────────────
 
   def handle_event("save_keywords", params, socket) do
@@ -210,6 +293,16 @@ defmodule KilnCMSWeb.FormSettingsLive do
     end
   end
 
+  # The select's value: "forever", or a number of days the setting accepts.
+  defp retention_param("forever"), do: {:ok, nil}
+
+  defp retention_param(raw) do
+    case Integer.parse(raw) do
+      {days, ""} when days in 1..3650 -> {:ok, days}
+      _other -> :error
+    end
+  end
+
   @doc false
   # One per line; trimmed, blanks dropped, case-insensitive duplicates dropped
   # (first spelling kept). Public-ish (`@doc false`) so the split rule can be
@@ -237,6 +330,9 @@ defmodule KilnCMSWeb.FormSettingsLive do
 
     socket
     |> assign(:redirects, redirect_origins(opts))
+    |> assign(:retention, retention_days(opts))
+    |> assign(:retention_form, to_form(%{}, as: :retention))
+    |> assign(:erase_form, to_form(%{}, as: :erase))
     |> assign(:redirects_form, to_form(%{}, as: :redirects))
     |> assign(:embed_row, embed_row)
     |> assign(:embed_mode, embed_mode(embed_row))
@@ -259,6 +355,19 @@ defmodule KilnCMSWeb.FormSettingsLive do
       _unreadable -> :error
     end
   end
+
+  # `{:ok, days}` (nil for forever), or `:error` when the default can't be
+  # read: see "Keeping and erasing entries" in the moduledoc.
+  defp retention_days(opts) do
+    case CMS.list_form_retention_settings(opts ++ [authorize_with: :error]) do
+      {:ok, []} -> {:ok, nil}
+      {:ok, [%{retention_days: days} | _rest]} -> {:ok, days}
+      _unreadable -> :error
+    end
+  end
+
+  defp retention_value(nil), do: "forever"
+  defp retention_value(days), do: Integer.to_string(days)
 
   defp redirects_described_by(nil), do: "redirect-origins-help"
   defp redirects_described_by(_error), do: "redirect-origins-help redirect-origins-error"
@@ -457,6 +566,87 @@ defmodule KilnCMSWeb.FormSettingsLive do
           </.form>
         </section>
 
+        <section id="form-retention" class="card card-pad max-w-2xl space-y-3">
+          <h2 class="text-lg font-medium">{gettext("Keep form entries")}</h2>
+          <p class="text-xs text-base-content/70">
+            {gettext(
+              "How long this site's forms keep their entries, spam included. Each entry is deleted once this long has passed since it arrived, by a job that runs once a day. A form can choose its own on its General tab. Export the entries you want to keep before then."
+            )}
+          </p>
+
+          <p
+            :if={@retention == :error}
+            id="form-retention-unavailable"
+            role="alert"
+            class="flex items-start gap-1 text-sm text-error"
+          >
+            <.icon name="hero-exclamation-circle" class="mt-px size-5 shrink-0" />
+            {gettext(
+              "This setting couldn't be read, so it can't be changed right now. Reload the page to try again. Entries of forms that use it are not deleted until it can be read."
+            )}
+          </p>
+
+          <.form
+            :if={@retention != :error}
+            for={@retention_form}
+            id="form-retention-form"
+            phx-submit="save_retention"
+            class="space-y-3"
+          >
+            <.input
+              id="form-retention-days"
+              type="select"
+              name="retention[days]"
+              label={gettext("Delete entries after")}
+              options={FormRetentionOptions.site_options(elem(@retention, 1))}
+              value={retention_value(elem(@retention, 1))}
+            />
+
+            <.button type="submit" variant="primary" phx-disable-with={gettext("Saving…")}>
+              {gettext("Save")}
+            </.button>
+          </.form>
+        </section>
+
+        <section id="form-erase" class="card card-pad max-w-2xl space-y-3">
+          <h2 class="text-lg font-medium">{gettext("Erase a visitor's entries")}</h2>
+          <p class="text-xs text-base-content/70">
+            {gettext(
+              "For a request to delete someone's data: deletes every entry of every form on this site in which any answer is exactly this email address. Capital letters and spaces around it don't matter. An address inside a longer answer, such as a message, is not matched. This can't be undone."
+            )}
+          </p>
+          <p class="text-xs text-base-content/70">
+            {gettext(
+              "Emails and webhooks already sent, and exports already downloaded, keep their copies."
+            )}
+          </p>
+
+          <.form for={@erase_form} id="form-erase-form" phx-submit="erase_entries" class="space-y-3">
+            <.input
+              id="form-erase-email"
+              type="email"
+              name="erase[email]"
+              value={@erase_email}
+              label={gettext("Email address")}
+              autocomplete="off"
+              required
+            />
+
+            <.button
+              type="submit"
+              variant="danger"
+              phx-disable-with={gettext("Deleting…")}
+              data-confirm={
+                gettext(
+                  "Delete every entry on this site that holds this address? This can't be undone."
+                )
+              }
+            >
+              {gettext("Delete entries")}
+            </.button>
+          </.form>
+        </section>
+
         <section class="card card-pad max-w-2xl space-y-3">
           <h2 class="text-lg font-medium">{gettext("Spam keywords")}</h2>
           <p class="text-xs text-base-content/60">
@@ -490,5 +680,22 @@ defmodule KilnCMSWeb.FormSettingsLive do
       </div>
     </Layouts.console>
     """
+  end
+
+  # Only a refused address reads as one: a refused audit write, a missing
+  # site or anything else rolls the delete back and says so.
+  defp erase_error(%Ash.Error.Invalid{errors: errors} = error) do
+    if Enum.any?(errors, &match?(%Ash.Error.Changes.InvalidArgument{field: :email}, &1)),
+      do: gettext("Enter an email address, like name@example.com."),
+      else: erase_failure(error)
+  end
+
+  defp erase_error(error), do: erase_failure(error)
+
+  defp erase_failure(error) do
+    ash_error_message(error,
+      forbidden: gettext("You don't have permission to delete this site's form entries."),
+      fallback: gettext("The entries could not be deleted. Nothing was deleted.")
+    )
   end
 end

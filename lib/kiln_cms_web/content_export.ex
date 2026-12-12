@@ -43,6 +43,7 @@ defmodule KilnCMSWeb.ContentExport do
   end
 
   @type plan :: %{
+          optional(:selected) => pos_integer() | nil,
           actor: map(),
           org: term(),
           types: [map()],

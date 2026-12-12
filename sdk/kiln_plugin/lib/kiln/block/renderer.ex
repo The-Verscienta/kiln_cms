@@ -19,6 +19,17 @@ defmodule Kiln.Block.Renderer do
   Serialize a block to a surface. Web → iodata; json → map (or nil); json_ld → a
   schema.org node map, `nil`, or a list of nodes (a container block flattens its
   children's nodes — the firing engine flat-maps the results into the @graph).
+
+  The `:web` HTML is the block's to escape: KilnCMS stores a plugin block's
+  field values as written and publishes this render as it is, with one
+  addition. Every `<pre>` start tag in it (outside comments and `script`,
+  `style`, `textarea` and `title` content) gains `tabindex="0"`,
+  `role="group"` and an `aria-label` in the content's language, the
+  attributes Kiln's own code blocks carry, so a code block that scrolls
+  sideways can be reached and scrolled from the keyboard. Only what a tag
+  lacks is added: a `<pre>` that already has a `tabindex` is left exactly as
+  written, and one with its own `role`, `aria-label` or `aria-labelledby`
+  keeps it. A block needs to do nothing for this.
   """
   @callback render(block :: struct(), surface()) :: iodata() | map() | [map()] | nil
 

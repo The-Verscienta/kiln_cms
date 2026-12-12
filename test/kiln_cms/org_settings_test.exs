@@ -177,6 +177,7 @@ defmodule KilnCMS.OrgSettingsTest do
     # from one shows up here.
     @expected [
       KilnCMS.CMS.FeedSettings,
+      KilnCMS.CMS.FormRetentionSettings,
       KilnCMS.CMS.FormSpamSettings,
       KilnCMS.CMS.SiteAdminAllowlist,
       KilnCMS.CMS.SiteAiProvider,

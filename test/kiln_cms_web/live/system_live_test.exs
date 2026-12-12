@@ -443,6 +443,14 @@ defmodule KilnCMSWeb.SystemLiveTest do
              }
     end
 
+    # #2523: a plugin's Security posture checks are counted like its other
+    # contributions; the fixture plugin above has none, so no zero row.
+    test "counts a plugin's security checks", %{conn: conn} do
+      {:ok, _lv, html} = live(conn, ~p"/editor/system")
+
+      assert contribution_counts(html, "KilnDepFixture.Plugin")["Security checks"] == "1"
+    end
+
     # The counts say how much; this says what — in the words the plugin already
     # shows editors, so an operator can tell what it does without its source.
     test "names what each contribution is", %{conn: conn} do
@@ -995,11 +1003,11 @@ defmodule KilnCMSWeb.SystemLiveTest do
   # which holds only while the fixture plugin is the sole entry — untrue in a
   # downstream project's composed suite, where its own plugin is registered
   # beside the fixture (projects/README.md) and contributes rows of its own.
-  defp contribution_counts(html) do
+  defp contribution_counts(html, module_name \\ "KilnCMS.FixturePlugin") do
     html
     |> Floki.parse_document!()
     |> Floki.find("#plugins li")
-    |> Enum.find([], &(&1 |> Floki.raw_html() |> String.contains?("KilnCMS.FixturePlugin")))
+    |> Enum.find([], &(&1 |> Floki.raw_html() |> String.contains?(module_name)))
     |> List.wrap()
     |> Floki.find("dl > div")
     |> Map.new(fn pair ->

@@ -233,11 +233,12 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `CMS.MediaItem` | `read` **only**, named inside the `action_type(:read)` policy | `read`: `:publish_gate` | The alt-text publish gate (`Validations.MediaAltText`) asks which of a document's media ids are marked `decorative`. It also runs for `publish_scheduled`, whose caller is the AshOban scheduler with no actor, so it cannot read as the caller. Narrowed by `forbid_unless action(:read)`: through `library` or `search` it reads only what a stranger may (public, not quarantined), `trashed` stays admin-only, and it has no write. A refusal fails the publish closed ("alt text could not be checked"), never "not decorative". |
 | `CMS.Consent` | `for_content` **only** | `for_content`: `:publish_gate` | The required-consent publish gate (`Validations.RequiredConsent`) lists one document's consents, for the same reason (the scheduler has no actor). It may not record a consent or list them all. A refusal fails the publish closed ("consents could not be checked"), never "nothing required". |
 | `CMS.MediaItem` | `read`, `quarantine_expired`, `record_processing`, `release_quarantine`, `adopt_into_image_backend`, and `purge_quarantined` of a **quarantined** item only | `read`, `release_quarantine`, `record_processing`, `adopt_into_image_backend`, `quarantine_expired`, `purge_quarantined`: `:media` | The media pipeline, as `Media.system/0` (#1659). `VariantWorker`, `AVWorker` and `AVStripWorker` re-read the item they were enqueued for (quarantined or gated included) with `authorize_with: :error`, so a refused read fails the job rather than reading as "gone" — which for the strip would leave the upload quarantined until the reaper deleted it. The derived fields (dimensions, duration, variants, `variant_failures`) are written through `record_processing`, never `update`, so the grant cannot gate an item or touch its tags or editor fields; the strip releases through `release_quarantine`. `QuarantineReaper` scans every site through `quarantine_expired` (a `multitenancy :bypass` read, admitted to the system actor **alone** by a policy above the admin bypass) and purges; the strip purges an upload it refuses. Both purge through `purge_quarantined` (#2610), which is the system actor's **alone** (a policy above the admin bypass) and admitted only while `quarantined == true`: a released item may be in use, and deleting it stays an admin act, through the trash's `purge`, which takes only a trashed item. The regeneration scan reads with `authorize_with: :error` too. `mix kiln.media.adopt_image_backend` (`Media.Adoption`, #1955) scans the same way and writes through `adopt_into_image_backend`, which only sets the image backend, key and URL of a row Kiln holds no file for (a row imported by URL) — never one it already stores or one a backend already holds. Not admitted: `update`, `update_metadata`, the soft `destroy`, `trashed`, `restore`, `purge`, `increment_downloads`. |
-| `CMS.Form` | `read` **only** | `read`: `:forms` | The form pipeline, as `Forms.system/0` (#1659). `NotificationWorker` and `AutoresponderWorker` re-read the form a submission was queued for, active or not, with `authorize_with: :error`: a refused read would filter to "form deleted" and the mail would silently never go out, so it fails the job instead. Building, editing or deleting a form stays admin-only. |
+| `CMS.Form` | `read` **only** | `read`: `:forms`, `:form_retention` | The form pipeline, as `Forms.system/0` (#1659). `NotificationWorker` and `AutoresponderWorker` re-read the form a submission was queued for, active or not, with `authorize_with: :error`: a refused read would filter to "form deleted" and the mail would silently never go out, so it fails the job instead. The retention prune (#2265), as `:form_retention`, lists each site's forms (`Forms.RetentionWorker`) and reads the one it prunes (`FormSubmission` `prune_expired`), both with `authorize_with: :error`. Building, editing or deleting a form stays admin-only. |
 | `CMS.FormField` | `for_form` **only** | `for_form`: `:forms` | The submission is validated against the form's fields; `AutoresponderWorker` and the autoresponder-template validation (`Forms.Autoresponder.definitions_for_form/4`, which a seed or template instantiation reaches with no editor session) read them too. Every one runs with `authorize_with: :error`: a refused read filtering to `[]` would accept a submission with every required field skipped and every value dropped. |
-| `CMS.FormSubmission` | `create`, `for_delivery` **only** | `create`, `for_delivery`: `:forms` | `Forms.submit/3` records a visitor's validated submission. `NotificationWorker` and `AutoresponderWorker` read back the one submission their job names through `for_delivery` (#2992), a `get?` read whose own filter is the job's id, so their jobs carry ids instead of the visitor's data; with `authorize_with: :error`, so a lost grant fails the job instead of reading as "deleted" and dropping the mail. Visitor data stays admin eyes only otherwise: the system cannot list submissions (`read`, `recent_for_form`, `for_export`), re-mark one, delete one or count them (`count_with_key`, admin-only). The retention prune is the AshOban trigger's own bypass, unchanged. |
+| `CMS.FormSubmission` | `create`, `for_delivery`, `prune_expired` **only** | `create`, `for_delivery`: `:forms` · `prune_expired`: `:form_retention` | `Forms.submit/3` records a visitor's validated submission. `NotificationWorker` and `AutoresponderWorker` read back the one submission their job names through `for_delivery` (#2992), a `get?` read whose own filter is the job's id, so their jobs carry ids instead of the visitor's data; with `authorize_with: :error`, so a lost grant fails the job instead of reading as "deleted" and dropping the mail. Visitor data stays admin eyes only otherwise: the system cannot list submissions (`read`, `recent_for_form`, `for_export`), re-mark one, delete one or count them (`count_with_key`, admin-only). The spam prune is the AshOban trigger's own bypass, unchanged. Retention (#2265) is a separate subsystem, `:form_retention`, admitted to `prune_expired` alone: a generic action that reads the form and the site default itself and deletes only that form's entries past its retention, so the prune can never name a cutoff, list an entry or delete one by id. `erase_by_email` stays admin-only. |
 | `CMS.SiteEmbedSettings` | `read` **only** | `read`: `:forms` | The embed route resolves a site's framing default on a visitor's request (`Forms.EmbedPolicy.org_default/1`). The read runs with `authorize_with: :error`, and a failure resolves to `[]` (same-origin only) — never to "no row", which would inherit the deployment's `EMBED_ORIGINS`, wider than a site default of `[]` it may be hiding. Saving the default stays an admin act. Granted through `OrgSettings`' `system_actions:` option. |
 | `CMS.SiteFormRedirects` | `read` **only** | `read`: `:forms` | Form saves and submissions read this site's allowed redirect origins as `Forms.system/0`, with `authorize_with: :error`. If the list can't be read, a save that needs it is refused. After an entry is saved, Kiln shows the normal success message instead of redirecting. Changing the list stays an admin act. Granted through `OrgSettings`' `system_actions:` option. |
+| `CMS.FormRetentionSettings` | `read` **only** | `read`: `:form_retention` | How long a site keeps form entries by default (#2265). The retention prune reads it as its own subsystem, `:form_retention`, never as `Forms.system/0`: the actor that records visitors' submissions is not the one that decides when they are deleted. Changing the default stays an admin act. Granted through `OrgSettings`' `system_actions:` option. |
 | `CMS.SiteIndexNow` | `read`, `record_submission` | `read`, `record_submission`: `:index_now` | IndexNow (#2257). `KilnCMS.IndexNow` reads the site's row on each content event to see whether the site submits (with `authorize_with: :error`, so a refused read is an error, never "off"), `KilnCMSWeb.IndexNowController` reads it to serve the key at `/indexnow.txt` (the row is admin-only because it also holds the last submission's status, which an anonymous visitor must not see), and `IndexNow.FlushWorker` records each submission's outcome through `record_submission`, which writes only the status columns. Turning IndexNow on, and `regenerate_key`, stay admin acts. Granted through `OrgSettings`' `system_actions:` option. |
 | `CMS.IndexNowPending` | all (`read`, `enqueue`, `destroy`, `orgs_with_pending`) | `read`, `enqueue`, `destroy`, `orgs_with_pending`: `:index_now` | The per-URL IndexNow queue (#2257), derived from published documents. `KilnCMS.IndexNow.handle_event/4` is its only writer (`enqueue`, an upsert per site and URL), `IndexNow.FlushWorker` reads and deletes what it sent, and `IndexNow.SweepWorker` lists the sites with rows waiting through `orgs_with_pending`, a `multitenancy :bypass` read admitted to the system actor alone. A site's admins may `read` (the settings page shows how many URLs wait); nobody else reads, and no person writes. |
 | `Accounts.ThrottleCounter` | `prune` **only** | `prune`: `:operator` | The shared auth budgets' counter table (#1619). The scheduled prune deletes closed windows; the actor is admitted so an operator or a test can run it by hand. The budgets are charged by `Accounts.ThrottleStore` in raw SQL before anyone is authenticated, so no action serves that path. `read` is forbidden to everyone, admin included: a count per key is an oracle nobody needs, even though the key is stored only as an HMAC under a key derived from `SECRET_KEY_BASE` (#3501, `Keys.ClientDigest`). |
@@ -307,7 +308,7 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `CMS.SitePasswordPolicy` | `read`, `for_orgs`, `all_orgs` **only** | `read`, `for_orgs`, `all_orgs`: `:accounts` | The breached-password check (`Accounts.PasswordPolicy`, #2240) reads the site's off / warn / block stance while a registration, a reset or a first-run setup is under way, none of which has an admin actor. A refused read is `authorize_with: :error`, so it fails open to `warn` and is logged, rather than reading as "no row" and handing the decision to the operator default. `for_orgs` and `all_orgs` (#2408) are `multitenancy :bypass` reads of the rows of the sites an account administers (all sites for a platform admin), so a password is held to the strictest policy across them; a second policy admits them to the `:accounts` system actor alone, so a site admin cannot read another site's row through them. Saving the row stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
 | `CMS.SiteRegistration` | `read` **only** | `read`: `:registrations` | Registration approval (#2251). `Changes.QueueRegistration` reads whether a self-registration on this site waits for an admin (`Accounts.RegistrationPolicy`) while the registration is under way, which has no admin actor. A refused read is `authorize_with: :error` and fails **closed**: the registration is refused with a retryable error and nothing is created, because "no approval needed" is the direction that lets an unreviewed account in. Saving the row stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
 | `Accounts.OrgMembership` | `queue_registration`, `approve_registration_by_invitation`, `raise_role_by_invitation` **only** | `queue_registration`: `:registrations` · `approve_registration_by_invitation`, `raise_role_by_invitation`: `:invitations` | The registration's own write (#2251): `Changes.QueueRegistration` records the `:pending` membership inside the new account's create, and `SiteSso.Admission` for a new account a site's own single sign-on provisions while the site's `approval_for_site_sso` is on (#2514); neither has an actor of its own. No person may queue one — the platform-admin bypass forbids this action, so the system-only policy decides it for an admin too. `approve_registration_by_invitation` (#2514) is `Invitations.grant_membership/4` honouring an accepted invitation over a waiting or rejected registration on its site; a rejected one only when the invitation was sent after the rejection. `raise_role_by_invitation` (#2452) is the same accept over an active membership below the invited tier: it raises the standing tier, judged on the locked row, and never lowers it (an equal or higher tier is refused before any write). Every other membership write stays a platform admin's, and approving or rejecting under Registrations is an admin of the row's own org. |
-| `Accounts.Invitation` | `retire` **only** | `retire`: `:invitations` | A membership change superseding a pending invitation (#2452): when a platform admin changes the tier or custom role of the person it names on its site, or removes them, `Changes.RetirePendingInvitation` retires it inside that write's transaction, locked before the membership row, so an older link cannot undo the decision. Recorded as `invitation_revoked` in the site's log, with the admin who made the change as the actor. Declared above the platform-admin bypass as well as in the closing policy, so no person may call it; an admin withdraws an invitation with `revoke`. |
+| `Accounts.Invitation` | `retire` **only** | `retire`: `:invitations` | A membership change superseding a pending invitation (#2452): when a platform admin changes the tier or custom role of the person it names on its site, or removes them, `Changes.RetirePendingInvitation` retires it inside that write's transaction, locked before the membership row, so an older link cannot undo the decision. `Invitations.AddOrInvite` retires the same way the invitation a direct add of the address supersedes (#2575). Recorded as `invitation_revoked` in the site's log, with the admin who made the change as the actor. Declared above the platform-admin bypass as well as in the closing policy, so no person may call it; an admin withdraws an invitation with `revoke`. |
 | `Accounts.Passkey` | `for_user`, `forget_on_takeover` **only** | `for_user`, `forget_on_takeover`: `:account_takeover` | Accepting an invitation over an unconfirmed account (#2453), or finishing a password reset on one (#2594): `Changes.ForgetPriorCredentials` lists the passkeys whoever registered the address first enrolled and removes each, inside that write's transaction, recording `passkey_removed` with no actor. `forget_on_takeover` is declared above the platform-admin bypass, so no person, an admin included, may call it; an owner or an admin removes a passkey with `destroy`. The read fails closed (`authorize_with: :error`): a refused read would leave every passkey in place. |
 | `Accounts.UserIdentity` | `for_user`, `forget_on_takeover` **only** | `for_user`, `forget_on_takeover`: `:account_takeover` | The same takeover (#2453), for identity-provider links. No shipped path links one to an unconfirmed account; the takeover removes any it finds all the same. Every other action stays AshAuthentication's own. |
 | `Accounts.ApiKey` | `for_user`, `revoke` **only** | `for_user`, `revoke`: `:account_takeover` | The same takeover (#2453): an admin may have minted a key for the unconfirmed account, so each live one is revoked through `revoke`, which records `api_key_revoked` with no actor. Minting, listing and revoking stay a platform admin's otherwise. |
@@ -863,6 +864,7 @@ by name; see [The system actor](#the-system-actor).
 | `change_password` | ✅ | ✅ (own) | ❌ | ❌ |
 | `manage_access`, `grant_temporary_role`, `send_password_reset` | ✅ | ❌ | ❌ | ❌ |
 | `approve_restore_hold` | ✅ standing admin only; refuses an erased account | ❌ | ❌ | ❌ |
+| `lift_sign_in_pause` | ✅ standing admin only; refuses an erased account and one that is not a member of the site in the action context | ❌ | ❌ | ❌ |
 | `restore_held_accounts` (read) | ✅ (admin bypass only) | ❌ | ❌ | ❌ |
 | `anonymize` | ✅ | ❌ | ❌ | ❌ (⚙️ system actor, `:registrations`, guarded) |
 | `expire_role_grant` | ✅ | ❌ | ❌ | ❌ (⚙️ AshOban sweep) |
@@ -879,6 +881,15 @@ loads fail too, because `:get_by_subject` filters held accounts out.
 `ConsoleOrigin.power_reducing/0`, and it is refused while the console shares
 an origin. `:restore_held_accounts` is `forbid_if always()` for everyone, so
 only the admin bypass admits it, the same as `:legacy_audience_accounts`.
+
+`:lift_sign_in_pause` (#2511) is in the same `PlatformAdmin` policy. It is a
+generic action, which has no validation hook, so its run
+(`KilnCMS.Accounts.AdminSignInUnlock`) refuses a temporary admin itself, with
+the same reason: it takes the per-account bound on password guessing off an
+account. It also refuses an erased account and an account that is not a
+member of the site in the action context, so its `sign_in_pause_lifted`
+event lands in the log of a site the account belongs to. Like
+`:approve_restore_hold`, it is refused while the console shares an origin.
 
 "admin" throughout this section is `KilnCMS.Accounts.Checks.PlatformAdmin`: the
 **effective** platform role, which counts a temporary admin grant only until it
@@ -911,7 +922,7 @@ everyone, admins included:
 | `:sync_billing_audiences` | Entitlements are recomputed by `KilnCMS.Billing.Entitlements` alone; the change module refuses an actor-carrying call, so no authorized path grants an audience by hand |
 | `:register_with_invitation`, `:accept_invitation_with_password` | Accepting a site invitation (#2135): the first creates a confirmed account, the second sets a new password over an unconfirmed one, revokes its tokens, and forgets every other credential it held (#2453): its two-step verification and recovery codes, passkeys, identity-provider links, push devices and API keys, as the account-takeover system actor. The emailed token is the credential, so only `KilnCMSWeb.InviteLive` calls them (`authorize?: false`), and `Changes.AcceptInvitation` refuses any actor-carrying call, since the admin bypass would pass `forbid_if always()`. Neither checks `:registration_enabled`: an invite-only site is where invitations are how accounts arrive |
 | `:take_over_by_magic_link` | A magic-link sign-in to an unconfirmed account (#2594): confirms it, replaces its password with a random one, clears its display name, revokes every token but the link, and forgets every other credential it held, as an invitation's takeover does. Only `Preparations.ClaimUnconfirmedAccount` on `:sign_in_with_magic_link` calls it (`authorize?: false`), and `Changes.ClaimUnconfirmedAccount` refuses any actor-carrying call, since the admin bypass would pass `forbid_if always()` |
-| `:request_sign_in_unlock`, `:redeem_sign_in_unlock` | The emailed link that lifts a sign-in pause (#2250): the first mails a link to a paused account, if there is one, and the second clears the account's sign-in counter. An anonymous request and the emailed token are the only ways in, so only `KilnCMSWeb.SignInUnlockController` calls them (`authorize?: false`, the request host's site in `context:`), and `SignInUnlockAction` refuses any actor-carrying call, since the admin bypass would pass `forbid_if always()`. No signed-in person, an operator included, can mint or spend a link. See [Lift a sign-in pause by email](account-administration.md#lift-a-sign-in-pause-by-email) |
+| `:request_sign_in_unlock`, `:redeem_sign_in_unlock` | The emailed link that lifts a sign-in pause (#2250): the first mails a link to a paused account, if there is one, and the second clears the account's sign-in counter. An anonymous request and the emailed token are the only ways in, so only `KilnCMSWeb.SignInUnlockController` calls them, and `KilnCMS.Accounts.RecoveryRequest` (`POST /api/auth/recovery`, #2511) calls the request (`authorize?: false`, the request host's site in `context:`), and `SignInUnlockAction` refuses any actor-carrying call, since the admin bypass would pass `forbid_if always()`. No signed-in person, an operator included, can mint or spend a link. See [Lift a sign-in pause by email](account-administration.md#lift-a-sign-in-pause-by-email) |
 
 `NotLastAdmin` sits on `:manage_access` and `:anonymize` as a **validation**, not
 a policy: admins bypass `User`'s policies wholesale, so a `forbid_if` would never
@@ -1138,30 +1149,72 @@ enrollment from a password-only session that has not confirmed the emailed
 code (`Changes.RequireEnrolmentProof`).
 
 `Invitation` (#2135, `lib/kiln_cms/accounts/invitation.ex`) — a pending
-invitation to a site by email. Global like `OrgMembership`: the Team page reads
-one org's rows by `organization_id`.
+invitation to a site by email. Global like `OrgMembership`: the Team and
+Registrations pages read one org's rows by `organization_id`.
 
-| Action | admin | editor | viewer | anonymous |
-|--------|:-----:|:------:|:------:|:---------:|
-| `read`, `for_org`, `invite`, `resend`, `revoke`, `add_or_invite` | ✅ | ❌ | ❌ | ❌ |
-| `by_token`, `consume`, `accept_existing` | ⚙️ | ⚙️ | ⚙️ | ⚙️ |
-| `retire` | ❌ | ❌ | ❌ | ❌ (⚙️ system actor, `:invitations`) |
-| `prune_expired` | ✅ | ❌ | ❌ | ❌ (⚙️ AshOban sweep) |
+| Action | platform admin | site admin (standing) | editor | viewer | anonymous |
+|--------|:-----:|:-----:|:------:|:------:|:---------:|
+| `read` | ✅ | ❌ | ❌ | ❌ | ❌ |
+| `for_org` | ✅ | ✅ own site, on its host | ❌ | ❌ | ❌ |
+| `invite`, `resend`, `revoke` | ✅ | ✅ own site, on its host, editor/viewer tier, no custom role | ❌ | ❌ | ❌ |
+| `add_or_invite` | ✅ | ✅ as above, and it only invites | ❌ | ❌ | ❌ |
+| `by_token`, `live_for_address`, `consume`, `accept_existing` | ⚙️ | ⚙️ | ⚙️ | ⚙️ | ⚙️ |
+| `retire` | ❌ | ❌ | ❌ | ❌ | ❌ (⚙️ system actor, `:invitations`) |
+| `prune_expired` | ✅ | ❌ | ❌ | ❌ | ❌ (⚙️ AshOban sweep) |
 
-"admin" is `KilnCMS.Accounts.Checks.PlatformAdmin`, as for memberships: a site
-admin who is not a platform admin cannot invite. `:invite` and `:resend` also
-carry `Validations.StandingAdminOnly`, so a temporary platform admin is refused
-there (an accepted invitation would outlast the grant); `:revoke` and the reads
-are open to them. `:add_or_invite` runs every read and write as the calling
-actor, so `User`'s, `OrgMembership`'s and `Invitation`'s own policies decide.
+"platform admin" is `KilnCMS.Accounts.Checks.PlatformAdmin`, as for
+memberships. `:invite` and `:resend` also carry `Validations.StandingAdminOnly`,
+so a temporary platform admin is refused there (an accepted invitation would
+outlast the grant), even one who is a standing admin of the site; `:revoke` and
+the reads are open to them. A platform admin's `:add_or_invite` runs every read
+and write as the calling actor, so `User`'s, `OrgMembership`'s and
+`Invitation`'s own policies decide.
 
-The three system-only actions are `forbid_if always()` declared **above** the
+"site admin" is `KilnCMS.Accounts.Checks.SiteAdminOfInvitationOrg` (#2451),
+below the platform-admin bypass, and it matches only these five actions. The
+actor holds an `:active` membership on the org whose **standing** `role` is
+`:admin`: a live temporary grant to site admin does not count, for the reason
+`StandingAdminOnly` gives. The org is the row's (`resend`, `revoke`), the
+`organization_id` attribute's (`invite`) or argument's (`for_org`,
+`add_or_invite`), and it must also be the request's tenant (the org the host
+resolved, passed as `tenant:`): a site admin of B is refused A's invitations
+whichever host they ask from, and a site admin of A asking from B's host is
+refused too, so a script on B's pages cannot act on A through a visiting
+admin's session. The tier is `:editor` or `:viewer` and `role_id` is nil; for
+`resend` both the row and the values it would write are checked, so a site
+admin can neither resend an admin or custom-role invitation nor resend one up
+to either. The row is checked again as stored, locked inside the transaction
+(`Changes.LockInvitationWithinCap`), so a stale struct cannot carry a site
+admin past the cap. A refusal is `Forbidden`. A resend re-stamps
+`invited_by` with the actor: a site admin's resend of a platform admin's
+invitation makes it the site admin's, so from then on it no longer raises an
+existing member and the operator's provider no longer admits on it. A site admin's `:add_or_invite`
+(`Invitations.AddOrInvite`) never looks up an account or membership: it never
+adds or approves anyone, and answers alike whether or not the address has an
+account here. Their invitation never raises an existing member at accept: only
+one whose sender is still a standing platform admin does
+(`Invitations.grant_membership/4`). The check is not gated by the shared
+console origin (ADR 0093), which withholds platform power only: a platform
+admin who is also a standing admin of the request's site passes it there. A
+suppressed address, or one whose per-address invitation budget is spent, is
+refused to anyone the platform bypass does not admit as `:undeliverable`,
+without the reason (`Changes.SendInvitation`), and every
+person's sends draw on a per-sender budget
+(`AccountThrottle.allow_invitation_from?/1`).
+
+The four system-only actions are `forbid_if always()` declared **above** the
 platform-admin bypass, because a passing bypass skips every policy below it.
 They are reached only with `authorize?: false`, by `KilnCMS.Accounts.Invitations`,
 `Invitations.AcceptExisting`, `Invitations.AddOrInvite` (retiring an invitation a
 direct add superseded) and `Changes.AcceptInvitation`, once the token is in hand.
-`:by_token`'s preparation and `:accept_existing`'s implementation also refuse any
-actor-carrying call. The AshOban bypass is unconditional and first, as on
+`:live_for_address` (#2450), an address's live invitations on one site or on
+every site, is read the same way by single sign-on once the provider has
+verified the address: `SiteSso.Admission` for the site's own invitation, and
+`Changes.RegisterWithSso` for those a standing platform admin sent; each locks
+the rows `:for_update` inside the transaction that honours them. The two reads
+are also named in a `forbid_if always()` policy below the bypass. `:by_token`'s
+and `:live_for_address`'s preparations and `:accept_existing`'s implementation
+also refuse any actor-carrying call. The AshOban bypass is unconditional and first, as on
 `OrgMembership`, because the scheduler reads before its worker destroys.
 
 `UserIdentity` — every action is forbidden to every role; only
@@ -1210,6 +1263,7 @@ filters rather than raises.
 |--------|:-----:|:------:|:------:|:---------:|
 | read (`read`, `recent_for_form`, `for_export`, `for_delivery`), `create`, `destroy` | ✅ | ❌ | ❌ | ❌ |
 | `count_with_key` (generic action) | ✅ | ❌ | ❌ | ❌ |
+| `prune_expired`, `erase_by_email` (generic actions) | ✅ | ❌ | ❌ | ❌ |
 
 Submission contents are visitor-provided data, frequently PII — admin eyes only.
 The public submit path validates and then writes as the **system**
@@ -1227,6 +1281,14 @@ anonymous caller and the `:forms` system actor are all refused. The count runs
 with the caller's actor and tenant: an admin of another org counts 0 for this
 org's form in their own tenant and is refused in this org's, and under strict
 tenancy a call without a tenant fails rather than counting.
+
+`prune_expired` and `erase_by_email` (#2265) delete entries. `prune_expired`
+deletes one form's entries past that form's retention, working the cutoff out
+itself; the retention prune runs it as the `:form_retention` system actor,
+which is admitted to it and nothing else here (the `:forms` actor is refused
+it). `erase_by_email` deletes the site's entries that hold one address, for an
+erasure request: `OrgAdmin` alone admits it. Both refuse a call with no tenant
+and record a `form_entries_deleted` security event in the same transaction.
 
 ## Redirects & branding — `Redirect`, `SiteBranding`, `SiteSecurityTxt`
 

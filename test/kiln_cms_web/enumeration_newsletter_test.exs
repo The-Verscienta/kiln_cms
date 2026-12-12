@@ -76,6 +76,14 @@ defmodule KilnCMSWeb.EnumerationNewsletterTest do
     KilnCMS.DataCase.drain_oban()
     flush_mail()
 
+    # Past the pending address's cooldown (#2500); inside it, nothing is mailed
+    # (`KilnCMS.Newsletter.ConfirmationThrottleTest`).
+    :ok =
+      KilnCMS.Newsletter.ConfirmationThrottle.forget_cooldown(
+        KilnCMS.Accounts.default_org_id(),
+        pending
+      )
+
     for email <- [pending, confirmed, unsubscribed, fresh], do: post_subscribe(email)
     # In manual mode the drain runs only this test's own (uncommitted, sandboxed)
     # jobs, in this process, so no other test's mail can land here. What varies
@@ -84,6 +92,23 @@ defmodule KilnCMSWeb.EnumerationNewsletterTest do
 
     assert_delivered(for email <- [pending, fresh], do: &(&1.to == [{"", email}]))
 
+    refute_email_sent()
+  end
+
+  test "a sign-up inside the address's cooldown gets the same page as the one that mailed (#2500)" do
+    email = address("cooldown")
+    KilnCMS.DataCase.drain_oban()
+    flush_mail()
+
+    mailed = observe(post_subscribe(email), [email])
+    withheld = observe(post_subscribe(email), [email])
+    KilnCMS.DataCase.drain_oban()
+
+    assert withheld == mailed
+    assert mailed.status == 200
+    assert mailed.body =~ "Check your inbox for a confirmation link"
+    # Two sign-ups, one mail.
+    assert_delivered([&(&1.to == [{"", email}])])
     refute_email_sent()
   end
 

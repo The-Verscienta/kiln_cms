@@ -192,7 +192,7 @@ defmodule KilnCMS.Accounts.AccountThrottle do
   # Every bucket this module charges, for `forget_all/0`.
   @buckets ~w(signin challenge:free_signin signin:breached_block 2fa signin:alert signin:breach-alert 2fa:alert 2fa:settings-alert mail:password_reset mail:magic_link mail:registration_notice
                mail:invitation mail:membership_notice mail:sign_in_unlock mail:enrolment_proof
-               passkey:register)
+               passkey:register mail:invitation_sender)
 
   @mail_budget 5
   @mail_window :timer.hours(1)
@@ -207,6 +207,12 @@ defmodule KilnCMS.Accounts.AccountThrottle do
   # `KilnCMS.Accounts.EnrolmentProof`): asked for from a signed-in session, so
   # a smaller share again. Three codes an hour is a typo and two resends.
   @enrolment_proof_mail_budget 3
+
+  # Invitations one person may send in the mail window, whatever the
+  # addresses (#2451). The per-address budget bounds what one recipient
+  # receives; this bounds what one sender, a site admin included, can make the
+  # instance mail out. Thirty an hour is a team onboarded by hand.
+  @invitation_sender_budget 30
 
   @mail_purposes [
     :password_reset,
@@ -335,11 +341,20 @@ defmodule KilnCMS.Accounts.AccountThrottle do
   of the per-address buckets, the second-factor budget or the alert windows.
   Whoever signs in next still pays the challenge, the per-IP limit and the
   second factor exactly as before.
+
+  `{:error, :unavailable}` when the shared counter store could not take the
+  delete (#2511): the pause is then still on for every node that reads the
+  store, so a caller must not report it lifted. Both buckets are attempted
+  either way, and repeating the call is harmless: it only deletes.
   """
-  @spec unlock(String.t()) :: :ok
+  @spec unlock(String.t()) :: :ok | {:error, :unavailable}
   def unlock(identifier) do
-    drop("signin", identifier)
-    drop(@block_bucket, identifier)
+    key = digest(identifier)
+
+    case {ThrottleStore.clear("signin", key), ThrottleStore.clear(@block_bucket, key)} do
+      {:ok, :ok} -> :ok
+      _either_unavailable -> {:error, :unavailable}
+    end
   end
 
   @doc """
@@ -404,6 +419,40 @@ defmodule KilnCMS.Accounts.AccountThrottle do
         passkey_registration_window(),
         passkey_registration_budget()
       )
+
+  @doc """
+  Whether the person `sender_id` may send another invitation (#2451),
+  consuming that budget if so: `invitation_sender_budget` sends per mail
+  window, keyed on the sender's account rather than the address. Charged by
+  `KilnCMS.Accounts.Changes.SendInvitation` beside the per-address
+  `allow_mail?(:invitation, address)`, so a site admin cannot spend the
+  instance's mail reputation by inviting address after address. A refusal is
+  logged, as for the per-address budget.
+  """
+  @spec allow_invitation_from?(String.t()) :: boolean()
+  def allow_invitation_from?(sender_id) when is_binary(sender_id) do
+    case charge(
+           "mail:invitation_sender",
+           sender_id,
+           mail_window(),
+           config(:invitation_sender_budget, @invitation_sender_budget)
+         ) do
+      :allow ->
+        true
+
+      {:deny, retry_after_ms} ->
+        Logger.warning(
+          "Refused an invitation: per-sender budget spent, " <>
+            "#{div(retry_after_ms, 1000)}s remaining."
+        )
+
+        false
+    end
+  end
+
+  @doc "Clears this sender's invitation budget (a test seam)."
+  @spec forget_invitation_sender(String.t()) :: :ok
+  def forget_invitation_sender(sender_id), do: drop("mail:invitation_sender", sender_id)
 
   @doc "Clears this account's passkey-registration budget (a test seam)."
   @spec forget_passkey_registrations(String.t()) :: :ok
@@ -595,6 +644,7 @@ defmodule KilnCMS.Accounts.AccountThrottle do
       mail_window: @mail_window,
       unlock_mail_budget: @unlock_mail_budget,
       enrolment_proof_mail_budget: @enrolment_proof_mail_budget,
+      invitation_sender_budget: @invitation_sender_budget,
       passkey_registration_budget: @passkey_registration_budget,
       passkey_registration_window: @passkey_registration_window,
       alert_window: @alert_window

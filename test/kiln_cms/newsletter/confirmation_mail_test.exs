@@ -12,6 +12,7 @@ defmodule KilnCMS.Newsletter.ConfirmationMailTest do
 
   alias KilnCMS.Mail.DeliveryWorker
   alias KilnCMS.Newsletter
+  alias KilnCMS.Newsletter.ConfirmationThrottle
 
   defp email_for(name), do: "confirm-#{name}-#{System.unique_integer([:positive])}@example.com"
 
@@ -68,13 +69,15 @@ defmodule KilnCMS.Newsletter.ConfirmationMailTest do
       address = email_for("upsert")
       {:ok, first} = subscribe(%{email: address, name: "First"})
 
+      # A re-sign-up while still pending resends — people lose the first email
+      # — once the per-address cooldown (#2500) has passed.
+      :ok = ConfirmationThrottle.forget_cooldown(first.org_id, address)
       {:ok, second} = subscribe(%{email: address, name: "Second"})
 
       assert second.id == first.id
       assert second.confirm_token == first.confirm_token
       assert second.name == "Second"
 
-      # A re-sign-up while still pending resends — people lose the first email.
       assert [_one, _two] = queued_mails(address)
 
       # And the token in every one of those mails resolves to a real row.

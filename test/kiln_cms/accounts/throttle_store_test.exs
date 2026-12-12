@@ -96,6 +96,17 @@ defmodule KilnCMS.Accounts.ThrottleStoreTest do
       assert :ok = ThrottleStore.forget(b, "k")
       assert {:allow, 1} = ThrottleStore.hit(b, "k", @window, 1)
     end
+
+    test "clear/2 clears every window of the key, and says so (#2511)" do
+      b = bucket()
+
+      assert {:allow, 1} = ThrottleStore.hit(b, "k", @window, 1)
+      assert {:deny, _} = ThrottleStore.hit(b, "k", @window, 1)
+      assert :ok = ThrottleStore.clear(b, "k")
+      assert ThrottleStore.spent(b, "k") == 0
+      # A key with nothing to clear is cleared too.
+      assert :ok = ThrottleStore.clear(b, "never-hit")
+    end
   end
 
   describe "the key space is bounded and expires" do

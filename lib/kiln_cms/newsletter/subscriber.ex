@@ -71,7 +71,10 @@ defmodule KilnCMS.Newsletter.Subscriber do
 
       # The half of double opt-in that was missing until #586: mail the link.
       # Only a `:pending` result is mailed, so the upsert above stays
-      # non-resurrecting — see the change's moduledoc.
+      # non-resurrecting — see the change's moduledoc. Charged first against a
+      # per-address cooldown (#2500), which withholds the mail, never the
+      # sign-up.
+      change KilnCMS.Newsletter.Changes.ThrottleConfirmation
       change KilnCMS.Newsletter.Changes.SendConfirmationEmail
     end
 

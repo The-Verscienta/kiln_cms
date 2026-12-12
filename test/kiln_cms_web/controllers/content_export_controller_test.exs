@@ -630,6 +630,241 @@ defmodule KilnCMSWeb.ContentExportControllerTest do
     end
   end
 
+  describe "the audit trail (#2377)" do
+    # The site's `content_exported` entries by `user`, read by an admin.
+    defp exports_by(user, reader) do
+      KilnCMS.Security.list_events!(%{type: :content_exported, actor_id: user.id},
+        actor: reader,
+        tenant: Accounts.default_org_id()
+      )
+    end
+
+    test "a finished export is recorded with who, from where and what — never a value or the filter",
+         %{conn: conn, admin: admin, prefix: prefix} do
+      a_page(prefix, %{"secret" => "hush", "price" => 3})
+      save_columns(admin, ["secret", "price"])
+
+      conn =
+        conn
+        |> put_req_header("user-agent", "ExportAgent/1.0")
+        |> csv(%{"type" => "page", "q" => prefix, "private" => "1"})
+
+      assert [%{"secret" => "hush"}] = table(conn)
+
+      assert [event] = exports_by(admin, admin)
+      assert event.actor_label == to_string(admin.email)
+      assert event.ip == conn.remote_ip |> :inet.ntoa() |> to_string()
+      assert event.user_agent == "ExportAgent/1.0"
+      assert event.target_id == nil
+
+      assert event.metadata == %{
+               "type" => "page",
+               "format" => "csv",
+               "rows" => 1,
+               "columns" => "secret,price",
+               "column_count" => 2,
+               "include_private" => true,
+               "outcome" => "complete"
+             }
+
+      refute inspect(event) =~ "hush"
+      refute inspect(event) =~ prefix
+    end
+
+    test "a JSON export of a selection records the selection's size and the scope", %{
+      conn: conn,
+      admin: admin,
+      prefix: prefix
+    } do
+      page = a_page(prefix)
+      params = %{"type" => "page", "ids" => Enum.join([page.id, Ecto.UUID.generate()], ",")}
+      assert [_row] = conn |> json_export(params) |> rows_json()
+
+      assert [%{metadata: metadata}] = exports_by(admin, admin)
+
+      assert metadata == %{
+               "type" => "page",
+               "format" => "json",
+               "rows" => 1,
+               "column_count" => 0,
+               "include_private" => false,
+               "outcome" => "complete",
+               "selected" => 2
+             }
+    end
+
+    test "include_private is what was exported, not what was asked for", %{
+      conn: conn,
+      admin: admin,
+      prefix: prefix
+    } do
+      a_page(prefix, %{"secret" => "hush", "price" => 3})
+      save_columns(admin, ["price"])
+
+      # Asked for, but no private field among the columns, and none in a
+      # type=all export (no field columns at all).
+      assert conn |> csv(%{"type" => "page", "q" => prefix, "private" => "1"}) |> table()
+      assert conn |> csv(%{"q" => prefix, "private" => "1"}) |> table()
+
+      assert exports_by(admin, admin) |> Enum.map(& &1.metadata["include_private"]) == [
+               false,
+               false
+             ]
+    end
+
+    test "a type=all export records the scope as all", %{conn: conn, admin: admin, prefix: prefix} do
+      a_page(prefix)
+      assert conn |> csv(%{"q" => prefix}) |> table()
+      assert [%{metadata: %{"type" => "all", "rows" => 1}}] = exports_by(admin, admin)
+    end
+
+    test "an export that aborts part-way is recorded with how it ended", %{
+      conn: conn,
+      admin: admin,
+      prefix: prefix
+    } do
+      Application.put_env(:kiln_cms, :content_export, time_limit_ms: -1)
+      a_page(prefix)
+
+      for action <- [&csv/2, &json_export/2] do
+        assert_raise ContentExport.AbortedError, fn -> action.(conn, %{"q" => prefix}) end
+      end
+
+      events = exports_by(admin, admin)
+      assert length(events) == 2
+
+      assert events |> Enum.map(& &1.metadata["format"]) |> Enum.sort() == ["csv", "json"]
+
+      for event <- events do
+        assert %{"outcome" => "time_limit", "rows" => 0} = event.metadata
+      end
+    end
+
+    test "a refusal and a HEAD export nothing and record nothing", %{
+      conn: conn,
+      admin: admin,
+      prefix: prefix
+    } do
+      viewer = authed_user(:viewer)
+      assert build_conn() |> log_in(viewer) |> csv(%{}) |> json_response(403)
+      assert conn |> csv(%{"type" => "no-such-type"}) |> json_response(403)
+      assert conn |> csv(%{"ids" => "not-a-uuid"}) |> json_response(400)
+
+      Application.put_env(:kiln_cms, :content_export, max_rows: 1)
+      for _ <- 1..2, do: a_page(prefix)
+      assert conn |> csv(%{"q" => prefix}) |> json_response(413)
+
+      assert conn |> head("/editor/content/export.csv?q=#{prefix}") |> response(200) == ""
+
+      assert exports_by(admin, admin) == []
+      assert exports_by(viewer, admin) == []
+    end
+
+    test "the editor who exported cannot read the entry; only an admin can", %{prefix: prefix} do
+      editor = authed_user(:editor)
+      a_page(prefix)
+      assert log_in(build_conn(), editor) |> csv(%{"q" => prefix}) |> table()
+
+      # A non-admin's read of the log is filtered to nothing, not refused.
+      assert exports_by(editor, editor) == []
+      assert [_event] = exports_by(editor, authed_user(:admin))
+    end
+
+    test "an abort after the first page records the rows already sent, and re-raises", %{
+      conn: conn,
+      admin: admin,
+      prefix: prefix
+    } do
+      for _ <- 1..150, do: a_page(prefix)
+
+      # The count passes at the shipped cap; once it has run, the cap drops to
+      # one page, so the stream sends page one and aborts on page two.
+      me = self()
+      id = "export-audit-cap-#{uniq()}"
+
+      :telemetry.attach(
+        id,
+        [:kiln_cms, :repo, :query],
+        fn _event, _measurements, meta, _config ->
+          if self() == me and meta.query =~ ~r/count\(/i,
+            do: Application.put_env(:kiln_cms, :content_export, max_rows: 100)
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(id) end)
+
+      assert_raise ContentExport.AbortedError, ~r/row limit/, fn ->
+        csv(conn, %{"type" => "page", "q" => prefix})
+      end
+
+      :telemetry.detach(id)
+
+      assert [%{metadata: %{"outcome" => "row_limit", "rows" => 100}}] =
+               exports_by(admin, admin)
+    end
+
+    test "an aborted export emits :exception telemetry, a finished one :stop", %{
+      conn: conn,
+      prefix: prefix
+    } do
+      ref = make_ref()
+      me = self()
+      id = "export-audit-telemetry-#{uniq()}"
+
+      :telemetry.attach_many(
+        id,
+        [[:kiln_cms, :content_export, :stop], [:kiln_cms, :content_export, :exception]],
+        fn event, %{rows: rows}, meta, _config ->
+          send(me, {ref, List.last(event), rows, meta.outcome})
+          if meta[:kind], do: send(me, {ref, :raised, meta.kind, meta.reason})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(id) end)
+      a_page(prefix)
+
+      assert conn |> csv(%{"q" => prefix}) |> table()
+      assert_received {^ref, :stop, 1, :complete}
+
+      Application.put_env(:kiln_cms, :content_export, time_limit_ms: -1)
+      assert_raise ContentExport.AbortedError, fn -> csv(conn, %{"q" => prefix}) end
+      assert_received {^ref, :exception, 0, :time_limit}
+      assert_received {^ref, :raised, :error, %ContentExport.AbortedError{}}
+    end
+
+    test "outcome/2 maps what leaves the stream" do
+      alias KilnCMSWeb.ContentExportController, as: Controller
+
+      assert Controller.outcome(:error, %ContentExport.AbortedError{reason: "time limit"}) ==
+               :time_limit
+
+      assert Controller.outcome(:error, %ContentExport.AbortedError{reason: "row limit"}) ==
+               :row_limit
+
+      assert Controller.outcome(:error, %RuntimeError{message: "boom"}) == :failed
+      assert Controller.outcome(:exit, :shutdown) == :failed
+      assert Controller.outcome(:throw, :x) == :failed
+    end
+
+    test "column_list/1 keeps whole names within the metadata cap" do
+      alias KilnCMSWeb.ContentExportController, as: Controller
+
+      assert Controller.column_list([]) == nil
+      assert Controller.column_list(["a", "b"]) == "a,b"
+
+      long = for n <- 1..40, do: "field_#{n}"
+      joined = Controller.column_list(long)
+      assert String.length(joined) <= KilnCMS.Security.Event.max_metadata_value()
+      names = String.split(joined, ",")
+      assert names == Enum.take(long, length(names))
+      assert length(names) < 40
+
+      assert Controller.column_list([String.duplicate("x", 201)]) == nil
+    end
+  end
+
   describe "pages" do
     test "more rows than one page are all exported, with a query count that does not grow", %{
       conn: conn,

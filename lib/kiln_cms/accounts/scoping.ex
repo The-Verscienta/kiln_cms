@@ -325,6 +325,27 @@ defmodule KilnCMS.Accounts.Scoping do
   def membership_tier(_actor, _subject), do: :none
 
   @doc """
+  `membership_tier/2` with every grant set aside: the **standing** `role` of
+  an `:active` membership on the org, or `:none`. A live temporary grant on
+  the membership does not count, nor does one on the account (the platform
+  branch is left out already). What a power that outlasts a grant asks: a
+  site admin's invitation (`KilnCMS.Accounts.Checks.SiteAdminOfInvitationOrg`,
+  #2451) would still stand after the grant that sent it lapsed.
+  """
+  @spec standing_membership_tier(map() | nil, struct() | String.t() | nil) ::
+          :admin | :editor | :viewer | :none
+  def standing_membership_tier(%{anonymized_at: %DateTime{}}, _subject), do: :none
+
+  def standing_membership_tier(%{} = actor, subject) do
+    case affiliation(actor, subject_org_id(subject)) do
+      {:member, %{status: :active, role: role}} when role in [:admin, :editor, :viewer] -> role
+      _other -> :none
+    end
+  end
+
+  def standing_membership_tier(_actor, _subject), do: :none
+
+  @doc """
   `tier_source/2` for a page that has just read the user's membership on
   `org_id` itself (`nil`: none there) — the team page, an account's sites.
 

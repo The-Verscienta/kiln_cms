@@ -60,7 +60,9 @@ defmodule KilnCMS.Forms do
 
   alias KilnCMS.Challenge.Gate
   alias KilnCMS.CMS
+  alias KilnCMS.CMS.Errors.FormEntryLimit
   alias KilnCMS.Forms.Autoresponder
+  alias KilnCMS.Forms.Availability
   alias KilnCMS.Forms.DateLimits
   alias KilnCMS.Forms.Logic
   alias KilnCMS.StorableText
@@ -98,6 +100,8 @@ defmodule KilnCMS.Forms do
   @step_prefix "must be a multiple of "
   @rating_prefix "must be a rating from 1 to "
   @too_long "is too long"
+  # An address that has used up the form's `max_entries_per_email` (#2264).
+  @email_used "has already been used to send this form"
 
   @doc """
   The actor the form pipeline runs as: the submission write and the field
@@ -282,6 +286,20 @@ defmodule KilnCMS.Forms do
   end
 
   @doc """
+  One inactive form by slug within `org` that says why it is closed (#2264):
+  `Form.:closed_by_slug`, which admits anyone and only a form with a
+  `closed_message`. Its fields are not loaded, and could not be: they are
+  unreadable while the form is inactive. nil for anything else.
+  """
+  @spec get_closed(String.t(), Ash.ToTenant.t() | nil) :: struct() | nil
+  def get_closed(slug, org \\ KilnCMS.Accounts.default_org_id()) when is_binary(slug) do
+    case CMS.get_closed_form_by_slug(slug, authorize?: true, tenant: org) do
+      {:ok, form} -> form
+      _ -> nil
+    end
+  end
+
+  @doc """
   Validate and record one submission. Returns:
 
     * `{:ok, submission}` — stored (and notifications queued);
@@ -289,14 +307,20 @@ defmodule KilnCMS.Forms do
       store nothing;
     * `{:error, errors}` — a `%{"field" => "message"}` map for re-rendering;
       a refused human-verification token is reported under
-      `challenge_field/0`.
+      `challenge_field/0`, and an address that has used up the form's
+      `max_entries_per_email` under its email field;
+    * `{:error, {:closed, reason}}` — the form takes no submissions now
+      (#2264): `:not_open_yet` or `:ended` by its schedule, checked first, so
+      a bot reads the same answer as a person; `:full` once it holds
+      `max_entries` entries, decided when the entry is stored
+      (`KilnCMS.CMS.Changes.EnforceFormEntryLimits`).
 
   `opts`: `:locale` (recorded on the submission, or nil when the attribute
   would refuse it, such as one over its length limit) and `:remote_ip` (handed to
   the verification provider only when the operator turned `send_remote_ip`
   on; never stored). `:now` (a `DateTime`, for tests) is when the
-  submission arrived, which a field's `no_past` limit compares with
-  (`KilnCMS.Forms.DateLimits`).
+  submission arrived, which a field's `no_past` limit and the form's schedule
+  compare with (`KilnCMS.Forms.DateLimits`, `KilnCMS.Forms.Availability`).
 
   The fill-time spam signal (#477) is read straight from `params` here
   (`rendered_at_field/0`), not from `opts` — unlike `:locale`, which the
@@ -305,11 +329,21 @@ defmodule KilnCMS.Forms do
   omits it.
   """
   @spec submit(struct(), map(), keyword()) ::
-          {:ok, struct() | :discarded} | {:error, %{optional(String.t()) => String.t()}}
+          {:ok, struct() | :discarded}
+          | {:error, %{optional(String.t()) => String.t()}}
+          | {:error, {:closed, :not_open_yet | :ended | :full}}
   def submit(form, params, opts \\ []) when is_map(params) do
+    utc_now = Keyword.get_lazy(opts, :now, &DateTime.utc_now/0)
+    schedule = Availability.schedule_status(form, utc_now)
+
     cond do
       not form.active ->
         {:error, %{"form" => "is no longer accepting submissions"}}
+
+      # Before the honeypot (#2264): a closed form answers a bot and a person
+      # alike.
+      schedule != :open ->
+        {:error, schedule}
 
       honeypot_tripped?(params) ->
         {:ok, :discarded}
@@ -317,14 +351,13 @@ defmodule KilnCMS.Forms do
       true ->
         form_fields = form |> fields() |> known_fields()
 
-        now = DateLimits.local_now(form, Keyword.get_lazy(opts, :now, &DateTime.utc_now/0))
+        now = DateLimits.local_now(form, utc_now)
 
         with {:ok, data, discarded} <- coerce(form_fields, params, now),
-             {:ok, challenge} <- verify(form, params, opts) do
-          form
-          |> record(form_fields, data, params, Keyword.put(opts, :challenge, challenge))
-          |> Ash.Resource.put_metadata(:discarded_fields, discarded)
-          |> then(&{:ok, &1})
+             {:ok, challenge} <- verify(form, params, opts),
+             {:ok, submission} <-
+               record(form, form_fields, data, params, Keyword.put(opts, :challenge, challenge)) do
+          {:ok, Ash.Resource.put_metadata(submission, :discarded_fields, discarded)}
         end
     end
   end
@@ -447,19 +480,37 @@ defmodule KilnCMS.Forms do
   defp record(form, form_fields, data, params, opts) do
     # Every write here is scoped to the form's own site (epic #336): the
     # submission lands in the form's org, and the webhook dispatch is scoped to it.
-    submission =
-      CMS.create_form_submission!(
-        %{
-          form_id: form.id,
-          data: data,
-          locale: recorded_locale(Keyword.get(opts, :locale)),
-          fill_time_ms: fill_time_ms(Map.get(params, @rendered_at_field)),
-          challenge: Keyword.get(opts, :challenge)
-        },
-        actor: system(),
-        tenant: form.org_id
-      )
+    CMS.create_form_submission(
+      %{
+        form_id: form.id,
+        data: data,
+        locale: recorded_locale(Keyword.get(opts, :locale)),
+        fill_time_ms: fill_time_ms(Map.get(params, @rendered_at_field)),
+        challenge: Keyword.get(opts, :challenge)
+      },
+      actor: system(),
+      tenant: form.org_id,
+      context: KilnCMS.CMS.Changes.EnforceFormEntryLimits.limits_context(form)
+    )
+    |> case do
+      {:ok, submission} -> {:ok, after_record(form, form_fields, data, params, submission)}
+      {:error, error} -> refused_by_limit(error)
+    end
+  end
 
+  # An entry limit (#2264) is the one refusal the visitor hears about; any
+  # other failure to store the entry raises, as it always did.
+  defp refused_by_limit(%Ash.Error.Invalid{errors: errors} = error) do
+    case Enum.find(errors, &match?(%FormEntryLimit{}, &1)) do
+      %FormEntryLimit{limit: :total} -> {:error, {:closed, :full}}
+      %FormEntryLimit{limit: :per_email, field: field} -> {:error, %{field => @email_used}}
+      nil -> raise error
+    end
+  end
+
+  defp refused_by_limit(error), do: raise(Ash.Error.to_error_class(error))
+
+  defp after_record(form, form_fields, data, params, submission) do
     # #477: a submission the scorer flagged never reaches the autoresponder or
     # the webhook — mailing a spammer back (sender-reputation risk) or firing
     # an integration on payload that was never worth acting on. A submission

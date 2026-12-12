@@ -63,6 +63,7 @@ the router so preflights are answered before route matching).
 | GraphQL SDL | `GET /api/graphql/schema.graphql` | none where introspection is on; **API key required** in prod unless `GRAPHQL_INTROSPECTION_ENABLED` | `:docs` |
 | Headless sign-in | `POST /api/auth/sign_in` | credentials → JWT, or a pending token for a 2FA account | `:auth` + per-account (#478) |
 | Headless second factor | `POST /api/auth/sign_in/verify` | encrypted pending token + TOTP or recovery code | `:auth`; the same per-account second-factor budget as the browser prompt (#714, #726) |
+| Headless recovery request (#2511) | `POST /api/auth/recovery` (`kind`: `password_reset`, `magic_link` or `sign_in_unlock`) | none; answers `202` for every well-formed request, before any lookup, and redeems nothing (the mailed links are the browser ones) | `:auth`, once (the reset and magic-link actions' own `ClientIpBudget` charge needs a client address in the context, which this path does not set); then each kind's per-address mail budget, applied silently; behind the admin allowlist's sign-in setting |
 | Content unlock | `POST /api/content/:type/:slug/unlock`, `POST /_unlock` (CSRF) | passphrase | `:unlock` (`POST /_unlock` also `:delivery`) |
 | Media upload | `POST /api/media`, `/api/media/import-url`, `/api/media/uploads[/complete]` | JWT / API key; `:read_write` + editor, checked **before** `POST /api/media`'s body is parsed (the endpoint leaves it unread) | `:api` + `:media_upload` |
 | MCP (LLM authoring) | `/mcp` | **API key required** | `:api` |
@@ -73,16 +74,16 @@ the router so preflights are answered before route matching).
 | Form page | `GET /forms/:slug` (#2138): not a route, the last fallback of `/:type/:slug` delivery; active forms of the serving org only | none | `:delivery` (site CSP) |
 | Preview | `/preview/:token`, `/preview/:token/live`, `/preview/release/:token` | signed token *is* the credential | `:preview` |
 | Headless draft mode | `GET /api/json/*`, `GET /api/content/:type/:slug` and `GET /api/visual-editing/:type/:slug` with `x-kiln-preview-token` / `?preview_token=` (#1887) | signed token, pinned to the serving site, admits its one record on the primary read only; never read on a write | `:api` + `:preview_api` |
-| Newsletter | `POST /newsletter/subscribe`, `/newsletter/confirm/:token`, `/newsletter/unsubscribe/:token` | honeypot / opaque token; the confirm and unsubscribe GETs only render a page, the POST changes the subscription (#1664) — confirm's POST is also CSRF-checked | `:form` |
+| Newsletter | `POST /newsletter/subscribe`, `/newsletter/confirm/:token`, `/newsletter/unsubscribe/:token` | honeypot / opaque token; the confirm and unsubscribe GETs only render a page, the POST changes the subscription (#1664) — confirm's POST is also CSRF-checked | `:form`; the confirmation mail also has a per-address, per-site cooldown (#2500) |
 | Billing webhook | `POST /billing/webhooks/stripe` | HMAC over raw body | `:billing_webhook` |
 | ActivityPub | `GET /.well-known/webfinger`, `/actor`, `/actor/outbox`, `/actor/followers`, `/ap/object/:id`; `POST /actor/inbox` | none (GET) / HTTP Signature over the raw body (inbox) | `:probe` (GET) / `:api` (inbox) |
 | Calendars / feeds | `/calendar.ics`, `/:plural/calendar.ics`, `/:plural/:slug/calendar.ics`, `/:plural/index.json`, `/feed.xml`, `/feed.json`, `/:plural/feed.{xml,json}` (and the category/tag variants) | none (published only) | `:probe` |
 | Membership (paid audiences) | `/membership` | optional session | `:delivery` |
 | Auth flows | `/sign-in`, `/register`, `/reset`, `/auth/**`, `/auth/passkey/*`, `/auth/site-sso[/callback]` | varies | `:auth`, except `POST /auth/*/password/register`, which takes `:register` **instead** so the two registration doors agree (#724) |
 | Second factor | `GET`/`POST /sign-in/verify`; `POST /sign-in/verify/passkey/options` and `/sign-in/verify/passkey` (#2247) | signed `:pending_2fa` token + TOTP or recovery code, or an assertion from one of that account's own passkeys | `:auth`; a submitted code or passkey assertion also per-account, tighter than sign-in (#714), one bucket for both |
-| Sign-in unlock (#2250) | `GET`/`POST /sign-in/unlock` (ask for a link), `GET`/`POST /auth/unlock/:unlock_token` (the emailed link) | none to ask; the signed, stored `sign_in_unlock` token is the credential, and only the `POST` spends it | `:auth`; the mail also `mail:sign_in_unlock` per address (3/h), charged only for a paused member of the site |
+| Sign-in unlock (#2250) | `GET`/`POST /sign-in/unlock` (ask for a link), `POST /api/auth/recovery` with `kind: "sign_in_unlock"` (ask headlessly, #2511), `GET`/`POST /auth/unlock/:unlock_token` (the emailed link) | none to ask; the signed, stored `sign_in_unlock` token is the credential, and only the `POST` spends it | `:auth`; the mail also `mail:sign_in_unlock` per address (3/h), charged only for a paused member of the site |
 | Credential submits over `/live` | LiveView `"submit"` on the sign-in, register, reset-request and magic-link forms — **all four render on all three auth pages** | credentials → session / account / mail | charged on the *action*, since no plug can reach them: sign-in `:auth` (#715) + per-account (#478); registration `:register` (#724); reset and magic-link `:auth` (#724) + the per-address mail budget |
-| Editor / admin LiveViews | `/editor/**`, `/media` | session cookie + role | none, except the three TOTP actions on `/editor/settings`: per-account, the second factor's own bucket (#727) |
+| Editor / admin LiveViews | `/editor/**`, `/media` | session cookie + role; **Lift sign-in pause** on `/editor/accounts/:id` (#2511) is a standing platform admin's, for a member of the console's site | none, except the three TOTP actions on `/editor/settings`: per-account, the second factor's own bucket (#727) |
 | Media bytes | `/media/:id/download`, `/media/:id/stream` | session (a gated item needs its audience) | `:delivery` |
 | Image transforms | `/media/:id/t/:ops` | session (same read as the download); unsigned URLs allowlisted, signed ones HMAC-checked | `:media_transform` per request + `:media_render` per cache miss, plus a per-node render gate |
 | Media blobs | `/uploads/*` (`Plug.Static`) | none | none (and not covered by the IP block list) |
@@ -2236,7 +2237,8 @@ decision: [ADR 0030](decisions/0030-the-second-factor-requirement-fails-open-and
 
 ### Site invitations (`/auth/invite/:invite_token`, #2135)
 
-A platform admin invites an address to a site from `/editor/team`; the invitee
+A platform admin invites an address to a site from `/editor/team`, and a
+standing site admin to their own site from `/editor/registrations` (#2451); the invitee
 opens the mailed link and sets up an account, or adds the site to the account
 they have. The link is the only credential, so this is a bearer token that
 creates an account and grants a site tier.
@@ -2325,17 +2327,52 @@ creates an account and grants a site tier.
   untouched; any other failure fails the sign-in. All three paths share the
   `:account_takeover` grant and record `via` `password_reset` or
   `magic_link`.
-- **Who can send, and for how long it counts.** Only a standing platform admin
-  can invite or resend (`StandingAdminOnly`): a temporary admin's invitation
-  would outlast the grant. An `:admin` invitation is honored at accept time
-  only while its sender is still a standing platform admin, not erased and not
-  deleted. A `:viewer` or `:editor` invitation is honored whatever has
-  happened to its sender since, and that now includes raising a lower
-  membership (below), as it already included creating one.
+- **Who can send, and for how long it counts.** A standing platform admin can
+  invite or resend at any tier (`StandingAdminOnly`: a temporary admin's
+  invitation would outlast the grant). Since #2451 a **standing site admin**
+  can too, on their own site only (`Checks.SiteAdminOfInvitationOrg`, from
+  **Registrations**): at `:editor` or `:viewer` with no custom role, and only
+  with that site as the request's tenant. A live temporary grant to site admin
+  does not count, and a standing site admin who is a temporary platform admin
+  is refused by `StandingAdminOnly` (failing closed). Resend and revoke are
+  capped the same way on both the row and the new values, so a site admin
+  can't touch an admin-tier or custom-role invitation, or resend one up to
+  either; they may resend or revoke any other invitation on their site,
+  whoever sent it. The row's cap is asked again of the stored row, locked in
+  the transaction (`Changes.LockInvitationWithinCap`), so a struct loaded
+  before a platform admin re-invited the address at `:admin` does not carry
+  the site admin past it. A resend makes its actor the sender
+  (`invited_by` is re-stamped): once a site admin resends a platform admin's
+  invitation, it no longer raises an existing member and the operator's
+  provider no longer admits on it. An `:admin` invitation is honored at accept time only while
+  its sender is still a standing platform admin, not erased and not deleted.
+  A `:viewer` or `:editor` invitation is honored whatever has happened to its
+  sender since: a removed site admin's pending invitations stay (at most
+  `:editor`, 7 days, listed with the sender) until revoked or expired, as a
+  platform admin's do. But only one a standing platform admin sent can raise
+  an existing membership (below).
+- **A site admin's invite reveals nothing about accounts (#2451).** For anyone
+  the platform-admin bypass does not admit, `Invitation.:add_or_invite` goes
+  straight to the invitation (`Invitations.AddOrInvite`): no account or
+  membership is read, nothing is added, no registration approved, and the
+  answer is `:invited`, `:reinvited` or `:already_invited` (a row the same
+  page lists) whatever the address holds. A suppressed address, or one whose
+  per-address invitation budget is spent, is refused to them as
+  `:undeliverable`, not `:suppressed` or `:mail_budget`
+  (`Changes.SendInvitation`): the instance-wide list records other tenants'
+  bounces and complaints, and the budget is shared by every tenant's
+  invitations. Accepting their invitation as an existing account
+  is the one-click accept every invitee gets.
 - **An invitation raises, never lowers, and a later decision retires it
   (#2452).** Accepting over an active membership below the invited tier raises
   it (`OrgMembership.:raise_role_by_invitation`, admitted only for the
-  `:invitations` system actor and a platform admin). The comparison is made on
+  `:invitations` system actor and a platform admin), but only when the
+  invitation's sender is still a standing platform admin
+  (`Invitations.sent_by_platform_admin?/1`, #2451). A site admin's invitation,
+  or one whose sender's account is gone, leaves the member's tier as it is and
+  reports `:already_member`, so a site admin can't undo a platform admin's
+  demotion with a link (membership tiers stay a platform admin's), and a
+  deleted sender fails closed. The comparison is made on
   the membership row locked `FOR UPDATE`, against its standing tier, so a site
   admin's edit between the page load and the click is what is judged; an equal
   or higher tier is refused before any write and the invitation is simply
@@ -2363,8 +2400,10 @@ creates an account and grants a site tier.
   membership change as the actor, so an invitation never vanishes untraced.
 - **Mail as a weapon.** The admin names any address. Invitation mail is budgeted
   per address (`mail:invitation`, the shared mail budget, 5 per hour by
-  default), and a spent budget or a suppressed address is refused by name, so
-  the admin is not told "sent" for mail that will not arrive. The "you were
+  default) and, since site admins can invite (#2451), per sender
+  (`mail:invitation_sender`, 30 per hour per person, every inviter), and a
+  spent budget or a suppressed address is refused by name, so the admin is
+  not told "sent" for mail that will not arrive. The "you were
   added" notice to a confirmed account has its own budget
   (`mail:membership_notice`) and is dropped silently when spent. The mail
   carries no free text from the inviter (that would be a phishing channel from
@@ -2380,6 +2419,49 @@ creates an account and grants a site tier.
 - **Invite-only sites.** Accepting deliberately skips the `:registration_enabled`
   check: on an invite-only site this is how accounts arrive. The admin's
   choice to invite is the control.
+- **Accepting through single sign-on (#2450).** An address with **no
+  account** and a live invitation is admitted by single sign-on, and the
+  invitation is honoured (`Invitations.honour/4`, `via` `sso` on
+  `invitation_accepted`).
+  - *The proof is the provider-verified address*, in place of the mailed
+    token: the identity provider asserts the address and `email_verified`,
+    as for every SSO sign-in. A site's own provider must also vouch for a
+    domain the site verified by DNS and whose record is still published
+    (`SiteSso.Admission`, rules 1 and 2), so a site admin's provider can only
+    speak for that site's own domains.
+  - *Site SSO honours the site's own invitation, from any sender*
+    (`SiteSso.Admission`, rule 5): the (site, address) invitation, in either
+    registration mode, at the invited tier and not queued by
+    `approval_for_site_sso` (the invitation is the admin's decision). An
+    `:admin` invitation needs its sender to still be a standing platform
+    admin. The new account holds that site's membership and nothing else, so
+    rule 3 (no access elsewhere) holds.
+  - *The operator's SSO honours only invitations a standing platform admin
+    sent* (`Changes.RegisterWithSso`, `Invitations.sent_by_platform_admin?/1`),
+    and only under invite-only. That provider signs in to the whole
+    deployment, not to the site that invited: a site admin's invitation must
+    not silently enrol someone in that site through a sign-in made for
+    another, so it needs its link or that site's own provider. Under open
+    registration nothing is honoured there, and the link still works.
+  - *Single use.* The invitations are re-read `FOR UPDATE` inside the
+    transaction that creates the account, with each sender checked again,
+    and consumed in it; the account, the memberships and the consumption
+    commit together or not at all. An invitation gone by then (revoked, or
+    accepted by its link meanwhile) leaves site SSO judging the address as
+    uninvited, and makes the operator's SSO refuse it with nothing created.
+  - *Expired or revoked invitations admit nobody*: the read
+    (`Invitation.:live_for_address`, system-only) returns only rows not past
+    `expires_at`, and a revoked one is gone.
+  - *Identical refusals.* An uninvited address, an expired or revoked
+    invitation, another site's invitation (site SSO), an `:admin` invitation
+    whose sender was demoted, and a site admin's invitation on the operator's
+    SSO are refused exactly as an uninvited address is, so nothing can be
+    learnt about who is invited (`site_sso_invitation_test.exs`,
+    `sso_invitation_test.exs`).
+  - *Existing accounts are unchanged*, an unconfirmed one taken over by the
+    operator's SSO included: it signs in as before and its invitation stays
+    live for the link (an unconfirmed account's takeover does not also
+    honour an invitation).
 - **Residuals.** (1) *The token is in the request path.* The request log line
   shows it as `[FILTERED]` (`GET /auth/invite/[FILTERED]`), and the missed-path
   list never records a path that carries it (#2449), as for `/magic_link/…` and
@@ -2389,9 +2471,10 @@ creates an account and grants a site tier.
   days later, as for reset and magic-link mail. (3) *Whoever holds the mail
   holds the invitation.* A forwarded or intercepted link is accepted by
   whoever opens it first; the account it creates has the invited address,
-  and an admin can remove the membership from Team. (4) *Accepting through single sign-on is not supported*, so an
-  invitee whose organization signs in by SSO must still accept with a password
-  or an existing account first. (5) *Pending invitations from before #2452.*
+  and an admin can remove the membership from Team. (4) *Accepting through
+  single sign-on covers new accounts only* (#2450, above): an invitee who
+  already has an account accepts with the link, and a site admin's
+  invitation is not honoured by the operator's provider. (5) *Pending invitations from before #2452.*
   A tier change or removal made on a build that had invitations but not #2452
   did not retire the member's pending invitation, so for up to 7 days after
   upgrading such a link raises a demoted member back (and, as before, re-adds
@@ -2423,10 +2506,13 @@ The how-to is
   `challenge:free_signin`, the `2fa` budget, the alert windows, `ip:auth` or
   the challenge gate's IP axes. It signs no one in, mints no session, confirms
   nothing and touches no other token.
-- **The pause stays undisclosed.** The sign-in page shows the same link to
-  everyone, the request page answers one sentence for every address, and
-  `POST /api/auth/sign_in` still answers a paused account with the generic
-  `401`. There is no JSON request or redeem endpoint.
+- **The pause stays undisclosed to the public.** The sign-in page shows the
+  same link to everyone, the request page answers one sentence for every
+  address, `POST /api/auth/recovery` answers `202` for every address (#2511),
+  and `POST /api/auth/sign_in` still answers a paused account with the
+  generic `401`. There is no JSON redeem endpoint. The one place a pause
+  shows is the **Sign-in paused** badge on an account's page in
+  `/editor/accounts`, which only platform admins can open (#2511).
 - **The request does the same work for every address.** `request/2` hands
   the address to a task under its own `Task.Supervisor` (at most 20 children,
   apart from the shared `KilnCMS.TaskSupervisor`) and returns. The task mails
@@ -2436,9 +2522,17 @@ The how-to is
   never mailed writes no counter row. The mail echoes nothing from the request
   (no IP, no attempt count), so it cannot carry a phisher's text.
 - **The token.** An AshAuthentication JWT, purpose and `act`
-  `sign_in_unlock`, 15 minutes, stored like every token. Single use through
-  the token resource's atomic revoke (two concurrent redeems: exactly one
-  wins), and revoked with every other token on a password change or reset. It
+  `sign_in_unlock`, 15 minutes, stored like every token. A redeem lifts the
+  pause first and then spends the token through the token resource's atomic
+  revoke (#2511; two concurrent redeems both lift, which is idempotent, and
+  exactly one wins the revoke). A lift the counter store could not take
+  (`AccountThrottle.unlock/1` answering `{:error, :unavailable}`, from
+  `ThrottleStore.clear/2`) leaves the token unspent and is refused as
+  `unavailable`, so a store fault no longer leaves a spent link and a paused
+  account behind a success page. A revoke that fails for any reason other
+  than a concurrent redeem is logged and reported as a success, since the
+  lift happened; the token then stays usable until it expires. It is revoked
+  with every other token on a password change or reset. It
   is refused as a bearer credential and by the reset, confirmation,
   magic-link and token sign-in routes. Its claims, also stored in
   `tokens.extra_data`, bind it to the requesting site (`org`: refused
@@ -2452,9 +2546,22 @@ The how-to is
   `:redeem_sign_in_unlock` are `forbid_if always()`, and
   `SignInUnlockAction` refuses an actor-carrying call because the admin bypass
   would pass that ([policy-matrix.md](policy-matrix.md)). No signed-in person,
-  an operator included, can mint or spend a link.
-- **Audit.** `sign_in_unlock_requested` only once a mail is queued,
-  `sign_in_unlocked`, and `sign_in_unlock_refused` (sampled per IP like a
+  an operator included, can mint or spend a link. The request is reached from
+  `/sign-in/unlock` and from `POST /api/auth/recovery`
+  (`KilnCMS.Accounts.RecoveryRequest`), both with `authorize?: false` and the
+  request host's site in the context.
+- **The console lift (#2511).** `User` `:lift_sign_in_pause` calls the same
+  `AccountThrottle.unlock/1` for a named account, without a link. The policy
+  admits platform admins; `KilnCMS.Accounts.AdminSignInUnlock` also refuses a
+  temporary one (a grantee could otherwise take the per-account guessing
+  bound off any account, an admin's included), an erased account, and an
+  account that is not a member of the site in the action context, so the
+  `sign_in_pause_lifted` event always lands in the log of a site the account
+  belongs to. It is refused while the console shares an origin (ADR 0093).
+- **Audit.** `sign_in_unlock_requested` only once a mail is queued
+  (`surface` `browser` or `api`), `sign_in_unlocked`, `sign_in_pause_lifted`
+  (the console lift: the admin as actor, the account as target), and
+  `sign_in_unlock_refused` (sampled per IP like a
   failed sign-in, with the account named only when the link's signature
   verified and the account belongs to the site). See
   [security-events.md](security-events.md).
@@ -2474,8 +2581,9 @@ The how-to is
   (they receive the 3 the attacker caused). A password reset, which has its
   own mail budget, and waiting are still open, and an attacker still guessing
   re-pauses the account within seconds of any unlock anyway.
-  (3) *The node-local fallback.* An unlock is a `forget` of the shared
-  Postgres counter, so it reaches every node (`ThrottleStorePeerTest`). A node
+  (3) *The node-local fallback.* An unlock is a `clear` of the shared
+  Postgres counter, so it reaches every node (`ThrottleStorePeerTest`), and
+  it is reported as failed when the shared store does not take it (#2511). A node
   that counted attempts in its own ETS fallback while the database was
   unreachable keeps those counts through an unlock made elsewhere, until its
   window rolls. That is `ThrottleStore`'s documented bound, not a new one.
@@ -3351,16 +3459,17 @@ was named, never to the person who named it.
 | Registration (`register_with_password`, form and POST) | **Changed.** A known and a new address both get "Check your email - we have sent instructions for what to do next." and a redirect to `/sign-in`; neither is signed in. A known address creates no row and its owner is mailed a notice. Both pay for exactly one bcrypt hash. A real validation error (a short password) is still shown, alike for both. | `enumeration_registration_test.exs` | Owner-only mail; concurrent race (below). |
 | Registration with self-registration off | A known and an unknown address are refused with the same error, and nobody is mailed. | `enumeration_registration_test.exs` | None. |
 | Email confirmation link | A made-up token, a used one and one for a deleted account are refused alike; the page the link opens is the same for a real token and a made-up one. | `enumeration_confirmation_test.exs` | None. A token is mailed only to the address it names. |
-| Newsletter subscribe | New, pending, confirmed and unsubscribed addresses get the same page. A malformed address is the one distinct answer and says nothing about anyone. | `enumeration_newsletter_test.exs` | Owner-only mail; pending address can be re-mailed (below). |
-| Site SSO (`/editor/site-sso`) | An existing account, an account with access only on another site, an unconfirmed account and an invite-only refusal share one answer; an existing and a new account are both signed in with the same response. | `enumeration_site_sso_test.exs` | Server logs; `register_with_sso` (below). |
-| `register_with_sso` | Covered by the site SSO test: the caller has already proved, at the provider, that they hold the address. | `enumeration_site_sso_test.exs` | Invite-only refusal (below). |
+| Newsletter subscribe | New, pending, confirmed and unsubscribed addresses get the same page. A malformed address is the one distinct answer and says nothing about anyone. | `enumeration_newsletter_test.exs` | Owner-only mail; pending address can be re-mailed, within a per-address budget (below). |
+| Site SSO (`/editor/site-sso`) | An existing account, an account with access only on another site, an unconfirmed account and an invite-only refusal share one answer; an existing and a new account are both signed in with the same response. Under invite-only, an expired, revoked or other site's invitation, or an `:admin` one whose sender was demoted, is refused as `:registration_disabled`, like no invitation (#2450, `site_sso_invitation_test.exs`). | `enumeration_site_sso_test.exs` | Server logs; `register_with_sso` (below). |
+| `register_with_sso` | Covered by the site SSO test: the caller has already proved, at the provider, that they hold the address. Under invite-only, an expired or revoked invitation, an `:admin` one whose sender was demoted and a site admin's invitation get the uninvited address's error (#2450, `sso_invitation_test.exs`). | `enumeration_site_sso_test.exs` | Invite-only refusal (below). |
 | Passkey options and verify | `options` ignores any identifier and offers no credential list. `verify` answers one 401 and one sentence for an unknown credential, one that fails verification, a regressed counter, a malformed payload and a missing challenge. | `enumeration_passkey_test.exs` | An unknown credential skips signature work (below). |
 | API key sign-in | A key that never existed, an expired key and a revoked key are refused with the same status, challenge header and envelope. | `enumeration_api_key_test.exs` | None. A key is a random secret, not an address. |
 | JSON:API, GraphQL, MCP reads | `User` is not a JSON:API resource, a GraphQL type or an MCP tool. A filter or sort through the content's `author` relationship (`filter[author][email]`, `sort=author.email`, an MCP `author.email` filter) answers an anonymous reader, a viewer and an editor the same for a registered and an unregistered address. An admin control proves the question is answerable, so the empty result comes from the read policy. | `enumeration_api_reads_test.exs` | None. |
 | REST and author routes | No route serves accounts by name, address or slug outside the console and the sign-in flow. WebFinger answers a registered and an unregistered `acct:` handle with the same 404. A published post by a known account carries no address on HTML, feeds or the JSON:API. | `enumeration_author_routes_test.exs` | None. |
 | Site invitation link (`/auth/invite/:invite_token`, #2135) | A made-up, expired, revoked and used token open the same page, "This invitation is no longer valid", on the dead render and the connected one. A token is mailed only to the address it names. | `enumeration_invitation_test.exs` | An admin-tier invitation whose sender lost the role gets the same page. |
 | Admin lookups (`get_user_by_email`, `list_users`, `get_user`, admin password reset, add-or-invite) | Any actor but an admin, or none, finds nothing for a registered address and for an unregistered one alike; the admin-only reset and add-or-invite (#2135) refuse a non-admin before they look at the account. | `accounts/enumeration_lookups_test.exs` | Admin-only oracles (below). |
-| Sign-in unlock (`/sign-in/unlock`, `/auth/unlock/:unlock_token`, #2250) | An unknown address, a known one that is not paused, a paused one, a paused one whose unlock-mail budget is spent and an erased one get the same page and the same sentence. The request hands the address to a background task before anything is looked up, so the request process does the same work for each. The sign-in page shows the same "Paused after too many attempts?" link to everyone, paused or not. The link's page is the same for a real and a made-up token, and every refused redeem renders one page. | `enumeration_unlock_test.exs` (the request); `accounts/sign_in_unlock_async_test.exs` (equal work on the request process); `controllers/sign_in_unlock_controller_test.exs` (the link's page, the sign-in page) | Owner-only mail (below). |
+| Sign-in unlock (`/sign-in/unlock`, `/auth/unlock/:unlock_token`, #2250) | An unknown address, a known one that is not paused, a paused one, a paused one whose unlock-mail budget is spent and an erased one get the same page and the same sentence. The request hands the address to a background task before anything is looked up, so the request process does the same work for each. The sign-in page shows the same "Paused after too many attempts?" link to everyone, paused or not. The link's page is the same for a real and a made-up token, and every refused redeem renders one page (`422`), except `unavailable` (#2511): a `503` with `Retry-After: 60` that shows the button again. Only a token whose signature verifies, that is stored and unrevoked, unexpired, minted for this site and for the account's current address reaches it, so it tells the holder nothing the mail did not. | `enumeration_unlock_test.exs` (the request); `accounts/sign_in_unlock_async_test.exs` (equal work on the request process); `controllers/sign_in_unlock_controller_test.exs` (the link's page, the sign-in page); `accounts/sign_in_unlock_test.exs` (`unavailable` leaves the link unspent) | Owner-only mail (below). |
+| Headless recovery request (`POST /api/auth/recovery`, #2511) | For each `kind` (`password_reset`, `magic_link`, `sign_in_unlock`), an unknown address, a known one, a paused one, an erased one and one held after a restore get the same `202` `{"status": "accepted"}`. The request hands off before any lookup: the unlock kind through `SignInUnlock`'s supervisor, the other two in a task under `KilnCMS.Accounts.RecoveryRequest.TaskSupervisor`. A `422` (`missing_parameters`, `invalid_kind`) depends only on the input. | `enumeration_recovery_api_test.exs` | Owner-only mail (below). |
 
 ### What registration does now
 
@@ -3382,9 +3491,11 @@ reset and magic-link mail) and is dropped silently once spent.
   registration-notice or sign-in unlock mail that a stranger's does not. The requester never
   sees it; the owner does. The per-address mail budget bounds how much
   of it anyone can cause.
-- **Reset and magic-link request time is not equalised.** A known address mints
-  a token, inserts it and enqueues an Oban job; an unknown address performs only
-  a read. The response is identical, the work is not. Mail goes on the `mail`
+- **Reset and magic-link request time is not equalised** on the browser forms.
+  A known address mints a token, inserts it and enqueues an Oban job; an
+  unknown address performs only a read. The response is identical, the work
+  is not. The headless `POST /api/auth/recovery` (#2511) does that work in a
+  task after answering, so its response time does not depend on it. Mail goes on the `mail`
   queue and is never sent inline, so the SMTP round trip is on neither path.
 - **Concurrent registration race.** Two simultaneous registrations of the same
   new address can both pass the lookup; the loser may then see the
@@ -3405,7 +3516,15 @@ reset and magic-link mail) and is dropped silently once spent.
 - **`register_with_sso` under invite-only.** The refusal is visible only to
   someone who controls the address at the identity provider.
 - **Newsletter pending address.** An address awaiting confirmation can be mailed
-  the confirmation link again, with no per-address budget.
+  the confirmation link again, at most once per ten minutes and three times a
+  day per site (#2500, `KilnCMS.Newsletter.ConfirmationThrottle`). Within that
+  budget a stranger can still cause the mail. `+tag` and trailing-dot variants
+  share the address's budget, but provider-specific aliases (Gmail's ignored
+  dots, another domain for the same mailbox) each get their own, as does each
+  site of a multi-site deployment. So this bounds repeating one address, not
+  mail-bombing an inbox through its aliases. Spending the budget withholds
+  later mails from the owner for up to a day; the link in an earlier mail still
+  confirms unless the row was deleted since.
 - **Passkey unknown credential.** An unknown credential skips the signature
   check a known one pays for. The credential id is a random value held by the
   authenticator, not an address a stranger can guess.
@@ -4457,6 +4576,15 @@ because other files cite them by number.
     unconfigured multi-org install can't invite, onboard, grant roles or
     mint keys from the console until `KILN_CONSOLE_HOST` is set
     ([ADR 0093](decisions/0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md)).
+
+    Inviting is one such site-admin power (#2451): a script on a site's
+    pages driving a visiting admin of **that** site can invite people to it
+    at editor or viewer tier, as that admin could. It cannot act for any
+    other site: the check requires the invitation's org to be the request's
+    tenant, so a script on site A cannot invite to, list, resend or revoke
+    site B's invitations through an admin of B (or a platform admin who
+    stands admin of B) who visits A. Without that tenant equality, such a
+    script could have reached every site the visitor administers.
 
     What stays open on an unconfigured multi-org deployment is what a
     same-origin script can do with an **ordinary site admin's** session on

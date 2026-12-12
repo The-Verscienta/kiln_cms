@@ -49,8 +49,11 @@ defmodule Kiln.Security.Check do
       milliseconds. Defaults to 1000; the core holds it between 100 and 5000.
 
   `c:id/0`, `c:title/0`, `c:scope/0`, `c:description/0` and `c:timeout/0` are
-  read every time the page is drawn, outside the deadline: they must return
-  constants and must not block.
+  read every time the page is drawn, before `c:run/1`: they must return
+  constants and must not block. The core reads them in the reader's locale
+  (`Gettext.get_locale/0`), one process per plugin, under a short deadline of
+  their own; a plugin whose callbacks overrun it has its checks left out of
+  that report (kiln_cms#2523).
 
   ## Answering
 

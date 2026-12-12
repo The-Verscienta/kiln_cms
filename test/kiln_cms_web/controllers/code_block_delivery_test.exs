@@ -11,7 +11,9 @@ defmodule KilnCMSWeb.CodeBlockDeliveryTest do
 
   import Ecto.Query, only: [from: 2]
 
+  alias KilnCMS.CMS
   alias KilnCMS.CMS.Page
+  alias KilnCMS.Firing.Engine
   alias KilnCMS.Repo
 
   setup do
@@ -152,5 +154,57 @@ defmodule KilnCMSWeb.CodeBlockDeliveryTest do
 
     assert html =~
              ~s{<pre tabindex="0" role="group" aria-label="Code sample"><code class="language-cobol">shared()</code>}
+  end
+
+  # A plugin block (D18) renders its own `:web` HTML, which never passes
+  # through the rich-text renderer (#2466). The fixture plugin's `note` block
+  # renders its Portable Text summary with `PortableText.to_html/1`, so a code
+  # block in it comes out as a bare `<pre>`.
+  describe "a plugin block's code (#2466)" do
+    defp note(body), do: %{"_type" => "note", "title" => "N", "summary" => body}
+
+    @plugin_pre ~s{<aside class="note"><pre tabindex="0" role="group" aria-label="Exemple de code"><code class="language-cobol">plugin()</code>}
+
+    test "takes focus and a name in the page's locale, cached hits included", %{conn: conn} do
+      page = page(%{locale: "fr", blocks: [note([code("plugin()", "cobol")])]})
+
+      first = conn |> get("/fr/#{page.slug}") |> html_response(200)
+      assert first =~ @plugin_pre
+      refute first =~ ~s(aria-label="Code sample")
+
+      second = build_conn() |> get("/fr/#{page.slug}") |> html_response(200)
+      assert second =~ @plugin_pre
+    end
+
+    test "takes focus and a name inside columns", %{conn: conn} do
+      page =
+        page(%{
+          blocks: [
+            %{
+              "_type" => "columns",
+              "layout" => "1-1",
+              "columns" => [
+                %{"blocks" => [note([code("left()", "cobol")])]},
+                %{"blocks" => [%{"_type" => "heading", "text" => "Right"}]}
+              ]
+            }
+          ]
+        })
+
+      html = conn |> get(~p"/#{page.slug}") |> html_response(200)
+
+      assert html =~
+               ~s{<aside class="note"><pre tabindex="0" role="group" aria-label="Code sample"><code class="language-cobol">left()</code>}
+    end
+
+    test "the fired :web artifact carries it, in the document's locale" do
+      page = page(%{locale: "fr", blocks: [note([code("plugin()", "cobol")])]})
+      record = CMS.get_page!(page.id, authorize?: false, tenant: page.org_id)
+
+      assert {:ok, artifacts} = Engine.fire(record)
+
+      assert artifacts.web["html"] =~ @plugin_pre
+      refute inspect(artifacts.json["blocks"]) =~ "tabindex"
+    end
   end
 end

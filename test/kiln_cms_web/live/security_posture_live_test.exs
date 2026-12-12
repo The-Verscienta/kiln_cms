@@ -113,6 +113,60 @@ defmodule KilnCMSWeb.SecurityPostureLiveTest do
 
     # The dependency plugin's check is a row, credited to its plugin.
     assert has_element?(lv, "#posture-dep_fixture-build_env", "kiln_dep_fixture")
+
+    # The same checks for monitoring (#2645): named, and linked to the guide.
+    assert has_element?(lv, "#security-posture-json", "GET /api/security/posture")
+
+    assert has_element?(
+             lv,
+             ~s(#security-posture-json a[target="_blank"][href$="docs/api.md#security-posture-monitoring"])
+           )
+  end
+
+  defmodule BlocksTitle do
+    use Kiln.Security.Check
+    def id, do: "test.blocks_title"
+
+    def title do
+      Process.sleep(:infinity)
+      "never"
+    end
+
+    def scope, do: :site
+    def run(_context), do: fail("Never seen.")
+  end
+
+  test "a check whose metadata could not be read is a could-not-run line, never a green page",
+       %{conn: conn, site: site} do
+    Application.put_env(:kiln_cms, KilnCMS.Security.Posture, checks: [BlocksTitle])
+    admin = authed_user(:viewer)
+    member!(admin, site, :admin)
+
+    {lv, _html} = open(conn, site, admin)
+
+    assert has_element?(lv, "#posture-core-plugin_checks_unread", "Could not run")
+    assert has_element?(lv, "#posture-core-plugin_checks_unread", inspect(BlocksTitle))
+    refute has_element?(lv, "#posture-test-blocks_title")
+    refute has_element?(lv, "#security-posture-summary", "Every check passed.")
+  end
+
+  test "an installation row with no console fix says it is set in the environment", %{
+    conn: conn,
+    site: site
+  } do
+    {lv, _html} = open(conn, site, authed_user(:admin))
+
+    for id <- ~w(exposed_endpoints human_verification) do
+      assert has_element?(lv, "#posture-core-#{id}", "Set in the environment")
+    end
+
+    # Not applicable on a test build, with no guide link: nothing to say.
+    refute has_element?(lv, "#posture-core-transport", "Set in the environment")
+
+    # A row the console fixes links there instead.
+    assert has_element?(lv, ~s(#posture-core-release a[href="/editor/system"]))
+    refute has_element?(lv, "#posture-core-release", "Set in the environment")
+    refute has_element?(lv, "#posture-core-api_keys", "Set in the environment")
   end
 
   test "a site that turned its idle timeout on shows it as OK", %{conn: conn, site: site} do

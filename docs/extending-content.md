@@ -1206,7 +1206,8 @@ characters.
   drops the connection **without finishing the response**: a CSV stops
   mid-file and the browser reports a failed download, and a JSON file never
   gets its closing `]`, so it does not parse. A file that parses completely is
-  complete. Narrow the list and download again.
+  complete. Narrow the list and download again. The security log records how
+  far it got (below).
 
 **For scripts.** The two URLs take the same query parameters as `/editor`
 (`type`, `status`, `q`, `cf`, `sort`, …) plus `ids` (comma-separated UUIDs)
@@ -1243,14 +1244,48 @@ config :kiln_cms, :content_export,
   time_limit_ms: 60_000
 ```
 
-**Observing it.** Each download that ends (including one the browser
-abandoned) writes one Logger line, `content export`, and emits
-`[:kiln_cms, :content_export, :stop]` with measurement `%{rows: n}` and
-metadata `user_id`, `org_id`, `type`, `format`, `rows`, `columns` (names) and
-`include_private`. Neither carries a cell value, the filter text or the ids. A
-download that aborts at a limit raises instead and emits no event. There is no
-audit record of who exported what yet (a follow-up), so the Logger line and
-the event are all there is today.
+**The audit record.** Every download that starts streaming leaves one
+**Content exported** entry in the site's
+[security log](security-events.md#find-who-exported-private-fields) (#2377),
+written when the download ends, whether it finished, the browser went away, or
+a limit or an error stopped it. It names the person, the IP address and the
+browser, and stores as metadata the type scope (`type`, `all` for all types),
+`format`, the `rows` actually sent, the field `columns` (names, cut between
+names at 200 characters) and `column_count`, `include_private` (a private field was among the columns
+written), how it ended
+(`outcome`: `complete`, `disconnected`, `time_limit`, `row_limit` or
+`failed`) and, for **Export selected**, how many ids were `selected`. Never a
+cell value, the filter or search text, or the ids themselves. Only admins can
+read it, and it is kept and pruned with the rest of the log (365 days unless
+the site sets otherwise). A refusal (403, 400, 413, 429) and a `HEAD` request
+are not recorded, since no content left; nor is a download whose connection
+process is killed mid-stream (for example by a node stopping during a
+deploy), because the entry is written as the stream ends. The write is best
+effort: if it fails, the download is unaffected, and the failure is logged and
+counted as `[:kiln_cms, :security, :event_failed]`.
+
+To answer "who exported the private fields?": as an admin open **Security
+log**, choose **Content exported** under **Event**, select **Apply**, and read
+the line under each entry, for example `CSV · product · 214 rows · private
+fields included · columns: price,cost`.
+
+**Observing it.** Each download that ends, finished or not, also writes one
+Logger line, `content export`, and one telemetry event with measurement
+`%{rows: n}` and metadata `user_id`, `org_id`, `type`, `format`, `rows`,
+`columns` (a list of names), `include_private` (here: whether `private=1` was
+asked for, as before) and `outcome` (an atom); the `:exception` event also
+carries `kind`, `reason` and `stacktrace`, as a `:telemetry` span's would:
+
+- `[:kiln_cms, :content_export, :stop]` for `:complete` and `:disconnected`
+  (the download ended, finished or abandoned by the browser);
+- `[:kiln_cms, :content_export, :exception]` for `:time_limit`, `:row_limit`
+  and `:failed` (the stream aborted; the error is re-raised after the event).
+
+Before #2377 an aborted download emitted nothing and `:stop` had no
+`outcome`. `:stop` still fires for the same downloads as before; a handler
+that wants aborts attaches to `:exception`, and one that must tell a finished
+download from an abandoned one reads `outcome`.
+Neither event carries a cell value, the filter text or the ids.
 
 **For code.** `KilnCMSWeb.EditorLive.ListScope` holds the list's scope, shared
 by the screen and the download: `types/2`, `filter_ctx/4`, `column_type/2`,

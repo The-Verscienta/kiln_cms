@@ -54,6 +54,23 @@ carries the reasoning.
   - **Who is affected.** Headless GraphQL clients whose queries already come close to the 200 cap. Example: `publishedPosts { results { title tags { name } } }` on the default 25-row page costs 175, so it takes at most 5 `customFilter` keys; a `relatedPosts(customFilter: …)` inside a default page costs 300.
   - **What to do.** Pass a smaller `limit:` on the page and/or the relationship. JSON:API and MCP are unchanged. See [Query cost](../headless-graphql-api.md).
 
+<a id="form-schedule-retention-upgrade"></a>
+
+- **Form schedules, limits and retention add schema, and do nothing until an admin uses them (#2264, #2265).** The migration adds six nullable columns to `forms` (`opens_at`, `closes_at`, `max_entries`, `max_entries_per_email`, `closed_message`, `retention_days`) and a new `form_retention_settings` table, one row per site. Every new value is empty, so existing forms stay open, unlimited and kept forever. The retention job (`KilnCMS.Forms.RetentionWorker`, daily at `40 3 * * *`, `KILN_FORM_RETENTION_CRON`, `false` turns it off) deletes nothing until a form or site sets a retention.
+  - **Rolling back** is safe for the schema: an older release ignores the columns and the table. It also ignores what they say: a form scheduled to open later is open at once, entry limits stop applying, and retention stops deleting. Entries a retention run or an erasure already deleted are gone.
+  - `form_entries_deleted` events already written show as "Unrecognized event (form_entries_deleted)" in an older release's security log, and read normally again after the upgrade.
+
+<a id="invitation-raise-needs-platform-admin-sender"></a>
+
+- **An invitation raises an existing member only while its sender is a standing platform admin (#2451).** Accepting an invitation as someone who already holds a lower tier on the site used to raise them to the invited tier whoever had sent it. Now `KilnCMS.Accounts.Invitations.grant_membership/4` raises only when `sent_by_platform_admin?/1` holds: the sender's account still exists, is not erased, and has the standing platform role `:admin`. Otherwise the membership is left as it is, the outcome is `already_member`, and the invitee sees "You're already a member of (site) as (tier); nothing changed." Membership tiers are a platform admin's to change, so a site admin's link (see [site-admins-invite](#site-admins-invite)) can't undo a platform admin's demotion, and an invitation whose sender is gone fails closed.
+  - **Who is affected.** Invitations already pending at deploy whose sender has since been deleted, erased or demoted from platform admin. An invitee who is already a member below the invited tier keeps their tier when they accept. Joining the site and approving a waiting or rejected registration are unchanged.
+  - **What to do.** If such a member should have the higher tier, change it on **Team** (`/editor/team`), or revoke the invitation and send it again as a standing platform admin.
+  - **Rolling back.** Safe: there is no migration. An older release raises on any sender's invitation again, including one a site admin sent under this release.
+
+<a id="plugin-code-blocks-refire"></a>
+
+- **Fired `:web` artifacts of plugin blocks keep their old code-block HTML until re-fired (#2466).** The keyboard-focus pass for plugin `<pre>` blocks ([plugin-code-blocks-focusable](#plugin-code-blocks-focusable)) runs when a block is rendered, so a `:web` artifact fired before the upgrade keeps its old HTML until its document is re-published or re-fired. Run `mix kiln.refire_all` after deploying to update them all; this is the same step as the `focusable-code-blocks-upgrade` note in v1.9.0. Optional: live pages and previews pick the change up at once. No migration; rolling back is safe.
+
 
 ## Added
 
@@ -167,6 +184,91 @@ carries the reasoning.
 
 - **`--prune-types` archives admin-defined types (#2440).** `mix kiln.fields.import --prune-types` archives every admin-defined type the file does not list; compiled types are never touched. A type with entries needs `--allow-data-loss`. Archiving is a soft delete: entries are kept and the type can be restored. A file listing a type that is in the trash is refused with "restore it first". `--prune` is unchanged and still acts only inside the types the file lists. The YAML format the issue also asked for is not added: the only YAML parser in the dependency tree is a dev/test-only one, so a release could not read the file; [docs/field-sync.md](../field-sync.md) suggests `yq`.
 
+<a id="form-schedule-entry-limits"></a>
+
+- **Forms can open and close on a schedule, cap their entries, and say why they are closed (#2264).** The builder's **General** tab has a new **Availability** group:
+  - **Schedule.** **Opens** and **Closes**, typed in the form's time zone and stored in UTC. The form is open from **Opens** and closed from **Closes**, both inclusive. A badge shows **Open now**, **Not open yet**, **Closed** or **Inactive**. A submission outside the window is refused before its fields are checked, honeypot included. A page decides open or closed when it renders, so a cached page can take a few minutes to catch up, but submissions are refused on time.
+  - **Maximum entries.** Counts stored entries that are not spam, so deleting entries (or marking them spam) makes room again. It is checked when the entry is stored, under a per-form advisory lock, so concurrent submissions never exceed it. A full form refuses every submission, spam included. A page can't tell that a form is full: the fields keep showing until a submission is refused, and the **Entries** tab shows "48 of 50 entries stored."
+  - **Maximum entries per email address.** Counted by the first email field the visitor fills in, trimmed and case-insensitive. A visitor over the limit gets a field error, "This email address has already been used to send this form." That refusal confirms an address has already sent the form, and anyone can use someone else's address first. It never refuses spam, and does nothing on a form without an email field. There is no per-session limit.
+  - **Message while closed.** Shown in place of the fields on form blocks, the form's own page and the embed, and on the page after a refused submission (headed **This form is closed**, HTTP 200). Without a message, Kiln's own text is used. **An inactive form with a message shows it** instead of answering 404 or rendering nothing; one without a message is unchanged.
+  - **API.** `GET /api/forms/:slug` adds `accepting`, `closed_message`, `opens_at` and `closes_at`. A full form reads `accepting: true` until a submission is refused. A closed form's `POST /api/forms/:slug` answers 422 with `closed: true`, `reason` (`not_open_yet`, `ended`, `full`, `inactive`), `message`, and the `errors.form` text an inactive form always had. All keys are additive.
+  - See [Open and close a form on a schedule](../forms.md#open-and-close-a-form-on-a-schedule), [Limit how many entries a form takes](../forms.md#limit-how-many-entries-a-form-takes) and [Say why a form is closed](../forms.md#say-why-a-form-is-closed).
+
+<a id="form-entry-retention"></a>
+
+- **Form entries can be deleted automatically, and erased by email address (#2265).** Until now only spam was deleted on a schedule; other entries were kept until an admin deleted them.
+  - **Site default.** **Forms → Form settings → Keep form entries**: Forever (the default), 30, 90, 180, 365 or 730 days.
+  - **Per form.** On the **General** tab, **Keep entries**: Site default, Keep forever (whatever the site says), or a number of days. The **Entries** tab says how long entries are kept, and each entry shows "Deleted on <date>".
+  - **The job.** `KilnCMS.Forms.RetentionWorker` runs daily at 03:40 UTC (`KILN_FORM_RETENTION_CRON`, `false` turns it off). It runs as its own system actor, `:form_retention`, which may only read forms and the site default and run `FormSubmission` `:prune_expired`. That action works the cutoff out itself. It deletes every status, spam included. **The first run after you set a retention deletes the whole backlog** older than it. There is no automatic CSV export before deletion: export from the **Entries** tab first.
+  - **Erasure by email.** **Forms → Form settings → Erase a visitor's entries** deletes every entry on this site where an answer is exactly the address (trimmed, case-insensitive). It does not match an address inside a longer answer. It does not reach mail already sent, `form.submitted` webhook deliveries already made (the receiver keeps them, and so does the delivery log until it is pruned), CSVs already exported, or backups. Admin-only, this site only. Erasing a user account doesn't touch form entries.
+  - **Audit.** Each run that deletes entries from a form, and each erasure request (even one that matched nothing), records a new `form_entries_deleted` security event: the count, `reason` (`retention` or `erasure`), and the form for retention. Never the address or entry data.
+  - See [Delete old entries automatically](../forms.md#delete-old-entries-automatically), [Erase entries by email address](../forms.md#erase-entries-by-email-address) and [Data flows](../data-flows.md).
+
+<a id="content-export-audit-trail"></a>
+
+- **Content-list exports are in the security log (#2377).** Every CSV or JSON download from **Export** on `/editor` (including **Export selected**) writes a `content_exported` entry to the site's security log when the download ends — finished, abandoned by the browser, or stopped at the row or time limit or by an error. It records the person, their address and browser, the type scope, format, rows actually sent, the field columns, whether a private field was among them, the size of a selection, and the outcome; never a cell value, the filter text or the ids. Admins see it on `/editor/security-log` under **Content exported**, with a line under each entry such as "CSV · product · 214 rows · private fields included · columns: price,cost"; the security-log CSV carries no metadata, so those details are on the page only. A refusal before the download starts (403, 400, 413, 429) and a `HEAD` request are not recorded. Frequent exporting adds rows that count toward the security-log CSV's row cap. The `[:kiln_cms, :content_export, :stop]` telemetry event now carries `outcome`, and an aborted download now emits `[:kiln_cms, :content_export, :exception]` with `kind`, `reason` and `stacktrace` (before, it emitted nothing). See [Find who exported private fields](../security-events.md#find-who-exported-private-fields). No migration; on a rollback older releases show these entries as "Unrecognized event".
+
+<a id="site-admins-invite"></a>
+
+- **Site admins invite people to their own site (#2451).** **Registrations** (`/editor/registrations`) has an **Invite someone** form (an **Email** and a **Site tier**, *Viewer* or *Editor*) and lists the site's **Pending invitations** with **Resend** and revoke. Team stays a platform admin's page. Steps: [Invite someone as a site admin](../account-administration.md#invite-someone-as-a-site-admin).
+  - **Who.** A standing admin of the site, on that site's own host. The new `KilnCMS.Accounts.Checks.SiteAdminOfInvitationOrg` sits below the platform-admin bypass on `Invitation` `:for_org`, `:invite`, `:resend`, `:revoke` and `:add_or_invite`. The invitation's org must be the request's tenant, so a script on another site's pages can't act through a visiting admin's session. A temporary site admin is refused, and so is a temporary platform admin who stands admin of the site (`StandingAdminOnly`).
+  - **The cap.** Only `:editor` or `:viewer` with no custom role. For resend and revoke the cap is checked on the row and on the new values, and again on the stored row under a lock (`Changes.LockInvitationWithinCap`). Admin-tier and custom-role invitations stay a platform admin's.
+  - **It only invites.** For a site admin, `add_or_invite_member/2` never reads an account or membership. It returns `:invited`, `:reinvited` or the `:already_invited` refusal whatever the address holds, so it can't be used to learn who has an account. An invitation it sends never raises an existing member ([invitation-raise-needs-platform-admin-sender](#invitation-raise-needs-platform-admin-sender)). A suppressed address, or one whose per-address invitation budget is spent, is refused as `:undeliverable` ("Couldn't send an invitation to that address."), not `:suppressed` or `:mail_budget`, because the instance-wide list and the budget both record what other sites have mailed.
+  - **Resend makes you the sender.** A site admin who resends a platform admin's invitation becomes its `invited_by`. From then on it no longer raises an existing member, and the instance's single sign-on no longer admits on it.
+  - **From code.** `KilnCMS.Accounts.add_or_invite_member/2` with `actor:` a site admin and `tenant:` the site (struct or id); without the tenant, it is `Forbidden`.
+
+<a id="sso-accepts-invitations"></a>
+
+- **Single sign-on accepts a pending invitation (#2450).** An address with **no account** and a live invitation can accept it by signing in with SSO. The provider's verified address stands in for the mailed link. The account, the membership at the invited tier, the consumed invitation and an `invitation_accepted` event (`via` `sso`) commit together, with the invitation re-read `FOR UPDATE` and its sender checked again.
+  - **A site's own provider** (`SiteSso.Admission`) honours that site's invitation from any sender, with open registration on or off. **New accounts from this site's single sign-on wait for approval too** does not hold an invited address. An admin-tier invitation still needs its sender to be a standing platform admin. The new account holds only that site's membership.
+  - **The instance's provider** (`register_with_sso`) honours invitations only under invite-only, and only those a standing platform admin sent, all of them at once. A site admin's invitation needs its link or that site's provider, because this provider signs in to the whole deployment, not to that site. Under open registration nothing changes: SSO creates a `:viewer` and the invitation stays for the link.
+  - **Unchanged.** An existing account, an unconfirmed one included, signs in as before and accepts with the link. An expired, revoked or other site's invitation admits nobody, and the refusal is identical to an uninvited address's. See [Single sign-on](../sso.md).
+
+<a id="invitation-accepted-event"></a>
+
+- **Every accepted invitation is in the security log (#2575).** A new event type, `invitation_accepted` (*Invitation accepted*), is recorded on each accept in the invited site's log. The person is the invitee and the target the invitation. Metadata:
+  - `outcome`: `joined`, `raised` or `already_member`.
+  - `role`: the tier now held.
+  - `via`: `link` or `sso`.
+
+  It sits beside the `role_granted` or `registration_approved` of the membership. It is recorded on its own when nothing changed, so an invitation that drops off **Pending invitations** without changing anything is still on the record. It is written in the accept's transaction (`KilnCMS.Accounts.Invitations.honour/4`): a rolled-back accept records nothing, and a failed write rolls the accept back.
+  - **Direct add.** **Add or invite** for an address with a pending invitation used to drop the invitation silently. It now retires it through `Invitation` `:retire`, recorded as `invitation_revoked` with the adding admin as the person. Team says so under **Pending invitations**: "Changing a member's tier or custom role, or removing them, deletes their pending invitation. So does adding an invited address directly."
+  - **Rolling back.** Safe: `type` is a `KnownAtom` column (#2509), so an older release reads these rows as an unrecognized event.
+
+<a id="headless-recovery-and-admin-lift-pause"></a>
+
+- **A headless front end can start an account recovery, and a platform admin can lift a sign-in pause from the console (#2511).** Until now `/api/auth` had only sign-in and its second step, and nothing in `/editor/accounts` cleared an account's sign-in pause.
+  - **`POST /api/auth/recovery`** takes `{"email": "...", "kind": "password_reset" | "magic_link" | "sign_in_unlock"}`. It answers `202 {"status": "accepted"}` for every address (unknown, known, paused, held, erased, out of mail budget), before anything is looked up. Each kind runs the same action as the browser form, so restore holds, per-address mail budgets and the unlock link's site binding all apply. It is charged once to the per-IP `auth` limit and follows the admin allowlist's sign-in setting. It returns `422` `missing_parameters` or `invalid_kind` only for bad input. Redeeming stays in the browser. An unlock request's security event records `surface: "api"`. See [Start an account recovery from your app](../api.md#start-an-account-recovery-from-your-app).
+  - **Lift sign-in pause** on an account's page in `/editor/accounts` does what the emailed unlock link does, and nothing more. Only a standing platform admin can use it, and only for an account that is a member of the console's site. It asks for confirmation and is recorded as `sign_in_pause_lifted` in that site's security log. A paused account shows a **Sign-in paused** badge there. See [Lift a sign-in pause for someone](../account-administration.md#lift-a-sign-in-pause-for-someone).
+  - **Shed counters.** `kiln_cms_accounts_sign_in_unlock_shed_count` and `kiln_cms_accounts_recovery_request_shed_count{kind}` are now exported ([observability.md](../observability.md)).
+  - **Hints.** `/sign-in/unlock` says to ask on the site you sign in to. The refusal page says a link opened on another site still works from the email. The security log shows each refused unlock's reason, with a tooltip.
+  - Amends [ADR 0023](../decisions/0023-an-unlock-link-lifts-only-the-account-pause-and-the-pause-stays-undisclosed.md). No migration, no new setting; rolling back is safe.
+
+<a id="security-posture-follow-ups"></a>
+
+- **Security posture follow-ups (#2523).** Guide: [Security posture](../security-posture.md). Why: [ADR 0107](../decisions/0107-a-posture-check-reads-the-enforcing-resolver-and-a-plugin-check-runs-with-no-actor-under-a-deadline.md).
+  - **A plugin can no longer hang the page.** Its `security_checks/0`, `name/0` and its checks' `title/0`, `description/0`, `scope/0`, `id/0` and `timeout/0` are read in a process of their own, one per plugin, with one second for the lot. Before, a blocking `title/0` held the page and one of the site's three report slots.
+  - **…and can't turn it green.** When a plugin's checks can't be read (too slow, a crash, or no room on the server), its checks are replaced by one **Plugin security checks** line (`core.plugin_checks_unread`, under **This site**) that is **Could not run** and names the plugins in **Details**. The server log says why. The JSON endpoint shows that line too: a new core id, which the open contract allows.
+  - **Translated titles.** A plugin's own `gettext` now gets the reader's locale (`Gettext.get_locale/0`).
+  - **A broken `security_checks/0` is logged** once per plugin per server ("`<plugin>`.security_checks/0 raised…"), not silently skipped.
+  - **"Set in the environment"** replaces the missing **Fix** link on Kiln's installation rows that are changed through environment variables (exposed endpoints, human verification, backups before risky operations, and HTTPS on production builds).
+  - **System → Plugins** counts each plugin's **Security checks**.
+  - A finished check's kill timer is now cancelled.
+  - No migration, no new environment variable. The last use of an API key is still not recorded (it needs a schema change), so the API-key check still goes by key age.
+
+<a id="security-posture-json-pointer"></a>
+
+- **The Security posture page points to `GET /api/security/posture` (#2645).** A line under the summary names the endpoint and links to [Security posture (monitoring)](../api.md#security-posture-monitoring). The endpoint answers JSON only: an `Accept` that names neither JSON nor a wildcard is `406`, after the admin allowlist and before the rate limit (`*/*`, `application/*` and no `Accept` header are all fine). The endpoint's settled design (30-second per-node cache keyed by site and scope set, details stripped before caching; `draft_write` keys refused whoever owns them; allowlist before authentication; an open, additive contract) is recorded in [ADR 0108](../decisions/0108-the-posture-json-is-a-cached-open-contract-behind-the-allowlist-and-never-answers-a-draft-write-key.md).
+
+<a id="overlay-trashed-writes-opt-out"></a>
+
+- **An overlay can opt one of its own update actions out of the trash guard (#2530).** Every update action on a content resource refuses a trashed row (`KilnCMS.CMS.Changes.RefuseTrashed`, #2332). Until now an overlay had no way out for an action that writes trashed rows on purpose, such as a maintenance sweep that must reach the trash or a restored record comes back stale.
+  - Such an action now carries `change {KilnCMS.CMS.Changes.AllowTrashedWrites, reason: "…"}` in its own `change` list.
+  - The marker is read off the action definition, never off anything the caller passes. Your other update actions, and the generated ones, are still refused.
+  - A marker with no reason, one in the resource's `changes` block, one on a non-update action, or one with a `where:` is a compile-time warning. A `--warnings-as-errors` build fails on it.
+  - `RefuseTrashed.exempt?/1` and `RefuseTrashed.exempt_actions/1` report what is exempt.
+  - `Example.Catalog.Product.:retag` is the worked example. Guide: [Overlay contract](../overlay-contract.md).
+
 
 ## Changed
 
@@ -249,6 +351,14 @@ carries the reasoning.
 
 - **GraphQL prices `customFilter` (#2446).** `customWhere` conditions cost 5 each; `customFilter`, including its `_or`/`_and`/`_not` groups of up to 50 members, was free. Each `customFilter` key (custom fields, `x.link.y` edges and relationship names) now costs 5, wherever it appears; one key with several operators pays once, and `_native` is free, as `filter:` is. Relationship lists that take a filtered read (`relatedPosts`, a category's `posts`, a media item's `featuredPosts`) now price both arguments, once per parent row. See the upgrade note above and [Query cost](../headless-graphql-api.md).
 
+<a id="invitation-sender-budget"></a>
+
+- **A per-sender invitation budget (#2451).** Besides the existing per-address budget (5 an hour), each person can send 30 invitations per mail window (1 hour), sends and resends together, whatever the addresses (`KilnCMS.Accounts.AccountThrottle.allow_invitation_from?/1`, bucket `mail:invitation_sender`). It bounds what one account, a site admin's included, can make the instance mail out, and applies to platform admins too. A refusal is `InvitationRefused` reason `:sender_budget`; Registrations and Team show "You've sent too many invitations in the last hour. Try again later." Change it with `config :kiln_cms, KilnCMS.Accounts.AccountThrottle, invitation_sender_budget: 30`; there is no environment variable. Stored in the throttle store: no migration.
+
+<a id="takedown-copy-2474"></a>
+
+- **Unpublishing on go-live reads as a request for editors who may not publish (#2474).** Since #2472, unpublishing needs publish rights, but the content editor's Release panel still offered "Unpublish on go-live" to every editor. The option stays, because release go-live is admin-only and the item is a request an admin carries out. For an editor who may not publish, the option now reads "Ask an admin to unpublish on go-live", and the queued item says "Takedown requested. An admin unpublishes this when they take the release live." Admins, and editors with Team → Publishing on, see the old wording. The Team → Publishing card's "off" text now says "Editors submit their work for review, and an admin publishes it or takes it down." The calendar's drag handle was gated earlier, in #2916. No upgrade steps.
+
 
 ## Fixed
 
@@ -309,3 +419,29 @@ carries the reasoning.
 <a id="role-eviction-after-commit"></a>
 
 - **A rolled-back role edit no longer signs anyone out (#2439).** Editing a custom role signs its members out so their sessions pick up the change. That sign-out ran at once, even inside a transaction that then rolled back — a field-grants dry run, or an import that failed part way. It now waits for the commit inside such a transaction; everywhere else, the Team page included, it still runs at once.
+
+<a id="plugin-code-blocks-focusable"></a>
+
+- **Code blocks inside plugin blocks are reachable from the keyboard (#2466).** Since #2164 every content code block takes keyboard focus and has a name, so a reader without a mouse can scroll a long line. A plugin block's `:web` HTML never went through that pass, so a plugin `<pre>` still failed axe's `scrollable-region-focusable`. KilnCMS now runs a pass over that HTML wherever a block is rendered: the live page, the previews, `columns` cells and the fired `:web` artifact. The pass adds `tabindex="0"`, `role="group"` and `aria-label` in the content's language to each `<pre>`, but only what the tag lacks. A `<pre>` that already has a `tabindex` is left exactly as written, and a plugin's own `role`, `aria-label` or `aria-labelledby` is kept. Comments and the content of `script`, `style`, `textarea` and `title` are not touched. Plugins need no change. The `:json` artifact is unchanged. Artifacts fired before the upgrade: see [plugin-code-blocks-refire](#plugin-code-blocks-refire).
+
+<a id="unlock-link-lifts-before-it-is-spent"></a>
+
+- **An unlock link no longer gets used up when the pause can't be lifted (#2511).** A redeem used to revoke the link first, then lift the pause and ignore whether the lift worked. So a fault in the counter store spent the link, left the account paused, and still showed "The sign-in pause on your account is lifted". Now the pause is lifted first. If the store can't take it, the link is not spent, the refusal is logged with reason `unavailable`, and the page answers `503` (`Retry-After: 60`): "We couldn't lift the pause just now. Your link still works: try again in a minute." Lifting is idempotent, so two concurrent redeems both lift and exactly one spends the link.
+
+<a id="ci-missing-shard-gate-2525"></a>
+
+- **CI fails by name when a test shard is never scheduled (#2525).** GitHub has dropped whole matrix jobs from a run (run 42673799478 never created `Test (shard 2)` or `Test (shard 4)`). A job that never existed is not failed, cancelled or skipped, so the matrix's combined result stayed `success`. The run went red only because the coverage merge counted four coverdata files instead of six.
+  - Each shard now uploads a `shard-ok-N` marker when it succeeds. The required `Compile, lint, scan & test` gate runs `scripts/ci/check_shard_markers.sh`, which fails unless every shard from 1 to `SHARD_COUNT` left one. Its error names the missing shards and says to re-run the whole workflow (`gh run rerun <id>`), because "Re-run failed jobs" cannot recreate a job that never ran. The coverage merge's error gives the same advice.
+  - Contributors only: no upgrade steps. Each run keeps a few bytes of `shard-ok-*` artifacts for 7 days.
+
+## Security
+
+<a id="newsletter-confirmation-cooldown"></a>
+
+- **Newsletter confirmation mail has a per-address cooldown (#2500).** Signing up again with an address that is still waiting for confirmation re-sends the confirmation link, because people lose the first one. Until now the only bound on that was the per-IP `:form` bucket, so someone rotating IP addresses could make a site mail an inbox that never asked for it, and harm the site's sender reputation. Each address now has at most one confirmation mail per ten minutes and three per day, per site.
+  - The sign-up itself is never refused. Inside the cooldown it succeeds with the same "check your inbox" page, so the page still doesn't reveal which addresses are pending. Only the mail is withheld.
+  - `name+tag@example.com` and `name@example.com.` share `name@example.com`'s budget. Provider-specific aliases (Gmail's ignored dots) are not folded.
+  - An administrator adding a subscriber at **Editor → Newsletter** is not subject to the cooldown. That is the way to get someone a fresh link inside it.
+  - The windows are fixed and aligned to the clock, so two mails can go out seconds apart across a boundary.
+  - Withheld mails are logged without the address ("Withheld a newsletter confirmation mail"): at `info` inside the ten minutes, and at `warning` once the day's three are spent.
+  - The limits are not configurable. No migration; the budgets live in the existing throttle store. See [Newsletter](../newsletter.md#repeat-sign-ups-and-the-confirmation-mail).
