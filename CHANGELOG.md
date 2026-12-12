@@ -85,6 +85,15 @@ Every summary line below that was shortened links to its own entry there.
 - **GraphQL: `customFilter` conditions, and `customFilter`/`customWhere` on relationship lists such as `relatedPosts`, now count toward the 200 complexity cap, so a query close to the cap can be refused; pass a smaller `limit:`.**
   ([#2446](https://github.com/The-Verscienta/kiln_cms/issues/2446) · [long form](docs/changelog/unreleased.md#graphql-customfilter-complexity-upgrade))
 
+- **Forms: the upgrade adds six nullable columns to `forms` and a `form_retention_settings` table; nothing changes until an admin sets a schedule, an entry limit or a retention.**
+  Rolling back is safe, but an older release ignores them: scheduled forms open, limits lift and retention stops. Entries already deleted stay deleted.
+  ([#2264](https://github.com/The-Verscienta/kiln_cms/issues/2264) · [#2265](https://github.com/The-Verscienta/kiln_cms/issues/2265) · [long form](docs/changelog/unreleased.md#form-schedule-retention-upgrade))
+- **Invitations: accepting one raises a member who already holds a lower tier only while its sender is still a standing platform admin; pending invitations whose sender was deleted, erased or demoted now leave the member as they are.**
+  No migration. Rolling back is safe; an older release raises on any sender's invitation again, site admins' included.
+  ([#2451](https://github.com/The-Verscienta/kiln_cms/issues/2451) · [long form](docs/changelog/unreleased.md#invitation-raise-needs-platform-admin-sender))
+- **Plugin blocks: `:web` artifacts fired before the upgrade keep their old code-block HTML until each document is re-published or re-fired; run `mix kiln.refire_all` after deploying to update them all (optional).**
+  ([#2466](https://github.com/The-Verscienta/kiln_cms/issues/2466) · [long form](docs/changelog/unreleased.md#plugin-code-blocks-refire))
+
 ### Added
 
 - **Events: a yearly rule without BYMONTH accepts a BYDAY ordinal up to ±53 (`FREQ=YEARLY;BYDAY=20MO` is every 20th Monday of the year); monthly rules and yearly rules with BYMONTH stay at ±1..5.**
@@ -126,6 +135,29 @@ Every summary line below that was shortened links to its own entry there.
 - **`mix kiln.fields.import --prune-types` archives the admin-defined types the file does not list; a type with entries needs `--allow-data-loss`.**
   ([#2440](https://github.com/The-Verscienta/kiln_cms/issues/2440) · [long form](docs/changelog/unreleased.md#field-sync-prune-types))
 
+- **Forms: a form can open and close on a schedule, cap its entries in total or per email address, and show its own message while closed; an inactive form with a message shows it instead of a 404.**
+  ([#2264](https://github.com/The-Verscienta/kiln_cms/issues/2264) · [long form](docs/changelog/unreleased.md#form-schedule-entry-limits))
+- **Forms: entries can be deleted a set number of days after they arrive, per form or as a site default, by a daily job (`KILN_FORM_RETENTION_CRON`); admins can erase a visitor's entries by email address.**
+  ([#2265](https://github.com/The-Verscienta/kiln_cms/issues/2265) · [long form](docs/changelog/unreleased.md#form-entry-retention))
+- **Every content-list export (CSV/JSON) leaves a `content_exported` entry in the site's security log: who, format, type scope, rows sent, columns, whether a private field was among them, and how it ended; never a value or the filter.**
+  ([#2377](https://github.com/The-Verscienta/kiln_cms/issues/2377) · [long form](docs/changelog/unreleased.md#content-export-audit-trail))
+- **Site admins invite editors and viewers to their own site from Registrations (`/editor/registrations`), and resend or revoke that site's invitations below admin with no custom role.**
+  A site admin's invite never adds an account, approves a registration or raises a member, and says nothing about whether the address has an account.
+  ([#2451](https://github.com/The-Verscienta/kiln_cms/issues/2451) · [long form](docs/changelog/unreleased.md#site-admins-invite))
+- **Single sign-on accepts a pending invitation for an address with no account: a site's own provider for any invitation to that site, the instance's provider for those a platform admin sent, under invite-only.**
+  ([#2450](https://github.com/The-Verscienta/kiln_cms/issues/2450) · [long form](docs/changelog/unreleased.md#sso-accepts-invitations))
+- **Security log: every accepted invitation is recorded as *Invitation accepted* (`outcome`, `role`, `via`), even when it changed nothing; a direct add that supersedes a pending invitation records *Invitation revoked*.**
+  ([#2575](https://github.com/The-Verscienta/kiln_cms/issues/2575) · [long form](docs/changelog/unreleased.md#invitation-accepted-event))
+- **Headless account recovery and a console "Lift sign-in pause" button: `POST /api/auth/recovery` asks for a password-reset, magic-link or unlock email (202 for every address), and a standing platform admin can lift a member's sign-in pause on `/editor/accounts/:id`, recorded as `sign_in_pause_lifted`.**
+  Dropped recovery requests are now Prometheus counters, and the unlock pages and security log explain refusals. No migration; rolling back is safe.
+  ([#2511](https://github.com/The-Verscienta/kiln_cms/issues/2511) · [long form](docs/changelog/unreleased.md#headless-recovery-and-admin-lift-pause))
+- **Security posture: a plugin's check names are read under a deadline and in your language, and a plugin whose checks can't be read shows as one "Could not run" line (`core.plugin_checks_unread`) instead of hanging the page; installation rows set by environment say so; System → Plugins counts security checks.**
+  ([#2523](https://github.com/The-Verscienta/kiln_cms/issues/2523) · [long form](docs/changelog/unreleased.md#security-posture-follow-ups))
+- **The Security posture page points to its JSON endpoint for monitoring, and a non-JSON `Accept` on `GET /api/security/posture` is documented as `406`.**
+  ([#2645](https://github.com/The-Verscienta/kiln_cms/issues/2645) · [long form](docs/changelog/unreleased.md#security-posture-json-pointer))
+- **An overlay can let one of its own update actions write trashed content rows, by adding `change {KilnCMS.CMS.Changes.AllowTrashedWrites, reason: "…"}` to that action.**
+  ([#2530](https://github.com/The-Verscienta/kiln_cms/issues/2530) · [long form](docs/changelog/unreleased.md#overlay-trashed-writes-opt-out))
+
 ### Changed
 
 - **A passing SFTP Test records the host key it verified and is dated from its start, and any contact refused for a changed host key blocks pruning on nested SFTP pairs until both pass a Test again.**
@@ -155,6 +187,11 @@ Every summary line below that was shortened links to its own entry there.
 - **GraphQL: each `customFilter` key, at the top level or inside an `_or`/`_and`/`_not` group, adds 5 to a query's complexity, as `customWhere` conditions do; filters on relationship lists are priced per parent row.**
   ([#2446](https://github.com/The-Verscienta/kiln_cms/issues/2446) · [long form](docs/changelog/unreleased.md#graphql-customfilter-complexity))
 
+- **Invitations: each person can send 30 invitations an hour (sends and resends, any addresses), platform admins included; `invitation_sender_budget` on `KilnCMS.Accounts.AccountThrottle` changes it.**
+  ([#2451](https://github.com/The-Verscienta/kiln_cms/issues/2451) · [long form](docs/changelog/unreleased.md#invitation-sender-budget))
+- **A release's "Unpublish on go-live" reads as a request ("Ask an admin to unpublish on go-live") for an editor who may not publish, and Team → Publishing says the switch also decides who takes content down.**
+  ([#2474](https://github.com/The-Verscienta/kiln_cms/issues/2474) · [long form](docs/changelog/unreleased.md#takedown-copy-2474))
+
 ### Fixed
 
 - **Search: a query word is split into a name only when one title or flagged name holds the parts side by side, so ordinary words on a pinyin catalog (`huang` → `hua ng`, `pain` → `pa in`) no longer run the compound leg.**
@@ -182,10 +219,20 @@ Every summary line below that was shortened links to its own entry there.
 - **Editing a custom role inside a transaction that rolls back (a field-grants dry run) no longer signs its members out; the sign-out waits for the commit.**
   ([#2439](https://github.com/The-Verscienta/kiln_cms/issues/2439) · [long form](docs/changelog/unreleased.md#role-eviction-after-commit))
 
+- **Code blocks inside plugin blocks are reachable from the keyboard: a `<pre>` in a plugin block's page HTML and fired `:web` artifact gets `tabindex="0"`, `role="group"` and a translated `aria-label`, as Kiln's own code blocks do.**
+  ([#2466](https://github.com/The-Verscienta/kiln_cms/issues/2466) · [long form](docs/changelog/unreleased.md#plugin-code-blocks-focusable))
+- **A sign-in unlock link no longer gets used up while the account stays paused: the pause is lifted before the link is spent, and if the lift fails the page asks the person to try again.**
+  ([#2511](https://github.com/The-Verscienta/kiln_cms/issues/2511) · [long form](docs/changelog/unreleased.md#unlock-link-lifts-before-it-is-spent))
+- **CI: the required `Compile, lint, scan & test` check fails with the shard's name when GitHub never schedules a test shard, and says to re-run the whole workflow (`gh run rerun <id>`, not "Re-run failed jobs").**
+  ([#2525](https://github.com/The-Verscienta/kiln_cms/issues/2525) · [long form](docs/changelog/unreleased.md#ci-missing-shard-gate-2525))
+
 ### Security
 
 - **`decimal` moves to 3.2.1 for EEF-CVE-2026-137152 (GHSA-qmqp-j3wm-3563, medium): `Decimal.parse/1` on a long run of fraction zeros could raise or exhaust CPU.** Lock-only upgrade; no migration, no API change. ([#3794](https://github.com/The-Verscienta/kiln_cms/pull/3794))
 - **`hpax` (HTTP/2 header compression, used by Bandit and Mint) moves to 1.1.1 for three medium advisories: never-indexed header values leaking through block size (EEF-CVE-2026-129527), encoding cost that grows with a peer-chosen table size (EEF-CVE-2026-139970), and table entries holding whole socket reads in memory (EEF-CVE-2026-144493).** Lock-only upgrade; no migration, no API change. ([#3808](https://github.com/The-Verscienta/kiln_cms/pull/3808))
+- **Newsletter sign-up no longer re-mails the confirmation link without limit: each address gets at most one confirmation mail per ten minutes and three a day, per site.**
+  A sign-up inside the cooldown still succeeds and sees the same page; an admin's add at Editor → Newsletter is exempt.
+  ([#2500](https://github.com/The-Verscienta/kiln_cms/issues/2500) · [long form](docs/changelog/unreleased.md#newsletter-confirmation-cooldown))
 
 ## [1.15.1] - 2026-12-10
 

@@ -237,6 +237,16 @@ invocation`, so every request failed as a `KilnNetworkError` unless a
   those fields, and is absent when there are none or from an older server.
   Types only: no runtime change.
 
+- **`FormSchema` has `accepting`, `closed_message`, `opens_at` and
+  `closes_at`, and a new `FormSubmitRefusal` type describes a refused
+  submission's body (kiln_cms#2264).** All are optional, and older servers
+  send none. A closed form is refused with `closed: true`, `reason`
+  (`"not_open_yet"`, `"ended"`, `"full"` or `"inactive"`) and `message`,
+  beside the usual `errors`. A form that is full still reads
+  `accepting: true` until a submission is refused. Types only:
+  `submitForm()` still throws `KilnValidationError` with the body in
+  `error.body`.
+
 ## 0.5.0
 
 - **`kiln-types --check <file>` (kiln_cms#2274):** fetches the live schema (or
