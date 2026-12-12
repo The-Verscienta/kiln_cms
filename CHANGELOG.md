@@ -228,6 +228,7 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Security
 
+- **`mint` (the HTTP client under Req and Finch) moves to 1.12.0 for six advisories: a `partial_chain` handler that skipped the hostname check when the trust store holds an end-entity certificate (EEF-CVE-2026-144982, critical), HTTP/2 CONTINUATION fragments exhausting client memory (EEF-CVE-2026-140329, high), and four medium ones (EEF-CVE-2026-134902, -142018, -143856, -144881).** Lock-only upgrade; no migration, no API change. ([#3836](https://github.com/The-Verscienta/kiln_cms/pull/3836))
 - **`decimal` moves to 3.2.1 for EEF-CVE-2026-137152 (GHSA-qmqp-j3wm-3563, medium): `Decimal.parse/1` on a long run of fraction zeros could raise or exhaust CPU.** Lock-only upgrade; no migration, no API change. ([#3794](https://github.com/The-Verscienta/kiln_cms/pull/3794))
 - **`hpax` (HTTP/2 header compression, used by Bandit and Mint) moves to 1.1.1 for three medium advisories: never-indexed header values leaking through block size (EEF-CVE-2026-129527), encoding cost that grows with a peer-chosen table size (EEF-CVE-2026-139970), and table entries holding whole socket reads in memory (EEF-CVE-2026-144493).** Lock-only upgrade; no migration, no API change. ([#3808](https://github.com/The-Verscienta/kiln_cms/pull/3808))
 - **Newsletter sign-up no longer re-mails the confirmation link without limit: each address gets at most one confirmation mail per ten minutes and three a day, per site.**
