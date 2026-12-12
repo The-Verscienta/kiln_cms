@@ -294,6 +294,41 @@ defmodule KilnCMSWeb.SecurityPostureControllerTest do
     end
   end
 
+  # --- the Accept header (#2645) -----------------------------------------------------
+
+  describe "the Accept header" do
+    defp with_accept(site, accept, credential) do
+      build_conn()
+      |> unique_ip()
+      |> org_conn(site)
+      |> then(&if(accept, do: put_req_header(&1, "accept", accept), else: &1))
+      |> put_req_header("authorization", "Bearer #{credential}")
+      |> get(@path)
+    end
+
+    test "JSON, any type, or none at all is answered", %{site: site} do
+      bearer = token(site_admin(site))
+
+      for accept <- ["application/json", "*/*", "application/*", nil] do
+        assert with_accept(site, accept, bearer).status == 200, "Accept: #{inspect(accept)}"
+      end
+    end
+
+    test "a type the endpoint can't produce is a 406, never the report", %{site: site} do
+      bearer = token(site_admin(site))
+
+      # `:accepts` raises `Phoenix.NotAcceptableError` (plug_status 406), which
+      # the endpoint renders as the error page; the controller never runs.
+      for accept <- ["text/html", "text/csv"] do
+        {status, _headers, body} =
+          assert_error_sent(406, fn -> with_accept(site, accept, bearer) end)
+
+        assert status == 406
+        refute body =~ "core."
+      end
+    end
+  end
+
   # --- response content ----------------------------------------------------------------
 
   describe "the response" do

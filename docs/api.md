@@ -2624,6 +2624,13 @@ curl -s https://cms.example.com/api/security/posture \
 - **Never cached by anyone else.** Every answer, refusals included, carries
   `cache-control: private, no-store` (the admin allowlist's refusals send
   `no-store`).
+- **JSON only.** Send `Accept: application/json`, a wildcard (`*/*`), or no
+  `Accept` at all. Any other type (`text/html`, say) is `406`, after the
+  allowlist and before the rate limit; see the status codes below.
+
+Why the answer is cached this way, why a `draft_write` key is refused, why
+the allowlist comes before the credential, and why the value sets are open:
+[ADR 0108](decisions/0108-the-posture-json-is-a-cached-open-contract-behind-the-allowlist-and-never-answers-a-draft-write-key.md).
 
 ### Posture status codes
 
@@ -2633,6 +2640,7 @@ A request meets these in order, and the first that applies answers:
 |--------|--------|------|
 | `403` | `network_not_allowed` | The site's admin allowlist is on and the request's address is not on it. Checked before the credential, so an off-list caller learns nothing about its key. Recorded in the security log as `admin_access_refused` (sampled). |
 | `503` | `temporarily_unavailable` | The site's admin allowlist could not be read (it fails closed), with `retry-after: 30`. |
+| `406` | | The `Accept` header names neither JSON nor a wildcard. The body is not the report. |
 | `429` | `too_many_requests` | The `api` bucket for the client's address is spent ([Rate limits](#rate-limits)), with `retry-after`. |
 | `401` | `invalid_token` | A bearer was sent that is not a valid JWT or API key (unknown, revoked or expired). |
 | `401` | `unauthenticated` | No credential at all, with `www-authenticate: Bearer`. |

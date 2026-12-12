@@ -829,6 +829,7 @@ defmodule KilnCMSWeb.SystemLive do
       {gettext("Spam checks"), length(manifest.spam_checks)},
       {gettext("Image backends"), length(manifest.image_backends)},
       {gettext("Human-verification providers"), length(manifest.challenge_providers)},
+      {gettext("Security checks"), length(manifest.security_checks)},
       {gettext("Nav items"), manifest.nav_items},
       {gettext("Admin routes"), manifest.admin_routes},
       {gettext("Editor routes"), manifest.editor_routes},

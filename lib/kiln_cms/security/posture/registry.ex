@@ -17,6 +17,24 @@ defmodule KilnCMS.Security.Posture.Registry do
   valid UTF-8 has its bad bytes replaced (U+FFFD) rather than the check being
   left out, and a plugin name that is not valid UTF-8 is replaced by the
   plugin's module name, so a report always encodes.
+
+  ## A plugin's metadata is read under a deadline (#2523)
+
+  The core's own checks are described in the caller. Everything else (each
+  plugin's `security_checks/0`, `name/0` and its checks' metadata callbacks,
+  and each `checks:` module) is read in a task under
+  `KilnCMS.Security.Posture.TaskSupervisor`, one per plugin, with a deadline
+  of 1000 ms and the reader's locale set for every Gettext backend (so a
+  plugin's own `gettext` translates too). A plugin whose metadata blocks
+  past the deadline (or crashes, or finds no free task) is killed, logged,
+  and answered by `read/1` as unread: its checks are replaced in the report
+  by one `core.plugin_checks_unread` line that could not run, so it can
+  neither hang the page, hold one of the site's report slots, nor leave the
+  page green.
+
+  A `security_checks/0` that raises, or answers something that is not a list,
+  is logged once per plugin on each node (`mix kiln.plugins.doctor` names it
+  too); the plugin then contributes no checks.
   """
 
   require Logger
@@ -43,6 +61,7 @@ defmodule KilnCMS.Security.Posture.Registry do
 
   @min_timeout 100
   @max_timeout 5000
+  @describe_timeout 1000
 
   @typedoc "A check as the runner uses it."
   @type descriptor :: %{
@@ -65,43 +84,208 @@ defmodule KilnCMS.Security.Posture.Registry do
 
   @doc """
   What `plugin` contributes. Tolerant: no callback (an older SDK), a raising
-  one, or something that is not a list of modules contributes nothing.
+  one, or something that is not a list of modules contributes nothing. A
+  raising callback, or one that answers a non-list, is logged once per plugin
+  on this node.
   """
   @spec of_plugin(module()) :: [module()]
   def of_plugin(plugin) do
     with true <- Code.ensure_loaded?(plugin),
-         true <- function_exported?(plugin, :security_checks, 0),
-         list when is_list(list) <- safely(fn -> plugin.security_checks() end) do
-      Enum.filter(list, &is_atom/1)
+         true <- function_exported?(plugin, :security_checks, 0) do
+      case safely(fn -> plugin.security_checks() end) do
+        list when is_list(list) ->
+          Enum.filter(list, &is_atom/1)
+
+        :raised ->
+          log_once(plugin, "raised; the plugin contributes no security checks")
+          []
+
+        other ->
+          log_once(
+            plugin,
+            "answered #{inspect(other, limit: 5, printable_limit: 80)}, not a list; " <>
+              "the plugin contributes no security checks"
+          )
+
+          []
+      end
     else
       _none -> []
     end
   end
 
-  @doc "Every usable check, resolved, core first, each id once."
-  @spec checks() :: [descriptor()]
-  def checks do
-    sources =
-      Enum.map(@core, &{&1, :core}) ++
-        Enum.flat_map(Kiln.Plugins.all(), fn plugin ->
-          name = plugin_name(plugin)
-          Enum.map(of_plugin(plugin), &{&1, {:plugin, name}})
-        end) ++
-        Enum.map(configured(), &{&1, :config})
+  # Once per plugin per node: the callback is read on every report and every
+  # System page, and a broken one would otherwise either flood the log or (as
+  # before #2523) say nothing at all. Two reports racing on the very first
+  # read can both log it; after that it stays quiet until the node restarts.
+  defp log_once(plugin, message) do
+    key = {__MODULE__, :security_checks_logged, plugin}
+
+    unless :persistent_term.get(key, false) do
+      :persistent_term.put(key, true)
+
+      Logger.warning(
+        "Security posture: #{inspect(plugin)}.security_checks/0 #{message}. " <>
+          "Logged once per node; `mix kiln.plugins.doctor` reports it too."
+      )
+    end
+  end
+
+  @doc """
+  Every usable check, resolved, core first, each id once. `read/1`'s
+  descriptors, without what could not be read.
+  """
+  @spec checks(keyword()) :: [descriptor()]
+  def checks(opts \\ []), do: opts |> read() |> elem(0)
+
+  @typedoc """
+  A plugin (by its name) or a `checks:` module (by its module name) whose
+  metadata could not be read, and why: `:timeout`, `:crashed`, or `:busy`
+  (no task was free to read it).
+  """
+  @type unread :: {String.t(), :timeout | :crashed | :busy}
+
+  @doc """
+  Every usable check, resolved, core first, each id once, and every plugin
+  or `checks:` module whose metadata could not be read within the deadline
+  (`KilnCMS.Security.Posture.report/3` turns those into one `:error` line, so
+  a check that could not be read never leaves the page green).
+
+  Options:
+
+    * `:locale` — the locale the metadata is read in (default: the
+      `KilnCMSWeb.Gettext` locale of the caller);
+    * `:timeout` — the deadline, in milliseconds, for one plugin's metadata
+      (default #{@describe_timeout}).
+  """
+  @spec read(keyword()) :: {[descriptor()], [unread()]}
+  def read(opts \\ []) do
+    locale = Keyword.get(opts, :locale) || Gettext.get_locale(KilnCMSWeb.Gettext)
+    timeout = Keyword.get(opts, :timeout, @describe_timeout)
+
+    # The core's own, in the caller: they are this codebase's constants.
+    core =
+      Gettext.with_locale(KilnCMSWeb.Gettext, locale, fn ->
+        Enum.map(@core, &{&1, :core, Kiln.Security.Check.describe(&1)})
+      end)
+
+    # Everyone else's, each plugin (and each `checks:` module) in its own
+    # bounded task, all at once.
+    groups =
+      Enum.map(Kiln.Plugins.all(), fn plugin ->
+        {{:plugin, plugin}, fn -> describe_plugin(plugin) end}
+      end) ++
+        Enum.map(configured(), fn module ->
+          {{:config, module}, fn -> [{module, :config, describe(module)}] end}
+        end)
+
+    {read, unread} =
+      groups
+      |> bounded(locale, timeout)
+      |> Enum.reduce({[], []}, fn
+        {:ok, list}, {read, unread} -> {[list | read], unread}
+        {:unread, entry}, {read, unread} -> {read, [entry | unread]}
+      end)
+
+    described = core ++ (read |> Enum.reverse() |> Enum.concat())
 
     {descriptors, _seen} =
-      Enum.reduce(sources, {[], MapSet.new()}, fn {module, source}, {acc, seen} ->
-        case resolve(module, source, seen) do
+      Enum.reduce(described, {[], MapSet.new()}, fn {module, source, result}, {acc, seen} ->
+        case resolve(module, source, result, seen) do
           {:ok, descriptor} -> {[descriptor | acc], MapSet.put(seen, descriptor.id)}
           :skip -> {acc, seen}
         end
       end)
 
-    Enum.reverse(descriptors)
+    {Enum.reverse(descriptors), Enum.reverse(unread)}
   end
 
-  defp resolve(module, source, seen) do
-    case Kiln.Security.Check.describe(module) do
+  defp describe_plugin(plugin) do
+    name = plugin_name(plugin)
+    Enum.map(of_plugin(plugin), &{&1, {:plugin, name}, describe(&1)})
+  end
+
+  # `Kiln.Security.Check.describe/1` already turns a raising callback into a
+  # problem; this also covers an exit or a throw out of `Code.ensure_loaded?`.
+  defp describe(module) do
+    Kiln.Security.Check.describe(module)
+  catch
+    kind, reason -> {:error, ["reading it failed with #{kind}: #{inspect(reason, limit: 5)}"]}
+  end
+
+  # Runs each group's `fun` in its own task and answers, in order, `{:ok,
+  # what it returned}`, or `{:unread, {name, reason}}` for a group that
+  # overran `timeout`, crashed, or found no free task (logged). The kill
+  # timer comes first in the task, so it dies on time even if the caller is
+  # gone.
+  defp bounded(groups, locale, timeout) do
+    started =
+      Enum.map(groups, fn {label, fun} ->
+        {label, start_bounded(fn -> in_locale(locale, timeout, fun) end)}
+      end)
+
+    tasks = for {_label, {:ok, task}} <- started, do: task
+
+    results =
+      Map.new(Task.yield_many(tasks, timeout), fn {task, result} -> {task.ref, result} end)
+
+    Enum.map(started, fn
+      {label, :busy} ->
+        unread(label, :busy, "no task was free to read it")
+
+      {label, {:ok, task}} ->
+        case Map.get(results, task.ref) || Task.shutdown(task, :brutal_kill) do
+          {:ok, list} -> {:ok, list}
+          nil -> unread(label, :timeout, "it took longer than #{timeout} ms")
+          {:exit, :killed} -> unread(label, :timeout, "it took longer than #{timeout} ms")
+          {:exit, reason} -> unread(label, :crashed, "it failed: #{inspect(reason, limit: 5)}")
+        end
+    end)
+  end
+
+  defp unread({:plugin, plugin} = label, reason, why) do
+    log_unread(label, why)
+    # The module name: `name/0` is plugin code too, and may be what blocked.
+    {:unread, {inspect(plugin), reason}}
+  end
+
+  defp unread({:config, module} = label, reason, why) do
+    log_unread(label, why)
+    {:unread, {inspect(module), reason}}
+  end
+
+  defp start_bounded(fun) do
+    {:ok, Task.Supervisor.async_nolink(KilnCMS.Security.Posture.Runner.supervisor(), fun)}
+  rescue
+    # `async_nolink/2` raises when the supervisor is at `max_children`.
+    RuntimeError -> :busy
+  end
+
+  defp in_locale(locale, timeout, fun) do
+    {:ok, timer} = :timer.kill_after(timeout)
+    # Every backend's default (a plugin's own `gettext`), and the core's.
+    Gettext.put_locale(locale)
+    Gettext.put_locale(KilnCMSWeb.Gettext, locale)
+    result = fun.()
+    :timer.cancel(timer)
+    result
+  end
+
+  defp log_unread({:plugin, plugin}, why) do
+    Logger.warning(
+      "Security posture: the checks of #{inspect(plugin)} could not be read (#{why}); " <>
+        "they are one \"could not run\" line in this report"
+    )
+  end
+
+  defp log_unread({:config, module}, why) do
+    Logger.warning(
+      "Security posture: #{inspect(module)} could not be read (#{why}); it is one \"could not run\" line in this report"
+    )
+  end
+
+  defp resolve(module, source, result, seen) do
+    case result do
       {:ok, %{id: id} = described} ->
         cond do
           source != :core and String.starts_with?(id, "core.") ->
