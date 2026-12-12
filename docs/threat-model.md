@@ -2237,7 +2237,8 @@ decision: [ADR 0030](decisions/0030-the-second-factor-requirement-fails-open-and
 
 ### Site invitations (`/auth/invite/:invite_token`, #2135)
 
-A platform admin invites an address to a site from `/editor/team`; the invitee
+A platform admin invites an address to a site from `/editor/team`, and a
+standing site admin to their own site from `/editor/registrations` (#2451); the invitee
 opens the mailed link and sets up an account, or adds the site to the account
 they have. The link is the only credential, so this is a bearer token that
 creates an account and grants a site tier.
@@ -2326,17 +2327,50 @@ creates an account and grants a site tier.
   untouched; any other failure fails the sign-in. All three paths share the
   `:account_takeover` grant and record `via` `password_reset` or
   `magic_link`.
-- **Who can send, and for how long it counts.** Only a standing platform admin
-  can invite or resend (`StandingAdminOnly`): a temporary admin's invitation
-  would outlast the grant. An `:admin` invitation is honored at accept time
-  only while its sender is still a standing platform admin, not erased and not
-  deleted. A `:viewer` or `:editor` invitation is honored whatever has
-  happened to its sender since, and that now includes raising a lower
-  membership (below), as it already included creating one.
+- **Who can send, and for how long it counts.** A standing platform admin can
+  invite or resend at any tier (`StandingAdminOnly`: a temporary admin's
+  invitation would outlast the grant). Since #2451 a **standing site admin**
+  can too, on their own site only (`Checks.SiteAdminOfInvitationOrg`, from
+  **Registrations**): at `:editor` or `:viewer` with no custom role, and only
+  with that site as the request's tenant. A live temporary grant to site admin
+  does not count, and a standing site admin who is a temporary platform admin
+  is refused by `StandingAdminOnly` (failing closed). Resend and revoke are
+  capped the same way on both the row and the new values, so a site admin
+  can't touch an admin-tier or custom-role invitation, or resend one up to
+  either; they may resend or revoke any other invitation on their site,
+  whoever sent it. The row's cap is asked again of the stored row, locked in
+  the transaction (`Changes.LockInvitationWithinCap`), so a struct loaded
+  before a platform admin re-invited the address at `:admin` does not carry
+  the site admin past it. A resend makes its actor the sender
+  (`invited_by` is re-stamped): once a site admin resends a platform admin's
+  invitation, it no longer raises an existing member and the operator's
+  provider no longer admits on it. An `:admin` invitation is honored at accept time only while
+  its sender is still a standing platform admin, not erased and not deleted.
+  A `:viewer` or `:editor` invitation is honored whatever has happened to its
+  sender since: a removed site admin's pending invitations stay (at most
+  `:editor`, 7 days, listed with the sender) until revoked or expired, as a
+  platform admin's do. But only one a standing platform admin sent can raise
+  an existing membership (below).
+- **A site admin's invite reveals nothing about accounts (#2451).** For anyone
+  the platform-admin bypass does not admit, `Invitation.:add_or_invite` goes
+  straight to the invitation (`Invitations.AddOrInvite`): no account or
+  membership is read, nothing is added, no registration approved, and the
+  answer is `:invited`, `:reinvited` or `:already_invited` (a row the same
+  page lists) whatever the address holds. A suppressed address is refused to
+  them as `:undeliverable`, not `:suppressed`
+  (`Changes.SendInvitation`): the instance-wide list records other tenants'
+  bounces and complaints. Accepting their invitation as an existing account
+  is the one-click accept every invitee gets.
 - **An invitation raises, never lowers, and a later decision retires it
   (#2452).** Accepting over an active membership below the invited tier raises
   it (`OrgMembership.:raise_role_by_invitation`, admitted only for the
-  `:invitations` system actor and a platform admin). The comparison is made on
+  `:invitations` system actor and a platform admin), but only when the
+  invitation's sender is still a standing platform admin
+  (`Invitations.sent_by_platform_admin?/1`, #2451). A site admin's invitation,
+  or one whose sender's account is gone, leaves the member's tier as it is and
+  reports `:already_member`, so a site admin can't undo a platform admin's
+  demotion with a link (membership tiers stay a platform admin's), and a
+  deleted sender fails closed. The comparison is made on
   the membership row locked `FOR UPDATE`, against its standing tier, so a site
   admin's edit between the page load and the click is what is judged; an equal
   or higher tier is refused before any write and the invitation is simply
@@ -2364,8 +2398,10 @@ creates an account and grants a site tier.
   membership change as the actor, so an invitation never vanishes untraced.
 - **Mail as a weapon.** The admin names any address. Invitation mail is budgeted
   per address (`mail:invitation`, the shared mail budget, 5 per hour by
-  default), and a spent budget or a suppressed address is refused by name, so
-  the admin is not told "sent" for mail that will not arrive. The "you were
+  default) and, since site admins can invite (#2451), per sender
+  (`mail:invitation_sender`, 30 per hour per person, every inviter), and a
+  spent budget or a suppressed address is refused by name, so the admin is
+  not told "sent" for mail that will not arrive. The "you were
   added" notice to a confirmed account has its own budget
   (`mail:membership_notice`) and is dropped silently when spent. The mail
   carries no free text from the inviter (that would be a phishing channel from
@@ -2381,6 +2417,49 @@ creates an account and grants a site tier.
 - **Invite-only sites.** Accepting deliberately skips the `:registration_enabled`
   check: on an invite-only site this is how accounts arrive. The admin's
   choice to invite is the control.
+- **Accepting through single sign-on (#2450).** An address with **no
+  account** and a live invitation is admitted by single sign-on, and the
+  invitation is honoured (`Invitations.honour/4`, `via` `sso` on
+  `invitation_accepted`).
+  - *The proof is the provider-verified address*, in place of the mailed
+    token: the identity provider asserts the address and `email_verified`,
+    as for every SSO sign-in. A site's own provider must also vouch for a
+    domain the site verified by DNS and whose record is still published
+    (`SiteSso.Admission`, rules 1 and 2), so a site admin's provider can only
+    speak for that site's own domains.
+  - *Site SSO honours the site's own invitation, from any sender*
+    (`SiteSso.Admission`, rule 5): the (site, address) invitation, in either
+    registration mode, at the invited tier and not queued by
+    `approval_for_site_sso` (the invitation is the admin's decision). An
+    `:admin` invitation needs its sender to still be a standing platform
+    admin. The new account holds that site's membership and nothing else, so
+    rule 3 (no access elsewhere) holds.
+  - *The operator's SSO honours only invitations a standing platform admin
+    sent* (`Changes.RegisterWithSso`, `Invitations.sent_by_platform_admin?/1`),
+    and only under invite-only. That provider signs in to the whole
+    deployment, not to the site that invited: a site admin's invitation must
+    not silently enrol someone in that site through a sign-in made for
+    another, so it needs its link or that site's own provider. Under open
+    registration nothing is honoured there, and the link still works.
+  - *Single use.* The invitations are re-read `FOR UPDATE` inside the
+    transaction that creates the account, with each sender checked again,
+    and consumed in it; the account, the memberships and the consumption
+    commit together or not at all. An invitation gone by then (revoked, or
+    accepted by its link meanwhile) leaves site SSO judging the address as
+    uninvited, and makes the operator's SSO refuse it with nothing created.
+  - *Expired or revoked invitations admit nobody*: the read
+    (`Invitation.:live_for_address`, system-only) returns only rows not past
+    `expires_at`, and a revoked one is gone.
+  - *Identical refusals.* An uninvited address, an expired or revoked
+    invitation, another site's invitation (site SSO), an `:admin` invitation
+    whose sender was demoted, and a site admin's invitation on the operator's
+    SSO are refused exactly as an uninvited address is, so nothing can be
+    learnt about who is invited (`site_sso_invitation_test.exs`,
+    `sso_invitation_test.exs`).
+  - *Existing accounts are unchanged*, an unconfirmed one taken over by the
+    operator's SSO included: it signs in as before and its invitation stays
+    live for the link (an unconfirmed account's takeover does not also
+    honour an invitation).
 - **Residuals.** (1) *The token is in the request path.* The request log line
   shows it as `[FILTERED]` (`GET /auth/invite/[FILTERED]`), and the missed-path
   list never records a path that carries it (#2449), as for `/magic_link/…` and
@@ -2390,9 +2469,10 @@ creates an account and grants a site tier.
   days later, as for reset and magic-link mail. (3) *Whoever holds the mail
   holds the invitation.* A forwarded or intercepted link is accepted by
   whoever opens it first; the account it creates has the invited address,
-  and an admin can remove the membership from Team. (4) *Accepting through single sign-on is not supported*, so an
-  invitee whose organization signs in by SSO must still accept with a password
-  or an existing account first. (5) *Pending invitations from before #2452.*
+  and an admin can remove the membership from Team. (4) *Accepting through
+  single sign-on covers new accounts only* (#2450, above): an invitee who
+  already has an account accepts with the link, and a site admin's
+  invitation is not honoured by the operator's provider. (5) *Pending invitations from before #2452.*
   A tier change or removal made on a build that had invitations but not #2452
   did not retire the member's pending invitation, so for up to 7 days after
   upgrading such a link raises a demoted member back (and, as before, re-adds
@@ -3378,8 +3458,8 @@ was named, never to the person who named it.
 | Registration with self-registration off | A known and an unknown address are refused with the same error, and nobody is mailed. | `enumeration_registration_test.exs` | None. |
 | Email confirmation link | A made-up token, a used one and one for a deleted account are refused alike; the page the link opens is the same for a real token and a made-up one. | `enumeration_confirmation_test.exs` | None. A token is mailed only to the address it names. |
 | Newsletter subscribe | New, pending, confirmed and unsubscribed addresses get the same page. A malformed address is the one distinct answer and says nothing about anyone. | `enumeration_newsletter_test.exs` | Owner-only mail; pending address can be re-mailed, within a per-address budget (below). |
-| Site SSO (`/editor/site-sso`) | An existing account, an account with access only on another site, an unconfirmed account and an invite-only refusal share one answer; an existing and a new account are both signed in with the same response. | `enumeration_site_sso_test.exs` | Server logs; `register_with_sso` (below). |
-| `register_with_sso` | Covered by the site SSO test: the caller has already proved, at the provider, that they hold the address. | `enumeration_site_sso_test.exs` | Invite-only refusal (below). |
+| Site SSO (`/editor/site-sso`) | An existing account, an account with access only on another site, an unconfirmed account and an invite-only refusal share one answer; an existing and a new account are both signed in with the same response. Under invite-only, an expired, revoked or other site's invitation, or an `:admin` one whose sender was demoted, is refused as `:registration_disabled`, like no invitation (#2450, `site_sso_invitation_test.exs`). | `enumeration_site_sso_test.exs` | Server logs; `register_with_sso` (below). |
+| `register_with_sso` | Covered by the site SSO test: the caller has already proved, at the provider, that they hold the address. Under invite-only, an expired or revoked invitation, an `:admin` one whose sender was demoted and a site admin's invitation get the uninvited address's error (#2450, `sso_invitation_test.exs`). | `enumeration_site_sso_test.exs` | Invite-only refusal (below). |
 | Passkey options and verify | `options` ignores any identifier and offers no credential list. `verify` answers one 401 and one sentence for an unknown credential, one that fails verification, a regressed counter, a malformed payload and a missing challenge. | `enumeration_passkey_test.exs` | An unknown credential skips signature work (below). |
 | API key sign-in | A key that never existed, an expired key and a revoked key are refused with the same status, challenge header and envelope. | `enumeration_api_key_test.exs` | None. A key is a random secret, not an address. |
 | JSON:API, GraphQL, MCP reads | `User` is not a JSON:API resource, a GraphQL type or an MCP tool. A filter or sort through the content's `author` relationship (`filter[author][email]`, `sort=author.email`, an MCP `author.email` filter) answers an anonymous reader, a viewer and an editor the same for a registered and an unregistered address. An admin control proves the question is answerable, so the empty result comes from the read policy. | `enumeration_api_reads_test.exs` | None. |
@@ -4494,6 +4574,15 @@ because other files cite them by number.
     unconfigured multi-org install can't invite, onboard, grant roles or
     mint keys from the console until `KILN_CONSOLE_HOST` is set
     ([ADR 0093](decisions/0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md)).
+
+    Inviting is one such site-admin power (#2451): a script on a site's
+    pages driving a visiting admin of **that** site can invite people to it
+    at editor or viewer tier, as that admin could. It cannot act for any
+    other site: the check requires the invitation's org to be the request's
+    tenant, so a script on site A cannot invite to, list, resend or revoke
+    site B's invitations through an admin of B (or a platform admin who
+    stands admin of B) who visits A. Without that tenant equality, such a
+    script could have reached every site the visitor administers.
 
     What stays open on an unconfigured multi-org deployment is what a
     same-origin script can do with an **ordinary site admin's** session on

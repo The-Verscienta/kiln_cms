@@ -31,6 +31,24 @@ defmodule KilnCMS.Accounts.Invitations.AddOrInvite do
   never lowers (`Invitations.grant_membership/4`), because no one chose the
   lower tier for that account.
 
+  ## A site admin only invites
+
+  A standing site admin inviting to their own site (#2451,
+  `KilnCMS.Accounts.Checks.SiteAdminOfInvitationOrg`) gets the last three rows
+  of the table and nothing else: the address is invited (`:invited`), or an
+  expired invitation sent again (`:reinvited`), or a live one reported
+  (`:already_invited`, a row their own Registrations page lists). No account
+  or membership is looked up, so nothing is added, no registration is
+  approved, and the answer is the same whether the address has an account,
+  or a membership on the site, or neither. Membership writes stay a platform
+  admin's. Accepting decides the rest, as for any invitation
+  (`Invitations.grant_membership/4`; such an invitation never raises an
+  existing member). The path is chosen by the decision the policies' bypass
+  makes (`KilnCMS.Accounts.Checks.PlatformAdmin`): anyone it does not admit,
+  a platform admin whose power the shared console origin withholds included,
+  takes the site-admin path, with the request's tenant passed on to every
+  read and write so the same check decides each one.
+
   ## As the actor, all the way down
 
   Every read and write here runs as the calling admin with authorization on —
@@ -45,7 +63,10 @@ defmodule KilnCMS.Accounts.Invitations.AddOrInvite do
   """
   use Ash.Resource.Actions.Implementation
 
+  require Logger
+
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.Checks.PlatformAdmin
   alias KilnCMS.Accounts.Errors.InvitationRefused
   alias KilnCMS.Accounts.Invitation
   alias KilnCMS.Accounts.Invitations
@@ -66,6 +87,13 @@ defmodule KilnCMS.Accounts.Invitations.AddOrInvite do
       context: Map.take(input.context, [Recorder.context_key(), Recorder.tenant_key()])
     ]
 
+    if PlatformAdmin.match?(context.actor, %{resource: input.resource, action: input.action}, []),
+      do: add_or_invite(args, opts),
+      else: invite(args, Keyword.put(opts, :tenant, input.tenant))
+  end
+
+  # A platform admin: the whole table.
+  defp add_or_invite(args, opts) do
     with {:ok, user} <- find_user(args.email, opts),
          {:ok, membership} <- membership(user, args.organization_id, opts) do
       cond do
@@ -140,18 +168,42 @@ defmodule KilnCMS.Accounts.Invitations.AddOrInvite do
 
   # An invitation for an address that has just been added directly is moot;
   # left behind, its link would still work and show a page for a membership
-  # that already exists.
+  # that already exists. Retired as `Changes.RetirePendingInvitation` retires
+  # one (#2575): `Invitation.:retire` as the invitations system actor, the one
+  # actor it admits, with the admin who added the address as the person in
+  # the `invitation_revoked` it records.
+  #
+  # The membership has already committed (this action is not one
+  # transaction), so a failure here cannot undo the add: it is logged and the
+  # add still reported. The leftover link stays harmless: accepting it finds
+  # the membership and changes nothing.
   defp retire_pending(args, opts) do
-    case pending(args, opts) do
-      {:ok, %Invitation{} = invitation} ->
-        # authorize?: false — `:consume` is system-only; the admin's membership
-        # write for this address just succeeded, and this removes the
-        # invitation that write supersedes on the same site.
-        Accounts.consume_invitation(invitation, authorize?: false)
+    with {:ok, %Invitation{} = invitation} <- pending(args, opts),
+         :ok <- retire(invitation, opts) do
+      :ok
+    else
+      {:ok, nil} ->
+        :ok
 
-      _none ->
+      # The error's kind only: an Ash error can carry the address.
+      {:error, error} ->
+        Logger.warning(
+          "Could not retire the invitation a direct add superseded on site " <>
+            "#{args.organization_id}: #{inspect(error_kind(error))}"
+        )
+
         :ok
     end
+  end
+
+  defp error_kind(%{__struct__: kind}), do: kind
+  defp error_kind(other), do: other
+
+  defp retire(invitation, opts) do
+    Accounts.retire_invitation(invitation,
+      actor: KilnCMS.SystemActor.new(:invitations),
+      context: Map.put(Keyword.get(opts, :context, %{}), :retired_by, opts[:actor])
+    )
   end
 
   defp notify(user, membership, opts) do

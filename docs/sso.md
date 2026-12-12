@@ -58,13 +58,21 @@ The sign-in page then offers "Sign in with Sso" alongside password/magic-link.
   wait for an admin.
 - **Invite-only respected.** With `:registration_enabled` false, SSO signs in
   existing accounts only; unknown emails are refused, not auto-provisioned.
-  To let a new person in, a platform admin invites their address from **Team**
-  (`/editor/team`, see
+  To let a new person in, an admin invites their address: a platform admin
+  from **Team** (`/editor/team`), a site admin from **Registrations** (see
   [Invite someone to a site](account-administration.md#invite-someone-to-a-site)).
-  A pending invitation does not admit anyone through SSO: the invitee accepts
-  it first, by setting a password on the invitation page. The account that
-  creates is confirmed, so from then on SSO signs it in as an existing
-  account, under the verified-email rule above.
+  An address with no account and a live invitation **a platform admin sent**
+  is admitted through SSO (#2450): the account is created and every such
+  invitation is accepted in the same step, so the person holds the invited
+  tier on each invited site, and the invitations are used up. A site admin's
+  invitation does not admit through this provider, which signs in to the
+  whole deployment rather than to that site: the invitee accepts it on the
+  invitation page or through the site's own provider. An expired or revoked
+  invitation admits nobody, and the refusal reads exactly as for an address
+  never invited. An address that already has an account (one that was never
+  confirmed included) signs in as before, and accepts its invitations with
+  the link. With open registration on, SSO creates the account as a
+  `:viewer` and the invitation stays for the link.
 - **No password backdoor.** SSO-provisioned accounts store an unguessable
   random hash; password sign-in works only after an explicit password reset.
 - **2FA still applies.** SSO completes through the same
@@ -134,19 +142,25 @@ not trusted for everything it asserts:
   is refused rather than handed to the provider's user.
 - **New people** get an account (`:viewer`) and a `:viewer` membership on this
   site only — unless open registration is off, in which case only existing
-  accounts can sign in. On an invite-only site, invite new people from **Team**
-  instead. A pending invitation does not admit its address through the site's
-  provider: the invitee accepts it with a password first. With open
-  registration on, someone who signs in through the provider *before*
-  accepting is already a `:viewer` member when they accept; accepting raises
-  that membership to the invited tier
-  ([If the invitee is already a member](account-administration.md#if-the-invitee-is-already-a-member)).
+  accounts can sign in. On an invite-only site, invite new people instead,
+  from **Team** as a platform admin or from **Registrations** as a site admin
+  ([Invite someone as a site admin](account-administration.md#invite-someone-as-a-site-admin)): an address with no account and a live invitation to this site
+  signs in through the site's provider and gets the invited tier straight
+  away, from whoever sent the invitation, and the invitation is used up
+  (#2450). That holds with open registration on or off, and the approval
+  switch below does not hold an invited person: the invitation is the
+  admin's decision. An `:admin` invitation does so only while the platform
+  admin who sent it still is one. An expired or revoked invitation, or one
+  to another site, admits nobody, and the refusal reads exactly as for an
+  address never invited. An existing account signs in as before and accepts
+  its invitation with the link.
 - **New people can be made to wait for approval.** A site admin ticks **New
   accounts from this site's single sign-on wait for approval too** on
   **Registrations** (`/editor/registrations`; off by default, separate from
   the password sign-up setting). A new account is then created and signed in
   with no access on any site, and its registration waits for an admin to
-  approve it; existing accounts sign in as before. Someone who was invited
+  approve it; existing accounts sign in as before. An address invited to the
+  site does not wait (above). Someone who signed in before they were invited
   and is waiting this way gets the invited tier when they accept the
   invitation. If the setting can't be read, a first sign-in is refused with
   the "unavailable" message below and creates nothing. Details:

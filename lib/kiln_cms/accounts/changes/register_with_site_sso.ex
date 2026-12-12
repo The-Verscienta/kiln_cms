@@ -12,8 +12,12 @@ defmodule KilnCMS.Accounts.Changes.RegisterWithSiteSso do
       sign-in works only after an explicit reset, as for the operator's SSO
       (`Changes.RegisterWithSso`).
     * **Nothing above `:viewer`.** `role` keeps its default, and no audiences.
-      The site's membership row (`:viewer`, on that site only) is written by
-      `Admission` once the account exists.
+      The site's membership row (`:viewer`, on that site only, or the tier
+      an invitation to that site names, #2450) is written by `Admission` once
+      the account exists.
+    * **Invite-only.** Refused while open registration is off, unless
+      `Admission` sets `invited?` for an address holding a live invitation to
+      the site, which it honours in the same transaction.
   """
   use Ash.Resource.Change
 

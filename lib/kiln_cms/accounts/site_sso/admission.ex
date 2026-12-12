@@ -23,9 +23,31 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
        its address may have been registered by someone else in advance (a
        pre-hijack); signing the provider's user into it would hand them that
        stranger's password too. Refused, as the operator's provider does.
-    5. **No new account under invite-only.** An unknown address is provisioned
-       (`:viewer`, with a `:viewer` membership on this site only) only while
-       open registration is on (`:registration_enabled`).
+    5. **No new account under invite-only, unless invited.** An unknown
+       address is provisioned (`:viewer`, with a `:viewer` membership on this
+       site only) while open registration is on (`:registration_enabled`).
+       An address with a live invitation to this site (#2450) is provisioned
+       in either mode, with the membership the invitation names, as
+       accepting it does; see below. Otherwise, under invite-only, refused.
+
+  ## An invited address
+
+  The provider's verified address, on a domain this site verified (rules 1
+  and 2), proves the mailbox as the mailed link would. So an address with no
+  account and a live invitation to this site, from any sender, gets a
+  confirmed account and the invitation is honoured in the same transaction
+  (`KilnCMS.Accounts.Invitations.honour/4`, `via: :sso`): the membership at
+  the invited tier, the invitation consumed, and `invitation_accepted`
+  recorded. An `:admin` invitation only while its sender is still a standing
+  platform admin (`Invitations.inviter_still_admin?/1`). The invitation is
+  read again under a row lock inside the transaction; gone or expired by then
+  (revoked, or accepted by its link meanwhile), or its sender no longer
+  qualifying, the address is judged by the rules as if it had never been
+  invited. The invitation is the site's decision, so it is honoured whatever
+  the registration mode and the approval setting below: nothing is queued.
+  The account holds this site's membership and nothing else, so rule 3 holds.
+  An existing account is admitted by the rules above and accepts an
+  invitation with its link.
 
   ## A new account may wait for approval
 
@@ -79,6 +101,8 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
   require Logger
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.Invitation
+  alias KilnCMS.Accounts.Invitations
   alias KilnCMS.Accounts.RegistrationPolicy
   alias KilnCMS.Accounts.RestoreHold
   alias KilnCMS.Accounts.RoleGrant
@@ -249,7 +273,22 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
   defp not_held(user),
     do: if(RestoreHold.held?(user), do: {:error, :restore_held}, else: :ok)
 
+  # An invited address first (#2450); without a live invitation, or when it
+  # is gone by the time it is locked, the rules as for anyone else.
   defp provision(org_id, email, claims, write_context) do
+    case invitation(org_id, email) do
+      %Invitation{} ->
+        case provision_invited(org_id, email, claims, write_context) do
+          {:error, :invitation_gone} -> provision_uninvited(org_id, email, claims, write_context)
+          result -> result
+        end
+
+      nil ->
+        provision_uninvited(org_id, email, claims, write_context)
+    end
+  end
+
+  defp provision_uninvited(org_id, email, claims, write_context) do
     if Application.get_env(:kiln_cms, :registration_enabled, true),
       do: provision_member(org_id, email, claims, write_context),
       else: {:error, :registration_disabled}
@@ -284,6 +323,71 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
     end
   end
 
+  # The address's live invitation to this site that may still be honoured, or
+  # nil. `query` locks it when read inside the transaction.
+  defp invitation(org_id, email, opts \\ []) do
+    # authorize?: false — the system-only lookup of the invitation the
+    # verified address holds on this site (rules 1 and 2 have passed). Only
+    # decides; nothing read is shown to the caller.
+    case Accounts.get_live_invitation_for_address(
+           org_id,
+           email,
+           Keyword.merge([authorize?: false, not_found_error?: false], opts)
+         ) do
+      {:ok, %Invitation{} = invitation} ->
+        if Invitations.inviter_still_admin?(invitation), do: invitation
+
+      _none ->
+        nil
+    end
+  end
+
+  # One transaction: the account, then the invitation read again under a lock
+  # and honoured. Gone by then, everything rolls back and the caller applies
+  # the rules as for an uninvited address. `deferring/1`: what honouring an
+  # invitation leaves for after the commit waits for this one.
+  defp provision_invited(org_id, email, claims, write_context) do
+    result =
+      AfterCommit.deferring(fn ->
+        KilnCMS.Repo.transaction(fn ->
+          create_invited(org_id, email, claims, write_context)
+        end)
+      end)
+
+    case result do
+      {:ok, user} ->
+        {:ok, user}
+
+      {:error, :invitation_gone} ->
+        {:error, :invitation_gone}
+
+      {:error, error} ->
+        # The error's kind only: an Ash error can carry the address.
+        Logger.warning(
+          "Site single sign-on could not provision an invited account: " <>
+            inspect(error_kind(error))
+        )
+
+        {:error, :sign_in_failed}
+    end
+  end
+
+  defp error_kind(%{__struct__: kind}), do: kind
+  defp error_kind(other), do: other
+
+  defp create_invited(org_id, email, claims, write_context) do
+    with {:ok, user} <- register(email, claims, true),
+         %Invitation{} = invitation <-
+           invitation(org_id, email, query: Ash.Query.lock(Invitation, :for_update)),
+         {:ok, _outcome} <-
+           Invitations.honour(user, invitation, write_context, via: :sso, carry_legacy?: false) do
+      user
+    else
+      nil -> KilnCMS.Repo.rollback(:invitation_gone)
+      {:error, error} -> KilnCMS.Repo.rollback(error)
+    end
+  end
+
   defp queue_new_accounts?(org_id) do
     case RegistrationPolicy.settings(org_id) do
       {:ok, settings} -> {:ok, settings.approval_for_site_sso}
@@ -292,18 +396,25 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
   end
 
   defp create_member(org_id, email, claims, queue?, write_context) do
-    name = if is_binary(claims["name"]), do: claims["name"]
-
-    # authorize?: false — the system-only provisioning action, reachable no
-    # other way (see `User`'s policies), for an address that passed rules 1-2
-    # and has no account yet.
-    with {:ok, user} <-
-           Accounts.register_with_site_sso(%{email: email, name: name}, authorize?: false),
+    with {:ok, user} <- register(email, claims, false),
          {:ok, _membership} <- membership(org_id, user, queue?, write_context) do
       user
     else
       {:error, error} -> KilnCMS.Repo.rollback(error)
     end
+  end
+
+  # `invited?`: the address holds a live invitation to this site, honoured in
+  # the same transaction, so invite-only does not refuse it (rule 5).
+  defp register(email, claims, invited?) do
+    name = if is_binary(claims["name"]), do: claims["name"]
+
+    # authorize?: false — the system-only provisioning action, reachable no
+    # other way (see `User`'s policies), for an address that passed rules 1-2
+    # and has no account yet.
+    Accounts.register_with_site_sso(%{email: email, name: name, invited?: invited?},
+      authorize?: false
+    )
   end
 
   # The site requires approval for its provider's new accounts: a pending

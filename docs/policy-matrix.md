@@ -308,7 +308,7 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `CMS.SitePasswordPolicy` | `read`, `for_orgs`, `all_orgs` **only** | `read`, `for_orgs`, `all_orgs`: `:accounts` | The breached-password check (`Accounts.PasswordPolicy`, #2240) reads the site's off / warn / block stance while a registration, a reset or a first-run setup is under way, none of which has an admin actor. A refused read is `authorize_with: :error`, so it fails open to `warn` and is logged, rather than reading as "no row" and handing the decision to the operator default. `for_orgs` and `all_orgs` (#2408) are `multitenancy :bypass` reads of the rows of the sites an account administers (all sites for a platform admin), so a password is held to the strictest policy across them; a second policy admits them to the `:accounts` system actor alone, so a site admin cannot read another site's row through them. Saving the row stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
 | `CMS.SiteRegistration` | `read` **only** | `read`: `:registrations` | Registration approval (#2251). `Changes.QueueRegistration` reads whether a self-registration on this site waits for an admin (`Accounts.RegistrationPolicy`) while the registration is under way, which has no admin actor. A refused read is `authorize_with: :error` and fails **closed**: the registration is refused with a retryable error and nothing is created, because "no approval needed" is the direction that lets an unreviewed account in. Saving the row stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
 | `Accounts.OrgMembership` | `queue_registration`, `approve_registration_by_invitation`, `raise_role_by_invitation` **only** | `queue_registration`: `:registrations` · `approve_registration_by_invitation`, `raise_role_by_invitation`: `:invitations` | The registration's own write (#2251): `Changes.QueueRegistration` records the `:pending` membership inside the new account's create, and `SiteSso.Admission` for a new account a site's own single sign-on provisions while the site's `approval_for_site_sso` is on (#2514); neither has an actor of its own. No person may queue one — the platform-admin bypass forbids this action, so the system-only policy decides it for an admin too. `approve_registration_by_invitation` (#2514) is `Invitations.grant_membership/4` honouring an accepted invitation over a waiting or rejected registration on its site; a rejected one only when the invitation was sent after the rejection. `raise_role_by_invitation` (#2452) is the same accept over an active membership below the invited tier: it raises the standing tier, judged on the locked row, and never lowers it (an equal or higher tier is refused before any write). Every other membership write stays a platform admin's, and approving or rejecting under Registrations is an admin of the row's own org. |
-| `Accounts.Invitation` | `retire` **only** | `retire`: `:invitations` | A membership change superseding a pending invitation (#2452): when a platform admin changes the tier or custom role of the person it names on its site, or removes them, `Changes.RetirePendingInvitation` retires it inside that write's transaction, locked before the membership row, so an older link cannot undo the decision. Recorded as `invitation_revoked` in the site's log, with the admin who made the change as the actor. Declared above the platform-admin bypass as well as in the closing policy, so no person may call it; an admin withdraws an invitation with `revoke`. |
+| `Accounts.Invitation` | `retire` **only** | `retire`: `:invitations` | A membership change superseding a pending invitation (#2452): when a platform admin changes the tier or custom role of the person it names on its site, or removes them, `Changes.RetirePendingInvitation` retires it inside that write's transaction, locked before the membership row, so an older link cannot undo the decision. `Invitations.AddOrInvite` retires the same way the invitation a direct add of the address supersedes (#2575). Recorded as `invitation_revoked` in the site's log, with the admin who made the change as the actor. Declared above the platform-admin bypass as well as in the closing policy, so no person may call it; an admin withdraws an invitation with `revoke`. |
 | `Accounts.Passkey` | `for_user`, `forget_on_takeover` **only** | `for_user`, `forget_on_takeover`: `:account_takeover` | Accepting an invitation over an unconfirmed account (#2453), or finishing a password reset on one (#2594): `Changes.ForgetPriorCredentials` lists the passkeys whoever registered the address first enrolled and removes each, inside that write's transaction, recording `passkey_removed` with no actor. `forget_on_takeover` is declared above the platform-admin bypass, so no person, an admin included, may call it; an owner or an admin removes a passkey with `destroy`. The read fails closed (`authorize_with: :error`): a refused read would leave every passkey in place. |
 | `Accounts.UserIdentity` | `for_user`, `forget_on_takeover` **only** | `for_user`, `forget_on_takeover`: `:account_takeover` | The same takeover (#2453), for identity-provider links. No shipped path links one to an unconfirmed account; the takeover removes any it finds all the same. Every other action stays AshAuthentication's own. |
 | `Accounts.ApiKey` | `for_user`, `revoke` **only** | `for_user`, `revoke`: `:account_takeover` | The same takeover (#2453): an admin may have minted a key for the unconfirmed account, so each live one is revoked through `revoke`, which records `api_key_revoked` with no actor. Minting, listing and revoking stay a platform admin's otherwise. |
@@ -1149,30 +1149,71 @@ enrollment from a password-only session that has not confirmed the emailed
 code (`Changes.RequireEnrolmentProof`).
 
 `Invitation` (#2135, `lib/kiln_cms/accounts/invitation.ex`) — a pending
-invitation to a site by email. Global like `OrgMembership`: the Team page reads
-one org's rows by `organization_id`.
+invitation to a site by email. Global like `OrgMembership`: the Team and
+Registrations pages read one org's rows by `organization_id`.
 
-| Action | admin | editor | viewer | anonymous |
-|--------|:-----:|:------:|:------:|:---------:|
-| `read`, `for_org`, `invite`, `resend`, `revoke`, `add_or_invite` | ✅ | ❌ | ❌ | ❌ |
-| `by_token`, `consume`, `accept_existing` | ⚙️ | ⚙️ | ⚙️ | ⚙️ |
-| `retire` | ❌ | ❌ | ❌ | ❌ (⚙️ system actor, `:invitations`) |
-| `prune_expired` | ✅ | ❌ | ❌ | ❌ (⚙️ AshOban sweep) |
+| Action | platform admin | site admin (standing) | editor | viewer | anonymous |
+|--------|:-----:|:-----:|:------:|:------:|:---------:|
+| `read` | ✅ | ❌ | ❌ | ❌ | ❌ |
+| `for_org` | ✅ | ✅ own site, on its host | ❌ | ❌ | ❌ |
+| `invite`, `resend`, `revoke` | ✅ | ✅ own site, on its host, editor/viewer tier, no custom role | ❌ | ❌ | ❌ |
+| `add_or_invite` | ✅ | ✅ as above, and it only invites | ❌ | ❌ | ❌ |
+| `by_token`, `live_for_address`, `consume`, `accept_existing` | ⚙️ | ⚙️ | ⚙️ | ⚙️ | ⚙️ |
+| `retire` | ❌ | ❌ | ❌ | ❌ | ❌ (⚙️ system actor, `:invitations`) |
+| `prune_expired` | ✅ | ❌ | ❌ | ❌ | ❌ (⚙️ AshOban sweep) |
 
-"admin" is `KilnCMS.Accounts.Checks.PlatformAdmin`, as for memberships: a site
-admin who is not a platform admin cannot invite. `:invite` and `:resend` also
-carry `Validations.StandingAdminOnly`, so a temporary platform admin is refused
-there (an accepted invitation would outlast the grant); `:revoke` and the reads
-are open to them. `:add_or_invite` runs every read and write as the calling
-actor, so `User`'s, `OrgMembership`'s and `Invitation`'s own policies decide.
+"platform admin" is `KilnCMS.Accounts.Checks.PlatformAdmin`, as for
+memberships. `:invite` and `:resend` also carry `Validations.StandingAdminOnly`,
+so a temporary platform admin is refused there (an accepted invitation would
+outlast the grant), even one who is a standing admin of the site; `:revoke` and
+the reads are open to them. A platform admin's `:add_or_invite` runs every read
+and write as the calling actor, so `User`'s, `OrgMembership`'s and
+`Invitation`'s own policies decide.
 
-The three system-only actions are `forbid_if always()` declared **above** the
+"site admin" is `KilnCMS.Accounts.Checks.SiteAdminOfInvitationOrg` (#2451),
+below the platform-admin bypass, and it matches only these five actions. The
+actor holds an `:active` membership on the org whose **standing** `role` is
+`:admin`: a live temporary grant to site admin does not count, for the reason
+`StandingAdminOnly` gives. The org is the row's (`resend`, `revoke`), the
+`organization_id` attribute's (`invite`) or argument's (`for_org`,
+`add_or_invite`), and it must also be the request's tenant (the org the host
+resolved, passed as `tenant:`): a site admin of B is refused A's invitations
+whichever host they ask from, and a site admin of A asking from B's host is
+refused too, so a script on B's pages cannot act on A through a visiting
+admin's session. The tier is `:editor` or `:viewer` and `role_id` is nil; for
+`resend` both the row and the values it would write are checked, so a site
+admin can neither resend an admin or custom-role invitation nor resend one up
+to either. The row is checked again as stored, locked inside the transaction
+(`Changes.LockInvitationWithinCap`), so a stale struct cannot carry a site
+admin past the cap. A refusal is `Forbidden`. A resend re-stamps
+`invited_by` with the actor: a site admin's resend of a platform admin's
+invitation makes it the site admin's, so from then on it no longer raises an
+existing member and the operator's provider no longer admits on it. A site admin's `:add_or_invite`
+(`Invitations.AddOrInvite`) never looks up an account or membership: it never
+adds or approves anyone, and answers alike whether or not the address has an
+account here. Their invitation never raises an existing member at accept: only
+one whose sender is still a standing platform admin does
+(`Invitations.grant_membership/4`). The check is not gated by the shared
+console origin (ADR 0093), which withholds platform power only: a platform
+admin who is also a standing admin of the request's site passes it there. A
+suppressed address is refused to anyone the platform bypass does not admit as
+`:undeliverable`, without the reason (`Changes.SendInvitation`), and every
+person's sends draw on a per-sender budget
+(`AccountThrottle.allow_invitation_from?/1`).
+
+The four system-only actions are `forbid_if always()` declared **above** the
 platform-admin bypass, because a passing bypass skips every policy below it.
 They are reached only with `authorize?: false`, by `KilnCMS.Accounts.Invitations`,
 `Invitations.AcceptExisting`, `Invitations.AddOrInvite` (retiring an invitation a
 direct add superseded) and `Changes.AcceptInvitation`, once the token is in hand.
-`:by_token`'s preparation and `:accept_existing`'s implementation also refuse any
-actor-carrying call. The AshOban bypass is unconditional and first, as on
+`:live_for_address` (#2450), an address's live invitations on one site or on
+every site, is read the same way by single sign-on once the provider has
+verified the address: `SiteSso.Admission` for the site's own invitation, and
+`Changes.RegisterWithSso` for those a standing platform admin sent; each locks
+the rows `:for_update` inside the transaction that honours them. The two reads
+are also named in a `forbid_if always()` policy below the bypass. `:by_token`'s
+and `:live_for_address`'s preparations and `:accept_existing`'s implementation
+also refuse any actor-carrying call. The AshOban bypass is unconditional and first, as on
 `OrgMembership`, because the scheduler reads before its worker destroys.
 
 `UserIdentity` — every action is forbidden to every role; only

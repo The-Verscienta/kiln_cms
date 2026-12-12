@@ -100,7 +100,12 @@ defmodule KilnCMS.Security.Event do
     # per form that lost any (no person), or by an admin's erasure request,
     # one per request even when nothing matched. Never the address asked
     # for, never an entry's data.
-    :form_entries_deleted
+    :form_entries_deleted,
+    # An invitation accepted (#2575), whatever it changed: recorded beside
+    # the `role_granted` or `registration_approved` of the membership, and on
+    # its own when the invitee already held the tier. The person is the
+    # invitee; the target is the invitation.
+    :invitation_accepted
   ]
 
   # The only metadata keys each type may carry. None names a person: who is in
@@ -188,7 +193,11 @@ defmodule KilnCMS.Security.Event do
     # `reason`: "retention" or "erasure". `form_id`/`form_slug`: the form a
     # retention prune deleted from; absent for an erasure, which spans the
     # site's forms.
-    form_entries_deleted: ~w(deleted form_id form_slug reason)
+    form_entries_deleted: ~w(deleted form_id form_slug reason),
+    # `outcome`: "joined", "raised" or "already_member". `role`: the tier the
+    # invitee now holds on the site. `via`: how the address was proved,
+    # "link" (the mailed token) or "sso".
+    invitation_accepted: ~w(outcome role via)
   }
 
   @max_metadata_keys 8

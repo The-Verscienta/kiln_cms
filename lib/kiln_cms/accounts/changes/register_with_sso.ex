@@ -33,16 +33,40 @@ defmodule KilnCMS.Accounts.Changes.RegisterWithSso do
       identity (`iss`/`sub`) **or** by email — so an identity-linked employee
       whose IdP email changed is not locked out, while unknown identities are
       refused instead of auto-provisioned.
+    * **An invitation a platform admin sent admits, under invite-only.**
+      (#2450) An unknown address with at least one live invitation whose
+      sender is still a standing platform admin
+      (`Invitations.sent_by_platform_admin?/1`) is provisioned, and every
+      such invitation is honoured for the new account
+      (`Invitations.honour/4`, `via: :sso`): the memberships at the invited
+      tiers, the invitations consumed, `invitation_accepted` recorded. In an
+      `after_action` inside the upsert's transaction, placed like the held
+      refusal (before the identity link and the token), on the invitations
+      re-read under a row lock with each sender checked again. None left by
+      then, the sign-in is refused with the same error as an uninvited
+      address, and nothing is created. A site admin's invitation does not
+      admit here: this provider signs in to the whole deployment, so it is
+      not a sign-in made for that site, and that invitation needs its link or
+      the site's own provider. Open registration, and every known account
+      (an unconfirmed one taken over included), are unchanged: their
+      invitations stay live for the link.
   """
   use Ash.Resource.Change
 
   require Ash.Query
 
+  alias Ash.Error.Changes.InvalidAttribute
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.Errors.AlreadyConfirmed
   alias KilnCMS.Accounts.Errors.RestoreHeld
+  alias KilnCMS.Accounts.Invitation
+  alias KilnCMS.Accounts.Invitations
   alias KilnCMS.Accounts.RestoreHold
+  alias KilnCMS.AfterCommit
   alias KilnCMS.Security.Recorder
+
+  @invite_only_message "self-registration is disabled; ask an administrator for an account"
+  @effects :register_with_sso_after_commit
 
   @impl true
   def change(changeset, _opts, _context) do
@@ -60,27 +84,119 @@ defmodule KilnCMS.Accounts.Changes.RegisterWithSso do
         )
 
       true ->
-        # One short-circuited existence probe: linked identity first (the
-        # stable match), then email. Reused for BOTH the invite-only gate and
-        # to skip the ~250ms bcrypt hash for returning users (whose insert
-        # payload is discarded by the upsert match anyway).
-        known? = known_account?(info, email)
-
-        if known? or Application.get_env(:kiln_cms, :registration_enabled, true) do
-          changeset
-          |> Ash.Changeset.change_attribute(:email, email)
-          |> maybe_unusable_password(known?)
-          |> maybe_set_name(info)
-          |> Ash.Changeset.before_transaction(&take_over_unconfirmed(&1, email))
-          |> Ash.Changeset.after_action(&refuse_held/2)
-        else
-          Ash.Changeset.add_error(changeset,
-            field: :email,
-            message: "self-registration is disabled; ask an administrator for an account"
-          )
-        end
+        gate(changeset, info, email)
     end
   end
+
+  defp gate(changeset, info, email) do
+    # One short-circuited existence probe: linked identity first (the
+    # stable match), then email. Reused for BOTH the invite-only gate and
+    # to skip the ~250ms bcrypt hash for returning users (whose insert
+    # payload is discarded by the upsert match anyway).
+    known? = known_account?(info, email)
+
+    cond do
+      known? or Application.get_env(:kiln_cms, :registration_enabled, true) ->
+        admit(changeset, info, email, known?)
+
+      # Invite-only, an unknown address: admitted only on an invitation a
+      # standing platform admin sent (#2450), honoured below.
+      invited_by_platform_admin?(email) ->
+        changeset
+        |> admit(info, email, known?)
+        |> Ash.Changeset.after_action(&honour_invitations/2)
+        |> Ash.Changeset.after_transaction(&replay/2)
+
+      true ->
+        Ash.Changeset.add_error(changeset, invite_only_error())
+    end
+  end
+
+  defp admit(changeset, info, email, known?) do
+    changeset
+    |> Ash.Changeset.change_attribute(:email, email)
+    |> maybe_unusable_password(known?)
+    |> maybe_set_name(info)
+    |> Ash.Changeset.before_transaction(&take_over_unconfirmed(&1, email))
+    |> Ash.Changeset.after_action(&refuse_held/2)
+  end
+
+  # The same refusal for every address the invite-only gate turns away, with
+  # or without an invitation of any kind, so the answer tells nobody which
+  # addresses are invited.
+  defp invite_only_error,
+    do: InvalidAttribute.exception(field: :email, message: @invite_only_message)
+
+  defp invited_by_platform_admin?(email) do
+    case live_invitations(email) do
+      {:ok, invitations} -> Enum.any?(invitations, &Invitations.sent_by_platform_admin?/1)
+      {:error, _error} -> false
+    end
+  end
+
+  defp live_invitations(email, opts \\ []) do
+    # authorize?: false — the system-only lookup of the invitations the
+    # provider's verified address holds, on an SSO callback before anyone is
+    # signed in. Only decides; nothing read is shown to the caller.
+    Accounts.list_live_invitations_for_address(email, Keyword.put(opts, :authorize?, false))
+  end
+
+  # Runs after `refuse_held/2` and before the identity link and the token. The
+  # gate admitted this address as unknown; the row must be the one this write
+  # inserted, which alone carries the id the create generated (a matched row
+  # keeps its own: `upsert_fields` is `[:email]`). An account that appeared
+  # meanwhile is refused like an uninvited address, and a retry finds it known.
+  defp honour_invitations(changeset, user) do
+    if inserted?(changeset, user) do
+      write_context = Map.take(changeset.context, [Recorder.context_key(), Recorder.tenant_key()])
+
+      # Captured, as `Changes.AcceptInvitation` does: anything honouring
+      # leaves for after the commit waits for this action's own, `replay/2`.
+      {result, effects} = AfterCommit.capture(fn -> honour_each(user, write_context) end)
+
+      case result do
+        {:ok, []} -> {:error, invite_only_error()}
+        {:ok, _honoured} -> {:ok, Ash.Resource.put_metadata(user, @effects, effects)}
+        {:error, error} -> {:error, error}
+      end
+    else
+      {:error, invite_only_error()}
+    end
+  end
+
+  # The primary key's default is generated before the action's hooks run, so
+  # the changeset an `after_action` sees carries it.
+  defp inserted?(changeset, user) do
+    id = Ash.Changeset.get_attribute(changeset, :id)
+    is_binary(id) and user.id == id
+  end
+
+  # Every live invitation the address holds, locked, of which those a standing
+  # platform admin sent (checked again under the lock) are honoured.
+  defp honour_each(user, write_context) do
+    with {:ok, invitations} <-
+           live_invitations(to_string(user.email), query: Ash.Query.lock(Invitation, :for_update)) do
+      invitations
+      |> Enum.filter(&Invitations.sent_by_platform_admin?/1)
+      |> Enum.reduce_while({:ok, []}, &honour_one(&1, &2, user, write_context))
+    end
+  end
+
+  defp honour_one(invitation, {:ok, honoured}, user, write_context) do
+    case Invitations.honour(user, invitation, write_context, via: :sso, carry_legacy?: false) do
+      {:ok, outcome} -> {:cont, {:ok, [outcome | honoured]}}
+      {:error, error} -> {:halt, {:error, error}}
+    end
+  end
+
+  # Run what `honour_invitations/2` captured once the upsert has committed. A
+  # rolled-back sign-in carries no record, and the effects are dropped with it.
+  defp replay(_changeset, {:ok, user}) do
+    user.__metadata__ |> Map.get(@effects, []) |> AfterCommit.replay()
+    {:ok, %{user | __metadata__: Map.delete(user.__metadata__, @effects)}}
+  end
+
+  defp replay(_changeset, other), do: other
 
   # Anyone can register an unconfirmed account for any address and choose its
   # password. Linking the provider's identity to that account as it stands

@@ -37,8 +37,10 @@ defmodule KilnCMS.Accounts.Invitations do
       account with the invited tier on the invited site;
     * a **confirmed** account: one click adds the membership and changes
       nothing on the account. Already a member of the site at a lower tier,
-      the membership is raised to the invited one; at that tier or a higher
-      one, nothing changes and the page says so (#2452). Never lowered;
+      the membership is raised to the invited one, if a standing platform
+      admin sent the invitation (#2451); at that tier or a higher one, or
+      when anyone else sent it, nothing changes and the page says so
+      (#2452). Never lowered;
     * an **unconfirmed** account: treated as if there were none. Anyone can
       register an unconfirmed account for any address, so its password is not
       the invitee's: the invitee sets a new one, the account is confirmed,
@@ -61,6 +63,7 @@ defmodule KilnCMS.Accounts.Invitations do
   alias KilnCMS.Accounts.OrgMembership
   alias KilnCMS.Accounts.RoleGrant
   alias KilnCMS.AfterCommit
+  alias KilnCMS.Security.Recorder
 
   @ttl_days 7
   @prune_after_days 30
@@ -119,9 +122,25 @@ defmodule KilnCMS.Accounts.Invitations do
   Every other tier passes.
   """
   @spec inviter_still_admin?(Invitation.t()) :: boolean()
-  def inviter_still_admin?(%Invitation{role: :admin, invited_by_id: nil}), do: false
+  def inviter_still_admin?(%Invitation{role: :admin} = invitation),
+    do: sent_by_platform_admin?(invitation)
 
-  def inviter_still_admin?(%Invitation{role: :admin, invited_by_id: id}) do
+  def inviter_still_admin?(%Invitation{}), do: true
+
+  @doc """
+  Whether `invitation`'s sender is, now, a standing platform admin: not a
+  temporary one, not erased, not deleted. `false` for an invitation with no
+  sender (deleted, or never recorded).
+
+  What `inviter_still_admin?/1` asks of an `:admin` invitation, and what an
+  invitation must have to **raise** an existing member (#2451): a site
+  admin's invitation, or one whose sender is gone, never raises anyone, so a
+  site admin cannot undo a platform admin's demotion with a link.
+  """
+  @spec sent_by_platform_admin?(Invitation.t()) :: boolean()
+  def sent_by_platform_admin?(%Invitation{invited_by_id: nil}), do: false
+
+  def sent_by_platform_admin?(%Invitation{invited_by_id: id}) do
     # authorize?: false — a system check of the stored inviter, made while a
     # system-only accept runs; it only ever refuses.
     case Accounts.get_user(id, authorize?: false, not_found_error?: false) do
@@ -130,7 +149,79 @@ defmodule KilnCMS.Accounts.Invitations do
     end
   end
 
-  def inviter_still_admin?(%Invitation{}), do: true
+  @doc """
+  Honour `invitation` for `user`, inside the caller's transaction: the
+  membership it names (`grant_membership/4`), the row consumed, and an
+  `invitation_accepted` event in the invited site's log (#2575). Returns
+  `{:ok, %{outcome: outcome, role: tier}}`, `tier` being the one `user` now
+  holds on the site.
+
+  The event is recorded whatever the outcome, `:already_member` included, so an
+  accept that changed nothing is still on the record. It is in addition to the
+  `role_granted` or `registration_approved` the membership write records. Its
+  person is the invitee, its target the invitation, and its metadata `outcome`,
+  `role` (the tier now held) and `via`. It is written with
+  `KilnCMS.Security.Recorder.record/2` in the same transaction, so an accept
+  that rolls back records nothing, and a failed write is returned as an error
+  that rolls the accept back.
+
+  The caller has already checked the token (or whatever proved the address),
+  the row's expiry under a lock, and the sender's standing.
+
+  `context` is as for `grant_membership/4`, and the same after-commit rule
+  applies. Options:
+
+    * `:via` (required) — how the invitee proved the address: `:link` (the
+      mailed token) or `:sso` (an identity provider's verified address);
+    * `:carry_legacy?` — as for `grant_membership/4`; `false` for an account
+      this same transaction just created.
+  """
+  @spec honour(Accounts.User.t(), Invitation.t(), map(), keyword()) ::
+          {:ok, %{outcome: :joined | :raised | :already_member, role: atom()}}
+          | {:error, term()}
+  def honour(user, %Invitation{} = invitation, context, opts) do
+    via = Keyword.fetch!(opts, :via)
+    grant_opts = Keyword.take(opts, [:carry_legacy?])
+
+    with :ok <- check_via(via),
+         {:ok, %{outcome: outcome, membership: membership}} <-
+           grant_membership(user, invitation, context, grant_opts),
+         :ok <- consume(invitation),
+         :ok <- record_accepted(user, invitation, context, outcome, membership.role, via) do
+      {:ok, %{outcome: outcome, role: membership.role}}
+    end
+  end
+
+  # A typo would record a `via` no reader knows, so it raises.
+  defp check_via(via) when via in [:link, :sso], do: :ok
+
+  defp check_via(via),
+    do: raise(ArgumentError, "via must be :link or :sso, got: #{inspect(via)}")
+
+  defp consume(invitation) do
+    # authorize?: false — the system-only consume of the invitation the
+    # caller's transaction is honouring; the caller checked the token (or the
+    # verified address), the expiry under a lock and the sender's standing.
+    Accounts.consume_invitation(invitation, authorize?: false)
+  end
+
+  defp record_accepted(user, invitation, context, outcome, role, via) do
+    case Recorder.record(:invitation_accepted,
+           tenant: invitation.organization_id,
+           user: user,
+           target_type: "invitation",
+           target_id: invitation.id,
+           metadata: %{
+             "outcome" => Atom.to_string(outcome),
+             "role" => Atom.to_string(role),
+             "via" => Atom.to_string(via)
+           },
+           request: context[Recorder.context_key()]
+         ) do
+      {:error, error} -> {:error, error}
+      _recorded_or_skipped -> :ok
+    end
+  end
 
   @doc """
   Give `user` the membership `invitation` names, as a system write, and say
@@ -145,9 +236,13 @@ defmodule KilnCMS.Accounts.Invitations do
       rejection; otherwise the invitation is refused as no longer valid;
     * `:raised` — an active membership there below the invited tier, raised to
       it (`OrgMembership.:raise_role_by_invitation`, #2452). Its other axes are
-      kept, and its custom role becomes the invitation's when it names one;
+      kept, and its custom role becomes the invitation's when it names one.
+      Only for an invitation whose sender is still a standing platform admin
+      (`sent_by_platform_admin?/1`, #2451);
     * `:already_member` — an active membership there at the invited tier or a
-      higher one. Nothing is written: an invitation never lowers anyone.
+      higher one, or below it when the invitation may not raise (a site
+      admin sent it, or its sender is gone). Nothing is written: an
+      invitation never lowers anyone.
 
   `membership` is the row as it now stands, so its `role` is the tier the
   invitee holds there. The tiers compared are standing ones: a live temporary
@@ -260,7 +355,19 @@ defmodule KilnCMS.Accounts.Invitations do
   # have changed the tier since. Refused as `:not_higher`, the row is read
   # again for the tier it holds, under the lock the action took (inside the
   # caller's transaction).
+  #
+  # Only an invitation a standing platform admin sent raises anyone (#2451).
+  # Any other (a site admin's, or one whose sender is gone) leaves the
+  # membership as it is and reads as `:already_member`: membership tiers are
+  # a platform admin's to change, and a site admin's link must not undo a
+  # platform admin's demotion of the person it names.
   defp raise_role(membership, invitation, context) do
+    if sent_by_platform_admin?(invitation),
+      do: write_raise(membership, invitation, context),
+      else: already_member(membership)
+  end
+
+  defp write_raise(membership, invitation, context) do
     case Accounts.raise_membership_role_by_invitation(
            membership,
            %{role: invitation.role, role_id: invitation.role_id},

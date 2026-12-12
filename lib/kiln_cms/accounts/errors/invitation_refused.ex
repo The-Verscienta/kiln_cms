@@ -11,6 +11,12 @@ defmodule KilnCMS.Accounts.Errors.InvitationRefused do
       no mail would go out;
     * `:mail_budget` — the address has been sent too many invitations within
       the per-address mail window;
+    * `:sender_budget` — the inviting person has sent too many invitations
+      within the per-sender mail window (#2451);
+    * `:undeliverable` — no mail would go out, said without the reason. What a
+      site admin is told in place of `:suppressed` (#2451): the instance-wide
+      suppression list records another site's bounces and complaints, which
+      are not theirs to learn;
     * `:invalid` — the token is made up, expired, revoked or used, or the
       invitation no longer stands. One reason for all of them, so the accept
       page cannot tell them apart;
@@ -38,6 +44,12 @@ defmodule KilnCMS.Accounts.Errors.InvitationRefused do
 
   def message(%{reason: :mail_budget}),
     do: "has been sent too many invitations in the last hour — try again later"
+
+  def message(%{reason: :sender_budget}),
+    do: "you have sent too many invitations in the last hour — try again later"
+
+  def message(%{reason: :undeliverable}),
+    do: "could not be sent an invitation"
 
   def message(%{reason: :not_higher}),
     do: "already holds this tier or a higher one on this site"

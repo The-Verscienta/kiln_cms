@@ -187,6 +187,15 @@ defmodule KilnCMS.Accounts do
       # System-only (`forbid_if always()` above the admin bypass): the accept
       # page passes `authorize?: false`, holding the emailed token.
       define :get_invitation_by_token, action: :by_token, args: [:token]
+      # System-only too: single sign-on for an address with no account
+      # (#2450), with `authorize?: false` once the provider verified it.
+      define :list_live_invitations_for_address, action: :live_for_address, args: [:email]
+
+      define :get_live_invitation_for_address,
+        action: :live_for_address,
+        args: [:organization_id, :email],
+        get?: true
+
       define :accept_invitation_for_existing_account, action: :accept_existing, args: [:token]
       define :consume_invitation, action: :consume
       # A membership change superseding an invitation (#2452): system-only,
