@@ -46,8 +46,8 @@ and are refused if they open its address.
 
 The extra detail an event stores (the `metadata` in the table below, such as a
 sign-in method or an API key's name) is kept in the database but is not put in
-the CSV. The page shows it for two kinds of event only, as a small line under
-the event's badge:
+the CSV. The page shows it for three kinds of event only, as a small line
+under the event's badge:
 
 - Under a sign-in or a refused one: which second factor it passed, or which
   one the refused attempt came through ("Authenticator app", "Passkey" or
@@ -60,6 +60,19 @@ the event's badge:
   for example
   `CSV · product · 214 rows · private fields included · columns: price,cost`.
   See [Find who exported private fields](#find-who-exported-private-fields).
+- Under **Sign-in unlock link refused**: why the link was refused (#2511).
+  Hover over the line, or read it with a screen reader, for what it means:
+
+  | Line | Tooltip | `reason` |
+  |---|---|---|
+  | Not a valid link | The link was made up, damaged in transit, or is not an unlock link. Nothing was lifted. | `invalid` |
+  | Link expired | The link was opened after it expired. The person can ask for a new one. | `expired` |
+  | Link already used | The link was redeemed before, or a password change or reset cancelled it. A mail scanner clicking through can look like this too. | `used` |
+  | Opened on another site | The link was asked for on a different site and opened here. It is not used up, and still works on its own site. | `wrong_site` |
+  | Account changed | The account's email address changed, or the account was erased, after the link was sent. | `account_changed` |
+  | Couldn't lift the pause | The link was valid, but the sign-in counters could not be reached. The link is not used up; the person can try it again. | `unavailable` |
+
+  A `reason` a later release adds shows no line.
 
 Because the CSV has no metadata column, an export's details are on the page
 only: the CSV shows that someone exported content, and when, but not what.
@@ -304,9 +317,10 @@ a type may carry only the keys below; anything else is dropped.
 | `admin_access_refused` | Refused outside the admin allowlist | A request, page connection or collaboration connect from an address the site's [admin allowlist](admin-allowlist.md) does not list was refused. No person (the gate runs before anyone is known); the address is the event's IP. Sampled: see below | `surface` |
 | `admin_allowlist_changed` | Admin allowlist changed | An admin saved the site's [admin allowlist](admin-allowlist.md), including turning it off. The target is the list (target type `site_admin_allowlist`) | `state`, `count`, `added`, `removed`, `sign_in` |
 | `admin_allowlist_overridden` | Admin allowlist changed from the server | An operator widened or cleared the list with [`KilnCMS.Release.admin_allowlist/1`](admin-allowlist.md#recovering-from-a-lock-out). No person and no IP address; the target is the site (target type `organization`) | `change`, `count` |
-| `sign_in_unlock_requested` | Sign-in unlock link sent | An [unlock link](account-administration.md#lift-a-sign-in-pause-by-email) was mailed to a paused account. Only once the mail is queued: a request that sends nothing records nothing. The person is the account mailed | `surface` |
+| `sign_in_unlock_requested` | Sign-in unlock link sent | An [unlock link](account-administration.md#lift-a-sign-in-pause-by-email) was mailed to a paused account, asked for on `/sign-in/unlock` or through [`POST /api/auth/recovery`](api.md#start-an-account-recovery-from-your-app). Only once the mail is queued: a request that sends nothing records nothing. The person is the account mailed | `surface` |
 | `sign_in_unlocked` | Sign-in pause lifted by email | An unlock link was redeemed and the account's sign-in pause cleared. The person is the account | `was_locked` |
 | `sign_in_unlock_refused` | Sign-in unlock link refused | An unlock link was not redeemed. The person is named only when the link's signature verified and the account belongs to this site. Sampled: see below | `reason` |
+| `sign_in_pause_lifted` | Sign-in pause lifted by an admin | A platform admin [lifted an account's sign-in pause](account-administration.md#lift-a-sign-in-pause-for-someone) from `/editor/accounts` (#2511), in the log of the site whose console it was done on, which the account belongs to. Recorded whether or not the account was paused. The person is the admin; the target is the account (target type `user`) | `was_locked` |
 | `registration_queued` | Registration awaiting approval | A password sign-up on a site that [requires approval](account-administration.md#approving-registrations) was queued, or a new account from the site's own single sign-on on a site that [holds those](account-administration.md#hold-new-single-sign-on-accounts-too). No acting person (the registration's own system write); the target is the new account | `method` |
 | `registration_approved` | Registration approved | A waiting or rejected registration was approved: by a site admin on Registrations, by the applicant accepting an invitation to the site (no person), or by a platform admin adding the address on Team. The target is the applicant | `role`, `via` |
 | `registration_rejected` | Registration rejected | A site admin rejected a waiting registration. The person is the admin; the target is the applicant, or none when the account was erased | `outcome` |
@@ -502,8 +516,9 @@ reset or account confirmation, which proved the mailbox) or `not_required`
 passkey, or with a password before the deadline). It is absent on an
 enrollment made without a web session's context.
 
-For `sign_in_unlock_requested`, `surface` is always `browser`: the link can
-only be asked for on `/sign-in/unlock`. For `sign_in_unlocked`, `was_locked`
+For `sign_in_unlock_requested`, `surface` is `browser` for a link asked for
+on `/sign-in/unlock` and `api` for one asked for through
+`POST /api/auth/recovery` (#2511). For `sign_in_unlocked`, `was_locked`
 is `true` when the account was still paused at the moment of the redeem and
 `false` when the pause had already ended on its own. For
 `sign_in_unlock_refused`, `reason` is `invalid` (made up, malformed, or not an
@@ -512,9 +527,13 @@ revoked by a password change or reset), `wrong_site` (opened on another site's
 host; the link is not spent and still works on its own site) or
 `account_changed` (the account's address changed, or the account was erased;
 also every link mailed before a `SECRET_KEY_BASE` rotation, whose address check
-was keyed from the old value, [secrets-rotation.md](secrets-rotation.md#what-breaks)).
-The person sees one page for all of them. Opening a link without pressing the
-button records nothing.
+was keyed from the old value, [secrets-rotation.md](secrets-rotation.md#what-breaks))
+or `unavailable` (#2511: the link was good, but the sign-in counters could
+not be cleared; the link is not spent, and the person is asked to try again).
+The person sees one page for all of them but `unavailable`. Opening a link
+without pressing the button records nothing. For `sign_in_pause_lifted`,
+`was_locked` is `true` when the account was paused at the moment of the lift
+and `false` when it was not (the counter is cleared either way).
 
 For `registration_queued`, `method` is `password` (a sign-up at `/register`)
 or `site_sso` (a new account the site's own single sign-on provisioned; the
@@ -709,9 +728,10 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 | `admin_access_refused` | `KilnCMSWeb.AdminAllowlist.record_refusal/4`, called from `lib/kiln_cms_web/plugs/admin_allowlist.ex` (`surface` `http` or `api`) and from `lib/kiln_cms_web/admin_allowlist.ex`: the LiveView `on_mount` (`live`) and `check_connect/2`, from the collab socket's `connect/3` in `lib/kiln_cms_web/channels/collab_socket.ex` (`collab`) | sampled, after commit; only for an address not on the list, never for a list that could not be read |
 | `admin_allowlist_changed` | `lib/kiln_cms/cms/changes/record_admin_allowlist_change.ex`, on `CMS.SiteAdminAllowlist` `:save` and `:update` (the `audit: {:change, ...}` option of `use KilnCMS.CMS.OrgSettings`) | in txn; only when the actor is a user. The previous list is read in the same transaction; if it cannot be read the save fails |
 | `admin_allowlist_overridden` | `lib/kiln_cms/cms/changes/operator_override_admin_allowlist.ex`, on `CMS.SiteAdminAllowlist` `:operator_override`, run by `KilnCMS.Release.admin_allowlist/1` | in txn: if the event cannot be written the list does not change |
-| `sign_in_unlock_requested` | `lib/kiln_cms/accounts/sign_in_unlock.ex`: the request's background task, via `AuthEvents.sign_in_unlock_requested/2`, once `SendSignInUnlock` has queued the mail | after commit, off the request path; tenant is the site the request was made on; `surface: "browser"` |
-| `sign_in_unlocked` | `sign_in_unlock.ex`: `redeem/2`, after the token's atomic revoke succeeded and the counter was cleared (`AuthEvents.sign_in_unlocked/3`) | after commit; `was_locked` |
-| `sign_in_unlock_refused` | `sign_in_unlock.ex`: `redeem/2` on every refusal, including the loser of two concurrent redeems (`AuthEvents.sign_in_unlock_refused/3`) | sampled, after commit; `reason` |
+| `sign_in_unlock_requested` | `lib/kiln_cms/accounts/sign_in_unlock.ex`: the request's background task, via `AuthEvents.sign_in_unlock_requested/2`, once `SendSignInUnlock` has queued the mail | after commit, off the request path; tenant is the site the request was made on; `surface: "browser"`, or `"api"` when `KilnCMS.Accounts.RecoveryRequest` put `recovery_surface: "api"` in the context |
+| `sign_in_unlocked` | `sign_in_unlock.ex`: `redeem/2`, once the counter was cleared and then the token's atomic revoke succeeded (`AuthEvents.sign_in_unlocked/3`); also when the revoke failed for a reason other than a concurrent redeem, since the pause was lifted (#2511) | after commit; `was_locked` |
+| `sign_in_unlock_refused` | `sign_in_unlock.ex`: `redeem/2` on every refusal, including the loser of two concurrent redeems and a counter clear the store could not take (`unavailable`, #2511) (`AuthEvents.sign_in_unlock_refused/3`) | sampled, after commit; `reason` |
+| `sign_in_pause_lifted` | `lib/kiln_cms/accounts/admin_sign_in_unlock.ex`: the run of `User` `:lift_sign_in_pause`, once `AccountThrottle.unlock/1` succeeded (`AuthEvents.sign_in_pause_lifted/5`) | after commit; tenant is the site in the action context, of which the account is a member; `was_locked` |
 | `registration_queued`, `registration_approved`, `registration_rejected` | `lib/kiln_cms/security/changes/record_registration.ex`, on `OrgMembership` `:queue_registration` (from `Changes.QueueRegistration` inside `User` `:register_with_password`, and from `SiteSso.Admission` for a new site single sign-on account), `:approve_registration`, `:approve_registration_by_invitation` (from `Invitations.grant_membership/4` when an invitation is accepted, and from `Invitations.AddOrInvite`) and `:reject_registration` (`lib/kiln_cms/accounts/org_membership.ex`) | in txn; tenant is the membership's site |
 | `backup_canceled` | `KilnCMS.Security.Changes.Record` on `Backups.Run` `:cancel`, `:cancel_resume` and `:cancel_resend` (`lib/kiln_cms/backups/run.ex`), called from the Backups page | in txn, with the cancel: if the event cannot be written the backup is not canceled; `scope: :instance`, so it goes to the instance log (`KilnCMS.Security.InstanceEvent`) |
 | `backup_schedule_created`, `backup_schedule_changed`, `backup_schedule_deleted` | `KilnCMS.Security.Changes.Record` on `Backups.Schedule` `:create`, `:update` and `:destroy` (`lib/kiln_cms/backups/schedule.ex`; metadata from `KilnCMS.Backups.Schedule.Audit`), called from the Backups page's Schedule tab and a release console | in txn, with the write: if the event cannot be written the schedule does not change; `scope: :instance`; `changed` only when a field's value changed |

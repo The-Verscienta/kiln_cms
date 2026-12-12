@@ -86,6 +86,25 @@ defmodule KilnCMS.Accounts.SignInUnlockTest do
 
   defp reason({:error, error}), do: SignInUnlockRefused.reason(error)
 
+  # Stand in for a counter store that cannot take the delete (#2511). The
+  # store's own report of that (`ThrottleStore.clear/2` with no database) is
+  # pinned in `ThrottleStoreFallbackTest`; a sandboxed test cannot lose the
+  # database for one statement without aborting its own transaction.
+  defp unlock_fails! do
+    config = Application.get_env(:kiln_cms, SignInUnlock, [])
+
+    Application.put_env(
+      :kiln_cms,
+      SignInUnlock,
+      Keyword.put(config, :unlock, fn _address -> {:error, :unavailable} end)
+    )
+  end
+
+  defp unlock_works! do
+    config = Application.get_env(:kiln_cms, SignInUnlock, [])
+    Application.put_env(:kiln_cms, SignInUnlock, Keyword.delete(config, :unlock))
+  end
+
   # The token in the one unlock mail sent to `address`.
   defp mailed_token(address) do
     drain_oban()
@@ -340,6 +359,99 @@ defmodule KilnCMS.Accounts.SignInUnlockTest do
       {:ok, %{"jti" => jti}} = AshAuthentication.Jwt.peek(token)
       %{num_rows: 1} = KilnCMS.Repo.query!("DELETE FROM tokens WHERE jti = $1", [jti])
 
+      assert reason(redeem(token)) == :used
+      assert AccountThrottle.sign_in_paused?(address)
+    end
+
+    # #2511: the pause is lifted before the link is spent, and a lift that did
+    # not happen is reported, never flashed as success.
+    test "a lift the store could not take is refused as :unavailable, and the link still works" do
+      {user, address, token} = paused_with_link()
+      unlock_fails!()
+
+      assert reason(redeem(token)) == :unavailable
+      assert AccountThrottle.sign_in_paused?(address)
+
+      # Not spent: its row is still unrevoked.
+      {:ok, %{"jti" => jti}} = AshAuthentication.Jwt.peek(token)
+      refute AshAuthentication.TokenResource.Actions.jti_revoked?(KilnCMS.Accounts.Token, jti)
+
+      assert [refused] = events(:sign_in_unlock_refused)
+      assert refused.metadata == %{"reason" => "unavailable"}
+      assert refused.actor_id == user.id
+      assert events(:sign_in_unlocked) == []
+
+      # Once the store answers, the same link lifts the pause, once.
+      unlock_works!()
+      assert :ok = redeem(token)
+      refute AccountThrottle.sign_in_paused?(address)
+      assert reason(redeem(token)) == :used
+    end
+
+    test "a revoke that fails for another reason still records and reports the lift" do
+      {user, address, token} = paused_with_link()
+      config = Application.get_env(:kiln_cms, SignInUnlock, [])
+
+      Application.put_env(
+        :kiln_cms,
+        SignInUnlock,
+        Keyword.put(config, :revoke, fn _token -> {:error, :store_down} end)
+      )
+
+      assert :ok = redeem(token)
+      refute AccountThrottle.sign_in_paused?(address)
+
+      assert [unlocked] = events(:sign_in_unlocked)
+      assert unlocked.actor_id == user.id
+      assert events(:sign_in_unlock_refused) == []
+    end
+
+    test "a link revoked between the lift and the spend is :used, and the lift is still recorded" do
+      {user, address, token} = paused_with_link()
+      config = Application.get_env(:kiln_cms, SignInUnlock, [])
+
+      # A password change's revoke-all landing mid-redeem: the real revoke runs
+      # (and spends the link), then this redeem's own revoke fails.
+      Application.put_env(
+        :kiln_cms,
+        SignInUnlock,
+        Keyword.put(config, :revoke, fn token ->
+          :ok =
+            AshAuthentication.TokenResource.Actions.revoke(KilnCMS.Accounts.Token, token,
+              store_all_tokens?: true
+            )
+
+          {:error, :lost_the_race}
+        end)
+      )
+
+      assert reason(redeem(token)) == :used
+      refute AccountThrottle.sign_in_paused?(address)
+      assert [unlocked] = events(:sign_in_unlocked)
+      assert unlocked.actor_id == user.id
+      assert [%{metadata: %{"reason" => "used"}}] = events(:sign_in_unlock_refused)
+    end
+
+    test "a revoke that raises is the same as one that fails" do
+      {_user, address, token} = paused_with_link()
+      config = Application.get_env(:kiln_cms, SignInUnlock, [])
+
+      Application.put_env(
+        :kiln_cms,
+        SignInUnlock,
+        Keyword.put(config, :revoke, fn _token -> raise DBConnection.ConnectionError, "down" end)
+      )
+
+      assert :ok = redeem(token)
+      refute AccountThrottle.sign_in_paused?(address)
+      assert [_unlocked] = events(:sign_in_unlocked)
+    end
+
+    test "a refused link is not lifted first: a spent one leaves the pause on" do
+      {_user, address, token} = paused_with_link()
+      assert :ok = redeem(token)
+
+      pause!(address)
       assert reason(redeem(token)) == :used
       assert AccountThrottle.sign_in_paused?(address)
     end

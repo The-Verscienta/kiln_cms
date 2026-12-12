@@ -489,6 +489,10 @@ config :kiln_cms, KilnCMS.Challenge,
 # `KilnCMS.Accounts.SignInUnlockAsyncTest` turns the hand-off back on.
 config :kiln_cms, KilnCMS.Accounts.SignInUnlock, async: false
 
+# The headless recovery requests' hand-off (#2511) runs inline in tests too,
+# for the same reason: the task would not own a sandbox connection.
+config :kiln_cms, KilnCMS.Accounts.RecoveryRequest, async: false
+
 # Search's per-sweep time budget (#2166) is 1.5 s by default: a `Search.global/2`
 # sweep past it drops the legs it had not finished and answers those sections
 # empty (`partial` in `Search.global_report/2`). On a loaded host, an async

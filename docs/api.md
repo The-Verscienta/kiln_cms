@@ -85,6 +85,7 @@ The JSON:API is one of several headless surfaces. Pick the one that fits:
 | Surface | Endpoint | Use case | Reference |
 |---------|----------|----------|-----------|
 | **Sign-in** | `POST /api/auth/sign_in` | Exchange credentials for a bearer token (JWT). Server-to-server clients use an [API key](#api-keys-third-party-access) instead. | [§ Authentication](#authentication) |
+| **Account recovery** | `POST /api/auth/recovery` | Ask for a password-reset, magic sign-in or sign-in unlock email from your own front end. Answers `202` for every address; the links open in the browser. | [§ Start an account recovery from your app](#start-an-account-recovery-from-your-app) |
 | **JSON:API** | `/api/json` | Filterable reads of Page, Post and admin-defined types (Entry), media, taxonomy and redirects; per-type search and autocomplete; **writes** — create, update, workflow transitions, soft-delete — with a `read_write` API key. | [json-api.md](json-api.md) |
 | **GraphQL** | `POST /gql`, `/ws/gql` | Delivery reads, search, menus and point-in-time (`contentAsOf`); the same **writes** as mutations; subscriptions over the WebSocket. | [headless-graphql-api.md](headless-graphql-api.md) |
 | **Fired artifacts** | `GET /api/content/:type/:slug` | Pre-rendered output per surface: `json` (default), `json_ld`, `web`, and `llm` (raw `text/markdown`). `?as_of=` reads a document as it stood on a date; `GET /api/content/:type?as_of=` lists what was published then; `?fields=` trims the `json` body ([§ Sparse fieldsets](#sparse-fieldsets-on-artifacts)). | [`examples/README.md`](https://github.com/The-Verscienta/kiln_cms/blob/main/examples/README.md), [point-in-time.md](point-in-time.md) |
@@ -196,11 +197,12 @@ Notes:
 - After 20 attempts on one address in 15 minutes, sign-in for that address is
   paused, and the endpoint keeps answering the same **401**
   `invalid_credentials`, never a 429 or a "locked" code, so a paused account
-  cannot be told from a wrong password. Recovery is browser-only: the person
-  waits, resets their password, or asks for an unlock link at
-  `/sign-in/unlock` ([Lift a sign-in pause by email](account-administration.md#lift-a-sign-in-pause-by-email)).
-  There is no API endpoint to request or redeem an unlock link. Point your
-  app's "can't sign in" help at those pages on the site's host.
+  cannot be told from a wrong password. The person waits, resets their
+  password, or has an unlock link emailed
+  ([Lift a sign-in pause by email](account-administration.md#lift-a-sign-in-pause-by-email)).
+  Your app can ask for the reset or the unlock link with
+  [`POST /api/auth/recovery`](#start-an-account-recovery-from-your-app);
+  the links themselves open in the browser, on the site's host.
 - The endpoint is rate-limited per IP under the tight `auth` bucket (40/min —
   a two-factor sign-in spends two of it, one for the password and one for the
   code).
@@ -209,8 +211,9 @@ Notes:
   log-out-everywhere) takes effect immediately.
 - The browser `/sign-in` LiveView remains the path for the interactive
   admin/editor UI (it establishes a session, not a bearer token).
-- When the site has an [admin allowlist](admin-allowlist.md) turned on, both
-  `/api/auth/sign_in` and `/api/auth/sign_in/verify` answer **403**
+- When the site has an [admin allowlist](admin-allowlist.md) turned on,
+  `/api/auth/sign_in`, `/api/auth/sign_in/verify` and `/api/auth/recovery`
+  answer **403**
   `network_not_allowed` to a caller outside the listed networks, before the
   credentials are looked at, and **503** `temporarily_unavailable` (with
   `retry-after: 30`) when the list cannot be read. This applies to every
@@ -581,6 +584,83 @@ Notes:
 - The verify step does not look the password up again; it reports what the
   password step found. A site whose policy changes from Warn to Block between
   the two steps still issues that sign-in's token, with the warning.
+
+### Start an account recovery from your app
+
+A front end that signs people in through `POST /api/auth/sign_in` can also
+start the three ways back into an account (#2511): a password-reset email, a
+magic sign-in link, or a link that lifts a
+[sign-in pause](account-administration.md#lift-a-sign-in-pause-by-email).
+No credential is needed. Your app asks; the email goes to the address; the
+person opens the link in a browser.
+
+1. Collect the address and decide what to send. `kind` is one of
+   `password_reset`, `magic_link` or `sign_in_unlock`.
+2. Post both to `POST /api/auth/recovery` **on the site's own host**. The host
+   decides which site the request is for: the email is in that site's name,
+   and an unlock link only opens on that site.
+
+   ```bash
+   curl -s -X POST https://docs.example.com/api/auth/recovery \
+     -H 'content-type: application/json' \
+     -d '{"email": "editor@example.com", "kind": "password_reset"}'
+   ```
+
+   ```jsonc
+   // 202 Accepted
+   { "status": "accepted" }
+   ```
+
+3. Show the person the same message whatever happened, for example "If there
+   is an account with that address, we've emailed it a link." The `202` is the
+   same for every address: one with an account, one without, one held after a
+   restore, an erased one, a paused one, and one that has had too many emails
+   this hour. It is sent before the address is looked up, so its timing does
+   not depend on the answer either. Only the mailbox learns whether anything
+   was sent.
+4. The person opens the link from the email in a browser. Redeeming never goes
+   through the API: there is no route that spends a reset, magic-link or
+   unlock link, and none that exchanges one for a bearer token. A reset ends on
+   the site's password page, a magic link opens a page whose button signs the
+   person in to the site in that browser, and an unlock link lifts the pause and sends them to the
+   site's sign-in page. They then sign in to your app again with
+   `POST /api/auth/sign_in`.
+
+Which `kind` sends an email, and to whom:
+
+| `kind` | Emails | Not sent to |
+|---|---|---|
+| `password_reset` | A link to choose a new password, as from `/reset`. Choosing one also lifts a sign-in pause | An address with no account, an erased account, an account [held after a restore](account-administration.md#approve-accounts-held-after-a-restore), or an address over its reset-email budget |
+| `magic_link` | A one-time sign-in link, as from the sign-in page. It never creates an account | An address with no account, an account held after a restore, or an address over its magic-link email budget |
+| `sign_in_unlock` | A link that lifts the sign-in pause and nothing else, valid once for 15 minutes | Every account the browser form skips: one that is not paused right now, not confirmed, erased, the demo's shared account, not a member of the site you asked on, or that has had 3 unlock links this hour ([Who gets a link](account-administration.md#who-gets-a-link)) |
+
+Notes:
+
+- The request is charged to the caller's IP under the same `auth` bucket as
+  sign-in (40 a minute, shared with `POST /api/auth/sign_in` and
+  `/api/auth/sign_in/verify`), once per request. A server that relays your
+  users' requests from one address shares one bucket among all of them.
+- Behind an [admin allowlist](admin-allowlist.md) that also restricts sign-in,
+  the endpoint answers `403` `network_not_allowed` outside the listed networks,
+  like the sign-in routes above.
+- An unlock request is recorded in the site's
+  [security log](security-events.md#what-is-recorded) as
+  `sign_in_unlock_requested` with `surface: "api"`, and only when a link was
+  mailed. Reset and magic-link requests are not recorded there.
+- If the server is flooded with requests, a request can be dropped after the
+  `202` was sent. The person can ask again; the operator sees it as a counter
+  ([observability.md](observability.md)).
+
+Errors you can hit. Each one is about the request's input, never about an
+account:
+
+| Status | `code` | `detail` | What it means |
+|---|---|---|---|
+| `422` | `missing_parameters` | "email is required", "kind is required" or "email and kind are required" | A field is missing from the body. |
+| `422` | `missing_parameters` | "email must be a non-empty string" | `email` is blank, only spaces, or not a string (a number, a list). |
+| `422` | `invalid_kind` | "kind must be one of password_reset, magic_link, sign_in_unlock" | `kind` is not one of the three, in lower case. |
+| `429` | `too_many_requests` | "Too many requests." | The caller's IP spent its `auth` budget. Wait for `Retry-After`. |
+| `403` | `network_not_allowed` | | The site's admin allowlist does not list the caller's network. |
 
 ### API keys (third-party access)
 

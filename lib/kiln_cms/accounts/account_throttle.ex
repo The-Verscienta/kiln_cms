@@ -335,11 +335,20 @@ defmodule KilnCMS.Accounts.AccountThrottle do
   of the per-address buckets, the second-factor budget or the alert windows.
   Whoever signs in next still pays the challenge, the per-IP limit and the
   second factor exactly as before.
+
+  `{:error, :unavailable}` when the shared counter store could not take the
+  delete (#2511): the pause is then still on for every node that reads the
+  store, so a caller must not report it lifted. Both buckets are attempted
+  either way, and repeating the call is harmless: it only deletes.
   """
-  @spec unlock(String.t()) :: :ok
+  @spec unlock(String.t()) :: :ok | {:error, :unavailable}
   def unlock(identifier) do
-    drop("signin", identifier)
-    drop(@block_bucket, identifier)
+    key = digest(identifier)
+
+    case {ThrottleStore.clear("signin", key), ThrottleStore.clear(@block_bucket, key)} do
+      {:ok, :ok} -> :ok
+      _either_unavailable -> {:error, :unavailable}
+    end
   end
 
   @doc """

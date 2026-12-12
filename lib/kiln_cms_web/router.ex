@@ -1019,6 +1019,10 @@ defmodule KilnCMSWeb.Router do
 
     post "/sign_in", ApiAuthController, :sign_in
     post "/sign_in/verify", ApiAuthController, :verify
+    # Headless account recovery (#2511): asks for a reset, magic-link or
+    # unlock mail; answers 202 for every address. Redeeming stays in the
+    # browser.
+    post "/recovery", ApiAuthController, :recovery
   end
 
   # Monitoring endpoints: an administrator's JWT or API key, behind the

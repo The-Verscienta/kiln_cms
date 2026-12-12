@@ -325,6 +325,10 @@ defmodule KilnCMS.Accounts do
       # (admin-only). Answers `{:ok, :sent}` or a named error — unlike the
       # anonymous `:request_password_reset_token`, which cannot.
       define :send_user_password_reset, action: :send_password_reset, args: [:user_id]
+      # Lift a named account's sign-in pause (#2511) — standing platform admin
+      # only, for a member of the site in `context:`. `{:ok, :lifted}` or
+      # `{:ok, :not_paused}`; see KilnCMS.Accounts.AdminSignInUnlock.
+      define :lift_user_sign_in_pause, action: :lift_sign_in_pause, args: [:user_id]
       # Let an account held after a restore back in and email it a link to set
       # a new password (standing platform admin only; pass `actor:`). The
       # record's `:mail` metadata says whether the mail went.

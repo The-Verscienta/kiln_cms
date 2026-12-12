@@ -33,8 +33,8 @@ your platform-admin role authorizes none of that until `KILN_CONSOLE_HOST`
 is set:
 
 - **Off:** changing a platform role, granting a temporary role, audiences,
-  password resets, approving an account held after a restore, signing an
-  account out everywhere, deleting an account,
+  password resets, approving an account held after a restore, lifting a
+  sign-in pause, signing an account out everywhere, deleting an account,
   adding or inviting members, changing a member's tier or custom role,
   resending an invitation, and the custom roles.
 - **Still on:** on the team page, removing a member, revoking an invitation
@@ -1449,7 +1449,11 @@ password sign-in for that address until the window ends. Anyone can cause
 the pause by typing someone's address, so the person who is paused is often
 the owner, after mistyping a password. They can wait, reset their password
 (which lifts the pause too), or have a link emailed that lifts only the pause.
-No admin is involved and there is nothing to turn on.
+No admin is involved and there is nothing to turn on. A person who can't
+reach their mailbox can ask a platform admin instead
+([Lift a sign-in pause for someone](#lift-a-sign-in-pause-for-someone)), and
+an app with its own sign-in screen can ask for the link through the API
+([`POST /api/auth/recovery`](api.md#start-an-account-recovery-from-your-app)).
 
 Anyone can follow these steps; they need access to the account's mailbox.
 
@@ -1457,7 +1461,9 @@ Anyone can follow these steps; they need access to the account's mailbox.
    me an unlock link** (after "Paused after too many attempts?"). The page
    **Lift a sign-in pause** opens (`/sign-in/unlock`).
 2. Enter the address you sign in with in **Email** and click **Email me an
-   unlock link**. The page reads: "If an account with that address is paused
+   unlock link**. Do this on the site you sign in to; the page says so under
+   the form: "Ask on the site you sign in to; the link only works there." The
+   page then reads: "If an account with that address is paused
    after too many sign-in attempts, we've emailed it a link to lift the pause.
    The link works once, within 15 minutes."
 3. Open the mail **Lift the sign-in pause on your (site) account** and click
@@ -1484,7 +1490,10 @@ was incorrect". The unlock link on the sign-in page is shown to everyone,
 paused or not, and the request page answers every address with the same
 sentence. If any of these changed when an account was paused, a stranger could
 type an address and learn that it has an account, and that someone is
-guessing at it. The account owner is told by mail instead.
+guessing at it. The account owner is told by mail instead. The one place
+that shows a pause is an account's page in `/editor/accounts`, which only
+platform admins can open
+([Lift a sign-in pause for someone](#lift-a-sign-in-pause-for-someone)).
 
 ### It adds no new trust
 
@@ -1537,7 +1546,15 @@ not cancel an older one.
   sign in, request a new one." The link was used, is older than 15 minutes,
   was opened on another site's host, or was canceled by a password or email
   change. Some mail security scanners click links as well as open them; if
-  yours does, the scanner may have used it. Click **Request a new link**.
+  yours does, the scanner may have used it. The page adds "If you opened the
+  link on a different site's address, open it again from the email.": a link
+  opened on the wrong site is not used up, and still works from the email.
+  Otherwise click **Request a new link**.
+- "We couldn't lift the pause just now. Your link still works: try again in a
+  minute." Shown above the **Lift the pause** button again. The link is good,
+  but Kiln could not reach the store that counts sign-in attempts, so the
+  pause is still on. The link is not used up: click **Lift the pause** again
+  after a minute. (The page answers with HTTP `503` and `Retry-After: 60`.)
 - "Too many requests" after submitting. Your IP address made more than 40
   requests to the sign-in pages in a minute. Wait for the time it shows.
 - The sign-in still fails after the pause is lifted. Check the password. If
@@ -1550,14 +1567,94 @@ Admins see each link sent, used or refused in the site's
 
 For developers: the two actions behind these pages,
 `KilnCMS.Accounts.request_sign_in_unlock/2` and
-`KilnCMS.Accounts.redeem_sign_in_unlock/2`, are system-only. Only
-`KilnCMSWeb.SignInUnlockController` calls them, with `authorize?: false` and
-the request's site in `context:` (`KilnCMS.Security.AuthEvents.context/2`); a
-call that carries an actor is refused, an admin's included. The link's
+`KilnCMS.Accounts.redeem_sign_in_unlock/2`, are system-only.
+`KilnCMSWeb.SignInUnlockController` calls both, and
+`KilnCMS.Accounts.RecoveryRequest` (behind `POST /api/auth/recovery`) calls
+the request, each with `authorize?: false` and the request's site in
+`context:` (`KilnCMS.Security.AuthEvents.context/2`); a call that carries an
+actor is refused, an admin's included. A redeem lifts the pause first and
+then spends the link, so a lift that fails leaves the link usable
+(`KilnCMS.Accounts.Errors.SignInUnlockRefused` with reason `:unavailable`). The link's
 lifetime is `config :kiln_cms, KilnCMS.Accounts.SignInUnlock, ttl: {15,
 :minutes}`, and the hourly mail budget is `config :kiln_cms,
 KilnCMS.Accounts.AccountThrottle, unlock_mail_budget: 3`. The reasoning is in
 [ADR 0023](decisions/0023-an-unlock-link-lifts-only-the-account-pause-and-the-pause-stays-undisclosed.md).
+
+## Lift a sign-in pause for someone
+
+The emailed link above is the owner's own way out. When they can't use it,
+because they can't reach the mailbox right now or a mail scanner keeps using
+the link up, they can ask you instead. The button does exactly what the link
+does: it clears the account's sign-in counter, and nothing else
+([What it lifts and what it does not](#what-it-lifts-and-what-it-does-not)).
+
+You need the platform admin role as your **standing** role; a temporary
+platform admin is refused. The account must be a member of the site whose
+console you are on (or a legacy account with no membership, when you are on
+the default site), and must not be erased. On an install with several sites
+and `KILN_CONSOLE_HOST` unset, the button is turned off
+([While the console shares an origin](#while-the-console-shares-an-origin)).
+
+Before you start, make sure it is the owner asking, by a channel you already
+trust. If someone else has been guessing the password, lifting the pause gives
+them 20 more attempts: send a password reset instead.
+
+1. Open **Accounts** (`/editor/accounts`) and click the account's email.
+   A paused account shows a **Sign-in paused** badge next to its status.
+2. Find **Credentials and removal**. The line under its buttons says "Sign-in
+   is paused after too many attempts. Lifting it does what the emailed unlock
+   link does: it resets the attempts and nothing else, and is recorded in this
+   site's security log."
+3. Click **Lift sign-in pause**. Your browser asks "Lift the sign-in pause on
+   sam@example.com? Anyone who knows the password can then try it again right
+   away." Confirm.
+4. The page says "Sign-in pause lifted." and the **Sign-in paused** badge goes
+   away. If the pause had already ended, it says "This account's sign-in
+   wasn't paused. Its sign-in attempts were reset anyway."
+5. Tell the person they can sign in again. They still pass any
+   human-verification check, the per-network limits and their second factor
+   as usual.
+
+Each lift is recorded in that site's [security log](security-events.md#what-is-recorded)
+as **Sign-in pause lifted by an admin** (`sign_in_pause_lifted`), naming you
+and the account, also when the account wasn't paused. That is why the
+account has to belong to the site: the site's own admins see who lifted
+their member's pause, and when.
+
+The badge is the only place Kiln shows that an account is paused. It is on
+this page because only platform admins can open it; the sign-in pages still
+never say ([Why the sign-in page never says an account is paused](#why-the-sign-in-page-never-says-an-account-is-paused)).
+
+### If the pause won't lift
+
+| The page says | What it means |
+|---|---|
+| The button is greyed out, with "This account isn't a member of this site. Lift its sign-in pause from the console of a site it belongs to, where it is recorded in that site's security log." | The account has no membership on this site. Open the console of a site it belongs to and lift it there. |
+| The button is greyed out on an erased account | An erased account never signs in again, so there is no pause to lift. |
+| The console-origin notice, and the button is greyed out | The console shares an origin with your sites. Set `KILN_CONSOLE_HOST`. |
+| "…only a standing admin can lift a sign-in pause — a temporary admin cannot" | Your admin role is temporary. Ask an admin whose standing role is admin. A pause bounds password guessing on one account, so a temporary grant can't take it off. |
+| "…the sign-in counters couldn't be reached, so the pause is still on — try again" | Kiln could not reach the database table that counts sign-in attempts. The pause is still on, and nothing was recorded. Try again in a minute. |
+| "…this account is not a member of this site — lift its pause from its own site" | The account left this site after the page loaded. Reload the page. |
+
+### From code
+
+`KilnCMS.Accounts.lift_user_sign_in_pause/2` takes the account's id. Pass a
+standing platform admin as `actor:` and the site in `context:`; the event goes
+to that site's log:
+
+```elixir
+KilnCMS.Accounts.lift_user_sign_in_pause(user.id,
+  actor: admin,
+  context: %{KilnCMS.Security.Recorder.tenant_key() => org_id}
+)
+#=> {:ok, :lifted}       # it was paused
+#=> {:ok, :not_paused}   # it wasn't; the counter was cleared anyway
+#=> {:error, %Ash.Error.Invalid{}}    # see the table above
+#=> {:error, %Ash.Error.Forbidden{}}  # not a platform admin
+```
+
+`KilnCMS.Accounts.can_lift_user_sign_in_pause?/2` answers the policy half.
+The run is `KilnCMS.Accounts.AdminSignInUnlock`.
 
 ## Breached passwords
 

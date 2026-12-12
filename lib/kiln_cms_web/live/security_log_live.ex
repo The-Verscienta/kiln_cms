@@ -306,6 +306,20 @@ defmodule KilnCMSWeb.SecurityLogLive do
                 >
                   {export_summary}
                 </div>
+                <%!-- Why an unlock link was refused (#2511): the label, with what
+                      it means as the tooltip and as screen-reader text. --%>
+                <% unlock_reason =
+                  event.type == :sign_in_unlock_refused &&
+                    SecurityLog.unlock_refusal_reason(event.metadata["reason"]) %>
+                <div
+                  :if={unlock_reason}
+                  id={"security-event-#{event.id}-unlock-reason"}
+                  class="mt-1 text-xs text-base-content/70 underline decoration-dotted underline-offset-2 cursor-help"
+                  title={elem(unlock_reason, 1)}
+                >
+                  {elem(unlock_reason, 0)}
+                  <span class="sr-only">— {elem(unlock_reason, 1)}</span>
+                </div>
               </td>
               <td class="py-2 pr-3 break-all">{event.actor_label || "-"}</td>
               <td class="py-2 pr-3 break-all text-base-content/70">{target_text(event) || "-"}</td>

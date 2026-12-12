@@ -52,7 +52,10 @@ defmodule KilnCMS.Accounts.SignInUnlock do
       magic-link and token sign-in routes, whose checks want a different
       purpose or `act`;
     * it is single use: redeeming revokes it through the token resource's
-      atomic revocation, so of two concurrent redeems exactly one wins;
+      atomic revocation, so of two concurrent redeems exactly one wins. The
+      pause is lifted *before* the revoke (#2511), so a lift the counter
+      store could not take leaves the link unspent (`:unavailable`) instead of
+      spent with the account still paused; lifting twice is harmless;
     * a password change or reset revokes it with every other token
       (`KilnCMS.Accounts.Changes.RevokeAllTokens`);
     * it lives `ttl_seconds/0` (15 minutes). A newer link does not revoke an
@@ -378,19 +381,90 @@ defmodule KilnCMS.Accounts.SignInUnlock do
     end
   end
 
+  # Unlock first, then spend the link (#2511). The other order spent the link
+  # and then lifted the pause, ignoring whether the lift happened: a store
+  # fault left the account paused behind a used link and a page saying it
+  # was lifted. Lifting only deletes counter rows, so doing it twice is
+  # harmless, and that is the guard this order needs: `check/2` has already
+  # refused a revoked link, two redeems racing past it both lift, and exactly
+  # one wins the atomic revoke below.
   defp spend(token, user, context) do
     address = to_string(user.email)
     was_paused? = AccountThrottle.sign_in_paused?(address)
 
-    case TokenResource.Actions.revoke(Token, token, store_all_tokens?: true) do
+    case lift(address) do
       :ok ->
-        AccountThrottle.unlock(address)
+        spend_lifted(token, user, context, was_paused?)
+
+      {:error, :unavailable} ->
+        # Not spent: the link still works once the store answers.
+        AuthEvents.sign_in_unlock_refused(context, user, "unavailable")
+        {:error, SignInUnlockRefused.exception(reason: :unavailable)}
+    end
+  end
+
+  # The pause is lifted; now spend the link. A link something else revoked in
+  # the meantime (a concurrent redeem, or a password change's revoke-all) is a
+  # `:used` refusal, but this redeem's lift happened, so it is recorded too:
+  # otherwise a lift raced by a password change has no audit record. Any other failure
+  # to revoke leaves the link unspent until it expires, but the lift happened,
+  # so it is recorded and reported as one: a refusal here would be a lift with
+  # no audit record and a page telling the owner it did not work.
+  defp spend_lifted(token, user, context, was_paused?) do
+    case revoke(token) do
+      :ok ->
         AuthEvents.sign_in_unlocked(context, user, was_paused?)
         :ok
 
-      {:error, _lost_the_race} ->
-        AuthEvents.sign_in_unlock_refused(context, user, "used")
-        {:error, SignInUnlockRefused.exception(reason: :used)}
+      {:error, reason} ->
+        if revoked_by_another?(token) do
+          AuthEvents.sign_in_unlocked(context, user, was_paused?)
+          AuthEvents.sign_in_unlock_refused(context, user, "used")
+          {:error, SignInUnlockRefused.exception(reason: :used)}
+        else
+          Logger.error(
+            "Sign-in unlock lifted a pause but could not spend its link " <>
+              "(#{inspect(revoke_failure(reason))}); it stays usable until it expires."
+          )
+
+          AuthEvents.sign_in_unlocked(context, user, was_paused?)
+          :ok
+        end
+    end
+  end
+
+  defp revoke(token) do
+    case config(:revoke, nil) do
+      fun when is_function(fun, 1) -> fun.(token)
+      nil -> TokenResource.Actions.revoke(Token, token, store_all_tokens?: true)
+    end
+  rescue
+    # A database fault inside the locked read can raise rather than return.
+    error -> {:error, error}
+  end
+
+  defp revoked_by_another?(token) do
+    case Jwt.peek(token) do
+      {:ok, %{"jti" => jti}} when is_binary(jti) -> TokenResource.Actions.jti_revoked?(Token, jti)
+      _unreadable -> false
+    end
+  rescue
+    _store_down -> false
+  end
+
+  # Only the error's type: nothing about the account goes to the log.
+  defp revoke_failure(%{__struct__: module}), do: module
+  defp revoke_failure(other) when is_atom(other), do: other
+  defp revoke_failure(_other), do: :unknown
+
+  # `AccountThrottle.unlock/1`, or the test seam that stands in for a store
+  # fault (`config :kiln_cms, KilnCMS.Accounts.SignInUnlock, unlock: fun`;
+  # `revoke: fun` is the same for the revoke above). A sandboxed test cannot
+  # lose the database for one statement without aborting its transaction.
+  defp lift(address) do
+    case config(:unlock, nil) do
+      fun when is_function(fun, 1) -> fun.(address)
+      nil -> AccountThrottle.unlock(address)
     end
   end
 

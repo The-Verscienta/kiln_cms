@@ -27,7 +27,7 @@ either.
 | The console's downloads: the content, fields, translations, forms entries, analytics, governance and security-log exports, and `/editor/account/export.json` | `/account` (a reader's own settings page), `/account/two-factor` (the two-step sign-in setup page) and `/sign-out` |
 | `/setup` (the first-run wizard) | Media downloads, transforms and streams (`/media/:id/...`), `/uploads/*` and static assets |
 | † Every sign-in route, for **everyone**, members included: `/sign-in`, `/register`, password reset, magic links, passkeys, single sign-on (`/auth/*`), the two-factor prompt `/sign-in/verify` (and its passkey routes under `/sign-in/verify/passkey`), sign-in unlock links (`/sign-in/unlock`, `/auth/unlock/...`), account confirmation and invitations (`/auth/invite/...`) | `/preview/...` links (token preview) |
-| † Headless sign-in: `POST /api/auth/sign_in` and `/api/auth/sign_in/verify` | JSON:API, `/gql` and REST with an API key or a token already issued; MCP with an API key; `/ws/bridge` with an API key or a preview token; `/ws/gql` with a token already issued (it takes no API key). The two monitoring endpoints are the exception (left) |
+| † Headless sign-in: `POST /api/auth/sign_in` and `/api/auth/sign_in/verify`, and headless recovery requests, `POST /api/auth/recovery` | JSON:API, `/gql` and REST with an API key or a token already issued; MCP with an API key; `/ws/bridge` with an API key or a preview token; `/ws/gql` with a token already issued (it takes no API key). The two monitoring endpoints are the exception (left) |
 | The monitoring endpoints, `GET /api/security/posture` (#2521) and `GET /api/security/plugin-health` (#2571), with any credential, API keys included | |
 | Opening a console page's live connection (LiveView), and pages already open when the list changes; † the same for a sign-in page | `/up` and `/ready` health checks |
 | The collaborative-editing socket, `/ws/collab` | |
@@ -125,8 +125,9 @@ stays behind the list:
 With it off:
 
 - Every sign-in route (the † rows above) and the headless
-  `POST /api/auth/sign_in` and `/api/auth/sign_in/verify` answer from any
-  network. The two always follow the same setting.
+  `POST /api/auth/sign_in`, `/api/auth/sign_in/verify` and
+  `/api/auth/recovery` answer from any network. The two always follow the
+  same setting.
 - The console, `/setup`, `/ws/collab`, `GET /api/security/posture` and
   `GET /api/security/plugin-health` are still refused from outside the list. An admin who signs in from elsewhere is
   signed in, and the console still answers "Not available from this network".

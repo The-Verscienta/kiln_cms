@@ -450,21 +450,47 @@ defmodule KilnCMS.Accounts.ThrottleStore do
   """
   @spec forget(String.t(), String.t()) :: :ok
   def forget(bucket, key) when is_binary(bucket) and is_binary(key) do
+    _cleared_or_unavailable = clear(bucket, key)
+    :ok
+  end
+
+  @doc """
+  `forget/2`, saying whether the shared store took the delete (#2511).
+
+  The same deletes, shared and node-local, but `{:error, :unavailable}` when the
+  shared store could not be reached: its rows are then still there, and the
+  next lookup that reaches it still counts them. For a caller whose whole job
+  is the clearing (`KilnCMS.Accounts.AccountThrottle.unlock/1`), so it can say
+  the clearing did not happen rather than report a success that the next
+  sign-in contradicts. `forget/2` stays `:ok` for the forgiveness paths, where
+  a missed clear only means a budget runs out its window as it would have.
+  """
+  @spec clear(String.t(), String.t()) :: :ok | {:error, :unavailable}
+  def clear(bucket, key) when is_binary(bucket) and is_binary(key) do
     hash = key_hash(key)
 
-    shared(fn ->
-      Repo.query!(
-        "DELETE FROM throttle_counters WHERE bucket = $1 AND key_hash = $2",
-        [bucket, hash],
-        timeout: @timeout
-      )
-    end)
+    shared =
+      shared(fn ->
+        Repo.query!(
+          "DELETE FROM throttle_counters WHERE bucket = $1 AND key_hash = $2",
+          [bucket, hash],
+          timeout: @timeout
+        )
+      end)
 
+    forget_local(bucket, hash)
+
+    case shared do
+      {:ok, _result} -> :ok
+      {:unavailable, _reason} -> {:error, :unavailable}
+    end
+  end
+
+  defp forget_local(bucket, hash) do
     :ets.match_delete(Local, {{{bucket, hash}, :_}, :_, :_})
-    :ok
   rescue
     # The fallback table does not exist until `Local` has started.
-    ArgumentError -> :ok
+    ArgumentError -> true
   end
 
   @doc """

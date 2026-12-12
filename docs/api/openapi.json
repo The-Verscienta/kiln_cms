@@ -17489,6 +17489,77 @@
   },
   "openapi": "3.0.0",
   "paths": {
+    "/api/auth/recovery": {
+      "post": {
+        "callbacks": {},
+        "deprecated": false,
+        "description": "Starts an account recovery for a headless front end. `kind` picks the email: `password_reset` (a link to choose a new password), `magic_link` (a one-time sign-in link) or `sign_in_unlock` (a link that lifts the pause sign-in takes after too many attempts; it only opens on the site this request was made on).\n\nAnswers **202** with the same body for every address, whether or not it has an account, and without waiting for the lookup: only the mailbox learns whether anything was sent. Each kind keeps its own per-address email limit, which is applied silently. The links open in a browser; there is no API route that redeems one. Public; charged to the per-IP `auth` limit.",
+        "operationId": "requestRecovery",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "email": {
+                    "description": "The address to recover. Any non-blank string is accepted; one with no account is answered the same way.",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "password_reset",
+                      "magic_link",
+                      "sign_in_unlock"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "email",
+                  "kind"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "enum": [
+                        "accepted"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Accepted. The same for every address; an email goes out only where the account exists and the kind applies to it."
+          },
+          "422": {
+            "description": "`missing_parameters` (no `email` or `kind`, or an `email` that is not a non-empty string) or `invalid_kind`. Says nothing about any account."
+          },
+          "429": {
+            "description": "Rate limited — per-IP `auth` bucket. See `Retry-After`."
+          }
+        },
+        "security": [],
+        "summary": "Ask for a password-reset, magic sign-in or sign-in unlock email",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
     "/api/auth/sign_in": {
       "post": {
         "callbacks": {},

@@ -149,6 +149,22 @@ defmodule KilnCMSWeb.MetricsTest do
       refute body =~ "?="
     end
 
+    # Account-recovery requests dropped by a full task supervisor (#2511): the
+    # only place a drop shows, since the requester was answered either way.
+    test "dropped unlock and recovery requests are counted, without an address" do
+      :telemetry.execute([:kiln_cms, :accounts, :sign_in_unlock_shed], %{count: 1}, %{})
+
+      :telemetry.execute(
+        [:kiln_cms, :accounts, :recovery_request_shed],
+        %{count: 1},
+        %{kind: :magic_link}
+      )
+
+      body = scrape()
+      assert body =~ ~r/^kiln_cms_accounts_sign_in_unlock_shed_count 1$/m
+      assert body =~ ~r/^kiln_cms_accounts_recovery_request_shed_count\{kind="magic_link"\} 1$/m
+    end
+
     # Kills against grace saves when the search budget cuts a sweep (#2614).
     test "a cut search sweep sums the sections that returned and the ones killed" do
       KilnCMS.Search.Budget.run(

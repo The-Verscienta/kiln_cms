@@ -396,6 +396,61 @@ defmodule KilnCMSWeb.SecurityLogLiveTest do
     end
   end
 
+  describe "unlock refusal reasons (#2511)" do
+    test "each reason has a label and a tooltip that explains it", %{conn: conn, org: org} do
+      reasons = ~w(invalid expired used wrong_site account_changed unavailable)
+
+      events =
+        for reason <- reasons do
+          {reason,
+           record!(org, %{type: :sign_in_unlock_refused, metadata: %{"reason" => reason}})}
+        end
+
+      {:ok, lv, _html} = admin_conn(conn, org) |> live(~p"/editor/security-log")
+
+      for {reason, event} <- events do
+        {label, hint} = KilnCMSWeb.SecurityLog.unlock_refusal_reason(reason)
+        line = lv |> element("#security-event-#{event.id}-unlock-reason") |> render()
+
+        assert line =~ Phoenix.HTML.html_escape(label) |> Phoenix.HTML.safe_to_string()
+
+        assert line =~
+                 ~s(title="#{Phoenix.HTML.html_escape(hint) |> Phoenix.HTML.safe_to_string()}")
+      end
+
+      # One explanation per reason: none reads like another.
+      hints = Enum.map(reasons, &elem(KilnCMSWeb.SecurityLog.unlock_refusal_reason(&1), 1))
+      assert hints == Enum.uniq(hints)
+    end
+
+    test "a wrong-site refusal says the link still works there", %{conn: conn, org: org} do
+      event =
+        record!(org, %{type: :sign_in_unlock_refused, metadata: %{"reason" => "wrong_site"}})
+
+      {:ok, lv, _html} = admin_conn(conn, org) |> live(~p"/editor/security-log")
+
+      line = lv |> element("#security-event-#{event.id}-unlock-reason") |> render()
+      assert line =~ "Opened on another site"
+      assert line =~ "still works on its own site"
+    end
+
+    test "an unknown reason, or another event's reason, shows no line", %{conn: conn, org: org} do
+      unknown =
+        record!(org, %{type: :sign_in_unlock_refused, metadata: %{"reason" => "from_the_future"}})
+
+      failed =
+        record!(org, %{
+          type: :sign_in_failed,
+          metadata: %{"method" => "password", "reason" => "invalid"}
+        })
+
+      {:ok, lv, _html} = admin_conn(conn, org) |> live(~p"/editor/security-log")
+
+      refute has_element?(lv, "#security-event-#{unknown.id}-unlock-reason")
+      refute has_element?(lv, "#security-event-#{failed.id}-unlock-reason")
+    end
+  end
+
   describe "retention" do
     test "shows the window and saves a new one", %{conn: conn, org: org} do
       {:ok, lv, html} = admin_conn(conn, org) |> live(~p"/editor/security-log")
