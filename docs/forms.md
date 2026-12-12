@@ -1403,7 +1403,11 @@ a number of times (#2264). You need the **admin** role.
 - **It counts by the first email field the visitor fills in**, in the
   form's field order. The address is compared with spaces around it removed
   and capital letters ignored, so `Ada@Example.com` and `ada@example.com`
-  are one address. Only stored entries that aren't spam count.
+  are one address. Only stored entries that aren't spam count, so once an
+  address's entries are deleted, by hand, by
+  [retention](#delete-old-entries-automatically) or by
+  [erasure](#erase-entries-by-email-address), it can send the form again. It
+  is not a lifetime limit.
 - **A visitor over the limit gets an error on that field:** *This email
   address has already been used to send this form.* Nothing is stored.
 - **It needs an email field.** On a form without one, the box's help says
