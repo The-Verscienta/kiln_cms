@@ -22,6 +22,14 @@ Releases are tagged `kiln_plugin-vX.Y.Z` in the
   callback or return shape changed. On KilnCMS 1.16 a plugin adapter of kind
   `webdav` is displaced by the core's, and `mix kiln.plugins.doctor` reports
   it; the destinations it saved are read by Kiln's adapter from then on.
+- **`c:Kiln.Block.Renderer.render/2`'s doc says what KilnCMS adds to a
+  block's `:web` HTML (kiln_cms#2466).** Documentation only: no callback or
+  return shape changed. From KilnCMS 1.16 every `<pre>` in a plugin block's
+  `:web` render is made keyboard-focusable and named
+  (`tabindex="0" role="group" aria-label`, in the content's language), so a
+  plugin needs to do nothing for a scrolling code block to pass axe's
+  `scrollable-region-focusable`. A `<pre>` that already has a `tabindex` is
+  left as the plugin wrote it.
 
 ## 1.7.0
 
