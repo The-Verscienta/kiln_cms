@@ -580,6 +580,24 @@ export interface FormSchema {
    * held for review.
    */
   challenge?: FormChallenge | null;
+  /**
+   * Whether the form takes submissions now, by its open/close schedule and
+   * whether it is active (absent from older servers). A form that holds its
+   * maximum number of entries still reads `true` here: only a submission
+   * finds that out, and is refused with `closed: true` and `reason: "full"`.
+   */
+  accepting?: boolean;
+  /**
+   * What to show in place of the fields while `accepting` is `false`: the
+   * form's own message, or the server's default. `null` while it accepts
+   * (absent from older servers). An inactive form that has a message answers
+   * with `accepting: false` and an empty `fields`; one without stays a 404.
+   */
+  closed_message?: string | null;
+  /** When the form opens, as ISO 8601 in UTC, or `null` (absent from older servers). */
+  opens_at?: string | null;
+  /** When the form closes, as ISO 8601 in UTC, or `null` (absent from older servers). */
+  closes_at?: string | null;
 }
 
 /** What a front end needs to draw a form's human-verification widget. */
@@ -651,6 +669,28 @@ export interface FormSubmitResult {
    * app chose. The server's list isn't that list.
    */
   redirect_url?: string;
+}
+
+/**
+ * The body of a refused form submission (`submitForm`'s `KilnValidationError`,
+ * status 422, as `error.body`). `errors` maps field names to messages; read
+ * them with `fieldErrors()`.
+ */
+export interface FormSubmitRefusal {
+  ok: false;
+  errors: Record<string, string>;
+  /** `"failed"` when the provider refused the human-verification token. */
+  challenge?: "failed";
+  /**
+   * `true` when the form takes no submissions now (absent from older
+   * servers). `errors.form` then says so too, as it always did for an
+   * inactive form.
+   */
+  closed?: true;
+  /** Why it is closed, with `closed`. */
+  reason?: "not_open_yet" | "ended" | "full" | "inactive";
+  /** What to show the visitor, with `closed`: the form's message or the server's default. */
+  message?: string;
 }
 
 // ── sync (delta) API ────────────────────────────────────────────────────────

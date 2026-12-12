@@ -342,7 +342,7 @@ defmodule KilnCMSWeb.FormControllerChallengeTest do
       assert Map.fetch!(body, "challenge") == nil
 
       assert Map.keys(body) |> Enum.sort() ==
-               ~w(challenge description fields honeypot_field name slug submit_label submit_url success_message)
+               ~w(accepting challenge closed_message closes_at description fields honeypot_field name opens_at slug submit_label submit_url success_message)
     end
 
     test "is null for every form while the operator has forms off", %{conn: conn, form: form} do

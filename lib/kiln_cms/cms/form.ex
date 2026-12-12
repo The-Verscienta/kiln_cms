@@ -47,7 +47,13 @@ defmodule KilnCMS.CMS.Form do
       :autoresponder_body,
       :embed_origins,
       :challenge,
-      :time_zone
+      :time_zone,
+      :opens_at,
+      :closes_at,
+      :max_entries,
+      :max_entries_per_email,
+      :closed_message,
+      :retention_days
     ]
 
     create :create, primary?: true
@@ -68,6 +74,16 @@ defmodule KilnCMS.CMS.Form do
       argument :slug, :string, allow_nil?: false
       filter expr(slug == ^arg(:slug) and active == true)
     end
+
+    # An inactive form that says why it is closed (#2264): the public page,
+    # a form block and the embed show its `closed_message` in place of a
+    # 404. Its fields stay unreadable (`FormField`'s policy admits only an
+    # active form's), and nothing on this path loads them.
+    read :closed_by_slug do
+      get? true
+      argument :slug, :string, allow_nil?: false
+      filter expr(slug == ^arg(:slug) and active == false and not is_nil(closed_message))
+    end
   end
 
   policies do
@@ -76,17 +92,22 @@ defmodule KilnCMS.CMS.Form do
     end
 
     # Anonymous visitors may read *active* forms (that's what renders them
-    # publicly); everything else form-shaped is for editors and up.
+    # publicly), and an inactive one only through `:closed_by_slug`, which
+    # admits just a form with a closed message (#2264); everything else
+    # form-shaped is for editors and up.
     #
     # The notification and autoresponder workers re-read the form a submission
-    # was queued for — active or not — as `KilnCMS.Forms.system/0` (#1659).
-    # Admitted by name to the plain `read`, never a `bypass`, so a read
-    # action added later is not admitted by default.
+    # was queued for — active or not — as `KilnCMS.Forms.system/0` (#1659),
+    # and the retention prune lists each site's forms and reads the one it
+    # prunes as `:form_retention` (#2265). Admitted by name to the plain
+    # `read`, never a `bypass`, so a read action added later is not admitted
+    # by default.
     policy action_type(:read) do
       authorize_if action(:active_by_slug)
+      authorize_if action(:closed_by_slug)
       authorize_if KilnCMS.CMS.Checks.OrgEditor
       forbid_unless action(:read)
-      authorize_if {KilnCMS.Checks.SystemActor, subsystem: :forms}
+      authorize_if {KilnCMS.Checks.SystemActor, subsystem: [:forms, :form_retention]}
     end
 
     # Building forms is an admin concern (like webhooks / field definitions).
@@ -136,6 +157,13 @@ defmodule KilnCMS.CMS.Form do
     validate KilnCMS.CMS.Validations.FormRedirect
 
     validate KilnCMS.CMS.Validations.FormTimeZone
+
+    # The open/close schedule (#2264): a window that closes before it opens
+    # would never open.
+    validate compare(:closes_at, greater_than: :opens_at) do
+      where [present(:opens_at), present(:closes_at)]
+      message "must be later than the opening time"
+    end
   end
 
   # Multi-tenancy (epic #336): a form belongs to one site, so its slug is unique
@@ -264,6 +292,41 @@ defmodule KilnCMS.CMS.Form do
       public? true
     end
 
+    # The open/close schedule (#2264), stored in UTC; the builder edits both
+    # as wall-clock times in the form's zone (`time_zone` above). Open from
+    # `opens_at` (inclusive), closed from `closes_at` (inclusive); nil is
+    # unbounded on that side. `KilnCMS.Forms.Availability` reads them.
+    attribute :opens_at, :utc_datetime, public?: true
+    attribute :closes_at, :utc_datetime, public?: true
+
+    # Entry limits (#2264), nil for none. `max_entries` counts the form's
+    # stored entries that are not spam; `max_entries_per_email` counts them by
+    # the value of the form's first email field, case-insensitively. Enforced
+    # inside the submission's create (`Changes.EnforceFormEntryLimits`).
+    attribute :max_entries, :integer,
+      public?: true,
+      constraints: [min: 1, max: 1_000_000]
+
+    attribute :max_entries_per_email, :integer,
+      public?: true,
+      constraints: [min: 1, max: 1000]
+
+    # What a visitor reads in place of the fields while the form is closed
+    # (#2264): before it opens, after it closes, once it is full, or while it
+    # is inactive. nil shows a translated default, and an inactive form with
+    # no message stays a 404.
+    attribute :closed_message, :string,
+      public?: true,
+      constraints: [max_length: KilnCMS.Limits.paragraph()]
+
+    # How long this form's entries are kept (#2265), in days: nil uses the
+    # site's default (`KilnCMS.CMS.FormRetentionSettings`), 0 keeps them
+    # forever whatever the site says, and N deletes an entry N days after it
+    # arrived.
+    attribute :retention_days, :integer,
+      public?: true,
+      constraints: [min: 0, max: 3650]
+
     timestamps()
   end
 
@@ -286,6 +349,11 @@ defmodule KilnCMS.CMS.Form do
 
   aggregates do
     count :submission_count, :submissions
+
+    # What `max_entries` counts (#2264): every stored entry but spam.
+    count :accepted_submission_count, :submissions do
+      filter expr(status != :spam)
+    end
   end
 
   identities do

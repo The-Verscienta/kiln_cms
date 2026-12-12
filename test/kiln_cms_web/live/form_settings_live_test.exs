@@ -242,6 +242,118 @@ defmodule KilnCMSWeb.FormSettingsLiveTest do
     end
   end
 
+  describe "keeping form entries (#2265)" do
+    setup %{conn: conn, org: org} do
+      user = authed_user(:editor)
+      grant_tier(user, org, :admin)
+      {:ok, lv, _html} = conn |> org_conn(org) |> log_in(user) |> live(@path)
+      %{lv: lv, user: user}
+    end
+
+    test "starts at Forever, saves a preset and saves Forever back", %{
+      lv: lv,
+      org: org,
+      user: user
+    } do
+      assert has_element?(lv, ~s(#form-retention-days option[value="forever"][selected]))
+
+      assert lv
+             |> form("#form-retention-form", retention: %{days: "90"})
+             |> render_submit() =~ "How long entries are kept saved."
+
+      assert {:ok, [%{retention_days: 90}]} =
+               CMS.list_form_retention_settings(actor: user, tenant: org)
+
+      assert has_element?(lv, ~s(#form-retention-days option[value="90"][selected]))
+
+      lv |> form("#form-retention-form", retention: %{days: "forever"}) |> render_submit()
+
+      assert {:ok, [%{retention_days: nil}]} =
+               CMS.list_form_retention_settings(actor: user, tenant: org)
+    end
+
+    test "a stored number that isn't a preset is offered and selected", %{
+      conn: conn,
+      org: org,
+      user: user
+    } do
+      CMS.save_form_retention_settings!(%{retention_days: 45}, actor: user, tenant: org)
+      {:ok, lv, _html} = conn |> org_conn(org) |> log_in(user) |> live(@path)
+
+      assert has_element?(lv, ~s(#form-retention-days option[value="45"][selected]), "45 days")
+    end
+
+    test "a value outside the setting's range saves nothing", %{lv: lv, org: org, user: user} do
+      assert render_submit(lv, "save_retention", %{"retention" => %{"days" => "0"}}) =~
+               "Choose how long to keep entries."
+
+      assert render_submit(lv, "save_retention", %{"retention" => "not-a-map"}) =~
+               "Something went wrong."
+
+      assert {:ok, []} = CMS.list_form_retention_settings(actor: user, tenant: org)
+    end
+  end
+
+  describe "erasing a visitor's entries (#2265)" do
+    setup %{conn: conn, org: org} do
+      user = authed_user(:editor)
+      grant_tier(user, org, :admin)
+      {:ok, lv, _html} = conn |> org_conn(org) |> log_in(user) |> live(@path)
+      %{lv: lv, user: user}
+    end
+
+    test "deletes the entries holding the address, says how many, and empties the box", %{
+      lv: lv,
+      org: org,
+      user: user
+    } do
+      form = form!(org, user)
+
+      for data <- [%{"email" => "ada@example.com"}, %{"email" => "ADA@example.com"}] do
+        CMS.create_form_submission!(%{form_id: form.id, data: data},
+          authorize?: false,
+          tenant: org.id
+        )
+      end
+
+      kept =
+        CMS.create_form_submission!(%{form_id: form.id, data: %{"email" => "bo@example.com"}},
+          authorize?: false,
+          tenant: org.id
+        )
+
+      assert has_element?(lv, "#form-erase-form button[data-confirm]")
+
+      html =
+        lv
+        |> form("#form-erase-form", erase: %{email: "ada@example.com"})
+        |> render_submit()
+
+      assert html =~ "Deleted 2 entries that held that address."
+      refute has_element?(lv, ~s(#form-erase-email[value="ada@example.com"]))
+
+      assert [%{id: id}] =
+               CMS.recent_form_submissions!(form.id, %{}, actor: user, tenant: org)
+
+      assert id == kept.id
+    end
+
+    test "something that isn't an address is refused and kept in the box", %{lv: lv} do
+      html =
+        lv
+        |> form("#form-erase-form", erase: %{email: "yes"})
+        |> render_submit()
+
+      assert html =~ "Enter an email address, like name@example.com."
+      assert has_element?(lv, ~s(#form-erase-email[value="yes"]))
+    end
+
+    test "a payload that is not a map deletes nothing and does not crash", %{lv: lv} do
+      assert render_submit(lv, "erase_entries", %{"erase" => "not-a-map"}) =~
+               "Something went wrong."
+    end
+  end
+
   describe "cross-org write boundary" do
     test "an admin of one site cannot write another site's form settings", %{org: org} do
       user = authed_user(:editor)

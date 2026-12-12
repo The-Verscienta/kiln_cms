@@ -95,7 +95,12 @@ defmodule KilnCMS.Security.Event do
     # A content-list download (#2377), `GET /editor/content/export.csv|json`:
     # written when the stream ends, finished or not. What was asked for and
     # how far it got; never a cell value or the filter text.
-    :content_exported
+    :content_exported,
+    # Form entries deleted in bulk (#2265): by the daily retention prune, one
+    # per form that lost any (no person), or by an admin's erasure request,
+    # one per request even when nothing matched. Never the address asked
+    # for, never an entry's data.
+    :form_entries_deleted
   ]
 
   # The only metadata keys each type may carry. None names a person: who is in
@@ -179,7 +184,11 @@ defmodule KilnCMS.Security.Event do
     # fields were among the columns written. `outcome`: "complete", "disconnected",
     # "time_limit", "row_limit" or "failed". `selected`: how many ids an
     # `ids=` selection named; absent for a filtered export.
-    content_exported: ~w(type format rows columns column_count include_private outcome selected)
+    content_exported: ~w(type format rows columns column_count include_private outcome selected),
+    # `reason`: "retention" or "erasure". `form_id`/`form_slug`: the form a
+    # retention prune deleted from; absent for an erasure, which spans the
+    # site's forms.
+    form_entries_deleted: ~w(deleted form_id form_slug reason)
   }
 
   @max_metadata_keys 8

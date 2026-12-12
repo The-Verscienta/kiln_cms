@@ -75,7 +75,7 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
             KILN_BOT_BUDGET_SEARCH_ENGINE_PERCENT KILN_BOT_BUDGET_AI_CRAWLER_PERCENT
             KILN_BOT_BUDGET_DECLARED_BOT_PERCENT KILN_BOT_BUDGET_EMPTY_UA_PERCENT
             KILN_CRAWLER_VERIFICATION KILN_CRAWLER_RANGES KILN_CRAWLER_RANGES_CRON
-            KILN_PRIVATE_ARGS_SCRUB_CRON
+            KILN_PRIVATE_ARGS_SCRUB_CRON KILN_FORM_RETENTION_CRON
             KILN_MEDIA_ROOT MEDIA_DIR S3_PUBLIC_BASE_URL
             PORT POOL_SIZE SMTP_PORT S3_ENDPOINT_HOST S3_ENDPOINT_SCHEME S3_ENDPOINT_PORT
             AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
@@ -1983,6 +1983,18 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
              ] == "false"
 
       assert eval(%{})[:kiln_cms][:private_args_scrub_cron] == nil
+    end
+  end
+
+  describe "KILN_FORM_RETENTION_CRON (#2265)" do
+    test "sets the form entry retention schedule, false included" do
+      assert eval(%{"KILN_FORM_RETENTION_CRON" => "5 2 * * *"})[:kiln_cms][:form_retention_cron] ==
+               "5 2 * * *"
+
+      assert eval(%{"KILN_FORM_RETENTION_CRON" => "false"})[:kiln_cms][:form_retention_cron] ==
+               "false"
+
+      assert eval(%{})[:kiln_cms][:form_retention_cron] == nil
     end
   end
 end

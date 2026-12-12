@@ -236,6 +236,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def type_label(:second_factor_required), do: gettext("Held for two-step sign-in setup")
   def type_label(:webhook_secret_rotated), do: gettext("Webhook signing secret rotated")
   def type_label(:content_exported), do: gettext("Content exported")
+  def type_label(:form_entries_deleted), do: gettext("Form entries deleted")
 
   def type_label(%UnknownAtom{value: value}),
     do: gettext("Unrecognized event (%{type})", type: value)

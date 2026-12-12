@@ -2255,6 +2255,25 @@ and step the admin set, each possibly `null`) and `rating` (`min` is `1`,
 `max` the star count, `5` when unset). The keys are additive: older clients
 ignore them. Each type's accepted input is in [forms.md](forms.md#field-types).
 
+**Whether the form takes submissions** (#2264). Four more top-level keys,
+additive like the rest:
+
+- `accepting`: `true` while the form takes submissions by its open/close
+  schedule and its active flag. A form that holds its maximum number of
+  entries still reads `true`: Kiln counts entries only when a submission
+  arrives, and refuses that one.
+- `closed_message`: the text to show in place of the fields while
+  `accepting` is `false` (the form's own message, or Kiln's default), and
+  `null` while it is `true`.
+- `opens_at`, `closes_at`: ISO 8601 in UTC (`"2026-12-01T09:00:00Z"`), or
+  `null` when that end of the schedule is open.
+
+An inactive form with a closed message answers `200` with
+`"accepting": false`, its `closed_message`, `"challenge": null` and
+`"fields": []`, so a front end can show the message. An inactive form
+without one is still a 404. See
+[Say why a form is closed](forms.md#say-why-a-form-is-closed).
+
 **Conditional fields** (#2262). `condition` is `null` (the field is always
 shown) or an object: `"show"` the field while `rule` holds, or `"hide"` it
 while `rule` holds.
@@ -2297,6 +2316,31 @@ rest of the schema.
 `number` and `rating` may be JSON numbers or numeric strings. The
 form-encoded `POST /forms/:slug` sends a checkboxes group as repeated
 `tags[]=a&tags[]=b`. Refusals are `{"ok": false, "errors": {"<field>": "…"}}`.
+An email address that has already sent the form as often as its
+per-address limit allows is refused on its email field:
+`{"ok": false, "errors": {"email": "has already been used to send this form"}}`
+([Limit how many entries a form takes](forms.md#limit-how-many-entries-a-form-takes)).
+
+**A closed form** (#2264), one before its opening time, from its closing
+time, full, or inactive with a closed message, answers `422`:
+
+```json
+{
+  "ok": false,
+  "closed": true,
+  "reason": "full",
+  "message": "This form has received all the entries it can take.",
+  "errors": {"form": "is no longer accepting submissions"}
+}
+```
+
+`reason` is `not_open_yet`, `ended`, `full` or `inactive`; treat one you
+don't know as closed. `message` is the form's closed message, or Kiln's
+default for the reason. `errors.form` is the text an inactive form was
+always refused with, so a client that reads only `errors` still shows
+something. `closed`, `reason` and `message` are additive. An inactive form
+with a closed message used to answer 404 and now answers this 422; one
+without a message still answers 404. Nothing is stored.
 
 A field its condition hides is never required, and a value sent for it is
 dropped rather than refused: it is not stored, sent to the webhook or mailed.
@@ -2373,7 +2417,8 @@ site's main address, or are left out if Kiln can't work it out.
 
 The iframe document is for framing. To link to a form instead, use its own
 page, **`GET /forms/:slug`** (#2138): the same form inside the site's layout,
-for an active form only. See [Share a form at its own address](forms.md#share-a-form-at-its-own-address).
+for an active form only (an inactive one with a closed message shows that
+message). See [Share a form at its own address](forms.md#share-a-form-at-its-own-address).
 
 **Who may embed** is set per form, in the builder's Embed tab, and becomes that
 page's CSP `frame-ancestors`. A form that leaves it alone inherits the
@@ -2410,7 +2455,8 @@ form invisibly and harvest into your submissions table under your branding, and
 submission is deliberately CSRF-free. See [forms.md](forms.md#embedding-on-another-site).
 
 Inactive or unknown slugs render a framable "Form not found" page (HTTP 404)
-rather than a blank iframe.
+rather than a blank iframe. An inactive form with a closed message, and a form
+outside its open/close schedule, render that message instead (HTTP 200).
 
 ### Human verification on forms
 
@@ -3265,7 +3311,9 @@ Three responses on these paths are deliberately **not** this envelope:
   says the request failed; this says which input was wrong. A refused
   human-verification token is reported the same way, under
   `_kiln_challenge`, with `"challenge": "failed"` beside it
-  ([Human verification on forms](#human-verification-on-forms)).
+  ([Human verification on forms](#human-verification-on-forms)). A closed
+  form's refusal adds `closed`, `reason` and `message` beside `errors`
+  ([Embeddable forms](#embeddable-forms)).
 - **`GET /api/resolve`**'s 200/301-equivalent and 404 responses are a verdict,
   not an error: `{"status": "ok" | "moved" | "not_found"}`. That `status` is
   the verdict and is *not* an HTTP code. A missing/malformed `?path=` **is**

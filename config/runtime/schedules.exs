@@ -140,6 +140,15 @@ if cron = System.get_env("KILN_PRIVATE_ARGS_SCRUB_CRON") do
   config :kiln_cms, :private_args_scrub_cron, cron
 end
 
+# ## Form entry retention (#2265)
+#
+# When form entries past their form's retention (or the site default) are
+# deleted (`KilnCMS.Forms.RetentionWorker`). Daily by default; `false` turns it
+# off, and entries are then kept until it is turned back on.
+if cron = System.get_env("KILN_FORM_RETENTION_CRON") do
+  config :kiln_cms, :form_retention_cron, cron
+end
+
 # ## Backups: holds before an editor operation (#2228)
 #
 # When the app sweeps the backups held before Empty trash and deleting a form

@@ -43,8 +43,8 @@ your deployment.
 - Most retention is bounded and automated: expired auth tokens, recorded
   search queries, trashed content, spam form submissions and the delivery logs
   are purged on a schedule. Some data is kept until an admin removes it: form
-  submissions not marked spam, newsletter subscribers and the suppression
-  lists (see *Retention & automated purge* below).
+  submissions not marked spam (unless the form or site sets a retention),
+  newsletter subscribers and the suppression lists (see *Retention & automated purge* below).
 
 ## What personal data we store
 
@@ -73,7 +73,7 @@ your deployment.
 | Consumer audiences | `users.audiences`, `org_memberships.audiences` | No | Which gated content a reader may see. Granted by an admin or by an active paid membership. Cleared on erasure, on the account and on each site membership row that still held any (#2774). The membership rows themselves are kept and demoted in place, not deleted; see [ADR 0076](decisions/0076-an-erased-accounts-site-memberships-are-kept-and-demoted-in-place-not-deleted.md). |
 | Paid memberships | `billing_memberships` | Pseudonymous | Status, period end, and the payment provider's customer/subscription ids. See [Paid memberships](memberships.md). |
 | Newsletter subscribers | `newsletter_subscribers`, `newsletter_segment_memberships` | Yes | One row per address on a site's list: the **email address**, an optional name, the opt-in status and when it was confirmed or unsubscribed, the tokens behind the confirm and unsubscribe links, and the segments it is on. A paying member's row is linked to their account (`user_id`) by the billing sync. Linked rows are in the account's self-export (without the tokens) and are deleted, with their segment memberships, when the account is erased (#2991). A row at the same address that was never linked is not the account's and stays. No retention purge: an unsubscribed row is kept, with its status, so the address is not mailed again, and a pending row that was never confirmed is kept too. A site admin deletes a row on **Newsletter** (`/editor/newsletter`). Purged by the staging scrub. See [Newsletter](newsletter.md#when-a-member-account-is-erased). |
-| Form submissions | `form_submissions` | Yes | One row per accepted submission: what the visitor typed (`data`, keyed by field name, so whatever the form asked for, names and addresses included), the page's locale, the moderation status and spam score, the human-verification outcome and when it arrived. No IP address or user agent: rate limiting uses the IP in memory only. A submission with status spam is deleted 30 days after it arrived (nightly, see the retention table below). Others (new, reviewed) are kept until an admin deletes them (**Delete submission** on the form's **Entries** tab) or deletes the form, which deletes its submissions; there is no retention setting for them yet ([#2265](https://github.com/The-Verscienta/kiln_cms/issues/2265)). Copies leave in the staff notification and the autoresponder mail, and in the webhook delivery log of an endpoint subscribed to `form.submitted`. Not touched by erasure: a submission is not linked to an account. Purged by the staging scrub. See [Forms](forms.md#spam-moderation-477). |
+| Form submissions | `form_submissions` | Yes | One row per accepted submission: what the visitor typed (`data`, keyed by field name, so whatever the form asked for, names and addresses included), the page's locale, the moderation status and spam score, the human-verification outcome and when it arrived. No IP address or user agent: rate limiting uses the IP in memory only. A submission with status spam is deleted 30 days after it arrived (nightly, see the retention table below). Every submission, spam included, is also deleted once its form's retention has passed (#2265): the form's own setting, else the site's default on **Forms → Form settings**, else never; by default neither is set, so new and reviewed submissions are kept until an admin deletes them (**Delete submission** on the form's **Entries** tab) or deletes the form, which deletes its submissions. An admin can also delete every submission on the site that holds an email address, for an erasure request (**Erase a visitor's entries** on **Form settings**); that doesn't reach mail already sent, webhook deliveries already made or exports already downloaded. Both record a `form_entries_deleted` security event with a count, never the data or the address. Copies leave in the staff notification and the autoresponder mail, and in the webhook delivery log of an endpoint subscribed to `form.submitted`. Not touched by account erasure: a submission is not linked to an account. Purged by the staging scrub. See [Forms](forms.md#spam-moderation-477). |
 | Mail suppression lists | `suppressed_recipients`, `site_suppressed_recipients` | Yes | One row per address a relay hard-bounced: the **email address**, the bounce reason with addresses redacted, and when it last failed; a site's list also names the site. The instance list (the operator's relay) stops the address for every site and for account mail; a site's list (its own relay) stops only that site's mail. Consulted when mail is queued through the mail pipeline (account mail and site mail), and when it is sent by the newsletter worker, by workflow and task mail (#3036), and by form notifications, form autoresponders and automation email (#3051). A job whose recipient is listed completes without sending. No retention: a row stays until an admin removes it, on `/editor/mail` for the instance list or on the site's `/editor/site-mail`. Erasing an account deletes the rows for the address it held, on both lists and every site, matched case-insensitively (#3036; step 17 of erasure under [Subject-rights workflows](#subject-rights-workflows)). An account erased before that release keeps its rows, which an admin removes by hand. Purged by the staging scrub. |
 | Fediverse followers | `federation_followers` | Yes | One row per remote account following a site (#491): its actor URI, its inbox and shared inbox URIs, when it followed and its delivery counters. An actor URI names a person on another server. Removed when that account sends `Undo{Follow}`, when an admin blocks it or its instance, and after 12 deliveries to it fail in a row; at most 50,000 per site. Published only as a count (`GET /actor/followers`). Not touched by erasure: a follower is not an account here. Purged by the staging scrub. The block list (`federation_blocks`: an actor URI or a host, and a reason) is moderation data and is kept by the scrub. See [ActivityPub federation](federation.md#delivery). |
 | Fediverse delivery log | `federation_deliveries` | Pseudonymous | One row per activity per distinct inbox (#2753; followers on an instance with a shared inbox share one row): the inbox URI, the follower it was for when only one follower used that inbox, the activity as sent (published content), the document's id, the state, the attempts and the last error. Deleted 30 days after it was written (fixed). Not touched by erasure. Purged by the staging scrub. |
@@ -355,7 +355,10 @@ than relying on leaving something unset:
 ## Retention & automated purge
 
 The retention jobs in this table are AshOban triggers wired through the Oban `Cron`
-plugin; they run as trusted system jobs (no actor).
+plugin; they run as trusted system jobs (no actor). The form submission
+retention job is the exception: a plain Oban cron worker that runs as its own
+system actor, `:form_retention`, which may only read forms and the site
+default and run `:prune_expired` ([policy matrix](policy-matrix.md)).
 
 | Data | Default retention | Trigger (cron) | Config key |
 |------|-------------------|----------------|------------|
@@ -367,6 +370,7 @@ plugin; they run as trusted system jobs (no actor).
 | Trashed (soft-deleted) content | 30 days | `Page`/`Post` `:purge_trashed` (`0 3 * * *`) | `config :kiln_cms, :trash, retention_days: 30` |
 | Site invitations | 30 days past expiry (expiry is 7 days after the last send) | `Invitation` `:prune_expired` (`35 4 * * *`) | — (fixed, `KilnCMS.Accounts.Invitations.prune_after_days/0`) |
 | Spam form submissions | 30 days since the submission arrived | `FormSubmission` `:prune_spam` (`35 3 * * *`) | `config :kiln_cms, :forms, spam_retention_days: 30` (compile-time) |
+| Form submissions, every status (#2265) | kept forever unless set: the form's own `retention_days`, else the site default (`FormRetentionSettings`), counted from when the submission arrived | `KilnCMS.Forms.RetentionWorker`, an Oban worker running `FormSubmission` `:prune_expired` for each form of each site (`40 3 * * *`) | per form on its **General** tab and per site on **Forms → Form settings**; the schedule is `KILN_FORM_RETENTION_CRON` (`false` turns it off) |
 | Webhook delivery log | 30 days since the delivery was written; a failed retraction is kept | `WebhookDelivery` `:prune_deliveries` (`20 3 * * *`) | `config :kiln_cms, :webhooks, delivery_retention_days: 30` (compile-time) |
 | Payload of a kept failed retraction | cut to the document's identity 30 days after the delivery was written | `WebhookDelivery` `:scrub_retraction_payloads` (`25 3 * * *`) | the same `delivery_retention_days` |
 | Fediverse delivery log | 30 days since the delivery was written | `Federation.Delivery` `:prune_deliveries` (`40 3 * * *`) | — (fixed) |
@@ -376,7 +380,8 @@ plugin; they run as trusted system jobs (no actor).
 A compile-time key is baked into the trigger's filter, so changing it needs a
 rebuild; there is no environment variable for it. Some personal data is on no
 schedule at all and is kept until someone removes it: form submissions that
-aren't spam, newsletter subscribers, both mail suppression lists, fediverse
+aren't spam (unless an admin set a retention for the form or the site),
+newsletter subscribers, both mail suppression lists, fediverse
 followers (dropped only after failed deliveries) and in-app notifications.
 See [What personal data we store](#what-personal-data-we-store) for how each
 is removed.
@@ -887,9 +892,17 @@ stays referentially intact, and so are site memberships, demoted (step 15).
 Erasure works on the account and what is linked to it. These hold personal
 data about the person that it leaves as it is:
 
-- **Form submissions.** A submission is not linked to an account, so one the
-  person sent stays until an admin deletes it on the form's **Entries** tab,
-  or, if it was marked spam, until the 30-day prune.
+- **Form submissions.** A submission is not linked to an account, so erasing
+  the account leaves the ones the person sent. They stay until an admin
+  deletes them on the form's **Entries** tab, until the form's retention
+  passes, or, if marked spam, until the 30-day prune. To erase them with the
+  account, an admin of each site uses **Erase a visitor's entries** on
+  **Forms → Form settings** with the person's address
+  ([Erase entries by email address](forms.md#erase-entries-by-email-address)).
+  That deletes every entry on the site where an answer is exactly the
+  address, but not an address inside a longer answer, mail already sent, a
+  `form.submitted` webhook delivery already made (the receiver keeps it, and
+  so does the delivery log until it is pruned) or a CSV already exported.
 - **Webhook delivery payloads.** A `form.submitted` or `membership.*`
   payload that named them stays in the delivery log until it is pruned, 30
   days by default, and no single row can be deleted before then

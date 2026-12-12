@@ -23,8 +23,16 @@ defmodule KilnCMS.CMS.FormSubmission do
   `:spam` rows are excluded from the autoresponder/webhook dispatch (the
   private `record/3` inside `KilnCMS.Forms.submit/3`) and pruned after
   `Application.compile_env(:kiln_cms, [:forms, :spam_retention_days], 30)`
-  days by a nightly `AshOban` trigger — moderation history for legitimate
-  submissions (`:new`/`:reviewed`) is kept indefinitely, same as before #477.
+  days by a nightly `AshOban` trigger.
+
+  ## Retention (#2265)
+
+  Every entry, whatever its status, is deleted once its form's retention has
+  passed (`KilnCMS.Forms.Retention`: the form's own `retention_days`, else the
+  site default, else never), by `:prune_expired`, which
+  `KilnCMS.Forms.RetentionWorker` runs daily. `:erase_by_email` deletes a
+  site's entries that hold one address, for an erasure request. Both record a
+  `form_entries_deleted` security event.
   """
   use Ash.Resource,
     domain: KilnCMS.CMS,
@@ -98,6 +106,10 @@ defmodule KilnCMS.CMS.FormSubmission do
         constraints: [one_of: [:passed, :missing, :wrong_host, :unavailable]]
 
       change KilnCMS.CMS.Changes.ScoreFormSubmission
+
+      # The form's entry limits (#2264), after scoring: a full form refuses
+      # spam too, but spam never counts and is never refused per address.
+      change KilnCMS.CMS.Changes.EnforceFormEntryLimits
     end
 
     # Confirmed spam: the scorer missed it, or an admin caught something new.
@@ -212,6 +224,31 @@ defmodule KilnCMS.CMS.FormSubmission do
       transaction? true
       run KilnCMS.CMS.FormSubmission.RenameKey
     end
+
+    # Deletes one form's entries that are past its retention (#2265) and
+    # returns how many went. The cutoff is never an argument: the action
+    # reads the form and the site default itself, so a caller can only ever
+    # delete what the form's own setting says is due. Run daily for every
+    # form by `KilnCMS.Forms.RetentionWorker` as the `:form_retention` system
+    # actor; admins may run it too. See `KilnCMS.CMS.FormSubmission.PruneExpired`.
+    action :prune_expired, :integer do
+      argument :form_id, :uuid, allow_nil?: false
+
+      transaction? true
+      run KilnCMS.CMS.FormSubmission.PruneExpired
+    end
+
+    # An erasure request (#2265): deletes every entry of this site in which
+    # any field's value is `email` (trimmed, case-insensitive) and returns
+    # how many went. Admin-only. See `KilnCMS.CMS.FormSubmission.EraseByEmail`.
+    action :erase_by_email, :integer do
+      argument :email, :string,
+        allow_nil?: false,
+        constraints: [max_length: KilnCMS.Limits.identifier()]
+
+      transaction? true
+      run KilnCMS.CMS.FormSubmission.EraseByEmail
+    end
   end
 
   policies do
@@ -224,13 +261,22 @@ defmodule KilnCMS.CMS.FormSubmission do
     # accept pipeline (`KilnCMS.Forms.submit/3`) writes, after validating, as
     # `KilnCMS.Forms.system/0` (#1659), and the two form mail workers read the
     # one submission their job names back through `:for_delivery` (#2992).
-    # Admitted to those two actions alone: the system can record a submission
-    # and read one by id, but never list, re-mark, delete or count one
-    # (`:count_with_key` is admin-only).
+    # Admitted to those two actions alone: the `:forms` system can record a
+    # submission and read one by id, but never list, re-mark, delete or count
+    # one (`:count_with_key` and `:erase_by_email` are admin-only).
+    #
+    # The retention prune (#2265) is its own subsystem, `:form_retention`,
+    # admitted to `:prune_expired` alone: it deletes only what a form's own
+    # retention says is due, and cannot read or list an entry.
     policy always() do
       authorize_if KilnCMS.CMS.Checks.OrgAdmin
-      forbid_unless action([:create, :for_delivery])
-      authorize_if {KilnCMS.Checks.SystemActor, subsystem: :forms}
+      forbid_unless action([:create, :for_delivery, :prune_expired])
+
+      authorize_if {KilnCMS.Checks.SystemActor,
+                    subsystem: :forms, action: [:create, :for_delivery]}
+
+      authorize_if {KilnCMS.Checks.SystemActor,
+                    subsystem: :form_retention, action: :prune_expired}
     end
   end
 
