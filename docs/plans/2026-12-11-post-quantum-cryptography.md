@@ -137,7 +137,7 @@ release-image job that runs the same `eval` against the built image, so a
 future toolchain or base-image change cannot silently drop PQC. Mutation-test
 it: break the builder tag and watch it go red.
 
-**0.5 ADR `0107-…`.** Record these decisions:
+**0.5 ADR.** Recorded as [ADR 0109](../decisions/0109-key-exchange-goes-hybrid-post-quantum-first-on-otps-own-crypto-and-refusing-classical-is-opt-in.md). It records these decisions:
 
 - hybrid only;
 - key exchange first;
