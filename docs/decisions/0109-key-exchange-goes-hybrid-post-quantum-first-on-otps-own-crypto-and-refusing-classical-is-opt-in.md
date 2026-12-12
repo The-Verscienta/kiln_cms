@@ -3,7 +3,7 @@
 - **Status** — accepted (2026-12-12).
 - **References** — [#3819](https://github.com/The-Verscienta/kiln_cms/issues/3819),
   which asked for this record; the plan behind it,
-  [docs/plans/2026-12-11-post-quantum-cryptography.md](../plans/2026-12-11-post-quantum-cryptography.md)
+  [docs/plans/2026-12-11-post-quantum-cryptography.md](https://github.com/The-Verscienta/kiln_cms/blob/main/docs/plans/2026-12-11-post-quantum-cryptography.md)
   ([#3830](https://github.com/The-Verscienta/kiln_cms/pull/3830)); its first
   changes, [#3817](https://github.com/The-Verscienta/kiln_cms/issues/3817)
   (the release image, [#3832](https://github.com/The-Verscienta/kiln_cms/pull/3832))
