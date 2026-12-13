@@ -142,6 +142,15 @@ tagged `kiln_client-vX.Y.Z` in the
 
 ### Added
 
+- **The docs describe a form schema's `"steps"` (kiln_cms#2266).** A form an
+  admin splits with page breaks is answered in steps. `form/2` returns a
+  top-level `"steps"` from newer servers: one
+  `%{"title", "description", "fields" => [name]}` per step, in form order.
+  The first step's `"title"` is `nil` when fields come before the first page
+  break. A form with no page break is one step; a closed form has none.
+  `"fields"` never lists a page break. Submit every answer once, at the end.
+  No code change.
+
 - **The docs describe a form field's `"limits"`.** They hold the limits of a
   `"date"`, `"time"` or `"datetime"` field, and the time zone its
   `"no_past"` uses. `nil` when the field has none. No code change.

@@ -349,7 +349,7 @@ defmodule KilnCMS.Forms do
         {:ok, :discarded}
 
       true ->
-        form_fields = form |> fields() |> known_fields()
+        form_fields = form |> fields() |> input_fields()
 
         now = DateLimits.local_now(form, utc_now)
 
@@ -372,13 +372,20 @@ defmodule KilnCMS.Forms do
   defdelegate known_fields(fields), to: KilnCMS.Forms.Logic
 
   @doc """
+  `known_fields/1` without page breaks (#2266): the fields a visitor
+  answers. Every reader of a form's answers goes through this.
+  """
+  @spec input_fields([map()]) :: [map()]
+  defdelegate input_fields(fields), to: KilnCMS.Forms.Logic
+
+  @doc """
   Whether `form` (fields loaded) has a field whose condition (#2262) this
   release applies: its public markup then carries the rules, and the page
   loads the script that applies them.
   """
   @spec conditional?(map()) :: boolean()
   def conditional?(%{fields: fields}) when is_list(fields),
-    do: fields |> known_fields() |> KilnCMS.Forms.Logic.conditional?()
+    do: fields |> input_fields() |> KilnCMS.Forms.Logic.conditional?()
 
   def conditional?(_form), do: false
 
@@ -399,7 +406,7 @@ defmodule KilnCMS.Forms do
   """
   @spec hidden_answers(map(), map()) :: [String.t()]
   def hidden_answers(form, params) when is_map(params) do
-    fields = form |> fields() |> known_fields()
+    fields = form |> fields() |> input_fields()
     shown = Logic.visibility(fields, params)
 
     for field <- fields,

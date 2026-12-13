@@ -206,7 +206,7 @@ defmodule KilnCMS.CMS.Changes.EnforceFormEntryLimits do
       authorize_with: :error,
       tenant: tenant
     )
-    |> KilnCMS.Forms.known_fields()
+    |> KilnCMS.Forms.input_fields()
     |> Enum.find_value(fn
       %{field_type: :email, name: name} -> normalized_email(name, Map.get(data, name))
       _other -> nil

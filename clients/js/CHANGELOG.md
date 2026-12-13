@@ -181,6 +181,17 @@ invocation`, so every request failed as a `KilnNetworkError` unless a
 
 ### Added
 
+- **`FormSchema.steps` and the `FormStep` type (kiln_cms#2266).** A form an
+  admin splits with page breaks is answered in steps. `form()` now types the
+  schema's top-level `steps`: one `{ title, description, fields }` per step,
+  in form order, where `fields` holds the names of that step's fields from
+  `FormSchema.fields`. The first step's `title` is `null` when fields come
+  before the first page break. A form with no page break is one step; a
+  closed form has none. `steps` is optional, since older servers don't send
+  it, and `fields` never lists a page break. Show one step at a time if you
+  like, but `submitForm()` still sends every answer once, at the end. Types
+  only, no runtime change.
+
 - **`KilnArgumentError`, for an invalid argument or option (kiln_cms#3152).**
   The image-transform builders threw a plain `Error` on an invalid option;
   they now throw the new exported `KilnArgumentError`, a `KilnError` with

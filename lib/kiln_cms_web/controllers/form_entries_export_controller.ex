@@ -59,7 +59,8 @@ defmodule KilnCMSWeb.FormEntriesExportController do
 
     # A field whose type this release doesn't know has no column of its own
     # (#2262); a value stored under it is still exported, as an orphan key.
-    field_names = form.fields |> KilnCMS.Forms.known_fields() |> Enum.map(& &1.name)
+    # A page break (#2266) asks nothing, so it has no column either.
+    field_names = form.fields |> KilnCMS.Forms.input_fields() |> Enum.map(& &1.name)
     orphan_keys = orphan_keys(submissions, field_names)
     keys = field_names ++ orphan_keys
 

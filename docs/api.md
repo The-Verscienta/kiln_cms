@@ -2269,10 +2269,41 @@ additive like the rest:
   `null` when that end of the schedule is open.
 
 An inactive form with a closed message answers `200` with
-`"accepting": false`, its `closed_message`, `"challenge": null` and
-`"fields": []`, so a front end can show the message. An inactive form
+`"accepting": false`, its `closed_message`, `"challenge": null`,
+`"fields": []` and `"steps": []`, so a front end can show the message. An inactive form
 without one is still a 404. See
 [Say why a form is closed](forms.md#say-why-a-form-is-closed).
+
+**Steps** (#2266). An admin can split a form into steps with page breaks.
+`fields` never lists a page break: it is every field the visitor answers, in
+form order, as before. A top-level `steps` groups them, additive like the
+other keys:
+
+```json
+"steps": [
+  {"title": null, "description": null, "fields": ["email"]},
+  {"title": "About you", "description": "Who you are", "fields": ["name"]},
+  {"title": "Anything else", "description": null, "fields": ["note"]}
+]
+```
+
+Each step lists its fields by `name`, in the order of `fields`, and every
+field is in exactly one step. `title` is the page break's title and
+`description` its description (`null` when it has none). The fields before
+the first page break are the first step, with a `null` title. A step with
+nothing the visitor sees is left out: a page break at the very start titles
+the first step, a page break at the end or right after another adds nothing,
+and a step holding only `hidden` fields joins the step before it. A form with
+no page break is one step holding every field; a closed form, and one with no
+field, has `"steps": []`. Older servers send no `steps`.
+
+Show one step at a time if you like, but submit every answer once, at the
+end, to `POST /api/forms/:slug`: there is no per-step submission, and the
+server validates the whole form together. A value sent under a page break's
+name is ignored, like any key that isn't a field. Conditions work across
+steps as they do on one page. When every field of a step is hidden by its
+condition, skip that step, as Kiln's own form does. See
+[Split a form into steps](forms.md#split-a-form-into-steps).
 
 **Conditional fields** (#2262). `condition` is `null` (the field is always
 shown) or an object: `"show"` the field while `rule` holds, or `"hide"` it

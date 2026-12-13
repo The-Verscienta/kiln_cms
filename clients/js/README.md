@@ -319,6 +319,15 @@ full address only if its origin is on your app's own list. See
 [Where to send the visitor next](https://github.com/The-Verscienta/kiln_cms/blob/main/docs/api.md#where-to-send-the-visitor-next)
 for an example.
 
+A form an admin splits with page breaks has more than one entry in the
+schema's `steps` (kiln_cms#2266): `{ title, description, fields }`, in form
+order, where `fields` names that step's fields from the schema's `fields`
+(which never lists a page break). A form with no page break is one step, a
+closed form has none, and older servers send no `steps` at all. Show one step
+at a time if you like, but call `submitForm` once, at the end, with every
+step's answers. See
+[Split a form into steps](https://github.com/The-Verscienta/kiln_cms/blob/main/docs/forms.md#split-a-form-into-steps).
+
 A form whose schema has a `challenge` asks for a human-verification check
 (the operator's provider: Cloudflare Turnstile, reCAPTCHA v2 or a plugin's).
 Load `challenge.script_url`; when `challenge.onload_param` is set, append

@@ -388,6 +388,15 @@ defmodule KilnCMSWeb.BlockComponents do
   browser-required. Inside a LiveView (previews) the script leaves the form
   alone, so every field shows there too. A form with no condition renders
   byte for byte as before.
+
+  A form split by page breaks (#2266, `KilnCMS.Forms.Logic.steps/1`) draws
+  each step as a `<fieldset>` headed by its title, and the same script
+  (`assets/js/form_steps.js`) shows one step at a time with Back and Next, a
+  progress line and per-step validation. With no script every step shows,
+  one after another, and the form posts once at the end either way. After a
+  refused submission the form names the first step with an error
+  (`data-kiln-step-open`), so the script opens that one. A form with one
+  step renders exactly as one with no page break.
   """
   attr :form, :map, required: true
   attr :embed, :boolean, default: false
@@ -438,7 +447,10 @@ defmodule KilnCMSWeb.BlockComponents do
   defp open_public_form(assigns) do
     # A field whose type this release doesn't know (a newer release's) is not
     # drawn (#2262); each field comes with the condition this release applies.
-    fields = assigns.form.fields |> KilnCMS.Forms.known_fields() |> Logic.effective_all()
+    # A page break (#2266) is not drawn as a field: it splits the form into
+    # `steps`, drawn only when there is more than one.
+    fields = assigns.form.fields |> KilnCMS.Forms.input_fields() |> Logic.effective_all()
+    steps = step_groups(assigns.form.fields, fields)
 
     assigns =
       assigns
@@ -449,6 +461,8 @@ defmodule KilnCMSWeb.BlockComponents do
       |> assign(:now, DateLimits.local_now(assigns.form))
       |> assign(:conditional, Enum.any?(fields, &(elem(&1, 1) != nil)))
       |> assign(:script_field, Enum.find_value(fields, fn {f, c} -> c && f.name end))
+      |> assign(:steps, steps)
+      |> assign(:open_step, open_step(steps, assigns.errors))
 
     # A form with a condition (#2262) is marked for the form script
     # (`assets/js/form_enhance.js`): every field wrapper names its field and a
@@ -462,6 +476,9 @@ defmodule KilnCMSWeb.BlockComponents do
       action={@action}
       class="kiln-form space-y-4 rounded-lg border border-base-300 p-4"
       data-kiln-enhance={@conditional}
+      data-kiln-steps={@steps != []}
+      data-kiln-step-open={@open_step}
+      data-kiln-group-required={@steps != [] && gettext("Tick at least one option.")}
     >
       <%!-- The error summary (#1683). `autofocus` moves focus here on load with
             no script (the page is a plain POST response), and `role="alert"`
@@ -525,7 +542,16 @@ defmodule KilnCMSWeb.BlockComponents do
         </label>
       </div>
 
-      <div class="grid grid-cols-1 gap-4 sm:grid-cols-6">
+      <.stepped_fields
+        :if={@steps != []}
+        steps={@steps}
+        form={@form}
+        embed={@embed}
+        id_prefix={@id_prefix}
+        values={@values}
+        errors={@errors}
+        now={@now}
+      /><div :if={@steps == []} class="grid grid-cols-1 gap-4 sm:grid-cols-6">
         <div
           :for={{field, condition} <- @fields}
           class={[field_width_class(field), field.field_type == :hidden && "hidden"]}
@@ -546,13 +572,138 @@ defmodule KilnCMSWeb.BlockComponents do
 
       <%!-- Human verification (#2249): nothing unless this form asks for it.
             The token is never echoed back — a re-render draws a fresh one. --%>
-      <ChallengeComponents.form_challenge form={@form} id={@id_prefix} embedded={@embed} />
+      <ChallengeComponents.form_challenge
+        :if={@steps == []}
+        form={@form}
+        id={@id_prefix}
+        embedded={@embed}
+      />
 
-      <button type="submit" class="btn btn-primary">
+      <button :if={@steps == []} type="submit" class="btn btn-primary">
         {@form.submit_label || gettext("Submit")}
       </button>
     </form>
     """
+  end
+
+  # The steps of a form split by page breaks (#2266), with everything only a
+  # stepped form has: the progress line and the Back/Next bar (both hidden
+  # until the script shows them), and the last step's end, which holds the
+  # human-verification widget and the submit button, and loads the script.
+  # One component, placed inline, so a form with one step renders byte for
+  # byte as before (`PublicFormGoldenTest`).
+  attr :steps, :list, required: true
+  attr :form, :map, required: true
+  attr :embed, :boolean, required: true
+  attr :id_prefix, :string, required: true
+  attr :values, :map, required: true
+  attr :errors, :map, required: true
+  attr :now, :any, required: true
+
+  defp stepped_fields(assigns) do
+    ~H"""
+    <%!-- Stepped (#2266): the script fills this in and shows it. --%>
+    <p
+      id={@id_prefix <> "-step-progress"}
+      class="kiln-form-step-progress text-sm font-medium text-base-content/70"
+      aria-live="polite"
+      data-kiln-step-progress={
+        gettext("Step %{current} of %{total}", current: "%{current}", total: "%{total}")
+      }
+      hidden
+    >
+    </p>
+
+    <fieldset
+      :for={{step, index} <- Enum.with_index(@steps)}
+      id={@id_prefix <> "-step-" <> Integer.to_string(index + 1)}
+      class="kiln-form-step space-y-3"
+      data-kiln-step={index}
+    >
+      <legend class="w-full">
+        <h2
+          id={@id_prefix <> "-step-" <> Integer.to_string(index + 1) <> "-title"}
+          tabindex="-1"
+          data-kiln-step-title
+          class="text-base font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
+        >
+          {step.title || gettext("Step %{number}", number: index + 1)}
+        </h2>
+      </legend>
+      <p :if={step.description} class="text-sm text-base-content/70">{step.description}</p>
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-6">
+        <div
+          :for={{field, condition} <- step.fields}
+          class={[field_width_class(field), field.field_type == :hidden && "hidden"]}
+          data-kiln-field={field.name}
+          data-kiln-condition={condition && Jason.encode!(condition)}
+        >
+          <.public_form_field
+            field={field}
+            id_prefix={@id_prefix}
+            value={Map.get(@values, field.name, field.default_value)}
+            error={Map.get(@errors, field.name)}
+            native_required={is_nil(condition)}
+            now={@now}
+          />
+          <.condition_extras :if={condition} script?={false} />
+        </div>
+      </div>
+    </fieldset>
+
+    <div
+      class="kiln-form-step-nav flex items-center justify-between gap-3"
+      data-kiln-step-nav
+      hidden
+    >
+      <button type="button" class="btn btn-ghost" data-kiln-step-back>
+        {gettext("Back")}
+      </button>
+      <button type="button" class="btn btn-primary ms-auto" data-kiln-step-next>
+        {gettext("Next")}
+      </button>
+    </div>
+    <%!-- Stepped (#2266): the last step's end. The script shows it only
+            there; with no script it follows every step. --%>
+    <div class="space-y-4" data-kiln-step-final>
+      <ChallengeComponents.form_challenge form={@form} id={@id_prefix} embedded={@embed} />
+      <button type="submit" class="btn btn-primary">
+        {@form.submit_label || gettext("Submit")}
+      </button>
+    </div>
+    <script type="module" src={~p"/assets/js/challenge_static.js"}>
+    </script>
+    """
+  end
+
+  # The steps to draw (#2266), each with its fields as `{field, condition}`
+  # from `fields` (`Logic.effective_all/1` of the input fields), or `[]`
+  # when the form has one step or none: it is then drawn as it always was.
+  defp step_groups(all_fields, fields) do
+    case Logic.steps(all_fields) do
+      [_, _ | _] = steps ->
+        by_name = Map.new(fields, fn {field, _condition} = pair -> {field.name, pair} end)
+
+        Enum.map(steps, fn step ->
+          %{step | fields: Enum.map(step.fields, &Map.fetch!(by_name, &1.name))}
+        end)
+
+      _one_or_none ->
+        []
+    end
+  end
+
+  # The step to open after a refused submission (#2266): the first one
+  # holding a field with an error, else, for an error on no field (the
+  # human-verification check, a form switched off), the last, where the
+  # submit button is. `nil` on a first render or an unstepped form.
+  defp open_step([], _errors), do: nil
+  defp open_step(_steps, errors) when errors == %{}, do: nil
+
+  defp open_step(steps, errors) do
+    Enum.find_index(steps, fn step ->
+      Enum.any?(step.fields, fn {field, _condition} -> Map.has_key?(errors, field.name) end)
+    end) || length(steps) - 1
   end
 
   # What a field with a condition (#2262) adds after its control: a line
@@ -946,7 +1097,7 @@ defmodule KilnCMSWeb.BlockComponents do
 
   defp error_items(form, errors) do
     fields =
-      form.fields |> KilnCMS.Forms.known_fields() |> Enum.filter(&Map.has_key?(errors, &1.name))
+      form.fields |> KilnCMS.Forms.input_fields() |> Enum.filter(&Map.has_key?(errors, &1.name))
 
     names = MapSet.new(fields, & &1.name)
 

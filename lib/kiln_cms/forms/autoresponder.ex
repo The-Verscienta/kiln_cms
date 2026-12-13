@@ -38,7 +38,7 @@ defmodule KilnCMS.Forms.Autoresponder do
     # A field whose type this release doesn't know has no token here.
     field_definitions =
       fields
-      |> Forms.known_fields()
+      |> Forms.input_fields()
       |> Enum.map(fn field ->
         %{
           match: "field:#{field.name}",
