@@ -1016,8 +1016,12 @@ are, or to be a standing platform admin. An admin of another site is refused,
 whichever host they ask from. A temporary admin role (on the site or the
 platform) shows the queue, applicants' addresses included, but no **Approve**
 or **Reject**: the page says "You can see who is waiting, but only a standing
-admin of this site can approve or reject them." A temporary admin also gets
-no registration notice. A decision outlasts the grant, so it is kept for
+admin of this site, or a standing platform admin, can approve or reject
+them." A temporary admin also gets no registration notice. A standing
+platform admin on a deployment whose console shares its address with the
+sites (`KILN_CONSOLE_HOST` unset) sees the "Platform changes are off" notice
+instead, and decides from the console host or through a site admin
+membership. A decision outlasts the grant, so it is kept for
 admins whose tier does too.
 
 1. Open **Registrations** (`/editor/registrations`). The **Waiting** tab lists
@@ -1174,8 +1178,9 @@ their address. The queue shows those, to the people allowed to see them.
 membership on the site has the standing admin tier. A temporary admin grant,
 on the platform or on the site's membership, is not told, because it can't
 decide registrations, and nor is an erased account. The page says this under
-its heading: "Admins of this site get a notice and an email when someone who
-confirmed their address is waiting. Opening this page marks yours read."
+its heading: "Standing admins of this site get a notice and an email when
+someone who confirmed their address is waiting. Opening this page marks yours
+read."
 
 **Turn the email off.** Open **Your settings** (`/editor/settings`), and under
 **Email notifications** untick **New registrations — email me when someone is

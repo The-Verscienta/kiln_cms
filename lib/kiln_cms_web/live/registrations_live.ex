@@ -60,6 +60,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
   use KilnCMSWeb, :live_view
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.ConsoleOrigin
   alias KilnCMS.Accounts.Errors.ErasureRefused
   alias KilnCMS.Accounts.Errors.InvitationRefused
   alias KilnCMS.Accounts.Errors.RegistrationRefused
@@ -536,10 +537,15 @@ defmodule KilnCMSWeb.RegistrationsLive do
         %{}
       ) and Registrations.standing_admin?(actor, org_id)
 
-    assign(socket, :can_decide?, can_decide?)
+    # A platform admin refused only because the console shares an origin is
+    # told that, not that their role is temporary.
+    socket
+    |> assign(:can_decide?, can_decide?)
+    |> assign(:origin_withheld?, not can_decide? and ConsoleOrigin.withholds?(actor))
   end
 
-  defp assign_can_decide(socket), do: assign(socket, :can_decide?, false)
+  defp assign_can_decide(socket),
+    do: socket |> assign(:can_decide?, false) |> assign(:origin_withheld?, false)
 
   defp load_settings(socket) do
     row = current_row(socket)
@@ -669,7 +675,10 @@ defmodule KilnCMSWeb.RegistrationsLive do
         <p class="truncate font-medium">{@entry.email}</p>
         <p :if={@entry.name} class="truncate text-sm text-base-content/70">{@entry.name}</p>
         <p
-          :if={not @entry.erased? and granted_audiences(@entry.membership) != []}
+          :if={
+            @can_decide? and @approvable? and not @entry.erased? and
+              granted_audiences(@entry.membership) != []
+          }
           id={"registration-audiences-#{@entry.membership.id}"}
           class="mt-1 text-sm text-base-content/70"
         >
@@ -776,12 +785,18 @@ defmodule KilnCMSWeb.RegistrationsLive do
 
       <p id="registrations-notice-help" class="mt-2 max-w-2xl text-sm text-base-content/70">
         {gettext(
-          "Admins of this site get a notice and an email when someone who confirmed their address is waiting. Opening this page marks yours read."
+          "Standing admins of this site get a notice and an email when someone who confirmed their address is waiting. Opening this page marks yours read."
         )}
       </p>
 
+      <KilnCMSWeb.ConsoleOriginComponents.notice
+        :if={@origin_withheld?}
+        id="console-origin-notice"
+        class="mt-4 max-w-2xl"
+      />
+
       <div
-        :if={!@can_decide?}
+        :if={!@can_decide? and !@origin_withheld?}
         id="registrations-read-only"
         role="status"
         class="mt-4 flex max-w-2xl gap-3 rounded-lg border border-base-300 bg-base-200/60 p-4 text-sm"
@@ -789,7 +804,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
         <.icon name="hero-lock-closed" class="mt-0.5 size-5 shrink-0" />
         <p>
           {gettext(
-            "You can see who is waiting, but only a standing admin of this site can approve or reject them. A temporary admin role doesn't include deciding registrations."
+            "You can see who is waiting, but only a standing admin of this site, or a standing platform admin, can approve or reject them. A temporary admin role doesn't include deciding registrations."
           )}
         </p>
       </div>

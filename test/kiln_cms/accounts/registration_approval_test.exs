@@ -780,6 +780,27 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert {:ok, %{status: :active}} = Accounts.approve_registration(row, %{}, actor: admin)
     end
 
+    # The pass-through is for the row's own site only: the platform bypass
+    # admits a temporary platform admin anywhere, and the validation, reading
+    # the row's org, is what stops them on another site.
+    test "refused: a temporary platform admin who is a standing admin of another site",
+         %{other: other, row: row} do
+      admin =
+        user(:viewer, %{
+          granted_role: :admin,
+          granted_role_expires_at: DateTime.add(DateTime.utc_now(), 3600)
+        })
+
+      member!(admin, other.id, :admin)
+
+      for decide <- [&Accounts.approve_registration/3, &Accounts.reject_registration/3],
+          tenant <- [nil, other.id] do
+        assert {:error, %Ash.Error.Invalid{}} = decide.(row, %{}, actor: admin, tenant: tenant)
+      end
+
+      assert reload(row).status == :pending
+    end
+
     test "allowed: a standing site admin whose membership also holds a grant", %{
       site: site,
       row: row

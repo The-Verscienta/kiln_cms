@@ -137,6 +137,19 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
       refute has_element?(lv, "#reject-#{membership.id}")
     end
 
+    # Without a console host a standing platform admin's power is withheld
+    # here: they are told that, not that their role is temporary.
+    test "a platform admin refused by the shared origin is told why", %{conn: conn} = ctx do
+      {:ok, lv, _html} =
+        conn
+        |> org_conn(ctx.site)
+        |> log_in(seed_user(:admin))
+        |> live(~p"/editor/registrations")
+
+      assert has_element?(lv, "#console-origin-notice")
+      refute has_element?(lv, "#registrations-read-only")
+    end
+
     # #2515 C4: the erasure guard's refusal is not a permission problem.
     test "an erasure refused by its guard is not reported as a missing permission" do
       error =
