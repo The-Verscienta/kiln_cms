@@ -13,8 +13,8 @@ What backups are, where they live and how retention decides are in
 
 It has no `restore` and no `unlock` yet (those are tracked in #2226 and
 #2239): `preflight` checks a backup before a restore and restores nothing, and
-restoring is still `scripts/restore.sh` on the host. `rescan` and `prune`
-cover this host's backup directory only (see
+restoring is still `scripts/restore.sh` on the host. `rescan` covers this
+host's backup directory only (see
 [What it does not do yet](#what-it-does-not-do-yet)).
 
 ## The commands
@@ -25,7 +25,7 @@ cover this host's backup directory only (see
 | `bin/backup run [--components db,media] [--wait [--timeout SECONDS]] [--json]` | Asks for a backup now, as the Backups page's button does, with the trigger `console`. `--wait` follows it to its end. | inside the node |
 | `bin/backup verify <stamp or id> [--json]` | Re-checks one backup's files on this host. Records nothing. | beside the node |
 | `bin/backup preflight <stamp\|id> [--components db,media] [--json]` | Checks one backup in this backup directory, and facts about the app's database, before a restore with `scripts/restore.sh`. Restores nothing, and is designed not to change anything. | beside the node |
-| `bin/backup prune [--dry-run] [--json]` | Reports what retention would delete here, and each destination's pruning state. Deletes nothing. `--dry-run` is accepted and changes nothing, since every `prune` is a dry run. | inside the node |
+| `bin/backup prune [--dry-run] [--json]` | Reports what retention would delete here and on each destination whose pruning is on, and each destination's pruning state. Deletes nothing. `--dry-run` is accepted and changes nothing, since every `prune` is a dry run. | inside the node |
 | `bin/backup rescan [--json]` | Imports the backups cron made in this host's backup directory into History. | inside the node |
 | `bin/backup help` | Prints the usage. So do `--help` and `-h`, on their own or after a command. | beside the node |
 
@@ -563,7 +563,8 @@ shows that a backup restores.
    ```
 
 2. The first line is always the reminder that this is a report, followed by
-   what would go and each destination's pruning state:
+   what would go here, each destination's pruning state, and what would go
+   on each destination whose pruning is on:
 
    ```text
    Report only — nothing is deleted. A real prune runs inside every backup (bin/backup run).
@@ -571,6 +572,8 @@ shows that a backup restores.
      db/kiln-db-20261020-031700.dump, kiln-db-20261020-031700.sha256  (expired)
    Destinations:
      NAS (local): pruning on
+       would delete there (1; 4 kept):
+         db/kiln-db-20261013-031700.dump, kiln-db-20261013-031700.sha256  (expired)
    ```
 
 `prune` never deletes. It is the dry run of the retention pass
@@ -581,25 +584,38 @@ backup**, as the backup's prune step, under that backup's hold on the backup
 lock ([ADR 0067](decisions/0067-a-backup-steps-temporary-files-are-its-own-and-only-their-rename-is-fenced.md)).
 To prune now, start a backup with `bin/backup run`.
 
-Two things it does do, because every retention pass does:
+One thing it does do, because every retention pass does: **it imports
+cron-made backups into History first**, so a backup cron wrote is judged
+from its row. That writes History rows, as `rescan` would.
 
-- **It imports cron-made backups into History first**, so a backup cron wrote
-  is judged from its row. That writes History rows, as `rescan` would.
-- **A report that can't be made counts as a skipped retention pass.** When
-  the import, the policy, the directory listing or the History read fails,
-  the command exits `1`, and the server log gets "Backup retention skipped:
-  …; nothing was deleted" and the `kiln_cms_backups_retention_skipped_count`
-  counter (`scope="local"`) goes up by one, as for a backup's own prune step
-  ([When retention is skipped or stops](backups.md#when-retention-is-skipped-or-stops)).
-  An alert on that counter fires for a failed `bin/backup prune` too.
+A report that can't be made (the import, the policy, the directory listing
+or the History read failed) exits `1` with the reason. It is not a skipped
+retention pass: the server log gets no error, only an info line "Backup
+retention dry run couldn't plan: …", and the
+`kiln_cms_backups_retention_skipped_count` counter doesn't move, so an alert
+on that counter
+([When retention is skipped or stops](backups.md#when-retention-is-skipped-or-stops))
+fires only for a backup's own prune step.
 
-For a destination, `prune` reports the pruning state only: `on`, `off` (its
+For each destination, `prune` reports the pruning state: `on`, `off` (its
 **Prune** setting, or for `BACKUP_RCLONE_REMOTE`, `BACKUP_RCLONE_REMOTE_PRUNE`)
 or `blocked` with the reason (for example "it overlaps another backup
-destination"). It doesn't list what would be deleted there; see
-[What it does not do yet](#what-it-does-not-do-yet). Disabled destinations
-aren't listed, but they still count when deciding whether an enabled one
-overlaps them, as they do for retention.
+destination"). The Destinations tab shows the same state, worked out by the
+same function. Disabled destinations aren't listed, but they still count when
+deciding whether an enabled one overlaps them, as they do for retention.
+
+Where the state is `on`, `prune` also lists the destination and runs the
+destination's retention as a dry run, so it says what a backup's prune step
+would delete there: only what this backup directory's in-app backups (or one
+it adopted) recorded sending there, by the same rule
+([Retention on a destination](backups.md#retention-on-a-destination)). Nothing is deleted
+there and nothing is marked pruned in History. An `off` or `blocked`
+destination isn't listed at all. Each listing has the same time limit as in
+a backup (10 minutes), and destinations are listed one after another, so a
+slow store makes the command slow. A destination whose listing fails or
+times out says `couldn't plan: …` under its line, and the command exits `1`
+with the code `destination_plan_failed`; the other destinations are still
+reported.
 
 ## Import the backups cron made
 
@@ -925,7 +941,10 @@ backup directory, the command exits `1`:
 | `would_delete` | What retention would delete here: `stamp`, `kind`, `sub` (`"db"` or `"media"`), `files` and `reason_code` (`"expired"`). `null` when retention couldn't plan. |
 | `kept` | How many units it would keep, or `null`. |
 | `last_good` | `{"db": …, "media": …}`: the newest verified stamp of each, or `null`, which the `.good` markers would name. |
-| `destinations` | Each enabled destination, `BACKUP_RCLONE_REMOTE` first when it is set: `key`, `name`, `kind`, `state` (`"on"`, `"off"` or `"blocked"`), `reason_code` and `reason` (both `null` unless blocked). `reason_code` names why retention can't run there, for example `"env_overlap_unknown"` (a destination that can't be compared with `BACKUP_RCLONE_REMOTE`), `"destination_overlap_possible_sftp"` or `"destination_overlap_possible_webdav"` (another SFTP or WebDAV destination's folder is inside or around this one's), or, on the `BACKUP_RCLONE_REMOTE` row, `"destination_s3"`, `"destination_sftp"` or `"destination_webdav"` (a stored destination of that kind exists); `reason` is the sentence the run's log gives. |
+| `destinations` | Each enabled destination, `BACKUP_RCLONE_REMOTE` first when it is set: `key`, `name`, `kind`, `state` (`"on"`, `"off"` or `"blocked"`), `reason_code` and `reason` (both `null` unless blocked), and `would_delete`, `kept` and `error` (below). `reason_code` names why retention can't run there, for example `"env_overlap_unknown"` (a destination that can't be compared with `BACKUP_RCLONE_REMOTE`), `"destination_overlap_possible_sftp"` or `"destination_overlap_possible_webdav"` (another SFTP or WebDAV destination's folder is inside or around this one's), or, on the `BACKUP_RCLONE_REMOTE` row, `"destination_s3"`, `"destination_sftp"` or `"destination_webdav"` (a stored destination of that kind exists); `reason` is the sentence the run's log gives. |
+| `destinations[].would_delete` | Where `state` is `"on"`: what that destination's retention would delete there, as in `would_delete` above. `null` when the state is `"off"` or `"blocked"`, when its dry run failed, or when retention couldn't plan here. |
+| `destinations[].kept` | How many units it would keep there, or `null` as for `would_delete`. |
+| `destinations[].error` | `null`, or `{"code": …, "message": …}` when its dry run failed: for example `"list"` (the listing failed or timed out), `"dir_id"` (this backup directory has no `.kiln-dir-id` yet, so nothing there is its to delete), `"policy"` or `"undecryptable"`. |
 | `in_flight` | As in `list`. |
 
 ### rescan (provisional)
@@ -965,6 +984,7 @@ backup directory, the command exits `1`:
 | `internal` | 1 | `preflight` | "the checks stopped on an unexpected error, so there is no result". The error's text is dropped. Run it again; if it keeps happening, report it. |
 | (no JSON) | 1 | `preflight` | `bin/backup: couldn't turn off core files, so preflight read nothing` on stderr: `bin/backup` couldn't set the core file limit to 0, so it didn't start the command. See [Remaining risks](#remaining-risks). |
 | `destinations_unreadable` | 1 | `prune` | The stored destinations couldn't be read. The local report is still printed. |
+| `destination_plan_failed` | 1 | `prune` | The dry run on one or more destinations failed; the message names them, and each one's `error` says why. Everything else is still reported. |
 | `import`, `read_runs`, `policy`, `ls`, `lstat`, `crashed` | 1 | `prune` | Retention couldn't plan: the import of cron's backups, the History read, the retention policy, or the directory listing failed. Counted as a skipped retention pass (see [above](#see-what-retention-would-delete)). |
 | `import_failed` | 1 | `rescan` | Some backups couldn't be imported; the server log says why. |
 | `rescan_failed` | 1 | `rescan` | The rescan couldn't run at all, for example the directory couldn't be listed. |
@@ -974,9 +994,6 @@ backup directory, the command exits `1`:
 - **Rescan a destination.** `rescan` reads this host's backup directory
   only; importing what is on an off-site destination waits for the
   destination rescan of #2225.
-- **List what would be pruned on a destination.** `prune` shows each
-  destination's pruning state, not the files that would go there. That needs
-  a dry run of the destination prune in the application.
 - **Mark a backup verified.** `verify` reports only; see
   [Verify a backup](#verify-a-backup).
 - **Restore or unlock.** Tracked in #2226 and #2239. Restoring is

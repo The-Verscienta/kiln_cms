@@ -324,7 +324,9 @@ Things to know:
 **See what the app would delete.** A dry run plans without deleting. Run it
 against the live app with `rpc` (as in [deploy.md](deploy.md)), since it reads
 History. It imports cron-made backups into History first, as every retention
-run does.
+run does. A dry run that can't plan returns `{:error, reason}` without the
+error log and the `kiln_cms_backups_retention_skipped_count` increment a real
+pass gives, so it never reads as a failed prune.
 
 In a release, `bin/backup prune` runs this same dry run and prints the plan,
 with `--json` for scripts ([Backups from the command line](backup-cli.md)).
@@ -5836,6 +5838,11 @@ verified or newest complete backup of each component that destination
 holds. A `.keep` recovery point in `BACKUP_DIR`, or a
 [hold before an editor operation](#backups-held-before-an-editor-operation),
 keeps that backup on every destination too. The markers themselves are never copied to a destination.
+
+To see what the next pass would delete on each destination whose pruning is
+on, run `bin/backup prune`: it runs this retention as a dry run, listing the
+destination and deleting nothing
+([See what retention would delete](backup-cli.md#see-what-retention-would-delete)).
 
 **It deletes only what this server's backup directory sent there.** A
 backup is deleted from a destination only when its History row was made by

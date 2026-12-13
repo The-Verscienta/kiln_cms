@@ -180,7 +180,8 @@ defmodule KilnCMS.Backups.Retention do
   `db/`, `media/` and `.work/` were listed, and the Run rows were
   read with `authorize_with: :error`. Any of these failing returns
   `{:error, reason}` after a `Logger.error` and a
-  `[:kiln_cms, :backups, :retention, :skipped]` telemetry event. Right before
+  `[:kiln_cms, :backups, :retention, :skipped]` telemetry event; a dry run
+  returns it with neither, logged at info level only (#3457). Right before
   each unit goes, `.work/<stamp>`, the stamp's markers, its pre-operation
   holds and its Run are checked again; a unit that is now in flight, pinned,
   held, or whose holds or Run can't be read is left alone. The Run read covers the stamps of the `.hold` markers too, so
@@ -392,7 +393,9 @@ defmodule KilnCMS.Backups.Retention do
       `BACKUP_KEEP_DAYS` and every schedule's keep rules, read fail-closed.
     * `:now` - posix seconds (default: now).
     * `:dry_run` - plan only; delete nothing and write no marker (default
-      `false`).
+      `false`). It still imports cron-made backups into History first. When
+      it can't plan, the error is returned without the error log and the
+      `:skipped` telemetry event a real pass gives (#3457).
     * `:under_lease` - a function that runs a 0-arity function only while
       the backup step's lease holds, `{:ok, result}` or
       `{:error, :superseded}` (the prune step's `Chain.while_holding/2`,
@@ -425,7 +428,7 @@ defmodule KilnCMS.Backups.Retention do
           else: execute(dir, {plan, inventory, runs}, opts)
 
       {:error, reason} ->
-        skipped(reason)
+        if Keyword.get(opts, :dry_run, false), do: dry_run_failed(reason), else: skipped(reason)
     end
   end
 
@@ -523,6 +526,15 @@ defmodule KilnCMS.Backups.Retention do
       reason: reason
     })
 
+    {:error, reason}
+  end
+
+  # A dry run that couldn't plan (#3457): an operator's report, not a pass
+  # that was skipped. No error log and no `:skipped` event, so neither the
+  # alerts nor `kiln_cms.backups.retention.skipped.count` read it as a failed
+  # prune; the caller reports the error.
+  defp dry_run_failed(reason) do
+    Logger.info("Backup retention dry run couldn't plan: #{describe(reason)}")
     {:error, reason}
   end
 
@@ -1696,11 +1708,23 @@ defmodule KilnCMS.Backups.Retention do
       first (`Destination.call_deadline/2`);
     * `:list_call_ms` and `:delete_call_ms` - those limits (default
       #{div(@list_call_ms, 60_000)} minutes for the listing,
-      #{div(@delete_call_ms, 1000)} seconds for each delete).
+      #{div(@delete_call_ms, 1000)} seconds for each delete);
+    * `:dry_run` - plan only (#3456): every check above, the listing and
+      the ownership rule run, then the result is returned with `deleted:
+      []`, `units: 0` and the destination plan under `plan`
+      (`destination_plan/5`'s `delete`, `keep`, `unowned` and
+      `other_directory`). Nothing is deleted and no run is marked
+      `pruned`. Default `false`.
   """
   @spec run_on_destination(Path.t(), Config.t(), keyword()) ::
           {:ok,
            %{
+             optional(:plan) => %{
+               delete: [entry()],
+               keep: [entry()],
+               unowned: [entry()],
+               other_directory: [entry()]
+             },
              deleted: [String.t()],
              units: non_neg_integer(),
              unowned: [entry()],
@@ -1714,8 +1738,22 @@ defmodule KilnCMS.Backups.Retention do
          :ok <- clear_to_prune(subject, config),
          {:ok, {current, owners}} <- owners(dir, subject, opts),
          {:ok, plan} <- prepare_destination(dir, config, owners, opts) do
-      execute_destination(dir, config, plan, Keyword.put(opts, :current_dir_id, current))
+      if Keyword.get(opts, :dry_run, false),
+        do: {:ok, dry_run_result(plan)},
+        else: execute_destination(dir, config, plan, Keyword.put(opts, :current_dir_id, current))
     end
+  end
+
+  # The plan, with nothing deleted and nothing marked (#3456).
+  defp dry_run_result(plan) do
+    %{
+      deleted: [],
+      units: 0,
+      unowned: plan.unowned,
+      other_directory: plan.other_directory,
+      stopped: nil,
+      plan: plan
+    }
   end
 
   # What is pruned: a stored destination as itself, the env destination as
@@ -1881,6 +1919,84 @@ defmodule KilnCMS.Backups.Retention do
 
       true ->
         nil
+    end
+  end
+
+  @typedoc """
+  A destination's pruning state (`prune_states/2`): `key` is its result key
+  (`"dest:" <> id`, or the env destination's), `id` the stored row's id
+  (`nil` for the env destination), and `reason` why it is `:blocked`
+  (`nil` otherwise).
+  """
+  @type prune_state :: %{
+          key: String.t(),
+          id: String.t() | nil,
+          state: :on | :off | :blocked,
+          reason: prune_blocker() | :unreadable | nil
+        }
+
+  @doc """
+  Each destination's pruning state, as a retention pass would find it
+  (#3459): the one place the Destinations tab and `bin/backup prune` work it
+  out, so the two can't drift. Settings only, no secrets.
+
+  `rows` is every stored destination, enabled or not (as `prune_blocker/3`
+  takes them), or `:unreadable` when they couldn't be read. The result has
+  the env destination first, when `BACKUP_RCLONE_REMOTE` is set, then one
+  entry per row, in `rows`' order:
+
+    * `:off` - a stored row whose `prune` is off, or that is disabled
+      (retention never runs there); the env destination while
+      `BACKUP_RCLONE_REMOTE_PRUNE` is off;
+    * `:blocked` - pruning is on, but `prune_blocker/3` names a `reason`,
+      or, for the env destination, the rows are `:unreadable` (`reason:
+      :unreadable`), as they block the pass;
+    * `:on` - a pass would prune it.
+
+  With `:unreadable` rows there are no row entries.
+
+  Options, each defaulting to the value now: `:env` (the env destination's
+  entry, `Destination.env_destination/0`), `:env_location`
+  (`Destination.env_location/0`) and `:env_prune?`
+  (`Backups.rclone_remote_prune?/0`).
+  """
+  @spec prune_states([map()] | :unreadable, keyword()) :: [prune_state()]
+  def prune_states(rows, opts \\ []) do
+    env = Keyword.get_lazy(opts, :env, &Destination.env_destination/0)
+    env_location = Keyword.get_lazy(opts, :env_location, &Destination.env_location/0)
+    env_prune? = Keyword.get_lazy(opts, :env_prune?, &Backups.rclone_remote_prune?/0)
+
+    env_state(env, rows, env_location, env_prune?) ++ row_states(rows, env_location)
+  end
+
+  defp env_state(nil, _rows, _env_location, _env_prune?), do: []
+
+  defp env_state(%{"key" => key}, rows, env_location, env_prune?) do
+    {state, reason} =
+      cond do
+        not env_prune? -> {:off, nil}
+        rows == :unreadable -> {:blocked, :unreadable}
+        reason = prune_blocker(:env, rows, env_location) -> {:blocked, reason}
+        true -> {:on, nil}
+      end
+
+    [%{key: key, id: nil, state: state, reason: reason}]
+  end
+
+  defp row_states(:unreadable, _env_location), do: []
+
+  defp row_states(rows, env_location) when is_list(rows) do
+    for row <- rows do
+      config = %Config{id: row.id, key: "dest:" <> row.id, kind: row.kind, settings: row.settings}
+
+      {state, reason} =
+        cond do
+          not (row.enabled and row.prune) -> {:off, nil}
+          reason = prune_blocker(config, rows, env_location) -> {:blocked, reason}
+          true -> {:on, nil}
+        end
+
+      %{key: config.key, id: row.id, state: state, reason: reason}
     end
   end
 

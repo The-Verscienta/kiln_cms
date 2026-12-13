@@ -289,6 +289,30 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
       assert deleted == dump_and_sidecar(@f)
     end
 
+    test "dry_run returns the plan and deletes nothing (#3456)", %{dir: dir, key: key} do
+      run!(@a, [key])
+      run!(@b, [key])
+      config = fake(key, %{"entries" => listed(@a) ++ listed(@b)})
+
+      assert {:ok, %{deleted: [], units: 0, stopped: nil, plan: plan}} =
+               prune(dir, config, dry_run: true)
+
+      assert Enum.map(plan.delete, & &1.stamp) == [@a]
+      assert Enum.map(plan.keep, & &1.stamp) == [@b]
+      assert deletes() == []
+
+      assert [%{destinations: destinations}] = stored(@a).artifacts
+      assert destinations[key]["status"] == "ok"
+    end
+
+    test "dry_run still refuses a blocked destination, listing nothing (#3456)", %{dir: dir} do
+      env_remote!("offsite:kiln")
+      config = fake("dest:" <> Ecto.UUID.generate(), %{"entries" => listed(@a)})
+
+      assert {:error, :env_overlap_unknown} = prune(dir, config, dry_run: true)
+      refute_received {:fake_destination, :list, _, _}
+    end
+
     test "a listing that fails deletes nothing", %{dir: dir, key: key} do
       run!(@a, [key])
 
@@ -805,6 +829,70 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
       )
 
       assert Backups.status().retention == []
+    end
+  end
+
+  # -- each destination's state (#3459) ---------------------------------------
+
+  describe "prune_states/2" do
+    defp state_row(name, settings, attrs \\ %{}) do
+      Map.merge(
+        %{
+          id: Ecto.UUID.generate(),
+          name: name,
+          kind: "rclone",
+          settings: settings,
+          enabled: true,
+          prune: true
+        },
+        attrs
+      )
+    end
+
+    @env_entry %{"key" => "rclone:r2:kiln", "kind" => "rclone", "label" => "r2:kiln"}
+
+    test "the env destination first, then every row in order: on, off or blocked, and why" do
+      outer = state_row("Outer", %{"remote_name" => "r2", "path" => "site"})
+      # Disabled, so off itself, but it still overlaps the outer one.
+      inner =
+        state_row("Inner", %{"remote_name" => "r2", "path" => "site/inner"}, %{enabled: false})
+
+      apart = state_row("Apart", %{"remote_name" => "b2", "path" => "kiln"})
+      unpruned = state_row("Unpruned", %{"remote_name" => "b2", "path" => "x"}, %{prune: false})
+      rows = [outer, inner, apart, unpruned]
+
+      opts = [env: @env_entry, env_location: {:rclone, "r2", ["kiln"]}, env_prune?: true]
+
+      assert Retention.prune_states(rows, opts) == [
+               %{key: "rclone:r2:kiln", id: nil, state: :on, reason: nil},
+               %{
+                 key: "dest:" <> outer.id,
+                 id: outer.id,
+                 state: :blocked,
+                 reason: :destination_overlap
+               },
+               %{key: "dest:" <> inner.id, id: inner.id, state: :off, reason: nil},
+               %{key: "dest:" <> apart.id, id: apart.id, state: :on, reason: nil},
+               %{key: "dest:" <> unpruned.id, id: unpruned.id, state: :off, reason: nil}
+             ]
+    end
+
+    test "the env destination: off while its switch is off, blocked by rows it can't tell " <>
+           "apart, or by rows that can't be read; absent when unset" do
+      opts = [env: @env_entry, env_location: {:rclone, "r2", ["kiln"]}]
+
+      assert [%{id: nil, state: :off, reason: nil}] =
+               Retention.prune_states([], [env_prune?: false] ++ opts)
+
+      plugin = state_row("Plugin", %{}, %{kind: "fake", enabled: false})
+
+      assert [%{id: nil, state: :blocked, reason: :destination_unknown}, %{state: :off}] =
+               Retention.prune_states([plugin], [env_prune?: true] ++ opts)
+
+      assert [%{id: nil, state: :blocked, reason: :unreadable}] =
+               Retention.prune_states(:unreadable, [env_prune?: true] ++ opts)
+
+      assert Retention.prune_states(:unreadable, env: nil, env_location: nil) == []
     end
   end
 
