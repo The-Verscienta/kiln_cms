@@ -575,6 +575,13 @@ msgstr[1] "%{count} administrateurs de la plateforme n'ont pas d'application d'a
 
 #: lib/kiln_cms/security/posture/checks/plugin_health.ex
 #, elixir-autogen, elixir-format
+msgid "%{count} plugin comes from git or a path; checked for SDK support only."
+msgid_plural "%{count} plugins come from git or a path; checked for SDK support only."
+msgstr[0] "%{count} plugin provient de git ou d'un chemin ; seule la compatibilité SDK a été vérifiée."
+msgstr[1] "%{count} plugins proviennent de git ou d'un chemin ; seule la compatibilité SDK a été vérifiée."
+
+#: lib/kiln_cms/security/posture/checks/plugin_health.ex
+#, elixir-autogen, elixir-format
 msgid "%{count} plugin comes from git or a path; checked for security notices and SDK support only."
 msgid_plural "%{count} plugins come from git or a path; checked for security notices and SDK support only."
 msgstr[0] "%{count} plugin provient de git ou d’un chemin ; seuls les avis de sécurité et la compatibilité SDK ont été vérifiés."
@@ -1252,6 +1259,11 @@ msgstr "%{name} n'a pas de second facteur. Ce site en exige un des %{tier}, et s
 msgid "%{name} has no second factor. This site requires one of %{tier}: they have until %{date} to set it up, and will be asked to before anything else after that."
 msgstr "%{name} n'a pas de second facteur. Ce site en exige un des %{tier} : il a jusqu'au %{date} pour le configurer, et cela lui sera demandé avant toute autre chose ensuite."
 
+#: lib/kiln_cms_web/live/form_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{name} is closed to new submissions and is deleted once a backup of its submissions is ready."
+msgstr "%{name} n'accepte plus de nouvelles soumissions et sera supprimé dès qu'une sauvegarde de ses soumissions sera prête."
+
 #: lib/kiln_cms_web/live/content_editor/shared.ex
 #, elixir-autogen, elixir-format
 msgid "%{name} is editing this field"
@@ -1744,6 +1756,7 @@ msgstr "(introuvable)"
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #: lib/kiln_cms_web/live/form_live.ex
+#: lib/kiln_cms_web/live/form_settings_live.ex
 #: lib/kiln_cms_web/live/governance_live.ex
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #: lib/kiln_cms_web/live/instance_security_log_live.ex
@@ -4306,6 +4319,11 @@ msgstr "Un administrateur confirme la date. Rien n'est publié d'ici là."
 msgid "An administrator can switch it on."
 msgstr "Un administrateur peut l'activer."
 
+#: lib/kiln_cms/security/alert_text.ex
+#, elixir-autogen, elixir-format
+msgid "An administrator reset someone's two-step sign-in"
+msgstr "Un administrateur a réinitialisé la connexion en deux étapes d'une personne"
+
 #: lib/kiln_cms_web/idle_session.ex
 #, elixir-autogen, elixir-format
 msgid "An administrator signed everyone out of this site. Sign in again to continue."
@@ -4663,6 +4681,11 @@ msgstr "S'applique quand un nouvel enregistrement laisse ce champ vide, jamais l
 msgid "Applies only if this site has its own single sign-on. Someone signing in that way for the first time gets an account that waits here; people who already have an account are not affected."
 msgstr "Ne s'applique que si ce site a sa propre authentification unique. Une personne qui se connecte ainsi pour la première fois obtient un compte qui attend ici ; les personnes qui ont déjà un compte ne sont pas concernées."
 
+#: lib/kiln_cms_web/live/settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Applies to every site you administer. The notice in the bell still appears."
+msgstr "S'applique à tous les sites que vous administrez. L'avis dans la cloche apparaît toujours."
+
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
 msgid "Applies to people who sign up with a password on this site. Invitations and existing accounts are not affected, and this site's single sign-on has its own switch below. Turning it off doesn't approve anyone already waiting."
@@ -4738,6 +4761,11 @@ msgstr "Approuver ou refuser les personnes qui s'inscrivent sur ce site."
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
+msgid "Approved %{email}. They can now read this site as a viewer, with these audiences: %{audiences}. We'll email them."
+msgstr "%{email} approuvé. Cette personne peut désormais lire ce site en tant que lecteur, avec ces audiences : %{audiences}. Nous la prévenons par e-mail."
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
 msgid "Approved %{email}. They can now read this site as a viewer. We'll email them."
 msgstr "%{email} approuvé. Cette personne peut maintenant lire ce site en tant que lecteur. Nous allons l'en informer par e-mail."
 
@@ -4760,6 +4788,11 @@ msgstr "Approuvé. %{email} a reçu un lien pour définir un nouveau mot de pass
 #, elixir-autogen, elixir-format
 msgid "Approver"
 msgstr "Approbateur"
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Approving also grants: %{audiences}"
+msgstr "L'approbation accorde aussi : %{audiences}"
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
@@ -5464,6 +5497,7 @@ msgstr "Sauvegarde lancée — cette page se met à jour à la fin."
 #: lib/kiln_cms_web/components/backup_components.ex
 #: lib/kiln_cms_web/console_nav.ex
 #: lib/kiln_cms_web/live/backup_live.ex
+#: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
 msgid "Backups"
 msgstr "Sauvegardes"
@@ -6352,6 +6386,11 @@ msgstr "Vérifier la clé d'hôte"
 msgid "Check now"
 msgstr "Vérifier maintenant"
 
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "Check off-site destinations"
+msgstr "Vérifier les destinations hors site"
+
 #: lib/kiln_cms_web/live/mail_settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "Check outbound port 25"
@@ -6959,6 +6998,7 @@ msgstr "Les groupes se forment à partir des documents publiés et indexés."
 msgid "Code from the email"
 msgstr "Code reçu par e-mail"
 
+#: lib/kiln_cms_web/live/accounts_live.ex
 #: lib/kiln_cms_web/live/totp_enrolment.ex
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
 #, elixir-autogen, elixir-format
@@ -7252,6 +7292,11 @@ msgstr "Confirmer la date"
 #, elixir-autogen, elixir-format
 msgid "Confirm it's you to remove “%{name}”"
 msgstr "Confirmez que c'est bien vous pour supprimer « %{name} »"
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Confirm it's you to reset this account's two-step sign-in"
+msgstr "Confirmez votre identité pour réinitialiser la connexion en deux étapes de ce compte"
 
 #: lib/kiln_cms_web/controllers/two_factor_html/new.html.heex
 #, elixir-autogen, elixir-format
@@ -7657,6 +7702,18 @@ msgstr "Contrôle"
 #, elixir-autogen, elixir-format
 msgid "Conversions"
 msgstr "Conversions"
+
+#: lib/kiln_cms_web/components/backup_components.ex
+#, elixir-autogen, elixir-format
+msgid "Copied off-site to %{count} destination"
+msgid_plural "Copied off-site to %{count} destinations"
+msgstr[0] "Copiée hors site vers %{count} destination"
+msgstr[1] "Copiée hors site vers %{count} destinations"
+
+#: lib/kiln_cms_web/components/backup_components.ex
+#, elixir-autogen, elixir-format
+msgid "Copied off-site to %{ok} of %{total} destinations"
+msgstr "Copiée hors site vers %{ok} destinations sur %{total}"
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #: lib/kiln_cms_web/live/mail_settings_live.ex
@@ -9110,6 +9167,11 @@ msgstr "Supprimer %{name}"
 msgid "Delete %{name} and all its submissions?"
 msgstr "Supprimer %{name} et toutes ses soumissions ?"
 
+#: lib/kiln_cms_web/live/form_live.ex
+#, elixir-autogen, elixir-format
+msgid "Delete %{name} and all its submissions? It stops taking submissions now, and is deleted once a backup of the database is ready (unless backups are off here)."
+msgstr "Supprimer %{name} et toutes ses soumissions ? Il cesse dès maintenant d'accepter des soumissions, et sera supprimé dès qu'une sauvegarde de la base de données sera prête (sauf si les sauvegardes sont désactivées ici)."
+
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
 msgid "Delete %{name}?"
@@ -9459,6 +9521,16 @@ msgstr "Supprimé, dans la corbeille ou invisible pour vous"
 #, elixir-autogen, elixir-format
 msgid "Deleted."
 msgstr "Supprimé."
+
+#: lib/kiln_cms_web/live/form_live.ex
+#, elixir-autogen, elixir-format
+msgid "Deleting after a backup…"
+msgstr "Suppression après une sauvegarde…"
+
+#: lib/kiln_cms_web/live/form_live.ex
+#, elixir-autogen, elixir-format
+msgid "Deleting the form failed. The backup taken before it is kept until a platform admin releases it."
+msgstr "La suppression du formulaire a échoué. La sauvegarde faite avant est conservée jusqu'à ce qu'un administrateur de la plateforme la libère."
 
 #: lib/kiln_cms_web/live/form_settings_live.ex
 #, elixir-autogen, elixir-format
@@ -10820,6 +10892,21 @@ msgstr "Vide ou non"
 msgid "Empty trash"
 msgstr "Vider la corbeille"
 
+#: lib/kiln_cms_web/live/trash_live.ex
+#, elixir-autogen, elixir-format
+msgid "Empty trash is waiting for a backup of the database. Nothing is deleted until the backup is ready, and the trash is left as it is if the backup fails."
+msgstr "Le vidage de la corbeille attend une sauvegarde de la base de données. Rien n'est supprimé avant que la sauvegarde soit prête, et la corbeille reste telle quelle si la sauvegarde échoue."
+
+#: lib/kiln_cms_web/live/trash_live.ex
+#, elixir-autogen, elixir-format
+msgid "Emptying the trash after a backup. This page updates when it's done; you can leave it."
+msgstr "Vidage de la corbeille après une sauvegarde. Cette page se met à jour une fois l'opération terminée ; vous pouvez la quitter."
+
+#: lib/kiln_cms_web/live/trash_live.ex
+#, elixir-autogen, elixir-format
+msgid "Emptying the trash stopped part-way. The backup taken before it is kept until a platform admin releases it."
+msgstr "Le vidage de la corbeille s'est arrêté en cours de route. La sauvegarde faite avant est conservée jusqu'à ce qu'un administrateur de la plateforme la libère."
+
 #: lib/kiln_cms_web/live/automation_live.ex
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #: lib/kiln_cms_web/live/social_live.ex
@@ -11355,6 +11442,11 @@ msgstr "Tous les administrateurs de la plateforme utilisent une application d'au
 #, elixir-autogen, elixir-format
 msgid "Every plugin matches Hex and has no known security notice."
 msgstr "Chaque plugin correspond à Hex et n’a aucun avis de sécurité connu."
+
+#: lib/kiln_cms/security/posture/checks/plugin_health.ex
+#, elixir-autogen, elixir-format
+msgid "Every plugin matches Hex and has no security notice on Hex."
+msgstr "Chaque plugin correspond à Hex et n'a aucun avis de sécurité sur Hex."
 
 #: lib/kiln_cms_web/live/organize_live.ex
 #, elixir-autogen, elixir-format
@@ -12340,6 +12432,11 @@ msgstr "Pour les administrateurs de la plateforme. Tous les comptes de tous les 
 msgid "For search engines, the linked records are"
 msgstr "Pour les moteurs de recherche, les éléments liés sont"
 
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "For someone who lost their authenticator app and every recovery code. Removes their authenticator app, recovery codes and passkeys, signs them out everywhere and emails them; recorded in this site's security log. You confirm with your own second factor."
+msgstr "Pour une personne qui a perdu son application d'authentification et tous ses codes de récupération. Supprime son application d'authentification, ses codes de récupération et ses clés d'accès, la déconnecte partout et la prévient par e-mail ; consigné dans le journal de sécurité de ce site. Vous confirmez avec votre propre second facteur."
+
 #: lib/kiln_cms_web/form_retention_options.ex
 #, elixir-autogen, elixir-format
 msgid "Forever"
@@ -13132,6 +13229,11 @@ msgstr "Couleurs hexadécimales proposées aux éditeurs, séparées par des vir
 
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
+msgid "Hex could not be reached; these results are unknown, not OK."
+msgstr "Hex n'a pas pu être joint ; ces résultats sont inconnus, pas OK."
+
+#: lib/kiln_cms_web/live/system_live.ex
+#, elixir-autogen, elixir-format
 msgid "Hex or the notices feed could not be reached; these results are unknown, not OK."
 msgstr "Impossible de joindre Hex ou le flux des avis ; ces résultats sont inconnus, pas corrects."
 
@@ -13160,6 +13262,11 @@ msgstr "Champ masqué — %{label}"
 #, elixir-autogen, elixir-format
 msgid "Hidden when…"
 msgstr "Masqué quand…"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Hidden while the console shares its address with several sites"
+msgstr "Masqué tant que la console partage son adresse avec plusieurs sites"
 
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
@@ -13493,6 +13600,7 @@ msgid "How to restore a media backup written in several parts"
 msgstr "Comment restaurer une sauvegarde des médias écrite en plusieurs parties"
 
 #: lib/kiln_cms_web/live/security_posture_live.ex
+#: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
 msgid "How to set up a monitor"
 msgstr "Comment configurer une supervision"
@@ -13899,6 +14007,12 @@ msgstr "Dans :"
 #, elixir-autogen, elixir-format
 msgid "Inactive"
 msgstr "Inactif"
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#: lib/kiln_cms_web/live/form_live.ex
+#, elixir-autogen, elixir-format
+msgid "Inactive: its page shows your message while closed."
+msgstr "Inactif : sa page affiche votre message tant qu'il est fermé."
 
 #: lib/kiln_cms_web/console_nav.ex
 #: lib/kiln_cms_web/live/federation_live.ex
@@ -14557,13 +14671,18 @@ msgstr "Protégée de la rétention par un marqueur kiln-<stamp>.keep"
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
-msgid "Kept from retention until a platform admin releases it: starting the operation was interrupted, so Kiln can't tell whether it ran."
-msgstr "Conservée hors de la rétention jusqu’à ce qu’un administrateur de la plateforme la lève : le démarrage de l’opération a été interrompu, Kiln ne peut donc pas savoir si elle a eu lieu."
+msgid "Kept from retention until a platform admin releases it: starting the operation was interrupted, so Kiln can't tell whether it ran. Check whether it did (is the trash empty, is the form gone?) before you release this backup."
+msgstr "Conservée hors de la rétention jusqu’à ce qu’un administrateur de la plateforme la lève : le démarrage de l’opération a été interrompu, Kiln ne peut donc pas savoir si elle a eu lieu. Vérifiez-le (la corbeille est-elle vide, le formulaire a-t-il disparu ?) avant de libérer cette sauvegarde."
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
-msgid "Kept from retention until a platform admin releases it: the operation it was taken for didn't finish."
-msgstr "Conservée hors de la rétention jusqu’à ce qu’un administrateur de la plateforme la lève : l’opération pour laquelle elle a été faite n’a pas abouti."
+msgid "Kept from retention until a platform admin releases it: the operation it was taken for reported a failure, and may have deleted part of what it was asked to. Check what is left before you release this backup."
+msgstr "Conservée hors de la rétention jusqu’à ce qu’un administrateur de la plateforme la lève : l’opération pour laquelle elle a été faite a signalé un échec, et a pu supprimer une partie de ce qui lui était demandé. Vérifiez ce qui reste avant de libérer cette sauvegarde."
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Kept from retention until a platform admin releases it: the operation started, and nothing has reported how it ended for 24 hours. It may have finished or may still be running. Check whether it ran before you release this backup."
+msgstr "Conservée hors de la rétention jusqu’à ce qu’un administrateur de la plateforme la lève : l’opération a démarré, et rien n’a signalé comment elle s’est terminée depuis 24 heures. Elle est peut-être terminée ou encore en cours. Vérifiez si elle a eu lieu avant de libérer cette sauvegarde."
 
 #: lib/kiln_cms_web/live/index_now_live.ex
 #: lib/kiln_cms_web/live/menu_live.ex
@@ -14863,6 +14982,11 @@ msgstr "Dernier test réussi le %{at} sur %{node}"
 msgid "Last updated"
 msgstr "Dernière mise à jour"
 
+#: lib/kiln_cms_web/components/backup_components.ex
+#, elixir-autogen, elixir-format
+msgid "Last verified backup %{ago} ago"
+msgstr "Dernière sauvegarde vérifiée il y a %{ago}"
+
 #: lib/kiln_cms_web/live/analytics_live.ex
 #, elixir-autogen, elixir-format
 msgid "Last viewed"
@@ -14927,6 +15051,8 @@ msgstr "Disposition"
 #: lib/kiln_cms_web/components/console_origin_components.ex
 #: lib/kiln_cms_web/components/core_components.ex
 #: lib/kiln_cms_web/live/backup_log_live.ex
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#: lib/kiln_cms_web/live/form_settings_live.ex
 #: lib/kiln_cms_web/live/governance_live.ex
 #: lib/kiln_cms_web/live/instance_security_log_live.ex
 #: lib/kiln_cms_web/live/password_policy_live.ex
@@ -15905,6 +16031,11 @@ msgstr "lun."
 msgid "Monday"
 msgstr "lundi"
 
+#: lib/kiln_cms_web/live/system_live.ex
+#, elixir-autogen, elixir-format
+msgid "Monitoring? Platform administrators' API keys can read the same health as JSON at %{endpoint}."
+msgstr "Supervision ? Les clés d'API des administrateurs de la plateforme peuvent lire le même état en JSON sur %{endpoint}."
+
 #: lib/kiln_cms_web/live/security_posture_live.ex
 #, elixir-autogen, elixir-format
 msgid "Monitoring? The same checks are available as JSON at %{endpoint}."
@@ -16620,6 +16751,16 @@ msgstr "Suivant"
 msgid "Next attempt"
 msgstr "Prochaine tentative"
 
+#: lib/kiln_cms_web/components/backup_components.ex
+#, elixir-autogen, elixir-format
+msgid "Next backup %{when}"
+msgstr "Prochaine sauvegarde %{when}"
+
+#: lib/kiln_cms_web/components/backup_components.ex
+#, elixir-autogen, elixir-format
+msgid "Next backup %{when}; %{component} isn't scheduled here"
+msgstr "Prochaine sauvegarde %{when} ; %{component} n'est pas planifié ici"
+
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
 msgid "Next backup: %{when} (%{at})"
@@ -17083,10 +17224,25 @@ msgstr "Aucune image pour l'instant — importez-en une dans la"
 msgid "No images yet."
 msgstr "Aucune image pour le moment."
 
+#: lib/kiln_cms_web/components/backup_components.ex
+#, elixir-autogen, elixir-format
+msgid "No in-app schedule (host cron, if set up)"
+msgstr "Aucune planification dans l'application (cron de l'hôte, s'il est configuré)"
+
 #: lib/kiln_cms/security/posture/checks/plugin_health.ex
 #, elixir-autogen, elixir-format
 msgid "No installed plugin has a known security notice or SDK problem."
 msgstr "Aucun plugin installé n’a d’avis de sécurité connu ni de problème de SDK."
+
+#: lib/kiln_cms/security/posture/checks/plugin_health.ex
+#, elixir-autogen, elixir-format
+msgid "No installed plugin has an SDK problem or a security notice on Hex; the security notices feed was not checked."
+msgstr "Aucun plugin installé n'a de problème de SDK ni d'avis de sécurité sur Hex ; le flux d'avis de sécurité n'a pas été vérifié."
+
+#: lib/kiln_cms/security/posture/checks/plugin_health.ex
+#, elixir-autogen, elixir-format
+msgid "No installed plugin has an SDK problem; security notices were not checked."
+msgstr "Aucun plugin installé n'a de problème de SDK ; les avis de sécurité n'ont pas été vérifiés."
 
 #: lib/kiln_cms_web/live/image_backend_live.ex
 #, elixir-autogen, elixir-format
@@ -17189,6 +17345,11 @@ msgstr "Aucun menu pour l'instant"
 #, elixir-autogen, elixir-format
 msgid "No minimum"
 msgstr "Sans minimum"
+
+#: lib/kiln_cms_web/components/backup_components.ex
+#, elixir-autogen, elixir-format
+msgid "No off-site copy recorded"
+msgstr "Aucune copie hors site enregistrée"
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
@@ -17563,6 +17724,16 @@ msgstr "Sans agent utilisateur"
 msgid "No value yet."
 msgstr "Pas encore de valeur."
 
+#: lib/kiln_cms_web/components/backup_components.ex
+#, elixir-autogen, elixir-format
+msgid "No verified %{component} backup yet"
+msgstr "Aucune sauvegarde vérifiée de %{component} pour l'instant"
+
+#: lib/kiln_cms_web/components/backup_components.ex
+#, elixir-autogen, elixir-format
+msgid "No verified backup yet"
+msgstr "Aucune sauvegarde vérifiée pour l'instant"
+
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
 msgid "No versions recorded."
@@ -17725,6 +17896,11 @@ msgstr "Indisponible"
 msgid "Not available from this network"
 msgstr "Indisponible depuis ce réseau"
 
+#: lib/kiln_cms_web/live/system_live.ex
+#, elixir-autogen, elixir-format
+msgid "Not checked"
+msgstr "Non vérifié"
+
 #: lib/kiln_cms_web/live/organize_live.ex
 #, elixir-autogen, elixir-format
 msgid "Not classified right now — the embedding budget has no room. Reload later."
@@ -17734,6 +17910,11 @@ msgstr "Non classé pour l'instant — le budget d'embeddings est épuisé. Rech
 #, elixir-autogen, elixir-format
 msgid "Not configured"
 msgstr "Non configurée"
+
+#: lib/kiln_cms_web/components/backup_components.ex
+#, elixir-autogen, elixir-format
+msgid "Not copied off-site"
+msgstr "Non copiée hors site"
 
 #: lib/kiln_cms_web/live/experiment_live.ex
 #, elixir-autogen, elixir-format
@@ -17981,6 +18162,11 @@ msgstr "Rien n'a changé. Pour recevoir la newsletter, abonnez-vous de nouveau s
 #, elixir-autogen, elixir-format
 msgid "Nothing has written %{path} yet. Either no backup has run, or it writes somewhere else."
 msgstr "Rien n'a encore écrit %{path}. Soit aucune sauvegarde n'a été lancée, soit elle écrit ailleurs."
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Nothing has written manifest.json in the backup directory yet. Either no backup has run, or it writes somewhere else."
+msgstr "Rien n'a encore écrit manifest.json dans le répertoire de sauvegarde. Soit aucune sauvegarde n'a eu lieu, soit elle écrit ailleurs."
 
 #: lib/kiln_cms_web/live/configure_live.ex
 #, elixir-autogen, elixir-format
@@ -18249,6 +18435,11 @@ msgstr "Désactivé"
 #, elixir-autogen, elixir-format
 msgid "Off - don't warn"
 msgstr "Désactivé : ne pas avertir"
+
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Off while in-app backups are off"
+msgstr "Désactivé tant que les sauvegardes dans l'application sont désactivées"
 
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #, elixir-autogen, elixir-format
@@ -18659,6 +18850,11 @@ msgstr "Seul un administrateur permanent de la plateforme peut approuver un comp
 #, elixir-autogen, elixir-format
 msgid "Only a standing platform admin can lift a sign-in pause."
 msgstr "Seul un administrateur permanent de la plateforme peut lever une pause de connexion."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Only a standing platform admin can reset someone's two-step sign-in."
+msgstr "Seul un administrateur permanent de la plateforme peut réinitialiser la connexion en deux étapes d'une autre personne."
 
 #: lib/kiln_cms_web/controllers/page_html.ex
 #, elixir-autogen, elixir-format
@@ -19610,8 +19806,8 @@ msgstr "Les personnes qui peuvent modifier les réglages de ce site."
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
-msgid "People who signed up on this site and are waiting for an administrator. Until approved they can sign in, but can only read what's public."
-msgstr "Les personnes inscrites sur ce site qui attendent un administrateur. Tant qu'elles ne sont pas approuvées, elles peuvent se connecter mais ne lisent que ce qui est public."
+msgid "People who signed up on this site and are waiting for an administrator. Until approved they can sign in, but read only what's public. Those who confirmed their address are emailed your decision."
+msgstr "Les personnes inscrites sur ce site qui attendent un administrateur. Tant qu'elles ne sont pas approuvées, elles peuvent se connecter mais ne lisent que ce qui est public. Celles qui ont confirmé leur adresse reçoivent votre décision par e-mail."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -19635,8 +19831,8 @@ msgstr "Supprimer définitivement %{name} ? Cette action est irréversible."
 
 #: lib/kiln_cms_web/live/trash_live.ex
 #, elixir-autogen, elixir-format
-msgid "Permanently delete everything in the trash? This can't be undone."
-msgstr "Supprimer définitivement tout le contenu de la corbeille ? Cette action est irréversible."
+msgid "Permanently delete everything in the trash? This can't be undone here. A backup of the database is taken first (unless backups are off), and restoring it is the only way back."
+msgstr "Supprimer définitivement tout le contenu de la corbeille ? Cette action est irréversible ici. Une sauvegarde de la base de données est faite d'abord (sauf si les sauvegardes sont désactivées), et la restaurer est le seul moyen de revenir en arrière."
 
 #: lib/kiln_cms_web/live/trash_live.ex
 #, elixir-autogen, elixir-format
@@ -21908,6 +22104,16 @@ msgstr "Réinitialiser ce site à la personnalisation de marque par défaut ?"
 msgid "Reset to defaults"
 msgstr "Réinitialiser aux valeurs par défaut"
 
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Reset two-step sign-in"
+msgstr "Réinitialiser la connexion en deux étapes"
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Reset two-step sign-in for %{email}? Their authenticator app, recovery codes and passkeys are removed and every session ends. Until they set up a new factor, their password alone signs in wherever no site requires one."
+msgstr "Réinitialiser la connexion en deux étapes pour %{email} ? Son application d'authentification, ses codes de récupération et ses clés d'accès sont supprimés et toutes ses sessions prennent fin. Tant qu'un nouveau facteur n'est pas configuré, son mot de passe seul suffit pour se connecter partout où aucun site n'en exige un."
+
 #: lib/kiln_cms_web/live/auth_page_title.ex
 #, elixir-autogen, elixir-format
 msgid "Reset your password"
@@ -21917,6 +22123,11 @@ msgstr "Réinitialiser votre mot de passe"
 #, elixir-autogen, elixir-format
 msgid "Reset your password to confirm it."
 msgstr "Réinitialisez votre mot de passe pour la confirmer."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Resetting…"
+msgstr "Réinitialisation…"
 
 #: lib/kiln_cms_web/components/block_discussion_components.ex
 #, elixir-autogen, elixir-format
@@ -23854,6 +24065,11 @@ msgstr "Défini"
 
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
+msgid "Set %{variable} to check plugins against a notices feed; a fork or mirror of the update feed has none by default."
+msgstr "Définissez %{variable} pour vérifier les plugins auprès d'un flux d'avis de sécurité ; un fork ou un miroir du flux de mises à jour n'en a aucun par défaut."
+
+#: lib/kiln_cms_web/live/system_live.ex
+#, elixir-autogen, elixir-format
 msgid "Set KILN_CONSOLE_HOST to a host no organization controls, such as console under your main host, point it and every subdomain of it at Kiln in DNS and TLS, and restart. Each organization's console then gets its own host, its slug followed by the console host. Otherwise, grant organization admin only to people you would trust with the console."
 msgstr "Définissez KILN_CONSOLE_HOST sur un hôte qu'aucune organisation ne contrôle, par exemple console sous votre hôte principal, faites pointer cet hôte et tous ses sous-domaines vers Kiln dans le DNS et le TLS, puis redémarrez. La console de chaque organisation a alors son propre hôte : son slug suivi de l'hôte de la console. Sinon, n'accordez le rôle d'administrateur d'organisation qu'à des personnes à qui vous confieriez la console."
 
@@ -23955,6 +24171,7 @@ msgstr "Configurer mon compte"
 msgid "Set up two-step sign-in"
 msgstr "Configurer la connexion en deux étapes"
 
+#: lib/kiln_cms_web/live/accounts_live.ex
 #: lib/kiln_cms_web/live/totp_enrolment.ex
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
 #, elixir-autogen, elixir-format
@@ -24421,6 +24638,11 @@ msgstr "Déconnexion après inactivité"
 #, elixir-autogen, elixir-format
 msgid "Sign out, then sign in again with a passkey. For 15 minutes after that, you can remove a passkey without a code."
 msgstr "Déconnectez-vous, puis reconnectez-vous avec une clé d'accès. Pendant les 15 minutes qui suivent, vous pourrez supprimer une clé d'accès sans code."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Sign out, then sign in again with a passkey. For 15 minutes after that, you can reset without a code."
+msgstr "Déconnectez-vous, puis reconnectez-vous avec une clé d'accès. Pendant les 15 minutes qui suivent, vous pouvez réinitialiser sans code."
 
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
@@ -25141,6 +25363,11 @@ msgstr "Campagne de printemps"
 #, elixir-autogen, elixir-format
 msgid "Standard — the stock look"
 msgstr "Standard — l'apparence d'origine"
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Standing admins of this site get a notice and an email when someone who confirmed their address is waiting. Opening this page marks yours read."
+msgstr "Les administrateurs permanents de ce site reçoivent un avis et un e-mail quand une personne ayant confirmé son adresse est en attente. Ouvrir cette page marque le vôtre comme lu."
 
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
@@ -26261,6 +26488,7 @@ msgstr "Ce code n'est pas valide — l'authentification à deux facteurs reste a
 msgid "That code isn't valid — try again."
 msgstr "Ce code n'est pas valide — réessayez."
 
+#: lib/kiln_cms_web/live/accounts_live.ex
 #: lib/kiln_cms_web/live/totp_enrolment.ex
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
 #, elixir-autogen, elixir-format
@@ -26740,6 +26968,11 @@ msgstr "Le compte n'a pas pu être créé."
 msgid "The account could not be set up."
 msgstr "Le compte n’a pas pu être configuré."
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "The account couldn't be erased, so nothing was changed and the registration is still waiting. Try again, or set When you reject someone to Keep the account."
+msgstr "Le compte n'a pas pu être effacé : rien n'a donc été modifié et l'inscription est toujours en attente. Réessayez, ou réglez Quand vous refusez quelqu’un sur Conserver le compte."
+
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
 msgid "The account is erased: the email is replaced with a tombstone, the password destroyed, passkeys and sign-in links deleted, every session revoked. The row itself stays, because the audit trail and every byline reference it — nothing personal is left on it."
@@ -26789,6 +27022,16 @@ msgstr "La sauvegarde a changé entre-temps. Réessayez."
 #, elixir-autogen, elixir-format
 msgid "The backup directory and the media exclusion patterns are hidden too."
 msgstr "Le répertoire des sauvegardes et les motifs d'exclusion des médias sont masqués aussi."
+
+#: lib/kiln_cms_web/live/trash_live.ex
+#, elixir-autogen, elixir-format
+msgid "The backup is ready. Emptying the trash now…"
+msgstr "La sauvegarde est prête. Vidage de la corbeille en cours…"
+
+#: lib/kiln_cms_web/components/backup_components.ex
+#, elixir-autogen, elixir-format
+msgid "The backup schedules couldn't be read"
+msgstr "Impossible de lire les planifications de sauvegarde"
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
@@ -26925,6 +27168,12 @@ msgstr "La réponse automatique de la copie reste désactivée : son modèle cit
 #, elixir-autogen, elixir-format
 msgid "The current date and time"
 msgstr "La date et l'heure actuelles"
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#: lib/kiln_cms_web/live/form_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "The daily job that deletes entries is turned off on this server, so no entries are deleted until it is turned back on."
+msgstr "La tâche quotidienne qui supprime les réponses est désactivée sur ce serveur : aucune réponse n'est donc supprimée tant qu'elle n'est pas réactivée."
 
 #: lib/kiln_cms_web/console_nav.ex
 #, elixir-autogen, elixir-format
@@ -27071,6 +27320,11 @@ msgstr "Les entrées n'ont pas été modifiées : le nom machine du champ a enco
 msgid "The entry limit is deployment-wide and not configurable per site: it bounds the work a feed request costs the server, rather than expressing a publishing choice."
 msgstr "La limite d'entrées vaut pour tout le déploiement et n'est pas configurable par site : elle borne le travail qu'une requête de flux coûte au serveur, plutôt que d'exprimer un choix éditorial."
 
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The error names paths on this server, so it isn't shown while the console shares its address with several sites. It is in manifest.json and in the server's log."
+msgstr "L'erreur cite des chemins de ce serveur : elle n'est donc pas affichée tant que la console partage son adresse avec plusieurs sites. Elle figure dans manifest.json et dans le journal du serveur."
+
 #: lib/kiln_cms_web/live/password_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "The exception is someone who also administers another site: their password is held to the strictest policy among the sites they administer, so it may still be checked here."
@@ -27173,6 +27427,11 @@ msgstr "Le formulaire est complet et refuse les nouvelles réponses."
 msgid "The form now holds the stored values. What you entered is below; changed fields are marked."
 msgstr "Le formulaire contient maintenant les valeurs enregistrées. Ce que vous avez saisi figure ci-dessous ; les champs modifiés sont signalés."
 
+#: lib/kiln_cms_web/live/form_live.ex
+#, elixir-autogen, elixir-format
+msgid "The form was not deleted: %{reason}"
+msgstr "Le formulaire n'a pas été supprimé : %{reason}"
+
 #: lib/kiln_cms_web/components/computed_builder_components.ex
 #, elixir-autogen, elixir-format
 msgid "The formula %{problem}."
@@ -27237,6 +27496,11 @@ msgstr "L'icône de l'application d'édition installée sur l'écran d'accueil d
 #, elixir-autogen, elixir-format
 msgid "The iframe sizes itself to the form."
 msgstr "L'iframe s'ajuste à la taille du formulaire."
+
+#: lib/kiln_cms_web/components/backup_components.ex
+#, elixir-autogen, elixir-format
+msgid "The in-app schedule isn't running here"
+msgstr "La planification de l'application ne s'exécute pas ici"
 
 #: lib/kiln_cms_web/controllers/security_log_export_controller.ex
 #, elixir-autogen, elixir-format
@@ -27440,6 +27704,11 @@ msgstr "Le nombre d'éléments enregistrés a changé depuis votre dernier coup 
 #, elixir-autogen, elixir-format
 msgid "The number rounded, to a whole number or to some decimal places."
 msgstr "Le nombre arrondi, à l’entier ou à un certain nombre de décimales."
+
+#: lib/kiln_cms_web/components/backup_components.ex
+#, elixir-autogen, elixir-format
+msgid "The off-site copy couldn't be checked"
+msgstr "Impossible de vérifier la copie hors site"
 
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
@@ -27962,6 +28231,11 @@ msgstr "La durée pour les administrateurs ne peut pas dépasser celle de tout l
 msgid "The title is about %{pixels}px wide — over the %{max}px Google shows, so it may be cut off."
 msgstr "Le titre fait environ %{pixels}px de large, au-delà des %{max}px affichés par Google : il risque d'être tronqué."
 
+#: lib/kiln_cms_web/live/trash_live.ex
+#, elixir-autogen, elixir-format
+msgid "The trash was not emptied: %{reason}"
+msgstr "La corbeille n'a pas été vidée : %{reason}"
+
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "The two-step sign-in settings could not be saved."
@@ -28220,13 +28494,28 @@ msgstr "Ce compte n'a rien écrit."
 
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
+msgid "This account has been erased, so it has no second factor to reset."
+msgstr "Ce compte a été effacé : il n'a donc pas de second facteur à réinitialiser."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
 msgid "This account has been erased, so it has no sign-in pause to lift."
 msgstr "Ce compte a été effacé, il n'a donc pas de pause de connexion à lever."
 
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
+msgid "This account has no second factor to reset."
+msgstr "Ce compte n'a pas de second facteur à réinitialiser."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
 msgid "This account isn't a member of this site. Lift its sign-in pause from the console of a site it belongs to, where it is recorded in that site's security log."
 msgstr "Ce compte n'est pas membre de ce site. Levez sa pause de connexion depuis la console d'un site dont il est membre : elle sera consignée dans le journal de sécurité de ce site."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "This account isn't a member of this site. Reset its two-step sign-in from the console of a site it belongs to, where it is recorded in that site's security log."
+msgstr "Ce compte n'est pas membre de ce site. Réinitialisez sa connexion en deux étapes depuis la console d'un site dont il fait partie, où c'est consigné dans le journal de sécurité de ce site."
 
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
@@ -28626,6 +28915,13 @@ msgstr "Le type de ce champ n'accepte plus de liste. L'enregistrement ne conserv
 msgid "This file cannot be imported"
 msgstr "Ce fichier ne peut pas être importé"
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "This form already holds its maximum number of entries, so %{count} entry stays in spam. Delete entries or raise Maximum entries to make room."
+msgid_plural "This form already holds its maximum number of entries, so %{count} entries stay in spam. Delete entries or raise Maximum entries to make room."
+msgstr[0] "Ce formulaire contient déjà son nombre maximal de réponses : %{count} réponse reste donc dans le spam. Supprimez des réponses ou augmentez le Nombre maximal de réponses pour faire de la place."
+msgstr[1] "Ce formulaire contient déjà son nombre maximal de réponses : %{count} réponses restent donc dans le spam. Supprimez des réponses ou augmentez le Nombre maximal de réponses pour faire de la place."
+
 #: lib/kiln_cms_web/controllers/form_controller.ex
 #, elixir-autogen, elixir-format
 msgid "This form doesn't exist or no longer takes submissions."
@@ -28733,6 +29029,11 @@ msgstr "C'est la version la plus récente de Kiln."
 #, elixir-autogen, elixir-format
 msgid "This is the newest released version of Kiln."
 msgstr "Il s'agit de la version la plus récente de Kiln."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "This is your own account. Reset your own two-step sign-in in Settings, where turning it off asks for a code."
+msgstr "C'est votre propre compte. Réinitialisez votre connexion en deux étapes dans Paramètres, où la désactiver demande un code."
 
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
@@ -29982,6 +30283,16 @@ msgstr "Connexion en deux étapes obligatoire"
 msgid "Two-step sign-in requirement changed"
 msgstr "Exigence de connexion en deux étapes modifiée"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Two-step sign-in reset by an admin"
+msgstr "Connexion en deux étapes réinitialisée par un administrateur"
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Two-step sign-in reset for %{email}. They were signed out everywhere and emailed."
+msgstr "Connexion en deux étapes réinitialisée pour %{email}. Cette personne a été déconnectée partout et prévenue par e-mail."
+
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "Two-step sign-in settings saved."
@@ -30941,8 +31252,8 @@ msgstr "En attente d'approbation"
 
 #: lib/kiln_cms_web/live/account_live.ex
 #, elixir-autogen, elixir-format
-msgid "Waiting for approval on %{site}. You can sign in, but you can only read what's public here until an administrator approves your registration."
-msgstr "En attente d'approbation sur %{site}. Vous pouvez vous connecter, mais vous ne lirez ici que ce qui est public jusqu'à ce qu'un administrateur approuve votre inscription."
+msgid "Waiting for approval on %{site}. Until an administrator there approves your registration, you can only read what's public on that site."
+msgstr "En attente d'approbation sur %{site}. Tant qu'un administrateur de ce site n'a pas approuvé votre inscription, vous ne pouvez lire que ce qui y est public."
 
 #: lib/kiln_cms/notifications.ex
 #, elixir-autogen, elixir-format
@@ -31020,6 +31331,11 @@ msgstr "Avertissements et erreurs"
 #, elixir-autogen, elixir-format
 msgid "We can't find the internet"
 msgstr "Connexion Internet introuvable"
+
+#: lib/kiln_cms_web/controllers/billing_controller.ex
+#, elixir-autogen, elixir-format
+msgid "We couldn't check your registration on this site just now. Please try again."
+msgstr "Nous n'avons pas pu vérifier votre inscription sur ce site pour le moment. Veuillez réessayer."
 
 #: lib/kiln_cms_web/controllers/error_html/404.html.heex
 #, elixir-autogen, elixir-format
@@ -31230,6 +31546,11 @@ msgstr "Que doit faire le modèle ?"
 #, elixir-autogen, elixir-format
 msgid "What the colours mean"
 msgstr "Ce que signifient les couleurs"
+
+#: lib/kiln_cms_web/live/system_live.ex
+#, elixir-autogen, elixir-format
+msgid "What these badges mean"
+msgstr "Ce que signifient ces badges"
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -31840,6 +32161,11 @@ msgstr "Vous pouvez aussi utiliser une clé d'accès."
 #, elixir-autogen, elixir-format
 msgid "You can author and start one, but no variant is served and nothing is measured until the operator turns experiments on."
 msgstr "Vous pouvez en rédiger et en démarrer une, mais aucune variante n'est servie et rien n'est mesuré tant que l'opérateur n'active pas les expériences."
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "You can see who is waiting, but only a standing admin of this site, or a standing platform admin, can approve or reject them. A temporary admin role doesn't include deciding registrations."
+msgstr "Vous pouvez voir qui est en attente, mais seul un administrateur permanent de ce site, ou un administrateur permanent de la plateforme, peut les approuver ou les refuser. Un rôle d'administrateur temporaire ne permet pas de statuer sur les inscriptions."
 
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #: lib/kiln_cms_web/live/presentation_live.ex
@@ -33763,6 +34089,11 @@ msgstr "contient plus de %{max} valeurs"
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
+msgid "held (no end reported)"
+msgstr "conservée (aucune fin signalée)"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
 msgid "held (operation failed)"
 msgstr "retenue (l’opération a échoué)"
 
@@ -34601,6 +34932,11 @@ msgstr "seul un champ d'heure ou de date et heure accepte une limite d'heure"
 #, elixir-autogen, elixir-format
 msgid "operation never started"
 msgstr "l’opération n’a jamais démarré"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "operation refused before it started (%{reason})"
+msgstr "opération refusée avant son démarrage (%{reason})"
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format

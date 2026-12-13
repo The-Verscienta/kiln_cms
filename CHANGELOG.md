@@ -94,6 +94,15 @@ Every summary line below that was shortened links to its own entry there.
 - **Plugin blocks: `:web` artifacts fired before the upgrade keep their old code-block HTML until each document is re-published or re-fired; run `mix kiln.refire_all` after deploying to update them all (optional).**
   ([#2466](https://github.com/The-Verscienta/kiln_cms/issues/2466) · [long form](docs/changelog/unreleased.md#plugin-code-blocks-refire))
 
+- **Backups: empty trash and deleting a form with submissions now run in a new Oban queue, `backup_operations`, after a database backup; a failed backup deletes nothing.**
+  An expand-only migration adds a nullable column; let the queue drain before rolling back. `BACKUP_BEFORE_ALLOW_FAILURE`, or `BACKUP_BEFORE_<OP>=false`, restores immediate deletion without a working backup setup.
+  ([#2228](https://github.com/The-Verscienta/kiln_cms/issues/2228) · [long form](docs/changelog/unreleased.md#backup-before-editor-operations-upgrade))
+- **Registrations: a temporary site admin can no longer approve or reject registrations; anyone who relied on a temporary site admin grant to clear the queue needs a standing admin membership, or a standing platform admin.**
+  No migration.
+  (part of [#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#registration-standing-admin-upgrade))
+- **Backups: if you alerted on `kiln_cms_backups_retention_skipped_count` to catch failed `bin/backup prune` runs, check the command's exit code instead; that alert is now only for a backup's own prune step.**
+  ([#3457](https://github.com/The-Verscienta/kiln_cms/issues/3457) · [long form](docs/changelog/unreleased.md#retention-skipped-metric-upgrade))
+
 ### Added
 
 - **Security posture: a new installation line, Post-quantum key exchange (`core.post_quantum`), says whether connections Kiln opens offer hybrid ML-KEM-768 + X25519 over TLS and SSH; each boot logs what this node's crypto offers.**
@@ -161,6 +170,20 @@ Every summary line below that was shortened links to its own entry there.
 - **An overlay can let one of its own update actions write trashed content rows, by adding `change {KilnCMS.CMS.Changes.AllowTrashedWrites, reason: "…"}` to that action.**
   ([#2530](https://github.com/The-Verscienta/kiln_cms/issues/2530) · [long form](docs/changelog/unreleased.md#overlay-trashed-writes-opt-out))
 
+- **Empty trash and deleting a form with submissions back up first.**
+  Each takes a database backup and holds it until it succeeds; a failed backup deletes nothing.
+  ([#2228](https://github.com/The-Verscienta/kiln_cms/issues/2228) · [long form](docs/changelog/unreleased.md#backup-before-editor-operations))
+- **Overview backup strips show the schedule, the last verified backup and the off-site copy, with a quiet line under the grid when all is well.**
+  ([#2231](https://github.com/The-Verscienta/kiln_cms/issues/2231) · [long form](docs/changelog/unreleased.md#backup-overview-status-facts))
+- **A platform admin can reset someone's two-step sign-in when they have lost their authenticator app and every recovery code.**
+  In **Accounts**, it removes the app, recovery codes and passkeys, signs them out everywhere and emails them; the admin confirms with their own second factor.
+  ([#2536](https://github.com/The-Verscienta/kiln_cms/issues/2536) · [long form](docs/changelog/unreleased.md#admin-second-factor-reset))
+- **System → Plugins ends with a "What these badges mean" link and a pointer to `GET /api/security/plugin-health` for monitors.**
+  ([#2567](https://github.com/The-Verscienta/kiln_cms/issues/2567) · [#3140](https://github.com/The-Verscienta/kiln_cms/issues/3140) · [long form](docs/changelog/unreleased.md#plugin-health-guide-and-api))
+- **`GET /api/security/plugin-health` adds `notices.items[].patched` and `integrity.locked`/`integrity.registry`.**
+  Both are additive within v1, always present, and null when they don't apply.
+  ([#3138](https://github.com/The-Verscienta/kiln_cms/issues/3138) · [docs](docs/api.md#plugin-health-fields))
+
 ### Changed
 
 - **A passing SFTP Test records the host key it verified and is dated from its start, and any contact refused for a changed host key blocks pruning on nested SFTP pairs until both pass a Test again.**
@@ -195,6 +218,14 @@ Every summary line below that was shortened links to its own entry there.
 - **A release's "Unpublish on go-live" reads as a request ("Ask an admin to unpublish on go-live") for an editor who may not publish, and Team → Publishing says the switch also decides who takes content down.**
   ([#2474](https://github.com/The-Verscienta/kiln_cms/issues/2474) · [long form](docs/changelog/unreleased.md#takedown-copy-2474))
 
+- **Form retention deletes in batches of 1,000 and records one event per form per run; a full form keeps an entry in spam instead of going past Maximum entries.**
+  With `KILN_FORM_RETENTION_CRON=false` the console no longer shows deletion dates; Learn more links on the form retention, availability and erasure settings. Decision record ADR 0110.
+  ([#3813](https://github.com/The-Verscienta/kiln_cms/issues/3813) · [#2265](https://github.com/The-Verscienta/kiln_cms/issues/2265) · [long form](docs/changelog/unreleased.md#form-retention-follow-ups))
+- **Plugin health says only what was checked: a "Not checked" badge when plugin checks are off, honest posture wording with the notices feed off, and a Plugins state line that names `KILN_SECURITY_NOTICES_URL`.**
+  ([#2567](https://github.com/The-Verscienta/kiln_cms/issues/2567) · [long form](docs/changelog/unreleased.md#plugin-health-not-checked))
+- **`bin/backup prune` now lists what each prunable destination would delete, and a failed prune report no longer counts as a skipped retention pass.**
+  ([#3456](https://github.com/The-Verscienta/kiln_cms/issues/3456) · [#3457](https://github.com/The-Verscienta/kiln_cms/issues/3457) · [#3459](https://github.com/The-Verscienta/kiln_cms/issues/3459) · [long form](docs/changelog/unreleased.md#backup-prune-destination-plan))
+
 ### Fixed
 
 - **Search: a query word is split into a name only when one title or flagged name holds the parts side by side, so ordinary words on a pinyin catalog (`huang` → `hua ng`, `pain` → `pa in`) no longer run the compound leg.**
@@ -228,6 +259,16 @@ Every summary line below that was shortened links to its own entry there.
   ([#2511](https://github.com/The-Verscienta/kiln_cms/issues/2511) · [long form](docs/changelog/unreleased.md#unlock-link-lifts-before-it-is-spent))
 - **CI: the required `Compile, lint, scan & test` check fails with the shard's name when GitHub never schedules a test shard, and says to re-run the whole workflow (`gh run rerun <id>`, not "Re-run failed jobs").**
   ([#2525](https://github.com/The-Verscienta/kiln_cms/issues/2525) · [long form](docs/changelog/unreleased.md#ci-missing-shard-gate-2525))
+
+- **The Backups page hides the server's paths while the console shares an origin.**
+  ([#3781](https://github.com/The-Verscienta/kiln_cms/issues/3781) · [long form](docs/changelog/unreleased.md#backup-history-paths-hidden))
+- **Backups Settings tab notes "Off while in-app backups are off" on Back up before migrations.**
+  ([#3780](https://github.com/The-Verscienta/kiln_cms/issues/3780) · [long form](docs/changelog/unreleased.md#backup-before-migrate-off-note))
+- **Deciding registrations now takes a standing site admin, and pre-set audiences show on the queue and stop an erasure.**
+  (part of [#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [#3396](https://github.com/The-Verscienta/kiln_cms/issues/3396) · [#3397](https://github.com/The-Verscienta/kiln_cms/issues/3397) · [long form](docs/changelog/unreleased.md#registration-standing-admin-decides))
+- **`mix kiln.plugins.doctor`, System's plugin list and `mix kiln.plugins.list` no longer hang on a plugin whose `security_checks/0`, or a check's `title/0`, blocks.**
+  It is cut off after 1 s, logged once, and reported by the doctor.
+  ([#3812](https://github.com/The-Verscienta/kiln_cms/issues/3812) · [long form](docs/changelog/unreleased.md#plugin-metadata-reads-bounded))
 
 ### Security
 
