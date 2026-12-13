@@ -5803,6 +5803,11 @@ holds. A `.keep` recovery point in `BACKUP_DIR`, or a
 [hold before an editor operation](#backups-held-before-an-editor-operation),
 keeps that backup on every destination too. The markers themselves are never copied to a destination.
 
+To see what the next pass would delete on each destination whose pruning is
+on, run `bin/backup prune`: it runs this retention as a dry run, listing the
+destination and deleting nothing
+([See what retention would delete](backup-cli.md#see-what-retention-would-delete)).
+
 **It deletes only what this server's backup directory sent there.** A
 backup is deleted from a destination only when its History row was made by
 an in-app backup (not imported from a cron backup), records it being sent

@@ -757,11 +757,29 @@ defmodule KilnCMS.Backups.CLITest do
         {:ok, %{plan: %{delete: [], keep: [], last_good: %{db: nil, media: nil}}}}
       end
 
-      {0, decoded} = json(["prune"], retention: retention)
+      test = self()
+
+      destination_retention = fn _dir, config, _opts ->
+        send(test, {:destination_dry_run, config.key})
+        {:ok, %{plan: %{delete: [], keep: [], unowned: [], other_directory: []}}}
+      end
+
+      opts = [retention: retention, destination_retention: destination_retention]
+      {0, decoded} = json(["prune"], opts)
       by_name = Map.new(decoded["destinations"], &{&1["name"], &1})
 
       assert Map.keys(by_name) |> Enum.sort() == ["Off", "On", "Outer"]
-      keys!(by_name["On"], ~w(key name kind state reason_code reason))
+      keys!(by_name["On"], ~w(key name kind state reason_code reason would_delete kept error))
+
+      # Only the destination whose pruning is on is planned (#3456).
+      on_key = "dest:" <> on.id
+      assert_received {:destination_dry_run, ^on_key}
+      refute_received {:destination_dry_run, _}
+      assert %{"would_delete" => [], "kept" => 0, "error" => nil} = by_name["On"]
+
+      for name <- ["Off", "Outer"],
+          do: assert(%{"would_delete" => nil, "kept" => nil} = by_name[name])
+
       assert %{"state" => "on", "key" => key} = by_name["On"]
       assert key == "dest:" <> on.id
       assert %{"state" => "off"} = by_name["Off"]
@@ -770,8 +788,117 @@ defmodule KilnCMS.Backups.CLITest do
       assert %{"state" => "blocked", "reason_code" => "destination_overlap"} = by_name["Outer"]
       assert by_name["Outer"]["key"] == "dest:" <> blocked.id
 
-      {0, text} = main(["prune"], retention: retention)
+      {0, text} = main(["prune"], opts)
       assert text =~ "Outer (local): pruning blocked: it overlaps another backup destination"
+      assert text =~ "nothing would be deleted there; 0 kept"
+    end
+
+    @tag :tmp_dir
+    test "lists what each prunable destination would delete, and deletes nothing there " <>
+           "(#3456)",
+         %{dir: dir, tmp_dir: tmp_dir} do
+      put_backups(local_destination_roots: [tmp_dir])
+      site = Path.join(tmp_dir, "site")
+      File.mkdir_p!(Path.join(site, "db"))
+      admin = BackupSchedules.platform_admin()
+
+      dest =
+        Backups.create_backup_destination!(
+          %{name: "NAS", kind: "local", settings: %{"path" => site}},
+          actor: admin
+        )
+
+      key = "dest:" <> dest.id
+      {:ok, dir_id} = KilnCMS.Backups.DirId.local(dir)
+      old = System.os_time(:second) - 400 * 86_400
+
+      # Three in-app backups this directory sent there: the two older ones
+      # have aged out, the newest is kept.
+      for stamp <- ["20200101-000000", "20200201-000000", "20200301-000000"] do
+        {:ok, artifact} =
+          Artifact.from_manifest(%{kind: "db", path: "db/kiln-db-#{stamp}.dump", verified: true})
+
+        artifact =
+          Map.update!(artifact, :destinations, &Map.put(&1, key, %{"status" => "ok"}))
+
+        run =
+          Backups.start_run!(
+            %{
+              stamp: stamp,
+              trigger: "manual",
+              started_at: ~U[2020-01-01 00:00:00Z],
+              dir_id: dir_id
+            },
+            actor: Backups.system()
+          )
+
+        Backups.finish_run!(run, %{artifacts: [artifact]}, actor: Backups.system())
+
+        for name <- ["kiln-db-#{stamp}.dump", Artifact.sidecar_name(:db, stamp)] do
+          path = Path.join([site, "db", name])
+          File.write!(path, "data #{stamp}")
+          File.touch!(path, old)
+        end
+      end
+
+      before = File.ls!(Path.join(site, "db")) |> Enum.sort()
+
+      {0, decoded} = json(["prune"])
+
+      assert [%{"name" => "NAS", "state" => "on", "error" => nil} = reported] =
+               decoded["destinations"]
+
+      stamps = reported["would_delete"] |> Enum.map(& &1["stamp"]) |> Enum.sort()
+      assert stamps == ["20200101-000000", "20200201-000000"]
+      keys!(hd(reported["would_delete"]), ~w(stamp kind sub files reason_code))
+      assert reported["kept"] >= 1
+
+      {0, text} = main(["prune"])
+      assert text =~ "NAS (local): pruning on\n    would delete there (2;"
+
+      # Nothing went on the destination, and no run was marked pruned there.
+      assert File.ls!(Path.join(site, "db")) |> Enum.sort() == before
+
+      for run <- Backups.list_runs!(actor: Backups.system()), artifact <- run.artifacts do
+        assert get_in(artifact.destinations, [key, "status"]) == "ok"
+      end
+    end
+
+    test "a destination whose dry run fails is its own error, and exits 1 (#3456)" do
+      on = BackupDestinations.destination!(%{name: "Hung"})
+
+      retention = fn _dir, _opts ->
+        {:ok, %{plan: %{delete: [], keep: [], last_good: %{db: nil, media: nil}}}}
+      end
+
+      test = self()
+
+      destination_retention = fn _dir, _config, opts ->
+        send(test, {:opts, opts})
+        {:error, {:list, "timed out"}}
+      end
+
+      opts = [
+        retention: retention,
+        destination_retention: destination_retention,
+        list_call_ms: 1234
+      ]
+
+      {1, decoded} = json(["prune"], opts)
+      assert_received {:opts, given}
+      assert given[:dry_run] == true
+      assert given[:list_call_ms] == 1234
+
+      assert %{"code" => "destination_plan_failed", "message" => message} = decoded["error"]
+      assert message =~ on.name
+
+      assert [%{"would_delete" => nil, "error" => %{"code" => "list", "message" => why}}] =
+               decoded["destinations"]
+
+      assert why =~ "couldn't list the destination"
+
+      {1, text} = main(["prune"], opts)
+      assert text =~ "#{on.name} (fake): pruning on\n    couldn't plan: couldn't list"
     end
 
     test "two WebDAV folders nested on different hosts may be one server" do

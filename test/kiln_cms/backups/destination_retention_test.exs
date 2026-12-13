@@ -289,6 +289,30 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
       assert deleted == dump_and_sidecar(@f)
     end
 
+    test "dry_run returns the plan and deletes nothing (#3456)", %{dir: dir, key: key} do
+      run!(@a, [key])
+      run!(@b, [key])
+      config = fake(key, %{"entries" => listed(@a) ++ listed(@b)})
+
+      assert {:ok, %{deleted: [], units: 0, stopped: nil, plan: plan}} =
+               prune(dir, config, dry_run: true)
+
+      assert Enum.map(plan.delete, & &1.stamp) == [@a]
+      assert Enum.map(plan.keep, & &1.stamp) == [@b]
+      assert deletes() == []
+
+      assert [%{destinations: destinations}] = stored(@a).artifacts
+      assert destinations[key]["status"] == "ok"
+    end
+
+    test "dry_run still refuses a blocked destination, listing nothing (#3456)", %{dir: dir} do
+      env_remote!("offsite:kiln")
+      config = fake("dest:" <> Ecto.UUID.generate(), %{"entries" => listed(@a)})
+
+      assert {:error, :env_overlap_unknown} = prune(dir, config, dry_run: true)
+      refute_received {:fake_destination, :list, _, _}
+    end
+
     test "a listing that fails deletes nothing", %{dir: dir, key: key} do
       run!(@a, [key])
 

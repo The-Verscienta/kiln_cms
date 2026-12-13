@@ -1708,11 +1708,23 @@ defmodule KilnCMS.Backups.Retention do
       first (`Destination.call_deadline/2`);
     * `:list_call_ms` and `:delete_call_ms` - those limits (default
       #{div(@list_call_ms, 60_000)} minutes for the listing,
-      #{div(@delete_call_ms, 1000)} seconds for each delete).
+      #{div(@delete_call_ms, 1000)} seconds for each delete);
+    * `:dry_run` - plan only (#3456): every check above, the listing and
+      the ownership rule run, then the result is returned with `deleted:
+      []`, `units: 0` and the destination plan under `plan`
+      (`destination_plan/5`'s `delete`, `keep`, `unowned` and
+      `other_directory`). Nothing is deleted and no run is marked
+      `pruned`. Default `false`.
   """
   @spec run_on_destination(Path.t(), Config.t(), keyword()) ::
           {:ok,
            %{
+             optional(:plan) => %{
+               delete: [entry()],
+               keep: [entry()],
+               unowned: [entry()],
+               other_directory: [entry()]
+             },
              deleted: [String.t()],
              units: non_neg_integer(),
              unowned: [entry()],
@@ -1726,8 +1738,22 @@ defmodule KilnCMS.Backups.Retention do
          :ok <- clear_to_prune(subject, config),
          {:ok, {current, owners}} <- owners(dir, subject, opts),
          {:ok, plan} <- prepare_destination(dir, config, owners, opts) do
-      execute_destination(dir, config, plan, Keyword.put(opts, :current_dir_id, current))
+      if Keyword.get(opts, :dry_run, false),
+        do: {:ok, dry_run_result(plan)},
+        else: execute_destination(dir, config, plan, Keyword.put(opts, :current_dir_id, current))
     end
+  end
+
+  # The plan, with nothing deleted and nothing marked (#3456).
+  defp dry_run_result(plan) do
+    %{
+      deleted: [],
+      units: 0,
+      unowned: plan.unowned,
+      other_directory: plan.other_directory,
+      stopped: nil,
+      plan: plan
+    }
   end
 
   # What is pruned: a stored destination as itself, the env destination as
