@@ -905,6 +905,9 @@ data about the person that it leaves as it is:
   address, but not an address inside a longer answer, mail already sent, a
   `form.submitted` webhook delivery already made (the receiver keeps it, and
   so does the delivery log until it is pruned) or a CSV already exported.
+  Account erasure doesn't do this itself: matching the address across sites
+  would delete entries other sites hold, without their admins
+  ([ADR 0110](decisions/0110-form-retention-is-its-own-subsystem-with-a-cutoff-free-action-and-exports-and-account-erasure-stay-out-of-it.md)).
 - **Webhook delivery payloads.** A `form.submitted` or `membership.*`
   payload that named them stays in the delivery log until it is pruned, 30
   days by default, and no single row can be deleted before then

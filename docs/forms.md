@@ -1574,6 +1574,9 @@ How the deleting works:
   years of entries, and the next run deletes every entry older than 90 days.
   Click **Export CSV** on the **Entries** tab first to keep a copy. Kiln
   doesn't export entries before deleting them: there is no automatic export.
+  A stored export would be one more copy of visitors' data needing its own
+  retention, erasure and access control; see
+  [ADR 0110](decisions/0110-form-retention-is-its-own-subsystem-with-a-cutoff-free-action-and-exports-and-account-erasure-stay-out-of-it.md).
 - **Deleting entries makes room** under
   [Maximum entries](#how-maximum-entries-counts).
 - **Each form that lost entries is recorded** as a `form_entries_deleted`
@@ -1623,6 +1626,9 @@ What it does not reach:
 - **Exports already downloaded**, and backups.
 - **Erasing an account doesn't do this.** Form entries aren't linked to
   accounts, so erasing a user leaves them. Erase by address here as well.
+  Kiln doesn't match an erased account's address to entries on its own,
+  because that would delete entries other sites hold, without their admins.
+  See [ADR 0110](decisions/0110-form-retention-is-its-own-subsystem-with-a-cutoff-free-action-and-exports-and-account-erasure-stay-out-of-it.md).
 
 What can go wrong:
 
