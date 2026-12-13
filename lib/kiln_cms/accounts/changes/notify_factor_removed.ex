@@ -20,6 +20,9 @@ defmodule KilnCMS.Accounts.Changes.NotifyFactorRemoved do
   Whoever ran the action is passed along, so the mail can say when it was an
   administrator rather than the owner.
 
+  And on `User`'s `:reset_second_factor` (`kind: :reset`, #2536): one mail for
+  the whole reset, naming the administrator, rather than one per factor.
+
   Not on `Passkey`'s `:forget_on_takeover` or the factor columns an invitee's
   takeover clears (`Changes.ForgetPriorCredentials`): those are the previous
   holder's, not the owner's. Nor on `Passkey`'s `:erase`
@@ -34,8 +37,8 @@ defmodule KilnCMS.Accounts.Changes.NotifyFactorRemoved do
   @impl true
   def init(opts) do
     case Keyword.fetch(opts, :kind) do
-      {:ok, kind} when kind in [:totp, :passkey] -> {:ok, opts}
-      _other -> {:error, "kind: must be :totp or :passkey"}
+      {:ok, kind} when kind in [:totp, :passkey, :reset] -> {:ok, opts}
+      _other -> {:error, "kind: must be :totp, :passkey or :reset"}
     end
   end
 
@@ -61,5 +64,5 @@ defmodule KilnCMS.Accounts.Changes.NotifyFactorRemoved do
   defp notify(_changeset, result, _kind, _actor), do: result
 
   defp owner_id(:passkey, passkey), do: passkey.user_id
-  defp owner_id(:totp, user), do: user.id
+  defp owner_id(_totp_or_reset, user), do: user.id
 end

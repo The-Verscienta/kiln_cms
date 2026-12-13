@@ -93,6 +93,12 @@ defmodule KilnCMS.Security.AlertText do
       do:
         gettext("%{label}: %{destination}", label: kind_label(details["kind"]), destination: name)
 
+  # A reset (#2536) raises the same kind as a factor removed; it says which.
+  def headline(%{"kind" => kind, "event_type" => type})
+      when kind in [:two_factor_disabled, "two_factor_disabled"] and
+             type in [:second_factor_reset, "second_factor_reset"],
+      do: gettext("An administrator reset someone's two-step sign-in")
+
   def headline(%{"ip" => ip} = details) when is_binary(ip),
     do: gettext("%{label} (from %{ip})", label: kind_label(details["kind"]), ip: ip)
 

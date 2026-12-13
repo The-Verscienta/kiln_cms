@@ -87,6 +87,8 @@ defmodule KilnCMS.Accounts do
       define :remove_passkey, action: :destroy
       # An unconfirmed account's takeover (#2453, #2594), as `SystemActor.new(:account_takeover)`.
       define :forget_passkey_on_takeover, action: :forget_on_takeover
+      # An admin's second-factor reset (#2536), as `SystemActor.new(:second_factor_reset)`.
+      define :forget_passkey_on_second_factor_reset, action: :forget_on_second_factor_reset
       # Ceremony-only writes (KilnCMS.Accounts.WebAuthn, `authorize?: false`
       # after Wax verification).
       define :register_passkey_credential, action: :register
@@ -342,6 +344,13 @@ defmodule KilnCMS.Accounts do
       # a new password (standing platform admin only; pass `actor:`). The
       # record's `:mail` metadata says whether the mail went.
       define :approve_restore_hold, action: :approve_restore_hold
+      # Reset another person's two-step sign-in when they have lost every
+      # factor (#2536): authenticator app, recovery codes and passkeys gone,
+      # every session ended. Standing platform admin only, for a live member of
+      # the site in `context:`, never their own account; the admin proves their
+      # own second factor (a fresh `:second_factor_verified_at` in `context:`,
+      # or `%{code: ...}`). See KilnCMS.Accounts.Changes.ResetSecondFactor.
+      define :reset_second_factor, action: :reset_second_factor
       # Revoke every stored token for an account (AshAuthentication's
       # `log_out_everywhere` add-on). Signs the account out of every browser on
       # its next request; pair it with `KilnCMS.Accounts.SessionEviction.evict/2`

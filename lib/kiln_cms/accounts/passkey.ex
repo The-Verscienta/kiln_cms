@@ -111,6 +111,17 @@ defmodule KilnCMS.Accounts.Passkey do
               end}
     end
 
+    # A standing platform admin resetting someone's two-step sign-in (#2536,
+    # `User.:reset_second_factor`): every passkey of the account goes, inside
+    # the reset's transaction. System-only, as
+    # `SystemActor.new(:second_factor_reset)` from
+    # `Changes.ResetSecondFactor`. No step-up here (the reset asked the admin
+    # for theirs), no event (the reset records one `second_factor_reset` with
+    # the counts) and no mail per passkey (the reset sends one).
+    destroy :forget_on_second_factor_reset do
+      description "Remove a passkey while an admin resets its owner's two-step sign-in (system-only)."
+    end
+
     # Erasure (`Changes.AnonymizeUser`) removes every passkey of the account
     # it erases, `authorize?: false`, inside the erasure's transaction. No
     # step-up, no owner mail (the address is no longer the owner's), no event
@@ -173,6 +184,15 @@ defmodule KilnCMS.Accounts.Passkey do
                     subsystem: :account_takeover, action: :forget_on_takeover}
     end
 
+    # The same shape for an admin's second-factor reset (#2536): only the
+    # reset's system actor, never a person. An admin removes one passkey with
+    # `:destroy`, which asks for their own second factor; the reset asked for
+    # it once, for all of them.
+    policy action(:forget_on_second_factor_reset) do
+      authorize_if {KilnCMS.Checks.SystemActor,
+                    subsystem: :second_factor_reset, action: :forget_on_second_factor_reset}
+    end
+
     # Erasure only, `authorize?: false`. Above the admin bypass, so no actor,
     # an admin included, can use it to skip `:destroy`'s step-up.
     policy action(:erase) do
@@ -185,10 +205,14 @@ defmodule KilnCMS.Accounts.Passkey do
 
     # Owners see and manage their own credentials. The invitations system
     # actor lists an unconfirmed account's passkeys to forget them when an
-    # invitation takes the account over (#2453).
+    # invitation takes the account over (#2453), and the second-factor reset's
+    # lists the account's passkeys to remove them (#2536).
     policy action_type(:read) do
       authorize_if expr(user_id == ^actor(:id))
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :account_takeover, action: :for_user}
+
+      authorize_if {KilnCMS.Checks.SystemActor,
+                    subsystem: :second_factor_reset, action: :for_user}
     end
 
     policy action(:destroy) do
