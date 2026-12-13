@@ -236,10 +236,31 @@ migrate = Env.fetch("BACKUP_BEFORE_MIGRATE")
 reuse_minutes = Env.integer_in("BACKUP_BEFORE_MIGRATE_REUSE_MINUTES", 0, 1440)
 timeout_minutes = Env.integer_in("BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES", 1, 1440)
 
+# The editor operations (#2228 part 3): Empty trash and deleting a form that
+# has submissions. Each backs up first unless its own variable is false.
+empty_trash = Env.fetch("BACKUP_BEFORE_EMPTY_TRASH")
+empty_trash_reuse = Env.integer_in("BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES", 0, 1440)
+delete_form = Env.fetch("BACKUP_BEFORE_DELETE_FORM")
+delete_form_reuse = Env.integer_in("BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES", 0, 1440)
+
 allow_failure =
   Env.list_of("BACKUP_BEFORE_ALLOW_FAILURE", KilnCMS.Backups.Before.allow_failure_names())
 
-before_opts = [migrate: value_or.(migrate, true)]
+before_opts = [
+  migrate: value_or.(migrate, true),
+  empty_trash: value_or.(empty_trash, true),
+  delete_form: value_or.(delete_form, true)
+]
+
+before_opts =
+  Enum.reduce(
+    [empty_trash_reuse_minutes: empty_trash_reuse, delete_form_reuse_minutes: delete_form_reuse],
+    before_opts,
+    fn
+      {key, {:ok, minutes}}, opts -> Keyword.put(opts, key, minutes)
+      {_key, _unset_or_unrecognized}, opts -> opts
+    end
+  )
 
 before_opts =
   case reuse_minutes do
@@ -267,7 +288,11 @@ before_opts =
     "BACKUP_BEFORE_MIGRATE" => source.(migrate),
     "BACKUP_BEFORE_MIGRATE_REUSE_MINUTES" => source.(reuse_minutes),
     "BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES" => source.(timeout_minutes),
-    "BACKUP_BEFORE_ALLOW_FAILURE" => source.(allow_failure)
+    "BACKUP_BEFORE_ALLOW_FAILURE" => source.(allow_failure),
+    "BACKUP_BEFORE_EMPTY_TRASH" => source.(empty_trash),
+    "BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES" => source.(empty_trash_reuse),
+    "BACKUP_BEFORE_DELETE_FORM" => source.(delete_form),
+    "BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES" => source.(delete_form_reuse)
   })
 
 config :kiln_cms, KilnCMS.Backups.Before, before_opts

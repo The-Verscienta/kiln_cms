@@ -9,6 +9,8 @@ defmodule KilnCMSWeb.TrashLive do
   import Ash.Expr, only: [expr: 1]
 
   alias Ash.Error.Changes.StaleRecord
+  alias KilnCMS.Backups.Before
+  alias KilnCMS.Backups.Before.Operations
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.Errors.TargetStillConnected
 
@@ -22,10 +24,14 @@ defmodule KilnCMSWeb.TrashLive do
   @impl true
   def mount(_params, _session, socket) do
     actor = socket.assigns.current_user
+    org = socket.assigns.current_org
+
+    if connected?(socket), do: Operations.subscribe(org.id)
 
     {:ok,
      socket
      |> assign(:actor, actor)
+     |> assign(:emptying, emptying(org.id))
      |> assign(:page_title, gettext("Trash"))
      |> assign(:confirming_empty, false)
      |> assign(:retention_days, @retention_days)
@@ -52,6 +58,14 @@ defmodule KilnCMSWeb.TrashLive do
     :archived_at,
     :updated_at
   ]
+
+  # An Empty trash of this site still waiting for its backup, or running.
+  defp emptying(org_id) do
+    Enum.find_value(Operations.in_flight(org_id), fn
+      %{operation: :empty_trash, ref: ref} -> %{ref: ref, status: :waiting, attempt: 1}
+      _other -> nil
+    end)
+  end
 
   # (Re)load the first page of soft-deleted records.
   defp load_items(socket) do
@@ -121,47 +135,47 @@ defmodule KilnCMSWeb.TrashLive do
   # Emptying the trash permanently deletes everything in it, so it goes through
   # a two-step confirmation rather than a single click.
   def handle_event("request_empty", _params, socket) do
-    {:noreply, assign(socket, :confirming_empty, socket.assigns.items != [])}
+    {:noreply,
+     assign(
+       socket,
+       :confirming_empty,
+       socket.assigns.items != [] and is_nil(socket.assigns.emptying)
+     )}
   end
 
   def handle_event("cancel_empty", _params, socket),
     do: {:noreply, assign(socket, :confirming_empty, false)}
 
+  # Empty trash backs up first (#2228): `Operations.request/3` runs it now
+  # when there's nothing to back up for or backups are off for it, else
+  # queues the job, whose progress arrives as `{:backup_operation, event}`.
   def handle_event("confirm_empty", _params, socket) do
-    actor = socket.assigns.actor
-    org = socket.assigns.current_org
+    %{actor: actor, current_org: org} = socket.assigns
+    socket = assign(socket, :confirming_empty, false)
 
-    # Everything in the trash, not just the loaded page — walk each type in
-    # bounded batches so a huge trash never materializes in memory at once.
-    # Scoped to the editor's current site (epic #336) so emptying one site's
-    # trash never purges another's.
-    {ok, skipped, held} =
-      Enum.reduce(editable_types(org.id), {0, 0, 0}, fn ct, acc ->
-        purge_all(ct, actor, org, acc, nil)
-      end)
+    case Operations.request(:empty_trash, org, actor) do
+      {:done, totals} ->
+        {:noreply, socket |> load_items() |> put_flash(:info, emptied_flash(totals))}
 
-    flash =
-      cond do
-        held > 0 ->
-          gettext(
-            "Permanently deleted %{count}, %{skipped} skipped. %{held} are still linked from other content through a field that doesn't allow deleting them — they stay in the trash.",
-            count: ok,
-            skipped: skipped + held,
-            held: held
-          )
+      {:queued, ref} ->
+        {:noreply,
+         socket
+         |> assign(:emptying, %{ref: ref, status: :waiting, attempt: 1})
+         |> put_flash(
+           :info,
+           gettext(
+             "Emptying the trash after a backup. This page updates when it's done; you can leave it."
+           )
+         )}
 
-        skipped > 0 ->
-          gettext("Permanently deleted %{count}, %{skipped} skipped", count: ok, skipped: skipped)
-
-        true ->
-          gettext("Permanently deleted %{count}", count: ok)
-      end
-
-    {:noreply,
-     socket
-     |> load_items()
-     |> assign(:confirming_empty, false)
-     |> put_flash(:info, flash)}
+      {:error, reason} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           gettext("The trash was not emptied: %{reason}", reason: Before.describe(reason))
+         )}
+    end
   end
 
   def handle_event("load_more", _params, socket) do
@@ -213,46 +227,65 @@ defmodule KilnCMSWeb.TrashLive do
     |> List.first()
   end
 
-  # Purge one type's trash in @page_size batches, walking oldest-first behind
-  # an archived_at cursor so rows whose purge failed are never refetched (and
-  # never loop). Totals are {purged, skipped}. Every read/purge is scoped to
-  # `org` (epic #336). Full rows, not `@list_fields`: a row someone purged
-  # mid-walk must come back as a `StaleRecord`, and a narrow one makes Ash
-  # load the rest first, which raises for a row that is gone (#2531).
-  defp purge_all(ct, actor, org, {ok, skipped, held}, cursor) do
-    query =
-      if(cursor, do: [{:filter, expr(archived_at > ^cursor)}], else: []) ++
-        [sort: [archived_at: :asc], limit: @page_size]
-
-    batch = ContentTypes.list_trashed!(ct, actor: actor, tenant: org, query: query)
-
-    totals =
-      Enum.reduce(batch, {ok, skipped, held}, fn record, acc ->
-        ct |> ContentTypes.purge(record, actor: actor, tenant: org) |> tally(acc)
-      end)
-
-    case batch do
-      [] -> totals
-      _ when length(batch) < @page_size -> totals
-      _ -> purge_all(ct, actor, org, totals, List.last(batch).archived_at)
-    end
-  end
-
-  # {purged, skipped, held}: held are the records a reference field's delete
-  # rule kept (R5), counted apart so the flash can say why.
-  defp tally(:ok, {ok, skipped, held}), do: {ok + 1, skipped, held}
-
-  # A row someone else restored or purged mid-walk (#2531) left the trash on
-  # its own: neither purged here nor skipped.
-  defp tally({:error, error}, {ok, skipped, held}) do
+  defp emptied_flash(%{purged: ok, skipped: skipped, held: held}) do
     cond do
-      stale?(error) -> {ok, skipped, held}
-      still_connected(error) -> {ok, skipped, held + 1}
-      true -> {ok, skipped + 1, held}
+      held > 0 ->
+        gettext(
+          "Permanently deleted %{count}, %{skipped} skipped. %{held} are still linked from other content through a field that doesn't allow deleting them — they stay in the trash.",
+          count: ok,
+          skipped: skipped + held,
+          held: held
+        )
+
+      skipped > 0 ->
+        gettext("Permanently deleted %{count}, %{skipped} skipped", count: ok, skipped: skipped)
+
+      true ->
+        gettext("Permanently deleted %{count}", count: ok)
     end
   end
 
-  defp tally(_other, {ok, skipped, held}), do: {ok, skipped + 1, held}
+  @impl true
+  def handle_info({:backup_operation, %{operation: :empty_trash} = event}, socket),
+    do: {:noreply, operation_event(socket, event)}
+
+  def handle_info({:backup_operation, _other}, socket), do: {:noreply, socket}
+
+  defp operation_event(socket, %{status: status} = event) when status in [:waiting, :running] do
+    assign(socket, :emptying, %{
+      ref: event.ref,
+      status: status,
+      attempt: Map.get(event, :attempt, 1)
+    })
+  end
+
+  defp operation_event(socket, %{status: :done, result: totals}) do
+    socket
+    |> assign(:emptying, nil)
+    |> load_items()
+    |> put_flash(:info, emptied_flash(totals))
+  end
+
+  defp operation_event(socket, %{status: :failed, operation_failed: true}) do
+    socket
+    |> assign(:emptying, nil)
+    |> load_items()
+    |> put_flash(
+      :error,
+      gettext(
+        "Emptying the trash stopped part-way. The backup taken before it is kept until a platform admin releases it."
+      )
+    )
+  end
+
+  defp operation_event(socket, %{status: :failed, message: message}) do
+    socket
+    |> assign(:emptying, nil)
+    |> load_items()
+    |> put_flash(:error, gettext("The trash was not emptied: %{reason}", reason: message))
+  end
+
+  defp operation_event(socket, _event), do: socket
 
   # A field set to "Don't allow it" (`on_target_delete: :restrict`, R5) still
   # links records to this one: say so, and what to do, in the editor's words.
@@ -354,7 +387,7 @@ defmodule KilnCMSWeb.TrashLive do
     >
       <:actions>
         <.button
-          :if={@items != []}
+          :if={@items != [] and is_nil(@emptying)}
           type="button"
           phx-click="request_empty"
           variant="danger"
@@ -381,11 +414,31 @@ defmodule KilnCMSWeb.TrashLive do
         </div>
 
         <div
+          :if={@emptying}
+          id="trash-emptying"
+          role="status"
+          data-status={@emptying.status}
+          class="flex items-start gap-3 rounded border border-info/40 bg-info/10 px-3 py-2 text-sm"
+        >
+          <.icon name="hero-arrow-path" class="mt-0.5 size-4 shrink-0 motion-safe:animate-spin" />
+          <span :if={@emptying.status == :waiting}>
+            {gettext(
+              "Empty trash is waiting for a backup of the database. Nothing is deleted until the backup is ready, and the trash is left as it is if the backup fails."
+            )}
+          </span>
+          <span :if={@emptying.status == :running}>
+            {gettext("The backup is ready. Emptying the trash now…")}
+          </span>
+        </div>
+
+        <div
           :if={@confirming_empty}
           class="flex flex-wrap items-center gap-3 rounded border border-error/40 bg-error/10 px-3 py-2 text-sm"
         >
           <span>
-            {gettext("Permanently delete everything in the trash? This can't be undone.")}
+            {gettext(
+              "Permanently delete everything in the trash? This can't be undone here. A backup of the database is taken first (unless backups are off), and restoring it is the only way back."
+            )}
           </span>
           <div class="ml-auto flex gap-2">
             <button

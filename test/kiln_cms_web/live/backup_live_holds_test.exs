@@ -203,7 +203,7 @@ defmodule KilnCMSWeb.BackupLiveHoldsTest do
         "removed. Keep it if you may still need to restore what the operation deleted."
 
     for {hold, why} <- [
-          {off_page, "the operation it was taken for didn't finish"},
+          {off_page, "the operation it was taken for reported a failure"},
           {no_run, "Kiln can't tell whether it ran"}
         ] do
       refute has_element?(lv, "#backup-hold-#{hold.id}")
@@ -562,5 +562,35 @@ defmodule KilnCMSWeb.BackupLiveHoldsTest do
     admin = authed_user(:admin)
     assert [%{status: :operation_failed}] = Enum.filter(all(admin), &(&1.id == hold.id))
     assert released_events(admin) == []
+  end
+
+  test "a hold nothing reported an end for: never \"didn't finish\", and check before releasing",
+       %{conn: conn, admin: admin} do
+    hold = hold!(:running, @stamp)
+    sys = [actor: Backups.system()]
+    Backups.fail_backup_operation_hold!(hold, %{error: "swept:stuck"}, sys)
+    lv = mount(conn, admin)
+
+    assert has_element?(lv, "#backup-hold-#{hold.id}", "held (no end reported)")
+    why = ~s|#backup-hold-release-#{hold.id} [data-role="release-why"]|
+    assert has_element?(lv, why, "may have finished or may still be running")
+    assert has_element?(lv, why, "Check whether it ran before you release")
+    refute lv |> element("#backup-hold-release-#{hold.id}") |> render() =~ "didn't finish"
+  end
+
+  test "a hold its job refused before the operation started: ended, saying why, no Release",
+       %{conn: conn, admin: admin} do
+    hold = token!(hold!(:ready, @stamp))
+    {:ok, _refused} = Before.refuse(hold, :not_an_admin)
+    lv = mount(conn, admin)
+
+    assert has_element?(
+             lv,
+             ~s|#backup-hold-#{hold.id}[data-status="abandoned"]|,
+             "operation refused before it started (not_an_admin)"
+           )
+
+    refute has_element?(lv, "#backup-holding-#{hold.id}")
+    refute has_element?(lv, ~s|[phx-click="release_hold"]|)
   end
 end

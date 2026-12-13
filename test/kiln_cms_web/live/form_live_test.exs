@@ -430,6 +430,41 @@ defmodule KilnCMSWeb.FormLiveTest do
     assert {:error, _} = CMS.get_form(form.id, authorize?: false)
   end
 
+  describe "deleting a form that has submissions (#2228)" do
+    use Oban.Testing, repo: KilnCMS.Repo
+
+    alias KilnCMS.Backups.Before.OperationWorker
+
+    test "closes it, queues the delete after a backup, and shows that it waits",
+         %{conn: conn} do
+      admin = authed_user(:admin)
+      slug = "fl-held-#{System.unique_integer([:positive])}"
+      form = CMS.create_form!(%{name: "Contact", slug: slug}, actor: admin)
+
+      CMS.create_form_submission!(%{form_id: form.id, data: %{"email" => "a@example.com"}},
+        authorize?: false,
+        tenant: form.org_id
+      )
+
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/forms")
+
+      html =
+        lv
+        |> element(~s(button[phx-click="delete_form"][phx-value-id="#{form.id}"]))
+        |> render_click()
+
+      assert html =~ "is closed to new submissions and is deleted once a backup"
+      assert html =~ "Deleting after a backup"
+      refute has_element?(lv, ~s(button[phx-click="delete_form"][phx-value-id="#{form.id}"]))
+      assert {:ok, %{active: false}} = CMS.get_form(form.id, authorize?: false)
+
+      assert_enqueued(
+        worker: OperationWorker,
+        args: %{"operation" => "delete_form", "form_id" => form.id, "was_active" => true}
+      )
+    end
+  end
+
   describe "public addresses (#1783)" do
     # The list once showed `/forms/:slug` while nothing answered there (#1783),
     # then linked the iframe document instead; since #2138 the form has a page

@@ -2903,6 +2903,14 @@ defmodule KilnCMSWeb.BackupLive do
   defp hold_label(%{status: :operation_failed, error: "swept:claim"}),
     do: gettext("held (outcome unknown)")
 
+  defp hold_label(%{status: :operation_failed, error: "swept:stuck"}),
+    do: gettext("held (no end reported)")
+
+  # Ended by its own job before the operation started: the kind it recorded
+  # (never message text) says why.
+  defp hold_label(%{status: :abandoned, error: "refused:" <> reason}),
+    do: gettext("operation refused before it started (%{reason})", reason: reason)
+
   defp hold_label(%{status: :ready, claim_started_at: %DateTime{}}),
     do: gettext("held (operation starting)")
 
@@ -2910,7 +2918,15 @@ defmodule KilnCMSWeb.BackupLive do
 
   defp release_why(%{status: :operation_failed, error: "swept:claim"}) do
     gettext(
-      "Kept from retention until a platform admin releases it: starting the operation was interrupted, so Kiln can't tell whether it ran."
+      "Kept from retention until a platform admin releases it: starting the operation was interrupted, so Kiln can't tell whether it ran. Check whether it did (is the trash empty, is the form gone?) before you release this backup."
+    )
+  end
+
+  # Nothing reported an end for 24 hours: the operation may have finished,
+  # or may still be running, so this never says that it didn't finish.
+  defp release_why(%{status: :operation_failed, error: "swept:stuck"}) do
+    gettext(
+      "Kept from retention until a platform admin releases it: the operation started, and nothing has reported how it ended for 24 hours. It may have finished or may still be running. Check whether it ran before you release this backup."
     )
   end
 
@@ -2918,7 +2934,7 @@ defmodule KilnCMSWeb.BackupLive do
   # only one this is true of.
   defp release_why(%{status: :operation_failed}) do
     gettext(
-      "Kept from retention until a platform admin releases it: the operation it was taken for didn't finish."
+      "Kept from retention until a platform admin releases it: the operation it was taken for reported a failure, and may have deleted part of what it was asked to. Check what is left before you release this backup."
     )
   end
 
