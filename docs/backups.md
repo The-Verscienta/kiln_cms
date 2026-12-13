@@ -1050,6 +1050,15 @@ hours ago · Copied off-site to 2 destinations · Open Backups →". It has no
 border or background, on purpose: a box that is always green is one nobody
 reads, and the red strip only stands out because the page is otherwise quiet.
 
+While the setup page wouldn't yet say the backups are protected (a part of
+this server isn't on a schedule, there is no off-site destination, or the
+one there is hasn't passed its Test), the quiet line also links to it:
+**Finish setting up backups →** (see [Set up backups](#set-up-backups)).
+**Not now** on the off-site step isn't remembered, so a server that keeps
+its backups on this machine only keeps the link. If the check is slow (it
+reads the backup directory again, as the setup page does), the line shows
+without the link (#3847).
+
 Like the strips, the facts and the quiet line are for platform admins only.
 They give counts and times, never a destination's name, its rclone remote or
 a path on the server, so they show the same whether or not the console
@@ -1066,7 +1075,7 @@ everything it sets up can be changed there afterwards. Like the rest of the
 Backups pages it is for platform admins only; anyone else is sent to the
 access-denied page.
 
-**Where to find it.** The page is not a tab. Two places link to it:
+**Where to find it.** The page is not a tab. Three places link to it:
 
 - the **Backups** tab (`/editor/backups`), which shows a **Backups aren't set
   up yet** banner with a **Set up backups** button while in-app backups are
@@ -1076,7 +1085,9 @@ access-denied page.
   backup succeeds; it is not shown while the schedules can't be read;
 - the overview's "Backups aren't set up yet" strip, shown to platform admins
   when no backup of any part has ever been recorded: its **Set up backups**
-  link.
+  link;
+- the overview's quiet backup line, while backups run but setup isn't
+  finished: its **Finish setting up backups** link.
 
 You can also open `/editor/backups/setup` directly at any time, including
 after setup is done.
