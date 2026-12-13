@@ -78,4 +78,35 @@ defmodule KilnCMS.Backups.RedactTest do
   test "a non-binary is an empty string" do
     assert Redact.text(nil) == ""
   end
+
+  describe "term/2 (#3842)" do
+    test "credential pairs in Elixir's own syntax are blanked" do
+      out =
+        Redact.term(
+          %{
+            "password" => "pw-value-1",
+            opts: [secret_access_key: "pw-value-2", token: ~c"pw-value-3", host: "db.internal"],
+            url: "postgres://u:pw-value-4@db/kiln",
+            note: "pass=\"pw-value-5\""
+          },
+          2_000
+        )
+
+      for n <- 1..5, do: refute(out =~ "pw-value-#{n}", out)
+      assert out =~ ~S{"password" => "***"}
+      assert out =~ ~S{secret_access_key: "***"}
+      assert out =~ ~S{token: "***"}
+      assert out =~ ~S{host: "db.internal"}
+      assert out =~ "postgres://***@db/kiln"
+    end
+
+    test "an escaped quote inside the value doesn't end it early" do
+      out = Redact.term([password: ~S{a\"bcdefgh-tail}], 500)
+      refute out =~ "tail"
+    end
+
+    test "cut to max after redacting" do
+      assert String.length(Redact.term({:x, String.duplicate("y", 10_000)}, 50)) == 50
+    end
+  end
 end

@@ -164,7 +164,7 @@ defmodule KilnCMS.Backups.Before.Migrate do
         then.()
 
       reason ->
-        shell.("Pre-migrate backup: skipped. " <> Before.describe(reason))
+        shell.("Pre-migrate backup: skipped. " <> Before.describe_for_operator(reason))
         runner.(repo)
     end
   end
@@ -227,14 +227,14 @@ defmodule KilnCMS.Backups.Before.Migrate do
     do: fn -> migrate_pinned(repo, runner, taken, ctx) end
 
   defp settled({:ok, {:skipped, reason}}, repo, runner, ctx) do
-    ctx.shell.("Pre-migrate backup: skipped. " <> Before.describe(reason))
+    ctx.shell.("Pre-migrate backup: skipped. " <> Before.describe_for_operator(reason))
     fn -> runner.(repo) end
   end
 
   defp settled({:ok, {:overridden, reason}}, repo, runner, ctx) do
     ctx.shell.(
       "WARNING: Pre-migrate backup FAILED: " <>
-        Before.describe(reason) <>
+        Before.describe_for_operator(reason) <>
         " BACKUP_BEFORE_ALLOW_FAILURE covers migrate, so the migrations run with no backup."
     )
 
@@ -245,7 +245,7 @@ defmodule KilnCMS.Backups.Before.Migrate do
   defp settled({:error, reason}, _repo, _runner, ctx) do
     ctx.shell.(
       "Pre-migrate backup FAILED: " <>
-        Before.describe(reason) <>
+        Before.describe_for_operator(reason) <>
         " No migration has run. Fix the cause and deploy again; to migrate without a " <>
         "backup, set BACKUP_BEFORE_ALLOW_FAILURE=migrate (or BACKUP_BEFORE_MIGRATE=false)."
     )

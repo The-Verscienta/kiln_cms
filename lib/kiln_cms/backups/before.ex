@@ -72,6 +72,7 @@ defmodule KilnCMS.Backups.Before do
 
   alias KilnCMS.Backups
   alias KilnCMS.Backups.Before.Holds
+  alias KilnCMS.Backups.Redact
 
   @operations %{
     migrate: "pre-migrate",
@@ -419,7 +420,38 @@ defmodule KilnCMS.Backups.Before do
 
   # Its kind only (`Holds.kind/1`): a reason can be a whole error, and this
   # sentence reaches a site admin's page.
-  def describe(other), do: "The backup failed (#{Holds.kind(other)})."
+  def describe(other), do: unknown(other)
+
+  defp unknown(reason), do: "The backup failed (#{Holds.kind(reason)})."
+
+  @doc """
+  `describe/1`'s sentence for the operator reading the boot log (#3842):
+  for a reason none of its clauses knows, which `describe/1` gives as its
+  kind only, the reason itself follows, `inspect/2`ed (bounded) and passed
+  through `KilnCMS.Backups.Redact.term/2`, so a credential in it is `***`. A known
+  reason gets its sentence alone: what a tool said is printed on its own
+  line already.
+
+  Only for the pre-migrate log (`KilnCMS.Backups.Before.Migrate`). A site
+  admin's page keeps `describe/1`: the detail can name a path or a row.
+  """
+  @spec describe_for_operator(term()) :: String.t()
+  def describe_for_operator(reason) do
+    sentence = describe(reason)
+
+    if sentence in unknown_sentences(reason),
+      do: sentence <> " Detail: " <> detail(reason),
+      else: sentence
+  end
+
+  @detail_chars 1_000
+
+  # What `describe/1` says of a reason no clause knows: its own fallback,
+  # or the `.keep` sentences' (`{:keep, reason}`).
+  defp unknown_sentences({:keep, inner} = reason), do: [unknown(reason), keep_unknown(inner)]
+  defp unknown_sentences(reason), do: [unknown(reason)]
+
+  defp detail(reason), do: Redact.term(reason, @detail_chars)
 
   defp describe_keep(:keep_timeout) do
     "The server that has the backup's directory didn't answer within " <>
@@ -466,7 +498,9 @@ defmodule KilnCMS.Backups.Before do
       "operation."
   end
 
-  defp describe_keep(reason) do
+  defp describe_keep(reason), do: keep_unknown(reason)
+
+  defp keep_unknown(reason) do
     "The backup couldn't be held for the operation with a .keep marker " <>
       "(#{Holds.kind(reason)})."
   end
