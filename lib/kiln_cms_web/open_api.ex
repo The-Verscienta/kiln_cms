@@ -1153,7 +1153,7 @@ defmodule KilnCMSWeb.OpenApi do
 
     notice = %OpenApiSpex.Schema{
       type: :object,
-      required: [:id, :aliases, :severity, :source, :url],
+      required: [:id, :aliases, :severity, :source, :url, :patched],
       properties: %{
         id: string.("The advisory's id"),
         aliases: %OpenApiSpex.Schema{
@@ -1163,7 +1163,13 @@ defmodule KilnCMSWeb.OpenApi do
         },
         severity: string.("`low`, `medium`, `high`, `critical` or `unknown` today"),
         source: string.("`kiln` (kilncms.dev's notices feed) or `hex` today"),
-        url: nullable_string.("An `http(s)://` page about the advisory")
+        url: nullable_string.("An `http(s)://` page about the advisory"),
+        patched:
+          nullable_string.(
+            "The versions that fix it, as the notices feed publishes them (e.g. " <>
+              "`1.3.2; 1.2.4`, or `unknown`); free text, not a range to parse. " <>
+              "`null` when the feed gives none, and always for a `hex` notice"
+          )
       }
     }
 
@@ -1214,7 +1220,7 @@ defmodule KilnCMSWeb.OpenApi do
           ),
         integrity: %OpenApiSpex.Schema{
           type: :object,
-          required: [:status, :reason],
+          required: [:status, :reason, :locked, :registry],
           properties: %{
             status:
               string.(
@@ -1225,6 +1231,16 @@ defmodule KilnCMSWeb.OpenApi do
               nullable_string.(
                 "For `unverifiable`: `git`, `path`, `private_repo`, `no_checksum` or " <>
                   "`unknown_source` today"
+              ),
+            locked:
+              nullable_string.(
+                "For `mismatch`: the package checksum this build's `mix.lock` holds; " <>
+                  "otherwise `null`"
+              ),
+            registry:
+              nullable_string.(
+                "For `mismatch`: the checksum Hex publishes for that version now; " <>
+                  "otherwise `null`"
               )
           }
         },

@@ -18,7 +18,8 @@ defmodule KilnCMS.Security.Posture.Checks.PluginHealth do
     * otherwise `:pass`. A git or path plugin has no registry checksum to
       compare, but its notices and SDK were checked, so it passes with a
       detail line saying how far the check reached. Unknown is reserved for
-      checks that could not run.
+      checks that could not run. With the notices feed off, the summary
+      says notices were not checked rather than that none was found.
 
   Checks turned off is `:n_a` unless the local SDK check (which needs no
   request) finds a problem, which warns. A deployment whose plugins are all
@@ -125,30 +126,57 @@ defmodule KilnCMS.Security.Posture.Checks.PluginHealth do
     end
   end
 
+  # The summary says only what was checked (#2567): with the notices feed
+  # off, a git or path plugin was checked for SDK support alone, and a Hex
+  # plugin against Hex's own advisories alone.
   defp pass_result(report, facts) do
-    unverifiable = Map.get(facts, :unverifiable, 0)
+    reach = %{
+      unverifiable: Map.get(facts, :unverifiable, 0),
+      hex?: Map.get(facts, :ok, 0) > 0,
+      notices_off?: report.notices == :disabled
+    }
 
-    summary =
-      if unverifiable == 0,
-        do: gettext("Every plugin matches Hex and has no known security notice."),
-        else: gettext("No installed plugin has a known security notice or SDK problem.")
+    pass(pass_summary(reach), opts(details: pass_details(reach), facts: facts))
+  end
 
-    details =
-      [
-        unverifiable > 0 &&
-          ngettext(
-            "%{count} plugin comes from git or a path; checked for security notices and SDK support only.",
-            "%{count} plugins come from git or a path; checked for security notices and SDK support only.",
-            unverifiable
-          ),
-        report.notices == :disabled &&
-          gettext(
-            "The security notices feed is turned off; only Hex's own advisories were checked."
-          )
-      ]
-      |> Enum.filter(&is_binary/1)
+  defp pass_summary(%{unverifiable: 0, notices_off?: true}),
+    do: gettext("Every plugin matches Hex and has no security notice on Hex.")
 
-    pass(summary, opts(details: details, facts: facts))
+  defp pass_summary(%{unverifiable: 0}),
+    do: gettext("Every plugin matches Hex and has no known security notice.")
+
+  defp pass_summary(%{notices_off?: true, hex?: true}),
+    do:
+      gettext(
+        "No installed plugin has an SDK problem or a security notice on Hex; the security notices feed was not checked."
+      )
+
+  defp pass_summary(%{notices_off?: true}),
+    do: gettext("No installed plugin has an SDK problem; security notices were not checked.")
+
+  defp pass_summary(_reach),
+    do: gettext("No installed plugin has a known security notice or SDK problem.")
+
+  defp pass_details(%{unverifiable: unverifiable, hex?: hex?, notices_off?: notices_off?}) do
+    [
+      (unverifiable > 0 and not notices_off?) &&
+        ngettext(
+          "%{count} plugin comes from git or a path; checked for security notices and SDK support only.",
+          "%{count} plugins come from git or a path; checked for security notices and SDK support only.",
+          unverifiable
+        ),
+      (unverifiable > 0 and notices_off?) &&
+        ngettext(
+          "%{count} plugin comes from git or a path; checked for SDK support only.",
+          "%{count} plugins come from git or a path; checked for SDK support only.",
+          unverifiable
+        ),
+      (notices_off? and hex?) &&
+        gettext(
+          "The security notices feed is turned off; only Hex's own advisories were checked."
+        )
+    ]
+    |> Enum.filter(&is_binary/1)
   end
 
   @doc """

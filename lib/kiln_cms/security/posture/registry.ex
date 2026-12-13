@@ -35,6 +35,13 @@ defmodule KilnCMS.Security.Posture.Registry do
   A `security_checks/0` that raises, or answers something that is not a list,
   is logged once per plugin on each node (`mix kiln.plugins.doctor` names it
   too); the plugin then contributes no checks.
+
+  ## Callers outside a report (#3812)
+
+  System's plugin list (`Kiln.Plugins.manifests/0`) and
+  `mix kiln.plugins.doctor` read the same metadata through `of_plugins/2` and
+  `bounded_read/2`: the same deadline, in processes nobody supervises, so a
+  plugin whose callback blocks can hang neither the page nor the doctor.
   """
 
   require Logger
@@ -79,9 +86,132 @@ defmodule KilnCMS.Security.Posture.Registry do
   @spec core() :: [module()]
   def core, do: @core
 
-  @doc "The check modules installed plugins contribute, in registration order."
+  @doc """
+  The check modules installed plugins contribute, in registration order, each
+  plugin's read under the deadline (`of_plugins/2`).
+  """
   @spec plugin_checks() :: [module()]
-  def plugin_checks, do: Enum.flat_map(Kiln.Plugins.all(), &of_plugin/1)
+  def plugin_checks, do: Kiln.Plugins.all() |> of_plugins() |> Enum.flat_map(&elem(&1, 1))
+
+  @doc """
+  What each of `plugins` contributes (`of_plugin/1`), every plugin read at
+  once in a process of its own under one deadline (`bounded_read/2`), in the
+  order given. A plugin whose `security_checks/0` overruns the deadline or
+  crashes the process reading it contributes nothing, and is logged once per
+  plugin on this node (#3812).
+
+  For callers outside `read/1`: System's plugin list (`Kiln.Plugins.manifests/0`)
+  and `mix kiln.plugins.list`. Options: `:timeout` (default
+  #{@describe_timeout} ms).
+  """
+  @spec of_plugins([module()], keyword()) :: [{module(), [module()]}]
+  def of_plugins(plugins, opts \\ []) do
+    timeout = Keyword.get(opts, :timeout, @describe_timeout)
+
+    plugins
+    |> Enum.map(fn plugin -> fn -> of_plugin(plugin) end end)
+    |> bounded_read(timeout)
+    |> Enum.zip_with(plugins, fn
+      {:ok, checks}, plugin ->
+        {plugin, checks}
+
+      {:error, :timeout}, plugin ->
+        log_once(
+          plugin,
+          "took longer than #{timeout} ms; the plugin contributes no security checks"
+        )
+
+        {plugin, []}
+
+      {:error, {:crashed, why}}, plugin ->
+        log_once(plugin, "failed (#{why}); the plugin contributes no security checks")
+        {plugin, []}
+    end)
+  end
+
+  @typedoc "What `bounded_read/2` answers for one function."
+  @type bounded :: {:ok, term()} | {:error, :timeout | {:crashed, String.t()}}
+
+  @doc """
+  Runs each of `funs` at once, each in a process of its own, and answers, in
+  order, `{:ok, what it returned}`, `{:error, :timeout}` for one still running
+  `timeout` ms after the call began (it is killed), or `{:error, {:crashed,
+  why}}` for one that raised, threw, exited, or was taken down by a process it
+  linked.
+
+  Supervisor-free (#3812): it needs no running application, so
+  `mix kiln.plugins.doctor` can use it as well as a LiveView. The readers are
+  monitored, never linked, so nothing a plugin does reaches the caller, and
+  each carries its own kill timer, so it dies on time even if the caller is
+  gone. They inherit the caller's `$callers`, so test stubs and sandboxes
+  follow them. `read/1` keeps its supervised tasks: it also needs to know
+  when no task is free.
+  """
+  @spec bounded_read([(-> term())], pos_integer()) :: [bounded()]
+  def bounded_read(funs, timeout \\ @describe_timeout) when is_list(funs) do
+    caller = self()
+    callers = [caller | Process.get(:"$callers", [])]
+
+    started =
+      Enum.map(funs, fn fun ->
+        ref = make_ref()
+        {pid, monitor} = spawn_monitor(fn -> reader(caller, ref, callers, timeout, fun) end)
+        {ref, pid, monitor}
+      end)
+
+    deadline = System.monotonic_time(:millisecond) + timeout
+    Enum.map(started, &collect(&1, deadline))
+  end
+
+  defp reader(caller, ref, callers, timeout, fun) do
+    Process.put(:"$callers", callers)
+    {:ok, timer} = :timer.kill_after(timeout)
+
+    result =
+      try do
+        {:ok, fun.()}
+      catch
+        kind, reason -> {:error, {:crashed, crash(kind, reason)}}
+      end
+
+    :timer.cancel(timer)
+    send(caller, {ref, result})
+  end
+
+  defp collect({ref, pid, monitor}, deadline) do
+    wait = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    receive do
+      {^ref, result} ->
+        Process.demonitor(monitor, [:flush])
+        result
+
+      {:DOWN, ^monitor, :process, _pid, reason} ->
+        down(reason)
+    after
+      wait ->
+        Process.exit(pid, :kill)
+
+        # A reply sent before the kill arrives before the `:DOWN`.
+        receive do
+          {^ref, result} ->
+            Process.demonitor(monitor, [:flush])
+            result
+
+          {:DOWN, ^monitor, :process, _pid, _reason} ->
+            {:error, :timeout}
+        end
+    end
+  end
+
+  # Its own kill timer fired first.
+  defp down(:killed), do: {:error, :timeout}
+  defp down(reason), do: {:error, {:crashed, crash(:exit, reason)}}
+
+  defp crash(:error, reason),
+    do: "raised " <> Exception.message(Exception.normalize(:error, reason, []))
+
+  defp crash(kind, reason), do: "#{kind}: #{inspect(reason, limit: 5, printable_limit: 80)}"
 
   @doc """
   What `plugin` contributes. Tolerant: no callback (an older SDK), a raising

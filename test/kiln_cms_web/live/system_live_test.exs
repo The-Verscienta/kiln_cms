@@ -20,6 +20,7 @@ defmodule KilnCMSWeb.SystemLiveTest do
   alias Kiln.Updates
   alias KilnCMS.Accounts.User
   alias KilnCMS.Test.Eventually
+  alias KilnCMSWeb.SystemLive
 
   @password "password123456"
 
@@ -392,7 +393,7 @@ defmodule KilnCMSWeb.SystemLiveTest do
         assigns: %{__changed__: %{}, current_user: authed_user(:editor), flushed: nil, flash: %{}}
       }
 
-      {:noreply, socket} = KilnCMSWeb.SystemLive.handle_event("flush-cache", %{}, socket)
+      {:noreply, socket} = SystemLive.handle_event("flush-cache", %{}, socket)
 
       assert is_nil(socket.assigns.flushed)
       assert socket.assigns.flash["error"] =~ "admin access"
@@ -471,6 +472,25 @@ defmodule KilnCMSWeb.SystemLiveTest do
       assert panel =~ "Installed, not selected"
     end
 
+    # #2567 and #3140: what the badges mean, and where a monitor reads them.
+    test "links the badge guide and the plugin health API", %{conn: conn} do
+      {:ok, lv, _html} = live(conn, ~p"/editor/system")
+
+      assert has_element?(
+               lv,
+               ~s(#plugin-health-help a[href="https://github.com/The-Verscienta/kiln_cms/blob/main/docs/security-posture.md#check-your-installed-plugins"]),
+               "What these badges mean"
+             )
+
+      assert has_element?(lv, "#plugin-health-api", "GET /api/security/plugin-health")
+      assert has_element?(lv, "#plugin-health-api", "Platform administrators' API keys")
+
+      assert has_element?(
+               lv,
+               ~s(#plugin-health-api a[href="https://github.com/The-Verscienta/kiln_cms/blob/main/docs/api.md#plugin-health-monitoring"])
+             )
+    end
+
     test "reports rather than offers to install", %{conn: conn} do
       {:ok, _lv, html} = live(conn, ~p"/editor/system")
 
@@ -514,10 +534,14 @@ defmodule KilnCMSWeb.SystemLiveTest do
       {:ok, _lv, html} = live(conn, ~p"/editor/system")
 
       assert health_of(html, "KilnCMS.FixturePlugin") == "not_applicable"
-      assert health_of(html, "KilnDepFixture.Plugin") == "unverifiable"
+      # #2567: not checked, rather than "Can't verify" or "Unknown".
+      assert health_of(html, "KilnDepFixture.Plugin") == "not_checked"
       assert plugins_panel(html) =~ "Built from this project"
-      assert plugins_panel(html) =~ "Can&#39;t verify"
+      assert plugins_panel(html) =~ "Not checked"
+      refute plugins_panel(html) =~ "Can&#39;t verify"
       assert plugins_panel(html) =~ "Plugin checks are off."
+      # The feed's variable is no use while no check runs at all.
+      refute plugins_panel(html) =~ "KILN_SECURITY_NOTICES_URL"
       assert html |> Floki.parse_document!() |> Floki.find("#check-plugins-now") == []
       refute_received {:health_request, _path}
     end
@@ -535,6 +559,72 @@ defmodule KilnCMSWeb.SystemLiveTest do
       assert health_of(html, "KilnDepFixture.Plugin") == "unverifiable"
       assert plugins_panel(html) =~ "Checked "
       assert has_element?(lv, "#check-plugins-now")
+    end
+
+    # #2567: a fork or mirror gets no notices feed by default; the state line
+    # names the variable that turns one on.
+    test "with the notices feed off, the state line names its variable", %{conn: conn} do
+      enable_health()
+      notices_off()
+      stub_health()
+
+      {:ok, lv, _html} = live(conn, ~p"/editor/system")
+      html = render_async(lv, 2000)
+
+      state =
+        html |> Floki.parse_document!() |> Floki.find("#plugin-health-state") |> Floki.text()
+
+      assert state =~ "Checked "
+      assert state =~ "The security notices feed is turned off"
+      assert state =~ "Set KILN_SECURITY_NOTICES_URL to check plugins against a notices feed"
+      assert health_of(html, "KilnDepFixture.Plugin") == "unverifiable"
+      refute_received {:health_request, _path}
+    end
+
+    test "with the notices feed on, the state line has no hint", %{conn: conn} do
+      enable_health()
+      stub_health()
+
+      {:ok, lv, _html} = live(conn, ~p"/editor/system")
+      html = render_async(lv, 2000)
+
+      refute plugins_panel(html) =~ "KILN_SECURITY_NOTICES_URL"
+    end
+
+    # With checks off only the local SDK check ran: a problem it found keeps
+    # its badge, a project plugin keeps its own, the rest were not checked.
+    # The suite's compiled plugins have no SDK problem, so this reads the
+    # badge for statuses built by hand.
+    test "with checks off, a badge says not checked unless the SDK check found a problem" do
+      sdk = %Health.PluginStatus{
+        plugin: X,
+        name: "x",
+        source: :git,
+        version: "1.0.0",
+        abandonment: [{:sdk_unsupported, "~> 99.0", "1.0.0"}],
+        overall: :warn
+      }
+
+      assert {"warning", _label, "warn"} = SystemLive.plugin_badge(sdk, :disabled)
+
+      assert {"neutral", "Not checked", "not_checked"} =
+               SystemLive.plugin_badge(%{sdk | abandonment: [], overall: :unknown}, :disabled)
+
+      assert {"neutral", "Not checked", "not_checked"} =
+               SystemLive.plugin_badge(
+                 %{sdk | abandonment: [], overall: :unverifiable},
+                 :disabled
+               )
+
+      assert {"neutral", _label, "not_applicable"} =
+               SystemLive.plugin_badge(%{sdk | overall: :not_applicable}, :disabled)
+
+      # Checks on: the domain's words, unchanged.
+      assert {"neutral", _label, "unverifiable"} =
+               SystemLive.plugin_badge(%{sdk | abandonment: [], overall: :unverifiable}, :fresh)
+
+      assert {"outline", _label, "unknown"} =
+               SystemLive.plugin_badge(%{sdk | abandonment: [], overall: :unknown}, :partial)
     end
 
     test "a matched security notice names itself and links the advisory", %{conn: conn} do
@@ -684,7 +774,7 @@ defmodule KilnCMSWeb.SystemLiveTest do
       socket = health_socket(authed_user(:editor))
 
       {:noreply, socket} =
-        KilnCMSWeb.SystemLive.handle_event("check-plugins-now", %{}, socket)
+        SystemLive.handle_event("check-plugins-now", %{}, socket)
 
       assert socket.assigns.flash["error"] =~ "admin access"
       assert %Health.Report{} = socket.assigns.plugin_health
@@ -703,7 +793,7 @@ defmodule KilnCMSWeb.SystemLiveTest do
       }
 
       {:noreply, socket} =
-        KilnCMSWeb.SystemLive.handle_event("check-plugins-now", %{}, health_socket(expired))
+        SystemLive.handle_event("check-plugins-now", %{}, health_socket(expired))
 
       assert socket.assigns.flash["error"] =~ "admin access"
       refute_received {:health_request, _path}
@@ -863,7 +953,7 @@ defmodule KilnCMSWeb.SystemLiveTest do
       Req.Test.stub(Updates, fn _conn -> flunk("checked upstream for a non-admin") end)
 
       {:noreply, socket} =
-        KilnCMSWeb.SystemLive.handle_event(
+        SystemLive.handle_event(
           "check-now",
           %{},
           check_now_socket(authed_user(:editor))
@@ -886,7 +976,7 @@ defmodule KilnCMSWeb.SystemLiveTest do
       }
 
       {:noreply, socket} =
-        KilnCMSWeb.SystemLive.handle_event("check-now", %{}, check_now_socket(expired))
+        SystemLive.handle_event("check-now", %{}, check_now_socket(expired))
 
       assert socket.assigns.flash["error"] =~ "admin access"
       refute_received {:notices_request, _path}
@@ -918,6 +1008,14 @@ defmodule KilnCMSWeb.SystemLiveTest do
       :kiln_cms,
       Kiln.SecurityNotices,
       Keyword.put(Application.get_env(:kiln_cms, Kiln.SecurityNotices, []), :url, nil)
+    )
+  end
+
+  defp notices_off do
+    Application.put_env(
+      :kiln_cms,
+      Kiln.SecurityNotices,
+      Keyword.put(Application.get_env(:kiln_cms, Kiln.SecurityNotices, []), :url, false)
     )
   end
 
