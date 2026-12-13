@@ -204,12 +204,23 @@ defmodule Kiln.Plugins do
   the same callbacks the seams use.
   """
   @spec manifests() :: [manifest()]
-  def manifests, do: Enum.map(all(), &manifest/1)
+  def manifests do
+    # Every plugin's security checks at once, under one deadline (#3812):
+    # this runs in System's mount, and a plugin's callback may block.
+    plugins = all()
+    checks = KilnCMS.Security.Posture.Registry.of_plugins(plugins)
+    Enum.map(checks, fn {plugin, security_checks} -> manifest(plugin, security_checks) end)
+  end
 
   @doc false
   # Public so a test can read the manifest of a plugin it does not configure.
   @spec manifest(module()) :: manifest()
   def manifest(plugin) do
+    [{^plugin, security_checks}] = KilnCMS.Security.Posture.Registry.of_plugins([plugin])
+    manifest(plugin, security_checks)
+  end
+
+  defp manifest(plugin, security_checks) do
     %{
       module: plugin,
       name: plugin.name(),
@@ -223,7 +234,7 @@ defmodule Kiln.Plugins do
       spam_checks: plugin.spam_checks(),
       image_backends: plugin.image_backends(),
       challenge_providers: KilnCMS.Challenge.Registry.of_plugin(plugin),
-      security_checks: KilnCMS.Security.Posture.Registry.of_plugin(plugin),
+      security_checks: security_checks,
       backup_destinations: backup_destinations_of(plugin),
       staging_scrub: staging_scrub_counts(plugin),
       nav_items: length(plugin.nav_items()),
