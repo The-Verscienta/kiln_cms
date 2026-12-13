@@ -100,7 +100,8 @@ summary of the same check. You need to be a platform administrator.
    Under the badge, each problem has its own line, in the same words as the
    **Installed plugins** line here. A Hex plugin also shows "Latest on Hex:
    *version*". **What these badges mean**, at the foot of the section, opens
-   this table.
+   this table; the line under it says where a monitor reads the same answer
+   ([Monitor each plugin from a script](#monitor-each-plugin-from-a-script)).
 3. To ask again, select **Check plugins now**. The badges show nothing
    while it runs, then the new answer. The button is there only when the
    checks are on and some plugin comes from Hex, git or a path. Hex and the

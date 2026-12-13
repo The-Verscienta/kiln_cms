@@ -472,14 +472,22 @@ defmodule KilnCMSWeb.SystemLiveTest do
       assert panel =~ "Installed, not selected"
     end
 
-    # #2567: what the badges mean.
-    test "links the badge guide", %{conn: conn} do
+    # #2567 and #3140: what the badges mean, and where a monitor reads them.
+    test "links the badge guide and the plugin health API", %{conn: conn} do
       {:ok, lv, _html} = live(conn, ~p"/editor/system")
 
       assert has_element?(
                lv,
                ~s(#plugin-health-help a[href="https://github.com/The-Verscienta/kiln_cms/blob/main/docs/security-posture.md#check-your-installed-plugins"]),
                "What these badges mean"
+             )
+
+      assert has_element?(lv, "#plugin-health-api", "GET /api/security/plugin-health")
+      assert has_element?(lv, "#plugin-health-api", "Platform administrators' API keys")
+
+      assert has_element?(
+               lv,
+               ~s(#plugin-health-api a[href="https://github.com/The-Verscienta/kiln_cms/blob/main/docs/api.md#plugin-health-monitoring"])
              )
     end
 

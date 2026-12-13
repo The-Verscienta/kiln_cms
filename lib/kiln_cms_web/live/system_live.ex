@@ -73,6 +73,10 @@ defmodule KilnCMSWeb.SystemLive do
   alias KilnCMS.Security.Posture.Checks.PluginHealth
   alias KilnCMSWeb.Tenant
 
+  # #3140: the same health, as JSON, for a monitor (platform administrators'
+  # keys only; `KilnCMSWeb.PluginHealthController`).
+  @plugin_health_api_docs_url "https://github.com/The-Verscienta/kiln_cms/blob/main/docs/api.md#plugin-health-monitoring"
+
   @impl true
   def mount(_params, _session, socket) do
     if KilnCMSWeb.LiveUserAuth.platform_admin?(socket) do
@@ -85,6 +89,7 @@ defmodule KilnCMSWeb.SystemLive do
        |> assign(:plugins, Plugins.manifests())
        |> assign(:image_backends?, Kiln.ImageBackend.Registry.installed() != [])
        |> assign(:plugin_badges_docs_url, Posture.docs_url("check-your-installed-plugins"))
+       |> assign(:plugin_health_api_docs_url, @plugin_health_api_docs_url)
        |> assign(:update, :loading)
        |> assign(:flushed, nil)
        |> check_for_updates()
@@ -534,6 +539,21 @@ defmodule KilnCMSWeb.SystemLive do
               class="font-medium text-primary-ink hover:underline"
             >
               {gettext("What these badges mean")}
+            </a>
+          </p>
+
+          <p id="plugin-health-api" class="mt-1 text-xs text-base-content/70">
+            {gettext(
+              "Monitoring? Platform administrators' API keys can read the same health as JSON at %{endpoint}.",
+              endpoint: "GET /api/security/plugin-health"
+            )}
+            <a
+              href={@plugin_health_api_docs_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              class="font-medium text-primary-ink hover:underline"
+            >
+              {gettext("How to set up a monitor")}
             </a>
           </p>
         </section>
