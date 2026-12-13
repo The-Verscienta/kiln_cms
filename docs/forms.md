@@ -1383,6 +1383,13 @@ a number of times (#2264). You need the **admin** role.
   [retention](#delete-old-entries-automatically) or by
   [erasure](#erase-entries-by-email-address). Marking an entry spam frees its
   place too, and marking a spam entry reviewed takes one.
+- **A full form keeps a spam entry in spam** (#3813). Click **Mark as
+  reviewed** on one while the form holds **Maximum entries**, and it stays
+  in spam. The message says *This form already holds its maximum number of
+  entries, so 1 entry stays in spam. Delete entries or raise Maximum entries
+  to make room.* An entry that is already new or reviewed counts already,
+  so marking it reviewed always works. The per-address limit never holds an
+  entry in spam: it only refuses new submissions.
 - **A full form refuses every submission, spam included**, so a bot learns
   nothing a person doesn't. Spam never counts toward the limit.
 - **Two visitors can't take the last place.** The count is made when the
@@ -1416,6 +1423,12 @@ a number of times (#2264). You need the **admin** role.
   limited.
 - **A submission scored as spam is never refused by this limit.** It is
   stored as spam, and doesn't count.
+- **Each submission counts the form's entries for that address.** Kiln
+  looks through the form's stored entries for the address while other
+  submissions to the same form wait, and no index covers that lookup. On a
+  form with tens of thousands of entries this slows each submission, and a
+  burst of them queues. Retention keeps the count small; an index for it is
+  a later change (#3813).
 
 **The per-address limit tells people whether an address has been used.**
 Anyone who types an address and sends the form learns from the error that
@@ -1528,6 +1541,10 @@ To set one form's own:
    arrive.* (or *Entries are kept until you delete them.*), and each entry
    shows the day it will go, such as *Deleted on 2027-03-01*.
 
+**Keep entries** on the **General** tab, **Keep form entries** and **Erase a
+visitor's entries** on **Form settings**, and **Availability** each have a
+**Learn more** link to this guide.
+
 A stored number of days that isn't one of the choices is listed with them,
 so the menu always shows what is stored.
 
@@ -1540,6 +1557,16 @@ How the deleting works:
   site, active or not, and deletes each entry that arrived that many days ago
   or earlier. An entry goes at the first run on or after its date, so up to a
   day after the date the **Entries** tab shows.
+- **With the job turned off, nothing is deleted** and the console says so
+  (#3813). The **Entries** tab shows no *Deleted on* dates. In their place,
+  the tab, **Keep entries** and **Form settings** say *The daily job that
+  deletes entries is turned off on this server, so no entries are deleted
+  until it is turned back on.* The setting can still be changed. It applies
+  from the first run after the job is turned back on.
+- **It deletes 1,000 entries at a time** (#3813), each batch on its own. A
+  large backlog that fails part-way keeps what was already deleted, and the
+  next run carries on. If the security event can't be written after
+  entries went, the job logs a warning with how many and is retried.
 - **Every entry is deleted, whatever its status**: new, reviewed and spam.
   Spam is still also deleted after 30 days by the
   [spam prune](#spam-moderation-477), so it goes at whichever comes first.
@@ -1547,11 +1574,15 @@ How the deleting works:
   years of entries, and the next run deletes every entry older than 90 days.
   Click **Export CSV** on the **Entries** tab first to keep a copy. Kiln
   doesn't export entries before deleting them: there is no automatic export.
+  A stored export would be one more copy of visitors' data needing its own
+  retention, erasure and access control; see
+  [ADR 0110](decisions/0110-form-retention-is-its-own-subsystem-with-a-cutoff-free-action-and-exports-and-account-erasure-stay-out-of-it.md).
 - **Deleting entries makes room** under
   [Maximum entries](#how-maximum-entries-counts).
 - **Each form that lost entries is recorded** as a `form_entries_deleted`
   event in the site's security log, with how many went and which form; never
-  what they held. See [Security events](security-events.md).
+  what they held. A run records one event per form, however many batches it
+  took. See [Security events](security-events.md).
 - **If the site default can't be read**, forms that use it lose nothing that
   run. The job logs a warning and is retried. **Form settings** then says
   *This setting couldn't be read, so it can't be changed right now.*
@@ -1595,6 +1626,9 @@ What it does not reach:
 - **Exports already downloaded**, and backups.
 - **Erasing an account doesn't do this.** Form entries aren't linked to
   accounts, so erasing a user leaves them. Erase by address here as well.
+  Kiln doesn't match an erased account's address to entries on its own,
+  because that would delete entries other sites hold, without their admins.
+  See [ADR 0110](decisions/0110-form-retention-is-its-own-subsystem-with-a-cutoff-free-action-and-exports-and-account-erasure-stay-out-of-it.md).
 
 What can go wrong:
 
@@ -1694,7 +1728,10 @@ You need the **admin** role: the Forms pages are admin-only.
    form's name in the header you see the same address as a link.
 3. If the header says **Not public while inactive.**, open the **General**
    tab, tick **Active (accepting submissions)** and click **Save**. The header
-   now shows the address. A new form is active from the start.
+   now shows the address. A new form is active from the start. An inactive
+   form with a [closed message](#say-why-a-form-is-closed) shows its address
+   too, with *Inactive: its page shows your message while closed.*: its page
+   answers with the message.
 4. Click the address, or **Preview** beside it. The page opens in a new tab,
    the way a visitor sees it.
 5. Copy the address and share it. A visitor who submits the form sees a

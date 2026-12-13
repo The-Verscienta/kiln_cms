@@ -222,6 +222,40 @@ defmodule KilnCMS.Forms.RetentionTest do
              }
     end
 
+    test "deletes in batches, and records one event summing them (#3813)",
+         %{org: org, admin: admin} do
+      form = form!(org, admin, %{retention_days: 7})
+      due = for days <- 8..12, do: entry!(form, org, inserted_at: days_ago(days))
+      kept = entry!(form, org, inserted_at: days_ago(6))
+
+      # Five due rows, two per batch: three batches, the last one short.
+      assert {:ok, 5} =
+               CMS.prune_expired_form_submissions(form.id,
+                 actor: retention_actor(),
+                 tenant: org.id,
+                 context: %{kiln_form_retention_batch_size: 2}
+               )
+
+      refute Enum.any?(due, &exists?/1)
+      assert exists?(kept)
+      assert [%{metadata: %{"deleted" => 5}}] = events(org)
+    end
+
+    test "a batch exactly the size of what is due ends at the next, empty one",
+         %{org: org, admin: admin} do
+      form = form!(org, admin, %{retention_days: 7})
+      for days <- 8..11, do: entry!(form, org, inserted_at: days_ago(days))
+
+      assert {:ok, 4} =
+               CMS.prune_expired_form_submissions(form.id,
+                 actor: retention_actor(),
+                 tenant: org.id,
+                 context: %{kiln_form_retention_batch_size: 2}
+               )
+
+      assert [%{metadata: %{"deleted" => 4}}] = events(org)
+    end
+
     test "an admin may run it; the form pipeline, an editor and a stranger may not",
          %{org: org, admin: admin} do
       form = form!(org, admin, %{retention_days: 7})

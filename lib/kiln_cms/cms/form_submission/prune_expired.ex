@@ -12,17 +12,33 @@ defmodule KilnCMS.CMS.FormSubmission.PruneExpired do
 
   An entry is due once `days` have passed since it arrived: one whose
   `inserted_at` is at or before the database's `now()` less `days` is
-  deleted, whatever its status (`:new`, `:reviewed` or `:spam`). `now()` is
-  the transaction's start, so every row of one call is judged against the
-  same instant.
+  deleted, whatever its status (`:new`, `:reviewed` or `:spam`). The cutoff
+  is read from the database once, at the start of the call, so every batch
+  of one call is judged against the same instant.
 
-  The `DELETE` is one Ecto statement scoped to the form and to the caller's
-  site, run only after this action's own policy admitted the caller (admins,
-  and the retention prune's `:form_retention` system actor) and in the
-  action's transaction with its audit entry: when anything was deleted, a
-  `form_entries_deleted` security event (`reason` `"retention"`) records the
-  count and the form, never an entry's data. A call with no tenant is
-  refused, so a prune is never site-less.
+  ## Batches (#3813)
+
+  The rows go in batches of 1,000: a loop of
+  `DELETE … WHERE id IN (SELECT id … LIMIT n)`, scoped to the form and to the
+  caller's site, each batch its own transaction. A first run over years of
+  entries therefore never holds one huge statement against the Repo timeout:
+  a batch that fails leaves every earlier batch deleted, and the next daily
+  run carries on from there. The action itself is not transactional for that
+  reason.
+
+  It runs only after this action's own policy admitted the caller (admins,
+  and the retention prune's `:form_retention` system actor). When anything
+  was deleted, **one** `form_entries_deleted` security event (`reason`
+  `"retention"`) records the form and the sum of every batch, never an
+  entry's data. It is written after the last batch, and also when a batch
+  fails part-way, with what was deleted before it; the call then returns the
+  batch's error. Deleted batches are committed before the event is written,
+  so two cases leave them without one: a node that dies between batches,
+  and an event that fails to write. The second is logged as a warning with
+  the count and the call returns an error. A run that overlaps another on
+  the same form can stop early, since rows the other deletes leave its batch
+  short; the next run carries on. A call with no tenant is refused, so a
+  prune is never site-less.
   """
   use Ash.Resource.Actions.Implementation
 
@@ -34,6 +50,10 @@ defmodule KilnCMS.CMS.FormSubmission.PruneExpired do
   alias KilnCMS.CMS.FormSubmission
   alias KilnCMS.Forms.Retention
   alias KilnCMS.Security.Recorder
+
+  require Logger
+
+  @batch_size 1000
 
   @impl true
   def run(input, _opts, context) do
@@ -49,9 +69,28 @@ defmodule KilnCMS.CMS.FormSubmission.PruneExpired do
   defp prune(_form, nil, _org_id, _context), do: {:ok, 0}
 
   defp prune(form, days, org_id, context) do
-    with {:ok, deleted} <- delete(form.id, days, org_id),
-         :ok <- audit(form, deleted, org_id, context) do
-      {:ok, deleted}
+    cutoff = cutoff(days)
+    {deleted, outcome} = delete_batches(form.id, cutoff, org_id, batch_size(context), 0)
+
+    case {audit(form, deleted, org_id, context), outcome} do
+      {:ok, :ok} ->
+        {:ok, deleted}
+
+      {:ok, {:error, error}} ->
+        {:error, error}
+
+      {{:error, audit_error}, outcome} ->
+        Logger.warning(
+          "form retention: form_id=#{form.id} org_id=#{org_id} deleted #{deleted} entries " <>
+            "but their form_entries_deleted event was not recorded: " <>
+            Exception.message(Ash.Error.to_error_class(audit_error))
+        )
+
+        # The batch's own failure, when there was one, is the cause to log.
+        case outcome do
+          {:error, error} -> {:error, error}
+          :ok -> {:error, audit_error}
+        end
     end
   end
 
@@ -79,17 +118,59 @@ defmodule KilnCMS.CMS.FormSubmission.PruneExpired do
     end
   end
 
-  defp delete(form_id, days, org_id) do
-    {deleted, _rows} =
+  # The database's clock, read once, so every batch shares one cutoff.
+  defp cutoff(days) do
+    %{rows: [[cutoff]]} =
+      KilnCMS.Repo.query!(
+        "SELECT (now() AT TIME ZONE 'utc') - make_interval(days => $1::integer)",
+        [days]
+      )
+
+    cutoff
+  end
+
+  # `{deleted, :ok | {:error, error}}`: the rows deleted by every batch that
+  # committed, and how the loop ended. A batch shorter than `size` was the
+  # last one.
+  defp delete_batches(form_id, cutoff, org_id, size, total) do
+    case delete_batch(form_id, cutoff, org_id, size) do
+      {:ok, deleted} when deleted < size -> {total + deleted, :ok}
+      {:ok, deleted} -> delete_batches(form_id, cutoff, org_id, size, total + deleted)
+      {:error, error} -> {total, {:error, error}}
+    end
+  end
+
+  defp delete_batch(form_id, cutoff, org_id, size) do
+    due =
       from(s in "form_submissions",
         where:
           s.org_id == type(^org_id, Ecto.UUID) and s.form_id == type(^form_id, Ecto.UUID) and
-            s.inserted_at <=
-              fragment("(now() AT TIME ZONE 'utc') - make_interval(days => ?::integer)", ^days)
+            s.inserted_at <= ^cutoff,
+        select: s.id,
+        limit: ^size
       )
-      |> KilnCMS.Repo.delete_all()
 
-    {:ok, deleted}
+    KilnCMS.Repo.transaction(fn ->
+      {deleted, _rows} =
+        from(s in "form_submissions", where: s.id in subquery(due))
+        |> KilnCMS.Repo.delete_all()
+
+      deleted
+    end)
+  rescue
+    # Any failure ends the loop with what earlier batches committed, so their
+    # event is still written.
+    error -> {:error, error}
+  end
+
+  # Tests pass a small size in the action's context to exercise several
+  # batches; clamped, so a caller can neither stall the loop nor go back to
+  # one unbounded statement.
+  defp batch_size(context) do
+    case (context.source_context || %{})[:kiln_form_retention_batch_size] do
+      size when is_integer(size) -> size |> max(1) |> min(@batch_size)
+      _default -> @batch_size
+    end
   end
 
   defp audit(_form, 0, _org_id, _context), do: :ok

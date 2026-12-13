@@ -196,6 +196,48 @@ defmodule KilnCMS.Forms.AvailabilityTest do
     end
   end
 
+  describe "max_entries when an entry leaves spam (#3813)" do
+    defp mark_reviewed(entry, form),
+      do: CMS.mark_form_submission_reviewed(entry, %{}, actor: admin(), tenant: form.org_id)
+
+    test "a full form refuses to take an entry out of spam, and it stays spam" do
+      form = form!(%{max_entries: 1})
+      held = spam!(form, %{"email" => "maybe@example.com"})
+      assert {:ok, _} = Forms.submit(form, %{"email" => "a@example.com"})
+
+      assert {:error, %Ash.Error.Invalid{errors: errors}} = mark_reviewed(held, form)
+      assert [%FormEntryLimit{limit: :total}] = errors
+
+      assert {:ok, %{status: :spam}} =
+               CMS.get_form_submission(held.id, actor: admin(), tenant: form.org_id)
+
+      assert stored(form) == 2
+    end
+
+    test "with room left it is taken out of spam and counts from then on" do
+      form = form!(%{max_entries: 1})
+      held = spam!(form, %{"email" => "maybe@example.com"})
+
+      assert {:ok, %{status: :reviewed}} = mark_reviewed(held, form)
+      assert {:error, {:closed, :full}} = Forms.submit(form, %{"email" => "b@example.com"})
+    end
+
+    test "an entry that already counted is marked reviewed on a full form" do
+      form = form!(%{max_entries: 1})
+      assert {:ok, entry} = Forms.submit(form, %{"email" => "a@example.com"})
+
+      assert {:ok, %{status: :reviewed}} = mark_reviewed(entry, form)
+    end
+
+    test "the per-address limit does not hold an entry in spam" do
+      form = form!(%{max_entries_per_email: 1})
+      assert {:ok, _} = Forms.submit(form, %{"email" => "a@example.com"})
+      held = spam!(form, %{"email" => "a@example.com"})
+
+      assert {:ok, %{status: :reviewed}} = mark_reviewed(held, form)
+    end
+  end
+
   describe "max_entries_per_email" do
     test "is counted by address, trimmed and case-insensitively, on the email field" do
       form = form!(%{max_entries_per_email: 1})

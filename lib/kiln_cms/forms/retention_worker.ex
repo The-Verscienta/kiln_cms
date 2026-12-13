@@ -5,9 +5,10 @@ defmodule KilnCMS.Forms.RetentionWorker do
   For each site (`KilnCMS.Accounts.list_org_ids/0`) it lists the forms and
   runs `FormSubmission`'s `:prune_expired` on each, as the retention prune's
   own system actor (`KilnCMS.Forms.Retention.system/0`, `:form_retention`).
-  The action works out each form's cutoff itself and records a
-  `form_entries_deleted` security event for each form it deleted from; this
-  worker only walks the list.
+  The action works out each form's cutoff itself, deletes in batches of its
+  own transaction each (#3813), and records one `form_entries_deleted`
+  security event for each form it deleted from; this worker only walks the
+  list.
 
   One form or site that fails is logged and skipped, so it cannot hold up
   every other site's deletions; the run then returns an error, and Oban
@@ -48,6 +49,15 @@ defmodule KilnCMS.Forms.RetentionWorker do
         {:error, "form retention: #{failed} forms or sites could not be pruned"}
     end
   end
+
+  @doc """
+  Whether this server schedules the job: `false` when `:form_retention_cron`
+  (`KILN_FORM_RETENTION_CRON`) is off or unparseable, so the crontab leaves
+  it out and no entry is deleted. The console reads it to hide deletion
+  dates that would not be kept (#3813).
+  """
+  @spec enabled?() :: boolean()
+  def enabled?, do: KilnCMS.Application.cron_expression(:form_retention_cron) != nil
 
   @doc "Prune every form of every site; see the moduledoc."
   @spec run() :: result()

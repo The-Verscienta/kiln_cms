@@ -122,9 +122,16 @@ defmodule KilnCMS.CMS.FormSubmission do
     # scorer flagged it wrongly. Either way the mail/webhook gate
     # (`KilnCMS.Forms.record/3`) only ever runs once, at submit time, so
     # correcting a false positive here does not retroactively fire them.
+    #
+    # Taking an entry out of spam makes it count towards `max_entries`, so a
+    # full form refuses it (#3813) with the same `FormEntryLimit` error and
+    # lock a submission gets. `:new` → `:reviewed` counts nothing new and is
+    # never refused; the per-address limit only ever refuses new submissions.
     update :mark_reviewed do
       accept []
+      require_atomic? false
       change set_attribute(:status, :reviewed)
+      change KilnCMS.CMS.Changes.EnforceFormEntryLimits
     end
 
     # Submissions of one form, newest first, optionally filtered by
@@ -230,11 +237,13 @@ defmodule KilnCMS.CMS.FormSubmission do
     # reads the form and the site default itself, so a caller can only ever
     # delete what the form's own setting says is due. Run daily for every
     # form by `KilnCMS.Forms.RetentionWorker` as the `:form_retention` system
-    # actor; admins may run it too. See `KilnCMS.CMS.FormSubmission.PruneExpired`.
+    # actor; admins may run it too. Not transactional: it deletes in batches,
+    # each its own transaction, so a large backlog's progress survives a
+    # timeout (#3813). See `KilnCMS.CMS.FormSubmission.PruneExpired`.
     action :prune_expired, :integer do
       argument :form_id, :uuid, allow_nil?: false
 
-      transaction? true
+      transaction? false
       run KilnCMS.CMS.FormSubmission.PruneExpired
     end
 

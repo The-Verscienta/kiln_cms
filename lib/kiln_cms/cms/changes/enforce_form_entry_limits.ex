@@ -23,6 +23,16 @@ defmodule KilnCMS.CMS.Changes.EnforceFormEntryLimits do
 
   Refusals are a `KilnCMS.CMS.Errors.FormEntryLimit`, which
   `KilnCMS.Forms.submit/3` turns into "closed" or an error on the email field.
+
+  ## Out of spam (#3813)
+
+  On `:mark_reviewed` it guards `max_entries` alone: an entry leaving
+  `:spam` starts to count, so a form that already holds `max_entries`
+  entries refuses it with the `:total` error, under the same lock, and the
+  entry stays in spam. An entry that was not spam already counted and passes
+  untouched. The per-address limit is not applied there: it decides whether
+  a visitor may send again, and re-marking is an admin's call about one
+  entry already stored.
   """
   use Ash.Resource.Change
 
@@ -33,8 +43,31 @@ defmodule KilnCMS.CMS.Changes.EnforceFormEntryLimits do
   alias KilnCMS.CMS.FormSubmission
 
   @impl true
+  def change(%{action_type: :update} = changeset, _opts, _context) do
+    Ash.Changeset.before_action(changeset, &enforce_leaving_spam/1)
+  end
+
   def change(changeset, _opts, _context) do
     Ash.Changeset.before_action(changeset, &enforce/1)
+  end
+
+  defp enforce_leaving_spam(changeset) do
+    leaving_spam? =
+      changeset.data.status == :spam and
+        Ash.Changeset.get_attribute(changeset, :status) != :spam
+
+    with true <- leaving_spam?,
+         %{max_entries: max} = form when is_integer(max) <- read_form(changeset),
+         _locked <- lock(form.id),
+         # Re-read under the lock: another admin may have taken this very
+         # entry out of spam a moment ago, and it then already counts.
+         "spam" <- stored_status(changeset.data.id) do
+      if full?(form, changeset.tenant),
+        do: Ash.Changeset.add_error(changeset, FormEntryLimit.exception(limit: :total)),
+        else: changeset
+    else
+      _not_counted_or_unlimited -> changeset
+    end
   end
 
   defp enforce(changeset) do
@@ -111,6 +144,15 @@ defmodule KilnCMS.CMS.Changes.EnforceFormEntryLimits do
 
       true ->
         changeset
+    end
+  end
+
+  defp stored_status(id) do
+    case KilnCMS.Repo.query!("SELECT status FROM form_submissions WHERE id = $1", [
+           Ecto.UUID.dump!(id)
+         ]) do
+      %{rows: [[status]]} -> status
+      _gone -> nil
     end
   end
 
