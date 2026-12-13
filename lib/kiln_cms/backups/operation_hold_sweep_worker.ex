@@ -33,6 +33,19 @@ defmodule KilnCMS.Backups.OperationHoldSweepWorker do
       succeeds after all still ends it (`succeed` accepts a hold marked
       so).
 
+    * **`:running`** whose job is over without its own end having run
+      (`Operations.dead?/1`, no `settled: true` on the job: a deploy or
+      the job's time limit killed it mid-operation, #3840): at once,
+      `:operation_failed` with the error `swept:killed`, and the site's
+      page hears `:failed` (`operation_failed: true`). The hold and its
+      `.keep` stay, as for `swept:stuck`.
+
+  After the holds, `KilnCMS.Backups.Before.Operations.reopen_orphans/0`
+  handles the operations whose job was killed: it reopens, as the admin who
+  asked, a form whose delete never started, and tells the site's page
+  (`KilnCMS.Backups.Before.Orphans`). That is the one write here made as a
+  person, through the form's own policies.
+
   `:operation_failed` is never swept: only a platform admin releases it. A
   transition that loses a race (the operation claimed the hold first) is
   refused by the row and skipped. A hold whose sweep raises or exits is
@@ -44,7 +57,7 @@ defmodule KilnCMS.Backups.OperationHoldSweepWorker do
 
   alias KilnCMS.Backups
   alias KilnCMS.Backups.{Before, OperationHold}
-  alias KilnCMS.Backups.Before.Holds
+  alias KilnCMS.Backups.Before.{Holds, Operations}
 
   require Logger
 
@@ -62,8 +75,15 @@ defmodule KilnCMS.Backups.OperationHoldSweepWorker do
   # What a swept claim's `error` says. `succeed` doesn't accept it.
   @claim "swept:claim"
 
+  # What a `:running` hold whose job was killed says (#3840).
+  @killed "swept:killed"
+
   @impl Oban.Worker
-  def perform(%Oban.Job{}), do: sweep(DateTime.utc_now())
+  def perform(%Oban.Job{}) do
+    result = sweep(DateTime.utc_now())
+    Operations.reopen_orphans()
+    result
+  end
 
   @doc """
   One sweep at `now`. `:ok`, or `{:error, reason}` when the holds can't be
@@ -130,11 +150,48 @@ defmodule KilnCMS.Backups.OperationHoldSweepWorker do
   end
 
   defp sweep_one(%OperationHold{status: :running} = hold, now) do
-    if older?(hold.operation_started_at || hold.updated_at, @running_s, now),
-      do: transition(hold, :fail_operation, @stuck)
+    case killed_job(hold) do
+      {:killed, job} ->
+        killed(hold, job)
+
+      :alive_or_unknown ->
+        if older?(hold.operation_started_at || hold.updated_at, @running_s, now),
+          do: transition(hold, :fail_operation, @stuck)
+    end
   end
 
   defp sweep_one(_hold, _now), do: :ok
+
+  # The hold's job, when it is dead (`Operations.dead?/1`) and its own end
+  # never ran (no `settled: true`): it was killed mid-operation. A job that
+  # ended (its success or failure couldn't be recorded on the hold), one
+  # still alive, one pruned or unreadable: the 24 hours decide.
+  defp killed_job(%OperationHold{operation_ref: ref}) when is_binary(ref) do
+    case Operations.job_for_ref(ref) do
+      # Only a job of this release (`marks`) stamps `settled`.
+      {:ok, %Oban.Job{meta: meta, args: %{"marks" => true}} = job} ->
+        if Operations.dead?(job) and meta["settled"] != true,
+          do: {:killed, job},
+          else: :alive_or_unknown
+
+      _none_or_unreadable ->
+        :alive_or_unknown
+    end
+  end
+
+  defp killed_job(_hold), do: :alive_or_unknown
+
+  defp killed(hold, %Oban.Job{args: args}) do
+    with {:ok, _moved} <- transition(hold, :fail_operation, @killed),
+         {:ok, operation} <- Before.OperationWorker.operation(args["operation"]) do
+      Operations.broadcast(args["org_id"], hold.operation_ref, operation, args["form_id"], %{
+        status: :failed,
+        reason: :killed_running,
+        message: Before.describe(:killed_running),
+        operation_failed: true
+      })
+    end
+  end
 
   defp older?(%DateTime{} = at, seconds, now), do: DateTime.diff(now, at) >= seconds
   defp older?(_at, _seconds, _now), do: false
@@ -159,8 +216,11 @@ defmodule KilnCMS.Backups.OperationHoldSweepWorker do
             "#{moved.status}: #{kind}"
         )
 
+        {:ok, moved}
+
       {:error, error} ->
         Logger.info("Backup hold #{hold.id} not swept (#{inspect(error.__struct__)})")
+        {:error, error}
     end
   end
 end

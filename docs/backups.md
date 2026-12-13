@@ -8492,9 +8492,26 @@ hold. Closing the page doesn't stop it.
 - **A job killed while it waits** (a deploy restarts the node, or it passes
   its 150-minute limit) deletes nothing and is never run again. Its page
   shows it waiting until 150 minutes after it started, then lets you ask
-  again. A form it closed **stays closed**: open it again under **Forms →
-  Edit** (**Active**). Its hold, if it had one, is ended by the sweep as
-  usual.
+  again. At the next sweep after that (every 5 minutes,
+  [below](#backups-held-before-an-editor-operation)), the page says "The
+  operation's job was stopped (a deploy, or its time limit) before it
+  deleted anything, so nothing was deleted. Ask again.", and **a form it
+  closed is opened again** (#3840), as the admin who asked, when all of
+  these hold:
+  - no other delete of that form is queued or running;
+  - that admin is still an admin of the site (and their account exists,
+    isn't erased, and isn't held after a restore);
+  - the form still exists and is inactive;
+  - nobody changed the form after the delete was asked for (its last change
+    is no more than a minute after the request).
+
+  Otherwise it **stays closed**, with the reason in the server log ("Form
+  … left closed after its delete job … was killed: …"): open it again
+  under **Forms → Edit** (**Active**). A job killed while it was deleting
+  undoes nothing: its page says part may have been deleted, and its hold
+  becomes `operation_failed` with the error `swept:killed` at once.
+  With `KILN_BACKUP_HOLD_SWEEP_CRON=false`, nothing reopens the form. Its
+  hold, if it had one, is ended by the sweep as usual.
 
 The per-item **Purge** in the trash, and the nightly purge of old trash, still
 delete without a backup. None of this is in JSON:API, GraphQL or MCP: neither
@@ -8519,7 +8536,7 @@ of retention until the operation has succeeded (#2228). The design is in
 | `waiting` | (not shown: it has no backup yet) | no |
 | `ready` | held (operation not started), or held (operation starting) once a claim has begun | yes |
 | `running` | held (operation running) | yes |
-| `operation_failed` | held (operation failed), [held (outcome unknown)](#when-the-outcome-is-unknown), or held (no end reported) after the 24-hour sweep | yes |
+| `operation_failed` | held (operation failed), [held (outcome unknown)](#when-the-outcome-is-unknown), held (its job was stopped) when its job was killed mid-operation, or held (no end reported) after the 24-hour sweep | yes |
 | `succeeded` | operation succeeded | no |
 | `backup_failed` | (not shown: it has no backup) | no |
 | `abandoned` | operation never started, or operation refused before it started (REASON) when its job refused it | no |
@@ -8562,9 +8579,15 @@ It never asks for a backup, and it never releases a hold:
 | `waiting`, and its backup failed or never came: at once when the backup settled without one, else after 3 hours if nothing is making it | Makes it `backup_failed`. |
 | `ready`, never claimed, for an hour | Makes it `abandoned`. |
 | `ready`, claimed but not started, an hour after the latest claim began | Makes it `operation_failed` with the error `swept:claim`: **the outcome is unknown**. Only a platform admin can end it. |
-| `running` for 24 hours | Makes it `operation_failed` with the error `swept:stuck`, so a platform admin can release it. If the operation was only slow and then succeeds, that still ends the hold. |
+| `running`, and its job is over without having ended itself (killed by a deploy or its 150-minute limit, 2 minutes' margin) | At once, makes it `operation_failed` with the error `swept:killed`, and the site's Forms or Trash page says the job was stopped while it was deleting (#3840). A platform admin releases it. |
+| `running` for 24 hours | Makes it `operation_failed` with the error `swept:stuck`, so a platform admin can release it. If the operation was only slow and then succeeds, that still ends the hold (after `swept:killed` too). |
 
-It never changes `operation_failed`, or a status it doesn't know.
+It never changes `operation_failed`, or a status it doesn't know. After the
+holds, it looks for operations whose job was killed, and reopens a form
+whose delete never started
+([Backups before an editor operation](#backups-before-an-editor-operation)).
+That is the one change it makes as a person: the admin who asked, through
+the form's own permissions.
 
 <a id="what-the-backups-page-shows-of-a-hold"></a>
 
@@ -8586,6 +8609,12 @@ Platform admins only, at `/editor/backups`:
   badge.
 - **The trigger** of a backup taken for one: **Before Empty trash** or
   **Before deleting a form**.
+- **Waiting on a backup**, a list above **History** of every site's Empty
+  trash and form delete whose job hasn't ended (#3839): the site, "Empty
+  trash" or "Deleting the form NAME", where it is (queued, starting,
+  waiting for its backup, deleting (backup held)) and when it was queued
+  and started. It is read again every 15 seconds while anything is listed.
+  A killed job isn't listed. With nothing waiting, there is no list.
 - **A notice when the holds can't be read:** "The backups held before an
   editor operation couldn't be read, so this page doesn't show them. Backups
   below may still be held. This goes away once they can be read." The strip
@@ -8597,16 +8626,16 @@ Platform admins only, at `/editor/backups`:
 #### Release a hold
 
 You need to be a platform admin, and the hold must read **held (operation
-failed)**, **held (outcome unknown)** or **held (no end reported)**. No other
-hold has the button.
+failed)**, **held (outcome unknown)**, **held (its job was stopped)** or
+**held (no end reported)**. No other hold has the button.
 
 1. Find out whether the operation ran, and how far it got: look in the trash
    for Empty trash, or for the form and its submissions. **Always do this when
    the hold reads "held (outcome unknown)"**
    ([below](#when-the-outcome-is-unknown)) or **held (no end reported)**:
    Kiln heard nothing for 24 hours, and the operation may have finished, or
-   may still be running. Do it for "held (operation failed)" too: the
-   deletion may have got part-way.
+   may still be running. Do it for "held (operation failed)" and "held (its
+   job was stopped)" too: the deletion may have got part-way.
 2. Decide whether you still need what it deleted. If you do, restore it from
    this backup first, or leave the hold in place.
 3. Open **Backups** (`/editor/backups`). Find the backup in **Held before an

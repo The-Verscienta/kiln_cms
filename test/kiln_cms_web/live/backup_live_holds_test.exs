@@ -579,6 +579,24 @@ defmodule KilnCMSWeb.BackupLiveHoldsTest do
     refute lv |> element("#backup-hold-release-#{hold.id}") |> render() =~ "didn't finish"
   end
 
+  test "a hold whose job was killed mid-operation (swept:killed): says so, with Release",
+       %{conn: conn, admin: admin} do
+    hold = hold!(:running, @stamp)
+    Backups.fail_backup_operation_hold!(hold, %{error: "swept:killed"}, actor: Backups.system())
+    lv = mount(conn, admin)
+
+    assert has_element?(lv, "#backup-hold-#{hold.id}", "held (its job was stopped)")
+    why = ~s|#backup-hold-release-#{hold.id} [data-role="release-why"]|
+
+    assert has_element?(
+             lv,
+             why,
+             "was stopped (a deploy, or its time limit) while it was deleting"
+           )
+
+    assert has_element?(lv, ~s|#backup-hold-release-#{hold.id} button[phx-click="release_hold"]|)
+  end
+
   test "a hold its job refused before the operation started: ended, saying why, no Release",
        %{conn: conn, admin: admin} do
     hold = token!(hold!(:ready, @stamp))

@@ -304,6 +304,22 @@ defmodule KilnCMS.Backups.Before do
       "restored from a backup, or waited too long), so it did nothing. Ask again."
   end
 
+  # The sweep found the operation's job killed (#3840, `Before.Orphans`).
+  def describe(:killed) do
+    "The operation's job was stopped (a deploy, or its time limit) before it deleted " <>
+      "anything, so nothing was deleted. Ask again."
+  end
+
+  def describe(:not_recorded) do
+    "Kiln couldn't record that the operation was starting, so it deleted nothing. " <>
+      "Ask again."
+  end
+
+  def describe(:killed_running) do
+    "The operation's job was stopped (a deploy, or its time limit) while it was " <>
+      "deleting, so part of it may have been deleted. Check what is left before you ask again."
+  end
+
   def describe(:retried),
     do: "The operation's job was started a second time, so it did nothing. Ask again."
 

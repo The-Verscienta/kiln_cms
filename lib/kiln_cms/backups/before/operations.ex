@@ -227,7 +227,15 @@ defmodule KilnCMS.Backups.Before.Operations do
 
         args =
           Map.merge(
-            %{operation: Atom.to_string(operation), ref: ref, org_id: org.id, actor_id: actor.id},
+            # `marks`: its job stamps how it ended (`OperationWorker`), so the
+            # sweep can tell a killed one (`reopen_orphans/0`, #3840).
+            %{
+              operation: Atom.to_string(operation),
+              ref: ref,
+              org_id: org.id,
+              actor_id: actor.id,
+              marks: true
+            },
             extra
           )
 
@@ -383,6 +391,137 @@ defmodule KilnCMS.Backups.Before.Operations do
       org_id -> from(j in query, where: fragment("?->>'org_id'", j.args) == ^org_id)
     end
   end
+
+  ## Killed jobs (#3840)
+
+  # Past its timeout, a margin more: Oban's timer starts a moment after
+  # `attempted_at`, so the process can outlive the in-flight rule briefly.
+  @dead_margin_ms :timer.minutes(2)
+
+  @doc """
+  Whether an operation's job is over without its own end having run: it is
+  `discarded` or `cancelled`, or still `executing` more than
+  `OperationWorker.timeout_ms/0` (and 2 minutes) after it started, which
+  Oban only does for a job whose process was killed (a deploy, the timeout
+  itself). `in_flight/1` stops counting it at the timeout.
+  """
+  @spec dead?(%{
+          optional(:attempted_at) => DateTime.t() | nil,
+          required(:state) => String.t(),
+          optional(atom()) => term()
+        }) :: boolean()
+  def dead?(%{state: state}) when state in ["discarded", "cancelled"], do: true
+
+  def dead?(%{state: "executing", attempted_at: %DateTime{} = at}),
+    do: DateTime.compare(at, dead_before()) == :lt
+
+  def dead?(_job), do: false
+
+  defp dead_before do
+    DateTime.add(
+      DateTime.utc_now(),
+      -(OperationWorker.timeout_ms() + @dead_margin_ms),
+      :millisecond
+    )
+  end
+
+  @doc """
+  The dead jobs (`dead?/1`) whose own end never ran and that no sweep has
+  handled: queued by this release (`marks`), with no `settled` in their
+  meta. Oldest first, at most `limit`.
+  """
+  @spec unsettled_dead_jobs(pos_integer()) :: {:ok, [Oban.Job.t()]} | :error
+  def unsettled_dead_jobs(limit \\ 100) do
+    worker = inspect(OperationWorker)
+
+    query =
+      from(j in Oban.Job,
+        where: j.worker == ^worker and j.queue == "backup_operations",
+        where: fragment("? @> ?", j.args, ^%{"marks" => true}),
+        where: fragment("?->'settled' IS NULL", j.meta),
+        where:
+          j.state in ["discarded", "cancelled"] or
+            (j.state == "executing" and j.attempted_at < ^dead_before()),
+        order_by: [asc: j.id],
+        limit: ^limit
+      )
+
+    {:ok, Repo.all(query)}
+  rescue
+    _error in [DBConnection.ConnectionError, Postgrex.Error] -> :error
+  end
+
+  @doc """
+  The job of the operation `ref`, `{:ok, nil}` when there is none (it was
+  pruned), or `:error`. Through the `args` GIN index.
+  """
+  @spec job_for_ref(String.t()) :: {:ok, Oban.Job.t() | nil} | :error
+  def job_for_ref(ref) when is_binary(ref) do
+    worker = inspect(OperationWorker)
+
+    query =
+      from(j in Oban.Job,
+        where: j.worker == ^worker and j.queue == "backup_operations",
+        where: fragment("? @> ?", j.args, ^%{"ref" => ref}),
+        order_by: [desc: j.id],
+        limit: 1
+      )
+
+    {:ok, Repo.one(query)}
+  rescue
+    _error in [DBConnection.ConnectionError, Postgrex.Error] -> :error
+  end
+
+  @doc """
+  Merge `meta` into job `job_id`'s meta (`settled`, `started`). `:ok`, or
+  `:error` when the write failed (logged; never raises). A job with no id
+  (built, not stored) is left alone: `:ok`.
+  """
+  @spec mark_job(term(), map()) :: :ok | :error
+  def mark_job(job_id, meta) when is_integer(job_id) and is_map(meta) do
+    Repo.update_all(
+      from(j in Oban.Job,
+        where: j.id == ^job_id,
+        update: [set: [meta: fragment("? || ?", j.meta, type(^meta, :map))]]
+      ),
+      []
+    )
+
+    :ok
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      Logger.warning(
+        "Operation job #{job_id}: couldn't record #{inspect(Map.keys(meta))} " <>
+          "(#{inspect(error.__struct__)})"
+      )
+
+      :error
+  end
+
+  def mark_job(_job_id, _meta), do: :ok
+
+  @doc """
+  Broadcast `event` (a map with `:status`) about operation `ref` on `org_id`'s
+  `topic/1`, in `OperationWorker`'s shape. Nothing for a site that is gone.
+  """
+  @spec broadcast(term(), String.t(), operation(), term(), map()) :: :ok
+  def broadcast(org_id, ref, operation, form_id, event) when is_binary(org_id) do
+    Phoenix.PubSub.broadcast(
+      KilnCMS.PubSub,
+      topic(org_id),
+      {:backup_operation, Map.merge(event, %{ref: ref, operation: operation, form_id: form_id})}
+    )
+  end
+
+  def broadcast(_org_id, _ref, _operation, _form_id, _event), do: :ok
+
+  @doc """
+  Reopen the forms whose delete job was killed before it deleted, and say
+  so on their sites' pages (#3840): `KilnCMS.Backups.Before.Orphans.run/0`,
+  run by `KilnCMS.Backups.OperationHoldSweepWorker`.
+  """
+  @spec reopen_orphans() :: :ok
+  defdelegate reopen_orphans, to: KilnCMS.Backups.Before.Orphans, as: :run
 
   @doc false
   # Whether `actor` is an admin of `org` by its effective tier.

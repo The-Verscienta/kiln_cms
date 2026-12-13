@@ -3105,6 +3105,10 @@ defmodule KilnCMSWeb.BackupLive do
   defp hold_label(%{status: :operation_failed, error: "swept:stuck"}),
     do: gettext("held (no end reported)")
 
+  # Its job was killed while the operation ran (#3840): it didn't finish.
+  defp hold_label(%{status: :operation_failed, error: "swept:killed"}),
+    do: gettext("held (its job was stopped)")
+
   # Ended by its own job before the operation started: the kind it recorded
   # (never message text) says why.
   defp hold_label(%{status: :abandoned, error: "refused:" <> reason}),
@@ -3126,6 +3130,13 @@ defmodule KilnCMSWeb.BackupLive do
   defp release_why(%{status: :operation_failed, error: "swept:stuck"}) do
     gettext(
       "Kept from retention until a platform admin releases it: the operation started, and nothing has reported how it ended for 24 hours. It may have finished or may still be running. Check whether it ran before you release this backup."
+    )
+  end
+
+  # Its job was killed mid-operation (#3840): a deploy, or its time limit.
+  defp release_why(%{status: :operation_failed, error: "swept:killed"}) do
+    gettext(
+      "Kept from retention until a platform admin releases it: the job running the operation was stopped (a deploy, or its time limit) while it was deleting, so part of what it was asked to delete may be gone. Check what is left before you release this backup."
     )
   end
 
