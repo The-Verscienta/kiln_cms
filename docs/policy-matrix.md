@@ -1322,18 +1322,20 @@ in the delete's transaction; `prune_expired` deletes in batches of 1,000, each
 its own transaction, and records one event per form per run, after the last
 batch (#3813).
 
-## Redirects & branding — `Redirect`, `SiteBranding`, `SiteSecurityTxt`
+## Redirects & branding — `Redirect`, `SiteBranding`, `SiteSecurityTxt`, `SiteRobots`
 
 | Resource | read | writes |
 |---|---|---|
 | `Redirect` (`read`) | ✅ everyone incl. anonymous | `create`: admin only; over an API key, only a `:read_write` key · `destroy`: admin, **or** whoever may write the target record; never with an API key · both also the slug-change hook's system actor (see "The system actor") |
 | `SiteBranding` (`read`) | ✅ everyone incl. anonymous | admin only (`save`, `update`, `destroy`) |
 | `SiteSecurityTxt` (`read`) | ✅ everyone incl. anonymous | admin only (`save`, `update`, `destroy`) |
+| `SiteRobots` (`read`) | ✅ everyone incl. anonymous | admin only (`save`, `update`, `destroy`) |
 
-All three are public information by design — delivery serves the same redirect map to
+All four are public information by design — delivery serves the same redirect map to
 anyone who hits an old URL, branding tokens render on every public page, and a
-site's `security.txt` row is the file `/.well-known/security.txt` serves (#1873).
-Both reads are tenant-scoped, so a request sees only its own site's rows. The
+site's `security.txt` row is the file `/.well-known/security.txt` serves (#1873),
+and a site's `SiteRobots` row is the rules `/robots.txt` serves (#2469).
+The reads are tenant-scoped, so a request sees only its own site's rows. The
 slug-change hook that writes redirects runs as the **system**.
 
 The `destroy` widening is for the content editor, which lists the redirects

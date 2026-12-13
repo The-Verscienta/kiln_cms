@@ -773,7 +773,7 @@ KilnCMS.CMS.OrgSettings`, so a new settings resource cannot forget it:
 `CMS.FeedSettings`, `FormSpamSettings`, `SiteAiProvider`, `SiteBotBudgets`, `SiteBranding`,
 `SiteCodeInjection`, `SiteCompliance`, `SiteEditorialSettings`,
 `SiteEmbedSettings`, `SiteFormRedirects`, `SiteLinkCheck`, `SiteLocaleSettings`, `SiteMailRelay`,
-`SiteMeilisearch`, `SitePasswordPolicy`, `SiteRegistration`, `SiteSafetyFields`, `SiteSecurityAlerts`, `SiteSecurityLog`,
+`SiteMeilisearch`, `SitePasswordPolicy`, `SiteRegistration`, `SiteRobots`, `SiteSafetyFields`, `SiteSecurityAlerts`, `SiteSecurityLog`,
 `SiteSecurityTxt`, `SiteSessionPolicy`, `SiteStorage`, `SiteVapidKey` and
 `Federation.SiteFederation`. (`SiteSsoProvider` is the exception that records
 `sso_config_changed` instead, `SiteAdminAllowlist` the one that records

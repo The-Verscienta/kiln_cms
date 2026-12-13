@@ -92,6 +92,11 @@ defmodule KilnCMS.BotClassTest do
     {"ClaudeBot",
      "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)"},
     {"anthropic-ai", "anthropic-ai"},
+    {"meta-externalfetcher (#2469)",
+     "meta-externalfetcher/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)"},
+    {"DuckAssistBot (#2469)", "DuckAssistBot/1.2; (+http://duckduckgo.com/duckassistbot.html)"},
+    {"MistralAI-User (#2469)",
+     "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; MistralAI-User/1.0; +https://docs.mistral.ai/robots)"},
     {"CCBot", "CCBot/2.0 (https://commoncrawl.org/faq/)"},
     {"PerplexityBot",
      "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)"},
@@ -189,6 +194,30 @@ defmodule KilnCMS.BotClassTest do
   test "classes/0 lists every answer" do
     assert Enum.sort(BotClass.classes()) ==
              Enum.sort([:browser, :search_engine, :ai_crawler, :declared_bot, :empty])
+  end
+
+  describe "the robots.txt presets (#2469)" do
+    # Robots.txt-only tokens: no request carries them (see the moduledoc).
+    @robots_only ~w(Google-Extended Applebot-Extended)
+
+    test "the two lists do not overlap, and every token is a robots.txt token" do
+      training = BotClass.ai_training_tokens()
+      agents = BotClass.ai_agent_tokens()
+
+      assert MapSet.disjoint?(MapSet.new(training), MapSet.new(agents))
+
+      for token <- training ++ agents do
+        assert KilnCMS.RobotsTxt.user_agent?(token), token
+        refute token == "*"
+      end
+    end
+
+    test "every preset token a request can carry is classified as an AI crawler" do
+      for token <- BotClass.ai_training_tokens() ++ BotClass.ai_agent_tokens(),
+          token not in @robots_only do
+        assert BotClass.classify("#{token}/1.0") == :ai_crawler, token
+      end
+    end
   end
 
   describe "search_engine/1 (#2254)" do

@@ -6,6 +6,11 @@ defmodule KilnCMSWeb.SitemapController do
   `<base>/<plural>/<slug>` — discovered through `KilnCMS.CMS.ContentTypes`. The
   base URL is the request's own tenant (`KilnCMSWeb.Tenant.base_url/1`), falling
   back to `:public_base_url` config for the default org.
+
+  `robots.txt` carries the site's own rules and AI presets from
+  `/editor/robots-txt` (#2469, `KilnCMS.RobotsTxt`), then the Sitemap lines.
+  A site with no rules, or whose rules cannot be read, serves every crawler
+  allowed: never a 5xx, which crawlers read as "disallow everything".
   """
   use KilnCMSWeb, :controller
 
@@ -74,29 +79,49 @@ defmodule KilnCMSWeb.SitemapController do
     end)
   end
 
+  # The body is `KilnCMS.RobotsTxt.render/2`: every admin-written value is
+  # re-checked there and written one per line, and the response is text/plain.
+  # sobelow_skip ["XSS.SendResp"]
   def robots(conn, _params) do
     org = KilnCMSWeb.Tenant.current_org(conn)
-    base_url = KilnCMSWeb.Tenant.base_url(org)
-
-    body = """
-    User-agent: *
-    Allow: /
-
-    Sitemap: #{base_url}/sitemap.xml
-    #{news_sitemap_line(org, base_url)}\
-    """
+    {body, status} = robots_txt(org)
 
     conn
     |> put_resp_content_type("text/plain")
+    |> robots_cache_control(status)
     |> send_resp(200, body)
   end
 
-  # Advertised only once a type has opted in (#2045): an empty news sitemap is
+  @doc """
+  `org`'s robots.txt body (#2469) and whether its rules were read (`:ok`) or
+  the row could not be read (`:unavailable`, rendered as every crawler
+  allowed). Shared with `/editor/robots-txt`'s preview, so the page shows the
+  file exactly as served.
+  """
+  @spec robots_txt(KilnCMS.Accounts.Organization.t()) :: {String.t(), :ok | :unavailable}
+  def robots_txt(org) do
+    settings = KilnCMS.RobotsTxt.resolve(org)
+    status = if settings == :unavailable, do: :unavailable, else: :ok
+    {KilnCMS.RobotsTxt.render(settings, sitemap_urls(org)), status}
+  end
+
+  # The fallback is served 200 (a 5xx robots.txt reads as "disallow
+  # everything"), but never kept: the next request should get the site's own
+  # rules as soon as the row can be read again.
+  defp robots_cache_control(conn, :unavailable),
+    do: put_resp_header(conn, "cache-control", "no-store")
+
+  defp robots_cache_control(conn, :ok), do: conn
+
+  # The sitemaps robots.txt advertises, on the site's own host. The news
+  # sitemap only once a type has opted in (#2045): an empty news sitemap is
   # valid, but pointing Google News at one is noise.
-  defp news_sitemap_line(org, base_url) do
+  defp sitemap_urls(org) do
+    base_url = KilnCMSWeb.Tenant.base_url(org)
+
     if KilnCMSWeb.NewsSitemapController.news_types(org.id) == [],
-      do: "",
-      else: "Sitemap: #{base_url}/news-sitemap.xml\n"
+      do: ["#{base_url}/sitemap.xml"],
+      else: ["#{base_url}/sitemap.xml", "#{base_url}/news-sitemap.xml"]
   end
 
   defp page_entries(records, prefix, org) do

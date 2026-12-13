@@ -42,8 +42,8 @@ defmodule KilnCMS.BotBudgets do
       independent: a site that sets one inherits the rest.
 
   No value is 0 or unlimited. Refusing a class is the IP block list's job
-  (#2242), or a robots.txt served in front of Kiln; an unlimited class would be
-  a bypass for anyone who spoofs it.
+  (#2242), or the site's robots.txt rules for a crawler that obeys them (#2469);
+  an unlimited class would be a bypass for anyone who spoofs it.
 
   ## Reading the site's row
 
