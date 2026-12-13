@@ -121,9 +121,29 @@ defmodule KilnCMS.Security.Posture.RegistryTest do
     end
   end
 
+  defmodule CrashesChecksPlugin do
+    use Kiln.Plugin
+
+    # Takes the reader down from outside the callback's own rescue.
+    def security_checks, do: Process.exit(self(), :kill_me_now)
+  end
+
+  defmodule LogsChecksPlugin do
+    use Kiln.Plugin
+    require Logger
+
+    def security_checks do
+      Logger.warning("reading LogsChecksPlugin's checks")
+      []
+    end
+  end
+
   setup do
-    for plugin <- [RaisesOncePlugin, NotAListPlugin, BlocksChecksPlugin],
-        do: :persistent_term.erase({Registry, :security_checks_logged, plugin})
+    for plugin <- [RaisesOncePlugin, NotAListPlugin, BlocksChecksPlugin, CrashesChecksPlugin],
+        do: :persistent_term.erase({Registry, {:security_checks_logged, plugin}})
+
+    for label <- [{:config, BlocksTitle}],
+        do: :persistent_term.erase({Registry, {:unread_logged, label}})
 
     original = Application.get_env(:kiln_cms, KilnCMS.Security.Posture, [])
     on_exit(fn -> Application.put_env(:kiln_cms, KilnCMS.Security.Posture, original) end)
@@ -228,6 +248,11 @@ defmodule KilnCMS.Security.Posture.RegistryTest do
     assert "core.second_factor" in ids
     assert log =~ "BlocksTitle could not be read (it took longer than 200 ms)"
     assert micros < 2_000_000
+
+    # #3846: once per node; each report still names it unread.
+    {{_checks, unread}, again} = with_log(fn -> Registry.read(timeout: 100) end)
+    assert unread == [{inspect(BlocksTitle), :timeout}]
+    refute again =~ "BlocksTitle"
   end
 
   # #3812: the supervisor-free reader the doctor and System's plugin list use.
@@ -293,6 +318,22 @@ defmodule KilnCMS.Security.Posture.RegistryTest do
       assert Process.alive?(self())
     end
 
+    # #3846: what a plugin logs while it is read keeps the request's id.
+    test "a reader keeps the caller's Logger metadata" do
+      Logger.metadata(request_id: "req-3846")
+
+      log =
+        capture_log([metadata: [:request_id]], fn ->
+          assert [{:ok, []}] =
+                   Registry.bounded_read([fn -> LogsChecksPlugin.security_checks() end])
+        end)
+
+      assert log =~ "request_id=req-3846"
+      assert log =~ "reading LogsChecksPlugin's checks"
+    after
+      Logger.metadata(request_id: nil)
+    end
+
     test "leaves no message behind for the caller" do
       Registry.bounded_read([fn -> :ok end, fn -> Process.sleep(:infinity) end], 50)
       refute_received _any
@@ -300,14 +341,14 @@ defmodule KilnCMS.Security.Posture.RegistryTest do
   end
 
   describe "of_plugins/2" do
-    test "reads every plugin's checks, in order" do
+    test "reads every plugin's checks, in order, each marked read" do
       assert Registry.of_plugins([SloppyPlugin, OldPlugin]) == [
-               {SloppyPlugin, [Slow]},
-               {OldPlugin, []}
+               {SloppyPlugin, [Slow], :ok},
+               {OldPlugin, [], :ok}
              ]
     end
 
-    test "a plugin whose security_checks/0 blocks contributes nothing, logged once" do
+    test "a plugin whose security_checks/0 blocks contributes nothing, marked and logged once" do
       {micros, {result, log}} =
         :timer.tc(fn ->
           with_log(fn ->
@@ -315,12 +356,29 @@ defmodule KilnCMS.Security.Posture.RegistryTest do
           end)
         end)
 
-      assert result == [{BlocksChecksPlugin, []}, {SloppyPlugin, [Slow]}]
+      assert result == [
+               {BlocksChecksPlugin, [], {:unread, :timeout}},
+               {SloppyPlugin, [Slow], :ok}
+             ]
+
       assert log =~ "BlocksChecksPlugin.security_checks/0 took longer than 100 ms"
       assert micros < 1_000_000
 
       again = capture_log(fn -> Registry.of_plugins([BlocksChecksPlugin], timeout: 50) end)
       refute again =~ "BlocksChecksPlugin"
+    end
+
+    # A raise inside `security_checks/0` is the callback's own (contributes
+    # nothing, still read); a reader taken down is a crash.
+    test "a plugin whose reader crashes is marked unread as crashed" do
+      log =
+        capture_log(fn ->
+          assert Registry.of_plugins([CrashesChecksPlugin], timeout: 500) == [
+                   {CrashesChecksPlugin, [], {:unread, :crashed}}
+                 ]
+        end)
+
+      assert log =~ "CrashesChecksPlugin.security_checks/0 failed"
     end
   end
 

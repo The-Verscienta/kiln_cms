@@ -24,6 +24,10 @@ defmodule KilnCMSWeb.SystemLiveTest do
 
   @password "password123456"
 
+  defmodule RowPlugin do
+    use Kiln.Plugin
+  end
+
   setup do
     Updates.clear_cache()
     on_exit(&Updates.clear_cache/0)
@@ -489,6 +493,35 @@ defmodule KilnCMSWeb.SystemLiveTest do
                lv,
                ~s(#plugin-health-api a[href="https://github.com/The-Verscienta/kiln_cms/blob/main/docs/api.md#plugin-health-monitoring"])
              )
+    end
+
+    # #3846: unread is not "contributes none". The suite's plugins are
+    # compile-time config and all read, so the row renders a manifest as
+    # `Kiln.Plugins.manifests/1` answers for one that could not be read.
+    test "marks a plugin whose security checks couldn't be read" do
+      for why <- [:timeout, :crashed] do
+        html = plugin_row(%{security_checks_unread: why})
+        [row] = html |> Floki.parse_fragment!() |> Floki.find(".plugin-checks-unread")
+        assert Floki.attribute(row, "data-unread") == [to_string(why)]
+        assert Floki.text(row) =~ "Security checks: couldn't be read"
+        refute html =~ "plugin-unread\""
+      end
+
+      assert plugin_row(%{security_checks_unread: :timeout}) =~ "it took too long to answer."
+      assert plugin_row(%{security_checks_unread: :crashed}) =~ "it failed when asked."
+      refute plugin_row(%{}) =~ "couldn"
+    end
+
+    test "marks a plugin whose manifest couldn't be read, and lists nothing for it" do
+      html = plugin_row(%{unread: :timeout, security_checks_unread: :timeout})
+      [row] = html |> Floki.parse_fragment!() |> Floki.find(".plugin-unread")
+
+      assert Floki.text(row) =~ "Couldn't be read"
+      assert Floki.text(row) =~ "What it adds is not listed."
+      refute html =~ "plugin-checks-unread"
+      refute html =~ "Catalog metadata only"
+      refute html =~ "doesn&#39;t describe itself"
+      refute html =~ "What it adds</"
     end
 
     test "reports rather than offers to install", %{conn: conn} do
@@ -1089,6 +1122,41 @@ defmodule KilnCMSWeb.SystemLiveTest do
       nil -> flunk("no row for #{module_name}")
       row -> row |> Floki.attribute(".plugin-health", "data-health") |> List.first()
     end
+  end
+
+  defp plugin_row(overrides) do
+    manifest =
+      Map.merge(
+        %{
+          module: RowPlugin,
+          name: "row_plugin",
+          version: nil,
+          summary: nil,
+          homepage: nil,
+          domains: [],
+          blocks: [],
+          field_types: [],
+          advisories: [],
+          spam_checks: [],
+          image_backends: [],
+          challenge_providers: [],
+          security_checks: [],
+          backup_destinations: [],
+          staging_scrub: %{purge: 0, rewrite: 0, keep: 0},
+          nav_items: 0,
+          admin_routes: 0,
+          editor_routes: 0,
+          public_routes: 0,
+          plug_routes: 0,
+          oban_queues: [],
+          children: 0,
+          security_checks_unread: nil,
+          unread: nil
+        },
+        overrides
+      )
+
+    render_component(&SystemLive.plugin_row/1, plugin: manifest, status: :unknown)
   end
 
   defp plugins_panel(html) do

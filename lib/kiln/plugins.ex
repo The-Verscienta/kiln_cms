@@ -8,6 +8,8 @@ defmodule Kiln.Plugins do
   no runtime module loading).
   """
 
+  alias KilnCMS.Security.Posture.Registry
+
   @plugins Application.compile_env(:kiln_cms, :plugins, [])
 
   # Recompile when a configured plugin's contributions change, not only when
@@ -76,7 +78,7 @@ defmodule Kiln.Plugins do
   `kiln_plugin` older than 1.4 has no such callback and contributes none.
   """
   @spec security_checks() :: [module()]
-  def security_checks, do: KilnCMS.Security.Posture.Registry.plugin_checks()
+  def security_checks, do: Registry.plugin_checks()
 
   @doc """
   Backup destination adapters contributed by plugins (`Kiln.BackupDestination`,
@@ -194,7 +196,9 @@ defmodule Kiln.Plugins do
           public_routes: non_neg_integer(),
           plug_routes: non_neg_integer(),
           oban_queues: keyword(pos_integer()),
-          children: non_neg_integer()
+          children: non_neg_integer(),
+          security_checks_unread: nil | :timeout | :crashed,
+          unread: nil | :timeout | :crashed
         }
 
   @doc """
@@ -202,25 +206,121 @@ defmodule Kiln.Plugins do
   registration order. Metadata (`version`/`summary`/`homepage`) is whatever the
   plugin declares (`nil` if it declares nothing); contributions are read from
   the same callbacks the seams use.
+
+  Every callback is plugin code, and this runs in System's mount, so each
+  plugin's manifest, and separately its `security_checks/0`, is read in a
+  process of its own, all at once under one deadline
+  (`KilnCMS.Security.Posture.Registry.bounded_read/2`, #3812, #3846):
+
+    * `security_checks_unread` is `:timeout` or `:crashed` when
+      `security_checks/0` could not be read, and its `security_checks` is
+      `[]` for that reason, not because it has none; otherwise `nil`.
+    * `unread` is `:timeout` or `:crashed` when the rest of the manifest
+      could not be read (a `name/0`, `domains/0`, `blocks/0`, … that blocks
+      or raises). The manifest then holds only the module, named by its
+      module name, with nothing it contributes, and `security_checks_unread`
+      says the same. Logged once per plugin on this node.
+
+  Options: `:timeout`, the deadline in milliseconds (default 1000).
   """
-  @spec manifests() :: [manifest()]
-  def manifests do
-    # Every plugin's security checks at once, under one deadline (#3812):
-    # this runs in System's mount, and a plugin's callback may block.
-    plugins = all()
-    checks = KilnCMS.Security.Posture.Registry.of_plugins(plugins)
-    Enum.map(checks, fn {plugin, security_checks} -> manifest(plugin, security_checks) end)
-  end
+  @spec manifests(keyword()) :: [manifest()]
+  def manifests(opts \\ []), do: manifests_of(all(), opts)
 
   @doc false
   # Public so a test can read the manifest of a plugin it does not configure.
-  @spec manifest(module()) :: manifest()
-  def manifest(plugin) do
-    [{^plugin, security_checks}] = KilnCMS.Security.Posture.Registry.of_plugins([plugin])
-    manifest(plugin, security_checks)
+  @spec manifest(module(), keyword()) :: manifest()
+  def manifest(plugin, opts \\ []) do
+    [manifest] = manifests_of([plugin], opts)
+    manifest
   end
 
-  defp manifest(plugin, security_checks) do
+  @doc false
+  # `manifests/1` for any list of plugins, in one read. Public so a test can
+  # read plugins it does not configure under one deadline.
+  @spec manifests_of([module()], keyword()) :: [manifest()]
+  def manifests_of(plugins, opts \\ []) do
+    timeout = Keyword.get(opts, :timeout, 1000)
+
+    # One read for the checks and one for the rest, per plugin, so a blocking
+    # `security_checks/0` costs only the checks and a blocking `name/0` only
+    # the rest; all of them under the same deadline.
+    checks = Enum.map(plugins, fn plugin -> fn -> Registry.of_plugin(plugin) end end)
+    rest = Enum.map(plugins, fn plugin -> fn -> manifest_of(plugin) end end)
+
+    {checks_read, rest_read} =
+      (checks ++ rest) |> Registry.bounded_read(timeout) |> Enum.split(length(plugins))
+
+    [plugins, checks_read, rest_read]
+    |> Enum.zip()
+    |> Enum.map(fn {plugin, checks_result, rest_result} ->
+      {security_checks, status} = Registry.checks_read(plugin, checks_result, timeout)
+      unread = unread_of(status)
+
+      case rest_result do
+        {:ok, manifest} ->
+          Map.merge(manifest, %{
+            security_checks: security_checks,
+            security_checks_unread: unread,
+            unread: nil
+          })
+
+        {:error, why} ->
+          unread_manifest(plugin, unread_reason(why), timeout, why)
+      end
+    end)
+  end
+
+  defp unread_of(:ok), do: nil
+  defp unread_of({:unread, why}), do: why
+
+  defp unread_reason(:timeout), do: :timeout
+  defp unread_reason({:crashed, _why}), do: :crashed
+
+  # A plugin whose manifest could not be read: its module, and nothing else,
+  # so neither System nor `mix kiln.plugins.list` calls into it again.
+  defp unread_manifest(plugin, reason, timeout, why) do
+    Registry.once({:manifest_unread_logged, plugin}, fn ->
+      detail =
+        case why do
+          :timeout -> "it took longer than #{timeout} ms"
+          {:crashed, crash} -> "it failed: #{crash}"
+        end
+
+      "Plugins: the manifest of #{inspect(plugin)} could not be read (#{detail}); " <>
+        "System and mix kiln.plugins.list show it as unread. Logged once per node."
+    end)
+
+    %{
+      module: plugin,
+      name: inspect(plugin),
+      version: nil,
+      summary: nil,
+      homepage: nil,
+      domains: [],
+      blocks: [],
+      field_types: [],
+      advisories: [],
+      spam_checks: [],
+      image_backends: [],
+      challenge_providers: [],
+      security_checks: [],
+      backup_destinations: [],
+      staging_scrub: %{purge: 0, rewrite: 0, keep: 0},
+      nav_items: 0,
+      admin_routes: 0,
+      editor_routes: 0,
+      public_routes: 0,
+      plug_routes: 0,
+      oban_queues: [],
+      children: 0,
+      security_checks_unread: reason,
+      unread: reason
+    }
+  end
+
+  # Everything but the security checks (and the two read markers), read in
+  # the caller's reader process.
+  defp manifest_of(plugin) do
     %{
       module: plugin,
       name: plugin.name(),
@@ -234,7 +334,6 @@ defmodule Kiln.Plugins do
       spam_checks: plugin.spam_checks(),
       image_backends: plugin.image_backends(),
       challenge_providers: KilnCMS.Challenge.Registry.of_plugin(plugin),
-      security_checks: security_checks,
       backup_destinations: backup_destinations_of(plugin),
       staging_scrub: staging_scrub_counts(plugin),
       nav_items: length(plugin.nav_items()),
