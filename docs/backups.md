@@ -7199,9 +7199,11 @@ through). Each is described in
 [environment-variables.md](environment-variables.md#in-app-backups-484),
 which **All backup variables** at the top of the tab opens.
 
-**Back up before migrations** shows `BACKUP_BEFORE_MIGRATE` alone. With
+**Back up before migrations** shows `BACKUP_BEFORE_MIGRATE`'s own value. With
 **In-app backups** off (`BACKUP_ENABLED=false`) the boot takes no backup
-before migrating either, even while that row reads **On**.
+before migrating either, so a row that reads **On** then carries the note
+**Off while in-app backups are off** beside it (#3780). Turn
+`BACKUP_ENABLED` back on (or unset it) and restart to bring that backup back.
 
 What the tab never shows:
 

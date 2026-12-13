@@ -268,6 +268,46 @@ defmodule KilnCMSWeb.BackupSettingsLiveTest do
       assert source_of(lv, "BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES") =~ "60 minutes"
       assert source_of(lv, "BACKUP_BEFORE_ALLOW_FAILURE") =~ "migrate"
     end
+
+    # #3780: with in-app backups off, the boot skips the backup before
+    # migrations whatever BACKUP_BEFORE_MIGRATE says, so "On" alone would
+    # read as a promise the server won't keep.
+    test "back up before migrations: On keeps its value, with a note while in-app backups are off",
+         %{conn: conn} do
+      put_before(migrate: true)
+      put_backups(enabled: false)
+      assert KilnCMS.Backups.Before.skip_reason(:migrate) == :disabled
+
+      {:ok, lv, _html} = conn |> admin_conn() |> live(~p"/editor/backups/settings")
+
+      assert has_element?(lv, "#backup-setting-BACKUP_BEFORE_MIGRATE [data-role=value]", "On")
+
+      assert has_element?(
+               lv,
+               "#backup-setting-BACKUP_BEFORE_MIGRATE #backup-before-migrate-skipped",
+               "Off while in-app backups are off"
+             )
+    end
+
+    test "back up before migrations: no note while in-app backups are on, or when it is Off",
+         %{conn: conn} do
+      put_before(migrate: true)
+      put_backups(enabled: true)
+      assert KilnCMS.Backups.Before.skip_reason(:migrate) == nil
+
+      {:ok, lv, _html} = conn |> admin_conn() |> live(~p"/editor/backups/settings")
+
+      assert has_element?(lv, "#backup-setting-BACKUP_BEFORE_MIGRATE [data-role=value]", "On")
+      refute has_element?(lv, "#backup-before-migrate-skipped")
+
+      # Off already says it: no note on top.
+      put_before(migrate: false)
+      put_backups(enabled: false)
+      {:ok, lv, _html} = conn |> admin_conn() |> live(~p"/editor/backups/settings")
+
+      assert has_element?(lv, "#backup-setting-BACKUP_BEFORE_MIGRATE [data-role=value]", "Off")
+      refute has_element?(lv, "#backup-before-migrate-skipped")
+    end
   end
 
   describe "while the console shares an origin" do
