@@ -138,6 +138,162 @@ defmodule KilnCMSWeb.BackupComponents do
 
   def freshness_lines(_status), do: []
 
+  @doc """
+  Where backups stand, as three short facts for the home page (part of
+  #2231): the schedule, the last verified backup and the off-site copy,
+  each `%{key: key, text: text, ok?: ok?}`, in that order. `ok?` is `false`
+  for a fact that needs fixing, `true` for one that doesn't, and `nil` for
+  one this status can't judge (no in-app schedule: host cron may run one;
+  no off-site copy recorded and no destination waiting for one).
+
+  Worked out from `Backups.status/0` alone, like the strips' headlines:
+
+    * `:schedule` — when the next backup is, if every expected component
+      has a schedule that fires here (each one's `next_at`); otherwise
+      which component isn't scheduled here, that an in-app schedule exists
+      but can't run here, that the schedules couldn't be read, or that
+      there is no in-app schedule;
+    * `:verified` — how long ago the last verified backup (`last_good`) of
+      the component backed up longest ago was, so it never reads fresher
+      than the weakest one, or which component has none;
+    * `:offsite` — what the last backup with destinations did off-site,
+      as a count of destinations.
+
+  Counts and times only, never a destination's label or key, nor a path:
+  the line is safe to show when the console shares an origin with the
+  public site (`KilnCMSWeb.ConsoleOriginComponents.refusal/0`).
+  """
+  @spec status_facts(map()) :: [%{key: atom(), text: String.t(), ok?: boolean() | nil}]
+  def status_facts(status) do
+    [
+      Map.put(schedule_fact(status), :key, :schedule),
+      Map.put(verified_fact(status), :key, :verified),
+      Map.put(offsite_fact(status), :key, :offsite)
+    ]
+  end
+
+  defp schedule_fact(%{schedules: :unreadable}),
+    do: %{text: gettext("The backup schedules couldn't be read"), ok?: false}
+
+  defp schedule_fact(status) do
+    expected = Map.get(status, :expected, [])
+
+    next_ats =
+      for component <- expected,
+          at = get_in(status, [:components, component, :next_at]),
+          match?(%DateTime{}, at),
+          into: %{},
+          do: {component, at}
+
+    unscheduled = Enum.reject(expected, &Map.has_key?(next_ats, &1))
+
+    cond do
+      next_ats != %{} and unscheduled == [] ->
+        %{
+          text:
+            gettext("Next backup %{when}", when: until(Enum.min(Map.values(next_ats), DateTime))),
+          ok?: true
+        }
+
+      next_ats != %{} ->
+        %{
+          text:
+            gettext("Next backup %{when}; %{component} isn't scheduled here",
+              when: until(Enum.min(Map.values(next_ats), DateTime)),
+              component: Enum.map_join(unscheduled, ", ", &freshness_component_name/1)
+            ),
+          ok?: false
+        }
+
+      enabled_schedule?(Map.get(status, :schedules)) ->
+        %{text: gettext("The in-app schedule isn't running here"), ok?: false}
+
+      true ->
+        %{text: gettext("No in-app schedule (host cron, if set up)"), ok?: nil}
+    end
+  end
+
+  defp enabled_schedule?(schedules) when is_list(schedules),
+    do: Enum.any?(schedules, & &1.schedule.enabled)
+
+  defp enabled_schedule?(_schedules), do: false
+
+  defp verified_fact(status) do
+    expected = Map.get(status, :expected, [])
+    goods = for c <- expected, do: {c, get_in(status, [:components, c, :last_good])}
+
+    {have, missing} =
+      Enum.split_with(goods, fn {_c, good} -> match?(%{at: %DateTime{}}, good) end)
+
+    cond do
+      have == [] ->
+        %{text: gettext("No verified backup yet"), ok?: false}
+
+      missing != [] ->
+        [{component, _} | _] = missing
+
+        %{
+          text:
+            gettext("No verified %{component} backup yet",
+              component: freshness_component_name(component)
+            ),
+          ok?: false
+        }
+
+      true ->
+        oldest = have |> Enum.map(fn {_c, good} -> good.at end) |> Enum.min(DateTime)
+
+        healthy? =
+          Enum.all?(expected, fn c ->
+            cs = get_in(status, [:components, c])
+            not (cs.stale? or cs.failed?)
+          end)
+
+        %{text: gettext("Last verified backup %{ago} ago", ago: ago(oldest)), ok?: healthy?}
+    end
+  end
+
+  defp offsite_fact(status) do
+    offsite = Map.get(status, :offsite) || %{state: :none}
+    fresh? = Map.get(status, :destinations_stale, []) == []
+
+    case offsite do
+      %{state: :complete, total: total} ->
+        %{
+          text:
+            ngettext(
+              "Copied off-site to %{count} destination",
+              "Copied off-site to %{count} destinations",
+              total
+            ),
+          ok?: fresh?
+        }
+
+      %{state: :partial, ok: ok, total: total} ->
+        %{
+          text:
+            gettext("Copied off-site to %{ok} of %{total} destinations", ok: ok, total: total),
+          ok?: offsite_ok?(offsite, fresh?)
+        }
+
+      %{state: :failed} ->
+        %{text: gettext("Not copied off-site"), ok?: offsite_ok?(offsite, fresh?)}
+
+      %{state: :unknown} ->
+        %{text: gettext("The off-site copy couldn't be checked"), ok?: false}
+
+      _none ->
+        %{text: gettext("No off-site copy recorded"), ok?: if(fresh?, do: nil, else: false)}
+    end
+  end
+
+  # A partial or failed copy is fixable only while a failed destination is
+  # still configured: once each was removed, `offsite_headline/1` drops its
+  # alarm and this says nothing either way. A backup that failed outright is
+  # the component's own alarm, and not ok here.
+  defp offsite_ok?(%{failed: [], gone: [_ | _]}, true = _fresh?), do: nil
+  defp offsite_ok?(_offsite, _fresh?), do: false
+
   defp freshness_id("dest:" <> id), do: "dest-" <> id
   defp freshness_id(_env_key), do: "env"
 

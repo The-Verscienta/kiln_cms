@@ -31,6 +31,14 @@ defmodule KilnCMSWeb.BackupSettingsLive do
   shared origin exposes; it is not, on its own, a guarantee: the History
   tab (`KilnCMSWeb.BackupLive`) still names the backup directory.
 
+  ## A setting that has no effect
+
+  "Back up before migrations" keeps the value its variable gives it, but
+  while in-app backups are off (`BACKUP_ENABLED=false`) the boot skips that
+  backup (`KilnCMS.Backups.Before.skip_reason/1` is `:disabled`), so an "On"
+  there gets the note "Off while in-app backups are off" beside it (#3780):
+  the row would otherwise read as a promise the server won't keep.
+
   ## Sources
 
   A row's source is "Environment" only when the environment set the value.
@@ -39,6 +47,7 @@ defmodule KilnCMSWeb.BackupSettingsLive do
   """
   use KilnCMSWeb, :live_view
 
+  alias KilnCMS.Backups.Before
   alias KilnCMS.Backups.Settings
   alias KilnCMSWeb.ConsoleOriginComponents
 
@@ -55,6 +64,7 @@ defmodule KilnCMSWeb.BackupSettingsLive do
        socket
        |> assign(:page_title, gettext("Backup settings"))
        |> assign(:rows, [])
+       |> assign(:migrate_skipped?, false)
        |> assign(:origin_refusal, nil)
        # The anchor `KilnCMSWeb.SettingsLive` renders the backup-email choice
        # under, for the same predicate, so the link never leads nowhere.
@@ -76,7 +86,8 @@ defmodule KilnCMSWeb.BackupSettingsLive do
       {:noreply,
        socket
        |> assign(:origin_refusal, ConsoleOriginComponents.refusal())
-       |> assign(:rows, Settings.rows())}
+       |> assign(:rows, Settings.rows())
+       |> assign(:migrate_skipped?, Before.skip_reason(:migrate) == :disabled)}
     else
       {:noreply, push_navigate(socket, to: KilnCMSWeb.AccessDenied.path(:platform))}
     end
@@ -131,6 +142,15 @@ defmodule KilnCMSWeb.BackupSettingsLive do
             </div>
             <div class="flex min-w-0 flex-col items-end gap-1 text-right">
               <.setting_value row={row} hidden?={hidden?(row, @origin_refusal)} />
+              <span
+                :if={row.var == "BACKUP_BEFORE_MIGRATE" and row.value == true and @migrate_skipped?}
+                id="backup-before-migrate-skipped"
+                data-role="note"
+                class="inline-flex items-center gap-1 text-xs text-warning-ink"
+              >
+                <.icon name="hero-exclamation-triangle" class="size-3.5 shrink-0" />
+                {gettext("Off while in-app backups are off")}
+              </span>
               <span data-role="source">
                 <.badge variant={source_variant(row.source)}>{source_label(row.source)}</.badge>
               </span>

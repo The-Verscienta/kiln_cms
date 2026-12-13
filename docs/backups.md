@@ -1018,6 +1018,42 @@ ever has ([Check the last backup of each component](#check-the-last-backup-of-ea
 That strip's first link, **Set up backups**, opens the setup page
 ([Set up backups](#set-up-backups)).
 
+#### Where backups stand, on the Overview page
+
+Both strips also say where backups stand, in three short facts under their
+headline (part of #2231):
+
+- **the schedule**: "Next backup in 3 hours" when every part of this server
+  (database, and media when it is backed up) has an enabled schedule that
+  can run here; "Next backup in 3 hours; media isn't scheduled here" when
+  only some have; "The in-app schedule isn't running here" when a schedule
+  is enabled but the scheduler is off or backups can't run on this server;
+  "No in-app schedule (host cron, if set up)" when there is none;
+- **the last verified backup**: "Last verified backup 2 days ago", taken
+  from the part backed up longest ago, so it never looks fresher than the
+  weaker of the two; or "No verified backup yet" / "No verified media backup
+  yet";
+- **the off-site copy** of the last backup that had destinations: "Copied
+  off-site to 2 destinations", "Copied off-site to 1 of 2 destinations",
+  "Not copied off-site", or "No off-site copy recorded".
+
+A fact that needs fixing is marked with a warning icon. When it is the
+off-site one, the strip adds a **Check off-site destinations** link to the
+**Destinations** tab, beside **Open Backups** (and **Open the schedule**,
+when there is one).
+
+While nothing is wrong there is still no strip. Instead one quiet line sits
+under the grid: "Backups · Next backup in 5 hours · Last verified backup 3
+hours ago · Copied off-site to 2 destinations · Open Backups →". It has no
+border or background, on purpose: a box that is always green is one nobody
+reads, and the red strip only stands out because the page is otherwise quiet.
+
+Like the strips, the facts and the quiet line are for platform admins only.
+They give counts and times, never a destination's name, its rclone remote or
+a path on the server, so they show the same whether or not the console
+shares an origin with the sites
+([While the console shares an origin](#while-the-console-shares-an-origin)).
+
 ### Set up backups
 
 The setup page (`/editor/backups/setup`, part of #2231) takes a new
@@ -7184,9 +7220,11 @@ through). Each is described in
 [environment-variables.md](environment-variables.md#in-app-backups-484),
 which **All backup variables** at the top of the tab opens.
 
-**Back up before migrations** shows `BACKUP_BEFORE_MIGRATE` alone. With
+**Back up before migrations** shows `BACKUP_BEFORE_MIGRATE`'s own value. With
 **In-app backups** off (`BACKUP_ENABLED=false`) the boot takes no backup
-before migrating either, even while that row reads **On**.
+before migrating either, so a row that reads **On** then carries the note
+**Off while in-app backups are off** beside it (#3780). Turn
+`BACKUP_ENABLED` back on (or unset it) and restart to bring that backup back.
 
 What the tab never shows:
 
