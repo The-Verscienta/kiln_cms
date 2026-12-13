@@ -68,6 +68,7 @@ defmodule KilnCMSWeb.SystemLive do
   alias Kiln.Updates
   alias Kiln.Version, as: Build
   alias KilnCMS.HTMLSanitizer
+  alias KilnCMS.Security.Posture
   alias KilnCMS.Security.Posture.Checks.CoreSecurityNotices
   alias KilnCMS.Security.Posture.Checks.PluginHealth
   alias KilnCMSWeb.Tenant
@@ -83,6 +84,7 @@ defmodule KilnCMSWeb.SystemLive do
        |> assign_embed_overreach()
        |> assign(:plugins, Plugins.manifests())
        |> assign(:image_backends?, Kiln.ImageBackend.Registry.installed() != [])
+       |> assign(:plugin_badges_docs_url, Posture.docs_url("check-your-installed-plugins"))
        |> assign(:update, :loading)
        |> assign(:flushed, nil)
        |> check_for_updates()
@@ -497,6 +499,7 @@ defmodule KilnCMSWeb.SystemLive do
               :for={plugin <- @plugins}
               plugin={plugin}
               status={plugin_status(@plugin_health, plugin.module)}
+              report_state={report_state(@plugin_health)}
             />
           </ul>
 
@@ -520,6 +523,18 @@ defmodule KilnCMSWeb.SystemLive do
               list: "mix kiln.plugins.list",
               doctor: "mix kiln.plugins.doctor"
             )}
+          </p>
+
+          <p id="plugin-health-help" class="mt-1 text-xs text-base-content/70">
+            <a
+              id="plugin-badges-guide"
+              href={@plugin_badges_docs_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              class="font-medium text-primary-ink hover:underline"
+            >
+              {gettext("What these badges mean")}
+            </a>
           </p>
         </section>
 
@@ -600,10 +615,14 @@ defmodule KilnCMSWeb.SystemLive do
   attr :plugin, :map, required: true
   attr :status, :any, required: true, doc: "a PluginStatus, :loading or :unknown"
 
+  attr :report_state, :atom,
+    default: nil,
+    doc: "the report's `state` (`:disabled` when checks are off), or nil while none is held"
+
   defp plugin_row(assigns) do
     assigns =
       assigns
-      |> assign(:badge, plugin_badge(assigns.status))
+      |> assign(:badge, plugin_badge(assigns.status, assigns.report_state))
       |> assign(:reasons, health_reasons(assigns.status))
       |> assign(:notices, health_notices(assigns.status))
       |> assign(:mismatch, health_mismatch(assigns.status))
@@ -737,6 +756,12 @@ defmodule KilnCMSWeb.SystemLive do
   defp health_state_text(%Report{state: :partial, checked_at: nil}),
     do: gettext("The plugin check didn't finish in time. Reload to try again.")
 
+  # With the notices feed off, only Hex can have failed to answer.
+  defp health_state_text(%Report{state: :partial, notices: :disabled}),
+    do:
+      gettext("Hex could not be reached; these results are unknown, not OK.") <>
+        " " <> notices_off_text()
+
   defp health_state_text(%Report{state: :partial}),
     do:
       gettext("Hex or the notices feed could not be reached; these results are unknown, not OK.")
@@ -745,15 +770,25 @@ defmodule KilnCMSWeb.SystemLive do
     checked =
       gettext("Checked %{time}.", time: Calendar.strftime(at, "%Y-%m-%d %H:%M UTC"))
 
-    if notices == :disabled,
-      do:
-        checked <>
-          " " <>
-          gettext(
-            "The security notices feed is turned off; only Hex's own advisories were checked."
-          ),
-      else: checked
+    if notices == :disabled, do: checked <> " " <> notices_off_text(), else: checked
   end
+
+  # A check that ran with the notices feed off (#2567): say so, and name the
+  # variable that turns it on. A fork or mirror whose KILN_UPDATE_FEED_URL is
+  # its own site gets no default feed, and nothing else on the page says why.
+  # Not for `:disabled` or `:nothing_to_check`: those reports carry
+  # `notices: :disabled` because no check ran at all, whatever the feed is.
+  defp notices_off_text do
+    gettext("The security notices feed is turned off; only Hex's own advisories were checked.") <>
+      " " <>
+      gettext(
+        "Set %{variable} to check plugins against a notices feed; a fork or mirror of the update feed has none by default.",
+        variable: "KILN_SECURITY_NOTICES_URL"
+      )
+  end
+
+  defp report_state(%Report{state: state}), do: state
+  defp report_state(_loading_or_failed), do: nil
 
   # A row's status: its PluginStatus, `:loading` while the check runs, or
   # `:unknown` when it crashed or the report has no entry for the module.
@@ -764,23 +799,39 @@ defmodule KilnCMSWeb.SystemLive do
     do: Enum.find(plugins, :unknown, &(&1.plugin == module))
 
   # `{variant, label, key}` — the key is a stable hook for tests and styling.
-  defp plugin_badge(:loading), do: nil
-  defp plugin_badge(:unknown), do: {"outline", gettext("Unknown"), "unknown"}
+  #
+  # With checks off (`report_state` `:disabled`) only the local SDK check ran,
+  # so a plugin it found nothing wrong with was not checked, rather than
+  # unknown or unverifiable (#2567). Display only: its `overall`, and the
+  # plugin health API, are unchanged. A problem the SDK check found keeps its
+  # badge, and a plugin built from this project keeps its own.
+  @doc false
+  # Public so a test can reach the rows the suite's compiled plugins cannot
+  # produce (an SDK problem with checks off).
+  def plugin_badge(:loading, _report_state), do: nil
+  def plugin_badge(:unknown, _report_state), do: {"outline", gettext("Unknown"), "unknown"}
 
-  defp plugin_badge(%PluginStatus{overall: :not_applicable}),
+  def plugin_badge(%PluginStatus{overall: overall}, :disabled)
+      when overall not in [:fail, :warn, :not_applicable],
+      do: {"neutral", gettext("Not checked"), "not_checked"}
+
+  def plugin_badge(%PluginStatus{overall: :not_applicable}, _report_state),
     do: {"neutral", gettext("Built from this project"), "not_applicable"}
 
-  defp plugin_badge(%PluginStatus{overall: :ok}), do: {"success", gettext("OK"), "ok"}
+  def plugin_badge(%PluginStatus{overall: :ok}, _report_state),
+    do: {"success", gettext("OK"), "ok"}
 
-  defp plugin_badge(%PluginStatus{overall: :unverifiable}),
+  def plugin_badge(%PluginStatus{overall: :unverifiable}, _report_state),
     do: {"neutral", gettext("Can't verify"), "unverifiable"}
 
-  defp plugin_badge(%PluginStatus{overall: overall} = status) when overall in [:fail, :warn] do
+  def plugin_badge(%PluginStatus{overall: overall} = status, _report_state)
+      when overall in [:fail, :warn] do
     variant = if overall == :fail, do: "error", else: "warning"
     {variant, problem_label(status), Atom.to_string(overall)}
   end
 
-  defp plugin_badge(%PluginStatus{}), do: {"outline", gettext("Unknown"), "unknown"}
+  def plugin_badge(%PluginStatus{}, _report_state),
+    do: {"outline", gettext("Unknown"), "unknown"}
 
   # The first reason, in the order the rollup weighs them.
   defp problem_label(%PluginStatus{integrity: {:mismatch, _}}),
