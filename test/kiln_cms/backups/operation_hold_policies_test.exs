@@ -94,6 +94,9 @@ defmodule KilnCMS.Backups.OperationHoldPoliciesTest do
       end,
       abandon: fn actor ->
         Backups.abandon_backup_operation_hold(hold!(:ready), %{}, actor: actor)
+      end,
+      refuse: fn actor ->
+        Backups.refuse_backup_operation_hold(hold!(:ready), %{error: "refused:x"}, actor: actor)
       end
     ]
   end
@@ -532,6 +535,7 @@ defmodule KilnCMS.Backups.OperationHoldPoliciesTest do
         &Backups.fail_backup_operation_hold(&1, %{error: "x"}, sys()),
         &Backups.fail_backup_operation_hold(&1, %{error: "swept:claim"}, sys()),
         &Backups.abandon_backup_operation_hold(&1, %{}, sys()),
+        &Backups.refuse_backup_operation_hold(&1, %{error: "refused:x"}, sys()),
         &Backups.release_backup_operation_hold(&1, actor: user(:admin))
       ]
 

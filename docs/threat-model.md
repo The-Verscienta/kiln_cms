@@ -4603,9 +4603,17 @@ because other files cite them by number.
     **Backup settings (part of #2231).** The Settings tab hides
     `BACKUP_DIR` and the `BACKUP_MEDIA_EXCLUDE` patterns, paths on the
     server, under the same rule, and never shows `BACKUP_RCLONE_REMOTE`'s
-    value, `BACKUP_DATABASE_URL` or a refused value's text; History still
-    names the backup directory, so the server's paths stay part of this
-    residual ([The Settings tab](backups.md#the-settings-tab)).
+    value, `BACKUP_DATABASE_URL` or a refused value's text
+    ([The Settings tab](backups.md#the-settings-tab)).
+
+    **Backup history (#3781).** The History tab hides the server's paths
+    under the same rule, fail-closed while the console's origin can't be
+    told: the backup and media directories, the manifest's path, the last
+    run's file paths (their names stay), the off-site target, the rclone
+    remote, and the error text of the last run and of imported runs, which
+    is `backup.sh`'s and names paths. Kiln's own run errors name variables,
+    never paths, and stay. The server's paths are no longer part of this
+    residual ([Hidden while the console shares its address](backups.md#paths-hidden-while-the-console-shares-its-address)).
 
     **Backup setup (part of #2231).** The setup page adds no write of its
     own: its schedule presets, Test and **Back up now** call the same

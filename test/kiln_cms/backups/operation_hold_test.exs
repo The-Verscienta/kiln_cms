@@ -712,4 +712,49 @@ defmodule KilnCMS.Backups.OperationHoldTest do
       assert %{status: :ready, error: nil} = stored(claimed)
     end
   end
+
+  describe "refuse/2 (a claim that won't happen)" do
+    test "a ready hold ends abandoned, keeping why, and its .keep's removal is queued" do
+      ready = token!(hold!(:ready))
+
+      assert {:ok, %{status: :abandoned, error: "refused:keep:set_taken"} = refused} =
+               Before.refuse(ready, {:keep, :set_taken})
+
+      assert %DateTime{} = refused.finished_at
+      assert %{status: :abandoned} = stored(ready)
+
+      assert Enum.any?(
+               all_enqueued(worker: OperationHoldKeepWorker),
+               &(&1.args["op"] == "release" and &1.args["hold"] == ready.id)
+             )
+    end
+
+    test "only from ready: a hold waiting, claimed or ended stays as it is" do
+      for status <- [:waiting, :running, :succeeded, :backup_failed] do
+        hold = hold!(status)
+        assert {:error, _} = Before.refuse(hold, :not_an_admin), inspect(status)
+        assert stored(hold).status == status
+      end
+    end
+
+    test "never a person's action, a platform admin's included" do
+      ready = hold!(:ready)
+      admin = KilnCMS.Test.BackupSchedules.platform_admin()
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Backups.refuse_backup_operation_hold(ready, %{error: "refused:x"}, actor: admin)
+
+      assert %{status: :ready} = stored(ready)
+    end
+
+    test "the error saved is a kind, never text, and fits the column" do
+      assert {:ok, %{error: "refused:error"}} =
+               Before.refuse(hold!(:ready), "form \"Payroll\" has 3 submissions")
+
+      assert {:ok, %{error: error}} =
+               Before.refuse(hold!(:ready), String.to_atom(String.duplicate("x", 200)))
+
+      assert String.length(error) <= 120
+    end
+  end
 end

@@ -132,7 +132,26 @@ defmodule KilnCMS.Backups.BeforeTest do
       :database_mismatch,
       :database_unconfirmed,
       :no_stamp,
-      {:file, "BACKUP_DIR", :eacces}
+      {:file, "BACKUP_DIR", :eacces},
+      {:operation_off, :empty_trash},
+      {:operation_off, :delete_form},
+      :keep_timeout,
+      :no_directory,
+      :not_here,
+      :not_queued,
+      {:keep, :set_taken},
+      {:keep, :backup_dir_elsewhere},
+      :busy,
+      :too_many_backups,
+      :backup_timeout,
+      :expired,
+      :retried,
+      :not_an_admin,
+      :not_covered,
+      {:backup_failed, "no_pg_dump"},
+      {:read_holds, "DBConnection.ConnectionError"},
+      %RuntimeError{message: "/var/backups/kiln/db u:pw@h"},
+      {:weird, "/var/backups/kiln/db"}
     ]
 
     for reason <- reasons do

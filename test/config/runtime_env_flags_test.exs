@@ -61,7 +61,9 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
             BACKUP_DIR BACKUP_RCLONE_REMOTE BACKUP_DATABASE_URL BACKUP_FREE_SPACE_CHECK
             BACKUP_LOCAL_DESTINATION_ROOTS BACKUP_BEFORE_MIGRATE
             BACKUP_BEFORE_MIGRATE_REUSE_MINUTES BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES
-            BACKUP_BEFORE_ALLOW_FAILURE
+            BACKUP_BEFORE_ALLOW_FAILURE BACKUP_BEFORE_EMPTY_TRASH
+            BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES BACKUP_BEFORE_DELETE_FORM
+            BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES
             BACKUP_S3_PRIVATE_HOSTS BACKUP_SFTP_PRIVATE_HOSTS BACKUP_WEBDAV_PRIVATE_HOSTS
             KILN_READING_TIME_WPM BACKUP_KEEP_DAYS BACKUP_STALE_AFTER_HOURS
             KILN_EXPERIMENTS_STICKY_DAYS REQUIRE_AV_METADATA_STRIP
@@ -1223,7 +1225,9 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
                     BACKUP_MEDIA_PART_MB BACKUP_LOCK_WAIT_SECONDS BACKUP_MEDIA_EXCLUDE
                     BACKUP_RCLONE_REMOTE BACKUP_RCLONE_REMOTE_PRUNE BACKUP_FREE_SPACE_CHECK)
     @before_rows ~w(BACKUP_BEFORE_MIGRATE BACKUP_BEFORE_MIGRATE_REUSE_MINUTES
-                    BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES BACKUP_BEFORE_ALLOW_FAILURE)
+                    BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES BACKUP_BEFORE_ALLOW_FAILURE
+                    BACKUP_BEFORE_EMPTY_TRASH BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES
+                    BACKUP_BEFORE_DELETE_FORM BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES)
 
     @good %{
       "BACKUP_ENABLED" => "false",
@@ -1239,7 +1243,11 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
       "BACKUP_BEFORE_MIGRATE" => "no",
       "BACKUP_BEFORE_MIGRATE_REUSE_MINUTES" => "0",
       "BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES" => "5",
-      "BACKUP_BEFORE_ALLOW_FAILURE" => "migrate"
+      "BACKUP_BEFORE_ALLOW_FAILURE" => "migrate",
+      "BACKUP_BEFORE_EMPTY_TRASH" => "no",
+      "BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES" => "0",
+      "BACKUP_BEFORE_DELETE_FORM" => "off",
+      "BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES" => "30"
     }
 
     # Every variable that has a reader that can refuse, set to something it
@@ -1255,7 +1263,11 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
       "BACKUP_BEFORE_MIGRATE" => "perhaps",
       "BACKUP_BEFORE_MIGRATE_REUSE_MINUTES" => "-1",
       "BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES" => "0",
-      "BACKUP_BEFORE_ALLOW_FAILURE" => "migrate,bogus"
+      "BACKUP_BEFORE_ALLOW_FAILURE" => "migrate,bogus",
+      "BACKUP_BEFORE_EMPTY_TRASH" => "sometimes",
+      "BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES" => "1441",
+      "BACKUP_BEFORE_DELETE_FORM" => "unsure",
+      "BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES" => "-3"
     }
 
     defp sources(config),
@@ -1278,6 +1290,10 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
       assert get_in(config, [:kiln_cms, KilnCMS.Backups, :keep_days]) == 7
       assert get_in(config, [:kiln_cms, KilnCMS.Backups, :media_exclude]) == ["tmp/**"]
       assert get_in(config, [:kiln_cms, KilnCMS.Backups.Before, :migrate]) == false
+      assert get_in(config, [:kiln_cms, KilnCMS.Backups.Before, :empty_trash]) == false
+      assert get_in(config, [:kiln_cms, KilnCMS.Backups.Before, :delete_form]) == false
+      assert get_in(config, [:kiln_cms, KilnCMS.Backups.Before, :empty_trash_reuse_minutes]) == 0
+      assert get_in(config, [:kiln_cms, KilnCMS.Backups.Before, :delete_form_reuse_minutes]) == 30
     end
 
     test "a refused value is :refused, never its raw text, and still warns exactly once" do
@@ -1310,7 +1326,7 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
       assert backups[:free_space_check] == true
 
       assert get_in(config, [:kiln_cms, KilnCMS.Backups.Before]) |> Keyword.delete(:sources) ==
-               [migrate: true]
+               [migrate: true, empty_trash: true, delete_form: true]
     end
 
     test "only separators in BACKUP_MEDIA_EXCLUDE is the default, not the environment's" do

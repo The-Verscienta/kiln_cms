@@ -2,16 +2,16 @@ defmodule KilnCMS.Backups.OperationHold do
   @moduledoc """
   A backup taken before a risky editor operation, held out of retention until
   the operation has succeeded (#2228, ADR 0099). The operations are Empty
-  trash and deleting a form that has submissions; the editor flow that opens
-  and settles these rows arrives with them, and drives them through
-  `KilnCMS.Backups.Before.start/2` and the functions beside it.
+  trash and deleting a form that has submissions. Their job
+  (`KilnCMS.Backups.Before.OperationWorker`) opens and settles these rows
+  through `KilnCMS.Backups.Before.start/2` and the functions beside it.
 
   ## The lifecycle
 
       waiting ──resolve──▶ ready ──start_operation──▶ running ──succeed──▶ succeeded
          │                   │                          │
          └─fail_backup─▶ backup_failed                  └─fail_operation─▶ operation_failed
-                             └─abandon─▶ abandoned                              └─release─▶ released
+                             └─abandon / refuse─▶ abandoned                     └─release─▶ released
 
     * `:waiting`: the backup is asked for (`:open`, then `:adopt_chain` once
       its chain is known).
@@ -28,8 +28,13 @@ defmodule KilnCMS.Backups.OperationHold do
       sweeper gave up on it (`swept:stuck`) or on its claim (`swept:claim`).
       Never released automatically: a platform admin releases it
       (`:release`).
-    * `:succeeded`, `:backup_failed`, `:abandoned` (never claimed),
-      `:released`: ended.
+    * `:abandoned`: never claimed, or refused. The sweeper abandons a `:ready`
+      hold with no token saved after an hour. The operation's own job
+      refuses one (`:refuse`, error `refused:<kind>`) whose operation is
+      known not to have started: its claim was refused (the `.keep`
+      couldn't be made, say), or the account that asked can no longer run
+      it. A token may be saved; no admin is needed.
+    * `:succeeded`, `:backup_failed`, `:abandoned`, `:released`: ended.
 
   Every transition locks the row (`get_and_lock_for_update()`) and checks
   its status as locked (`Changes.From`), so two callers holding one struct
@@ -129,6 +134,7 @@ defmodule KilnCMS.Backups.OperationHold do
 
     custom_indexes do
       index [:status], name: "backup_operation_holds_status_index"
+      index [:operation_ref], name: "backup_operation_holds_operation_ref_index"
     end
   end
 
@@ -155,6 +161,7 @@ defmodule KilnCMS.Backups.OperationHold do
       :detail,
       :error,
       :claim_started_at,
+      :operation_ref,
       :resolved_at,
       :operation_started_at,
       :finished_at,
@@ -201,6 +208,13 @@ defmodule KilnCMS.Backups.OperationHold do
       filter expr(status in [:waiting, :ready, :running])
     end
 
+    # The holds of one editor operation (`KilnCMS.Backups.Before.Operations`):
+    # how many backups it has had, saved across its attempts.
+    read :by_operation do
+      argument :operation_ref, :uuid, allow_nil?: false
+      filter expr(operation_ref == ^arg(:operation_ref))
+    end
+
     # The editor's own read (#2228 PR 3): an admin of `organization_id` sees
     # its site's holds, the status, stamp and operation only (and the id).
     read :org_holds do
@@ -211,7 +225,7 @@ defmodule KilnCMS.Backups.OperationHold do
     end
 
     create :open do
-      accept [:operation, :org_id, :detail, :components]
+      accept [:operation, :org_id, :detail, :components, :operation_ref]
       change set_attribute(:status, :waiting)
     end
 
@@ -309,6 +323,25 @@ defmodule KilnCMS.Backups.OperationHold do
       change QueueKeepRelease
     end
 
+    # The operation is known not to have started, and won't: its own job's
+    # claim was refused (or the job stopped before claiming), and only that
+    # job claims the hold. From `:ready` only, token saved or not, judged on
+    # the locked row: a hold that is `:running` may have run its operation.
+    # Ends it as `:abandoned`, which every release since the table knows as
+    # ended (its `.keep` release included), keeping why in `error`
+    # (`refused:<kind>`), with no platform admin needed. A `.keep` the refused
+    # claim made goes as for any end.
+    update :refuse do
+      accept [:error]
+      require_atomic? false
+      change get_and_lock_for_update()
+      change {From, from: [:ready]}
+      change set_attribute(:status, :abandoned)
+      change set_attribute(:finished_at, &DateTime.utc_now/0)
+      change {SyncHolds, what: "a pre-operation hold ended"}
+      change QueueKeepRelease
+    end
+
     # A platform admin releases a failed operation's hold: from
     # `:operation_failed` only. In a status this release doesn't know, what
     # became of the operation (or whether it is running) isn't known either,
@@ -334,7 +367,7 @@ defmodule KilnCMS.Backups.OperationHold do
 
     # Retention's, the sweeper's and `Before`'s reads: the system actor's
     # alone, platform admin refused.
-    policy action([:held_stamps, :for_stamp, :open_holds, :by_id]) do
+    policy action([:held_stamps, :for_stamp, :open_holds, :by_id, :by_operation]) do
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :backups}
     end
 
@@ -354,7 +387,8 @@ defmodule KilnCMS.Backups.OperationHold do
              :start_operation,
              :succeed,
              :fail_operation,
-             :abandon
+             :abandon,
+             :refuse
            ]) do
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :backups}
     end
@@ -421,6 +455,11 @@ defmodule KilnCMS.Backups.OperationHold do
     end
 
     attribute :org_id, :uuid, public?: true
+
+    # The editor operation this hold is a backup for (one Empty trash, one
+    # form delete): an operation may take up to three backups, one hold
+    # each. Nil on holds opened by nothing but `Before.start/2`.
+    attribute :operation_ref, :uuid, public?: true
 
     # A count (items emptied, submissions deleted), never a name.
     attribute :detail, :integer do

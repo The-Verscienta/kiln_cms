@@ -21,7 +21,8 @@ defmodule KilnCMS.Backups.Before do
   `claim/2` checks that the set's files are there, pins it with a `.keep`
   and claims it for the operation,
   and `succeed/1` or `fail/2` settles it (`KilnCMS.Backups.Before.Holds`).
-  The editor screens that call them come later; nothing calls them yet.
+  `KilnCMS.Backups.Before.Operations` asks for an operation, and its job
+  (`KilnCMS.Backups.Before.OperationWorker`) calls them.
 
   ## Not configured, failed, overridden
 
@@ -55,6 +56,14 @@ defmodule KilnCMS.Backups.Before do
       1440 minutes, default 60): how long the backup may take, `pg_dump` and
       the check of its output together, and how long a boot waits for another
       server's.
+    * `BACKUP_BEFORE_EMPTY_TRASH` (`empty_trash:`) and
+      `BACKUP_BEFORE_DELETE_FORM` (`delete_form:`), default true: whether
+      Empty trash, and deleting a form that has submissions, back up first.
+      False runs the operation at once, with a warning.
+    * `BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES` (`empty_trash_reuse_minutes:`)
+      and `BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES`
+      (`delete_form_reuse_minutes:`), 0 to 1440, default 10: as the migrate
+      one, a verified in-app backup this recent is held instead of a new one.
     * `BACKUP_BEFORE_ALLOW_FAILURE` (`allow_failure:`): comma-separated
       operation names, or `all`. A value naming anything else is refused
       whole at boot with a warning, so no operation is overridden; it is
@@ -125,8 +134,39 @@ defmodule KilnCMS.Backups.Before do
     end
   end
 
-  def skip_reason(operation) when operation in [:empty_trash, :delete_form],
-    do: if(Backups.enabled?(), do: nil, else: :disabled)
+  def skip_reason(operation) when operation in [:empty_trash, :delete_form] do
+    cond do
+      not Backups.enabled?() -> :disabled
+      not editor_operation?(operation) -> :operation_off
+      true -> nil
+    end
+  end
+
+  @doc """
+  Whether an editor operation backs up first: `BACKUP_BEFORE_EMPTY_TRASH` or
+  `BACKUP_BEFORE_DELETE_FORM` (default true). `skip_reason/1` also asks
+  `BACKUP_ENABLED`; this doesn't.
+  """
+  @spec editor_operation?(:empty_trash | :delete_form) :: boolean()
+  def editor_operation?(operation) when operation in [:empty_trash, :delete_form],
+    do: config(operation, true) != false
+
+  @doc """
+  How recent a verified in-app backup an editor operation holds instead of
+  taking a new one, in minutes (0: always a new one).
+  `BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES` or
+  `BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES`, default 10.
+  """
+  @spec reuse_minutes(:empty_trash | :delete_form) :: non_neg_integer()
+  def reuse_minutes(operation) when operation in [:empty_trash, :delete_form] do
+    case config(reuse_key(operation), @default_reuse_minutes) do
+      minutes when is_integer(minutes) and minutes >= 0 -> minutes
+      _other -> @default_reuse_minutes
+    end
+  end
+
+  defp reuse_key(:empty_trash), do: :empty_trash_reuse_minutes
+  defp reuse_key(:delete_form), do: :delete_form_reuse_minutes
 
   @doc """
   Whether the boot backs up before release migrations (`BACKUP_BEFORE_MIGRATE`,
@@ -209,6 +249,9 @@ defmodule KilnCMS.Backups.Before do
   @doc "The operation failed (`KilnCMS.Backups.Before.Holds.fail/2`)."
   defdelegate fail(hold, reason), to: Holds
 
+  @doc "End a `:ready` hold whose operation won't start (`KilnCMS.Backups.Before.Holds.refuse/2`)."
+  defdelegate refuse(hold, reason), to: Holds
+
   @doc """
   One sentence for an operator: why the backup was skipped or failed. Names
   variables, never their values, and no paths.
@@ -219,6 +262,78 @@ defmodule KilnCMS.Backups.Before do
 
   def describe(:operation_off),
     do: "BACKUP_BEFORE_MIGRATE=false, so no backup was taken before the migrations."
+
+  def describe({:operation_off, :empty_trash}),
+    do: "BACKUP_BEFORE_EMPTY_TRASH=false, so no backup was taken before emptying the trash."
+
+  def describe({:operation_off, :delete_form}),
+    do: "BACKUP_BEFORE_DELETE_FORM=false, so no backup was taken before deleting the form."
+
+  # Holds (`KilnCMS.Backups.Before.Holds`): the backup was taken, and holding
+  # it for the operation failed.
+  def describe({:keep, reason}), do: describe_keep(reason)
+  def describe(:keep_timeout), do: describe_keep(:keep_timeout)
+  def describe(:no_directory), do: describe_keep(:no_directory)
+  def describe(:not_here), do: describe_keep(:not_here)
+  def describe(:not_queued), do: describe_keep(:not_queued)
+
+  def describe(:set_taken) do
+    "The backup was taken for another operation at the same time, so it can't be held " <>
+      "for this one."
+  end
+
+  def describe(:not_ready) do
+    "The backup's hold ended before the operation could start (it waited too long, or a " <>
+      "platform admin or the sweeper moved it)."
+  end
+
+  def describe(:busy) do
+    "Three operations are already waiting for or running after a backup. Try again once " <>
+      "one of them has finished."
+  end
+
+  def describe(:too_many_backups),
+    do: "Three backups were tried for this operation, and none could be held for it."
+
+  def describe(:backup_timeout),
+    do: "The backup did not finish within 2 hours, so the operation was not started."
+
+  def describe(:expired) do
+    "The operation's job started more than 10 minutes after it was asked for (it was " <>
+      "restored from a backup, or waited too long), so it did nothing. Ask again."
+  end
+
+  def describe(:retried),
+    do: "The operation's job was started a second time, so it did nothing. Ask again."
+
+  def describe(reason) when reason in [:no_actor, :no_account, :erased, :held, :not_an_admin] do
+    "The account that asked for the operation can no longer run it on this site, so " <>
+      "nothing was deleted."
+  end
+
+  def describe(:not_covered) do
+    "The form received submissions after its backup was taken, three times over, so it " <>
+      "was not deleted."
+  end
+
+  def describe(:no_site), do: "The site the operation was asked for no longer exists."
+  def describe(:forbidden), do: "Only an admin of this site can do that."
+
+  def describe(:in_flight),
+    do: "The same operation is already waiting for its backup. It runs once the backup is ready."
+
+  def describe(reason) when reason in [:malformed, :no_cutoff, :no_form],
+    do: "The operation's job was missing what it needed, so it did nothing. Ask again."
+
+  def describe({:enqueue, _kind}), do: "The operation couldn't be queued. Try again."
+
+  def describe({what, _kind}) when what in [:read_actor, :read_site, :read_holds] do
+    "The database couldn't be read when the operation was about to start, so nothing was " <>
+      "deleted. Try again."
+  end
+
+  def describe({:backup_failed, kind}) when is_binary(kind),
+    do: "The backup failed (#{kind}), so the operation was not started."
 
   def describe(:no_database_url) do
     "There is no database URL to back up: DATABASE_URL does not name the database being " <>
@@ -302,7 +417,59 @@ defmodule KilnCMS.Backups.Before do
   def describe({:file, what, posix}),
     do: "Could not write #{what} (#{format_posix(posix)})."
 
-  def describe(other), do: "The backup failed (#{inspect(other)})."
+  # Its kind only (`Holds.kind/1`): a reason can be a whole error, and this
+  # sentence reaches a site admin's page.
+  def describe(other), do: "The backup failed (#{Holds.kind(other)})."
+
+  defp describe_keep(:keep_timeout) do
+    "The server that has the backup's directory didn't answer within " <>
+      "#{minutes(Holds.claim_timeout_ms())}, so the backup couldn't be held for the operation."
+  end
+
+  defp describe_keep(:no_directory) do
+    "Which backup directory holds the backup isn't known (its .kiln-dir-id couldn't be " <>
+      "read when it was taken), so it couldn't be held for the operation."
+  end
+
+  defp describe_keep(:not_here) do
+    "This server doesn't have the backup's directory (BACKUP_DIR names another one now), " <>
+      "so the backup couldn't be held for the operation."
+  end
+
+  defp describe_keep(:backup_dir_elsewhere) do
+    "No server that has the backup's directory took the job that holds it, so the backup " <>
+      "couldn't be held for the operation."
+  end
+
+  defp describe_keep(:not_queued), do: describe_keep({:not_queued, nil})
+
+  defp describe_keep({:not_queued, _kind}) do
+    "The job that holds the backup on the server with its directory couldn't be queued, " <>
+      "so the backup couldn't be held for the operation."
+  end
+
+  defp describe_keep(:set_taken) do
+    "Another .keep marker is already on the backup, so this operation can't hold it with " <>
+      "one of its own."
+  end
+
+  defp describe_keep(:pre_migrate) do
+    "A boot's pre-migrate backup is using the same backup (or its status file can't be " <>
+      "read), so it couldn't be held for the operation."
+  end
+
+  defp describe_keep(:set_missing),
+    do: "Some of the backup's files are not in BACKUP_DIR, so it can't be held for the operation."
+
+  defp describe_keep(:set_unreadable) do
+    "The backup's files in BACKUP_DIR couldn't be looked at, so it can't be held for the " <>
+      "operation."
+  end
+
+  defp describe_keep(reason) do
+    "The backup couldn't be held for the operation with a .keep marker " <>
+      "(#{Holds.kind(reason)})."
+  end
 
   defp format_posix(posix) when is_atom(posix), do: List.to_string(:file.format_error(posix))
   defp format_posix(other), do: inspect(other)

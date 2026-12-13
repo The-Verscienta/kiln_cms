@@ -1568,6 +1568,20 @@ of them.
   with it keeps production's holds, so scrub it again after rolling forward,
   before it takes a backup or anyone opens its Backups page.
 
+**Rolling back past the editor operations that start holds.** The release
+after v1.15.1 (#2228 part 3) starts holds from Empty trash and deleting a
+form that has submissions, in jobs of a new `backup_operations` Oban queue,
+and adds a nullable `operation_ref` column to `backup_operation_holds`
+(the `add_backup_operation_hold_operation_ref` migration, expand-only; older
+releases ignore it). A hold its job refuses ends as `abandoned`, a status
+every release with the table knows. Before rolling back, let that queue
+drain (no `KilnCMS.Backups.Before.OperationWorker` job in `available` or
+`executing`): an older release has no such queue, so a job left there never
+runs, and after rolling forward again one more than 10 minutes old does
+nothing. A form whose delete was waiting stays closed to submissions until
+an admin opens it again (**Forms → Edit → Active**). Then follow the steps
+above.
+
 **Pre-migrate markers** need nothing either. v1.13.0 makes none, never reads
 their contents and keeps every `.keep`. A marker from a failed migration stays
 until you delete it. A build of `main` from before the holds takes any `.keep`
