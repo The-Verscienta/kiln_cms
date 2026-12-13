@@ -51,6 +51,19 @@ defmodule KilnCMSWeb.AccountsLive do
   and carries the approval (`User.:approve_restore_hold`), which emails the
   account a link to set a new password. "Send password reset" is off while an
   account is held: the approval sends the link.
+
+  ## Resetting someone's two-step sign-in
+
+  "Reset two-step sign-in" (#2536, `User.:reset_second_factor`) is for a
+  member who lost their authenticator app and every recovery code: it removes
+  their authenticator app, recovery codes and passkeys, signs them out
+  everywhere and emails them. A standing platform admin's alone, for a live
+  member of this site, never their own account; the button is disabled with
+  the reason beside it otherwise, and the action re-checks every one of
+  those. The admin proves their own second factor: this session's sign-in
+  mark when it is under 15 minutes old (`KilnCMSWeb.SignInMarker`), else a
+  code from their authenticator app, which the page asks for when the action
+  wants it.
   """
   use KilnCMSWeb, :live_view
 
@@ -60,11 +73,13 @@ defmodule KilnCMSWeb.AccountsLive do
   alias KilnCMS.Accounts.AccountRemoval
   alias KilnCMS.Accounts.AccountThrottle
   alias KilnCMS.Accounts.AdminSignInUnlock
+  alias KilnCMS.Accounts.Errors.NothingToReset
   alias KilnCMS.Accounts.RestoreHold
   alias KilnCMS.Accounts.RoleGrant
   alias KilnCMS.Accounts.SessionEviction
   alias KilnCMS.Accounts.SignOutEveryone
   alias KilnCMS.Accounts.SiteAudiences
+  alias KilnCMS.CMS.Changes.SaverVerifiedSecondFactor
   alias KilnCMSWeb.ConsoleOriginComponents
   alias KilnCMSWeb.Params
   alias KilnCMSWeb.PromotionWarning
@@ -86,26 +101,34 @@ defmodule KilnCMSWeb.AccountsLive do
   # name — so these get one early no-op clause instead of dereferencing `nil`.
   @account_events ~w(save_access save_audiences grant_role revoke_grant send_password_reset
                      sign_out_everywhere confirm_removal cancel_removal remove_account
-                     approve_restore_hold lift_sign_in_pause)
+                     approve_restore_hold lift_sign_in_pause reset_second_factor
+                     cancel_reset_second_factor)
 
   # The writes refused while the console shares an origin (ADR 0093,
   # `ConsoleOriginComponents.gate_events/2`). `revoke_grant` is not one: ending a
   # grant only takes power away (`KilnCMS.Accounts.ConsoleOrigin.power_reducing/0`).
   # `approve_restore_hold` lets an account back in, so it is one of them.
   # `lift_sign_in_pause` gives the account its sign-in attempts back, so it is
-  # one too (#2511).
+  # one too (#2511). `reset_second_factor` (#2536) opens the account to whoever
+  # next proves its password, so it is one as well.
   @origin_gated_events ~w(save_access save_audiences grant_role send_password_reset
                           sign_out_everywhere confirm_removal remove_account
-                          approve_restore_hold lift_sign_in_pause)
+                          approve_restore_hold lift_sign_in_pause reset_second_factor)
 
   @impl true
-  def mount(_params, _session, socket) do
+  def mount(_params, session, socket) do
     if KilnCMSWeb.LiveUserAuth.platform_admin?(socket) do
       {:ok,
        socket
        |> assign(:actor, socket.assigns.current_user)
        |> assign(:page_title, gettext("Accounts"))
        |> assign(:removing, nil)
+       # When this session last verified a second factor, for the step-up on
+       # a second-factor reset (#2536); the action decides whether it is fresh.
+       |> assign(:second_factor_at, second_factor_at(session))
+       |> assign(:admin_totp?, Accounts.totp_enabled?(socket.assigns.current_user))
+       # `%{reason: :not_verified | :wrong_code}` while a reset waits for a code.
+       |> assign(:resetting_second_factor, nil)
        |> ConsoleOriginComponents.gate_events(@origin_gated_events)}
     else
       # Not redundant: the `:live_admin_required` hook admits any ADMIN of this
@@ -143,6 +166,7 @@ defmodule KilnCMSWeb.AccountsLive do
         |> assign(:page_title, to_string(user.email))
         |> assign(:account, user)
         |> assign(:removing, nil)
+        |> assign(:resetting_second_factor, nil)
         |> assign_can_approve(user)
         |> assign(
           :can_sign_out_everyone?,
@@ -379,6 +403,37 @@ defmodule KilnCMSWeb.AccountsLive do
     end
   end
 
+  # Resets the account's two-step sign-in (#2536): authenticator app, recovery
+  # codes and passkeys removed, every session ended, the owner emailed. The
+  # action re-checks everything (standing platform admin, not their own
+  # account, a live member of this site, something to reset) and asks for the
+  # admin's own second factor; when this session's is not fresh, the panel
+  # asks for a code and the form sends it here again.
+  def handle_event("reset_second_factor", params, socket) do
+    %{actor: actor, account: account} = socket.assigns
+
+    case Accounts.reset_second_factor(account, reset_params(params),
+           actor: actor,
+           context: reset_context(socket)
+         ) do
+      {:ok, _user} ->
+        {:noreply,
+         reload_account(
+           socket,
+           gettext(
+             "Two-step sign-in reset for %{email}. They were signed out everywhere and emailed.",
+             email: account.email
+           )
+         )}
+
+      {:error, error} ->
+        {:noreply, reset_refused(socket, error)}
+    end
+  end
+
+  def handle_event("cancel_reset_second_factor", _params, socket),
+    do: {:noreply, assign(socket, :resetting_second_factor, nil)}
+
   # Revoking the stored tokens ends every browser session on the account's next
   # request; the eviction drops the sockets that are connected right now. Both,
   # because either alone leaves the account signed in somewhere — see the
@@ -428,6 +483,78 @@ defmodule KilnCMSWeb.AccountsLive do
 
   # A pushed payload is client-chosen; give the guard above somewhere to fall.
   def handle_event("remove_account", _params, socket), do: {:noreply, socket}
+
+  # The code goes to the action only when one was typed (the button's click
+  # carries none).
+  defp reset_params(%{"code" => code}) when is_binary(code) do
+    case String.trim(code) do
+      "" -> %{}
+      code -> %{code: code}
+    end
+  end
+
+  defp reset_params(_params), do: %{}
+
+  defp reset_context(socket) do
+    case socket.assigns.second_factor_at do
+      %DateTime{} = at ->
+        Map.put(socket.assigns.security_context, :second_factor_verified_at, at)
+
+      nil ->
+        socket.assigns.security_context
+    end
+  end
+
+  defp reset_refused(socket, error) do
+    reason = step_up_refusal(error)
+
+    cond do
+      nothing_to_reset?(error) ->
+        reload_account(socket, gettext("This account has no second factor to reset."))
+
+      reason in [:not_verified, :wrong_code] ->
+        assign(socket, :resetting_second_factor, %{reason: reason})
+
+      reason == :not_enrolled ->
+        socket
+        |> assign(:resetting_second_factor, nil)
+        |> put_flash(:error, gettext("Set up two-step sign-in on your own account first."))
+
+      true ->
+        socket
+        |> assign(:resetting_second_factor, nil)
+        |> put_flash(:error, ash_error_message(error))
+    end
+  end
+
+  defp nothing_to_reset?(error) do
+    error
+    |> Ash.Error.to_error_class()
+    |> Map.get(:errors, [])
+    |> Enum.any?(&match?(%NothingToReset{}, &1))
+  end
+
+  # The step-up's refusals, by its own messages, as
+  # `KilnCMSWeb.TotpEnrolment` reads them for a passkey's removal.
+  defp step_up_refusal(error) do
+    reasons =
+      Map.new(SaverVerifiedSecondFactor.messages(), fn {reason, text} -> {text, reason} end)
+
+    error
+    |> Ash.Error.to_error_class()
+    |> Map.get(:errors, [])
+    |> Enum.find_value(fn
+      %{field: :code, message: message} -> Map.get(reasons, message)
+      _other -> nil
+    end)
+  end
+
+  defp second_factor_at(session) do
+    case KilnCMSWeb.SignInMarker.read(session) do
+      %{second_factor_at: %DateTime{} = at} -> at
+      _none -> nil
+    end
+  end
 
   # --- data ------------------------------------------------------------------
 
@@ -567,6 +694,9 @@ defmodule KilnCMSWeb.AccountsLive do
       AdminSignInUnlock.liftable_here?(user, socket.assigns.current_org.id)
     )
     |> assign(:passkey_count, length(Accounts.list_passkeys!(user.id, actor: actor)))
+    # What a second-factor reset would remove (#2536), for its button.
+    |> assign(:account_totp?, Accounts.totp_enabled?(user))
+    |> assign(:recovery_code_count, length(user.totp_recovery_hashes || []))
     |> assign(:api_key_count, length(Accounts.list_api_keys!(user.id, actor: actor)))
   end
 
@@ -590,6 +720,7 @@ defmodule KilnCMSWeb.AccountsLive do
         socket
         |> assign(:account, user)
         |> assign(:removing, nil)
+        |> assign(:resetting_second_factor, nil)
         |> assign_can_approve(user)
         |> load_detail(user)
         |> put_flash(kind, message)
@@ -1320,6 +1451,22 @@ defmodule KilnCMSWeb.AccountsLive do
         </button>
         <button
           type="button"
+          id="reset-second-factor"
+          phx-click="reset_second_factor"
+          data-confirm={
+            gettext(
+              "Reset two-step sign-in for %{email}? Their authenticator app, recovery codes and passkeys are removed and every session ends. Until they set up a new factor, their password alone signs in wherever no site requires one.",
+              email: @account.email
+            )
+          }
+          disabled={reset_blocked(assigns) != nil or @origin_refusal != nil}
+          aria-describedby="reset-second-factor-hint"
+          class="btn btn-sm btn-default disabled:opacity-40"
+        >
+          {gettext("Reset two-step sign-in")}
+        </button>
+        <button
+          type="button"
           phx-click="sign_out_everywhere"
           data-confirm={gettext("Sign this account out of every browser and session?")}
           disabled={@origin_refusal != nil}
@@ -1357,6 +1504,17 @@ defmodule KilnCMSWeb.AccountsLive do
             )}
         <% end %>
       </p>
+      <p id="reset-second-factor-hint" class="text-xs text-base-content/70">
+        {reset_blocked(assigns) ||
+          gettext(
+            "For someone who lost their authenticator app and every recovery code. Removes their authenticator app, recovery codes and passkeys, signs them out everywhere and emails them; recorded in this site's security log. You confirm with your own second factor."
+          )}
+      </p>
+      <.reset_second_factor_confirm
+        :if={@resetting_second_factor}
+        reason={@resetting_second_factor.reason}
+        totp?={@admin_totp?}
+      />
       <p id="sign-out-everywhere-hint" class="text-xs text-base-content/70">
         {gettext(
           "“Sign out everywhere” also closes the collaborative-editing rooms this account has open on any device."
@@ -1387,6 +1545,83 @@ defmodule KilnCMSWeb.AccountsLive do
 
       <.removal_form :if={@removing} {assigns} />
     </section>
+    """
+  end
+
+  # Why the reset button is off, or nil when it is on. The action refuses each
+  # of these itself; this only says so before the click.
+  defp reset_blocked(assigns) do
+    cond do
+      assigns.account.anonymized_at ->
+        gettext("This account has been erased, so it has no second factor to reset.")
+
+      own_account?(assigns) ->
+        gettext(
+          "This is your own account. Reset your own two-step sign-in in Settings, where turning it off asks for a code."
+        )
+
+      not assigns.standing_admin? ->
+        gettext("Only a standing platform admin can reset someone's two-step sign-in.")
+
+      not assigns.can_lift_pause_here? ->
+        gettext(
+          "This account isn't a member of this site. Reset its two-step sign-in from the console of a site it belongs to, where it is recorded in that site's security log."
+        )
+
+      not assigns.account_totp? and assigns.passkey_count == 0 and
+          assigns.recovery_code_count == 0 ->
+        gettext("This account has no second factor to reset.")
+
+      true ->
+        nil
+    end
+  end
+
+  attr :reason, :atom, required: true
+  attr :totp?, :boolean, required: true, doc: "whether the admin has an authenticator app"
+
+  # The admin's own second factor, when this session's is not fresh: a code
+  # from their authenticator app, or, with none, signing in again with a
+  # passkey, as removing a passkey asks (`KilnCMSWeb.TotpEnrolment`).
+  defp reset_second_factor_confirm(assigns) do
+    ~H"""
+    <form
+      id="reset-second-factor-confirm"
+      phx-submit="reset_second_factor"
+      class="space-y-2 rounded-lg border border-base-content/10 p-3"
+    >
+      <p class="text-sm font-medium">
+        {gettext("Confirm it's you to reset this account's two-step sign-in")}
+      </p>
+      <%= if @totp? do %>
+        <.input
+          name="code"
+          id="reset-second-factor-code"
+          value=""
+          type="text"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          label={gettext("Code from your authenticator app")}
+        />
+        <p :if={@reason == :wrong_code} id="reset-second-factor-error" class="text-sm text-error">
+          {gettext("That code isn't valid. Check your authenticator app.")}
+        </p>
+      <% else %>
+        <p id="reset-second-factor-sign-in-again" class="text-sm text-base-content/70">
+          {gettext(
+            "Sign out, then sign in again with a passkey. For 15 minutes after that, you can reset without a code."
+          )}
+        </p>
+      <% end %>
+      <div class="flex gap-2">
+        <.button :if={@totp?} phx-disable-with={gettext("Resetting…")}>
+          {gettext("Reset two-step sign-in")}
+        </.button>
+        <button type="button" phx-click="cancel_reset_second_factor" class="btn btn-sm btn-ghost">
+          {gettext("Cancel")}
+        </button>
+      </div>
+    </form>
     """
   end
 

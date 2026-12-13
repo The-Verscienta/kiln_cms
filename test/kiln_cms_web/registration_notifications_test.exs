@@ -86,6 +86,12 @@ defmodule KilnCMSWeb.RegistrationNotificationsTest do
 
       assert html =~ "email me when someone is waiting for approval"
 
+      assert has_element?(
+               lv,
+               "#notify-on-registration-help",
+               "Applies to every site you administer"
+             )
+
       lv
       |> form("#notification-prefs-form", user: %{"notify_on_registration" => "false"})
       |> render_submit()

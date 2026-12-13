@@ -167,6 +167,55 @@ defmodule KilnCMSWeb.FormBuilderAvailabilityTest do
     assert text =~ "The form is full"
   end
 
+  test "a full form keeps an entry in spam and says why (#3813)", %{conn: conn} do
+    %{form: form, lv: lv} =
+      builder(conn, %{max_entries: 1}, [%{name: "email", label: "Email", field_type: :email}])
+
+    held =
+      CMS.create_form_submission!(
+        %{form_id: form.id, data: %{"email" => "maybe@example.com"}, challenge: :missing},
+        actor: Forms.system(),
+        tenant: form.org_id
+      )
+
+    assert {:ok, _} = Forms.submit(Forms.get_active(form.slug), %{"email" => "a@example.com"})
+
+    tab(lv, "entries")
+
+    html =
+      lv
+      |> element(~s(button[phx-click="mark_submission_reviewed"][phx-value-id="#{held.id}"]))
+      |> render_click()
+
+    assert html =~ "so 1 entry stays in spam"
+    assert CMS.get_form_submission!(held.id, authorize?: false).status == :spam
+  end
+
+  test "an inactive form with a closed message shows its address (#3813)", %{conn: conn} do
+    %{form: form, lv: lv} = builder(conn, %{active: false, closed_message: "Back in May."})
+
+    assert has_element?(lv, "a#form-public-url", "/forms/#{form.slug}")
+    assert has_element?(lv, "#form-public-closed", "its page shows your message while closed")
+    refute render(lv) =~ "Not public while inactive."
+  end
+
+  test "an inactive form without a message says it is not public", %{conn: conn} do
+    %{lv: lv} = builder(conn, %{active: false})
+
+    assert has_element?(lv, "p#form-public-url", "Not public while inactive.")
+    refute has_element?(lv, "#form-public-closed")
+  end
+
+  test "Availability links to its guide (#3813)", %{conn: conn} do
+    %{lv: lv} = builder(conn, %{})
+    tab(lv, "general")
+
+    assert has_element?(
+             lv,
+             ~s(#gf-availability-docs[href="#{KilnCMSWeb.CoreComponents.docs_url("forms.md#open-and-close-a-form-on-a-schedule")}"])
+           )
+  end
+
   test "a form with no limit shows no count", %{conn: conn} do
     %{lv: lv} = builder(conn, %{})
     tab(lv, "entries")

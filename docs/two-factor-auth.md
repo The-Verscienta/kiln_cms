@@ -441,6 +441,16 @@ lines as the email for a factor added, and never the passkey's name.
   administrator of your site why. A notice already queued before 1.11 keeps
   the wording it was written with.
 
+When a platform admin **resets** your two-step sign-in because you lost every
+factor ([Reset two-step sign-in for someone else](account-administration.md#reset-two-step-sign-in-for-someone-else)),
+you get one email instead, titled "Two-step sign-in was reset on your (name)
+account". It says your authenticator app, its recovery codes and every passkey
+were removed and every session signed out, names the administrator the same
+way, and says what your next sign-in asks for: your password or an emailed
+link, then a new authenticator app or passkey if a site you belong to
+requires one. If you didn't ask for it, it links to a password reset, which
+signs out every session, and suggests asking a site admin why.
+
 No email is sent when the removal is refused (the last factor a site
 requires, the shared demo account, another person's passkey, a wrong code),
 when an account is erased, or when an invitee takes over an unconfirmed
@@ -985,6 +995,14 @@ affected: those are how a lost or stolen factor is cleared.
   and headless tokens work again.
 - **The way back in** when no administrator can pass the requirement is the
   server command below.
+- **Someone lost every factor.** A person who lost their authenticator app
+  and every recovery code, with no passkey left, is locked out of a site that
+  requires a factor. A standing platform admin resets their two-step sign-in
+  from their account page in `/editor/accounts`: the app, recovery codes and
+  passkeys go, every session ends, and they set a factor up again at their
+  next sign-in. The admin confirms with their own second factor, and it is
+  recorded in the site's log and the instance log
+  ([Reset two-step sign-in for someone else](account-administration.md#reset-two-step-sign-in-for-someone-else)).
 - **Recorded:** "Held for two-step sign-in setup" (`second_factor_required`)
   once per sign-in that a requirement held or refused, and `proof` on every
   enrollment ([What is recorded](security-events.md#what-is-recorded)).

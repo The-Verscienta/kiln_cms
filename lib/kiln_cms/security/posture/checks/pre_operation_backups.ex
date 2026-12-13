@@ -1,16 +1,20 @@
 defmodule KilnCMS.Security.Posture.Checks.PreOperationBackups do
   @moduledoc """
   `core.pre_operation_backups` (#2228): whether a failed backup before a
-  risky operation still stops it. Warns while `BACKUP_BEFORE_ALLOW_FAILURE`
-  names any operation (`KilnCMS.Backups.Before.allow_failure/0`): the
-  override is meant for one deploy, and left set it lets the next migration
-  run with no backup behind it.
+  risky operation (release migrations, Empty trash, deleting a form that has
+  submissions) still stops it. Warns while `BACKUP_BEFORE_ALLOW_FAILURE`
+  (`KilnCMS.Backups.Before.allow_failure/0`) names an operation whose backup
+  is on: the override is meant for one deploy, and left set it lets the next
+  such operation run with no backup behind it. Naming an operation that takes
+  no backup changes nothing, so it does not warn.
 
-  Passes only while the backup before migrations is on. When it is off
-  (`BACKUP_ENABLED=false` or `BACKUP_BEFORE_MIGRATE=false`) the check is
+  An operation's backup is off when `BACKUP_ENABLED=false` or its own
+  setting (`BACKUP_BEFORE_MIGRATE`, `BACKUP_BEFORE_EMPTY_TRASH`,
+  `BACKUP_BEFORE_DELETE_FORM`) is false. When every one is off the check is
   `:n_a` and says so: there is no backup for a failure to stop on, and an
   installation that backs its database up another way chose that, so a
-  standing warning would only teach the page to be ignored.
+  standing warning would only teach the page to be ignored. When only some
+  are off, the summary names them, whatever the status.
   """
   use Kiln.Security.Check
   use Gettext, backend: KilnCMSWeb.Gettext
@@ -35,42 +39,86 @@ defmodule KilnCMS.Security.Posture.Checks.PreOperationBackups do
   def scope, do: :deployment
 
   @impl Kiln.Security.Check
-  def run(_context), do: assess(Before.skip_reason(:migrate), Before.allow_failure())
+  def run(_context) do
+    skip_reasons = Map.new(Before.operations(), &{&1, Before.skip_reason(&1)})
+    assess(skip_reasons, Before.allow_failure())
+  end
+
+  # The setting that turns each operation's backup off, in the order the
+  # summary names them.
+  @settings [
+    migrate: "BACKUP_BEFORE_MIGRATE",
+    empty_trash: "BACKUP_BEFORE_EMPTY_TRASH",
+    delete_form: "BACKUP_BEFORE_DELETE_FORM"
+  ]
 
   @doc false
-  # The judgement, apart from the config it reads.
-  @spec assess(Before.skip_reason() | nil, [atom()]) :: Kiln.Security.Check.Result.t()
-  def assess(skip_reason, allowed) when is_list(allowed) do
+  # The judgement, apart from the config it reads: each operation's
+  # `Before.skip_reason/1`, and the operations `BACKUP_BEFORE_ALLOW_FAILURE`
+  # names.
+  @spec assess(%{Before.operation() => Before.skip_reason() | nil}, [atom()]) ::
+          Kiln.Security.Check.Result.t()
+  def assess(skip_reasons, allowed) when is_map(skip_reasons) and is_list(allowed) do
     names = Enum.map(allowed, &Atom.to_string/1)
+    {on, off} = Enum.split_with(Keyword.keys(@settings), &is_nil(skip_reasons[&1]))
 
     opts = [
       docs_url: Posture.docs_url("pre-operation-backups"),
-      facts: %{enabled: is_nil(skip_reason), allow_failure: names}
+      facts: %{enabled: on != [], allow_failure: names}
     ]
 
+    # An override only matters for an operation that takes a backup.
+    overridden = for op <- on, op in allowed, do: Atom.to_string(op)
+
     cond do
-      skip_reason == :disabled ->
+      on == [] and Enum.any?(off, &(skip_reasons[&1] == :disabled)) ->
         n_a(
           gettext(
-            "In-app backups are off (BACKUP_ENABLED=false), so none is taken before migrations."
+            "In-app backups are off (BACKUP_ENABLED=false), so none is taken before risky operations."
           ),
           opts
         )
 
-      skip_reason == :operation_off ->
-        n_a(gettext("No backup is taken before migrations (BACKUP_BEFORE_MIGRATE=false)."), opts)
+      on == [] ->
+        n_a(
+          gettext("No backup is taken before any risky operation (%{settings}).",
+            settings: off_settings(off)
+          ),
+          opts
+        )
 
-      names == [] ->
-        pass(gettext("A failed backup stops the operation it was taken for."), opts)
+      overridden == [] ->
+        pass(
+          with_off(gettext("A failed backup stops the operation it was taken for."), off),
+          opts
+        )
 
       true ->
         warn(
-          gettext(
-            "BACKUP_BEFORE_ALLOW_FAILURE lets these run after a failed backup: %{operations}.",
-            operations: Enum.join(names, ", ")
+          with_off(
+            gettext(
+              "BACKUP_BEFORE_ALLOW_FAILURE lets these run after a failed backup: %{operations}.",
+              operations: Enum.join(overridden, ", ")
+            ),
+            off
           ),
           opts
         )
     end
   end
+
+  # Some operations take no backup (their own setting is false): say which,
+  # so a summary about the others is not read as covering them.
+  defp with_off(summary, []), do: summary
+
+  defp with_off(summary, off) do
+    summary <>
+      " " <>
+      gettext("No backup is taken before %{operations} (%{settings}).",
+        operations: Enum.map_join(off, ", ", &Atom.to_string/1),
+        settings: off_settings(off)
+      )
+  end
+
+  defp off_settings(off), do: Enum.map_join(off, ", ", &"#{Keyword.fetch!(@settings, &1)}=false")
 end

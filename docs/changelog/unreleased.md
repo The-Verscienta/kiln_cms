@@ -71,6 +71,23 @@ carries the reasoning.
 
 - **Fired `:web` artifacts of plugin blocks keep their old code-block HTML until re-fired (#2466).** The keyboard-focus pass for plugin `<pre>` blocks ([plugin-code-blocks-focusable](#plugin-code-blocks-focusable)) runs when a block is rendered, so a `:web` artifact fired before the upgrade keeps its old HTML until its document is re-published or re-fired. Run `mix kiln.refire_all` after deploying to update them all; this is the same step as the `focusable-code-blocks-upgrade` note in v1.9.0. Optional: live pages and previews pick the change up at once. No migration; rolling back is safe.
 
+<a id="backup-before-editor-operations-upgrade"></a>
+
+- **New Oban queue `backup_operations` and an expand-only migration (#2228).**
+  - `add_backup_operation_hold_operation_ref` adds a nullable `operation_ref` column and its index to `backup_operation_holds`; older releases ignore it.
+  - Nodes of the previous release don't poll the new queue, so a rolling deploy is safe. Empty trash and form deletes queued on a new node wait for one.
+  - **Before rolling back**, let the queue drain. An older release never runs a job left there, and after rolling forward one more than 10 minutes old does nothing. A form whose delete was waiting stays closed until an admin opens it again. See [Rolling back past backup holds](../releasing.md#rolling-back-past-backup-holds).
+  - No setting is required: both operations back up by default.
+  - **Behaviour change:** Empty trash and deleting a form with submissions are now asynchronous, and a failed backup blocks them. This is a breaking change for anyone relying on immediate deletion without a working backup setup; they can set `BACKUP_BEFORE_ALLOW_FAILURE`, or `BACKUP_BEFORE_<OP>=false`.
+
+<a id="registration-standing-admin-upgrade"></a>
+
+- **A temporary site admin can no longer decide registrations (part of #2515).** Anyone who relied on a temporary site admin grant to clear the queue needs a standing admin membership, or a standing platform admin. See [Registrations: only a standing admin decides](#registration-standing-admin-decides).
+
+<a id="retention-skipped-metric-upgrade"></a>
+
+- **The retention-skipped alert is now only for a backup's own prune step (#3457).** If you alerted on `kiln_cms_backups_retention_skipped_count` to catch failed `bin/backup prune` runs, check the command's exit code instead. See [`bin/backup prune` lists what each destination would delete](#backup-prune-destination-plan).
+
 
 ## Added
 
@@ -269,6 +286,60 @@ carries the reasoning.
   - `RefuseTrashed.exempt?/1` and `RefuseTrashed.exempt_actions/1` report what is exempt.
   - `Example.Catalog.Product.:retag` is the worked example. Guide: [Overlay contract](../overlay-contract.md).
 
+<a id="backup-before-editor-operations"></a>
+
+- **Empty trash and deleting a form with submissions back up first (#2228).** Both now take a backup of the database before they delete anything. The backup is kept out of retention until the operation succeeds. If the backup fails, nothing is deleted.
+  - **What the editor sees.** After **Empty trash** is confirmed, the Trash page says it is waiting for a backup. Once the backup is ready it says the trash is being emptied, then reloads with the counts. A form with submissions is closed to new submissions at once and reads **Deleting after a backup…** until it is deleted. If the backup doesn't happen, the page gives one sentence saying why, the trash is left as it is, and the form is opened again. A form with no submissions, or an empty trash, needs no backup and works as before.
+  - **How it runs.**
+    - One Oban job per operation, in a new `backup_operations` queue (3 at a time). The job takes or reuses the backup, holds it, asks again that the person is still an admin of the site, and deletes as that person through the same permissions as before.
+    - It is never retried, and does nothing if it starts more than 10 minutes late. So restoring a backup never repeats a deletion.
+    - Limits: at most 3 backups per operation, at most 3 operations waiting at once, and a 2-hour wait for the backup.
+    - A reused backup that predates the request covers only what it has. Items trashed later stay in the trash, and newer submissions mean another backup is taken.
+  - **Holds that end on their own.** A hold the job won't use (the person isn't an admin any more, the backup doesn't cover the deletion, or its `.keep` couldn't be made) ends as `abandoned` with `refused:<reason>`. It needs no platform admin. The Backups page shows "operation refused before it started (REASON)".
+  - **Clearer Release wording.**
+    - "held (outcome unknown)" now says to check whether the operation ran before releasing.
+    - A hold nothing reported an end for in 24 hours now reads "held (no end reported)" and never says the operation "didn't finish".
+    - A failed operation's hold says the deletion may have got part-way.
+  - **Settings, environment only:**
+    - `BACKUP_BEFORE_EMPTY_TRASH` and `BACKUP_BEFORE_DELETE_FORM` (default `true`; `false` deletes at once, with a warning).
+    - `BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES` and `BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES` (0–1440, default 10).
+    - `BACKUP_BEFORE_ALLOW_FAILURE` with `empty_trash`, `delete_form` or `all` lets a failed backup through.
+  - **Where it shows.** Backups → Settings lists `BACKUP_BEFORE_EMPTY_TRASH`, `BACKUP_BEFORE_DELETE_FORM` and their `_REUSE_MINUTES` settings, noting "Off while in-app backups are off" when that applies. The **Backups before risky operations** posture check now judges all three operations: it warns about a `BACKUP_BEFORE_ALLOW_FAILURE` override for any operation that still takes a backup, and names the operations that take none. While a form waits to be deleted, the forms list hides its public addresses and embed code.
+  - **Not covered:**
+    - The per-item **Purge** and the nightly trash purge still delete without a backup.
+    - Neither operation has an API path, so JSON:API, GraphQL and MCP are unchanged.
+    - A plugin install is a rebuild and deploy, so the boot's pre-migrate backup covers it.
+  - See [Backups before an editor operation](../backups.md#backups-before-an-editor-operation) and [ADR 0111](../decisions/0111-an-editor-operation-runs-in-a-one-attempt-job-that-holds-its-backup-and-a-hold-it-wont-claim-ends-refused.md).
+
+<a id="backup-overview-status-facts"></a>
+
+- **Where backups stand, on the home page (#2231).** Platform admins' backup strips on the Overview now list three short facts under their headline: when the next backup is, how long ago the last verified backup was, and how the last backup was copied off-site. Each fact that needs fixing is marked, and a broken off-site copy links to the Destinations tab. While nothing is wrong there is still no banner: one quiet line under the grid says the same thing. See *Where backups stand, on the Overview page* in [backups.md](../backups.md).
+  - The Overview's backup strips said what was wrong but not where things stood. Now both strips (the neutral "Backups aren't set up yet" one and the red one) carry three facts, taken from the same status the Backups tab reads:
+    1. the schedule ("Next backup in 3 hours", or which part isn't scheduled here, or "No in-app schedule (host cron, if set up)");
+    2. the last verified backup, measured from the part backed up longest ago, so it never looks fresher than the weaker part;
+    3. the off-site copy, as a count ("Copied off-site to 1 of 2 destinations").
+  - A fact that needs fixing gets a warning icon. When the off-site copy needs fixing, a **Check off-site destinations** link opens the Destinations tab. When nothing is wrong, one muted line sits under the grid ("Backups · Next backup in 5 hours · Last verified backup 3 hours ago · Copied off-site to 2 destinations · Open Backups →"). It has no box or colour, so the red strip still stands out.
+  - Platform admins only. The facts give counts and times, never destination names, rclone remotes or server paths, so they are the same whether or not the console shares an origin.
+
+<a id="admin-second-factor-reset"></a>
+
+- **Reset someone's two-step sign-in (#2536).** Once a site requires two-step sign-in, a person who loses their authenticator app and every recovery code, and has no passkey, had no way back. A standing platform admin can now open the person's page in **Accounts** (`/editor/accounts/:id`) and click **Reset two-step sign-in**. In one step this:
+  - turns their authenticator app off and deletes its recovery codes;
+  - deletes every passkey;
+  - signs them out of every browser, app and held sign-in.
+
+  On their next sign-in they use their password or an emailed link, and a site that requires two-step sign-in asks them to set up a new factor first.
+  - **Who:** standing platform admins only. A temporary platform admin, a site admin, an editor and a viewer are refused, and so is your own account (use Settings). The account must be a member of the site whose console you're on, not erased, and hold a factor.
+  - **Proof:** you confirm with your own second factor: a sign-in verified in the last 15 minutes, or a code from your authenticator app, counted against your own attempts.
+  - **Recorded:** a new security event, **Two-step sign-in reset by an admin** (`second_factor_reset`). It names you and the account and counts the factors removed. It goes to the site's log, raising its "A second factor was removed" alert, and to the instance log.
+  - **Email:** the person gets one email naming you by display name, saying what their next sign-in asks for and, if they didn't ask for it, linking to a password reset.
+  - **Off** while the console shares an origin with several sites (set `KILN_CONSOLE_HOST`). API keys and push devices are not touched. No migration.
+  - See [Reset two-step sign-in for someone else](../account-administration.md#reset-two-step-sign-in-for-someone-else).
+
+<a id="plugin-health-guide-and-api"></a>
+
+- **A badge guide and a monitoring pointer on System → Plugins; more detail in the plugin health API (#2567, #3140, #3138).** The Plugins section now ends with **What these badges mean** (the badge guide), and a line pointing monitors to `GET /api/security/plugin-health`. That endpoint now adds which versions fix a security notice (`patched`) and, when a package changed on Hex since the build, both checksums (`integrity.locked`, `integrity.registry`). Every key is always present and `null` when it doesn't apply, so existing consumers are unaffected.
+
 
 ## Changed
 
@@ -359,6 +430,31 @@ carries the reasoning.
 
 - **Unpublishing on go-live reads as a request for editors who may not publish (#2474).** Since #2472, unpublishing needs publish rights, but the content editor's Release panel still offered "Unpublish on go-live" to every editor. The option stays, because release go-live is admin-only and the item is a request an admin carries out. For an editor who may not publish, the option now reads "Ask an admin to unpublish on go-live", and the queued item says "Takedown requested. An admin unpublishes this when they take the release live." Admins, and editors with Team → Publishing on, see the old wording. The Team → Publishing card's "off" text now says "Editors submit their work for review, and an admin publishes it or takes it down." The calendar's drag handle was gated earlier, in #2916. No upgrade steps.
 
+<a id="form-retention-follow-ups"></a>
+
+- **Form retention follow-ups (#3813, #2265).**
+  - **The retention prune deletes in batches.** `FormSubmission` `:prune_expired` deletes up to 1,000 entries per transaction until none are due. A first run over years of entries no longer risks the Repo timeout rolling the whole delete back every day: committed batches stay deleted and the next run carries on. Each form still gets one `form_entries_deleted` security event per run, now written after the batches with their sum, and also when a batch fails part-way. Because the batches commit first, a node that dies mid-run, or an event that fails to write, leaves those deletions without their event; the second case is logged as a warning with the count.
+  - **A full form keeps an entry in spam.** **Mark as reviewed** on a spam entry is refused while the form holds **Maximum entries**, so re-marking can no longer take a form past its limit. The Entries tab says *This form already holds its maximum number of entries, so 1 entry stays in spam.* Entries that are already new or reviewed are unaffected, and the per-address limit never holds an entry in spam.
+  - **With the retention job turned off, the console says so.** With `KILN_FORM_RETENTION_CRON=false`, entries no longer show a *Deleted on* date they will not keep. The Entries tab, the form's Keep entries and Form settings say the daily job is turned off and nothing is deleted until it is turned back on.
+  - **An inactive form with a closed message shows its address** in the form builder's header, since its page answers with the message.
+  - **The erasure address stays out of debug logs.** `erase` is added to `:filter_parameters`.
+  - **Learn more** links go from Availability, Keep entries, Keep form entries and Erase a visitor's entries to docs/forms.md.
+  - **Decided against:** an automatic CSV export before retention deletes entries, and erasing form entries with a user account. See [ADR 0110](../decisions/0110-form-retention-is-its-own-subsystem-with-a-cutoff-free-action-and-exports-and-account-erasure-stay-out-of-it.md).
+  - No migration; nothing to do on upgrade.
+
+<a id="plugin-health-not-checked"></a>
+
+- **Plugin health says what it checked (#2567).** With plugin checks turned off, System → Plugins used to show Hex plugins as **Unknown** and git or path plugins as **Can't verify**. Both now show **Not checked**, because nothing was asked. A plugin whose `kiln_plugin` requirement this Kiln doesn't meet still shows **Incompatible with this Kiln**, since that check needs no request. The API's `overall` is unchanged.
+  - With the security notices feed off (`KILN_SECURITY_NOTICES_URL=false`, or a fork or mirror whose update feed is its own site), the **Installed plugins** posture line used to say "No installed plugin has a known security notice or SDK problem." even though no notices feed was read. It now says only what was checked. On System, the Plugins state line names `KILN_SECURITY_NOTICES_URL`, so a fork knows why it has no notices. Nothing is logged at boot.
+
+<a id="backup-prune-destination-plan"></a>
+
+- **`bin/backup prune` lists what each destination would delete (#3456, #3457, #3459).** `bin/backup prune` now answers "what would go off-site?" as well as "what would go here?". For every destination whose pruning is on, it runs the destination's retention as a dry run: the same overlap checks, listing and ownership rule (only what this backup directory's in-app backups sent there) a backup's prune step applies. It prints the units that would go, deleting nothing and marking nothing pruned in History. Each listing has the 10-minute limit a backup gives it, and destinations are listed one after another. A destination that can't be listed is reported on its own line and the command exits 1 (`destination_plan_failed`). The JSON keys are additive (`destinations[].would_delete`, `kept`, `error`). Separately, a report that can't be made (an invalid `BACKUP_KEEP_DAYS`, an unreadable History) still exits 1 with the reason, but no longer fires the retention-skipped alert: that alert is now only for a backup's own prune step.
+  - Added: `bin/backup prune` / `mix kiln.backup.prune` list, for each destination whose pruning is on, what that destination's retention would delete (`would_delete`, `kept`, `error` per destination in `--json`), from a dry run of the destination's own retention that deletes nothing. Blocked and off destinations aren't listed. A destination whose listing fails or times out exits 1 with `destination_plan_failed`. (#3456)
+  - Fixed: a retention dry run that can't plan (`bin/backup prune`, or `Retention.run(dir, dry_run: true)` over rpc) no longer logs "Backup retention skipped" at error level or raises `kiln_cms_backups_retention_skipped_count`, so an operator's report no longer reads as a failed prune on dashboards and alerts. (#3457)
+  - Changed (internal): the Destinations tab and `bin/backup prune` work out each destination's pruning state with one function, `Retention.prune_states/2`. (#3459)
+  - **Upgrade note:** if you alerted on `kiln_cms_backups_retention_skipped_count` to catch failed `bin/backup prune` runs, check the command's exit code instead.
+
 
 ## Fixed
 
@@ -433,6 +529,30 @@ carries the reasoning.
 - **CI fails by name when a test shard is never scheduled (#2525).** GitHub has dropped whole matrix jobs from a run (run 42673799478 never created `Test (shard 2)` or `Test (shard 4)`). A job that never existed is not failed, cancelled or skipped, so the matrix's combined result stayed `success`. The run went red only because the coverage merge counted four coverdata files instead of six.
   - Each shard now uploads a `shard-ok-N` marker when it succeeds. The required `Compile, lint, scan & test` gate runs `scripts/ci/check_shard_markers.sh`, which fails unless every shard from 1 to `SHARD_COUNT` left one. Its error names the missing shards and says to re-run the whole workflow (`gh run rerun <id>`), because "Re-run failed jobs" cannot recreate a job that never ran. The coverage merge's error gives the same advice.
   - Contributors only: no upgrade steps. Each run keeps a few bytes of `shard-ok-*` artifacts for 7 days.
+
+<a id="backup-history-paths-hidden"></a>
+
+- **The Backups page hides the server's paths while the console shares an origin (#3781).** With `KILN_CONSOLE_HOST` unset and more than one organization (or while Kiln can't tell yet), the Settings tab already hid `BACKUP_DIR`, but the Backups page still named it. It now hides the backup and media directories, the manifest's path, the full paths of the last run's files (their names stay), the off-site target, the rclone remote, and `backup.sh`'s error text: the last run's, and that of runs imported from cron. Each is replaced by a note. Kiln's own run errors name no paths and are still shown. Threat-model residual 16 is updated. See [Paths hidden while the console shares its address](../backups.md#paths-hidden-while-the-console-shares-its-address).
+
+<a id="backup-before-migrate-off-note"></a>
+
+- **"Back up before migrations" no longer reads as a promise while in-app backups are off (#3780).** On the Backups Settings tab the row keeps showing On from `BACKUP_BEFORE_MIGRATE`, and adds "Off while in-app backups are off" while `BACKUP_ENABLED=false`, because the boot skips that backup then. No upgrade action.
+
+<a id="registration-standing-admin-decides"></a>
+
+- **Registrations: only a standing admin decides, and the queue shows what approving grants (part of #2515).** An admin whose site admin tier comes from a temporary grant can still see the Registrations queue, but can no longer approve or reject, and no longer gets the registration notice or email. Before, only a temporary *platform* admin was refused. The page tells them why. Approve and reject now use `AdminOfMembershipOrg` with `standing?: true`. Separately:
+  - A row that a platform admin gave audiences while it waited now says "Approving also grants: member", and the approval's confirmation names them (#3396).
+  - Those audiences now keep an unconfirmed applicant's account from being erased on rejection, as audiences on the account already did (#3397).
+  - Checkout on a site whose registration settings can't be read asks the member to try again, instead of blaming the payment provider.
+  - The `/account` waiting notice no longer says "here" when read on another site's host.
+  - Registrations and Your settings say who is told about new registrations.
+  - An erasure refused at its last check gets its own message instead of "You don't have permission".
+  - Upgrade note: anyone who relied on a temporary site admin grant to clear the queue needs a standing admin membership, or a standing platform admin. See [the upgrade note](#registration-standing-admin-upgrade).
+
+<a id="plugin-metadata-reads-bounded"></a>
+
+- **Plugin check metadata reads are bounded (#3812).** A plugin whose security check metadata blocks can no longer hang `mix kiln.plugins.doctor` or the System page. Each read is cut off after one second, and the doctor reports the plugin as a problem. This covers `mix kiln.plugins.doctor`, System's plugin list and `mix kiln.plugins.list`, for a plugin whose `security_checks/0`, or a check's `title/0`, blocks; it is logged once.
+
 
 ## Security
 

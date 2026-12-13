@@ -53,6 +53,16 @@ defmodule KilnCMS.Accounts.SecondFactorNotice do
   passkeys, each added one already mailed, and turning the authenticator app
   off spends the second-factor code budget.
 
+  ## A reset by an administrator
+
+  A standing platform admin resetting the owner's two-step sign-in (#2536,
+  `User.:reset_second_factor`) is one removal mail with the `:reset` kind:
+  the authenticator app, its recovery codes and every passkey gone, every
+  session ended, named administrator and all. It says what the next sign-in
+  asks for: a password or an emailed link signs in, and a site that requires
+  two-step sign-in asks for a new factor before anything else. One mail, not
+  one per factor: the reset is one act.
+
   ## Never a failure of the enrollment
 
   Account mail, so it goes through the instance relay (`Mail.enqueue!/1` with
@@ -87,8 +97,11 @@ defmodule KilnCMS.Accounts.SecondFactorNotice do
   """
   @type factor :: {:totp, :added | :replaced} | :passkey
 
-  @typedoc "What was removed: the authenticator app or a passkey."
-  @type removed_factor :: :totp | :passkey
+  @typedoc """
+  What was removed: the authenticator app, a passkey, or every factor at once
+  by an administrator's reset (`:reset`).
+  """
+  @type removed_factor :: :totp | :passkey | :reset
 
   @doc """
   Mail the owner of `user_id` that `factor` was added. `context` is the
@@ -190,7 +203,7 @@ defmodule KilnCMS.Accounts.SecondFactorNotice do
     new()
     |> from(Application.fetch_env!(:kiln_cms, :email_from))
     |> to(to_string(user.email))
-    |> subject("A second factor was removed from your #{site} account")
+    |> subject(removed_subject(site, factor))
     |> html_body(removed_body(escape(site), factor, remover, details))
     |> Mail.enqueue!(user_id: user.id)
   end
@@ -215,9 +228,12 @@ defmodule KilnCMS.Accounts.SecondFactorNotice do
     <ul>
     #{Enum.map_join(details, "\n", fn {label, value} -> "  <li>#{label}: #{escape(value)}</li>" end)}
     </ul>
-    #{removed_by(remover, reset)}
+    #{removed_by(remover, factor, reset)}
     """
   end
+
+  defp removed_subject(site, :reset), do: "Two-step sign-in was reset on your #{site} account"
+  defp removed_subject(site, _factor), do: "A second factor was removed from your #{site} account"
 
   defp removed_by_whom(nil), do: "an administrator"
   defp removed_by_whom(name), do: "an administrator, #{escape(name)}"
@@ -227,8 +243,29 @@ defmodule KilnCMS.Accounts.SecondFactorNotice do
       "The authenticator app was turned off for two-step sign-in on your #{site} account. " <>
         "Its codes and recovery codes no longer work."
 
+  defp removed_lead(site, :reset),
+    do:
+      "Two-step sign-in was reset on your #{site} account. Your authenticator app, its " <>
+        "recovery codes and every passkey were removed, and every session was signed out."
+
   defp removed_lead(site, :passkey),
     do: "A passkey was removed from your #{site} account. It can no longer be used to sign in."
+
+  # A reset is always an administrator's (their own account is refused), so
+  # `remover` is `{:admin, name}`; it says what the next sign-in asks for.
+  defp removed_by({:admin, name}, :reset, reset) do
+    """
+    <p>It was reset by #{removed_by_whom(name)}, usually because you asked for help after
+    losing your authenticator app and recovery codes.</p>
+    <p><strong>When you next sign in</strong>, use your password or an emailed sign-in link.
+    If a site you belong to requires two-step sign-in, you'll be asked to set up a new
+    authenticator app or passkey before you can continue.</p>
+    <p><strong>If you didn't ask for this</strong>, <a href="#{reset}">reset your password</a>
+    now, which signs out every session, then ask an administrator of your site why.</p>
+    """
+  end
+
+  defp removed_by(remover, _factor, reset), do: removed_by(remover, reset)
 
   defp removed_by({:admin, name}, _reset) do
     """

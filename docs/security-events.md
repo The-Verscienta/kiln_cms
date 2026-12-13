@@ -211,7 +211,9 @@ admin downloading one of a backup's files (`backup_downloaded`; part of
 (`platform_alerts_changed`), a platform admin signing everyone out on
 every site (`all_sessions_revoked_everywhere`; #2491), and a platform admin
 approving an account held after a database restore
-(`restore_hold_approved`). A site's log is readable by that
+(`restore_hold_approved`), and a platform admin resetting a person's two-step
+sign-in (`second_factor_reset`; #2536, which is also written to the site's
+log). A site's log is readable by that
 site's admins, who need not be platform admins, so these go to a separate
 **instance security log** instead (#2541).
 
@@ -281,7 +283,8 @@ Every type below goes to a site's log except `backup_canceled`, the three
 `backup_schedule_*` types, the `backup_destination_*` types,
 `backup_downloaded`, `backup_hold_released`, `platform_alerts_changed`,
 `all_sessions_revoked_everywhere` and `restore_hold_approved`, which go to the
-[instance log](#the-instance-log).
+[instance log](#the-instance-log). `second_factor_reset` goes to both: the
+log of the site whose console it was done on, and the instance log.
 
 Every event has a time, a type, the person who acted (an email snapshot and
 their id, only for a known account), an optional target (a user, an API key, a
@@ -300,6 +303,7 @@ a type may carry only the keys below; anything else is dropped.
 | `recovery_code_used` | Recovery code used | A recovery code was spent at the code prompt | `remaining` |
 | `passkey_added` | Passkey added | A passkey was registered | `name`, `proof` (see below) |
 | `passkey_removed` | Passkey removed | A passkey was deleted, by its owner or an admin, or when an invitation, a password reset or a magic link took over an unconfirmed account | `name`, `via` |
+| `second_factor_reset` | Two-step sign-in reset by an admin | A standing platform admin [reset a person's two-step sign-in](account-administration.md#reset-two-step-sign-in-for-someone-else) from `/editor/accounts` (#2536): their authenticator app, recovery codes and every passkey removed and every session ended, in one step. In the log of the site whose console it was done on, which the person belongs to, and also in the [instance log](#the-instance-log). No `passkey_removed` or `second_factor_removed` is written beside it. Raises the site's `two_factor_disabled` alert. The person is the admin; the target is the account (target type `user`) | `totp` (1 when the authenticator app was on, else 0), `recovery_codes` (how many unused codes were deleted), `passkeys` (how many passkeys were deleted) |
 | `role_granted` | Role granted | A membership was created, or a role was raised | `role`, `previous_role`, `level`, `via` |
 | `role_revoked` | Role revoked | A role was lowered, a membership removed, a temporary elevation ended early, or a live temporary admin grant replaced by a lower one | `role`, `level`, `change` |
 | `member_invited` | Member invited | An admin invited an address to the site, or resent an invitation | `role`, `resent` |
@@ -722,6 +726,7 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 | `recovery_code_used` | `User` `:consume_totp_recovery_code` | in txn; `remaining` is the count left |
 | `passkey_added` | `Accounts.Passkey` `:register` (`lib/kiln_cms/accounts/passkey.ex`) | in txn; `name`; `proof` as for `second_factor_enrolled` |
 | `passkey_removed` | `Accounts.Passkey` `:destroy`, and `:forget_on_takeover` (#2453, #2594, from `Changes.ForgetPriorCredentials`, as `SystemActor.new(:account_takeover)`) | in txn; `name`; target is the owner; from a takeover, also `via` (`"invitation"`, `"password_reset"` or `"magic_link"`) and no person |
+| `second_factor_reset` | `KilnCMS.Security.Changes.Record` on `User` `:reset_second_factor` (`lib/kiln_cms/accounts/user.ex`; the factors removed by `KilnCMS.Accounts.Changes.ResetSecondFactor`, the passkeys through `Passkey` `:forget_on_second_factor_reset` as `SystemActor.new(:second_factor_reset)`), called from the account's page under **Accounts** | in txn, twice: the site's log (tenant from the action context, of which the account is a member) and `scope: :instance`. If either cannot be written, the reset is rolled back. The owner's email is sent after the commit, and a failure to send it does not undo the reset or the events. A refused reset (nothing to reset included) records nothing |
 | `role_granted` / `role_revoked` | `lib/kiln_cms/security/changes/record_role_change.ex`, on `User` `:manage_access` and `OrgMembership` `:create`, `:update`, `:destroy`, `:raise_role_by_invitation` (`lib/kiln_cms/accounts/org_membership.ex`) | in txn; an edit that leaves the role alone (audiences, type scopes) writes nothing |
 | `member_invited` | `Accounts.Invitation` `:invite` and `:resend` (`lib/kiln_cms/accounts/invitation.ex`), also reached through `:add_or_invite` | in txn; `role`, `resent`; tenant is the invitation's site |
 | `invitation_revoked` | `Accounts.Invitation` `:revoke`, and `:retire` (#2452, from `Changes.RetirePendingInvitation` on `OrgMembership` `:update` and `:destroy`, and from `Invitations.AddOrInvite` when a direct add supersedes the invitation, both as `SystemActor.new(:invitations)`) | in txn (for a direct add, just after the membership commits); `role` is the invitation's tier; for `:retire`, the person is the admin who made the membership change or the add, or none when system code made it |
@@ -761,7 +766,7 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 | `second_factor_required` | `lib/kiln_cms/security/auth_events.ex`: `second_factor_required/4`, called by `KilnCMSWeb.SecondFactorGate.sign_in_destination/3` (every completed browser sign-in, `browser`, `not_enrolled`), `KilnCMSWeb.AuthController` (`passkey_host`) and `KilnCMSWeb.ApiAuthController.sign_in/2` (`api`) | after commit, once per sign-in; only when the request resolved a site |
 | `webhook_secret_rotated` | `CMS.WebhookEndpoint` `:rotate_secret` (`lib/kiln_cms/cms/webhook_endpoint.ex`), called by `KilnCMSWeb.WebhookLive` with the page's request context | in txn (a rotation that cannot be logged rolls back); `format`; never the secret or the URL |
 | `content_exported` | `lib/kiln_cms_web/controllers/content_export_controller.ex`: `stream/5` (through `record/3`), for `GET /editor/content/export.csv` and `export.json`, with the request's context | after commit, best effort, once the stream ends: finished, the client gone, or raised (the raise is caught, recorded and re-raised unchanged, so the download still ends unfinished). Rows are counted as each page is sent, so an aborted entry has the rows that left. A failed write is logged and counted, never a failed download. Not written for a refusal before the stream or a `HEAD`, and lost if the connection process is killed mid-stream |
-| `form_entries_deleted` | `CMS.FormSubmission` `:prune_expired` (`lib/kiln_cms/cms/form_submission/prune_expired.ex`), run daily for every form by `KilnCMS.Forms.RetentionWorker` as the `:form_retention` system actor, and `:erase_by_email` (`lib/kiln_cms/cms/form_submission/erase_by_email.ex`), called by `KilnCMSWeb.FormSettingsLive` | in txn with the delete (a delete that cannot be logged rolls back); retention only when it deleted something; never the address or entry data |
+| `form_entries_deleted` | `CMS.FormSubmission` `:prune_expired` (`lib/kiln_cms/cms/form_submission/prune_expired.ex`), run daily for every form by `KilnCMS.Forms.RetentionWorker` as the `:form_retention` system actor, and `:erase_by_email` (`lib/kiln_cms/cms/form_submission/erase_by_email.ex`), called by `KilnCMSWeb.FormSettingsLive` | erasure: in txn with the delete (a delete that cannot be logged rolls back). Retention: one event per form per run, written after its batches of 1,000 (each its own transaction, #3813) with their sum, and also when a batch fails part-way, with what went before it; only when it deleted something. Never the address or entry data |
 
 `org_setting_changed` covers every resource built with `use
 KilnCMS.CMS.OrgSettings`, so a new settings resource cannot forget it:

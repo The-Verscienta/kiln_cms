@@ -1,6 +1,7 @@
 defmodule KilnCMSWeb.EditorLiveTest do
   @moduledoc false
   use KilnCMSWeb.ConnCase, async: true
+  use Oban.Testing, repo: KilnCMS.Repo
   @moduletag :capture_log
 
   import Phoenix.LiveViewTest
@@ -1115,10 +1116,18 @@ defmodule KilnCMSWeb.EditorLiveTest do
       assert confirm_html =~ "This can&#39;t be undone"
       assert Enum.any?(CMS.list_trashed_pages!(authorize?: false), &(&1.id == page.id))
 
-      # Confirming hard-deletes everything in the trash.
-      lv |> element("button[phx-click='confirm_empty']") |> render_click()
-      refute Enum.any?(CMS.list_trashed_pages!(authorize?: false), &(&1.id == page.id))
-      assert render(lv) =~ "Trash is empty"
+      # Confirming queues the job that backs up first (#2228): nothing is
+      # deleted until the backup is held, and the page says so.
+      html = lv |> element("button[phx-click='confirm_empty']") |> render_click()
+      assert html =~ "Empty trash is waiting for a backup of the database."
+      assert Enum.any?(CMS.list_trashed_pages!(authorize?: false), &(&1.id == page.id))
+
+      assert_enqueued(
+        worker: KilnCMS.Backups.Before.OperationWorker,
+        args: %{"operation" => "empty_trash", "actor_id" => admin.id}
+      )
+
+      refute has_element?(lv, "button[phx-click='request_empty']")
     end
 
     # About ROLE-gating, so both users are on the Everything preset: a new

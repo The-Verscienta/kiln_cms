@@ -105,11 +105,14 @@ prune step of a running backup over the same files, which is the case
 ADR 0067's fencing exists for.
 
 The dry run still imports cron-made backups into History first, as every
-retention pass does, and a dry run that can't plan is a skipped retention
-pass: it logs and emits `[:kiln_cms, :backups, :retention, :skipped]`. That
-is accepted: the report must judge cron's backups from their rows, and an
-operator whose retention can't plan should hear about it from the same
-alert either way.
+retention pass does: the report must judge cron's backups from their rows.
+
+Amended (#3457): a dry run that can't plan is no longer a skipped retention
+pass. It returns its error with an info log line only, without the error log
+and the `[:kiln_cms, :backups, :retention, :skipped]` event, so the command
+exits 1 with the reason and the operator's report never shows on dashboards
+and alerts as a failed prune. The alert fires for the backup's own prune
+step, which fails the same way when the cause is real.
 
 ### `verify` records nothing
 
@@ -124,8 +127,8 @@ not a pass, and a verify that can't read the backup lock checks nothing
 ## What it leaves open
 
 - `rescan` covers this host's backup directory only.
-- `prune` reports each destination's pruning state, not what would be
-  deleted there.
+- `prune` lists each prunable destination one after another, each bounded
+  by the listing's own limit, so many slow stores make a slow report.
 - `restore` (#2226) and `unlock` (#2239).
 - No release smoke test runs `rpc` in CI; the `rpc` path is covered piece by
   piece (the overlay against a stub release, the release entry, the CLI).
@@ -134,11 +137,11 @@ not a pass, and a verify that can't read the backup lock checks nothing
 
 - **Destination rescan lands (#2225).** It becomes `bin/backup rescan` with a
   destination scope, and it runs inside the node like the local one.
-- **A destination dry run.** Listing what would be pruned on a destination
-  needs a `dry_run` option in `Retention.run_on_destination/3` that returns its
-  plan before deleting. The CLI must call that, not rebuild the plan from the
-  inventory and plan functions, which would duplicate ADR 0064's ownership
-  rule.
+- **A destination dry run.** Done in #3456: `Retention.run_on_destination/3`
+  takes `dry_run: true` and returns its plan before deleting, and `prune`
+  calls it for each destination whose state is `on`
+  (`Retention.prune_states/2`, shared with the Destinations tab, #3459). Revisit
+  if the sequential listings make the report too slow.
 - **A Kiln-side verified action.** If History should record that a backup was
   re-checked, that is a separate action and field written by the pipeline's
   rules, revisiting ADR 0033, not `verify` setting `verified`.

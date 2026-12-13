@@ -288,6 +288,12 @@ defmodule KilnCMS.Backups do
       define :succeed_backup_operation_hold, action: :succeed
       define :fail_backup_operation_hold, action: :fail_operation
       define :abandon_backup_operation_hold, action: :abandon
+      define :refuse_backup_operation_hold, action: :refuse
+
+      define :list_backup_operation_holds_for_operation,
+        action: :by_operation,
+        args: [:operation_ref]
+
       define :release_backup_operation_hold, action: :release
     end
   end

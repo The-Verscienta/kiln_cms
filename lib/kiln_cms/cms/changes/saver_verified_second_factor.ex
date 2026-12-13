@@ -7,6 +7,9 @@ defmodule KilnCMS.CMS.Changes.SaverVerifiedSecondFactor do
   owner, or a platform admin) proves their own factor first, so a stolen or
   unattended session can't strip an account's passkeys
   (`KilnCMSWeb.TotpEnrolment.remove_passkey/4` passes the page's mark).
+  And on `KilnCMS.Accounts.User`'s `:reset_second_factor` (#2536): a
+  platform admin resetting someone else's two-step sign-in proves their own
+  first (`KilnCMSWeb.AccountsLive` passes the page's mark).
 
   The actor is re-read (a struct loaded before a factor was removed must not
   speak for the account now), and must:

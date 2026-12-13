@@ -14,7 +14,9 @@ defmodule KilnCMS.Accounts.Registrations.Erasure do
       somebody's existing account that happened to apply;
     * the account is not already erased, its standing role is `:viewer`, it
       holds no live temporary grant (on the account or on this membership) and
-      no audiences;
+      no audiences, on the account or on this membership (#3397: audiences a
+      platform admin set on the waiting row, #2783, are a deliberate grant,
+      and they block like a live temporary one);
     * it has no other membership, of any status, on any site;
     * nothing references it: no paid membership, no API key (revoked ones
       included), no content, version, comment, task, media item, release,
@@ -49,7 +51,7 @@ defmodule KilnCMS.Accounts.Registrations.Erasure do
   for the lock is seen (READ COMMITTED reads a fresh snapshot per statement).
   """
 
-  alias KilnCMS.Accounts.Scoping
+  alias KilnCMS.Accounts.Registrations
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.Repo
 
@@ -109,7 +111,8 @@ defmodule KilnCMS.Accounts.Registrations.Erasure do
     live_grant:
       "(u.granted_role IS NOT NULL AND u.granted_role_expires_at > (now() AT TIME ZONE 'utc')) OR " <>
         "(m.granted_role IS NOT NULL AND m.granted_role_expires_at > (now() AT TIME ZONE 'utc'))",
-    audiences: "coalesce(cardinality(u.audiences), 0) > 0",
+    audiences:
+      "coalesce(cardinality(u.audiences), 0) > 0 OR coalesce(cardinality(m.audiences), 0) > 0",
     other_membership:
       "EXISTS (SELECT 1 FROM org_memberships o WHERE o.user_id = u.id AND o.id <> m.id)"
   ]
@@ -203,23 +206,14 @@ defmodule KilnCMS.Accounts.Registrations.Erasure do
 
   @doc """
   Whether `actor` may erase on `org_id`: a **standing** admin there, the
-  platform's or the site's, not one by a temporary grant. A temporary admin
-  may reject (the policies admit an effective admin), but the account is kept:
-  an erasure outlasts the grant that let them act.
+  platform's or the site's, not one by a temporary grant
+  (`KilnCMS.Accounts.Registrations.standing_admin?/2`). Only a standing admin
+  may reject at all since #2515; this is asked again, before the erasure,
+  because an erasure is the one decision that cannot be undone.
   """
   @spec standing_admin?(map() | nil, Ash.UUID.t()) :: boolean()
-  def standing_admin?(%{} = actor, org_id) when is_binary(org_id) do
-    # The tier with every grant on the actor's account set aside; a grant on
-    # their membership here is set aside by reading that row's own `role`.
-    standing = Map.merge(actor, %{granted_role: nil, granted_role_expires_at: nil})
-
-    case Scoping.tier_source(standing, org_id) do
-      {:admin, :platform, _user} -> true
-      {:admin, :legacy, _user} -> true
-      {:admin, :member, membership} -> membership.role == :admin
-      _other -> false
-    end
-  end
+  def standing_admin?(actor, org_id) when is_binary(org_id),
+    do: Registrations.standing_admin?(actor, org_id)
 
   def standing_admin?(_actor, _org_id), do: false
 end

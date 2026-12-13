@@ -908,7 +908,7 @@ holds nobody
 
 **Your own Oban `queues:` list.** A deployment that builds Oban's `queues:`
 itself rather than keeping `config/config.exs`'s must add each queue a
-release introduces, or that queue's jobs are accepted and never run. Three
+release introduces, or that queue's jobs are accepted and never run. Four
 are easy to miss because nothing visible waits on them:
 
 - `backup_steps: 1` (1.9): every in-app backup step. Without it a backup
@@ -920,9 +920,14 @@ are easy to miss because nothing visible waits on them:
 - `billing_sweeper: 1`: the billing webhook sweeper, every ten minutes
   ([Memberships](memberships.md#the-webhook-sweeper)). Without it a payment event
   that was acknowledged and never processed stays that way, with no log line.
+- `backup_operations: 3`: the editor operations that back up first, **Empty
+  trash** and deleting a form that has submissions
+  ([Backups before risky operations](backups.md#backups-before-risky-operations-2228)).
+  Without it those operations are accepted and never run. Each job holds its slot while it waits for its backup,
+  up to 2 hours (its timeout is 150 minutes), so the queue stays narrow.
 
-Each is concurrency 1; if you size `POOL_SIZE` as the sum of queue limits plus
-web traffic, add one for each. The per-directory backup queues,
+The first three are concurrency 1 and `backup_operations` is 3; if you size
+`POOL_SIZE` as the sum of queue limits plus web traffic, add that many. The per-directory backup queues,
 `backup_dir_<id>`, are started at runtime and need no entry (add one more
 connection for the one each node runs;
 [Which node runs a step](backups.md#which-node-runs-a-step)). A plugin that already declares a queue of the

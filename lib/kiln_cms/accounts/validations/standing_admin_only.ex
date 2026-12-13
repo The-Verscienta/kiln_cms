@@ -33,17 +33,30 @@ defmodule KilnCMS.Accounts.Validations.StandingAdminOnly do
   runs while the changeset is built — before authorization — so refusing a plain
   editor here would turn the policy's `Forbidden` into an `Invalid` that explains
   the grant rules to someone who was never going to be allowed near them.
+
+  ## `site_admin_passes?: true`
+
+  On `OrgMembership`'s `:approve_registration` and `:reject_registration`
+  (#2515). Deciding a registration confers a tier only on the row's site, and
+  its standing admins may decide it anyway, so a temporary platform admin who
+  is also a **standing** admin of that site
+  (`KilnCMS.Accounts.Scoping.standing_membership_tier/2`) passes: the grant adds
+  nothing they did not already hold there. A temporary platform admin with no
+  such membership is still refused here, because the resource's admin bypass
+  admits them before the `standing?: true` policy is asked.
   """
   use Ash.Resource.Validation
 
   alias KilnCMS.Accounts.RoleGrant
+  alias KilnCMS.Accounts.Scoping
 
   @impl true
   def validate(_changeset, _opts, %{actor: nil}), do: :ok
 
-  def validate(_changeset, _opts, %{actor: actor}) do
+  def validate(changeset, opts, %{actor: actor}) do
     grantee? =
-      RoleGrant.effective_role(actor) == :admin and Map.get(actor, :role) != :admin
+      RoleGrant.effective_role(actor) == :admin and Map.get(actor, :role) != :admin and
+        not standing_site_admin?(changeset, opts, actor)
 
     if grantee? do
       {:error,
@@ -56,4 +69,12 @@ defmodule KilnCMS.Accounts.Validations.StandingAdminOnly do
   end
 
   def validate(_changeset, _opts, _context), do: :ok
+
+  defp standing_site_admin?(%Ash.Changeset{data: %{organization_id: org_id}}, opts, actor)
+       when is_binary(org_id) do
+    Keyword.get(opts, :site_admin_passes?, false) and
+      Scoping.standing_membership_tier(actor, org_id) == :admin
+  end
+
+  defp standing_site_admin?(_changeset, _opts, _actor), do: false
 end

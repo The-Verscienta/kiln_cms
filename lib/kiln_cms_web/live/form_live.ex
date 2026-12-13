@@ -12,6 +12,8 @@ defmodule KilnCMSWeb.FormLive do
   """
   use KilnCMSWeb, :live_view
 
+  alias KilnCMS.Backups.Before
+  alias KilnCMS.Backups.Before.Operations
   alias KilnCMS.CMS
   alias KilnCMS.Forms.Duplicate
   alias KilnCMSWeb.FormRedirectMessages
@@ -19,10 +21,14 @@ defmodule KilnCMSWeb.FormLive do
   @impl true
   def mount(_params, _session, socket) do
     actor = socket.assigns.current_user
+    org = socket.assigns.current_org
+
+    if connected?(socket), do: Operations.subscribe(org.id)
 
     {:ok,
      socket
      |> assign(:actor, actor)
+     |> assign(:deleting, deleting(org.id))
      |> assign(:page_title, gettext("Forms"))
      |> load_forms()}
   end
@@ -85,17 +91,55 @@ defmodule KilnCMSWeb.FormLive do
   def handle_event("copied", _params, socket),
     do: {:noreply, put_flash(socket, :info, gettext("Embed code copied to clipboard."))}
 
+  # A form with submissions is deleted after a backup (#2228):
+  # `Operations.request/4` deletes at once when there is nothing to back up
+  # for or backups are off for it, else closes the form to new submissions
+  # and queues the job, whose progress arrives as `{:backup_operation, _}`.
   def handle_event("delete_form", %{"id" => id}, socket) when is_binary(id) do
     opts = actor_opts(socket)
 
-    with {:ok, form} <- CMS.get_form(id, opts),
-         :ok <- CMS.destroy_form(form, opts) do
-      {:noreply,
-       socket
-       |> load_forms()
-       |> put_flash(:info, gettext("Form deleted."))}
-    else
+    case CMS.get_form(id, Keyword.put(opts, :load, [:submission_count])) do
+      {:ok, form} -> request_delete(socket, form)
       _ -> {:noreply, put_flash(socket, :error, gettext("Couldn't delete that form."))}
+    end
+  end
+
+  defp request_delete(socket, form) do
+    case Operations.request(
+           :delete_form,
+           form,
+           socket.assigns.current_org,
+           socket.assigns.actor
+         ) do
+      {:done, _result} ->
+        {:noreply, socket |> load_forms() |> put_flash(:info, gettext("Form deleted."))}
+
+      {:queued, _ref} ->
+        {:noreply,
+         socket
+         |> update(:deleting, &Map.put(&1, form.id, :waiting))
+         |> load_forms()
+         |> put_flash(
+           :info,
+           gettext(
+             "%{name} is closed to new submissions and is deleted once a backup of its submissions is ready.",
+             name: form.name
+           )
+         )}
+
+      {:error, :forbidden} ->
+        {:noreply, put_flash(socket, :error, gettext("Couldn't delete that form."))}
+
+      {:error, %{__exception__: true}} ->
+        {:noreply, put_flash(socket, :error, gettext("Couldn't delete that form."))}
+
+      {:error, reason} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           gettext("The form was not deleted: %{reason}", reason: Before.describe(reason))
+         )}
     end
   end
 
@@ -119,6 +163,52 @@ defmodule KilnCMSWeb.FormLive do
   end
 
   # --- data --------------------------------------------------------------------
+
+  # The forms of this site whose delete still waits for its backup, or runs.
+  defp deleting(org_id) do
+    for %{operation: :delete_form, form_id: form_id} <- Operations.in_flight(org_id),
+        is_binary(form_id),
+        into: %{},
+        do: {form_id, :waiting}
+  end
+
+  @impl true
+  def handle_info(
+        {:backup_operation, %{operation: :delete_form, form_id: form_id} = event},
+        socket
+      )
+      when is_binary(form_id) do
+    {:noreply, delete_event(socket, form_id, event)}
+  end
+
+  def handle_info({:backup_operation, _other}, socket), do: {:noreply, socket}
+
+  defp delete_event(socket, form_id, %{status: status}) when status in [:waiting, :running],
+    do: update(socket, :deleting, &Map.put(&1, form_id, status))
+
+  defp delete_event(socket, form_id, %{status: :done}) do
+    socket
+    |> update(:deleting, &Map.delete(&1, form_id))
+    |> load_forms()
+    |> put_flash(:info, gettext("Form deleted."))
+  end
+
+  defp delete_event(socket, form_id, %{status: :failed, message: message} = event) do
+    flash =
+      if event[:operation_failed],
+        do:
+          gettext(
+            "Deleting the form failed. The backup taken before it is kept until a platform admin releases it."
+          ),
+        else: gettext("The form was not deleted: %{reason}", reason: message)
+
+    socket
+    |> update(:deleting, &Map.delete(&1, form_id))
+    |> load_forms()
+    |> put_flash(:error, flash)
+  end
+
+  defp delete_event(socket, _form_id, _event), do: socket
 
   defp actor_opts(socket),
     do: [actor: socket.assigns.actor, tenant: socket.assigns.current_org]
@@ -273,7 +363,18 @@ defmodule KilnCMSWeb.FormLive do
                 >
                   {form.name}
                 </.link>
-                <span :if={!form.active} class="rounded bg-base-200 px-1.5 py-0.5 text-xs">
+                <span
+                  :if={Map.has_key?(@deleting, form.id)}
+                  id={"form-deleting-#{form.id}"}
+                  role="status"
+                  class="rounded bg-info/15 px-1.5 py-0.5 text-xs text-info-ink"
+                >
+                  {gettext("Deleting after a backup…")}
+                </span>
+                <span
+                  :if={!form.active and not Map.has_key?(@deleting, form.id)}
+                  class="rounded bg-base-200 px-1.5 py-0.5 text-xs"
+                >
                   {gettext("Inactive")}
                 </span>
                 <span class="text-xs text-base-content/70">
@@ -295,10 +396,19 @@ defmodule KilnCMSWeb.FormLive do
                   <.icon name="hero-square-2-stack" class="size-4" />
                 </button>
                 <button
+                  :if={not Map.has_key?(@deleting, form.id)}
                   type="button"
                   phx-click="delete_form"
                   phx-value-id={form.id}
-                  data-confirm={gettext("Delete %{name} and all its submissions?", name: form.name)}
+                  data-confirm={
+                    if form.submission_count > 0,
+                      do:
+                        gettext(
+                          "Delete %{name} and all its submissions? It stops taking submissions now, and is deleted once a backup of the database is ready (unless backups are off here).",
+                          name: form.name
+                        ),
+                      else: gettext("Delete %{name} and all its submissions?", name: form.name)
+                  }
                   aria-label={gettext("Delete %{name}", name: form.name)}
                   title={gettext("Delete %{name}", name: form.name)}
                   class="btn btn-sm btn-ghost hover:text-error"
@@ -309,9 +419,13 @@ defmodule KilnCMSWeb.FormLive do
               <%!-- #1783: only addresses that answer — the form's public page
                     (`/forms/:slug`, served since #2138), the embed snippet, and
                     the JSON API, each labelled for what it is. An inactive form
-                    answers 404 on all three, so it advertises none of them. --%>
+                    answers 404 on all three, so it advertises none of them,
+                    unless it has a closed message: then all three answer with
+                    the message (#2264, #3813). A form being deleted after a
+                    backup shows none of this: nobody should copy an embed
+                    for a form about to disappear. --%>
               <div
-                :if={form.active}
+                :if={answers_publicly?(form) and not Map.has_key?(@deleting, form.id)}
                 id={"form-links-#{form.id}"}
                 class="space-y-2 text-xs text-base-content/70"
               >
@@ -356,9 +470,12 @@ defmodule KilnCMSWeb.FormLive do
                     {gettext("Copy")}
                   </button>
                 </div>
+                <p :if={!form.active} id={"form-closed-#{form.id}"}>
+                  {gettext("Inactive: its page shows your message while closed.")}
+                </p>
               </div>
               <p
-                :if={!form.active}
+                :if={!answers_publicly?(form) and not Map.has_key?(@deleting, form.id)}
                 id={"form-links-#{form.id}"}
                 class="text-xs text-base-content/70"
               >
@@ -373,4 +490,9 @@ defmodule KilnCMSWeb.FormLive do
     </Layouts.console>
     """
   end
+
+  # Whether `/forms/<slug>` answers: an active form, or an inactive one with a
+  # saved closed message (`Form`'s `:closed_by_slug`, #2264).
+  defp answers_publicly?(%{active: true}), do: true
+  defp answers_publicly?(form), do: Map.get(form, :closed_message) not in [nil, ""]
 end

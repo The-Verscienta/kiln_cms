@@ -1540,6 +1540,71 @@ defmodule KilnCMS.Accounts.User do
       change {KilnCMS.Accounts.Changes.NotifyFactorAdded, kind: :totp}
     end
 
+    # Reset another person's two-step sign-in (#2536): for someone who lost
+    # their authenticator app and every recovery code and has no passkey left,
+    # which once a site requires a second factor (#2247) is otherwise a lockout
+    # with no way back. Clears the authenticator app and recovery codes,
+    # destroys every passkey and ends every session, in one transaction. On the
+    # next sign-in they set up a factor again under #2247's enrolment rules.
+    #
+    # A standing platform admin's alone (as `:approve_restore_hold`), who
+    # proves their own second factor first (as removing someone's passkey
+    # does), for a live member of the console's site, never their own account.
+    # Not on `KilnCMS.Accounts.ConsoleOrigin.power_reducing/0`: it opens the
+    # account to whoever next proves its password, so it waits for the console
+    # to have an origin of its own (ADR 0093). See `Changes.ResetSecondFactor`.
+    update :reset_second_factor do
+      description "Reset another account's two-step sign-in (standing platform admin only)."
+      accept []
+      require_atomic? false
+
+      # A current code from the ADMIN's authenticator app, when their session
+      # has no fresh second-factor mark.
+      argument :code, :string, allow_nil?: true, sensitive?: true
+
+      # A temporary admin must not be able to strip anyone's second factor:
+      # the grant would outlive itself in every account it opened.
+      validate KilnCMS.Accounts.Validations.StandingAdminOnly
+
+      # The admin's own second factor, now: a session that verified one in the
+      # last 15 minutes, or `code`, charged to the admin's shared budget. A
+      # stolen or unattended admin session alone can't strip someone's factor.
+      change KilnCMS.CMS.Changes.SaverVerifiedSecondFactor
+
+      # The locked row: not the admin's own, not erased, a member of this
+      # site, something to reset. Then the columns, and the passkeys after.
+      change KilnCMS.Accounts.Changes.ResetSecondFactor
+
+      # Every session, remember-me cookie and held sign-in: whoever got past a
+      # factor the person lost must not stay signed in either.
+      change KilnCMS.Accounts.Changes.RevokeAllTokens
+
+      # The site's log, in the transaction, raising its `two_factor_disabled`
+      # alert, and the instance log, so the platform sees every reset in one
+      # place. The admin is the actor; the person the target.
+      change {KilnCMS.Security.Changes.Record,
+              type: :second_factor_reset,
+              target: fn record, _changeset -> {"user", record.id} end,
+              metadata: fn _record, changeset ->
+                KilnCMS.Accounts.Changes.ResetSecondFactor.counts(changeset)
+              end}
+
+      change {KilnCMS.Security.Changes.Record,
+              type: :second_factor_reset,
+              scope: :instance,
+              target: fn record, _changeset -> {"user", record.id} end,
+              metadata: fn _record, changeset ->
+                KilnCMS.Accounts.Changes.ResetSecondFactor.counts(changeset)
+              end}
+
+      # After the commit, so a reconnect cannot beat the revocation.
+      change {KilnCMS.Accounts.Changes.EvictSessions,
+              reason: :second_factor_reset, after_commit?: true}
+
+      # One mail to the person, after the commit, naming the admin.
+      change {KilnCMS.Accounts.Changes.NotifyFactorRemoved, kind: :reset}
+    end
+
     # Replace the recovery-code set — requires a current authenticator code, so
     # an attacker on a stolen session can't mint themselves backup codes without
     # guessing it, and gets five guesses per fifteen minutes to try (#727).
@@ -1801,13 +1866,17 @@ defmodule KilnCMS.Accounts.User do
     # `:lift_sign_in_pause` (#2511) takes the per-account bound on password
     # guessing off an account, so its run (`AdminSignInUnlock`) refuses a
     # temporary admin the same way; a generic action has no validation hook.
+    #
+    # `:reset_second_factor` (#2536) strips an account's second factor, so it
+    # carries `StandingAdminOnly` too.
     policy action([
              :manage_access,
              :grant_temporary_role,
              :revoke_temporary_role,
              :send_password_reset,
              :approve_restore_hold,
-             :lift_sign_in_pause
+             :lift_sign_in_pause,
+             :reset_second_factor
            ]) do
       authorize_if KilnCMS.Accounts.Checks.PlatformAdmin
     end

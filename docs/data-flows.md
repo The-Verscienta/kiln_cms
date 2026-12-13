@@ -370,7 +370,7 @@ default and run `:prune_expired` ([policy matrix](policy-matrix.md)).
 | Trashed (soft-deleted) content | 30 days | `Page`/`Post` `:purge_trashed` (`0 3 * * *`) | `config :kiln_cms, :trash, retention_days: 30` |
 | Site invitations | 30 days past expiry (expiry is 7 days after the last send) | `Invitation` `:prune_expired` (`35 4 * * *`) | — (fixed, `KilnCMS.Accounts.Invitations.prune_after_days/0`) |
 | Spam form submissions | 30 days since the submission arrived | `FormSubmission` `:prune_spam` (`35 3 * * *`) | `config :kiln_cms, :forms, spam_retention_days: 30` (compile-time) |
-| Form submissions, every status (#2265) | kept forever unless set: the form's own `retention_days`, else the site default (`FormRetentionSettings`), counted from when the submission arrived | `KilnCMS.Forms.RetentionWorker`, an Oban worker running `FormSubmission` `:prune_expired` for each form of each site (`40 3 * * *`) | per form on its **General** tab and per site on **Forms → Form settings**; the schedule is `KILN_FORM_RETENTION_CRON` (`false` turns it off) |
+| Form submissions, every status (#2265) | kept forever unless set: the form's own `retention_days`, else the site default (`FormRetentionSettings`), counted from when the submission arrived | `KilnCMS.Forms.RetentionWorker`, an Oban worker running `FormSubmission` `:prune_expired` for each form of each site (`40 3 * * *`), 1,000 rows per transaction (#3813) | per form on its **General** tab and per site on **Forms → Form settings**; the schedule is `KILN_FORM_RETENTION_CRON` (`false` turns it off) |
 | Webhook delivery log | 30 days since the delivery was written; a failed retraction is kept | `WebhookDelivery` `:prune_deliveries` (`20 3 * * *`) | `config :kiln_cms, :webhooks, delivery_retention_days: 30` (compile-time) |
 | Payload of a kept failed retraction | cut to the document's identity 30 days after the delivery was written | `WebhookDelivery` `:scrub_retraction_payloads` (`25 3 * * *`) | the same `delivery_retention_days` |
 | Fediverse delivery log | 30 days since the delivery was written | `Federation.Delivery` `:prune_deliveries` (`40 3 * * *`) | — (fixed) |
@@ -905,6 +905,9 @@ data about the person that it leaves as it is:
   address, but not an address inside a longer answer, mail already sent, a
   `form.submitted` webhook delivery already made (the receiver keeps it, and
   so does the delivery log until it is pruned) or a CSV already exported.
+  Account erasure doesn't do this itself: matching the address across sites
+  would delete entries other sites hold, without their admins
+  ([ADR 0110](decisions/0110-form-retention-is-its-own-subsystem-with-a-cutoff-free-action-and-exports-and-account-erasure-stay-out-of-it.md)).
 - **Webhook delivery payloads.** A `form.submitted` or `membership.*`
   payload that named them stays in the delivery log until it is pruned, 30
   days by default, and no single row can be deleted before then

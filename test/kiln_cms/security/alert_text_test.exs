@@ -28,6 +28,26 @@ defmodule KilnCMS.Security.AlertTextTest do
     assert AlertText.setting_label(nil) == "Security alert"
   end
 
+  test "a reset's two_factor_disabled alert says it was a reset (#2536)" do
+    details =
+      AlertText.details(%{
+        kind: :two_factor_disabled,
+        channel: :site,
+        event: %{type: :second_factor_reset, ip: "203.0.113.9"}
+      })
+
+    assert AlertText.headline(details) == "An administrator reset someone's two-step sign-in"
+    # Read back from JSON, the type is a string.
+    assert AlertText.headline(%{details | "event_type" => "second_factor_reset"}) ==
+             "An administrator reset someone's two-step sign-in"
+
+    assert AlertText.headline(%{
+             "kind" => "two_factor_disabled",
+             "event_type" => "passkey_removed"
+           }) ==
+             "A second factor was removed"
+  end
+
   test "is said in the current locale" do
     Gettext.with_locale(KilnCMSWeb.Gettext, "es", fn ->
       assert AlertText.setting_label(:lockout) == "Cuenta bloqueada"

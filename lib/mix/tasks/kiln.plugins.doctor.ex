@@ -117,6 +117,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.JsonSchemaValidator
   alias KilnCMS.SchemaExport
+  alias KilnCMS.Security.Posture.Registry
   alias Mix.Kiln.ProjectLock
 
   @requirements ["compile"]
@@ -885,13 +886,33 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   # The core resolves checks the same way at run time and drops a bad one with
   # a log line, so the page just shows one line fewer. This says so before
   # deploy, and names the collision the registry settles silently.
+  #
+  # Every read of plugin code here (`security_checks/0`, then each check's
+  # metadata) runs under the posture registry's deadline, in processes nobody
+  # supervises (`Registry.bounded_read/2`, #3812): this task starts no
+  # application, and a callback that blocks is reported, not a hung doctor.
   @doc false
-  def security_check_problems(plugins) do
-    raw = for plugin <- plugins, do: {plugin, raw_security_checks(plugin)}
+  def security_check_problems(plugins, opts \\ []) do
+    timeout = Keyword.get(opts, :timeout, 1000)
 
+    raw =
+      plugins
+      |> Enum.map(fn plugin -> fn -> raw_security_checks(plugin) end end)
+      |> Registry.bounded_read(timeout)
+      |> Enum.zip_with(plugins, fn result, plugin ->
+        {plugin, checks_read(result, timeout)}
+      end)
+
+    # A plugin whose read was cut off is named by its module: `name/0` is
+    # plugin code too, and may be what blocked.
     malformed =
       for {plugin, {:error, message}} <- raw,
           do: "#{plugin.name()}: security_checks/0 #{message}"
+
+    malformed =
+      malformed ++
+        for {plugin, {:unread, message}} <- raw,
+            do: "#{inspect(plugin)}: security_checks/0 #{message}"
 
     entries =
       for {plugin, {:ok, list}} <- raw,
@@ -906,9 +927,15 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
           "#{plugin.name()}: security_checks/0 entry #{inspect(entry)} is not a module"
         end
 
+    unique = Enum.uniq_by(declared, &elem(&1, 1))
+
     described =
-      for {plugin, mod} <- Enum.uniq_by(declared, &elem(&1, 1)),
-          do: {plugin, mod, Kiln.Security.Check.describe(mod)}
+      unique
+      |> Enum.map(fn {_plugin, mod} -> fn -> Kiln.Security.Check.describe(mod) end end)
+      |> Registry.bounded_read(timeout)
+      |> Enum.zip_with(unique, fn result, {plugin, mod} ->
+        {plugin, mod, check_read(result, timeout)}
+      end)
 
     conformance =
       for {plugin, mod, {:error, problems}} <- described, problem <- problems do
@@ -941,6 +968,23 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
 
     malformed ++ conformance ++ reserved ++ collisions
   end
+
+  # The bounded read's answer, in `raw_security_checks/1`'s shape.
+  defp checks_read({:ok, raw}, _timeout), do: raw
+
+  defp checks_read({:error, :timeout}, timeout),
+    do: {:unread, "did not answer within #{timeout} ms"}
+
+  defp checks_read({:error, {:crashed, why}}, _timeout), do: {:unread, why}
+
+  # In `Kiln.Security.Check.describe/1`'s shape.
+  defp check_read({:ok, described}, _timeout), do: described
+
+  defp check_read({:error, :timeout}, timeout),
+    do: {:error, ["its metadata (id/0, title/0, ...) took longer than #{timeout} ms to read"]}
+
+  defp check_read({:error, {:crashed, why}}, _timeout),
+    do: {:error, ["reading its metadata failed: #{why}"]}
 
   # `{:ok, list}`, or `{:error, why}` for a callback that raises or answers
   # something other than a list; `{:ok, []}` for a plugin built against an

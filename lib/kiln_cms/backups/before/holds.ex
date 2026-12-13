@@ -96,7 +96,8 @@ defmodule KilnCMS.Backups.Before.Holds do
   ## The end
 
   `succeed/1` ends the hold; `fail/2` keeps it and its `.keep` until a
-  platform admin releases it. The transition that ends a hold queues the
+  platform admin releases it. `refuse/2` ends a `:ready` hold whose operation
+  is known not to have started (`:abandoned`, error `refused:<kind>`). The transition that ends a hold queues the
   file's removal in its own transaction. That job (`release_here/2`) reads
   the row again and deletes only exactly its file, and not while the
   pre-migrate status file names the stamp and isn't done with it, or can't
@@ -161,7 +162,8 @@ defmodule KilnCMS.Backups.Before.Holds do
 
   @doc """
   Open a hold for `operation` and ask for its backup. Options: `:org_id`
-  (the site whose operation it is), `:detail` (a count), `:components` (what
+  (the site whose operation it is), `:detail` (a count), `:operation_ref`
+  (the editor operation it is a backup for), `:components` (what
   the backup must cover, default `[:db]`), and `:reuse_minutes` (default 0:
   always a new backup; above 0, a qualifying in-app run that finished this
   recently and that no other hold ever had is held instead, `reused: true`).
@@ -186,7 +188,8 @@ defmodule KilnCMS.Backups.Before.Holds do
       operation: operation,
       org_id: opts[:org_id],
       detail: opts[:detail],
-      components: components
+      components: components,
+      operation_ref: opts[:operation_ref]
     }
 
     with {:ok, hold} <- Backups.open_backup_operation_hold(input, actor: Backups.system()) do
@@ -631,6 +634,27 @@ defmodule KilnCMS.Backups.Before.Holds do
   @spec succeed(OperationHold.t()) :: {:ok, OperationHold.t()} | {:error, term()}
   def succeed(%OperationHold{} = hold),
     do: Backups.succeed_backup_operation_hold(hold, actor: Backups.system())
+
+  @doc """
+  The operation is known not to have started, and won't: end a `:ready`
+  hold without a platform admin (`:abandoned`, error `refused:<kind>`).
+  Only the operation's own job calls this, after its own claim was refused
+  or before it claimed at all: nothing else claims the hold, so a `:ready`
+  hold's operation hasn't run. A `.keep` the refused claim made goes as for
+  any end. `{:error, _}` for a hold that isn't `:ready` any more.
+  """
+  @spec refuse(OperationHold.t(), term()) :: {:ok, OperationHold.t()} | {:error, term()}
+  def refuse(%OperationHold{} = hold, reason),
+    do:
+      Backups.refuse_backup_operation_hold(hold, %{error: refused_kind(reason)},
+        actor: Backups.system()
+      )
+
+  @doc false
+  # What `refuse/2` records: `refused:` and the reason's kind, within the
+  # column's 120 characters.
+  @spec refused_kind(term()) :: String.t()
+  def refused_kind(reason), do: String.slice("refused:" <> kind(reason), 0, 120)
 
   @doc """
   The operation failed: the hold and its `.keep` stay until a platform admin

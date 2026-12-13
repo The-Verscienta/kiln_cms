@@ -283,6 +283,34 @@ defmodule KilnCMSWeb.FormSettingsLiveTest do
       assert has_element?(lv, ~s(#form-retention-days option[value="45"][selected]), "45 days")
     end
 
+    test "links to its guide, and says nothing of the job while it runs (#3813)", %{lv: lv} do
+      assert has_element?(
+               lv,
+               ~s(#form-retention-docs[href="#{KilnCMSWeb.CoreComponents.docs_url("forms.md#delete-old-entries-automatically")}"])
+             )
+
+      assert has_element?(
+               lv,
+               ~s(#form-erase-docs[href="#{KilnCMSWeb.CoreComponents.docs_url("forms.md#erase-entries-by-email-address")}"])
+             )
+
+      refute has_element?(lv, "#form-retention-job-off")
+    end
+
+    test "says entries are kept while the job is turned off (#3813)", %{
+      conn: conn,
+      org: org,
+      user: user
+    } do
+      previous = Application.get_env(:kiln_cms, :form_retention_cron)
+      Application.put_env(:kiln_cms, :form_retention_cron, false)
+      on_exit(fn -> Application.put_env(:kiln_cms, :form_retention_cron, previous) end)
+
+      {:ok, lv, _html} = conn |> org_conn(org) |> log_in(user) |> live(@path)
+
+      assert has_element?(lv, "#form-retention-job-off", "turned off on this server")
+    end
+
     test "a value outside the setting's range saves nothing", %{lv: lv, org: org, user: user} do
       assert render_submit(lv, "save_retention", %{"retention" => %{"days" => "0"}}) =~
                "Choose how long to keep entries."

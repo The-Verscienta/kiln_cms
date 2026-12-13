@@ -719,7 +719,10 @@ defmodule KilnCMS.Accounts.RestoreHoldDoorsTest do
       :sync_billing_audiences,
       :regenerate_totp_recovery_codes,
       :consume_totp_recovery_code,
-      :disable_totp
+      :disable_totp,
+      # An admin's reset of someone's factors (#2536): clears them, writes no
+      # password, and the held account still signs in with none.
+      :reset_second_factor
     ]
 
     defp modules(entries, key) do

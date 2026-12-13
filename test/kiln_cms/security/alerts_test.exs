@@ -176,9 +176,14 @@ defmodule KilnCMS.Security.AlertsTest do
       assert Alerts.classify(event(:passkey_removed, %{"name" => "Laptop"})) ==
                [{:two_factor_disabled, :site}]
 
+      # An admin's reset of every factor at once (#2536) too.
+      assert Alerts.classify(event(:second_factor_reset, %{"passkeys" => 2})) ==
+               [{:two_factor_disabled, :site}]
+
       assert Alerts.event_types(:two_factor_disabled) == [
                :second_factor_removed,
-               :passkey_removed
+               :passkey_removed,
+               :second_factor_reset
              ]
 
       assert Alerts.classify(event(:sso_config_changed, %{"provider" => "site_oidc"})) ==

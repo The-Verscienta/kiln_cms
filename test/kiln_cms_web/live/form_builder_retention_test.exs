@@ -84,6 +84,19 @@ defmodule KilnCMSWeb.FormBuilderRetentionTest do
     assert stored(form, admin).retention_days == nil
   end
 
+  test "Keep entries links to its guide (#3813)", %{conn: conn} do
+    {form, admin} = new_form(%{})
+    lv = open(conn, form, admin)
+    tab(lv, "general")
+
+    assert has_element?(
+             lv,
+             ~s(#gf-retention-docs[href="#{KilnCMSWeb.CoreComponents.docs_url("forms.md#delete-old-entries-automatically")}"])
+           )
+
+    refute has_element?(lv, "#gf-retention-job-off")
+  end
+
   test "the site default option says what the default is", %{conn: conn} do
     {form, admin} = new_form(%{})
     CMS.save_form_retention_settings!(%{retention_days: 30}, actor: admin, tenant: org_id())

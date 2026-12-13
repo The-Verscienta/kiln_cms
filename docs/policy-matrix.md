@@ -120,7 +120,8 @@ own policies, so a platform admin then gets what any signed-in user gets
 there: their own record, profile and passkeys. The same rule withdraws the
 platform branch of the tier in `Accounts.Checks.AdminOfMembershipOrg` (the
 registration queue and its decisions), where only an active admin membership
-on the row's org then counts. `OrgAdmin` on the request's own org is not
+on the row's org then counts (for the decisions, one whose standing role is
+admin, #2515). `OrgAdmin` on the request's own org is not
 affected. A `%KilnCMS.SystemActor{}` never matches `PlatformAdmin`, so system
 code is unaffected.
 
@@ -277,7 +278,7 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `Backups.NodeBeat` | `read`, `live`, `beat`, `prune` | `read`, `live`, `beat`, `prune`: `:backups` | Each node's backup heartbeat (#2218), stamped with the database's clock. The heartbeat upserts its row and prunes rows a day old; the lock's reclaim sweep reads the holder's node beat; the marker sync reads the live beats (`live`, judged on the database's clock, #2789) to route one sync to each backup directory, and a resume's start reads them (#2817) to see whether a live node still reports the run's backup directory (`dir_id` or `last_dir_id`) before it resumes from a copy. System-only: no person reads or writes a beat. |
 | `Backups.Notice` | `read`, `report`, `clear` | `read`, `report`, `clear`: `:backups` | Backup problems an operator must hear about (#2487, #2931), one row per kind and place: retention that was skipped or stopped part-way, locally or on a destination, and a held backup deleted outside the app. The step chain's prune and off-site steps report a skip or stop (`report`, an upsert) and clear it after a clean pass (`clear`); retention's hold sync reports a held backup deleted outside the app, reading the row first (`read`) to merge a second detection into it. `Backups.status/0` reads the rows for the Backups page and Home, both platform-admin only. All as `Backups.system/0`, the reads with `authorize_with: :error`. System-only: no person reads or writes a notice, platform admin included. |
 | `Backups.Upload` | `read`, `open`, `open_for`, `owed`, `claim`, `save_checkpoint`, `note_error`, `complete`, `abandon`, `mark_aborted`, `purge` | `read`, `open`, `open_for`, `owed`, `claim`, `save_checkpoint`, `note_error`, `complete`, `abandon`, `mark_aborted`, `purge`: `:backups` | Resumable uploads of backup files to stored destinations (#2223). The off-site step records an upload on its first checkpoint (`open`), takes it over on a retry or reclaim (`claim`, only for a step at least as new as its owner), records progress and its outcome (`save_checkpoint`, `note_error`, `complete`, `abandon`, `mark_aborted`, each only for the owner), and finds what it may resume (`open_for`). After a destination is reached, the sweep reads what is owed an abort there (`owed`), aborts it and deletes old closed rows (`purge`). All as `Backups.system/0`. System-only: no person reads or writes an upload, platform admin included. |
-| `Backups.OperationHold` | `held_stamps`, `for_stamp`, `open_holds`, `by_id`, `open`, `adopt_chain`, `resolve`, `fail_backup`, `record_keep`, `start_operation`, `succeed`, `fail_operation`, `abandon` **only** | `held_stamps`, `for_stamp`, `open_holds`, `by_id`, `open`, `adopt_chain`, `resolve`, `fail_backup`, `record_keep`, `start_operation`, `succeed`, `fail_operation`, `abandon`: `:backups` | A backup taken before an editor operation (Empty trash, deleting a form with submissions), held out of retention until the operation succeeds, the hold is abandoned (nothing claimed it), or a platform admin releases it (#2228, [ADR 0099](decisions/0099-a-pre-operation-backup-is-held-by-a-row-and-a-token-owned-keep.md)). `KilnCMS.Backups.Before` opens the hold and asks for the backup, follows its chain to a verified run (`adopt_chain`, `resolve`, or `fail_backup` when the chain settles without one), saves the token of the hold's `.keep` and when the claim began, or why the claim failed (`record_keep`; the file itself is made separately, on the node that has the set), claims the hold for the operation (`start_operation`, from `ready` only) and settles it (`succeed`, `fail_operation`); `Backups.OperationHoldSweepWorker` reads the open holds (`open_holds`), follows the waiting ones' backups as above (`adopt_chain`, `resolve`, `fail_backup`), and moves the ones nothing else will: it fails one that waited too long (`fail_backup`), abandons one that was never claimed (`abandon`), and fails one whose claim didn't finish (`swept:claim`, from `ready`) or whose operation is stuck (`swept:stuck`, from `running`), both with `fail_operation`. Retention reads what holds (`held_stamps`, and `for_stamp` right before each delete) with `authorize_with: :error`, so a refused read deletes nothing. Every transition locks the row and checks its status as locked. All as `Backups.system/0`. The platform admin is refused every transition and these reads; the system actor is refused `read` (the Backups page's) and `release` (a platform admin's alone, so a person is on every `backup_hold_released` event). |
+| `Backups.OperationHold` | `held_stamps`, `for_stamp`, `open_holds`, `by_id`, `by_operation`, `open`, `adopt_chain`, `resolve`, `fail_backup`, `record_keep`, `start_operation`, `succeed`, `fail_operation`, `abandon`, `refuse` **only** | `held_stamps`, `for_stamp`, `open_holds`, `by_id`, `by_operation`, `open`, `adopt_chain`, `resolve`, `fail_backup`, `record_keep`, `start_operation`, `succeed`, `fail_operation`, `abandon`, `refuse`: `:backups` | A backup taken before an editor operation (Empty trash, deleting a form with submissions), held out of retention until the operation succeeds, the hold is abandoned (nothing claimed it), or a platform admin releases it (#2228, [ADR 0099](decisions/0099-a-pre-operation-backup-is-held-by-a-row-and-a-token-owned-keep.md)). `KilnCMS.Backups.Before` opens the hold and asks for the backup, follows its chain to a verified run (`adopt_chain`, `resolve`, or `fail_backup` when the chain settles without one), saves the token of the hold's `.keep` and when the claim began, or why the claim failed (`record_keep`; the file itself is made separately, on the node that has the set), claims the hold for the operation (`start_operation`, from `ready` only) and settles it (`succeed`, `fail_operation`); `Backups.Before.OperationWorker`, the job of Empty trash or of deleting a form with submissions (#2228 part 3), counts its operation's holds (`by_operation`, by `operation_ref`) and refuses a `ready` hold it won't claim (`refuse`, to `abandoned` with `refused:<kind>`, queuing its `.keep`'s removal); `Backups.OperationHoldSweepWorker` reads the open holds (`open_holds`), follows the waiting ones' backups as above (`adopt_chain`, `resolve`, `fail_backup`), and moves the ones nothing else will: it fails one that waited too long (`fail_backup`), abandons one that was never claimed (`abandon`), and fails one whose claim didn't finish (`swept:claim`, from `ready`) or whose operation is stuck (`swept:stuck`, from `running`), both with `fail_operation`. Retention reads what holds (`held_stamps`, and `for_stamp` right before each delete) with `authorize_with: :error`, so a refused read deletes nothing. Every transition locks the row and checks its status as locked. All as `Backups.system/0`. The platform admin is refused every transition and these reads; the system actor is refused `read` (the Backups page's) and `release` (a platform admin's alone, so a person is on every `backup_hold_released` event). |
 | `Newsletter.Segment` | `read`, `for_tier`, `sync_managed` **only** | `read`: `:automation`, `:newsletter` · `for_tier`, `sync_managed`: `:newsletter` | The tier-backed lifecycle is driven by billing, not by a human: both write actions are `forbid_if always()` for everyone including admins. Managing a segment by hand stays an admin act, so the grant is narrowed inside the blanket admin policy as well — Ash ANDs policies, so both halves are needed. The "send as newsletter" automation reads the segment its rule names as the sender (`Newsletter.send_as_newsletter/2`, #1659), `read` only. |
 | `Newsletter.Subscriber` | `read`, `confirmed`, `link_member`, `forget_member` **only** | `read`, `confirmed`, `link_member`, `forget_member`: `:newsletter` | `link_member` is the one write that may set `user_id`, and it is `forbid_if always()` for everyone. `forget_member` (#2991) is erasure's delete of the rows linked to an erased account (`Newsletter.forget_member/1`, from `AnonymizeUser` and `Accounts.ErasureBackfill`): also `forbid_if always()` for everyone, admins included, and wider than a consent change, which is why only the account's erasure reaches it. `for_user`, the member's cross-site lookup, is the member's own read only: it ignores the tenant (`multitenancy :bypass`), so admins and the system actor are refused it (#2991). The send pipeline (`Newsletter.system/0`, #1659) reads a campaign's recipients (`confirmed`) and re-reads each one before delivery (`read`), both with `authorize_with: :error`: a refused list would read as "no subscribers" and mark the campaign sent having mailed nobody, and a refused re-read would cancel the recipient's unique job for good, so both log and retry. Narrowed the same way, so admin-only list management and every consent change are untouched. |
 | `Newsletter.NewsletterSend` | `create`, `read`, `mark_sending`, `mark_sent`, `mark_segment_gone`, `record_sent`, `record_failed`, `record_skipped` **only** | `create`: `:automation` · `read`, `mark_sending`, `mark_sent`, `mark_segment_gone`, `record_sent`, `record_failed`, `record_skipped`: `:newsletter` | The "on publish → send the newsletter" automation (`Automation.RuleWorker`) records the campaign it queues (#1655), and only that: it never reads or rewrites the ledger (dedupe is the unique index, not a read). The send pipeline (`SendWorker`, `MailWorker`, as `Newsletter.system/0`, #1659) re-reads the campaign it was enqueued for, failing closed (a refusal retries rather than cancelling as "not found"), and keeps the fan-out and per-recipient counters (`record_skipped`, #3366, counts a recipient who unsubscribed, was erased or was suppressed between fan-out and delivery), but cannot open a campaign. `mark_segment_gone` (#3586) fails a `:pending` or `:sending` campaign whose segment was deleted before fan-out, and only those: it is a compare-and-swap on the status, so it cannot rewrite a campaign that went out. A counter write that fails after delivery is logged, not retried, so nobody is mailed twice. `mark_failed` and `destroy` stay admin acts: the row is the record of what went out and the automation's dedupe key. Narrowed inside the blanket admin policy, with `action:` splitting the two callers. |
@@ -309,7 +310,7 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `CMS.SiteRegistration` | `read` **only** | `read`: `:registrations` | Registration approval (#2251). `Changes.QueueRegistration` reads whether a self-registration on this site waits for an admin (`Accounts.RegistrationPolicy`) while the registration is under way, which has no admin actor. A refused read is `authorize_with: :error` and fails **closed**: the registration is refused with a retryable error and nothing is created, because "no approval needed" is the direction that lets an unreviewed account in. Saving the row stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
 | `Accounts.OrgMembership` | `queue_registration`, `approve_registration_by_invitation`, `raise_role_by_invitation` **only** | `queue_registration`: `:registrations` · `approve_registration_by_invitation`, `raise_role_by_invitation`: `:invitations` | The registration's own write (#2251): `Changes.QueueRegistration` records the `:pending` membership inside the new account's create, and `SiteSso.Admission` for a new account a site's own single sign-on provisions while the site's `approval_for_site_sso` is on (#2514); neither has an actor of its own. No person may queue one — the platform-admin bypass forbids this action, so the system-only policy decides it for an admin too. `approve_registration_by_invitation` (#2514) is `Invitations.grant_membership/4` honouring an accepted invitation over a waiting or rejected registration on its site; a rejected one only when the invitation was sent after the rejection. `raise_role_by_invitation` (#2452) is the same accept over an active membership below the invited tier: it raises the standing tier, judged on the locked row, and never lowers it (an equal or higher tier is refused before any write). Every other membership write stays a platform admin's, and approving or rejecting under Registrations is an admin of the row's own org. |
 | `Accounts.Invitation` | `retire` **only** | `retire`: `:invitations` | A membership change superseding a pending invitation (#2452): when a platform admin changes the tier or custom role of the person it names on its site, or removes them, `Changes.RetirePendingInvitation` retires it inside that write's transaction, locked before the membership row, so an older link cannot undo the decision. `Invitations.AddOrInvite` retires the same way the invitation a direct add of the address supersedes (#2575). Recorded as `invitation_revoked` in the site's log, with the admin who made the change as the actor. Declared above the platform-admin bypass as well as in the closing policy, so no person may call it; an admin withdraws an invitation with `revoke`. |
-| `Accounts.Passkey` | `for_user`, `forget_on_takeover` **only** | `for_user`, `forget_on_takeover`: `:account_takeover` | Accepting an invitation over an unconfirmed account (#2453), or finishing a password reset on one (#2594): `Changes.ForgetPriorCredentials` lists the passkeys whoever registered the address first enrolled and removes each, inside that write's transaction, recording `passkey_removed` with no actor. `forget_on_takeover` is declared above the platform-admin bypass, so no person, an admin included, may call it; an owner or an admin removes a passkey with `destroy`. The read fails closed (`authorize_with: :error`): a refused read would leave every passkey in place. |
+| `Accounts.Passkey` | `for_user`, `forget_on_takeover`, `forget_on_second_factor_reset` **only** | `forget_on_takeover`: `:account_takeover` · `for_user`: `:account_takeover`, `:second_factor_reset` · `forget_on_second_factor_reset`: `:second_factor_reset` | Accepting an invitation over an unconfirmed account (#2453), or finishing a password reset on one (#2594): `Changes.ForgetPriorCredentials` lists the passkeys whoever registered the address first enrolled and removes each, inside that write's transaction, recording `passkey_removed` with no actor. `forget_on_takeover` is declared above the platform-admin bypass, so no person, an admin included, may call it; an owner or an admin removes a passkey with `destroy`. The read fails closed (`authorize_with: :error`): a refused read would leave every passkey in place. A standing platform admin resetting a person's two-step sign-in (#2536, `User` `:reset_second_factor`, `Changes.ResetSecondFactor`) lists that person's passkeys with `for_user` and removes each with `forget_on_second_factor_reset`, as `:second_factor_reset`, inside the reset's transaction; that action is declared above the platform-admin bypass too, records nothing itself and mails nobody (the reset records one `second_factor_reset` and sends one mail). |
 | `Accounts.UserIdentity` | `for_user`, `forget_on_takeover` **only** | `for_user`, `forget_on_takeover`: `:account_takeover` | The same takeover (#2453), for identity-provider links. No shipped path links one to an unconfirmed account; the takeover removes any it finds all the same. Every other action stays AshAuthentication's own. |
 | `Accounts.ApiKey` | `for_user`, `revoke` **only** | `for_user`, `revoke`: `:account_takeover` | The same takeover (#2453): an admin may have minted a key for the unconfirmed account, so each live one is revoked through `revoke`, which records `api_key_revoked` with no actor. Minting, listing and revoking stay a platform admin's otherwise. |
 | `Accounts.User` | `anonymize` **only** | `anonymize`: `:registrations` | Erasing an unconfirmed, rejected registration (#2514). When a site's `SiteRegistration.rejected_accounts` is `:erase_unconfirmed` and a standing admin of that site rejects with `erase: true`, `Changes.EraseRejectedAccount` erases the applicant inside the rejection's transaction; the deciding admin may be a site admin, who may not erase accounts, so it runs as `SystemActor.new(:registrations)`. The policy admits the subsystem; `Changes.GuardRegistrationErasure` on the action holds it to the one erasure: the context must name a membership of that account that this transaction has just rejected (`:rejected`, its `decided_at`, `created_account`), the account's row is re-locked `FOR UPDATE`, and `Registrations.Erasure.check/1` must pass (never confirmed, nothing but that application). Anything else is refused and the account is untouched. Every other erasure stays a platform admin's. |
@@ -730,14 +731,15 @@ Not exposed through GraphQL, JSON:API or MCP.
 | Action | platform admin | editor | org admin (not platform admin) | viewer | anonymous | `:backups` system actor |
 |--------|:-----:|:------:|:-----:|:------:|:---------:|:-----:|
 | `read` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| `held_stamps`, `for_stamp`, `open_holds`, `by_id` | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| `held_stamps`, `for_stamp`, `open_holds`, `by_id`, `by_operation` | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
 | `org_holds` | as an admin of the site | ❌ | ✅ (that site only) | ❌ | ❌ | ❌ |
-| `open`, `adopt_chain`, `resolve`, `fail_backup`, `record_keep`, `start_operation`, `succeed`, `fail_operation`, `abandon` | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| `open`, `adopt_chain`, `resolve`, `fail_backup`, `record_keep`, `start_operation`, `succeed`, `fail_operation`, `abandon`, `refuse` | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
 | `release` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
 A backup taken before a risky editor operation, held out of retention until
-the operation succeeds, the hold is abandoned (nothing claimed it), or a
-platform admin releases it (#2228). Instance-wide and tenant-less, gated on the
+the operation succeeds, the hold is abandoned (nothing claimed it, or its
+job refused it before the operation started: `refuse`, from `ready` only), or
+a platform admin releases it (#2228). Instance-wide and tenant-less, gated on the
 global role (`Accounts.Checks.PlatformAdmin`), never `OrgAdmin`. A platform
 admin reads the holds (the Backups page) and releases a failed operation's
 hold (`release`, from `operation_failed`
@@ -865,6 +867,7 @@ by name; see [The system actor](#the-system-actor).
 | `manage_access`, `grant_temporary_role`, `send_password_reset` | ✅ | ❌ | ❌ | ❌ |
 | `approve_restore_hold` | ✅ standing admin only; refuses an erased account | ❌ | ❌ | ❌ |
 | `lift_sign_in_pause` | ✅ standing admin only; refuses an erased account and one that is not a member of the site in the action context | ❌ | ❌ | ❌ |
+| `reset_second_factor` | ✅ standing admin only, with their own second factor; refuses their own account, an erased one, one that is not a member of the site in the action context, and one with nothing to reset | ❌ | ❌ | ❌ |
 | `restore_held_accounts` (read) | ✅ (admin bypass only) | ❌ | ❌ | ❌ |
 | `anonymize` | ✅ | ❌ | ❌ | ❌ (⚙️ system actor, `:registrations`, guarded) |
 | `expire_role_grant` | ✅ | ❌ | ❌ | ❌ (⚙️ AshOban sweep) |
@@ -890,6 +893,18 @@ account. It also refuses an erased account and an account that is not a
 member of the site in the action context, so its `sign_in_pause_lifted`
 event lands in the log of a site the account belongs to. Like
 `:approve_restore_hold`, it is refused while the console shares an origin.
+
+`:reset_second_factor` (#2536) is in the same `PlatformAdmin` policy and
+carries `Validations.StandingAdminOnly`: it strips an account's second
+factor, so a temporary grant must not be able to. The admin proves their own
+second factor (`CMS.Changes.SaverVerifiedSecondFactor`, as removing a
+passkey does), and `Changes.ResetSecondFactor` refuses, on the locked row,
+the admin's own account (Settings is the way, where turning the app off asks
+for a code), an erased account, an account that is not a member of the site
+in the action context, and one with no factor. It opens the account to
+whoever next proves its password, so it is **not** in
+`ConsoleOrigin.power_reducing/0` and is refused while the console shares an
+origin.
 
 "admin" throughout this section is `KilnCMS.Accounts.Checks.PlatformAdmin`: the
 **effective** platform role, which counts a temporary admin grant only until it
@@ -1037,7 +1052,8 @@ The system actor may use the plain `read` only (#1659, see
 | `create`, `update`, `destroy`, `grant_temporary_role` | ✅ | ❌ | ❌ | ❌ |
 | `expire_role_grant` | ✅ | ❌ | ❌ | ❌ (⚙️ AshOban sweep) |
 | `change_audiences` | ✅ (standing platform admin) | ❌ | ❌ | ❌ |
-| `registration_queue`, `approve_registration`, `reject_registration` | ✅ (platform, or an admin of the row's org) | ❌ | ❌ | ❌ |
+| `registration_queue` | ✅ (platform, or an admin of the row's org) | ❌ | ❌ | ❌ |
+| `approve_registration`, `reject_registration` | ✅ (a standing platform admin, or a standing admin of the row's org; not by a temporary grant, #2515) | ❌ | ❌ | ❌ |
 | `queue_registration` | ❌ | ❌ | ❌ | ❌ (⚙️ system actor, `:registrations`) |
 | `approve_registration_by_invitation` | ✅ (platform, a direct add) | ❌ | ❌ | ❌ (⚙️ system actor, `:invitations`) |
 | `raise_role_by_invitation` | ✅ (platform) | ❌ | ❌ | ❌ (⚙️ system actor, `:invitations`) |
@@ -1081,6 +1097,15 @@ policy names its actions rather than an `action_type`, so neither the self-only
 read nor the blanket write refusal applies to them. A temporary platform admin
 passes the bypass and is refused by `StandingAdminOnly`, as on every other
 membership write.
+
+Deciding takes a **standing** admin (#2515): `approve_registration` and
+`reject_registration` use the check with `standing?: true`, which counts an
+`:active` membership whose own `role` is `:admin`
+(`Scoping.standing_membership_tier/2`) or a standing platform admin, never a
+live temporary grant on either. A temporary site admin may still read the
+queue. On these two actions `StandingAdminOnly` takes `site_admin_passes?:
+true`: a temporary platform admin who is also a standing admin of the row's
+site is admitted, since the grant adds nothing they don't hold there.
 
 `reject_registration` takes `erase` (#2514). It changes nothing about who may
 reject: it asks to erase the applicant's account as well, which happens only
@@ -1129,12 +1154,16 @@ Sign-in looks the key up through the AshAuthentication interaction bypass.
 | `destroy` | ✅ | ✅ (own) | ❌ | ❌ |
 | `register`, `bump_usage` | ⚙️ | ⚙️ | ⚙️ | ⚙️ |
 | `forget_on_takeover` | ❌ | ❌ | ❌ | ❌ (⚙️ system actor, `:account_takeover`) |
+| `forget_on_second_factor_reset` | ❌ | ❌ | ❌ | ❌ (⚙️ system actor, `:second_factor_reset`) |
 | `erase` | ❌ | ❌ | ❌ | ❌ (⚙️ erasure, `authorize?: false`) |
 
 `register` and `bump_usage` are `forbid_if always()` — the WebAuthn ceremony
 code writes them as the system. `forget_on_takeover` (#2453) is the
 invitations system actor's alone, declared above the platform-admin bypass;
-`for_user` admits that actor too, for the same takeover. `erase` is
+`for_user` admits that actor too, for the same takeover.
+`forget_on_second_factor_reset` (#2536) is the same shape for an admin's
+second-factor reset, the `:second_factor_reset` system actor's alone, and
+`for_user` admits that actor too. `erase` is
 `forbid_if always()`, also above the bypass, so no actor can use it to skip
 `destroy`'s checks; only account erasure (`Changes.AnonymizeUser`) calls it.
 
@@ -1288,7 +1317,10 @@ itself; the retention prune runs it as the `:form_retention` system actor,
 which is admitted to it and nothing else here (the `:forms` actor is refused
 it). `erase_by_email` deletes the site's entries that hold one address, for an
 erasure request: `OrgAdmin` alone admits it. Both refuse a call with no tenant
-and record a `form_entries_deleted` security event in the same transaction.
+and record a `form_entries_deleted` security event. `erase_by_email` records it
+in the delete's transaction; `prune_expired` deletes in batches of 1,000, each
+its own transaction, and records one event per form per run, after the last
+batch (#3813).
 
 ## Redirects & branding — `Redirect`, `SiteBranding`, `SiteSecurityTxt`
 

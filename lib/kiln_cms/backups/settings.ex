@@ -17,7 +17,7 @@ defmodule KilnCMS.Backups.Settings do
     * `:refused`: the variable was set to something the reader refused, so
       the default stands (the boot warned about it).
 
-  The map is under `KilnCMS.Backups`, and the four `BACKUP_BEFORE_*`
+  The map is under `KilnCMS.Backups`, and the eight `BACKUP_BEFORE_*`
   variables' under `KilnCMS.Backups.Before`, beside their values. Dev and
   test configure no environment reader, so every source there reads
   `:default` (`config/config.exs` sets `sources: %{}`).
@@ -86,6 +86,18 @@ defmodule KilnCMS.Backups.Settings do
         "BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES",
         :minutes,
         div(Before.migrate_timeout_ms(), 60_000)
+      ),
+      row("BACKUP_BEFORE_EMPTY_TRASH", :flag, Before.editor_operation?(:empty_trash)),
+      row(
+        "BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES",
+        :minutes,
+        Before.reuse_minutes(:empty_trash)
+      ),
+      row("BACKUP_BEFORE_DELETE_FORM", :flag, Before.editor_operation?(:delete_form)),
+      row(
+        "BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES",
+        :minutes,
+        Before.reuse_minutes(:delete_form)
       ),
       row(
         "BACKUP_BEFORE_ALLOW_FAILURE",

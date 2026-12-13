@@ -324,7 +324,9 @@ Things to know:
 **See what the app would delete.** A dry run plans without deleting. Run it
 against the live app with `rpc` (as in [deploy.md](deploy.md)), since it reads
 History. It imports cron-made backups into History first, as every retention
-run does.
+run does. A dry run that can't plan returns `{:error, reason}` without the
+error log and the `kiln_cms_backups_retention_skipped_count` increment a real
+pass gives, so it never reads as a failed prune.
 
 In a release, `bin/backup prune` runs this same dry run and prints the plan,
 with `--json` for scripts ([Backups from the command line](backup-cli.md)).
@@ -1017,6 +1019,42 @@ destinations, or when retention was skipped or stopped part-way
 ever has ([Check the last backup of each component](#check-the-last-backup-of-each-component)).
 That strip's first link, **Set up backups**, opens the setup page
 ([Set up backups](#set-up-backups)).
+
+#### Where backups stand, on the Overview page
+
+Both strips also say where backups stand, in three short facts under their
+headline (part of #2231):
+
+- **the schedule**: "Next backup in 3 hours" when every part of this server
+  (database, and media when it is backed up) has an enabled schedule that
+  can run here; "Next backup in 3 hours; media isn't scheduled here" when
+  only some have; "The in-app schedule isn't running here" when a schedule
+  is enabled but the scheduler is off or backups can't run on this server;
+  "No in-app schedule (host cron, if set up)" when there is none;
+- **the last verified backup**: "Last verified backup 2 days ago", taken
+  from the part backed up longest ago, so it never looks fresher than the
+  weaker of the two; or "No verified backup yet" / "No verified media backup
+  yet";
+- **the off-site copy** of the last backup that had destinations: "Copied
+  off-site to 2 destinations", "Copied off-site to 1 of 2 destinations",
+  "Not copied off-site", or "No off-site copy recorded".
+
+A fact that needs fixing is marked with a warning icon. When it is the
+off-site one, the strip adds a **Check off-site destinations** link to the
+**Destinations** tab, beside **Open Backups** (and **Open the schedule**,
+when there is one).
+
+While nothing is wrong there is still no strip. Instead one quiet line sits
+under the grid: "Backups · Next backup in 5 hours · Last verified backup 3
+hours ago · Copied off-site to 2 destinations · Open Backups →". It has no
+border or background, on purpose: a box that is always green is one nobody
+reads, and the red strip only stands out because the page is otherwise quiet.
+
+Like the strips, the facts and the quiet line are for platform admins only.
+They give counts and times, never a destination's name, its rclone remote or
+a path on the server, so they show the same whether or not the console
+shares an origin with the sites
+([While the console shares an origin](#while-the-console-shares-an-origin)).
 
 ### Set up backups
 
@@ -5801,6 +5839,11 @@ holds. A `.keep` recovery point in `BACKUP_DIR`, or a
 [hold before an editor operation](#backups-held-before-an-editor-operation),
 keeps that backup on every destination too. The markers themselves are never copied to a destination.
 
+To see what the next pass would delete on each destination whose pruning is
+on, run `bin/backup prune`: it runs this retention as a dry run, listing the
+destination and deleting nothing
+([See what retention would delete](backup-cli.md#see-what-retention-would-delete)).
+
 **It deletes only what this server's backup directory sent there.** A
 backup is deleted from a destination only when its History row was made by
 an in-app backup (not imported from a cron backup), records it being sent
@@ -7115,9 +7158,10 @@ What still works:
   release console;
 * **Cancel** on a backup, a resume or a re-send;
 * deleting a destination and reordering destinations;
-* reading the Backups, Destinations and Schedule pages, the setup page, and the Settings tab
-  with the backup directory and media exclusion patterns hidden
-  ([The Settings tab](#the-settings-tab)).
+* reading the Backups, Destinations and Schedule pages, the setup page, and the Settings tab,
+  with the server's paths hidden
+  ([below](#paths-hidden-while-the-console-shares-its-address),
+  [The Settings tab](#the-settings-tab)).
 
 Canceling and deleting or reordering a destination stay because they only
 take something away: none of them sends a backup anywhere, and **Cancel** is
@@ -7126,6 +7170,26 @@ how you stop one that shouldn't run.
 To lift it, set `KILN_CONSOLE_HOST` to a host no organization controls
 ([environment-variables.md](environment-variables.md),
 [code-injection.md](code-injection.md)) and restart.
+
+<a id="paths-hidden-while-the-console-shares-its-address"></a>
+
+#### Paths hidden while the console shares its address
+
+Under the same rule, and also while Kiln can't tell yet, the Backups page
+names no path on the server (#3781):
+
+* **Directory** and **Media** read "Hidden while the console shares its
+  address with several sites" (Media still reads "not archived" when there is
+  no media directory), and so does **Off-site**;
+* with no backup yet, the note reads "Nothing has written manifest.json in
+  the backup directory yet." without the directory;
+* the last run's files show their names, not their full paths;
+* the rclone warning leaves out the remote;
+* the **Last run failed** box, and the error of a run imported from cron,
+  read "The error names paths on this server, so it isn't shown while the
+  console shares its address with several sites. It is in manifest.json and
+  in the server's log." That text is `backup.sh`'s own. An in-app run's
+  error is Kiln's, names variables rather than paths, and is still shown.
 
 ### The Settings tab
 
@@ -7157,15 +7221,22 @@ The rows are `BACKUP_ENABLED`, `BACKUP_DIR`, `BACKUP_KEEP_DAYS`,
 (**Nothing** when no pattern is set), `BACKUP_LOCK_WAIT_SECONDS`,
 `BACKUP_FREE_SPACE_CHECK`, `BACKUP_RCLONE_REMOTE`,
 `BACKUP_RCLONE_REMOTE_PRUNE`, `BACKUP_BEFORE_MIGRATE`,
-`BACKUP_BEFORE_MIGRATE_REUSE_MINUTES`, `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES`
-and `BACKUP_BEFORE_ALLOW_FAILURE` (**Never** when no operation is let
+`BACKUP_BEFORE_MIGRATE_REUSE_MINUTES`, `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES`,
+`BACKUP_BEFORE_EMPTY_TRASH`, `BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES`,
+`BACKUP_BEFORE_DELETE_FORM`, `BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES` and
+`BACKUP_BEFORE_ALLOW_FAILURE` (**Never** when no operation is let
 through). Each is described in
 [environment-variables.md](environment-variables.md#in-app-backups-484),
 which **All backup variables** at the top of the tab opens.
 
-**Back up before migrations** shows `BACKUP_BEFORE_MIGRATE` alone. With
-**In-app backups** off (`BACKUP_ENABLED=false`) the boot takes no backup
-before migrating either, even while that row reads **On**.
+**Back up before migrations**, **Back up before Empty trash** and **Back up
+before deleting a form with submissions** show their variables' own values
+(`BACKUP_BEFORE_MIGRATE`, `BACKUP_BEFORE_EMPTY_TRASH`,
+`BACKUP_BEFORE_DELETE_FORM`). With **In-app backups** off
+(`BACKUP_ENABLED=false`) none of those backups is taken either, so a row that
+reads **On** then carries the note **Off while in-app backups are off** beside
+it (#3780). Turn `BACKUP_ENABLED` back on (or unset it) and restart to bring
+those backups back.
 
 What the tab never shows:
 
@@ -7182,9 +7253,8 @@ media exclusion patterns are hidden too.", and the `BACKUP_DIR` and
 `BACKUP_MEDIA_EXCLUDE` rows read **Hidden**. Both are paths on the server.
 The check is made again each time the page is opened or patched, so a second
 organization created while it is open hides them at the next visit. The
-History tab still shows the backup directory, so hiding it here keeps this
-tab from adding to what a shared origin exposes. It does not keep the path
-secret.
+History tab hides the same paths
+([above](#paths-hidden-while-the-console-shares-its-address)).
 
 The tab is read-only. The settings are environment variables: to change
 one, set it on the server (on every node) and restart. The tab shows what
@@ -7793,12 +7863,10 @@ deployment:
   ([client tools](#it-needs-the-client-tools-in-the-image)), and without one
   the boot stops.
 
-The migrations are the only operation that takes a backup first in this
-release. The editor's Empty trash and deleting a form that has submissions
-come later. The holds that will keep their backups
-([below](#backups-held-before-an-editor-operation)) are already in this
-release, but nothing starts one yet. `BACKUP_BEFORE_ALLOW_FAILURE` already
-accepts their names, `empty_trash` and `delete_form`. The design is in
+The editor's **Empty trash** and **deleting a form that has submissions**
+take a backup first too, and hold it until they succeed
+([Backups before an editor operation](#backups-before-an-editor-operation)).
+The design of the pre-migrate backup is in
 [ADR 0098](decisions/0098-a-pre-migrate-backup-runs-beside-the-node-from-disk-only-and-is-pinned-by-keep.md).
 
 ### What a boot does before it migrates
@@ -7884,6 +7952,10 @@ not on a console):
 | `BACKUP_BEFORE_MIGRATE_REUSE_MINUTES` | `10` | A verified dump that finished at most this many minutes ago is used instead of a new one. `0` to `1440`; `0` always takes a new one. |
 | `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES` | `60` | How long the dump and its `pg_restore --list` check may take together, and, separately, how long a boot waits for another server's backup. `1` to `1440`. A dump still running at the limit is stopped, and that is a failure. |
 | `BACKUP_BEFORE_ALLOW_FAILURE` | unset | Comma-separated operations whose failed backup does not stop them: `migrate`, `empty_trash`, `delete_form`, or `all`. |
+| `BACKUP_BEFORE_EMPTY_TRASH` | `true` | `false` empties the trash at once, with no backup ([below](#backups-before-an-editor-operation)). |
+| `BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES` | `10` | A verified in-app backup this recent is held instead of a new one. `0` to `1440`. |
+| `BACKUP_BEFORE_DELETE_FORM` | `true` | `false` deletes a form that has submissions at once, with no backup. |
+| `BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES` | `10` | As for Empty trash. |
 
 A count outside its range, or not a whole number, keeps the default and
 warns at boot; it is never clamped. `BACKUP_BEFORE_ALLOW_FAILURE` is read the
@@ -8318,17 +8390,124 @@ prints first: until you do, a prune can delete the backup.
 | `WARNING: Pre-migrate backup … can't be pinned: …` or `WARNING: nothing this mechanism owns keeps backup … from being pruned: …` | The boot goes on, but it doesn't rely on the backup's `.keep`. [Pin the backup yourself](#when-the-boot-cannot-rely-on-a-marker). |
 | The pod is killed during the dump, with no `FAILED` line | The startup or liveness probe ran out while `pg_dump` ran. Each restart starts the dump again, so it never converges. Raise the probe's budget, or [take the backup before the deploy](#take-the-backup-yourself-right-before-a-deploy), or set `BACKUP_BEFORE_MIGRATE=false`. `BACKUP_BEFORE_ALLOW_FAILURE=migrate` alone does not help, since the dump is still tried; it helps only with `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES` set below the probe's budget, so the dump is stopped and its failure let through. |
 
-### Backups held before an editor operation
+<a id="backups-before-an-editor-operation"></a>
+
+### Backups before an editor operation
 
 Empty trash, and deleting a form that has submissions, delete data that only
-a restore brings back. A **hold** keeps the backup taken before one of them
-out of retention until the operation has succeeded (#2228).
+a restore brings back. Each now takes a backup of the database first, keeps
+it out of retention until the operation has succeeded, and **does nothing if
+the backup fails** (#2228). The design is in
+[ADR 0111](decisions/0111-an-editor-operation-runs-in-a-one-attempt-job-that-holds-its-backup-and-a-hold-it-wont-claim-ends-refused.md).
 
-**Nothing starts these operations' backups or holds yet.** The screens that
-start them come at least one release later. This release already has everything
-that keeps, shows and releases a hold, so that when each release is deployed
-in turn, the release before those screens already honors the holds. Until
-then the Backups page shows no holds. The design is in
+#### Empty the trash
+
+You need to be an admin of the site.
+
+1. Open **Trash** (`/editor/trash`) and click **Empty trash**.
+2. Confirm "Permanently delete everything in the trash? This can't be undone
+   here. A backup of the database is taken first (unless backups are off),
+   and restoring it is the only way back."
+3. The page says "Emptying the trash after a backup. This page updates when
+   it's done; you can leave it." A banner reads "Empty trash is waiting for a
+   backup of the database. Nothing is deleted until the backup is ready, and
+   the trash is left as it is if the backup fails." **Empty trash** is gone
+   until it ends, on this page and on any other opened meanwhile.
+4. When the backup is ready the banner reads "The backup is ready. Emptying
+   the trash now…", then the list reloads with "Permanently deleted N".
+
+What is deleted is what was in the trash when you confirmed, and was trashed
+before the backup started (a minute's margin for clocks): something trashed
+while it waits stays in the trash.
+
+If the trash was already empty, nothing is backed up. If backups are off
+here (`BACKUP_ENABLED=false` or `BACKUP_BEFORE_EMPTY_TRASH=false`) the trash
+is emptied at once, as before, and the server logs a warning.
+
+#### Delete a form that has submissions
+
+You need to be an admin of the site. A form with no submissions is deleted
+at once, as before.
+
+1. Open **Forms** (`/editor/forms`) and click **Delete** on the form.
+2. Confirm "Delete NAME and all its submissions? It stops taking submissions
+   now, and is deleted once a backup of the database is ready (unless backups
+   are off here)."
+3. The form is **closed to new submissions at once**, and reads **Deleting
+   after a backup…**. Its **Delete** button is gone until it ends.
+4. Once the backup is ready the form and its submissions are deleted, and the
+   page says "Form deleted."
+
+If the backup doesn't happen, the form is opened again (when it was open
+before) and nothing is deleted. A submission that arrived after the backup
+started, before the form was closed, means that backup doesn't have it:
+that hold is refused, and another backup is taken.
+
+#### When it doesn't happen
+
+The page says "The trash was not emptied: REASON" or "The form was not
+deleted: REASON", with one sentence that names the cause and any variable to
+change, never a path. Nothing was deleted. The usual causes:
+
+| The sentence says | What to do |
+|---|---|
+| a backup failure (`pg_dump` missing, no space, …) | Fix it as for any backup ([In-app backups](#in-app-backups-484)), then try again. |
+| three operations are already waiting for a backup | Try again when one has finished. |
+| "already in progress" | That Empty trash, or that form's delete, is already waiting. |
+| three backups were taken for it and none could be held | Look at the Backups page and the server log for why. |
+| the backup took longer than 2 hours | Try again once backups are quicker, or take one yourself first: a backup that finished within `BACKUP_BEFORE_<OP>_REUSE_MINUTES` is held instead of a new one. |
+| the admin who asked isn't an admin of the site any more | Ask an admin to do it. |
+
+To let one through without a backup, set `BACKUP_BEFORE_ALLOW_FAILURE` to
+`empty_trash`, `delete_form` or `all` and restart. The backup is still tried;
+only its failure is let through, with a warning in the log.
+
+"Emptying the trash stopped part-way" (or "Deleting the form failed") means
+the deletion itself failed after the backup was held. Some of it may be
+deleted. The backup is kept until a platform admin
+[releases its hold](#release-a-hold).
+
+#### How it runs
+
+The request queues one job in the `backup_operations` queue (3 at a time).
+The job takes the backup, waits for it in the same attempt for up to 2 hours
+in all, holds it, asks again that the person is still an admin of the site,
+deletes as that person, through the same permissions as before, and ends the
+hold. Closing the page doesn't stop it.
+
+- **One attempt.** The job is never retried, and one that starts more than
+  10 minutes after it was queued does nothing. So **restoring a backup never
+  repeats the deletion**: every backup that holds the job's hold has the job
+  running with its one attempt spent, and a restored running job is
+  discarded, not run again.
+- **At most 3 backups per operation** (a failed backup, or one whose `.keep`
+  couldn't be made, is taken again), and at most 3 operations waiting or
+  running at once on the instance.
+- **A hold the job won't claim is refused**: it ends as `abandoned` with the
+  error `refused:<reason>`, needs no platform admin, and its backup then ages
+  out. The Backups page shows "operation refused before it started
+  (REASON)". Only this job claims a hold, so a refused hold's operation never
+  started.
+
+- **A job killed while it waits** (a deploy restarts the node, or it passes
+  its 150-minute limit) deletes nothing and is never run again. Its page
+  shows it waiting until 150 minutes after it started, then lets you ask
+  again. A form it closed **stays closed**: open it again under **Forms →
+  Edit** (**Active**). Its hold, if it had one, is ended by the sweep as
+  usual.
+
+The per-item **Purge** in the trash, and the nightly purge of old trash, still
+delete without a backup. None of this is in JSON:API, GraphQL or MCP: neither
+operation has an API path (an API `DELETE` of content moves it to the trash).
+
+A plugin is installed by rebuilding the image and deploying, so the boot's
+[pre-migrate backup](#what-a-boot-does-before-it-migrates) is the backup
+before it.
+
+### Backups held before an editor operation
+
+A **hold** keeps the backup taken before Empty trash or deleting a form out
+of retention until the operation has succeeded (#2228). The design is in
 [ADR 0099](decisions/0099-a-pre-operation-backup-is-held-by-a-row-and-a-token-owned-keep.md).
 
 <a id="when-a-hold-keeps-a-backup"></a>
@@ -8340,10 +8519,10 @@ then the Backups page shows no holds. The design is in
 | `waiting` | (not shown: it has no backup yet) | no |
 | `ready` | held (operation not started), or held (operation starting) once a claim has begun | yes |
 | `running` | held (operation running) | yes |
-| `operation_failed` | held (operation failed), or [held (outcome unknown)](#when-the-outcome-is-unknown) | yes |
+| `operation_failed` | held (operation failed), [held (outcome unknown)](#when-the-outcome-is-unknown), or held (no end reported) after the 24-hour sweep | yes |
 | `succeeded` | operation succeeded | no |
 | `backup_failed` | (not shown: it has no backup) | no |
-| `abandoned` | operation never started | no |
+| `abandoned` | operation never started, or operation refused before it started (REASON) when its job refused it | no |
 | `released` | released | no |
 | one this release doesn't know | held (status from a newer release) | yes |
 
@@ -8361,6 +8540,9 @@ A backup only ever has one hold. After that hold ends, no other can use it.
 **A hold stops keeping its backup when:**
 
 - **its operation succeeds**;
+- **its job refuses it** before the operation starts (the admin isn't one
+  any more, the backup doesn't cover what is deleted, or its `.keep`
+  couldn't be made), so it is `abandoned` with the error `refused:<reason>`;
 - **nothing claims it for an hour**, so it is `abandoned`;
 - **a platform admin releases it.** This is the only way a failed operation's
   hold ends, except for a late success after 24 hours (below). It never
@@ -8415,14 +8597,16 @@ Platform admins only, at `/editor/backups`:
 #### Release a hold
 
 You need to be a platform admin, and the hold must read **held (operation
-failed)** or **held (outcome unknown)**. No other hold has the button.
+failed)**, **held (outcome unknown)** or **held (no end reported)**. No other
+hold has the button.
 
 1. Find out whether the operation ran, and how far it got: look in the trash
    for Empty trash, or for the form and its submissions. **Always do this when
    the hold reads "held (outcome unknown)"**
-   ([below](#when-the-outcome-is-unknown)). Do it for "held (operation
-   failed)" too. That can mean that Kiln heard nothing for 24 hours, and then
-   the operation may have finished, or may still be running.
+   ([below](#when-the-outcome-is-unknown)) or **held (no end reported)**:
+   Kiln heard nothing for 24 hours, and the operation may have finished, or
+   may still be running. Do it for "held (operation failed)" too: the
+   deletion may have got part-way.
 2. Decide whether you still need what it deleted. If you do, restore it from
    this backup first, or leave the hold in place.
 3. Open **Backups** (`/editor/backups`). Find the backup in **Held before an
@@ -8454,14 +8638,17 @@ platform admin, or the release couldn't be saved (see the server log,
 running operation in the hold's row. It happens when:
 
 - **the claim was interrupted.** The node stopped partway, for example.
-- **the claim was refused**, and not tried again within an hour. For example,
-  a `.keep` of yours was already on the backup. The operation didn't run, but
-  the row doesn't record that.
+- **the claim was refused** by a release before this one, and not tried
+  again within an hour. For example, a `.keep` of yours was already on the
+  backup. The operation didn't run, but the row doesn't record that. This
+  release's job refuses such a hold instead (`refused:<reason>`), so it
+  ends on its own.
 - **the database was restored** to a moment between the claim and the
   operation, so the operation may have run after that.
 
 The page says "starting the operation was interrupted, so Kiln can't tell
-whether it ran" in all three cases. **Check whether the operation ran before
+whether it ran. Check whether it did (is the trash empty, is the form gone?)
+before you release this backup." in all three cases. **Check whether the operation ran before
 you release the hold:** look for what it would have deleted. If that is gone,
 the backup may be the only copy. A late success never ends this hold. Only
 Release does.
@@ -8594,15 +8781,18 @@ let an operation start in two cases:
 
 It doesn't let an operation start when its hold isn't `ready` any more, when
 the hold or its History row can't be read, when the token can't be saved, or
-when the job that makes the marker ended without saying why. Nor does
-anything in this release apply it to a backup that started and then failed.
+when the job that makes the marker ended without saying why. It also lets
+an operation run without a hold when its backups failed three times
+(*How it runs*, under [Backups before an editor operation](#backups-before-an-editor-operation)).
 
 #### Roll back past backup holds
 
-Rolling back from this release needs nothing, because nothing starts a hold
-yet. Once a later release starts them, see
-[Rolling back past backup holds](releasing.md#rolling-back-past-backup-holds)
-before you roll back to a release without them.
+This release starts holds. Before you roll back, let any Empty trash or form
+delete that is waiting finish (the `backup_operations` queue is empty), and
+see [Rolling back past backup holds](releasing.md#rolling-back-past-backup-holds).
+A release before this one has no `backup_operations` queue: a job left in it
+never runs there, and does nothing when it runs again after more than 10
+minutes. Its form stays closed until an admin opens it again.
 
 <a id="when-a-hold-goes-wrong"></a>
 
@@ -8646,8 +8836,9 @@ logged only when the override lets the operation start:
 
 #### For developers: holding a backup
 
-`KilnCMS.Backups.Before` has the calls. Nothing in the app makes them yet,
-and none of this is in JSON:API, GraphQL or MCP. This is the order that
+`KilnCMS.Backups.Before` has the calls, and
+`KilnCMS.Backups.Before.OperationWorker` is the one caller in the app. None of
+this is in JSON:API, GraphQL or MCP. This is the order that
 `test/kiln_cms/backups/operation_hold_chain_test.exs` runs:
 
 ```elixir
@@ -8680,6 +8871,10 @@ alias KilnCMS.Backups.Before
   again, but an hour after the latest claim began the sweep makes it
   `swept:claim`.
 - **`fail/2`** records only the kind of `reason`, never its text.
+- **`refuse/2`** ends a `ready` hold whose operation won't start, as
+  `abandoned` with `refused:<kind>`, and queues its `.keep`'s removal. Only
+  the `:backups` system actor may call it. `start/2` also takes
+  `:operation_ref`, which ties the holds of one operation together.
 - **`Backups.list_org_backup_operation_holds/2`** gives an admin of a site
   that site's latest 50 holds, with only each one's id, status, stamp and
   operation. No screen uses it yet.

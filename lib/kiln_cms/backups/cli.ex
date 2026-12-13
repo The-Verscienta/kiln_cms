@@ -57,7 +57,6 @@ defmodule KilnCMS.Backups.CLI do
   what `KilnCMS.Backups.Restore.Report.exit_meaning/0` says.
   """
 
-  alias Kiln.BackupDestination.Config
   alias KilnCMS.Backups
   alias KilnCMS.Backups.{Destination, DestinationConfig, DiskView, Importer}
   alias KilnCMS.Backups.{Lock, Presence, Retention, Run, Verify, WorkState}
@@ -957,6 +956,9 @@ defmodule KilnCMS.Backups.CLI do
 
   ## prune
 
+  # A destination with no dry run: off, blocked, or the local plan failed.
+  @no_destination_plan %{would_delete: nil, kept: nil, error: nil}
+
   defp prune(opts) do
     retention = Keyword.get(opts, :retention, &Retention.run/2)
     in_flight = Backups.in_flight()
@@ -968,32 +970,104 @@ defmodule KilnCMS.Backups.CLI do
       destinations: destinations.entries
     }
 
-    # The only Retention pass here, and always a dry run: it plans and
-    # deletes nothing (no file, no marker, no `mark_pruned`).
+    # Every Retention pass here is a dry run: it plans and deletes nothing
+    # (no file, no marker, no `mark_pruned`), here and on each destination.
     case retention.(dir(opts), dry_run: true) do
       {:ok, %{plan: plan}} ->
         would_delete = Enum.map(plan.delete, &plan_entry/1)
+        entries = destination_plans(destinations, opts)
 
         data =
           Map.merge(base, %{
             would_delete: would_delete,
             kept: length(plan.keep),
-            last_good: plan.last_good
+            last_good: plan.last_good,
+            destinations: entries
           })
 
-        text = prune_text(would_delete, length(plan.keep), destinations.entries)
-
-        case destinations.error do
-          nil -> {0, data, nil, text}
-          message -> {1, data, {"destinations_unreadable", message}, text}
-        end
+        text = prune_text(would_delete, length(plan.keep), entries)
+        {code, error} = prune_error(destinations.error, entries)
+        {code, data, error, text}
 
       {:error, reason} ->
-        data = Map.merge(base, %{would_delete: nil, kept: nil, last_good: nil})
+        entries = Enum.map(destinations.entries, &Map.merge(&1, @no_destination_plan))
+
+        data =
+          Map.merge(base, %{would_delete: nil, kept: nil, last_good: nil, destinations: entries})
+
         message = "retention couldn't plan: #{Retention.describe(reason)}"
         {1, data, {reason_code(reason), message}, [report_only_line()]}
     end
   end
+
+  # Unreadable stored destinations first, as before; then any destination
+  # whose dry run failed (#3456). Either exits 1.
+  defp prune_error(nil, entries) do
+    case Enum.filter(entries, & &1.error) do
+      [] ->
+        {0, nil}
+
+      failed ->
+        names = Enum.map_join(failed, ", ", & &1.name)
+        {1, {"destination_plan_failed", "couldn't plan retention on #{names}"}}
+    end
+  end
+
+  defp prune_error(message, _entries), do: {1, {"destinations_unreadable", message}}
+
+  # What retention would delete on each destination whose pruning is on
+  # (#3456): `Retention.run_on_destination/3` with `dry_run: true`, so the
+  # ownership rule (ADR 0064) is retention's own, never rebuilt here. One
+  # destination after another, each listing bounded by `:list_call_ms`
+  # (retention's default unless given). Off and blocked destinations are
+  # not listed.
+  defp destination_plans(destinations, opts) do
+    run = Keyword.get(opts, :destination_retention, &Retention.run_on_destination/3)
+    bounds = Keyword.take(opts, [:list_call_ms])
+
+    for entry <- destinations.entries do
+      case entry.state do
+        :on -> Map.merge(entry, destination_plan(entry, destinations, run, bounds, opts))
+        _off_or_blocked -> Map.merge(entry, @no_destination_plan)
+      end
+    end
+  end
+
+  defp destination_plan(entry, destinations, run, bounds, opts) do
+    {source, adoptions} = destination_source(entry, destinations)
+
+    with {:ok, config} <- Destination.resolve(source),
+         {:ok, %{plan: plan}} <-
+           run.(dir(opts), config, [dry_run: true, adoptions: adoptions] ++ bounds) do
+      %{would_delete: Enum.map(plan.delete, &plan_entry/1), kept: length(plan.keep), error: nil}
+    else
+      {:error, reason} ->
+        %{
+          would_delete: nil,
+          kept: nil,
+          error: %{code: reason_code(reason), message: plan_failure(reason)}
+        }
+    end
+  end
+
+  defp destination_source(%{key: key, kind: kind} = entry, destinations) do
+    case Map.get(destinations.rows, entry.key) do
+      nil ->
+        {%{"key" => key, "kind" => kind, "source" => "env", "id" => nil}, []}
+
+      row ->
+        {%{"key" => key, "kind" => kind, "source" => "db", "id" => row.id}, row.adoptions || []}
+    end
+  end
+
+  defp plan_failure(:not_installed), do: "its adapter is not installed on this node"
+  defp plan_failure(:removed), do: "it was removed or disabled meanwhile"
+
+  defp plan_failure(:undecryptable),
+    do: "its secrets can't be decrypted (SECRET_KEY_BASE changed); re-enter them"
+
+  defp plan_failure(:unreadable), do: "the stored destination couldn't be read"
+  defp plan_failure(reason), do: Retention.describe(reason)
 
   defp report_only_line,
     do:
@@ -1028,69 +1102,71 @@ defmodule KilnCMS.Backups.CLI do
     dests =
       for d <- destinations do
         reason = if d.reason, do: ": #{d.reason}", else: ""
-        "  #{d.name} (#{d.kind}): pruning #{d.state}#{reason}\n"
+        ["  #{d.name} (#{d.kind}): pruning #{d.state}#{reason}\n" | destination_plan_text(d)]
       end
 
     [report_only_line(), deletes, if(dests == [], do: [], else: ["Destinations:\n" | dests])]
   end
 
-  # Each enabled destination's pruning state, as the Destinations tab works it
-  # out: settings only, no secrets. Every stored row (enabled or not) is
-  # passed to `prune_blocker/3`, as retention passes it.
+  defp destination_plan_text(%{error: %{message: message}}),
+    do: "    couldn't plan: #{message}\n"
+
+  defp destination_plan_text(%{would_delete: [], kept: kept}),
+    do: "    nothing would be deleted there; #{kept} kept\n"
+
+  defp destination_plan_text(%{would_delete: [_ | _] = entries, kept: kept}) do
+    [
+      "    would delete there (#{length(entries)}; #{kept} kept):\n"
+      | for(e <- entries, do: "      #{e.sub}/#{Enum.join(e.files, ", ")}  (#{e.reason_code})\n")
+    ]
+  end
+
+  defp destination_plan_text(_not_planned), do: []
+
+  # Each enabled destination's pruning state (`Retention.prune_states/2`, the
+  # function the Destinations tab calls too, #3459): settings only, no
+  # secrets. Every stored row (enabled or not) counts toward the blockers, as
+  # retention counts it; only the enabled ones are reported.
   defp destinations do
-    env_location = Destination.env_location()
+    env = Destination.env_destination()
     query = Ash.Query.sort(DestinationConfig, position: :asc, inserted_at: :asc, id: :asc)
 
-    case Backups.list_backup_destinations(
-           query: query,
-           actor: Backups.system(),
-           authorize_with: :error
-         ) do
-      {:ok, rows} ->
-        stored = for row <- rows, row.enabled, do: stored_entry(row, rows, env_location)
+    {rows, error} =
+      case Backups.list_backup_destinations(
+             query: query,
+             actor: Backups.system(),
+             authorize_with: :error
+           ) do
+        {:ok, rows} ->
+          {rows, nil}
 
-        %{entries: env_entry(rows, env_location) ++ stored, error: nil}
-
-      {:error, error} ->
-        %{
-          entries: env_entry(:unreadable, env_location),
-          error: "couldn't read the stored backup destinations: #{message(error)}"
-        }
-    end
-  end
-
-  defp stored_entry(row, rows, env_location) do
-    config = %Config{id: row.id, key: "dest:" <> row.id, kind: row.kind, settings: row.settings}
-
-    state =
-      cond do
-        not row.prune -> {:off, nil}
-        reason = Retention.prune_blocker(config, rows, env_location) -> {:blocked, reason}
-        true -> {:on, nil}
+        {:error, error} ->
+          {:unreadable, "couldn't read the stored backup destinations: #{message(error)}"}
       end
 
-    destination_entry(config.key, row.name, row.kind, state)
+    by_id = if is_list(rows), do: Map.new(rows, &{&1.id, &1}), else: %{}
+
+    entries =
+      for state <- Retention.prune_states(rows, env: env),
+          entry = state_entry(state, env, by_id),
+          do: entry
+
+    rows_by_key = for {id, row} <- by_id, into: %{}, do: {"dest:" <> id, row}
+
+    %{entries: entries, error: error, rows: rows_by_key}
   end
 
-  defp env_entry(rows, env_location) do
-    case Destination.env_destination() do
-      nil ->
-        []
+  defp state_entry(%{id: nil} = state, env, _by_id),
+    do: destination_entry(state, env["label"], env["kind"])
 
-      env ->
-        state =
-          cond do
-            not Backups.rclone_remote_prune?() -> {:off, nil}
-            rows == :unreadable -> {:blocked, :unreadable}
-            reason = Retention.prune_blocker(:env, rows, env_location) -> {:blocked, reason}
-            true -> {:on, nil}
-          end
-
-        [destination_entry(env["key"], env["label"], env["kind"], state)]
+  defp state_entry(%{id: id} = state, _env, by_id) do
+    case Map.fetch!(by_id, id) do
+      %{enabled: true} = row -> destination_entry(state, row.name, row.kind)
+      _disabled -> nil
     end
   end
 
-  defp destination_entry(key, name, kind, {state, reason}) do
+  defp destination_entry(%{key: key, state: state, reason: reason}, name, kind) do
     %{
       key: key,
       name: name,

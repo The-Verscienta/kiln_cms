@@ -1361,6 +1361,15 @@ defmodule KilnCMSWeb.SettingsLive do
                     )
                   }
                 />
+                <p
+                  :if={@registration_notices?}
+                  id="notify-on-registration-help"
+                  class="-mt-1 ml-7 text-xs text-base-content/70"
+                >
+                  {gettext(
+                    "Applies to every site you administer. The notice in the bell still appears."
+                  )}
+                </p>
                 <.input
                   :if={@registration_notices?}
                   field={@form[:notify_on_webhook_failure]}

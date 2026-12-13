@@ -14,14 +14,21 @@ defmodule KilnCMSWeb.RegistrationsLive do
 
   Applicants who have confirmed their address can be approved or rejected; the
   ones who have not can only be rejected, since anyone can register an address
-  they do not own. The Rejected view lists those turned away.
+  they do not own. The Rejected view lists those turned away. A row a platform
+  admin gave audiences while it waited (#2783) says so ("Approving also
+  grants: …"), and so does the approval's confirmation (#3396): approving
+  makes them live.
 
   A third setting, `rejected_accounts` (#2514), erases an unconfirmed
   applicant's account when it is rejected, if nothing else hangs off it. The
   confirmation on such a row then says so, and only then does the click ask
   for the erasure (`erase: true`): an admin is never surprised by an erasure
-  the dialog did not warn of. A standing admin only; a temporary one sees the
-  ordinary confirmation, and the account is kept.
+  the dialog did not warn of.
+
+  Deciding takes a **standing** admin of this site (#2515): an admin by a
+  temporary grant sees the queue without **Approve** or **Reject**, and a note
+  saying why (`@can_decide?`, the reject policy's own answer). The actions
+  refuse such an actor anyway; the page only stops offering what would fail.
 
   Each list pages on its own (`Registrations.page/2`, "Load more"): confirmed
   applicants first and apart, so a wave of unconfirmed sign-ups cannot push the
@@ -53,9 +60,12 @@ defmodule KilnCMSWeb.RegistrationsLive do
   use KilnCMSWeb, :live_view
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.ConsoleOrigin
+  alias KilnCMS.Accounts.Errors.ErasureRefused
   alias KilnCMS.Accounts.Errors.InvitationRefused
   alias KilnCMS.Accounts.Errors.RegistrationRefused
   alias KilnCMS.Accounts.Invitations
+  alias KilnCMS.Accounts.OrgMembership
   alias KilnCMS.Accounts.Registrations
   alias KilnCMS.Accounts.Registrations.Erasure
   alias KilnCMS.CMS
@@ -85,6 +95,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
      |> assign(:lists, %{})
      |> assign(:counts, %{})
      |> assign(:invite_form, invite_form())
+     |> assign_can_decide()
      |> load_settings()
      |> load_invitations()}
   end
@@ -382,11 +393,21 @@ defmodule KilnCMSWeb.RegistrationsLive do
     if entries == [] and list.more?, do: load_page(socket, key), else: socket
   end
 
-  defp decided_message(:approve, email, _membership),
-    do:
-      gettext("Approved %{email}. They can now read this site as a viewer. We'll email them.",
-        email: email
-      )
+  defp decided_message(:approve, email, membership) do
+    case granted_audiences(membership) do
+      [] ->
+        gettext("Approved %{email}. They can now read this site as a viewer. We'll email them.",
+          email: email
+        )
+
+      audiences ->
+        gettext(
+          "Approved %{email}. They can now read this site as a viewer, with these audiences: %{audiences}. We'll email them.",
+          email: email,
+          audiences: Enum.join(audiences, ", ")
+        )
+    end
+  end
 
   defp decided_message({:reject, erase?}, email, membership) do
     case {erase?, membership.__metadata__[:registration_outcome]} do
@@ -404,7 +425,31 @@ defmodule KilnCMSWeb.RegistrationsLive do
     end
   end
 
-  defp error_message(error) do
+  @doc false
+  # What a refused decision says. Public for the test of the erasure guard's
+  # refusal, which the console cannot provoke without breaking the check the
+  # guard repeats.
+  @spec error_message(term()) :: String.t()
+  def error_message(error) do
+    if erasure_refused?(error), do: erasure_refused_message(), else: refusal_message(error)
+  end
+
+  # The erasure guard refused (#2514, `GuardRegistrationErasure`). It re-runs
+  # the check the rejection just passed, under the same lock, so this should
+  # not happen; if it does, the whole rejection rolled back, and saying "you
+  # don't have permission" would send the admin looking for the wrong cause.
+  defp erasure_refused?(%ErasureRefused{}), do: true
+  defp erasure_refused?(%{errors: errors}) when is_list(errors), do: erasure_refused?(errors)
+  defp erasure_refused?(errors) when is_list(errors), do: Enum.any?(errors, &erasure_refused?/1)
+  defp erasure_refused?(_error), do: false
+
+  defp erasure_refused_message,
+    do:
+      gettext(
+        "The account couldn't be erased, so nothing was changed and the registration is still waiting. Try again, or set When you reject someone to Keep the account."
+      )
+
+  defp refusal_message(error) do
     case RegistrationRefused.reason(error) do
       :not_pending ->
         gettext("That registration has already been decided.")
@@ -477,6 +522,30 @@ defmodule KilnCMSWeb.RegistrationsLive do
 
   defp entries(lists, key), do: lists |> Map.get(key, %{entries: []}) |> Map.fetch!(:entries)
   defp more?(lists, key), do: lists |> Map.get(key, %{more?: false}) |> Map.fetch!(:more?)
+
+  # Whether this actor may decide registrations here: the reject policy's own
+  # answer (a standing admin of this site, #2515), asked of a placeholder row
+  # of this org — the policy reads only the row's org. Approve asks the same.
+  defp assign_can_decide(%{assigns: %{current_user: actor, current_org: %{id: org_id}}} = socket) do
+    # The policy and the standing rule both: `can_*?` asks the policy, which a
+    # temporary platform admin passes through the admin bypass, while the
+    # action's `StandingAdminOnly` refuses them when it runs.
+    can_decide? =
+      Accounts.can_reject_registration?(
+        actor,
+        %OrgMembership{organization_id: org_id, status: :pending},
+        %{}
+      ) and Registrations.standing_admin?(actor, org_id)
+
+    # A platform admin refused only because the console shares an origin is
+    # told that, not that their role is temporary.
+    socket
+    |> assign(:can_decide?, can_decide?)
+    |> assign(:origin_withheld?, not can_decide? and ConsoleOrigin.withholds?(actor))
+  end
+
+  defp assign_can_decide(socket),
+    do: socket |> assign(:can_decide?, false) |> assign(:origin_withheld?, false)
 
   defp load_settings(socket) do
     row = current_row(socket)
@@ -593,6 +662,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
   attr :entry, :map, required: true
   attr :status, :atom, required: true
   attr :approvable?, :boolean, default: true
+  attr :can_decide?, :boolean, required: true, doc: "whether the actor may approve or reject"
   attr :erase?, :boolean, default: false, doc: "whether the site erases unconfirmed rejections"
 
   defp applicant(assigns) do
@@ -604,6 +674,18 @@ defmodule KilnCMSWeb.RegistrationsLive do
       <div class="min-w-0">
         <p class="truncate font-medium">{@entry.email}</p>
         <p :if={@entry.name} class="truncate text-sm text-base-content/70">{@entry.name}</p>
+        <p
+          :if={
+            @can_decide? and @approvable? and not @entry.erased? and
+              granted_audiences(@entry.membership) != []
+          }
+          id={"registration-audiences-#{@entry.membership.id}"}
+          class="mt-1 text-sm text-base-content/70"
+        >
+          {gettext("Approving also grants: %{audiences}",
+            audiences: Enum.join(granted_audiences(@entry.membership), ", ")
+          )}
+        </p>
         <p :if={@entry.erased?} id={"registration-erased-#{@entry.membership.id}"} class="mt-1">
           <.badge variant="warning">{gettext("Account erased")}</.badge>
         </p>
@@ -616,7 +698,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
       </div>
       <div class="flex items-center gap-2">
         <.button
-          :if={@approvable? and not @entry.erased?}
+          :if={@can_decide? and @approvable? and not @entry.erased?}
           id={"approve-#{@entry.membership.id}"}
           type="button"
           size="sm"
@@ -627,7 +709,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
           <.icon name="hero-check" class="size-4" /> {gettext("Approve")}
         </.button>
         <.button
-          :if={@status == :pending}
+          :if={@can_decide? and @status == :pending}
           id={"reject-#{@entry.membership.id}"}
           type="button"
           variant="ghost"
@@ -643,6 +725,14 @@ defmodule KilnCMSWeb.RegistrationsLive do
     </li>
     """
   end
+
+  # The audiences approving grants with the tier (#3396): what a platform
+  # admin set on the waiting row (#2783), which approval makes live. `:public`
+  # gates nothing, so it is not news.
+  defp granted_audiences(%{audiences: audiences}) when is_list(audiences),
+    do: audiences |> Enum.reject(&(&1 == :public)) |> Enum.map(&to_string/1)
+
+  defp granted_audiences(_membership), do: []
 
   # Whether rejecting this entry asks for an erasure: the site erases
   # unconfirmed rejections, and this address was never confirmed (#2514).
@@ -688,10 +778,36 @@ defmodule KilnCMSWeb.RegistrationsLive do
         {gettext("Registrations")}
         <:subtitle>
           {gettext(
-            "People who signed up on this site and are waiting for an administrator. Until approved they can sign in, but can only read what's public."
+            "People who signed up on this site and are waiting for an administrator. Until approved they can sign in, but read only what's public. Those who confirmed their address are emailed your decision."
           )}
         </:subtitle>
       </.header>
+
+      <p id="registrations-notice-help" class="mt-2 max-w-2xl text-sm text-base-content/70">
+        {gettext(
+          "Standing admins of this site get a notice and an email when someone who confirmed their address is waiting. Opening this page marks yours read."
+        )}
+      </p>
+
+      <KilnCMSWeb.ConsoleOriginComponents.notice
+        :if={@origin_withheld?}
+        id="console-origin-notice"
+        class="mt-4 max-w-2xl"
+      />
+
+      <div
+        :if={!@can_decide? and !@origin_withheld?}
+        id="registrations-read-only"
+        role="status"
+        class="mt-4 flex max-w-2xl gap-3 rounded-lg border border-base-300 bg-base-200/60 p-4 text-sm"
+      >
+        <.icon name="hero-lock-closed" class="mt-0.5 size-5 shrink-0" />
+        <p>
+          {gettext(
+            "You can see who is waiting, but only a standing admin of this site, or a standing platform admin, can approve or reject them. A temporary admin role doesn't include deciding registrations."
+          )}
+        </p>
+      </div>
 
       <nav class="mt-6 flex gap-2" aria-label={gettext("Registrations")}>
         <.link
@@ -729,7 +845,12 @@ defmodule KilnCMSWeb.RegistrationsLive do
             id="registrations-confirmed"
             class="mt-3 divide-y divide-base-300"
           >
-            <.applicant :for={entry <- entries(@lists, :confirmed)} entry={entry} status={@status} />
+            <.applicant
+              :for={entry <- entries(@lists, :confirmed)}
+              entry={entry}
+              status={@status}
+              can_decide?={@can_decide?}
+            />
           </ul>
           <.load_more :if={more?(@lists, :confirmed)} list={:confirmed} />
         </div>
@@ -748,6 +869,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
               :for={entry <- entries(@lists, :unconfirmed)}
               entry={entry}
               status={@status}
+              can_decide?={@can_decide?}
               approvable?={false}
               erase?={@erase_unconfirmed?}
             />
@@ -774,6 +896,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
             :for={entry <- entries(@lists, :rejected)}
             entry={entry}
             status={@status}
+            can_decide?={@can_decide?}
             approvable?={entry.confirmed?}
           />
         </ul>

@@ -272,6 +272,8 @@ defmodule KilnCMSWeb.TrashLiveTest do
     end
 
     test "empty trash counts a row someone restored mid-walk as neither", %{conn: conn} do
+      # The walk itself, on the immediate path (no backup first, #2228).
+      backups_before_empty_trash(false)
       actor = authed_admin()
       kept = trashed_page(actor)
       gone = trashed_page(actor)
@@ -358,6 +360,150 @@ defmodule KilnCMSWeb.TrashLiveTest do
       assert click(lv, "restore", page) =~ "Couldn&#39;t restore that item."
       assert click(lv, "purge", page) =~ "Couldn&#39;t delete that item."
       assert listed?(lv, page)
+    end
+  end
+
+  defp backups_before_empty_trash(on?) do
+    original = Application.get_env(:kiln_cms, KilnCMS.Backups.Before, [])
+
+    Application.put_env(
+      :kiln_cms,
+      KilnCMS.Backups.Before,
+      Keyword.put(original, :empty_trash, on?)
+    )
+
+    on_exit(fn -> Application.put_env(:kiln_cms, KilnCMS.Backups.Before, original) end)
+  end
+
+  # #2228: Empty trash backs up first. The job and the backup are
+  # `OperationWorkerTest`'s; this is what the page does with them.
+  describe "Empty trash after a backup" do
+    use Oban.Testing, repo: KilnCMS.Repo
+
+    alias KilnCMS.Backups.Before.{Operations, OperationWorker}
+
+    defp trashed(actor) do
+      page =
+        CMS.create_page!(
+          %{title: "Waiting", slug: "trash-#{System.unique_integer([:positive])}"},
+          actor: actor
+        )
+
+      :ok = CMS.destroy_page!(page, actor: actor)
+      page
+    end
+
+    defp confirm(lv) do
+      lv |> element(~s(button[phx-click="request_empty"])) |> render_click()
+      lv |> element(~s(button[phx-click="confirm_empty"])) |> render_click()
+    end
+
+    test "queues the job, deletes nothing, and shows that it waits", %{conn: conn} do
+      actor = authed_admin()
+      page = trashed(actor)
+      {:ok, lv, _html} = conn |> log_in(actor) |> live(~p"/editor/trash")
+
+      html = confirm(lv)
+
+      assert html =~ "Empty trash is waiting for a backup of the database."
+      assert has_element?(lv, "#trash-emptying[data-status=waiting]")
+      refute has_element?(lv, ~s(button[phx-click="request_empty"]))
+      assert has_element?(lv, "#trash-page-#{page.id}")
+
+      assert [%{args: %{"operation" => "empty_trash", "ref" => _}}] =
+               all_enqueued(worker: OperationWorker)
+
+      # A page opened now shows the same, from the job.
+      {:ok, again, _html} = conn |> log_in(actor) |> live(~p"/editor/trash")
+      assert has_element?(again, "#trash-emptying")
+    end
+
+    test "a second request while one waits queues nothing more", %{conn: conn} do
+      actor = authed_admin()
+      trashed(actor)
+      org = KilnCMS.Accounts.default_org()
+
+      assert {:queued, _ref} = Operations.request(:empty_trash, org, actor)
+      assert {:error, :in_flight} = Operations.request(:empty_trash, org, actor)
+      assert length(all_enqueued(worker: OperationWorker)) == 1
+
+      {:ok, lv, _html} = conn |> log_in(actor) |> live(~p"/editor/trash")
+      assert has_element?(lv, "#trash-emptying")
+    end
+
+    test "the job's end reloads the list with the counts, or says why nothing was deleted",
+         %{conn: conn} do
+      actor = authed_admin()
+      page = trashed(actor)
+      {:ok, lv, _html} = conn |> log_in(actor) |> live(~p"/editor/trash")
+      confirm(lv)
+      [%{args: %{"ref" => ref}}] = all_enqueued(worker: OperationWorker)
+
+      send(
+        lv.pid,
+        {:backup_operation, %{ref: ref, operation: :empty_trash, status: :running, form_id: nil}}
+      )
+
+      assert render(lv) =~ "The backup is ready. Emptying the trash now…"
+
+      send(
+        lv.pid,
+        {:backup_operation,
+         %{
+           ref: ref,
+           operation: :empty_trash,
+           status: :failed,
+           form_id: nil,
+           operation_failed: false,
+           reason: :no_pg_dump,
+           message: KilnCMS.Backups.Before.describe(:no_pg_dump)
+         }}
+      )
+
+      html = render(lv)
+      assert html =~ "The trash was not emptied: pg_dump is not installed here"
+      refute has_element?(lv, "#trash-emptying")
+      assert has_element?(lv, "#trash-page-#{page.id}")
+
+      send(
+        lv.pid,
+        {:backup_operation,
+         %{
+           ref: ref,
+           operation: :empty_trash,
+           status: :done,
+           form_id: nil,
+           result: %{purged: 3, skipped: 0, held: 0}
+         }}
+      )
+
+      assert render(lv) =~ "Permanently deleted 3"
+    end
+
+    test "an editor can't ask for it", %{conn: _conn} do
+      editor = authed_admin(:editor)
+      org = KilnCMS.Accounts.default_org()
+      assert {:error, :forbidden} = Operations.request(:empty_trash, org, editor)
+      assert all_enqueued(worker: OperationWorker) == []
+    end
+
+    test "nothing in the trash: nothing to back up for, and nothing queued" do
+      actor = authed_admin()
+      org = KilnCMS.Accounts.default_org()
+
+      assert {:done, %{purged: 0}} = Operations.request(:empty_trash, org, actor)
+      assert all_enqueued(worker: OperationWorker) == []
+    end
+
+    test "backups off for it: emptied at once, with no job", %{conn: conn} do
+      backups_before_empty_trash(false)
+      actor = authed_admin()
+      page = trashed(actor)
+      {:ok, lv, _html} = conn |> log_in(actor) |> live(~p"/editor/trash")
+
+      assert confirm(lv) =~ "Permanently deleted 1"
+      refute has_element?(lv, "#trash-page-#{page.id}")
+      assert all_enqueued(worker: OperationWorker) == []
     end
   end
 end

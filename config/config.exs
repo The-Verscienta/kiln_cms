@@ -73,6 +73,13 @@ config :kiln_cms, Oban,
     # node of the previous release polls `:default`, and fetching a job for a
     # worker module it does not have fails it.
     billing_sweeper: 1,
+    # Editor operations that back up first (#2228, Empty trash and deleting a
+    # form with submissions, `KilnCMS.Backups.Before.OperationWorker`). Each
+    # job waits in its one attempt for its backup, so it holds a slot for as
+    # long as the backup takes; the request refuses beyond 3 at once
+    # instance-wide. Its own queue: a node of the previous release doesn't
+    # have the worker.
+    backup_operations: 3,
     default: 10
   ],
   repo: KilnCMS.Repo,
@@ -1021,7 +1028,11 @@ config :phoenix, :filter_parameters, [
   "secret",
   "authorization",
   "Authorization",
-  "api_key"
+  "api_key",
+  # The address typed into Forms → Form settings → Erase a visitor's entries
+  # (`erase[email]`, #3813): LiveView's debug-level event log would otherwise
+  # write the very address being erased. Masks the whole `erase` map.
+  "erase"
 ]
 
 # The embedded form's human-verification mount (#2249): an esbuild profile of

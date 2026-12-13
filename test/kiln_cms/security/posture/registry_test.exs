@@ -112,8 +112,17 @@ defmodule KilnCMS.Security.Posture.RegistryTest do
     def security_checks, do: :nope
   end
 
+  defmodule BlocksChecksPlugin do
+    use Kiln.Plugin
+
+    def security_checks do
+      Process.sleep(:infinity)
+      []
+    end
+  end
+
   setup do
-    for plugin <- [RaisesOncePlugin, NotAListPlugin],
+    for plugin <- [RaisesOncePlugin, NotAListPlugin, BlocksChecksPlugin],
         do: :persistent_term.erase({Registry, :security_checks_logged, plugin})
 
     original = Application.get_env(:kiln_cms, KilnCMS.Security.Posture, [])
@@ -219,6 +228,100 @@ defmodule KilnCMS.Security.Posture.RegistryTest do
     assert "core.second_factor" in ids
     assert log =~ "BlocksTitle could not be read (it took longer than 200 ms)"
     assert micros < 2_000_000
+  end
+
+  # #3812: the supervisor-free reader the doctor and System's plugin list use.
+  describe "bounded_read/2" do
+    test "answers each function's result, in order" do
+      assert Registry.bounded_read([fn -> 1 end, fn -> :two end], 500) == [{:ok, 1}, {:ok, :two}]
+    end
+
+    test "kills a function that overruns the deadline, and keeps the others" do
+      test = self()
+
+      {micros, results} =
+        :timer.tc(fn ->
+          Registry.bounded_read(
+            [
+              fn ->
+                send(test, {:reader, self()})
+                Process.sleep(:infinity)
+              end,
+              fn -> :quick end
+            ],
+            100
+          )
+        end)
+
+      assert results == [{:error, :timeout}, {:ok, :quick}]
+      assert micros < 1_000_000
+      assert_received {:reader, reader}
+      refute Process.alive?(reader)
+    end
+
+    test "a raise, a throw or an exit is a crash, and the caller lives" do
+      assert [
+               {:error, {:crashed, raised}},
+               {:error, {:crashed, thrown}},
+               {:error, {:crashed, exited}}
+             ] =
+               Registry.bounded_read(
+                 [fn -> raise "boom" end, fn -> throw(:up) end, fn -> exit(:gone) end],
+                 500
+               )
+
+      assert raised =~ "boom"
+      assert thrown =~ "throw: :up"
+      assert exited =~ "exit: :gone"
+    end
+
+    # The critic's case: a plain linked task would take the caller (a LiveView
+    # mount, the doctor) down with it here.
+    test "a linked process that crashes takes down the reader, never the caller" do
+      assert [{:error, {:crashed, why}}] =
+               Registry.bounded_read(
+                 [
+                   fn ->
+                     spawn_link(fn -> exit(:linked_crash) end)
+                     Process.sleep(:infinity)
+                   end
+                 ],
+                 1_000
+               )
+
+      assert why =~ ":linked_crash"
+      assert Process.alive?(self())
+    end
+
+    test "leaves no message behind for the caller" do
+      Registry.bounded_read([fn -> :ok end, fn -> Process.sleep(:infinity) end], 50)
+      refute_received _any
+    end
+  end
+
+  describe "of_plugins/2" do
+    test "reads every plugin's checks, in order" do
+      assert Registry.of_plugins([SloppyPlugin, OldPlugin]) == [
+               {SloppyPlugin, [Slow]},
+               {OldPlugin, []}
+             ]
+    end
+
+    test "a plugin whose security_checks/0 blocks contributes nothing, logged once" do
+      {micros, {result, log}} =
+        :timer.tc(fn ->
+          with_log(fn ->
+            Registry.of_plugins([BlocksChecksPlugin, SloppyPlugin], timeout: 100)
+          end)
+        end)
+
+      assert result == [{BlocksChecksPlugin, []}, {SloppyPlugin, [Slow]}]
+      assert log =~ "BlocksChecksPlugin.security_checks/0 took longer than 100 ms"
+      assert micros < 1_000_000
+
+      again = capture_log(fn -> Registry.of_plugins([BlocksChecksPlugin], timeout: 50) end)
+      refute again =~ "BlocksChecksPlugin"
+    end
   end
 
   test "a plugin's metadata is read in the reader's locale" do

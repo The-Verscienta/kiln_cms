@@ -14,8 +14,9 @@ defmodule KilnCMS.Accounts.Changes.EraseRejectedAccount do
       read before the transaction opens. A setting that cannot be read means
       keep: erasure cannot be undone, so it needs the site's known consent;
     * the actor is a **standing** admin of the row's site
-      (`Registrations.Erasure.standing_admin?/2`). A temporary admin may
-      reject, and the account is kept;
+      (`Registrations.Erasure.standing_admin?/2`). The rejection's policy
+      already requires one (#2515); asked again here because an erasure cannot
+      be undone;
     * `Registrations.Erasure.check/1` passes, under the lock: the address was
       never confirmed, the registration created the account, and nothing else
       hangs off it.

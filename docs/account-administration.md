@@ -34,7 +34,8 @@ is set:
 
 - **Off:** changing a platform role, granting a temporary role, audiences,
   password resets, approving an account held after a restore, lifting a
-  sign-in pause, signing an account out everywhere, deleting an account,
+  sign-in pause, resetting someone's two-step sign-in, signing an account out
+  everywhere, deleting an account,
   adding or inviting members, changing a member's tier or custom role,
   resending an invitation, and the custom roles.
 - **Still on:** on the team page, removing a member, revoking an invitation
@@ -1011,8 +1012,18 @@ On `/editor/accounts/(id)`, their entry under **Sites** reads
 
 ### Approve or reject someone
 
-You need the admin tier on the site whose registrations these are. An admin
-of another site is refused, whichever host they ask from.
+You need the **standing** admin tier on the site whose registrations these
+are, or to be a standing platform admin. An admin of another site is refused,
+whichever host they ask from. A temporary admin role (on the site or the
+platform) shows the queue, applicants' addresses included, but no **Approve**
+or **Reject**: the page says "You can see who is waiting, but only a standing
+admin of this site, or a standing platform admin, can approve or reject
+them." A temporary admin also gets no registration notice. A standing
+platform admin on a deployment whose console shares its address with the
+sites (`KILN_CONSOLE_HOST` unset) sees the "Platform changes are off" notice
+instead, and decides from the console host or through a site admin
+membership. A decision outlasts the grant, so it is kept for
+admins whose tier does too.
 
 1. Open **Registrations** (`/editor/registrations`). The **Waiting** tab lists
    people who signed up here, oldest first, under
@@ -1024,8 +1035,10 @@ of another site is refused, whichever host they ask from.
    (address). They can now read this site as a viewer. We'll email them."
    They leave the list and appear in Team's member list as a *Viewer*, with
    the audiences a platform admin set on their account page while they waited,
-   if any: approving grants those too. **Registrations** doesn't show them
-   yet (#3396). Any page they have open reconnects with the new access.
+   if any: approving grants those too. A row with such audiences says so
+   under the address, for example "Approving also grants: member", and the
+   confirmation reads "Approved (address). They can now read this site as a
+   viewer, with these audiences: member. We'll email them." Any page they have open reconnects with the new access.
    They are emailed a sign-in link. Change their tier, custom role or
    audiences afterwards as for any member.
 3. To turn someone away, click **Reject** and confirm "Reject (address)? The
@@ -1090,14 +1103,15 @@ confirm; if any fails, the account is kept:
 - the site's setting is **Erase the account if the email address was never
   confirmed**, and the dialog you confirmed said the account would be erased;
 - you are a **standing** admin of the site, or a standing platform admin. A
-  temporary admin sees the ordinary dialog and can reject, but the account is
-  kept: an erasure would outlast the grant that allowed it;
+  temporary admin can't reject at all
+  ([Approve or reject someone](#approve-or-reject-someone));
 - the address was never confirmed;
 - this registration created the account (a password sign-up, or a new account
   from the site's own single sign-on), so it is not someone's existing account
   that applied;
 - the account is nothing but this application: its account-wide role is
-  *Viewer*, it holds no temporary role and no audiences, it has no other
+  *Viewer*, it holds no temporary role and no audiences (on the account, or
+  set on this registration while it waited), it has no other
   membership on any site (waiting, rejected or active), and nothing points
   at it: no paid membership, API key (revoked ones included), content,
   version, comment, task, media item, release, invitation it sent, recorded
@@ -1162,9 +1176,12 @@ admin's notice is their own, so opening the queue reads only yours.
 their address. The queue shows those, to the people allowed to see them.
 
 **Who is told.** A standing platform admin, and anyone whose active
-membership on the site is admin, including a temporary admin grant on that
-membership. A temporary *platform* admin is not told, because it can't decide
-registrations, and nor is an erased account.
+membership on the site has the standing admin tier. A temporary admin grant,
+on the platform or on the site's membership, is not told, because it can't
+decide registrations, and nor is an erased account. The page says this under
+its heading: "Standing admins of this site get a notice and an email when
+someone who confirmed their address is waiting. Opening this page marks yours
+read."
 
 **Turn the email off.** Open **Your settings** (`/editor/settings`), and under
 **Email notifications** untick **New registrations — email me when someone is
@@ -1173,7 +1190,8 @@ waiting for approval on a site I administer**, then click
 appears, so you still see the queue is waiting next time you open the
 console. The switch is one for your whole account, across every site you
 administer, and it shows only if you would be told on at least one site (a
-temporary platform admin grant does not count).
+temporary admin grant does not count). Under it: "Applies to every site you
+administer. The notice in the bell still appears."
 
 ### What the applicant is told
 
@@ -1333,17 +1351,26 @@ On **Registrations**:
 - **"That account was erased, so it can't be approved."** The account was
   erased after the page loaded. Reject it to clear it.
 - **"You don't have permission to decide registrations on this site."** You
-  are not an admin of this site, for example because your tier was lowered
-  since the page loaded.
+  are not a standing admin of this site, for example because your tier was
+  lowered, or became a temporary one, since the page loaded.
 - **An error saying the tier "can only be granted by a standing admin".** Your
-  platform admin role is temporary. You can see the queue but not decide it.
-  Ask a standing platform admin or a site admin.
+  platform admin role is temporary and the page was loaded before it was. You
+  can see the queue but not decide it. Ask a standing platform admin or a
+  site admin.
+- **"The account couldn't be erased, so nothing was changed and the
+  registration is still waiting. Try again, or set When you reject someone to
+  Keep the account."** The erasure was refused at the last check, and the
+  rejection was undone with it. It shouldn't happen; if it repeats, keep the
+  account.
 - **"You don't have permission to change this site's registration."** On
   **Save**: you are not an admin of this site.
 
 On the public site, the applicant can hit "registration is unavailable for a
 moment — try again shortly" (above), and at checkout "Your registration on
-this site hasn't been approved, so you can't join yet." A first sign-in
+this site hasn't been approved, so you can't join yet." If the site's
+registration settings can't be read at checkout, the applicant goes back to
+`/membership` with "We couldn't check your registration on this site just
+now. Please try again." Nothing is created and nobody is charged. A first sign-in
 through the site's own single sign-on can hit "Single sign-on isn't available
 on this site right now. Sign in another way." when the setting can't be read
 ([Hold new single sign-on accounts too](#hold-new-single-sign-on-accounts-too)).
@@ -1810,6 +1837,129 @@ KilnCMS.Accounts.lift_user_sign_in_pause(user.id,
 
 `KilnCMS.Accounts.can_lift_user_sign_in_pause?/2` answers the policy half.
 The run is `KilnCMS.Accounts.AdminSignInUnlock`.
+
+## Reset two-step sign-in for someone else
+
+Someone who loses their authenticator app **and** every recovery code, and has
+no passkey left, can't get past the second step of signing in. Once a site
+requires two-step sign-in
+([two-factor-auth.md](two-factor-auth.md#require-two-step-sign-in-on-your-site)),
+they have no way back on their own. **Reset two-step sign-in** is that way
+back. In one step it:
+
+- turns their authenticator app off and deletes its recovery codes;
+- deletes every passkey on the account;
+- signs them out of every browser, app and held sign-in, and closes their
+  open pages;
+- records it in this site's security log and in the instance log;
+- emails them that an administrator reset it.
+
+It doesn't touch their password, role, memberships, API keys or push
+devices.
+
+On their next sign-in they use their password or an emailed sign-in link. If
+a site they belong to requires two-step sign-in, they set up a new
+authenticator app or passkey before they get any further, under the same
+rules as a first enrolment (for a password sign-in past the site's deadline,
+that includes proving their email).
+
+### Who can reset, and on whom
+
+- **You:** your **standing** role must be platform admin. A temporary
+  platform admin, a site's admin, an editor and a viewer are refused. You
+  also need a second factor of your own (you confirm with it below).
+- **The account:** a member of the site whose console you are on (or a
+  legacy account with no membership, on the default site), not erased, and
+  holding at least one factor.
+- **Not your own account.** Reset your own in **Settings**, where turning the
+  authenticator app off asks for a code from it.
+- On an install with several sites and `KILN_CONSOLE_HOST` unset, the button
+  is turned off
+  ([While the console shares an origin](#while-the-console-shares-an-origin)).
+
+### Reset it
+
+Before you start, make sure it is the person asking, by a channel you
+already trust: a video call, in person, or a message from an address you
+already know. Anyone who knows their password can sign in without a second
+factor until they set up a new one, wherever no site requires one.
+
+1. Open **Accounts** (`/editor/accounts`) and click the account's email.
+2. Find **Credentials and removal**. The line under its buttons says "For
+   someone who lost their authenticator app and every recovery code. Removes
+   their authenticator app, recovery codes and passkeys, signs them out
+   everywhere and emails them; recorded in this site's security log. You
+   confirm with your own second factor."
+3. Click **Reset two-step sign-in**. Your browser asks "Reset two-step
+   sign-in for sam@example.com? Their authenticator app, recovery codes and
+   passkeys are removed and every session ends. Until they set up a new
+   factor, their password alone signs in wherever no site requires one."
+   Confirm.
+4. If you verified your own second factor in the last 15 minutes, the reset
+   happens now. Otherwise a box asks "Confirm it's you to reset this
+   account's two-step sign-in": type the code from your authenticator app
+   and click **Reset two-step sign-in**. With no authenticator app, sign out,
+   sign in again with your passkey, and come back within 15 minutes.
+5. The page says "Two-step sign-in reset for sam@example.com. They were
+   signed out everywhere and emailed." The button turns off, since there is
+   nothing left to reset.
+6. Tell the person to sign in and set up a new factor. Ask them to save the
+   new recovery codes somewhere other than the phone.
+
+Each reset is recorded as **Two-step sign-in reset by an admin**
+(`second_factor_reset`), naming you and the account, with how many of each
+factor went ([security-events.md](security-events.md#what-is-recorded)). It is in
+this site's log, where the site's admins see it and get a **A second factor
+was removed** alert, and in the instance log
+([security-events.md](security-events.md#the-instance-log)). A code you type
+counts against your own five attempts per 15 minutes, shared with your
+sign-in.
+
+### What the person is told
+
+One email, subject "Two-step sign-in was reset on your *site* account". It
+names you by your display name ("an administrator" when you have none, never
+your address), says their authenticator app, recovery codes and passkeys were
+removed and every session signed out, and what their next sign-in asks for.
+If they didn't ask for it, it tells them to reset their password, which signs
+out every session, and then ask a site admin why. No email
+goes to an erased account.
+
+### If the reset won't go through
+
+| The page says | What it means |
+|---|---|
+| The button is greyed out, with "This is your own account. Reset your own two-step sign-in in Settings, where turning it off asks for a code." | You opened your own account. Use **Settings** instead. |
+| The button is greyed out, with "Only a standing platform admin can reset someone's two-step sign-in." | Your admin role is temporary. Ask an admin whose standing role is admin. |
+| The button is greyed out, with "This account isn't a member of this site. …" | Open the console of a site the account belongs to and reset it there, where it is recorded in that site's log. |
+| The button is greyed out, with "This account has no second factor to reset." | Nothing to remove. If they still can't sign in, check for a [sign-in pause](#lift-a-sign-in-pause-for-someone) or send a password reset. |
+| The button is greyed out on an erased account | An erased account never signs in again. |
+| "Set up two-step sign-in on your own account first." | You hold no second factor, so you can't confirm it's you. Set one up in **Settings**. |
+| "That code isn't valid. Check your authenticator app." | Type the current code. |
+| "…too many attempts…" | You used your five code attempts. Wait the time it gives, or sign in again with a passkey. |
+| "…this account isn't a member of this site — reset its two-step sign-in from the console of a site it belongs to" | The account left this site after the page loaded. Reload. |
+| The console-origin notice, and the button is greyed out | Set `KILN_CONSOLE_HOST`. |
+
+### From code
+
+`KilnCMS.Accounts.reset_second_factor/3` takes the account. Pass a standing
+platform admin as `actor:`, the site in `context:`, and the admin's own proof:
+`second_factor_verified_at` (a `DateTime` under 15 minutes old) in
+`context:`, or a current code as `%{code: "123456"}`:
+
+```elixir
+KilnCMS.Accounts.reset_second_factor(person, %{code: "123456"},
+  actor: admin,
+  context: %{KilnCMS.Security.Recorder.tenant_key() => org_id}
+)
+#=> {:ok, %KilnCMS.Accounts.User{}}
+#=> {:error, %Ash.Error.Invalid{}}    # see the table above; nothing to
+#                                      # reset is KilnCMS.Accounts.Errors.NothingToReset
+#=> {:error, %Ash.Error.Forbidden{}}  # not a platform admin, or a shared origin
+```
+
+`KilnCMS.Accounts.can_reset_second_factor?/2` answers the policy half. The
+body is `KilnCMS.Accounts.Changes.ResetSecondFactor`.
 
 ## Breached passwords
 

@@ -430,6 +430,75 @@ defmodule KilnCMSWeb.FormLiveTest do
     assert {:error, _} = CMS.get_form(form.id, authorize?: false)
   end
 
+  describe "deleting a form that has submissions (#2228)" do
+    use Oban.Testing, repo: KilnCMS.Repo
+
+    alias KilnCMS.Backups.Before.OperationWorker
+
+    test "closes it, queues the delete after a backup, and shows that it waits",
+         %{conn: conn} do
+      admin = authed_user(:admin)
+      slug = "fl-held-#{System.unique_integer([:positive])}"
+      form = CMS.create_form!(%{name: "Contact", slug: slug}, actor: admin)
+
+      CMS.create_form_submission!(%{form_id: form.id, data: %{"email" => "a@example.com"}},
+        authorize?: false,
+        tenant: form.org_id
+      )
+
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/forms")
+
+      html =
+        lv
+        |> element(~s(button[phx-click="delete_form"][phx-value-id="#{form.id}"]))
+        |> render_click()
+
+      assert html =~ "is closed to new submissions and is deleted once a backup"
+      assert html =~ "Deleting after a backup"
+      refute has_element?(lv, ~s(button[phx-click="delete_form"][phx-value-id="#{form.id}"]))
+      assert {:ok, %{active: false}} = CMS.get_form(form.id, authorize?: false)
+
+      assert_enqueued(
+        worker: OperationWorker,
+        args: %{"operation" => "delete_form", "form_id" => form.id, "was_active" => true}
+      )
+    end
+
+    # A form with a closed message still answers publicly once the request
+    # closes it, but nobody should copy the embed of a form about to go.
+    test "hides its public addresses and embed code while it waits, after a reload too",
+         %{conn: conn} do
+      admin = authed_user(:admin)
+      slug = "fl-going-#{System.unique_integer([:positive])}"
+
+      form =
+        CMS.create_form!(%{name: "Going", slug: slug, closed_message: "Closed for good."},
+          actor: admin
+        )
+
+      CMS.create_form_submission!(%{form_id: form.id, data: %{"email" => "a@example.com"}},
+        authorize?: false,
+        tenant: form.org_id
+      )
+
+      conn = log_in(conn, admin)
+      {:ok, lv, _html} = live(conn, ~p"/editor/forms")
+      assert has_element?(lv, "#copy-embed-#{form.id}")
+
+      lv
+      |> element(~s(button[phx-click="delete_form"][phx-value-id="#{form.id}"]))
+      |> render_click()
+
+      assert has_element?(lv, "#form-deleting-#{form.id}")
+      refute has_element?(lv, "#form-links-#{form.id}")
+      refute has_element?(lv, "#copy-embed-#{form.id}")
+
+      {:ok, lv, _html} = live(conn, ~p"/editor/forms")
+      assert has_element?(lv, "#form-deleting-#{form.id}")
+      refute has_element?(lv, "#form-links-#{form.id}")
+    end
+  end
+
   describe "public addresses (#1783)" do
     # The list once showed `/forms/:slug` while nothing answered there (#1783),
     # then linked the iframe document instead; since #2138 the form has a page
@@ -517,6 +586,25 @@ defmodule KilnCMSWeb.FormLiveTest do
 
       # …because none of them would answer.
       assert get(build_conn(), "/forms/#{slug}/embed").status == 404
+    end
+
+    # #3813: an inactive form with a closed message still answers at its
+    # addresses (with the message), so the list keeps them and says so.
+    test "an inactive form with a closed message keeps its addresses", %{conn: conn} do
+      admin = authed_user(:admin)
+      slug = "fl-closed-#{System.unique_integer([:positive])}"
+
+      form =
+        CMS.create_form!(
+          %{name: "Closed form", slug: slug, active: false, closed_message: "Back in May."},
+          actor: admin
+        )
+
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/forms")
+
+      assert has_element?(lv, "#form-links-#{form.id} a[data-role=hosted-form]")
+      assert has_element?(lv, "#form-closed-#{form.id}", "shows your message while closed")
+      refute has_element?(lv, "#form-links-#{form.id}", "Not public yet")
     end
   end
 

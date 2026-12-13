@@ -18,6 +18,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
 
   alias KilnCMS.CMS
   alias KilnCMS.CMS.Conditions
+  alias KilnCMS.CMS.Errors.FormEntryLimit
   alias KilnCMS.CMS.FormField
   alias KilnCMS.Forms.Autoresponder
   alias KilnCMS.Forms.Availability
@@ -27,6 +28,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
   alias KilnCMS.Forms.Logic
   alias KilnCMS.Forms.Redirect
   alias KilnCMS.Forms.Retention
+  alias KilnCMS.Forms.RetentionWorker
   alias KilnCMSWeb.BackupComponents
   alias KilnCMSWeb.FormConditionsBuilder
   alias KilnCMSWeb.FormRedirectMessages
@@ -115,6 +117,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
          # or `:error`, for the General tab's choice and the Entries tab's
          # deletion dates.
          |> assign(:site_retention, site_retention(actor, socket.assigns.current_org))
+         # Whether this server runs the daily deletion job (#3813): with
+         # `KILN_FORM_RETENTION_CRON=false` nothing is deleted, so no entry
+         # shows a "Deleted on" date it will not keep.
+         |> assign(:retention_job_on, RetentionWorker.enabled?())
          # Entries moderation (#477): nil = every status; a submission id set
          # for the bulk mark actions, cleared on every filter change or reload
          # so a stale selection can't act on rows no longer in view.
@@ -550,6 +556,31 @@ defmodule KilnCMSWeb.FormBuilderLive do
   # The form's public page (#2138), on the org's own host like the snippet.
   defp public_url(form, org), do: KilnCMSWeb.Tenant.base_url(org) <> "/forms/" <> form.slug
 
+  # Whether `/forms/<slug>` answers: an active form, or an inactive one with a
+  # saved closed message (`Form`'s `:closed_by_slug`).
+  defp answers_publicly?(%{active: true}), do: true
+  defp answers_publicly?(form), do: Map.get(form, :closed_message) not in [nil, ""]
+
+  # A console "Learn more" link to a `docs/forms.md` section (#3813).
+  attr :id, :string, required: true
+  attr :section, :string, required: true
+
+  defp learn_more(assigns) do
+    ~H"""
+    <a
+      id={@id}
+      href={docs_url("forms.md#" <> @section)}
+      target="_blank"
+      rel="noopener"
+      class="link inline-flex items-center gap-1 font-medium text-primary-ink"
+    >
+      {gettext("Learn more")}
+      <.icon name="hero-arrow-top-right-on-square" class="size-3.5" />
+      <span class="sr-only">{gettext("(opens in a new tab)")}</span>
+    </a>
+    """
+  end
+
   # The one-line snippet an embedder pastes on their site (see `/embed.js`) —
   # on the org's own host (#557); shared with the forms list.
   defp embed_snippet(slug, org), do: KilnCMSWeb.Embed.form_snippet(slug, org)
@@ -914,13 +945,40 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp mark(socket, ids, action) do
     opts = actor_opts(socket)
 
-    Enum.each(ids, fn id ->
-      with {:ok, submission} <- CMS.get_form_submission(id, opts) do
-        apply(CMS, action, [submission, %{}, opts])
-      end
-    end)
+    # Entries a full form refused to take out of spam (#3813).
+    refused =
+      Enum.count(ids, fn id ->
+        with {:ok, submission} <- CMS.get_form_submission(id, opts),
+             {:error, error} <- apply(CMS, action, [submission, %{}, opts]) do
+          entry_limit?(error)
+        else
+          _marked_or_gone -> false
+        end
+      end)
 
-    socket |> assign(:selected_submissions, MapSet.new()) |> reload_submissions()
+    socket
+    |> assign(:selected_submissions, MapSet.new())
+    |> reload_submissions()
+    |> refused_flash(refused)
+  end
+
+  defp entry_limit?(%Ash.Error.Invalid{errors: errors}),
+    do: Enum.any?(errors, &match?(%FormEntryLimit{}, &1))
+
+  defp entry_limit?(_error), do: false
+
+  defp refused_flash(socket, 0), do: socket
+
+  defp refused_flash(socket, refused) do
+    put_flash(
+      socket,
+      :error,
+      ngettext(
+        "This form already holds its maximum number of entries, so %{count} entry stays in spam. Delete entries or raise Maximum entries to make room.",
+        "This form already holds its maximum number of entries, so %{count} entries stay in spam. Delete entries or raise Maximum entries to make room.",
+        refused
+      )
+    )
   end
 
   defp parse_status("all"), do: nil
@@ -1138,6 +1196,12 @@ defmodule KilnCMSWeb.FormBuilderLive do
 
   defp elem_or_nil({:ok, days}), do: days
   defp elem_or_nil(:error), do: nil
+
+  defp retention_job_off_text,
+    do:
+      gettext(
+        "The daily job that deletes entries is turned off on this server, so no entries are deleted until it is turned back on."
+      )
 
   defp deleted_on(inserted_at, days) do
     case Retention.deletes_at(inserted_at, days) do
@@ -2017,11 +2081,12 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 {gettext("Inactive")}
               </span>
             </h1>
-            <%!-- The form's public page (#2138). Only an active form answers
-                  there, so an inactive one says so instead of showing an
-                  address that 404s. --%>
+            <%!-- The form's public page (#2138). An active form answers
+                  there, and so does an inactive one with a closed message,
+                  which shows the message (#2264, #3813); any other inactive
+                  form says so instead of showing an address that 404s. --%>
             <a
-              :if={@form.active}
+              :if={answers_publicly?(@form)}
               id="form-public-url"
               href={public_url(@form, @current_org)}
               target="_blank"
@@ -2031,7 +2096,18 @@ defmodule KilnCMSWeb.FormBuilderLive do
               {public_url(@form, @current_org)}
               <span class="sr-only">{gettext("(opens in a new tab)")}</span>
             </a>
-            <p :if={!@form.active} id="form-public-url" class="text-xs text-base-content/60">
+            <p
+              :if={!@form.active && answers_publicly?(@form)}
+              id="form-public-closed"
+              class="text-xs text-base-content/70"
+            >
+              {gettext("Inactive: its page shows your message while closed.")}
+            </p>
+            <p
+              :if={!answers_publicly?(@form)}
+              id="form-public-url"
+              class="text-xs text-base-content/60"
+            >
               {gettext("Not public while inactive.")}
             </p>
           </div>
@@ -2868,6 +2944,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     "Times are in %{zone}, the form's time zone. Leave either blank for no limit on that side. Pages can take a few minutes to show the change; submissions are refused on time.",
                     zone: DateLimits.time_zone(@form)
                   )}
+                  <.learn_more
+                    id="gf-availability-docs"
+                    section="open-and-close-a-form-on-a-schedule"
+                  />
                 </p>
                 <div>
                   <label for="gf-max-entries" class="text-sm font-medium">
@@ -2959,6 +3039,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     {gettext(
                       "Entries are deleted this long after they arrive, spam included, by a job that runs once a day. The site default is set in Form settings."
                     )}
+                    <span :if={!@retention_job_on} id="gf-retention-job-off">
+                      {retention_job_off_text()}
+                    </span>
+                    <.learn_more id="gf-retention-docs" section="delete-old-entries-automatically" />
                   </p>
                 </div>
               </fieldset>
@@ -3282,12 +3366,15 @@ defmodule KilnCMSWeb.FormBuilderLive do
               class="flex items-center gap-1.5 text-sm text-base-content/80"
             >
               <.icon name="hero-clock" class="size-4 shrink-0" />
-              <span :if={elem(retention, 1)}>
+              <span :if={elem(retention, 1) && @retention_job_on}>
                 {ngettext(
                   "Entries are deleted %{count} day after they arrive.",
                   "Entries are deleted %{count} days after they arrive.",
                   elem(retention, 1)
                 )}
+              </span>
+              <span :if={elem(retention, 1) && !@retention_job_on}>
+                {retention_job_off_text()}
               </span>
               <span :if={is_nil(elem(retention, 1))}>
                 {gettext("Entries are kept until you delete them.")}
@@ -3454,7 +3541,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 </div>
                 <p
                   :if={
-                    retention != :error &&
+                    @retention_job_on && retention != :error &&
                       deleted_on(submission.inserted_at, elem(retention, 1))
                   }
                   id={"submission-#{submission.id}-deletes"}

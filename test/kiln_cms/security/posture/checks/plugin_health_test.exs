@@ -59,6 +59,14 @@ defmodule KilnCMS.Security.Posture.Checks.PluginHealthTest do
     )
   end
 
+  defp notices_off do
+    Application.put_env(
+      :kiln_cms,
+      SecurityNotices,
+      Keyword.put(Application.get_env(:kiln_cms, SecurityNotices, []), :url, false)
+    )
+  end
+
   # Both names: Hex is asked through `Kiln.Plugins.Health`'s options, the
   # notices feed through `Kiln.SecurityNotices`'s.
   defp stub_both(fun) do
@@ -166,7 +174,7 @@ defmodule KilnCMS.Security.Posture.Checks.PluginHealthTest do
       result = from_cache([hex_plugin()])
 
       assert result.status == :pass
-      assert result.summary =~ "Every plugin matches Hex"
+      assert result.summary == "Every plugin matches Hex and has no known security notice."
       assert result.details == []
     end
   end
@@ -179,13 +187,73 @@ defmodule KilnCMS.Security.Posture.Checks.PluginHealthTest do
     result = from_cache([git_plugin()])
 
     assert result.status == :pass
-    refute result.summary =~ "matches Hex"
+    assert result.summary == "No installed plugin has a known security notice or SDK problem."
 
     assert result.details == [
              "1 plugin comes from git or a path; checked for security notices and SDK support only."
            ]
 
     assert result.facts.unverifiable == 1
+  end
+
+  # #2567: with the notices feed off, the summary says only what was
+  # checked, never that no notice was found.
+  describe "with the notices feed off" do
+    setup do
+      enable()
+      notices_off()
+      :ok
+    end
+
+    test "a git plugin passes on its SDK alone, saying notices were not checked" do
+      stub()
+
+      Health.check(installed: [git_plugin()], force: true)
+      result = from_cache([git_plugin()])
+
+      assert result.status == :pass
+
+      assert result.summary ==
+               "No installed plugin has an SDK problem; security notices were not checked."
+
+      # No Hex plugin, so no Hex advisory was checked either.
+      assert result.details == [
+               "1 plugin comes from git or a path; checked for SDK support only."
+             ]
+
+      refute_received {:request, "kilncms.dev", _path}
+    end
+
+    test "a Hex plugin with a git one beside it says only Hex's advisories were checked" do
+      stub()
+
+      Health.check(installed: [hex_plugin(), git_plugin()], force: true)
+      result = from_cache([hex_plugin(), git_plugin()])
+
+      assert result.status == :pass
+
+      assert result.summary ==
+               "No installed plugin has an SDK problem or a security notice on Hex; the security notices feed was not checked."
+
+      assert result.details == [
+               "1 plugin comes from git or a path; checked for SDK support only.",
+               "The security notices feed is turned off; only Hex's own advisories were checked."
+             ]
+    end
+
+    test "a Hex plugin alone passes against Hex's own advisories" do
+      stub()
+
+      Health.check(installed: [hex_plugin()], force: true)
+      result = from_cache([hex_plugin()])
+
+      assert result.status == :pass
+      assert result.summary == "Every plugin matches Hex and has no security notice on Hex."
+
+      assert result.details == [
+               "The security notices feed is turned off; only Hex's own advisories were checked."
+             ]
+    end
   end
 
   test "a matched low-severity notice warns, naming it" do

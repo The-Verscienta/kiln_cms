@@ -261,6 +261,86 @@ defmodule KilnCMSWeb.BackupConsoleOriginLiveTest do
     end
   end
 
+  describe "the Backups page's server paths (#3781)" do
+    # A failed cron run: its manifest error, and the run imported from it,
+    # name the backup directory, as backup.sh's errors do.
+    defp failed_cron_run!(dir) do
+      error = "pg_dump: could not write #{dir}/db/kiln-db.dump: No space left"
+
+      :ok =
+        KilnCMS.Backups.Manifest.write(dir, %KilnCMS.Backups.Manifest{
+          started_at: DateTime.utc_now(),
+          finished_at: DateTime.utc_now(),
+          trigger: "cron",
+          ok: false,
+          artifacts: [
+            %{
+              kind: "db",
+              path: "#{dir}/db/kiln-db-20261118-031700.dump",
+              bytes: 10,
+              verified: true
+            }
+          ],
+          error: error
+        })
+
+      Backups.import_run!(
+        %{
+          stamp: "20261118-031700",
+          trigger: "cron",
+          status: :failed,
+          components: [],
+          started_at: DateTime.utc_now(),
+          finished_at: DateTime.utc_now(),
+          error: error,
+          artifacts: []
+        },
+        actor: Backups.system()
+      )
+    end
+
+    test "with two organizations and no console host, none is shown", %{
+      conn: conn,
+      admin: admin,
+      tmp_dir: tmp
+    } do
+      dir = Path.join(tmp, "backups")
+      run = failed_cron_run!(dir)
+      second_org!()
+
+      lv = backups(conn, admin)
+      html = render(lv)
+
+      refute html =~ tmp
+      assert has_element?(lv, "#backup-dir-hidden")
+      assert has_element?(lv, "#backup-run-#{run.id} [data-role=error-hidden]")
+      assert html =~ "kiln-db-20261118-031700.dump"
+      assert html =~ "isn&#39;t shown while the console shares its address"
+    end
+
+    test "with no manifest, the note names the file and not where it is", %{
+      conn: conn,
+      admin: admin,
+      tmp_dir: tmp
+    } do
+      second_org!()
+      html = conn |> backups(admin) |> render()
+      refute html =~ tmp
+      assert html =~ "Nothing has written manifest.json in the backup directory yet."
+    end
+
+    test "with one organization, they are shown", %{conn: conn, admin: admin, tmp_dir: tmp} do
+      dir = Path.join(tmp, "backups")
+      run = failed_cron_run!(dir)
+
+      lv = backups(conn, admin)
+      assert has_element?(lv, "dd", dir)
+      assert has_element?(lv, "#backup-run-#{run.id} pre", "could not write #{dir}/db")
+      refute has_element?(lv, "#backup-dir-hidden")
+      refute has_element?(lv, "[data-role=error-hidden]")
+    end
+  end
+
   describe "the Backups page, allowed" do
     @describetag :pg_tools
 

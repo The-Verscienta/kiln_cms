@@ -34,13 +34,16 @@ defmodule KilnCMS.Notifications.Registrations do
 
   ## Who hears
 
-  `recipient?/2`: an account whose tier on the site is admin **without** a
-  temporary platform grant — a standing platform admin, or a member whose
-  active membership there is admin — and that has not been erased. The roster
-  is `KilnCMS.Accounts.Scoping.recipients_with_tier/2`, which leaves out an
-  account held after a database restore, narrowed by this. A
-  temporary platform admin is left out: it may not decide registrations
-  (`StandingAdminOnly`), and a notice it cannot act on is noise.
+  `recipient?/2`: an account that is admin of the site by a **standing** tier
+  (`KilnCMS.Accounts.Registrations.standing_admin?/2`) — a standing platform
+  admin, or a member whose active membership there has the standing role
+  admin — and that has not been erased. The roster is
+  `KilnCMS.Accounts.Scoping.recipients_with_tier/2`, which leaves out an
+  account held after a database restore, narrowed by this. An admin by a
+  temporary grant, on the account or on the membership, is left out: it may
+  not decide registrations (`StandingAdminOnly` for a platform grant, the
+  `standing?: true` policy for a membership one, #2515), and a notice it
+  cannot act on is noise.
 
   Best effort throughout, like every notifier: the confirmation has
   committed, so each site, and each admin within it, is tried on its own and
@@ -49,7 +52,6 @@ defmodule KilnCMS.Notifications.Registrations do
   require Logger
 
   alias KilnCMS.Accounts
-  alias KilnCMS.Accounts.RoleGrant
   alias KilnCMS.Accounts.Scoping
   alias KilnCMS.Accounts.User.Senders.SendRegistrationPending
   alias KilnCMS.Notifications
@@ -127,17 +129,19 @@ defmodule KilnCMS.Notifications.Registrations do
 
   @doc """
   Whether `user` hears about registrations on `org`: admin there by a standing
-  tier — a platform admin, or an active admin membership — and not erased.
+  tier — a standing platform admin, or an active membership whose standing role
+  is admin — and not erased. A temporary grant never counts.
   """
   @spec recipient?(map() | nil, Accounts.Organization.t() | Ash.UUID.t() | nil) :: boolean()
   def recipient?(%{anonymized_at: nil} = user, org),
-    do: Scoping.effective_tier(without_platform_grant(user), org) == :admin
+    do: Accounts.Registrations.standing_admin?(user, org)
 
   def recipient?(_user, _org), do: false
 
   @doc """
   Whether `user` hears about registrations on **any** site: a standing
-  platform admin, or an active admin membership anywhere, and not erased.
+  platform admin, or an active membership anywhere whose standing role is
+  admin, and not erased.
   `notify_on_registration` is one flag across every site, so the settings
   page offers it to such an account whichever site it is opened on.
   """
@@ -154,18 +158,10 @@ defmodule KilnCMS.Notifications.Registrations do
 
   def administers_any_site?(_user), do: false
 
-  # The same rule `Scoping` applies to a member: an active row, its tier with
-  # the membership's own live grant.
-  defp admin_membership?(%{status: :active} = membership),
-    do: RoleGrant.effective_role(membership) == :admin
-
+  # `recipient?/2`'s rule for a member: an active row whose standing role is
+  # admin. A live grant on the membership does not count (#2515).
+  defp admin_membership?(%{status: :active, role: :admin}), do: true
   defp admin_membership?(_membership), do: false
-
-  # The user's own grant removed, so `effective_tier/2` decides on the standing
-  # platform role, then on the membership (whose own grant still counts: a
-  # site's temporary admin may decide that site's registrations).
-  defp without_platform_grant(user),
-    do: Map.merge(user, %{granted_role: nil, granted_role_expires_at: nil})
 
   defp notify(admin, org, site) do
     outcome =

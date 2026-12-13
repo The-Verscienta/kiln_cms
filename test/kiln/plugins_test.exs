@@ -88,6 +88,28 @@ defmodule Kiln.PluginsTest do
     assert {:forward, "/fixture-forward", KilnDepFixture.FeedRouter, []} in Kiln.Plugins.plug_routes()
   end
 
+  # #3812: System's mount reads this; a plugin whose security_checks/0
+  # blocks costs it the deadline, never the page.
+  test "manifest/1 reads security checks under a deadline" do
+    defmodule ManifestBlockingPlugin do
+      use Kiln.Plugin
+
+      def security_checks do
+        Process.sleep(:infinity)
+        []
+      end
+    end
+
+    {micros, {manifest, log}} =
+      :timer.tc(fn ->
+        ExUnit.CaptureLog.with_log(fn -> Kiln.Plugins.manifest(ManifestBlockingPlugin) end)
+      end)
+
+    assert manifest.security_checks == []
+    assert micros < 3_000_000
+    assert log =~ "ManifestBlockingPlugin.security_checks/0 took longer than 1000 ms"
+  end
+
   test "manifests/0 lists a dependency plugin's challenge providers (#2249)" do
     manifest = Enum.find(Kiln.Plugins.manifests(), &(&1.module == KilnDepFixture.Plugin))
 
@@ -1439,6 +1461,58 @@ defmodule Kiln.PluginsTest do
       assert exited =~ "security_checks/0 exit: :gone"
 
       assert Doctor.security_check_problems([KilnDepFixture.Plugin, FixturePlugin]) == []
+    end
+
+    # #3812: the doctor starts no application, and still must not hang on a
+    # plugin whose callback blocks: it reports it instead.
+    test "reports a security_checks/0 or a check's metadata that blocks, without hanging" do
+      defmodule BlockingTitleCheck do
+        use Kiln.Security.Check
+        def id, do: "acme.blocking_title"
+
+        def title do
+          Process.sleep(:infinity)
+          "never"
+        end
+
+        def scope, do: :site
+        def run(_context), do: pass("ok")
+      end
+
+      defmodule BlockingChecksPlugin do
+        use Kiln.Plugin
+
+        def security_checks do
+          Process.sleep(:infinity)
+          []
+        end
+      end
+
+      defmodule BlockingTitlePlugin do
+        use Kiln.Plugin
+        def security_checks, do: [BlockingTitleCheck]
+      end
+
+      alias Mix.Tasks.Kiln.Plugins.Doctor
+
+      {micros, problems} =
+        :timer.tc(fn ->
+          Doctor.security_check_problems([BlockingChecksPlugin, BlockingTitlePlugin],
+            timeout: 100
+          )
+        end)
+
+      assert micros < 2_000_000
+
+      assert Enum.any?(
+               problems,
+               &(&1 =~ "security_checks/0 did not answer within 100 ms")
+             )
+
+      assert Enum.any?(
+               problems,
+               &(&1 =~ "BlockingTitleCheck: its metadata" and &1 =~ "took longer than 100 ms")
+             )
     end
 
     # #937: `test/kiln/block/json_schema_test.exs` proves the *core* render/schema
