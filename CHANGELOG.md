@@ -103,6 +103,13 @@ Every summary line below that was shortened links to its own entry there.
 - **Backups: if you alerted on `kiln_cms_backups_retention_skipped_count` to catch failed `bin/backup prune` runs, check the command's exit code instead; that alert is now only for a backup's own prune step.**
   ([#3457](https://github.com/The-Verscienta/kiln_cms/issues/3457) · [long form](docs/changelog/unreleased.md#retention-skipped-metric-upgrade))
 
+- **robots.txt rules add one table, `site_robots`; run `mix ash.migrate`.**
+  Nothing changes until a site's admin saves rules at `/editor/robots-txt`. Rolling the pin back is safe: the older release ignores the table and every site serves allow-all again.
+  ([#2469](https://github.com/The-Verscienta/kiln_cms/issues/2469) · [long form](docs/changelog/unreleased.md#robots-txt-upgrade))
+- **Forms: add page breaks only once every node runs this release; before v1.14.0 a form with a type it doesn't know fails to load, so delete page breaks before rolling back that far.**
+  No migration, no env var. v1.14.0 to v1.15.x show a form with page breaks on one page, every answer kept.
+  ([#2266](https://github.com/The-Verscienta/kiln_cms/issues/2266) · [long form](docs/changelog/unreleased.md#multi-step-forms-upgrade))
+
 ### Added
 
 - **Security posture: a new installation line, Post-quantum key exchange (`core.post_quantum`), says whether connections Kiln opens offer hybrid ML-KEM-768 + X25519 over TLS and SSH; each boot logs what this node's crypto offers.**
@@ -176,13 +183,23 @@ Every summary line below that was shortened links to its own entry there.
 - **Overview backup strips show the schedule, the last verified backup and the off-site copy, with a quiet line under the grid when all is well.**
   ([#2231](https://github.com/The-Verscienta/kiln_cms/issues/2231) · [long form](docs/changelog/unreleased.md#backup-overview-status-facts))
 - **A platform admin can reset someone's two-step sign-in when they have lost their authenticator app and every recovery code.**
-  In **Accounts**, it removes the app, recovery codes and passkeys, signs them out everywhere and emails them; the admin confirms with their own second factor.
-  ([#2536](https://github.com/The-Verscienta/kiln_cms/issues/2536) · [long form](docs/changelog/unreleased.md#admin-second-factor-reset))
+  In **Accounts**, it removes the app, recovery codes and passkeys, signs them out everywhere and emails them; the admin confirms with their own second factor. A platform admin's own account is reset on the server instead, with `bin/kiln_cms rpc 'KilnCMS.Release.reset_second_factor("…")'`, which tells every platform admin.
+  ([#2536](https://github.com/The-Verscienta/kiln_cms/issues/2536) · [#3844](https://github.com/The-Verscienta/kiln_cms/issues/3844) · [long form](docs/changelog/unreleased.md#admin-second-factor-reset))
 - **System → Plugins ends with a "What these badges mean" link and a pointer to `GET /api/security/plugin-health` for monitors.**
   ([#2567](https://github.com/The-Verscienta/kiln_cms/issues/2567) · [#3140](https://github.com/The-Verscienta/kiln_cms/issues/3140) · [long form](docs/changelog/unreleased.md#plugin-health-guide-and-api))
 - **`GET /api/security/plugin-health` adds `notices.items[].patched` and `integrity.locked`/`integrity.registry`.**
   Both are additive within v1, always present, and null when they don't apply.
   ([#3138](https://github.com/The-Verscienta/kiln_cms/issues/3138) · [docs](docs/api.md#plugin-health-fields))
+
+- **Backup encryption settings, not applied yet.**
+  `BACKUP_ENCRYPTION_KEY` and `BACKUP_ENCRYPTION_RECIPIENT` (and their `_FILE` forms) take an age post-quantum key or recipients. Settings shows each as Set or Not set with its key id. A later release encrypts backups with them.
+  ([#2224](https://github.com/The-Verscienta/kiln_cms/issues/2224) · [long form](docs/changelog/unreleased.md#backup-encryption-settings))
+- **Forms can be split into steps with page breaks: visitors answer one step at a time, and the headless form schema lists the steps.**
+  ([#2266](https://github.com/The-Verscienta/kiln_cms/issues/2266) · [long form](docs/changelog/unreleased.md#multi-step-forms))
+- **robots.txt: a site admin can write per-crawler Allow/Disallow rules and opt out of AI training crawlers, or AI search and assistants too, in one click (Configure → Outbound → robots.txt, `/editor/robots-txt`).**
+  ([#2469](https://github.com/The-Verscienta/kiln_cms/issues/2469) · [long form](docs/changelog/unreleased.md#robots-txt-rules))
+- **The Overview's quiet backup line links to "Finish setting up backups" until the setup page would call the backups protected.**
+  ([#3847](https://github.com/The-Verscienta/kiln_cms/issues/3847) · [long form](docs/changelog/unreleased.md#overview-backup-setup-link))
 
 ### Changed
 
@@ -225,6 +242,18 @@ Every summary line below that was shortened links to its own entry there.
   ([#2567](https://github.com/The-Verscienta/kiln_cms/issues/2567) · [long form](docs/changelog/unreleased.md#plugin-health-not-checked))
 - **`bin/backup prune` now lists what each prunable destination would delete, and a failed prune report no longer counts as a skipped retention pass.**
   ([#3456](https://github.com/The-Verscienta/kiln_cms/issues/3456) · [#3457](https://github.com/The-Verscienta/kiln_cms/issues/3457) · [#3459](https://github.com/The-Verscienta/kiln_cms/issues/3459) · [long form](docs/changelog/unreleased.md#backup-prune-destination-plan))
+
+- **Bot budgets: `meta-externalfetcher`, `DuckAssistBot` and `MistralAI-User` are now AI crawlers; DuckAssistBot goes from 150 to 300 requests a minute by default, and the other two (browsers before) now follow a site's AI crawlers (%).**
+  ([#2469](https://github.com/The-Verscienta/kiln_cms/issues/2469) · [long form](docs/changelog/unreleased.md#ai-crawler-class-2469))
+- **`bin/backup prune` runs up to four destination dry runs at a time under one 10-minute deadline; a destination still going at the deadline reports `timed_out`, one that crashes reports `crashed`.**
+  ([#3845](https://github.com/The-Verscienta/kiln_cms/issues/3845) · [long form](docs/changelog/unreleased.md#backup-prune-concurrent-dry-runs))
+- **The Backups page lists the editor operations waiting on a backup across every site.**
+  ([#3839](https://github.com/The-Verscienta/kiln_cms/issues/3839))
+- **The held-backup warning names editor operations as well as schedules.**
+  ([#3839](https://github.com/The-Verscienta/kiln_cms/issues/3839))
+- **System → Plugins and `mix kiln.plugins.list` say "couldn't be read" for a plugin whose security checks, or whole manifest, didn't answer in time or failed, instead of showing it as contributing nothing.**
+  Every plugin callback they read is now bounded, and so are the doctor's plugin names.
+  ([#3846](https://github.com/The-Verscienta/kiln_cms/issues/3846) · [long form](docs/changelog/unreleased.md#plugin-unread-markers))
 
 ### Fixed
 
@@ -269,6 +298,13 @@ Every summary line below that was shortened links to its own entry there.
 - **`mix kiln.plugins.doctor`, System's plugin list and `mix kiln.plugins.list` no longer hang on a plugin whose `security_checks/0`, or a check's `title/0`, blocks.**
   It is cut off after 1 s, logged once, and reported by the doctor.
   ([#3812](https://github.com/The-Verscienta/kiln_cms/issues/3812) · [long form](docs/changelog/unreleased.md#plugin-metadata-reads-bounded))
+
+- **`bin/backup preflight --json` now prints a JSON error (`core_limit`) on stdout when it can't turn off core files, and an unknown run id's `not_found` message names the id.**
+  ([#3561](https://github.com/The-Verscienta/kiln_cms/issues/3561) · [long form](docs/changelog/unreleased.md#backup-preflight-json-core-limit))
+- **A form whose delete job was killed (a deploy, its time limit) before it deleted is opened again at the next backup hold sweep, and the Forms or Trash page says so.**
+  ([#3840](https://github.com/The-Verscienta/kiln_cms/issues/3840) · [long form](docs/changelog/unreleased.md#killed-operation-job-reopens-form))
+- **The pre-migrate boot log keeps a redacted detail for a failure it has no sentence for.**
+  ([#3842](https://github.com/The-Verscienta/kiln_cms/issues/3842))
 
 ### Security
 
