@@ -823,6 +823,10 @@ defmodule KilnCMSWeb.BlockComponents do
   # `min` comes from. `nil` uses the deployment's zone.
   attr :now, :any, default: nil
 
+  # A page break (#2266) asks nothing, so it has no control, label or help:
+  # the public form draws it as a step, the builder as a divider.
+  def public_form_field(%{field: %{field_type: :page_break}} = assigns), do: ~H""
+
   def public_form_field(assigns) do
     field_id = "#{assigns.id_prefix}-#{assigns.field.name}"
     error_id = assigns.error && field_id <> "-error"
