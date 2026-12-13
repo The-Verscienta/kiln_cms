@@ -103,6 +103,11 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
       content (#2975). `mix kiln.staging.scrub` refuses to run while it
       exists, but a site that never stages is not broken by it.
 
+  Every line names a plugin by its `c:Kiln.Plugin.name/0`, read once per
+  plugin under a deadline of 1000 ms (#3846); a `name/0` that blocks past it,
+  raises, or answers something unusable names the plugin by its module name,
+  so it cannot hang the doctor.
+
   The final line names where each plugin came from: `projects/` (an overlay
   compiled inside the core), `project_deps` (the overlay's dependency list),
   `dependency` (one the core's own mix.exs declares) or `core`.
@@ -125,6 +130,9 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   @impl Mix.Task
   def run(_argv) do
     plugins = Application.get_env(:kiln_cms, :plugins, [])
+    # Every plugin's name, all at once under one deadline, before any line
+    # needs one: `name/0` is plugin code too.
+    plugin_names(plugins)
     # `plugin.blocks()`/`plugin.field_types()` are plain function calls a
     # plugin author can make arbitrarily expensive (a DB lookup, a hex.pm
     # fetch — nothing forbids it); each is otherwise called twice below
@@ -156,7 +164,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
     # a problem: a missing description is a gap for operators, not a fault.
     Enum.each(undescribed(plugins), fn plugin ->
       Mix.shell().info(
-        "note: #{plugin.name()} has no summary/0 — add one line saying what it " <>
+        "note: #{name(plugin)} has no summary/0 — add one line saying what it " <>
           "adds; it's shown in System → Plugins and by mix kiln.plugins.list"
       )
     end)
@@ -215,10 +223,44 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
 
   defp blank_summary?(_summary), do: true
 
+  @doc false
+  # Reads every plugin's name at once under one deadline (`:timeout`, default
+  # 1000 ms), each `Registry.plugin_name/1` in a process of its own
+  # (`Registry.bounded_read/2`), and keeps them for `name/1` in this process.
+  # One that overruns or crashes is named by its module. Public so a test can
+  # read names under a short deadline.
+  @spec plugin_names([module()], keyword()) :: %{module() => String.t()}
+  def plugin_names(plugins, opts \\ []) do
+    timeout = Keyword.get(opts, :timeout, 1000)
+
+    names =
+      plugins
+      |> Enum.map(fn plugin -> fn -> Registry.plugin_name(plugin) end end)
+      |> Registry.bounded_read(timeout)
+      |> Enum.zip_with(plugins, fn
+        {:ok, name}, plugin -> {plugin, name}
+        {:error, _why}, plugin -> {plugin, inspect(plugin)}
+      end)
+      |> Map.new()
+
+    Process.put(__MODULE__, Map.merge(Process.get(__MODULE__, %{}), names))
+    names
+  end
+
+  # A plugin's name for a problem or note line (#3846): the one `plugin_names/2`
+  # read, or, for a plugin it was not asked about (a test calling one check),
+  # read now under the default deadline and kept.
+  defp name(plugin) do
+    case Process.get(__MODULE__, %{}) do
+      %{^plugin => name} -> name
+      _unread -> plugin |> List.wrap() |> plugin_names() |> Map.fetch!(plugin)
+    end
+  end
+
   defp names([], _project_deps), do: "(none)"
 
   defp names(plugins, project_deps),
-    do: Enum.map_join(plugins, ", ", &"#{&1.name()} (#{source(&1, project_deps)})")
+    do: Enum.map_join(plugins, ", ", &"#{name(&1)} (#{source(&1, project_deps)})")
 
   @doc false
   # Core entries of the overlay lock that moved away from mix.lock (#1967).
@@ -307,9 +349,9 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
       Enum.reject(
         [
           domain not in ash &&
-            "#{plugin.name()}: domain #{inspect(domain)} missing from :ash_domains",
+            "#{name(plugin)}: domain #{inspect(domain)} missing from :ash_domains",
           domain not in content &&
-            "#{plugin.name()}: domain #{inspect(domain)} missing from :content_domains"
+            "#{name(plugin)}: domain #{inspect(domain)} missing from :content_domains"
         ],
         &(&1 == false)
       )
@@ -406,19 +448,19 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   defp path_problems(plugin) do
     nav =
       for %{path: path} <- plugin.nav_items(), not String.starts_with?(path, "/") do
-        "#{plugin.name()}: nav path #{inspect(path)} must be absolute"
+        "#{name(plugin)}: nav path #{inspect(path)} must be absolute"
       end
 
     routes =
       for {path, _lv, _action} <- plugin.admin_routes(),
           not String.starts_with?(path, "/editor") do
-        "#{plugin.name()}: admin route #{inspect(path)} must live under /editor"
+        "#{name(plugin)}: admin route #{inspect(path)} must live under /editor"
       end
 
     editor_routes =
       for {path, _lv, _action} <- plugin.editor_routes(),
           not String.starts_with?(path, "/editor") do
-        "#{plugin.name()}: editor route #{inspect(path)} must live under /editor"
+        "#{name(plugin)}: editor route #{inspect(path)} must live under /editor"
       end
 
     public_routes =
@@ -428,7 +470,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
               ["/editor", "/api", "/gql", "/mcp"],
               &String.starts_with?(path, &1)
             ) do
-        "#{plugin.name()}: public route #{inspect(path)} must be absolute and outside /editor, /api, /gql, /mcp"
+        "#{name(plugin)}: public route #{inspect(path)} must be absolute and outside /editor, /api, /gql, /mcp"
       end
 
     nav ++ routes ++ editor_routes ++ public_routes
@@ -468,14 +510,14 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   defp plug_route_problem(plugin, route, core_roots) do
     case Kiln.Plugins.PlugRoute.validate(route) do
       {:error, reason} ->
-        "#{plugin.name()}: plug route #{reason}"
+        "#{name(plugin)}: plug route #{reason}"
 
       :ok ->
         {_verb, path, _plug, _opts} = route
         root = Kiln.Plugins.PlugRoute.root(path)
 
         if root in core_roots do
-          "#{plugin.name()}: plug route #{inspect(path)} sits under /#{root}, " <>
+          "#{name(plugin)}: plug route #{inspect(path)} sits under /#{root}, " <>
             "which core routes already own"
         end
     end
@@ -488,7 +530,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
         {plugin_b, {verb_b, path_b, plug_b, _}} <- Enum.drop(claims, index + 1),
         :public_route != plug_a or :public_route != plug_b,
         Kiln.Plugins.PlugRoute.overlap?({verb_a, path_a}, {verb_b, path_b}) do
-      "#{plugin_a.name()}: plug route #{inspect(path_a)} overlaps #{plugin_b.name()}'s " <>
+      "#{name(plugin_a)}: plug route #{inspect(path_a)} overlaps #{name(plugin_b)}'s " <>
         "#{route_kind(plug_b)} #{inspect(path_b)}"
     end
   end
@@ -537,7 +579,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
 
     plugins
     |> Enum.flat_map(fn plugin ->
-      for mod <- blocks_by_plugin[plugin], do: {Kiln.Block.Info.name(mod), plugin.name()}
+      for mod <- blocks_by_plugin[plugin], do: {Kiln.Block.Info.name(mod), name(plugin)}
     end)
     |> Enum.group_by(&elem(&1, 0))
     |> Enum.flat_map(fn {name, owners} ->
@@ -562,7 +604,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
     # needs, so this can't safely duplicate the check inline without losing it.
     contract =
       for {plugin, mod} <- declared, not field_type_module?(mod) do
-        "#{plugin.name()}: field type #{inspect(mod)} does not implement Kiln.FieldType"
+        "#{name(plugin)}: field type #{inspect(mod)} does not implement Kiln.FieldType"
       end
 
     # Core types *and* the in-tree `Kiln.FieldType` implementations
@@ -591,7 +633,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
 
     Enum.flat_map(plugins, fn plugin ->
       for {queue, _limit} <- plugin.oban_queues(), queue in core do
-        "#{plugin.name()}: queue #{inspect(queue)} redefines a core Oban queue"
+        "#{name(plugin)}: queue #{inspect(queue)} redefines a core Oban queue"
       end
     end)
   end
@@ -623,14 +665,14 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
 
     contract =
       for {plugin, mod} <- contract do
-        "#{plugin.name()}: image backend #{inspect(mod)} does not implement Kiln.ImageBackend"
+        "#{name(plugin)}: image backend #{inspect(mod)} does not implement Kiln.ImageBackend"
       end
 
     named = for {plugin, mod} <- backends, do: {plugin, mod, backend_name(mod)}
 
     names =
       for {plugin, mod, name} <- named, not usable_backend_name?(name) do
-        "#{plugin.name()}: image backend #{inspect(mod)} needs a name/0 of 1-64 characters, " <>
+        "#{name(plugin)}: image backend #{inspect(mod)} needs a name/0 of 1-64 characters, " <>
           "got #{inspect(name)}"
       end
 
@@ -669,7 +711,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
 
     contract =
       for {plugin, mod} <- contract do
-        "#{plugin.name()}: backup destination #{inspect(mod)} does not implement " <>
+        "#{name(plugin)}: backup destination #{inspect(mod)} does not implement " <>
           "Kiln.BackupDestination"
       end
 
@@ -680,7 +722,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
 
     kinds =
       for {plugin, mod, :error} <- unkinded do
-        "#{plugin.name()}: backup destination #{inspect(mod)} needs a kind/0 of lowercase " <>
+        "#{name(plugin)}: backup destination #{inspect(mod)} needs a kind/0 of lowercase " <>
           "letters, digits and _, at most 32 characters"
       end
 
@@ -688,7 +730,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
 
     taken =
       for {plugin, mod, {:ok, kind}} <- kinded, kind in core do
-        "#{plugin.name()}: backup destination #{inspect(mod)} takes the kind " <>
+        "#{name(plugin)}: backup destination #{inspect(mod)} takes the kind " <>
           "#{inspect(kind)} of one of Kiln's own destinations"
       end
 
@@ -711,7 +753,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
       for {plugin, mod, {:ok, _kind}} <- kinded,
           :resume in declared_supports(mod),
           not function_exported?(mod, :abort_upload, 3) do
-        "#{plugin.name()}: backup destination #{inspect(mod)} declares :resume in supports/0 " <>
+        "#{name(plugin)}: backup destination #{inspect(mod)} declares :resume in supports/0 " <>
           "but does not implement abort_upload/3, so its uploads are never resumed"
       end
 
@@ -793,7 +835,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
 
     malformed =
       for {plugin, {:error, message}} <- raw,
-          do: "#{plugin.name()}: challenge_providers/0 #{message}"
+          do: "#{name(plugin)}: challenge_providers/0 #{message}"
 
     entries =
       for {plugin, {:ok, list}} <- raw,
@@ -805,14 +847,14 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
     malformed =
       malformed ++
         for {plugin, entry} <- not_modules do
-          "#{plugin.name()}: challenge_providers/0 entry #{inspect(entry)} is not a module"
+          "#{name(plugin)}: challenge_providers/0 entry #{inspect(entry)} is not a module"
         end
 
     conformance =
       for {plugin, mod} <- declared,
           {:error, problems} <- [Kiln.Challenge.Provider.conformance(mod)],
           problem <- problems do
-        "#{plugin.name()}: challenge provider #{inspect(mod)}: #{problem}"
+        "#{name(plugin)}: challenge provider #{inspect(mod)}: #{problem}"
       end
 
     built_in_ids = Enum.map(KilnCMS.Challenge.Registry.built_in(), & &1.id())
@@ -825,7 +867,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
 
     built_in_collisions =
       for {plugin, mod, id} <- named, id in built_in_ids do
-        "#{plugin.name()}: challenge provider #{inspect(mod)} takes the id #{inspect(id)}, " <>
+        "#{name(plugin)}: challenge provider #{inspect(mod)} takes the id #{inspect(id)}, " <>
           "which is a built-in's: it can never be selected"
       end
 
@@ -907,7 +949,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
     # plugin code too, and may be what blocked.
     malformed =
       for {plugin, {:error, message}} <- raw,
-          do: "#{plugin.name()}: security_checks/0 #{message}"
+          do: "#{name(plugin)}: security_checks/0 #{message}"
 
     malformed =
       malformed ++
@@ -924,7 +966,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
     malformed =
       malformed ++
         for {plugin, entry} <- not_modules do
-          "#{plugin.name()}: security_checks/0 entry #{inspect(entry)} is not a module"
+          "#{name(plugin)}: security_checks/0 entry #{inspect(entry)} is not a module"
         end
 
     unique = Enum.uniq_by(declared, &elem(&1, 1))
@@ -939,14 +981,14 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
 
     conformance =
       for {plugin, mod, {:error, problems}} <- described, problem <- problems do
-        "#{plugin.name()}: security check #{inspect(mod)}: #{problem}"
+        "#{name(plugin)}: security check #{inspect(mod)}: #{problem}"
       end
 
     named = for {plugin, mod, {:ok, %{id: id}}} <- described, do: {plugin, mod, id}
 
     reserved =
       for {plugin, mod, id} <- named, String.starts_with?(id, "core.") do
-        "#{plugin.name()}: security check #{inspect(mod)} takes the id #{inspect(id)}, " <>
+        "#{name(plugin)}: security check #{inspect(mod)} takes the id #{inspect(id)}, " <>
           "which is reserved for KilnCMS's own checks: it is never shown"
       end
 
@@ -962,7 +1004,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
           [
             "security check id #{inspect(id)} is declared by more than one module " <>
               "(#{Enum.map_join(many, ", ", fn {_p, mod, _id} -> inspect(mod) end)}); " <>
-              "only #{first.name()}'s is shown"
+              "only #{name(first)}'s is shown"
           ]
       end)
 
@@ -1057,7 +1099,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
 
     schema_raise_problems =
       for {plugin, module, {:error, message}} <- probed do
-        "#{plugin.name()}: block #{inspect(module)}'s json_schema/0 raised (#{message})"
+        "#{name(plugin)}: block #{inspect(module)}'s json_schema/0 raised (#{message})"
       end
 
     unsound = MapSet.new(for {_plugin, module, {:error, _}} <- probed, do: module)
@@ -1126,7 +1168,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
 
   defp block_validation_problems(plugin, name, {:error, errors}) do
     for error <- errors do
-      "#{plugin.name()}: block #{inspect(name)} :json render disagrees with its " <>
+      "#{name(plugin)}: block #{inspect(name)} :json render disagrees with its " <>
         "exported schema (#{error}) — reconcile via c:Kiln.Block.Renderer.json_schema/0"
     end
   end
@@ -1247,7 +1289,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
         cond do
           is_nil(manifest) ->
             [
-              "#{plugin.name()}: field type #{inspect(mod.name())} names hook #{inspect(hook)}, " <>
+              "#{name(plugin)}: field type #{inspect(mod.name())} names hook #{inspect(hook)}, " <>
                 "but no colocated-hook manifest was found at #{colocated_manifest_path()}"
             ]
 
@@ -1256,7 +1298,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
 
           true ->
             [
-              "#{plugin.name()}: field type #{inspect(mod.name())} names hook #{inspect(hook)}, " <>
+              "#{name(plugin)}: field type #{inspect(mod.name())} names hook #{inspect(hook)}, " <>
                 "which is not a bundled colocated hook (declare it as " <>
                 ~s(<script :type={ColocatedHook} name=".Name"> in a template of a module that ) <>
                 "uses Phoenix.Component, " <>
@@ -1266,7 +1308,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
 
       other ->
         [
-          "#{plugin.name()}: field type #{inspect(mod.name())} input_hook/1 returned " <>
+          "#{name(plugin)}: field type #{inspect(mod.name())} input_hook/1 returned " <>
             "#{inspect(other)}; expected %{hook: name, data: map} or nil"
         ]
     end
@@ -1287,7 +1329,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   end
 
   defp widget_problems(plugin, mod) do
-    subject = "#{plugin.name()}: field type #{inspect(mod.name())} widgets/1"
+    subject = "#{name(plugin)}: field type #{inspect(mod.name())} widgets/1"
 
     case mod.widgets(widget_probe(mod)) do
       widgets when is_list(widgets) ->
@@ -1332,7 +1374,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   end
 
   defp list_problems(plugin, mod) do
-    subject = "#{plugin.name()}: field type #{inspect(mod.name())}"
+    subject = "#{name(plugin)}: field type #{inspect(mod.name())}"
 
     answers =
       for callback <- [:multiple?, :unique_items?],
@@ -1458,7 +1500,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   end
 
   defp list_notes(plugin, mod) do
-    subject = "#{plugin.name()}: field type #{inspect(mod.name())}"
+    subject = "#{name(plugin)}: field type #{inspect(mod.name())}"
     list? = KilnCMS.CMS.FieldTypes.Capability.list_capable?(mod)
 
     unique? =
@@ -1536,7 +1578,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   # `field_type_divergence/2`) — kept as one template so the phrasing doesn't
   # drift between them.
   defp raised_problem(plugin, subject, action, exception) do
-    ["#{plugin.name()}: #{subject} raised while #{action} (#{Exception.message(exception)})"]
+    ["#{name(plugin)}: #{subject} raised while #{action} (#{Exception.message(exception)})"]
   end
 
   # A synthetic probe `definition` inevitably leaves most `FieldDefinition`
@@ -1589,7 +1631,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
 
       {:ok, other} ->
         [
-          "#{plugin.name()}: field type #{inspect(mod.name())} declares composite input_parts/1 " <>
+          "#{name(plugin)}: field type #{inspect(mod.name())} declares composite input_parts/1 " <>
             "but cast/2 returns #{value_kind(other)}, not an object — declare " <>
             "c:Kiln.FieldType.json_schema/1 to describe the delivered shape"
         ]
@@ -1624,7 +1666,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   defp divergence_problem(plugin, mod, actual, expected, location, widget_ref) do
     if divergent?(actual, expected) do
       [
-        "#{plugin.name()}: field type #{inspect(mod.name())}'s cast/2 returns #{actual} " <>
+        "#{name(plugin)}: field type #{inspect(mod.name())}'s cast/2 returns #{actual} " <>
           "#{location}, but #{widget_ref} implies #{expected} — declare " <>
           "c:Kiln.FieldType.json_schema/1 if this is intentional"
       ]

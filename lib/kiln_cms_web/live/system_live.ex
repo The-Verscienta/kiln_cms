@@ -639,7 +639,10 @@ defmodule KilnCMSWeb.SystemLive do
     default: nil,
     doc: "the report's `state` (`:disabled` when checks are off), or nil while none is held"
 
-  defp plugin_row(assigns) do
+  @doc false
+  # Public so a test can render a manifest no configured plugin produces (an
+  # unread one, #3846): the suite's plugins are compile-time config.
+  def plugin_row(assigns) do
     assigns =
       assigns
       |> assign(:badge, plugin_badge(assigns.status, assigns.report_state))
@@ -664,6 +667,30 @@ defmodule KilnCMSWeb.SystemLive do
           <.badge variant={elem(@badge, 0)}>{elem(@badge, 1)}</.badge>
         </span>
       </div>
+
+      <p
+        :if={unread(@plugin, :unread)}
+        class="plugin-unread mt-1 flex items-baseline gap-1.5 text-sm"
+        data-unread={unread(@plugin, :unread)}
+      >
+        <.icon name="hero-exclamation-triangle" class="size-3.5 shrink-0 text-warning-ink" />
+        <span>
+          <span class="font-medium">{gettext("Couldn't be read")}</span>
+          — {unread_text(unread(@plugin, :unread))} {gettext("What it adds is not listed.")}
+        </span>
+      </p>
+
+      <p
+        :if={!unread(@plugin, :unread) && unread(@plugin, :security_checks_unread)}
+        class="plugin-checks-unread mt-1 flex items-baseline gap-1.5 text-sm"
+        data-unread={unread(@plugin, :security_checks_unread)}
+      >
+        <.icon name="hero-exclamation-triangle" class="size-3.5 shrink-0 text-warning-ink" />
+        <span>
+          <span class="font-medium">{gettext("Security checks: couldn't be read")}</span>
+          — {unread_text(unread(@plugin, :security_checks_unread))}
+        </span>
+      </p>
 
       <ul :if={@reasons != []} class="plugin-health-reasons mt-1 space-y-0.5 text-sm">
         <li :for={reason <- @reasons} class="flex items-baseline gap-1.5">
@@ -700,7 +727,10 @@ defmodule KilnCMSWeb.SystemLive do
 
       <p :if={@plugin.summary} class="mt-1 text-sm text-base-content/70">{@plugin.summary}</p>
 
-      <p :if={is_nil(@plugin.summary)} class="mt-1 text-sm italic text-base-content/50">
+      <p
+        :if={is_nil(@plugin.summary) && !unread(@plugin, :unread)}
+        class="mt-1 text-sm italic text-base-content/50"
+      >
         {gettext(
           "This plugin doesn't describe itself. Its author can add a one-line %{callback} — the list below says what it adds in the meantime.",
           callback: "summary/0"
@@ -746,7 +776,10 @@ defmodule KilnCMSWeb.SystemLive do
         </div>
       </details>
 
-      <p :if={@contributions == []} class="mt-2 text-xs text-base-content/60">
+      <p
+        :if={@contributions == [] && !unread(@plugin, :unread)}
+        class="mt-2 text-xs text-base-content/60"
+      >
         {gettext("Catalog metadata only — contributes nothing to this instance.")}
       </p>
     </li>
@@ -888,6 +921,19 @@ defmodule KilnCMSWeb.SystemLive do
   defp short_checksum(checksum) when is_binary(checksum), do: String.slice(checksum, 0, 12)
   defp short_checksum(_checksum), do: "?"
 
+  # #3846: whether a manifest (`:unread`) or its security checks
+  # (`:security_checks_unread`) could not be read, and why; nil when it was.
+  # `Map.get`: a manifest built before #3846 has neither key.
+  defp unread(manifest, key) do
+    case Map.get(manifest, key) do
+      why when why in [:timeout, :crashed] -> why
+      _read -> nil
+    end
+  end
+
+  defp unread_text(:timeout), do: gettext("it took too long to answer.")
+  defp unread_text(:crashed), do: gettext("it failed when asked.")
+
   # The kinds a plugin actually contributes, as {label, count} pairs. The same
   # data `mix kiln.plugins.list` prints as a sentence; laid out as label/count
   # here so the labels translate without a plural rule per kind.
@@ -918,6 +964,10 @@ defmodule KilnCMSWeb.SystemLive do
   # the one the plugin already shows editors (a block's inserter label, a
   # field type's picker label, a nav item's text), so the panel invents no copy
   # of its own. `{kind, [{title, detail | nil}]}`, empty kinds dropped.
+  # An unread manifest holds nothing to describe, and asking the plugin again
+  # (its routes, below) is what it could not answer.
+  defp features(%{unread: why}) when why in [:timeout, :crashed], do: []
+
   defp features(manifest) do
     plugin = manifest.module
 

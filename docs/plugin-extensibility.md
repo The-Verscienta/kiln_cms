@@ -126,6 +126,12 @@ policies or web layer is an overlay.
    registered, and names each plugin's source.
 4. **Discover what's installed** — `mix kiln.plugins.list` prints every
    installed plugin with its catalog metadata and contribution surface.
+   Every callback it reads is plugin code, so it and **Operations → System
+   → Plugins** read each plugin under a one-second deadline (#3846). A
+   plugin that doesn't answer in time, or fails when asked, is listed as
+   "couldn't be read" (its security checks alone, or the whole plugin when
+   `name/0`, `domains/0`, `blocks/0` or another callback is what failed),
+   not as one that contributes nothing.
 5. **Keep checking it after it ships** — **Operations → System → Plugins**
    (platform admins) compares each plugin from Hex with hex.pm (has the
    package changed there since this build, is the release retired, has the
