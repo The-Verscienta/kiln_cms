@@ -17,8 +17,18 @@ defmodule KilnCMSWeb.BackupSettingsLive do
 
   `BACKUP_RCLONE_REMOTE`'s value (a remote can carry credentials: only
   whether it is set, with a link to the Destinations tab),
-  `BACKUP_DATABASE_URL` (no row at all), and a refused value's raw text (only
-  that it was refused and the default used).
+  `BACKUP_DATABASE_URL` (no row at all), a refused value's raw text (only
+  that it was refused and the default used), and any encryption key: the
+  `BACKUP_ENCRYPTION_KEY` and `BACKUP_ENCRYPTION_RECIPIENT` rows (#2224) say
+  "Set" or "Not set" and show only the short key ids, public fingerprints a
+  manifest will use to name the key a backup needs.
+
+  ## Encryption is not applied yet
+
+  This release reads and checks the encryption variables but encrypts no
+  backup, so a set encryption row carries the note "Not applied to backups
+  yet" (ADR 0112): an operator must not read "Set" as "my backups are
+  encrypted".
 
   ## While the console shares an origin
 
@@ -151,6 +161,15 @@ defmodule KilnCMSWeb.BackupSettingsLive do
             <div class="flex min-w-0 flex-col items-end gap-1 text-right">
               <.setting_value row={row} hidden?={hidden?(row, @origin_refusal)} />
               <span
+                :if={row.kind == :encryption and row.value != []}
+                id={not_applied_note_id(row.var)}
+                data-role="note"
+                class="inline-flex items-center gap-1 text-xs text-warning-ink"
+              >
+                <.icon name="hero-exclamation-triangle" class="size-3.5 shrink-0" />
+                {gettext("Not applied to backups yet")}
+              </span>
+              <span
                 :if={row.var in @skipped_vars and row.value == true}
                 id={skipped_note_id(row.var)}
                 data-role="note"
@@ -226,6 +245,26 @@ defmodule KilnCMSWeb.BackupSettingsLive do
     """
   end
 
+  defp setting_value(%{row: %{kind: :encryption}} = assigns) do
+    ~H"""
+    <span data-role="value" class="text-sm">
+      <%= if @row.value == [] do %>
+        {gettext("Not set")}
+      <% else %>
+        {gettext("Set")}
+        <span
+          :for={key_id <- @row.value}
+          data-role="key-id"
+          title={gettext("Key id (a public fingerprint, not the key)")}
+          class="ml-1 font-mono text-xs text-base-content/70"
+        >
+          {KilnCMS.Backups.Crypt.short_key_id(key_id)}
+        </span>
+      <% end %>
+    </span>
+    """
+  end
+
   defp setting_value(assigns) do
     ~H"""
     <span data-role="value" class="break-words text-sm">{value_text(@row)}</span>
@@ -244,6 +283,10 @@ defmodule KilnCMSWeb.BackupSettingsLive do
   # "BACKUP_BEFORE_EMPTY_TRASH" -> "backup-before-empty-trash-skipped".
   defp skipped_note_id(var),
     do: (var |> String.downcase() |> String.replace("_", "-")) <> "-skipped"
+
+  # "BACKUP_ENCRYPTION_KEY" -> "backup-encryption-key-not-applied".
+  defp not_applied_note_id(var),
+    do: (var |> String.downcase() |> String.replace("_", "-")) <> "-not-applied"
 
   defp label("BACKUP_ENABLED"), do: gettext("In-app backups")
   defp label("BACKUP_DIR"), do: gettext("Backup directory")
@@ -275,6 +318,8 @@ defmodule KilnCMSWeb.BackupSettingsLive do
     do: gettext("Reuse a backup before deleting a form from the last")
 
   defp label("BACKUP_BEFORE_ALLOW_FAILURE"), do: gettext("Go ahead when the backup fails")
+  defp label("BACKUP_ENCRYPTION_KEY"), do: gettext("Encryption key (can restore)")
+  defp label("BACKUP_ENCRYPTION_RECIPIENT"), do: gettext("Encryption recipients (encrypt only)")
 
   defp value_text(%{kind: :flag, value: true}), do: gettext("On")
   defp value_text(%{kind: :flag, value: false}), do: gettext("Off")
