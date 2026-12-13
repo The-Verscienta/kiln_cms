@@ -7,7 +7,9 @@ defmodule KilnCMS.Backups.Setup do
 
   Nothing here is stored: every answer is worked out from what the caller
   read (`KilnCMS.Backups.status/0` above all), so it survives a reload or a
-  restart and every platform admin sees the same thing. Pure: no reads.
+  restart and every platform admin sees the same thing. Pure, but for
+  `read_input/2`, the one read: what the setup page and the Overview's
+  backup line (#3847) both work from.
 
   ## The steps
 
@@ -51,6 +53,9 @@ defmodule KilnCMS.Backups.Setup do
   included). Unreadable schedules show no banner.
   """
 
+  alias KilnCMS.Backups
+  alias KilnCMS.Backups.Destination
+
   @steps [:schedule, :destination, :test, :backup]
 
   @recent_days 8
@@ -78,6 +83,49 @@ defmodule KilnCMS.Backups.Setup do
           required(:offsite_later?) => boolean(),
           required(:offsite_alarm?) => boolean()
         }
+
+  @typedoc """
+  What `read_input/2` reads: `status`, `cron`, `destinations` and
+  `env_remote?` as in `t:input/0`, and `in_flight`
+  (`KilnCMS.Backups.in_flight/0`). The caller adds `offsite_later?` and
+  `offsite_alarm?`, which are its own to decide.
+  """
+  @type read :: %{
+          required(:status) => map(),
+          required(:cron) => %{optional(atom()) => {:ok, boolean()} | {:error, term()}},
+          required(:destinations) => [map()] | :unreadable,
+          required(:env_remote?) => boolean(),
+          required(:in_flight) => term()
+        }
+
+  @doc """
+  Reads what `steps/1` works from: `status_reader` (`Backups.status/0`
+  unless a test replaces it), whether host cron backed each expected
+  component up lately, and the stored destinations, read **as `user`** so
+  the destination policies decide (a refused read is `:unreadable`, never a
+  system-actor read). Blocking: `Backups.status/0` reads `manifest.json`,
+  which may sit on a network mount, so callers run it in a task with a
+  timeout.
+  """
+  @spec read_input(term(), (-> map())) :: read()
+  def read_input(user, status_reader \\ &Backups.status/0) do
+    status = status_reader.()
+
+    %{
+      status: status,
+      cron: Map.new(status.expected, &{&1, Backups.cron_backup_seen(&1)}),
+      destinations: read_destinations(user),
+      env_remote?: Destination.env_destination() != nil,
+      in_flight: Backups.in_flight()
+    }
+  end
+
+  defp read_destinations(user) do
+    case Backups.list_backup_destinations(actor: user) do
+      {:ok, rows} -> Enum.sort_by(rows, &{&1.position, &1.name})
+      {:error, _error} -> :unreadable
+    end
+  end
 
   @doc "The step keys, in order."
   @spec keys() :: [key()]
