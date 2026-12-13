@@ -446,6 +446,18 @@ jobs:
           path: ~/.cache/kiln-apt
           key: ${{ steps.apt-cache.outputs.cache-primary-key }}
 
+      # test/scripts/backup_overlay_test.exs proves a real crash of
+      # `bin/backup preflight` leaves no core file (#3561). It runs only where
+      # a core file lands in the test's own directory: Linux with a plain-name
+      # `kernel.core_pattern`. The runner image hands cores to apport (a pipe),
+      # so the test would skip; a plain `core` makes it run on every shard.
+      # A process writes a core file only where its soft core limit is above
+      # 0; the test raises its own, in its own temporary directory.
+      - name: Let a core file land in the working directory
+        run: |
+          sudo sysctl -w kernel.core_pattern=core
+          cat /proc/sys/kernel/core_pattern
+
       # `coveralls.json` is `mix test --cover` plus the one reporter that does
       # NOT check `minimum_coverage` — a shard's partial number would fail the
       # floor every time. Everything after the task name goes to `mix test`:

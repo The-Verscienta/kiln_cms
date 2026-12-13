@@ -39,7 +39,16 @@ case "${1:-}" in
     # It has part of a backup in memory, which a core file would write to
     # disk. Both limits, so nothing it starts can turn core files on again.
     if ! ulimit -c 0 || [ "$(ulimit -Sc)" != 0 ] || [ "$(ulimit -Hc)" != 0 ]; then
-      echo "bin/backup: couldn't turn off core files, so preflight read nothing" >&2
+      message="couldn't turn off core files, so preflight read nothing"
+      for arg in "$@"; do
+        if [ "$arg" = --json ]; then
+          # The JSON object KilnCMS.Backups.CLI prints for a failure, keys and
+          # values (#3561); stdout only, as the command line never uses stderr.
+          printf '{"command":"preflight","error":{"code":"core_limit","message":"%s"},"exit_code":1,"ok":false,"schema":1}\n' "$message"
+          exit 1
+        fi
+      done
+      echo "bin/backup: $message" >&2
       exit 1
     fi
     exec ./kiln_cms eval "$expr"

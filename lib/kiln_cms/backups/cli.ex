@@ -921,6 +921,9 @@ defmodule KilnCMS.Backups.CLI do
     end
   end
 
+  # A run id names no files, so only a stamp's message can speak of them.
+  defp preflight_message(:not_found, {:id, id}), do: "no backup with id #{id} is recorded"
+
   defp preflight_message(:not_found, target),
     do:
       "no backup #{target_text(target)} is recorded, and this backup directory holds no " <>

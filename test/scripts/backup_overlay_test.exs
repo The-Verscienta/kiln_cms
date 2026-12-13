@@ -191,6 +191,38 @@ defmodule KilnCMS.Scripts.BackupOverlayTest do
       end
     end
 
+    test "that can't be turned off give the CLI's own JSON failure on stdout with --json " <>
+           "(#3561)",
+         ctx do
+      argv = ["preflight", "20261118-031700", "--json"]
+      message = "couldn't turn off core files, so preflight read nothing"
+      {1, expected} = KilnCMS.Backups.CLI.failure(argv, "core_limit", message)
+
+      for before <- [
+            "ulimit() { return 1; }; ",
+            ~s|ulimit() { [ "$1" = -c ] \|\| echo unlimited; }; |
+          ],
+          args <- [argv, ["preflight", "--json", "20261118-031700"]] do
+        File.rm(Path.join(ctx.bin, "calls"))
+        # Output is stdout and stderr together: one JSON line and nothing else.
+        # Key order is the encoder's own, so the objects are compared.
+        assert {out, 1} = backup_with_cores(ctx, args, before: before)
+        assert [_line] = String.split(out, "\n", trim: true)
+        assert String.ends_with?(out, "\n")
+        assert Jason.decode!(out) == Jason.decode!(expected), inspect({before, args})
+
+        assert %{
+                 "schema" => 1,
+                 "command" => "preflight",
+                 "ok" => false,
+                 "exit_code" => 1,
+                 "error" => %{"code" => "core_limit", "message" => ^message}
+               } = Jason.decode!(out)
+
+        assert calls(ctx) == 0
+      end
+    end
+
     @tag skip: @core_skip || false
     test "a real crash leaves none with the limit, and one without it", ctx do
       marker = "COREMARK" <> Base.encode16(:crypto.strong_rand_bytes(9))

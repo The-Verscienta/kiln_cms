@@ -563,6 +563,22 @@ defmodule KilnCMS.Backups.CLITest do
       end
     end
 
+    test "an unknown run id is not said to have no files under its stamp (#3561)" do
+      id = Ecto.UUID.generate()
+
+      assert {1, %{"error" => %{"code" => "not_found", "message" => message}}} =
+               json(["preflight", id])
+
+      assert message == "no backup with id #{id} is recorded"
+      refute message =~ "stamp"
+
+      assert {1, %{"error" => %{"message" => message}}} = json(["preflight", @stamp])
+
+      assert message ==
+               "no backup #{@stamp} is recorded, and this backup directory holds no files " <>
+                 "under its stamp"
+    end
+
     test "the help says what it checks and what exit 0 means, in both forms" do
       for {mode, name} <- [{:eval, "bin/backup preflight"}, {:mix, "mix kiln.backup.preflight"}] do
         {0, help} = main(["help"], mode: mode)

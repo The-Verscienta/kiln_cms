@@ -515,7 +515,9 @@ In detail:
 - **Core files.** `bin/backup preflight` sets both the soft and hard core
   file limits to 0 before it starts the VM. If that fails, it prints
   `bin/backup: couldn't turn off core files, so preflight read nothing` on
-  stderr and exits `1`, with no JSON even with `--json`. `mix
+  stderr and exits `1`. With `--json` it prints the JSON object of
+  [Every command](#every-command) on stdout instead, with the code
+  `core_limit`, and nothing on stderr. `mix
   kiln.backup.preflight` doesn't do this, and neither does calling the
   release's `eval` without `bin/backup`.
 - **Crash reporters.** A core limit of 0 doesn't stop every crash reporter
@@ -535,6 +537,21 @@ page, API or job behind it, and it is refused under `rpc`, so the only check
 on who runs it is access to the host. The run's policy doesn't protect the
 files, and a backup with no run is checked from its files alone. Only
 someone with access to the server can run it.
+
+### Not tested or unsupported
+
+These setups haven't been tested. `preflight` may still work with them, but
+treat what it says about the database with care:
+
+- **A limited database role** (not the database's owner, not a superuser).
+  Some database facts may then be `unknown`.
+- **A read replica, or a connection pooler** (such as PgBouncer) between the
+  app and the database. The facts come from whatever server the connection
+  reaches, which may not be the one you restore to.
+- **PostgreSQL client 18 with an archive from a server running 16 or 17.**
+- **Stopping the command while it hashes a large file.** Stopping it
+  (Ctrl-C, or killing its process) should leave nothing behind, but this
+  hasn't been tested with a large file.
 
 ### It restores nothing
 
@@ -975,14 +992,14 @@ backup directory, the command exits `1`:
 | `lock_unreadable` | 1 | `verify` | The backup lock couldn't be read, so nothing was checked. Try again. |
 | `not_verified` | 1 | `verify` | At least one check failed; the `checks` say which file and why. |
 | `nothing_local` | 1 | `verify` | None of the backup's files is on this host's disk (pruned, or off-site only). |
-| `not_found` | 1 | `preflight` | "no backup … is recorded, and this backup directory holds no files under its stamp", or for a run id, no run has that id. Check the stamp with `bin/backup list` or `ls BACKUP_DIR/db BACKUP_DIR/media`. |
+| `not_found` | 1 | `preflight` | "no backup … is recorded, and this backup directory holds no files under its stamp", or for a run id, "no backup with id … is recorded". Check the stamp with `bin/backup list` or `ls BACKUP_DIR/db BACKUP_DIR/media`. |
 | `not_found_here` | 1 | `preflight` | "this backup directory holds no files of backup …, and its run couldn't be read". The stamp has no files here, and with no run to read, there is nothing to check. |
 | `id_needs_database` | 1 | `preflight` | "a run id can't be looked up without the database; use the backup's stamp instead". |
 | `read_refused` | 1 | `preflight` | "the backup system actor was refused the run; nothing was checked". The run's policy refused the read. A refusal is never taken to mean that there is no run, so no file is checked. |
 | `crash_files_on` | 1 | `preflight` | "Erlang crash files couldn't be turned off, so nothing was read". |
 | `deadline` | 1 | `preflight` | "the checks were stopped at their time limit, so there is no result". The whole command has 3 hours. Any command it started is stopped with it. |
 | `internal` | 1 | `preflight` | "the checks stopped on an unexpected error, so there is no result". The error's text is dropped. Run it again; if it keeps happening, report it. |
-| (no JSON) | 1 | `preflight` | `bin/backup: couldn't turn off core files, so preflight read nothing` on stderr: `bin/backup` couldn't set the core file limit to 0, so it didn't start the command. See [Remaining risks](#remaining-risks). |
+| `core_limit` | 1 | `preflight` | "couldn't turn off core files, so preflight read nothing": `bin/backup` couldn't set the core file limit to 0, so it didn't start the command. Without `--json` it prints `bin/backup: ` and the message on stderr. See [Remaining risks](#remaining-risks). |
 | `destinations_unreadable` | 1 | `prune` | The stored destinations couldn't be read. The local report is still printed. |
 | `destination_plan_failed` | 1 | `prune` | The dry run on one or more destinations failed; the message names them, and each one's `error` says why. Everything else is still reported. |
 | `import`, `read_runs`, `policy`, `ls`, `lstat`, `crashed` | 1 | `prune` | Retention couldn't plan: the import of cron's backups, the History read, the retention policy, or the directory listing failed. Counted as a skipped retention pass (see [above](#see-what-retention-would-delete)). |
