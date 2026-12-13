@@ -231,6 +231,9 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Security
 
+- **A production boot warns when `SECRET_KEY_BASE` looks weak: a value committed in `config/dev.exs` or `config/test.exs`, under 64 bytes, under about 256 bits for its characters, or repeating itself.**
+  The vault, cookies and tokens all derive from it. Boot is never refused, and the warning never includes the value.
+  ([#3827](https://github.com/The-Verscienta/kiln_cms/issues/3827) · [docs](docs/secrets-rotation.md#when-the-boot-log-says-the-value-is-weak))
 - **`mint` (the HTTP client under Req and Finch) moves to 1.12.0 for six advisories: a `partial_chain` handler that skipped the hostname check when the trust store holds an end-entity certificate (EEF-CVE-2026-144982, critical), HTTP/2 CONTINUATION fragments exhausting client memory (EEF-CVE-2026-140329, high), and four medium ones (EEF-CVE-2026-134902, -142018, -143856, -144881).** Lock-only upgrade; no migration, no API change. ([#3836](https://github.com/The-Verscienta/kiln_cms/pull/3836))
 - **The release image offers post-quantum key exchange: its builder moves to Debian trixie (OpenSSL 3.5), so connections to Postgres, storage, webhooks, mail, SSO and SFTP offer hybrid ML-KEM-768 + X25519 first.**
   Built on bookworm's OpenSSL 3.0, OTP's crypto had no ML-KEM; the image build now fails if any of it goes missing. No setting changes, and the other side has to support it too.

@@ -28,6 +28,7 @@ defmodule KilnCMS.Application do
     _ = KilnCMS.Jobs.Logger.attach()
     warn_if_no_mailer_in_prod()
     warn_if_public_base_url_local()
+    warn_if_secret_key_base_weak()
     warn_if_seo_drafting_egresses()
     warn_if_assist_egresses()
     warn_if_ask_egresses()
@@ -848,6 +849,18 @@ defmodule KilnCMS.Application do
   defp warn_if_public_base_url_local do
     if message = KilnCMS.Config.PublicBaseUrl.boot_warning() do
       KilnCMS.Config.Report.warn("PUBLIC_BASE_URL", message)
+    end
+  end
+
+  # A :prod SECRET_KEY_BASE that looks weak (#3827): published in this
+  # repository, under 64 bytes, short of ~256 bits for its alphabet, or
+  # patterned. Everything symmetric derives from it (the vault, cookies,
+  # tokens), so its entropy is their ceiling. A warning, never a raise: a
+  # refused boot would block the rotation that fixes it. The message never
+  # carries the value. See KilnCMS.Config.SecretStrength.
+  defp warn_if_secret_key_base_weak do
+    if message = KilnCMS.Config.SecretStrength.boot_warning() do
+      KilnCMS.Config.Report.warn("SECRET_KEY_BASE", message)
     end
   end
 

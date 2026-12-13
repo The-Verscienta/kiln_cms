@@ -264,15 +264,21 @@ defmodule KilnCMS.FormsTest do
 
     Oban.drain_queue(queue: :mail)
 
-    Swoosh.TestAssertions.assert_email_sent(fn email ->
-      assert email.to == [{"", "team@example.com"}]
-      assert email.html_body =~ "a private note"
-    end)
+    # Draining runs the two jobs in no fixed order, and `assert_email_sent/1`
+    # only reads the next mail in the mailbox, so take both and match each by
+    # its recipient.
+    emails =
+      for _ <- 1..2 do
+        assert_received {:email, email}
+        email
+      end
 
-    Swoosh.TestAssertions.assert_email_sent(fn email ->
-      assert email.to == [{"", "visitor-secret@example.com"}]
+    refute_received {:email, _}
+
+    for to <- ["team@example.com", "visitor-secret@example.com"] do
+      assert email = Enum.find(emails, &(&1.to == [{"", to}])), "no mail to #{to}"
       assert email.html_body =~ "a private note"
-    end)
+    end
 
     for job <- jobs do
       row = KilnCMS.Repo.get!(Oban.Job, job.id)
