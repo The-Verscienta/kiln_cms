@@ -292,6 +292,63 @@ defmodule KilnCMS.Backups.Before.Operations do
       []
   end
 
+  @typedoc "One operation waiting for or running after a backup, as `in_flight_all/0` lists it."
+  @type in_flight_entry :: %{
+          ref: String.t(),
+          operation: operation(),
+          org_id: String.t(),
+          form_id: String.t() | nil,
+          job_state: String.t(),
+          inserted_at: DateTime.t() | nil,
+          attempted_at: DateTime.t() | nil
+        }
+
+  @doc """
+  Every operation of the instance whose job hasn't ended, oldest first, for
+  the Backups page's "Waiting on a backup" (#3839): its ref (its holds'
+  `operation_ref`), site, form, the job's Oban state, and when it was queued
+  and started. A killed job (the same rule as `in_flight/1`) is not listed.
+  `[]` when the jobs can't be read. The page reads the names and holds
+  itself, as the platform admin.
+  """
+  @spec in_flight_all() :: [in_flight_entry()]
+  def in_flight_all do
+    from(j in active_jobs(nil),
+      select: %{
+        args: j.args,
+        state: j.state,
+        inserted_at: j.inserted_at,
+        attempted_at: j.attempted_at
+      }
+    )
+    |> Repo.all()
+    |> Enum.flat_map(&in_flight_entry/1)
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      Logger.warning("Couldn't read the operations in flight: #{inspect(error.__struct__)}")
+      []
+  end
+
+  defp in_flight_entry(%{args: args} = job) do
+    with {:ok, operation} <- OperationWorker.operation(args["operation"]),
+         org_id when is_binary(org_id) <- args["org_id"],
+         ref when is_binary(ref) <- args["ref"] do
+      [
+        %{
+          ref: ref,
+          operation: operation,
+          org_id: org_id,
+          form_id: args["form_id"],
+          job_state: job.state,
+          inserted_at: job.inserted_at,
+          attempted_at: job.attempted_at
+        }
+      ]
+    else
+      _malformed -> []
+    end
+  end
+
   defp in_flight?(org_id, operation, form_id) do
     Enum.any?(in_flight(org_id), fn op ->
       op.operation == operation and (operation == :empty_trash or op.form_id == form_id)
@@ -304,7 +361,9 @@ defmodule KilnCMS.Backups.Before.Operations do
     _error in [DBConnection.ConnectionError, Postgrex.Error] -> :error
   end
 
-  defp active_jobs_query(org_id) do
+  defp active_jobs_query(org_id), do: from(j in active_jobs(org_id), select: j.args)
+
+  defp active_jobs(org_id) do
     worker = inspect(OperationWorker)
 
     # An `executing` job past its own timeout was killed (a deploy, the
@@ -316,8 +375,7 @@ defmodule KilnCMS.Backups.Before.Operations do
       from(j in Oban.Job,
         where: j.worker == ^worker and j.state in ^@active_states,
         where: j.state != "executing" or j.attempted_at >= ^dead_before,
-        order_by: [asc: j.id],
-        select: j.args
+        order_by: [asc: j.id]
       )
 
     case org_id do

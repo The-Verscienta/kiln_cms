@@ -7,8 +7,8 @@ defmodule KilnCMS.Backups.Notices do
       skipped or stopped part-way reports its place; a clean pass over the
       same place clears it. Also from `KilnCMS.Backups.PruneStatus`, for
       the host's `backup.sh prune` (#3003).
-    * `held_deleted/2`, from retention's hold sync: backups a schedule keeps
-      that were deleted outside the app.
+    * `held_deleted/2`, from retention's hold sync: backups a schedule or an editor
+      operation keeps (#2228) that were deleted outside the app.
 
   ## Never in the way of a backup
 
@@ -95,8 +95,8 @@ defmodule KilnCMS.Backups.Notices do
   end
 
   @doc """
-  Record that `units` held by a schedule's keep rule in the backup directory
-  `dir` were deleted outside the app. Nothing for `[]`.
+  Record that `units` a schedule's keep rule or a pre-operation hold kept
+  in the backup directory `dir` were deleted outside the app. Nothing for `[]`.
 
   The notice lists the first ten as `"<kind>:<stamp>"` and counts them all
   in `total`. A notice of the same scope from the last

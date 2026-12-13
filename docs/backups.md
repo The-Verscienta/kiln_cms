@@ -765,15 +765,15 @@ never reported. The report comes once, when the sync removes the stale
 `.hold`; a `.hold` the app can't remove (a directory, say) is never
 reported. When History can't be read, the sync reports nothing and looks
 again next time. A backup [held before an editor operation](#backups-held-before-an-editor-operation)
-has a `.hold` too, so it is reported in the same words, "a backup a schedule
-keeps".
+has a `.hold` too, so it is reported too: the warning says "a backup a
+schedule or an editor operation keeps" for either.
 
 What you see:
 
 - **Backups page:** a yellow warning under the headline, one sentence per
-  backup directory: "On 2026-11-16 03:30 UTC, a backup a schedule keeps was
+  backup directory: "On 2026-11-16 03:30 UTC, a backup a schedule or an editor operation keeps was
   deleted outside the app: Database backup of 2026-07-01 03:17 UTC." (or "…,
-  3 backups a schedule keeps were deleted outside the app: …", naming up to
+  3 backups a schedule or an editor operation keeps were deleted outside the app: …", naming up to
   ten, then "and N more"), followed by "This usually means the host's
   scripts/backup.sh is older than this release and ignores .hold markers.
   Replace it with this release's copy." and an **About the hold markers**
@@ -781,7 +781,7 @@ What you see:
   headline red: the backups themselves still run.
 - **Schedule tab:** the same warning in the box above the schedule list.
 - **Not on Home.**
-- **Server log**, at warning level: "1 backup(s) a schedule keeps were
+- **Server log**, at warning level: "1 backup(s) a schedule or an editor operation keeps were
   deleted outside the app although their .hold markers kept them: db backup
   20260701-031700. The host's scripts/backup.sh is probably older than this
   release and ignores .hold markers".
@@ -3449,7 +3449,7 @@ Above the list, a warning box appears when any of these holds:
 | "The scheduler hasn't run since 2026-11-13 09:12 UTC. Check that background jobs are running." (or "… hasn't run yet.") | The scheduler is on, and no scheduler job has started since the newest run of `KILN_BACKUP_SCHEDULER_CRON` (read in UTC) that is at least five minutes old, although an enabled schedule was created, edited or resumed before that run. Each run gets five minutes to start: at the default `* * * * *` that is five minutes of silence, at `0 * * * *` a tick missed at 09:00 shows from 09:05. A weekday-only cron such as `* * * * 1-5` expects nothing after Friday 23:59 until Monday 00:00, so a weekend shows no warning. With `@reboot`, the threshold is five minutes. It reads Oban's `oban_jobs` table, so a job queue that has stopped shows here. |
 | "Couldn't check when the scheduler last ran." | Reading `oban_jobs` for that check failed. |
 | "Media isn't archived on this deployment, so a schedule can't include it." | A schedule names media and this deployment has no media directory. |
-| "On 2026-11-16 03:30 UTC, a backup a schedule keeps was deleted outside the app: Database backup of 2026-07-01 03:17 UTC." and "This usually means the host's scripts/backup.sh is older than this release and ignores .hold markers. …" | In the last eight days, a marker sync found a backup a schedule keeps deleted by something other than the app, usually the host's cron with an older `backup.sh` ([When a backup a schedule keeps is deleted outside the app](#when-a-backup-a-schedule-keeps-is-deleted-outside-the-app)). |
+| "On 2026-11-16 03:30 UTC, a backup a schedule or an editor operation keeps was deleted outside the app: Database backup of 2026-07-01 03:17 UTC." and "This usually means the host's scripts/backup.sh is older than this release and ignores .hold markers. …" | In the last eight days, a marker sync found a backup a schedule or an editor operation keeps deleted by something other than the app, usually the host's cron with an older `backup.sh` ([When a backup a schedule keeps is deleted outside the app](#when-a-backup-a-schedule-keeps-is-deleted-outside-the-app)). |
 
 In the list, "Couldn't load the backup schedules." means the schedules
 couldn't be read (the alarm thresholds are then the environment's), and
@@ -3725,7 +3725,7 @@ The size half is left out until each covered component has a backup, when
 | "must be at least as long as the schedule's interval, unless a number of backups to keep is set" under **Keep for (days)** | Raise the days to one interval or more, or set **Keep the newest**. |
 | The host-cron notice in the preview | Replace the host's `scripts/backup.sh` (above). The notice is shown whenever cron backed up a component here in the last eight days; the app can't tell which copy of the script cron runs. |
 | "Backup retention skipped: couldn't read the backup schedules (…); nothing was deleted" in the server log and the run's log | The prune couldn't read the schedules, so it deleted nothing ([When retention is skipped or stops](#when-retention-is-skipped-or-stops)). |
-| "… a backup a schedule keeps was deleted outside the app: …" on the Backups page and the Schedule tab | The host's `backup.sh` predates the hold marker and deleted a backup this schedule keeps. Replace it ([When a backup a schedule keeps is deleted outside the app](#when-a-backup-a-schedule-keeps-is-deleted-outside-the-app)). |
+| "… a backup a schedule or an editor operation keeps was deleted outside the app: …" on the Backups page and the Schedule tab | The host's `backup.sh` predates the hold marker and deleted a backup this schedule keeps. Replace it ([When a backup a schedule keeps is deleted outside the app](#when-a-backup-a-schedule-keeps-is-deleted-outside-the-app)). |
 | Backups past `BACKUP_KEEP_DAYS` disappear from a cron-pruned directory, with no warning | The app can't see the directory or reach it with the marker sync, so it neither writes the holds nor notices what cron deleted ([The hold markers](#the-hold-markers)). |
 
 ### Back up more often than daily

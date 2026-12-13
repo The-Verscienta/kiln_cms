@@ -1030,7 +1030,8 @@ defmodule KilnCMS.Backups do
         }
 
   @typedoc """
-  Backups a schedule keeps that were found deleted outside the app (#2931),
+  Backups a schedule or an editor operation keeps that were found deleted
+  outside the app (#2931, #2228),
   as `status/0`'s `held_deleted` lists them: up to ten `"<kind>:<stamp>"`
   units, and how many in all.
   """
@@ -1467,8 +1468,8 @@ defmodule KilnCMS.Backups do
   and a destination's that is gone, disabled or no longer pruned. When those
   can't be read, the notices are shown.
 
-  `held_deleted` lists, per backup directory, the backups a schedule keeps
-  that were found deleted outside the app in the last eight days: `units`
+  `held_deleted` lists, per backup directory, the backups a schedule or an
+  editor operation keeps that were found deleted outside the app in the last eight days: `units`
   (at most ten `"<kind>:<stamp>"`), `total` and `at`, newest first.
 
   Both are `[]` when the notices can't be read: counted

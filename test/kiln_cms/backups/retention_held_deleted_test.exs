@@ -108,7 +108,8 @@ defmodule KilnCMS.Backups.RetentionHeldDeletedTest do
       log = capture_log([level: :warning], fn -> assert {:ok, _} = sync(ctx) end)
 
       assert log =~
-               "1 backup(s) a schedule keeps were deleted outside the app although their " <>
+               "1 backup(s) a schedule or an editor operation keeps were deleted outside " <>
+                 "the app although their " <>
                  ".hold markers kept them: db backup #{@old}."
 
       assert log =~ "scripts/backup.sh is probably older than this release"
@@ -189,7 +190,9 @@ defmodule KilnCMS.Backups.RetentionHeldDeletedTest do
 
       log = capture_log([level: :warning], fn -> assert {:ok, _} = sync(ctx) end)
 
-      assert log =~ "12 backup(s) a schedule keeps were deleted outside the app"
+      assert log =~
+               "12 backup(s) a schedule or an editor operation keeps were deleted outside the app"
+
       assert log =~ "db backup 20200101-000019 and 2 more."
       refute log =~ "20200101-000020"
 

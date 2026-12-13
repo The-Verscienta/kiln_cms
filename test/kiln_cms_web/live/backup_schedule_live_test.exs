@@ -1714,7 +1714,7 @@ defmodule KilnCMSWeb.BackupScheduleLiveTest do
       assert has_element?(
                lv,
                "#schedule-held-deleted",
-               "2 backups a schedule keeps were deleted outside the app: " <>
+               "2 backups a schedule or an editor operation keeps were deleted outside the app: " <>
                  "Database backup of 2026-11-10 02:00 UTC, Media backup of 2026-11-10 02:00 UTC."
              )
 

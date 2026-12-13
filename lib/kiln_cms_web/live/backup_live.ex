@@ -151,9 +151,19 @@ defmodule KilnCMSWeb.BackupLive do
   (`Backups.status/0`'s `retention`) adds a dated headline line in the alarm
   tone, with a link to the guide, until a clean pass there clears it.
 
+  ## Editor operations waiting on a backup (#3839)
+
+  Empty trash and deleting a form with submissions back up first (#2228).
+  "Waiting on a backup" lists, across every site, the operations whose job
+  hasn't ended (`KilnCMS.Backups.Before.Operations.in_flight_all/0`): the
+  site, the form, where it is (queued, waiting for its backup, deleting) and
+  when it was queued and started. It is read with the rest of the page, and
+  again every 15 seconds while one is listed; the names and holds as the
+  platform admin. A job that was killed isn't listed.
+
   ## Held backups deleted outside the app (#2931)
 
-  A backup a schedule keeps that the host's own prune deleted (an older
+  A backup a schedule or an editor operation keeps that the host's own prune deleted (an older
   `scripts/backup.sh` ignoring its `.hold` marker) is a warning under the
   headline (`Backups.status/0`'s `held_deleted`, shown for 8 days after it
   was found), with what to do and a link to the guide. It doesn't raise the
@@ -217,6 +227,7 @@ defmodule KilnCMSWeb.BackupLive do
 
   alias KilnCMSWeb.ConsoleOriginComponents
 
+  alias KilnCMS.Accounts
   alias KilnCMS.Backups
 
   alias KilnCMS.Backups.{
@@ -233,7 +244,9 @@ defmodule KilnCMSWeb.BackupLive do
     Setup
   }
 
+  alias KilnCMS.Backups.Before.Operations
   alias KilnCMS.Backups.Run.Changes.{Cancel, CancelResend, CancelResume}
+  alias KilnCMS.CMS
   alias KilnCMS.Types.UnknownAtom
   alias KilnCMSWeb.BackupDownloadToken
   alias KilnCMSWeb.Params
@@ -312,6 +325,8 @@ defmodule KilnCMSWeb.BackupLive do
        |> assign(:holds, %{})
        |> assign(:holding, [])
        |> assign(:holds_unread?, false)
+       |> assign(:operations, [])
+       |> assign(:operations_timer, nil)
        |> assign(:disk, @idle_disk)
        |> assign(:dir_id, nil)
        |> assign_downloads()
@@ -323,6 +338,7 @@ defmodule KilnCMSWeb.BackupLive do
        |> mark_report_notices_read()
        |> load_status()
        |> load_in_flight()
+       |> load_operations()
        |> poll()
        |> start_import()}
     else
@@ -971,10 +987,19 @@ defmodule KilnCMSWeb.BackupLive do
 
   defp resume_message(_reason), do: gettext("That backup can't be resumed.")
 
+  # The operations' own tick (`load_operations/1`): only that list.
+  @impl true
+  def handle_info(:operations_tick, socket) do
+    socket = assign(socket, :operations_timer, nil)
+
+    if KilnCMSWeb.LiveUserAuth.platform_admin?(socket),
+      do: {:noreply, load_operations(socket)},
+      else: {:noreply, socket}
+  end
+
   # One tick: the panel, the strip and the history follow the backup (the new
   # run appears as `running`, then settles, without a reload). Polling stops
   # when the lock is free, or after `@max_polls`.
-  @impl true
   def handle_info(:refresh, socket) do
     if KilnCMSWeb.LiveUserAuth.platform_admin?(socket) do
       socket =
@@ -1292,6 +1317,111 @@ defmodule KilnCMSWeb.BackupLive do
         |> assign(:holds_unread?, true)
     end
   end
+
+  # The editor operations waiting on a backup, instance-wide (#3839):
+  # `Operations.in_flight_all/0` (`[]` when the jobs can't be read), with
+  # the site and form names and each one's newest hold, read as the
+  # platform admin (their reads' platform-admin bypass). Read at mount, then
+  # on its own tick while any is listed (not with the backup poll, which
+  # runs every 3 seconds): an operation waits up to 2.5 hours and
+  # broadcasts only on its site's topic. A name that couldn't be read is
+  # `:unread`, never "gone".
+  defp load_operations(socket) do
+    user = socket.assigns.current_user
+    ops = Operations.in_flight_all()
+
+    socket
+    |> assign(:operations, with_names(ops, user))
+    |> watch_operations()
+  end
+
+  defp with_names([], _user), do: []
+
+  defp with_names(ops, user) do
+    orgs = read_orgs(ops |> Enum.map(& &1.org_id) |> Enum.uniq(), user)
+    found = if orgs == :unread, do: %{}, else: orgs
+    holds = newest_holds(Enum.map(ops, & &1.ref), user)
+
+    forms =
+      ops
+      |> Enum.filter(&is_binary(&1.form_id))
+      |> Enum.group_by(& &1.org_id, & &1.form_id)
+      |> Enum.flat_map(fn {org_id, ids} -> form_names(found[org_id], ids, user) end)
+      |> Map.new()
+
+    Enum.map(ops, fn op ->
+      Map.merge(op, %{
+        site_name: site_name(orgs, op.org_id),
+        form_name: form_name(forms, op.form_id),
+        hold_status: holds[op.ref]
+      })
+    end)
+  end
+
+  defp site_name(:unread, _org_id), do: :unread
+  defp site_name(orgs, org_id), do: orgs[org_id] && orgs[org_id].name
+
+  defp form_name(forms, form_id) do
+    case Map.fetch(forms, {:unread, form_id}) do
+      {:ok, _} -> :unread
+      :error -> forms[form_id]
+    end
+  end
+
+  defp read_orgs(ids, user) do
+    case Accounts.list_organizations(
+           actor: user,
+           query: [filter: [id: [in: ids]], select: [:id, :name]]
+         ) do
+      {:ok, orgs} -> Map.new(orgs, &{&1.id, &1})
+      {:error, _unreadable} -> :unread
+    end
+  end
+
+  # A site that couldn't be read, or is gone: its forms aren't read either.
+  defp form_names(nil, ids, _user), do: Enum.map(ids, &{{:unread, &1}, true})
+
+  defp form_names(org, ids, user) do
+    case CMS.list_forms(
+           actor: user,
+           tenant: org,
+           query: [filter: [id: [in: ids]], select: [:id, :name]]
+         ) do
+      {:ok, forms} -> Enum.map(forms, &{&1.id, &1.name})
+      {:error, _unreadable} -> Enum.map(ids, &{{:unread, &1}, true})
+    end
+  end
+
+  # Each operation's newest hold's status: `nil` before its first backup
+  # was asked for, or when the holds can't be read.
+  defp newest_holds(refs, user) do
+    case read_holds(
+           actor: user,
+           query: [
+             filter: [operation_ref: [in: refs]],
+             select: [:id, :operation_ref, :status, :inserted_at],
+             sort: [inserted_at: :asc]
+           ]
+         ) do
+      {:ok, holds} -> Map.new(holds, &{&1.operation_ref, &1.status})
+      {:error, _unreadable} -> %{}
+    end
+  end
+
+  defp watch_operations(%{assigns: %{operations_timer: ref}} = socket) when is_reference(ref),
+    do: socket
+
+  defp watch_operations(socket) do
+    if connected?(socket) and socket.assigns.operations != [] do
+      timer = Process.send_after(self(), :operations_tick, operations_poll_ms())
+      assign(socket, :operations_timer, timer)
+    else
+      socket
+    end
+  end
+
+  # `config :kiln_cms, KilnCMSWeb.BackupLive, operations_poll_ms:` (tests).
+  defp operations_poll_ms, do: Keyword.get(live_config(), :operations_poll_ms, 15_000)
 
   # `config :kiln_cms, KilnCMSWeb.BackupLive, read_holds:` (tests only): one
   # of `load_holds/2`'s reads, so a test can fail it.
@@ -1728,7 +1858,7 @@ defmodule KilnCMSWeb.BackupLive do
           </div>
         </section>
 
-        <%!-- Backups a schedule keeps, deleted by the host's own prune
+        <%!-- Backups a schedule or an editor operation keeps, deleted by the host's own prune
               (#2931): the backups still run, so it is a warning, not the
               alarm. --%>
         <section
@@ -1918,6 +2048,7 @@ defmodule KilnCMSWeb.BackupLive do
 
         <.holds_unread :if={@holds_unread?} />
         <.holds_strip holding={@holding} />
+        <.operations_strip operations={@operations} />
 
         <.history
           runs={@runs}
@@ -3024,6 +3155,77 @@ defmodule KilnCMSWeb.BackupLive do
       do: "bg-warning/15 text-warning-ink",
       else: "bg-base-content/10 text-base-content/70"
   end
+
+  attr :operations, :list, required: true
+
+  # The editor operations waiting for a backup or running after one (#3839),
+  # oldest first: site, form, operation, where it is, and when. Nothing
+  # when there are none.
+  defp operations_strip(assigns) do
+    ~H"""
+    <section
+      :if={@operations != []}
+      id="backup-operations"
+      class="rounded-lg border border-info/30 bg-info/5 p-4"
+    >
+      <h2 class="text-xs font-semibold uppercase tracking-wide text-base-content/70">
+        {gettext("Waiting on a backup")}
+      </h2>
+      <ul class="mt-2 space-y-1 text-sm">
+        <li
+          :for={op <- @operations}
+          id={"backup-operation-#{op.ref}"}
+          class="flex flex-wrap items-baseline gap-x-2"
+        >
+          <span class="font-medium">{in_flight_site(op)}</span>
+          <span>{in_flight_operation(op)}</span>
+          <span class="rounded px-1.5 py-0.5 text-xs bg-info/15 text-info-ink" data-role="state">
+            {in_flight_state(op)}
+          </span>
+          <span class="text-xs text-base-content/70 tabular-nums">{in_flight_times(op)}</span>
+        </li>
+      </ul>
+    </section>
+    """
+  end
+
+  defp in_flight_site(%{site_name: name}) when is_binary(name), do: name
+  defp in_flight_site(%{site_name: :unread}), do: gettext("A site (its name couldn't be read)")
+  defp in_flight_site(_gone), do: gettext("A site that no longer exists")
+
+  defp in_flight_operation(%{operation: :empty_trash}), do: gettext("Empty trash")
+
+  defp in_flight_operation(%{operation: :delete_form, form_name: :unread}),
+    do: gettext("Deleting a form (its name couldn't be read)")
+
+  defp in_flight_operation(%{operation: :delete_form, form_name: name}) when is_binary(name),
+    do: gettext("Deleting the form %{name}", name: name)
+
+  defp in_flight_operation(%{operation: :delete_form}),
+    do: gettext("Deleting a form (no longer found)")
+
+  defp in_flight_state(%{job_state: state}) when state in ["available", "scheduled", "retryable"],
+    do: gettext("queued")
+
+  defp in_flight_state(%{hold_status: nil}), do: gettext("starting")
+
+  # Between backup tries: the job takes another (up to 3).
+  defp in_flight_state(%{hold_status: status}) when status in [:backup_failed, :abandoned],
+    do: gettext("waiting for another backup")
+
+  defp in_flight_state(%{hold_status: :running}), do: gettext("deleting (backup held)")
+  defp in_flight_state(%{hold_status: status}), do: hold_status_label(status)
+
+  defp in_flight_times(%{inserted_at: queued, attempted_at: started}) do
+    [
+      queued && gettext("queued %{at}", at: utc(queued)),
+      started && gettext("started %{at}", at: utc(started))
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" · ")
+  end
+
+  defp utc(at), do: Calendar.strftime(at, "%Y-%m-%d %H:%M UTC")
 
   # In place of the holds when they couldn't be read (`load_holds/2`).
   defp holds_unread(assigns) do

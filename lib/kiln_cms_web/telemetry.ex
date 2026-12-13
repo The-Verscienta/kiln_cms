@@ -451,7 +451,7 @@ defmodule KilnCMSWeb.Telemetry do
       sum("kiln_cms.backups.hold.deleted_outside.count",
         tags: [:scope],
         description:
-          "Backups a schedule keeps (a .hold marker) found deleted outside the app, " <>
+          "Backups a schedule or an editor operation keeps (a .hold marker) found deleted outside the app, " <>
             "usually by a host scripts/backup.sh older than this release (#2931)"
       ),
       counter("kiln_cms.backups.notice.failed.count",

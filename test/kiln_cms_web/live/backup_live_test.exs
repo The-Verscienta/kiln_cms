@@ -4437,7 +4437,7 @@ defmodule KilnCMSWeb.BackupLiveTest do
       assert has_element?(
                lv,
                "#backup-held-deleted-0",
-               "a backup a schedule keeps was deleted outside the app: " <>
+               "a backup a schedule or an editor operation keeps was deleted outside the app: " <>
                  "Database backup of 2026-11-10 02:00 UTC."
              )
 
@@ -4462,7 +4462,7 @@ defmodule KilnCMSWeb.BackupLiveTest do
       assert has_element?(
                lv,
                "#backup-held-deleted-0",
-               "12 backups a schedule keeps were deleted outside the app: " <>
+               "12 backups a schedule or an editor operation keeps were deleted outside the app: " <>
                  "Media backup of 2026-11-10 02:00 UTC"
              )
 
