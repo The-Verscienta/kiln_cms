@@ -34,7 +34,8 @@ is set:
 
 - **Off:** changing a platform role, granting a temporary role, audiences,
   password resets, approving an account held after a restore, lifting a
-  sign-in pause, signing an account out everywhere, deleting an account,
+  sign-in pause, resetting someone's two-step sign-in, signing an account out
+  everywhere, deleting an account,
   adding or inviting members, changing a member's tier or custom role,
   resending an invitation, and the custom roles.
 - **Still on:** on the team page, removing a member, revoking an invitation
@@ -1810,6 +1811,129 @@ KilnCMS.Accounts.lift_user_sign_in_pause(user.id,
 
 `KilnCMS.Accounts.can_lift_user_sign_in_pause?/2` answers the policy half.
 The run is `KilnCMS.Accounts.AdminSignInUnlock`.
+
+## Reset someone's two-step sign-in
+
+Someone who loses their authenticator app **and** every recovery code, and has
+no passkey left, can't get past the second step of signing in. Once a site
+requires two-step sign-in
+([two-factor-auth.md](two-factor-auth.md#require-two-step-sign-in-on-your-site)),
+they have no way back on their own. **Reset two-step sign-in** is that way
+back. In one step it:
+
+- turns their authenticator app off and deletes its recovery codes;
+- deletes every passkey on the account;
+- signs them out of every browser, app and held sign-in, and closes their
+  open pages;
+- records it in this site's security log and in the instance log;
+- emails them that an administrator reset it.
+
+It doesn't touch their password, role, memberships, API keys or push
+devices.
+
+On their next sign-in they use their password or an emailed sign-in link. If
+a site they belong to requires two-step sign-in, they set up a new
+authenticator app or passkey before they get any further, under the same
+rules as a first enrolment (for a password sign-in past the site's deadline,
+that includes proving their email).
+
+### Who can reset, and on whom
+
+- **You:** your **standing** role must be platform admin. A temporary
+  platform admin, a site's admin, an editor and a viewer are refused. You
+  also need a second factor of your own (you confirm with it below).
+- **The account:** a member of the site whose console you are on (or a
+  legacy account with no membership, on the default site), not erased, and
+  holding at least one factor.
+- **Not your own account.** Reset your own in **Settings**, where turning the
+  authenticator app off asks for a code from it.
+- On an install with several sites and `KILN_CONSOLE_HOST` unset, the button
+  is turned off
+  ([While the console shares an origin](#while-the-console-shares-an-origin)).
+
+### Reset it
+
+Before you start, make sure it is the person asking, by a channel you
+already trust: a video call, in person, or a message from an address you
+already know. Anyone who knows their password can sign in without a second
+factor until they set up a new one, wherever no site requires one.
+
+1. Open **Accounts** (`/editor/accounts`) and click the account's email.
+2. Find **Credentials and removal**. The line under its buttons says "For
+   someone who lost their authenticator app and every recovery code. Removes
+   their authenticator app, recovery codes and passkeys, signs them out
+   everywhere and emails them; recorded in this site's security log. You
+   confirm with your own second factor."
+3. Click **Reset two-step sign-in**. Your browser asks "Reset two-step
+   sign-in for sam@example.com? Their authenticator app, recovery codes and
+   passkeys are removed and every session ends. Until they set up a new
+   factor, their password alone signs in wherever no site requires one."
+   Confirm.
+4. If you verified your own second factor in the last 15 minutes, the reset
+   happens now. Otherwise a box asks "Confirm it's you to reset this
+   account's two-step sign-in": type the code from your authenticator app
+   and click **Reset two-step sign-in**. With no authenticator app, sign out,
+   sign in again with your passkey, and come back within 15 minutes.
+5. The page says "Two-step sign-in reset for sam@example.com. They were
+   signed out everywhere and emailed." The button turns off, since there is
+   nothing left to reset.
+6. Tell the person to sign in and set up a new factor. Ask them to save the
+   new recovery codes somewhere other than the phone.
+
+Each reset is recorded as **Two-step sign-in reset by an admin**
+(`second_factor_reset`), naming you and the account, with how many of each
+factor went ([security-events.md](security-events.md#what-is-recorded)). It is in
+this site's log, where the site's admins see it and get a **A second factor
+was removed** alert, and in the instance log
+([security-events.md](security-events.md#the-instance-log)). A code you type
+counts against your own five attempts per 15 minutes, shared with your
+sign-in.
+
+### What the person is told
+
+One email, subject "Two-step sign-in was reset on your *site* account". It
+names you by your display name ("an administrator" when you have none, never
+your address), says their authenticator app, recovery codes and passkeys were
+removed and every session signed out, and what their next sign-in asks for.
+If they didn't ask for it, it tells them to reset their password, which signs
+out every session, and then ask a site admin why. No email
+goes to an erased account.
+
+### If the reset won't go through
+
+| The page says | What it means |
+|---|---|
+| The button is greyed out, with "This is your own account. Reset your own two-step sign-in in Settings, where turning it off asks for a code." | You opened your own account. Use **Settings** instead. |
+| The button is greyed out, with "Only a standing platform admin can reset someone's two-step sign-in." | Your admin role is temporary. Ask an admin whose standing role is admin. |
+| The button is greyed out, with "This account isn't a member of this site. …" | Open the console of a site the account belongs to and reset it there, where it is recorded in that site's log. |
+| The button is greyed out, with "This account has no second factor to reset." | Nothing to remove. If they still can't sign in, check for a [sign-in pause](#lift-a-sign-in-pause-for-someone) or send a password reset. |
+| The button is greyed out on an erased account | An erased account never signs in again. |
+| "Set up two-step sign-in on your own account first." | You hold no second factor, so you can't confirm it's you. Set one up in **Settings**. |
+| "That code isn't valid. Check your authenticator app." | Type the current code. |
+| "…too many attempts…" | You used your five code attempts. Wait the time it gives, or sign in again with a passkey. |
+| "…this account isn't a member of this site — reset its two-step sign-in from the console of a site it belongs to" | The account left this site after the page loaded. Reload. |
+| The console-origin notice, and the button is greyed out | Set `KILN_CONSOLE_HOST`. |
+
+### From code
+
+`KilnCMS.Accounts.reset_second_factor/3` takes the account. Pass a standing
+platform admin as `actor:`, the site in `context:`, and the admin's own proof:
+`second_factor_verified_at` (a `DateTime` under 15 minutes old) in
+`context:`, or a current code as `%{code: "123456"}`:
+
+```elixir
+KilnCMS.Accounts.reset_second_factor(person, %{code: "123456"},
+  actor: admin,
+  context: %{KilnCMS.Security.Recorder.tenant_key() => org_id}
+)
+#=> {:ok, %KilnCMS.Accounts.User{}}
+#=> {:error, %Ash.Error.Invalid{}}    # see the table above; nothing to
+#                                      # reset is KilnCMS.Accounts.Errors.NothingToReset
+#=> {:error, %Ash.Error.Forbidden{}}  # not a platform admin, or a shared origin
+```
+
+`KilnCMS.Accounts.can_reset_second_factor?/2` answers the policy half. The
+body is `KilnCMS.Accounts.Changes.ResetSecondFactor`.
 
 ## Breached passwords
 

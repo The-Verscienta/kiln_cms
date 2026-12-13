@@ -88,7 +88,10 @@ defmodule KilnCMS.Security.InstanceEvent do
     :all_sessions_revoked_everywhere,
     # A platform admin approved an account a database restore held
     # (`KilnCMS.Accounts.RestoreHold`). The target is the account.
-    :restore_hold_approved
+    :restore_hold_approved,
+    # A standing platform admin reset a person's two-step sign-in (#2536),
+    # beside the same event in the site's log. The target is the account.
+    :second_factor_reset
   ]
 
   @metadata_keys %{
@@ -123,7 +126,9 @@ defmodule KilnCMS.Security.InstanceEvent do
     # the admin kept their own browser.
     all_sessions_revoked_everywhere: ~w(count except_self),
     # `held_since`: when the restore held the account (ISO 8601, UTC).
-    restore_hold_approved: ~w(held_since)
+    restore_hold_approved: ~w(held_since),
+    # How many of each factor the reset removed, as in the site's log.
+    second_factor_reset: ~w(totp recovery_codes passkeys)
   }
 
   # Alerts: only `backup_destination_host_key_mismatch` raises one, claimed by

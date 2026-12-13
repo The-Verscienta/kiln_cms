@@ -105,7 +105,12 @@ defmodule KilnCMS.Security.Event do
     # the `role_granted` or `registration_approved` of the membership, and on
     # its own when the invitee already held the tier. The person is the
     # invitee; the target is the invitation.
-    :invitation_accepted
+    :invitation_accepted,
+    # A standing platform admin reset a person's two-step sign-in (#2536):
+    # authenticator app, recovery codes and passkeys removed, every session
+    # ended. The actor is the admin, the target the person. Also written to
+    # the instance log.
+    :second_factor_reset
   ]
 
   # The only metadata keys each type may carry. None names a person: who is in
@@ -197,7 +202,10 @@ defmodule KilnCMS.Security.Event do
     # `outcome`: "joined", "raised" or "already_member". `role`: the tier the
     # invitee now holds on the site. `via`: how the address was proved,
     # "link" (the mailed token) or "sso".
-    invitation_accepted: ~w(outcome role via)
+    invitation_accepted: ~w(outcome role via),
+    # How many of each factor the reset removed: `totp` (0 or 1),
+    # `recovery_codes` and `passkeys`.
+    second_factor_reset: ~w(totp recovery_codes passkeys)
   }
 
   @max_metadata_keys 8

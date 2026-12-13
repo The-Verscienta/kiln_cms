@@ -83,7 +83,7 @@ the router so preflights are answered before route matching).
 | Second factor | `GET`/`POST /sign-in/verify`; `POST /sign-in/verify/passkey/options` and `/sign-in/verify/passkey` (#2247) | signed `:pending_2fa` token + TOTP or recovery code, or an assertion from one of that account's own passkeys | `:auth`; a submitted code or passkey assertion also per-account, tighter than sign-in (#714), one bucket for both |
 | Sign-in unlock (#2250) | `GET`/`POST /sign-in/unlock` (ask for a link), `POST /api/auth/recovery` with `kind: "sign_in_unlock"` (ask headlessly, #2511), `GET`/`POST /auth/unlock/:unlock_token` (the emailed link) | none to ask; the signed, stored `sign_in_unlock` token is the credential, and only the `POST` spends it | `:auth`; the mail also `mail:sign_in_unlock` per address (3/h), charged only for a paused member of the site |
 | Credential submits over `/live` | LiveView `"submit"` on the sign-in, register, reset-request and magic-link forms — **all four render on all three auth pages** | credentials → session / account / mail | charged on the *action*, since no plug can reach them: sign-in `:auth` (#715) + per-account (#478); registration `:register` (#724); reset and magic-link `:auth` (#724) + the per-address mail budget |
-| Editor / admin LiveViews | `/editor/**`, `/media` | session cookie + role; **Lift sign-in pause** on `/editor/accounts/:id` (#2511) is a standing platform admin's, for a member of the console's site | none, except the three TOTP actions on `/editor/settings`: per-account, the second factor's own bucket (#727) |
+| Editor / admin LiveViews | `/editor/**`, `/media` | session cookie + role; **Lift sign-in pause** on `/editor/accounts/:id` (#2511) is a standing platform admin's, for a member of the console's site, and so is **Reset two-step sign-in** (#2536), which also asks for the admin's own second factor | none, except the three TOTP actions on `/editor/settings`: per-account, the second factor's own bucket (#727); a code typed for **Reset two-step sign-in** is charged to the admin's own bucket too (#2536) |
 | Media bytes | `/media/:id/download`, `/media/:id/stream` | session (a gated item needs its audience) | `:delivery` |
 | Image transforms | `/media/:id/t/:ops` | session (same read as the download); unsigned URLs allowlisted, signed ones HMAC-checked | `:media_transform` per request + `:media_render` per cache miss, plus a per-node render gate |
 | Media blobs | `/uploads/*` (`Plug.Static`) | none | none (and not covered by the IP block list) |
@@ -3198,6 +3198,47 @@ the console flow:
   the authenticator app and recovery codes are untouched, so `/setup` stays
   closed; a release a held admin scheduled still goes live, attributed to
   them. Why: [ADR 0101](decisions/0101-a-restored-staff-account-is-held-by-a-sentinel-restore-sh-writes-into-its-password-hash.md).
+
+### Admin second-factor reset (#2536)
+
+A person who loses their authenticator app and every recovery code, with no
+passkey, is locked out of any site that requires a second factor (#2247).
+`User.:reset_second_factor` is the way back: it clears the authenticator app
+and recovery codes, destroys every passkey and revokes every token, in one
+transaction, and evicts the live sockets after the commit. It is the most
+direct way to strip a second factor that exists, so:
+
+- **Who.** A standing platform admin only: `PlatformAdmin` plus
+  `Validations.StandingAdminOnly`, as `:approve_restore_hold`. A temporary
+  grant, a site admin, an editor and a viewer are refused.
+- **Proof now.** The admin re-proves their own second factor
+  (`CMS.Changes.SaverVerifiedSecondFactor`): a session that verified one in
+  the last 15 minutes, or a current code charged to the admin's shared
+  budget. A stolen or unattended admin session cannot reset anyone on its
+  own; an admin with no factor cannot reset at all.
+- **Whom.** Never the admin's own account (Settings, where turning the app
+  off asks for a code). Only a live member of the console's site, decided on
+  the locked row, so the event lands in a log that site's admins read. An
+  erased account and one with nothing to reset are refused and record
+  nothing.
+- **Seen.** One `second_factor_reset` in the site's log (raising
+  `two_factor_disabled` to the site's admins) and one in the instance log,
+  both in the transaction: if either cannot be written, nothing is reset. The
+  person gets one email after the commit naming the admin by display name.
+- **Shared origin.** Not in `ConsoleOrigin.power_reducing/0`: it opens the
+  account to whoever next proves its password, so a site's injected code on a
+  shared console origin must not be able to drive it (ADR 0093).
+- **The passkeys** go through `Passkey.:forget_on_second_factor_reset`,
+  declared above the admin bypass and admitting only
+  `SystemActor.new(:second_factor_reset)`, so no person can use it to skip
+  `:destroy`'s step-up.
+
+**Residual.** Until the person enrolls again, their password (or an emailed
+link) alone signs in wherever no site requires a factor; where one does, the
+enrollment rules hold them first, including the email proof for a password
+session past the deadline. The admin's check that it is really the person
+asking happens outside Kiln. A platform admin can reset another platform
+admin's factor with no further gate (follow-up).
 
 ### Backup ping URL (part of #2229)
 

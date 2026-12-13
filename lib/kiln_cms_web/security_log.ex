@@ -169,6 +169,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def type_label(:recovery_code_used), do: gettext("Recovery code used")
   def type_label(:passkey_added), do: gettext("Passkey added")
   def type_label(:passkey_removed), do: gettext("Passkey removed")
+  def type_label(:second_factor_reset), do: gettext("Two-step sign-in reset by an admin")
   def type_label(:role_granted), do: gettext("Role granted")
   def type_label(:role_revoked), do: gettext("Role revoked")
   def type_label(:member_invited), do: gettext("Member invited")
