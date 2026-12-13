@@ -27,9 +27,8 @@ defmodule KilnCMSWeb.BackupSettingsLive do
   (threat model, residual 16) the page shows the shared notice
   (`KilnCMSWeb.ConsoleOriginComponents.notice/1`) and leaves those two values
   out, asking `KilnCMSWeb.ConsoleOriginComponents.refusal/0` (fail-closed)
-  again on every patch. This keeps the new page from adding to what a
-  shared origin exposes; it is not, on its own, a guarantee: the History
-  tab (`KilnCMSWeb.BackupLive`) still names the backup directory.
+  again on every patch. The History tab (`KilnCMSWeb.BackupLive`) hides
+  the same paths under the same check (#3781).
 
   ## A setting that has no effect
 
