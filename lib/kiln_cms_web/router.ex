@@ -712,6 +712,9 @@ defmodule KilnCMSWeb.Router do
       # IndexNow (#2257): whether publishing tells search engines which URLs
       # changed. Org-scoped and admin-only: it speaks for the whole site.
       live "/editor/indexnow", IndexNowLive, :index
+      # The site's robots.txt rules and AI presets (#2469). Org-scoped and
+      # admin-only: which crawlers may index the site speaks for all of it.
+      live "/editor/robots-txt", RobotsTxtLive, :index
       # What happens when a new password is in a known breach (#2240). Org-scoped
       # and admin-only: it decides whether the site's administrators can be
       # refused a password.

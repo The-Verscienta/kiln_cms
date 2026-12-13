@@ -97,7 +97,7 @@ defmodule KilnCMS.BotClass do
   # One compiled regex per stage, held in module attributes so each match runs
   # the precompiled pattern. No `u` flag anywhere: matching is over bytes, so a
   # header that is not valid UTF-8 matches nothing rather than raising.
-  @ai_crawler ~r/\b(?:GPTBot|ChatGPT-User|OAI-SearchBot|ClaudeBot|Claude-User|Claude-SearchBot|anthropic-ai|CCBot|PerplexityBot|Perplexity-User|Bytespider|Amazonbot|meta-externalagent|Google-CloudVertexBot)\b/i
+  @ai_crawler ~r/\b(?:GPTBot|ChatGPT-User|OAI-SearchBot|ClaudeBot|Claude-User|Claude-SearchBot|anthropic-ai|CCBot|PerplexityBot|Perplexity-User|Bytespider|Amazonbot|meta-externalagent|meta-externalfetcher|DuckAssistBot|MistralAI-User|Google-CloudVertexBot)\b/i
 
   # The search engines and the user-agent tokens that name each, in one table
   # so `search_engine/1` and crawler verification (#2254) agree on who is who.
@@ -156,6 +156,41 @@ defmodule KilnCMS.BotClass do
   # `;`, `)`, `+` or the end. The terminators are what keep a phone model
   # ("CUBOT P80") and a version suffix ("-bot7") out.
   @generic_bot ~r/(?:\A|[\s(;+])[a-z0-9._\-]*(?:bot|crawler|spider|scraper)(?:[\/;)+]|\z)/i
+
+  # The robots.txt presets of `/editor/robots-txt` (#2469), as product tokens.
+  # Here, beside the classifier's own list, so a release that learns a new AI
+  # crawler updates both; never stored in a site's row, so every site's preset
+  # follows the release. `test/kiln_cms/bot_class_test.exs` pins that each
+  # token a request can carry is classified as a bot.
+  #
+  # Training: crawlers whose fetches feed model training. `anthropic-ai` is
+  # Anthropic's retired token, kept because old opt-outs still name it;
+  # `Google-Extended` and `Applebot-Extended` are robots.txt-only tokens (see
+  # "Tokens that never reach this").
+  @ai_training_tokens ~w(GPTBot ClaudeBot anthropic-ai Google-Extended Applebot-Extended
+                         CCBot meta-externalagent Bytespider)
+
+  # AI search indexers and the fetchers an assistant sends when a person asks
+  # about a page. Blocking them takes the site out of those answers as well,
+  # so it is a second, separate switch. Vendors say some user-triggered
+  # fetchers (`ChatGPT-User`, `Perplexity-User`, `meta-externalfetcher`) may
+  # not honour robots.txt at all.
+  @ai_agent_tokens ~w(OAI-SearchBot ChatGPT-User Claude-SearchBot Claude-User PerplexityBot
+                      Perplexity-User meta-externalfetcher DuckAssistBot MistralAI-User)
+
+  @doc """
+  The robots.txt product tokens of crawlers that collect pages to train AI
+  models: the "Block AI training" preset of a site's robots.txt (#2469).
+  """
+  @spec ai_training_tokens() :: [String.t()]
+  def ai_training_tokens, do: @ai_training_tokens
+
+  @doc """
+  The robots.txt product tokens of AI search indexers and assistant fetchers:
+  the "Also block AI search and assistants" preset (#2469).
+  """
+  @spec ai_agent_tokens() :: [String.t()]
+  def ai_agent_tokens, do: @ai_agent_tokens
 
   @doc "Every class `classify/1` can answer, browser first."
   @spec classes() :: [t()]

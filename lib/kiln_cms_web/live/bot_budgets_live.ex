@@ -284,7 +284,7 @@ defmodule KilnCMSWeb.BotBudgetsLive do
         <.icon name="hero-information-circle" class="mt-0.5 size-5 shrink-0" />
         <p class="text-base-content/70">
           {gettext(
-            "This keeps floods and runaway crawlers from costing you capacity. It is not access control: any client can claim to be a browser or Googlebot. To keep a crawler out, use Blocked addresses, or a robots.txt served in front of Kiln."
+            "This keeps floods and runaway crawlers from costing you capacity. It is not access control: any client can claim to be a browser or Googlebot. To ask a crawler to stay out, use this site's robots.txt rules; to refuse one, use Blocked addresses."
           )}
         </p>
       </div>

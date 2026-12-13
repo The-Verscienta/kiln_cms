@@ -1215,6 +1215,15 @@ defmodule KilnCMS.CMS do
       define :reset_site_security_txt, action: :destroy
     end
 
+    # Per-org `/robots.txt` rules and AI presets (#2469). Served through
+    # `KilnCMS.RobotsTxt` (cached); this interface is for the settings page
+    # and the resolver's own lookup.
+    resource KilnCMS.CMS.SiteRobots do
+      define :list_site_robots, action: :read
+      define :save_site_robots, action: :save
+      define :reset_site_robots, action: :destroy
+    end
+
     # IndexNow (#2257): the settings page writes the row; `KilnCMS.IndexNow`
     # and its workers read it and record submissions as the `:index_now`
     # system actor.

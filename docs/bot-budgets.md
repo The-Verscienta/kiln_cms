@@ -28,7 +28,7 @@ that matches decides:
 
 | Order | The user agent | Class |
 |---|---|---|
-| 1 | names an AI crawler: `GPTBot`, `ChatGPT-User`, `OAI-SearchBot`, `ClaudeBot`, `Claude-User`, `Claude-SearchBot`, `anthropic-ai`, `CCBot`, `PerplexityBot`, `Perplexity-User`, `Bytespider`, `Amazonbot`, `meta-externalagent`, `Google-CloudVertexBot` | AI crawler |
+| 1 | names an AI crawler: `GPTBot`, `ChatGPT-User`, `OAI-SearchBot`, `ClaudeBot`, `Claude-User`, `Claude-SearchBot`, `anthropic-ai`, `CCBot`, `PerplexityBot`, `Perplexity-User`, `Bytespider`, `Amazonbot`, `meta-externalagent`, `meta-externalfetcher`, `DuckAssistBot`, `MistralAI-User`, `Google-CloudVertexBot` | AI crawler |
 | 2 | names a search engine: `Googlebot` (and `Googlebot-Image`, `-News`, `-Video`), `Google-InspectionTool`, `Storebot-Google`, `bingbot`, `DuckDuckBot`, `Baiduspider`, `YandexBot`, `Applebot`, `SeznamBot`, `MojeekBot` | Search engine |
 | 3 | names both an AI crawler and a search engine | Other bot (it gets neither ceiling) |
 | 4 | is a scripting tool or headless browser (`curl/`, `Wget/`, `python-requests/`, `Python-urllib/`, `python-httpx/`, `aiohttp/`, `Go-http-client/`, `Java/`, `libwww-perl/`, `Scrapy/`, `axios/`, `node-fetch/`, `PostmanRuntime/`, `Apache-HttpClient/`, `req/`, `HeadlessChrome`, `PhantomJS`), a link-preview fetcher (`facebookexternalhit`, `Twitterbot`, `Slackbot`, `LinkedInBot`, `Discordbot`) an SEO crawler (`PetalBot`, `AhrefsBot`, `SemrushBot`), a Google fetcher that is not search (`GoogleOther`, `AdsBot-Google`), or a search engine Kiln cannot verify (`Yeti`, Naver's; `Qwantbot`; `Sogou web spider` and Sogou's other spiders) | Other bot |
@@ -733,6 +733,16 @@ DuckDuckBot claim outside DuckDuckGo's list was counted under `failed`.
   `Google-CloudVertexBot` is now an AI crawler (300 a minute by default,
   where it had 150). Telemetry's `engine` tag gains `seznam` and `mojeek`. No
   migration; rolling the pin back is safe.
+- **More crawlers change class (#2469).** `meta-externalfetcher`,
+  `DuckAssistBot` and `MistralAI-User` are now AI crawlers. `DuckAssistBot` was
+  another bot, so it goes from 150 to 300 requests a minute by default;
+  `meta-externalfetcher` and `MistralAI-User` were browsers, so their default
+  stays 300, but a site's **AI crawlers (%)** now applies to them. In
+  `kiln_cms_delivery_client_class_count` their requests move to
+  `class="ai_crawler"` (from `declared_bot` or `browser`). They are in the robots.txt preset **Also block AI search and
+  assistants** (see [Opt out of AI crawlers](seo.md#opt-out-of-ai-crawlers)),
+  and each token a preset names that a request can carry is now classified as
+  an AI crawler. No migration; rolling the pin back is safe.
 
 ## What this is not
 
@@ -748,9 +758,13 @@ DuckDuckBot claim outside DuckDuckGo's list was counted under `failed`.
   limits in [Published IP ranges](#published-ip-ranges).
 - **Not a way to block a crawler.** No value is 0. To refuse an address or range,
   use [Blocked addresses](ip-blocking.md). To ask a crawler to stay away, use
-  `robots.txt`; note that Kiln's generated `/robots.txt` allows every crawler and
-  has no console setting, so a site that needs `Disallow` rules serves its own
-  from a CDN or reverse proxy in front of Kiln.
+  the site's robots.txt rules at **Configure → Outbound → robots.txt**
+  (`/editor/robots-txt`, #2469), which also have one-click AI crawler opt-outs;
+  see [Write rules for crawlers](seo.md#write-rules-for-crawlers). The two work
+  differently: robots.txt is advice that a well-behaved crawler follows and any
+  other client ignores, while budgets and IP blocks are enforced on every
+  request. A crawler disallowed in robots.txt that fetches pages anyway is
+  still charged and refused at its class's ceiling here.
 - **`Google-Extended` and `Applebot-Extended` never arrive.** They are
   robots.txt product tokens only: Google and Apple crawl with their ordinary user
   agents and read those tokens to decide how the content may be used. There is

@@ -48,7 +48,8 @@ defmodule KilnCMS.CMS.SiteBotBudgets do
 
   attributes do
     # Percent of the `:delivery` limit, 1-1000. No 0: refusing a class outright
-    # is the IP block list's job (#2242), or a robots.txt served in front of Kiln, not a rate limit's.
+    # is the IP block list's job (#2242), or the site's robots.txt rules (#2469,
+    # `/editor/robots-txt`) for a crawler that obeys them, not a rate limit's.
     attribute :search_engine_percent, :integer do
       allow_nil? true
       public? true

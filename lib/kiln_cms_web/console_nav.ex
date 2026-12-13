@@ -603,6 +603,26 @@ defmodule KilnCMSWeb.ConsoleNav do
             description: gettext("Tell search engines when a public page changes."),
             keywords: ["seo", "search engine", "bing", "yandex", "crawl", "index"]
           },
+          # robots.txt (#2469): beside IndexNow, the other thing this site tells
+          # crawlers. Not beside Bot budgets: Sign-in & access is at the cap.
+          %{
+            key: :robots_txt,
+            label: gettext("robots.txt"),
+            path: ~p"/editor/robots-txt",
+            icon: "hero-document-check",
+            description: gettext("Which crawlers may fetch which pages, and AI opt-outs."),
+            keywords: [
+              "robots",
+              "crawler",
+              "disallow",
+              "ai",
+              "gptbot",
+              "claudebot",
+              "google-extended",
+              "training",
+              "seo"
+            ]
+          },
           %{
             key: :automation,
             label: gettext("Automation"),

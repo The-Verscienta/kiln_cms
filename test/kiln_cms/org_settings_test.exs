@@ -195,6 +195,7 @@ defmodule KilnCMS.OrgSettingsTest do
       KilnCMS.CMS.SiteMeilisearch,
       KilnCMS.CMS.SitePasswordPolicy,
       KilnCMS.CMS.SiteRegistration,
+      KilnCMS.CMS.SiteRobots,
       KilnCMS.CMS.SiteSafetyFields,
       KilnCMS.CMS.SiteSecondFactorPolicy,
       KilnCMS.CMS.SiteSecurityAlerts,
