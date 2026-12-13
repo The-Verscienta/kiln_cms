@@ -14,7 +14,10 @@ defmodule KilnCMSWeb.RegistrationsLive do
 
   Applicants who have confirmed their address can be approved or rejected; the
   ones who have not can only be rejected, since anyone can register an address
-  they do not own. The Rejected view lists those turned away.
+  they do not own. The Rejected view lists those turned away. A row a platform
+  admin gave audiences while it waited (#2783) says so ("Approving also
+  grants: …"), and so does the approval's confirmation (#3396): approving
+  makes them live.
 
   A third setting, `rejected_accounts` (#2514), erases an unconfirmed
   applicant's account when it is rejected, if nothing else hangs off it. The
@@ -389,11 +392,21 @@ defmodule KilnCMSWeb.RegistrationsLive do
     if entries == [] and list.more?, do: load_page(socket, key), else: socket
   end
 
-  defp decided_message(:approve, email, _membership),
-    do:
-      gettext("Approved %{email}. They can now read this site as a viewer. We'll email them.",
-        email: email
-      )
+  defp decided_message(:approve, email, membership) do
+    case granted_audiences(membership) do
+      [] ->
+        gettext("Approved %{email}. They can now read this site as a viewer. We'll email them.",
+          email: email
+        )
+
+      audiences ->
+        gettext(
+          "Approved %{email}. They can now read this site as a viewer, with these audiences: %{audiences}. We'll email them.",
+          email: email,
+          audiences: Enum.join(audiences, ", ")
+        )
+    end
+  end
 
   defp decided_message({:reject, erase?}, email, membership) do
     case {erase?, membership.__metadata__[:registration_outcome]} do
@@ -655,6 +668,15 @@ defmodule KilnCMSWeb.RegistrationsLive do
       <div class="min-w-0">
         <p class="truncate font-medium">{@entry.email}</p>
         <p :if={@entry.name} class="truncate text-sm text-base-content/70">{@entry.name}</p>
+        <p
+          :if={not @entry.erased? and granted_audiences(@entry.membership) != []}
+          id={"registration-audiences-#{@entry.membership.id}"}
+          class="mt-1 text-sm text-base-content/70"
+        >
+          {gettext("Approving also grants: %{audiences}",
+            audiences: Enum.join(granted_audiences(@entry.membership), ", ")
+          )}
+        </p>
         <p :if={@entry.erased?} id={"registration-erased-#{@entry.membership.id}"} class="mt-1">
           <.badge variant="warning">{gettext("Account erased")}</.badge>
         </p>
@@ -694,6 +716,14 @@ defmodule KilnCMSWeb.RegistrationsLive do
     </li>
     """
   end
+
+  # The audiences approving grants with the tier (#3396): what a platform
+  # admin set on the waiting row (#2783), which approval makes live. `:public`
+  # gates nothing, so it is not news.
+  defp granted_audiences(%{audiences: audiences}) when is_list(audiences),
+    do: audiences |> Enum.reject(&(&1 == :public)) |> Enum.map(&to_string/1)
+
+  defp granted_audiences(_membership), do: []
 
   # Whether rejecting this entry asks for an erasure: the site erases
   # unconfirmed rejections, and this address was never confirmed (#2514).

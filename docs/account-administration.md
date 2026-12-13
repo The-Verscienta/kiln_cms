@@ -1030,8 +1030,10 @@ admins whose tier does too.
    (address). They can now read this site as a viewer. We'll email them."
    They leave the list and appear in Team's member list as a *Viewer*, with
    the audiences a platform admin set on their account page while they waited,
-   if any: approving grants those too. **Registrations** doesn't show them
-   yet (#3396). Any page they have open reconnects with the new access.
+   if any: approving grants those too. A row with such audiences says so
+   under the address, for example "Approving also grants: member", and the
+   confirmation reads "Approved (address). They can now read this site as a
+   viewer, with these audiences: member. We'll email them." Any page they have open reconnects with the new access.
    They are emailed a sign-in link. Change their tier, custom role or
    audiences afterwards as for any member.
 3. To turn someone away, click **Reject** and confirm "Reject (address)? The

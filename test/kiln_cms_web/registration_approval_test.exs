@@ -150,6 +150,40 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
                "permission"
     end
 
+    # #3396: audiences set on the waiting row (#2783) go live on approval, so
+    # the row and the confirmation say so.
+    test "a row's pre-set audiences show on it and in the approval", %{conn: conn} = ctx do
+      membership =
+        ctx.applicant.id
+        |> Accounts.get_org_membership!(ctx.site.id, authorize?: false)
+        |> Ash.Seed.update!(%{audiences: [:member]})
+
+      unconfirmed =
+        Accounts.get_org_membership!(ctx.unconfirmed.id, ctx.site.id, authorize?: false)
+
+      {:ok, lv, _html} =
+        conn
+        |> org_conn(ctx.site)
+        |> log_in(site_admin(ctx.site))
+        |> live(~p"/editor/registrations")
+
+      assert has_element?(
+               lv,
+               "#registration-audiences-#{membership.id}",
+               "Approving also grants: member"
+             )
+
+      refute has_element?(lv, "#registration-audiences-#{unconfirmed.id}")
+
+      html = lv |> element("#approve-#{membership.id}") |> render_click()
+
+      assert html =~
+               "They can now read this site as a viewer, with these audiences: member."
+
+      assert Accounts.get_org_membership!(ctx.applicant.id, ctx.site.id, authorize?: false).audiences ==
+               [:member]
+    end
+
     test "an unconfirmed applicant offers Reject only, and rejecting keeps the account",
          %{conn: conn} = ctx do
       {:ok, lv, _html} =
