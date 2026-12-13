@@ -419,9 +419,11 @@ defmodule KilnCMSWeb.FormLive do
               <%!-- #1783: only addresses that answer — the form's public page
                     (`/forms/:slug`, served since #2138), the embed snippet, and
                     the JSON API, each labelled for what it is. An inactive form
-                    answers 404 on all three, so it advertises none of them. --%>
+                    answers 404 on all three, so it advertises none of them,
+                    unless it has a closed message: then all three answer with
+                    the message (#2264, #3813). --%>
               <div
-                :if={form.active}
+                :if={answers_publicly?(form)}
                 id={"form-links-#{form.id}"}
                 class="space-y-2 text-xs text-base-content/70"
               >
@@ -466,9 +468,12 @@ defmodule KilnCMSWeb.FormLive do
                     {gettext("Copy")}
                   </button>
                 </div>
+                <p :if={!form.active} id={"form-closed-#{form.id}"}>
+                  {gettext("Inactive: its page shows your message while closed.")}
+                </p>
               </div>
               <p
-                :if={!form.active}
+                :if={!answers_publicly?(form)}
                 id={"form-links-#{form.id}"}
                 class="text-xs text-base-content/70"
               >
@@ -483,4 +488,9 @@ defmodule KilnCMSWeb.FormLive do
     </Layouts.console>
     """
   end
+
+  # Whether `/forms/<slug>` answers: an active form, or an inactive one with a
+  # saved closed message (`Form`'s `:closed_by_slug`, #2264).
+  defp answers_publicly?(%{active: true}), do: true
+  defp answers_publicly?(form), do: Map.get(form, :closed_message) not in [nil, ""]
 end

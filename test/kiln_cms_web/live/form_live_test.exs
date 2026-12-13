@@ -553,6 +553,25 @@ defmodule KilnCMSWeb.FormLiveTest do
       # …because none of them would answer.
       assert get(build_conn(), "/forms/#{slug}/embed").status == 404
     end
+
+    # #3813: an inactive form with a closed message still answers at its
+    # addresses (with the message), so the list keeps them and says so.
+    test "an inactive form with a closed message keeps its addresses", %{conn: conn} do
+      admin = authed_user(:admin)
+      slug = "fl-closed-#{System.unique_integer([:positive])}"
+
+      form =
+        CMS.create_form!(
+          %{name: "Closed form", slug: slug, active: false, closed_message: "Back in May."},
+          actor: admin
+        )
+
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/forms")
+
+      assert has_element?(lv, "#form-links-#{form.id} a[data-role=hosted-form]")
+      assert has_element?(lv, "#form-closed-#{form.id}", "shows your message while closed")
+      refute has_element?(lv, "#form-links-#{form.id}", "Not public yet")
+    end
   end
 
   # Part of #1774: icon-only row actions named for the form they act on, so a
