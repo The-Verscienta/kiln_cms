@@ -23,11 +23,21 @@ defmodule KilnCMS.Accounts.Registrations do
   columns for the queue's own users only.
   This is the one place a site admin sees an account they do not administer —
   and only someone who asked to join their site.
+
+  ## Who decides
+
+  Approving and rejecting take a **standing** admin of the row's site
+  (`standing_admin?/2`, #2515): a standing platform admin, or an `:active`
+  membership there whose own `role` is `:admin`. An admin by a temporary grant,
+  on the account or on the membership, may read the queue but not decide it,
+  and is not told about it (`KilnCMS.Notifications.Registrations`): a decision
+  outlasts the grant that would have allowed it, as an erasure or a tier would.
   """
 
   require Ash.Expr
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.Scoping
 
   @typedoc "One row of the queue: the membership, and what an admin needs to decide it."
   @type entry :: %{
@@ -199,6 +209,28 @@ defmodule KilnCMS.Accounts.Registrations do
     )
     |> Map.new(&{&1.id, &1})
   end
+
+  @doc """
+  Whether `actor` is a **standing** admin of `org`: not erased, and either a
+  standing platform admin (`User.role` is `:admin`) or a member whose `:active`
+  membership there has the standing `role` `:admin`
+  (`Scoping.standing_membership_tier/2`). A live temporary grant, on the
+  account or on the membership, never counts.
+
+  Who may decide registrations (`Checks.AdminOfMembershipOrg` with
+  `standing?: true`), erase a rejected applicant (`Erasure.standing_admin?/2`),
+  and hear about the queue (`KilnCMS.Notifications.Registrations`). It does not
+  ask `KilnCMS.Accounts.ConsoleOrigin`: the policy check does that itself, and
+  the others are display and notices.
+  """
+  @spec standing_admin?(map() | nil, Accounts.Organization.t() | Ash.UUID.t() | nil) ::
+          boolean()
+  def standing_admin?(%{anonymized_at: %DateTime{}}, _org), do: false
+
+  def standing_admin?(%{} = actor, org),
+    do: Map.get(actor, :role) == :admin or Scoping.standing_membership_tier(actor, org) == :admin
+
+  def standing_admin?(_actor, _org), do: false
 
   defp entry(membership, user) do
     %{

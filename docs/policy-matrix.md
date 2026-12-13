@@ -120,7 +120,8 @@ own policies, so a platform admin then gets what any signed-in user gets
 there: their own record, profile and passkeys. The same rule withdraws the
 platform branch of the tier in `Accounts.Checks.AdminOfMembershipOrg` (the
 registration queue and its decisions), where only an active admin membership
-on the row's org then counts. `OrgAdmin` on the request's own org is not
+on the row's org then counts (for the decisions, one whose standing role is
+admin, #2515). `OrgAdmin` on the request's own org is not
 affected. A `%KilnCMS.SystemActor{}` never matches `PlatformAdmin`, so system
 code is unaffected.
 
@@ -1037,7 +1038,8 @@ The system actor may use the plain `read` only (#1659, see
 | `create`, `update`, `destroy`, `grant_temporary_role` | ✅ | ❌ | ❌ | ❌ |
 | `expire_role_grant` | ✅ | ❌ | ❌ | ❌ (⚙️ AshOban sweep) |
 | `change_audiences` | ✅ (standing platform admin) | ❌ | ❌ | ❌ |
-| `registration_queue`, `approve_registration`, `reject_registration` | ✅ (platform, or an admin of the row's org) | ❌ | ❌ | ❌ |
+| `registration_queue` | ✅ (platform, or an admin of the row's org) | ❌ | ❌ | ❌ |
+| `approve_registration`, `reject_registration` | ✅ (a standing platform admin, or a standing admin of the row's org; not by a temporary grant, #2515) | ❌ | ❌ | ❌ |
 | `queue_registration` | ❌ | ❌ | ❌ | ❌ (⚙️ system actor, `:registrations`) |
 | `approve_registration_by_invitation` | ✅ (platform, a direct add) | ❌ | ❌ | ❌ (⚙️ system actor, `:invitations`) |
 | `raise_role_by_invitation` | ✅ (platform) | ❌ | ❌ | ❌ (⚙️ system actor, `:invitations`) |
@@ -1081,6 +1083,15 @@ policy names its actions rather than an `action_type`, so neither the self-only
 read nor the blanket write refusal applies to them. A temporary platform admin
 passes the bypass and is refused by `StandingAdminOnly`, as on every other
 membership write.
+
+Deciding takes a **standing** admin (#2515): `approve_registration` and
+`reject_registration` use the check with `standing?: true`, which counts an
+`:active` membership whose own `role` is `:admin`
+(`Scoping.standing_membership_tier/2`) or a standing platform admin, never a
+live temporary grant on either. A temporary site admin may still read the
+queue. On these two actions `StandingAdminOnly` takes `site_admin_passes?:
+true`: a temporary platform admin who is also a standing admin of the row's
+site is admitted, since the grant adds nothing they don't hold there.
 
 `reject_registration` takes `erase` (#2514). It changes nothing about who may
 reject: it asks to erase the applicant's account as well, which happens only

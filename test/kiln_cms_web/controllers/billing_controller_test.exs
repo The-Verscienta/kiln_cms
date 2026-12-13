@@ -387,6 +387,33 @@ defmodule KilnCMSWeb.BillingControllerTest do
       assert conn.status == 404
     end
 
+    # #2515: a site whose registration settings can't be read refuses
+    # checkout (failing closed); the member is told to retry, not that the
+    # provider failed, and nothing is created.
+    test "unreadable registration settings ask the member to try again", %{conn: conn} do
+      configure_billing!()
+      t = tier()
+      user = authed_user()
+      conn = log_in(conn, user)
+
+      conn =
+        KilnCMS.OrgSettings.with_actor(:registrations, nil, fn ->
+          post(conn, ~p"/billing/checkout", %{"tier" => t.slug})
+        end)
+
+      assert redirected_to(conn) == ~p"/membership"
+      flash = Phoenix.Flash.get(conn.assigns.flash, :error)
+      assert flash =~ "couldn't check your registration"
+      refute flash =~ "payment provider"
+
+      assert [] ==
+               Billing.list_memberships!(
+                 authorize?: false,
+                 tenant: default_org_id(),
+                 query: [filter: [user_id: user.id]]
+               )
+    end
+
     test "a provider failure never leaks its message to the member", %{conn: conn} do
       configure_billing!()
       t = tier()

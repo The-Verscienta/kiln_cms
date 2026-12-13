@@ -49,7 +49,7 @@ defmodule KilnCMS.Accounts.Registrations.Erasure do
   for the lock is seen (READ COMMITTED reads a fresh snapshot per statement).
   """
 
-  alias KilnCMS.Accounts.Scoping
+  alias KilnCMS.Accounts.Registrations
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.Repo
 
@@ -203,23 +203,14 @@ defmodule KilnCMS.Accounts.Registrations.Erasure do
 
   @doc """
   Whether `actor` may erase on `org_id`: a **standing** admin there, the
-  platform's or the site's, not one by a temporary grant. A temporary admin
-  may reject (the policies admit an effective admin), but the account is kept:
-  an erasure outlasts the grant that let them act.
+  platform's or the site's, not one by a temporary grant
+  (`KilnCMS.Accounts.Registrations.standing_admin?/2`). Only a standing admin
+  may reject at all since #2515; this is asked again, before the erasure,
+  because an erasure is the one decision that cannot be undone.
   """
   @spec standing_admin?(map() | nil, Ash.UUID.t()) :: boolean()
-  def standing_admin?(%{} = actor, org_id) when is_binary(org_id) do
-    # The tier with every grant on the actor's account set aside; a grant on
-    # their membership here is set aside by reading that row's own `role`.
-    standing = Map.merge(actor, %{granted_role: nil, granted_role_expires_at: nil})
-
-    case Scoping.tier_source(standing, org_id) do
-      {:admin, :platform, _user} -> true
-      {:admin, :legacy, _user} -> true
-      {:admin, :member, membership} -> membership.role == :admin
-      _other -> false
-    end
-  end
+  def standing_admin?(actor, org_id) when is_binary(org_id),
+    do: Registrations.standing_admin?(actor, org_id)
 
   def standing_admin?(_actor, _org_id), do: false
 end

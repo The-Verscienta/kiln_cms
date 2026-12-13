@@ -596,6 +596,21 @@ defmodule KilnCMS.Accounts.ConsoleOriginTest do
                Accounts.approve_registration(ctx.row, %{}, actor: admin, tenant: ctx.site_b.id)
     end
 
+    # #2515: the membership must be a standing admin one; a grant to admin on
+    # it does not stand in for the platform power withheld here.
+    test "a platform admin whose site A admin tier is a temporary grant is refused", ctx do
+      admin = user(:admin)
+
+      member!(admin, ctx.site_a.id, :viewer, %{
+        granted_role: :admin,
+        granted_role_expires_at: DateTime.add(DateTime.utc_now(), 3600)
+      })
+
+      assert forbidden?(
+               Accounts.approve_registration(ctx.row, %{}, actor: admin, tenant: ctx.site_b.id)
+             )
+    end
+
     test "with a console host the platform admin decides it", ctx do
       ConsoleOriginHelpers.declare_console_host()
 

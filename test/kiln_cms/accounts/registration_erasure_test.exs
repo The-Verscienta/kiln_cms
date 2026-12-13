@@ -174,7 +174,9 @@ defmodule KilnCMS.Accounts.RegistrationErasureTest do
       assert [%{metadata: %{"outcome" => "kept"}}] = rejections(site.id)
     end
 
-    test "a temporary site admin may reject, and the account is kept", %{site: site} do
+    test "a temporary site admin may not reject at all (#2515); nothing is erased", %{
+      site: site
+    } do
       temporary = user(:viewer)
 
       member!(temporary, site.id, :editor, %{
@@ -184,10 +186,29 @@ defmodule KilnCMS.Accounts.RegistrationErasureTest do
 
       {applicant, row} = applicant(site.id)
 
-      assert {:ok, rejected} = reject(row, temporary)
-      assert rejected.status == :rejected
-      assert rejected.__metadata__[:registration_outcome] == :kept
+      assert {:error, %Ash.Error.Forbidden{}} = reject(row, temporary)
+      assert reload(row).status == :pending
       refute erased?(applicant)
+    end
+
+    # The rejection's policy already requires a standing admin, so the
+    # erasure's own standing check is asked directly.
+    test "Erasure.standing_admin?/2: a standing admin only", %{site: site, site_admin: site_admin} do
+      future = DateTime.add(DateTime.utc_now(), 3600)
+      temporary_site = user(:viewer)
+
+      member!(temporary_site, site.id, :viewer, %{
+        granted_role: :admin,
+        granted_role_expires_at: future
+      })
+
+      temporary_platform = user(:viewer, %{granted_role: :admin, granted_role_expires_at: future})
+
+      assert Erasure.standing_admin?(site_admin, site.id)
+      assert Erasure.standing_admin?(user(:admin), site.id)
+      refute Erasure.standing_admin?(temporary_site, site.id)
+      refute Erasure.standing_admin?(temporary_platform, site.id)
+      refute Erasure.standing_admin?(nil, site.id)
     end
 
     test "a setting that cannot be read keeps the account", %{

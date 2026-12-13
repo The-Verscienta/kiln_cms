@@ -101,6 +101,55 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
       refute has_element?(lv, "#registration-#{membership.id}")
     end
 
+    test "the page says who is told, and a standing admin is offered the decisions",
+         %{conn: conn} = ctx do
+      {:ok, lv, html} =
+        conn
+        |> org_conn(ctx.site)
+        |> log_in(site_admin(ctx.site))
+        |> live(~p"/editor/registrations")
+
+      assert has_element?(lv, "#registrations-notice-help", "Opening this page marks yours read.")
+      assert html =~ "emailed your decision"
+      refute has_element?(lv, "#registrations-read-only")
+    end
+
+    # A temporary platform admin passes the admin bypass, so the policy alone
+    # would offer the buttons; `StandingAdminOnly` then refuses the action.
+    @tag :console_host_declared
+    test "a temporary platform admin is not offered the decisions", %{conn: conn} = ctx do
+      temporary =
+        seed_user(:viewer, %{
+          granted_role: :admin,
+          granted_role_expires_at: DateTime.add(DateTime.utc_now(), 3600)
+        })
+
+      {:ok, lv, html} =
+        conn
+        |> org_conn(ctx.site)
+        |> log_in(temporary)
+        |> live(~p"/editor/registrations")
+
+      membership = Accounts.get_org_membership!(ctx.applicant.id, ctx.site.id, authorize?: false)
+      assert html =~ to_string(ctx.applicant.email)
+      assert has_element?(lv, "#registrations-read-only")
+      refute has_element?(lv, "#approve-#{membership.id}")
+      refute has_element?(lv, "#reject-#{membership.id}")
+    end
+
+    # #2515 C4: the erasure guard's refusal is not a permission problem.
+    test "an erasure refused by its guard is not reported as a missing permission" do
+      error =
+        Ash.Error.to_error_class(KilnCMS.Accounts.Errors.ErasureRefused.exception([]))
+
+      message = KilnCMSWeb.RegistrationsLive.error_message(error)
+      assert message =~ "couldn't be erased"
+      refute message =~ "permission"
+
+      assert KilnCMSWeb.RegistrationsLive.error_message(%Ash.Error.Forbidden{errors: []}) =~
+               "permission"
+    end
+
     test "an unconfirmed applicant offers Reject only, and rejecting keeps the account",
          %{conn: conn} = ctx do
       {:ok, lv, _html} =
@@ -441,7 +490,9 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
       assert Accounts.get_user!(ctx.unconfirmed.id, authorize?: false).anonymized_at == nil
     end
 
-    test "a temporary site admin sees the ordinary confirmation, and the account is kept",
+    # #2515: deciding takes a standing site admin. A temporary one reads the
+    # queue, is offered nothing to click, and a pushed event is refused.
+    test "a temporary site admin sees the queue but cannot decide it, and nothing is erased",
          %{conn: conn} = ctx do
       erase_unconfirmed!(ctx.site)
       temporary = seed_user()
@@ -454,18 +505,19 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
         granted_role_expires_at: DateTime.add(DateTime.utc_now(), 3600)
       })
 
-      {:ok, lv, _html} =
+      {:ok, lv, html} =
         conn
         |> org_conn(ctx.site)
         |> log_in(temporary)
         |> live(~p"/editor/registrations")
 
-      button = lv |> element("#reject-#{ctx.row.id}") |> render()
-      assert button =~ ~s(phx-value-erase="false")
+      assert html =~ to_string(ctx.unconfirmed.email)
+      assert has_element?(lv, "#registrations-read-only", "only a standing admin")
+      refute has_element?(lv, "#reject-#{ctx.row.id}")
 
       html = render_click(lv, "reject", %{"id" => ctx.row.id, "erase" => "true"})
-      assert html =~ "The account was kept"
-      assert status_of(ctx.unconfirmed, ctx.site) == :rejected
+      assert html =~ "You don&#39;t have permission to decide registrations on this site."
+      assert status_of(ctx.unconfirmed, ctx.site) == :pending
       assert Accounts.get_user!(ctx.unconfirmed.id, authorize?: false).anonymized_at == nil
     end
   end
@@ -593,6 +645,9 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
         build_conn() |> org_conn(opened_on) |> log_in(user) |> live(~p"/account")
 
       assert has_element?(lv, "#registration-status", "Waiting for approval on #{site_name}")
+      # Said of that site, not of the host it is read on (#2515).
+      assert has_element?(lv, "#registration-status", "what's public on that site")
+      refute has_element?(lv, "#registration-status", "public here")
     end
   end
 
