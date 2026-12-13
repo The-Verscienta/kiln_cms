@@ -627,12 +627,14 @@ would delete there: only what this backup directory's in-app backups (or one
 it adopted) recorded sending there, by the same rule
 ([Retention on a destination](backups.md#retention-on-a-destination)). Nothing is deleted
 there and nothing is marked pruned in History. An `off` or `blocked`
-destination isn't listed at all. Each listing has the same time limit as in
-a backup (10 minutes), and destinations are listed one after another, so a
-slow store makes the command slow. A destination whose listing fails or
-times out says `couldn't plan: …` under its line, and the command exits `1`
-with the code `destination_plan_failed`; the other destinations are still
-reported.
+destination isn't listed at all. Up to four destinations are listed at the
+same time, and the whole set has 10 minutes. Each listing also has the same
+time limit as in a backup (10 minutes). A dry run still going after the 10
+minutes is stopped, and that destination's error is `timed_out`. Other
+destinations' reports are kept, and they stay in the same order. A
+destination whose listing fails, times out or crashes says
+`couldn't plan: …` under its line, and the command exits `1` with the code
+`destination_plan_failed`; the other destinations are still reported.
 
 ## Import the backups cron made
 
@@ -961,7 +963,7 @@ backup directory, the command exits `1`:
 | `destinations` | Each enabled destination, `BACKUP_RCLONE_REMOTE` first when it is set: `key`, `name`, `kind`, `state` (`"on"`, `"off"` or `"blocked"`), `reason_code` and `reason` (both `null` unless blocked), and `would_delete`, `kept` and `error` (below). `reason_code` names why retention can't run there, for example `"env_overlap_unknown"` (a destination that can't be compared with `BACKUP_RCLONE_REMOTE`), `"destination_overlap_possible_sftp"` or `"destination_overlap_possible_webdav"` (another SFTP or WebDAV destination's folder is inside or around this one's), or, on the `BACKUP_RCLONE_REMOTE` row, `"destination_s3"`, `"destination_sftp"` or `"destination_webdav"` (a stored destination of that kind exists); `reason` is the sentence the run's log gives. |
 | `destinations[].would_delete` | Where `state` is `"on"`: what that destination's retention would delete there, as in `would_delete` above. `null` when the state is `"off"` or `"blocked"`, when its dry run failed, or when retention couldn't plan here. |
 | `destinations[].kept` | How many units it would keep there, or `null` as for `would_delete`. |
-| `destinations[].error` | `null`, or `{"code": …, "message": …}` when its dry run failed: for example `"list"` (the listing failed or timed out), `"dir_id"` (this backup directory has no `.kiln-dir-id` yet, so nothing there is its to delete), `"policy"` or `"undecryptable"`. |
+| `destinations[].error` | `null`, or `{"code": …, "message": …}` when its dry run failed: for example `"list"` (the listing failed or timed out), `"dir_id"` (this backup directory has no `.kiln-dir-id` yet, so nothing there is its to delete), `"policy"`, `"undecryptable"`, `"timed_out"` (still going when the report's 10 minutes ran out) or `"crashed"` (it stopped on an unexpected error, whose text isn't shown). |
 | `in_flight` | As in `list`. |
 
 ### rescan (provisional)

@@ -917,6 +917,140 @@ defmodule KilnCMS.Backups.CLITest do
       assert text =~ "#{on.name} (fake): pruning on\n    couldn't plan: couldn't list"
     end
 
+    defp no_local_prune(_dir, _opts),
+      do: {:ok, %{plan: %{delete: [], keep: [], last_good: %{db: nil, media: nil}}}}
+
+    defp kept_plan(kept),
+      do: {:ok, %{plan: %{delete: [], keep: List.duplicate(%{}, kept), unowned: []}}}
+
+    # `n` prunable destinations, and their keys in the order prune reports them.
+    defp prunable!(n) do
+      for i <- 1..n, do: "dest:" <> BackupDestinations.destination!(%{name: "D#{i}"}).id
+    end
+
+    test "destination dry runs run side by side (#3845)" do
+      keys = prunable!(2)
+      test = self()
+
+      destination_retention = fn _dir, config, _opts ->
+        send(test, {:started, config.key, self()})
+
+        receive do
+          :go -> kept_plan(1)
+        end
+      end
+
+      opts = [retention: &no_local_prune/2, destination_retention: destination_retention]
+      prune = Task.async(fn -> json(["prune"], opts) end)
+
+      # One after another, the second would never start while the first waits.
+      pids =
+        for key <- keys do
+          assert_receive {:started, ^key, pid}, 5_000
+          pid
+        end
+
+      Enum.each(pids, &send(&1, :go))
+      assert {0, decoded} = Task.await(prune)
+      assert Enum.all?(decoded["destinations"], &(&1["kept"] == 1 and &1["error"] == nil))
+    end
+
+    test "one deadline bounds every destination dry run, and kills what is still going " <>
+           "(#3845)" do
+      prunable!(5)
+      test = self()
+
+      destination_retention = fn _dir, config, opts ->
+        send(test, {:started, config.key, self(), opts[:deadline]})
+        Process.sleep(:infinity)
+      end
+
+      opts = [
+        retention: &no_local_prune/2,
+        destination_retention: destination_retention,
+        destination_plans_ms: 200
+      ]
+
+      started = System.monotonic_time(:millisecond)
+      {1, decoded} = json(["prune"], opts)
+      assert System.monotonic_time(:millisecond) - started < 5_000
+
+      assert %{"code" => "destination_plan_failed"} = decoded["error"]
+      assert length(decoded["destinations"]) == 5
+
+      for entry <- decoded["destinations"] do
+        assert %{"would_delete" => nil, "kept" => nil, "error" => error} = entry
+        assert %{"code" => "timed_out", "message" => message} = error
+        assert message =~ "200 ms"
+      end
+
+      # Four at a time: the fifth was due to start after the deadline, so it
+      # never did. Each was given the deadline, and none is left running.
+      assert_received {:started, _key, first, deadline}
+      assert is_integer(deadline)
+
+      pids =
+        for _ <- 1..3, reduce: [first] do
+          pids ->
+            assert_received {:started, _key, pid, ^deadline}
+            [pid | pids]
+        end
+
+      refute_received {:started, _key, _pid, _deadline}
+      refute Enum.any?(pids, &Process.alive?/1)
+
+      {1, text} = main(["prune"], opts)
+      assert text =~ "couldn't plan: its dry run didn't finish within the report's time limit"
+    end
+
+    test "a destination dry run that crashes is that destination's error (#3845)" do
+      prunable!(2)
+      instant = fn _dir, _config, _opts -> kept_plan(0) end
+      opts = [retention: &no_local_prune/2, destination_retention: instant]
+      {0, decoded} = json(["prune"], opts)
+      [crashes, fine] = Enum.map(decoded["destinations"], & &1["key"])
+
+      destination_retention = fn _dir, config, _opts ->
+        if config.key == crashes, do: raise("boom with a secret"), else: kept_plan(2)
+      end
+
+      opts = [retention: &no_local_prune/2, destination_retention: destination_retention]
+      {1, decoded} = json(["prune"], opts)
+
+      assert [
+               %{"key" => ^crashes, "error" => %{"code" => "crashed", "message" => message}},
+               %{"key" => ^fine, "error" => nil, "kept" => 2}
+             ] = decoded["destinations"]
+
+      refute message =~ "secret"
+      assert %{"code" => "destination_plan_failed", "message" => why} = decoded["error"]
+      [crashed_name, fine_name] = Enum.map(decoded["destinations"], & &1["name"])
+      assert why =~ crashed_name
+      refute why =~ fine_name
+    end
+
+    test "destinations keep their order, whichever dry run finishes first (#3845)" do
+      prunable!(4)
+      instant = fn _dir, _config, _opts -> kept_plan(0) end
+      opts = [retention: &no_local_prune/2, destination_retention: instant]
+      {0, decoded} = json(["prune"], opts)
+      keys = Enum.map(decoded["destinations"], & &1["key"])
+      rank = keys |> Enum.with_index() |> Map.new()
+
+      # The first listed finishes last.
+      destination_retention = fn _dir, config, _opts ->
+        i = rank[config.key]
+        Process.sleep((3 - i) * 60)
+        kept_plan(i)
+      end
+
+      opts = [retention: &no_local_prune/2, destination_retention: destination_retention]
+      {0, decoded} = json(["prune"], opts)
+
+      assert Enum.map(decoded["destinations"], &{&1["key"], &1["kept"]}) ==
+               Enum.map(keys, &{&1, rank[&1]})
+    end
+
     test "two WebDAV folders nested on different hosts may be one server" do
       # Seeded: no request is made, and the create validation would contact
       # the servers to check them.
