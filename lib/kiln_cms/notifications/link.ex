@@ -122,10 +122,8 @@ defmodule KilnCMS.Notifications.Link do
 
   def editor_path(%{event: :security_alert}), do: ~p"/editor/security-log"
 
-  def editor_path(%{
-        event: :security_notice,
-        details: %{"change" => "all_sessions_revoked_everywhere"}
-      }),
+  def editor_path(%{event: :security_notice, details: %{"change" => change}})
+      when change in ["all_sessions_revoked_everywhere", "second_factor_reset_from_server"],
       do: ~p"/editor/instance-security-log"
 
   def editor_path(%{event: :security_notice}), do: ~p"/editor/security-alerts"

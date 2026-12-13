@@ -616,7 +616,8 @@ defmodule KilnCMS.Application do
     {:backup_hold_sweep_cron, KilnCMS.Backups.OperationHoldSweepWorker,
      "KILN_BACKUP_HOLD_SWEEP_CRON",
      "backups held before an editor operation will NOT be released when the operation " <>
-       "never starts, nor a stuck operation's hold made releasable. Refs #2228."},
+       "never starts, nor a stuck operation's hold made releasable, nor a form whose " <>
+       "delete job was killed opened again. Refs #2228, #3840."},
     {:private_args_scrub_cron, KilnCMS.Jobs.PrivateArgsScrub, "KILN_PRIVATE_ARGS_SCRUB_CRON",
      "finished jobs discarded after a crash will keep form submissions and automation " <>
        "payloads in their args until the next boot. See #2992."},

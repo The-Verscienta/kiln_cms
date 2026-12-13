@@ -765,15 +765,15 @@ never reported. The report comes once, when the sync removes the stale
 `.hold`; a `.hold` the app can't remove (a directory, say) is never
 reported. When History can't be read, the sync reports nothing and looks
 again next time. A backup [held before an editor operation](#backups-held-before-an-editor-operation)
-has a `.hold` too, so it is reported in the same words, "a backup a schedule
-keeps".
+has a `.hold` too, so it is reported too: the warning says "a backup a
+schedule or an editor operation keeps" for either.
 
 What you see:
 
 - **Backups page:** a yellow warning under the headline, one sentence per
-  backup directory: "On 2026-11-16 03:30 UTC, a backup a schedule keeps was
+  backup directory: "On 2026-11-16 03:30 UTC, a backup a schedule or an editor operation keeps was
   deleted outside the app: Database backup of 2026-07-01 03:17 UTC." (or "…,
-  3 backups a schedule keeps were deleted outside the app: …", naming up to
+  3 backups a schedule or an editor operation keeps were deleted outside the app: …", naming up to
   ten, then "and N more"), followed by "This usually means the host's
   scripts/backup.sh is older than this release and ignores .hold markers.
   Replace it with this release's copy." and an **About the hold markers**
@@ -781,7 +781,7 @@ What you see:
   headline red: the backups themselves still run.
 - **Schedule tab:** the same warning in the box above the schedule list.
 - **Not on Home.**
-- **Server log**, at warning level: "1 backup(s) a schedule keeps were
+- **Server log**, at warning level: "1 backup(s) a schedule or an editor operation keeps were
   deleted outside the app although their .hold markers kept them: db backup
   20260701-031700. The host's scripts/backup.sh is probably older than this
   release and ignores .hold markers".
@@ -1050,6 +1050,15 @@ hours ago · Copied off-site to 2 destinations · Open Backups →". It has no
 border or background, on purpose: a box that is always green is one nobody
 reads, and the red strip only stands out because the page is otherwise quiet.
 
+While the setup page wouldn't yet say the backups are protected (a part of
+this server isn't on a schedule, there is no off-site destination, or the
+one there is hasn't passed its Test), the quiet line also links to it:
+**Finish setting up backups →** (see [Set up backups](#set-up-backups)).
+**Not now** on the off-site step isn't remembered, so a server that keeps
+its backups on this machine only keeps the link. If the check is slow (it
+reads the backup directory again, as the setup page does), the line shows
+without the link (#3847).
+
 Like the strips, the facts and the quiet line are for platform admins only.
 They give counts and times, never a destination's name, its rclone remote or
 a path on the server, so they show the same whether or not the console
@@ -1066,7 +1075,7 @@ everything it sets up can be changed there afterwards. Like the rest of the
 Backups pages it is for platform admins only; anyone else is sent to the
 access-denied page.
 
-**Where to find it.** The page is not a tab. Two places link to it:
+**Where to find it.** The page is not a tab. Three places link to it:
 
 - the **Backups** tab (`/editor/backups`), which shows a **Backups aren't set
   up yet** banner with a **Set up backups** button while in-app backups are
@@ -1076,7 +1085,9 @@ access-denied page.
   backup succeeds; it is not shown while the schedules can't be read;
 - the overview's "Backups aren't set up yet" strip, shown to platform admins
   when no backup of any part has ever been recorded: its **Set up backups**
-  link.
+  link;
+- the overview's quiet backup line, while backups run but setup isn't
+  finished: its **Finish setting up backups** link.
 
 You can also open `/editor/backups/setup` directly at any time, including
 after setup is done.
@@ -3449,7 +3460,7 @@ Above the list, a warning box appears when any of these holds:
 | "The scheduler hasn't run since 2026-11-13 09:12 UTC. Check that background jobs are running." (or "… hasn't run yet.") | The scheduler is on, and no scheduler job has started since the newest run of `KILN_BACKUP_SCHEDULER_CRON` (read in UTC) that is at least five minutes old, although an enabled schedule was created, edited or resumed before that run. Each run gets five minutes to start: at the default `* * * * *` that is five minutes of silence, at `0 * * * *` a tick missed at 09:00 shows from 09:05. A weekday-only cron such as `* * * * 1-5` expects nothing after Friday 23:59 until Monday 00:00, so a weekend shows no warning. With `@reboot`, the threshold is five minutes. It reads Oban's `oban_jobs` table, so a job queue that has stopped shows here. |
 | "Couldn't check when the scheduler last ran." | Reading `oban_jobs` for that check failed. |
 | "Media isn't archived on this deployment, so a schedule can't include it." | A schedule names media and this deployment has no media directory. |
-| "On 2026-11-16 03:30 UTC, a backup a schedule keeps was deleted outside the app: Database backup of 2026-07-01 03:17 UTC." and "This usually means the host's scripts/backup.sh is older than this release and ignores .hold markers. …" | In the last eight days, a marker sync found a backup a schedule keeps deleted by something other than the app, usually the host's cron with an older `backup.sh` ([When a backup a schedule keeps is deleted outside the app](#when-a-backup-a-schedule-keeps-is-deleted-outside-the-app)). |
+| "On 2026-11-16 03:30 UTC, a backup a schedule or an editor operation keeps was deleted outside the app: Database backup of 2026-07-01 03:17 UTC." and "This usually means the host's scripts/backup.sh is older than this release and ignores .hold markers. …" | In the last eight days, a marker sync found a backup a schedule or an editor operation keeps deleted by something other than the app, usually the host's cron with an older `backup.sh` ([When a backup a schedule keeps is deleted outside the app](#when-a-backup-a-schedule-keeps-is-deleted-outside-the-app)). |
 
 In the list, "Couldn't load the backup schedules." means the schedules
 couldn't be read (the alarm thresholds are then the environment's), and
@@ -3725,7 +3736,7 @@ The size half is left out until each covered component has a backup, when
 | "must be at least as long as the schedule's interval, unless a number of backups to keep is set" under **Keep for (days)** | Raise the days to one interval or more, or set **Keep the newest**. |
 | The host-cron notice in the preview | Replace the host's `scripts/backup.sh` (above). The notice is shown whenever cron backed up a component here in the last eight days; the app can't tell which copy of the script cron runs. |
 | "Backup retention skipped: couldn't read the backup schedules (…); nothing was deleted" in the server log and the run's log | The prune couldn't read the schedules, so it deleted nothing ([When retention is skipped or stops](#when-retention-is-skipped-or-stops)). |
-| "… a backup a schedule keeps was deleted outside the app: …" on the Backups page and the Schedule tab | The host's `backup.sh` predates the hold marker and deleted a backup this schedule keeps. Replace it ([When a backup a schedule keeps is deleted outside the app](#when-a-backup-a-schedule-keeps-is-deleted-outside-the-app)). |
+| "… a backup a schedule or an editor operation keeps was deleted outside the app: …" on the Backups page and the Schedule tab | The host's `backup.sh` predates the hold marker and deleted a backup this schedule keeps. Replace it ([When a backup a schedule keeps is deleted outside the app](#when-a-backup-a-schedule-keeps-is-deleted-outside-the-app)). |
 | Backups past `BACKUP_KEEP_DAYS` disappear from a cron-pruned directory, with no warning | The app can't see the directory or reach it with the marker sync, so it neither writes the holds nor notices what cron deleted ([The hold markers](#the-hold-markers)). |
 
 ### Back up more often than daily
@@ -7264,6 +7275,74 @@ In development and test, every row reads **Not set in the environment**:
 Kiln records where each value came from only when it reads the production
 environment (`config/runtime/prod/backups.exs`).
 
+### Encrypting backups (not applied yet)
+
+> **This release does not encrypt any backup.** It reads, checks and shows
+> the encryption setting so you can prepare it. A later release encrypts the
+> database dump and the media parts in the app and in `scripts/backup.sh`
+> together. Until then, every backup is written as before, in plaintext,
+> even with a key set.
+
+Kiln encrypts backups as standard [age](https://age-encryption.org) files,
+to age's post-quantum recipient type (ML-KEM-768 + X25519). So a backup can
+be restored on any machine with `age` 1.3 or later, without Kiln. The format,
+the two modes and why are in
+[ADR 0112](decisions/0112-backups-are-encrypted-as-age-files-to-post-quantum-recipients-and-only-the-ml-kem-key-expansion-is-kilns-own-code.md).
+
+**Losing the key loses every backup encrypted to it.** Nothing in Kiln can
+recover it. Keep a copy somewhere that does not depend on this server.
+
+There are two modes:
+
+- **Key mode** (`BACKUP_ENCRYPTION_KEY_FILE`): the server holds the key, so
+  it can encrypt and, in the later release, verify and restore its own
+  backups. If the server is compromised, so are the backups it can read.
+- **Recipient mode** (`BACKUP_ENCRYPTION_RECIPIENT`): the server holds only
+  a public recipient. It can encrypt and never decrypt. A compromised
+  server can't read its old backups. Restoring needs the key, from wherever
+  you keep it.
+
+The recommended setup combines them: a key on the server, plus a recipient
+whose key you keep offline. Every backup goes to both, and either key
+restores it.
+
+To prepare it:
+
+1. Install `age` 1.3 or later on a machine you trust (not the server), and
+   make an offline key:
+
+   ```sh
+   age-keygen -pq -o offline-backup-key.txt
+   age-keygen -y offline-backup-key.txt     # prints its age1pq1… recipient
+   ```
+
+   Store `offline-backup-key.txt` the way you store other recovery secrets.
+2. For key mode, make the server's key the same way, put the file on the
+   server readable only by the user Kiln runs as, and point
+   `BACKUP_ENCRYPTION_KEY_FILE` at it. Prefer the `_FILE` form to
+   `BACKUP_ENCRYPTION_KEY`, so the key stays out of the process environment.
+3. Set `BACKUP_ENCRYPTION_RECIPIENT` to the offline key's `age1pq1…`
+   recipient: in recipient mode alone, or beside the key.
+4. Restart, then open **Backups → Settings**. **Encryption key (can
+   restore)** and **Encryption recipients (encrypt only)** read **Set**,
+   with each key's short id (a public fingerprint) and the note **Not
+   applied to backups yet**. The page never shows a key.
+
+If the server refuses to start after this, the boot log names the variable
+and the problem, never its value:
+
+- a value that is not a post-quantum age key (a typo, a cut-off key, or a
+  classical `AGE-SECRET-KEY-1…` / `age1…` key);
+- a file it can't read;
+- a variable set together with its `_FILE` twin;
+- a release whose crypto library has no ML-KEM-768 (built against OpenSSL
+  older than 3.5).
+
+This is on purpose: the alternative would be to carry on writing plaintext
+backups for someone who asked for encrypted ones. Fix or unset the variable
+and restart. The variables are in
+[environment-variables.md](environment-variables.md#in-app-backups-484).
+
 ### Read and download the log of a backup
 
 Each backup run keeps a log: one line per thing a step recorded, with its
@@ -8492,9 +8571,26 @@ hold. Closing the page doesn't stop it.
 - **A job killed while it waits** (a deploy restarts the node, or it passes
   its 150-minute limit) deletes nothing and is never run again. Its page
   shows it waiting until 150 minutes after it started, then lets you ask
-  again. A form it closed **stays closed**: open it again under **Forms →
-  Edit** (**Active**). Its hold, if it had one, is ended by the sweep as
-  usual.
+  again. At the next sweep after that (every 5 minutes,
+  [below](#backups-held-before-an-editor-operation)), the page says "The
+  operation's job was stopped (a deploy, or its time limit) before it
+  deleted anything, so nothing was deleted. Ask again.", and **a form it
+  closed is opened again** (#3840), as the admin who asked, when all of
+  these hold:
+  - no other delete of that form is queued or running;
+  - that admin is still an admin of the site (and their account exists,
+    isn't erased, and isn't held after a restore);
+  - the form still exists and is inactive;
+  - nobody changed the form after the delete was asked for (its last change
+    is no more than a minute after the request).
+
+  Otherwise it **stays closed**, with the reason in the server log ("Form
+  … left closed after its delete job … was killed: …"): open it again
+  under **Forms → Edit** (**Active**). A job killed while it was deleting
+  undoes nothing: its page says part may have been deleted, and its hold
+  becomes `operation_failed` with the error `swept:killed` at once.
+  With `KILN_BACKUP_HOLD_SWEEP_CRON=false`, nothing reopens the form. Its
+  hold, if it had one, is ended by the sweep as usual.
 
 The per-item **Purge** in the trash, and the nightly purge of old trash, still
 delete without a backup. None of this is in JSON:API, GraphQL or MCP: neither
@@ -8519,7 +8615,7 @@ of retention until the operation has succeeded (#2228). The design is in
 | `waiting` | (not shown: it has no backup yet) | no |
 | `ready` | held (operation not started), or held (operation starting) once a claim has begun | yes |
 | `running` | held (operation running) | yes |
-| `operation_failed` | held (operation failed), [held (outcome unknown)](#when-the-outcome-is-unknown), or held (no end reported) after the 24-hour sweep | yes |
+| `operation_failed` | held (operation failed), [held (outcome unknown)](#when-the-outcome-is-unknown), held (its job was stopped) when its job was killed mid-operation, or held (no end reported) after the 24-hour sweep | yes |
 | `succeeded` | operation succeeded | no |
 | `backup_failed` | (not shown: it has no backup) | no |
 | `abandoned` | operation never started, or operation refused before it started (REASON) when its job refused it | no |
@@ -8562,9 +8658,15 @@ It never asks for a backup, and it never releases a hold:
 | `waiting`, and its backup failed or never came: at once when the backup settled without one, else after 3 hours if nothing is making it | Makes it `backup_failed`. |
 | `ready`, never claimed, for an hour | Makes it `abandoned`. |
 | `ready`, claimed but not started, an hour after the latest claim began | Makes it `operation_failed` with the error `swept:claim`: **the outcome is unknown**. Only a platform admin can end it. |
-| `running` for 24 hours | Makes it `operation_failed` with the error `swept:stuck`, so a platform admin can release it. If the operation was only slow and then succeeds, that still ends the hold. |
+| `running`, and its job is over without having ended itself (killed by a deploy or its 150-minute limit, 2 minutes' margin) | At once, makes it `operation_failed` with the error `swept:killed`, and the site's Forms or Trash page says the job was stopped while it was deleting (#3840). A platform admin releases it. |
+| `running` for 24 hours | Makes it `operation_failed` with the error `swept:stuck`, so a platform admin can release it. If the operation was only slow and then succeeds, that still ends the hold (after `swept:killed` too). |
 
-It never changes `operation_failed`, or a status it doesn't know.
+It never changes `operation_failed`, or a status it doesn't know. After the
+holds, it looks for operations whose job was killed, and reopens a form
+whose delete never started
+([Backups before an editor operation](#backups-before-an-editor-operation)).
+That is the one change it makes as a person: the admin who asked, through
+the form's own permissions.
 
 <a id="what-the-backups-page-shows-of-a-hold"></a>
 
@@ -8586,6 +8688,12 @@ Platform admins only, at `/editor/backups`:
   badge.
 - **The trigger** of a backup taken for one: **Before Empty trash** or
   **Before deleting a form**.
+- **Waiting on a backup**, a list above **History** of every site's Empty
+  trash and form delete whose job hasn't ended (#3839): the site, "Empty
+  trash" or "Deleting the form NAME", where it is (queued, starting,
+  waiting for its backup, deleting (backup held)) and when it was queued
+  and started. It is read again every 15 seconds while anything is listed.
+  A killed job isn't listed. With nothing waiting, there is no list.
 - **A notice when the holds can't be read:** "The backups held before an
   editor operation couldn't be read, so this page doesn't show them. Backups
   below may still be held. This goes away once they can be read." The strip
@@ -8597,16 +8705,16 @@ Platform admins only, at `/editor/backups`:
 #### Release a hold
 
 You need to be a platform admin, and the hold must read **held (operation
-failed)**, **held (outcome unknown)** or **held (no end reported)**. No other
-hold has the button.
+failed)**, **held (outcome unknown)**, **held (its job was stopped)** or
+**held (no end reported)**. No other hold has the button.
 
 1. Find out whether the operation ran, and how far it got: look in the trash
    for Empty trash, or for the form and its submissions. **Always do this when
    the hold reads "held (outcome unknown)"**
    ([below](#when-the-outcome-is-unknown)) or **held (no end reported)**:
    Kiln heard nothing for 24 hours, and the operation may have finished, or
-   may still be running. Do it for "held (operation failed)" too: the
-   deletion may have got part-way.
+   may still be running. Do it for "held (operation failed)" and "held (its
+   job was stopped)" too: the deletion may have got part-way.
 2. Decide whether you still need what it deleted. If you do, restore it from
    this backup first, or leave the hold in place.
 3. Open **Backups** (`/editor/backups`). Find the backup in **Held before an

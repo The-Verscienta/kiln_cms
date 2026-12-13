@@ -1021,6 +1021,114 @@ defmodule KilnCMS.Release do
     end
   end
 
+  @doc """
+  Reset an account's two-step sign-in from the server (#3844): the only way
+  to reset a platform admin's, and the way back in for an installation whose
+  only platform admin lost their authenticator app, every recovery code and
+  every passkey. The accounts console refuses a platform admin's account
+  (`KilnCMS.Accounts.Errors.PlatformAdminTarget`); shell access to the host
+  is the gate here.
+
+      bin/kiln_cms rpc 'KilnCMS.Release.reset_second_factor("ops@example.com")'
+      bin/kiln_cms rpc 'KilnCMS.Release.reset_second_factor("6f1c…-uuid")'
+
+  The argument is the account's email address or id. `opts` is reserved and
+  takes nothing yet.
+
+  It does what the console's reset does, in one transaction: removes the
+  authenticator app, its recovery codes and every passkey, and ends every
+  session and remember-me cookie. It records `second_factor_reset` with
+  `via: release` and no actor in the security log of every site the account
+  belongs to (a legacy account with no membership: the default site) and in
+  the instance log, mails
+  the account's owner, and tells **every platform admin** by email and in the
+  bell (a platform notice, `second_factor_reset_from_server`). A notice that
+  cannot be written rolls the reset back. It refuses an erased account and
+  one with nothing to reset. The account sets up a new factor on its next
+  sign-in, under the site's two-step sign-in rules.
+
+  It runs `User.:reset_second_factor_from_server` as the
+  `:release_second_factor_reset` system actor, which may run that action and
+  nothing else, and which no person can run.
+
+  Through `rpc`, not `eval`: ending the open sessions and sending the mail
+  need the running application. Prints what it did and returns `{:ok,
+  counts}` (`%{"totp" => 0 | 1, "recovery_codes" => n, "passkeys" => n}`) or
+  `{:error, message}`. `rpc` exits 0 whatever this returns; a script that
+  must fail on an error matches the result:
+
+      bin/kiln_cms rpc '{:ok, _} = KilnCMS.Release.reset_second_factor("ops@example.com")'
+  """
+  @spec reset_second_factor(String.t(), keyword()) :: {:ok, map()} | {:error, String.t()}
+  def reset_second_factor(email_or_id, opts \\ []),
+    do: run_reset_second_factor(email_or_id, opts, serving?())
+
+  # `serving?` is an argument only so the test can take the `eval` branch.
+  @doc false
+  def run_reset_second_factor(email_or_id, opts, serving?) do
+    result =
+      with true <- serving? || {:error, @needs_running_node},
+           :ok <- no_reset_opts(opts),
+           {:ok, user} <- reset_account(email_or_id) do
+        do_reset_second_factor(user)
+      end
+
+    with {:error, message} <- result, do: IO.puts(message)
+    result
+  end
+
+  defp no_reset_opts([]), do: :ok
+
+  defp no_reset_opts(opts),
+    do: {:error, "Unknown option(s): #{inspect(Keyword.keys(opts))}. It takes none."}
+
+  defp reset_account(email_or_id) when is_binary(email_or_id) do
+    lookup =
+      case Ecto.UUID.cast(email_or_id) do
+        {:ok, id} ->
+          # authorize?: false — the operator's lookup at a shell on the host,
+          # before any actor exists, only to name the account; the action
+          # re-reads it under a row lock.
+          KilnCMS.Accounts.get_user(id, authorize?: false, not_found_error?: false)
+
+        :error ->
+          # authorize?: false — the same operator lookup, by address.
+          KilnCMS.Accounts.get_user_by_email(email_or_id,
+            authorize?: false,
+            not_found_error?: false
+          )
+      end
+
+    case lookup do
+      {:ok, %KilnCMS.Accounts.User{} = user} -> {:ok, user}
+      {:ok, nil} -> {:error, "No account with the email address or id #{email_or_id}."}
+      {:error, error} -> {:error, "Could not look the account up: #{Exception.message(error)}"}
+    end
+  end
+
+  defp reset_account(_other),
+    do: {:error, "Give the account's email address or id as a string."}
+
+  defp do_reset_second_factor(user) do
+    case KilnCMS.Accounts.reset_second_factor_from_server(user,
+           actor: KilnCMS.SystemActor.new(:release_second_factor_reset)
+         ) do
+      {:ok, reset} ->
+        IO.puts("Reset the two-step sign-in of #{user.email}.")
+
+        IO.puts(
+          "Its authenticator app, recovery codes and passkeys are gone and every session " <>
+            "was signed out. The owner was emailed, every platform admin was told, and it " <>
+            "is in the security log of each of its sites and in the instance security log."
+        )
+
+        {:ok, Ash.Resource.get_metadata(reset, :second_factor_reset_counts) || %{}}
+
+      {:error, error} ->
+        {:error, "Could not reset the two-step sign-in: #{Exception.message(error)}"}
+    end
+  end
+
   # `serving?` is an argument only so the test can take the `eval` branch.
   @doc false
   def run_conversion(type, source, target, opts, serving?) do

@@ -1,15 +1,17 @@
 # Form Builder Redesign Plan
 
-**Status: Phase 1 shipped; Phases 2 and 4 partial; Phases 3 and 5 not built; Phase 6 partial.** The visual
+**Status: Phases 1 and 5 shipped; Phases 2 and 4 partial; Phase 3 not built; Phase 6 partial.** The visual
 builder (`KilnCMSWeb.FormBuilderLive`, `/editor/forms/:id`) with its
 Notifications / Confirmations / Embed / Entries tabs and the autoresponder are
 live. Phase 2's standard types (`radio`, `checkboxes`, `phone`, `url`,
 `number`, `hidden`) and `rating` shipped in #2261; the layout and composite
 types did not. Phase 4's per-field show/hide shipped in #2262 (see
 [Show or hide a field based on an earlier answer](forms.md#show-or-hide-a-field-based-on-an-earlier-answer));
-conditional confirmations and notifications did not. Templates and
-multi-page forms don't exist yet: `page_break` (#2266) can ship no earlier
-than the release after #2262, which made `field_type` a `KnownAtom`.
+conditional confirmations and notifications did not. Phase 5's
+multi-page forms shipped in #2266 as a `page_break` field type (see
+[Split a form into steps](forms.md#split-a-form-into-steps)); the progress
+indicator is a "Step 2 of 3" line, not a configurable bar. Templates don't
+exist yet.
 
 Goal: evolve Kiln's form editor from the current flat "add a field row" admin page into a
 visual form builder modeled on **WPForms** and **Formidable Forms** — the two strongest

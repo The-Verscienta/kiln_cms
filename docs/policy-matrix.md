@@ -313,7 +313,7 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `Accounts.Passkey` | `for_user`, `forget_on_takeover`, `forget_on_second_factor_reset` **only** | `forget_on_takeover`: `:account_takeover` · `for_user`: `:account_takeover`, `:second_factor_reset` · `forget_on_second_factor_reset`: `:second_factor_reset` | Accepting an invitation over an unconfirmed account (#2453), or finishing a password reset on one (#2594): `Changes.ForgetPriorCredentials` lists the passkeys whoever registered the address first enrolled and removes each, inside that write's transaction, recording `passkey_removed` with no actor. `forget_on_takeover` is declared above the platform-admin bypass, so no person, an admin included, may call it; an owner or an admin removes a passkey with `destroy`. The read fails closed (`authorize_with: :error`): a refused read would leave every passkey in place. A standing platform admin resetting a person's two-step sign-in (#2536, `User` `:reset_second_factor`, `Changes.ResetSecondFactor`) lists that person's passkeys with `for_user` and removes each with `forget_on_second_factor_reset`, as `:second_factor_reset`, inside the reset's transaction; that action is declared above the platform-admin bypass too, records nothing itself and mails nobody (the reset records one `second_factor_reset` and sends one mail). |
 | `Accounts.UserIdentity` | `for_user`, `forget_on_takeover` **only** | `for_user`, `forget_on_takeover`: `:account_takeover` | The same takeover (#2453), for identity-provider links. No shipped path links one to an unconfirmed account; the takeover removes any it finds all the same. Every other action stays AshAuthentication's own. |
 | `Accounts.ApiKey` | `for_user`, `revoke` **only** | `for_user`, `revoke`: `:account_takeover` | The same takeover (#2453): an admin may have minted a key for the unconfirmed account, so each live one is revoked through `revoke`, which records `api_key_revoked` with no actor. Minting, listing and revoking stay a platform admin's otherwise. |
-| `Accounts.User` | `anonymize` **only** | `anonymize`: `:registrations` | Erasing an unconfirmed, rejected registration (#2514). When a site's `SiteRegistration.rejected_accounts` is `:erase_unconfirmed` and a standing admin of that site rejects with `erase: true`, `Changes.EraseRejectedAccount` erases the applicant inside the rejection's transaction; the deciding admin may be a site admin, who may not erase accounts, so it runs as `SystemActor.new(:registrations)`. The policy admits the subsystem; `Changes.GuardRegistrationErasure` on the action holds it to the one erasure: the context must name a membership of that account that this transaction has just rejected (`:rejected`, its `decided_at`, `created_account`), the account's row is re-locked `FOR UPDATE`, and `Registrations.Erasure.check/1` must pass (never confirmed, nothing but that application). Anything else is refused and the account is untouched. Every other erasure stays a platform admin's. |
+| `Accounts.User` | `anonymize`, `reset_second_factor_from_server` **only** | `anonymize`: `:registrations` · `reset_second_factor_from_server`: `:release_second_factor_reset` | Erasing an unconfirmed, rejected registration (#2514). When a site's `SiteRegistration.rejected_accounts` is `:erase_unconfirmed` and a standing admin of that site rejects with `erase: true`, `Changes.EraseRejectedAccount` erases the applicant inside the rejection's transaction; the deciding admin may be a site admin, who may not erase accounts, so it runs as `SystemActor.new(:registrations)`. The policy admits the subsystem; `Changes.GuardRegistrationErasure` on the action holds it to the one erasure: the context must name a membership of that account that this transaction has just rejected (`:rejected`, its `decided_at`, `created_account`), the account's row is re-locked `FOR UPDATE`, and `Registrations.Erasure.check/1` must pass (never confirmed, nothing but that application). Anything else is refused and the account is untouched. Every other erasure stays a platform admin's. `reset_second_factor_from_server` (#3844) is `KilnCMS.Release.reset_second_factor/2`, the operator at a shell on the host resetting an account's two-step sign-in, the only way to reset a platform admin's: its policy is the first in the block, above every bypass, and admits that subsystem and no one else, so no person (a platform admin included) can run it, and the subsystem appears in no other policy. The passkeys it removes go through `Passkey`'s grants for `:second_factor_reset`, as the console's reset does. |
 | `CMS.SiteSessionPolicy` | `read` **only** | `read`: `:accounts` | The idle timeout (`Accounts.IdleTimeout`, #2246) reads the site's timeouts and its "sign out everyone" watermark on signed-in requests and LiveView mounts, none of which has an admin actor. A refused read is `authorize_with: :error`, so it fails open (no timeout, no watermark), is logged and is not cached, rather than reading as "no row". Saving the row and `sign_out_all` stay admin acts. Granted through `OrgSettings`' `system_actions:`. |
 | `CMS.SiteBotBudgets` | `read` **only** | `read`: `:bot_budgets` | The delivery rate limiter (`BotBudgets`, #2243) reads a site's per-class ceilings while answering an anonymous public request, which has no admin actor. A refused read is `authorize_with: :error`, so it is logged and answered with the operator's values (never wider than the operator allowed), reused for 20 seconds, rather than cached for five minutes as "no row". Browser requests never read it. Saving the row stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
 | `CMS.SiteSecurityLog` | `read` **only** | `read`: `:security` | `Security.PruneWorker` reads each site's security-log retention window (#2241) through `Security.retention_days/1`, with no admin actor. A refused or failed read answers `0` (keep everything) and is logged, so a lost grant never deletes on a window nobody confirmed. Saving the row stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
@@ -867,7 +867,8 @@ by name; see [The system actor](#the-system-actor).
 | `manage_access`, `grant_temporary_role`, `send_password_reset` | ✅ | ❌ | ❌ | ❌ |
 | `approve_restore_hold` | ✅ standing admin only; refuses an erased account | ❌ | ❌ | ❌ |
 | `lift_sign_in_pause` | ✅ standing admin only; refuses an erased account and one that is not a member of the site in the action context | ❌ | ❌ | ❌ |
-| `reset_second_factor` | ✅ standing admin only, with their own second factor; refuses their own account, an erased one, one that is not a member of the site in the action context, and one with nothing to reset | ❌ | ❌ | ❌ |
+| `reset_second_factor` | ✅ standing admin only, with their own second factor; refuses their own account, an erased one, a platform admin's (standing or temporary, #3844), one that is not a member of the site in the action context, and one with nothing to reset | ❌ | ❌ | ❌ |
+| `reset_second_factor_from_server` | ❌ | ❌ | ❌ | ❌ (⚙️ system actor, `:release_second_factor_reset`; `KilnCMS.Release.reset_second_factor/2`) |
 | `restore_held_accounts` (read) | ✅ (admin bypass only) | ❌ | ❌ | ❌ |
 | `anonymize` | ✅ | ❌ | ❌ | ❌ (⚙️ system actor, `:registrations`, guarded) |
 | `expire_role_grant` | ✅ | ❌ | ❌ | ❌ (⚙️ AshOban sweep) |
@@ -905,6 +906,19 @@ in the action context, and one with no factor. It opens the account to
 whoever next proves its password, so it is **not** in
 `ConsoleOrigin.power_reducing/0` and is refused while the console shares an
 origin.
+
+Since #3844 it also refuses, on the same locked row, a **platform admin's**
+account: a standing admin, or one with a live temporary platform grant
+(`Errors.PlatformAdminTarget`). One admin session, stolen or left open, must
+not open another admin account to whoever knows its password. That reset is
+`:reset_second_factor_from_server`, run by `KilnCMS.Release.reset_second_factor/2`
+through `bin/kiln_cms rpc` as the `:release_second_factor_reset` system actor:
+shell access to the host is the gate. Its policy is the first in the block,
+above every bypass, so no person reaches it. It records `second_factor_reset`
+with `via: release` in the log of every site the account belongs to and in
+the instance log, mails the owner, and writes a platform notice that every
+platform admin gets by email and in the bell; a notice that cannot be written
+rolls the reset back.
 
 "admin" throughout this section is `KilnCMS.Accounts.Checks.PlatformAdmin`: the
 **effective** platform role, which counts a temporary admin grant only until it
@@ -1322,18 +1336,20 @@ in the delete's transaction; `prune_expired` deletes in batches of 1,000, each
 its own transaction, and records one event per form per run, after the last
 batch (#3813).
 
-## Redirects & branding — `Redirect`, `SiteBranding`, `SiteSecurityTxt`
+## Redirects & branding — `Redirect`, `SiteBranding`, `SiteSecurityTxt`, `SiteRobots`
 
 | Resource | read | writes |
 |---|---|---|
 | `Redirect` (`read`) | ✅ everyone incl. anonymous | `create`: admin only; over an API key, only a `:read_write` key · `destroy`: admin, **or** whoever may write the target record; never with an API key · both also the slug-change hook's system actor (see "The system actor") |
 | `SiteBranding` (`read`) | ✅ everyone incl. anonymous | admin only (`save`, `update`, `destroy`) |
 | `SiteSecurityTxt` (`read`) | ✅ everyone incl. anonymous | admin only (`save`, `update`, `destroy`) |
+| `SiteRobots` (`read`) | ✅ everyone incl. anonymous | admin only (`save`, `update`, `destroy`) |
 
-All three are public information by design — delivery serves the same redirect map to
+All four are public information by design — delivery serves the same redirect map to
 anyone who hits an old URL, branding tokens render on every public page, and a
-site's `security.txt` row is the file `/.well-known/security.txt` serves (#1873).
-Both reads are tenant-scoped, so a request sees only its own site's rows. The
+site's `security.txt` row is the file `/.well-known/security.txt` serves (#1873),
+and a site's `SiteRobots` row is the rules `/robots.txt` serves (#2469).
+The reads are tenant-scoped, so a request sees only its own site's rows. The
 slug-change hook that writes redirects runs as the **system**.
 
 The `destroy` widening is for the content editor, which lists the redirects

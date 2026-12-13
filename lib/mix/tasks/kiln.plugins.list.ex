@@ -173,12 +173,30 @@ defmodule Mix.Tasks.Kiln.Plugins.List do
       [
         m.summary && "    #{m.summary}",
         m.homepage && "    #{m.homepage}",
-        "    contributes: #{contributions(m)}"
+        contributes_line(m),
+        security_checks_line(m)
       ]
       |> Enum.reject(&is_nil/1)
 
     Enum.join([header | lines], "\n")
   end
+
+  # #3846: a plugin whose callbacks could not be read within the deadline (or
+  # crashed) is not one that contributes nothing.
+  defp contributes_line(%{unread: why}) when why in [:timeout, :crashed],
+    do: "    contributes: couldn't be read (#{unread_why(why)})"
+
+  defp contributes_line(m), do: "    contributes: #{contributions(m)}"
+
+  defp security_checks_line(%{unread: why}) when why in [:timeout, :crashed], do: nil
+
+  defp security_checks_line(%{security_checks_unread: why}) when why in [:timeout, :crashed],
+    do: "    security checks: couldn't be read (#{unread_why(why)})"
+
+  defp security_checks_line(_m), do: nil
+
+  defp unread_why(:timeout), do: "it took too long"
+  defp unread_why(:crashed), do: "it failed"
 
   defp version(nil), do: ""
   defp version(v), do: " v#{v}"

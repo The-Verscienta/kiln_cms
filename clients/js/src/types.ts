@@ -561,6 +561,15 @@ export type FormRule =
  */
 export type FormValue = string | number | boolean | string[];
 
+/** One step of a multi-step form: a page break's title and description, and its fields. */
+export interface FormStep {
+  /** The step's title, or `null` for the fields before the first page break. */
+  title: string | null;
+  description: string | null;
+  /** The names of this step's fields, as in `FormSchema.fields`. */
+  fields: string[];
+}
+
 /** An admin-defined form, as `GET /api/forms/:slug` describes it. */
 export interface FormSchema {
   slug: string;
@@ -572,7 +581,16 @@ export interface FormSchema {
   honeypot_field: string;
   /** The form-encoded browser route; `submitForm` posts JSON to `/api/forms/:slug`. */
   submit_url: string;
+  /** Every field the visitor answers, in form order. Never a page break. */
   fields: FormField[];
+  /**
+   * How the form's page breaks group `fields` into steps, in form order
+   * (absent from older servers). A form with no page break is one step
+   * holding every field; a closed form, or one with no field, has none.
+   * Show one step at a time if you like, but submit every answer once, at
+   * the end. Not `step`: a field already has a numeric `step`.
+   */
+  steps?: FormStep[];
   /**
    * The human-verification check this form asks for, or `null` (absent from
    * older servers). When present, draw the provider's widget

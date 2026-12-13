@@ -88,6 +88,16 @@ carries the reasoning.
 
 - **The retention-skipped alert is now only for a backup's own prune step (#3457).** If you alerted on `kiln_cms_backups_retention_skipped_count` to catch failed `bin/backup prune` runs, check the command's exit code instead. See [`bin/backup prune` lists what each destination would delete](#backup-prune-destination-plan).
 
+<a id="robots-txt-upgrade"></a>
+
+- **robots.txt rules add one table (#2469).** The migration `add_site_robots` creates `site_robots`, one row per site (`block_ai_training`, `block_ai_agents`, and `rules`, a jsonb list of groups). It only adds; a site with no row serves the same `/robots.txt` as before, every crawler allowed plus the Sitemap lines.
+  - **Staging.** The staging scrub keeps the rows, like other site configuration, so a production clone serves production's rules.
+  - **Rolling back.** Safe: an older release ignores the table and serves allow-all on every site, so any AI opt-out stops being published until you upgrade again.
+
+<a id="multi-step-forms-upgrade"></a>
+
+- **Page breaks and older releases (#2266).** No migration, no env var. Add page breaks only once every node runs this release: v1.14.0 to v1.15.x load a `page_break` row as `UnknownAtom` and show the form on one page (all answers kept); before v1.14.0 a form with an unknown type fails to load, so delete page breaks before rolling back that far. See [Forms can be split into steps with page breaks](#multi-step-forms).
+
 
 ## Added
 
@@ -329,16 +339,52 @@ carries the reasoning.
   - signs them out of every browser, app and held sign-in.
 
   On their next sign-in they use their password or an emailed link, and a site that requires two-step sign-in asks them to set up a new factor first.
-  - **Who:** standing platform admins only. A temporary platform admin, a site admin, an editor and a viewer are refused, and so is your own account (use Settings). The account must be a member of the site whose console you're on, not erased, and hold a factor.
+  - **Who:** standing platform admins only. A temporary platform admin, a site admin, an editor and a viewer are refused, and so is your own account (use Settings). The account must be a member of the site whose console you're on, not erased, and hold a factor. A platform admin's account, standing or temporary, has no button: the console refuses it (#3844).
   - **Proof:** you confirm with your own second factor: a sign-in verified in the last 15 minutes, or a code from your authenticator app, counted against your own attempts.
   - **Recorded:** a new security event, **Two-step sign-in reset by an admin** (`second_factor_reset`). It names you and the account and counts the factors removed. It goes to the site's log, raising its "A second factor was removed" alert, and to the instance log.
   - **Email:** the person gets one email naming you by display name, saying what their next sign-in asks for and, if they didn't ask for it, linking to a password reset.
+  - **A platform admin's account (#3844):** the console won't reset it, so one admin session (stolen or left open) can't open another admin account. Whoever runs the server resets it with `bin/kiln_cms rpc 'KilnCMS.Release.reset_second_factor("ops@example.com")'` (email or id). It does the same reset, records `second_factor_reset` with `via: release` and no actor in the log of every site the account belongs to and in the instance log, emails the owner (saying it was done on the server), and tells **every platform admin** by email and in the bell (a new platform notice, `second_factor_reset_from_server`); if that notice can't be written, nothing is reset. It is also the way back for an install whose only platform admin lost every factor. See [Reset a platform admins two-step sign-in on the server](../account-administration.md#reset-a-platform-admins-two-step-sign-in-on-the-server).
   - **Off** while the console shares an origin with several sites (set `KILN_CONSOLE_HOST`). API keys and push devices are not touched. No migration.
   - See [Reset two-step sign-in for someone else](../account-administration.md#reset-two-step-sign-in-for-someone-else).
 
 <a id="plugin-health-guide-and-api"></a>
 
 - **A badge guide and a monitoring pointer on System → Plugins; more detail in the plugin health API (#2567, #3140, #3138).** The Plugins section now ends with **What these badges mean** (the badge guide), and a line pointing monitors to `GET /api/security/plugin-health`. That endpoint now adds which versions fix a security notice (`patched`) and, when a package changed on Hex since the build, both checksums (`integrity.locked`, `integrity.registry`). Every key is always present and `null` when it doesn't apply, so existing consumers are unaffected.
+
+<a id="backup-encryption-settings"></a>
+
+- **Backup encryption settings, not applied yet (#2224).** Kiln can now read, check and show the keys future backups will be encrypted to. This release encrypts nothing.
+  - **The format.** Encrypted backups will be standard age files (age-encryption.org/v1) to the post-quantum hybrid recipient type `mlkem768x25519`. `age` 1.3 or later can decrypt them with no Kiln code involved. The implementation passes the 85 non-passphrase vectors of the community age test kit (CCTV), 18 of them post-quantum. See ADR 0112.
+  - **Two ways to set it.** `BACKUP_ENCRYPTION_KEY` (or `_FILE`) takes an identity from `age-keygen -pq` (`AGE-SECRET-KEY-PQ-1…`): the node can then encrypt, verify and restore. `BACKUP_ENCRYPTION_RECIPIENT` (or `_FILE`) takes one or more `age1pq1…` recipients: the node can only encrypt, and the key stays offline. Both may be set together.
+  - **Fails closed.** A malformed value, a variable set together with its `_FILE` twin, or a runtime whose OpenSSL lacks ML-KEM (before 3.5) stops the boot with a message that names the variable but never its value. Backups are never written in plaintext in its place.
+  - **What Settings shows.** **Backups → Settings** lists both as Set or Not set, with a 16-character key id (a public fingerprint) and "Not applied to backups yet". The key is never shown.
+  - **Losing the key loses the backups**, once a later release applies it. Keep it outside the server.
+  - No migration. Rolling back is safe: older releases ignore the variables.
+
+<a id="multi-step-forms"></a>
+
+- **Forms can be split into steps with page breaks (#2266).** In the form builder, **Add page break** (under the palette) adds a divider; drag it to where a step should start and give it a **Step title** and, optionally, a **Step description**. The public form then shows one step at a time, with **Back** and **Next**, a "Step 1 of 3" line that screen readers announce, and the browser's checks run on each step before **Next** moves on. The form is still sent once, at the end, and nothing is stored before that. Without JavaScript, and in editor previews, every step shows one after another. After a refused submission the form opens on the first step with an error. Conditions keep working across steps, and a step whose fields are all hidden by their conditions is skipped.
+
+  A page break is a form field of type `page_break` (named `step_1`, `step_2`, …). It asks nothing: it is never required, takes no options, placeholder, default, range or condition, can't be named by a condition, and a field and a page break can't be changed into each other. Entries, the CSV export, notification emails, the `form.submitted` webhook and the autoresponder's tokens ignore it. Page breaks that leave the form with a single step change nothing: it renders exactly as before. A step holding only hidden fields joins the step before it.
+
+  `GET /api/forms/:slug` adds a top-level `steps`: `[{"title", "description", "fields": [name]}]`, in form order. `fields` never lists a page break; a form with no page break is one step, and a closed form has `"steps": []`. The JS client types it as `FormSchema.steps` / `FormStep`.
+
+  No migration. Add page breaks only once every node runs this release: a node on v1.14.0 to v1.15.x skips the unknown type and shows the form on one page (it still works, every answer kept), and releases before v1.14.0 fail to load a form with a type they don't know, so delete page breaks before rolling back that far. See [Split a form into steps](../forms.md#split-a-form-into-steps).
+
+<a id="robots-txt-rules"></a>
+
+- **Per-site robots.txt rules and AI crawler presets (#2469).** `/robots.txt` used to say `User-agent: *` / `Allow: /` on every site with no setting, so keeping a crawler out meant a CDN or proxy in front of Kiln. A site admin can now set it at **Configure → Outbound → robots.txt** (`/editor/robots-txt`):
+  - **Block AI training** disallows `/` for `GPTBot`, `ClaudeBot`, `anthropic-ai`, `Google-Extended`, `Applebot-Extended`, `CCBot`, `meta-externalagent` and `Bytespider`.
+  - **Also block AI search and assistants** adds `OAI-SearchBot`, `ChatGPT-User`, `Claude-SearchBot`, `Claude-User`, `PerplexityBot`, `Perplexity-User`, `meta-externalfetcher`, `DuckAssistBot` and `MistralAI-User`, and turns the training switch on with it. The lists live in code, so a release that learns a new AI crawler updates every site that has the switch on.
+  - **Your rules**: one group per crawler token (or `*`), with Allow and Disallow paths. Paths start with `/`, are printable ASCII with no space or `#`, and may use `*` anywhere and `$` last. Up to 50 rules of 20+20 paths. A rule for a preset token is merged into one group that keeps `Disallow: /`.
+  - **Order**: preset group, your rules, the `*` group (yours, or `Allow: /`), then the Sitemap lines. The page shows the file exactly as served.
+  - **Never a 5xx.** If the rules can't be read, the site serves allow-all with `cache-control: no-store` and logs it, because crawlers read a failing robots.txt as "disallow everything". The page refuses Save until it can read the stored rules.
+  - **Admin-only writes**; the row is world-readable, as the file is. Saves and resets are recorded as "Site setting changed". Not on JSON:API, GraphQL or MCP.
+  - robots.txt is advice: use Blocked addresses to refuse a client, and bot budgets to limit its cost. See [robots.txt](../seo.md#opt-out-of-ai-crawlers) and [Keeping AI crawlers out](../geo.md#keeping-ai-crawlers-out).
+
+<a id="overview-backup-setup-link"></a>
+
+- **The Overview's quiet backup line links to the setup page (#3847).** While backups run and nothing alarms, the Overview's one-line backup summary (platform admins only) now checks the same four steps as the setup page (a schedule for every part, an off-site destination, a passed Test, a verified backup). Until all four are done it adds a **Finish setting up backups →** link to `/editor/backups/setup`. "Not now" on the off-site step lives only in the setup page's address, so a server that keeps backups on this machine only keeps the link. The check runs after the page loads, reading the destinations as the admin, with a 5-second timeout; if it is slow or fails, the line shows as before, without the link.
 
 
 ## Changed
@@ -455,6 +501,25 @@ carries the reasoning.
   - Changed (internal): the Destinations tab and `bin/backup prune` work out each destination's pruning state with one function, `Retention.prune_states/2`. (#3459)
   - **Upgrade note:** if you alerted on `kiln_cms_backups_retention_skipped_count` to catch failed `bin/backup prune` runs, check the command's exit code instead.
 
+<a id="ai-crawler-class-2469"></a>
+
+- **Three more AI crawlers are classified as such (#2469).** Each token the robots.txt presets name that a request can carry is now in `KilnCMS.BotClass`'s AI crawler list. `DuckAssistBot` was an "other bot" (150 a minute by default) and is now an AI crawler (300). `meta-externalfetcher` and `MistralAI-User` were counted as browsers; their default stays 300, but a site that lowered **AI crawlers (%)** now applies it to them. `kiln_cms_delivery_client_class_count` moves their requests to `class="ai_crawler"`. No migration; rolling the pin back is safe. See [bot-budgets.md](../bot-budgets.md#upgrading).
+
+<a id="backup-prune-concurrent-dry-runs"></a>
+
+- **`bin/backup prune` lists destinations up to four at a time under one deadline (#3845).** `bin/backup prune` lists the destinations whose pruning is on up to four at a time, so several slow stores no longer add up to N × 10 minutes. The whole report has one 10-minute deadline. A destination still being listed then is stopped, and its `error.code` is `timed_out`; one whose dry run crashes reports `crashed`. Either exits 1 with `destination_plan_failed`, as other dry-run failures do. Destinations are reported in the same order as before.
+
+<a id="plugin-unread-markers"></a>
+
+- **Plugins: unread is no longer "none" (#3846).** System's plugin list and `mix kiln.plugins.list` read each plugin's callbacks under a one-second deadline. Before, only `security_checks/0` was bounded (#3812). A plugin whose checks overran it or crashed was listed with no security checks, as if it had none, and a slow `name/0`, `domains/0`, `blocks/0` or any other manifest callback could still hang the page. Now each plugin's whole manifest is read in a process of its own:
+  - If only its security checks can't be read, the plugin is listed as usual with "Security checks: couldn't be read".
+  - If anything else fails, the plugin is listed under its module name as "Couldn't be read", with nothing it adds.
+  - Each such plugin is logged once per node.
+
+  `mix kiln.plugins.doctor` names plugins the same way: a `name/0` that blocks or fails names the plugin by its module. Log lines a plugin writes while being read now keep the request's `request_id`. The Security posture report's "checks could not be read" warning is logged once per plugin per node, not on every report: the report itself still shows the line every time.
+
+  Developers: `KilnCMS.Security.Posture.Registry.of_plugins/2` now answers `{plugin, checks, :ok | {:unread, :timeout | :crashed}}` triples, not pairs. Each plugin manifest gains `security_checks_unread` and `unread` (each `nil | :timeout | :crashed`), and `Kiln.Plugins.manifests/1` takes `timeout:`. The plugin SDK is unchanged.
+
 
 ## Fixed
 
@@ -552,6 +617,23 @@ carries the reasoning.
 <a id="plugin-metadata-reads-bounded"></a>
 
 - **Plugin check metadata reads are bounded (#3812).** A plugin whose security check metadata blocks can no longer hang `mix kiln.plugins.doctor` or the System page. Each read is cut off after one second, and the doctor reports the plugin as a problem. This covers `mix kiln.plugins.doctor`, System's plugin list and `mix kiln.plugins.list`, for a plugin whose `security_checks/0`, or a check's `title/0`, blocks; it is logged once.
+
+<a id="backup-preflight-json-core-limit"></a>
+
+- **`bin/backup preflight --json` reports a refused core limit as JSON (#3561).** Scripts reading `bin/backup preflight --json` used to get nothing on stdout when the host refused to turn off core files: the refusal went to stderr as text. It's now the command line's usual JSON object, with `ok: false`, `exit_code: 1` and `error.code` `core_limit`, and the exit status is still 1. A `not_found` for a run id now says "no backup with id … is recorded" instead of speaking of files under its stamp. CI now runs the real core-file test on Linux, and docs/backup-cli.md lists the database setups preflight hasn't been tested with.
+
+<a id="killed-operation-job-reopens-form"></a>
+
+- **A killed operation job no longer leaves its form closed for good (#3840).** A follow-up to [Empty trash and deleting a form with submissions back up first](#backup-before-editor-operations).
+  - Every operation job stamps its Oban meta `settled` when it ends, and `started` before it deletes.
+  - Every 5 minutes the hold sweep looks for jobs that are over (discarded, cancelled, or executing past 150 min + 2) without `settled`. If such a job never started deleting, it reopens the form as the admin who asked, unless any of these holds:
+    - another delete of it is queued;
+    - the form changed after the request;
+    - the admin no longer may.
+  - A `:running` hold whose job died becomes `operation_failed` with `swept:killed` at once (label "held (its job was stopped)"), instead of after 24 hours.
+  - Jobs queued before this release are never swept (`args.marks`).
+  - `KILN_BACKUP_HOLD_SWEEP_CRON=false` now also turns off the automatic reopen. A deploy-killed job's form reopens only after about 150 to 157 minutes.
+  - No migration; a rolled-back release reads `swept:killed` as a releasable `operation_failed`.
 
 
 ## Security

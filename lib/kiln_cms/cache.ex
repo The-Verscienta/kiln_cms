@@ -1149,6 +1149,25 @@ defmodule KilnCMS.Cache do
   end
 
   @doc """
+  Cache key for a site's resolved robots.txt settings (#2469,
+  `KilnCMS.RobotsTxt.resolve/1`). Per-org.
+  """
+  @spec robots_txt_key(Ash.UUID.t()) :: String.t()
+  def robots_txt_key(org_id), do: "robots_txt:#{org_id}"
+
+  @doc """
+  Drop a site's cached robots.txt settings on every node, after a
+  `SiteRobots` write (`Changes.BustRobotsTxt`). Cluster-wide like
+  `bust_security_txt/1`: a crawler asking another node should not keep being
+  told the old rules.
+  """
+  @spec bust_robots_txt(Ash.UUID.t()) :: :ok
+  def bust_robots_txt(org_id) do
+    if enabled?(), do: ClusterBust.broadcast([robots_txt_key(org_id)])
+    :ok
+  end
+
+  @doc """
   Cache key for a site's stored bot budgets (#2243, `KilnCMS.BotBudgets`):
   the `SiteBotBudgets` columns as a map, before the operator clamp.
   """

@@ -47,7 +47,7 @@ defmodule KilnCMSWeb.BackupScheduleLive do
   deletes what the schedule holds. Whatever the preview says, the fieldset
   always says that a host whose cron prunes this directory needs this
   release's `scripts/backup.sh` (`#schedule-keep-host-hint`, #2931), and the
-  warnings above the list say when a backup a schedule keeps was found
+  warnings above the list say when a backup a schedule or an editor operation keeps was found
   deleted outside the app (`Backups.status/0`'s `held_deleted`). Deleting a
   schedule says that its backups then age out under `BACKUP_KEEP_DAYS`,
   never sooner.

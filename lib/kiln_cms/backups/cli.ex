@@ -921,6 +921,9 @@ defmodule KilnCMS.Backups.CLI do
     end
   end
 
+  # A run id names no files, so only a stamp's message can speak of them.
+  defp preflight_message(:not_found, {:id, id}), do: "no backup with id #{id} is recorded"
+
   defp preflight_message(:not_found, target),
     do:
       "no backup #{target_text(target)} is recorded, and this backup directory holds no " <>
@@ -958,6 +961,10 @@ defmodule KilnCMS.Backups.CLI do
 
   # A destination with no dry run: off, blocked, or the local plan failed.
   @no_destination_plan %{would_delete: nil, kept: nil, error: nil}
+
+  # Destination dry runs at a time, and one deadline for them all (#3845).
+  @destination_concurrency 4
+  @destination_plans_ms 10 * 60_000
 
   defp prune(opts) do
     retention = Keyword.get(opts, :retention, &Retention.run/2)
@@ -1017,21 +1024,78 @@ defmodule KilnCMS.Backups.CLI do
 
   # What retention would delete on each destination whose pruning is on
   # (#3456): `Retention.run_on_destination/3` with `dry_run: true`, so the
-  # ownership rule (ADR 0064) is retention's own, never rebuilt here. One
-  # destination after another, each listing bounded by `:list_call_ms`
-  # (retention's default unless given). Off and blocked destinations are
-  # not listed.
+  # ownership rule (ADR 0064) is retention's own, never rebuilt here. Off and
+  # blocked destinations are not listed.
+  #
+  # Up to four dry runs at a time (#3845), under one
+  # deadline for them all (`:destination_plans_ms`, 10 minutes unless given):
+  # each listing is bounded by it and by `:list_call_ms` (retention's default
+  # unless given), whichever comes first. A dry run still going at the
+  # deadline is killed, and one not started by then never starts; either is
+  # that destination's `timed_out` error. One that crashes is its `crashed`
+  # error. The entries keep their order.
   defp destination_plans(destinations, opts) do
     run = Keyword.get(opts, :destination_retention, &Retention.run_on_destination/3)
-    bounds = Keyword.take(opts, [:list_call_ms])
+    limit_ms = Keyword.get(opts, :destination_plans_ms, @destination_plans_ms)
+    deadline = System.monotonic_time(:millisecond) + limit_ms
+    bounds = [deadline: deadline] ++ Keyword.take(opts, [:list_call_ms])
+    plan = &destination_plan(&1, destinations, run, bounds, opts)
 
-    for entry <- destinations.entries do
-      case entry.state do
-        :on -> Map.merge(entry, destination_plan(entry, destinations, run, bounds, opts))
-        _off_or_blocked -> Map.merge(entry, @no_destination_plan)
-      end
+    KilnCMS.TaskSupervisor
+    |> Task.Supervisor.async_stream_nolink(
+      destinations.entries,
+      &bounded_destination_plan(&1, plan, deadline),
+      max_concurrency: @destination_concurrency,
+      ordered: true,
+      # A backstop only: `bounded_destination_plan/3` stops at the deadline.
+      timeout: limit_ms + 5_000,
+      on_timeout: :kill_task
+    )
+    |> Enum.zip_with(destinations.entries, fn result, entry ->
+      Map.merge(entry, destination_plan_result(result, limit_ms))
+    end)
+  end
+
+  defp bounded_destination_plan(%{state: :on} = entry, plan, deadline) do
+    case deadline - System.monotonic_time(:millisecond) do
+      left when left > 0 ->
+        # Linked: a crash here takes this task down too (`{:exit, _}`), and
+        # killing this task at the backstop kills the dry run with it.
+        task = Task.async(fn -> plan.(entry) end)
+
+        case Task.yield(task, left) || Task.shutdown(task, :brutal_kill) do
+          {:ok, result} -> result
+          _timed_out -> :timed_out
+        end
+
+      _passed ->
+        :timed_out
     end
   end
+
+  defp bounded_destination_plan(_off_or_blocked, _plan, _deadline), do: @no_destination_plan
+
+  defp destination_plan_result({:ok, :timed_out}, limit_ms), do: timed_out_plan(limit_ms)
+  defp destination_plan_result({:exit, :timeout}, limit_ms), do: timed_out_plan(limit_ms)
+  defp destination_plan_result({:ok, plan}, _limit_ms), do: plan
+
+  # The reason isn't shown: it can hold the destination's settings.
+  defp destination_plan_result({:exit, _reason}, _limit_ms),
+    do: failed_plan("crashed", "its dry run stopped on an unexpected error")
+
+  defp timed_out_plan(limit_ms),
+    do:
+      failed_plan(
+        "timed_out",
+        "its dry run didn't finish within the report's time limit (#{duration(limit_ms)})"
+      )
+
+  defp failed_plan(code, message),
+    do: %{would_delete: nil, kept: nil, error: %{code: code, message: message}}
+
+  defp duration(ms) when ms >= 60_000 and rem(ms, 60_000) == 0, do: "#{div(ms, 60_000)} min"
+  defp duration(ms) when ms >= 1000 and rem(ms, 1000) == 0, do: "#{div(ms, 1000)} s"
+  defp duration(ms), do: "#{ms} ms"
 
   defp destination_plan(entry, destinations, run, bounds, opts) do
     {source, adoptions} = destination_source(entry, destinations)
@@ -1041,12 +1105,7 @@ defmodule KilnCMS.Backups.CLI do
            run.(dir(opts), config, [dry_run: true, adoptions: adoptions] ++ bounds) do
       %{would_delete: Enum.map(plan.delete, &plan_entry/1), kept: length(plan.keep), error: nil}
     else
-      {:error, reason} ->
-        %{
-          would_delete: nil,
-          kept: nil,
-          error: %{code: reason_code(reason), message: plan_failure(reason)}
-        }
+      {:error, reason} -> failed_plan(reason_code(reason), plan_failure(reason))
     end
   end
 

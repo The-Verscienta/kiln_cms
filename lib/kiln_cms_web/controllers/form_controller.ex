@@ -90,6 +90,16 @@ defmodule KilnCMSWeb.FormController do
   `active` flag. A full form reads `accepting: true` until a submission is
   refused: counting entries is a read of visitor data the schema does not
   make.
+
+  ## Steps (#2266)
+
+  A form split by page breaks is answered in steps. The schema's `fields`
+  never lists a page break; the additive top-level `steps` does the
+  grouping: `[%{title, description, fields: [name]}]`, in form order
+  (`KilnCMS.Forms.Logic.steps/1`). A form with no page break has one step
+  holding every field, and a closed one (or one with no field) has none. A
+  client may show one step at a time; it still submits every answer once,
+  at the end, to the same address.
   """
   use KilnCMSWeb, :controller
 
@@ -276,14 +286,15 @@ defmodule KilnCMSWeb.FormController do
         ApiError.send(conn, :not_found, "not_found", "Form not found.")
 
       %{active: false} = form ->
-        json(conn, Map.merge(schema_head(form), %{challenge: nil, fields: []}))
+        json(conn, Map.merge(schema_head(form), %{challenge: nil, fields: [], steps: []}))
 
       form ->
         json(
           conn,
           Map.merge(schema_head(form), %{
             challenge: schema_challenge(form),
-            fields: schema_fields(form)
+            fields: schema_fields(form),
+            steps: schema_steps(form)
           })
         )
     end
@@ -315,9 +326,21 @@ defmodule KilnCMSWeb.FormController do
     }
   end
 
+  # Additive (#2266): the page breaks' grouping of `fields`, by name. Never
+  # called `step`: a field already has a numeric `step`.
+  defp schema_steps(form) do
+    for step <- Logic.steps(form.fields) do
+      %{
+        title: step.title,
+        description: step.description,
+        fields: Enum.map(step.fields, & &1.name)
+      }
+    end
+  end
+
   defp schema_fields(form) do
     form.fields
-    |> Forms.known_fields()
+    |> Forms.input_fields()
     |> Logic.effective_all()
     |> Enum.map(fn {field, condition} ->
       %{
@@ -600,7 +623,7 @@ defmodule KilnCMSWeb.FormController do
   defp submitted_values(form, params) do
     honeypot = Forms.honeypot_field()
 
-    for %{name: name} = field <- Forms.known_fields(form.fields),
+    for %{name: name} = field <- Forms.input_fields(form.fields),
         name != honeypot,
         value = submitted_value(field, Map.get(params, name)),
         into: %{},

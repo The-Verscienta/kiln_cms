@@ -41,7 +41,12 @@ and review submissions in the same builder.
   `unavailable`, or empty when the form asked for none), plus a timestamp.
   **Privacy-first: no IP, no user agent** (rate limiting uses the IP
   transiently). Admin-only to read, moderate, or delete; deleting a form
-  removes its submissions. Entries can also be deleted on a schedule
+  removes its submissions. A form with submissions is closed at once and
+  deleted after a backup; if that job is killed before it deletes (a
+  deploy, or its 150-minute limit), the form is opened again at the next
+  sweep after the limit, unless someone changed it since or another delete
+  of it is queued ([Backups before an editor operation](backups.md#backups-before-an-editor-operation)).
+  Entries can also be deleted on a schedule
   ([Delete old entries automatically](#delete-old-entries-automatically))
   or by email address ([Erase entries by email address](#erase-entries-by-email-address)).
 - `FormSpamSettings` — one row per org, a disallowed-keyword list for the
@@ -95,7 +100,9 @@ text** (`string`), **Paragraph text** (`text`), **Email**, **Number**
 time** (`datetime`), **Dropdown** (`select`),
 **Radio buttons** (`radio`), **Checkbox group** (`checkboxes`), **Phone**,
 **Web address** (`url`), **Number (range)** (`number`), **Rating** and
-**Hidden field** (`hidden`).
+**Hidden field** (`hidden`). A `page_break` is not in the palette and asks
+nothing: it splits the form into steps, added with **Add page break** (see
+[Split a form into steps](#split-a-form-into-steps)).
 
 Things to know:
 
@@ -269,6 +276,10 @@ The `:form` content block references a form by slug:
   shows and hides its fields as the visitor answers; with no script every
   field is shown. See
   [Without JavaScript, and in previews](#without-javascript-and-in-previews).
+- **A form split into steps** by page breaks draws each step as a
+  `<fieldset>` headed by its title, and the same script shows one step at a
+  time; with no script every step is shown. See
+  [Split a form into steps](#split-a-form-into-steps).
 
 **A submission is read from the request body.** `POST /forms/<slug>` and
 `POST /api/forms/<slug>` take the form's slug from the path and everything
@@ -969,10 +980,12 @@ undo what the script sets.
 
 The script is `/assets/js/challenge_static.js`, the one an embedded form
 already loads for its human-verification widget. Only a form with a
-condition loads it, from inside the form, as an external module (about
-10.5 KB minified, 4 KB gzipped), on its own page, in a form block and in the
-embed alike. Pages without such a form, and `public.js`, are unchanged, and
-a form with no condition renders exactly as before. A theme stylesheet can
+condition, or one split into steps
+([Split a form into steps](#split-a-form-into-steps)), loads it, from inside
+the form, as an external module (about 14 KB minified, 5 KB gzipped), on
+its own page, in a form block and in the embed alike. Pages without such a
+form, and `public.js`, are unchanged, and a form with no condition and no
+steps renders exactly as before. A theme stylesheet can
 style the parts it adds: the form carries `data-kiln-enhance`, each field's
 wrapper `data-kiln-field` (its machine name), a conditional one
 `data-kiln-condition`, and the note the class `kiln-form-condition-hint`.
@@ -1026,6 +1039,175 @@ for a change elsewhere that a condition stops:
 | “Details” is shown based on “Topic”, which would come after it: conditions can only use earlier answers | A new order, or a new machine name that sorts a field differently at the same position, would put a field above the one its condition tests. When you drag, it follows *Couldn't save the new order, so nothing was moved:*. |
 | its condition already names this field | A rename would give the field the machine name its own condition tests. |
 | has a condition: remove it before moving the field to another form | Moving a field to another form (changing its `form_id`, which the builder does not offer) while it has a condition, which names fields of the form it is leaving. |
+
+## Split a form into steps
+
+A long form is easier to finish a few questions at a time: contact details
+first, then the request, then anything else. A **page break** splits a form
+into steps. The visitor answers one step, clicks **Next**, and sends the
+whole form once, at the end. Nothing is stored until then (#2266).
+
+You need the **admin** role: the Forms pages are admin-only.
+
+1. Open **Forms** (`/editor/forms`) and click the form's name. The builder
+   opens on its **Fields** tab.
+2. Under the palette's field types, click **Add page break** (*Splits the
+   form into steps, answered one at a time.*). A divider appears at the end
+   of the preview: a dashed line with a **Page break** badge and the title
+   *New step*, and its settings open in **Field settings**. Kiln names it
+   `step_1` (the next is `step_2`, and so on); the name is not shown, and no
+   field can take it while the page break has it.
+3. Drag the divider by its arrows (labeled **Reorder page break** and its
+   title) to the field the new step should start with, and drop it above
+   that field. The fields after a page break, up to the next one, are one
+   step. The fields above the first page break are the first step.
+4. In **Field settings**, type the step's **Step title** (such as *About
+   you*) and, if you like, a **Step description** (such as *So we know who
+   to reply to.*). They save as you type, like a field's settings, and the
+   divider on the preview shows them. A page break has no machine name,
+   type, **Required**, options or condition to set.
+5. Repeat for each step you want. To remove a step, click the divider's
+   trash icon and confirm *Delete this page break? Its fields join the step
+   before.* Only the page break is deleted. A page break has no copy icon:
+   add a new one instead.
+6. Click **Preview** in the builder's header (shown while the form is
+   active) to try the form on its own page. The builder's own preview always
+   shows every field, with the page breaks as dividers.
+
+For example, a form with **Email**, then a page break titled *About you*
+(description *Who you are*) and a required **Name**, then a page break
+titled *Anything else* and a **Note**, has three steps. The first is headed
+**Step 1**, because no page break titles it; the others are headed **About
+you** and **Anything else**. An entry holds
+`{"email": "a@example.com", "name": "Ada"}`, with nothing for the page
+breaks.
+
+How Kiln turns page breaks into steps:
+
+- **A step with nothing to see is left out.** A page break at the very start
+  titles the first step instead of adding an empty one. A page break at the
+  end, or right after another, adds nothing.
+- **A step holding only hidden fields joins the step before it.** A
+  **Hidden field** is never seen, so a step of nothing else would be a blank
+  page; its fields are sent with the step before (or the next one, at the
+  start of the form).
+- **One step is no step.** When the page breaks leave a single step, for
+  example one page break at the end, or one at the very start, the form is
+  drawn exactly as it is without them: no **Next**, no heading. A page break
+  at the very start then titles nothing on the public form, though the
+  title is still in the headless schema's `steps`.
+- **A field and a page break can't be turned into each other.** The builder
+  offers no **Page break** type, and a page break's settings have no
+  **Type**. Changing the type from code or the API is refused, because the
+  field's stored answers and its autoresponder token would be lost with
+  nothing to say so. Add a page break, and delete the field if you no longer
+  need it.
+
+### What a visitor sees on a form with steps
+
+The public form shows the first step, headed by its title and description,
+with **Next** below it and a line above it saying *Step 1 of 3*. On later
+steps a **Back** button appears too. **Next** checks the step's answers in
+the browser first, and stays on the step, pointing at the first problem,
+while one is missing or not valid. Moving to another step puts the keyboard
+focus on its heading, and screen readers announce the new *Step 2 of 3*.
+Pressing Enter in a field of an earlier step moves to the next step instead
+of sending the form. The last step shows the human-verification check, when
+the form asks for one, and the **Submit** button.
+
+The form on its own page, in a form block and in the embed are the same:
+an embedded form's frame resizes as the visitor moves between steps.
+
+**Without JavaScript every step shows**, one after another, each headed by
+its title, with no **Back**, **Next** or step count, and the **Submit**
+button after the last step. The visitor fills in the whole form and sends it
+once, as on a form without page breaks. Content previews in the editor show
+the form this way too, because a LiveView page update would undo what the
+script sets.
+
+**When the server refuses a submission**, the form comes back with its
+error summary at the top, as any form does
+([Errors you can see](#errors-you-can-see) has the builder's own messages).
+The form opens on the first step holding a field with an error, so the
+visitor sees what to fix, and a link in the summary opens the step of the
+field it names. An error that belongs to no field, such as a failed
+human-verification check, opens the last step, where the **Submit** button
+is.
+
+A theme stylesheet can style the parts a form with steps adds: the form
+carries `data-kiln-steps`, each step is a `fieldset.kiln-form-step` with
+`data-kiln-step` (its index from 0), the step count is
+`.kiln-form-step-progress` and the **Back**/**Next** bar
+`.kiln-form-step-nav`.
+
+### Conditions, entries and emails on a form with steps
+
+A page break asks nothing, so everything that reads a form's answers skips
+it:
+
+- **Conditions still apply, across steps.** A field's condition can test any
+  field above it, in its own step or an earlier one, exactly as on one page
+  ([Show or hide a field based on an earlier answer](#show-or-hide-a-field-based-on-an-earlier-answer)).
+  When every field of a step is hidden by its condition, the visitor skips
+  that step, and the step count leaves it out.
+- **A page break can't be named by a condition, and takes none.** The
+  builder never lists a page break among the fields a condition can test.
+  Reordering page breaks never breaks a condition.
+- **Entries, the CSV export and emails have no page break in them.** The
+  **Entries** tab and the CSV export have no column for a page break, the
+  notification email and the `form.submitted` webhook carry only answers,
+  and the autoresponder has no `[field:step_1]` token: a **Confirmations**
+  template that uses one is refused, as for any name that isn't a field. A
+  value sent under a page break's name is ignored.
+- **Limits count the whole form.** **Maximum entries per email address**
+  finds the email field in whichever step it is.
+- **Duplicating the form keeps its page breaks** in the same places, with
+  their titles and descriptions ([Duplicate a form](#duplicate-a-form)).
+
+### Steps in the headless schema
+
+`GET /api/forms/<slug>` lists the page breaks' grouping in a top-level
+`steps`, one `{"title", "description", "fields"}` per step, where `fields`
+names the step's fields. Its `fields` never lists a page break. A form with
+no page break is one step, and a closed form has `"steps": []`. A front end
+may show one step at a time, but it submits every answer once, at the end.
+See [Embeddable forms](api.md#embeddable-forms) for the shape.
+
+### Before you upgrade or roll back form steps
+
+Page breaks need no migration: a page break is a form field row with the
+type `page_break`. A form without page breaks works and renders as before.
+
+- **Add page breaks only once every node runs this release.** A node on
+  v1.14.0 to v1.15.x doesn't know the type: it skips the page break, as it
+  skips any type a newer release adds, and shows the form on one page. The
+  form still works there, and every answer is kept. Releases before v1.14.0
+  fail to load a form with a field type they don't know
+  ([Field types](#field-types)), so delete the page breaks before rolling
+  back that far.
+- **Rolling back to v1.14.0 or later is safe.** The page breaks are kept,
+  each form shows on one page, and the steps come back once you upgrade
+  again. The builder of an older release doesn't show the page breaks, and
+  their machine names (`step_1`, …) stay taken.
+
+### Page break errors you can see
+
+The builder only offers a page break's title and description, so most of
+these come from a change made from code or over the API:
+
+| Message | Meaning |
+| --- | --- |
+| a field and a page break can't be changed into each other | A field was given the type `page_break`, or a page break another type. Add a page break, or a field, instead. |
+| a page break can't be required | A page break asks nothing, so it can't be **Required**. |
+| a page break has no options | A page break was given options. |
+| a page break has no placeholder | A page break was given a placeholder. |
+| a page break has no default value | A page break was given a default value. |
+| a page break has no range | A page break was given a minimum, maximum or step. |
+| a page break can't have a condition | A page break was given a condition. A step whose fields are all hidden is skipped anyway. |
+| names “About you”, which is a page break: conditions can only use answers | A condition tests a page break. Test a field instead. |
+
+An empty **Step title** is refused like an empty field label, with the
+reason under the input.
 
 ## Send visitors to another page after they submit
 

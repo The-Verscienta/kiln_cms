@@ -533,6 +533,7 @@ admin can take them. A site notice goes to one site's admins, so these send a
 |---|---|---|---|
 | A platform alert turned off | `platform_kind_disabled` | A save of **Platform alerts** on **Security alerts** that turns off **API keys over a rate limit** (#2811). See [Turn off rate-limit alerts for API keys](#turn-off-rate-limit-alerts-for-api-keys) | Bell "Security alerts were turned down", inbox line "Some platform security alerts were turned off"; email "Platform security alerts were changed", "Turned off: API keys over a rate limit.", linking to **Security alerts** |
 | Everyone signed out on every site | `all_sessions_revoked_everywhere` | A platform admin used [Sign everyone out on every site](account-administration.md#sign-everyone-out-on-every-site) on **Sessions** (#3487). Sent even when nobody else was signed in | Bell "Everyone was signed out on every site", inbox line "Everyone on every site was signed out"; email "Everyone was signed out on every site", "Signed out 240 sessions on every site.", linking to the instance security log |
+| A two-step sign-in reset on the server | `second_factor_reset_from_server` | Whoever runs the server ran [`KilnCMS.Release.reset_second_factor/2`](account-administration.md#reset-a-platform-admins-two-step-sign-in-on-the-server) (#3844), the only way to reset a platform admin's two-step sign-in. Written in the reset's transaction, with the account's `user_id`; one that can't be written rolls the reset back | Bell "A two-step sign-in was reset on the server", inbox line "An account's two-step sign-in was reset on the server"; email "A two-step sign-in was reset on the server", naming the account by address, linking to the instance security log |
 
 The second is not a change to the alerts, but it uses the same kind,
 `alerts_silenced`, because it needs the same guarantees: an intruder holding
@@ -1233,7 +1234,9 @@ ways.
   changes are `KilnCMS.Security.Alerts.platform_notice_changes/0`
   (`platform_kind_disabled`, and `all_sessions_revoked_everywhere`, written
   with a `count` by `KilnCMS.Accounts.SignOutEveryone` in the sign-out's
-  transaction, #3487), kept apart from `notice_changes/0` so neither `insert_notice!/2` nor
+  transaction, #3487, and `second_factor_reset_from_server`, written with a
+  `user_id` by `KilnCMS.Accounts.Changes.AnnounceServerReset` in the reset's
+  transaction, #3844), kept apart from `notice_changes/0` so neither `insert_notice!/2` nor
   `insert_platform_notice!/1` accepts the other's (both raise
   `ArgumentError`).
 - `KilnCMS.Security.AlertText`: the kind and change labels and the

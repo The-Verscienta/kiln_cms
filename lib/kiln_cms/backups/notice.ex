@@ -5,7 +5,7 @@ defmodule KilnCMS.Backups.Notice do
 
   The step chain and retention know things nobody sees: retention that was
   skipped or stopped part-way (a deployment then fills its disk while every
-  backup still reads **Succeeded**), or a backup a schedule keeps that was
+  backup still reads **Succeeded**), or a backup a schedule or an editor operation keeps that was
   deleted outside the app. A run's log line is the wrong home for them: a
   clean prune writes none, so the strip would flicker with every run, and
   most hold syncs run with no run at all. So each is a row here, which

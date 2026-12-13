@@ -3152,6 +3152,35 @@ Residual risks:
   file of that name: the same name, checked against the same row, possibly
   another node's copy.
 
+### Backup encryption keys (part of #2224)
+
+`KilnCMS.Backups.Crypt` and `KilnCMS.Backups.Crypt.Config`, decided in
+[ADR 0112](decisions/0112-backups-are-encrypted-as-age-files-to-post-quantum-recipients-and-only-the-ml-kem-key-expansion-is-kilns-own-code.md).
+Backups will be encrypted as age files to post-quantum recipients. This
+release reads and checks the keys but encrypts nothing yet, so backups are
+still plaintext at rest (see Backup download above).
+
+- **The key never sits in application config, a log or the page.** In key
+  mode the app keeps only where the key is and its public key id, and reads
+  the key again at use. The Settings tab shows "Set" and the short key id.
+  A refused value stops the boot with an error that names the variable, not
+  the value; these variables are never read through the config readers whose
+  warnings carry raw values. `Crypt.Identity` and the expanded key redact
+  themselves in `inspect/2`. Failures inside `:crypto` are rescued and
+  replaced rather than re-raised, so the key is not in a stacktrace's
+  arguments.
+- **Fail closed.** A node without ML-KEM-768 refuses to boot with a key set,
+  and refuses every encrypt and decrypt. There is no classical fallback.
+- **Residuals.** (1) *Key mode puts the key on the node.* A compromised
+  node can read every backup encrypted to it. Recipient mode, or key mode
+  with an offline recipient whose key never touches the node, keeps old
+  backups out of a compromised node's reach. (2) *The ML-KEM key expansion
+  is Kiln's own code and not constant-time* (ADR 0112, "The one exception to
+  ADR 0109"). Its timing depends on the secret seed. It runs locally, once
+  per parse of the operator's own key, never on attacker input; it is
+  checked against the age spec's example and the CCTV vectors. (3) *Losing
+  the key loses the backups*, by design: there is no escrow.
+
 ### Accounts held after a database restore
 
 `KilnCMS.Accounts.RestoreHold`, `scripts/restore.sh`, `User`
@@ -3240,8 +3269,32 @@ direct way to strip a second factor that exists, so:
 link) alone signs in wherever no site requires a factor; where one does, the
 enrollment rules hold them first, including the email proof for a password
 session past the deadline. The admin's check that it is really the person
-asking happens outside Kiln. A platform admin can reset another platform
-admin's factor with no further gate (follow-up).
+asking happens outside Kiln.
+
+**A platform admin's account (#3844).** The console refuses it, standing or
+temporary, on the locked row (`Errors.PlatformAdminTarget`), so a stolen or
+unattended admin session cannot open another admin account. The reset is
+`User.:reset_second_factor_from_server`, run by
+`KilnCMS.Release.reset_second_factor/2` through `bin/kiln_cms rpc` as the
+`:release_second_factor_reset` system actor, whose policy is the first in
+`User`'s block, above every bypass: shell access to the host is the gate.
+It writes a platform notice in the transaction (every platform admin, by
+email and in the bell; one that cannot be written rolls the reset back) and
+records `second_factor_reset` with `via: release` in the instance log and
+in the log of each site the account belongs to, never another site's, so
+no unrelated site's admins or webhooks learn of the account. A single-admin
+install recovers this way. **Residual:** someone with a shell on the host
+can reset any account; the platform admins are told, but after the fact.
+Cooling-off and a second admin's approval were considered and left out.
+**Residual:** the refusal reads the account's tier when the reset runs, so a
+standing admin session can demote another admin (`:manage_access`, or end a
+temporary grant), reset them from the console, and promote them back. Each
+role change records an event and raises the platform `new_admin` /
+`platform_role_changed` alert, so it is seen, but the reset itself is then
+the console's, not the server's.
+**Residual:** `Passkey :destroy`'s platform-admin bypass can still remove
+another admin's passkeys one by one (with the step-up); no page offers it
+for another person's passkey today.
 
 ### Backup ping URL (part of #2229)
 

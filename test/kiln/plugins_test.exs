@@ -106,8 +106,118 @@ defmodule Kiln.PluginsTest do
       end)
 
     assert manifest.security_checks == []
+    assert manifest.security_checks_unread == :timeout
+    # Only the checks: the rest of the manifest was read.
+    assert manifest.unread == nil
+    assert manifest.name == "manifest_blocking_plugin"
     assert micros < 3_000_000
     assert log =~ "ManifestBlockingPlugin.security_checks/0 took longer than 1000 ms"
+  end
+
+  # #3846: an unread list of checks is not an empty one.
+  describe "a manifest that could not be read (#3846)" do
+    defmodule ChecksCrashPlugin do
+      use Kiln.Plugin
+      def security_checks, do: Process.exit(self(), :reader_gone)
+    end
+
+    defmodule SlowNamePlugin do
+      use Kiln.Plugin
+
+      def name do
+        Process.sleep(:infinity)
+        "never"
+      end
+    end
+
+    defmodule SlowBlocksPlugin do
+      use Kiln.Plugin
+
+      def blocks do
+        Process.sleep(:infinity)
+        []
+      end
+    end
+
+    defmodule CrashingDomainsPlugin do
+      use Kiln.Plugin
+      def domains, do: Process.exit(self(), :domains_gone)
+    end
+
+    test "a plugin whose security checks crash its reader is marked crashed" do
+      {manifest, log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          Kiln.Plugins.manifest(ChecksCrashPlugin, timeout: 500)
+        end)
+
+      assert %{security_checks: [], security_checks_unread: :crashed, unread: nil} = manifest
+      assert log =~ "ChecksCrashPlugin.security_checks/0 failed"
+    end
+
+    test "a read plugin is marked neither way" do
+      manifest = Enum.find(Kiln.Plugins.manifests(), &(&1.module == FixturePlugin))
+      assert %{security_checks_unread: nil, unread: nil} = manifest
+    end
+
+    test "a slow name/0 or blocks/0 costs the deadline, and the manifest is the module alone" do
+      {micros, {[slow_name, slow_blocks, fixture], log}} =
+        :timer.tc(fn ->
+          ExUnit.CaptureLog.with_log(fn ->
+            Kiln.Plugins.manifests_of([SlowNamePlugin, SlowBlocksPlugin, FixturePlugin],
+              timeout: 100
+            )
+          end)
+        end)
+
+      assert micros < 1_000_000
+
+      for {manifest, plugin} <- [{slow_name, SlowNamePlugin}, {slow_blocks, SlowBlocksPlugin}] do
+        assert manifest.module == plugin
+        assert manifest.name == inspect(plugin)
+        assert manifest.unread == :timeout
+        assert manifest.security_checks_unread == :timeout
+        assert manifest.blocks == [] and manifest.domains == [] and manifest.children == 0
+        assert manifest.summary == nil
+      end
+
+      assert fixture.unread == nil
+      assert fixture.name == "fixture_plugin"
+      assert log =~ "the manifest of #{inspect(SlowNamePlugin)} could not be read"
+
+      # Logged once per plugin on the node.
+      again =
+        ExUnit.CaptureLog.capture_log(fn ->
+          Kiln.Plugins.manifest(SlowNamePlugin, timeout: 50)
+        end)
+
+      refute again =~ "SlowNamePlugin"
+    end
+
+    test "a callback that takes its reader down marks the manifest crashed" do
+      manifest =
+        ExUnit.CaptureLog.with_log(fn -> Kiln.Plugins.manifest(CrashingDomainsPlugin) end)
+        |> elem(0)
+
+      assert manifest.unread == :crashed
+      assert manifest.name == inspect(CrashingDomainsPlugin)
+    end
+
+    test "mix kiln.plugins.list prints it as couldn't be read" do
+      line = fn overrides -> Mix.Tasks.Kiln.Plugins.List.format(manifest_like(overrides)) end
+
+      assert line.(security_checks_unread: :timeout) =~
+               "\n    security checks: couldn't be read (it took too long)"
+
+      assert line.(security_checks_unread: :crashed) =~
+               "security checks: couldn't be read (it failed)"
+
+      unread = line.(unread: :timeout, security_checks_unread: :timeout)
+      assert unread =~ "    contributes: couldn't be read (it took too long)"
+      refute unread =~ "security checks:"
+      refute unread =~ "nothing (metadata only)"
+
+      refute line.([]) =~ "couldn't be read"
+    end
   end
 
   test "manifests/0 lists a dependency plugin's challenge providers (#2249)" do
@@ -279,38 +389,39 @@ defmodule Kiln.PluginsTest do
   # `overrides` — the leading header is matched, not returned, so each case
   # reads as the one list of kinds it is about.
   defp contributions(overrides) do
-    manifest =
-      Map.merge(
-        %{
-          module: Booking.Plugin,
-          name: "booking",
-          version: nil,
-          summary: nil,
-          homepage: nil,
-          domains: [],
-          blocks: [],
-          field_types: [],
-          advisories: [],
-          spam_checks: [],
-          image_backends: [],
-          challenge_providers: [],
-          security_checks: [],
-          backup_destinations: [],
-          nav_items: 0,
-          admin_routes: 0,
-          editor_routes: 0,
-          public_routes: 0,
-          plug_routes: 0,
-          oban_queues: [],
-          children: 0
-        },
-        Map.new(overrides)
-      )
-
     "* booking — Booking.Plugin\n    contributes: " <> summary =
-      Mix.Tasks.Kiln.Plugins.List.format(manifest)
+      Mix.Tasks.Kiln.Plugins.List.format(manifest_like(overrides))
 
     summary
+  end
+
+  defp manifest_like(overrides) do
+    Map.merge(
+      %{
+        module: Booking.Plugin,
+        name: "booking",
+        version: nil,
+        summary: nil,
+        homepage: nil,
+        domains: [],
+        blocks: [],
+        field_types: [],
+        advisories: [],
+        spam_checks: [],
+        image_backends: [],
+        challenge_providers: [],
+        security_checks: [],
+        backup_destinations: [],
+        nav_items: 0,
+        admin_routes: 0,
+        editor_routes: 0,
+        public_routes: 0,
+        plug_routes: 0,
+        oban_queues: [],
+        children: 0
+      },
+      Map.new(overrides)
+    )
   end
 
   test "a plugin block is a first-class member of the block system" do
@@ -1513,6 +1624,49 @@ defmodule Kiln.PluginsTest do
                problems,
                &(&1 =~ "BlockingTitleCheck: its metadata" and &1 =~ "took longer than 100 ms")
              )
+    end
+
+    # #3846: every problem line names its plugin; a name/0 that blocks names
+    # it by its module, read once under the deadline, never a hung doctor.
+    test "names a plugin whose name/0 blocks by its module, without hanging" do
+      defmodule SlowNameDoctorPlugin do
+        use Kiln.Plugin
+
+        def name do
+          Process.sleep(:infinity)
+          "never"
+        end
+
+        def security_checks, do: ["not a module"]
+      end
+
+      defmodule CrashNameDoctorPlugin do
+        use Kiln.Plugin
+        def name, do: Process.exit(self(), :name_gone)
+        def security_checks, do: ["not a module either"]
+      end
+
+      alias Mix.Tasks.Kiln.Plugins.Doctor
+
+      plugins = [SlowNameDoctorPlugin, CrashNameDoctorPlugin, FixturePlugin]
+
+      {micros, {names, problems}} =
+        :timer.tc(fn ->
+          names = Doctor.plugin_names(plugins, timeout: 100)
+          {names, Doctor.security_check_problems(plugins, timeout: 100)}
+        end)
+
+      assert micros < 1_000_000
+
+      assert names == %{
+               SlowNameDoctorPlugin => inspect(SlowNameDoctorPlugin),
+               CrashNameDoctorPlugin => inspect(CrashNameDoctorPlugin),
+               FixturePlugin => "fixture_plugin"
+             }
+
+      assert "#{inspect(SlowNameDoctorPlugin)}: security_checks/0 entry \"not a module\" is not a module" in problems
+
+      assert "#{inspect(CrashNameDoctorPlugin)}: security_checks/0 entry \"not a module either\" is not a module" in problems
     end
 
     # #937: `test/kiln/block/json_schema_test.exs` proves the *core* render/schema

@@ -103,6 +103,7 @@ defmodule KilnCMS.Staging.ScrubCoverageTest do
     "site_locale_settings" => "site configuration",
     "site_password_policy" => "site configuration",
     "site_registration" => "site configuration",
+    "site_robots" => "site configuration (the robots.txt rules it publishes)",
     "site_safety_fields" => "site configuration",
     "site_second_factor_policy" => "site configuration",
     "site_security_alerts" => "site configuration",

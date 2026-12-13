@@ -498,6 +498,256 @@ them copied, so a copy never makes a hidden page indexable. Defaults are not ret
 keep what they have, and changing a default touches only documents created
 afterwards.
 
+## `robots.txt`
+
+Each site serves its own **`/robots.txt`** ([RFC 9309](https://www.rfc-editor.org/rfc/rfc9309)),
+on its own host. Since #2469 a site admin can ask crawlers to stay out of
+paths, and opt out of AI crawlers with one switch:
+
+```
+Editor → Configure → Outbound → robots.txt (/editor/robots-txt)
+```
+
+A site that has set nothing serves the file every site served before, every
+crawler allowed, followed by the Sitemap lines:
+
+```
+User-agent: *
+Allow: /
+
+Sitemap: https://example.com/sitemap.xml
+```
+
+Three things robots.txt is not:
+
+- **Not access control.** A crawler that follows RFC 9309 obeys the file; one
+  that does not still gets every page. To refuse an address or range, use
+  [Blocked addresses](ip-blocking.md). To limit what a crawler may cost the
+  site, use [bot budgets](bot-budgets.md#lower-the-budgets-for-one-site).
+- **Not `noindex`.** `Disallow` stops a crawler fetching a page, not a search
+  engine listing its URL when other sites link to it. To keep a page out of
+  results, use the `noindex` flag (above) and leave the page
+  fetchable, so the crawler can read the tag.
+- **Not the per-page robots flags.** Those (above) say what a crawler may do
+  with a page once it has it; this file says which paths it should fetch at
+  all.
+
+### Opt out of AI crawlers
+
+You need the admin role. An editor or viewer who opens the page is sent to the
+access-denied page.
+
+1. Open **robots.txt** under **Outbound** in the console sidebar, next to
+   **IndexNow**, or go to `/editor/robots-txt`. The page opens with "Which
+   crawlers may fetch which pages of this site." and ends with **As served**:
+   the site's robots.txt URL and the file exactly as it is served now.
+2. Under **AI crawlers**, tick **Block AI training**. The crawlers it names are
+   listed under the switch.
+3. To take the site out of AI search answers and assistant fetches as well,
+   tick **Also block AI search and assistants**. This turns **Block AI
+   training** on with it and greys it out; unticking the second switch later
+   leaves the first one on.
+4. Select **Save**. You see "robots.txt saved.", and **As served** starts with
+   a group that names every blocked crawler on its own `User-agent:` line,
+   followed by `Disallow: /`.
+
+The tokens each switch disallows, as of this release:
+
+| Switch | Disallows |
+|---|---|
+| **Block AI training** | `GPTBot`, `ClaudeBot`, `anthropic-ai`, `Google-Extended`, `Applebot-Extended`, `CCBot`, `meta-externalagent`, `Bytespider` |
+| **Also block AI search and assistants** | everything above, plus `OAI-SearchBot`, `ChatGPT-User`, `Claude-SearchBot`, `Claude-User`, `PerplexityBot`, `Perplexity-User`, `meta-externalfetcher`, `DuckAssistBot`, `MistralAI-User` |
+
+- **The lists follow the release.** They live in code
+  (`KilnCMS.BotClass.ai_training_tokens/0` and `ai_agent_tokens/0`), not in
+  the site's settings, so when a release learns a new AI crawler, every site
+  with the switch on disallows it from the next request.
+- **`Google-Extended` and `Applebot-Extended` do not block search.** They are
+  robots.txt-only tokens: Google and Apple crawl with `Googlebot` and
+  `Applebot` and read these to decide whether the pages may be used for AI.
+  Blocking them leaves the site in Google and Apple search.
+- **Some assistant fetchers may ignore the file.** OpenAI, Perplexity and Meta
+  say their user-triggered fetchers (`ChatGPT-User`, `Perplexity-User`,
+  `meta-externalfetcher`) may not follow robots.txt, because a person asked
+  for the page. The page says so under the second switch.
+- **Not every AI crawler is in a preset.** `Amazonbot` and
+  `Google-CloudVertexBot` count as AI crawlers for bot budgets but are in
+  neither switch. Add a rule for one if you want it out.
+- **`/llms.txt` is unchanged.** It still lists the site's published pages for
+  any client that asks; see [GEO](geo.md#keeping-ai-crawlers-out).
+
+### Write rules for crawlers
+
+You need the admin role.
+
+1. On `/editor/robots-txt`, under **Your rules**, select **Add rule**. A box
+   appears with **User agent**, **Allow (one path per line)** and **Disallow
+   (one path per line)**.
+2. In **User agent**, type the crawler's robots.txt name (its product token,
+   such as `Googlebot` or `bingbot`), or `*` for every crawler that no other
+   rule names.
+3. Type paths, one per line, in **Allow** or **Disallow**. A rule needs at
+   least one path.
+4. Select **Save**. You see "robots.txt saved." and the rule appears under
+   **As served**, and on `/robots.txt` from the next request.
+
+To drop a rule, select the bin icon (**Remove this rule**) beside its user
+agent, then **Save**. A box left completely empty is dropped when you save.
+
+For example, with **Block AI training** ticked, a `Googlebot` rule that
+disallows `/search`, and a `*` rule that disallows `/tmp/`, the site serves:
+
+```
+User-agent: GPTBot
+User-agent: ClaudeBot
+User-agent: anthropic-ai
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: CCBot
+User-agent: meta-externalagent
+User-agent: Bytespider
+Disallow: /
+
+User-agent: Googlebot
+Disallow: /search
+
+User-agent: *
+Disallow: /tmp/
+
+Sitemap: https://example.com/sitemap.xml
+```
+
+Here Googlebot may fetch `/tmp/`: see the next section.
+
+**User agents.** A product token is letters, digits, `.`, `_` and `-`, at most
+64 bytes. Leave the version off: `GPTBot/1.0` is a user-agent header, not a
+token, and is refused, because crawlers match the token alone. Names are
+compared without case, and each crawler may have one rule: `googlebot` and
+`Googlebot` together are refused, so put all of one crawler's paths in one
+rule.
+
+**Paths.**
+
+- Each starts with `/` and is one line of printable ASCII, at most 200 bytes.
+  Spaces are refused, and so is anything outside ASCII: percent-encode it
+  (`/caf%C3%A9/`), which is how crawlers compare paths.
+- `#` is refused. It starts a comment in robots.txt, so `Disallow: /a#b` is
+  read as `Disallow: /a`, which blocks more than was written.
+- `*` matches any run of characters, anywhere in the path: `/*.pdf`.
+- `$` marks the end of the URL, and is allowed only as the last character:
+  `/search$` disallows `/search` but not `/search/results`.
+- When an `Allow` and a `Disallow` both match a URL, the longer path wins. A
+  tie goes to `Allow`.
+- There is no empty `Disallow:` (which means "allow everything"); write
+  `Allow: /`. There is no `Crawl-delay` either: it is not in RFC 9309 and the
+  major crawlers ignore it. Pacing is the job of
+  [bot budgets](bot-budgets.md).
+
+**Limits.** At most 50 rules (**Add rule** disappears at 50), and at most 20
+`Allow` and 20 `Disallow` paths in one rule. At those limits the file stays
+well under the 500 KiB that Google reads.
+
+### Crawlers with their own rule skip the star rule
+
+A crawler obeys the one group that names it, and only falls back to the
+`User-agent: *` group when none does. So a crawler you give a rule of its own
+ignores everything in the `*` rule. In the example above, Googlebot may fetch
+`/tmp/`. If Googlebot must stay out of `/tmp/` as well, add `/tmp/` to its own
+**Disallow** box. The page says this under **Your rules**.
+
+The same holds for the crawlers in the AI presets: each is named in the preset
+group, so a `*` rule never applies to them.
+
+### The order of the file
+
+`/robots.txt` is written in this order:
+
+1. **The preset group.** One group naming every token of the switches that are
+   on, with `Disallow: /`.
+2. **Your rules**, in the order on the page, each with its `Allow` lines then
+   its `Disallow` lines. A rule for a token that is also in a preset (compared
+   without case) takes that token out of the preset group, and gets
+   `Disallow: /` added to it, so the crawler is still named only once. A
+   `GPTBot` rule that allows `/blog/` therefore serves
+   `User-agent: GPTBot`, `Allow: /blog/`, `Disallow: /`: GPTBot may fetch
+   `/blog/` and nothing else, because the longer path wins. A rule that allows
+   `/` ties with the preset's `Disallow: /`, and the tie goes to `Allow`, so it
+   lifts the preset for that one crawler.
+3. **The `*` group**: your `*` rule wherever it sits in the list, or
+   `Allow: /` if you have none. It is last because it is the fallback for
+   every crawler not named above.
+4. **The Sitemap lines**: `/sitemap.xml`, and `/news-sitemap.xml` once a
+   content type publishes to Google News. They come from the site's own host,
+   never from the settings.
+
+Every value is checked again as the file is written, so a value that could
+start a new line never reaches it, even from a row that was seeded or restored
+without the checks.
+
+### When a change reaches crawlers
+
+- **Kiln serves it on the next request.** The rules are cached per site for
+  five minutes, and a save or reset drops that cache on every node.
+- **A CDN or proxy may keep the old file.** Kiln serves `/robots.txt` with
+  Phoenix's default `cache-control: max-age=0, private, must-revalidate`, so a
+  CDN that follows the origin's headers does not keep it. One set to cache
+  regardless (a "cache everything" rule, an edge TTL override) keeps the old
+  file until that time runs out: purge `/robots.txt` at the CDN after a
+  change. If the CDN or proxy serves a robots.txt of its own (the way to block a
+  crawler before this release), Kiln's never reaches crawlers: remove the
+  CDN's rule, or keep editing it there.
+- **Crawlers cache it too.** RFC 9309 lets a crawler keep a robots.txt for up
+  to 24 hours, so a change can take that long to be obeyed.
+
+### If the rules cannot be read
+
+If the database cannot be read when a crawler asks, the site serves the
+allow-all file above, with status `200` and `cache-control: no-store`, and logs
+the failure. It never answers with a 5xx: Google and other crawlers read a
+robots.txt that fails with a 5xx as "disallow everything", which would take the
+site out of search over a passing outage. The next request after the database
+recovers serves the site's rules again.
+
+On `/editor/robots-txt`, the same failure shows "This site's robots.txt rules
+could not be read. Reload the page and try again." and **Save** is refused with
+that message, so a save cannot replace the stored rules with an empty form.
+
+### Reset robots.txt
+
+**Reset robots.txt** appears once the site has saved anything. Select it and
+confirm "Remove every rule and preset? Every crawler will be allowed." You see
+"robots.txt reset. Every crawler is allowed again." and the site serves the
+allow-all file from the next request.
+
+Every save and reset is recorded in the [security log](security-events.md) as
+"Site setting changed", naming the setting, not the rules.
+
+### What can go wrong
+
+The save is refused, and nothing is saved, when a value breaks a rule. The
+flash names the value, and the page keeps what you typed so you can fix it.
+
+| What you see | What it means |
+|---|---|
+| Invalid value provided for rules: "/a#b" must be one line starting with /, in plain ASCII (percent-encode anything else), with no space or #. | A path does not start with `/`, holds a space, a `#` or a character outside ASCII, or puts `$` anywhere but last. |
+| Invalid value provided for rules: "GPTBot/1.0" must be one robots.txt user-agent token (letters, digits, . _ -) or *. | The user agent has a version, a space or another character a token cannot hold. |
+| Invalid value provided for rules: the rule for Googlebot needs at least one Allow or Disallow path. | The rule names a crawler but has no paths. Add one, or remove the rule. |
+| Invalid value provided for rules: googlebot has more than one rule; put its paths in one. | Two rules name the same crawler, compared without case. |
+| attribute user_agent is required | A rule has paths but no user agent. |
+| Invalid value provided for disallow: length must be less than or equal to 200. | A path in **Disallow** is longer than 200 bytes (`allow` for the other box). A user agent over 64 bytes, or a box with more than 20 paths, gets a length message of the same kind. |
+| You don't have permission to change this site's robots.txt. | You are not an admin of this site, or lost the role since the page opened. |
+| This site's robots.txt rules could not be read. Reload the page and try again. | The stored rules could not be read, so the page will not save over them. See [If the rules cannot be read](#if-the-rules-cannot-be-read). |
+| robots.txt could not be saved. | Anything else went wrong saving; try again. |
+
+**For developers.** The rules are `KilnCMS.CMS.SiteRobots`, one row per site
+(`block_ai_training`, `block_ai_agents`, and `rules`, a list of
+`KilnCMS.CMS.RobotsRule` with `user_agent`, `allow` and `disallow`), through
+`KilnCMS.CMS.list_site_robots/1`, `save_site_robots/2` and
+`reset_site_robots/2`. The row is world-readable, as the file is; writes are
+admin-only. It is not on JSON:API, GraphQL or MCP. `KilnCMS.RobotsTxt.render/2`
+builds the file, and `KilnCMSWeb.SitemapController.robots_txt/1` returns a
+site's body as served.
+
 ## IndexNow
 
 [IndexNow](https://www.indexnow.org) lets a site tell search engines that a

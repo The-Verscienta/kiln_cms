@@ -45,9 +45,48 @@ Behaviour:
   pages themselves are rate-limited as their own class, at the browser limit by
   default; `llms.txt` and the `:probe` files are never charged by class. A site
   admin can lower the AI crawler share; see [bot-budgets.md](bot-budgets.md).
+  To ask them to stay away, see [Keeping AI crawlers out](#keeping-ai-crawlers-out).
 
 Implementation: `KilnCMSWeb.LlmsController`, route in `router.ex`, cache helpers
 in `KilnCMS.Cache` (`llms_key/0`, `bust_llms/0`).
+
+## Keeping AI crawlers out
+
+GEO works to be cited; some sites would rather their pages were not used at
+all. Since #2469 a site admin can say so in the site's `/robots.txt`, at
+**Configure → Outbound → robots.txt** (`/editor/robots-txt`), with two
+switches:
+
+- **Block AI training** disallows `/` for the crawlers that collect pages to
+  train models: `GPTBot`, `ClaudeBot`, `anthropic-ai`, `Google-Extended`,
+  `Applebot-Extended`, `CCBot`, `meta-externalagent` and `Bytespider`. The
+  site stays in AI search answers.
+- **Also block AI search and assistants** adds the AI search indexers and the
+  fetchers an assistant sends when a person asks about a page: `OAI-SearchBot`,
+  `ChatGPT-User`, `Claude-SearchBot`, `Claude-User`, `PerplexityBot`,
+  `Perplexity-User`, `meta-externalfetcher`, `DuckAssistBot` and
+  `MistralAI-User`. It turns the training switch on with it. This is the one
+  that works against GEO: it takes the site out of those engines' answers too.
+
+The lists are the release's, not stored per site, so a new AI crawler is
+covered from the release that learns it. Step-by-step instructions, the rule
+syntax and the order of the file are in
+[Opt out of AI crawlers](seo.md#opt-out-of-ai-crawlers).
+
+**`/llms.txt` still advertises the content.** The switches change only
+`/robots.txt`; `/llms.txt`, the `?surface=llm` Markdown and the JSON-LD are
+served as before, to anyone who asks. A crawler that obeys the file does not
+fetch the site's pages, `/llms.txt` included, but the file stays public, and a
+client that ignores robots.txt can read it. A site that turns on **Also block
+AI search and assistants** while keeping `/llms.txt` is asking AI engines to
+stay away and handing them an index at the same time; that is consistent only
+if the index is for other readers.
+
+**It is advice, not a block.** A crawler that ignores robots.txt still gets
+every page, and the vendors say some user-triggered fetchers (`ChatGPT-User`,
+`Perplexity-User`, `meta-externalfetcher`) may not follow it. To refuse an
+address, use [Blocked addresses](ip-blocking.md); to limit what AI crawlers may
+cost, lower **AI crawlers (%)** in [bot budgets](bot-budgets.md).
 
 ## The `:llm` surface (Phase 2, shipped)
 

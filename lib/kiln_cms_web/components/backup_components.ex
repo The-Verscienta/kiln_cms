@@ -490,8 +490,8 @@ defmodule KilnCMSWeb.BackupComponents do
   end
 
   @doc """
-  The warning for backups a schedule keeps that were found deleted outside
-  the app (#2931): one sentence per notice of `Backups.status/0`'s
+  The warning for backups a schedule or an editor operation keeps (#2228)
+  that were found deleted outside the app (#2931): one sentence per notice of `Backups.status/0`'s
   `held_deleted` (one per backup directory), what it usually means, and a
   link to the guide's "The hold markers". The Backups page and the Schedule
   tab both show it; `id` is the element's id. Each sentence is dated by the
@@ -610,8 +610,8 @@ defmodule KilnCMSWeb.BackupComponents do
       end
 
     ngettext(
-      "On %{date}, a backup a schedule keeps was deleted outside the app: %{units}.",
-      "On %{date}, %{count} backups a schedule keeps were deleted outside the app: %{units}.",
+      "On %{date}, a backup a schedule or an editor operation keeps was deleted outside the app: %{units}.",
+      "On %{date}, %{count} backups a schedule or an editor operation keeps were deleted outside the app: %{units}.",
       total,
       date: Calendar.strftime(at, "%Y-%m-%d %H:%M UTC"),
       units: named

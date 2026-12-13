@@ -292,7 +292,7 @@ defmodule KilnCMSWeb.SecurityLogLive do
                      do: "warning",
                      else: "neutral"
                 }>
-                  {SecurityLog.type_label(event.type)}
+                  {SecurityLog.event_label(event)}
                 </.badge>
                 <% second_factor_label =
                   SecurityLog.second_factor_label(event.metadata["second_factor"]) %>

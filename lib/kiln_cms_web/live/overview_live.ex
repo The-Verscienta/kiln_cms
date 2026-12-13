@@ -58,6 +58,7 @@ defmodule KilnCMSWeb.OverviewLive do
      # would advertise a page the reader cannot open.
      |> assign(:platform_admin?, KilnCMSWeb.LiveUserAuth.platform_admin?(socket))
      |> assign_backup_warning()
+     |> assign_backup_setup_link()
      |> assign_provenance_warning()
      |> assign_blocked_experiments()
      |> assign(:page_title, gettext("Home"))
@@ -964,6 +965,14 @@ defmodule KilnCMSWeb.OverviewLive do
             <span data-role="backup-fact" data-fact={fact.key}>{fact.text}</span>
           <% end %>
           <.link
+            :if={@backup_unprotected?}
+            navigate={~p"/editor/backups/setup"}
+            data-role="open-setup"
+            class="font-medium text-primary-ink hover:underline"
+          >
+            {gettext("Finish setting up backups")} <span aria-hidden="true">→</span>
+          </.link>
+          <.link
             navigate={~p"/editor/backups"}
             data-role="open-backups"
             class="font-medium text-primary-ink hover:underline"
@@ -1324,6 +1333,85 @@ defmodule KilnCMSWeb.OverviewLive do
     |> assign(:backup_next_at, nil)
     |> assign(:backup_facts, [])
   end
+
+  # The quiet line's "Finish setting up backups" link (#3847): a backup ran
+  # and nothing alarms, but the setup page wouldn't say "protected" yet (no
+  # off-site copy, an untested destination, a component off any schedule).
+  # Asked only where the line shows. The read is `Setup.read_input/2`, the
+  # setup page's own, with the destinations read as this admin; it reads the
+  # manifest again and a few rows, so it runs in a task after the connected
+  # mount, with a timeout. Until it answers, and when it times out or
+  # crashes, the line stays as it was. "Not now" for off-site copies lives
+  # only in the setup page's URL, so here it is never chosen: a local-only
+  # setup shows the link too.
+  @setup_timeout_ms 5_000
+
+  defp assign_backup_setup_link(
+         %{assigns: %{platform_admin?: true, backup_state: :ok, backup_facts: [_ | _]}} = socket
+       ) do
+    socket = socket |> assign(:backup_unprotected?, false) |> assign(:setup_ref, nil)
+
+    if connected?(socket) do
+      user = socket.assigns.current_user
+      reader = setup_reader()
+      ref = make_ref()
+      Process.send_after(self(), {:setup_timeout, ref}, setup_timeout_ms())
+
+      socket
+      |> assign(:setup_ref, ref)
+      |> start_async(:backup_setup, fn -> reader.(user) end)
+    else
+      socket
+    end
+  end
+
+  defp assign_backup_setup_link(socket),
+    do: socket |> assign(:backup_unprotected?, false) |> assign(:setup_ref, nil)
+
+  # A result that lands after the timeout, or for an admin no longer one, is
+  # dropped.
+  @impl true
+  def handle_async(:backup_setup, {:ok, data}, %{assigns: %{setup_ref: ref}} = socket)
+      when not is_nil(ref) do
+    socket = assign(socket, :setup_ref, nil)
+
+    if KilnCMSWeb.LiveUserAuth.platform_admin?(socket),
+      do: {:noreply, assign(socket, :backup_unprotected?, unprotected?(data))},
+      else: {:noreply, assign(socket, :backup_unprotected?, false)}
+  end
+
+  def handle_async(:backup_setup, _result, socket),
+    do: {:noreply, assign(socket, :setup_ref, nil)}
+
+  @impl true
+  def handle_info({:setup_timeout, ref}, %{assigns: %{setup_ref: ref}} = socket)
+      when not is_nil(ref) do
+    {:noreply, socket |> assign(:setup_ref, nil) |> cancel_async(:backup_setup)}
+  end
+
+  def handle_info({:setup_timeout, _stale}, socket), do: {:noreply, socket}
+
+  defp unprotected?(data) do
+    input = %{
+      status: data.status,
+      cron: data.cron,
+      destinations: data.destinations,
+      env_remote?: data.env_remote?,
+      offsite_later?: false,
+      offsite_alarm?: offsite_headline(data.status.offsite) != nil
+    }
+
+    Setup.protected(Setup.steps(input), input) != :yes
+  end
+
+  # `config :kiln_cms, KilnCMSWeb.OverviewLive, setup_reader: ...,
+  # setup_timeout_ms: ...`: seams for the tests.
+  defp setup_reader, do: Keyword.get(overview_config(), :setup_reader, &Setup.read_input/1)
+
+  defp setup_timeout_ms,
+    do: Keyword.get(overview_config(), :setup_timeout_ms, @setup_timeout_ms)
+
+  defp overview_config, do: Application.get_env(:kiln_cms, __MODULE__, [])
 
   # When the next scheduled backup of the components the strip is about (one
   # never backed up, failed or stale) is, or nil unless EVERY one of them has

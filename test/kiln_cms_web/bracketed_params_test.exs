@@ -206,7 +206,9 @@ defmodule KilnCMSWeb.BracketedParamsTest do
         refute conn.status == 500, "#{type} answered 500 for #{inspect(body)}"
       end
 
-      for type <- types -- [:checkboxes], body <- [["a"], %{"a" => "b"}] do
+      # A page break (#2266) has no input, so a value posted under its name
+      # is ignored like any unknown key, never refused: the 200 is right.
+      for type <- types -- [:checkboxes, :page_break], body <- [["a"], %{"a" => "b"}] do
         conn =
           build_conn()
           |> put_req_header("accept", "application/json")

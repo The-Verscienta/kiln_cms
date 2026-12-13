@@ -296,3 +296,19 @@ before_opts =
   })
 
 config :kiln_cms, KilnCMS.Backups.Before, before_opts
+
+# Encryption of backup artifacts in the age format (#2224, #3824, ADR 0112).
+# Not applied to any backup yet: this release reads, checks and shows it.
+# BACKUP_ENCRYPTION_RECIPIENT / _FILE (age1pq1… recipients: encrypt only) and
+# BACKUP_ENCRYPTION_KEY / _FILE (an AGE-SECRET-KEY-PQ-1… identity: encrypt,
+# verify and restore). Read once here, by `KilnCMS.Backups.Crypt.Config`.
+#
+# Unlike every reader above, a value it can't use stops the boot rather than
+# keeping a default and warning: the default is "not encrypted", so falling
+# back would write plaintext for an operator who asked for encryption. Never
+# routed through `KilnCMS.Config.Env`, whose warnings carry the raw value; the
+# error here names the variable and never repeats a key.
+case KilnCMS.Backups.Crypt.Config.read(backup_env, KilnCMS.Crypto.Capabilities.report()) do
+  {:ok, crypt_opts} -> config :kiln_cms, KilnCMS.Backups.Crypt, crypt_opts
+  {:error, message} -> raise message
+end

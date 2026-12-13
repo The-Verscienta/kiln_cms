@@ -69,8 +69,13 @@ defmodule KilnCMSWeb.FormFieldTypesRenderTest do
       rating: ~s(fieldset input[type="radio"][name="f"][value="5"])
     }
 
-    # A new type in the resource must get a row here (and a renderer).
-    assert Enum.sort(Map.keys(expected)) == Enum.sort(FormField.field_types())
+    # A new type in the resource must get a row here (and a renderer). A
+    # page break (#2266) asks nothing: it renders no control (below).
+    assert Enum.sort([:page_break | Map.keys(expected)]) == Enum.sort(FormField.field_types())
+
+    page_break = render_field(field(:page_break, options: [], help_text: "A step"))
+    assert count(page_break, "input, select, textarea, label") == 0
+    refute LazyHTML.text(page_break) =~ "A step"
 
     for {type, selector} <- expected do
       doc = render_field(field(type))
@@ -266,7 +271,8 @@ defmodule KilnCMSWeb.FormFieldTypesRenderTest do
     end
 
     test "every link targets a form control that exists in the markup" do
-      types = FormField.field_types() -- [:hidden]
+      # A page break (#2266) has no control and never carries an error.
+      types = FormField.field_types() -- [:hidden, :page_break]
       fields = for type <- types, do: field(type, name: "#{type}")
       doc = render_summary(fields, Map.new(fields, &{&1.name, "is not valid"}))
 

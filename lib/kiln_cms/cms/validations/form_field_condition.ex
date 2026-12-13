@@ -8,7 +8,9 @@ defmodule KilnCMS.CMS.Validations.FormFieldCondition do
 
     * the rule has a valid `KilnCMS.CMS.Conditions` shape, and no value in it
       is longer than `KilnCMS.Limits.line/0`;
-    * the field's type takes a condition (`:hidden` does not);
+    * the field's type takes a condition (`:hidden` and `:page_break` do
+      not);
+    * no field the rule names is a page break (#2266);
     * every field the rule names is a field of the same form, not the field
       itself, and comes strictly **before** it (`position`, then `name`), so
       no chain of conditions can loop;
@@ -118,7 +120,7 @@ defmodule KilnCMS.CMS.Validations.FormFieldCondition do
     self = resulting(changeset)
 
     if Logic.stored(self) != nil and not Logic.conditionable?(self.field_type),
-      do: error(:condition, gettext("a hidden field can't have a condition")),
+      do: error(:condition, unconditional_message(self.field_type)),
       else: :ok
   end
 
@@ -236,8 +238,11 @@ defmodule KilnCMS.CMS.Validations.FormFieldCondition do
   defp own_type(self) do
     if Logic.conditionable?(self.field_type),
       do: :ok,
-      else: error(:condition, gettext("a hidden field can't have a condition"))
+      else: error(:condition, unconditional_message(self.field_type))
   end
+
+  defp unconditional_message(:page_break), do: gettext("a page break can't have a condition")
+  defp unconditional_message(_type), do: gettext("a hidden field can't have a condition")
 
   defp own_references(self, rule, siblings) do
     known = siblings |> Logic.known_fields() |> Map.new(&{&1.name, &1})
@@ -249,6 +254,15 @@ defmodule KilnCMS.CMS.Validations.FormFieldCondition do
       cond do
         name == self.name ->
           error(:condition, gettext("can't depend on the field itself"))
+
+        # A page break (#2266) asks nothing, so there is no answer to test.
+        target != nil and Logic.page_break?(target) ->
+          error(
+            :condition,
+            gettext("names %{field}, which is a page break: conditions can only use answers",
+              field: label(target)
+            )
+          )
 
         target == nil ->
           error(

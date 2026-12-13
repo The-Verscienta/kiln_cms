@@ -42,6 +42,11 @@ defmodule KilnCMS.Security.Posture.Registry do
   `mix kiln.plugins.doctor` read the same metadata through `of_plugins/2` and
   `bounded_read/2`: the same deadline, in processes nobody supervises, so a
   plugin whose callback blocks can hang neither the page nor the doctor.
+  `of_plugins/2` says, per plugin, whether its checks could be read, so the
+  plugin list can tell "couldn't be read" from "contributes none" (#3846);
+  the doctor names a plugin by `plugin_name/1` read the same way. Readers keep
+  the caller's `Logger.metadata/0`, and a plugin or `checks:` module that
+  cannot be read is logged once per node, however many reports read it.
   """
 
   require Logger
@@ -93,40 +98,60 @@ defmodule KilnCMS.Security.Posture.Registry do
   @spec plugin_checks() :: [module()]
   def plugin_checks, do: Kiln.Plugins.all() |> of_plugins() |> Enum.flat_map(&elem(&1, 1))
 
+  @typedoc """
+  Whether a plugin's `security_checks/0` could be read (#3846): `:ok`, or
+  `{:unread, why}` when it overran the deadline or crashed the process reading
+  it. An unread plugin's checks are `[]`, which is not the same as having none.
+  """
+  @type read_status :: :ok | {:unread, :timeout | :crashed}
+
   @doc """
   What each of `plugins` contributes (`of_plugin/1`), every plugin read at
   once in a process of its own under one deadline (`bounded_read/2`), in the
-  order given. A plugin whose `security_checks/0` overruns the deadline or
-  crashes the process reading it contributes nothing, and is logged once per
-  plugin on this node (#3812).
+  order given, with whether it could be read (`t:read_status/0`). A plugin
+  whose `security_checks/0` overruns the deadline or crashes the process
+  reading it contributes nothing, is marked unread, and is logged once per
+  plugin on this node (#3812, #3846).
 
   For callers outside `read/1`: System's plugin list (`Kiln.Plugins.manifests/0`)
   and `mix kiln.plugins.list`. Options: `:timeout` (default
   #{@describe_timeout} ms).
   """
-  @spec of_plugins([module()], keyword()) :: [{module(), [module()]}]
+  @spec of_plugins([module()], keyword()) :: [{module(), [module()], read_status()}]
   def of_plugins(plugins, opts \\ []) do
     timeout = Keyword.get(opts, :timeout, @describe_timeout)
 
     plugins
     |> Enum.map(fn plugin -> fn -> of_plugin(plugin) end end)
     |> bounded_read(timeout)
-    |> Enum.zip_with(plugins, fn
-      {:ok, checks}, plugin ->
-        {plugin, checks}
-
-      {:error, :timeout}, plugin ->
-        log_once(
-          plugin,
-          "took longer than #{timeout} ms; the plugin contributes no security checks"
-        )
-
-        {plugin, []}
-
-      {:error, {:crashed, why}}, plugin ->
-        log_once(plugin, "failed (#{why}); the plugin contributes no security checks")
-        {plugin, []}
+    |> Enum.zip_with(plugins, fn result, plugin ->
+      {checks, status} = checks_read(plugin, result, timeout)
+      {plugin, checks, status}
     end)
+  end
+
+  @doc """
+  `plugin`'s checks and `t:read_status/0` from what `bounded_read/2` answered
+  for a `fn -> of_plugin(plugin) end` read under `timeout`, logged once per
+  plugin on this node when it could not be read. For a caller that reads
+  the checks in the same `bounded_read/2` as other plugin metadata
+  (`Kiln.Plugins.manifests/1`).
+  """
+  @spec checks_read(module(), bounded(), pos_integer()) :: {[module()], read_status()}
+  def checks_read(_plugin, {:ok, checks}, _timeout), do: {checks, :ok}
+
+  def checks_read(plugin, {:error, :timeout}, timeout) do
+    log_once(
+      plugin,
+      "took longer than #{timeout} ms; the plugin contributes no security checks"
+    )
+
+    {[], {:unread, :timeout}}
+  end
+
+  def checks_read(plugin, {:error, {:crashed, why}}, _timeout) do
+    log_once(plugin, "failed (#{why}); the plugin contributes no security checks")
+    {[], {:unread, :crashed}}
   end
 
   @typedoc "What `bounded_read/2` answers for one function."
@@ -144,18 +169,23 @@ defmodule KilnCMS.Security.Posture.Registry do
   monitored, never linked, so nothing a plugin does reaches the caller, and
   each carries its own kill timer, so it dies on time even if the caller is
   gone. They inherit the caller's `$callers`, so test stubs and sandboxes
-  follow them. `read/1` keeps its supervised tasks: it also needs to know
-  when no task is free.
+  follow them, and its `Logger.metadata/0` (#3846), so what a plugin logs
+  keeps the request's `request_id`. `read/1` keeps its supervised tasks: it
+  also needs to know when no task is free.
   """
   @spec bounded_read([(-> term())], pos_integer()) :: [bounded()]
   def bounded_read(funs, timeout \\ @describe_timeout) when is_list(funs) do
     caller = self()
     callers = [caller | Process.get(:"$callers", [])]
+    metadata = Logger.metadata()
 
     started =
       Enum.map(funs, fn fun ->
         ref = make_ref()
-        {pid, monitor} = spawn_monitor(fn -> reader(caller, ref, callers, timeout, fun) end)
+
+        {pid, monitor} =
+          spawn_monitor(fn -> reader(caller, ref, {callers, metadata}, timeout, fun) end)
+
         {ref, pid, monitor}
       end)
 
@@ -163,8 +193,9 @@ defmodule KilnCMS.Security.Posture.Registry do
     Enum.map(started, &collect(&1, deadline))
   end
 
-  defp reader(caller, ref, callers, timeout, fun) do
+  defp reader(caller, ref, {callers, metadata}, timeout, fun) do
     Process.put(:"$callers", callers)
+    Logger.metadata(metadata)
     {:ok, timer} = :timer.kill_after(timeout)
 
     result =
@@ -250,16 +281,25 @@ defmodule KilnCMS.Security.Posture.Registry do
   # before #2523) say nothing at all. Two reports racing on the very first
   # read can both log it; after that it stays quiet until the node restarts.
   defp log_once(plugin, message) do
-    key = {__MODULE__, :security_checks_logged, plugin}
+    once({:security_checks_logged, plugin}, fn ->
+      "Security posture: #{inspect(plugin)}.security_checks/0 #{message}. " <>
+        "Logged once per node; `mix kiln.plugins.doctor` reports it too."
+    end)
+  end
+
+  @doc false
+  # Logs `message.()` as a warning the first time `topic` is seen on this
+  # node. `Kiln.Plugins.manifests/1` uses it too, for an unread manifest.
+  @spec once(term(), (-> String.t())) :: :ok
+  def once(topic, message) do
+    key = {__MODULE__, topic}
 
     unless :persistent_term.get(key, false) do
       :persistent_term.put(key, true)
-
-      Logger.warning(
-        "Security posture: #{inspect(plugin)}.security_checks/0 #{message}. " <>
-          "Logged once per node; `mix kiln.plugins.doctor` reports it too."
-      )
+      Logger.warning(message.())
     end
+
+    :ok
   end
 
   @doc """
@@ -350,9 +390,11 @@ defmodule KilnCMS.Security.Posture.Registry do
   # timer comes first in the task, so it dies on time even if the caller is
   # gone.
   defp bounded(groups, locale, timeout) do
+    metadata = Logger.metadata()
+
     started =
       Enum.map(groups, fn {label, fun} ->
-        {label, start_bounded(fn -> in_locale(locale, timeout, fun) end)}
+        {label, start_bounded(fn -> in_locale(locale, metadata, timeout, fun) end)}
       end)
 
     tasks = for {_label, {:ok, task}} <- started, do: task
@@ -392,8 +434,9 @@ defmodule KilnCMS.Security.Posture.Registry do
     RuntimeError -> :busy
   end
 
-  defp in_locale(locale, timeout, fun) do
+  defp in_locale(locale, metadata, timeout, fun) do
     {:ok, timer} = :timer.kill_after(timeout)
+    Logger.metadata(metadata)
     # Every backend's default (a plugin's own `gettext`), and the core's.
     Gettext.put_locale(locale)
     Gettext.put_locale(KilnCMSWeb.Gettext, locale)
@@ -402,17 +445,21 @@ defmodule KilnCMS.Security.Posture.Registry do
     result
   end
 
-  defp log_unread({:plugin, plugin}, why) do
-    Logger.warning(
+  # Once per plugin (or `checks:` module) per node (#3846), like `log_once/2`:
+  # every report reads it again, and the report itself shows it unread each
+  # time, so the log need not repeat it.
+  defp log_unread({:plugin, plugin} = label, why) do
+    once({:unread_logged, label}, fn ->
       "Security posture: the checks of #{inspect(plugin)} could not be read (#{why}); " <>
-        "they are one \"could not run\" line in this report"
-    )
+        "they are one \"could not run\" line in each report. Logged once per node."
+    end)
   end
 
-  defp log_unread({:config, module}, why) do
-    Logger.warning(
-      "Security posture: #{inspect(module)} could not be read (#{why}); it is one \"could not run\" line in this report"
-    )
+  defp log_unread({:config, module} = label, why) do
+    once({:unread_logged, label}, fn ->
+      "Security posture: #{inspect(module)} could not be read (#{why}); it is one " <>
+        "\"could not run\" line in each report. Logged once per node."
+    end)
   end
 
   defp resolve(module, source, result, seen) do

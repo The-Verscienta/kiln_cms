@@ -47,6 +47,26 @@ defmodule KilnCMS.Backups.Redact do
              )
   @userinfo ~r{([a-z][a-z0-9+.-]*://)[^@\s/]+@}i
 
+  # An `inspect/2`ed term's credential pairs (#3842): `password: "…"`,
+  # `"api_key" => "…"`, `token: ~c"…"`. The key words are the same; the
+  # value is a quoted string or charlist (escapes included).
+  @term_pair Regex.compile!(
+               ~S{((?<![A-Za-z0-9_])[A-Za-z0-9_]*(?:} <>
+                 @key_words <>
+                 ~S{)[A-Za-z0-9_]*:\s+|"[^"]*(?:} <>
+                 @key_words <>
+                 ~S{)[^"]*"\s+=>\s+)(~c)?"(?:[^"\\]|\\.)*"},
+               "i"
+             )
+  # Inside an inspected string a quoted value's quotes are escaped:
+  # `pass=\"…\"`, which `@key_value` reads as ending at the backslash.
+  @escaped_key_value Regex.compile!(
+                       ~S{(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]*(?:} <>
+                         @key_words <>
+                         ~S{)[A-Za-z0-9_.-]*)=\\"(?:(?!\\").)*\\"},
+                       "i"
+                     )
+
   @doc """
   `text` with credentials replaced by `***`.
 
@@ -82,6 +102,25 @@ defmodule KilnCMS.Backups.Redact do
   end
 
   def text(_other, _env, max) when is_integer(max), do: ""
+
+  @doc """
+  `term` `inspect/2`ed (bounded: `limit: 20`, `printable_limit: 500`), with
+  its credential pairs in Elixir's own syntax (`password: "…"`, `"token" =>
+  "…"`) replaced by `"***"`, then `text/3` to `max` characters. For an
+  operator's log line that shows a reason no sentence knows
+  (`KilnCMS.Backups.Before.describe_for_operator/1`).
+  """
+  @spec term(term(), pos_integer()) :: String.t()
+  def term(term, max) when is_integer(max) do
+    term
+    |> inspect(limit: 20, printable_limit: 500)
+    # Bounded before the passes, as `text/3` does: a deep term can still
+    # inspect long, and the patterns are super-linear on dense input.
+    |> String.slice(0, max * 8)
+    |> String.replace(@term_pair, "\\1\"***\"")
+    |> String.replace(@escaped_key_value, "\\1=***")
+    |> text([], max)
+  end
 
   defp env_secrets(env) do
     for {var, secret} <- env,

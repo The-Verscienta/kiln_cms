@@ -199,4 +199,69 @@ defmodule KilnCMSWeb.AccountsLiveSecondFactorResetTest do
     render_click(view, "reset_second_factor", %{})
     assert factors(person).passkeys == 1
   end
+
+  describe "another platform admin's account (#3844)" do
+    defp locked_out_admin!(attrs) do
+      {person, _secret} = TwoFactorFixtures.enabled_user(attrs)
+      {person, _codes} = TwoFactorFixtures.with_recovery_codes(person)
+      passkey!(person)
+      person
+    end
+
+    test "a standing one has no Reset button, and the panel names the server command",
+         %{conn: conn} do
+      {admin, _secret} = admin_with_app()
+      target = locked_out_admin!(role: :admin)
+
+      {:ok, view, _html} = conn |> session(admin, 60) |> live(~p"/editor/accounts/#{target.id}")
+
+      refute has_element?(view, "#reset-second-factor")
+      hint = view |> element("#reset-second-factor-hint") |> render()
+      assert hint =~ "platform admin"
+      assert hint =~ "KilnCMS.Release.reset_second_factor"
+      assert factors(target) == %{totp?: true, passkeys: 1}
+    end
+
+    test "one with a live temporary platform grant has none either", %{conn: conn} do
+      {admin, _secret} = admin_with_app()
+
+      target =
+        locked_out_admin!(
+          role: :editor,
+          granted_role: :admin,
+          granted_role_expires_at: DateTime.add(DateTime.utc_now(), 3600, :second)
+        )
+
+      {:ok, view, _html} = conn |> session(admin, 60) |> live(~p"/editor/accounts/#{target.id}")
+
+      refute has_element?(view, "#reset-second-factor")
+    end
+
+    test "granted after the page loaded: refused, and the page reloads without the button",
+         %{conn: conn} do
+      {admin, _secret} = admin_with_app()
+      target = locked_out!()
+
+      {:ok, view, _html} = conn |> session(admin, 60) |> live(~p"/editor/accounts/#{target.id}")
+      assert has_element?(view, "#reset-second-factor")
+
+      Ash.Seed.update!(target, %{role: :admin})
+
+      html = view |> element("#reset-second-factor") |> render_click()
+
+      assert html =~ "reset on the server, not here"
+      refute has_element?(view, "#reset-second-factor")
+      assert factors(target) == %{totp?: true, passkeys: 1}
+    end
+
+    test "your own account keeps its disabled button and the pointer to Settings",
+         %{conn: conn} do
+      {admin, _secret} = admin_with_app()
+
+      {:ok, view, _html} = conn |> session(admin, 60) |> live(~p"/editor/accounts/#{admin.id}")
+
+      assert has_element?(view, "#reset-second-factor[disabled]")
+      assert view |> element("#reset-second-factor-hint") |> render() =~ "Settings"
+    end
+  end
 end

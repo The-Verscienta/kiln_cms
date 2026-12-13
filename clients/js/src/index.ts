@@ -56,6 +56,7 @@ export type {
   FormField,
   FormFieldLimits,
   FormSchema,
+  FormStep,
   FormValue,
   FormSubmitRefusal,
   FormSubmitResult,

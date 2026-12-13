@@ -47,6 +47,7 @@ defmodule KilnCMSWeb.OverviewBackupStatusTest do
     on_exit(fn ->
       File.rm_rf!(dir)
       Application.put_env(:kiln_cms, Backups, original)
+      Application.delete_env(:kiln_cms, KilnCMSWeb.OverviewLive)
     end)
 
     %{dir: dir}
@@ -221,6 +222,140 @@ defmodule KilnCMSWeb.OverviewBackupStatusTest do
 
       refute has_element?(lv, "#overview-backup-status")
       refute has_element?(lv, "[data-role=backup-facts]")
+    end
+  end
+
+  describe "the quiet line's setup link (#3847)" do
+    # What `Setup.read_input/2` returns, over a status with one component
+    # (`db`) scheduled and verified, an hour from its next run.
+    defp setup_read(attrs) do
+      now = DateTime.utc_now()
+
+      %{
+        status: %{
+          configured?: true,
+          available?: true,
+          reason: nil,
+          expected: [:db],
+          components: %{
+            db: %{
+              last_good: %{at: now},
+              last_attempt: nil,
+              next_at: DateTime.add(now, 3600),
+              stale?: false,
+              failed?: false
+            }
+          },
+          stale?: false,
+          failed?: false,
+          scheduler_enabled?: true,
+          schedules: :none,
+          offsite: %{state: :none},
+          destinations_stale: [],
+          retention: []
+        },
+        cron: %{db: {:ok, false}},
+        destinations: [],
+        env_remote?: false,
+        in_flight: nil
+      }
+      |> Map.merge(attrs)
+    end
+
+    defp stub_setup_read(fun),
+      do: Application.put_env(:kiln_cms, KilnCMSWeb.OverviewLive, setup_reader: fun)
+
+    defp setup_link?(lv),
+      do:
+        has_element?(
+          lv,
+          ~s|#overview-backup-status a[data-role=open-setup][href="/editor/backups/setup"]|,
+          "Finish setting up backups"
+        )
+
+    test "protected: no link", %{conn: conn, dir: dir} do
+      seed_manifest!(dir, [])
+      stub_setup_read(fn _user -> setup_read(%{env_remote?: true}) end)
+      {lv, _html} = overview(conn)
+      render_async(lv, 2_000)
+
+      refute setup_link?(lv)
+      assert has_element?(lv, "#overview-backup-status a[data-role=open-backups]")
+    end
+
+    test "no off-site destination (local only): the link", %{conn: conn, dir: dir} do
+      seed_manifest!(dir, [])
+      stub_setup_read(fn _user -> setup_read(%{}) end)
+      {lv, _html} = overview(conn)
+      render_async(lv, 2_000)
+
+      assert setup_link?(lv)
+    end
+
+    test "an untested stored destination: the link", %{conn: conn, dir: dir} do
+      seed_manifest!(dir, [])
+      row = %{kind: "local", enabled: true, last_test_ok: nil, position: 1, name: "NAS"}
+      stub_setup_read(fn _user -> setup_read(%{destinations: [row]}) end)
+      {lv, _html} = overview(conn)
+      render_async(lv, 2_000)
+
+      assert setup_link?(lv)
+    end
+
+    test "the real read, as the admin: no schedule and nothing off-site is the link",
+         %{conn: conn, dir: dir} do
+      seed_manifest!(dir, [])
+      {lv, _html} = overview(conn)
+      render_async(lv, 2_000)
+
+      assert setup_link?(lv)
+    end
+
+    test "a read that times out leaves the plain line", %{conn: conn, dir: dir} do
+      seed_manifest!(dir, [])
+
+      Application.put_env(:kiln_cms, KilnCMSWeb.OverviewLive,
+        setup_timeout_ms: 0,
+        setup_reader: fn _user -> Process.sleep(:infinity) end
+      )
+
+      {lv, _html} = overview(conn)
+      render_async(lv, 2_000)
+
+      refute setup_link?(lv)
+      assert has_element?(lv, "#overview-backup-status a[data-role=open-backups]")
+    end
+
+    test "a read that crashes leaves the plain line", %{conn: conn, dir: dir} do
+      seed_manifest!(dir, [])
+      stub_setup_read(fn _user -> raise "manifest unreadable" end)
+      {lv, _html} = overview(conn)
+      render_async(lv, 2_000)
+
+      refute setup_link?(lv)
+      assert has_element?(lv, "#overview-backup-status")
+    end
+
+    test "nobody but a platform admin with the quiet line is read for",
+         %{conn: conn, dir: dir} do
+      test_pid = self()
+
+      stub_setup_read(fn _user ->
+        send(test_pid, :setup_read)
+        setup_read(%{})
+      end)
+
+      # The strip, not the quiet line: never backed up.
+      {lv, _html} = overview(conn)
+      render_async(lv, 2_000)
+      refute setup_link?(lv)
+
+      seed_manifest!(dir, [])
+      {lv, _html} = overview(conn, :editor)
+      render_async(lv, 2_000)
+      refute has_element?(lv, "[data-role=open-setup]")
+
+      refute_received :setup_read
     end
   end
 

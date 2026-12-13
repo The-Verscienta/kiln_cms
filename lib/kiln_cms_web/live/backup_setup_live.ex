@@ -78,7 +78,7 @@ defmodule KilnCMSWeb.BackupSetupLive do
     ]
 
   alias KilnCMS.Backups
-  alias KilnCMS.Backups.{Destination, Progress, Setup}
+  alias KilnCMS.Backups.{Progress, Setup}
   alias KilnCMSWeb.BackupDestinationsLive
   alias KilnCMSWeb.ConsoleOriginComponents
 
@@ -498,27 +498,10 @@ defmodule KilnCMSWeb.BackupSetupLive do
     end
   end
 
+  # `Setup.read_input/2`, shared with the Overview's backup line (#3847).
   defp reader(user) do
     status_reader = status_reader()
-
-    fn ->
-      status = status_reader.()
-
-      %{
-        status: status,
-        cron: Map.new(status.expected, &{&1, Backups.cron_backup_seen(&1)}),
-        destinations: read_destinations(user),
-        env_remote?: Destination.env_destination() != nil,
-        in_flight: Backups.in_flight()
-      }
-    end
-  end
-
-  defp read_destinations(user) do
-    case Backups.list_backup_destinations(actor: user) do
-      {:ok, rows} -> Enum.sort_by(rows, &{&1.position, &1.name})
-      {:error, _error} -> :unreadable
-    end
+    fn -> Setup.read_input(user, status_reader) end
   end
 
   defp poll(socket, %{in_flight: in_flight}) when not is_nil(in_flight) do
