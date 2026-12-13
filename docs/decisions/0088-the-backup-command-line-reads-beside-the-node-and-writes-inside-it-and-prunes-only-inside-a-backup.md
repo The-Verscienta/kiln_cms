@@ -127,8 +127,9 @@ not a pass, and a verify that can't read the backup lock checks nothing
 ## What it leaves open
 
 - `rescan` covers this host's backup directory only.
-- `prune` lists each prunable destination one after another, each bounded
-  by the listing's own limit, so many slow stores make a slow report.
+- `prune` lists up to four prunable destinations at a time (#3845), under
+  one 10-minute deadline for them all, so a slow store can make the report
+  take that long.
 - `restore` (#2226) and `unlock` (#2239).
 - No release smoke test runs `rpc` in CI; the `rpc` path is covered piece by
   piece (the overlay against a stub release, the release entry, the CLI).
@@ -140,8 +141,10 @@ not a pass, and a verify that can't read the backup lock checks nothing
 - **A destination dry run.** Done in #3456: `Retention.run_on_destination/3`
   takes `dry_run: true` and returns its plan before deleting, and `prune`
   calls it for each destination whose state is `on`
-  (`Retention.prune_states/2`, shared with the Destinations tab, #3459). Revisit
-  if the sequential listings make the report too slow.
+  (`Retention.prune_states/2`, shared with the Destinations tab, #3459).
+- **Sequential destination listings.** Done in #3845: `prune` runs up to four
+  destination dry runs at a time under one 10-minute deadline, so several
+  slow stores no longer add up.
 - **A Kiln-side verified action.** If History should record that a backup was
   re-checked, that is a separate action and field written by the pipeline's
   rules, revisiting ADR 0033, not `verify` setting `verified`.

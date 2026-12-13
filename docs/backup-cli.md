@@ -515,7 +515,9 @@ In detail:
 - **Core files.** `bin/backup preflight` sets both the soft and hard core
   file limits to 0 before it starts the VM. If that fails, it prints
   `bin/backup: couldn't turn off core files, so preflight read nothing` on
-  stderr and exits `1`, with no JSON even with `--json`. `mix
+  stderr and exits `1`. With `--json` it prints the JSON object of
+  [Every command](#every-command) on stdout instead, with the code
+  `core_limit`, and nothing on stderr. `mix
   kiln.backup.preflight` doesn't do this, and neither does calling the
   release's `eval` without `bin/backup`.
 - **Crash reporters.** A core limit of 0 doesn't stop every crash reporter
@@ -535,6 +537,21 @@ page, API or job behind it, and it is refused under `rpc`, so the only check
 on who runs it is access to the host. The run's policy doesn't protect the
 files, and a backup with no run is checked from its files alone. Only
 someone with access to the server can run it.
+
+### Not tested or unsupported
+
+These setups haven't been tested. `preflight` may still work with them, but
+treat what it says about the database with care:
+
+- **A limited database role** (not the database's owner, not a superuser).
+  Some database facts may then be `unknown`.
+- **A read replica, or a connection pooler** (such as PgBouncer) between the
+  app and the database. The facts come from whatever server the connection
+  reaches, which may not be the one you restore to.
+- **PostgreSQL client 18 with an archive from a server running 16 or 17.**
+- **Stopping the command while it hashes a large file.** Stopping it
+  (Ctrl-C, or killing its process) should leave nothing behind, but this
+  hasn't been tested with a large file.
 
 ### It restores nothing
 
@@ -610,12 +627,14 @@ would delete there: only what this backup directory's in-app backups (or one
 it adopted) recorded sending there, by the same rule
 ([Retention on a destination](backups.md#retention-on-a-destination)). Nothing is deleted
 there and nothing is marked pruned in History. An `off` or `blocked`
-destination isn't listed at all. Each listing has the same time limit as in
-a backup (10 minutes), and destinations are listed one after another, so a
-slow store makes the command slow. A destination whose listing fails or
-times out says `couldn't plan: …` under its line, and the command exits `1`
-with the code `destination_plan_failed`; the other destinations are still
-reported.
+destination isn't listed at all. Up to four destinations are listed at the
+same time, and the whole set has 10 minutes. Each listing also has the same
+time limit as in a backup (10 minutes). A dry run still going after the 10
+minutes is stopped, and that destination's error is `timed_out`. Other
+destinations' reports are kept, and they stay in the same order. A
+destination whose listing fails, times out or crashes says
+`couldn't plan: …` under its line, and the command exits `1` with the code
+`destination_plan_failed`; the other destinations are still reported.
 
 ## Import the backups cron made
 
@@ -944,7 +963,7 @@ backup directory, the command exits `1`:
 | `destinations` | Each enabled destination, `BACKUP_RCLONE_REMOTE` first when it is set: `key`, `name`, `kind`, `state` (`"on"`, `"off"` or `"blocked"`), `reason_code` and `reason` (both `null` unless blocked), and `would_delete`, `kept` and `error` (below). `reason_code` names why retention can't run there, for example `"env_overlap_unknown"` (a destination that can't be compared with `BACKUP_RCLONE_REMOTE`), `"destination_overlap_possible_sftp"` or `"destination_overlap_possible_webdav"` (another SFTP or WebDAV destination's folder is inside or around this one's), or, on the `BACKUP_RCLONE_REMOTE` row, `"destination_s3"`, `"destination_sftp"` or `"destination_webdav"` (a stored destination of that kind exists); `reason` is the sentence the run's log gives. |
 | `destinations[].would_delete` | Where `state` is `"on"`: what that destination's retention would delete there, as in `would_delete` above. `null` when the state is `"off"` or `"blocked"`, when its dry run failed, or when retention couldn't plan here. |
 | `destinations[].kept` | How many units it would keep there, or `null` as for `would_delete`. |
-| `destinations[].error` | `null`, or `{"code": …, "message": …}` when its dry run failed: for example `"list"` (the listing failed or timed out), `"dir_id"` (this backup directory has no `.kiln-dir-id` yet, so nothing there is its to delete), `"policy"` or `"undecryptable"`. |
+| `destinations[].error` | `null`, or `{"code": …, "message": …}` when its dry run failed: for example `"list"` (the listing failed or timed out), `"dir_id"` (this backup directory has no `.kiln-dir-id` yet, so nothing there is its to delete), `"policy"`, `"undecryptable"`, `"timed_out"` (still going when the report's 10 minutes ran out) or `"crashed"` (it stopped on an unexpected error, whose text isn't shown). |
 | `in_flight` | As in `list`. |
 
 ### rescan (provisional)
@@ -975,14 +994,14 @@ backup directory, the command exits `1`:
 | `lock_unreadable` | 1 | `verify` | The backup lock couldn't be read, so nothing was checked. Try again. |
 | `not_verified` | 1 | `verify` | At least one check failed; the `checks` say which file and why. |
 | `nothing_local` | 1 | `verify` | None of the backup's files is on this host's disk (pruned, or off-site only). |
-| `not_found` | 1 | `preflight` | "no backup … is recorded, and this backup directory holds no files under its stamp", or for a run id, no run has that id. Check the stamp with `bin/backup list` or `ls BACKUP_DIR/db BACKUP_DIR/media`. |
+| `not_found` | 1 | `preflight` | "no backup … is recorded, and this backup directory holds no files under its stamp", or for a run id, "no backup with id … is recorded". Check the stamp with `bin/backup list` or `ls BACKUP_DIR/db BACKUP_DIR/media`. |
 | `not_found_here` | 1 | `preflight` | "this backup directory holds no files of backup …, and its run couldn't be read". The stamp has no files here, and with no run to read, there is nothing to check. |
 | `id_needs_database` | 1 | `preflight` | "a run id can't be looked up without the database; use the backup's stamp instead". |
 | `read_refused` | 1 | `preflight` | "the backup system actor was refused the run; nothing was checked". The run's policy refused the read. A refusal is never taken to mean that there is no run, so no file is checked. |
 | `crash_files_on` | 1 | `preflight` | "Erlang crash files couldn't be turned off, so nothing was read". |
 | `deadline` | 1 | `preflight` | "the checks were stopped at their time limit, so there is no result". The whole command has 3 hours. Any command it started is stopped with it. |
 | `internal` | 1 | `preflight` | "the checks stopped on an unexpected error, so there is no result". The error's text is dropped. Run it again; if it keeps happening, report it. |
-| (no JSON) | 1 | `preflight` | `bin/backup: couldn't turn off core files, so preflight read nothing` on stderr: `bin/backup` couldn't set the core file limit to 0, so it didn't start the command. See [Remaining risks](#remaining-risks). |
+| `core_limit` | 1 | `preflight` | "couldn't turn off core files, so preflight read nothing": `bin/backup` couldn't set the core file limit to 0, so it didn't start the command. Without `--json` it prints `bin/backup: ` and the message on stderr. See [Remaining risks](#remaining-risks). |
 | `destinations_unreadable` | 1 | `prune` | The stored destinations couldn't be read. The local report is still printed. |
 | `destination_plan_failed` | 1 | `prune` | The dry run on one or more destinations failed; the message names them, and each one's `error` says why. Everything else is still reported. |
 | `import`, `read_runs`, `policy`, `ls`, `lstat`, `crashed` | 1 | `prune` | Retention couldn't plan: the import of cron's backups, the History read, the retention policy, or the directory listing failed. Counted as a skipped retention pass (see [above](#see-what-retention-would-delete)). |
