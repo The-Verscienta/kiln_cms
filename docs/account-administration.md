@@ -1838,7 +1838,7 @@ KilnCMS.Accounts.lift_user_sign_in_pause(user.id,
 `KilnCMS.Accounts.can_lift_user_sign_in_pause?/2` answers the policy half.
 The run is `KilnCMS.Accounts.AdminSignInUnlock`.
 
-## Reset someone's two-step sign-in
+## Reset two-step sign-in for someone else
 
 Someone who loses their authenticator app **and** every recovery code, and has
 no passkey left, can't get past the second step of signing in. Once a site

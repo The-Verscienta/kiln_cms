@@ -442,7 +442,7 @@ lines as the email for a factor added, and never the passkey's name.
   the wording it was written with.
 
 When a platform admin **resets** your two-step sign-in because you lost every
-factor ([Reset someone's two-step sign-in](account-administration.md#reset-someones-two-step-sign-in)),
+factor ([Reset two-step sign-in for someone else](account-administration.md#reset-two-step-sign-in-for-someone-else)),
 you get one email instead, titled "Two-step sign-in was reset on your (name)
 account". It says your authenticator app, its recovery codes and every passkey
 were removed and every session signed out, names the administrator the same
@@ -1002,7 +1002,7 @@ affected: those are how a lost or stolen factor is cleared.
   passkeys go, every session ends, and they set a factor up again at their
   next sign-in. The admin confirms with their own second factor, and it is
   recorded in the site's log and the instance log
-  ([Reset someone's two-step sign-in](account-administration.md#reset-someones-two-step-sign-in)).
+  ([Reset two-step sign-in for someone else](account-administration.md#reset-two-step-sign-in-for-someone-else)).
 - **Recorded:** "Held for two-step sign-in setup" (`second_factor_required`)
   once per sign-in that a requirement held or refused, and `proof` on every
   enrollment ([What is recorded](security-events.md#what-is-recorded)).

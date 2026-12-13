@@ -312,7 +312,7 @@ carries the reasoning.
 
 <a id="backup-overview-status-facts"></a>
 
-- **Where backups stand, on the home page (#2231).** Platform admins' backup strips on the Overview now list three short facts under their headline: when the next backup is, how long ago the last verified backup was, and how the last backup was copied off-site. Each fact that needs fixing is marked, and a broken off-site copy links to the Destinations tab. While nothing is wrong there is still no banner: one quiet line under the grid says the same thing. See [Where backups stand, on the Overview page](../backups.md#where-backups-stand-on-the-overview-page).
+- **Where backups stand, on the home page (#2231).** Platform admins' backup strips on the Overview now list three short facts under their headline: when the next backup is, how long ago the last verified backup was, and how the last backup was copied off-site. Each fact that needs fixing is marked, and a broken off-site copy links to the Destinations tab. While nothing is wrong there is still no banner: one quiet line under the grid says the same thing. See *Where backups stand, on the Overview page* in [backups.md](../backups.md).
   - The Overview's backup strips said what was wrong but not where things stood. Now both strips (the neutral "Backups aren't set up yet" one and the red one) carry three facts, taken from the same status the Backups tab reads:
     1. the schedule ("Next backup in 3 hours", or which part isn't scheduled here, or "No in-app schedule (host cron, if set up)");
     2. the last verified backup, measured from the part backed up longest ago, so it never looks fresher than the weaker part;
@@ -333,7 +333,7 @@ carries the reasoning.
   - **Recorded:** a new security event, **Two-step sign-in reset by an admin** (`second_factor_reset`). It names you and the account and counts the factors removed. It goes to the site's log, raising its "A second factor was removed" alert, and to the instance log.
   - **Email:** the person gets one email naming you by display name, saying what their next sign-in asks for and, if they didn't ask for it, linking to a password reset.
   - **Off** while the console shares an origin with several sites (set `KILN_CONSOLE_HOST`). API keys and push devices are not touched. No migration.
-  - See [Reset someone's two-step sign-in](../account-administration.md#reset-someones-two-step-sign-in).
+  - See [Reset two-step sign-in for someone else](../account-administration.md#reset-two-step-sign-in-for-someone-else).
 
 <a id="plugin-health-guide-and-api"></a>
 

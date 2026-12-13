@@ -8778,7 +8778,7 @@ It doesn't let an operation start when its hold isn't `ready` any more, when
 the hold or its History row can't be read, when the token can't be saved, or
 when the job that makes the marker ended without saying why. It also lets
 an operation run without a hold when its backups failed three times
-([How it runs](#how-it-runs)).
+(*How it runs*, under [Backups before an editor operation](#backups-before-an-editor-operation)).
 
 #### Roll back past backup holds
 
