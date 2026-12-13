@@ -102,8 +102,11 @@ defmodule KilnCMS.Security.Alerts do
   # The changes a platform notice can name (#2811): its own list, so a site
   # notice can never name one and the other way round.
   # `all_sessions_revoked_everywhere` (#3487): a platform admin signed out
-  # everyone on every site.
-  @platform_notice_changes ~w(platform_kind_disabled all_sessions_revoked_everywhere)
+  # everyone on every site. `second_factor_reset_from_server` (#3844): the
+  # operator reset an account's two-step sign-in with
+  # `KilnCMS.Release.reset_second_factor/2`.
+  @platform_notice_changes ~w(platform_kind_disabled all_sessions_revoked_everywhere
+                              second_factor_reset_from_server)
 
   @default_disabled ["failed_sign_ins"]
 
@@ -184,7 +187,9 @@ defmodule KilnCMS.Security.Alerts do
   The changes a platform notice can name: `platform_kind_disabled` (#2811),
   a platform admin turning off a kind in `platform_optional_kinds/0`, and
   `all_sessions_revoked_everywhere` (#3487), a platform admin signing out
-  everyone on every site (`KilnCMS.Accounts.SignOutEveryone`). Not in
+  everyone on every site (`KilnCMS.Accounts.SignOutEveryone`), and
+  `second_factor_reset_from_server` (#3844), an account's two-step sign-in
+  reset on the server (`KilnCMS.Release.reset_second_factor/2`). Not in
   `notice_changes/0`.
   """
   @spec platform_notice_changes() :: [String.t()]

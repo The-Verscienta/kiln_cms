@@ -14,6 +14,15 @@ defmodule KilnCMS.Accounts.Changes.ResetSecondFactor do
     * the admin's **own** account is refused: they reset their own factor in
       Settings, where turning the authenticator app off asks for a code;
     * an **erased** account is refused (`Errors.AccountErased`);
+    * a **platform admin** is refused (`Errors.PlatformAdminTarget`, #3844):
+      a standing one (`role: :admin`) or one holding a live temporary platform
+      grant (`KilnCMS.Accounts.RoleGrant.effective_role/1`), read on the
+      locked row, so a grant given after the console loaded the account is
+      seen. One admin session, stolen or left open, must not be able to open
+      another admin account to whoever knows its password. That reset is
+      done on the server (`KilnCMS.Release.reset_second_factor/2`), which
+      tells every platform admin. The action's step-up runs first, so in
+      that race a code the admin typed is spent before the refusal;
     * an account that is not a live member of the site the console is served
       from (`KilnCMS.Accounts.AdminSignInUnlock.liftable_here?/2`, the same
       rule as lifting a sign-in pause) is refused: the reset is recorded in
@@ -48,6 +57,16 @@ defmodule KilnCMS.Accounts.Changes.ResetSecondFactor do
 
   API keys and push devices are left alone: neither is a second factor.
 
+  ## `via: :release`, the reset on the server
+
+  On `User.:reset_second_factor_from_server` (#3844), run by
+  `KilnCMS.Release.reset_second_factor/2` as the
+  `:release_second_factor_reset` system actor: the operator at a shell on the
+  host. There is no admin account, no console site and no person to refuse,
+  so the own-account, platform-admin and membership rules do not apply. The
+  rest is the same: the locked row, an erased account refused, nothing to
+  reset refused, the columns cleared and the passkeys removed.
+
   ## What the action declares around it
 
   The step-up (`KilnCMS.CMS.Changes.SaverVerifiedSecondFactor`: the admin's own
@@ -63,6 +82,8 @@ defmodule KilnCMS.Accounts.Changes.ResetSecondFactor do
   alias KilnCMS.Accounts.AdminSignInUnlock
   alias KilnCMS.Accounts.Errors.AccountErased
   alias KilnCMS.Accounts.Errors.NothingToReset
+  alias KilnCMS.Accounts.Errors.PlatformAdminTarget
+  alias KilnCMS.Accounts.RoleGrant
   alias KilnCMS.Accounts.User
   alias KilnCMS.Security.Recorder
 
@@ -84,23 +105,37 @@ defmodule KilnCMS.Accounts.Changes.ResetSecondFactor do
   @doc """
   The counts the reset recorded, from the changeset an `after_action` or
   `after_transaction` hook receives: `%{"totp" => 0 | 1, "recovery_codes" =>
-  n, "passkeys" => n}`. Empty before the reset has run.
+  n, "passkeys" => n}`. Empty before the reset has run. The reset record
+  carries them too, as its `:second_factor_reset_counts` metadata
+  (`Ash.Resource.get_metadata/2`), which `KilnCMS.Release.reset_second_factor/2`
+  returns.
   """
   @spec counts(Ash.Changeset.t()) :: %{optional(String.t()) => non_neg_integer()}
   def counts(changeset), do: Map.get(changeset.context, @counts, %{})
 
   @impl true
-  def change(changeset, _opts, _context) do
+  def init(opts) do
+    case Keyword.get(opts, :via, :console) do
+      via when via in [:console, :release] -> {:ok, opts}
+      other -> {:error, "via: must be :console or :release, got: #{inspect(other)}"}
+    end
+  end
+
+  @impl true
+  def change(changeset, opts, _context) do
+    via = Keyword.get(opts, :via, :console)
+
     changeset
-    |> Ash.Changeset.before_action(&reset/1)
+    |> Ash.Changeset.before_action(&reset(&1, via))
     |> Ash.Changeset.after_action(&forget_passkeys/2)
   end
 
-  defp reset(changeset) do
-    with :ok <- not_own(changeset),
+  defp reset(changeset, via) do
+    with :ok <- not_own(changeset, via),
          {:ok, row} <- locked(changeset.data.id),
          :ok <- live(row),
-         :ok <- member_here(row, changeset),
+         :ok <- not_platform_admin(row, via),
+         :ok <- member_here(row, changeset, via),
          {:ok, passkeys} <- passkeys(row, changeset) do
       clear(changeset, row, passkeys)
     else
@@ -126,7 +161,9 @@ defmodule KilnCMS.Accounts.Changes.ResetSecondFactor do
     end
   end
 
-  defp not_own(changeset) do
+  defp not_own(_changeset, :release), do: :ok
+
+  defp not_own(changeset, :console) do
     case changeset.context[:private][:actor] do
       %User{id: id} when id == changeset.data.id -> {:error, field: :id, message: @own_account}
       _someone_else -> :ok
@@ -152,7 +189,26 @@ defmodule KilnCMS.Accounts.Changes.ResetSecondFactor do
   defp live(%User{anonymized_at: nil}), do: :ok
   defp live(%User{}), do: {:error, AccountErased.exception(field: :id)}
 
-  defp member_here(row, changeset) do
+  defp not_platform_admin(_row, :release), do: :ok
+
+  defp not_platform_admin(%User{} = row, :console) do
+    if platform_admin?(row),
+      do: {:error, PlatformAdminTarget.exception(field: :id)},
+      else: :ok
+  end
+
+  @doc """
+  Whether `user` is a platform admin for this rule: a standing admin, or one
+  whose temporary platform grant is live. The console asks it to hide the
+  reset; the action asks it again on the locked row.
+  """
+  @spec platform_admin?(map()) :: boolean()
+  def platform_admin?(user),
+    do: Map.get(user, :role) == :admin or RoleGrant.effective_role(user) == :admin
+
+  defp member_here(_row, _changeset, :release), do: :ok
+
+  defp member_here(row, changeset, :console) do
     if AdminSignInUnlock.liftable_here?(row, tenant(changeset)),
       do: :ok,
       else: {:error, field: :id, message: @not_member}
@@ -163,6 +219,7 @@ defmodule KilnCMS.Accounts.Changes.ResetSecondFactor do
 
   defp forget_passkeys(changeset, user) do
     opts = system(changeset)
+    user = Ash.Resource.put_metadata(user, :second_factor_reset_counts, counts(changeset))
 
     changeset.context
     |> Map.get(@passkeys, [])

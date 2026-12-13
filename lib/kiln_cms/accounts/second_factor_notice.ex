@@ -63,6 +63,12 @@ defmodule KilnCMS.Accounts.SecondFactorNotice do
   two-step sign-in asks for a new factor before anything else. One mail, not
   one per factor: the reset is one act.
 
+  The same reset done on the server (#3844, `User.:reset_second_factor_from_server`,
+  run by `KilnCMS.Release.reset_second_factor/2` as the
+  `:release_second_factor_reset` system actor) says it was done by whoever
+  runs the server, not by an administrator in the console, and that the
+  platform administrators were told.
+
   ## Never a failure of the enrollment
 
   Account mail, so it goes through the instance relay (`Mail.enqueue!/1` with
@@ -209,10 +215,15 @@ defmodule KilnCMS.Accounts.SecondFactorNotice do
   end
 
   # `:owner` when the account's owner removed it (or nobody we can name did),
-  # else `{:admin, name}`: the administrator's display name, or nil for none.
-  # Never their address (#3044), as the invitation names its inviter.
+  # `:server` for the reset done on the server (#3844), else `{:admin, name}`:
+  # the administrator's display name, or nil for none. Never their address
+  # (#3044), as the invitation names its inviter.
   defp remover(%User{id: id}, %User{id: id}), do: :owner
   defp remover(_owner, %User{} = admin), do: {:admin, admin_name(admin)}
+
+  defp remover(_owner, %KilnCMS.SystemActor{subsystem: :release_second_factor_reset}),
+    do: :server
+
   defp remover(_owner, _system_or_none), do: :owner
 
   defp admin_name(%User{name: name, anonymized_at: nil}) when name not in [nil, ""],
@@ -262,6 +273,19 @@ defmodule KilnCMS.Accounts.SecondFactorNotice do
     authenticator app or passkey before you can continue.</p>
     <p><strong>If you didn't ask for this</strong>, <a href="#{reset}">reset your password</a>
     now, which signs out every session, then ask an administrator of your site why.</p>
+    """
+  end
+
+  defp removed_by(:server, :reset, reset) do
+    """
+    <p>It was reset on the server by whoever runs it, usually because you asked for help
+    after losing your authenticator app and recovery codes. Every platform administrator
+    was told.</p>
+    <p><strong>When you next sign in</strong>, use your password or an emailed sign-in link.
+    If a site you belong to requires two-step sign-in, you'll be asked to set up a new
+    authenticator app or passkey before you can continue.</p>
+    <p><strong>If you didn't ask for this</strong>, <a href="#{reset}">reset your password</a>
+    now, which signs out every session, then ask a platform administrator why.</p>
     """
   end
 
@@ -324,17 +348,25 @@ defmodule KilnCMS.Accounts.SecondFactorNotice do
 
   # When, from what and from where. Each value is ours (a timestamp, a
   # `KilnCMSWeb.UserAgent` family, a site's configured name), never request
-  # text, and escaped anyway.
+  # text, and escaped anyway. No request at all (the reset done on the
+  # server, #3844) names no browser, rather than "an unrecognized browser",
+  # which reads like an intruder's.
   defp details(context) do
-    request = Map.get(context, Recorder.context_key()) || %{}
-    %{browser: browser, platform: platform} = KilnCMSWeb.UserAgent.parse(request[:user_agent])
+    request = Map.get(context, Recorder.context_key())
 
     [
       {"When", Calendar.strftime(DateTime.utc_now(), "%Y-%m-%d %H:%M UTC")},
-      {"Browser", device(browser, platform)},
+      {"Browser", request_device(request)},
       {"Site", site(Map.get(context, Recorder.tenant_key()))}
     ]
     |> Enum.reject(fn {_label, value} -> is_nil(value) end)
+  end
+
+  defp request_device(nil), do: nil
+
+  defp request_device(request) do
+    %{browser: browser, platform: platform} = KilnCMSWeb.UserAgent.parse(request[:user_agent])
+    device(browser, platform)
   end
 
   defp device(nil, nil), do: "an unrecognized browser"

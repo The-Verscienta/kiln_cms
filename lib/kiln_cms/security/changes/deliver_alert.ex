@@ -234,6 +234,7 @@ defmodule KilnCMS.Security.Changes.DeliverAlert do
       actor_id: notice["actor_id"]
     })
     |> put_notice_count(channel, notice)
+    |> put_notice_account(channel, notice)
   end
 
   defp payload(dispatch, :alert, kind, org, settings) do
@@ -290,11 +291,34 @@ defmodule KilnCMS.Security.Changes.DeliverAlert do
 
   defp put_notice_count(data, _channel, _notice), do: data
 
+  # The address of the account an operator reset on the server (#3844), for
+  # the platform admins' mail. Read when the notice is delivered, so the row
+  # holds an id rather than an address; an account erased since is named as
+  # no one in particular.
+  defp put_notice_account(data, :platform_notice, %{
+         "change" => "second_factor_reset_from_server",
+         "user_id" => user_id
+       })
+       when is_binary(user_id) do
+    # authorize?: false — reads one account's address for a mail that goes
+    # to the platform admins only, who may read every account.
+    case Accounts.get_user(user_id, authorize?: false, not_found_error?: false) do
+      {:ok, %{anonymized_at: nil, email: email}} when not is_nil(email) ->
+        Map.put(data, :account, to_string(email))
+
+      _gone ->
+        data
+    end
+  end
+
+  defp put_notice_account(data, _channel, _notice), do: data
+
   # A notice is about the alert settings or a webhook, not an event in the
   # log — except an instance-wide sign-out's (#3487), which is in the
   # instance log. A changed SFTP host key is in the instance log too (#2222).
-  defp console_path("notice", %{notice: %{"change" => "all_sessions_revoked_everywhere"}}),
-    do: "/editor/instance-security-log"
+  defp console_path("notice", %{notice: %{"change" => change}})
+       when change in ["all_sessions_revoked_everywhere", "second_factor_reset_from_server"],
+       do: "/editor/instance-security-log"
 
   defp console_path("notice", _dispatch), do: "/editor/security-alerts"
 

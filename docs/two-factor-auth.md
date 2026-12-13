@@ -449,7 +449,9 @@ were removed and every session signed out, names the administrator the same
 way, and says what your next sign-in asks for: your password or an emailed
 link, then a new authenticator app or passkey if a site you belong to
 requires one. If you didn't ask for it, it links to a password reset, which
-signs out every session, and suggests asking a site admin why.
+signs out every session, and suggests asking a site admin why. When it was
+reset on the server instead (the way a platform admin's is reset), the email
+says so, says every platform administrator was told, and names no browser.
 
 No email is sent when the removal is refused (the last factor a site
 requires, the shared demo account, another person's passkey, a wrong code),
@@ -1003,6 +1005,10 @@ affected: those are how a lost or stolen factor is cleared.
   next sign-in. The admin confirms with their own second factor, and it is
   recorded in the site's log and the instance log
   ([Reset two-step sign-in for someone else](account-administration.md#reset-two-step-sign-in-for-someone-else)).
+  A platform admin's own two-step sign-in, standing or temporary, isn't reset
+  from the console: whoever runs the server does it with
+  `KilnCMS.Release.reset_second_factor/2`, which tells every platform admin
+  ([on the server](account-administration.md#reset-a-platform-admins-two-step-sign-in-on-the-server)).
 - **Recorded:** "Held for two-step sign-in setup" (`second_factor_required`)
   once per sign-in that a requirement held or refused, and `proof` on every
   enrollment ([What is recorded](security-events.md#what-is-recorded)).

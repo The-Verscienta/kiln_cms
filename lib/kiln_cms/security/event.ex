@@ -204,8 +204,10 @@ defmodule KilnCMS.Security.Event do
     # "link" (the mailed token) or "sso".
     invitation_accepted: ~w(outcome role via),
     # How many of each factor the reset removed: `totp` (0 or 1),
-    # `recovery_codes` and `passkeys`.
-    second_factor_reset: ~w(totp recovery_codes passkeys)
+    # `recovery_codes` and `passkeys`. `via`: "release" when it was done on
+    # the server (`KilnCMS.Release.reset_second_factor/2`, #3844); absent
+    # when a platform admin did it from the console.
+    second_factor_reset: ~w(totp recovery_codes passkeys via)
   }
 
   @max_metadata_keys 8

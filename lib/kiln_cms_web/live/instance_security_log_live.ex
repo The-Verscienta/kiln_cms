@@ -278,7 +278,7 @@ defmodule KilnCMSWeb.InstanceSecurityLogLive do
                 {format_time(event.inserted_at)}
               </td>
               <td class="py-2 pr-3">
-                <.badge variant="neutral">{SecurityLog.type_label(event.type)}</.badge>
+                <.badge variant="neutral">{SecurityLog.event_label(event)}</.badge>
               </td>
               <td class="py-2 pr-3 break-all">{event.actor_label || "-"}</td>
               <td class="py-2 pr-3 break-all text-base-content/70">{target_text(event) || "-"}</td>

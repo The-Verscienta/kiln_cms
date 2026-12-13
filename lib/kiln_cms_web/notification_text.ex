@@ -100,6 +100,14 @@ defmodule KilnCMSWeb.NotificationText do
       }),
       do: gettext("Everyone was signed out on every site")
 
+  # The operator reset an account's two-step sign-in on the server (#3844):
+  # a platform notice, but nothing was turned down.
+  def headline(%{
+        event: :security_notice,
+        details: %{"change" => "second_factor_reset_from_server"}
+      }),
+      do: gettext("A two-step sign-in was reset on the server")
+
   # The un-mutable notice that a site's alerts were made quieter (#2245).
   def headline(%{event: :security_notice}), do: gettext("Security alerts were turned down")
 

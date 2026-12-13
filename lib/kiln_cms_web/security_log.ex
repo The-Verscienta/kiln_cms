@@ -157,6 +157,17 @@ defmodule KilnCMSWeb.SecurityLog do
   end
 
   @doc """
+  The label for one event's row: its type's (`type_label/1`), except a
+  two-step sign-in reset done on the server (#3844, `via: "release"`), which
+  says so rather than "by an admin".
+  """
+  @spec event_label(%{type: atom() | UnknownAtom.t()}) :: String.t()
+  def event_label(%{type: :second_factor_reset, metadata: %{"via" => "release"}}),
+    do: gettext("Two-step sign-in reset on the server")
+
+  def event_label(%{type: type}), do: type_label(type)
+
+  @doc """
   The label for an event type. A type this release does not know (one a newer
   release recorded, #2509) is labeled with its stored name.
   """

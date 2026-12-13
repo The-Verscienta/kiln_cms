@@ -54,7 +54,8 @@ defmodule KilnCMS.Security.AlertText do
       "ip" => field(event, :ip),
       "rule" => field(field(event, :metadata), :rule),
       "event_type" => field(event, :type),
-      "destination" => field(data, :destination)
+      "destination" => field(data, :destination),
+      "via" => reset_via(event)
     }
     |> Map.reject(fn {_key, value} -> is_nil(value) end)
   end
@@ -67,6 +68,13 @@ defmodule KilnCMS.Security.AlertText do
   end
 
   defp field(_value, _key), do: nil
+
+  # How a reset was done (#3844): "release" when on the server. Only for a
+  # reset, so no other event's details change shape.
+  defp reset_via(event) do
+    if field(event, :type) in [:second_factor_reset, "second_factor_reset"],
+      do: field(field(event, :metadata), :via)
+  end
 
   @doc """
   One line saying what happened, in the current locale, from `details/1`'s
@@ -93,7 +101,14 @@ defmodule KilnCMS.Security.AlertText do
       do:
         gettext("%{label}: %{destination}", label: kind_label(details["kind"]), destination: name)
 
-  # A reset (#2536) raises the same kind as a factor removed; it says which.
+  # A reset (#2536) raises the same kind as a factor removed; it says which,
+  # and whether it was done on the server rather than by an administrator
+  # in the console (#3844).
+  def headline(%{"kind" => kind, "event_type" => type, "via" => "release"})
+      when kind in [:two_factor_disabled, "two_factor_disabled"] and
+             type in [:second_factor_reset, "second_factor_reset"],
+      do: gettext("Someone's two-step sign-in was reset on the server")
+
   def headline(%{"kind" => kind, "event_type" => type})
       when kind in [:two_factor_disabled, "two_factor_disabled"] and
              type in [:second_factor_reset, "second_factor_reset"],
@@ -181,6 +196,9 @@ defmodule KilnCMS.Security.AlertText do
 
   def change_label("all_sessions_revoked_everywhere"),
     do: gettext("Everyone on every site was signed out")
+
+  def change_label("second_factor_reset_from_server"),
+    do: gettext("An account's two-step sign-in was reset on the server")
 
   def change_label(_unknown), do: gettext("Security alerts were made quieter")
 end

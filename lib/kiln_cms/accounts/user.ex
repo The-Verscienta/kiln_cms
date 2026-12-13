@@ -572,7 +572,9 @@ defmodule KilnCMS.Accounts.User do
 
       # A temporary admin must not let accounts back in: the grant would
       # outlive itself in every account it approved.
-      validate KilnCMS.Accounts.Validations.StandingAdminOnly
+      validate {KilnCMS.Accounts.Validations.StandingAdminOnly,
+                message:
+                  "only a standing admin can approve an account held after a restore — a temporary admin cannot"}
 
       change KilnCMS.Accounts.Changes.ApproveRestoreHold
 
@@ -1564,7 +1566,10 @@ defmodule KilnCMS.Accounts.User do
 
       # A temporary admin must not be able to strip anyone's second factor:
       # the grant would outlive itself in every account it opened.
-      validate KilnCMS.Accounts.Validations.StandingAdminOnly
+      validate {KilnCMS.Accounts.Validations.StandingAdminOnly,
+                field: :id,
+                message:
+                  "only a standing admin can reset someone's two-step sign-in — a temporary admin cannot"}
 
       # The admin's own second factor, now: a session that verified one in the
       # last 15 minutes, or `code`, charged to the admin's shared budget. A
@@ -1602,6 +1607,51 @@ defmodule KilnCMS.Accounts.User do
               reason: :second_factor_reset, after_commit?: true}
 
       # One mail to the person, after the commit, naming the admin.
+      change {KilnCMS.Accounts.Changes.NotifyFactorRemoved, kind: :reset}
+    end
+
+    # The same reset, done on the server (#3844): the operator at a shell on
+    # the host, through `KilnCMS.Release.reset_second_factor/2` and
+    # `bin/kiln_cms rpc`. The only way to reset a platform admin's two-step
+    # sign-in (`:reset_second_factor` above refuses one), and the way back for
+    # an installation whose only platform admin lost every factor.
+    #
+    # The `:release_second_factor_reset` system actor's alone, by a policy
+    # declared above the platform-admin bypass, so no person, an admin
+    # included, can run it. No step-up (there is no person to ask), no
+    # own-account or membership rule (there is no admin account and no
+    # console site). Recorded in the log of every site the account belongs
+    # to and in the instance log, with `via: "release"` and no actor. Every platform admin is
+    # told by a platform notice, written in the transaction, so a reset no
+    # admin hears of does not happen.
+    update :reset_second_factor_from_server do
+      description "Reset an account's two-step sign-in from the server (KilnCMS.Release.reset_second_factor/2)."
+      accept []
+      require_atomic? false
+
+      change {KilnCMS.Accounts.Changes.ResetSecondFactor, via: :release}
+
+      change KilnCMS.Accounts.Changes.RevokeAllTokens
+
+      # One event in the log of every site the account belongs to, never a
+      # site it doesn't (see the change), and one in the instance log.
+      change KilnCMS.Accounts.Changes.RecordServerResetOnSites
+
+      change {KilnCMS.Security.Changes.Record,
+              type: :second_factor_reset,
+              scope: :instance,
+              target: fn record, _changeset -> {"user", record.id} end,
+              metadata: fn _record, changeset ->
+                changeset
+                |> KilnCMS.Accounts.Changes.ResetSecondFactor.counts()
+                |> Map.put("via", "release")
+              end}
+
+      change KilnCMS.Accounts.Changes.AnnounceServerReset
+
+      change {KilnCMS.Accounts.Changes.EvictSessions,
+              reason: :second_factor_reset, after_commit?: true}
+
       change {KilnCMS.Accounts.Changes.NotifyFactorRemoved, kind: :reset}
     end
 
@@ -1718,6 +1768,17 @@ defmodule KilnCMS.Accounts.User do
   end
 
   policies do
+    # The reset done on the server (#3844): the `:release_second_factor_reset`
+    # system actor's alone (`KilnCMS.Release.reset_second_factor/2`). First,
+    # above every bypass, so a person, an admin included, fails this policy
+    # and no bypass below can save them: policies are ANDed, and a bypass
+    # only skips the ones after it.
+    policy action(:reset_second_factor_from_server) do
+      authorize_if {KilnCMS.Checks.SystemActor,
+                    subsystem: :release_second_factor_reset,
+                    action: :reset_second_factor_from_server}
+    end
+
     # Let AshAuthentication run its sign-in/registration/reset machinery.
     bypass AshAuthentication.Checks.AshAuthenticationInteraction do
       authorize_if always()

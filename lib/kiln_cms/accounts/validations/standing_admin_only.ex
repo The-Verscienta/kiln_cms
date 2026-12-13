@@ -17,6 +17,14 @@ defmodule KilnCMS.Accounts.Validations.StandingAdminOnly do
   grant lapsed). Ordinary admin work a grantee was trusted with — resetting a
   password, signing someone out, removing an account — is untouched.
 
+  ## `message:` and `field:`
+
+  The refusal says "can only be granted by a standing admin", which fits the
+  actions that confer a tier. An action that confers none passes its own
+  `message:` (and the `field:` it is about, `:role` by default) (#3844):
+  `User.:reset_second_factor` and `User.:approve_restore_hold` name what a
+  temporary admin may not do there.
+
   A validation rather than a policy check, for the reason
   `KilnCMS.Accounts.Validations.NotLastAdmin` gives: both resources open with an
   admin *bypass*, and a bypass that passes short-circuits every policy after it,
@@ -50,6 +58,22 @@ defmodule KilnCMS.Accounts.Validations.StandingAdminOnly do
   alias KilnCMS.Accounts.RoleGrant
   alias KilnCMS.Accounts.Scoping
 
+  @default_message "can only be granted by a standing admin — a temporary admin cannot grant or extend a tier"
+
+  @impl true
+  def init(opts) do
+    cond do
+      not is_binary(Keyword.get(opts, :message, @default_message)) ->
+        {:error, "message: must be a string"}
+
+      not is_atom(Keyword.get(opts, :field, :role)) ->
+        {:error, "field: must be an atom"}
+
+      true ->
+        {:ok, opts}
+    end
+  end
+
   @impl true
   def validate(_changeset, _opts, %{actor: nil}), do: :ok
 
@@ -60,9 +84,8 @@ defmodule KilnCMS.Accounts.Validations.StandingAdminOnly do
 
     if grantee? do
       {:error,
-       field: :role,
-       message:
-         "can only be granted by a standing admin — a temporary admin cannot grant or extend a tier"}
+       field: Keyword.get(opts, :field, :role),
+       message: Keyword.get(opts, :message, @default_message)}
     else
       :ok
     end

@@ -18,6 +18,7 @@ defmodule KilnCMS.Accounts.SecondFactorResetTest do
 
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.Errors.NothingToReset
+  alias KilnCMS.Accounts.Errors.PlatformAdminTarget
   alias KilnCMS.Accounts.Passkey
   alias KilnCMS.Accounts.User
   alias KilnCMS.Mail
@@ -64,6 +65,20 @@ defmodule KilnCMS.Accounts.SecondFactorResetTest do
     passkey!(person)
     passkey!(person)
     person
+  end
+
+  # A platform admin (or not, by `attrs`) with an authenticator app,
+  # recovery codes and two passkeys.
+  defp locked_out_platform_admin!(attrs) do
+    {person, _secret} = TwoFactorFixtures.enabled_user(attrs)
+    {person, _codes} = TwoFactorFixtures.with_recovery_codes(person)
+    passkey!(person)
+    passkey!(person)
+    person
+  end
+
+  defp platform_admin_target?(error) do
+    Enum.any?(Ash.Error.to_error_class(error).errors, &match?(%PlatformAdminTarget{}, &1))
   end
 
   defp passkey!(user) do
@@ -211,6 +226,20 @@ defmodule KilnCMS.Accounts.SecondFactorResetTest do
       assert row(person).role == :editor
     end
 
+    test "resets someone whose temporary platform admin grant has expired (#3844)" do
+      admin = admin!()
+
+      person =
+        locked_out_platform_admin!(
+          role: :editor,
+          granted_role: :admin,
+          granted_role_expires_at: DateTime.add(DateTime.utc_now(), -60, :second)
+        )
+
+      assert {:ok, _} = reset(person, admin)
+      assert passkeys(person) == []
+    end
+
     test "resets a passkey-only account" do
       admin = admin!()
       person = user!(:editor)
@@ -335,6 +364,9 @@ defmodule KilnCMS.Accounts.SecondFactorResetTest do
 
       assert {:error, error} = reset(person, temp)
       assert Exception.message(error) =~ "standing admin"
+      # Its own message (#3844), not the tier-granting one.
+      assert Exception.message(error) =~ "reset someone's two-step sign-in"
+      refute Exception.message(error) =~ "can only be granted"
       assert untouched?(person)
       assert events() == []
     end
@@ -350,6 +382,72 @@ defmodule KilnCMS.Accounts.SecondFactorResetTest do
       assert {:error, %Ash.Error.Forbidden{}} = reset(person, admin)
       assert untouched?(person)
       assert events() == []
+    end
+
+    # #3844: another platform admin's account is reset on the server.
+    test "a standing platform admin's account, naming the server command" do
+      admin = admin!()
+      target = locked_out_platform_admin!(role: :admin)
+
+      assert {:error, error} = reset(target, admin)
+      assert platform_admin_target?(error)
+      assert Exception.message(error) =~ "KilnCMS.Release.reset_second_factor"
+      assert untouched?(target)
+      assert events() == []
+      assert instance_events() == []
+      assert mails_to(target) == []
+    end
+
+    test "an account with a live temporary platform admin grant" do
+      admin = admin!()
+
+      target =
+        locked_out_platform_admin!(
+          role: :editor,
+          granted_role: :admin,
+          granted_role_expires_at: DateTime.add(DateTime.utc_now(), 3600, :second)
+        )
+
+      assert {:error, error} = reset(target, admin)
+      assert platform_admin_target?(error)
+      assert untouched?(target)
+      assert events() == []
+    end
+
+    test "a standing platform admin holding a lower temporary grant" do
+      admin = admin!()
+
+      target =
+        locked_out_platform_admin!(
+          role: :admin,
+          granted_role: :editor,
+          granted_role_expires_at: DateTime.add(DateTime.utc_now(), 3600, :second)
+        )
+
+      assert {:error, error} = reset(target, admin)
+      assert platform_admin_target?(error)
+      assert untouched?(target)
+    end
+
+    test "a platform admin granted the role after the console loaded the account" do
+      admin = admin!()
+      target = locked_out_platform_admin!(role: :editor)
+      # The struct the console holds still says editor; the row does not.
+      Ash.Seed.update!(target, %{role: :admin})
+
+      assert {:error, error} = reset(target, admin)
+      assert platform_admin_target?(error)
+      assert untouched?(target)
+    end
+
+    test "a platform admin who is not a member of the console's site: the platform-admin reason" do
+      admin = admin!()
+      site = KilnCMS.OrgFixtures.org("reset-pa-other")
+      target = locked_out_platform_admin!(role: :admin)
+
+      assert {:error, error} = reset(target, admin, org_id: site.id)
+      assert platform_admin_target?(error)
+      assert untouched?(target)
     end
 
     test "the admin's own account, pointing to Settings" do

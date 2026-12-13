@@ -3240,8 +3240,32 @@ direct way to strip a second factor that exists, so:
 link) alone signs in wherever no site requires a factor; where one does, the
 enrollment rules hold them first, including the email proof for a password
 session past the deadline. The admin's check that it is really the person
-asking happens outside Kiln. A platform admin can reset another platform
-admin's factor with no further gate (follow-up).
+asking happens outside Kiln.
+
+**A platform admin's account (#3844).** The console refuses it, standing or
+temporary, on the locked row (`Errors.PlatformAdminTarget`), so a stolen or
+unattended admin session cannot open another admin account. The reset is
+`User.:reset_second_factor_from_server`, run by
+`KilnCMS.Release.reset_second_factor/2` through `bin/kiln_cms rpc` as the
+`:release_second_factor_reset` system actor, whose policy is the first in
+`User`'s block, above every bypass: shell access to the host is the gate.
+It writes a platform notice in the transaction (every platform admin, by
+email and in the bell; one that cannot be written rolls the reset back) and
+records `second_factor_reset` with `via: release` in the instance log and
+in the log of each site the account belongs to, never another site's, so
+no unrelated site's admins or webhooks learn of the account. A single-admin
+install recovers this way. **Residual:** someone with a shell on the host
+can reset any account; the platform admins are told, but after the fact.
+Cooling-off and a second admin's approval were considered and left out.
+**Residual:** the refusal reads the account's tier when the reset runs, so a
+standing admin session can demote another admin (`:manage_access`, or end a
+temporary grant), reset them from the console, and promote them back. Each
+role change records an event and raises the platform `new_admin` /
+`platform_role_changed` alert, so it is seen, but the reset itself is then
+the console's, not the server's.
+**Residual:** `Passkey :destroy`'s platform-admin bypass can still remove
+another admin's passkeys one by one (with the step-up); no page offers it
+for another person's passkey today.
 
 ### Backup ping URL (part of #2229)
 
