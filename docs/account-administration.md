@@ -1105,7 +1105,8 @@ confirm; if any fails, the account is kept:
   from the site's own single sign-on), so it is not someone's existing account
   that applied;
 - the account is nothing but this application: its account-wide role is
-  *Viewer*, it holds no temporary role and no audiences, it has no other
+  *Viewer*, it holds no temporary role and no audiences (on the account, or
+  set on this registration while it waited), it has no other
   membership on any site (waiting, rejected or active), and nothing points
   at it: no paid membership, API key (revoked ones included), content,
   version, comment, task, media item, release, invitation it sent, recorded

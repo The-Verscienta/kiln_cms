@@ -306,6 +306,8 @@ defmodule KilnCMS.Accounts.RegistrationErasureTest do
            applicant(site.id, %{}, %{granted_role: :editor, granted_role_expires_at: future})
          end},
         {:audiences, fn -> applicant(site.id, %{audiences: [:member]}) end},
+        # Set on the waiting row by a platform admin (#2783, #3397).
+        {:audiences, fn -> applicant(site.id, %{}, %{audiences: [:member]}) end},
         {:other_membership,
          fn ->
            {applicant, row} = applicant(site.id)

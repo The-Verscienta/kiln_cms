@@ -14,7 +14,9 @@ defmodule KilnCMS.Accounts.Registrations.Erasure do
       somebody's existing account that happened to apply;
     * the account is not already erased, its standing role is `:viewer`, it
       holds no live temporary grant (on the account or on this membership) and
-      no audiences;
+      no audiences, on the account or on this membership (#3397: audiences a
+      platform admin set on the waiting row, #2783, are a deliberate grant,
+      and they block like a live temporary one);
     * it has no other membership, of any status, on any site;
     * nothing references it: no paid membership, no API key (revoked ones
       included), no content, version, comment, task, media item, release,
@@ -109,7 +111,8 @@ defmodule KilnCMS.Accounts.Registrations.Erasure do
     live_grant:
       "(u.granted_role IS NOT NULL AND u.granted_role_expires_at > (now() AT TIME ZONE 'utc')) OR " <>
         "(m.granted_role IS NOT NULL AND m.granted_role_expires_at > (now() AT TIME ZONE 'utc'))",
-    audiences: "coalesce(cardinality(u.audiences), 0) > 0",
+    audiences:
+      "coalesce(cardinality(u.audiences), 0) > 0 OR coalesce(cardinality(m.audiences), 0) > 0",
     other_membership:
       "EXISTS (SELECT 1 FROM org_memberships o WHERE o.user_id = u.id AND o.id <> m.id)"
   ]
