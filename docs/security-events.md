@@ -203,8 +203,9 @@ a destination's retention delete another backup directory's backups
 (`backup_destination_adoptions_changed`), trusting
 an SFTP backup server's host key (`backup_destination_host_key_trusted`;
 #2222), an SFTP backup server presenting a key other than the trusted one
-(`backup_destination_host_key_mismatch`; #2222, the one instance event with
-no person behind it and the one that raises a security alert), a platform
+(`backup_destination_host_key_mismatch`; #2222, an instance event with no
+person behind it, and the one that raises a security alert; a
+`second_factor_reset` done on the server is the other with no actor, #3844), a platform
 admin downloading one of a backup's files (`backup_downloaded`; part of
 #2225), a platform admin releasing a backup held before an editor operation
 (`backup_hold_released`; #2228), a platform admin changing the platform's security alerts
