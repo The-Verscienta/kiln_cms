@@ -235,7 +235,7 @@ this section is long:
 
 Every key above derives from this one secret. AES-256 and HMAC-SHA256 keep
 their strength even against a quantum computer, but only up to the entropy
-the secret puts into them (ADR 0109, the post-quantum posture).
+the secret puts into them ([ADR 0109](decisions/0109-key-exchange-goes-hybrid-post-quantum-first-on-otps-own-crypto-and-refusing-classical-is-opt-in.md)).
 A production boot therefore warns, starting `SECRET_KEY_BASE`, when the value:
 
 - is one of the values committed in `config/dev.exs` or `config/test.exs`.
