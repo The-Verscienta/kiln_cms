@@ -231,6 +231,31 @@ defmodule KilnCMSWeb.FormBuilderLive do
     end
   end
 
+  # A page break (#2266): not a palette type, since it asks nothing. Named
+  # `step_N`, N counting the breaks already there. Its title carries no
+  # number, which a reorder would make wrong: the public progress line
+  # numbers the steps.
+  def handle_event("add_page_break", _params, socket) do
+    fields = socket.assigns.all_fields
+    count = Enum.count(fields, &Logic.page_break?/1)
+
+    attrs = %{
+      form_id: socket.assigns.form.id,
+      name: page_break_name(count + 1, fields),
+      label: gettext("New step"),
+      field_type: :page_break,
+      position: next_position(fields)
+    }
+
+    case CMS.create_form_field(attrs, actor_opts(socket)) do
+      {:ok, field} ->
+        {:noreply, socket |> reload_fields() |> select_field(field.id)}
+
+      {:error, error} ->
+        {:noreply, put_flash(socket, :error, field_error_message(error))}
+    end
+  end
+
   def handle_event("select_field", %{"id" => id}, socket) when is_binary(id) do
     if Enum.any?(socket.assigns.fields, &(&1.id == id)) do
       {:noreply, select_field(socket, id)}
@@ -293,6 +318,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
 
     case Enum.find(fields, &(&1.id == id)) do
       nil -> {:noreply, socket}
+      # A page break is added, not copied: its name and title count steps.
+      %{field_type: :page_break} -> {:noreply, socket}
       field -> copy_field(socket, field, fields, socket.assigns.all_fields)
     end
   end
@@ -1139,7 +1166,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
   # The fields a condition on `field` may name: the known ones before it in
   # form order (#2262).
   defp condition_targets(field, fields) do
-    fields |> Logic.sort() |> Enum.take_while(&(&1.id != field.id))
+    fields
+    |> Logic.sort()
+    |> Enum.take_while(&(&1.id != field.id))
+    |> Logic.input_fields()
   end
 
   defp insert_after(ids, target, new_id),
@@ -1269,6 +1299,14 @@ defmodule KilnCMSWeb.FormBuilderLive do
         reason: ash_error_message(error)
       )
     )
+  end
+
+  # The first free `step_N` from `n` up (#2266).
+  defp page_break_name(n, fields) do
+    taken = MapSet.new(fields, & &1.name)
+
+    Enum.find(Stream.iterate(n, &(&1 + 1)), &(not MapSet.member?(taken, "step_#{&1}")))
+    |> then(&"step_#{&1}")
   end
 
   defp next_position([]), do: 0
@@ -2176,6 +2214,21 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 <.icon name={entry.icon} class="size-4 text-base-content/60" />
                 {entry.label}
               </button>
+              <%!-- Not a field type: it splits the form into steps (#2266). --%>
+              <div class="border-t border-base-content/10 pt-2 mt-2">
+                <button
+                  id="add-page-break"
+                  type="button"
+                  phx-click="add_page_break"
+                  class="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-base-200"
+                >
+                  <.icon name="hero-scissors" class="size-4 text-base-content/70" />
+                  {gettext("Add page break")}
+                </button>
+                <p class="px-2 text-xs text-base-content/70">
+                  {gettext("Splits the form into steps, answered one at a time.")}
+                </p>
+              </div>
             </aside>
 
             <%!-- Canvas: the real public-form markup, one selectable card per field. --%>
@@ -2210,7 +2263,11 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     type="button"
                     phx-click="select_field"
                     phx-value-id={field.id}
-                    aria-label={gettext("Edit field %{label}", label: field.label)}
+                    aria-label={
+                      if Logic.page_break?(field),
+                        do: gettext("Edit page break %{label}", label: field.label),
+                        else: gettext("Edit field %{label}", label: field.label)
+                    }
                     class="absolute inset-0 z-[5] cursor-pointer rounded-lg"
                   ></button>
 
@@ -2222,12 +2279,17 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     <button
                       type="button"
                       data-drag-handle
-                      aria-label={gettext("Reorder field %{label}", label: field.label)}
+                      aria-label={
+                        if Logic.page_break?(field),
+                          do: gettext("Reorder page break %{label}", label: field.label),
+                          else: gettext("Reorder field %{label}", label: field.label)
+                      }
                       class="cursor-grab active:cursor-grabbing p-1 text-base-content/60 hover:text-base-content"
                     >
                       <.icon name="hero-arrows-up-down" class="size-3.5" />
                     </button>
                     <button
+                      :if={!Logic.page_break?(field)}
                       type="button"
                       phx-click="duplicate_field"
                       phx-value-id={field.id}
@@ -2240,15 +2302,50 @@ defmodule KilnCMSWeb.FormBuilderLive do
                       type="button"
                       phx-click="delete_field"
                       phx-value-id={field.id}
-                      data-confirm={gettext("Delete this field?")}
-                      aria-label={gettext("Delete field %{label}", label: field.label)}
+                      data-confirm={
+                        if Logic.page_break?(field),
+                          do: gettext("Delete this page break? Its fields join the step before."),
+                          else: gettext("Delete this field?")
+                      }
+                      aria-label={
+                        if Logic.page_break?(field),
+                          do: gettext("Delete page break %{label}", label: field.label),
+                          else: gettext("Delete field %{label}", label: field.label)
+                      }
                       class="p-1 text-base-content/60 hover:text-error"
                     >
                       <.icon name="hero-trash" class="size-3.5" />
                     </button>
                   </div>
 
-                  <fieldset disabled class="pointer-events-none select-none">
+                  <%!-- A page break (#2266) draws as a divider: the step it
+                       starts, its title and description. --%>
+                  <div
+                    :if={Logic.page_break?(field)}
+                    id={"canvas-page-break-#{field.id}"}
+                    class="flex flex-col gap-1"
+                  >
+                    <div class="flex items-center gap-2" aria-hidden="true">
+                      <span class="h-px flex-1 border-t border-dashed border-base-content/30"></span>
+                      <.badge variant="outline" class="inline-flex items-center gap-1">
+                        <.icon name="hero-scissors" class="size-3" />
+                        {gettext("Page break")}
+                      </.badge>
+                      <span class="h-px flex-1 border-t border-dashed border-base-content/30"></span>
+                    </div>
+                    <p class="text-sm font-semibold">
+                      <span class="sr-only">{gettext("Page break:")}</span>
+                      {field.label}
+                    </p>
+                    <p :if={field.help_text} class="text-xs text-base-content/70">
+                      {field.help_text}
+                    </p>
+                  </div>
+                  <fieldset
+                    :if={!Logic.page_break?(field)}
+                    disabled
+                    class="pointer-events-none select-none"
+                  >
                     <.public_form_field field={field} now={DateLimits.local_now(@form)} />
                   </fieldset>
                   <%!-- A hidden input draws nothing, so the card would be blank. --%>
@@ -2258,6 +2355,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   </p>
                   <%!-- The key entries are stored under — so a rename shows here. --%>
                   <p
+                    :if={!Logic.page_break?(field)}
                     id={"canvas-field-name-#{field.id}"}
                     class="mt-1 font-mono text-xs text-base-content/50"
                   >
@@ -2318,7 +2416,62 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   </button>
                 </div>
 
+                <%!-- A page break (#2266) has a title and a description only. --%>
                 <form
+                  :if={Logic.page_break?(selected)}
+                  id={"field-settings-#{selected.id}"}
+                  phx-change="update_field"
+                  phx-submit="update_field"
+                  phx-auto-recover="ignore"
+                  class="space-y-3 text-sm"
+                >
+                  <input type="hidden" name="field[id]" value={selected.id} />
+                  <p class="text-xs text-base-content/70">
+                    {gettext(
+                      "The fields after this page break, up to the next one, are one step of the form. Visitors answer one step at a time, and submit at the end."
+                    )}
+                  </p>
+                  <div>
+                    <label for="fs-label" class="font-medium">{gettext("Step title")}</label>
+                    <input
+                      id="fs-label"
+                      name="field[label]"
+                      value={shown(@field_draft, "label", selected.label)}
+                      phx-debounce="300"
+                      aria-invalid={invalid(@field_errors, "label")}
+                      aria-describedby={described_by(@field_errors, "label")}
+                      class="field-input mt-1"
+                    />
+                    <.setting_errors key="label" errors={@field_errors} />
+                  </div>
+                  <div>
+                    <label for="fs-help" class="font-medium">{gettext("Step description")}</label>
+                    <input
+                      id="fs-help"
+                      name="field[help_text]"
+                      value={shown(@field_draft, "help_text", selected.help_text)}
+                      phx-debounce="300"
+                      aria-invalid={invalid(@field_errors, "help_text")}
+                      aria-describedby={described_by(@field_errors, "help_text")}
+                      class="field-input mt-1"
+                    />
+                    <.setting_errors key="help_text" errors={@field_errors} />
+                  </div>
+                  <div class="flex items-center gap-3 border-t border-base-content/10 pt-3">
+                    <button type="submit" class="btn btn-primary btn-sm">{gettext("Save")}</button>
+                    <p
+                      id="field-settings-status"
+                      role="status"
+                      aria-live="polite"
+                      class="min-w-0 text-xs text-base-content/70"
+                    >
+                      <span :if={@field_status} class="text-success-ink">{@field_status}</span>
+                    </p>
+                  </div>
+                </form>
+
+                <form
+                  :if={!Logic.page_break?(selected)}
                   id={"field-settings-#{selected.id}"}
                   phx-change="update_field"
                   phx-submit="update_field"
@@ -3551,7 +3704,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     date: deleted_on(submission.inserted_at, elem(retention, 1))
                   )}
                 </p>
-                <% {current, orphaned} = entry_rows(submission.data, @fields) %>
+                <% {current, orphaned} = entry_rows(submission.data, Logic.input_fields(@fields)) %>
                 <dl class="mt-1 grid gap-x-4 gap-y-0.5 sm:grid-cols-2">
                   <div :for={{field, value} <- current} class="flex gap-2">
                     <dt class="font-medium">

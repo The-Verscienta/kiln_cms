@@ -26,7 +26,11 @@ defmodule KilnCMS.CMS.FormField do
   # (`KilnCMS.Forms.known_fields/1`). A new value still ships at least one
   # release after this switch (docs/releasing.md, "New values in an atom
   # column"). `:time` and `:datetime` are the first such values: they must not
-  # be released together with the switch.
+  # be released together with the switch. `:page_break` (#2266) is not an
+  # input: it splits the form into steps, its `label` the step's title and
+  # its `help_text` the step's description. Every reader of a form's input
+  # fields skips it (`KilnCMS.Forms.Logic.input_fields/1`); a release without
+  # it loads it as an `UnknownAtom` and shows the form on one page.
   @field_types [
     :string,
     :text,
@@ -43,7 +47,8 @@ defmodule KilnCMS.CMS.FormField do
     :url,
     :hidden,
     :number,
-    :rating
+    :rating,
+    :page_break
   ]
 
   @doc "The value types a form field may declare."

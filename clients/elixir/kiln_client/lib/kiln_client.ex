@@ -649,6 +649,12 @@ defmodule KilnClient do
   `"global"`, `"onload_param"`, `"render_options"`, `"action"`,
   `"action_option"`, `"interactive"`, `"api"`, `"field"`).
 
+  Newer servers also return a top-level `"steps"`: how the form's page
+  breaks group its fields, in form order, as `%{"title", "description",
+  "fields" => [name]}` (`"title"` is `nil` for the fields before the first
+  break). A form with no page break is one step; a closed form has none.
+  `"fields"` never lists a page break. Submit every answer once, at the end.
+
   Newer servers also give each field a `"condition"`: `nil` (always shown),
   or `%{"action" => "show" | "hide", "rule" => rule}`, which shows (or
   hides) the field while `rule` holds. A rule is `%{"field", "op",

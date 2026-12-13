@@ -12,6 +12,16 @@ defmodule KilnCMS.Forms.Logic do
   the renderer, the headless schema, the CSV export, the autoresponder and
   the builder.
 
+  ## Input fields and steps
+
+  A `:page_break` row (#2266) is a known type but not an input: it splits the
+  form into steps. `input_fields/1` is `known_fields/1` without page breaks,
+  and is what every reader of a form's *answers* goes through: the
+  submission pipeline, the autoresponder, the entry limits, the CSV export,
+  the Entries tab and the condition editor. A page break takes no condition
+  and can never be named by one. `steps/1` groups the input fields under
+  their page breaks for the public form and the headless schema.
+
   ## Conditions
 
   A field may carry a `KilnCMS.CMS.FormFieldCondition`: show (or hide) it
@@ -47,7 +57,7 @@ defmodule KilnCMS.Forms.Logic do
 
   # A condition decides whether the visitor is asked at all, so a field the
   # visitor never sees (`:hidden`) takes none. It may still be named by one.
-  @unconditional_types [:hidden]
+  @unconditional_types [:hidden, :page_break]
 
   # Which operators each field type's value can meaningfully be tested with
   # (`op_allowed?/2`). `eq`, `neq`, `empty` and `not_empty` fit every type.
@@ -72,6 +82,92 @@ defmodule KilnCMS.Forms.Logic do
   @spec known_fields([map()]) :: [map()]
   def known_fields(fields) when is_list(fields), do: Enum.filter(fields, &known?/1)
 
+  @doc "Whether `field` is a page break (#2266), which splits the form into steps."
+  @spec page_break?(map()) :: boolean()
+  def page_break?(%{field_type: :page_break}), do: true
+  def page_break?(_field), do: false
+
+  @doc """
+  `fields` without page breaks and without the rows whose type this release
+  doesn't know: the fields a visitor answers, in the order given.
+  """
+  @spec input_fields([map()]) :: [map()]
+  def input_fields(fields) when is_list(fields),
+    do: Enum.filter(fields, &(known?(&1) and not page_break?(&1)))
+
+  @typedoc "One step of a form: its page break's title and description, and its fields."
+  @type step :: %{title: String.t() | nil, description: String.t() | nil, fields: [map()]}
+
+  @doc """
+  The steps of a form whose `fields` (in form order) are split by page breaks
+  (#2266).
+
+  The fields before the first page break are the first step, with no title.
+  Each page break opens a step, titled by its `label` and described by its
+  `help_text`. A step with no field the visitor sees is left out, so a page
+  break at the very start titles the first step, and one at the end, or right
+  after another, adds nothing. A `:hidden` field is never seen: one in a step
+  with nothing else joins the step before it (or the next, at the start), so
+  every step has something to show and every field still belongs to one. A
+  form with no page break is one step; one with no input field has none. Rows
+  this release doesn't know are skipped.
+  """
+  @spec steps([map()]) :: [step()]
+  def steps(fields) when is_list(fields) do
+    first = %{title: nil, description: nil, fields: []}
+
+    {done, current} =
+      fields
+      |> known_fields()
+      |> Enum.reduce({[], first}, fn
+        %{field_type: :page_break} = break, {done, current} ->
+          {[current | done],
+           %{
+             title: blank_nil(break.label),
+             description: blank_nil(Map.get(break, :help_text)),
+             fields: []
+           }}
+
+        field, {done, current} ->
+          {done, %{current | fields: [field | current.fields]}}
+      end)
+
+    [current | done]
+    |> Enum.reverse()
+    |> Enum.map(&%{&1 | fields: Enum.reverse(&1.fields)})
+    |> fold_unseen()
+  end
+
+  # Steps with no field the visitor sees give their (hidden) fields to the
+  # step before, or, before the first seen step, to the next one.
+  defp fold_unseen(steps) do
+    {kept, carried} =
+      Enum.reduce(steps, {[], []}, fn step, {kept, carried} ->
+        cond do
+          Enum.any?(step.fields, &(&1.field_type != :hidden)) ->
+            {[%{step | fields: carried ++ step.fields} | kept], []}
+
+          kept == [] ->
+            {kept, carried ++ step.fields}
+
+          true ->
+            [last | rest] = kept
+            {[%{last | fields: last.fields ++ step.fields} | rest], carried}
+        end
+      end)
+
+    case {Enum.reverse(kept), carried} do
+      # Only hidden fields: one untitled step still holds them.
+      {[], [_ | _]} -> [%{title: nil, description: nil, fields: carried}]
+      {steps, _none} -> steps
+    end
+  end
+
+  defp blank_nil(value) when is_binary(value),
+    do: if(String.trim(value) == "", do: nil, else: value)
+
+  defp blank_nil(_value), do: nil
+
   @doc "Whether a field of `type` may carry a condition."
   @spec conditionable?(term()) :: boolean()
   def conditionable?(type),
@@ -83,6 +179,7 @@ defmodule KilnCMS.Forms.Logic do
   choice field; `in` a choice or whole-number field.
   """
   @spec op_allowed?(String.t(), term()) :: boolean()
+  def op_allowed?(_op, :page_break), do: false
   def op_allowed?(op, type) when op in ["gt", "lt"], do: type in @ordered_types
   def op_allowed?("in", type), do: type in @in_types
 
@@ -135,13 +232,18 @@ defmodule KilnCMS.Forms.Logic do
 
   @doc """
   `effective/2` for each of `fields` (known fields, in form order), as
-  `[{field, condition | nil}]`.
+  `[{field, condition | nil}]`. A page break (#2266) never has one, and is
+  never among the fields a later rule may name.
   """
   @spec effective_all([map()]) :: [{map(), condition() | nil}]
   def effective_all(fields) do
     {pairs, _earlier} =
-      Enum.map_reduce(fields, MapSet.new(), fn field, earlier ->
-        {{field, effective(field, earlier)}, MapSet.put(earlier, field.name)}
+      Enum.map_reduce(fields, MapSet.new(), fn
+        %{field_type: :page_break} = field, earlier ->
+          {{field, nil}, earlier}
+
+        field, earlier ->
+          {{field, effective(field, earlier)}, MapSet.put(earlier, field.name)}
       end)
 
     pairs

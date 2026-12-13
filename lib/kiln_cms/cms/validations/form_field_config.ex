@@ -14,7 +14,10 @@ defmodule KilnCMS.CMS.Validations.FormFieldConfig do
       after the latest, so daily hours can't cross midnight; times are whole
       minutes, and `slot_minutes` divides a day;
     * a `:hidden` field is never `required` (the visitor never sees it, and
-      its value is whatever the client sends).
+      its value is whatever the client sends);
+    * a field is never retyped to or from `:page_break`, and a `:page_break` (#2266) asks nothing: it is never `required` and has
+      no options, placeholder, default value, range or condition. Its label
+      is the step's title and its help text the step's description.
 
   The honeypot-name rule is `KilnCMS.CMS.Validations.ReservedFieldName`'s
   (#2267), for every type.
@@ -48,6 +51,10 @@ defmodule KilnCMS.CMS.Validations.FormFieldConfig do
       type: type,
       options: Ash.Changeset.get_attribute(changeset, :options) || [],
       required: Ash.Changeset.get_attribute(changeset, :required),
+      retyped_from: retyped_from(changeset, type),
+      placeholder: Ash.Changeset.get_attribute(changeset, :placeholder),
+      default_value: Ash.Changeset.get_attribute(changeset, :default_value),
+      condition: Ash.Changeset.get_attribute(changeset, :condition),
       min: Ash.Changeset.get_attribute(changeset, :min_value),
       max: Ash.Changeset.get_attribute(changeset, :max_value),
       step: Ash.Changeset.get_attribute(changeset, :step),
@@ -56,7 +63,7 @@ defmodule KilnCMS.CMS.Validations.FormFieldConfig do
     }
 
     Enum.find_value(
-      [&options/1, &range/1, &date_limits/1, &hidden/1],
+      [&page_break/1, &options/1, &range/1, &date_limits/1, &hidden/1],
       :ok,
       fn check ->
         case check.(attrs) do
@@ -66,6 +73,12 @@ defmodule KilnCMS.CMS.Validations.FormFieldConfig do
       end
     )
   end
+
+  # The stored type, on an update that changes it.
+  defp retyped_from(%{action_type: :update, data: %{field_type: from}}, to) when from != to,
+    do: from
+
+  defp retyped_from(_changeset, _type), do: nil
 
   defp changing?(changeset, name), do: Ash.Changeset.changing_attribute?(changeset, name)
 
@@ -221,6 +234,39 @@ defmodule KilnCMS.CMS.Validations.FormFieldConfig do
           )
         )
   end
+
+  # --- page break -------------------------------------------------------------
+
+  # A field and a page break never turn into each other (#2266): the field's
+  # stored answers, its autoresponder token and the entry limit it serves
+  # would all lose it at once, with nothing to say so.
+  defp page_break(%{type: type, retyped_from: from})
+       when from == :page_break or (type == :page_break and not is_nil(from)),
+       do:
+         error(:field_type, gettext("a field and a page break can't be changed into each other"))
+
+  defp page_break(%{type: :page_break} = attrs) do
+    Enum.find_value(page_break_rules(attrs), :ok, fn {refused?, field, message} ->
+      if refused?, do: error(field, message)
+    end)
+  end
+
+  defp page_break(_attrs), do: :ok
+
+  defp page_break_rules(attrs) do
+    [
+      {attrs.required == true, :required, gettext("a page break can't be required")},
+      {attrs.options != [], :options, gettext("a page break has no options")},
+      {present?(attrs.placeholder), :placeholder, gettext("a page break has no placeholder")},
+      {present?(attrs.default_value), :default_value,
+       gettext("a page break has no default value")},
+      {Enum.any?([attrs.min, attrs.max, attrs.step], &(not is_nil(&1))), :min_value,
+       gettext("a page break has no range")},
+      {not is_nil(attrs.condition), :condition, gettext("a page break can't have a condition")}
+    ]
+  end
+
+  defp present?(value), do: is_binary(value) and String.trim(value) != ""
 
   # --- hidden -------------------------------------------------------------------
 

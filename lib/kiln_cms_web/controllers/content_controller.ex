@@ -1272,7 +1272,7 @@ defmodule KilnCMSWeb.ContentController do
   # A field that refuses past dates renders today as its `min`, so a page with
   # one changes each day, in the form's time zone. `""` for any other form.
   defp form_day(%{fields: fields} = form) when is_list(fields) do
-    if fields |> KilnCMS.Forms.known_fields() |> Enum.any?(&DateLimits.no_past?/1),
+    if fields |> KilnCMS.Forms.input_fields() |> Enum.any?(&DateLimits.no_past?/1),
       do: "@" <> Date.to_iso8601(NaiveDateTime.to_date(DateLimits.local_now(form))),
       else: ""
   end
