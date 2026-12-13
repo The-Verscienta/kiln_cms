@@ -1,8 +1,10 @@
 defmodule KilnCMSWeb.PluginHealthJSONTest do
   @moduledoc """
   `KilnCMSWeb.PluginHealthJSON` (#2571), from literal reports: the exact keys,
-  every integrity and abandonment variant, what is never emitted (checksums,
-  retirement messages, notice titles and ranges), and the cold-cache body.
+  every integrity and abandonment variant, what is never emitted (the git
+  ref, retirement messages, notice titles and ranges), what was added on
+  purpose (#3138: a mismatch's checksums, a notice's `patched`), and the
+  cold-cache body.
   """
   use ExUnit.Case, async: true
 
@@ -77,7 +79,12 @@ defmodule KilnCMSWeb.PluginHealthJSONTest do
              "version" => "1.2.0",
              "latest_version" => "1.3.0",
              "overall" => "ok",
-             "integrity" => %{"status" => "ok", "reason" => nil},
+             "integrity" => %{
+               "status" => "ok",
+               "reason" => nil,
+               "locked" => nil,
+               "registry" => nil
+             },
              "notices" => %{"complete" => true, "items" => []},
              "abandonment" => %{"known" => true, "reasons" => []}
            } = plugin
@@ -85,7 +92,7 @@ defmodule KilnCMSWeb.PluginHealthJSONTest do
     assert {:ok, _json} = Jason.encode(body)
   end
 
-  test "never carries the checksums, the git ref, or the declared requirement" do
+  test "never carries the git ref or the declared requirement" do
     body =
       show(
         report([
@@ -96,20 +103,54 @@ defmodule KilnCMSWeb.PluginHealthJSONTest do
 
     json = Jason.encode!(body)
 
-    for secret <- [@locked, @registry, "deadbeefcafe", "0123456789abcdef", "~> 1.4"],
+    for secret <- ["deadbeefcafe", "0123456789abcdef", "~> 1.4"],
         do: refute(json =~ secret)
+  end
 
-    assert Enum.any?(
-             body["plugins"],
-             &(&1["integrity"] == %{"status" => "mismatch", "reason" => nil})
-           )
+  # #3138: which package changed. Only a mismatch carries them; every other
+  # status says so with both keys null.
+  test "a mismatch carries the locked and registry checksums, nothing else does" do
+    body =
+      show(
+        report([
+          status(%{integrity: {:mismatch, %{locked: @locked, registry: @registry}}}),
+          status(%{plugin: MyApp.Ok, name: "ok_plugin", outer_checksum: @locked})
+        ])
+      )
+
+    # Sorted by name: "ok_plugin" before "some_plugin".
+    assert [ok, mismatch] = body["plugins"]
+
+    assert mismatch["integrity"] == %{
+             "status" => "mismatch",
+             "reason" => nil,
+             "locked" => @locked,
+             "registry" => @registry
+           }
+
+    # The installed checksum is not leaked through a row that matched.
+    assert ok["integrity"] == %{
+             "status" => "ok",
+             "reason" => nil,
+             "locked" => nil,
+             "registry" => nil
+           }
+
+    bad = only(%{integrity: {:mismatch, %{locked: "ab" <> <<0xFF>>, registry: @registry}}})
+    assert bad["integrity"]["locked"] == "ab\uFFFD"
+    assert {:ok, _json} = Jason.encode(bad)
   end
 
   test "every integrity variant" do
     for {integrity, expected} <- [
           {:ok, %{"status" => "ok", "reason" => nil}},
           {{:mismatch, %{locked: @locked, registry: @registry}},
-           %{"status" => "mismatch", "reason" => nil}},
+           %{
+             "status" => "mismatch",
+             "reason" => nil,
+             "locked" => @locked,
+             "registry" => @registry
+           }},
           {:not_found, %{"status" => "not_found", "reason" => nil}},
           {{:unverifiable, :git}, %{"status" => "unverifiable", "reason" => "git"}},
           {{:unverifiable, :path}, %{"status" => "unverifiable", "reason" => "path"}},
@@ -123,7 +164,8 @@ defmodule KilnCMSWeb.PluginHealthJSONTest do
           {:unknown, %{"status" => "unknown", "reason" => nil}},
           {:disabled, %{"status" => "disabled", "reason" => nil}}
         ] do
-      assert only(%{integrity: integrity})["integrity"] == expected
+      assert only(%{integrity: integrity})["integrity"] ==
+               Map.merge(%{"locked" => nil, "registry" => nil}, expected)
     end
   end
 
@@ -193,7 +235,7 @@ defmodule KilnCMSWeb.PluginHealthJSONTest do
     assert only(%{abandonment_known?: false})["abandonment"]["known"] == false
   end
 
-  test "notices: what was found, whether it is complete, and nothing for a person to read" do
+  test "notices: what was found, whether it is complete, what fixes it, and no display text" do
     notice = %Notice{
       id: "GHSA-aaaa-bbbb-cccc",
       aliases: ["CVE-2026-0001"],
@@ -216,7 +258,8 @@ defmodule KilnCMSWeb.PluginHealthJSONTest do
                  "aliases" => ["CVE-2026-0001"],
                  "severity" => "high",
                  "source" => "kiln",
-                 "url" => "https://kilncms.dev/security/GHSA-aaaa-bbbb-cccc"
+                 "url" => "https://kilncms.dev/security/GHSA-aaaa-bbbb-cccc",
+                 "patched" => "1.3.0"
                }
              ]
            }
@@ -224,7 +267,22 @@ defmodule KilnCMSWeb.PluginHealthJSONTest do
     json = Jason.encode!(plugin)
     refute json =~ "Remote code execution"
     refute json =~ ">= 1.0.0"
-    refute json =~ "\"patched\""
+
+    # #3138: `patched` is always present, null when the feed gives none (a Hex
+    # notice never has one), and passes through `text/1`.
+    for {patched, expected} <- [
+          {nil, nil},
+          {"1.3.2; 1.2.4", "1.3.2; 1.2.4"},
+          {"1." <> <<0xFF>>, "1.\uFFFD"}
+        ] do
+      [item] = only(%{advisories: {:ok, [%{notice | patched: patched}]}})["notices"]["items"]
+      assert Map.has_key?(item, "patched")
+      assert item["patched"] == expected
+    end
+
+    hex_notice = %{notice | source: :hex, patched: nil}
+    [item] = only(%{advisories: {:ok, [hex_notice]}})["notices"]["items"]
+    assert item |> Map.keys() |> Enum.sort() == ~w(aliases id patched severity source url)
 
     assert %{"complete" => false, "items" => [_]} =
              only(%{advisories: {:unknown, [notice]}})["notices"]

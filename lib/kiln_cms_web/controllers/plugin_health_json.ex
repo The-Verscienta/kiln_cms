@@ -15,10 +15,11 @@ defmodule KilnCMSWeb.PluginHealthJSON do
           {"id": "MyPlugin", "name": "my_plugin", "source": "hex",
            "package": "my_plugin", "version": "1.2.0", "latest_version": "1.3.0",
            "overall": "warn",
-           "integrity": {"status": "ok", "reason": null},
+           "integrity": {"status": "ok", "reason": null,
+                         "locked": null, "registry": null},
            "notices": {"complete": true, "items": [
              {"id": "GHSA-…", "aliases": ["CVE-…"], "severity": "medium",
-              "source": "kiln", "url": "https://…"}]},
+              "source": "kiln", "url": "https://…", "patched": "1.3.2"}]},
            "abandonment": {"known": true, "reasons": [
              {"kind": "stale", "retirement": null,
               "last_release_at": "2024-01-01T00:00:00Z",
@@ -29,10 +30,15 @@ defmodule KilnCMSWeb.PluginHealthJSON do
   Every field is chosen here, one by one, from the report's structs; none is
   derived from them, so a field added to `Kiln.Plugins.Health.PluginStatus`
   or `Kiln.Plugins.Health.Notice` stays private until it is added here on
-  purpose. Never emitted: a Hex retirement's message, a notice's title,
-  affected and patched ranges, the locked and registry checksums, the git
-  ref, the plugin's `kiln_plugin` requirement as declared, any sentence
-  written for a person, a site id or the node's name.
+  purpose. Never emitted: a Hex retirement's message, a notice's title and
+  affected ranges, the git ref, the plugin's `kiln_plugin` requirement as
+  declared, any sentence written for a person, a site id or the node's name.
+
+  Added in v1, additively (#3138): a notice's `patched` (which version fixes
+  it, as the feed publishes it) and, on an integrity `mismatch`, the `locked`
+  and `registry` checksums (which package changed). A notice's title and
+  affected ranges stay out: the title is display text, and the affected
+  range is the matcher's input, already decided by `overall`.
 
   ## The contract
 
@@ -63,9 +69,13 @@ defmodule KilnCMSWeb.PluginHealthJSON do
   `unverifiable` | `not_applicable` | `ok`; `integrity.status` `ok` |
   `mismatch` | `not_found` | `unverifiable` | `not_applicable` | `unknown` |
   `disabled`, with `integrity.reason` `git` | `path` | `private_repo` |
-  `no_checksum` | `unknown_source` for `unverifiable`, otherwise `null`;
+  `no_checksum` | `unknown_source` for `unverifiable`, otherwise `null`, and
+  `integrity.locked` and `integrity.registry` the two checksums for
+  `mismatch`, otherwise `null` (both keys always present);
   notice `severity` `low` | `medium` | `high` | `critical` | `unknown` and
-  `source` `kiln` | `hex`; abandonment `kind` `retired` | `stale` |
+  `source` `kiln` | `hex`, and notice `patched` the feed's free text
+  (`"1.3.2; 1.2.4"`, `"unknown"`) or `null` (always `null` for `hex`);
+  abandonment `kind` `retired` | `stale` |
   `sdk_unsupported` | `sdk_requirement_invalid`, with `retirement`
   `security` | `deprecated` | `invalid` | `renamed` | `other` for `retired`.
   Every reason object carries all five keys, `null` where they do not apply.
@@ -151,28 +161,40 @@ defmodule KilnCMSWeb.PluginHealthJSON do
   defp id(module) when is_atom(module),
     do: module |> Atom.to_string() |> String.replace_prefix("Elixir.", "") |> text()
 
-  # Mismatch carries both checksums; neither is emitted.
+  # Every integrity object carries all four keys, `null` where they do not
+  # apply: the checksums only for a mismatch (#3138).
+  defp integrity({:mismatch, %{locked: locked, registry: registry}}),
+    do: integrity("mismatch", locked: text(locked), registry: text(registry))
+
   defp integrity({:unverifiable, reason}) when is_atom(reason),
-    do: %{"status" => "unverifiable", "reason" => Atom.to_string(reason)}
+    do: integrity("unverifiable", reason: Atom.to_string(reason))
 
-  defp integrity({status, _data}) when is_atom(status),
-    do: %{"status" => Atom.to_string(status), "reason" => nil}
+  defp integrity({status, _data}) when is_atom(status), do: integrity(Atom.to_string(status), [])
 
-  defp integrity(status) when is_atom(status),
-    do: %{"status" => Atom.to_string(status), "reason" => nil}
+  defp integrity(status) when is_atom(status), do: integrity(Atom.to_string(status), [])
+
+  defp integrity(status, fields) when is_binary(status) do
+    %{
+      "status" => status,
+      "reason" => fields[:reason],
+      "locked" => fields[:locked],
+      "registry" => fields[:registry]
+    }
+  end
 
   defp notices({state, notices}) when is_list(notices) do
     %{"complete" => state == :ok, "items" => Enum.map(notices, &notice/1)}
   end
 
-  # Title, affected and patched are display text, and never emitted.
+  # Title and affected are never emitted; `patched` is, as published (#3138).
   defp notice(%Notice{} = notice) do
     %{
       "id" => text(notice.id),
       "aliases" => Enum.map(notice.aliases, &text/1),
       "severity" => Atom.to_string(notice.severity),
       "source" => Atom.to_string(notice.source),
-      "url" => url(notice.url)
+      "url" => url(notice.url),
+      "patched" => text(notice.patched)
     }
   end
 

@@ -2846,13 +2846,13 @@ path:
     {"id": "Acme.Seo.Plugin", "name": "acme_seo", "source": "path",
      "package": null, "version": "0.1.0", "latest_version": null,
      "overall": "unverifiable",
-     "integrity": {"status": "unverifiable", "reason": "path"},
+     "integrity": {"status": "unverifiable", "reason": "path", "locked": null, "registry": null},
      "notices": {"complete": true, "items": []},
      "abandonment": {"known": true, "reasons": []}},
     {"id": "LegacyEmbeds.Plugin", "name": "legacy_embeds", "source": "hex",
      "package": "legacy_embeds", "version": "1.0.2", "latest_version": "1.0.2",
      "overall": "warn",
-     "integrity": {"status": "ok", "reason": null},
+     "integrity": {"status": "ok", "reason": null, "locked": null, "registry": null},
      "notices": {"complete": true, "items": []},
      "abandonment": {"known": true, "reasons": [
        {"kind": "stale", "retirement": null, "last_release_at": "2023-05-02T10:11:12Z",
@@ -2860,10 +2860,11 @@ path:
     {"id": "Ratings.Plugin", "name": "ratings", "source": "hex",
      "package": "ratings", "version": "0.3.1", "latest_version": "0.3.2",
      "overall": "warn",
-     "integrity": {"status": "ok", "reason": null},
+     "integrity": {"status": "ok", "reason": null, "locked": null, "registry": null},
      "notices": {"complete": true, "items": [
        {"id": "GHSA-xxxx-xxxx-xxxx", "aliases": ["CVE-2026-12345"], "severity": "medium",
-        "source": "kiln", "url": "https://kilncms.dev/security/GHSA-xxxx-xxxx-xxxx"}]},
+        "source": "kiln", "url": "https://kilncms.dev/security/GHSA-xxxx-xxxx-xxxx",
+        "patched": "0.3.2"}]},
      "abandonment": {"known": true, "reasons": []}}
   ]
 }
@@ -2892,14 +2893,15 @@ A server with nothing cached answers:
 | `plugins[].package` | The Hex package name for a Hex plugin, otherwise `null`. |
 | `plugins[].version`, `plugins[].latest_version` | The installed version, and the latest release on Hex when known; `null` otherwise. |
 | `plugins[].overall` | The plugin's badge on System: `fail` (red: its package changed on Hex since this build, a high, critical or unrated notice covers it, or Hex retired it for security), `warn` (amber: a low or medium notice, not on Hex, retired for another reason, no recent release, or a `kiln_plugin` requirement this Kiln doesn't meet), `unknown`, `unverifiable` (**Can't verify**: git, path or a private repository), `not_applicable` (**Built from this project**) or `ok`. |
-| `plugins[].integrity` | `status`: `ok`, `mismatch`, `not_found`, `unverifiable`, `not_applicable`, `unknown` or `disabled`. `reason`, only for `unverifiable`: `git`, `path`, `private_repo`, `no_checksum` or `unknown_source`; `null` otherwise. The checksums themselves are never sent. |
-| `plugins[].notices` | `items`: the security notices covering the installed version, each with `id`, `aliases` (CVE or GHSA ids), `severity` (`low`, `medium`, `high`, `critical` or `unknown`), `source` (`kiln`, the notices feed, or `hex`) and `url` (an `http(s)://` page, or `null`). `complete` is `false` when a source the plugin needs did not answer: `items` is then what *was* found, not a clean bill. |
+| `plugins[].integrity` | `status`: `ok`, `mismatch`, `not_found`, `unverifiable`, `not_applicable`, `unknown` or `disabled`. `reason`, only for `unverifiable`: `git`, `path`, `private_repo`, `no_checksum` or `unknown_source`; `null` otherwise. `locked` and `registry`, only for `mismatch`: the package checksum this build's `mix.lock` holds, and the one Hex publishes for that version now, so you can tell which package changed; `null` otherwise. All four keys are always present. |
+| `plugins[].notices` | `items`: the security notices covering the installed version, each with `id`, `aliases` (CVE or GHSA ids), `severity` (`low`, `medium`, `high`, `critical` or `unknown`), `source` (`kiln`, the notices feed, or `hex`), `url` (an `http(s)://` page, or `null`) and `patched` (the versions that fix it, as the feed publishes them, such as `1.3.2; 1.2.4` or `unknown`; free text to show, not a range to parse; `null` when the feed gives none, and always for a `hex` notice). `complete` is `false` when a source the plugin needs did not answer: `items` is then what *was* found, not a clean bill. |
 | `plugins[].abandonment` | `reasons`: one object per reason, each with all five keys, `null` where a key does not apply. `kind` `retired` (with `retirement`: `security`, `deprecated`, `invalid`, `renamed` or `other`), `stale` (with `last_release_at`, the last release on Hex), `sdk_unsupported` (with the plugin's `kiln_plugin` `requirement` and the `bundled` SDK version) or `sdk_requirement_invalid` (with the `requirement` that could not be read). `known` is `false` when a source it needs did not answer. |
 
 Never in the body: Hex's retirement message, a notice's title and its
-affected and patched ranges, the locked and registry checksums, a git ref,
-any sentence written for a person, a site id, or the server's name. Open
-System → Plugins for those.
+affected ranges, the installed checksum of a plugin whose integrity is not a
+`mismatch`, a git ref, any sentence written for a person, a site id, or the
+server's name. Open System → Plugins for those. (`patched` and a mismatch's
+`locked` and `registry` were added in a later v1 release, additively.)
 
 ### What to alert on in plugin health
 
