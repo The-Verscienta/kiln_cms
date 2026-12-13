@@ -1871,6 +1871,10 @@ that includes proving their email).
 - **The account:** a member of the site whose console you are on (or a
   legacy account with no membership, on the default site), not erased, and
   holding at least one factor.
+- **Not a platform admin's account.** An account whose standing role is
+  platform admin, or that holds a temporary platform admin grant, has no
+  **Reset two-step sign-in** button. Its reset is done on the server
+  ([Reset a platform admin's two-step sign-in on the server](#reset-a-platform-admins-two-step-sign-in-on-the-server)).
 - **Not your own account.** Reset your own in **Settings**, where turning the
   authenticator app off asks for a code from it.
 - On an install with several sites and `KILN_CONSOLE_HOST` unset, the button
@@ -1938,6 +1942,8 @@ goes to an erased account.
 | "That code isn't valid. Check your authenticator app." | Type the current code. |
 | "…too many attempts…" | You used your five code attempts. Wait the time it gives, or sign in again with a passkey. |
 | "…this account isn't a member of this site — reset its two-step sign-in from the console of a site it belongs to" | The account left this site after the page loaded. Reload. |
+| No **Reset two-step sign-in** button, and "This account is a platform admin, so its two-step sign-in isn't reset here. …" | The account is a platform admin (standing or temporary). Whoever runs the server resets it ([on the server](#reset-a-platform-admins-two-step-sign-in-on-the-server)). |
+| "This account is a platform admin. Its two-step sign-in is reset on the server, not here." | The account was made a platform admin after the page loaded. The page reloads without the button. |
 | The console-origin notice, and the button is greyed out | Set `KILN_CONSOLE_HOST`. |
 
 ### From code
@@ -1954,12 +1960,69 @@ KilnCMS.Accounts.reset_second_factor(person, %{code: "123456"},
 )
 #=> {:ok, %KilnCMS.Accounts.User{}}
 #=> {:error, %Ash.Error.Invalid{}}    # see the table above; nothing to
-#                                      # reset is KilnCMS.Accounts.Errors.NothingToReset
+#                                      # reset is KilnCMS.Accounts.Errors.NothingToReset,
+#                                      # a platform admin's account is
+#                                      # KilnCMS.Accounts.Errors.PlatformAdminTarget
 #=> {:error, %Ash.Error.Forbidden{}}  # not a platform admin, or a shared origin
 ```
 
 `KilnCMS.Accounts.can_reset_second_factor?/2` answers the policy half. The
 body is `KilnCMS.Accounts.Changes.ResetSecondFactor`.
+
+### Reset a platform admins two-step sign-in on the server
+
+The console won't reset a platform admin's two-step sign-in, whether their
+admin role is standing or temporary. Otherwise one admin session, stolen or
+left open, could open another admin account to whoever knows its password.
+Whoever runs the server does it instead, from a shell on the host. It is
+also the way back in when your install's **only** platform admin has lost
+every factor.
+
+Check first that it is really the person asking, by a channel you already
+trust, as for any reset. Then run, with the account's email address or id:
+
+```bash
+bin/kiln_cms rpc 'KilnCMS.Release.reset_second_factor("ops@example.com")'
+```
+
+It prints `Reset the two-step sign-in of ops@example.com.` and returns
+`{:ok, %{"totp" => 1, "recovery_codes" => 10, "passkeys" => 2}}`, the number
+of each factor it removed. It does what the console's reset does: removes the
+authenticator app, its recovery codes and every passkey, and signs the
+account out everywhere. Then:
+
+- it is recorded as **Two-step sign-in reset by an admin**
+  (`second_factor_reset`) with `via: release` and no actor, in the security
+  log of every site the account belongs to (a legacy account with no
+  membership: the default site) and in the instance log. Each of those sites'
+  admins get the **A second factor was removed** alert, which says "Someone's
+  two-step sign-in was reset on the server";
+- the owner gets the reset email, which says it was reset on the server and
+  that every platform administrator was told;
+- **every platform admin** is told by email ("A two-step sign-in was reset on
+  the server", naming the account) and in the bell, which links to the
+  instance security log. The owner hears of it this way too when they are a
+  platform admin. If that notice can't be written, nothing is reset.
+
+Use `rpc`, not `eval`: ending the sessions and sending the mail need the
+running server. `rpc` exits 0 whatever happens, so a script that must stop on
+an error matches the result:
+
+```bash
+bin/kiln_cms rpc '{:ok, _} = KilnCMS.Release.reset_second_factor("ops@example.com")'
+```
+
+| It prints | What it means |
+|---|---|
+| "No account with the email address or id …" | Check the address. |
+| "…this account has been erased" | An erased account never signs in again. |
+| "…this account has no second factor to reset" | Nothing to remove. Nothing was recorded or sent. |
+| "…the platform admins could not be told, so nothing was reset" | The notice to the platform admins could not be written. The server log has the reason. |
+| "This needs the running application …" | You ran it through `eval`. Use `rpc`. |
+
+It works for any account, not only a platform admin's. It runs
+`User.:reset_second_factor_from_server` as a system actor that may run that
+action and nothing else, and that no person, an admin included, can run.
 
 ## Breached passwords
 

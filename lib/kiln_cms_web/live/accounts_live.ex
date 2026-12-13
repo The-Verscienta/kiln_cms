@@ -64,6 +64,13 @@ defmodule KilnCMSWeb.AccountsLive do
   mark when it is under 15 minutes old (`KilnCMSWeb.SignInMarker`), else a
   code from their authenticator app, which the page asks for when the action
   wants it.
+
+  A platform admin's account (a standing one, or one with a live temporary
+  platform grant) has no button at all (#3844): the panel says the reset is
+  done on the server, with `KilnCMS.Release.reset_second_factor/2` through
+  `bin/kiln_cms rpc`, which tells every platform admin. The action refuses it
+  too, on the locked row, so an account granted platform admin after this
+  page loaded is refused and the page reloads it.
   """
   use KilnCMSWeb, :live_view
 
@@ -73,7 +80,9 @@ defmodule KilnCMSWeb.AccountsLive do
   alias KilnCMS.Accounts.AccountRemoval
   alias KilnCMS.Accounts.AccountThrottle
   alias KilnCMS.Accounts.AdminSignInUnlock
+  alias KilnCMS.Accounts.Changes.ResetSecondFactor
   alias KilnCMS.Accounts.Errors.NothingToReset
+  alias KilnCMS.Accounts.Errors.PlatformAdminTarget
   alias KilnCMS.Accounts.RestoreHold
   alias KilnCMS.Accounts.RoleGrant
   alias KilnCMS.Accounts.SessionEviction
@@ -512,6 +521,17 @@ defmodule KilnCMSWeb.AccountsLive do
       nothing_to_reset?(error) ->
         reload_account(socket, gettext("This account has no second factor to reset."))
 
+      # Granted platform admin after this page loaded: reloaded, the panel
+      # hides the button and says where the reset is done.
+      platform_admin_refusal?(error) ->
+        reload_account(
+          socket,
+          gettext(
+            "This account is a platform admin. Its two-step sign-in is reset on the server, not here."
+          ),
+          :error
+        )
+
       reason in [:not_verified, :wrong_code] ->
         assign(socket, :resetting_second_factor, %{reason: reason})
 
@@ -525,6 +545,13 @@ defmodule KilnCMSWeb.AccountsLive do
         |> assign(:resetting_second_factor, nil)
         |> put_flash(:error, ash_error_message(error))
     end
+  end
+
+  defp platform_admin_refusal?(error) do
+    error
+    |> Ash.Error.to_error_class()
+    |> Map.get(:errors, [])
+    |> Enum.any?(&match?(%PlatformAdminTarget{}, &1))
   end
 
   defp nothing_to_reset?(error) do
@@ -1450,6 +1477,7 @@ defmodule KilnCMSWeb.AccountsLive do
           {gettext("Lift sign-in pause")}
         </button>
         <button
+          :if={not platform_admin_target?(assigns)}
           type="button"
           id="reset-second-factor"
           phx-click="reset_second_factor"
@@ -1560,9 +1588,22 @@ defmodule KilnCMSWeb.AccountsLive do
           "This is your own account. Reset your own two-step sign-in in Settings, where turning it off asks for a code."
         )
 
+      platform_admin_target?(assigns) ->
+        gettext(
+          "This account is a platform admin, so its two-step sign-in isn't reset here. Whoever runs the server resets it with the release command KilnCMS.Release.reset_second_factor, and every platform admin is told."
+        )
+
       not assigns.standing_admin? ->
         gettext("Only a standing platform admin can reset someone's two-step sign-in.")
 
+      true ->
+        reset_blocked_here(assigns)
+    end
+  end
+
+  # The account's side: a member of this site, with something to reset.
+  defp reset_blocked_here(assigns) do
+    cond do
       not assigns.can_lift_pause_here? ->
         gettext(
           "This account isn't a member of this site. Reset its two-step sign-in from the console of a site it belongs to, where it is recorded in that site's security log."
@@ -1706,6 +1747,12 @@ defmodule KilnCMSWeb.AccountsLive do
 
   defp own_account?(%{account: %{id: id}, current_user: %{id: id}}), do: true
   defp own_account?(_assigns), do: false
+
+  # Another platform admin's account (#3844): no Reset button, and the hint
+  # says where it is done. Your own keeps its disabled button and the
+  # pointer to Settings.
+  defp platform_admin_target?(%{account: account} = assigns),
+    do: not own_account?(assigns) and ResetSecondFactor.platform_admin?(account)
 
   defp confirmed_text(%{confirmed_at: nil}), do: gettext("No")
   defp confirmed_text(%{confirmed_at: at}), do: format_datetime(at)

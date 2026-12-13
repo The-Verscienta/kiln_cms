@@ -58,6 +58,13 @@ defmodule KilnCMS.Security.AlertMail do
       }),
       do: "Everyone was signed out on every site"
 
+  def subject(%{
+        phase: "notice",
+        channel: "platform_notice",
+        change: "second_factor_reset_from_server"
+      }),
+      do: "A two-step sign-in was reset on the server"
+
   def subject(%{phase: "notice", channel: "platform_notice"}),
     do: "Platform security alerts were changed"
 
@@ -83,8 +90,9 @@ defmodule KilnCMS.Security.AlertMail do
     |> Mail.enqueue!(user_id: recipient.id)
   end
 
-  defp link_text(%{phase: "notice", change: "all_sessions_revoked_everywhere"}),
-    do: "Open the instance security log"
+  defp link_text(%{phase: "notice", change: change})
+       when change in ["all_sessions_revoked_everywhere", "second_factor_reset_from_server"],
+       do: "Open the instance security log"
 
   defp link_text(%{phase: "notice"}), do: "Open the security alerts settings"
   defp link_text(_data), do: "Open the security log"
@@ -104,6 +112,21 @@ defmodule KilnCMS.Security.AlertMail do
       count when is_integer(count) -> "<p>Signed out #{count} sessions on every site.</p>"
       _unknown -> "<p>Every session on every site was signed out.</p>"
     end
+  end
+
+  # The account by address: the mail goes to platform admins only, who see
+  # every account. Said as no one in particular when it is gone.
+  defp details(%{phase: "notice", change: "second_factor_reset_from_server"} = data) do
+    whose =
+      case data[:account] do
+        account when is_binary(account) -> "the account #{escape(account)}"
+        _gone -> "an account"
+      end
+
+    "<p>Whoever runs the server reset the two-step sign-in of #{whose} with the release " <>
+      "command KilnCMS.Release.reset_second_factor: its authenticator app, recovery codes " <>
+      "and passkeys were removed and every session was signed out. If no one you know " <>
+      "did this, someone has a shell on the server.</p>"
   end
 
   defp details(%{phase: "notice"} = data) do

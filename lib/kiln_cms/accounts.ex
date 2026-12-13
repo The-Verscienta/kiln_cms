@@ -351,6 +351,13 @@ defmodule KilnCMS.Accounts do
       # own second factor (a fresh `:second_factor_verified_at` in `context:`,
       # or `%{code: ...}`). See KilnCMS.Accounts.Changes.ResetSecondFactor.
       define :reset_second_factor, action: :reset_second_factor
+      # The same reset done on the server (#3844), the only way to reset a
+      # platform admin's: `KilnCMS.Release.reset_second_factor/2` runs it as
+      # `SystemActor.new(:release_second_factor_reset)`, which nothing else
+      # holds, and no person (a platform admin included) may run it. Records
+      # the events with `via: "release"`, mails the owner and tells every
+      # platform admin. See KilnCMS.Accounts.Changes.ResetSecondFactor.
+      define :reset_second_factor_from_server, action: :reset_second_factor_from_server
       # Revoke every stored token for an account (AshAuthentication's
       # `log_out_everywhere` add-on). Signs the account out of every browser on
       # its next request; pair it with `KilnCMS.Accounts.SessionEviction.evict/2`
