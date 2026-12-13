@@ -180,7 +180,8 @@ defmodule KilnCMS.Backups.Retention do
   `db/`, `media/` and `.work/` were listed, and the Run rows were
   read with `authorize_with: :error`. Any of these failing returns
   `{:error, reason}` after a `Logger.error` and a
-  `[:kiln_cms, :backups, :retention, :skipped]` telemetry event. Right before
+  `[:kiln_cms, :backups, :retention, :skipped]` telemetry event; a dry run
+  returns it with neither, logged at info level only (#3457). Right before
   each unit goes, `.work/<stamp>`, the stamp's markers, its pre-operation
   holds and its Run are checked again; a unit that is now in flight, pinned,
   held, or whose holds or Run can't be read is left alone. The Run read covers the stamps of the `.hold` markers too, so
@@ -392,7 +393,9 @@ defmodule KilnCMS.Backups.Retention do
       `BACKUP_KEEP_DAYS` and every schedule's keep rules, read fail-closed.
     * `:now` - posix seconds (default: now).
     * `:dry_run` - plan only; delete nothing and write no marker (default
-      `false`).
+      `false`). It still imports cron-made backups into History first. When
+      it can't plan, the error is returned without the error log and the
+      `:skipped` telemetry event a real pass gives (#3457).
     * `:under_lease` - a function that runs a 0-arity function only while
       the backup step's lease holds, `{:ok, result}` or
       `{:error, :superseded}` (the prune step's `Chain.while_holding/2`,
@@ -425,7 +428,7 @@ defmodule KilnCMS.Backups.Retention do
           else: execute(dir, {plan, inventory, runs}, opts)
 
       {:error, reason} ->
-        skipped(reason)
+        if Keyword.get(opts, :dry_run, false), do: dry_run_failed(reason), else: skipped(reason)
     end
   end
 
@@ -523,6 +526,15 @@ defmodule KilnCMS.Backups.Retention do
       reason: reason
     })
 
+    {:error, reason}
+  end
+
+  # A dry run that couldn't plan (#3457): an operator's report, not a pass
+  # that was skipped. No error log and no `:skipped` event, so neither the
+  # alerts nor `kiln_cms.backups.retention.skipped.count` read it as a failed
+  # prune; the caller reports the error.
+  defp dry_run_failed(reason) do
+    Logger.info("Backup retention dry run couldn't plan: #{describe(reason)}")
     {:error, reason}
   end
 

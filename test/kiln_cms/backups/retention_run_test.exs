@@ -715,6 +715,42 @@ defmodule KilnCMS.Backups.RetentionRunTest do
       assert Enum.sort(left(ctx.dir)) == ctx.before
     end
 
+    test "a dry run that can't plan returns its error quietly; a real pass still doesn't " <>
+           "(#3457)",
+         ctx do
+      failing = fn -> {:error, :schedule_unreadable} end
+
+      log =
+        capture_log([level: :error], fn ->
+          assert {:error, {:policy, :schedule_unreadable}} =
+                   Retention.run(ctx.dir, dry_run: true, policy: failing)
+        end)
+
+      assert log == ""
+      refute_received {:skipped, _, _}
+
+      # The import fails the same way under a dry run.
+      error_log =
+        capture_log([level: :error], fn ->
+          assert {:error, {:import, _}} =
+                   Backups.with_actor(nil, fn -> Retention.run(ctx.dir, dry_run: true) end)
+        end)
+
+      assert error_log == ""
+      refute_received {:skipped, _, _}
+
+      log =
+        capture_log([level: :error], fn ->
+          assert {:error, {:policy, :schedule_unreadable}} =
+                   Retention.run(ctx.dir, policy: failing)
+        end)
+
+      assert log =~ "[error]"
+      assert log =~ "Backup retention skipped"
+      assert_received {:skipped, %{count: 1}, %{reason: {:policy, :schedule_unreadable}}}
+      assert Enum.sort(left(ctx.dir)) == ctx.before
+    end
+
     test "a refused run read is an error, never an empty history" do
       assert {:error, {:read_runs, _}} =
                Backups.with_actor(nil, fn -> Retention.read_runs([@old]) end)

@@ -105,11 +105,14 @@ prune step of a running backup over the same files, which is the case
 ADR 0067's fencing exists for.
 
 The dry run still imports cron-made backups into History first, as every
-retention pass does, and a dry run that can't plan is a skipped retention
-pass: it logs and emits `[:kiln_cms, :backups, :retention, :skipped]`. That
-is accepted: the report must judge cron's backups from their rows, and an
-operator whose retention can't plan should hear about it from the same
-alert either way.
+retention pass does: the report must judge cron's backups from their rows.
+
+Amended (#3457): a dry run that can't plan is no longer a skipped retention
+pass. It returns its error with an info log line only, without the error log
+and the `[:kiln_cms, :backups, :retention, :skipped]` event, so the command
+exits 1 with the reason and the operator's report never shows on dashboards
+and alerts as a failed prune. The alert fires for the backup's own prune
+step, which fails the same way when the cause is real.
 
 ### `verify` records nothing
 

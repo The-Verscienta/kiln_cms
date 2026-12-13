@@ -581,17 +581,18 @@ backup**, as the backup's prune step, under that backup's hold on the backup
 lock ([ADR 0067](decisions/0067-a-backup-steps-temporary-files-are-its-own-and-only-their-rename-is-fenced.md)).
 To prune now, start a backup with `bin/backup run`.
 
-Two things it does do, because every retention pass does:
+One thing it does do, because every retention pass does: **it imports
+cron-made backups into History first**, so a backup cron wrote is judged
+from its row. That writes History rows, as `rescan` would.
 
-- **It imports cron-made backups into History first**, so a backup cron wrote
-  is judged from its row. That writes History rows, as `rescan` would.
-- **A report that can't be made counts as a skipped retention pass.** When
-  the import, the policy, the directory listing or the History read fails,
-  the command exits `1`, and the server log gets "Backup retention skipped:
-  …; nothing was deleted" and the `kiln_cms_backups_retention_skipped_count`
-  counter (`scope="local"`) goes up by one, as for a backup's own prune step
-  ([When retention is skipped or stops](backups.md#when-retention-is-skipped-or-stops)).
-  An alert on that counter fires for a failed `bin/backup prune` too.
+A report that can't be made (the import, the policy, the directory listing
+or the History read failed) exits `1` with the reason. It is not a skipped
+retention pass: the server log gets no error, only an info line "Backup
+retention dry run couldn't plan: …", and the
+`kiln_cms_backups_retention_skipped_count` counter doesn't move, so an alert
+on that counter
+([When retention is skipped or stops](backups.md#when-retention-is-skipped-or-stops))
+fires only for a backup's own prune step.
 
 For a destination, `prune` reports the pruning state only: `on`, `off` (its
 **Prune** setting, or for `BACKUP_RCLONE_REMOTE`, `BACKUP_RCLONE_REMOTE_PRUNE`)

@@ -324,7 +324,9 @@ Things to know:
 **See what the app would delete.** A dry run plans without deleting. Run it
 against the live app with `rpc` (as in [deploy.md](deploy.md)), since it reads
 History. It imports cron-made backups into History first, as every retention
-run does.
+run does. A dry run that can't plan returns `{:error, reason}` without the
+error log and the `kiln_cms_backups_retention_skipped_count` increment a real
+pass gives, so it never reads as a failed prune.
 
 In a release, `bin/backup prune` runs this same dry run and prints the plan,
 with `--json` for scripts ([Backups from the command line](backup-cli.md)).
