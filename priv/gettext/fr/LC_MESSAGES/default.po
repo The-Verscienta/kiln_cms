@@ -5338,6 +5338,16 @@ msgstr "Retour à la liste"
 
 #: lib/kiln_cms_web/live/backup_settings_live.ex
 #, elixir-autogen, elixir-format
+msgid "Back up before Empty trash"
+msgstr "Sauvegarder avant de vider la corbeille"
+
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Back up before deleting a form with submissions"
+msgstr "Sauvegarder avant de supprimer un formulaire qui a des réponses"
+
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
 msgid "Back up before migrations"
 msgstr "Sauvegarder avant les migrations"
 
@@ -13963,8 +13973,8 @@ msgstr "Sauvegardes dans l'application"
 
 #: lib/kiln_cms/security/posture/checks/pre_operation_backups.ex
 #, elixir-autogen, elixir-format
-msgid "In-app backups are off (BACKUP_ENABLED=false), so none is taken before migrations."
-msgstr "Les sauvegardes de l'application sont désactivées (BACKUP_ENABLED=false) : aucune n'est faite avant les migrations."
+msgid "In-app backups are off (BACKUP_ENABLED=false), so none is taken before risky operations."
+msgstr "Les sauvegardes de l'application sont désactivées (BACKUP_ENABLED=false) : aucune n'est faite avant les opérations à risque."
 
 #: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
@@ -16940,8 +16950,13 @@ msgstr[1] "Aucune sauvegarde n'a atteint %{destination} au cours des %{count} de
 
 #: lib/kiln_cms/security/posture/checks/pre_operation_backups.ex
 #, elixir-autogen, elixir-format
-msgid "No backup is taken before migrations (BACKUP_BEFORE_MIGRATE=false)."
-msgstr "Aucune sauvegarde n'est faite avant les migrations (BACKUP_BEFORE_MIGRATE=false)."
+msgid "No backup is taken before %{operations} (%{settings})."
+msgstr "Aucune sauvegarde n'est faite avant %{operations} (%{settings})."
+
+#: lib/kiln_cms/security/posture/checks/pre_operation_backups.ex
+#, elixir-autogen, elixir-format
+msgid "No backup is taken before any risky operation (%{settings})."
+msgstr "Aucune sauvegarde n'est faite avant les opérations à risque (%{settings})."
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
@@ -22291,6 +22306,16 @@ msgstr "Renvoyer"
 #, elixir-autogen, elixir-format
 msgid "Reusable content kept in one place — edit it once, every page using it updates"
 msgstr "Contenu réutilisable conservé en un seul endroit — modifiez-le une fois, chaque page qui l’utilise est mise à jour"
+
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Reuse a backup before Empty trash from the last"
+msgstr "Réutiliser une sauvegarde d'avant vidage de la corbeille datant de moins de"
+
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Reuse a backup before deleting a form from the last"
+msgstr "Réutiliser une sauvegarde d'avant suppression de formulaire datant de moins de"
 
 #: lib/kiln_cms_web/live/backup_settings_live.ex
 #, elixir-autogen, elixir-format

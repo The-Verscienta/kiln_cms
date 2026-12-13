@@ -217,7 +217,7 @@ the cron triggers (`config/config.exs`):
 ```elixir
 queues: [firing: 5, search: 5, mail: 3, newsletter: 3, billing: 3, media: 3, webhooks: 3,
          scheduling: 5, link_check: 3, federation: 3, push: 3, backups: 1, backup_steps: 1,
-         occurrence_backfill: 1, billing_sweeper: 1, default: 10]
+         occurrence_backfill: 1, billing_sweeper: 1, backup_operations: 3, default: 10]
 ```
 
 | Queue        | Workers                                                |
@@ -237,6 +237,7 @@ queues: [firing: 5, search: 5, mail: 3, newsletter: 3, billing: 3, media: 3, web
 | `backups`    | `Backups.Worker`: only jobs enqueued before #2218, which it hands to `backup_steps`; still in 1.11, removed in a later release |
 | `occurrence_backfill` | `Events.BackfillWorker`: the boot-time recompute of events' next dates, one job per recurrence engine version per day, ten minutes after boot ([events.md](events.md#recomputing-stored-dates-at-boot)) |
 | `billing_sweeper` | The billing webhook sweeper's AshOban scheduler and worker jobs (`Billing.WebhookEvent`'s `redrive` and `give_up` triggers, every ten minutes): re-enqueue a provider event left with no job, or give up on it ([memberships.md](memberships.md#the-webhook-sweeper)) |
+| `backup_operations` | `Backups.Before.OperationWorker`: the editor operations that back up first, Empty trash and deleting a form that has submissions. Each job holds its slot while it waits for its backup, up to 2 hours (job timeout 150 minutes), so at most 3 run at once instance-wide and the request refuses a fourth ([backups.md](backups.md#backups-before-risky-operations-2228)) |
 | `scheduling` | Every-minute AshOban triggers (scheduled publish, scheduled unpublish/embargo) |
 | `default`    | Daily AshOban triggers (trash purge, untitled sweep), and the boot-time and cron jobs that have no queue of their own, among them `Jobs.PrivateArgsScrub` (drops private args from finished jobs, ten minutes after boot and daily), `Backups.OperationHoldSweepWorker` (moves along backup holds, every 5 minutes), `Backups.OperationHoldKeepWorker` (removes an ended hold's `.keep`) and `Accounts.ErasureBackfill` |
 

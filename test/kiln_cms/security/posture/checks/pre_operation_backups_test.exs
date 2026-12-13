@@ -25,8 +25,10 @@ defmodule KilnCMS.Security.Posture.Checks.PreOperationBackupsTest do
   test "passes when a failed backup stops every operation" do
     Application.put_env(:kiln_cms, KilnCMS.Backups.Before, [])
 
-    assert %{status: :pass, facts: %{allow_failure: [], enabled: true}} =
+    assert %{status: :pass, summary: summary, facts: %{allow_failure: [], enabled: true}} =
              PreOperationBackups.run(context(nil, build_env: :prod))
+
+    refute summary =~ "No backup is taken"
   end
 
   test "warns while the override names an operation" do
@@ -39,24 +41,84 @@ defmodule KilnCMS.Security.Posture.Checks.PreOperationBackupsTest do
     assert summary =~ "migrate"
   end
 
-  test "is not applicable while no backup is taken before migrations, override or not" do
+  test "is not applicable while no operation takes a backup, override or not" do
     Application.put_env(:kiln_cms, KilnCMS.Backups.Before,
       migrate: false,
-      allow_failure: [:migrate]
+      empty_trash: false,
+      delete_form: false,
+      allow_failure: [:migrate, :empty_trash, :delete_form]
     )
 
     assert %{status: :n_a, summary: summary, facts: %{enabled: false}} =
              PreOperationBackups.run(context(nil, build_env: :prod))
 
     assert summary =~ "BACKUP_BEFORE_MIGRATE=false"
+    assert summary =~ "BACKUP_BEFORE_EMPTY_TRASH=false"
+    assert summary =~ "BACKUP_BEFORE_DELETE_FORM=false"
 
-    Application.put_env(:kiln_cms, KilnCMS.Backups.Before, [])
+    Application.put_env(:kiln_cms, KilnCMS.Backups.Before, allow_failure: [:migrate])
     Application.put_env(:kiln_cms, KilnCMS.Backups, enabled: false)
 
     assert %{status: :n_a, summary: summary} =
              PreOperationBackups.run(context(nil, build_env: :prod))
 
     assert summary =~ "BACKUP_ENABLED=false"
+  end
+
+  test "still warns about an editor operation's override while the migrate backup is off" do
+    for allowed <- [[:migrate, :empty_trash, :delete_form], [:empty_trash]] do
+      Application.put_env(:kiln_cms, KilnCMS.Backups.Before,
+        migrate: false,
+        allow_failure: allowed
+      )
+
+      assert %{status: :warn, summary: summary, facts: %{enabled: true}} =
+               PreOperationBackups.run(context(nil, build_env: :prod))
+
+      assert summary =~ "lets these run after a failed backup: empty_trash"
+      assert summary =~ "No backup is taken before migrate (BACKUP_BEFORE_MIGRATE=false)."
+    end
+  end
+
+  test "does not warn about an override for an operation that takes no backup" do
+    Application.put_env(:kiln_cms, KilnCMS.Backups.Before,
+      delete_form: false,
+      allow_failure: [:delete_form]
+    )
+
+    assert %{status: :pass, summary: summary, facts: %{allow_failure: ["delete_form"]}} =
+             PreOperationBackups.run(context(nil, build_env: :prod))
+
+    assert summary =~ "No backup is taken before delete_form (BACKUP_BEFORE_DELETE_FORM=false)."
+  end
+
+  test "names the operations that take no backup when it passes" do
+    Application.put_env(:kiln_cms, KilnCMS.Backups.Before,
+      empty_trash: false,
+      delete_form: false
+    )
+
+    assert %{status: :pass, summary: summary} =
+             PreOperationBackups.run(context(nil, build_env: :prod))
+
+    assert summary =~ "A failed backup stops the operation it was taken for."
+
+    assert summary =~
+             "No backup is taken before empty_trash, delete_form " <>
+               "(BACKUP_BEFORE_EMPTY_TRASH=false, BACKUP_BEFORE_DELETE_FORM=false)."
+  end
+
+  test "lists only the overridden operations whose backup is on" do
+    Application.put_env(:kiln_cms, KilnCMS.Backups.Before,
+      empty_trash: false,
+      allow_failure: [:migrate, :empty_trash, :delete_form]
+    )
+
+    assert %{status: :warn, summary: summary} =
+             PreOperationBackups.run(context(nil, build_env: :prod))
+
+    assert summary =~ "after a failed backup: migrate, delete_form."
+    assert summary =~ "No backup is taken before empty_trash (BACKUP_BEFORE_EMPTY_TRASH=false)."
   end
 
   test "points at a stable docs anchor" do

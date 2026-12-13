@@ -32,9 +32,10 @@ defmodule KilnCMSWeb.BackupSettingsLive do
 
   ## A setting that has no effect
 
-  "Back up before migrations" keeps the value its variable gives it, but
-  while in-app backups are off (`BACKUP_ENABLED=false`) the boot skips that
-  backup (`KilnCMS.Backups.Before.skip_reason/1` is `:disabled`), so an "On"
+  "Back up before migrations", "Back up before Empty trash" and "Back up
+  before deleting a form" keep the values their variables give them, but
+  while in-app backups are off (`BACKUP_ENABLED=false`) those backups are
+  skipped (`KilnCMS.Backups.Before.skip_reason/1` is `:disabled`), so an "On"
   there gets the note "Off while in-app backups are off" beside it (#3780):
   the row would otherwise read as a promise the server won't keep.
 
@@ -56,6 +57,14 @@ defmodule KilnCMSWeb.BackupSettingsLive do
   # origin.
   @path_vars ~w(BACKUP_DIR BACKUP_MEDIA_EXCLUDE)
 
+  # The on/off rows of the backups taken before an operation, by the
+  # operation `KilnCMS.Backups.Before.skip_reason/1` is asked about.
+  @operation_vars %{
+    "BACKUP_BEFORE_MIGRATE" => :migrate,
+    "BACKUP_BEFORE_EMPTY_TRASH" => :empty_trash,
+    "BACKUP_BEFORE_DELETE_FORM" => :delete_form
+  }
+
   @impl true
   def mount(_params, _session, socket) do
     if KilnCMSWeb.LiveUserAuth.platform_admin?(socket) do
@@ -63,7 +72,7 @@ defmodule KilnCMSWeb.BackupSettingsLive do
        socket
        |> assign(:page_title, gettext("Backup settings"))
        |> assign(:rows, [])
-       |> assign(:migrate_skipped?, false)
+       |> assign(:skipped_vars, [])
        |> assign(:origin_refusal, nil)
        # The anchor `KilnCMSWeb.SettingsLive` renders the backup-email choice
        # under, for the same predicate, so the link never leads nowhere.
@@ -86,7 +95,7 @@ defmodule KilnCMSWeb.BackupSettingsLive do
        socket
        |> assign(:origin_refusal, ConsoleOriginComponents.refusal())
        |> assign(:rows, Settings.rows())
-       |> assign(:migrate_skipped?, Before.skip_reason(:migrate) == :disabled)}
+       |> assign(:skipped_vars, skipped_vars())}
     else
       {:noreply, push_navigate(socket, to: KilnCMSWeb.AccessDenied.path(:platform))}
     end
@@ -142,8 +151,8 @@ defmodule KilnCMSWeb.BackupSettingsLive do
             <div class="flex min-w-0 flex-col items-end gap-1 text-right">
               <.setting_value row={row} hidden?={hidden?(row, @origin_refusal)} />
               <span
-                :if={row.var == "BACKUP_BEFORE_MIGRATE" and row.value == true and @migrate_skipped?}
-                id="backup-before-migrate-skipped"
+                :if={row.var in @skipped_vars and row.value == true}
+                id={skipped_note_id(row.var)}
                 data-role="note"
                 class="inline-flex items-center gap-1 text-xs text-warning-ink"
               >
@@ -225,6 +234,17 @@ defmodule KilnCMSWeb.BackupSettingsLive do
 
   defp hidden?(%{var: var}, refusal), do: not is_nil(refusal) and var in @path_vars
 
+  # The on/off rows whose backup is skipped because in-app backups are off.
+  defp skipped_vars do
+    for {var, operation} <- @operation_vars,
+        Before.skip_reason(operation) == :disabled,
+        do: var
+  end
+
+  # "BACKUP_BEFORE_EMPTY_TRASH" -> "backup-before-empty-trash-skipped".
+  defp skipped_note_id(var),
+    do: (var |> String.downcase() |> String.replace("_", "-")) <> "-skipped"
+
   defp label("BACKUP_ENABLED"), do: gettext("In-app backups")
   defp label("BACKUP_DIR"), do: gettext("Backup directory")
   defp label("BACKUP_KEEP_DAYS"), do: gettext("Keep local backups for")
@@ -242,6 +262,17 @@ defmodule KilnCMSWeb.BackupSettingsLive do
 
   defp label("BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES"),
     do: gettext("Time limit for the backup before migrations")
+
+  defp label("BACKUP_BEFORE_EMPTY_TRASH"), do: gettext("Back up before Empty trash")
+
+  defp label("BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES"),
+    do: gettext("Reuse a backup before Empty trash from the last")
+
+  defp label("BACKUP_BEFORE_DELETE_FORM"),
+    do: gettext("Back up before deleting a form with submissions")
+
+  defp label("BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES"),
+    do: gettext("Reuse a backup before deleting a form from the last")
 
   defp label("BACKUP_BEFORE_ALLOW_FAILURE"), do: gettext("Go ahead when the backup fails")
 

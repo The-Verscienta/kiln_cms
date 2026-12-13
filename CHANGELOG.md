@@ -171,7 +171,7 @@ Every summary line below that was shortened links to its own entry there.
   ([#2530](https://github.com/The-Verscienta/kiln_cms/issues/2530) · [long form](docs/changelog/unreleased.md#overlay-trashed-writes-opt-out))
 
 - **Empty trash and deleting a form with submissions back up first.**
-  Each takes a database backup and holds it until it succeeds; a failed backup deletes nothing.
+  Each takes a database backup and holds it until it succeeds; a failed backup deletes nothing. Backups → Settings lists the new settings, and the **Backups before risky operations** posture check covers both operations.
   ([#2228](https://github.com/The-Verscienta/kiln_cms/issues/2228) · [long form](docs/changelog/unreleased.md#backup-before-editor-operations))
 - **Overview backup strips show the schedule, the last verified backup and the off-site copy, with a quiet line under the grid when all is well.**
   ([#2231](https://github.com/The-Verscienta/kiln_cms/issues/2231) · [long form](docs/changelog/unreleased.md#backup-overview-status-facts))

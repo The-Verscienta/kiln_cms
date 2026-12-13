@@ -7221,17 +7221,22 @@ The rows are `BACKUP_ENABLED`, `BACKUP_DIR`, `BACKUP_KEEP_DAYS`,
 (**Nothing** when no pattern is set), `BACKUP_LOCK_WAIT_SECONDS`,
 `BACKUP_FREE_SPACE_CHECK`, `BACKUP_RCLONE_REMOTE`,
 `BACKUP_RCLONE_REMOTE_PRUNE`, `BACKUP_BEFORE_MIGRATE`,
-`BACKUP_BEFORE_MIGRATE_REUSE_MINUTES`, `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES`
-and `BACKUP_BEFORE_ALLOW_FAILURE` (**Never** when no operation is let
+`BACKUP_BEFORE_MIGRATE_REUSE_MINUTES`, `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES`,
+`BACKUP_BEFORE_EMPTY_TRASH`, `BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES`,
+`BACKUP_BEFORE_DELETE_FORM`, `BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES` and
+`BACKUP_BEFORE_ALLOW_FAILURE` (**Never** when no operation is let
 through). Each is described in
 [environment-variables.md](environment-variables.md#in-app-backups-484),
 which **All backup variables** at the top of the tab opens.
 
-**Back up before migrations** shows `BACKUP_BEFORE_MIGRATE`'s own value. With
-**In-app backups** off (`BACKUP_ENABLED=false`) the boot takes no backup
-before migrating either, so a row that reads **On** then carries the note
-**Off while in-app backups are off** beside it (#3780). Turn
-`BACKUP_ENABLED` back on (or unset it) and restart to bring that backup back.
+**Back up before migrations**, **Back up before Empty trash** and **Back up
+before deleting a form with submissions** show their variables' own values
+(`BACKUP_BEFORE_MIGRATE`, `BACKUP_BEFORE_EMPTY_TRASH`,
+`BACKUP_BEFORE_DELETE_FORM`). With **In-app backups** off
+(`BACKUP_ENABLED=false`) none of those backups is taken either, so a row that
+reads **On** then carries the note **Off while in-app backups are off** beside
+it (#3780). Turn `BACKUP_ENABLED` back on (or unset it) and restart to bring
+those backups back.
 
 What the tab never shows:
 

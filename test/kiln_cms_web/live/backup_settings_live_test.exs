@@ -175,7 +175,9 @@ defmodule KilnCMSWeb.BackupSettingsLiveTest do
                     BACKUP_MEDIA_PART_MB BACKUP_MEDIA_EXCLUDE BACKUP_LOCK_WAIT_SECONDS
                     BACKUP_FREE_SPACE_CHECK BACKUP_RCLONE_REMOTE BACKUP_RCLONE_REMOTE_PRUNE
                     BACKUP_BEFORE_MIGRATE BACKUP_BEFORE_MIGRATE_REUSE_MINUTES
-                    BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES BACKUP_BEFORE_ALLOW_FAILURE) do
+                    BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES BACKUP_BEFORE_EMPTY_TRASH
+                    BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES BACKUP_BEFORE_DELETE_FORM
+                    BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES BACKUP_BEFORE_ALLOW_FAILURE) do
         assert has_element?(lv, "#backup-setting-#{var}[data-source=default]", var)
       end
 
@@ -307,6 +309,74 @@ defmodule KilnCMSWeb.BackupSettingsLiveTest do
 
       assert has_element?(lv, "#backup-setting-BACKUP_BEFORE_MIGRATE [data-role=value]", "Off")
       refute has_element?(lv, "#backup-before-migrate-skipped")
+    end
+
+    test "the editor operations' backups: value, source and a refused value", %{conn: conn} do
+      put_before(
+        empty_trash: false,
+        empty_trash_reuse_minutes: 0,
+        delete_form: true,
+        delete_form_reuse_minutes: 30,
+        sources: %{
+          "BACKUP_BEFORE_EMPTY_TRASH" => :env,
+          "BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES" => :env,
+          "BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES" => :refused
+        }
+      )
+
+      {:ok, lv, _html} = conn |> admin_conn() |> live(~p"/editor/backups/settings")
+
+      assert has_element?(lv, "#backup-setting-BACKUP_BEFORE_EMPTY_TRASH[data-source=env]")
+      assert source_of(lv, "BACKUP_BEFORE_EMPTY_TRASH") =~ "Back up before Empty trash"
+      assert source_of(lv, "BACKUP_BEFORE_EMPTY_TRASH") =~ "Off"
+      assert source_of(lv, "BACKUP_BEFORE_EMPTY_TRASH") =~ "Environment"
+      assert source_of(lv, "BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES") =~ "0 minutes"
+
+      assert has_element?(lv, "#backup-setting-BACKUP_BEFORE_DELETE_FORM[data-source=default]")
+      assert source_of(lv, "BACKUP_BEFORE_DELETE_FORM") =~ "On"
+      assert source_of(lv, "BACKUP_BEFORE_DELETE_FORM") =~ "Not set in the environment"
+
+      assert has_element?(
+               lv,
+               "#backup-setting-BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES[data-source=refused]"
+             )
+
+      assert source_of(lv, "BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES") =~ "30 minutes"
+
+      assert source_of(lv, "BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES") =~
+               "Your value was refused, default used"
+    end
+
+    # #3780, widened: the editor operations' backups are skipped too while
+    # in-app backups are off.
+    test "the editor operations' backups: On gets the note while in-app backups are off",
+         %{conn: conn} do
+      put_before(empty_trash: true, delete_form: true)
+      put_backups(enabled: false)
+
+      {:ok, lv, _html} = conn |> admin_conn() |> live(~p"/editor/backups/settings")
+
+      assert has_element?(
+               lv,
+               "#backup-setting-BACKUP_BEFORE_EMPTY_TRASH #backup-before-empty-trash-skipped",
+               "Off while in-app backups are off"
+             )
+
+      assert has_element?(
+               lv,
+               "#backup-setting-BACKUP_BEFORE_DELETE_FORM #backup-before-delete-form-skipped",
+               "Off while in-app backups are off"
+             )
+
+      # Off already says it, and nothing is skipped while backups are on.
+      put_before(empty_trash: false)
+      {:ok, lv, _html} = conn |> admin_conn() |> live(~p"/editor/backups/settings")
+      refute has_element?(lv, "#backup-before-empty-trash-skipped")
+      assert has_element?(lv, "#backup-before-delete-form-skipped")
+
+      put_backups(enabled: true)
+      {:ok, lv, _html} = conn |> admin_conn() |> live(~p"/editor/backups/settings")
+      refute has_element?(lv, "#backup-before-delete-form-skipped")
     end
   end
 

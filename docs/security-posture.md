@@ -282,7 +282,7 @@ Each check has an id, used in logs, telemetry and by plugins. A check with no
 | Human verification (`core.human_verification`) | This installation | The human-verification settings | | No usable provider, both checks off, or `KILN_CHALLENGE_DISABLED` | | Environment |
 | Kiln version (`core.release`) | This installation | The cached answer of the update check | | A newer release exists | Unknown: no answer yet, or the update check failed. N/A: `KILN_UPDATE_CHECK=false` | **Operations → System** (`/editor/system`) |
 | Security notices for Kiln (`core.security_notices`) | This installation | The cached security notices feed, against the running Kiln's version | A notice of any severity covers this version | | Unknown: no answer yet, the feed didn't answer or its URL is invalid, a notice names Kiln but can't be matched, or this build's version can't be read. N/A: `KILN_UPDATE_CHECK=false`, or the notices feed is off | **Operations → System** (`/editor/system`) |
-| Backups before risky operations (`core.pre_operation_backups`) | This installation | `BACKUP_ENABLED`, `BACKUP_BEFORE_MIGRATE` and `BACKUP_BEFORE_ALLOW_FAILURE` | | `BACKUP_BEFORE_ALLOW_FAILURE` names any operation | N/A: `BACKUP_ENABLED=false` or `BACKUP_BEFORE_MIGRATE=false` | Environment |
+| Backups before risky operations (`core.pre_operation_backups`) | This installation | `BACKUP_ENABLED`, `BACKUP_BEFORE_MIGRATE`, `BACKUP_BEFORE_EMPTY_TRASH`, `BACKUP_BEFORE_DELETE_FORM` and `BACKUP_BEFORE_ALLOW_FAILURE` | | `BACKUP_BEFORE_ALLOW_FAILURE` names an operation whose backup is on | N/A: `BACKUP_ENABLED=false`, or all three `BACKUP_BEFORE_*` operation settings are false | Environment |
 | Installed plugins (`core.plugin_health`) | This installation | The cached answer of the plugin health check: each plugin against hex.pm and the security notices feed | A plugin's package changed on Hex since this build, a high, critical or unrated security notice covers it, or Hex retired it for security | A low or medium notice, not on Hex, retired for another reason, no release on Hex for 24 months, or a `kiln_plugin` requirement this Kiln doesn't meet | Unknown: no answer yet, or Hex or the notices feed didn't answer. N/A: no plugin from Hex, git or a path, or plugin checks are off | **Operations → System** (`/editor/system`) |
 
 One more line, **Plugin security checks** (`core.plugin_checks_unread`),
@@ -677,24 +677,31 @@ You need to be a platform administrator.
 ### Backups before risky operations
 
 Whether a failed backup before a risky operation still stops it (#2228).
-Each boot that has a migration pending takes a database backup first, and a
-backup that fails stops the boot before any migration runs
+Each boot that has a migration pending takes a database backup first, and so
+do the editor's **Empty trash** and deleting a form that has submissions; a
+backup that fails stops the operation
 ([Backups before risky operations](backups.md#backups-before-risky-operations-2228)).
 `BACKUP_BEFORE_ALLOW_FAILURE` lets an operation go ahead after its backup
-failed. It is meant for one deploy, and left set it lets the next migration
-run with no backup behind it.
+failed. It is meant for one deploy, and left set it lets the next such
+operation run with no backup behind it.
 
 | Line | When |
 | --- | --- |
-| **OK**: "A failed backup stops the operation it was taken for." | The backup is on and `BACKUP_BEFORE_ALLOW_FAILURE` is unset. |
-| **Review**: "BACKUP_BEFORE_ALLOW_FAILURE lets these run after a failed backup: *operations*." | `BACKUP_BEFORE_ALLOW_FAILURE` names any operation (`all` lists every one). Unset it once the deploy that needed it is done. |
-| **Not applicable**: "In-app backups are off (BACKUP_ENABLED=false), so none is taken before migrations." | `BACKUP_ENABLED=false`. |
-| **Not applicable**: "No backup is taken before migrations (BACKUP_BEFORE_MIGRATE=false)." | `BACKUP_BEFORE_MIGRATE=false`. |
+| **OK**: "A failed backup stops the operation it was taken for." | At least one operation's backup is on, and `BACKUP_BEFORE_ALLOW_FAILURE` names none of those. |
+| **Review**: "BACKUP_BEFORE_ALLOW_FAILURE lets these run after a failed backup: *operations*." | `BACKUP_BEFORE_ALLOW_FAILURE` names an operation whose backup is on (`all` names every one). It lists only those. Unset it once the deploy that needed it is done. |
+| **Not applicable**: "In-app backups are off (BACKUP_ENABLED=false), so none is taken before risky operations." | `BACKUP_ENABLED=false`. |
+| **Not applicable**: "No backup is taken before any risky operation (*settings*)." | `BACKUP_BEFORE_MIGRATE`, `BACKUP_BEFORE_EMPTY_TRASH` and `BACKUP_BEFORE_DELETE_FORM` are all false. |
 
-Turning the backup off is **Not applicable** rather than **Review**: there is
+When some operations take a backup and others don't, an **OK** or **Review**
+line ends with "No backup is taken before *operations* (*settings*).", for
+example `No backup is taken before delete_form (BACKUP_BEFORE_DELETE_FORM=false).`,
+so it is never read as covering them.
+
+Turning a backup off is **Not applicable** rather than **Review**: there is
 then no backup for a failure to stop on, and an installation that backs its
-database up another way chose that. It is **Not applicable** even with
-`BACKUP_BEFORE_ALLOW_FAILURE` set. The check reads the settings of the
+database up another way chose that. `BACKUP_BEFORE_ALLOW_FAILURE` naming an
+operation whose backup is off changes nothing, so it does not count; with
+every backup off the check is **Not applicable** even with it set. The check reads the settings of the
 node serving the page. A value of
 `BACKUP_BEFORE_ALLOW_FAILURE` with an unknown name is refused at boot, so it
 reads as unset here.

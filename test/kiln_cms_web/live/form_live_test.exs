@@ -463,6 +463,40 @@ defmodule KilnCMSWeb.FormLiveTest do
         args: %{"operation" => "delete_form", "form_id" => form.id, "was_active" => true}
       )
     end
+
+    # A form with a closed message still answers publicly once the request
+    # closes it, but nobody should copy the embed of a form about to go.
+    test "hides its public addresses and embed code while it waits, after a reload too",
+         %{conn: conn} do
+      admin = authed_user(:admin)
+      slug = "fl-going-#{System.unique_integer([:positive])}"
+
+      form =
+        CMS.create_form!(%{name: "Going", slug: slug, closed_message: "Closed for good."},
+          actor: admin
+        )
+
+      CMS.create_form_submission!(%{form_id: form.id, data: %{"email" => "a@example.com"}},
+        authorize?: false,
+        tenant: form.org_id
+      )
+
+      conn = log_in(conn, admin)
+      {:ok, lv, _html} = live(conn, ~p"/editor/forms")
+      assert has_element?(lv, "#copy-embed-#{form.id}")
+
+      lv
+      |> element(~s(button[phx-click="delete_form"][phx-value-id="#{form.id}"]))
+      |> render_click()
+
+      assert has_element?(lv, "#form-deleting-#{form.id}")
+      refute has_element?(lv, "#form-links-#{form.id}")
+      refute has_element?(lv, "#copy-embed-#{form.id}")
+
+      {:ok, lv, _html} = live(conn, ~p"/editor/forms")
+      assert has_element?(lv, "#form-deleting-#{form.id}")
+      refute has_element?(lv, "#form-links-#{form.id}")
+    end
   end
 
   describe "public addresses (#1783)" do

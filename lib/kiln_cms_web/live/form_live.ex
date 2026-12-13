@@ -421,9 +421,11 @@ defmodule KilnCMSWeb.FormLive do
                     the JSON API, each labelled for what it is. An inactive form
                     answers 404 on all three, so it advertises none of them,
                     unless it has a closed message: then all three answer with
-                    the message (#2264, #3813). --%>
+                    the message (#2264, #3813). A form being deleted after a
+                    backup shows none of this: nobody should copy an embed
+                    for a form about to disappear. --%>
               <div
-                :if={answers_publicly?(form)}
+                :if={answers_publicly?(form) and not Map.has_key?(@deleting, form.id)}
                 id={"form-links-#{form.id}"}
                 class="space-y-2 text-xs text-base-content/70"
               >
@@ -473,7 +475,7 @@ defmodule KilnCMSWeb.FormLive do
                 </p>
               </div>
               <p
-                :if={!answers_publicly?(form)}
+                :if={!answers_publicly?(form) and not Map.has_key?(@deleting, form.id)}
                 id={"form-links-#{form.id}"}
                 class="text-xs text-base-content/70"
               >

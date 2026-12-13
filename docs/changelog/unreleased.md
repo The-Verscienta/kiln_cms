@@ -304,6 +304,7 @@ carries the reasoning.
     - `BACKUP_BEFORE_EMPTY_TRASH` and `BACKUP_BEFORE_DELETE_FORM` (default `true`; `false` deletes at once, with a warning).
     - `BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES` and `BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES` (0–1440, default 10).
     - `BACKUP_BEFORE_ALLOW_FAILURE` with `empty_trash`, `delete_form` or `all` lets a failed backup through.
+  - **Where it shows.** Backups → Settings lists `BACKUP_BEFORE_EMPTY_TRASH`, `BACKUP_BEFORE_DELETE_FORM` and their `_REUSE_MINUTES` settings, noting "Off while in-app backups are off" when that applies. The **Backups before risky operations** posture check now judges all three operations: it warns about a `BACKUP_BEFORE_ALLOW_FAILURE` override for any operation that still takes a backup, and names the operations that take none. While a form waits to be deleted, the forms list hides its public addresses and embed code.
   - **Not covered:**
     - The per-item **Purge** and the nightly trash purge still delete without a backup.
     - Neither operation has an API path, so JSON:API, GraphQL and MCP are unchanged.
