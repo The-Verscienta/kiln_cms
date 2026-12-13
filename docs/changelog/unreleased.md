@@ -518,7 +518,7 @@ carries the reasoning.
 
   `mix kiln.plugins.doctor` names plugins the same way: a `name/0` that blocks or fails names the plugin by its module. Log lines a plugin writes while being read now keep the request's `request_id`. The Security posture report's "checks could not be read" warning is logged once per plugin per node, not on every report: the report itself still shows the line every time.
 
-  Developers: `KilnCMS.Security.Posture.Registry.of_plugins/2` now answers `{plugin, checks, :ok | {:unread, :timeout | :crashed}}` triples, not pairs. `Kiln.Plugins.manifest/0` gains `security_checks_unread` and `unread` (each `nil | :timeout | :crashed`), and `manifests/1` takes `timeout:`. The plugin SDK is unchanged.
+  Developers: `KilnCMS.Security.Posture.Registry.of_plugins/2` now answers `{plugin, checks, :ok | {:unread, :timeout | :crashed}}` triples, not pairs. Each plugin manifest gains `security_checks_unread` and `unread` (each `nil | :timeout | :crashed`), and `Kiln.Plugins.manifests/1` takes `timeout:`. The plugin SDK is unchanged.
 
 
 ## Fixed
