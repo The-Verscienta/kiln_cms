@@ -1288,7 +1288,10 @@ itself; the retention prune runs it as the `:form_retention` system actor,
 which is admitted to it and nothing else here (the `:forms` actor is refused
 it). `erase_by_email` deletes the site's entries that hold one address, for an
 erasure request: `OrgAdmin` alone admits it. Both refuse a call with no tenant
-and record a `form_entries_deleted` security event in the same transaction.
+and record a `form_entries_deleted` security event. `erase_by_email` records it
+in the delete's transaction; `prune_expired` deletes in batches of 1,000, each
+its own transaction, and records one event per form per run, after the last
+batch (#3813).
 
 ## Redirects & branding — `Redirect`, `SiteBranding`, `SiteSecurityTxt`
 

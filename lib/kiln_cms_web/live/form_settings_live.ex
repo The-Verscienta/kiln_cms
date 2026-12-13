@@ -83,6 +83,8 @@ defmodule KilnCMSWeb.FormSettingsLive do
      |> assign(:redirects_draft, nil)
      |> assign(:redirects_error, nil)
      |> assign(:erase_email, "")
+     # Whether this server runs the daily deletion job (#3813).
+     |> assign(:retention_job_on, KilnCMS.Forms.RetentionWorker.enabled?())
      |> load_settings()}
   end
 
@@ -572,6 +574,17 @@ defmodule KilnCMSWeb.FormSettingsLive do
             {gettext(
               "How long this site's forms keep their entries, spam included. Each entry is deleted once this long has passed since it arrived, by a job that runs once a day. A form can choose its own on its General tab. Export the entries you want to keep before then."
             )}
+            <.learn_more id="form-retention-docs" section="delete-old-entries-automatically" />
+          </p>
+          <p
+            :if={!@retention_job_on}
+            id="form-retention-job-off"
+            class="flex items-start gap-1 text-sm text-base-content/80"
+          >
+            <.icon name="hero-information-circle" class="mt-px size-5 shrink-0" />
+            {gettext(
+              "The daily job that deletes entries is turned off on this server, so no entries are deleted until it is turned back on."
+            )}
           </p>
 
           <p
@@ -619,6 +632,7 @@ defmodule KilnCMSWeb.FormSettingsLive do
             {gettext(
               "Emails and webhooks already sent, and exports already downloaded, keep their copies."
             )}
+            <.learn_more id="form-erase-docs" section="erase-entries-by-email-address" />
           </p>
 
           <.form for={@erase_form} id="form-erase-form" phx-submit="erase_entries" class="space-y-3">
@@ -697,5 +711,25 @@ defmodule KilnCMSWeb.FormSettingsLive do
       forbidden: gettext("You don't have permission to delete this site's form entries."),
       fallback: gettext("The entries could not be deleted. Nothing was deleted.")
     )
+  end
+
+  # A console "Learn more" link to a `docs/forms.md` section (#3813).
+  attr :id, :string, required: true
+  attr :section, :string, required: true
+
+  defp learn_more(assigns) do
+    ~H"""
+    <a
+      id={@id}
+      href={docs_url("forms.md#" <> @section)}
+      target="_blank"
+      rel="noopener"
+      class="link inline-flex items-center gap-1 font-medium text-primary-ink"
+    >
+      {gettext("Learn more")}
+      <.icon name="hero-arrow-top-right-on-square" class="size-3.5" />
+      <span class="sr-only">{gettext("(opens in a new tab)")}</span>
+    </a>
+    """
   end
 end

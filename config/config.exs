@@ -1021,7 +1021,11 @@ config :phoenix, :filter_parameters, [
   "secret",
   "authorization",
   "Authorization",
-  "api_key"
+  "api_key",
+  # The address typed into Forms → Form settings → Erase a visitor's entries
+  # (`erase[email]`, #3813): LiveView's debug-level event log would otherwise
+  # write the very address being erased. Masks the whole `erase` map.
+  "erase"
 ]
 
 # The embedded form's human-verification mount (#2249): an esbuild profile of
