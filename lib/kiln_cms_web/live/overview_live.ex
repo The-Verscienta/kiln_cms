@@ -13,9 +13,10 @@ defmodule KilnCMSWeb.OverviewLive do
   require Ash.Query
 
   import KilnCMSWeb.BackupComponents,
-    only: [freshness_lines: 1, offsite_headline: 1, retention_lines: 1, until: 1]
+    only: [freshness_lines: 1, offsite_headline: 1, retention_lines: 1, status_facts: 1, until: 1]
 
   alias KilnCMS.Accounts.ApiKey
+  alias KilnCMS.Backups.Setup
   alias KilnCMS.Branding
   alias KilnCMS.CMS
   alias KilnCMS.CMS.ContentTypes
@@ -541,7 +542,12 @@ defmodule KilnCMSWeb.OverviewLive do
               "Scheduled backups run from the in-app schedules on the Schedule tab of Backups or from a cron job set up by whoever runs this server. You can take the first one now from Backups."
             )}
           </span>
-          <.backup_strip_links scheduled?={@backup_scheduled?} setup?={true} />
+          <.backup_facts facts={@backup_facts} />
+          <.backup_strip_links
+            scheduled?={@backup_scheduled?}
+            setup?={true}
+            offsite?={offsite_to_fix?(@backup_facts)}
+          />
         </.overview_strip>
 
         <.overview_strip
@@ -588,7 +594,11 @@ defmodule KilnCMSWeb.OverviewLive do
               "Scheduled backups run from the in-app schedules on the Schedule tab of Backups or from the server's cron job — check both, or take one now from Backups."
             )}
           </span>
-          <.backup_strip_links scheduled?={@backup_scheduled?} />
+          <.backup_facts facts={@backup_facts} />
+          <.backup_strip_links
+            scheduled?={@backup_scheduled?}
+            offsite?={offsite_to_fix?(@backup_facts)}
+          />
         </.overview_strip>
 
         <%!-- Unsigned content (#1929): provenance is on but no key resolves,
@@ -935,6 +945,32 @@ defmodule KilnCMSWeb.OverviewLive do
 
           <.tile :for={tile <- @tiles} tile={tile} />
         </div>
+
+        <%!-- Healthy backups (part of #2231): one quiet line under the grid,
+              not a strip. The "no permanent green banner" rule (#484, #1772)
+              stands: no border, no box, muted text, read only by whoever looks
+              for it. The strips above are what speak up; this answers "are we
+              backed up?" without a visit to Backups. Platform admins only,
+              like the strips. --%>
+        <p
+          :if={@platform_admin? and @backup_state == :ok and @backup_facts != []}
+          id="overview-backup-status"
+          class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-base-content/70"
+        >
+          <.icon name="hero-shield-check" class="size-4 shrink-0 text-success-ink" />
+          <span class="font-medium text-base-content/80">{gettext("Backups")}</span>
+          <%= for fact <- @backup_facts do %>
+            <span aria-hidden="true">·</span>
+            <span data-role="backup-fact" data-fact={fact.key}>{fact.text}</span>
+          <% end %>
+          <.link
+            navigate={~p"/editor/backups"}
+            data-role="open-backups"
+            class="font-medium text-primary-ink hover:underline"
+          >
+            {gettext("Open Backups")} <span aria-hidden="true">→</span>
+          </.link>
+        </p>
       </div>
     </Layouts.console>
     """
@@ -1083,6 +1119,45 @@ defmodule KilnCMSWeb.OverviewLive do
   # two values the strip needs, so the whole `Backups.status/0` map isn't held
   # in the socket for a banner that is usually absent.
 
+  # Where backups stand, under a strip's headline (part of #2231): the
+  # schedule, the last verified backup and the off-site copy, from
+  # `BackupComponents.status_facts/1`. A fact that needs fixing is marked;
+  # the links below the facts are where to fix it.
+  attr :facts, :list, required: true
+
+  defp backup_facts(assigns) do
+    ~H"""
+    <ul
+      :if={@facts != []}
+      data-role="backup-facts"
+      class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-base-content/70"
+    >
+      <li
+        :for={fact <- @facts}
+        data-role="backup-fact"
+        data-fact={fact.key}
+        data-ok={to_string(fact.ok?)}
+        class="inline-flex items-center gap-1"
+      >
+        <.icon
+          :if={fact.ok? == false}
+          name="hero-exclamation-circle"
+          class="size-3.5 shrink-0 text-warning-ink"
+        />
+        <.icon
+          :if={fact.ok? == true}
+          name="hero-check-circle"
+          class="size-3.5 shrink-0 text-success-ink"
+        />
+        <span class={fact.ok? == false && "font-medium text-base-content"}>{fact.text}</span>
+      </li>
+    </ul>
+    """
+  end
+
+  # The off-site fact needs fixing: the strip links to the Destinations tab.
+  defp offsite_to_fix?(facts), do: Enum.any?(facts, &(&1.key == :offsite and &1.ok? == false))
+
   # The two ways forward from a backup strip (#1772): the panel (back up now,
   # read the manifest) and the operator guide that owns the schedule.
   @backup_guide_url "https://github.com/The-Verscienta/kiln_cms/blob/main/docs/backups.md"
@@ -1092,6 +1167,7 @@ defmodule KilnCMSWeb.OverviewLive do
   # alarm strip is about a backup that broke, which setup doesn't fix.
   attr :scheduled?, :boolean, default: false
   attr :setup?, :boolean, default: false
+  attr :offsite?, :boolean, default: false
 
   defp backup_strip_links(assigns) do
     assigns = assign(assigns, :guide_url, @backup_guide_url)
@@ -1116,6 +1192,14 @@ defmodule KilnCMSWeb.OverviewLive do
         class="underline"
       >
         {gettext("Open the schedule")}
+      </.link>
+      <.link
+        :if={@offsite?}
+        navigate={~p"/editor/backups/destinations"}
+        data-role="open-destinations"
+        class="underline"
+      >
+        {gettext("Check off-site destinations")}
       </.link>
       <a
         href={@guide_url}
@@ -1228,6 +1312,7 @@ defmodule KilnCMSWeb.OverviewLive do
     |> assign(:backup_headline, backup_headline(status))
     |> assign(:backup_scheduled?, backup_scheduled?(status))
     |> assign(:backup_next_at, backup_next_at(status))
+    |> assign(:backup_facts, status_facts(status))
   end
 
   defp assign_backup_warning(socket) do
@@ -1237,6 +1322,7 @@ defmodule KilnCMSWeb.OverviewLive do
     |> assign(:backup_headline, [])
     |> assign(:backup_scheduled?, false)
     |> assign(:backup_next_at, nil)
+    |> assign(:backup_facts, [])
   end
 
   # When the next scheduled backup of the components the strip is about (one
@@ -1275,14 +1361,13 @@ defmodule KilnCMSWeb.OverviewLive do
   # A backup that reached only some of its off-site destinations is the alarm
   # too (#2220), however fresh, and so is retention that was skipped or
   # stopped part-way (#2487): the backups pile up behind a green strip. So is
-  # a destination no backup has reached lately (#2229).
+  # a destination no backup has reached lately (#2229). The alarm is
+  # `Setup.alarm?/2`, the one predicate the Backups tab's red headline and
+  # the setup page's "protected" ask too (part of #2231).
   defp backup_state(status) do
     cond do
       Enum.all?(status.components, fn {_component, cs} -> cs.never? end) -> :never
-      status.stale? or status.failed? -> :alarm
-      offsite_headline(status.offsite) != nil -> :alarm
-      status.destinations_stale != [] -> :alarm
-      status.retention != [] -> :alarm
+      Setup.alarm?(status, offsite_headline(status.offsite) != nil) -> :alarm
       true -> :ok
     end
   end
