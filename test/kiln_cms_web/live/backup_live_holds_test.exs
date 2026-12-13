@@ -13,6 +13,7 @@ defmodule KilnCMSWeb.BackupLiveHoldsTest do
   @moduletag :capture_log
 
   import KilnCMS.Test.OperationHolds
+  import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest
 
   alias KilnCMS.Accounts.User
@@ -578,6 +579,24 @@ defmodule KilnCMSWeb.BackupLiveHoldsTest do
     refute lv |> element("#backup-hold-release-#{hold.id}") |> render() =~ "didn't finish"
   end
 
+  test "a hold whose job was killed mid-operation (swept:killed): says so, with Release",
+       %{conn: conn, admin: admin} do
+    hold = hold!(:running, @stamp)
+    Backups.fail_backup_operation_hold!(hold, %{error: "swept:killed"}, actor: Backups.system())
+    lv = mount(conn, admin)
+
+    assert has_element?(lv, "#backup-hold-#{hold.id}", "held (its job was stopped)")
+    why = ~s|#backup-hold-release-#{hold.id} [data-role="release-why"]|
+
+    assert has_element?(
+             lv,
+             why,
+             "was stopped (a deploy, or its time limit) while it was deleting"
+           )
+
+    assert has_element?(lv, ~s|#backup-hold-release-#{hold.id} button[phx-click="release_hold"]|)
+  end
+
   test "a hold its job refused before the operation started: ended, saying why, no Release",
        %{conn: conn, admin: admin} do
     hold = token!(hold!(:ready, @stamp))
@@ -592,5 +611,101 @@ defmodule KilnCMSWeb.BackupLiveHoldsTest do
 
     refute has_element?(lv, "#backup-holding-#{hold.id}")
     refute has_element?(lv, ~s|[phx-click="release_hold"]|)
+  end
+
+  describe "Waiting on a backup (#3839)" do
+    alias KilnCMS.Backups.Before.OperationWorker
+
+    defp queue_delete!(org, form, actor) do
+      {:ok, job} =
+        Oban.insert(
+          OperationWorker.new(%{
+            "operation" => "delete_form",
+            "org_id" => org.id,
+            "actor_id" => actor.id,
+            "ref" => Ash.UUID.generate(),
+            "form_id" => form.id,
+            "detail" => 1,
+            "was_active" => true
+          })
+        )
+
+      job
+    end
+
+    test "lists every site's operations, with site and form names and where each is",
+         %{conn: conn, admin: admin} do
+      org = KilnCMS.Accounts.default_org()
+      form = KilnCMS.FormFixtures.form!(%{name: "Volunteer signup"}, actor: admin)
+      queued = queue_delete!(org, form, admin)
+
+      {:ok, trash} =
+        Oban.insert(
+          OperationWorker.new(%{
+            "operation" => "empty_trash",
+            "org_id" => org.id,
+            "actor_id" => admin.id,
+            "ref" => Ash.UUID.generate(),
+            "cutoff" => DateTime.to_iso8601(DateTime.utc_now())
+          })
+        )
+
+      # The trash job is waiting for its backup: executing, with a hold.
+      Repo.update_all(
+        from(j in Oban.Job, where: j.id == ^trash.id),
+        set: [state: "executing", attempted_at: DateTime.utc_now()]
+      )
+
+      hold!(:waiting, nil, %{operation_ref: trash.args["ref"], org_id: org.id})
+
+      lv = mount(conn, admin)
+      row = "#backup-operation-#{queued.args["ref"]}"
+
+      assert has_element?(lv, "#backup-operations h2", "Waiting on a backup")
+      assert has_element?(lv, row, org.name)
+      assert has_element?(lv, row, "Deleting the form Volunteer signup")
+      assert has_element?(lv, ~s|#{row} [data-role="state"]|, "queued")
+
+      trash_row = "#backup-operation-#{trash.args["ref"]}"
+      assert has_element?(lv, trash_row, "Empty trash")
+      assert has_element?(lv, ~s|#{trash_row} [data-role="state"]|, "waiting for its backup")
+      assert has_element?(lv, trash_row, "started ")
+    end
+
+    test "a killed job, and none at all: no section", %{conn: conn, admin: admin} do
+      org = KilnCMS.Accounts.default_org()
+      form = KilnCMS.FormFixtures.form!(%{}, actor: admin)
+      job = queue_delete!(org, form, admin)
+
+      Repo.update_all(
+        from(j in Oban.Job, where: j.id == ^job.id),
+        set: [
+          state: "executing",
+          attempted_at: DateTime.add(DateTime.utc_now(), -151 * 60, :second)
+        ]
+      )
+
+      lv = mount(conn, admin)
+      refute has_element?(lv, "#backup-operations")
+    end
+
+    test "the list follows on its own tick", %{conn: conn, admin: admin} do
+      previous = Application.get_env(:kiln_cms, BackupLive, [])
+      Application.put_env(:kiln_cms, BackupLive, Keyword.put(previous, :operations_poll_ms, 20))
+      on_exit(fn -> Application.put_env(:kiln_cms, BackupLive, previous) end)
+
+      org = KilnCMS.Accounts.default_org()
+      form = KilnCMS.FormFixtures.form!(%{}, actor: admin)
+      job = queue_delete!(org, form, admin)
+      lv = mount(conn, admin)
+      assert has_element?(lv, "#backup-operation-#{job.args["ref"]}")
+
+      Repo.update_all(from(j in Oban.Job, where: j.id == ^job.id),
+        set: [state: "completed"]
+      )
+
+      Process.sleep(100)
+      refute has_element?(lv, "#backup-operations")
+    end
   end
 end

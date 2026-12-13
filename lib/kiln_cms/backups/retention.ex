@@ -135,7 +135,8 @@ defmodule KilnCMS.Backups.Retention do
   ### A held backup deleted outside the app (#2931)
 
   A host whose `scripts/backup.sh` predates the hold markers ignores them,
-  and its cron prune deletes what a schedule keeps. Each sync spots that from
+  and its cron prune deletes what a schedule or a pre-operation hold (#2228)
+  keeps. Each sync spots that from
   the `.hold` markers the scan listed, before any is written or removed
   (`held_deleted_candidates/2`): a held unit with no member left at all (the
   v1.9.x script's `remove_unit` deletes the sidecar too), or none but its
@@ -941,7 +942,8 @@ defmodule KilnCMS.Backups.Retention do
     more = if count > @log_units, do: " and #{count - @log_units} more", else: ""
 
     Logger.warning(
-      "#{count} backup(s) a schedule keeps were deleted outside the app although their " <>
+      "#{count} backup(s) a schedule or an editor operation keeps were deleted outside " <>
+        "the app although their " <>
         ".hold markers kept them: #{named}#{more}. The host's scripts/backup.sh is " <>
         "probably older than this release and ignores .hold markers"
     )

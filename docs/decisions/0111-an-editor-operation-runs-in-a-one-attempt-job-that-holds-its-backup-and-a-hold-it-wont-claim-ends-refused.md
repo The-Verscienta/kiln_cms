@@ -111,7 +111,15 @@ the backup off for that operation; it then runs at once with a warning.
   the button is pressed. The page says the operation waits for a backup,
   and says how it ended.
 - A form being deleted stops taking submissions from the request until it is
-  deleted or the job gives up.
+  deleted or the job gives up. A job killed before its own end ran (a
+  deploy, its time limit) gives up nothing itself; since #3840 the hold
+  sweep finds it (every end stamps the job's meta `settled`, and each
+  deletion `started` first) and reopens the form as the admin who asked,
+  unless the deletion started, the form changed since, another delete of it
+  is queued, or that admin no longer may. A restored dump whose job is
+  `executing` therefore reopens the form only for an admin `RestoreHold`
+  doesn't hold. A `:running` hold whose job was killed becomes
+  `operation_failed` (`swept:killed`) at once rather than after 24 hours.
 - The per-item **Purge** button and the nightly trash purge still delete
   without a backup.
 - A refused hold's backup ages out like any other once its `.keep` is gone.

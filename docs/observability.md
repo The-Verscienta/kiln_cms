@@ -675,7 +675,7 @@ enumeration and nothing else:
 |--------|------|-------|--------|
 | `kiln_cms_backups_retention_skipped_count` | counter | `scope` (`local`, `destination`) | Retention passes that deleted nothing because they couldn't start. Backups build up while it rises. |
 | `kiln_cms_backups_retention_stopped_count` | counter | `scope` | Retention passes that stopped part-way through deleting. |
-| `kiln_cms_backups_hold_deleted_outside_count` | sum of `count` | `scope` (`local`) | Backups a schedule keeps found deleted outside the app, usually by a host `scripts/backup.sh` older than the hold markers. |
+| `kiln_cms_backups_hold_deleted_outside_count` | sum of `count` | `scope` (`local`) | Backups a schedule or an editor operation keeps found deleted outside the app, usually by a host `scripts/backup.sh` older than the hold markers. |
 | `kiln_cms_backups_notice_failed_count` | counter | `kind` (`retention`, `held_deleted`) | Warnings that couldn't be recorded, so the Backups page and Home don't show them. The log line and the events above still fire. |
 
 The events also carry the reason and, on a destination, its key; neither is

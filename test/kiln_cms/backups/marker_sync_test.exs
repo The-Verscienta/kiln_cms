@@ -1425,7 +1425,7 @@ defmodule KilnCMS.Backups.MarkerSyncTest do
       assert holds(dir) == ["db/kiln-#{@cron}.hold"]
 
       line =
-        "a backup a schedule keeps was deleted outside the app: " <>
+        "a backup a schedule or an editor operation keeps was deleted outside the app: " <>
           "Database backup of 2026-07-01 03:17 UTC."
 
       conn = signed_in_conn(BackupSchedules.platform_admin())

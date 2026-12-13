@@ -25,7 +25,9 @@ defmodule KilnCMS.Backups.OperationHold do
       interrupted is moved to `:operation_failed` by the sweeper, with the
       error `swept:claim`.
     * `:operation_failed`: the operation raised or returned an error, or the
-      sweeper gave up on it (`swept:stuck`) or on its claim (`swept:claim`).
+      sweeper gave up on it (`swept:stuck`), found its job killed
+      mid-operation (`swept:killed`, #3840) or gave up on its claim
+      (`swept:claim`).
       Never released automatically: a platform admin releases it
       (`:release`).
     * `:abandoned`: never claimed, or refused. The sweeper abandons a `:ready`
@@ -288,10 +290,14 @@ defmodule KilnCMS.Backups.OperationHold do
       require_atomic? false
       change get_and_lock_for_update()
       # Also from an `:operation_failed` the sweeper set on a hold that ran
-      # too long (`swept:stuck`): a late success still ends it.
+      # too long (`swept:stuck`), or whose job it judged killed
+      # (`swept:killed`, #3840): a late success still ends it.
       # Never from `swept:claim`: that row was never `:running`, so a success
       # can't be its own.
-      change {From, from: [:running], also: [operation_failed: "swept:stuck"]}
+      change {From,
+              from: [:running],
+              also: [operation_failed: "swept:stuck", operation_failed: "swept:killed"]}
+
       change set_attribute(:status, :succeeded)
       change set_attribute(:finished_at, &DateTime.utc_now/0)
       change {SyncHolds, what: "a pre-operation hold ended"}

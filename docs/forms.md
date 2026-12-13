@@ -41,7 +41,12 @@ and review submissions in the same builder.
   `unavailable`, or empty when the form asked for none), plus a timestamp.
   **Privacy-first: no IP, no user agent** (rate limiting uses the IP
   transiently). Admin-only to read, moderate, or delete; deleting a form
-  removes its submissions. Entries can also be deleted on a schedule
+  removes its submissions. A form with submissions is closed at once and
+  deleted after a backup; if that job is killed before it deletes (a
+  deploy, or its 150-minute limit), the form is opened again at the next
+  sweep after the limit, unless someone changed it since or another delete
+  of it is queued ([Backups before an editor operation](backups.md#backups-before-an-editor-operation)).
+  Entries can also be deleted on a schedule
   ([Delete old entries automatically](#delete-old-entries-automatically))
   or by email address ([Erase entries by email address](#erase-entries-by-email-address)).
 - `FormSpamSettings` — one row per org, a disallowed-keyword list for the

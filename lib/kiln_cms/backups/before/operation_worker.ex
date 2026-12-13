@@ -49,6 +49,16 @@ defmodule KilnCMS.Backups.Before.OperationWorker do
   but this job claims holds, and the sweeper abandons it an hour after it
   is `:ready`.
 
+  ## A job that was killed (#3840)
+
+  Every end stamps the job's meta `settled: true` once its own reopen and
+  broadcast have run, and the deletion stamps `started: true` just before
+  it deletes (`Operations.mark_job/2`); without a hold, a `started` that
+  can't be written stops the deletion (`:not_recorded`). A job that is over without `settled` was
+  killed (a deploy, its time limit) before its end could reopen its form
+  or tell its page: `KilnCMS.Backups.Before.Orphans` does both, from the
+  hold sweep, and `started` tells it never to undo anything.
+
   ## Progress
 
   Broadcast on `KilnCMS.Backups.Before.Operations.topic/1` of the site as
@@ -122,7 +132,7 @@ defmodule KilnCMS.Backups.Before.OperationWorker do
          org_id when is_binary(org_id) <- args["org_id"],
          ref when is_binary(ref) <- args["ref"] do
       ctx = %{operation: operation, org_id: org_id, ref: ref, args: args, job_id: job.id}
-      ctx |> run(job) |> finish(ctx)
+      ctx |> run(job) |> settle(ctx)
     else
       _malformed -> {:cancel, :malformed}
     end
@@ -154,7 +164,14 @@ defmodule KilnCMS.Backups.Before.OperationWorker do
     end
   end
 
-  defp read_admin(actor_id, org_id) do
+  @doc false
+  # The admin who asked, asked again: `{:ok, user, org}`, `{:refused, why}`
+  # (no account, erased, held after a restore, not an admin of the site by
+  # its effective tier, no site) or `{:error, reason}` when unreadable. Also
+  # `KilnCMS.Backups.Before.Orphans`', before it reopens a form as them.
+  @spec read_admin(String.t(), String.t()) ::
+          {:ok, struct(), struct()} | {:refused, atom()} | {:error, term()}
+  def read_admin(actor_id, org_id) do
     with {:ok, user} <- read_user(actor_id),
          :ok <- still_admin(user, org_id),
          {:ok, org} <- read_org(org_id) do
@@ -382,8 +399,11 @@ defmodule KilnCMS.Backups.Before.OperationWorker do
     end
   end
 
+  # The claimed hold (`:running`) already records that it started; the
+  # job's mark is a second record, and its failure is only logged.
   defp held(ctx, hold) do
     broadcast(ctx, %{status: :running})
+    _recorded = started(ctx)
 
     case delete(ctx) do
       {:ok, result} ->
@@ -411,11 +431,20 @@ defmodule KilnCMS.Backups.Before.OperationWorker do
         Before.describe(why_reason(why, ctx.operation))
     )
 
-    broadcast(ctx, %{status: :running})
+    # No hold says it started: the job's own mark is the only record, so
+    # without it nothing is deleted (a sweep would take a killed job for
+    # one that never began).
+    case started(ctx) do
+      :ok ->
+        broadcast(ctx, %{status: :running})
 
-    case delete(ctx) do
-      {:ok, result} -> {:done, %{result: result, unheld: why}}
-      {:error, reason} -> {:error, {:operation_failed, reason}}
+        case delete(ctx) do
+          {:ok, result} -> {:done, %{result: result, unheld: why}}
+          {:error, reason} -> {:error, {:operation_failed, reason}}
+        end
+
+      :error ->
+        {:error, :not_recorded}
     end
   end
 
@@ -462,7 +491,23 @@ defmodule KilnCMS.Backups.Before.OperationWorker do
       {:error, kind}
   end
 
+  # The deletion is about to start: a sweep that finds this job killed
+  # never says nothing was deleted, nor reopens its form (#3840). Before
+  # the first delete, with or without a hold. `:ok` or `:error`.
+  defp started(ctx), do: Operations.mark_job(ctx.job_id, %{"started" => true})
+
   ## The end
+
+  # Every end stamps the job `settled` once its own reopen and broadcast
+  # have run (`Operations.mark_job/2`): a job that is over without it was
+  # killed, and the sweep handles it (`KilnCMS.Backups.Before.Orphans`,
+  # #3840). Killed in between, the sweep does it again: reopening is a
+  # no-op on an open form, and the page may hear `:failed` twice.
+  defp settle(result, ctx) do
+    returned = finish(result, ctx)
+    _recorded = Operations.mark_job(ctx.job_id, %{"settled" => true})
+    returned
+  end
 
   defp finish({:done, outcome}, ctx) do
     broadcast(ctx, Map.put(outcome, :status, :done))
@@ -519,14 +564,8 @@ defmodule KilnCMS.Backups.Before.OperationWorker do
 
   defp message(reason, false), do: Before.describe(reason)
 
-  defp broadcast(ctx, event) do
-    Phoenix.PubSub.broadcast(
-      KilnCMS.PubSub,
-      Operations.topic(ctx.org_id),
-      {:backup_operation,
-       Map.merge(event, %{ref: ctx.ref, operation: ctx.operation, form_id: ctx.args["form_id"]})}
-    )
-  end
+  defp broadcast(ctx, event),
+    do: Operations.broadcast(ctx.org_id, ctx.ref, ctx.operation, ctx.args["form_id"], event)
 
   defp config(key, default) do
     :kiln_cms |> Application.get_env(__MODULE__, []) |> Keyword.get(key, default)

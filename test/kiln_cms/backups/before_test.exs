@@ -164,4 +164,53 @@ defmodule KilnCMS.Backups.BeforeTest do
     assert Before.describe({:file, "BACKUP_DIR", :eacces}) ==
              "Could not write BACKUP_DIR (permission denied)."
   end
+
+  describe "describe_for_operator/1 (#3842)" do
+    test "an unknown reason keeps its detail for the boot log, credentials redacted" do
+      reason =
+        {:weird, "postgres://kiln:hunter2secret@db.internal/kiln",
+         password: "s3cr3tvalue", opts: %{"api_key" => "k3yvalue99"}}
+
+      # The site admin's sentence: the kind only.
+      assert Before.describe(reason) == "The backup failed (weird)."
+
+      text = Before.describe_for_operator(reason)
+      assert text =~ "The backup failed (weird). Detail: {:weird, "
+      assert text =~ "postgres://***@db.internal/kiln"
+      refute text =~ "hunter2secret"
+      refute text =~ "s3cr3tvalue"
+      refute text =~ "k3yvalue99"
+      assert text =~ ~S{password: "***"}
+    end
+
+    test "an exception's message reaches the operator, redacted" do
+      text = Before.describe_for_operator(%RuntimeError{message: "token=abcdef123456 refused"})
+      assert text =~ "The backup failed (RuntimeError). Detail: %RuntimeError{"
+      assert text =~ "token=***"
+      refute text =~ "abcdef123456"
+    end
+
+    test "a .keep reason none of its sentences knows keeps its detail too" do
+      text = Before.describe_for_operator({:keep, {:odd, "token=abcdef123456"}})
+      assert text =~ "with a .keep marker (odd). Detail: {:keep, {:odd, "
+      refute text =~ "abcdef123456"
+    end
+
+    test "the detail is bounded" do
+      text = Before.describe_for_operator({:weird, String.duplicate("x", 50_000)})
+      assert String.length(text) < 1_100
+    end
+
+    test "a known reason gets its sentence alone" do
+      for reason <- [
+            :disabled,
+            :no_pg_dump,
+            {:exit_status, "pg_dump", 1, "pg_dump: error: postgres://u:pw@h/db"},
+            {:file, "BACKUP_DIR", :eacces},
+            :keep_timeout
+          ] do
+        assert Before.describe_for_operator(reason) == Before.describe(reason), inspect(reason)
+      end
+    end
+  end
 end
