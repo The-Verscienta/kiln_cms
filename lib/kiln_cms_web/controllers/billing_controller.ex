@@ -128,11 +128,16 @@ defmodule KilnCMSWeb.BillingController do
         {:ok, membership}
 
       {:error, reason} ->
-        if RegistrationRefused.reason(reason) == :not_approved do
-          {:halted, awaiting_approval(conn)}
-        else
-          Logger.error("billing checkout: could not start membership: #{inspect(reason)}")
-          {:halted, fail(conn)}
+        case RegistrationRefused.reason(reason) do
+          :not_approved ->
+            {:halted, awaiting_approval(conn)}
+
+          :settings_unavailable ->
+            {:halted, registration_unavailable(conn)}
+
+          _other ->
+            Logger.error("billing checkout: could not start membership: #{inspect(reason)}")
+            {:halted, fail(conn)}
         end
     end
   end
@@ -162,6 +167,19 @@ defmodule KilnCMSWeb.BillingController do
       gettext("Your registration on this site hasn't been approved, so you can't join yet.")
     )
     |> redirect(to: ~p"/account")
+  end
+
+  # The site's registration settings could not be read, so whether this
+  # account may pay here is unknown and checkout refused, failing closed
+  # (`Billing.Validations.RegistrationApproved`, #2515). Nothing was created and
+  # it is not the provider's fault, so the member is told to try again.
+  defp registration_unavailable(conn) do
+    conn
+    |> put_flash(
+      :error,
+      gettext("We couldn't check your registration on this site just now. Please try again.")
+    )
+    |> redirect(to: ~p"/membership")
   end
 
   defp create_session(user, tier, membership, conn) do

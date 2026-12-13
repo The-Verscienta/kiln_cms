@@ -2825,9 +2825,12 @@ The how-to is
   erasing rejection on a large site is slower, and holds that one account's
   writers (its memberships, billing, keys and confirmation) for as long. It
   runs only on a rejection that will try to erase; indexes are a follow-up.
-  (2) A site admin whose admin tier is a temporary membership
-  grant can decide registrations, and is told about them;
-  `StandingAdminOnly` constrains only platform grants. (3) A node on an older
+  (2) Closed by #2515: deciding takes a standing admin of the row's site
+  (`Checks.AdminOfMembershipOrg` with `standing?: true`), so an admin by a
+  temporary membership grant is refused, as `StandingAdminOnly` refuses a
+  temporary platform admin, and neither is told about the queue. Both may
+  still read it, applicants' addresses included: the read is the effective
+  admin's, as every other admin read on the site is. (3) A node on an older
   release cannot load a `registration_pending` notification, so during a
   rolling deploy or after a rollback an affected admin's bell there lists
   nothing ([#2509](https://github.com/The-Verscienta/kiln_cms/issues/2509));

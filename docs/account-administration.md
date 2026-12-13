@@ -1011,8 +1011,18 @@ On `/editor/accounts/(id)`, their entry under **Sites** reads
 
 ### Approve or reject someone
 
-You need the admin tier on the site whose registrations these are. An admin
-of another site is refused, whichever host they ask from.
+You need the **standing** admin tier on the site whose registrations these
+are, or to be a standing platform admin. An admin of another site is refused,
+whichever host they ask from. A temporary admin role (on the site or the
+platform) shows the queue, applicants' addresses included, but no **Approve**
+or **Reject**: the page says "You can see who is waiting, but only a standing
+admin of this site, or a standing platform admin, can approve or reject
+them." A temporary admin also gets no registration notice. A standing
+platform admin on a deployment whose console shares its address with the
+sites (`KILN_CONSOLE_HOST` unset) sees the "Platform changes are off" notice
+instead, and decides from the console host or through a site admin
+membership. A decision outlasts the grant, so it is kept for
+admins whose tier does too.
 
 1. Open **Registrations** (`/editor/registrations`). The **Waiting** tab lists
    people who signed up here, oldest first, under
@@ -1024,8 +1034,10 @@ of another site is refused, whichever host they ask from.
    (address). They can now read this site as a viewer. We'll email them."
    They leave the list and appear in Team's member list as a *Viewer*, with
    the audiences a platform admin set on their account page while they waited,
-   if any: approving grants those too. **Registrations** doesn't show them
-   yet (#3396). Any page they have open reconnects with the new access.
+   if any: approving grants those too. A row with such audiences says so
+   under the address, for example "Approving also grants: member", and the
+   confirmation reads "Approved (address). They can now read this site as a
+   viewer, with these audiences: member. We'll email them." Any page they have open reconnects with the new access.
    They are emailed a sign-in link. Change their tier, custom role or
    audiences afterwards as for any member.
 3. To turn someone away, click **Reject** and confirm "Reject (address)? The
@@ -1090,14 +1102,15 @@ confirm; if any fails, the account is kept:
 - the site's setting is **Erase the account if the email address was never
   confirmed**, and the dialog you confirmed said the account would be erased;
 - you are a **standing** admin of the site, or a standing platform admin. A
-  temporary admin sees the ordinary dialog and can reject, but the account is
-  kept: an erasure would outlast the grant that allowed it;
+  temporary admin can't reject at all
+  ([Approve or reject someone](#approve-or-reject-someone));
 - the address was never confirmed;
 - this registration created the account (a password sign-up, or a new account
   from the site's own single sign-on), so it is not someone's existing account
   that applied;
 - the account is nothing but this application: its account-wide role is
-  *Viewer*, it holds no temporary role and no audiences, it has no other
+  *Viewer*, it holds no temporary role and no audiences (on the account, or
+  set on this registration while it waited), it has no other
   membership on any site (waiting, rejected or active), and nothing points
   at it: no paid membership, API key (revoked ones included), content,
   version, comment, task, media item, release, invitation it sent, recorded
@@ -1162,9 +1175,12 @@ admin's notice is their own, so opening the queue reads only yours.
 their address. The queue shows those, to the people allowed to see them.
 
 **Who is told.** A standing platform admin, and anyone whose active
-membership on the site is admin, including a temporary admin grant on that
-membership. A temporary *platform* admin is not told, because it can't decide
-registrations, and nor is an erased account.
+membership on the site has the standing admin tier. A temporary admin grant,
+on the platform or on the site's membership, is not told, because it can't
+decide registrations, and nor is an erased account. The page says this under
+its heading: "Standing admins of this site get a notice and an email when
+someone who confirmed their address is waiting. Opening this page marks yours
+read."
 
 **Turn the email off.** Open **Your settings** (`/editor/settings`), and under
 **Email notifications** untick **New registrations — email me when someone is
@@ -1173,7 +1189,8 @@ waiting for approval on a site I administer**, then click
 appears, so you still see the queue is waiting next time you open the
 console. The switch is one for your whole account, across every site you
 administer, and it shows only if you would be told on at least one site (a
-temporary platform admin grant does not count).
+temporary admin grant does not count). Under it: "Applies to every site you
+administer. The notice in the bell still appears."
 
 ### What the applicant is told
 
@@ -1333,17 +1350,26 @@ On **Registrations**:
 - **"That account was erased, so it can't be approved."** The account was
   erased after the page loaded. Reject it to clear it.
 - **"You don't have permission to decide registrations on this site."** You
-  are not an admin of this site, for example because your tier was lowered
-  since the page loaded.
+  are not a standing admin of this site, for example because your tier was
+  lowered, or became a temporary one, since the page loaded.
 - **An error saying the tier "can only be granted by a standing admin".** Your
-  platform admin role is temporary. You can see the queue but not decide it.
-  Ask a standing platform admin or a site admin.
+  platform admin role is temporary and the page was loaded before it was. You
+  can see the queue but not decide it. Ask a standing platform admin or a
+  site admin.
+- **"The account couldn't be erased, so nothing was changed and the
+  registration is still waiting. Try again, or set When you reject someone to
+  Keep the account."** The erasure was refused at the last check, and the
+  rejection was undone with it. It shouldn't happen; if it repeats, keep the
+  account.
 - **"You don't have permission to change this site's registration."** On
   **Save**: you are not an admin of this site.
 
 On the public site, the applicant can hit "registration is unavailable for a
 moment — try again shortly" (above), and at checkout "Your registration on
-this site hasn't been approved, so you can't join yet." A first sign-in
+this site hasn't been approved, so you can't join yet." If the site's
+registration settings can't be read at checkout, the applicant goes back to
+`/membership` with "We couldn't check your registration on this site just
+now. Please try again." Nothing is created and nobody is charged. A first sign-in
 through the site's own single sign-on can hit "Single sign-on isn't available
 on this site right now. Sign in another way." when the setting can't be read
 ([Hold new single sign-on accounts too](#hold-new-single-sign-on-accounts-too)).

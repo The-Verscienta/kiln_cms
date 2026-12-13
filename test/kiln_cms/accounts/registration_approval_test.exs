@@ -730,6 +730,91 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert reload(row).status == :pending
     end
 
+    # #2515: deciding takes a standing site admin. A membership grant to admin
+    # lets them read the queue, not decide it.
+    test "refused: a temporary site admin, by a grant on an editor or a viewer membership",
+         %{site: site, row: row} do
+      future = DateTime.add(DateTime.utc_now(), 3600)
+
+      for standing <- [:editor, :viewer] do
+        temporary = user(:viewer)
+
+        member!(temporary, site.id, standing, %{
+          granted_role: :admin,
+          granted_role_expires_at: future
+        })
+
+        for decide <- [&Accounts.approve_registration/3, &Accounts.reject_registration/3] do
+          assert {:error, %Ash.Error.Forbidden{}} = decide.(row, %{}, actor: temporary)
+        end
+
+        refute Accounts.can_approve_registration?(temporary, row, %{})
+        refute Accounts.can_reject_registration?(temporary, row, %{})
+
+        # The queue read stays an effective admin's, as for a temporary platform admin.
+        assert {:ok, [%{membership: %{id: id}}]} = Registrations.queue(site, actor: temporary)
+        assert id == row.id
+      end
+
+      assert reload(row).status == :pending
+    end
+
+    test "refused: an erased standing site admin", %{site: site, row: row} do
+      erased = user(:viewer, %{anonymized_at: DateTime.utc_now()})
+      member!(erased, site.id, :admin)
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Accounts.approve_registration(row, %{}, actor: erased)
+    end
+
+    test "allowed: a standing site admin who also holds a temporary platform grant",
+         %{site: site, row: row} do
+      admin =
+        user(:viewer, %{
+          granted_role: :admin,
+          granted_role_expires_at: DateTime.add(DateTime.utc_now(), 3600)
+        })
+
+      member!(admin, site.id, :admin)
+
+      assert {:ok, %{status: :active}} = Accounts.approve_registration(row, %{}, actor: admin)
+    end
+
+    # The pass-through is for the row's own site only: the platform bypass
+    # admits a temporary platform admin anywhere, and the validation, reading
+    # the row's org, is what stops them on another site.
+    test "refused: a temporary platform admin who is a standing admin of another site",
+         %{other: other, row: row} do
+      admin =
+        user(:viewer, %{
+          granted_role: :admin,
+          granted_role_expires_at: DateTime.add(DateTime.utc_now(), 3600)
+        })
+
+      member!(admin, other.id, :admin)
+
+      for decide <- [&Accounts.approve_registration/3, &Accounts.reject_registration/3],
+          tenant <- [nil, other.id] do
+        assert {:error, %Ash.Error.Invalid{}} = decide.(row, %{}, actor: admin, tenant: tenant)
+      end
+
+      assert reload(row).status == :pending
+    end
+
+    test "allowed: a standing site admin whose membership also holds a grant", %{
+      site: site,
+      row: row
+    } do
+      admin = user(:viewer)
+
+      member!(admin, site.id, :admin, %{
+        granted_role: :admin,
+        granted_role_expires_at: DateTime.add(DateTime.utc_now(), 3600)
+      })
+
+      assert {:ok, %{status: :rejected}} = Accounts.reject_registration(row, %{}, actor: admin)
+    end
+
     @tag :console_host_declared
     test "allowed: an admin of the row's site, and a platform admin", %{site: site, row: row} do
       site_admin = user(:viewer)

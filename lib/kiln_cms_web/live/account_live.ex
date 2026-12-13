@@ -337,7 +337,7 @@ defmodule KilnCMSWeb.AccountLive do
             <p :for={{status, site} <- @registrations}>
               <%= if status == :pending do %>
                 {gettext(
-                  "Waiting for approval on %{site}. You can sign in, but you can only read what's public here until an administrator approves your registration.",
+                  "Waiting for approval on %{site}. Until an administrator there approves your registration, you can only read what's public on that site.",
                   site: site
                 )}
               <% else %>

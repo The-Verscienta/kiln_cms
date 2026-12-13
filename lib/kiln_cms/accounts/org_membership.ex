@@ -572,8 +572,15 @@ defmodule KilnCMS.Accounts.OrgMembership do
     # the queue, the argument) names — never the request's host, so another
     # site's admin is refused whichever host they ask from. A temporary platform
     # admin passes the bypass and is refused by `StandingAdminOnly` below.
-    policy action([:registration_queue, :approve_registration, :reject_registration]) do
+    policy action(:registration_queue) do
       authorize_if KilnCMS.Accounts.Checks.AdminOfMembershipOrg
+    end
+
+    # Deciding takes a STANDING admin of the row's org (#2515): an admin by a
+    # temporary membership grant may read the queue above but not decide it,
+    # as `StandingAdminOnly` refuses a temporary platform admin.
+    policy action([:approve_registration, :reject_registration]) do
+      authorize_if {KilnCMS.Accounts.Checks.AdminOfMembershipOrg, standing?: true}
     end
   end
 
@@ -616,7 +623,14 @@ defmodule KilnCMS.Accounts.OrgMembership do
     # pass. See the validation module.
     validate KilnCMS.Accounts.Validations.StandingAdminOnly,
       on: [:create, :update],
-      where: [negate(action_is(:erase))]
+      where: [negate(action_is([:erase, :approve_registration, :reject_registration]))]
+
+    # Deciding a registration (#2515): the same refusal, except for an actor
+    # who is a standing admin of the row's site, whom the `standing?: true`
+    # policy admits whatever temporary platform grant they also hold.
+    validate {KilnCMS.Accounts.Validations.StandingAdminOnly, site_admin_passes?: true},
+      on: [:update],
+      where: [action_is([:approve_registration, :reject_registration])]
   end
 
   attributes do

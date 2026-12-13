@@ -446,6 +446,14 @@ defmodule KilnCMS.Accounts.RegistrationNotificationsTest do
         user(:viewer, %{granted_role: :admin, granted_role_expires_at: future})
         |> tap(&member!(&1, site.id, :admin))
 
+      # A grant to admin on the membership is not a standing tier (#2515): it
+      # cannot decide registrations, so it is not told about them.
+      temporary_site_admin =
+        user(:viewer)
+        |> tap(
+          &member!(&1, site.id, :editor, %{granted_role: :admin, granted_role_expires_at: future})
+        )
+
       erased_site_admin =
         site_admin(site.id, %{anonymized_at: DateTime.utc_now()})
 
@@ -464,6 +472,7 @@ defmodule KilnCMS.Accounts.RegistrationNotificationsTest do
             pending_admin,
             rejected_admin,
             temporary_platform_admin,
+            temporary_site_admin,
             erased_site_admin,
             erased_platform_admin
           ] do
@@ -658,6 +667,16 @@ defmodule KilnCMS.Accounts.RegistrationNotificationsTest do
 
       refute Registrations.administers_any_site?(
                user(:viewer, %{granted_role: :admin, granted_role_expires_at: future})
+             )
+
+      refute Registrations.administers_any_site?(
+               user(:viewer)
+               |> tap(
+                 &member!(&1, site.id, :viewer, %{
+                   granted_role: :admin,
+                   granted_role_expires_at: future
+                 })
+               )
              )
 
       refute Registrations.administers_any_site?(
