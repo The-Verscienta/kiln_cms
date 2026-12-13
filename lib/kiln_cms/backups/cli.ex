@@ -57,7 +57,6 @@ defmodule KilnCMS.Backups.CLI do
   what `KilnCMS.Backups.Restore.Report.exit_meaning/0` says.
   """
 
-  alias Kiln.BackupDestination.Config
   alias KilnCMS.Backups
   alias KilnCMS.Backups.{Destination, DestinationConfig, DiskView, Importer}
   alias KilnCMS.Backups.{Lock, Presence, Retention, Run, Verify, WorkState}
@@ -1034,63 +1033,48 @@ defmodule KilnCMS.Backups.CLI do
     [report_only_line(), deletes, if(dests == [], do: [], else: ["Destinations:\n" | dests])]
   end
 
-  # Each enabled destination's pruning state, as the Destinations tab works it
-  # out: settings only, no secrets. Every stored row (enabled or not) is
-  # passed to `prune_blocker/3`, as retention passes it.
+  # Each enabled destination's pruning state (`Retention.prune_states/2`, the
+  # function the Destinations tab calls too, #3459): settings only, no
+  # secrets. Every stored row (enabled or not) counts toward the blockers, as
+  # retention counts it; only the enabled ones are reported.
   defp destinations do
-    env_location = Destination.env_location()
+    env = Destination.env_destination()
     query = Ash.Query.sort(DestinationConfig, position: :asc, inserted_at: :asc, id: :asc)
 
-    case Backups.list_backup_destinations(
-           query: query,
-           actor: Backups.system(),
-           authorize_with: :error
-         ) do
-      {:ok, rows} ->
-        stored = for row <- rows, row.enabled, do: stored_entry(row, rows, env_location)
+    {rows, error} =
+      case Backups.list_backup_destinations(
+             query: query,
+             actor: Backups.system(),
+             authorize_with: :error
+           ) do
+        {:ok, rows} ->
+          {rows, nil}
 
-        %{entries: env_entry(rows, env_location) ++ stored, error: nil}
-
-      {:error, error} ->
-        %{
-          entries: env_entry(:unreadable, env_location),
-          error: "couldn't read the stored backup destinations: #{message(error)}"
-        }
-    end
-  end
-
-  defp stored_entry(row, rows, env_location) do
-    config = %Config{id: row.id, key: "dest:" <> row.id, kind: row.kind, settings: row.settings}
-
-    state =
-      cond do
-        not row.prune -> {:off, nil}
-        reason = Retention.prune_blocker(config, rows, env_location) -> {:blocked, reason}
-        true -> {:on, nil}
+        {:error, error} ->
+          {:unreadable, "couldn't read the stored backup destinations: #{message(error)}"}
       end
 
-    destination_entry(config.key, row.name, row.kind, state)
+    by_id = if is_list(rows), do: Map.new(rows, &{&1.id, &1}), else: %{}
+
+    entries =
+      for state <- Retention.prune_states(rows, env: env),
+          entry = state_entry(state, env, by_id),
+          do: entry
+
+    %{entries: entries, error: error}
   end
 
-  defp env_entry(rows, env_location) do
-    case Destination.env_destination() do
-      nil ->
-        []
+  defp state_entry(%{id: nil} = state, env, _by_id),
+    do: destination_entry(state, env["label"], env["kind"])
 
-      env ->
-        state =
-          cond do
-            not Backups.rclone_remote_prune?() -> {:off, nil}
-            rows == :unreadable -> {:blocked, :unreadable}
-            reason = Retention.prune_blocker(:env, rows, env_location) -> {:blocked, reason}
-            true -> {:on, nil}
-          end
-
-        [destination_entry(env["key"], env["label"], env["kind"], state)]
+  defp state_entry(%{id: id} = state, _env, by_id) do
+    case Map.fetch!(by_id, id) do
+      %{enabled: true} = row -> destination_entry(state, row.name, row.kind)
+      _disabled -> nil
     end
   end
 
-  defp destination_entry(key, name, kind, {state, reason}) do
+  defp destination_entry(%{key: key, state: state, reason: reason}, name, kind) do
     %{
       key: key,
       name: name,

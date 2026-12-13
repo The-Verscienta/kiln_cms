@@ -1884,6 +1884,84 @@ defmodule KilnCMS.Backups.Retention do
     end
   end
 
+  @typedoc """
+  A destination's pruning state (`prune_states/2`): `key` is its result key
+  (`"dest:" <> id`, or the env destination's), `id` the stored row's id
+  (`nil` for the env destination), and `reason` why it is `:blocked`
+  (`nil` otherwise).
+  """
+  @type prune_state :: %{
+          key: String.t(),
+          id: String.t() | nil,
+          state: :on | :off | :blocked,
+          reason: prune_blocker() | :unreadable | nil
+        }
+
+  @doc """
+  Each destination's pruning state, as a retention pass would find it
+  (#3459): the one place the Destinations tab and `bin/backup prune` work it
+  out, so the two can't drift. Settings only, no secrets.
+
+  `rows` is every stored destination, enabled or not (as `prune_blocker/3`
+  takes them), or `:unreadable` when they couldn't be read. The result has
+  the env destination first, when `BACKUP_RCLONE_REMOTE` is set, then one
+  entry per row, in `rows`' order:
+
+    * `:off` - a stored row whose `prune` is off, or that is disabled
+      (retention never runs there); the env destination while
+      `BACKUP_RCLONE_REMOTE_PRUNE` is off;
+    * `:blocked` - pruning is on, but `prune_blocker/3` names a `reason`,
+      or, for the env destination, the rows are `:unreadable` (`reason:
+      :unreadable`), as they block the pass;
+    * `:on` - a pass would prune it.
+
+  With `:unreadable` rows there are no row entries.
+
+  Options, each defaulting to the value now: `:env` (the env destination's
+  entry, `Destination.env_destination/0`), `:env_location`
+  (`Destination.env_location/0`) and `:env_prune?`
+  (`Backups.rclone_remote_prune?/0`).
+  """
+  @spec prune_states([map()] | :unreadable, keyword()) :: [prune_state()]
+  def prune_states(rows, opts \\ []) do
+    env = Keyword.get_lazy(opts, :env, &Destination.env_destination/0)
+    env_location = Keyword.get_lazy(opts, :env_location, &Destination.env_location/0)
+    env_prune? = Keyword.get_lazy(opts, :env_prune?, &Backups.rclone_remote_prune?/0)
+
+    env_state(env, rows, env_location, env_prune?) ++ row_states(rows, env_location)
+  end
+
+  defp env_state(nil, _rows, _env_location, _env_prune?), do: []
+
+  defp env_state(%{"key" => key}, rows, env_location, env_prune?) do
+    {state, reason} =
+      cond do
+        not env_prune? -> {:off, nil}
+        rows == :unreadable -> {:blocked, :unreadable}
+        reason = prune_blocker(:env, rows, env_location) -> {:blocked, reason}
+        true -> {:on, nil}
+      end
+
+    [%{key: key, id: nil, state: state, reason: reason}]
+  end
+
+  defp row_states(:unreadable, _env_location), do: []
+
+  defp row_states(rows, env_location) when is_list(rows) do
+    for row <- rows do
+      config = %Config{id: row.id, key: "dest:" <> row.id, kind: row.kind, settings: row.settings}
+
+      {state, reason} =
+        cond do
+          not (row.enabled and row.prune) -> {:off, nil}
+          reason = prune_blocker(config, rows, env_location) -> {:blocked, reason}
+          true -> {:on, nil}
+        end
+
+      %{key: config.key, id: row.id, state: state, reason: reason}
+    end
+  end
+
   defp possible_overlap({:sftp, _host, _port, _user, _segments}),
     do: :destination_overlap_possible_sftp
 

@@ -714,6 +714,56 @@ defmodule KilnCMSWeb.BackupDestinationsLiveTest do
       refute has_element?(lv, "#backup-destination-#{disabled.id} [data-role=prune-blocked]")
     end
 
+    test "a disabled destination inside an enabled one blocks it, as bin/backup prune says " <>
+           "(#3459)",
+         %{conn: conn, root: root} do
+      put_backups(local_destination_roots: [root])
+      site = Path.join(root, "site")
+      inner = Path.join(site, "inner")
+      File.mkdir_p!(inner)
+
+      outer =
+        Backups.create_backup_destination!(
+          %{name: "Outer", kind: "local", settings: %{"path" => site}},
+          actor: platform_admin()
+        )
+
+      # Seeded: the create validation refuses an overlapping place.
+      disabled =
+        Ash.Seed.seed!(KilnCMS.Backups.DestinationConfig, %{
+          name: "Inner",
+          kind: "local",
+          settings: %{"path" => inner},
+          enabled: false
+        })
+
+      lv = mount(conn)
+      row = "#backup-destination-#{outer.id}"
+
+      refute has_element?(lv, "#{row} [data-role=prunes]")
+
+      assert has_element?(
+               lv,
+               "#{row} [data-role=prune-blocked]",
+               "Not pruned: it overlaps another destination"
+             )
+
+      refute has_element?(lv, "#backup-destination-#{disabled.id} [data-role=prune-blocked]")
+
+      # The command line reports the same state from the same function.
+      {0, output} =
+        KilnCMS.Backups.CLI.main(["prune", "--json"],
+          retention: fn _dir, _opts ->
+            {:ok, %{plan: %{delete: [], keep: [], last_good: %{db: nil, media: nil}}}}
+          end
+        )
+
+      %{"destinations" => [reported]} = Jason.decode!(IO.iodata_to_binary(output))
+
+      assert %{"name" => "Outer", "state" => "blocked", "reason_code" => "destination_overlap"} =
+               reported
+    end
+
     test "two S3 destinations with a bucket of the same name on different hosts are not " <>
            "pruned (#3088)",
          %{conn: conn} do

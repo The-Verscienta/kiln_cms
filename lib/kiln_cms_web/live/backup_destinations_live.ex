@@ -41,8 +41,9 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   backups" only when a pass would prune it; otherwise it shows why not. A
   disabled one shows neither: retention never runs there, and its Disabled
   badge says so. Both come from
-  `KilnCMS.Backups.Retention.prune_blocker/3`, worked out once per `load/1`
-  over every row, the rule retention applies before each pass (#2950).
+  `KilnCMS.Backups.Retention.prune_states/2`, worked out once per `load/1`
+  over every row: the rule retention applies before each pass (#2950), and
+  the states `bin/backup prune` reports (#3459).
   Where only a Test on the SFTP rows involved stands between a row and
   pruning (`Retention.cleared_by_test?/3`, #3428), the row says to press
   Test on both and links the guide's steps.
@@ -951,13 +952,14 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
 
     env = Destination.env_destination()
     env_location = Destination.env_location()
+    states = Retention.prune_states(rows, env: env, env_location: env_location)
 
     socket
     |> assign(:destinations, rows)
     |> assign(:env, env)
-    |> assign(:blockers, prune_blockers(rows, env_location))
+    |> assign(:blockers, prune_blockers(states))
     |> assign(:cleared_by_test, cleared_by_test(rows, env_location))
-    |> assign(:env_prune, env_prune(env, rows, env_location))
+    |> assign(:env_prune, env_prune(states))
     |> assign(
       :can_test_env?,
       Backups.can_create_backup_destination?(socket.assigns.current_user, %{})
@@ -982,15 +984,16 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
 
   defp load_other_dirs(socket, :unreadable), do: socket
 
-  # Why each stored destination whose `prune` is on would not be pruned, by
-  # id (#2950): the rule retention applies before every pass
-  # (`Retention.prune_blocker/3`), so the "Prunes" badge shows only where a
-  # pass would prune.
-  defp prune_blockers(rows, env_location) when is_list(rows) do
-    Map.new(rows, &{&1.id, Retention.prune_blocker(row_config(&1), rows, env_location)})
+  # Why each stored destination whose pruning is on would not be pruned, by
+  # id (#2950): `Retention.prune_states/2`, the rule retention applies before
+  # every pass and the one `bin/backup prune` reports (#3459), so the
+  # "Prunes" badge shows only where a pass would prune.
+  defp prune_blockers(states) do
+    for %{id: id, state: :blocked, reason: reason} <- states,
+        id != nil,
+        into: %{},
+        do: {id, reason}
   end
-
-  defp prune_blockers(:unreadable, _env_location), do: %{}
 
   # The ids of the rows whose blocker a Test on the SFTP rows involved would
   # clear (`Retention.cleared_by_test?/3`, #3428), so the row can say so.
@@ -1006,18 +1009,14 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   defp row_config(row),
     do: %Config{id: row.id, key: "dest:" <> row.id, kind: row.kind, settings: row.settings}
 
-  # The env destination's pruning (#2950): `:off` unless
-  # BACKUP_RCLONE_REMOTE_PRUNE is on, then `:on`, or `{:blocked, reason}` by
-  # the same rule retention applies. Rows that can't be read block it, as
-  # they do the pass.
-  defp env_prune(nil, _rows, _env_location), do: :off
-
-  defp env_prune(_env, rows, env_location) do
-    cond do
-      not Backups.rclone_remote_prune?() -> :off
-      rows == :unreadable -> {:blocked, :unreadable}
-      reason = Retention.prune_blocker(:env, rows, env_location) -> {:blocked, reason}
-      true -> :on
+  # The env destination's pruning (#2950), from the same states: `:off`
+  # unless BACKUP_RCLONE_REMOTE_PRUNE is on, then `:on`, or `{:blocked,
+  # reason}`. Rows that can't be read block it, as they do the pass.
+  defp env_prune(states) do
+    case Enum.find(states, &is_nil(&1.id)) do
+      %{state: :blocked, reason: reason} -> {:blocked, reason}
+      %{state: state} -> state
+      nil -> :off
     end
   end
 
