@@ -7115,9 +7115,10 @@ What still works:
   release console;
 * **Cancel** on a backup, a resume or a re-send;
 * deleting a destination and reordering destinations;
-* reading the Backups, Destinations and Schedule pages, the setup page, and the Settings tab
-  with the backup directory and media exclusion patterns hidden
-  ([The Settings tab](#the-settings-tab)).
+* reading the Backups, Destinations and Schedule pages, the setup page, and the Settings tab,
+  with the server's paths hidden
+  ([below](#paths-hidden-while-the-console-shares-its-address),
+  [The Settings tab](#the-settings-tab)).
 
 Canceling and deleting or reordering a destination stay because they only
 take something away: none of them sends a backup anywhere, and **Cancel** is
@@ -7126,6 +7127,26 @@ how you stop one that shouldn't run.
 To lift it, set `KILN_CONSOLE_HOST` to a host no organization controls
 ([environment-variables.md](environment-variables.md),
 [code-injection.md](code-injection.md)) and restart.
+
+<a id="paths-hidden-while-the-console-shares-its-address"></a>
+
+#### Paths hidden while the console shares its address
+
+Under the same rule, and also while Kiln can't tell yet, the Backups page
+names no path on the server (#3781):
+
+* **Directory** and **Media** read "Hidden while the console shares its
+  address with several sites" (Media still reads "not archived" when there is
+  no media directory), and so does **Off-site**;
+* with no backup yet, the note reads "Nothing has written manifest.json in
+  the backup directory yet." without the directory;
+* the last run's files show their names, not their full paths;
+* the rclone warning leaves out the remote;
+* the **Last run failed** box, and the error of a run imported from cron,
+  read "The error names paths on this server, so it isn't shown while the
+  console shares its address with several sites. It is in manifest.json and
+  in the server's log." That text is `backup.sh`'s own. An in-app run's
+  error is Kiln's, names variables rather than paths, and is still shown.
 
 ### The Settings tab
 
@@ -7182,9 +7203,8 @@ media exclusion patterns are hidden too.", and the `BACKUP_DIR` and
 `BACKUP_MEDIA_EXCLUDE` rows read **Hidden**. Both are paths on the server.
 The check is made again each time the page is opened or patched, so a second
 organization created while it is open hides them at the next visit. The
-History tab still shows the backup directory, so hiding it here keeps this
-tab from adding to what a shared origin exposes. It does not keep the path
-secret.
+History tab hides the same paths
+([above](#paths-hidden-while-the-console-shares-its-address)).
 
 The tab is read-only. The settings are environment variables: to change
 one, set it on the server (on every node) and restart. The tab shows what

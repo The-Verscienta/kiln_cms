@@ -198,6 +198,13 @@ defmodule KilnCMSWeb.BackupLive do
   never refused. A row pinned to another server's backup directory says so
   instead of offering files.
 
+  Under the same refusal (`ConsoleOriginComponents.refusal/0`, fail-closed)
+  the page names no path on this server, as the Settings tab doesn't
+  (#3781): the backup and media directories, the manifest's path, the full
+  paths of the last run's files (their names stay), the off-site target and
+  rclone remote, and the error text of the last run and of imported runs
+  (`backup.sh`'s free text, which names paths) are each replaced by a note.
+
   ## Restore is not here
 
   Deliberately, and the page says so rather than leaving an admin hunting for
@@ -207,6 +214,8 @@ defmodule KilnCMSWeb.BackupLive do
   here. See `KilnCMS.Backups` and docs/backups.md.
   """
   use KilnCMSWeb, :live_view
+
+  alias KilnCMSWeb.ConsoleOriginComponents
 
   alias KilnCMS.Backups
 
@@ -1461,6 +1470,7 @@ defmodule KilnCMSWeb.BackupLive do
     socket
     |> assign(:downloads, if(reason, do: :console_shares_origin))
     |> assign(:downloads_reason, reason)
+    |> assign(:origin_refusal, ConsoleOriginComponents.refusal())
   end
 
   # The database poll is the source of truth and the fallback: progress
@@ -1697,10 +1707,21 @@ defmodule KilnCMSWeb.BackupLive do
               >
                 {summary(@status.manifest)}
               </p>
-              <p :if={is_nil(@status.manifest)} class="mt-1 text-sm text-base-content/70">
+              <p
+                :if={is_nil(@status.manifest) and is_nil(@origin_refusal)}
+                class="mt-1 text-sm text-base-content/70"
+              >
                 {gettext(
                   "Nothing has written %{path} yet. Either no backup has run, or it writes somewhere else.",
                   path: Manifest.path(backup_dir())
+                )}
+              </p>
+              <p
+                :if={is_nil(@status.manifest) and @origin_refusal}
+                class="mt-1 text-sm text-base-content/70"
+              >
+                {gettext(
+                  "Nothing has written manifest.json in the backup directory yet. Either no backup has run, or it writes somewhere else."
                 )}
               </p>
             </div>
@@ -1726,7 +1747,18 @@ defmodule KilnCMSWeb.BackupLive do
           class="rounded-lg border border-error/30 bg-error/5 p-4"
         >
           <p class="text-sm font-medium text-error">{gettext("Last run failed")}</p>
-          <pre class="mt-2 overflow-x-auto whitespace-pre-wrap break-words text-xs text-base-content/80">{@manifest.error}</pre>
+          <%!-- The error is free text from backup.sh, which names paths on
+                this server: hidden while the console shares an origin
+                (#3781). --%>
+          <pre
+            :if={is_nil(@origin_refusal)}
+            class="mt-2 overflow-x-auto whitespace-pre-wrap break-words text-xs text-base-content/80"
+          >{@manifest.error}</pre>
+          <p :if={@origin_refusal} class="mt-2 text-xs text-base-content/70">
+            {gettext(
+              "The error names paths on this server, so it isn't shown while the console shares its address with several sites. It is in manifest.json and in the server's log."
+            )}
+          </p>
         </section>
 
         <section
@@ -1745,7 +1777,9 @@ defmodule KilnCMSWeb.BackupLive do
                 name={if artifact.kind == "db", do: "hero-circle-stack", else: "hero-photo"}
                 class="size-4 shrink-0 text-base-content/60"
               />
-              <span class="min-w-0 flex-1 truncate font-mono text-xs">{artifact.path}</span>
+              <span class="min-w-0 flex-1 truncate font-mono text-xs">
+                {if @origin_refusal, do: Path.basename(artifact.path || ""), else: artifact.path}
+              </span>
               <span class="shrink-0 tabular-nums text-base-content/70">
                 {humanize_bytes(artifact.bytes)}
               </span>
@@ -1781,11 +1815,24 @@ defmodule KilnCMSWeb.BackupLive do
             </.help_tip>
           </div>
           <dl class="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+            <%!-- Paths on this server: left out while the console shares an
+                  origin, as on the Settings tab (#3781). --%>
             <dt class="text-base-content/60">{gettext("Directory")}</dt>
-            <dd class="font-mono text-xs">{backup_dir()}</dd>
+            <dd :if={is_nil(@origin_refusal)} class="font-mono text-xs">{backup_dir()}</dd>
+            <dd :if={@origin_refusal} id="backup-dir-hidden" class="text-base-content/70">
+              {gettext("Hidden while the console shares its address with several sites")}
+            </dd>
             <dt class="text-base-content/60">{gettext("Media")}</dt>
-            <dd class="font-mono text-xs">
-              {media_dir() || gettext("not archived — object storage is backed up by the provider")}
+            <dd :if={is_nil(@origin_refusal) or is_nil(media_dir())} class="font-mono text-xs">
+              {(is_nil(@origin_refusal) && media_dir()) ||
+                gettext("not archived — object storage is backed up by the provider")}
+            </dd>
+            <dd
+              :if={@origin_refusal && media_dir()}
+              id="backup-media-dir-hidden"
+              class="text-base-content/70"
+            >
+              {gettext("Hidden while the console shares its address with several sites")}
             </dd>
             <dt class="text-base-content/60">{gettext("Retention")}</dt>
             <dd>{ngettext("%{count} day", "%{count} days", keep_days(), count: keep_days())}</dd>
@@ -1793,7 +1840,9 @@ defmodule KilnCMSWeb.BackupLive do
               {gettext("Off-site")}
             </dt>
             <dd :if={@manifest && @manifest.offsite} class="font-mono text-xs">
-              {KilnCMS.Backups.Redact.text(@manifest.offsite)}
+              {if @origin_refusal,
+                do: gettext("Hidden while the console shares its address with several sites"),
+                else: KilnCMS.Backups.Redact.text(@manifest.offsite)}
             </dd>
             <%!-- Each destination the last in-app backup sent to (#2220),
                   with how it fared; the destinations themselves are on the
@@ -1834,8 +1883,10 @@ defmodule KilnCMSWeb.BackupLive do
                 @manifest && @manifest.offsite && "col-start-2"
               ]}
             >
-              <span class="font-mono">{KilnCMS.Backups.Redact.text(rclone_remote())}</span>
-              — {gettext(
+              <span :if={is_nil(@origin_refusal)} class="font-mono">
+                {KilnCMS.Backups.Redact.text(rclone_remote())} —
+              </span>
+              {gettext(
                 "rclone is not installed in this image, so backups taken from this page fail at the off-site copy. Install rclone in the image or unset BACKUP_RCLONE_REMOTE."
               )}
             </dd>
@@ -1883,6 +1934,7 @@ defmodule KilnCMSWeb.BackupLive do
           disk={@disk}
           dir_id={@dir_id}
           downloads={@downloads}
+          origin_refusal={@origin_refusal}
           expected={if @status, do: @status.expected, else: Backups.expected_components()}
         />
       </div>
@@ -2209,6 +2261,10 @@ defmodule KilnCMSWeb.BackupLive do
     doc: "`Backups.download_refusal/0`: nil when downloads are allowed (part of #2225)"
 
   attr :expected, :list, required: true
+
+  attr :origin_refusal, :any,
+    default: nil,
+    doc: "`ConsoleOriginComponents.refusal/0`: set while server paths are hidden (#3781)"
 
   attr :holds, :map,
     default: %{},
@@ -2585,10 +2641,22 @@ defmodule KilnCMSWeb.BackupLive do
             </.help_tip>
           </div>
 
+          <%!-- An imported run's error is manifest.json's, backup.sh's
+                free text naming paths on this server: hidden while the
+                console shares an origin, as the Last run box's (#3781). --%>
           <pre
-            :if={run.error}
+            :if={run.error && not path_text_hidden?(run, @origin_refusal)}
             class="overflow-x-auto whitespace-pre-wrap break-words text-xs text-base-content/80"
           >{run.error}</pre>
+          <p
+            :if={run.error && path_text_hidden?(run, @origin_refusal)}
+            data-role="error-hidden"
+            class="text-xs text-base-content/70"
+          >
+            {gettext(
+              "The error names paths on this server, so it isn't shown while the console shares its address with several sites. It is in manifest.json and in the server's log."
+            )}
+          </p>
         </li>
       </ul>
 
@@ -3183,6 +3251,9 @@ defmodule KilnCMSWeb.BackupLive do
   defp headline(%{last_good: %{at: at}}), do: gettext("Backed up %{ago} ago", ago: ago(at))
 
   defp headline(_never), do: gettext("No backup has ever been recorded")
+
+  defp path_text_hidden?(%{origin: :imported}, refusal), do: not is_nil(refusal)
+  defp path_text_hidden?(_run, _refusal), do: false
 
   defp summary(%Manifest{} = manifest) do
     gettext("%{size} · %{count} file(s) · %{trigger}",
