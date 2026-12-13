@@ -3152,6 +3152,35 @@ Residual risks:
   file of that name: the same name, checked against the same row, possibly
   another node's copy.
 
+### Backup encryption keys (part of #2224)
+
+`KilnCMS.Backups.Crypt` and `KilnCMS.Backups.Crypt.Config`, decided in
+[ADR 0112](decisions/0112-backups-are-encrypted-as-age-files-to-post-quantum-recipients-and-only-the-ml-kem-key-expansion-is-kilns-own-code.md).
+Backups will be encrypted as age files to post-quantum recipients. This
+release reads and checks the keys but encrypts nothing yet, so backups are
+still plaintext at rest (see Backup download above).
+
+- **The key never sits in application config, a log or the page.** In key
+  mode the app keeps only where the key is and its public key id, and reads
+  the key again at use. The Settings tab shows "Set" and the short key id.
+  A refused value stops the boot with an error that names the variable, not
+  the value; these variables are never read through the config readers whose
+  warnings carry raw values. `Crypt.Identity` and the expanded key redact
+  themselves in `inspect/2`. Failures inside `:crypto` are rescued and
+  replaced rather than re-raised, so the key is not in a stacktrace's
+  arguments.
+- **Fail closed.** A node without ML-KEM-768 refuses to boot with a key set,
+  and refuses every encrypt and decrypt. There is no classical fallback.
+- **Residuals.** (1) *Key mode puts the key on the node.* A compromised
+  node can read every backup encrypted to it. Recipient mode, or key mode
+  with an offline recipient whose key never touches the node, keeps old
+  backups out of a compromised node's reach. (2) *The ML-KEM key expansion
+  is Kiln's own code and not constant-time* (ADR 0112, "The one exception to
+  ADR 0109"). Its timing depends on the secret seed. It runs locally, once
+  per parse of the operator's own key, never on attacker input; it is
+  checked against the age spec's example and the CCTV vectors. (3) *Losing
+  the key loses the backups*, by design: there is no escrow.
+
 ### Accounts held after a database restore
 
 `KilnCMS.Accounts.RestoreHold`, `scripts/restore.sh`, `User`

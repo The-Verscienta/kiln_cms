@@ -25,8 +25,13 @@ defmodule KilnCMSWeb.BackupSettingsLiveTest do
   setup do
     backups = Application.get_env(:kiln_cms, KilnCMS.Backups)
     before = Application.get_env(:kiln_cms, KilnCMS.Backups.Before)
+    crypt = Application.get_env(:kiln_cms, KilnCMS.Backups.Crypt)
 
     on_exit(fn ->
+      if crypt,
+        do: Application.put_env(:kiln_cms, KilnCMS.Backups.Crypt, crypt),
+        else: Application.delete_env(:kiln_cms, KilnCMS.Backups.Crypt)
+
       Application.put_env(:kiln_cms, KilnCMS.Backups, backups)
 
       if before,
@@ -52,6 +57,21 @@ defmodule KilnCMSWeb.BackupSettingsLiveTest do
         KilnCMS.Backups.Before,
         Keyword.merge(Application.get_env(:kiln_cms, KilnCMS.Backups.Before, []), opts)
       )
+
+  # Configures backup encryption as the boot would from these variables. Key
+  # parsing needs no ML-KEM, so the capabilities can say it is there.
+  defp put_crypt(env) do
+    caps = %KilnCMS.Crypto.Capabilities{
+      openssl: "test",
+      kems: [:mlkem768],
+      signatures: [],
+      tls_groups: [],
+      ssh_kex: []
+    }
+
+    {:ok, opts} = KilnCMS.Backups.Crypt.Config.read(&Map.get(env, &1), caps)
+    Application.put_env(:kiln_cms, KilnCMS.Backups.Crypt, opts)
+  end
 
   defp authed_user(role, attrs \\ %{}) do
     email = "bsl-#{System.unique_integer([:positive])}@example.com"
@@ -177,7 +197,8 @@ defmodule KilnCMSWeb.BackupSettingsLiveTest do
                     BACKUP_BEFORE_MIGRATE BACKUP_BEFORE_MIGRATE_REUSE_MINUTES
                     BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES BACKUP_BEFORE_EMPTY_TRASH
                     BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES BACKUP_BEFORE_DELETE_FORM
-                    BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES BACKUP_BEFORE_ALLOW_FAILURE) do
+                    BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES BACKUP_BEFORE_ALLOW_FAILURE
+                    BACKUP_ENCRYPTION_KEY BACKUP_ENCRYPTION_RECIPIENT) do
         assert has_element?(lv, "#backup-setting-#{var}[data-source=default]", var)
       end
 
@@ -257,6 +278,62 @@ defmodule KilnCMSWeb.BackupSettingsLiveTest do
       {:ok, lv, _html} = conn |> admin_conn() |> live(~p"/editor/backups/settings")
 
       assert has_element?(lv, "#backup-setting-BACKUP_RCLONE_REMOTE [data-role=value]", "Not set")
+    end
+
+    test "encryption rows: Set with the short key ids and a not-applied note, never a key",
+         %{conn: conn} do
+      new_key = fn ->
+        "age-secret-key-pq-"
+        |> KilnCMS.Backups.Crypt.Bech32.encode(:crypto.strong_rand_bytes(32))
+        |> String.upcase()
+      end
+
+      key = new_key.()
+      {:ok, offline} = KilnCMS.Backups.Crypt.parse_identity(new_key.())
+      offline = offline |> KilnCMS.Backups.Crypt.to_recipient() |> to_string()
+      put_crypt(%{"BACKUP_ENCRYPTION_KEY" => key, "BACKUP_ENCRYPTION_RECIPIENT" => offline})
+
+      conn = admin_conn(conn)
+      dead = conn |> get(~p"/editor/backups/settings") |> html_response(200)
+      {:ok, lv, html} = live(conn, ~p"/editor/backups/settings")
+
+      for page <- [dead, html, render(lv)], secret <- [key, String.downcase(key), offline] do
+        refute page =~ secret
+      end
+
+      key_id = KilnCMS.Backups.Crypt.Config.key_id()
+
+      assert has_element?(
+               lv,
+               "#backup-setting-BACKUP_ENCRYPTION_KEY[data-source=env] [data-role=key-id]",
+               KilnCMS.Backups.Crypt.short_key_id(key_id)
+             )
+
+      assert has_element?(lv, "#backup-setting-BACKUP_ENCRYPTION_KEY [data-role=value]", "Set")
+      assert has_element?(lv, "#backup-encryption-key-not-applied", "Not applied to backups yet")
+
+      assert has_element?(
+               lv,
+               "#backup-setting-BACKUP_ENCRYPTION_RECIPIENT[data-source=env] [data-role=key-id]"
+             )
+
+      assert has_element?(lv, "#backup-encryption-recipient-not-applied")
+    end
+
+    test "unset encryption rows say Not set, with no note", %{conn: conn} do
+      Application.delete_env(:kiln_cms, KilnCMS.Backups.Crypt)
+      {:ok, lv, _html} = conn |> admin_conn() |> live(~p"/editor/backups/settings")
+
+      for var <- ~w(BACKUP_ENCRYPTION_KEY BACKUP_ENCRYPTION_RECIPIENT) do
+        assert has_element?(
+                 lv,
+                 "#backup-setting-#{var}[data-source=default] [data-role=value]",
+                 "Not set"
+               )
+      end
+
+      refute has_element?(lv, "#backup-encryption-key-not-applied")
+      refute has_element?(lv, "#backup-encryption-recipient-not-applied")
     end
 
     test "the exclusion globs and the BACKUP_BEFORE_* values are shown", %{conn: conn} do

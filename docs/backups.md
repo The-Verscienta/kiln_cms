@@ -7264,6 +7264,74 @@ In development and test, every row reads **Not set in the environment**:
 Kiln records where each value came from only when it reads the production
 environment (`config/runtime/prod/backups.exs`).
 
+### Encrypting backups (not applied yet)
+
+> **This release does not encrypt any backup.** It reads, checks and shows
+> the encryption setting so you can prepare it. A later release encrypts the
+> database dump and the media parts in the app and in `scripts/backup.sh`
+> together. Until then, every backup is written as before, in plaintext,
+> even with a key set.
+
+Kiln encrypts backups as standard [age](https://age-encryption.org) files,
+to age's post-quantum recipient type (ML-KEM-768 + X25519). So a backup can
+be restored on any machine with `age` 1.3 or later, without Kiln. The format,
+the two modes and why are in
+[ADR 0112](decisions/0112-backups-are-encrypted-as-age-files-to-post-quantum-recipients-and-only-the-ml-kem-key-expansion-is-kilns-own-code.md).
+
+**Losing the key loses every backup encrypted to it.** Nothing in Kiln can
+recover it. Keep a copy somewhere that does not depend on this server.
+
+There are two modes:
+
+- **Key mode** (`BACKUP_ENCRYPTION_KEY_FILE`): the server holds the key, so
+  it can encrypt and, in the later release, verify and restore its own
+  backups. If the server is compromised, so are the backups it can read.
+- **Recipient mode** (`BACKUP_ENCRYPTION_RECIPIENT`): the server holds only
+  a public recipient. It can encrypt and never decrypt. A compromised
+  server can't read its old backups. Restoring needs the key, from wherever
+  you keep it.
+
+The recommended setup combines them: a key on the server, plus a recipient
+whose key you keep offline. Every backup goes to both, and either key
+restores it.
+
+To prepare it:
+
+1. Install `age` 1.3 or later on a machine you trust (not the server), and
+   make an offline key:
+
+   ```sh
+   age-keygen -pq -o offline-backup-key.txt
+   age-keygen -y offline-backup-key.txt     # prints its age1pq1… recipient
+   ```
+
+   Store `offline-backup-key.txt` the way you store other recovery secrets.
+2. For key mode, make the server's key the same way, put the file on the
+   server readable only by the user Kiln runs as, and point
+   `BACKUP_ENCRYPTION_KEY_FILE` at it. Prefer the `_FILE` form to
+   `BACKUP_ENCRYPTION_KEY`, so the key stays out of the process environment.
+3. Set `BACKUP_ENCRYPTION_RECIPIENT` to the offline key's `age1pq1…`
+   recipient: in recipient mode alone, or beside the key.
+4. Restart, then open **Backups → Settings**. **Encryption key (can
+   restore)** and **Encryption recipients (encrypt only)** read **Set**,
+   with each key's short id (a public fingerprint) and the note **Not
+   applied to backups yet**. The page never shows a key.
+
+If the server refuses to start after this, the boot log names the variable
+and the problem, never its value:
+
+- a value that is not a post-quantum age key (a typo, a cut-off key, or a
+  classical `AGE-SECRET-KEY-1…` / `age1…` key);
+- a file it can't read;
+- a variable set together with its `_FILE` twin;
+- a release whose crypto library has no ML-KEM-768 (built against OpenSSL
+  older than 3.5).
+
+This is on purpose: the alternative would be to carry on writing plaintext
+backups for someone who asked for encrypted ones. Fix or unset the variable
+and restart. The variables are in
+[environment-variables.md](environment-variables.md#in-app-backups-484).
+
 ### Read and download the log of a backup
 
 Each backup run keeps a log: one line per thing a step recorded, with its

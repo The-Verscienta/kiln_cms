@@ -17,8 +17,11 @@ defmodule KilnCMS.Backups.Settings do
     * `:refused`: the variable was set to something the reader refused, so
       the default stands (the boot warned about it).
 
-  The map is under `KilnCMS.Backups`, and the eight `BACKUP_BEFORE_*`
-  variables' under `KilnCMS.Backups.Before`, beside their values. Dev and
+  The map is under `KilnCMS.Backups`, the eight `BACKUP_BEFORE_*`
+  variables' under `KilnCMS.Backups.Before`, and the two encryption
+  variables' under `KilnCMS.Backups.Crypt` (#2224), beside their values. An
+  encryption source is never `:refused`: a value that can't be used stops
+  the boot instead (`KilnCMS.Backups.Crypt.Config`). Dev and
   test configure no environment reader, so every source there reads
   `:default` (`config/config.exs` sets `sources: %{}`).
 
@@ -27,13 +30,17 @@ defmodule KilnCMS.Backups.Settings do
   A refused value's raw text: only that it was refused. The boot's warnings
   (`:config_warnings`) carry the raw text and are not read here.
   `BACKUP_RCLONE_REMOTE` is only "set" or "not set" (a remote can carry
-  credentials), and `BACKUP_DATABASE_URL` has no row at all. `BACKUP_DIR`
+  credentials), and `BACKUP_DATABASE_URL` has no row at all. The encryption
+  rows (`BACKUP_ENCRYPTION_RECIPIENT`, `BACKUP_ENCRYPTION_KEY`, each standing
+  for its `_FILE` twin too) carry only the key ids, public fingerprints
+  (`KilnCMS.Backups.Crypt.key_id/1`), never a key. `BACKUP_DIR`
   and the `BACKUP_MEDIA_EXCLUDE` globs are paths on this server; the page
   decides whether to show them.
   """
 
   alias KilnCMS.Backups
   alias KilnCMS.Backups.{Before, Preflight}
+  alias KilnCMS.Backups.Crypt.Config, as: CryptConfig
 
   @type source :: :env | :default | :refused
 
@@ -45,7 +52,9 @@ defmodule KilnCMS.Backups.Settings do
     * `:days`, `:hours`, `:mb`, `:seconds`, `:minutes`: an integer in that unit;
     * `:globs`: a list of glob strings, `[]` for none;
     * `:operations`: a list of operation names, `[]` for none;
-    * `:presence`: whether the variable is set, a boolean.
+    * `:presence`: whether the variable is set, a boolean;
+    * `:encryption`: the key ids configured through the variable (or its
+      `_FILE` twin), `[]` for not set.
   """
   @type kind ::
           :flag
@@ -58,6 +67,7 @@ defmodule KilnCMS.Backups.Settings do
           | :globs
           | :operations
           | :presence
+          | :encryption
 
   @type row :: %{
           var: String.t(),
@@ -103,7 +113,9 @@ defmodule KilnCMS.Backups.Settings do
         "BACKUP_BEFORE_ALLOW_FAILURE",
         :operations,
         Enum.map(Before.allow_failure(), &Atom.to_string/1)
-      )
+      ),
+      row("BACKUP_ENCRYPTION_KEY", :encryption, List.wrap(CryptConfig.key_id())),
+      row("BACKUP_ENCRYPTION_RECIPIENT", :encryption, CryptConfig.recipient_key_ids())
     ]
   end
 
@@ -123,7 +135,10 @@ defmodule KilnCMS.Backups.Settings do
   defp row(var, kind, value), do: %{var: var, kind: kind, value: value, source: source(var)}
 
   defp sources do
-    Map.merge(sources_of(Backups), sources_of(Before))
+    Backups
+    |> sources_of()
+    |> Map.merge(sources_of(Before))
+    |> Map.merge(sources_of(KilnCMS.Backups.Crypt))
   end
 
   defp sources_of(module) do

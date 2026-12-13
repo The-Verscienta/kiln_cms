@@ -219,7 +219,16 @@ say so.
 ## Phase 2: data at rest and data that leaves Kiln (3–5 weeks)
 
 **2.1 Encrypt backup artifacts.** The highest-value item after transport,
-because a database dump is the whole PHI set in one file. Two modes:
+because a database dump is the whole PHI set in one file.
+
+> **Update (2026-12-13, #2224/#3824):** the format is age, as
+> [ADR 0112](https://github.com/The-Verscienta/kiln_cms/blob/main/docs/decisions/0112-backups-are-encrypted-as-age-files-to-post-quantum-recipients-and-only-the-ml-kem-key-expansion-is-kilns-own-code.md)
+> decides. There is no symmetric AES-256-GCM mode.
+> `BACKUP_ENCRYPTION_KEY` is an age post-quantum identity
+> (`AGE-SECRET-KEY-PQ-1…`), and `BACKUP_ENCRYPTION_RECIPIENT` is one or more
+> `age1pq1…` recipients. The sketch below is kept as the plan was written.
+
+The two modes as first sketched:
 
 - **Symmetric (simplest, quantum-safe).** `BACKUP_ENCRYPTION_KEY` or
   `_FILE`, a 256-bit key that encrypts each artifact with AES-256-GCM, chunked
