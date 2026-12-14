@@ -920,6 +920,56 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
                "#{file} should #{if should_survive?, do: "survive", else: "go"}"
       end
     end
+
+    # #3824: plaintext and .age copies under one stamp are judged one copy at a
+    # time, by both prunes alike. A unit either copy makes whole keeps its
+    # newest-complete slot, and both copies with it.
+    test "cron prune and the app's plan agree on units mixing plaintext and .age", ctx do
+      b = ctx.backups
+      put = fn rel, content -> parity_put!(b, rel, 400, content) end
+
+      expected = [
+        # Whole plaintext units, older than the mixed ones: they go.
+        {"db/kiln-db-20250101-000000.dump", false, "d"},
+        {"db/kiln-db-20250101-000000.sha256", false, "s"},
+        {"media/kiln-media-20250101-000000.tar.gz", false, "m"},
+        # Mixed, both copies whole, not the newest: they go like any unit.
+        {"db/kiln-db-20250201-000000.dump", false, "d"},
+        {"db/kiln-db-20250201-000000.dump.age", false, "a"},
+        {"db/kiln-db-20250201-000000.sha256", false, "s"},
+        {"media/kiln-media-20250201-000000.tar.gz", false, "m"},
+        {"media/kiln-media-20250201-000000.tar.gz.age", false, "a"},
+        # The newest complete units, each whole by one copy only (an empty
+        # plaintext dump; plaintext parts beside one .age part): kept, all.
+        {"db/kiln-db-20250301-000000.dump", true, ""},
+        {"db/kiln-db-20250301-000000.dump.age", true, "a"},
+        {"db/kiln-db-20250301-000000.sha256", true, "s"},
+        {"media/kiln-media-20250301-000000.part01.tar.gz", true, "p"},
+        {"media/kiln-media-20250301-000000.part02.tar.gz", true, "p"},
+        {"media/kiln-media-20250301-000000.part01.tar.gz.age", true, "a"},
+        {"media/kiln-media-20250301-000000.sha256", true, "s"},
+        # Newer, but neither copy whole: no newest slot, and they go.
+        {"db/kiln-db-20250401-000000.dump", false, ""},
+        {"db/kiln-db-20250401-000000.dump.age", false, ""},
+        {"media/kiln-media-20250401-000000.part01.tar.gz", false, "p"},
+        {"media/kiln-media-20250401-000000.part02.tar.gz.age", false, "a"}
+      ]
+
+      for {rel, _survives?, content} <- expected, do: put.(rel, content)
+
+      {:ok, inventory} = Retention.scan(b)
+      plan = Retention.plan(inventory, %{}, Policy.legacy(14), System.os_time(:second))
+      planned = for e <- plan.delete, name <- e.files, into: MapSet.new(), do: "#{e.sub}/#{name}"
+      app_survivors = MapSet.difference(listing(ctx), planned)
+
+      assert {_out, 0} = backup(ctx, "prune")
+      assert listing(ctx) == app_survivors
+
+      for {file, should_survive?, _content} <- expected do
+        assert MapSet.member?(app_survivors, file) == should_survive?,
+               "#{file} should #{if should_survive?, do: "survive", else: "go"}"
+      end
+    end
   end
 
   # #3824: an encrypted file is its plaintext name with `.age` appended. No
@@ -952,19 +1002,13 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
       assert Enum.sort(mixed) == Enum.sort(plain)
     end
 
-    test "a unit mixing .age and plaintext, or holding two of one file, is incomplete", ctx do
+    test "a unit whose plaintext and .age copies are each no whole backup is incomplete", ctx do
       shapes = [
-        {"db", ~w(kiln-db-S.dump kiln-db-S.dump.age kiln-db-S.sha256)},
-        {"media", ~w(kiln-media-S.tar.gz kiln-media-S.tar.gz.age)},
         {"media", ~w(kiln-media-S.tar.gz.age kiln-media-S.part01.tar.gz.age kiln-media-S.sha256)},
-        {"media", ~w(kiln-media-S.tar.gz kiln-media-S.part01.tar.gz.age kiln-media-S.sha256)},
-        {"media",
-         ~w(kiln-media-S.part01.tar.gz kiln-media-S.part02.tar.gz.age kiln-media-S.sha256)},
-        {"media",
-         ~w(kiln-media-S.part01.tar.gz kiln-media-S.part01.tar.gz.age kiln-media-S.sha256)},
         {"media",
          ~w(kiln-media-S.part01.tar.gz.age kiln-media-S.part03.tar.gz.age kiln-media-S.sha256)},
-        {"media", ~w(kiln-media-S.part01.tar.gz.age kiln-media-S.part02.tar.gz.age)}
+        {"media", ~w(kiln-media-S.part01.tar.gz.age kiln-media-S.part02.tar.gz.age)},
+        {"media", ~w(kiln-media-S.part01.tar.gz kiln-media-S.part02.tar.gz.age)}
       ]
 
       for {kind, names} <- shapes do
@@ -976,6 +1020,27 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
         # the slot, and the shape ages out like any incomplete unit.
         assert Enum.all?(older, &File.exists?/1), inspect(names)
         assert Enum.all?(shape, &(not File.exists?(&1))), inspect(names)
+      end
+    end
+
+    test "a unit is complete when its plaintext or its .age copy is, and keeps both", ctx do
+      shapes = [
+        {"db", ~w(kiln-db-S.dump kiln-db-S.dump.age kiln-db-S.sha256)},
+        {"media", ~w(kiln-media-S.tar.gz kiln-media-S.tar.gz.age)},
+        {"media", ~w(kiln-media-S.tar.gz kiln-media-S.part01.tar.gz.age kiln-media-S.sha256)},
+        {"media",
+         ~w(kiln-media-S.part01.tar.gz kiln-media-S.part02.tar.gz kiln-media-S.part01.tar.gz.age
+            kiln-media-S.sha256)}
+      ]
+
+      for {kind, names} <- shapes do
+        {older, shape} = shape_fixture!(ctx, kind, names)
+
+        assert {_out, 0} = backup(ctx, "prune"), inspect(names)
+
+        # The newest complete unit, both copies kept; the older one ages out.
+        assert Enum.all?(older, &(not File.exists?(&1))), inspect(names)
+        assert Enum.all?(shape, &File.exists?/1), inspect(names)
       end
     end
 
@@ -1769,18 +1834,6 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
     for i <- 1..2, do: put.("media/kiln-media-20250110-000000.part0#{i}.tar.gz.age", 400, "p")
     put.("media/kiln-media-20250110-000000.sha256", 400, "s")
 
-    # S18 (#3824): units mixing plaintext and .age data files, newer than S7's
-    # dump and S4's set: never complete, so neither takes the newest slot (S7
-    # and S4 keep it), and they age out whole.
-    put.("db/kiln-db-20250715-000000.dump", 400, "d")
-    put.("db/kiln-db-20250715-000000.dump.age", 400, "d")
-    put.("db/kiln-db-20250715-000000.sha256", 400, "s")
-    put.("media/kiln-media-20250415-000000.part01.tar.gz", 400, "p")
-    put.("media/kiln-media-20250415-000000.part02.tar.gz.age", 400, "p")
-    put.("media/kiln-media-20250415-000000.sha256", 400, "s")
-    put.("media/kiln-media-20250416-000000.tar.gz", 400, "m")
-    put.("media/kiln-media-20250416-000000.tar.gz.age", 400, "m")
-
     [
       {"db/kiln-db-20250101-000000.dump", false},
       {"media/kiln-media-20250101-000000.tar.gz", false},
@@ -1819,14 +1872,7 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
       {"db/kiln-db-20250110-000000.dump.age", false},
       {"db/kiln-db-20250110-000000.sha256", false},
       {"media/kiln-media-20250110-000000.part02.tar.gz.age", false},
-      {"media/kiln-media-20250110-000000.sha256", false},
-      {"db/kiln-db-20250715-000000.dump", false},
-      {"db/kiln-db-20250715-000000.dump.age", false},
-      {"db/kiln-db-20250715-000000.sha256", false},
-      {"media/kiln-media-20250415-000000.part01.tar.gz", false},
-      {"media/kiln-media-20250415-000000.part02.tar.gz.age", false},
-      {"media/kiln-media-20250416-000000.tar.gz", false},
-      {"media/kiln-media-20250416-000000.tar.gz.age", false}
+      {"media/kiln-media-20250110-000000.sha256", false}
     ]
   end
 

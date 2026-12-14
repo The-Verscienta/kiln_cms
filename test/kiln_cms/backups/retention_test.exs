@@ -577,18 +577,25 @@ defmodule KilnCMS.Backups.RetentionTest do
       assert Retention.complete?(age_media(@a, 0, 3))
     end
 
-    test "a unit mixing plaintext and .age data files is not complete" do
+    test "a unit mixing plaintext and .age data files is complete when either copy is" do
       twin = age_file("kiln-db-#{@a}.dump.age", :data, nil, 0)
-      refute Retention.complete?(%{db(@a, 0) | files: [twin | db(@a, 0).files]})
+      assert Retention.complete?(%{db(@a, 0) | files: [twin | db(@a, 0).files]})
+
+      # An empty plaintext dump beside a whole .age one: the .age copy is whole.
+      empty = %{db(@a, 0) | files: [twin | Enum.map(db(@a, 0).files, &%{&1 | size: 0})]}
+      assert Retention.complete?(empty)
 
       single_twin = age_file("kiln-media-#{@a}.tar.gz.age", :data, nil, 0)
-      refute Retention.complete?(media(@a, 0, extra: [single_twin]))
+      assert Retention.complete?(media(@a, 0, extra: [single_twin]))
 
       part_twin = age_file(Artifact.part_name(@a, 1, true), :data, 1, 0)
-      refute Retention.complete?(media(@a, 0, parts: 2, extra: [part_twin]))
+      assert Retention.complete?(media(@a, 0, parts: 2, extra: [part_twin]))
+    end
 
-      # Parts 01 plain and 02 encrypted: numbered 1..2, still not one set.
-      mixed = %{
+    test "each copy is judged on its own: two halves of a part set are no whole one" do
+      # Part 01 plain and part 02 encrypted: neither copy is parts 01..2, and
+      # with no sidecar neither is a one-part set.
+      split = %{
         media(@a, 0, parts: 2, missing: [2])
         | files: [
             age_file(Artifact.part_name(@a, 2, true), :data, 2, 0)
@@ -596,7 +603,26 @@ defmodule KilnCMS.Backups.RetentionTest do
           ]
       }
 
-      refute Retention.complete?(mixed)
+      no_sidecar = %{split | files: Enum.reject(split.files, &(&1.role == :sidecar))}
+      refute Retention.complete?(no_sidecar)
+
+      # Two empty dumps, one of each kind.
+      empty_twin = age_file("kiln-db-#{@a}.dump.age", :data, nil, 0)
+      empty_twin = %{empty_twin | size: 0}
+      empty = Enum.map(db(@a, 0).files, &%{&1 | size: 0})
+      refute Retention.complete?(%{db(@a, 0) | files: [empty_twin | empty]})
+    end
+
+    test "an .age copy beside the newest dump keeps it the newest complete unit" do
+      twin = age_file("kiln-db-#{@b}.dump.age", :data, nil, 30)
+      newest = %{db(@b, 30) | files: [twin | db(@b, 30).files]}
+      # No run row: only the newest-complete slot can keep either.
+      plan = plan([db(@a, 40), newest])
+
+      assert [%{stamp: @a}] = plan.delete
+      assert %{reason: :newest_complete, files: files} = Enum.find(plan.keep, &(&1.stamp == @b))
+      assert "kiln-db-#{@b}.dump" in files
+      assert "kiln-db-#{@b}.dump.age" in files
     end
 
     test "a mixed chain deletes exactly what the same chain in plaintext deletes" do

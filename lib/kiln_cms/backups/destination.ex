@@ -400,6 +400,15 @@ defmodule KilnCMS.Backups.Destination do
   Whether `name` is a whole backup file: an artifact or a checksum sidecar,
   named as `scripts/backup.sh` names them, and not a `.partial` upload.
   Anything else a destination holds is not Kiln's to list or delete.
+
+  An encrypted file (its plaintext name with `.age` appended, #3824) is one
+  too, so it lists with its stamp's unit. That makes it a candidate for
+  retention, not a file Kiln may delete: off-site retention judges a unit
+  holding both a plaintext and an `.age` copy complete when either copy is
+  whole on its own (`KilnCMS.Backups.Retention.complete?/1`), so an extra copy
+  never costs the unit its newest-complete slot, and it deletes only the copy
+  the stamp's run recorded sending there
+  (`KilnCMS.Backups.Retention.destination_plan/5`).
   """
   @spec backup_file?(String.t()) :: boolean()
   def backup_file?(name) when is_binary(name) do

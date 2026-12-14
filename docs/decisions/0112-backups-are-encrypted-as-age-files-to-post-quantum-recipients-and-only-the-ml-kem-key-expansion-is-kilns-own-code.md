@@ -228,7 +228,8 @@ Settings rows and this record. It encrypts nothing. Still to come:
    and a sorted `key_ids` list (full `sha256:` ids); manifest entries carry
    `"encrypted"` and `"key_ids"`. Retention, `backup.sh prune` and the
    abandoned-partial cleanup treat `.age` files as members of their stamp's
-   unit; a unit that mixes plaintext and `.age` data files is never complete;
+   unit; a unit holding both plaintext and `.age` data files is complete
+   when either copy is whole on its own;
    off-site retention deletes only files matching what the run sent. Verify
    checks an encrypted dump's digest and skips its listing (`encrypted`).
    The in-app restore preflight and `restore.sh` refuse encrypted files with

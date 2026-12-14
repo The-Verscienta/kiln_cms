@@ -1376,21 +1376,30 @@ defmodule KilnCMS.Backups.Retention do
     * `:media` - the single archive and no parts; or parts `01..N` with no gap,
       no single archive beside them, and the media sidecar.
 
-  Either may be encrypted (`.age`, #3824), but not partly: a unit whose data
-  files mix plaintext and `.age` names (`.dump` beside `.dump.age`, a part
-  beside its `.age` twin) is not complete.
+  Either may be encrypted (`.age`, #3824). Each variant is judged on its own:
+  a unit is complete when its plaintext data files are a whole backup by the
+  rules above, or its `.age` ones are (with the shared sidecar). So an
+  operator's encrypted copy beside a plaintext backup (`.dump` beside
+  `.dump.age`) never costs that backup its newest-complete slot, and a part
+  set split across both never counts twice: `01.tar.gz` and `02.tar.gz.age`
+  are two one-part variants, judged as such.
 
   `scripts/backup.sh` (`unit_complete`) applies the same definition.
   """
   @spec complete?(unit()) :: boolean()
-  def complete?(%{kind: :db, files: files}),
-    do: one_encryption?(files) and Enum.any?(files, &(&1.role == :data and solid?(&1)))
+  def complete?(%{kind: kind, files: files}) when kind in [:db, :media] do
+    {data, others} = Enum.split_with(files, &(&1.role == :data))
 
-  def complete?(%{kind: :media, files: files}) do
-    data = Enum.filter(files, &(&1.role == :data))
+    data
+    |> Enum.group_by(&encrypted_file?/1)
+    |> Enum.any?(fn {_encrypted?, variant} -> complete_variant?(kind, variant, others) end)
+  end
+
+  defp complete_variant?(:db, data, _others), do: Enum.any?(data, &solid?/1)
+
+  defp complete_variant?(:media, data, others) do
     {parts, single} = Enum.split_with(data, &is_integer(&1.part))
-
-    one_encryption?(files) and complete_media?(parts, single, files)
+    complete_media?(parts, single, others)
   end
 
   defp complete_media?(parts, single, files) do
@@ -1411,16 +1420,8 @@ defmodule KilnCMS.Backups.Retention do
 
   defp solid?(file), do: file.type == :regular and file.size > 0
 
-  # A unit's data files are all plaintext or all encrypted (`.age`, #3824):
-  # `.dump` beside `.dump.age`, or a part beside its `.age` twin, is two
-  # backups under one stamp, and neither is the unit.
-  defp one_encryption?(files) do
-    files
-    |> Enum.filter(&(&1.role == :data))
-    |> Enum.map(&match?({:ok, %{encrypted?: true}}, Artifact.parse_file(&1.name)))
-    |> Enum.uniq()
-    |> length() <= 1
-  end
+  # Which variant of its unit a data file belongs to (#3824).
+  defp encrypted_file?(file), do: file_encrypted?(file.name)
 
   # A succeeded run whose artifact of this kind is verified (the app's own) or
   # merely present (imported: its `verified` is copied from a covering
