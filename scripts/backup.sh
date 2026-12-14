@@ -1214,23 +1214,31 @@ check_free_space() {
 }
 
 # The dump estimate, as Preflight.dump_estimate/2: the size of the regular
-# file kiln-db-<YYYYMMDD-HHMMSS>.dump in $BACKUP_DIR/db with the newest stamp
-# earlier than this run's. A name without a stamp (kiln-db-manual.dump) or
-# stamped later is passed over. Stamps sort by time, and so does the glob.
+# file kiln-db-<YYYYMMDD-HHMMSS>.dump, or its encrypted kiln-db-<stamp>.dump.age
+# (#3824), in $BACKUP_DIR/db with the newest stamp earlier than this run's. A
+# name without a stamp (kiln-db-manual.dump) or stamped later is passed over.
+# Stamps sort by time, and so does each glob; across the two, a later file
+# takes the slot only with a stamp no older than the one holding it.
 # 0 when there is none.
 dump_estimate() {
-  local f name stamp newest=""
+  local f name stamp newest="" newest_stamp=""
   local d='[0-9]'
-  for f in "$BACKUP_DIR"/db/kiln-db-*.dump; do
+  for f in "$BACKUP_DIR"/db/kiln-db-*.dump "$BACKUP_DIR"/db/kiln-db-*.dump.age; do
     name="${f##*/}"
     # shellcheck disable=SC2254 # the pattern is meant to glob
     case "$name" in
       kiln-db-$d$d$d$d$d$d$d$d-$d$d$d$d$d$d.dump) ;;
+      kiln-db-$d$d$d$d$d$d$d$d-$d$d$d$d$d$d.dump.age) ;;
       *) continue ;;
     esac
     stamp="${name#kiln-db-}"
+    stamp="${stamp%.age}"
     stamp="${stamp%.dump}"
-    if [[ "$stamp" < "$STAMP" ]] && [ -f "$f" ] && [ ! -L "$f" ]; then newest="$f"; fi
+    [[ "$stamp" < "$STAMP" ]] && [ -f "$f" ] && [ ! -L "$f" ] || continue
+    if [ -z "$newest_stamp" ] || [[ ! "$stamp" < "$newest_stamp" ]]; then
+      newest="$f"
+      newest_stamp="$stamp"
+    fi
   done
   if [ -n "$newest" ]; then
     wc -c < "$newest" | tr -d ' '
@@ -1957,11 +1965,12 @@ cmd_all() {
 
 # The newest stamp among the files of one kind in $1/$2 ($2 = "kiln-db" or
 # "kiln-media"): stamps sort lexicographically, so the largest is the newest —
-# unlike mtime, which a part set's files do not share.
+# unlike mtime, which a part set's files do not share. An encrypted file
+# (`<name>.age`, #3824) counts like its plaintext name.
 newest_stamp() {
   # shellcheck disable=SC2012 # names are filtered by the sed regex below
   ls -1 "$1" 2>/dev/null |
-    sed -n -E "s/^${2}-([0-9]{8}-[0-9]{6})(\\.part[0-9]+)?\\.(dump|tar\\.gz)\$/\\1/p" |
+    sed -n -E "s/^${2}-([0-9]{8}-[0-9]{6})(\\.part[0-9]+)?\\.(dump|tar\\.gz)(\\.age)?\$/\\1/p" |
     sort -u | tail -1 || true
 }
 
@@ -1977,10 +1986,10 @@ has_partial() {
   return 1
 }
 
-# Whether stamp $2 has any `.partNN` archive in $1.
+# Whether stamp $2 has any `.partNN` archive in $1, plaintext or encrypted.
 has_parts() {
   local f
-  for f in "$1/kiln-media-${2}".part*.tar.gz; do
+  for f in "$1/kiln-media-${2}".part*.tar.gz "$1/kiln-media-${2}".part*.tar.gz.age; do
     [ -f "$f" ] && return 0
   done
   return 1
@@ -1992,7 +2001,7 @@ newest_settled_media_stamp() {
   local stamp
   # shellcheck disable=SC2012 # names are filtered by the sed regex below
   for stamp in $(ls -1 "$1" 2>/dev/null |
-    sed -n -E 's/^kiln-media-([0-9]{8}-[0-9]{6})(\.part[0-9]+)?\.tar\.gz$/\1/p' |
+    sed -n -E 's/^kiln-media-([0-9]{8}-[0-9]{6})(\.part[0-9]+)?\.tar\.gz(\.age)?$/\1/p' |
     sort -ru); do
     if has_partial "$1" "$stamp"; then
       echo "==> Skipping media set ${stamp}: still being written, or interrupted (a .partial is beside it)" >&2
@@ -2015,12 +2024,14 @@ verify_sidecar() {
 
 # A part set must be numbered 01..N with no gap. Without a sidecar nothing
 # else notices a missing middle part (a missing LAST one is only visible to the
-# sidecar). $1 = directory, $2 = stamp.
+# sidecar). $1 = directory, $2 = stamp. Encrypted parts (`.tar.gz.age`)
+# count by the same numbers; cmd_verify refuses a set that mixes the two first.
 verify_part_contiguity() {
   local n expected=1 num f
-  for f in "$1/kiln-media-${2}".part*.tar.gz; do
+  for f in "$1/kiln-media-${2}".part*.tar.gz "$1/kiln-media-${2}".part*.tar.gz.age; do
     [ -f "$f" ] || continue
     n="${f##*.part}"
+    n="${n%.age}"
     n="${n%.tar.gz}"
     [[ "$n" =~ ^[0-9]+$ ]] || continue
     num=$((10#$n))
@@ -2036,22 +2047,55 @@ verify_part_contiguity() {
   } || die "media part set ${2} is not contiguous from part01"
 }
 
+# An encrypted file (`<name>.age`, #3824) is checked against its sidecar only:
+# listing it (pg_restore --list, tar -tzf) needs the key, which this script
+# never has. So one without a sidecar has nothing to check and fails.
+# $1 = what it is ("dump" or "media"), $2 = directory, $3 = sidecar name.
+verify_encrypted() {
+  echo "    ${1}: encrypted (age): listing needs the key; checksum only"
+  [ -f "$2/$3" ] || die "encrypted ${1} has no sidecar ($3) — nothing can be checked without the key"
+  verify_sidecar "$2" "$3"
+}
+
 cmd_verify() {
-  local dump_stamp media_stamp f
+  local dump_stamp media_stamp f plain=0 encrypted=0
 
   dump_stamp="$(newest_stamp "$BACKUP_DIR/db" kiln-db)"
   [ -n "$dump_stamp" ] || die "no dumps found under $BACKUP_DIR/db"
   f="$BACKUP_DIR/db/kiln-db-${dump_stamp}.dump"
+  if [ -e "${f}.age" ] || [ -L "${f}.age" ]; then
+    if [ -e "$f" ] || [ -L "$f" ]; then
+      die "dump ${dump_stamp} is ambiguous: both kiln-db-${dump_stamp}.dump and kiln-db-${dump_stamp}.dump.age exist"
+    fi
+    f="${f}.age"
+  fi
   echo "==> Newest dump: $(basename "$f") ($(du -h "$f" | cut -f1))"
-  # `|| die`, not `&& echo`: `set -e` ignores a failure that is not the last
-  # command of an `&&` list, so a corrupt dump used to verify clean.
-  pg_restore --list "$f" >/dev/null || die "dump $(basename "$f") failed pg_restore --list"
-  echo "    dump: ok"
-  verify_sidecar "$BACKUP_DIR/db" "kiln-db-${dump_stamp}.sha256"
+  if [ "${f%.age}" != "$f" ]; then
+    verify_encrypted dump "$BACKUP_DIR/db" "kiln-db-${dump_stamp}.sha256"
+  else
+    # `|| die`, not `&& echo`: `set -e` ignores a failure that is not the last
+    # command of an `&&` list, so a corrupt dump used to verify clean.
+    pg_restore --list "$f" >/dev/null || die "dump $(basename "$f") failed pg_restore --list"
+    echo "    dump: ok"
+    verify_sidecar "$BACKUP_DIR/db" "kiln-db-${dump_stamp}.sha256"
+  fi
 
   media_stamp="$(newest_settled_media_stamp "$BACKUP_DIR/media")"
   if [ -n "$media_stamp" ]; then
     echo "==> Newest media backup: ${media_stamp}"
+    # One set is all ciphertext or none (#3824): a restore of a mixed one
+    # would feed both to the same tar.
+    for f in "$BACKUP_DIR/media/kiln-media-${media_stamp}.tar.gz" \
+      "$BACKUP_DIR/media/kiln-media-${media_stamp}".part*.tar.gz; do
+      if [ -f "$f" ]; then plain=1; fi
+    done
+    for f in "$BACKUP_DIR/media/kiln-media-${media_stamp}.tar.gz.age" \
+      "$BACKUP_DIR/media/kiln-media-${media_stamp}".part*.tar.gz.age; do
+      if [ -f "$f" ]; then encrypted=1; fi
+    done
+    if [ "$plain" = 1 ] && [ "$encrypted" = 1 ]; then
+      die "media set ${media_stamp} mixes encrypted (.age) and plaintext archives — it is not one backup"
+    fi
     # Every file of the stamp — a single legacy archive or all its parts —
     # not just whichever is newest by mtime.
     verify_part_contiguity "$BACKUP_DIR/media" "$media_stamp"
@@ -2062,13 +2106,20 @@ cmd_verify() {
       die "media set ${media_stamp} has parts but no sidecar (kiln-media-${media_stamp}.sha256) — it is incomplete"
     fi
     for f in "$BACKUP_DIR/media/kiln-media-${media_stamp}.tar.gz" \
-      "$BACKUP_DIR/media/kiln-media-${media_stamp}".part*.tar.gz; do
+      "$BACKUP_DIR/media/kiln-media-${media_stamp}".part*.tar.gz \
+      "$BACKUP_DIR/media/kiln-media-${media_stamp}.tar.gz.age" \
+      "$BACKUP_DIR/media/kiln-media-${media_stamp}".part*.tar.gz.age; do
       [ -f "$f" ] || continue
       echo "    $(basename "$f") ($(du -h "$f" | cut -f1))"
+      if [ "$encrypted" = 1 ]; then continue; fi
       tar -tzf "$f" >/dev/null || die "media archive $(basename "$f") failed tar -tzf"
     done
-    echo "    media: ok"
-    verify_sidecar "$BACKUP_DIR/media" "kiln-media-${media_stamp}.sha256"
+    if [ "$encrypted" = 1 ]; then
+      verify_encrypted media "$BACKUP_DIR/media" "kiln-media-${media_stamp}.sha256"
+    else
+      echo "    media: ok"
+      verify_sidecar "$BACKUP_DIR/media" "kiln-media-${media_stamp}.sha256"
+    fi
   elif [ -n "$(newest_stamp "$BACKUP_DIR/media" kiln-media)" ]; then
     die "no complete media set under $BACKUP_DIR/media — every one found is still being written or was interrupted"
   else
@@ -2079,7 +2130,11 @@ cmd_verify() {
 # --- prune (#2219; keep in step with KilnCMS.Backups.Retention) ------------
 #
 # The unit is one COMPONENT of one stamp: the dump and its sidecar, or the
-# media archive (or ALL its parts) and the media sidecar. A unit is aged by its
+# media archive (or ALL its parts) and the media sidecar. An encrypted dump,
+# archive or part (its name with `.age` appended, #3824) is a member of its
+# stamp's unit like the plaintext one and goes with it; its `.partial` and
+# `.refused-<stamp>` files are treated as the plaintext ones are below. Nothing
+# writes one yet. A unit is aged by its
 # newest regular file and deleted whole, data first and the sidecar last, so
 # the database and the media of one stamp come and go independently. Per kind,
 # a unit is KEPT when, in order:
@@ -2143,13 +2198,14 @@ PART_NUM_ERE='(0[1-9]|[1-9][0-9]|[1-9][0-9]{2,})'
 
 # The final member names of one unit ($1 = kind, $2 = stamp) among the names
 # in $3 (one per line), exactly as Artifact.parse_file names them: a part
-# number is two digits (01-99) or three or more with no leading zero.
+# number is two digits (01-99) or three or more with no leading zero, and a
+# dump or archive may be encrypted (`.age` appended, #3824); a sidecar never is.
 unit_members() {
   local ere
   if [ "$1" = db ]; then
-    ere="^kiln-db-${2}\\.(dump|sha256)\$"
+    ere="^kiln-db-${2}\\.(dump(\\.age)?|sha256)\$"
   else
-    ere="^kiln-media-${2}((\\.part${PART_NUM_ERE})?\\.tar\\.gz|\\.sha256)\$"
+    ere="^kiln-media-${2}((\\.part${PART_NUM_ERE})?\\.tar\\.gz(\\.age)?|\\.sha256)\$"
   fi
   printf '%s\n' "$3" | grep -E "$ere" || true
 }
@@ -2160,33 +2216,54 @@ is_regular() { [ -n "$(find "$1" -prune -type f -print 2>/dev/null)" ]; }
 is_solid() { [ -n "$(find "$1" -prune -type f -size +0c -print 2>/dev/null)" ]; }
 
 # Whether a unit is whole on disk, from its final files only (Retention's
-# complete?/1): a db unit needs its dump; a media unit needs either the single
-# archive and no parts, or parts 01..N with no gap, no single archive, and the
-# media sidecar. Every one of those a regular, non-empty file.
+# complete?/1): a db unit needs exactly one dump, `.dump` or `.dump.age`
+# (#3824; both at once is no backup); a media unit needs either exactly one
+# single archive (`.tar.gz` or `.tar.gz.age`) and no parts, or parts 01..N with
+# no gap, no single archive, and the media sidecar. A unit's data files are
+# all plaintext or all encrypted: a mix, or one part number under both names,
+# is incomplete. Every one of those a regular, non-empty file.
 # $1 = directory, $2 = kind, $3 = stamp, $4 = the unit's member names.
 unit_complete() {
-  local dir="$1" kind="$2" stamp="$3" members="$4" name n single=0 nums="" expected=1
+  local dir="$1" kind="$2" stamp="$3" members="$4" name n singles=0 single="" nums="" expected=1
+  local plain=0 encrypted=0
   if [ "$kind" = db ]; then
-    is_solid "$dir/kiln-db-${stamp}.dump"
+    for name in $members; do
+      case "$name" in
+        "kiln-db-${stamp}.dump" | "kiln-db-${stamp}.dump.age")
+          singles=$((singles + 1))
+          single="$name"
+          ;;
+      esac
+    done
+    [ "$singles" = 1 ] && is_solid "$dir/$single"
     return
   fi
   for name in $members; do
     case "$name" in
-      "kiln-media-${stamp}.tar.gz") single=1 ;;
-      "kiln-media-${stamp}.sha256") ;;
+      "kiln-media-${stamp}.sha256") continue ;;
+      *.age) encrypted=1 ;;
+      *) plain=1 ;;
+    esac
+    case "$name" in
+      "kiln-media-${stamp}.tar.gz" | "kiln-media-${stamp}.tar.gz.age")
+        singles=$((singles + 1))
+        single="$name"
+        ;;
       *)
         is_solid "$dir/$name" || return 1
         n="${name#"kiln-media-${stamp}.part"}"
+        n="${n%.age}"
         n="${n%.tar.gz}"
         nums="$nums $((10#$n))"
         ;;
     esac
   done
+  [ "$plain" = 0 ] || [ "$encrypted" = 0 ] || return 1
   if [ -z "$nums" ]; then
-    [ "$single" = 1 ] && is_solid "$dir/kiln-media-${stamp}.tar.gz"
+    [ "$singles" = 1 ] && is_solid "$dir/$single"
     return
   fi
-  [ "$single" = 0 ] || return 1
+  [ "$singles" = 0 ] || return 1
   is_solid "$dir/kiln-media-${stamp}.sha256" || return 1
   # shellcheck disable=SC2086 # $nums is a space-separated list of integers
   for n in $(printf '%s\n' $nums | sort -n); do
@@ -2198,7 +2275,7 @@ unit_complete() {
 # The stamps with at least one unit member, newest first ($1 = kind, $2 = names).
 unit_stamps() {
   printf '%s\n' "$2" |
-    sed -n -E "s/^kiln-${1}-([0-9]{8}-[0-9]{6})(\\.part[0-9]+)?\\.(dump|tar\\.gz|sha256)\$/\\1/p" |
+    sed -n -E "s/^kiln-${1}-([0-9]{8}-[0-9]{6})(\\.part[0-9]+)?\\.((dump|tar\\.gz)(\\.age)?|sha256)\$/\\1/p" |
     sort -ru
 }
 
@@ -2294,9 +2371,9 @@ is_held() {
 has_fresh_partial() {
   local ere found
   if [ "$2" = db ]; then
-    ere="^kiln-db-${3}\\.(dump|sha256)(\\.[0-9]+(-[0-9]+)?)?\\.partial\$"
+    ere="^kiln-db-${3}\\.(dump(\\.age)?|sha256)(\\.[0-9]+(-[0-9]+)?)?\\.partial\$"
   else
-    ere="^kiln-media-${3}((\\.part${PART_NUM_ERE})?\\.tar\\.gz|\\.sha256)(\\.[0-9]+(-[0-9]+)?)?\\.partial\$"
+    ere="^kiln-media-${3}((\\.part${PART_NUM_ERE})?\\.tar\\.gz(\\.age)?|\\.sha256)(\\.[0-9]+(-[0-9]+)?)?\\.partial\$"
   fi
   if ! found="$(find "$1" -maxdepth 1 -name "kiln-${2}-${3}.*.partial" -mmin "-${PARTIAL_GRACE_MIN}" -print)"; then
     warn "could not look for partials of ${2} ${3} in $1; keeping it"
@@ -2339,10 +2416,10 @@ prune_abandoned_partials() {
     dir="$BACKUP_DIR/$kind"
     if [ "$kind" = db ]; then
       names="$1"
-      ere="^kiln-db-[0-9]{8}-[0-9]{6}\\.(dump|sha256)(\\.[0-9]+(-[0-9]+)?)?\\.partial\$"
+      ere="^kiln-db-[0-9]{8}-[0-9]{6}\\.(dump(\\.age)?|sha256)(\\.[0-9]+(-[0-9]+)?)?\\.partial\$"
     else
       names="$2"
-      ere="^kiln-media-[0-9]{8}-[0-9]{6}((\\.part${PART_NUM_ERE})?\\.tar\\.gz|\\.sha256)(\\.[0-9]+(-[0-9]+)?)?\\.partial\$"
+      ere="^kiln-media-[0-9]{8}-[0-9]{6}((\\.part${PART_NUM_ERE})?\\.tar\\.gz(\\.age)?|\\.sha256)(\\.[0-9]+(-[0-9]+)?)?\\.partial\$"
     fi
     [ -n "$names" ] || continue
     for name in $(printf '%s\n' "$names" | grep -E "$ere" || true); do
@@ -2518,10 +2595,10 @@ prune_refused() {
     dir="$BACKUP_DIR/$kind"
     if [ "$kind" = db ]; then
       names="$1"
-      ere="^kiln-db-[0-9]{8}-[0-9]{6}\\.(dump|sha256)${REFUSED_SUFFIX_ERE}\$"
+      ere="^kiln-db-[0-9]{8}-[0-9]{6}\\.(dump(\\.age)?|sha256)${REFUSED_SUFFIX_ERE}\$"
     else
       names="$2"
-      ere="^kiln-media-[0-9]{8}-[0-9]{6}((\\.part${PART_NUM_ERE})?\\.tar\\.gz|\\.sha256)${REFUSED_SUFFIX_ERE}\$"
+      ere="^kiln-media-[0-9]{8}-[0-9]{6}((\\.part${PART_NUM_ERE})?\\.tar\\.gz(\\.age)?|\\.sha256)${REFUSED_SUFFIX_ERE}\$"
     fi
     [ -n "$names" ] || continue
     for name in $(printf '%s\n' "$names" | grep -E "$ere" || true); do

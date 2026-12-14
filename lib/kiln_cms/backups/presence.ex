@@ -429,8 +429,11 @@ defmodule KilnCMS.Backups.Presence do
 
   defp member(name, kind) do
     case Artifact.parse_file(name) do
-      {:ok, %{kind: ^kind, stamp: stamp, part: part, partial?: partial?}} ->
-        [{stamp, if(partial?, do: :partial, else: {:data, part})}]
+      {:ok, %{kind: ^kind, stamp: stamp, partial?: true}} ->
+        [{stamp, :partial}]
+
+      {:ok, %{kind: ^kind, stamp: stamp, part: part, encrypted?: encrypted?}} ->
+        [{stamp, {:data, part}}, {stamp, {:encrypted, encrypted?}}]
 
       _not_data ->
         case Artifact.parse_sidecar_name(name) do
@@ -442,7 +445,9 @@ defmodule KilnCMS.Backups.Presence do
   end
 
   defp complete?(kind, members) do
-    if :partial in members do
+    # A unit mixing plaintext and `.age` data files (#3824) is not complete,
+    # as `Retention.complete?/1` judges it.
+    if :partial in members or ({:encrypted, true} in members and {:encrypted, false} in members) do
       false
     else
       parts = for {:data, n} <- members, is_integer(n), do: n

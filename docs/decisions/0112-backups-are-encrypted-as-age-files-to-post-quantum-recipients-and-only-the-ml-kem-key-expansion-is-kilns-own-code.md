@@ -217,9 +217,24 @@ Settings rows and this record. It encrypts nothing. Still to come:
    - `scripts/backup.sh`, with `age` 1.3 or later pinned in the Dockerfile
      the way rclone is.
 
-   The `.age` suffix and the manifest's key id go in with it, with the
-   producer workers registered for argument scrubbing
+   The producer workers are registered for argument scrubbing
    (`KilnCMS.SentryFilter`).
+
+   **Groundwork, landed ahead of it (part of #3824):** the names and the
+   manifest fields, read everywhere. An encrypted file is its plaintext name
+   with `.age` appended (`kiln-db-<stamp>.dump.age`, partials
+   `….age.partial`; sidecar names unchanged, their lines list the `.age`
+   names). `KilnCMS.Backups.Artifact` parses them and holds `encrypted?`
+   and a sorted `key_ids` list (full `sha256:` ids); manifest entries carry
+   `"encrypted"` and `"key_ids"`. Retention, `backup.sh prune` and the
+   abandoned-partial cleanup treat `.age` files as members of their stamp's
+   unit; a unit that mixes plaintext and `.age` data files is never complete;
+   off-site retention deletes only files matching what the run sent. Verify
+   checks an encrypted dump's digest and skips its listing (`encrypted`).
+   The in-app restore preflight and `restore.sh` refuse encrypted files with
+   the `age -d` command to decrypt them. No producer writes `.age` yet, and
+   nothing decrypts. So this slice keeps the pinned `age`, the producers
+   and `backup.sh` encrypting.
 2. **Readers.** `KilnCMS.Backups.Verify` decrypts and checks the dump in key
    mode, and says it can't in recipient mode. Before decrypting, it removes
    stale `.….partial` directories a killed run left. The in-app restore,

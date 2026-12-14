@@ -217,6 +217,20 @@ For each file of each component, in this order, it checks:
    (`pg_restore_missing`), never a pass. Media archives are checked by
    digest; they aren't listed.
 
+An encrypted file (`.age`; nothing writes one yet, see
+[Encrypted backup files](backups.md#encrypted-backup-files-what-this-release-already-reads))
+is checked the same way, since the recorded digest and the sidecar are of
+the encrypted bytes, except that an encrypted dump isn't listed: listing
+needs the key. Its `pg_restore` line reads
+
+```text
+  skipped pg_restore kiln-db-20261126-031700.dump.age: encrypted: listing needs the key, so the dump's table of contents was not listed
+```
+
+A skipped check fails nothing: the backup still verifies when its digest
+and sidecar match. In `--json` it is `"result": "skipped"`, `"code":
+"encrypted"`.
+
 A backup is verified only when at least one file was hashed and nothing
 failed. When every file was skipped (all pruned, or off-site only), the
 command exits `1` with the code `nothing_local`: there was nothing here to
@@ -493,8 +507,13 @@ For media, the In-app restore section reports this site's media storage
   and prints only its `schema_migrations` table, so the dump's migration
   versions can be compared with this release's. It is never given
   `--dbname`, connection settings or secrets. Only `pg_restore` 12 or later
-  is asked to read. An encrypted component blocks (`encrypted`): this release
-  doesn't check one.
+  is asked to read. An encrypted component (its files end `.age`, or its
+  run says so) blocks (`encrypted`): this release can't decrypt it, and its
+  detail names the `age -d` command to decrypt each file first
+  ([Encrypted backup files](backups.md#encrypted-backup-files-what-this-release-already-reads)).
+  Plaintext and `.age` data files of one component under one stamp are two
+  backups, and block: as `run_and_files_disagree` when the backup's run
+  records only one of them, as `ambiguous` when there is no run.
 
 Every name it prints is escaped: control characters, line and paragraph
 separators, direction overrides and bytes that aren't UTF-8 are written out

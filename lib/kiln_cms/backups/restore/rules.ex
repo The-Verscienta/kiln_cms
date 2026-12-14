@@ -72,7 +72,10 @@ defmodule KilnCMS.Backups.Restore.Rules do
     set_aside: "a file of this backup was set aside because its content changed",
     unexpected_file: "a file of this stamp has a name this release doesn't know",
     component_missing: "this component was asked for, and the backup doesn't have it",
-    encrypted: "this component is encrypted, which this release can't check",
+    encrypted:
+      "this component is encrypted (age), and this release can't decrypt it: decrypt each " <>
+        "file first with age -d -i <key file> -o <its name without .age> <file>, then restore " <>
+        "the decrypted files with scripts/restore.sh",
     # The run
     recorded: "the backup's run was read",
     not_recorded:
@@ -118,6 +121,7 @@ defmodule KilnCMS.Backups.Restore.Rules do
     archive_unreadable: "pg_restore can't list the archive",
     archive_not_listed:
       "the archive couldn't be listed within the limits, or with this pg_restore",
+    archive_encrypted: "the dump is encrypted, so pg_restore can't list it without the key",
     archive_custom: "the archive is in custom format",
     archive_format: "the archive isn't known to be in custom format",
     archive_not_read: "the archive's contents list couldn't be read",
@@ -333,6 +337,8 @@ defmodule KilnCMS.Backups.Restore.Rules do
        when code in [:pg_restore_missing, :pg_restore_stopped],
        do: {:unknown, :archive_not_listed}
 
+  # An encrypted dump (#3824): its digest is checked, its listing needs the key.
+  defp verdict(:pg_restore, :skipped, :encrypted), do: {:unknown, :archive_encrypted}
   defp verdict(_name, _result, _code), do: {:unknown, :unexpected_result}
 
   @doc "Whether the files were the same before the first read and after the last."

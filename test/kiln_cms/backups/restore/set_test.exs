@@ -217,6 +217,68 @@ defmodule KilnCMS.Backups.Restore.SetTest do
     end
   end
 
+  describe "encrypted (.age) files (#3824)" do
+    test "from the files alone, a .dump.age is an encrypted component", %{dir: dir} do
+      file = write!(dir, "db", "kiln-db-#{stamp()}.dump.age", "age ciphertext")
+      sidecar!(dir, :db, [file])
+
+      assert {:ok, set} = Set.from_files(dir, stamp())
+
+      assert {:ok, %{encrypted: true, evidence: :sidecar, files: [%{name: name}]}} =
+               component(set, :db)
+
+      assert name == "kiln-db-#{stamp()}.dump.age"
+    end
+
+    test "from the files alone, an encrypted part set is one encrypted component", %{dir: dir} do
+      files =
+        for name <- Artifact.set_names(stamp(), 2, true), do: write!(dir, "media", name, name)
+
+      sidecar!(dir, :media, files)
+
+      assert {:ok, set} = Set.from_files(dir, stamp())
+      assert {:ok, %{encrypted: true, files: found}} = component(set, :media)
+      assert Enum.map(found, & &1.name) == Artifact.set_names(stamp(), 2, true)
+    end
+
+    test "plaintext and .age data files of one stamp are two sets: refused", %{dir: dir} do
+      dump!(dir)
+      write!(dir, "db", "kiln-db-#{stamp()}.dump.age", "age ciphertext")
+
+      files = [
+        write!(dir, "media", Artifact.part_name(stamp(), 1), "one"),
+        write!(dir, "media", Artifact.part_name(stamp(), 2, true), "two")
+      ]
+
+      sidecar!(dir, :media, files)
+
+      assert {:ok, set} = Set.from_files(dir, stamp())
+      assert {:refused, :ambiguous} = component(set, :db)
+      assert {:refused, :ambiguous} = component(set, :media)
+    end
+
+    test "an encrypted .partial means the set is in progress", %{dir: dir} do
+      dump!(dir)
+      write!(dir, "db", "kiln-db-#{stamp()}.dump.age.48211-2.partial", "x")
+      assert {:ok, set} = Set.from_files(dir, stamp())
+      assert {:refused, :in_progress} = component(set, :db)
+    end
+
+    test "a run's .age artifact is encrypted whatever its flag says", %{dir: dir} do
+      {name, hex, bytes} = write!(dir, "db", "kiln-db-#{stamp()}.dump.age", "age ciphertext")
+      run = run([%{kind: :db, name: name, bytes: bytes, sha256: hex, verified: true}])
+      assert {:ok, set} = Set.from_run(run, dir)
+      assert {:ok, %{encrypted: true}} = component(set, :db)
+    end
+
+    test "a .dump.age the run doesn't record makes the run and files disagree", %{dir: dir} do
+      run = run([dump!(dir)])
+      write!(dir, "db", "kiln-db-#{stamp()}.dump.age", "age ciphertext")
+      assert {:ok, set} = Set.from_run(run, dir)
+      assert {:refused, :run_and_files_disagree} = component(set, :db)
+    end
+  end
+
   describe "to_run/2" do
     test "holds only the chosen, usable components", %{dir: dir} do
       dump!(dir)

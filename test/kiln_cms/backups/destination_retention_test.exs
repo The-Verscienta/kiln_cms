@@ -643,6 +643,83 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
     end
   end
 
+  describe "destination_plan/5 and encrypted (.age) files (#3824)" do
+    test "an .age copy Kiln didn't send, beside the dump it did, is never deleted", %{
+      dir: dir,
+      dir_id: dir_id,
+      key: key
+    } do
+      run!(@a, [key])
+      run!(@b, [key])
+      {:ok, local} = Retention.scan(dir)
+      mtime = DateTime.from_unix!(@now - 400 * @day)
+      operator_copy = %{subdir: "db", name: "kiln-db-#{@a}.dump.age", bytes: 10, mtime: mtime}
+
+      inventory =
+        Retention.destination_inventory(
+          key,
+          [operator_copy | listed(@a)] ++ listed(@b),
+          local,
+          @now
+        )
+
+      runs = Map.new([@a, @b], &{&1, stored(&1)})
+
+      assert %{delete: [%{stamp: @a, files: files}]} =
+               Retention.destination_plan(inventory, runs, Policy.legacy(14), @now,
+                 owners: [dir_id]
+               )
+
+      assert files == dump_and_sidecar(@a)
+    end
+
+    test "a unit whose only data file is an unrecorded .age is kept as not sent here", %{
+      dir: dir,
+      dir_id: dir_id,
+      key: key
+    } do
+      run!(@a, [key])
+      run!(@b, [key])
+      {:ok, local} = Retention.scan(dir)
+      mtime = DateTime.from_unix!(@now - 400 * @day)
+
+      only_age = [
+        %{subdir: "db", name: "kiln-db-#{@a}.dump.age", bytes: 10, mtime: mtime},
+        %{subdir: "db", name: Artifact.sidecar_name(:db, @a), bytes: 80, mtime: mtime}
+      ]
+
+      inventory = Retention.destination_inventory(key, only_age ++ listed(@b), local, @now)
+      runs = Map.new([@a, @b], &{&1, stored(&1)})
+
+      plan =
+        Retention.destination_plan(inventory, runs, Policy.legacy(14), @now, owners: [dir_id])
+
+      assert plan.delete == []
+      assert [%{stamp: @a}] = plan.unowned
+    end
+
+    test "a sidecar an earlier pass left behind is still deleted", %{
+      dir: dir,
+      dir_id: dir_id,
+      key: key
+    } do
+      run!(@a, [key])
+      run!(@b, [key])
+      {:ok, local} = Retention.scan(dir)
+      [_dump, sidecar] = listed(@a)
+
+      inventory = Retention.destination_inventory(key, [sidecar] ++ listed(@b), local, @now)
+      runs = Map.new([@a, @b], &{&1, stored(&1)})
+
+      assert %{delete: [%{stamp: @a, files: [name]}]} =
+               Retention.destination_plan(inventory, runs, Policy.legacy(14), @now,
+                 owners: [dir_id]
+               )
+
+      assert name == Artifact.sidecar_name(:db, @a)
+    end
+  end
+
   describe "run_on_destination/3 on BACKUP_RCLONE_REMOTE_PRUNE" do
     setup %{dir: dir} do
       env_remote!("r2:kiln")

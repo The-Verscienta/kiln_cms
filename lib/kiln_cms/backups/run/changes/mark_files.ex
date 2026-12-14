@@ -19,7 +19,17 @@ defmodule KilnCMS.Backups.Run.Changes.MarkFiles do
   """
   use Ash.Resource.Change
 
-  @artifact_fields [:kind, :name, :bytes, :sha256, :verified, :parts, :encrypted?, :destinations]
+  @artifact_fields [
+    :kind,
+    :name,
+    :bytes,
+    :sha256,
+    :verified,
+    :parts,
+    :encrypted?,
+    :key_ids,
+    :destinations
+  ]
 
   @impl true
   def init(opts) do

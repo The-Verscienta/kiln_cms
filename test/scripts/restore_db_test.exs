@@ -1070,6 +1070,117 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
     end
   end
 
+  # #3824: this release can't decrypt. An encrypted dump is checked against
+  # its sidecar when one is beside it, then refused with the command that
+  # decrypts it, before the target is touched. `age` is never run.
+  describe "an encrypted dump (#3824)" do
+    if !(System.find_executable("sha256sum") || System.find_executable("shasum")),
+      do: @describetag(skip: "needs sha256sum or shasum on PATH")
+
+    setup ctx do
+      dump = Path.join(ctx.tmp, "kiln-db-20261112-000000.dump.age")
+      File.write!(dump, "age-encryption.org/v1\npretend ciphertext")
+      %{age_dump: dump}
+    end
+
+    test "is checked against its sidecar, then refused with the hint; nothing runs", ctx do
+      :ok =
+        Checksum.write_sidecar(sidecar_path(ctx), [
+          {"kiln-db-20261112-000000.dump.age", sha256(ctx.age_dump)}
+        ])
+
+      for command <- ["db", "drill"] do
+        assert {out, 1} = restore(ctx, [command, ctx.age_dump], drill_url()), command
+        assert out =~ "==> Verifying checksum from kiln-db-20261112-000000.sha256", command
+        assert out =~ "kiln-db-20261112-000000.dump.age: OK", command
+
+        assert out =~
+                 "#{ctx.age_dump} is encrypted (age); this release can't decrypt it. " <>
+                   "Decrypt it into another directory first: age -d -i <key file> " <>
+                   "-o <dir>/kiln-db-20261112-000000.dump #{ctx.age_dump}\n",
+               command
+
+        assert out =~
+                 "Its sidecar kiln-db-20261112-000000.sha256 lists the encrypted file, " <>
+                   "which was checked just now, so run restore.sh on the decrypted file " <>
+                   "(from <dir>, which has no sidecar; it warns that there is no checksum, " <>
+                   "and RESTORE_REQUIRE_CHECKSUM=1 refuses it) — nothing was restored.",
+               command
+
+        refute File.exists?(ctx.log), command
+      end
+    end
+
+    test "with no sidecar it is refused, and says so", ctx do
+      for {command, extra} <- [
+            {"db", []},
+            {"drill", []},
+            {"db", [{"RESTORE_REQUIRE_CHECKSUM", "1"}]}
+          ] do
+        assert {out, 1} = restore(ctx, [command, ctx.age_dump], drill_url(), extra), command
+        assert out =~ "is encrypted (age); this release can't decrypt it", command
+        assert out =~ "It has no sidecar, so run restore.sh on the decrypted file", command
+        refute out =~ "WARNING", command
+        refute File.exists?(ctx.log), command
+      end
+    end
+
+    test "a sidecar mismatch is refused as a mismatch", ctx do
+      :ok =
+        Checksum.write_sidecar(sidecar_path(ctx), [
+          {"kiln-db-20261112-000000.dump.age", sha256(ctx.age_dump)}
+        ])
+
+      File.write!(ctx.age_dump, "age-encryption.org/v1\npretend ciphertexu")
+
+      for command <- ["db", "drill"] do
+        assert {out, status} = restore(ctx, [command, ctx.age_dump], drill_url())
+        assert status != 0, command
+        assert out =~ "checksum verification FAILED for kiln-db-20261112-000000.dump.age", command
+        refute out =~ "is encrypted (age)", command
+        refute File.exists?(ctx.log), command
+      end
+    end
+
+    test "a sidecar listing the plaintext dump does not vouch for the encrypted one", ctx do
+      sidecar!(ctx)
+
+      assert {out, status} = restore(ctx, ["db", ctx.age_dump], drill_url())
+      assert status != 0
+
+      assert out =~
+               "kiln-db-20261112-000000.sha256 does not list exactly kiln-db-20261112-000000.dump.age"
+
+      refute File.exists?(ctx.log)
+    end
+
+    test "a file not named by Kiln is refused all the same, with no sidecar to check", ctx do
+      other = Path.join(ctx.tmp, "backup.dump.age")
+      File.cp!(ctx.age_dump, other)
+
+      assert {out, 1} = restore(ctx, ["db", other], drill_url())
+      assert out =~ "-o <dir>/backup.dump #{other}"
+      assert out =~ "It has no sidecar"
+      refute File.exists?(ctx.log)
+    end
+
+    # bash 3.2 is what macOS ships as /bin/bash; CI builds it (KILN_BASH32).
+    unless ShellTools.bash32(),
+      do: @tag(skip: "needs bash 3.2 (/bin/bash on macOS, or KILN_BASH32)")
+
+    test "under bash 3.2: checked, then refused", ctx do
+      :ok =
+        Checksum.write_sidecar(sidecar_path(ctx), [
+          {"kiln-db-20261112-000000.dump.age", sha256(ctx.age_dump)}
+        ])
+
+      assert {out, 1} = restore(ctx, ["db", ctx.age_dump], drill_url(), [], ShellTools.bash32())
+      assert out =~ "kiln-db-20261112-000000.dump.age: OK"
+      assert out =~ "is encrypted (age)"
+      refute File.exists?(ctx.log)
+    end
+  end
+
   defp drill_url, do: "postgres://kiln@db/kiln_drill"
 
   defp sidecar_path(ctx), do: Path.join(ctx.tmp, "kiln-db-20261112-000000.sha256")
