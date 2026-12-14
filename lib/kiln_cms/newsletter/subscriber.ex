@@ -29,6 +29,18 @@ defmodule KilnCMS.Newsletter.Subscriber do
   postgres do
     table "newsletter_subscribers"
     repo KilnCMS.Repo
+
+    custom_indexes do
+      # The member link (#3009): `Newsletter.forget_member/2` (inside every
+      # erasure's transaction, once per site) and `KilnCMS.Accounts.ErasureBackfill`
+      # filter on `user_id`. `all_tenants?` keeps it the leading column, so the
+      # backfill's tenant-less read seeks too and a site-scoped one still does.
+      # CONCURRENTLY: a plain build blocks this table's writes.
+      index [:user_id],
+        name: "newsletter_subscribers_user_id_account_ref_index",
+        all_tenants?: true,
+        concurrently: true
+    end
   end
 
   actions do

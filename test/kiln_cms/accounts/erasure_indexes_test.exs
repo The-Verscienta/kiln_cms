@@ -4,7 +4,8 @@ defmodule KilnCMS.Accounts.ErasureIndexesTest do
   `EXISTS (SELECT 1 FROM t x WHERE x.c = u.id)` per column of
   `Erasure.blocking/0` while the account's row is locked `FOR UPDATE`, and the
   account it is asked about normally has no rows anywhere, so an unindexed
-  lookup reads its whole table (#2526).
+  lookup reads its whole table (#2526). The same holds for
+  `newsletter_subscribers.user_id`, which every erasure deletes by (#3009).
 
   Two pins:
 
@@ -15,8 +16,9 @@ defmodule KilnCMS.Accounts.ErasureIndexesTest do
     * the statement `check/1` actually issues is planned through those indexes
       on realistic tables: one of each shape (a table with no tenant, a
       tenant table, a content versions table, one of the migration checker's
-      large tables). At fixture scale a scan is the cheaper plan, so each is
-      seeded with a few thousand rows and ANALYZEd first (see `KilnCMS.Search.TitleLegIndexTest`).
+      large tables) plus the subscriber link. At fixture scale a scan is the
+      cheaper plan, so each is seeded with a few thousand rows and ANALYZEd
+      first (see `KilnCMS.Search.TitleLegIndexTest`).
 
   Not async: `ANALYZE` rewrites `pg_class.reltuples` in place, which the
   sandbox's rollback does not undo, and it locks some of the suite's most
@@ -31,11 +33,15 @@ defmodule KilnCMS.Accounts.ErasureIndexesTest do
   alias KilnCMS.Accounts.Registrations.Erasure
   alias KilnCMS.Repo
 
+  # Not in `blocking/0`: an erasure deletes these rows rather than being
+  # stopped by them, but it finds them by this column (#3009).
+  @also_indexed [{"newsletter_subscribers", "user_id"}]
+
   @rows 4000
 
   describe "every column the check scans" do
     test "leads an index" do
-      columns = Erasure.blocking()
+      columns = Erasure.blocking() ++ @also_indexed
 
       # Sanity: the registry part is there, not only the static list.
       assert {"pages_versions", "user_id"} in columns
@@ -125,9 +131,19 @@ defmodule KilnCMS.Accounts.ErasureIndexesTest do
         [org_id]
       )
 
+      # The subscriber link (#3009).
+      Repo.query!(
+        """
+        INSERT INTO newsletter_subscribers (email, org_id, user_id)
+        SELECT 'eix-sub-' || i || '@example.com', $1, #{pick}
+        FROM generate_series(1, #{@rows}) AS i, #{users} u
+        """,
+        [org_id]
+      )
+
       # Statistics for the rows just written. Their `pg_statistic` rows roll
       # back with the sandbox; `reltuples` does not (see the moduledoc).
-      for table <- ~w(users api_keys tasks pages_versions notifications),
+      for table <- ~w(users api_keys tasks pages_versions notifications newsletter_subscribers),
           do: Repo.query!("ANALYZE #{table}")
 
       # The account asked about has no rows anywhere, as an erasable one does:
@@ -152,6 +168,23 @@ defmodule KilnCMS.Accounts.ErasureIndexesTest do
             notifications_actor_id_account_ref_index
           ),
           do: assert(plan =~ index, plan)
+
+      # `forget_member/2`'s and the backfill's lookup, with and without the
+      # site: the index leads with `user_id`, so both seek.
+      for {lookup, args} <- [
+            {"user_id = $1", [Ecto.UUID.dump!(Ecto.UUID.generate())]},
+            {"org_id = $2 AND user_id = $1", [Ecto.UUID.dump!(Ecto.UUID.generate()), org_id]}
+          ] do
+        plan =
+          Repo.query!(
+            "EXPLAIN (FORMAT TEXT) SELECT id FROM newsletter_subscribers WHERE #{lookup}",
+            args
+          ).rows
+          |> Enum.map_join("\n", &hd/1)
+
+        refute plan =~ "Seq Scan", plan
+        assert plan =~ "newsletter_subscribers_user_id_account_ref_index", plan
+      end
     end
   end
 
