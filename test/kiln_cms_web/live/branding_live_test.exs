@@ -340,8 +340,10 @@ defmodule KilnCMSWeb.BrandingLiveTest do
 
       test "#{field}: an upload goes into the media library and fills the field", ctx do
         field = unquote(field)
-        upload = String.replace_suffix(field, "_url", "_upload") |> String.to_existing_atom()
+        # Mounted first: the upload's atom exists once the LiveView module is
+        # loaded, which a test running before any other mount has not done.
         {:ok, lv, _html} = live(ctx.conn, ~p"/editor/branding")
+        upload = String.replace_suffix(field, "_url", "_upload") |> String.to_existing_atom()
 
         lv
         |> file_input("#branding-form", upload, [
@@ -490,20 +492,66 @@ defmodule KilnCMSWeb.BrandingLiveTest do
       assert row.twitter_site == "@kilncms"
     end
 
-    test "an invalid handle re-renders with the error and saves nothing", %{
-      conn: conn,
-      org: org
-    } do
+    # #2581: the refusal sits under the field it is about, not in a flash
+    # that names the column; a handle with a hyphen and one of X's own pages
+    # are the two ways a pasted value goes wrong.
+    for bad <- ["@kiln-cms", "https://x.com/home"] do
+      test "#{bad} shows the error under the field and saves nothing", %{conn: conn, org: org} do
+        {:ok, lv, _html} =
+          conn |> org_conn(org) |> log_in(authed_user(:admin)) |> live(~p"/editor/branding")
+
+        lv
+        |> form("#branding-form", branding: %{site_name: "Acme", twitter_site: unquote(bad)})
+        |> render_submit()
+
+        assert lv
+               |> element("#branding_twitter_site-error")
+               |> render() =~ "must be an X (Twitter) username like @kilncms"
+
+        assert lv |> has_element?("#branding_twitter_site[aria-invalid='true']")
+        refute lv |> has_element?("#flash-error")
+        # What the admin typed stays in the box to be fixed.
+        assert lv |> has_element?("#branding_twitter_site[value='#{unquote(bad)}']")
+        assert {:ok, []} = CMS.list_site_branding(tenant: org, authorize?: false)
+      end
+    end
+
+    test "a refused value on another field goes under that field too", %{conn: conn, org: org} do
       {:ok, lv, _html} =
         conn |> org_conn(org) |> log_in(authed_user(:admin)) |> live(~p"/editor/branding")
 
-      html =
-        lv
-        |> form("#branding-form", branding: %{site_name: "Acme", twitter_site: "@kiln-cms"})
-        |> render_submit()
+      lv
+      |> form("#branding-form", branding: %{logo_url: "http://insecure.example/logo.png"})
+      |> render_submit()
 
-      assert html =~ "must be an X (Twitter) username like @kilncms"
+      assert lv
+             |> element("#branding_logo_url-error")
+             |> render() =~ "must be a relative path or an absolute https:// URL"
+
+      refute lv |> has_element?("#branding_twitter_site-error")
+      refute lv |> has_element?("#flash-error")
       assert {:ok, []} = CMS.list_site_branding(tenant: org, authorize?: false)
+    end
+
+    test "a refused handle is flagged as it is typed", %{conn: conn, org: org} do
+      {:ok, lv, _html} =
+        conn |> org_conn(org) |> log_in(authed_user(:admin)) |> live(~p"/editor/branding")
+
+      lv |> form("#branding-form", branding: %{twitter_site: "@kiln-cms"}) |> render_change()
+      assert lv |> has_element?("#branding_twitter_site-error")
+
+      lv
+      |> form("#branding-form", branding: %{twitter_site: "https://x.com/kilncms"})
+      |> render_change()
+
+      refute lv |> has_element?("#branding_twitter_site-error")
+    end
+
+    test "the hint says what it takes", %{conn: conn, org: org} do
+      {:ok, _lv, html} =
+        conn |> org_conn(org) |> log_in(authed_user(:admin)) |> live(~p"/editor/branding")
+
+      assert html =~ "Your handle, like @kilncms, or your profile link from x.com."
     end
 
     test "an org editor cannot set it", %{org: org} do
@@ -546,6 +594,66 @@ defmodule KilnCMSWeb.BrandingLiveTest do
                CMS.save_site_branding(%{twitter_site: "@x"}, tenant: org)
 
       assert {:ok, []} = CMS.list_site_branding(tenant: org, authorize?: false)
+    end
+  end
+
+  # #2581: a `twitter:site` tag pasted into Code injection's head HTML before
+  # the field existed would put a second one on every page.
+  describe "duplicate twitter:site warning" do
+    setup %{org: org} do
+      on_exit(fn -> KilnCMS.Cache.bust_code_injection(org.id) end)
+      :ok
+    end
+
+    defp inject_head!(org, head) do
+      CMS.save_site_code_injection!(%{"head_html" => head},
+        actor: authed_user(:admin),
+        tenant: org
+      )
+
+      KilnCMS.Cache.bust_code_injection(org.id)
+    end
+
+    defp branding_live(conn, org) do
+      {:ok, lv, _html} =
+        conn |> org_conn(org) |> log_in(authed_user(:admin)) |> live(~p"/editor/branding")
+
+      lv
+    end
+
+    test "warns when the injected head has the tag and a username is set", %{
+      conn: conn,
+      org: org
+    } do
+      inject_head!(org, ~s(<META Property='Twitter:Site' content="@old">))
+      CMS.save_site_branding!(%{twitter_site: "@kilncms"}, tenant: org, authorize?: false)
+
+      lv = branding_live(conn, org)
+
+      assert lv |> element("#twitter-site-duplicate") |> render() =~ "twitter:site"
+      assert lv |> has_element?("#twitter-site-duplicate a[href='/editor/code-injection']")
+    end
+
+    test "warns as soon as a username is typed", %{conn: conn, org: org} do
+      inject_head!(org, ~s(<meta name="twitter:site" content="@old">))
+      lv = branding_live(conn, org)
+
+      refute lv |> has_element?("#twitter-site-duplicate")
+      lv |> form("#branding-form", branding: %{twitter_site: "@kilncms"}) |> render_change()
+      assert lv |> has_element?("#twitter-site-duplicate")
+    end
+
+    test "says nothing when the injected head has no such tag", %{conn: conn, org: org} do
+      inject_head!(org, ~s(<meta name="twitter:card" content="summary">))
+      CMS.save_site_branding!(%{twitter_site: "@kilncms"}, tenant: org, authorize?: false)
+
+      refute conn |> branding_live(org) |> has_element?("#twitter-site-duplicate")
+    end
+
+    test "says nothing when no username is set", %{conn: conn, org: org} do
+      inject_head!(org, ~s(<meta name="twitter:site" content="@old">))
+
+      refute conn |> branding_live(org) |> has_element?("#twitter-site-duplicate")
     end
   end
 

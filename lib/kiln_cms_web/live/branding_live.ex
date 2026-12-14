@@ -38,6 +38,19 @@ defmodule KilnCMSWeb.BrandingLive do
   LiveView never re-renders. A successful save or reset therefore ends in a
   full `redirect/2` back to this page, so the console the admin is looking at
   picks up the new colour at once instead of after a manual refresh.
+
+  ## Errors sit on their fields (#2581)
+
+  A refused save puts each `Ash.Error.Changes.InvalidAttribute` under the
+  input it names and saves nothing; only a refusal that names no field (or a
+  permission one) goes to the flash. The X username is also checked as it is
+  typed, with the same normalizer the resource uses.
+
+  The X username field warns when the site's Code injection head HTML already
+  has a `twitter:site` meta tag: the page would then carry two, and X reads
+  whichever it likes. The check reads `KilnCMS.CodeInjection.for_org/1` (a
+  system read through its cache; this page is already gated to the site's
+  admin, the same tier that edits code injection) and keeps only a boolean.
   """
   use KilnCMSWeb, :live_view
 
@@ -63,6 +76,13 @@ defmodule KilnCMSWeb.BrandingLive do
   ]
   @image_field_names Enum.map(@image_fields, &elem(&1, 0))
   @upload_names Enum.map(@image_fields, &Atom.to_string(elem(&1, 1)))
+  @field_atoms Enum.map(@fields, &String.to_atom/1)
+
+  # A `twitter:site` meta tag in the injected head HTML, however it is quoted
+  # or cased, and whether it uses `name` or `property` (#2581).
+  @injected_twitter_site ~r/<meta\b[^>]*\b(?:name|property)\s*=\s*["']?\s*twitter:site\b/i
+  # The resource's own message, so a typed value and a saved one read the same.
+  @twitter_site_message "must be an X (Twitter) username like @kilncms"
   # The library drawer lists at most this many of the newest images; its
   # search reaches the rest.
   @max_media 200
@@ -78,6 +98,7 @@ defmodule KilnCMSWeb.BrandingLive do
       |> assign(:picker_media, [])
       |> assign(:picker_results, nil)
       |> assign(:media_query, "")
+      |> assign(:injected_twitter_site?, injected_twitter_site?(socket.assigns.current_org))
       |> load_branding()
 
     socket =
@@ -96,7 +117,10 @@ defmodule KilnCMSWeb.BrandingLive do
 
   @impl true
   def handle_event("validate", %{"branding" => params}, socket) when is_map(params) do
-    {:noreply, socket |> assign(:form, to_form(params, as: :branding)) |> assign_preview(params)}
+    {:noreply,
+     socket
+     |> assign(:form, to_form(params, as: :branding, errors: typed_errors(params)))
+     |> assign_preview(params)}
   end
 
   def handle_event("save", %{"branding" => params}, socket) when is_map(params) do
@@ -118,10 +142,12 @@ defmodule KilnCMSWeb.BrandingLive do
          |> redirect(to: ~p"/editor/branding")}
 
       {:error, error} ->
+        {field_errors, rest} = split_errors(error)
+
         {:noreply,
          socket
-         |> assign(:form, to_form(params, as: :branding))
-         |> put_flash(:error, error_message(error))}
+         |> assign(:form, to_form(params, as: :branding, errors: field_errors))
+         |> flash_unplaced(error, rest)}
     end
   end
 
@@ -427,6 +453,49 @@ defmodule KilnCMSWeb.BrandingLive do
     end
   end
 
+  # Each refusal that names a form field goes under that field; whatever is
+  # left (a forbidden save, an error on no field) is what the flash is for.
+  defp split_errors(%Ash.Error.Forbidden{}), do: {[], [:forbidden]}
+
+  defp split_errors(error) do
+    error
+    |> Ash.Error.to_error_class()
+    |> Map.get(:errors, [])
+    |> Enum.split_with(
+      &match?(%Ash.Error.Changes.InvalidAttribute{field: f} when f in @field_atoms, &1)
+    )
+    |> then(fn {placed, rest} ->
+      {Enum.map(placed, &{&1.field, {&1.message, error_vars(&1)}}), rest}
+    end)
+  end
+
+  defp error_vars(%{vars: vars}) when is_list(vars), do: Keyword.take(vars, [:value])
+  defp error_vars(_error), do: []
+
+  defp flash_unplaced(socket, _error, []), do: socket
+  defp flash_unplaced(socket, error, _rest), do: put_flash(socket, :error, error_message(error))
+
+  # Checked as the admin types, with the normalizer the resource uses, so the
+  # message arrives before Save (the input shows it once it has been used).
+  defp typed_errors(params) do
+    case blank_to_nil(params["twitter_site"]) do
+      value when is_binary(value) ->
+        if BrandTokens.normalize_twitter_site(value),
+          do: [],
+          else: [twitter_site: {@twitter_site_message, []}]
+
+      _blank ->
+        []
+    end
+  end
+
+  defp injected_twitter_site?(org) do
+    case KilnCMS.CodeInjection.for_org(org) do
+      %{head_html: head} when is_binary(head) -> Regex.match?(@injected_twitter_site, head)
+      _other -> false
+    end
+  end
+
   defp blank_to_nil(value) when is_binary(value) do
     case String.trim(value) do
       "" -> nil
@@ -650,12 +719,25 @@ defmodule KilnCMSWeb.BrandingLive do
             field={@form[:twitter_site]}
             label={gettext("X (Twitter) username")}
             placeholder="@yoursite"
-            hint={
-              gettext(
-                "Shown as the site's account on link previews in X (Twitter), e.g. @kilncms. Leave blank to omit it."
-              )
-            }
+            hint={gettext("Your handle, like @kilncms, or your profile link from x.com.")}
           />
+
+          <p
+            :if={@injected_twitter_site? and @form[:twitter_site].value not in [nil, ""]}
+            id="twitter-site-duplicate"
+            role="note"
+            class="-mt-2 flex gap-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-warning-ink"
+          >
+            <.icon name="hero-exclamation-triangle" class="size-4 shrink-0" />
+            <span>
+              {gettext(
+                "This site's Code injection head HTML also adds a twitter:site tag, so pages would name two accounts. Remove that tag in"
+              )}
+              <.link navigate={~p"/editor/code-injection"} class="underline">
+                {gettext("Code injection")}
+              </.link>.
+            </span>
+          </p>
 
           <.image_field
             field={@form[:app_icon_url]}
