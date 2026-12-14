@@ -53,6 +53,18 @@ defmodule KilnCMS.CMS.VersionPolicies do
             # Named per resource: the default name is the plain composite's.
             name:
               "#{__MODULE__ |> Module.split() |> Enum.at(-2) |> Macro.underscore()}_change_severity_edits_index"
+
+          # Who wrote the version: the registration-erasure check
+          # (`KilnCMS.Accounts.Registrations.Erasure`, #2526) asks every
+          # content type's versions table `EXISTS (… WHERE user_id = $user)`,
+          # with no `org_id`, under the account's row lock. `all_tenants?`
+          # keeps `user_id` the leading column (Postgres 17 has no skip scan).
+          # Concurrent for the same reason as the partial index above.
+          index [:user_id],
+            all_tenants?: true,
+            concurrently: true,
+            name:
+              "#{__MODULE__ |> Module.split() |> Enum.at(-2) |> Macro.underscore()}_versions_user_id_account_ref_index"
         end
       end
 

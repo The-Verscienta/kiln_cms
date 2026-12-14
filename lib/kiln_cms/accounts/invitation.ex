@@ -66,6 +66,16 @@ defmodule KilnCMS.Accounts.Invitation do
       # one, which `Invitations.inviter_still_admin?/1` then refuses at accept.
       reference :invited_by, on_delete: :nilify
     end
+
+    custom_indexes do
+      # Each user column the registration-erasure check scans
+      # (`KilnCMS.Accounts.Registrations.Erasure`, #2526) gets an index it
+      # leads: it runs under the account's row lock. CONCURRENTLY: a plain
+      # build blocks this table's writes.
+      index [:invited_by_id],
+        name: "invitations_invited_by_id_account_ref_index",
+        concurrently: true
+    end
   end
 
   # Rows past their expiry by more than `Invitations.prune_after_days/0` go.

@@ -17,6 +17,23 @@ defmodule KilnCMS.CMS.SettingsVersionPolicies do
 
   def policies do
     quote do
+      # Who changed the setting: the registration-erasure check
+      # (`KilnCMS.Accounts.Registrations.Erasure`, #2526) asks the versions
+      # table `EXISTS (… WHERE user_id = $user)`, with no `org_id`, under the
+      # account's row lock. `all_tenants?` keeps `user_id` the leading column
+      # (Postgres 17 has no skip scan). Declared here because AshPaperTrail
+      # generates the version resource, and this mixin is the seam it leaves
+      # (as in `KilnCMS.CMS.VersionPolicies`).
+      postgres do
+        custom_indexes do
+          index [:user_id],
+            all_tenants?: true,
+            concurrently: true,
+            name:
+              "#{__MODULE__ |> Module.split() |> Enum.at(-2) |> Macro.underscore()}_versions_user_id_account_ref_index"
+        end
+      end
+
       policies do
         policy action_type(:read) do
           authorize_if KilnCMS.CMS.Checks.OrgAdmin
