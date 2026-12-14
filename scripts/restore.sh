@@ -89,6 +89,14 @@
 # kiln-db-<stamp>.dump) is restored with a warning, unless
 # RESTORE_REQUIRE_CHECKSUM=1.
 #
+# Encrypted backups (#3824): a dump, archive or part whose name ends in `.age`
+# (`kiln-db-<stamp>.dump.age`, `kiln-media-<stamp>[.partNN].tar.gz.age`) is
+# refused by `db`, `drill` and `media` before anything is read or restored,
+# after its sidecar, when one is beside it, has been checked (a mismatch
+# refuses as above). This release cannot decrypt: the refusal prints the
+# `age -d` command for each file. A media set mixing `.age` and plaintext
+# files is refused.
+#
 # `db` is destructive on the target (--clean drops existing objects first) —
 # it refuses to run without confirmation. `drill` expects a throwaway target
 # (the database name must contain "drill", "staging", "scratch", or "tmp")
@@ -1625,6 +1633,7 @@ setup_target() {
 }
 
 cmd_db() {
+  if [ -f "${1:-}" ]; then refuse_encrypted_dump "$1"; fi
   setup_target db
   local dump="${1:-}"
   [ -n "$dump" ] || die "usage: $0 db <dump-file>"
@@ -1751,7 +1760,55 @@ warn_no_checksum() {
     "################################################################"
 }
 
-db_name_re='^kiln-db-([0-9]{8}-[0-9]{6})\.dump$'
+db_name_re='^kiln-db-([0-9]{8}-[0-9]{6})\.dump(\.age)?$'
+
+# An encrypted backup file is its plaintext name with `.age` appended (#3824).
+# In a variable: bash 3.2 reads a quoted right-hand side of `=~` literally.
+age_suffix_re='\.age$'
+
+# Refuse encrypted files $3... (#3824): this release has no key and never
+# decrypts. One line per file with the command that decrypts it, then one on
+# what to run next. $1 = the sidecar that was checked just now (empty: none was
+# beside them), $2 = what to add to that line (may be empty). Exits 1.
+refuse_encrypted() {
+  local sidecar="$1" extra="$2" f name what="file" was="was" it="It" lead
+  shift 2
+  if [ "$#" -ne 1 ]; then
+    what="files"
+    was="were"
+    it="The set"
+  fi
+  for f in "$@"; do
+    name="$(basename -- "$f")"
+    warn "${f} is encrypted (age); this release can't decrypt it. Decrypt it into another directory first: age -d -i <key file> -o <dir>/${name%.age} ${f}"
+  done
+  if [ -n "$sidecar" ]; then
+    lead="Its sidecar ${sidecar} lists the encrypted ${what}, which ${was} checked just now"
+  else
+    lead="${it} has no sidecar"
+  fi
+  warn "${lead}, so run restore.sh on the decrypted ${what} (from <dir>, which has no sidecar; it warns that there is no checksum, and RESTORE_REQUIRE_CHECKSUM=1 refuses it)${extra}."
+  exit 1
+}
+
+# `db` and `drill` given an encrypted dump ($1): checked against its sidecar
+# when one is beside it (verify_dump, which dies on a mismatch), then refused,
+# before the target is read or anything is restored. Any other dump returns.
+refuse_encrypted_dump() {
+  local dir base sidecar=""
+  [[ "$1" =~ $age_suffix_re ]] || return 0
+  dir="$(cd -- "$(dirname -- "$1")" && pwd -P)"
+  base="$(basename -- "$1")"
+  if [[ "$base" =~ $db_name_re ]]; then
+    sidecar="kiln-db-${BASH_REMATCH[1]}.sha256"
+    if [ -e "${dir}/${sidecar}" ] || [ -L "${dir}/${sidecar}" ]; then
+      verify_dump "$1"
+    else
+      sidecar=""
+    fi
+  fi
+  refuse_encrypted "$sidecar" " — nothing was restored" "$1"
+}
 
 # Verify dump $1 against its sidecar kiln-db-<stamp>.sha256 in the same
 # directory (#2877), as `media` verifies its parts: the sidecar must be well
@@ -1847,7 +1904,9 @@ unsafe_links() {
   done <"$1"
 }
 
-media_name_re='^kiln-media-([0-9]{8}-[0-9]{6})(\.part([0-9]{2,}))?\.tar\.gz$'
+media_name_re='^kiln-media-([0-9]{8}-[0-9]{6})(\.part([0-9]{2,}))?\.tar\.gz(\.age)?$'
+# What follows a stamp prefix in a set's file name.
+media_rest_re='^(\.part[0-9]{2,})?\.tar\.gz(\.age)?$'
 
 # Resolve every operator-supplied argument into MEDIA_DIR_SRC (one directory)
 # and MEDIA_NAMES (newline-separated base names). Nothing is globbed or
@@ -1870,7 +1929,7 @@ collect_media_arg() {
     case "$name" in
       "$b"*)
         rest="${name#"$b"}"
-        if [[ "$rest" =~ ^(\.part[0-9]{2,})?\.tar\.gz$ ]]; then
+        if [[ "$rest" =~ $media_rest_re ]]; then
           add_media_name "$abs" "$name"
           found=1
         fi
@@ -1974,11 +2033,20 @@ cmd_media() {
     MEDIA_NAMES="$only"
   fi
 
+  # --- one set is all encrypted (`.age`, #3824) or none ---
+  local plain=0 encrypted=0
+  while IFS= read -r name; do
+    if [[ "$name" =~ $age_suffix_re ]]; then encrypted=1; else plain=1; fi
+  done <<<"$MEDIA_NAMES"
+  if [ "$plain" = 1 ] && [ "$encrypted" = 1 ]; then
+    die "refusing to mix encrypted (.age) and plaintext archives in one set — nothing was extracted"
+  fi
+
   # --- order numerically, then require 01..N with no gap and no duplicate ---
   local sorted
   if [ "$kind" = parts ]; then
     sorted="$(printf '%s\n' "$MEDIA_NAMES" |
-      sed -E 's/^kiln-media-[0-9]{8}-[0-9]{6}\.part([0-9]+)\.tar\.gz$/\1 &/' |
+      sed -E 's/^kiln-media-[0-9]{8}-[0-9]{6}\.part([0-9]+)\.tar\.gz(\.age)?$/\1 &/' |
       sort -n | cut -d' ' -f2-)"
     local expected=1 n
     while IFS= read -r name; do
@@ -2009,7 +2077,7 @@ cmd_media() {
   fi
 
   # --- checksums, before anything is extracted ---
-  local sidecar="" sidecar_path
+  local sidecar="" sidecar_path checked=""
   if [ "$kind" != foreign ]; then
     sidecar="kiln-media-${first_stamp}.sha256"
     sidecar_path="${MEDIA_DIR_SRC}/${sidecar}"
@@ -2032,7 +2100,8 @@ cmd_media() {
     done <<<"$sorted"
     sha_check "$MEDIA_DIR_SRC" "$sidecar" ||
       die "checksum verification FAILED — nothing was extracted"
-  else
+    checked="$sidecar"
+  elif [ "$encrypted" = 0 ]; then
     warn_no_checksum "${sidecar:-a kiln-media-<stamp>.sha256 sidecar}"
     if [ "${RESTORE_REQUIRE_CHECKSUM:-}" = "1" ]; then
       die "RESTORE_REQUIRE_CHECKSUM=1 and no checksum was found — nothing was extracted"
@@ -2043,6 +2112,18 @@ cmd_media() {
     if [ "$kind" = parts ] && [ "${RESTORE_ALLOW_PARTS_WITHOUT_CHECKSUM:-}" != "1" ]; then
       die "the part set for ${first_stamp} has no sidecar, so it is probably incomplete (a run killed mid-set); set RESTORE_ALLOW_PARTS_WITHOUT_CHECKSUM=1 to restore these parts anyway — nothing was extracted"
     fi
+  fi
+
+  # --- an encrypted set: checked against its sidecar above, never read ---
+  if [ "$encrypted" = 1 ]; then
+    local extra="" files=()
+    if [ "$kind" = parts ]; then
+      extra="; a part set restored that way also needs RESTORE_ALLOW_PARTS_WITHOUT_CHECKSUM=1"
+    fi
+    while IFS= read -r name; do
+      files+=("${MEDIA_DIR_SRC}/${name}")
+    done <<<"$sorted"
+    refuse_encrypted "$checked" "${extra} — nothing was extracted" "${files[@]}"
   fi
 
   # --- extraction safety: list every part first ---
@@ -2072,6 +2153,7 @@ cmd_media() {
 }
 
 cmd_drill() {
+  if [ -f "${1:-}" ]; then refuse_encrypted_dump "$1"; fi
   setup_target drill
   local dump="${1:-}"
   [ -n "$dump" ] || die "usage: $0 drill <dump-file>"

@@ -680,4 +680,330 @@ defmodule KilnCMS.Backups.ArtifactTest do
       refute Artifact.pruned_here?(%{destinations: nil}, %{destinations: %{}})
     end
   end
+
+  describe "encrypted (.age) names (#3824)" do
+    @stamp "20261214-031700"
+    @key_a "sha256:" <> String.duplicate("a", 64)
+    @key_b "sha256:" <> String.duplicate("b", 64)
+
+    test "parse_file/1 reads .age after the extension, before any .partial" do
+      for {name, kind, part, partial?} <- [
+            {"kiln-db-#{@stamp}.dump.age", :db, nil, false},
+            {"kiln-media-#{@stamp}.tar.gz.age", :media, nil, false},
+            {"kiln-media-#{@stamp}.part01.tar.gz.age", :media, 1, false},
+            {"kiln-media-#{@stamp}.part100.tar.gz.age", :media, 100, false},
+            {"kiln-db-#{@stamp}.dump.age.partial", :db, nil, true},
+            {"kiln-db-#{@stamp}.dump.age.48211-2.partial", :db, nil, true},
+            {"kiln-media-#{@stamp}.part02.tar.gz.age.48211.partial", :media, 2, true}
+          ] do
+        assert Artifact.parse_file(name) ==
+                 {:ok,
+                  %{kind: kind, stamp: @stamp, part: part, encrypted?: true, partial?: partial?}},
+               name
+      end
+    end
+
+    test "a plaintext name says encrypted?: false, partial or not" do
+      for name <- [
+            "kiln-db-#{@stamp}.dump",
+            "kiln-db-#{@stamp}.dump.partial",
+            "kiln-db-#{@stamp}.dump.48211-2.partial",
+            "kiln-media-#{@stamp}.part03.tar.gz"
+          ] do
+        assert {:ok, %{encrypted?: false}} = Artifact.parse_file(name), name
+      end
+    end
+
+    test "anything else with .age is not a backup name" do
+      for name <- [
+            "kiln-db-#{@stamp}.dump.age.age",
+            "kiln-db-#{@stamp}.age.dump",
+            "kiln-db-#{@stamp}.age",
+            "kiln-media-#{@stamp}.part01.age.tar.gz",
+            "kiln-media-#{@stamp}.tar.age",
+            "kiln-media-#{@stamp}.part001.tar.gz.age",
+            "kiln-media-#{@stamp}.part00.tar.gz.age",
+            "kiln-db-#{@stamp}.dump.AGE",
+            "kiln-db-#{@stamp}.dump.partial.age",
+            "kiln-db-#{@stamp}.dump.age.partial.partial",
+            "kiln-db-#{@stamp}.part01.dump.age",
+            "kiln-media-#{@stamp}.dump.age",
+            "kiln-db-#{@stamp}.tar.gz.age"
+          ] do
+        assert Artifact.parse_file(name) == :error, name
+      end
+
+      assert Artifact.parse_sidecar_name("kiln-db-#{@stamp}.sha256.age") == :error
+    end
+
+    test "a file set aside after a refusal keeps its .age (parse_refused_name/1)" do
+      kept = Artifact.refused_name("kiln-db-#{@stamp}.dump.age", ~U[2026-12-14 04:00:00Z])
+
+      assert {:ok, %{name: "kiln-db-#{@stamp}.dump.age", kind: :db, stamp: @stamp}} =
+               Artifact.parse_refused_name(kept)
+
+      assert Artifact.parse_file(kept) == :error
+      assert Artifact.name_stamp(kept) == {:ok, @stamp}
+    end
+
+    test "names: encrypted_name/1, plaintext_name/1, part_name/3 and set_names/3" do
+      assert Artifact.encrypted_name("kiln-db-#{@stamp}.dump") == "kiln-db-#{@stamp}.dump.age"
+      assert Artifact.plaintext_name("kiln-db-#{@stamp}.dump.age") == "kiln-db-#{@stamp}.dump"
+      assert Artifact.plaintext_name("kiln-db-#{@stamp}.dump") == "kiln-db-#{@stamp}.dump"
+      assert Artifact.plaintext_name("other.age") == "other.age"
+
+      for bad <- [
+            "kiln-db-#{@stamp}.dump.age",
+            "kiln-db-#{@stamp}.dump.partial",
+            "kiln-db-#{@stamp}.sha256",
+            "x.dump"
+          ] do
+        assert_raise ArgumentError, fn -> Artifact.encrypted_name(bad) end
+      end
+
+      assert Artifact.part_name(@stamp, 2, true) == "kiln-media-#{@stamp}.part02.tar.gz.age"
+      assert Artifact.part_name(@stamp, 2) == "kiln-media-#{@stamp}.part02.tar.gz"
+      assert Artifact.set_names(@stamp, 1, true) == ["kiln-media-#{@stamp}.tar.gz.age"]
+      assert Artifact.set_names(@stamp, 1) == ["kiln-media-#{@stamp}.tar.gz"]
+
+      assert Artifact.set_names(@stamp, 2, true) == [
+               "kiln-media-#{@stamp}.part01.tar.gz.age",
+               "kiln-media-#{@stamp}.part02.tar.gz.age"
+             ]
+
+      # Every name built parses back as encrypted.
+      for name <- Artifact.set_names(@stamp, 3, true) do
+        assert {:ok, %{encrypted?: true, partial?: false}} = Artifact.parse_file(name)
+      end
+    end
+
+    test "encrypted?/1: the row's flag or any .age name" do
+      refute Artifact.encrypted?(artifact(%{kind: :db, name: "kiln-db-#{@stamp}.dump"}))
+      refute Artifact.encrypted?(%{kind: :db, parts: []})
+      assert Artifact.encrypted?(artifact(%{kind: :db, name: "kiln-db-#{@stamp}.dump.age"}))
+
+      assert Artifact.encrypted?(
+               artifact(%{kind: :db, name: "kiln-db-#{@stamp}.dump", encrypted?: true})
+             )
+
+      assert Artifact.encrypted?(
+               artifact(%{
+                 kind: :media,
+                 name: "kiln-media-#{@stamp}",
+                 parts: Enum.map(Artifact.set_names(@stamp, 2, true), &%{"name" => &1})
+               })
+             )
+    end
+
+    test "checked_files/2 accepts encrypted files and sets" do
+      assert {:ok, [%{name: "kiln-db-#{@stamp}.dump.age"}]} =
+               Artifact.checked_files(
+                 artifact(%{kind: :db, name: "kiln-db-#{@stamp}.dump.age"}),
+                 @stamp
+               )
+
+      names = Artifact.set_names(@stamp, 2, true)
+
+      assert {:ok, files} =
+               Artifact.checked_files(
+                 artifact(%{
+                   kind: :media,
+                   name: "kiln-media-#{@stamp}",
+                   parts: Enum.map(names, &%{"name" => &1})
+                 }),
+                 @stamp
+               )
+
+      assert Enum.map(files, & &1.name) == names
+
+      single = Artifact.set_names(@stamp, 1, true)
+
+      assert {:ok, [%{name: "kiln-media-#{@stamp}.tar.gz.age"}]} =
+               Artifact.checked_files(
+                 artifact(%{
+                   kind: :media,
+                   name: "kiln-media-#{@stamp}",
+                   parts: Enum.map(single, &%{"name" => &1})
+                 }),
+                 @stamp
+               )
+    end
+
+    test "checked_files/2 refuses a set that mixes encrypted and plaintext parts" do
+      mixed = [Artifact.part_name(@stamp, 1), Artifact.part_name(@stamp, 2, true)]
+
+      assert {:error, detail} =
+               Artifact.checked_files(
+                 artifact(%{
+                   kind: :media,
+                   name: "kiln-media-#{@stamp}",
+                   parts: Enum.map(mixed, &%{"name" => &1})
+                 }),
+                 @stamp
+               )
+
+      assert detail =~ "mixes encrypted"
+      assert detail =~ "nothing was read"
+    end
+
+    test "checked_files/2 still refuses an encrypted .partial, and a db name in a media row" do
+      for bad <- [
+            artifact(%{kind: :db, name: "kiln-db-#{@stamp}.dump.age.partial"}),
+            artifact(%{kind: :db, name: "kiln-db-#{@stamp}.dump.age.48211-2.partial"}),
+            artifact(%{kind: :media, name: "kiln-db-#{@stamp}.dump.age"}),
+            artifact(%{kind: :db, name: "kiln-db-20261213-031700.dump.age"})
+          ] do
+        assert {:error, _detail} = Artifact.checked_files(bad, @stamp)
+      end
+    end
+
+    test "from_manifest/2: a .age path or encrypted: true marks it, with sorted unique key ids" do
+      assert {:ok, %{encrypted?: true, key_ids: [@key_a, @key_b]}} =
+               Artifact.from_manifest(%{
+                 kind: "db",
+                 path: "db/kiln-db-#{@stamp}.dump.age",
+                 bytes: 1,
+                 encrypted: true,
+                 key_ids: [@key_b, @key_a, @key_b, "sha256:SHORT", 7, "md5:x"]
+               })
+
+      # The name alone is enough; the ids aren't known.
+      assert {:ok, %{encrypted?: true, key_ids: []}} =
+               Artifact.from_manifest(%{kind: "db", path: "db/kiln-db-#{@stamp}.dump.age"})
+
+      # A plaintext entry has neither key, even with stray ids.
+      assert {:ok, attrs} =
+               Artifact.from_manifest(%{
+                 kind: "db",
+                 path: "db/kiln-db-#{@stamp}.dump",
+                 key_ids: [@key_a]
+               })
+
+      refute Map.has_key?(attrs, :encrypted?)
+      refute Map.has_key?(attrs, :key_ids)
+
+      # An untrusted manifest's flag never makes a plaintext name ciphertext.
+      assert {:ok, flagged} =
+               Artifact.from_manifest(%{
+                 kind: "db",
+                 path: "db/kiln-db-#{@stamp}.dump",
+                 encrypted: true,
+                 key_ids: [@key_a]
+               })
+
+      refute Map.has_key?(flagged, :encrypted?)
+    end
+
+    test "key_ids/1 keeps only full sha256 ids, unique and sorted" do
+      assert Artifact.key_ids([@key_b, @key_a, @key_a]) == [@key_a, @key_b]
+      assert Artifact.key_ids(["sha256:" <> String.duplicate("A", 64)]) == []
+      assert Artifact.key_ids(nil) == []
+      assert Artifact.key_ids("sha256:x") == []
+    end
+
+    test "group_files/1: an encrypted set is one encrypted artifact under every part's keys" do
+      entries =
+        for {name, index, ids} <- [
+              {Artifact.part_name(@stamp, 2, true), 2, [@key_b]},
+              {Artifact.part_name(@stamp, 1, true), 1, [@key_a]}
+            ] do
+          {:ok, attrs} =
+            Artifact.from_manifest(%{
+              kind: "media",
+              path: "media/" <> name,
+              bytes: 1,
+              part: index,
+              parts_total: 2,
+              encrypted: true,
+              key_ids: ids
+            })
+
+          attrs
+        end
+
+      assert [set] = Artifact.group_files(entries)
+      assert set.encrypted? == true
+      assert set.key_ids == [@key_a, @key_b]
+      assert Enum.map(set.parts, & &1["name"]) == Artifact.set_names(@stamp, 2, true)
+    end
+
+    test "group_files/1: an encrypted set of one keeps its legacy .tar.gz.age name" do
+      [name] = Artifact.set_names(@stamp, 1, true)
+
+      {:ok, attrs} =
+        Artifact.from_manifest(%{
+          kind: "media",
+          path: "media/" <> name,
+          bytes: 1,
+          part: 1,
+          parts_total: 1
+        })
+
+      assert [%{name: ^name, encrypted?: true, key_ids: []}] = Artifact.group_files([attrs])
+    end
+
+    test "group_files/1 leaves a plaintext set without encryption keys" do
+      entries =
+        for {name, index} <- Enum.with_index(Artifact.set_names(@stamp, 2), 1) do
+          {:ok, attrs} =
+            Artifact.from_manifest(%{
+              kind: "media",
+              path: "media/" <> name,
+              part: index,
+              parts_total: 2
+            })
+
+          attrs
+        end
+
+      assert [set] = Artifact.group_files(entries)
+      refute Map.has_key?(set, :encrypted?)
+      refute Map.has_key?(set, :key_ids)
+    end
+
+    test "output_entries/1 carries encrypted and key_ids for an encrypted artifact only" do
+      plain = artifact(%{kind: :db, name: "kiln-db-#{@stamp}.dump", bytes: 1})
+
+      encrypted =
+        artifact(%{
+          kind: :media,
+          name: "kiln-media-#{@stamp}",
+          key_ids: [@key_a],
+          encrypted?: true,
+          parts: Enum.map(Artifact.set_names(@stamp, 2, true), &%{"name" => &1, "bytes" => 1})
+        })
+
+      assert [db, part1, part2] = Artifact.output_entries([plain, encrypted])
+      refute Map.has_key?(db, :encrypted)
+      refute Map.has_key?(db, :key_ids)
+      assert %{encrypted: true, key_ids: [@key_a], part: 1} = part1
+      assert %{encrypted: true, key_ids: [@key_a], part: 2} = part2
+    end
+
+    test "the embedded resource accepts key_ids of the right shape only" do
+      assert {:ok, %Artifact{key_ids: [@key_a], encrypted?: true}} =
+               Artifact
+               |> Ash.Changeset.for_create(:create, %{
+                 kind: :db,
+                 name: "kiln-db-#{@stamp}.dump.age",
+                 encrypted?: true,
+                 key_ids: [@key_a]
+               })
+               |> Ash.create()
+
+      assert {:error, _} =
+               Artifact
+               |> Ash.Changeset.for_create(:create, %{
+                 kind: :db,
+                 name: "kiln-db-#{@stamp}.dump.age",
+                 key_ids: ["sha256:short"]
+               })
+               |> Ash.create()
+
+      assert {:ok, %Artifact{key_ids: []}} =
+               Artifact
+               |> Ash.Changeset.for_create(:create, %{kind: :db, name: "kiln-db-#{@stamp}.dump"})
+               |> Ash.create()
+    end
+  end
 end

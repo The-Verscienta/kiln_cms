@@ -263,6 +263,101 @@ defmodule KilnCMS.Backups.VerifyTest do
     end
   end
 
+  describe "an encrypted dump (#3824)" do
+    setup %{dir: dir} do
+      name = "kiln-db-#{@stamp}.dump.age"
+      {^name, hex, bytes} = write_file!(dir, "db", name, "age-encryption.org/v1 fake")
+
+      :ok =
+        Checksum.write_sidecar(Path.join([dir, "db", Artifact.sidecar_name(:db, @stamp)]), [
+          {name, hex}
+        ])
+
+      %{name: name, hex: hex, bytes: bytes}
+    end
+
+    # Any listing is a failure of this test: pg_restore never sees ciphertext.
+    defp no_listing do
+      test = self()
+
+      fn exe, args, _env, _opts ->
+        send(test, {:listed, exe, args})
+        :ok
+      end
+    end
+
+    test "its digest and sidecar are checked, and it is not listed", ctx do
+      run = import!(@stamp, [%{kind: :db, name: ctx.name, bytes: ctx.bytes, sha256: ctx.hex}])
+
+      assert {:ok, %{verified: true, hashed: 1, failed: 0} = report} =
+               verify(run, command: no_listing())
+
+      refute_received {:listed, _exe, _args}
+      assert [:sha256, :sidecar, :pg_restore] = Enum.map(report.checks, & &1.check)
+
+      assert %{
+               result: :skipped,
+               code: :encrypted,
+               detail: "encrypted: listing needs the key" <> _
+             } =
+               List.last(report.checks)
+    end
+
+    test "the row's flag alone is enough to skip the listing", %{dir: dir} do
+      {name, hex, bytes} = write_file!(dir, "db", "kiln-db-#{@stamp}.dump", "not plaintext")
+
+      :ok =
+        Checksum.write_sidecar(Path.join([dir, "db", Artifact.sidecar_name(:db, @stamp)]), [
+          {name, hex}
+        ])
+
+      run =
+        import!(@stamp, [
+          %{kind: :db, name: name, bytes: bytes, sha256: hex, encrypted?: true}
+        ])
+
+      assert {:ok, %{verified: true} = report} = verify(run, command: no_listing())
+      refute_received {:listed, _exe, _args}
+      assert %{check: :pg_restore, result: :skipped, code: :encrypted} = List.last(report.checks)
+    end
+
+    test "a changed ciphertext still fails its digest, and isn't listed", ctx do
+      run = import!(@stamp, [%{kind: :db, name: ctx.name, bytes: ctx.bytes, sha256: ctx.hex}])
+      flip_byte!(Path.join([ctx.dir, "db", ctx.name]), 3)
+
+      assert {:ok, %{verified: false} = report} = verify(run, command: no_listing())
+      refute_received {:listed, _exe, _args}
+      assert [%{check: :sha256, code: :changed}] = failed(report)
+      refute Enum.any?(report.checks, &(&1.check == :pg_restore))
+    end
+  end
+
+  test "an encrypted media set is hashed part by part like any other", %{dir: dir} do
+    names = Artifact.set_names(@stamp, 2, true)
+    datas = ["one ciphertext", "two ciphertext"]
+    files = for {n, d} <- Enum.zip(names, datas), do: write_file!(dir, "media", n, d)
+
+    :ok =
+      Checksum.write_sidecar(
+        Path.join([dir, "media", Artifact.sidecar_name(:media, @stamp)]),
+        Enum.map(files, fn {n, hex, _} -> {n, hex} end)
+      )
+
+    run =
+      import!(@stamp, [
+        %{
+          kind: :media,
+          name: "kiln-media-#{@stamp}",
+          bytes: 28,
+          sha256: sha(Enum.join(datas)),
+          encrypted?: true,
+          parts: for({n, hex, b} <- files, do: %{"name" => n, "sha256" => hex, "bytes" => b})
+        }
+      ])
+
+    assert {:ok, %{verified: true, hashed: 2, failed: 0}} = verify(run)
+  end
+
   test "a name that leaves the directory is refused before any file is opened", %{dir: dir} do
     outside = Path.join(Path.dirname(dir), "kiln-db-#{@stamp}.dump")
 

@@ -614,7 +614,10 @@ defmodule KilnCMS.Backups.Before.Migrate do
          %Manifest{ok: true} = manifest <- Manifest.read(ctx.dir),
          [%{path: "db/" <> name, bytes: bytes, verified: true}] <-
            Enum.filter(manifest.artifacts, &(&1.kind == "db")),
-         {:ok, %{kind: :db, stamp: stamp, partial?: false}} <- Artifact.parse_file(name),
+         # Plaintext only (#3824): this boot names and checks the dump by its
+         # plaintext path, and tells the operator that path to restore from.
+         {:ok, %{kind: :db, stamp: stamp, partial?: false, encrypted?: false}} <-
+           Artifact.parse_file(name),
          {:ok, %File.Stat{type: :regular, size: ^bytes, mtime: mtime}} <-
            File.lstat(dump_path(ctx.dir, stamp), time: :posix),
          true <- regular?(sidecar_path(ctx.dir, stamp)),

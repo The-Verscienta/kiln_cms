@@ -239,7 +239,7 @@ defmodule KilnCMS.Backups.Restore.BoundaryTest do
     {Restore.Preflight, :lookup, 2},
     {Restore.Preflight, :run, 2},
     {Backups.Verify, :not_in_progress, 2},
-    {Backups.Verify, :pg_restore_check, 5},
+    {Backups.Verify, :pg_restore_list, 4},
     # One of `Artifact`'s name parsers, from the same module.
     {Backups.Markers, :stamps, 2},
     # Work passed in by this code's own functions, whose bodies are followed.

@@ -167,8 +167,9 @@ defmodule KilnCMS.Backups.Preflight do
 
   @doc """
   The dump estimate: the size of the regular file
-  `kiln-db-<YYYYMMDD-HHMMSS>.dump` in `db_dir` with the newest stamp earlier
-  than `stamp` (this run's), or 0 when there is none. A name without a stamp
+  `kiln-db-<YYYYMMDD-HHMMSS>.dump` (or its encrypted `.dump.age`, #3824, about
+  the same size) in `db_dir` with the newest stamp earlier than `stamp` (this
+  run's), or 0 when there is none. A name without a stamp
   (an operator's `kiln-db-manual.dump`) and one stamped later than this run
   are not backups this estimate can follow, and are passed over.
   """
@@ -191,7 +192,7 @@ defmodule KilnCMS.Backups.Preflight do
 
   defp earlier_dump(name, own) do
     with {:ok, stamp} <- Artifact.name_stamp(name),
-         true <- name == "kiln-db-#{stamp}.dump" and stamp < own do
+         true <- name in ["kiln-db-#{stamp}.dump", "kiln-db-#{stamp}.dump.age"] and stamp < own do
       [{stamp, name}]
     else
       _other -> []

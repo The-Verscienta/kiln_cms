@@ -28,7 +28,11 @@ defmodule KilnCMS.Backups.Verify do
        (`Checksum.check_sidecar/2`).
     5. A dump whose digest matched: `pg_restore --list`, so its table of
        contents still reads. A missing `pg_restore` is a failure
-       (`:pg_restore_missing`), not a pass.
+       (`:pg_restore_missing`), not a pass. An encrypted dump (`.age`,
+       `Artifact.encrypted?/1`, #3824) is not listed: its `:pg_restore`
+       check is `:skipped` with the code `:encrypted` ("listing needs the
+       key"), which fails nothing. Its digest, size and sidecar are checked as
+       for any file, since they are the ciphertext's. Nothing here decrypts.
 
   `verified` is true only when at least one file was hashed and nothing
   failed: a run whose files are all skipped (pruned, off-site only) is not
@@ -452,8 +456,21 @@ defmodule KilnCMS.Backups.Verify do
     end
   end
 
+  @encrypted_detail "encrypted: listing needs the key, so the dump's table of contents " <>
+                      "was not listed"
+
   # Only a dump whose digest matched: listing a changed one proves nothing.
+  # An encrypted one (#3824) is ciphertext to pg_restore: its digest is all
+  # this release can check without the key, said as a result of its own.
   defp pg_restore_check(%Artifact{kind: :db} = artifact, [file], [%{result: :ok}], sub, ctx) do
+    if Artifact.encrypted?(artifact),
+      do: [check(artifact, file.name, :pg_restore, :skipped, :encrypted, @encrypted_detail)],
+      else: pg_restore_list(artifact, file, sub, ctx)
+  end
+
+  defp pg_restore_check(_artifact, _here, _hashed, _sub, _ctx), do: []
+
+  defp pg_restore_list(artifact, file, sub, ctx) do
     args = ["--list", Path.join(sub, file.name)]
 
     case ctx.command.(ctx.pg_restore, args, [], timeout: ctx.pg_restore_timeout) do
@@ -476,8 +493,6 @@ defmodule KilnCMS.Backups.Verify do
         [check(artifact, file.name, :pg_restore, :failed, :pg_restore_list, detail)]
     end
   end
-
-  defp pg_restore_check(_artifact, _here, _hashed, _sub, _ctx), do: []
 
   defp check(artifact, file, check, result, code, detail),
     do: %{

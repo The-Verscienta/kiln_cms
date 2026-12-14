@@ -49,6 +49,22 @@ defmodule KilnCMS.Backups.Manifest do
    "part": 1, "parts_total": 2}
   ```
 
+  ## Encryption (#3824)
+
+  An entry for an [age](https://age-encryption.org/v1)-encrypted file (ADR
+  0112; its path ends `.age`, `KilnCMS.Backups.Artifact.encrypted_name/1`)
+  carries `"encrypted": true` and `"key_ids"`, the recipients' key ids
+  (`KilnCMS.Backups.Crypt.key_id/1`, full `sha256:<hex>`, sorted). Its
+  `"sha256"` and `"bytes"` are the ciphertext's. A plaintext entry carries
+  neither key. A reader takes a `.age` path as encrypted whether or not the
+  entry says so. No writer sets them yet.
+
+  ```json
+  {"kind": "db", "path": "db/kiln-db-20260805-031700.dump.age",
+   "bytes": 48317390, "verified": true, "sha256": "9ac0…",
+   "encrypted": true, "key_ids": ["sha256:5b0e…"]}
+  ```
+
   ## Components (#2219)
 
   A backup may cover only the database or only the media. Kiln writes what it
@@ -106,7 +122,9 @@ defmodule KilnCMS.Backups.Manifest do
           required(:verified) => boolean(),
           optional(:sha256) => String.t(),
           optional(:part) => pos_integer(),
-          optional(:parts_total) => pos_integer()
+          optional(:parts_total) => pos_integer(),
+          optional(:encrypted) => true,
+          optional(:key_ids) => [String.t()]
         }
 
   @type destination :: %{key: String.t(), label: String.t() | nil, status: String.t()}
@@ -306,6 +324,7 @@ defmodule KilnCMS.Backups.Manifest do
           |> put_present("sha256", Map.get(a, :sha256))
           |> put_present("part", Map.get(a, :part))
           |> put_present("parts_total", Map.get(a, :parts_total))
+          |> put_encryption(a)
         end),
       "offsite" => m.offsite,
       "keep_days" => m.keep_days,
@@ -349,10 +368,34 @@ defmodule KilnCMS.Backups.Manifest do
       |> put_present(:sha256, sha256(entry["sha256"]))
       |> put_present(:part, positive(entry["part"]))
       |> put_present(:parts_total, positive(entry["parts_total"]))
+      |> read_encryption(entry)
     end
   end
 
   defp artifacts(_other), do: []
+
+  # `"encrypted"` is written only as `true`, with the entry's `"key_ids"`
+  # (#3824); a plaintext entry carries neither key.
+  defp put_encryption(map, artifact) do
+    if Map.get(artifact, :encrypted) == true,
+      do:
+        Map.merge(map, %{
+          "encrypted" => true,
+          "key_ids" => KilnCMS.Backups.Artifact.key_ids(Map.get(artifact, :key_ids))
+        }),
+      else: map
+  end
+
+  # Anything but `true` reads as absent, and so do the key ids of an entry
+  # that isn't encrypted; ids of the wrong shape are dropped.
+  defp read_encryption(map, %{"encrypted" => true} = entry),
+    do:
+      Map.merge(map, %{
+        encrypted: true,
+        key_ids: KilnCMS.Backups.Artifact.key_ids(entry["key_ids"])
+      })
+
+  defp read_encryption(map, _entry), do: map
 
   defp destinations_out([_ | _] = list) do
     for d <- list, do: %{"key" => d.key, "label" => d[:label], "status" => d.status}

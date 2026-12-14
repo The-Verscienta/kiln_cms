@@ -389,6 +389,69 @@ defmodule KilnCMS.Backups.ImporterTest do
     end
   end
 
+  describe "encrypted (.age) files (#3824)" do
+    @key "sha256:" <> String.duplicate("c", 64)
+
+    test "import as encrypted artifacts, with no key ids known from the files", %{dir: dir} do
+      put(dir, :db, "20260801-031700", suffix: ".age")
+      put(dir, :media, "20260801-031700", suffix: ".age")
+
+      assert {:ok, %{imported: 1}} = Importer.run()
+      run = run!("20260801-031700")
+      assert run.status == :succeeded
+
+      assert Enum.sort(Enum.map(run.artifacts, &{&1.kind, &1.name, &1.encrypted?, &1.key_ids})) ==
+               [
+                 {:db, "kiln-db-20260801-031700.dump.age", true, []},
+                 {:media, "kiln-media-20260801-031700.tar.gz.age", true, []}
+               ]
+    end
+
+    test "a covering manifest's key ids are kept", %{dir: dir} do
+      put(dir, :db, "20260801-031700", suffix: ".age")
+
+      manifest!(dir,
+        ok: true,
+        trigger: "cron",
+        stamp: "20260801-031700",
+        started_at: ~U[2026-08-01 03:17:00Z],
+        finished_at: ~U[2026-08-01 03:18:00Z],
+        artifacts: [
+          %{
+            kind: "db",
+            path: "db/kiln-db-20260801-031700.dump.age",
+            bytes: 100,
+            verified: true,
+            encrypted: true,
+            key_ids: [@key]
+          }
+        ]
+      )
+
+      assert {:ok, %{imported: 1}} = Importer.run()
+      assert %{artifacts: [%{encrypted?: true, key_ids: [@key]}]} = run!("20260801-031700")
+    end
+
+    test "plaintext and .age files of one kind under one stamp fail the run", %{dir: dir} do
+      put(dir, :db, "20260801-031700")
+      put(dir, :db, "20260801-031700", suffix: ".age")
+
+      assert {:ok, %{imported: 1}} = Importer.run()
+
+      assert %{
+               status: :failed,
+               error: "ambiguous db backup: both encrypted (.age) and plaintext files"
+             } =
+               run!("20260801-031700")
+    end
+
+    test "plaintext files still import unencrypted", %{dir: dir} do
+      put(dir, :db, "20260801-031700")
+      assert {:ok, %{imported: 1}} = Importer.run()
+      assert %{artifacts: [%{encrypted?: false, key_ids: []}]} = run!("20260801-031700")
+    end
+  end
+
   describe "what is not an artifact" do
     test "a .partial alone is pending, not imported (#2478)", %{dir: dir} do
       put(dir, :db, "20260801-031700", suffix: ".partial")

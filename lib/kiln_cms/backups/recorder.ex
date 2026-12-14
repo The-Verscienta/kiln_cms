@@ -72,7 +72,17 @@ defmodule KilnCMS.Backups.Recorder do
 
   @type offsite_outcome :: :none | :complete | :partial | :failed | :unknown
 
-  @artifact_fields [:kind, :name, :bytes, :sha256, :verified, :parts, :encrypted?, :destinations]
+  @artifact_fields [
+    :kind,
+    :name,
+    :bytes,
+    :sha256,
+    :verified,
+    :parts,
+    :encrypted?,
+    :key_ids,
+    :destinations
+  ]
 
   @destination_fields [
     :key,
@@ -247,7 +257,7 @@ defmodule KilnCMS.Backups.Recorder do
     }
   end
 
-  @artifact_keys ~w(kind name bytes sha256 verified parts encrypted? destinations part parts_total oversize)
+  @artifact_keys ~w(kind name bytes sha256 verified parts encrypted? key_ids destinations part parts_total oversize)
   @levels ~w(info warn error)
 
   defp from_state(%{} = saved) do
