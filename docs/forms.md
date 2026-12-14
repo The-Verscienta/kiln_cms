@@ -659,8 +659,40 @@ under the input what the public form does with it:
 | Time | a 24-hour time, such as `14:30` | *A 24-hour time, like 14:30, to fill it in.* |
 | Date and time | a date and a 24-hour time, such as `2026-12-01T14:30` | *A date and a 24-hour time, like 2026-12-01T14:30, to fill them in.* |
 
-A default that matches nothing (`Red` for an option `red`, `3.5` stars) is
-saved but pre-selects nothing.
+Kiln refuses a default that would pre-select nothing, with the message under
+**Default value**: for a dropdown, radio buttons or a checkbox group it must
+be one of the options, spelled exactly (`Red` does not match an option
+`red`, and a checkbox group takes one option, not a list); for a rating it
+must be a whole number of stars from 1 to **Stars**, or to 5 when **Stars**
+is empty (`3.5` and `03` are refused). An empty default is always allowed.
+
+The check runs whenever you change the default, the options, the type or the
+number of stars. So removing or respelling the option a default names, or
+lowering **Stars** below it, is refused too: clear or change **Default
+value** first. Kiln never clears a default for you.
+
+#### A default saved before this check
+
+An older release saved such defaults without a word, and they still
+pre-select nothing. Kiln keeps them, and every other change to the field
+(its label, **Required**, its place in the order) still saves. To find and
+fix one (**admin** role):
+
+1. Open **Forms** (`/editor/forms`), click the form's name, and click the
+   field. Under **Default value**, **Field settings** says, for example,
+   *Default matches no option: “Red” pre-selects nothing. Change it to one
+   of the options, spelled exactly, or clear it.* A rating says *Default
+   matches no rating: “7” pre-selects nothing. Use a whole number of stars
+   from 1 to 5, or clear it.*
+2. Change **Default value** to one of the options (or a star count), or
+   clear it, and leave the input. The panel says **Saved.** and the note goes
+   away.
+
+Copying such a field, or duplicating its form, makes the copy without the
+default, and says so: *The copy was made without the default value “Red”,
+which pre-selects nothing.* when you copy the field, and *The field “colour”
+was copied without its default value “Red”, which pre-selects nothing.*
+after **Form duplicated (inactive until you activate it).**
 
 ### Reorder fields and copy a field
 
@@ -785,6 +817,8 @@ no field can be named `locale` again.
 | can't be more than the maximum (…) | A **Number (range)** field's **Min** is above its **Max**. |
 | must be greater than zero | A **Number (range)** field's **Step** is zero or negative. |
 | must be a whole number from 1 to 10 | A rating's **Stars** is not a whole number from 1 to 10. |
+| must match one of the options exactly | A dropdown's, radio buttons' or checkbox group's **Default value** is not one of its **Options**, spelled exactly; or a change to **Options** or **Type** would leave it so. Clear it or pick an option. See [Pre-select an option with a default value](#pre-select-an-option-with-a-default-value). |
+| must be a whole number from 1 to … (under **Default value**) | A rating's **Default value** is not a whole number of stars from 1 to its **Stars** (5 when empty); or a change to **Stars** or **Type** would leave it so. |
 | a hidden field can't be required | Hidden fields are filled by the page or a script, never by the visitor, so **Required** is refused on them. |
 | is reserved for spam protection | The machine name `website` is the honeypot input's, so no field of any type can take it, whether you add, rename or retype a field. A field that already has it is refused a change of **Type** too; give it another machine name first. See [Fix a field named website](#fix-a-field-named-website). |
 | is reserved for the submission's language | The machine name `locale` is the param a submission's language is recorded from, so no field of any type can take it, whether you add, rename or retype a field. A field that already has it is refused a change of **Type** too; give it another machine name first. See [Fix a field named locale](#fix-a-field-named-locale). |

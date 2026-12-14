@@ -66,7 +66,7 @@ defmodule KilnCMSWeb.FormLive do
       {:noreply,
        socket
        |> load_forms()
-       |> put_flash(:info, duplicated_message(result.renames))
+       |> put_flash(:info, duplicated_message(result.renames, result.dropped_defaults))
        |> put_autoresponder_note(result.autoresponder)}
     else
       {:error, {:field, name, error}} ->
@@ -234,12 +234,22 @@ defmodule KilnCMSWeb.FormLive do
   defp hosted_url(form, org), do: KilnCMSWeb.Tenant.base_url(org) <> "/forms/#{form.slug}"
   defp api_url(form, org), do: KilnCMSWeb.Tenant.base_url(org) <> "/api/forms/#{form.slug}"
 
-  defp duplicated_message([]), do: gettext("Form duplicated (inactive until you activate it).")
-
-  defp duplicated_message(renames) do
+  defp duplicated_message(renames, dropped_defaults) do
     Enum.join(
-      [duplicated_message([]) | Enum.map(renames, &renamed_message/1)],
+      [gettext("Form duplicated (inactive until you activate it).")] ++
+        Enum.map(renames, &renamed_message/1) ++
+        Enum.map(dropped_defaults, &dropped_default_message/1),
       " "
+    )
+  end
+
+  # A default an older release saved that the public form can't pre-select
+  # (#2718): the copy's create would refuse it, so the copy goes without.
+  defp dropped_default_message({name, value}) do
+    gettext(
+      "The field “%{field}” was copied without its default value “%{value}”, which pre-selects nothing.",
+      field: name,
+      value: value
     )
   end
 
