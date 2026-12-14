@@ -1643,6 +1643,75 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
                "email"
              ]
     end
+
+    test "a French admin is told why the delete was refused in French (#2561)",
+         %{conn: conn} do
+      {_form, [field], lv} =
+        conn
+        |> Phoenix.ConnTest.init_test_session(%{"locale" => "fr"})
+        |> autoresponder_builder(authed_user(:admin), ["email"], %{
+          autoresponder_enabled: true,
+          autoresponder_subject: "Merci, [field:email] !",
+          autoresponder_body: "b"
+        })
+
+      html =
+        lv
+        |> element(~s(button[phx-click="delete_field"][phx-value-id="#{field.id}"]))
+        |> render_click()
+
+      assert html =~
+               "La réponse automatique utilise [field:email] : retirez-le d’abord du modèle de l’onglet Confirmations."
+
+      refute html =~ "remove it from the Confirmations template"
+      assert has_element?(lv, "#canvas-field-name-#{field.id}")
+    end
+
+    test "the Confirmations tab says what renames and deletes do to its tokens (#2561)",
+         %{conn: conn} do
+      {_form, _fields, lv} =
+        autoresponder_builder(conn, authed_user(:admin), ["email"], %{
+          autoresponder_enabled: false
+        })
+
+      lv
+      |> element(~s(#form-builder-tabs button[phx-value-tab="confirmations"]))
+      |> render_click()
+
+      assert lv |> element("#cf-ar-token-hint") |> render() =~
+               "Renaming a field updates its token here; a field used here can&#39;t be deleted while confirmations are on."
+    end
+
+    test "a Spanish admin's refused Confirmations save is in Spanish (#2561)", %{conn: conn} do
+      {form, _fields, lv} =
+        conn
+        |> Phoenix.ConnTest.init_test_session(%{"locale" => "es"})
+        |> autoresponder_builder(authed_user(:admin), ["email"], %{autoresponder_enabled: false})
+
+      lv
+      |> element(~s(#form-builder-tabs button[phx-value-tab="confirmations"]))
+      |> render_click()
+
+      assert lv |> element("#cf-ar-token-hint") |> render() =~
+               "Renombrar un campo actualiza su token aquí"
+
+      html =
+        lv
+        |> form("section form[phx-submit=save_form]", %{
+          form: %{
+            autoresponder_enabled: "true",
+            autoresponder_subject: "Hola [field:nope]",
+            autoresponder_body: "b"
+          }
+        })
+        |> render_submit()
+
+      assert html =~
+               "token(s) desconocido(s) [field:nope] — admitidos: [form-name], [field:email]"
+
+      refute html =~ "unknown token"
+      refute CMS.get_form!(form.id, authorize?: false).autoresponder_enabled
+    end
   end
 
   describe "a legacy field named like the honeypot (#2267)" do

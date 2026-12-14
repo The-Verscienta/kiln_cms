@@ -3383,6 +3383,12 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   tokens: autoresponder_token_hint(@form, @fields)
                 )}
               </p>
+              <%!-- What the Fields tab does to these tokens (#2561, #2343). --%>
+              <p id="cf-ar-token-hint" class="text-xs text-base-content/70">
+                {gettext(
+                  "Renaming a field updates its token here; a field used here can't be deleted while confirmations are on."
+                )}
+              </p>
               <p :if={Logic.conditional?(@fields)} class="text-xs text-base-content/70">
                 {gettext(
                   "A field its condition hid leaves its token blank. The confirmation goes to the first email field that was shown and filled in."

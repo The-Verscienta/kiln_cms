@@ -21,8 +21,14 @@ defmodule KilnCMS.CMS.Validations.FormAutoresponderTokens do
   field's new name, so it cannot add an unknown one — and checking the whole
   template there would let a stale token left by an earlier delete refuse
   the rename of a different field.
+
+  Both refusals are translated here, in the acting admin's locale (#2561); the
+  token lists are interpolated, not translated. The errors' `field`s stay
+  `:autoresponder_subject`/`:autoresponder_body`:
+  `KilnCMS.Forms.Duplicate` matches on them.
   """
   use Ash.Resource.Validation
+  use Gettext, backend: KilnCMSWeb.Gettext
 
   alias Kiln.Tokens
   alias KilnCMS.Forms.Autoresponder
@@ -51,7 +57,7 @@ defmodule KilnCMS.CMS.Validations.FormAutoresponderTokens do
   end
 
   defp check_blank(field, value, true) when value in [nil, ""] do
-    {:error, field: field, message: "can't be blank while the autoresponder is on"}
+    {:error, field: field, message: gettext("can't be blank while the autoresponder is on")}
   end
 
   defp check_blank(_field, _value, _enabled?), do: :ok
@@ -86,8 +92,12 @@ defmodule KilnCMS.CMS.Validations.FormAutoresponderTokens do
         {:error,
          field: field,
          message:
-           "unknown token(s) #{Enum.map_join(unknown, ", ", &"[#{&1}]")} — supported: " <>
-             Enum.map_join(Tokens.names(definitions), ", ", &"[#{&1}]")}
+           gettext("unknown token(s) %{unknown} — supported: %{supported}",
+             unknown: token_list(unknown),
+             supported: token_list(Tokens.names(definitions))
+           )}
     end
   end
+
+  defp token_list(names), do: Enum.map_join(names, ", ", &"[#{&1}]")
 end

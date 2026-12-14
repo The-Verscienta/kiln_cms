@@ -537,6 +537,10 @@ confirmation email from then on, because no field has that name any more.
   while the autoresponder is on, that tab refuses to save until every token
   names a current field.
 
+The **Confirmations** tab says so under its list of tokens: *Renaming a
+field updates its token here; a field used here can't be deleted while
+confirmations are on.*
+
 The builder reloads the **Confirmations** tab with the rewritten template, so
 a later save there does not write the old token back. For the same reason, a
 rename rewrites the tokens in any **Subject** or **Body** text you typed there
@@ -626,6 +630,11 @@ such a field (admin role):
    **Save**.
 3. Go back to **Fields** and delete the field again. It disappears from the
    preview.
+
+The message is in the language you use the console in, like the rest of the
+builder. So are the **Confirmations** tab's own refusals: *can't be blank
+while the autoresponder is on* and *unknown token(s) [field:nope] — supported:
+[form-name], [field:email]* (the tokens themselves are never translated).
 
 With the autoresponder off, a field is deleted even if the template names it.
 The token then stays in the template, and the tab refuses to save with the
@@ -2391,7 +2400,12 @@ Subject and body are `Kiln.Tokens` patterns using the same `[token]` bracket
 syntax as slug/alias patterns (`KilnCMS.Slug.Pattern`), not `{{field}}`
 mustache — one substitution syntax across the app. Available tokens are every
 declared field as `[field:<name>]`, plus `[form-name]`; the tab lists them
-live as a hint. The body is HTML (values are escaped); the subject is a mail
+live as a hint. Under that list the tab says what the **Fields** tab does to
+those tokens: *Renaming a field updates its token here; a field used here
+can't be deleted while confirmations are on.* (See
+[Autoresponder tokens follow a rename](#autoresponder-tokens-follow-a-rename)
+and [Delete a field the autoresponder uses](#delete-a-field-the-autoresponder-uses).)
+The body is HTML (values are escaped); the subject is a mail
 header (values are not — HTML in a subject would just show as literal tags).
 Saving with the toggle on requires a non-blank subject and body, both
 referencing only tokens the form currently has; saving with it off skips both

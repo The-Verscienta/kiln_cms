@@ -13,8 +13,13 @@ defmodule KilnCMS.CMS.Validations.AutoresponderFieldInUse do
 
   The form is read as the acting user with the caller's tenant and
   authorization; a read that fails refuses the write rather than skip the check.
+
+  The refusal is translated here, in the acting admin's locale (#2561), so the
+  builder's flash and any inline error show it in their language. The error's
+  `field` stays as it was: callers match on it.
   """
   use Ash.Resource.Validation
+  use Gettext, backend: KilnCMSWeb.Gettext
 
   alias KilnCMS.CMS
 
@@ -62,11 +67,21 @@ defmodule KilnCMS.CMS.Validations.AutoresponderFieldInUse do
   defp error_opts(:update, token) do
     [
       field: :form_id,
-      message: "the autoresponder uses #{token}: remove it from the Confirmations template first"
+      message:
+        gettext(
+          "the autoresponder uses %{token}: remove it from the Confirmations template first",
+          token: token
+        )
     ]
   end
 
   defp error_opts(_destroy, token) do
-    [message: "The autoresponder uses #{token}: remove it from the Confirmations template first."]
+    [
+      message:
+        gettext(
+          "The autoresponder uses %{token}: remove it from the Confirmations template first.",
+          token: token
+        )
+    ]
   end
 end
