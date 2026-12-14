@@ -892,7 +892,8 @@ one site's handle never appears on another site's pages.
 3. Type the account. Any of these work: `kilncms`, `@kilncms`, or the
    profile URL copied from the browser, such as `https://x.com/kilncms`,
    `https://twitter.com/kilncms/` or `https://x.com/kilncms?s=21`
-   (`www.` and `mobile.` hosts are accepted too).
+   (`www.` and `mobile.` hosts are accepted too). A value Kiln can't use is
+   flagged under the field as you type.
 4. Click **Save branding**. The page reloads with "Branding saved." and the
    field shows the stored form, `@kilncms`.
 5. Check a page. Fetch any public page and look for the tags:
@@ -932,15 +933,23 @@ these
 
 What can go wrong:
 
-- **"must be an X (Twitter) username like @kilncms"**, in an error banner,
+- **"must be an X (Twitter) username like @kilncms"**, under the field,
   and nothing is saved. The value is not 1 to 15 letters, digits or
   underscores (`@kiln-cms`, a 16-character name, a space), or it is a URL
   that isn't an X profile: another site, a post (`https://x.com/kilncms/status/1`),
-  or one of X's own pages such as `home`, `explore`, `search`, `settings` or
-  `i/…`. Those names are refused as bare handles too.
-- **`twitter:site` appears twice.** A site that added the tag by hand under
-  **Code injection** now gets it from Branding as well. Remove the one in
-  Code injection.
+  a link without `https://`, or one of X's own pages such as `home`,
+  `explore`, `search`, `settings` or `i/…`. Those names are refused as bare
+  handles too. Fix the value and save again; the rest of the form is kept.
+  A refused logo, favicon, image or colour shows its message under its own
+  field the same way.
+- **A warning under the field: "This site's Code injection head HTML also
+  adds a twitter:site tag".** A site that added the tag by hand under
+  **Code injection** would now get it from Branding as well, and X reads
+  whichever it likes. The warning shows while the username is set and the
+  head HTML has a `twitter:site` meta tag. Follow its link to **Code
+  injection**, delete that `<meta>` line from the head HTML and save there.
+  The page still carries both tags until you do. The warning goes away
+  the next time you open Branding.
 - **No `twitter:site` on an error page.** Pages served before Kiln knows which
   site the request is for (some error pages) carry no site handle and no
   Default social image, rather than another site's.
