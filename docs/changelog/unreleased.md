@@ -98,6 +98,28 @@ carries the reasoning.
 
 - **Page breaks and older releases (#2266).** No migration, no env var. Add page breaks only once every node runs this release: v1.14.0 to v1.15.x load a `page_break` row as `UnknownAtom` and show the form on one page (all answers kept); before v1.14.0 a form with an unknown type fails to load, so delete page breaks before rolling back that far. See [Forms can be split into steps with page breaks](#multi-step-forms).
 
+<a id="erasure-account-ref-indexes-upgrade"></a>
+
+- **Concurrent index builds (#2526, #3009).** This release's migrations build 24 indexes `CONCURRENTLY` (one per user-reference column the registration-erasure check reads, plus `newsletter_subscribers.user_id`), including on the large `notifications`, `document_events`, `media_items` and `*_versions` tables. They run outside a transaction and do not block writes, but they take longer than a plain build and read each table in full.
+  - **If a build fails** (a deadlock, a cancelled deploy), Postgres leaves an INVALID index behind and re-running the migration fails with "relation already exists". Drop it with `DROP INDEX CONCURRENTLY <name>;` (names end in `_account_ref_index`; `SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid;` lists them), then migrate again.
+  - **Project overlays.** The shared versions mixin now declares a `user_id` index, so `mix ash.codegen --check` reports drift for each of your `*_versions` tables until you run `mix ash.codegen <name>` in your overlay (the example overlay ships its own migration).
+  - Until the migration finishes, the old scans still apply, which is harmless. See [Faster erasing registration rejections](#erasure-account-ref-indexes).
+
+<a id="backup-age-files-upgrade"></a>
+
+- **Your own `.age` copies in the backup directory now count with their stamp (part of #3824, #2224).** Before this release a `.age` file in the backup directory was a stray. If you keep your own age-encrypted copies there named like Kiln's backups, the in-app retention and `scripts/backup.sh prune` now treat each as part of its stamp's backup and delete it with that backup. The plaintext backup beside it no longer counts as complete (it loses the newest-complete protection), and `scripts/restore.sh media` refuses a set with `.age` twins beside it. Move or rename such copies before upgrading. Off-site, retention spares a `.age` copy the backup's run didn't send. No migration. See [Encrypted backup files are recognised, ahead of encryption](#backup-age-files-recognised).
+
+
+## Breaking
+
+<a id="form-csv-challenge-header"></a>
+
+- **The form entries CSV header gains a last column, `challenge` (part of #2503).** It is appended after `submitted_at`, so scripts that read columns by position or by name keep working. A script that checks the exact header string must add `,challenge`. See [The entries CSV export carries the human-verification outcome](#form-csv-challenge-column).
+
+<a id="form-field-default-value-422"></a>
+
+- **A default value that pre-selects nothing is refused with `422` (#2718).** A headless client that writes a dropdown, radio, checkbox-group or rating form field whose `default_value` matches no option exactly, or is not a whole star count from 1 to the field's stars, now gets a `422` on `default_value`, and so does a change to the options, type or stars that would leave the default so. Clear or change the default first. No migration: defaults saved by older releases keep working as before (they pre-select nothing) until someone edits the default, the options, the type or the stars. See [A default that pre-selects nothing is refused](#form-default-value-must-match).
+
 
 ## Added
 
@@ -386,6 +408,26 @@ carries the reasoning.
 
 - **The Overview's quiet backup line links to the setup page (#3847).** While backups run and nothing alarms, the Overview's one-line backup summary (platform admins only) now checks the same four steps as the setup page (a schedule for every part, an off-site destination, a passed Test, a verified backup). Until all four are done it adds a **Finish setting up backups →** link to `/editor/backups/setup`. "Not now" on the off-site step lives only in the setup page's address, so a server that keeps backups on this machine only keeps the link. The check runs after the page loads, reading the destinations as the admin, with a 5-second timeout; if it is slow or fails, the line shows as before, without the link.
 
+<a id="form-csv-challenge-column"></a>
+
+- **The entries CSV export carries the human-verification outcome (part of #2503).** The form entries export has a new last column, `challenge`. It holds `passed`, `missing`, `wrong_host` or `unavailable`, the same outcome as the Entries tab's Verified/Held badge, and is empty for a form that asks for no check. It is appended after `submitted_at`, so scripts that read columns by position keep working; a script that checks the exact header needs updating ([upgrade note](#form-csv-challenge-header)). See [Read entries after a rename](../forms.md#read-entries-after-a-rename).
+
+<a id="recaptcha-setup-warnings"></a>
+
+- **Human verification: easier to spot a broken setup (part of #2508).**
+  - **Wrong reCAPTCHA secret.** Google answers a wrong secret with the same code as a bad token, so every check was refused with nothing in the log. Now each node logs "Human verification (recaptcha): all N reCAPTCHA checks Google answered on this node in the current 5-minute window were refused as invalid …", naming `CHALLENGE_SECRET_KEY` and never the secret, once per 5-minute window. It only fires when every one of at least 20 checks was refused, and form checks count as well as sign-in and registration. Junk tokens a script posts to a public form, while no real visitor passes, can also raise it.
+  - **System page.** A provider named in `CHALLENGE_PROVIDER` but missing `CHALLENGE_SITE_KEY` or its secret now shows "Selected (CHALLENGE_PROVIDER=…), but a site key or secret is missing" instead of "Installed as …, not selected".
+  - **Doctor.** `mix kiln.plugins.doctor` fails when `CHALLENGE_PROVIDER` is not shaped like a provider id (for example `Bad Id!`). It used to pass, although Kiln ignores such a value.
+  - See [Human verification](../human-verification.md#what-can-go-wrong).
+
+<a id="resend-confirmation-email"></a>
+
+- **Send a new confirmation email (#2607).** The confirmation email used to go out once, at sign-up, and its link lasts 3 days; after that the only way to confirm was a password reset. An applicant whose registration is waiting and whose address isn't confirmed now sees **Send a new confirmation email** on **Your account** (`/account`), next to **Reset your password to confirm it.** The new link works like the first one: it asks for the password they signed up with, and links sent earlier keep working until they expire.
+  - Each address gets at most 3 of these an hour (`config :kiln_cms, KilnCMS.Accounts.AccountThrottle, confirmation_resend_mail_budget: 3`), counted separately from password-reset mail, and refusals are logged as `Suppressed a confirmation_resend mail`.
+  - Nothing is sent to an account that is already confirmed, erased, held after a restore, or no longer waiting on a registration.
+  - The confirmation email now ends "If you didn't create this account, you can ignore this email."
+  - No migration, no env var. See [Confirmation emails sent again](../account-administration.md#confirmation-emails-sent-again).
+
 
 ## Changed
 
@@ -520,6 +562,35 @@ carries the reasoning.
 
   Developers: `KilnCMS.Security.Posture.Registry.of_plugins/2` now answers `{plugin, checks, :ok | {:unread, :timeout | :crashed}}` triples, not pairs. Each plugin manifest gains `security_checks_unread` and `unread` (each `nil | :timeout | :crashed`), and `Kiln.Plugins.manifests/1` takes `timeout:`. The plugin SDK is unchanged.
 
+<a id="erasure-account-ref-indexes"></a>
+
+- **Faster erasing registration rejections (#2526, #3009).** When a site is set to erase unconfirmed applicants it rejects, Kiln first checks that the account is nothing but that application. It asks about 28 tables "does anything here point at this account?" while holding the account's row lock. Most of those columns had no index, and the account being erased normally has no rows anywhere, so each question read its table to the end. On a large site that made the rejection slow and held the account's other writers waiting. Every column the check reads now has an index that it leads, with no site column in front, because the lookup names no site. Each question is now an index probe. A CI test fails if a new blocking column is added without one. `newsletter_subscribers.user_id`, which every erasure and the erasure backfill delete by, gets the same treatment. The indexes are built concurrently, so upgrading does not block writes; see [the upgrade note](#erasure-account-ref-indexes-upgrade) for retrying a failed build.
+
+<a id="autoresponder-refusals-translated"></a>
+
+- **Autoresponder refusals in the admin's language (#2561).** Admins using the console in French or Spanish saw the autoresponder's refusals in English: the flash when a field the Confirmations template uses can't be deleted, and the Confirmations tab's refusal of a blank or unknown-token template. They are now translated, and the token names in them are kept as written. Under its list of tokens, the Confirmations tab now says "Renaming a field updates its token here; a field used here can't be deleted while confirmations are on." See [Delete a field the autoresponder uses](../forms.md#delete-a-field-the-autoresponder-uses).
+
+<a id="branding-errors-on-fields"></a>
+
+- **Branding errors sit on their fields (#2581).** A Branding save that Kiln refuses (an X username like `@kiln-cms` or `https://x.com/home`, a logo on an `http://` address, a colour it can't read) used to name the column in an error banner at the top of the page. Now each message appears under the field it is about. The values you typed stay in the form and nothing is saved until you fix them. The X username field is also checked as you type, and its hint reads "Your handle, like @kilncms, or your profile link from x.com."
+  - If the site's **Code injection** head HTML still has a hand-added `<meta name="twitter:site">` tag, every page would carry two. While a username is set, Branding now shows a warning under the field with a link to Code injection. Delete the tag there.
+  - Nothing changes for the API or for sites without such a tag. See [What can go wrong](../seo.md#what-can-go-wrong).
+
+<a id="restore-conflict-current-state"></a>
+
+- **Restore conflicts name the document's current state (#2618).** When `POST /api/content/:type/:id/revisions/:version_id/restore` loses a race with another write, its `409 invalid_state_transition` error now carries `meta`: `{"current_state": "<state>", "resource": "<resource>"}`. `current_state` is the document's workflow state read again as the caller after the refusal, so it matches what a `GET` would return. `resource` matches the value on every other `StaleRecord` conflict. The JS client exposes it as `KilnConflictError.currentState` and the Elixir client as `KilnClient.Error.current_state/1`; neither needs an upgrade. A document trashed during the race still answers `404` with no `meta`, and `403` and `422` are unchanged. The response is additive: no client changes are needed.
+  - In the editor, a restore refused because someone changed the content now says so ("Someone changed this content after you opened it, so the version wasn't restored. Reload latest, then restore again.") instead of the save conflict's message. The conflict banner and paused saving are unchanged.
+
+<a id="backup-age-files-recognised"></a>
+
+- **Encrypted backup files are recognised, ahead of encryption (part of #3824, #2224).** Kiln still writes every backup in plaintext. This release teaches each part of Kiln that reads backup files what an encrypted one looks like:
+  - An encrypted file is the plaintext name with `.age` added: `kiln-db-<stamp>.dump.age`, `kiln-media-<stamp>.tar.gz.age`, `kiln-media-<stamp>.partNN.tar.gz.age`. Sidecar names don't change; their lines list the `.age` files, and the checksums are of the encrypted bytes.
+  - Manifest entries may carry `"encrypted": true` and `"key_ids"` (full `sha256:` key ids). History records both.
+  - `bin/backup verify` checks an encrypted dump's checksum and sidecar and reports its listing as skipped ("encrypted: listing needs the key"), not failed. `scripts/backup.sh verify` checks encrypted sets by their sidecar, and fails one without a sidecar.
+  - Retention and `scripts/backup.sh prune` age, keep and delete `.age` files with their stamp's backup, on the same rules as plaintext. A backup mixing plaintext and `.age` data files under one stamp never counts as complete, and History imports it as failed. On a destination, retention deletes only files matching what the backup's run sent.
+  - The restore preflight and `scripts/restore.sh` refuse an encrypted file (restore.sh after checking it against its sidecar) and print the `age -d` command to decrypt it first.
+  - Upgrade behavior: [above](#backup-age-files-upgrade). See [Encrypted backup files: what this release already reads](../backups.md#encrypted-backup-files-what-this-release-already-reads).
+
 
 ## Fixed
 
@@ -634,6 +705,21 @@ carries the reasoning.
   - Jobs queued before this release are never swept (`args.marks`).
   - `KILN_BACKUP_HOLD_SWEEP_CRON=false` now also turns off the automatic reopen. A deploy-killed job's form reopens only after about 150 to 157 minutes.
   - No migration; a rolled-back release reads `swept:killed` as a releasable `operation_failed`.
+
+<a id="form-default-value-must-match"></a>
+
+- **A default that pre-selects nothing is refused (#2718).** The public form pre-selects a choice only when the default value matches an option exactly, and a rating only on a whole star count. Until now any other default was saved without a word and then did nothing. The field settings now refuse such a default ("must match one of the options exactly", "must be a whole number from 1 to N"). They also refuse removing or respelling the option a default names, lowering Stars below it, or retyping a field so its default no longer fits: clear or change the default first. Kiln never clears it for you.
+  - A default an older release saved is kept and still lets the field's other settings and its order save. Field settings flags it ("Default matches no option: …"), and copying the field or duplicating its form makes the copy without it, with a message saying so.
+  - No migration. Existing bad defaults keep working as before (they pre-select nothing) until someone edits the default, the options, the type or the stars. A headless client that writes form fields gets a new `422` on `default_value` for such writes ([upgrade note](#form-field-default-value-422)). See [Pre-select an option with a default value](../forms.md#pre-select-an-option-with-a-default-value).
+
+<a id="reference-dropdown-refresh"></a>
+
+- **The reference dropdown re-reads its list when opened (#2675).** A reference field shown as a dropdown used to read its list of records once, when the editor opened. A record made in another tab (or deleted) stayed missing (or listed) until the page was reloaded. The list is now read again each time the dropdown takes focus, at most once every five seconds, with the same permissions and site as before. If the list has grown past 100 records, the dropdown turns into the search box, as it would on load. A record you had already picked stays picked even if it no longer appears in the list. Titles in the dropdown and in a search over several types now sort with case ignored, so "apple" no longer sorts after "Zebra".
+  - Safari on macOS can keep showing the options it opened with until the list is reopened; Chromium and Firefox update an open list in place.
+
+<a id="cron-off-spellings-any-case"></a>
+
+- **Cron off-spellings in any case (#2790).** Every `KILN_*_CRON` variable could already be switched off with `false`, `off`, `no` or `0`, but only in lower case. `KILN_LINK_CHECK_CRON=FALSE` or `=Off` warned on stderr ("not a valid cron expression") and only dropped the schedule as a side effect of being invalid. That was inconsistent with every boolean variable, which reads `TRUE`/`Off` in any case. Cron values now use the same off-spellings (`KilnCMS.Config.Env`), trimmed and matched in any case, with no warning. Cron expressions and `@`-macros are used exactly as written. `true`, `on`, `yes` and `1` are still not a schedule: they warn and leave the job unscheduled, as before. No upgrade action is needed: a deployment that wrote `FALSE` got the same result before (the job off), just with a warning. See [Cron variables](../environment-variables.md#cron-variables).
 
 
 ## Security

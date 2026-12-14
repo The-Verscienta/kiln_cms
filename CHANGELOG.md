@@ -110,6 +110,22 @@ Every summary line below that was shortened links to its own entry there.
   No migration, no env var. v1.14.0 to v1.15.x show a form with page breaks on one page, every answer kept.
   ([#2266](https://github.com/The-Verscienta/kiln_cms/issues/2266) · [long form](docs/changelog/unreleased.md#multi-step-forms-upgrade))
 
+- **Upgrading builds 24 indexes `CONCURRENTLY`, some on large tables (`notifications`, `media_items`, `*_versions`); if a build fails, drop the INVALID `…_account_ref_index` it left with `DROP INDEX CONCURRENTLY` and migrate again.**
+  Writes are not blocked. Project overlays: `mix ash.codegen --check` reports drift on each `*_versions` table until you run `mix ash.codegen <name>`.
+  ([#2526](https://github.com/The-Verscienta/kiln_cms/issues/2526) · [#3009](https://github.com/The-Verscienta/kiln_cms/issues/3009) · [long form](docs/changelog/unreleased.md#erasure-account-ref-indexes-upgrade))
+- **Backups: your own age-encrypted copies in the backup directory, named like Kiln's backups with `.age` added, now count with their stamp's backup and are pruned with it; move or rename them before upgrading.**
+  The plaintext backup beside such a copy no longer counts as complete, and `scripts/restore.sh media` refuses a set with `.age` twins. No migration.
+  (part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) and [#2224](https://github.com/The-Verscienta/kiln_cms/issues/2224) · [long form](docs/changelog/unreleased.md#backup-age-files-upgrade))
+
+### Breaking
+
+- **Forms: the entries CSV export ends with a new `challenge` column, after `submitted_at`; a script that checks the exact header must add `,challenge`.**
+  Scripts that read columns by position or by name keep working.
+  (part of [#2503](https://github.com/The-Verscienta/kiln_cms/issues/2503) · [long form](docs/changelog/unreleased.md#form-csv-challenge-header))
+- **Forms API: a headless client that writes a dropdown, radio, checkbox-group or rating field gets a `422` on `default_value` when the default pre-selects nothing; send an exact option, a whole star count, or no default.**
+  No migration. Defaults saved before keep pre-selecting nothing, as before, until someone edits the default, the options, the type or the stars.
+  ([#2718](https://github.com/The-Verscienta/kiln_cms/issues/2718) · [long form](docs/changelog/unreleased.md#form-field-default-value-422))
+
 ### Added
 
 - **`mix kiln.crypto.check` (on a release, `bin/kiln_cms eval 'KilnCMS.Release.crypto_check()'`) tests whether the site's edge, Postgres, the SMTP relay and each enabled SFTP backup destination accept hybrid post-quantum key exchange, and prints a pass/fail table with a fix per failure.**
@@ -203,6 +219,13 @@ Every summary line below that was shortened links to its own entry there.
   ([#2469](https://github.com/The-Verscienta/kiln_cms/issues/2469) · [long form](docs/changelog/unreleased.md#robots-txt-rules))
 - **The Overview's quiet backup line links to "Finish setting up backups" until the setup page would call the backups protected.**
   ([#3847](https://github.com/The-Verscienta/kiln_cms/issues/3847) · [long form](docs/changelog/unreleased.md#overview-backup-setup-link))
+- **Forms: the entries CSV export has a last column, `challenge`, with each entry's human-verification outcome (`passed`, `missing`, `wrong_host`, `unavailable`, or empty).**
+  (part of [#2503](https://github.com/The-Verscienta/kiln_cms/issues/2503) · [long form](docs/changelog/unreleased.md#form-csv-challenge-column))
+- **Human verification: with reCAPTCHA, each node logs a warning naming `CHALLENGE_SECRET_KEY` when Google refused every one of at least 20 checks in a 5-minute window, and System shows a selected provider that is missing its site key or secret.**
+  `mix kiln.plugins.doctor` fails on a malformed `CHALLENGE_PROVIDER`.
+  (part of [#2508](https://github.com/The-Verscienta/kiln_cms/issues/2508) · [long form](docs/changelog/unreleased.md#recaptcha-setup-warnings))
+- **A signed-in applicant waiting on an unconfirmed address can send themselves a new confirmation email from Your account (`/account`), at most 3 an hour per address.**
+  ([#2607](https://github.com/The-Verscienta/kiln_cms/issues/2607) · [long form](docs/changelog/unreleased.md#resend-confirmation-email))
 
 ### Changed
 
@@ -257,6 +280,16 @@ Every summary line below that was shortened links to its own entry there.
 - **System → Plugins and `mix kiln.plugins.list` say "couldn't be read" for a plugin whose security checks, or whole manifest, didn't answer in time or failed, instead of showing it as contributing nothing.**
   Every plugin callback they read is now bounded, and so are the doctor's plugin names.
   ([#3846](https://github.com/The-Verscienta/kiln_cms/issues/3846) · [long form](docs/changelog/unreleased.md#plugin-unread-markers))
+- **Rejecting a registration that erases the account no longer scans every table that references users while the account is locked: each column the erasure check reads, and `newsletter_subscribers.user_id`, now has its own index, built concurrently on upgrade.**
+  ([#2526](https://github.com/The-Verscienta/kiln_cms/issues/2526) · [#3009](https://github.com/The-Verscienta/kiln_cms/issues/3009) · [long form](docs/changelog/unreleased.md#erasure-account-ref-indexes))
+- **The form builder's autoresponder refusals are now in the admin's language, and the Confirmations tab says what renaming or deleting a field does to its tokens.**
+  ([#2561](https://github.com/The-Verscienta/kiln_cms/issues/2561) · [long form](docs/changelog/unreleased.md#autoresponder-refusals-translated))
+- **Branding: a refused value now shows its message under its own field, the X username is checked as you type, and a warning appears when Code injection already adds a `twitter:site` tag.**
+  ([#2581](https://github.com/The-Verscienta/kiln_cms/issues/2581) · [long form](docs/changelog/unreleased.md#branding-errors-on-fields))
+- **The revision-restore API's `409` now says what state the document is in (`meta.current_state`), and the editor says plainly when a restore was refused because the content changed.**
+  ([#2618](https://github.com/The-Verscienta/kiln_cms/issues/2618) · [long form](docs/changelog/unreleased.md#restore-conflict-current-state))
+- **Backups: every reader now recognises age-encrypted backup files (`kiln-db-<stamp>.dump.age`, `….tar.gz.age`): History, retention, the cron prune, Verify and the restore checks. Nothing encrypts yet.**
+  (part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) and [#2224](https://github.com/The-Verscienta/kiln_cms/issues/2224) · [long form](docs/changelog/unreleased.md#backup-age-files-recognised))
 
 ### Fixed
 
@@ -308,6 +341,12 @@ Every summary line below that was shortened links to its own entry there.
   ([#3840](https://github.com/The-Verscienta/kiln_cms/issues/3840) · [long form](docs/changelog/unreleased.md#killed-operation-job-reopens-form))
 - **The pre-migrate boot log keeps a redacted detail for a failure it has no sentence for.**
   ([#3842](https://github.com/The-Verscienta/kiln_cms/issues/3842))
+- **A dropdown, radio, checkbox-group or rating field's default value that would pre-select nothing is now refused, as is an options, type or stars change that would leave it so; defaults saved by older releases are flagged in the builder and left off copies.**
+  ([#2718](https://github.com/The-Verscienta/kiln_cms/issues/2718) · [long form](docs/changelog/unreleased.md#form-default-value-must-match))
+- **The content editor's reference dropdown re-reads its list when you open it, so records added or deleted since the editor loaded show up or drop out without a reload, and titles sort A–Z regardless of case.**
+  ([#2675](https://github.com/The-Verscienta/kiln_cms/issues/2675) · [long form](docs/changelog/unreleased.md#reference-dropdown-refresh))
+- **A `KILN_*_CRON` variable set to `FALSE`, `Off`, `No` or another off-spelling in any case now turns that schedule off instead of warning that it is not a valid cron expression.**
+  ([#2790](https://github.com/The-Verscienta/kiln_cms/issues/2790) · [long form](docs/changelog/unreleased.md#cron-off-spellings-any-case))
 
 ### Security
 

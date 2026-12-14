@@ -124,6 +124,16 @@ tagged `client-js-vX.Y.Z` in the
   longer has a `width` property, so TypeScript code that passes one
   explicitly fails to compile. Pass the candidate widths as `widths`.
 
+- **`restoreRevision()` documents that a lost race throws
+  `KilnConflictError` (409) with `currentState` (kiln_cms#2618).** Documentation
+  only: the server now sends the document's current state on this route, so
+  `currentState` is populated. No code change.
+
+- **`FormChallenge.global`, `onload_param` and `render_options` are no longer
+  described as absent from older servers (part of kiln_cms#2508).**
+  Documentation only: every released server that sends `challenge` sends them.
+  Types unchanged.
+
 ### Fixed
 
 - **Fix: a 2xx answer that isn't JSON throws `KilnUnexpectedBodyError`
