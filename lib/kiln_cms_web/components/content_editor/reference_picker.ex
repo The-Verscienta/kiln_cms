@@ -71,10 +71,14 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   named under `_kiln_ref_pick`, outside the editor form's own params, so it
   never posts a value of its own.
 
-  The candidates are read once per picker, as the editor's actor in the
-  editor's tenant, title-sorted and grouped by type on a field that allows
-  several. At most 100 across all the target types: past that the
-  picker keeps the search and says why. The current pick is always an
+  The candidates are read when the picker mounts and read again each time
+  the `<select>` takes focus (#2675), so a record made or deleted in another
+  tab since shows up or drops out when the editor opens the list — no more
+  often than every few seconds, and by the same read: as the editor's actor
+  in the editor's tenant, title-sorted (ignoring case) and grouped by type on
+  a field that allows several. At most 100 across all the target types: past
+  that the picker keeps the search and says why, and a re-read can turn the
+  select into the search that way. The current pick is always an
   option, even one the list doesn't hold (a record just made with "Add new",
   or one the editor can't read, which shows as unavailable). A target full
   under `max_sources` is listed, disabled.
@@ -177,6 +181,10 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   # past it the picker searches instead.
   @select_limit 100
 
+  # How soon after one the dropdown's candidates may be read again on focus
+  # (#2675): tabbing through the form or clicking the select twice reads once.
+  @refresh_interval_ms 5_000
+
   # The field types the "Add new" form can render. A required field of any
   # other type (and no default) keeps its content type out of the menu.
   @creatable_field_types [
@@ -207,6 +215,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
      |> assign(:summary, nil)
      |> assign(:plans, nil)
      |> assign(:candidates, nil)
+     |> assign(:candidates_read_at, nil)
      |> assign(:filter, @no_filter)
      |> assign(:filter_options, nil)
      |> assign(:creating, nil)
@@ -598,6 +607,12 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
 
   def handle_event("ref_select", _params, socket), do: {:noreply, socket}
 
+  # The dropdown's `<select>` took focus (#2675): read its candidates again,
+  # so the list the editor is about to open holds what exists now. Only a
+  # picker that lists them, and not twice within `@refresh_interval_ms`.
+  def handle_event("ref_refresh", _params, socket),
+    do: {:noreply, refresh_candidates(socket)}
+
   def handle_event("ref_remove", %{"id" => id}, socket) when is_binary(id) do
     if card_dirty?(socket, id) do
       {:noreply, refuse_dirty(socket)}
@@ -982,10 +997,10 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   # The dropdown widget's candidates (#2284): `:off` unless this picker is a
   # single reference whose widget is the dropdown, `:too_many` past
   # `@select_limit` records across the target types, else every readable
-  # record of them, title-sorted, each marked full under `max_sources`. Read
-  # as the editor's actor in the editor's tenant, so the list holds what the
-  # search could find and nothing else. Each type reads one past the limit,
-  # so no read is ever unbounded.
+  # record of them, title-sorted with case ignored, each marked full under
+  # `max_sources`. Read as the editor's actor in the editor's tenant, so the
+  # list holds what the search could find and nothing else. Each type reads
+  # one past the limit, so no read is ever unbounded.
   defp candidates(%{assigns: assigns} = socket) do
     if dropdown?(assigns) do
       assigns.definition
@@ -997,11 +1012,23 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
     end
   end
 
+  defp refresh_candidates(%{assigns: %{candidates: candidates}} = socket)
+       when is_list(candidates) do
+    now = System.monotonic_time(:millisecond)
+    last = socket.assigns.candidates_read_at
+
+    if last && now - last < @refresh_interval_ms,
+      do: socket,
+      else: socket |> assign(:candidates, candidates(socket)) |> assign(:candidates_read_at, now)
+  end
+
+  defp refresh_candidates(socket), do: socket
+
   defp listed_candidates(rows, _socket) when length(rows) > @select_limit, do: :too_many
 
   defp listed_candidates(rows, socket) do
     rows
-    |> Enum.sort_by(fn {record, _ct} -> {record.title || "", record.id} end)
+    |> Enum.sort_by(&title_key/1)
     |> Enum.map(fn {record, ct} -> to_item(record, ct, socket.assigns.definition) end)
     |> with_capacity(socket)
   end
@@ -1372,8 +1399,13 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   defp sort_merged(rows, query, definition) do
     if recent?(query, definition),
       do: Enum.sort(rows, &newer_first?/2),
-      else: Enum.sort_by(rows, fn {record, _ct} -> {record.title || "", record.id} end)
+      else: Enum.sort_by(rows, &title_key/1)
   end
+
+  # Title order, the dropdown's and a merged search's alike: case ignored
+  # (#2675), so "apple" sits with "Apple", not after "Zebra"; the id breaks
+  # ties, so two titles that differ only in case keep one order.
+  defp title_key({record, _ct}), do: {String.downcase(record.title || ""), record.id}
 
   # A blank search lists newest first unless the field's selection sorts by
   # title; a typed one is always by title.
@@ -2051,6 +2083,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
         aria-invalid={@errors != [] && "true"}
         aria-describedby={@errors != [] && "#{@root}-errors"}
         phx-change="ref_select"
+        phx-focus="ref_refresh"
         phx-target={@target}
         data-refusals={@refusals}
         class="field-select"
