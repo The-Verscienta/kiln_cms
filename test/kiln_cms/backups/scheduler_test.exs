@@ -405,7 +405,7 @@ defmodule KilnCMS.Backups.SchedulerTest do
       assert Scheduler.cron_state(" */5 * * * * ") == :on
       assert Scheduler.cron_state("@reboot") == :on
 
-      for off <- [false, nil, "", "false", "off"] do
+      for off <- [false, nil, "", "false", "off", "FALSE", " Off ", "No"] do
         assert Scheduler.cron_state(off) == :off
       end
 
