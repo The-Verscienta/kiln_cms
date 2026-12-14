@@ -1203,6 +1203,12 @@ curl -s "http://localhost:4000/api/content/post/$POST_ID/revisions?limit=10" \
   answers `409` `invalid_state_transition` (*This document changed while the
   version was being restored, so nothing was restored. Read it again and
   retry.*) and writes nothing, not even a revision: send the restore again.
+  The error's `meta` says where the document stands now:
+  `{"current_state": "in_review", "resource": "KilnCMS.CMS.Page"}`, the
+  workflow state read after the refusal (your own read, so it is what a `GET`
+  would show you) and the resource, as on every other `StaleRecord` conflict.
+  The clients expose it as `KilnConflictError.currentState` (JS) and
+  `KilnClient.Error.current_state/1` (Elixir).
   A document moved to the trash in between answers `404` `not_found`, the
   same as one trashed before the request. A credential the content policies
   refuse still gets `403`, whatever raced it. A successful restore increments

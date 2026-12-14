@@ -268,14 +268,21 @@ defmodule KilnCMSWeb.RevisionController do
   # A stale refusal (#2532) is either a write that landed since this request
   # read the document, or the document moved to the trash or purged meanwhile
   # (#2332). Read it again to tell them apart: a gone document answers as the
-  # route does for one already gone before the request, a 404.
+  # route does for one already gone before the request, a 404. A document still
+  # there is carried to the 409, which reports the state it is in now (#2618).
+  # The re-read is the caller's own, so it tells them nothing they could not
+  # read anyway.
   defp restore_refused(_scope, %Ash.Error.Forbidden{} = error), do: {:restore_failed, error}
 
   defp restore_refused(scope, error) do
-    if InlineEditing.stale_conflict?(error) and
-         fetch_record(scope.ct, scope.record.id, scope.opts) == :not_found,
-       do: :not_found,
-       else: {:restore_failed, error}
+    if InlineEditing.stale_conflict?(error) do
+      case fetch_record(scope.ct, scope.record.id, scope.opts) do
+        {:ok, current} -> {:restore_conflict, current}
+        :not_found -> :not_found
+      end
+    else
+      {:restore_failed, error}
+    end
   end
 
   # --- shapes ---------------------------------------------------------------
@@ -379,18 +386,22 @@ defmodule KilnCMSWeb.RevisionController do
   # with the code JSON:API gives every other `StaleRecord`
   # (`KilnCMSWeb.AshStateMachineErrors`), which the clients already treat as
   # "reload and decide", not a 422 the request could fix by changing.
-  defp refuse(conn, {:restore_failed, error}) do
-    if InlineEditing.stale_conflict?(error) do
-      ApiError.send(
-        conn,
-        :conflict,
-        "invalid_state_transition",
-        "This document changed while the version was being restored, so nothing was restored. Read it again and retry."
-      )
-    else
-      ApiError.send(conn, :unprocessable_entity, "restore_failed", restore_detail(error))
-    end
+  #
+  # `meta` carries StaleRecord's `resource`, plus the `current_state` the
+  # clients read off this code (`KilnConflictError.currentState`,
+  # `KilnClient.Error.current_state/1`), taken from the re-read (#2618).
+  defp refuse(conn, {:restore_conflict, current}) do
+    ApiError.send(
+      conn,
+      :conflict,
+      "invalid_state_transition",
+      "This document changed while the version was being restored, so nothing was restored. Read it again and retry.",
+      meta: %{current_state: to_string(current.state), resource: inspect(current.__struct__)}
+    )
   end
+
+  defp refuse(conn, {:restore_failed, error}),
+    do: ApiError.send(conn, :unprocessable_entity, "restore_failed", restore_detail(error))
 
   defp refuse(conn, _not_found),
     do: ApiError.send(conn, :not_found, "not_found", "Revision not found.")
