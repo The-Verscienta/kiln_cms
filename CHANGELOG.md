@@ -112,6 +112,9 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Added
 
+- **`mix kiln.crypto.check` (on a release, `bin/kiln_cms eval 'KilnCMS.Release.crypto_check()'`) tests whether the site's edge, Postgres, the SMTP relay and each enabled SFTP backup destination accept hybrid post-quantum key exchange, and prints a pass/fail table with a fix per failure.**
+  Each probe offers only `x25519mlkem768` (TLS) or `mlkem768x25519-sha256` (SSH), sends no data and never logs in; it exits non-zero on any failure, for go-live evidence.
+  ([#3820](https://github.com/The-Verscienta/kiln_cms/issues/3820) · [docs](docs/security-posture.md#check-the-other-side-of-each-link))
 - **Security posture: a new installation line, Post-quantum key exchange (`core.post_quantum`), says whether connections Kiln opens offer hybrid ML-KEM-768 + X25519 over TLS and SSH; each boot logs what this node's crypto offers.**
   It is Review, never Fix now, when ML-KEM or either hybrid is missing, and a production node without them also warns at boot. Read from `:crypto`, `:ssl` and `:ssh`; no network call.
   ([#3818](https://github.com/The-Verscienta/kiln_cms/issues/3818) · [docs](docs/security-posture.md#post-quantum-key-exchange))

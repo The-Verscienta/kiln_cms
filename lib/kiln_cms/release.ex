@@ -439,6 +439,45 @@ defmodule KilnCMS.Release do
   end
 
   @doc """
+  `mix kiln.crypto.check` for a release (#3820): test the site's edge,
+  Postgres, the SMTP relay and each enabled SFTP backup destination for a
+  hybrid post-quantum key exchange, and print a table with a fix per
+  failure. See `KilnCMS.Crypto.Check`.
+
+      bin/kiln_cms eval 'KilnCMS.Release.crypto_check()'
+      bin/kiln_cms eval 'KilnCMS.Release.crypto_check(site: "cms.example.com")'
+
+  Options: `:site` (`"host"` or `"host:port"`, when the configured URL isn't
+  the one visitors reach) and `:timeout` (milliseconds per probe, 10 000 by
+  default). Returns `:ok` when every link tested passes, `{:error, message}`
+  otherwise.
+  """
+  @spec crypto_check(keyword()) :: :ok | {:error, String.t()}
+  def crypto_check(opts \\ []) do
+    load_app()
+    {:ok, _} = Application.ensure_all_started(:ssh)
+    result = run_crypto_check(opts, &IO.puts/1)
+    with {:error, message} <- result, do: IO.puts(message)
+    result
+  end
+
+  @doc false
+  # Shared with `mix kiln.crypto.check`, which prints through Mix's shell.
+  @spec run_crypto_check(keyword(), (String.t() -> term())) :: :ok | {:error, String.t()}
+  def run_crypto_check(opts, puts) do
+    {:ok, rows, _} =
+      Ecto.Migrator.with_repo(hd(repos()), fn _repo -> KilnCMS.Crypto.Check.run(opts) end)
+
+    Enum.each(KilnCMS.Crypto.Check.format(rows), puts)
+
+    if KilnCMS.Crypto.Check.passed?(rows),
+      do: :ok,
+      else:
+        {:error,
+         "Some links do not accept hybrid post-quantum key exchange; see the fixes above."}
+  end
+
+  @doc """
   `mix kiln.org_slugs` for a release (#1710): list the organizations whose
   slug can't be a hostname, and optionally downcase the ones where that is
   enough first.
