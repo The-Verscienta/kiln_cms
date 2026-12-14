@@ -131,8 +131,9 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
 
   # #2532: `:restore_version` carries the optimistic lock, so a restore
   # confirmed from a session whose record someone has since saved over is
-  # refused. It must read as the same conflict as a stale save, not as a
-  # failed restore, and leave the typed text alone.
+  # refused. It must pause saving behind the same conflict banner as a stale
+  # save and leave the typed text alone, but its flash says the restore did
+  # not happen (#2618), not the save conflict's "before saving".
   test "a restore confirmed after a concurrent save shows the conflict banner", %{conn: conn} do
     editor = authed_user(:editor)
     page = CMS.create_page!(%{title: "Original", slug: slug()}, actor: editor)
@@ -159,7 +160,10 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
     assert has_element?(lv, "#restore-preview-dialog")
     html = render_click(lv, "confirm_restore", %{"version_id" => first.id})
 
-    assert html =~ "This content changed elsewhere"
+    assert html =~
+             "Someone changed this content after you opened it, so the version wasn&#39;t restored. Reload latest, then restore again."
+
+    refute html =~ "This content changed elsewhere"
     refute html =~ "Restored that version."
     assert has_element?(lv, ~s(#edit-conflict[role="alert"]), "Someone else saved changes")
     assert has_element?(lv, "#edit-conflict button", "Reload latest")
@@ -341,9 +345,11 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
       trash_unannounced!(page)
       before = row(page)
 
-      render_click(lv, "confirm_restore", %{"version_id" => first.id})
+      html = render_click(lv, "confirm_restore", %{"version_id" => first.id})
 
       assert_gone_banner(lv)
+      # The gone message, not the restore conflict's "Reload latest" (#2618).
+      refute html =~ "the version wasn"
       assert row(page) == before
       assert row(page).title == "Revised"
     end

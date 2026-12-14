@@ -446,10 +446,28 @@ defmodule KilnCMSWeb.RevisionControllerTest do
       assert Process.get(:revision_race_ran)
       assert error["code"] == "invalid_state_transition"
       assert error["detail"] =~ "nothing was restored"
+      # #2618: the state the document is in now, as the clients read it off
+      # this code, and the resource JSON:API's own StaleRecord 409 names.
+      assert error["meta"] == %{"current_state" => "draft", "resource" => "KilnCMS.CMS.Page"}
       assert get_resp_header(conn, "cache-control") == ["private, no-store"]
       assert CMS.get_page!(page.id, actor: admin).title == "Saved meanwhile"
       # The racing save cut a version; the refused restore did not.
       assert length(versions(page, admin)) == 4
+    end
+
+    # The state is the one the race left, not the one the route first read.
+    test "a submit for review racing the restore reports the new state",
+         %{admin: admin, page: page} do
+      [first | _] = versions(page, admin)
+      key = mint(admin, :read_write)
+
+      race_version_read(fn -> CMS.submit_page_for_review!(page, actor: admin) end)
+
+      assert {409, %{"errors" => [error]}, _conn} =
+               req(:post, "#{rev_path(:page, page.id)}/#{first.id}/restore", key: key)
+
+      assert Process.get(:revision_race_ran)
+      assert error["meta"]["current_state"] == "in_review"
     end
 
     # The same stale refusal when the racing write is a trash (#2332): the
@@ -461,10 +479,11 @@ defmodule KilnCMSWeb.RevisionControllerTest do
 
       race_version_read(fn -> CMS.destroy_page!(page, actor: admin) end)
 
-      assert {404, %{"errors" => [%{"code" => "not_found"}]}, _conn} =
+      assert {404, %{"errors" => [%{"code" => "not_found"} = error]}, _conn} =
                req(:post, "#{rev_path(:page, page.id)}/#{first.id}/restore", key: key)
 
       assert Process.get(:revision_race_ran)
+      refute Map.has_key?(error, "meta")
 
       assert %{rows: [["Three", archived_at]]} =
                KilnCMS.Repo.query!("SELECT title, archived_at FROM pages WHERE id = $1", [
@@ -485,10 +504,11 @@ defmodule KilnCMSWeb.RevisionControllerTest do
         CMS.update_page!(page, %{title: "Saved meanwhile"}, actor: admin)
       end)
 
-      assert {403, %{"errors" => [%{"code" => "forbidden"}]}, _conn} =
+      assert {403, %{"errors" => [%{"code" => "forbidden"} = error]}, _conn} =
                req(:post, "#{rev_path(:page, page.id)}/#{first.id}/restore", key: key)
 
       assert Process.get(:revision_race_ran)
+      refute Map.has_key?(error, "meta")
       assert CMS.get_page!(page.id, actor: admin).title == "Saved meanwhile"
       assert length(versions(page, admin)) == 4
     end

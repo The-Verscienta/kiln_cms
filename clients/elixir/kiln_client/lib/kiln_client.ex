@@ -1170,6 +1170,10 @@ defmodule KilnClient do
   restore is itself recorded as a new revision, returned under `"revision"`
   with `"id"`, `"type"`, `"state"` and `"restored_version_id"`.
 
+  A write landing on the document meanwhile refuses the whole restore with
+  `{:error, %KilnClient.Error{reason: :conflict}}`; `KilnClient.Error.current_state/1`
+  gives the document's state now. Read it again and retry.
+
   A write like `create/3`: it takes the key per call (`:api_key`) or from
   config, and returns `{:error, %KilnClient.Error{reason: :no_api_key}}`
   without sending anything when there is none. Options: `:api_key`, `:req`.

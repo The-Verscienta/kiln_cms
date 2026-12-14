@@ -500,7 +500,10 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   # A write is also refused with `StaleRecord` when the record was moved to the
   # trash or purged since this session loaded it (#2332). Reloading cannot help
   # then, so the record is looked for first and a gone one gets `flag_gone/1`.
-  def flag_conflict(socket) do
+  #
+  # `message` replaces the flash for a caller whose refused write was not a
+  # save — a version restore (#2618). The gone branch keeps its own message.
+  def flag_conflict(socket, message \\ nil) do
     if ContentEditorLive.gone?(socket) do
       flag_gone(socket)
     else
@@ -510,7 +513,8 @@ defmodule KilnCMSWeb.ContentEditor.Session do
       |> assign(:save_state, :unsaved)
       |> put_flash(
         :error,
-        gettext("This content changed elsewhere. Reload to get the latest before saving.")
+        message ||
+          gettext("This content changed elsewhere. Reload to get the latest before saving.")
       )
     end
   end
