@@ -51,6 +51,22 @@ defmodule KilnCMS.Billing.MembershipEvent do
     custom_indexes do
       index [:membership_id]
       index [:user_id]
+
+      # Each user column the registration-erasure check scans
+      # (`KilnCMS.Accounts.Registrations.Erasure`, #2526) gets an index it
+      # LEADS: the check's `EXISTS (… WHERE col = $user)` has no `org_id`, so
+      # `all_tenants?` keeps the tenant column out (Postgres 17 has no skip
+      # scan). It runs under the account's row lock. CONCURRENTLY: a plain
+      # build blocks this table's writes.
+      index [:user_id],
+        name: "billing_membership_events_user_id_account_ref_index",
+        all_tenants?: true,
+        concurrently: true
+
+      index [:actor_id],
+        name: "billing_membership_events_actor_id_account_ref_index",
+        all_tenants?: true,
+        concurrently: true
     end
   end
 

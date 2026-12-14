@@ -86,6 +86,14 @@ defmodule KilnCMS.Accounts.ApiKey do
       # the live-keys-of-a-lineage read that reuse detection revokes.
       index [:rotated_from_id]
       index [:lineage_id]
+
+      # Each user column the registration-erasure check scans
+      # (`KilnCMS.Accounts.Registrations.Erasure`, #2526) gets an index it
+      # leads: it runs under the account's row lock. CONCURRENTLY: a plain
+      # build blocks this table's writes.
+      index [:user_id],
+        name: "api_keys_user_id_account_ref_index",
+        concurrently: true
     end
   end
 

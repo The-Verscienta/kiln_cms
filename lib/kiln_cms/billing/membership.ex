@@ -66,6 +66,17 @@ defmodule KilnCMS.Billing.Membership do
       index [:provider_subscription_id]
       index [:provider_customer_id]
       index [:user_id]
+
+      # Each user column the registration-erasure check scans
+      # (`KilnCMS.Accounts.Registrations.Erasure`, #2526) gets an index it
+      # LEADS: the check's `EXISTS (… WHERE col = $user)` has no `org_id`, so
+      # `all_tenants?` keeps the tenant column out (Postgres 17 has no skip
+      # scan). It runs under the account's row lock. CONCURRENTLY: a plain
+      # build blocks this table's writes.
+      index [:user_id],
+        name: "billing_memberships_user_id_account_ref_index",
+        all_tenants?: true,
+        concurrently: true
     end
 
     # Same reasoning as `KilnCMS.Billing.Settings`: Ash casts this column to an

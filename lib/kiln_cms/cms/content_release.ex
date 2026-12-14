@@ -211,6 +211,22 @@ defmodule KilnCMS.CMS.ContentRelease do
     custom_indexes do
       # The scheduler's due-release scan and the console's state tabs.
       index [:org_id, :state, :scheduled_at], name: "content_releases_state_index"
+
+      # Each user column the registration-erasure check scans
+      # (`KilnCMS.Accounts.Registrations.Erasure`, #2526) gets an index it
+      # LEADS: the check's `EXISTS (… WHERE col = $user)` has no `org_id`, so
+      # `all_tenants?` keeps the tenant column out (Postgres 17 has no skip
+      # scan). It runs under the account's row lock. CONCURRENTLY: a plain
+      # build blocks this table's writes.
+      index [:creator_id],
+        name: "content_releases_creator_id_account_ref_index",
+        all_tenants?: true,
+        concurrently: true
+
+      index [:triggered_by_id],
+        name: "content_releases_triggered_by_id_account_ref_index",
+        all_tenants?: true,
+        concurrently: true
     end
   end
 

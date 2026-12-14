@@ -2820,11 +2820,18 @@ The how-to is
   its application here (another membership, content, a key) without saying
   what. The account was created by a registration on their site, so the bit
   is about their own applicant, and the event records the same outcome.
-- **Residuals.** (1) The erasable check scans several referencing columns
-  that have no index while the account's row is locked `FOR UPDATE`, so an
-  erasing rejection on a large site is slower, and holds that one account's
-  writers (its memberships, billing, keys and confirmation) for as long. It
-  runs only on a rejection that will try to erase; indexes are a follow-up.
+- **Residuals.** (1) Closed by
+  [#2526](https://github.com/The-Verscienta/kiln_cms/issues/2526): the
+  erasable check runs while the account's row is locked `FOR UPDATE`, and
+  every column it reads in the core schema now leads an index of its own (no
+  `org_id` in front, since the lookup names no site), so each lookup is an
+  index probe rather than a scan of every referencing table while the lock
+  is held. A test fails CI if a core blocking column is added without one.
+  What remains: a project overlay's own content types still have no index on
+  `author_id`, so on an overlay those tables are scanned; the check still
+  runs twice per erasing rejection (once in the rejection, once in the
+  guard); and the indexes are built `CONCURRENTLY` on upgrade, so until that
+  migration finishes the old scans apply.
   (2) Closed by #2515: deciding takes a standing admin of the row's site
   (`Checks.AdminOfMembershipOrg` with `standing?: true`), so an admin by a
   temporary membership grant is refused, as `StandingAdminOnly` refuses a
