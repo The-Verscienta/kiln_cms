@@ -2216,36 +2216,33 @@ is_regular() { [ -n "$(find "$1" -prune -type f -print 2>/dev/null)" ]; }
 is_solid() { [ -n "$(find "$1" -prune -type f -size +0c -print 2>/dev/null)" ]; }
 
 # Whether a unit is whole on disk, from its final files only (Retention's
-# complete?/1): a db unit needs exactly one dump, `.dump` or `.dump.age`
-# (#3824; both at once is no backup); a media unit needs either exactly one
-# single archive (`.tar.gz` or `.tar.gz.age`) and no parts, or parts 01..N with
-# no gap, no single archive, and the media sidecar. A unit's data files are
-# all plaintext or all encrypted: a mix, or one part number under both names,
-# is incomplete. Every one of those a regular, non-empty file.
+# complete?/1): a db unit needs a dump; a media unit needs either exactly one
+# single archive and no parts, or parts 01..N with no gap, no single archive,
+# and the media sidecar. Every one of those a regular, non-empty file. A dump
+# or archive may be encrypted (`.age`, #3824), and the plaintext and `.age`
+# data files are judged as two variants, each with the shared sidecar: the
+# unit is complete when either is. So an operator's `.age` copy beside a
+# plaintext backup never costs it the newest-complete slot.
 # $1 = directory, $2 = kind, $3 = stamp, $4 = the unit's member names.
 unit_complete() {
-  local dir="$1" kind="$2" stamp="$3" members="$4" name n singles=0 single="" nums="" expected=1
-  local plain=0 encrypted=0
-  if [ "$kind" = db ]; then
-    for name in $members; do
-      case "$name" in
-        "kiln-db-${stamp}.dump" | "kiln-db-${stamp}.dump.age")
-          singles=$((singles + 1))
-          single="$name"
-          ;;
-      esac
-    done
-    [ "$singles" = 1 ] && is_solid "$dir/$single"
-    return
-  fi
+  unit_variant_complete "$1" "$2" "$3" "$4" plain ||
+    unit_variant_complete "$1" "$2" "$3" "$4" age
+}
+
+# unit_complete for one variant ($5 = plain or age): only the data files of
+# that variant, and the sidecar, count.
+unit_variant_complete() {
+  local dir="$1" kind="$2" stamp="$3" members="$4" variant="$5"
+  local name n singles=0 single="" nums="" expected=1
   for name in $members; do
     case "$name" in
-      "kiln-media-${stamp}.sha256") continue ;;
-      *.age) encrypted=1 ;;
-      *) plain=1 ;;
+      "kiln-${kind}-${stamp}.sha256") continue ;;
+      *.age) [ "$variant" = age ] || continue ;;
+      *) [ "$variant" = plain ] || continue ;;
     esac
     case "$name" in
-      "kiln-media-${stamp}.tar.gz" | "kiln-media-${stamp}.tar.gz.age")
+      "kiln-db-${stamp}.dump" | "kiln-db-${stamp}.dump.age" | \
+        "kiln-media-${stamp}.tar.gz" | "kiln-media-${stamp}.tar.gz.age")
         singles=$((singles + 1))
         single="$name"
         ;;
@@ -2258,7 +2255,6 @@ unit_complete() {
         ;;
     esac
   done
-  [ "$plain" = 0 ] || [ "$encrypted" = 0 ] || return 1
   if [ -z "$nums" ]; then
     [ "$singles" = 1 ] && is_solid "$dir/$single"
     return

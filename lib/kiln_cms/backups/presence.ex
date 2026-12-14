@@ -433,7 +433,7 @@ defmodule KilnCMS.Backups.Presence do
         [{stamp, :partial}]
 
       {:ok, %{kind: ^kind, stamp: stamp, part: part, encrypted?: encrypted?}} ->
-        [{stamp, {:data, part}}, {stamp, {:encrypted, encrypted?}}]
+        [{stamp, {:data, part, encrypted?}}]
 
       _not_data ->
         case Artifact.parse_sidecar_name(name) do
@@ -444,16 +444,15 @@ defmodule KilnCMS.Backups.Presence do
     end
   end
 
+  # Plaintext and `.age` data files (#3824) are judged as two variants, either
+  # of which makes the unit complete, as `Retention.complete?/1` judges it.
   defp complete?(kind, members) do
-    # A unit mixing plaintext and `.age` data files (#3824) is not complete,
-    # as `Retention.complete?/1` judges it.
-    if :partial in members or ({:encrypted, true} in members and {:encrypted, false} in members) do
-      false
-    else
-      parts = for {:data, n} <- members, is_integer(n), do: n
-      single? = {:data, nil} in members
-      complete_files?(kind, single?, Enum.sort(parts), :sidecar in members)
-    end
+    :partial not in members and
+      Enum.any?([false, true], fn encrypted? ->
+        parts = for {:data, n, ^encrypted?} <- members, is_integer(n), do: n
+        single? = {:data, nil, encrypted?} in members
+        complete_files?(kind, single?, Enum.sort(parts), :sidecar in members)
+      end)
   end
 
   defp complete_files?(:db, single?, _parts, _sidecar?), do: single?

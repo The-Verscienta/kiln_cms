@@ -673,6 +673,39 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
       assert files == dump_and_sidecar(@a)
     end
 
+    test "an .age copy beside the newest dump doesn't cost it its newest slot", %{
+      dir: dir,
+      dir_id: dir_id,
+      key: key
+    } do
+      run!(@a, [key])
+      run!(@b, [key])
+      {:ok, local} = Retention.scan(dir)
+      mtime = DateTime.from_unix!(@now - 400 * @day)
+      operator_copy = %{subdir: "db", name: "kiln-db-#{@b}.dump.age", bytes: 10, mtime: mtime}
+
+      inventory =
+        Retention.destination_inventory(
+          key,
+          listed(@a) ++ [operator_copy | listed(@b)],
+          local,
+          @now
+        )
+
+      assert Retention.complete?(inventory.units[{@b, :db}])
+
+      runs = Map.new([@a, @b], &{&1, stored(&1)})
+
+      plan =
+        Retention.destination_plan(inventory, runs, Policy.legacy(14), @now, owners: [dir_id])
+
+      # Both copies of @b stay, past keep days: it is the newest whole dump.
+      assert [%{stamp: @a, files: files}] = plan.delete
+      assert files == dump_and_sidecar(@a)
+      assert %{files: kept} = Enum.find(plan.keep, &(&1.stamp == @b and &1.kind == :db))
+      assert Enum.sort(kept) == Enum.sort(["kiln-db-#{@b}.dump.age" | dump_and_sidecar(@b)])
+    end
+
     test "a unit whose only data file is an unrecorded .age is kept as not sent here", %{
       dir: dir,
       dir_id: dir_id,
