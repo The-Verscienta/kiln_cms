@@ -202,7 +202,8 @@ defmodule KilnCMS.Test.SftpServer do
   a password is checked, after the host key was), `:exact_names` (names are
   matched byte for byte, as on Linux, not by Unicode composition, as on
   macOS), `:port` (a free one by default; another server's, once stopped, to
-  stand in for it under another key). Returns a map: `daemon`, `port`, `root`, `host_key`, `type`,
+  stand in for it under another key), `:kex` (the key exchanges the server
+  offers; OTP's defaults otherwise). Returns a map: `daemon`, `port`, `root`, `host_key`, `type`,
   `fingerprint`, and `client_key`, the PEM of a key the server authorizes.
   """
   def start!(opts \\ []) do
@@ -229,6 +230,8 @@ defmodule KilnCMS.Test.SftpServer do
         key_cb: {KeyCb, host_key: host_key, authorized: public(client), test: test},
         pwdfun: pwdfun,
         auth_methods: ~c"publickey,password",
+        modify_algorithms: [],
+        preferred_algorithms: preferred_algorithms(opts),
         subsystems: [
           :ssh_sftpd.subsystem_spec(
             root: String.to_charlist(root),
@@ -252,6 +255,13 @@ defmodule KilnCMS.Test.SftpServer do
       fingerprint: HostKey.fingerprint(public(host_key)),
       client_key: pem(client)
     }
+  end
+
+  defp preferred_algorithms(opts) do
+    case Keyword.get(opts, :kex) do
+      nil -> :ssh.default_algorithms()
+      kex -> Keyword.put(:ssh.default_algorithms(), :kex, kex)
+    end
   end
 
   @doc "Stops the server and removes its directory."

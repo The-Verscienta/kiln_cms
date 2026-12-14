@@ -111,19 +111,24 @@ defmodule KilnCMS.Backups.Destination.Sftp.Session do
   so nothing is ever sent: `{:ok, {type, fingerprint}}` or
   `{:error, reason}`.
 
-  Options: `:timeout` (10 s), the bound on the whole connection.
+  Options: `:timeout` (10 s), the bound on the whole connection; `:kex`, the
+  key exchanges to offer in place of the defaults (`mix kiln.crypto.check`
+  offers only the hybrid post-quantum one, #3820). OTP checks the host key
+  only after the key exchange, so a scan that reports a key also proves the
+  server accepted one of `:kex`.
   """
   @spec scan(Target.t(), String.t() | nil, keyword()) ::
           {:ok, {String.t(), String.t()}} | {:error, term()}
   def scan(%Target{} = target, type, opts \\ []) do
     deadline = System.monotonic_time(:millisecond) + Keyword.get(opts, :timeout, 10_000)
+    kex = Keyword.get(opts, :kex)
 
     with {:ok, address} <- pin(target) do
       guard = guard(self())
       credentials = %Credentials{username: "kiln", key_algorithms: []}
 
       try do
-        case connect(target, address, credentials, {:scan, type}, guard, deadline) do
+        case connect(target, address, credentials, {:scan, type}, guard, deadline, kex) do
           {:error, {:scanned, offered}} -> {:ok, offered}
           {:ok, conn} -> refuse_open(conn)
           {:error, reason} -> {:error, reason}
@@ -198,7 +203,7 @@ defmodule KilnCMS.Backups.Destination.Sftp.Session do
   defp retry_opts(deadline),
     do: [attempts: @connect_attempts, deadline: deadline, margin_ms: @min_ms]
 
-  defp connect(target, address, credentials, mode, guard, deadline) do
+  defp connect(target, address, credentials, mode, guard, deadline, kex \\ nil) do
     timeout = bounded(deadline, @connect_ms)
 
     # Passive and in list mode, as `:ssh.connect/4` opens its own: OTP's
@@ -207,19 +212,19 @@ defmodule KilnCMS.Backups.Destination.Sftp.Session do
     case :gen_tcp.connect(address, target.port, [active: false], timeout) do
       {:ok, socket} ->
         send(guard, {:socket, socket})
-        handshake(socket, credentials, mode, guard, timeout)
+        handshake(socket, credentials, mode, guard, timeout, kex)
 
       {:error, reason} ->
         {:error, Errors.connect_reason(reason, nil, mode)}
     end
   end
 
-  defp handshake(socket, credentials, mode, guard, timeout) do
+  defp handshake(socket, credentials, mode, guard, timeout, kex) do
     tag = make_ref()
 
     result =
       try do
-        :ssh.connect(socket, options(credentials, mode, tag), timeout)
+        :ssh.connect(socket, options(credentials, mode, tag, kex), timeout)
       catch
         :exit, reason -> {:error, {:exit, reason}}
       end
@@ -242,9 +247,9 @@ defmodule KilnCMS.Backups.Destination.Sftp.Session do
     end
   end
 
-  # No SHA-1 key exchange; host keys of the trusted type only. Every other
-  # algorithm class keeps OTP's defaults.
-  defp options(credentials, mode, tag) do
+  # No SHA-1 key exchange (or only `kex`, when a scan names it); host keys of
+  # the trusted type only. Every other algorithm class keeps OTP's defaults.
+  defp options(credentials, mode, tag, kex) do
     private =
       [mode: mode, reply_to: self(), tag: tag] ++
         if(credentials.key, do: [user_key: credentials.key], else: [])
@@ -257,7 +262,7 @@ defmodule KilnCMS.Backups.Destination.Sftp.Session do
       save_accepted_host: false,
       quiet_mode: true,
       auth_methods: auth_methods(credentials),
-      preferred_algorithms: [kex: kex(), public_key: host_algorithms(mode)],
+      preferred_algorithms: [kex: kex || kex(), public_key: host_algorithms(mode)],
       idle_time: :timer.minutes(5)
     ]
     |> put_password(credentials)

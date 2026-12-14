@@ -495,6 +495,47 @@ whatever terminates TLS in front of Kiln (a proxy, a load balancer or a CDN),
 and this check doesn't read it. The line is shown on every build, since a
 developer's OTP can lack ML-KEM as well.
 
+### Check the other side of each link
+
+To find out whether each link actually accepts the hybrid, run the check
+from an operator's shell on a production node. Run it before go-live and keep
+its output as evidence:
+
+```bash
+bin/kiln_cms eval 'KilnCMS.Release.crypto_check()'
+```
+
+In a checkout, `mix kiln.crypto.check` does the same against that checkout's
+configuration. The check makes one connection per link and offers only the
+hybrid algorithm, so a server that can't use it has to refuse:
+
+| Link | What it connects to | Passes when |
+|---|---|---|
+| Site (inbound) | The site's own host (`PHX_HOST`) on 443 | The edge in front of Kiln accepts `x25519mlkem768` |
+| Postgres | The database host, after Postgres's TLS request | Postgres accepts `x25519mlkem768`, and `DATABASE_SSL` is not `false` |
+| SMTP relay | `SMTP_HOST`, after `EHLO` and `STARTTLS` | The relay accepts `x25519mlkem768`, and `SMTP_TLS` is not `false` |
+| Each enabled SFTP backup destination | The server's SSH port | The server accepts `mlkem768x25519-sha256` |
+
+Each line is **PASS**, **FAIL**, **UNREACHABLE** (the probe couldn't get far
+enough to tell) or **SKIPPED**. The table is followed by one fix per failure,
+and the command exits 1 if any link failed or couldn't be reached, so a
+go-live script can stop on it.
+
+- **No data is sent.** The TLS probes close the connection once the key
+  exchange is done. They don't check certificates, because the key exchange
+  completes before the certificate arrives. The SFTP probe refuses the
+  server's host key, so it never logs in.
+- **Skipped links.** A site URL that isn't `https` is skipped. To test the
+  public host from a node that doesn't know it, pass it:
+  `crypto_check(site: "cms.example.com")` or `--site cms.example.com`.
+  Postgres over a Unix socket, `MAIL_MODE=direct`, and a mailer that isn't
+  SMTP are skipped too.
+- **When this node can't offer the hybrid,** every link is skipped and the
+  first line fails. Fix the build first.
+- **Not covered:** object storage, webhooks, single sign-on, AI providers,
+  a site's own SMTP relay, and the servers `MAIL_MODE=direct` delivers to.
+  Their hosts are per-site settings or third-party services.
+
 ### Exposed endpoints
 
 - The metrics listener on every interface (`KILN_METRICS_BIND=all`) with no
@@ -896,7 +937,8 @@ the same requests ([what is sent](data-flows.md)).
 - When an API key was last used.
 - Whether a connection actually negotiated post-quantum key exchange, and
   what the proxy in front of Kiln offers browsers. Both need a network call,
-  which a posture check never makes.
+  which a posture check never makes. Run
+  [`mix kiln.crypto.check`](#check-the-other-side-of-each-link) instead.
 
 The report is also available as JSON for monitoring; see
 [Monitor the posture from a script](#monitor-the-posture-from-a-script).
