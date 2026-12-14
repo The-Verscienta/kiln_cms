@@ -114,6 +114,14 @@ defmodule KilnCMSWeb.ReferenceDropdownTest do
     |> LazyHTML.attribute("value")
   end
 
+  # The select takes focus: the browser's `phx-focus`.
+  defp refresh(lv, field), do: lv |> element(select(field)) |> render_focus()
+
+  defp index(list, value), do: Enum.find_index(list, &(&1 == value))
+
+  defp type_of(KilnCMS.CMS.Page), do: "page"
+  defp type_of(KilnCMS.CMS.Post), do: "post"
+
   defp save(lv), do: lv |> form("#post-editor") |> render_submit()
 
   defp stored(post, admin),
@@ -334,6 +342,127 @@ defmodule KilnCMSWeb.ReferenceDropdownTest do
     save(lv)
     assert %{"type" => "post", "id" => id} = stored(ctx.post, ctx.admin)["feature"]
     assert id == other.id
+  end
+
+  describe "the list is read again when the select takes focus (#2675)" do
+    test "a record made after the editor opened shows up; a deleted one drops out", ctx do
+      lv = open_editor(ctx.conn, ctx.admin, ctx.post)
+      gone = ctx.published
+
+      made = page!("#{ctx.word} Later", ctx.admin)
+      CMS.destroy_page!(gone, actor: ctx.admin)
+
+      # Not before the select is opened: nothing pushes the change.
+      refute made.id in option_values(lv, "rd_hero")
+      assert gone.id in option_values(lv, "rd_hero")
+
+      refresh(lv, "rd_hero")
+
+      values = option_values(lv, "rd_hero")
+      assert made.id in values
+      refute gone.id in values
+      assert ctx.draft.id in values
+    end
+
+    test "a second focus right after the first reads nothing", ctx do
+      lv = open_editor(ctx.conn, ctx.admin, ctx.post)
+      refresh(lv, "rd_hero")
+
+      made = page!("#{ctx.word} Later", ctx.admin)
+      refresh(lv, "rd_hero")
+
+      refute made.id in option_values(lv, "rd_hero")
+    end
+
+    test "the pick stays selected, and stays an option when its record is gone", ctx do
+      lv = open_editor(ctx.conn, ctx.admin, ctx.post)
+      choose(lv, "rd_hero", ctx.draft.id)
+
+      page!("#{ctx.word} Later", ctx.admin)
+      refresh(lv, "rd_hero")
+      assert has_element?(lv, "#{select("rd_hero")} option[value='#{ctx.draft.id}'][selected]")
+
+      # Gone from the list, the pick is still the value and still shown.
+      lv = open_editor(ctx.conn, ctx.admin, ctx.post)
+      choose(lv, "rd_hero", ctx.draft.id)
+      CMS.destroy_page!(ctx.draft, actor: ctx.admin)
+      refresh(lv, "rd_hero")
+
+      assert single_value(lv, "rd_hero") == [ctx.draft.id]
+      assert has_element?(lv, "#{select("rd_hero")} option[value='#{ctx.draft.id}'][selected]")
+      assert Enum.count(option_values(lv, "rd_hero"), &(&1 == ctx.draft.id)) == 1
+    end
+
+    test "past the limit on a re-read, the select becomes the search", ctx do
+      lv = open_editor(ctx.conn, ctx.admin, ctx.post)
+      assert has_element?(lv, select("rd_hero"))
+
+      batch = "Batch#{uniq()}"
+      for n <- 1..101, do: page!("#{batch} #{n}", ctx.admin)
+
+      refresh(lv, "rd_hero")
+
+      refute has_element?(lv, select("rd_hero"))
+      assert has_element?(lv, "#custom-field-rd_hero-search[role=combobox]")
+      assert has_element?(lv, "#custom-field-rd_hero-too-many", "Too many to list")
+    end
+
+    test "a malformed payload changes nothing", ctx do
+      lv = open_editor(ctx.conn, ctx.admin, ctx.post)
+
+      lv
+      |> element("#custom-field-rd_hero")
+      |> render_hook("ref_refresh", %{"junk" => [1, 2]})
+
+      assert has_element?(lv, select("rd_hero"))
+    end
+  end
+
+  test "titles sort with case ignored, in the select and a merged search", ctx do
+    lower =
+      CMS.create_page!(%{title: "#{ctx.word} apple", slug: "rd-#{uniq()}"}, actor: ctx.admin)
+
+    upper =
+      CMS.create_page!(%{title: "#{ctx.word} Banana", slug: "rd-#{uniq()}"}, actor: ctx.admin)
+
+    lv = open_editor(ctx.conn, ctx.admin, ctx.post)
+    values = option_values(lv, "rd_hero")
+    assert index(values, lower.id) < index(values, upper.id)
+
+    # Several target types merge in Elixir: the same order, by the same key.
+    CMS.create_field_definition!(
+      %{
+        content_type: :post,
+        name: "rd_any",
+        label: "Any",
+        field_type: :reference,
+        target_types: ["page", "post"]
+      },
+      actor: ctx.admin
+    )
+
+    other =
+      CMS.create_post!(%{title: "#{ctx.word} cherry", slug: "rd-#{uniq()}"}, actor: ctx.admin)
+
+    lv = open_editor(ctx.conn, ctx.admin, ctx.post)
+
+    lv
+    |> element("#custom-field-rd_any-search")
+    |> render_change(%{"_kiln_ref_q" => %{"rd_any" => ctx.word}})
+
+    ids =
+      lv
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#custom-field-rd_any-listbox li[role=option]")
+      |> LazyHTML.attribute("id")
+
+    order =
+      for record <- [lower, upper, other],
+          do: index(ids, "custom-field-rd_any-opt-#{record.__struct__ |> type_of()}-#{record.id}")
+
+    assert order == Enum.sort(order)
+    refute nil in order
   end
 
   test "a field with no widget keeps the search", ctx do
