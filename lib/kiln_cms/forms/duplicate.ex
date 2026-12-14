@@ -19,6 +19,13 @@ defmodule KilnCMS.Forms.Duplicate do
   the copy's autoresponder template follows. The renames are returned so the
   caller can say why.
 
+  ## Default values
+
+  A field an older release saved with a default the public form can't
+  pre-select (#2718: a dropdown default that matches none of its options, a
+  rating default outside its stars) is copied without it, since the create
+  would refuse it. The dropped defaults are returned so the caller can say so.
+
   ## Conditions
 
   Each field's condition (#2262) is copied, naming the renamed fields by
@@ -47,6 +54,7 @@ defmodule KilnCMS.Forms.Duplicate do
   alias KilnCMS.CMS.Conditions
   alias KilnCMS.CMS.Form
   alias KilnCMS.CMS.FormField
+  alias KilnCMS.CMS.Validations.FormFieldConfig
   alias KilnCMS.Events
   alias KilnCMS.Forms
   alias KilnCMS.Forms.Autoresponder
@@ -60,10 +68,14 @@ defmodule KilnCMS.Forms.Duplicate do
   """
   @type autoresponder :: :copied | :off_by_default | {:off, [String.t()]}
 
-  @typedoc "A successful duplicate."
+  @typedoc """
+  A successful duplicate. `dropped_defaults` lists, by the original's field
+  name, each default value the copy was made without (see "Default values").
+  """
   @type result :: %{
           copy: Form.t(),
           renames: [{String.t(), String.t()}],
+          dropped_defaults: [{String.t(), String.t()}],
           autoresponder: autoresponder()
         }
 
@@ -117,8 +129,20 @@ defmodule KilnCMS.Forms.Duplicate do
          renames = copy_fields!(fields, copy, opts),
          {:ok, copy} <- rename_tokens(form, copy, renames, opts),
          {:ok, copy, autoresponder} <- switch_autoresponder(form, copy, opts) do
-      %{copy: copy, renames: renames, autoresponder: autoresponder}
+      %{
+        copy: copy,
+        renames: renames,
+        dropped_defaults: dropped_defaults(fields),
+        autoresponder: autoresponder
+      }
     end
+  end
+
+  # The defaults `Forms.copyable_field_attrs/1` left out, of the fields copied.
+  defp dropped_defaults(fields) do
+    for field <- Forms.known_fields(fields),
+        !FormFieldConfig.default_value_matches?(field),
+        do: {field.name, field.default_value}
   end
 
   # Creates each of the original's fields on `copy`, renaming a reserved name

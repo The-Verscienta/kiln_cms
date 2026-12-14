@@ -61,6 +61,7 @@ defmodule KilnCMS.Forms do
   alias KilnCMS.Challenge.Gate
   alias KilnCMS.CMS
   alias KilnCMS.CMS.Errors.FormEntryLimit
+  alias KilnCMS.CMS.Validations.FormFieldConfig
   alias KilnCMS.Forms.Autoresponder
   alias KilnCMS.Forms.Availability
   alias KilnCMS.Forms.DateLimits
@@ -701,6 +702,11 @@ defmodule KilnCMS.Forms do
   duplicate, form duplicate): everything but identity (`form_id`, `name`,
   `position`), which the caller sets. One list, so a new attribute can't be
   copied by one site and dropped by the other.
+
+  A `default_value` the public form can't pre-select (one an older release
+  saved before `KilnCMS.CMS.Validations.FormFieldConfig` checked it, #2718)
+  is left out: the copy's create would refuse it. Each caller tells the admin
+  (`FormFieldConfig.default_value_matches?/1` says when).
   """
   @spec copyable_field_attrs(map()) :: map()
   def copyable_field_attrs(field) do
@@ -723,6 +729,7 @@ defmodule KilnCMS.Forms do
       | DateLimits.attributes(field.field_type)
     ])
     |> Map.update(:condition, nil, &copyable_condition/1)
+    |> Map.update(:default_value, nil, &if(FormFieldConfig.default_value_matches?(field), do: &1))
   end
 
   # The condition as input for the copy (#2262). One whose action this

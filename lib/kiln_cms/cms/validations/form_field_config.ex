@@ -13,11 +13,30 @@ defmodule KilnCMS.CMS.Validations.FormFieldConfig do
       (`KilnCMS.Forms.DateLimits` says which to which). The earliest is never
       after the latest, so daily hours can't cross midnight; times are whole
       minutes, and `slot_minutes` divides a day;
+    * a `:select`, `:radio` or `:checkboxes` field's `default_value` is one
+      of its options, spelled exactly (no case folding, no trimming; a
+      checkboxes default is exactly one option), and a `:rating` field's is a
+      whole number of stars from 1 to its `max_value` (5 when unset), written
+      as the public form compares it (`"3"`, not `"03"` or `"3.0"`). A blank
+      default is always allowed. See "Default values" below;
     * a `:hidden` field is never `required` (the visitor never sees it, and
       its value is whatever the client sends);
     * a field is never retyped to or from `:page_break`, and a `:page_break` (#2266) asks nothing: it is never `required` and has
       no options, placeholder, default value, range or condition. Its label
       is the step's title and its help text the step's description.
+
+  ## Default values
+
+  The public form pre-selects a choice or rating only on an exact match
+  (`KilnCMSWeb.BlockComponents.public_form_field/1`), so a default that
+  matches nothing was saved and then pre-selected nothing (#2718). The rule
+  runs when the default, the options, the type or the star count changes, so a
+  change that would leave the default matching nothing is refused, with the
+  error on `default_value`; the default is never cleared behind the admin's
+  back. A row an older release saved with such a default still saves any
+  other change (a label, a reorder's `position`): the builder flags it
+  (`default_value_matches?/1`), and a copy of it is made without the default
+  (`KilnCMS.Forms.copyable_field_attrs/1`).
 
   The honeypot-name rule is `KilnCMS.CMS.Validations.ReservedFieldName`'s
   (#2267), for every type.
@@ -43,6 +62,32 @@ defmodule KilnCMS.CMS.Validations.FormFieldConfig do
   @spec max_rating() :: pos_integer()
   def max_rating, do: @max_rating
 
+  @doc """
+  Whether `field`'s stored `default_value` is one the public form pre-selects
+  (see "Default values" above). A blank default, and any default of a type
+  other than a choice or a rating, always is. The builder flags a field that
+  fails it, and a copy of that field leaves its default out.
+  """
+  @spec default_value_matches?(map()) :: boolean()
+  def default_value_matches?(field) do
+    is_nil(
+      default_value_error(
+        Map.get(field, :field_type),
+        Map.get(field, :default_value),
+        Map.get(field, :options) || [],
+        Map.get(field, :max_value)
+      )
+    )
+  end
+
+  @doc """
+  The most stars a `:rating` field with this `max_value` shows: the public
+  form's own count, 5 when unset.
+  """
+  @spec rating_stars(number() | nil) :: pos_integer()
+  def rating_stars(max) when is_number(max), do: max(trunc(max), 1)
+  def rating_stars(_max), do: 5
+
   @impl true
   def validate(changeset, _opts, _context) do
     type = Ash.Changeset.get_attribute(changeset, :field_type)
@@ -59,11 +104,15 @@ defmodule KilnCMS.CMS.Validations.FormFieldConfig do
       max: Ash.Changeset.get_attribute(changeset, :max_value),
       step: Ash.Changeset.get_attribute(changeset, :step),
       limits: Map.new(DateLimits.attributes(), &{&1, Ash.Changeset.get_attribute(changeset, &1)}),
-      changing: Enum.filter([:field_type | DateLimits.attributes()], &changing?(changeset, &1))
+      changing:
+        Enum.filter(
+          [:field_type, :default_value, :options, :max_value | DateLimits.attributes()],
+          &changing?(changeset, &1)
+        )
     }
 
     Enum.find_value(
-      [&page_break/1, &options/1, &range/1, &date_limits/1, &hidden/1],
+      [&page_break/1, &options/1, &range/1, &default_value/1, &date_limits/1, &hidden/1],
       :ok,
       fn check ->
         case check.(attrs) do
@@ -157,6 +206,39 @@ defmodule KilnCMS.CMS.Validations.FormFieldConfig do
   defp range(_attrs) do
     error(:min_value, gettext("only a number or rating field takes a range"))
   end
+
+  # --- default value ------------------------------------------------------------
+
+  # Only when something it depends on changes: a stored default that already
+  # matches nothing (an older release let it through) doesn't block a label
+  # edit or a reorder's `position` write.
+  defp default_value(%{changing: changing} = attrs) do
+    if Enum.any?([:default_value, :options, :field_type, :max_value], &(&1 in changing)) do
+      case default_value_error(attrs.type, attrs.default_value, attrs.options, attrs.max) do
+        nil -> :ok
+        message -> error(:default_value, message)
+      end
+    else
+      :ok
+    end
+  end
+
+  defp default_value_error(_type, default, _options, _max) when default in [nil, ""], do: nil
+
+  defp default_value_error(type, default, options, _max) when type in @choice_types do
+    if default in options, do: nil, else: gettext("must match one of the options exactly")
+  end
+
+  defp default_value_error(:rating, default, _options, max) do
+    stars = rating_stars(max)
+
+    # The public form checks the star whose `to_string(n)` equals the default.
+    if default in Enum.map(1..stars, &Integer.to_string/1),
+      do: nil,
+      else: gettext("must be a whole number from 1 to %{max}", max: stars)
+  end
+
+  defp default_value_error(_type, _default, _options, _max), do: nil
 
   # --- date and time limits -----------------------------------------------------
 

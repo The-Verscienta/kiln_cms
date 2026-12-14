@@ -8,10 +8,15 @@
 // the focus itself is checked.
 const { test, expect, signInAsAdmin, waitForLiveConnected } = require("./fixtures");
 
-// Adds a palette field and marks it Required, waiting for the save.
-async function addRequiredField(page, type) {
+// Adds a palette field, waiting for the builder to select it.
+async function addField(page, type) {
   await page.locator(`button[phx-click="add_field"][phx-value-type="${type}"]`).click();
   await expect(page.locator("#fs-name")).toHaveValue(type);
+}
+
+// Adds a palette field and marks it Required, waiting for the save.
+async function addRequiredField(page, type) {
+  await addField(page, type);
   await page.locator('input[type="checkbox"][name="field[required]"]').check();
   await expect(page.locator("#field-settings-status")).toContainText("Saved.");
 }
@@ -32,7 +37,15 @@ test("summary links focus a checkbox group's first box and a text input", async 
   // box), so the browser lets an empty submit through to the server.
   await addRequiredField(page, "checkboxes");
   await addRequiredField(page, "string");
+  // Optional fields below the group, and a short window (#2718): the page
+  // must scroll far enough for the browser to put the group's first box at
+  // the top. On a short form nothing scrolls, the legend stays on screen
+  // whatever the margin, and the assertion below could never fail.
+  for (const type of ["text", "email", "url", "phone"]) {
+    await addField(page, type);
+  }
 
+  await page.setViewportSize({ width: 1280, height: 480 });
   await page.goto(`/forms/${slug}`);
   const prefix = `kiln-form-${slug}`;
   // Whitespace satisfies the browser's `required`; the server trims it and
@@ -46,7 +59,15 @@ test("summary links focus a checkbox group's first box and a text input", async 
   await expect(links).toHaveCount(2);
 
   await links.nth(0).click();
-  await expect(page.locator(`#${prefix}-checkboxes-0`)).toBeFocused();
+  const firstBox = page.locator(`#${prefix}-checkboxes-0`);
+  await expect(firstBox).toBeFocused();
+  // The page scrolled the box up to the top, stopping at its scroll margin
+  // (`scroll-mt-12`, 48px): without the margin the box would sit at 0 and
+  // its legend above the window.
+  const boxTop = () => firstBox.evaluate((el) => el.getBoundingClientRect().top);
+  await expect.poll(boxTop).toBeLessThan(96);
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  expect(await boxTop()).toBeGreaterThan(24);
   // The scroll margin keeps the group's legend on screen above its first box.
   await expect(page.locator(`#${prefix}-checkboxes legend`)).toBeInViewport();
 
