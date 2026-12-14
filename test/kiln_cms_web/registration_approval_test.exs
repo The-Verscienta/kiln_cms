@@ -641,7 +641,15 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
 
       assert has_element?(lv, "#registration-status #confirm-first", "Confirm your email address")
       assert has_element?(lv, ~s|#confirm-first a[href="/reset"]|, "Reset your password")
-      assert has_element?(lv, "#confirm-first", "confirmation email")
+
+      assert has_element?(
+               lv,
+               "#confirm-first #resend-confirmation",
+               "Send a new confirmation email"
+             )
+
+      # #2607 replaced the "if it's still valid" line with the control.
+      refute render(lv) =~ "still valid"
 
       # The link lands on the reset request form for a signed-in applicant too.
       assert conn |> get(~p"/reset") |> html_response(200)
@@ -671,6 +679,107 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
       {:ok, lv, _html} = build_conn() |> log_in(rejected) |> live(~p"/account")
       assert has_element?(lv, "#registration-status", "Your registration on")
       refute has_element?(lv, "#confirm-first")
+    end
+  end
+
+  # #2607: a new confirmation email, from the `#confirm-first` hint.
+  describe "/account: a new confirmation email" do
+    import Swoosh.TestAssertions
+
+    alias KilnCMS.Accounts.AccountThrottle
+
+    defp unconfirmed_applicant(status \\ :pending) do
+      user = seed_user(:viewer, %{confirmed_at: nil})
+      row(user, Accounts.default_org_id(), :viewer, status)
+      on_exit(fn -> AccountThrottle.reset(to_string(user.email)) end)
+      user
+    end
+
+    defp mails_to(user) do
+      KilnCMS.DataCase.drain_oban()
+      collect_mails(to_string(user.email), [])
+    end
+
+    defp collect_mails(address, acc) do
+      receive do
+        {:email, %{to: [{_, ^address}]} = mail} -> collect_mails(address, [mail | acc])
+      after
+        0 -> Enum.reverse(acc)
+      end
+    end
+
+    test "sends a fresh link and says where, and for how long" do
+      user = unconfirmed_applicant()
+      {:ok, lv, _html} = build_conn() |> log_in(user) |> live(~p"/account")
+
+      html = lv |> element("#resend-confirmation") |> render_click()
+
+      assert html =~ "We&#39;ve sent a new confirmation link to #{user.email}"
+      assert html =~ "It works for 3 days."
+      assert [mail] = mails_to(user)
+      assert mail.html_body =~ "/confirm_new_user/"
+    end
+
+    test "replaying the event cannot mail past the address's budget" do
+      budget = AccountThrottle.defaults()[:confirmation_resend_mail_budget]
+      user = unconfirmed_applicant()
+      {:ok, lv, _html} = build_conn() |> log_in(user) |> live(~p"/account")
+
+      for _ <- 1..budget, do: render_click(lv, "resend_confirmation", %{})
+      html = render_click(lv, "resend_confirmation", %{})
+      render_click(lv, "resend_confirmation", %{})
+
+      assert html =~ "You&#39;ve asked for several emails in the last hour. Try again later."
+      assert length(mails_to(user)) == budget
+    end
+
+    test "an account confirmed since the page loaded gets nothing" do
+      user = unconfirmed_applicant()
+      {:ok, lv, _html} = build_conn() |> log_in(user) |> live(~p"/account")
+
+      KilnCMS.Repo.query!("UPDATE users SET confirmed_at = now() WHERE id = $1", [
+        Ecto.UUID.dump!(user.id)
+      ])
+
+      html = lv |> element("#resend-confirmation") |> render_click()
+
+      assert html =~ "Your email address is already confirmed."
+      refute has_element?(lv, "#confirm-first")
+      assert mails_to(user) == []
+      assert_no_email_sent()
+    end
+
+    test "a registration rejected since the page loaded gets nothing" do
+      user = unconfirmed_applicant()
+      {:ok, lv, _html} = build_conn() |> log_in(user) |> live(~p"/account")
+
+      KilnCMS.Repo.query!(
+        "UPDATE org_memberships SET status = 'rejected' WHERE user_id = $1",
+        [Ecto.UUID.dump!(user.id)]
+      )
+
+      lv |> element("#resend-confirmation") |> render_click()
+
+      refute has_element?(lv, "#confirm-first")
+      assert mails_to(user) == []
+    end
+
+    test "a page that never showed the control sends nothing for the event" do
+      for user <- [
+            unconfirmed_applicant(:rejected),
+            seed_user(:viewer, %{confirmed_at: nil}),
+            (fn ->
+               confirmed = seed_user()
+               row(confirmed, Accounts.default_org_id(), :viewer, :pending)
+               confirmed
+             end).()
+          ] do
+        {:ok, lv, _html} = build_conn() |> log_in(user) |> live(~p"/account")
+        refute has_element?(lv, "#resend-confirmation")
+
+        render_click(lv, "resend_confirmation", %{})
+        assert mails_to(user) == []
+      end
     end
   end
 

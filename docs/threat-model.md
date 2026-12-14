@@ -177,7 +177,9 @@ build if a resource is ever registered without that authorizer.
   reset and a passkey sign-in each clear it, and so does an emailed unlock link
   (#2250), which clears nothing else ([Account unlock](#account-unlock-2250)). A separate flat per-address budget
   covers the two mail-triggering requests (password reset, magic link) so
-  neither becomes a mailbomb.
+  neither becomes a mailbomb; a signed-in applicant's request for a new
+  confirmation link has a smaller one of its own (#2607,
+  [below](#registration-approval-2251)).
 
   The **second factor** carries its own, tighter per-account budget (#714): five
   submitted codes per fifteen minutes at `POST /sign-in/verify`, keyed on the
@@ -2648,6 +2650,28 @@ The how-to is
   unread row per admin and site, and the email goes only when a new row is
   written (`Notifications.record_in_app_result/1`). A confirmed wave is one
   notice and one email per admin until that admin opens the queue.
+- **A resent confirmation can't be turned into a mail flood (#2607).** An
+  applicant signed in to an unconfirmed account can ask `/account` for a new
+  confirmation link (`KilnCMS.Accounts.ConfirmationResend`). Anyone can
+  register an account for an address they don't own, so the mail may go to a
+  stranger, and the person asking is the registrant, not the address's owner.
+  Three bounds apply. It needs a session on the account, so one registrant
+  reaches one address and there is no anonymous form to point at a list. It is
+  charged `AccountThrottle.allow_mail?(:confirmation_resend, email)`, 3 per
+  address per hour, atomically and in the domain function rather than the
+  LiveView, so a replayed socket event pays it too; refusals are logged. It
+  re-reads the account and its registrations first and sends nothing, and
+  charges nothing, to an account confirmed, erased, held after a restore, or
+  no longer waiting on a `:pending` registration. The link confirms nothing on
+  a click: it asks for the sign-up password (#2594), which the owner does not
+  have, and the budget is separate from the address's password-reset budget,
+  so the owner's way in, a reset that takes the account over, is never spent
+  by these. Residual: until the registration is decided or the account is
+  taken over, its registrant can keep the owner receiving 3 of these an hour,
+  each saying "If you didn't create this account, you can ignore this email."
+  Earlier links are not revoked by a new one. The registration and OIDC
+  identity-link confirmations go through the add-on and are not charged
+  against this budget.
 - **No applicant data in the bell or the admin email.** The notice's title is
   the site's name, with no excerpt and no actor; the email names the site and
   links to the queue. An applicant's address and name stay in the queue,

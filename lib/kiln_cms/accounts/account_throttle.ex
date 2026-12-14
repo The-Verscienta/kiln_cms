@@ -192,6 +192,7 @@ defmodule KilnCMS.Accounts.AccountThrottle do
   # Every bucket this module charges, for `forget_all/0`.
   @buckets ~w(signin challenge:free_signin signin:breached_block 2fa signin:alert signin:breach-alert 2fa:alert 2fa:settings-alert mail:password_reset mail:magic_link mail:registration_notice
                mail:invitation mail:membership_notice mail:sign_in_unlock mail:enrolment_proof
+               mail:confirmation_resend
                passkey:register mail:invitation_sender)
 
   @mail_budget 5
@@ -208,6 +209,14 @@ defmodule KilnCMS.Accounts.AccountThrottle do
   # a smaller share again. Three codes an hour is a typo and two resends.
   @enrolment_proof_mail_budget 3
 
+  # A new confirmation link asked for from `/account` (#2607,
+  # `KilnCMS.Accounts.ConfirmationResend`): signed in, unconfirmed, and waiting
+  # on a registration. The same three an hour as enrolment proofs, for the same
+  # reason. The link lasts days, so a fourth in one hour is never needed, and
+  # the address may belong to someone other than the person signed in: anyone
+  # can register an account for any address.
+  @confirmation_resend_mail_budget 3
+
   # Invitations one person may send in the mail window, whatever the
   # addresses (#2451). The per-address budget bounds what one recipient
   # receives; this bounds what one sender, a site admin included, can make the
@@ -221,7 +230,8 @@ defmodule KilnCMS.Accounts.AccountThrottle do
     :invitation,
     :membership_notice,
     :sign_in_unlock,
-    :enrolment_proof
+    :enrolment_proof,
+    :confirmation_resend
   ]
 
   # One "someone is guessing at your password" mail per address per window,
@@ -239,6 +249,7 @@ defmodule KilnCMS.Accounts.AccountThrottle do
           | :membership_notice
           | :sign_in_unlock
           | :enrolment_proof
+          | :confirmation_resend
 
   @doc """
   Charges one sign-in attempt against this identifier.
@@ -644,6 +655,7 @@ defmodule KilnCMS.Accounts.AccountThrottle do
       mail_window: @mail_window,
       unlock_mail_budget: @unlock_mail_budget,
       enrolment_proof_mail_budget: @enrolment_proof_mail_budget,
+      confirmation_resend_mail_budget: @confirmation_resend_mail_budget,
       invitation_sender_budget: @invitation_sender_budget,
       passkey_registration_budget: @passkey_registration_budget,
       passkey_registration_window: @passkey_registration_window,
@@ -701,6 +713,9 @@ defmodule KilnCMS.Accounts.AccountThrottle do
 
   defp mail_budget(:enrolment_proof),
     do: config(:enrolment_proof_mail_budget, @enrolment_proof_mail_budget)
+
+  defp mail_budget(:confirmation_resend),
+    do: config(:confirmation_resend_mail_budget, @confirmation_resend_mail_budget)
 
   defp mail_budget(_purpose), do: config(:mail_budget, @mail_budget)
   defp mail_window, do: config(:mail_window, @mail_window)

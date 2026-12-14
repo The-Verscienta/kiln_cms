@@ -982,14 +982,26 @@ account is waiting. While their registration waits:
   ([Unconfirmed addresses cannot be approved](#unconfirmed-addresses-cannot-be-approved)),
   so under the waiting line **Your account** adds "Confirm your email address
   first: an administrator can't approve your registration until you do.",
-  then a **Reset your password to confirm it.** link to the reset request page
-  (`/reset`) and "Or use the link in the confirmation email we sent, if it's
-  still valid." A password reset always works: every unconfirmed account
-  signed up with a password, and finishing the reset confirms the address.
-  The confirmation link lasts 3 days and can't be sent again, and asks for the
-  password they signed up with. Signing in with a magic link confirms the
-  address too, but replaces their password
-  ([Confirming an address](#confirming-an-address)).
+  then a **Send a new confirmation email** button and a **Reset your password
+  to confirm it.** link to the reset request page (`/reset`).
+  - **Send a new confirmation email** mails a fresh link to the account's
+    address and says "We've sent a new confirmation link to (address). It
+    works for 3 days." The link asks for the password they signed up with, as
+    the first one does. Links sent earlier keep working until they expire.
+    An address gets at most 3 of these an hour
+    ([Confirmation emails sent again](#confirmation-emails-sent-again)); past
+    that the page says "You've asked for several emails in the last hour. Try
+    again later." If the address was confirmed in the meantime, nothing is
+    sent and the page says "Your email address is already confirmed."
+  - **A password reset** is the way for someone who no longer knows the
+    password they signed up with: every unconfirmed account signed up with a
+    password, and finishing the reset confirms the address.
+
+  Signing in with a magic link confirms the address too, but replaces their
+  password ([Confirming an address](#confirming-an-address)). The button is
+  only on `/account`, for a signed-in applicant whose registration is waiting;
+  nobody can ask for a confirmation email for an address without signing in to
+  its account.
 - **They read only what an anonymous visitor reads**, on every surface: pages,
   JSON:API, GraphQL, MCP and media. No members-only content and no drafts,
   whatever audiences the waiting row holds.
@@ -1221,8 +1233,8 @@ sign up with an address they don't own. You can reject them now."
 Approving an address nobody has proved they own would give the site to
 whoever typed it. Once the person confirms, they move up to
 **Waiting for approval** the next time the page loads. The applicant's own
-**Your account** page tells them how: reset their password, or follow the
-confirmation link while it is still valid
+**Your account** page tells them how: send themselves a new confirmation
+email, or reset their password
 ([What an applicant can do while they wait](#what-an-applicant-can-do-while-they-wait)).
 The two lists are paged
 separately, so a wave of unconfirmed sign-ups never pushes the people you can
@@ -1506,6 +1518,40 @@ different (#2594):
 
 Every takeover is recorded in the security log, with `via` saying which of
 these it was ([The security log](security-events.md)).
+
+### Confirmation emails sent again
+
+The confirmation email goes out once, when the account is registered, and its
+link lasts 3 days. A signed-in applicant whose registration is waiting can ask
+for another from **Your account**
+([What an applicant can do while they wait](#what-an-applicant-can-do-while-they-wait)).
+The new mail is the same as the first, branded for the site the page was
+opened on, and ends "If you didn't create this account, you can ignore this
+email." Its link asks for the sign-up password like the first one.
+
+- **At most 3 an hour per address**, counted however the address is
+  capitalised. Anyone can register an account for an address they don't own,
+  so the address's owner may be the one receiving these; the budget bounds what
+  they get. A refusal is logged as `Suppressed a confirmation_resend mail:
+  per-address budget spent`.
+- **The budget is its own.** Spending it does not touch the address's
+  password-reset budget, so the owner can still take the account over by
+  resetting the password.
+- **Nothing is sent, and nothing is counted,** when the account was confirmed
+  since the page loaded, its registration was decided since, it was erased, or
+  it is [held after a restore](#approve-accounts-held-after-a-restore).
+- **Earlier links keep working** until they expire.
+
+Change the budget with `confirmation_resend_mail_budget` (default `3`):
+
+```elixir
+config :kiln_cms, KilnCMS.Accounts.AccountThrottle,
+  confirmation_resend_mail_budget: 3
+```
+
+The window is the hour every per-address mail budget shares (`mail_window`).
+The confirmation sent at registration, and the one an OIDC sign-in sends to
+link a provider to an existing account, are not counted against it.
 
 ## Password resets
 
