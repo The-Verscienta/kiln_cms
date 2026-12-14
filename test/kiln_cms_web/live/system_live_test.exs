@@ -19,6 +19,7 @@ defmodule KilnCMSWeb.SystemLiveTest do
   alias Kiln.Plugins.Health
   alias Kiln.Updates
   alias KilnCMS.Accounts.User
+  alias KilnCMS.ChallengeFixtures
   alias KilnCMS.Test.Eventually
   alias KilnCMSWeb.SystemLive
 
@@ -510,6 +511,36 @@ defmodule KilnCMSWeb.SystemLiveTest do
       assert plugin_row(%{security_checks_unread: :timeout}) =~ "it took too long to answer."
       assert plugin_row(%{security_checks_unread: :crashed}) =~ "it failed when asked."
       refute plugin_row(%{}) =~ "couldn"
+    end
+
+    # #2508: a provider named without a key is off, but it is not "not
+    # selected": the operator chose it and has one variable left to set.
+    test "says a selected provider is missing a key, unless the kill switch is on" do
+      row = fn -> plugin_row(%{challenge_providers: [KilnCMS.Challenge.Providers.Turnstile]}) end
+      missing = "Selected (CHALLENGE_PROVIDER=turnstile), but a site key or secret is missing"
+
+      ChallengeFixtures.enable!(provider: "turnstile", providers: [])
+      assert row.() =~ "In use (CHALLENGE_PROVIDER=turnstile)"
+
+      for unset <- [[site_key: nil], [secret_key: nil], [site_key: "", secret_key: nil]] do
+        ChallengeFixtures.enable!([provider: "turnstile", providers: []] ++ unset)
+        html = row.()
+        assert html =~ missing, inspect(unset)
+        refute html =~ "In use"
+        refute html =~ "not selected"
+      end
+
+      ChallengeFixtures.enable!(
+        provider: "turnstile",
+        providers: [],
+        site_key: nil,
+        disabled: true
+      )
+
+      assert row.() =~ "Installed as turnstile, not selected"
+
+      ChallengeFixtures.enable!(provider: "recaptcha", providers: [], site_key: nil)
+      assert row.() =~ "Installed as turnstile, not selected"
     end
 
     test "marks a plugin whose manifest couldn't be read, and lists nothing for it" do

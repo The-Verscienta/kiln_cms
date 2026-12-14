@@ -1049,7 +1049,9 @@ defmodule KilnCMSWeb.SystemLive do
 
   # Installed is not in use either: say which provider the operator named, by
   # the id they would name it with. Read from the memoised configuration, so
-  # a provider whose callbacks raise shows as its module name instead.
+  # a provider whose callbacks raise shows as its module name instead. A
+  # provider named without its site key or secret is off, like one nobody
+  # named, so it is read from the settings to tell the two apart (#2508).
   defp challenge_provider_feature(provider) do
     id = KilnCMS.Challenge.Registry.id_of(provider)
     config = KilnCMS.Challenge.config()
@@ -1061,6 +1063,11 @@ defmodule KilnCMSWeb.SystemLive do
 
         config.provider == provider ->
           gettext("In use (CHALLENGE_PROVIDER=%{id})", id: id)
+
+        KilnCMS.Challenge.selection() == {:selected, id, :keys_missing} ->
+          gettext("Selected (CHALLENGE_PROVIDER=%{id}), but a site key or secret is missing",
+            id: id
+          )
 
         true ->
           gettext("Installed as %{id}, not selected", id: id)

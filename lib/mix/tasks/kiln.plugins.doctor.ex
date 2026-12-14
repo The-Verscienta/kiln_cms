@@ -29,8 +29,9 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
     * human-verification providers (#2249) pass
       `Kiln.Challenge.Provider.conformance/1`, and their ids collide neither
       with a built-in (`turnstile`, `recaptcha`, which always win) nor with
-      each other; when `CHALLENGE_PROVIDER` names a provider, one is
-      installed under that id;
+      each other; when `CHALLENGE_PROVIDER` is set, it is a well-formed id
+      (lowercase letters, digits and `_`, starting with a letter) and one
+      provider is installed under it;
     * security posture checks (#2252) pass `Kiln.Security.Check.conformance/1`,
       take no id under `core.` (KilnCMS's own, which a plugin's never
       displaces) and no id another plugin's check already has (the first
@@ -149,7 +150,10 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
         plug_route_problems(plugins) ++
         image_backend_problems(plugins, Application.get_env(:kiln_cms, :image_backend)) ++
         backup_destination_problems(plugins) ++
-        challenge_provider_problems(plugins, selected_challenge_provider()) ++
+        challenge_provider_problems(
+          plugins,
+          selected_challenge_provider(System.get_env("CHALLENGE_PROVIDER"))
+        ) ++
         security_check_problems(plugins) ++
         staging_scrub_problems(plugins, Application.get_env(:kiln_cms, :ash_domains, [])) ++
         block_schema_problems(plugins, blocks_by_plugin) ++
@@ -908,6 +912,16 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
 
   defp selected_provider_problems(nil, _installed_ids), do: []
 
+  # Booting with it records the variable as unusable and selects nothing
+  # from it (#2508): with no provider in a config file, that is verification
+  # off, so a typo is a problem, not a pass.
+  defp selected_provider_problems({:malformed, raw}, _installed_ids) do
+    [
+      "CHALLENGE_PROVIDER is #{inspect(raw)}, which is not a provider id: turnstile, " <>
+        "recaptcha or a plugin's (a-z, 0-9, _). Kiln ignores it, so it selects no provider"
+    ]
+  end
+
   defp selected_provider_problems(id, installed_ids) do
     if id in installed_ids,
       do: [],
@@ -915,11 +929,14 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   end
 
   # Only what the operator set: a provider configured in a config file is the
-  # project's own business, and an unset variable selects nothing.
-  defp selected_challenge_provider do
-    case KilnCMS.Challenge.parse_provider_id(System.get_env("CHALLENGE_PROVIDER")) do
+  # project's own business, and an unset variable selects nothing. A value
+  # that is not an id is `{:malformed, raw}`, reported above.
+  @doc false
+  def selected_challenge_provider(raw) do
+    case KilnCMS.Challenge.parse_provider_id(raw) do
       {:ok, id} -> id
-      _unset_or_invalid -> nil
+      :unset -> nil
+      :invalid -> {:malformed, raw}
     end
   end
 
