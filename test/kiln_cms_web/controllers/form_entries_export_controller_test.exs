@@ -108,7 +108,7 @@ defmodule KilnCMSWeb.FormEntriesExportControllerTest do
 
       conn = conn |> log_in(admin) |> get(~p"/editor/forms/#{form.id}/entries/export.csv")
 
-      assert conn.resp_body =~ "email,status,spam_score,submitted_at\r\n"
+      assert conn.resp_body =~ "email,status,spam_score,submitted_at,challenge\r\n"
     end
 
     test "each submission becomes a row with its data, status, and score", %{conn: conn} do
@@ -191,8 +191,55 @@ defmodule KilnCMSWeb.FormEntriesExportControllerTest do
 
       conn = conn |> log_in(admin) |> get(~p"/editor/forms/#{form.id}/entries/export.csv")
 
-      assert conn.resp_body =~ "email,topics,tel,amount,status,spam_score,submitted_at\r\n"
+      assert conn.resp_body =~
+               "email,topics,tel,amount,status,spam_score,submitted_at,challenge\r\n"
+
       assert conn.resp_body =~ "v@example.com,\"a, =SUM(1)\",'+1 555 010 0199,2.5,new,0,"
+    end
+
+    test "the last column is the human-verification outcome, empty when none was asked (#2503)",
+         %{conn: conn} do
+      admin = authed_user(:admin)
+      form = form!(admin)
+
+      for {email, outcome} <- [
+            {"passed@example.com", :passed},
+            {"missing@example.com", :missing},
+            {"host@example.com", :wrong_host},
+            {"down@example.com", :unavailable},
+            {"none@example.com", nil}
+          ] do
+        CMS.create_form_submission!(
+          %{form_id: form.id, data: %{"email" => email}, challenge: outcome},
+          authorize?: false
+        )
+      end
+
+      [header | rows] =
+        conn
+        |> log_in(admin)
+        |> get(~p"/editor/forms/#{form.id}/entries/export.csv")
+        |> Map.fetch!(:resp_body)
+        |> String.split("\r\n", trim: true)
+
+      assert header == "email,status,spam_score,submitted_at,challenge"
+
+      last_cell = fn email ->
+        rows
+        |> Enum.find(&String.starts_with?(&1, email <> ","))
+        |> String.split(",")
+        |> List.last()
+      end
+
+      assert last_cell.("passed@example.com") == "passed"
+      assert last_cell.("missing@example.com") == "missing"
+      assert last_cell.("host@example.com") == "wrong_host"
+      assert last_cell.("down@example.com") == "unavailable"
+      assert last_cell.("none@example.com") == ""
+
+      # Held entries are spam, and keep their columns where they were.
+      assert Enum.find(rows, &String.starts_with?(&1, "missing@example.com,")) =~
+               ~r/^missing@example\.com,spam,\d+,[^,]+,missing$/
     end
 
     test "a formula-prefixed field value is CSV-injection-guarded", %{conn: conn} do
@@ -241,7 +288,7 @@ defmodule KilnCMSWeb.FormEntriesExportControllerTest do
       [header | rows] = export(conn, admin, form)
 
       assert header ==
-               "work_email,email (renamed or removed),status,spam_score,submitted_at"
+               "work_email,email (renamed or removed),status,spam_score,submitted_at,challenge"
 
       assert row_with(rows, "before@example.com") =~ ~r/^,before@example\.com,new,0,/
       assert row_with(rows, "after@example.com") =~ ~r/^after@example\.com,,new,0,/
@@ -259,7 +306,7 @@ defmodule KilnCMSWeb.FormEntriesExportControllerTest do
       [header | rows] = export(conn, admin, form)
 
       assert header ==
-               "c,b (renamed or removed),email (renamed or removed),status,spam_score,submitted_at"
+               "c,b (renamed or removed),email (renamed or removed),status,spam_score,submitted_at,challenge"
 
       assert row_with(rows, "a@example.com") =~ ~r/^,,a@example\.com,new,/
       assert row_with(rows, "b@example.com") =~ ~r/^,b@example\.com,,new,/
@@ -279,7 +326,7 @@ defmodule KilnCMSWeb.FormEntriesExportControllerTest do
 
       [header | rows] = export(conn, admin, form)
 
-      assert header == "work_email,email,status,spam_score,submitted_at"
+      assert header == "work_email,email,status,spam_score,submitted_at,challenge"
       assert row_with(rows, "old@example.com") =~ ~r/^,old@example\.com,new,/
     end
 
@@ -301,7 +348,7 @@ defmodule KilnCMSWeb.FormEntriesExportControllerTest do
 
       [header | rows] = export(conn, admin, form)
 
-      assert header == "email,phone (renamed or removed),status,spam_score,submitted_at"
+      assert header == "email,phone (renamed or removed),status,spam_score,submitted_at,challenge"
       assert row_with(rows, "kept@example.com") =~ ~r/^kept@example\.com,555-0100,new,/
     end
 
@@ -317,7 +364,7 @@ defmodule KilnCMSWeb.FormEntriesExportControllerTest do
 
       [header | rows] = export(conn, admin, form, "?status=spam")
 
-      assert header == "work_email,status,spam_score,submitted_at"
+      assert header == "work_email,status,spam_score,submitted_at,challenge"
       assert [row] = rows
       assert row =~ ~r/^spammer@example\.com,spam,/
     end

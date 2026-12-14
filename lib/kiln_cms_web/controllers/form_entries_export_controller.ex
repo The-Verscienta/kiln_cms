@@ -26,6 +26,13 @@ defmodule KilnCMSWeb.FormEntriesExportController do
   exports exactly the current field set: the columns do not shift just
   because an admin added a field.
 
+  `challenge` (#2503) is what human verification decided for the entry,
+  `FormSubmission.challenge`: `passed`, `missing`, `wrong_host` or
+  `unavailable`, and empty when the form asked for no check. It is the last
+  column, after `submitted_at`, so an import that reads the older columns by
+  position still finds them where they were. Its header and values are fixed
+  English machine names, like `status`.
+
   Not streamed: unlike the analytics export, submission volume for one form
   has no comparable retention window to bound a request against, but a
   form's submissions are also nowhere near that scale — this is a materialize-
@@ -77,7 +84,7 @@ defmodule KilnCMSWeb.FormEntriesExportController do
       CSV.line(
         field_names ++
           Enum.map(orphan_keys, &(&1 <> " (renamed or removed)")) ++
-          ["status", "spam_score", "submitted_at"]
+          ["status", "spam_score", "submitted_at", "challenge"]
       )
 
     rows =
@@ -95,7 +102,8 @@ defmodule KilnCMSWeb.FormEntriesExportController do
             [
               submission.status,
               submission.spam_score,
-              DateTime.to_iso8601(submission.inserted_at)
+              DateTime.to_iso8601(submission.inserted_at),
+              submission.challenge
             ]
         )
       end)

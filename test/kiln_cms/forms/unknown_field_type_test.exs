@@ -127,7 +127,7 @@ defmodule KilnCMS.Forms.UnknownFieldTypeTest do
 
   test "the CSV export gives it no column of its own", %{conn: conn, admin: admin, form: form} do
     conn = conn |> log_in(admin) |> get(~p"/editor/forms/#{form.id}/entries/export.csv")
-    assert conn.resp_body =~ "email,status,spam_score,submitted_at\r\n"
+    assert conn.resp_body =~ "email,status,spam_score,submitted_at,challenge\r\n"
   end
 
   test "the autoresponder offers no token for it", %{form: form} do
