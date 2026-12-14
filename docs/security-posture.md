@@ -518,7 +518,8 @@ hybrid algorithm, so a server that can't use it has to refuse:
 
 Each line is **PASS**, **FAIL**, **UNREACHABLE** (the probe couldn't get far
 enough to tell) or **SKIPPED**. The table is followed by one fix per failure,
-and the command exits non-zero if any link failed or couldn't be reached.
+and the command exits 1 if any link failed or couldn't be reached, so a
+go-live script can stop on it.
 
 - **No data is sent.** The TLS probes close the connection once the key
   exchange is done. They don't check certificates, because the key exchange
@@ -532,8 +533,8 @@ and the command exits non-zero if any link failed or couldn't be reached.
 - **When this node can't offer the hybrid,** every link is skipped and the
   first line fails. Fix the build first.
 - **Not covered:** object storage, webhooks, single sign-on, AI providers,
-  and the servers `MAIL_MODE=direct` delivers to. Their hosts are per-site
-  settings or third-party services.
+  a site's own SMTP relay, and the servers `MAIL_MODE=direct` delivers to.
+  Their hosts are per-site settings or third-party services.
 
 ### Exposed endpoints
 

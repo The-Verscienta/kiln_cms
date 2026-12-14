@@ -40,9 +40,10 @@ defmodule KilnCMS.Crypto.Check do
 
   S3-compatible storage, webhooks, single sign-on, AI providers and other
   HTTPS services Kiln calls. Their hosts are per-org settings or third-party
-  APIs. Neither does it check the mail Kiln delivers straight to each
-  recipient's mail server (`MAIL_MODE=direct`): that STARTTLS is
-  opportunistic and differs per recipient.
+  APIs. Neither does it check a site's own SMTP relay (set per site), nor
+  the mail Kiln delivers straight to each recipient's mail server
+  (`MAIL_MODE=direct`): that STARTTLS is opportunistic and differs per
+  recipient.
   """
 
   alias KilnCMS.Backups.Destination.Sftp.Session
@@ -116,8 +117,8 @@ defmodule KilnCMS.Crypto.Check do
     * `:site`: `"host"` or `"host:port"` of the site, or `nil` to skip it;
     * `:repo_config`: the repo's configuration (`KilnCMS.Repo.config/0`);
     * `:mailer_config`: the mailer's (`config :kiln_cms, KilnCMS.Mailer`);
-    * `:destinations`: a function returning the enabled backup
-      destinations, called only here.
+    * `:destinations`: a function returning `{:ok, destinations}` or
+      `{:error, reason}`, called only here.
   """
   @spec targets(keyword()) :: [target()]
   def targets(opts \\ []) do
@@ -171,14 +172,14 @@ defmodule KilnCMS.Crypto.Check do
     if Capabilities.post_quantum_key_exchange?(caps) do
       %Row{
         check: "This node",
-        target: caps.openssl,
+        target: caps.openssl || "OpenSSL version unknown",
         status: :pass,
         detail: "offers #{Capabilities.hybrid_tls_group()} and #{Capabilities.hybrid_ssh_kex()}"
       }
     else
       %Row{
         check: "This node",
-        target: caps.openssl,
+        target: caps.openssl || "OpenSSL version unknown",
         status: :fail,
         detail: Capabilities.summary(caps),
         fix:
@@ -250,7 +251,8 @@ defmodule KilnCMS.Crypto.Check do
             true -> :starttls
           end
 
-        {:smtp, "SMTP relay", to_string(config[:relay]), config[:port] || 25, mode}
+        {:smtp, "SMTP relay", to_string(config[:relay]),
+         config[:port] || if(mode == :implicit, do: 465, else: 25), mode}
 
       KilnCMS.Mailer.DirectMX ->
         %Row{
@@ -291,9 +293,10 @@ defmodule KilnCMS.Crypto.Check do
   end
 
   defp read(destinations) do
-    {:ok, destinations.()}
-  rescue
-    _error -> :error
+    case destinations.() do
+      {:ok, rows} -> {:ok, rows}
+      {:error, _error} -> :error
+    end
   end
 
   defp sftp_target(%{kind: "sftp"} = destination) do
@@ -319,7 +322,12 @@ defmodule KilnCMS.Crypto.Check do
   defp sftp_target(_other_kind), do: []
 
   defp enabled_destinations do
-    KilnCMS.Backups.list_enabled_backup_destinations!(authorize?: false)
+    # As `KilnCMS.Backups.Destination.configured/0` reads them: a lost grant
+    # is an error, not "no destinations".
+    KilnCMS.Backups.list_enabled_backup_destinations(
+      actor: KilnCMS.Backups.system(),
+      authorize_with: :error
+    )
   end
 
   ## Probing
@@ -358,12 +366,15 @@ defmodule KilnCMS.Crypto.Check do
            {:ok, "S"} <- :gen_tcp.recv(socket, 1, timeout) do
         target |> tls(socket, host, timeout) |> plain(mode, "DATABASE_SSL=false")
       else
-        {:ok, _no} ->
+        {:ok, "N"} ->
           row(target, :fail, "the server does not offer TLS at all",
             fix:
               "Turn on ssl in postgresql.conf with OpenSSL 3.5 or later " <>
                 "(and X25519MLKEM768 in ssl_groups on Postgres 18), then set DATABASE_SSL=true."
           )
+
+        {:ok, _other} ->
+          row(target, :unreachable, "unexpected answer to the TLS request (is this Postgres?)")
 
         {:error, reason} ->
           row(target, :unreachable, "no answer to the TLS request (#{inspect(reason)})")
@@ -412,7 +423,7 @@ defmodule KilnCMS.Crypto.Check do
   end
 
   defp with_tcp(target, host, port, timeout, fun) do
-    case :gen_tcp.connect(String.to_charlist(host), port, [:binary, active: false], timeout) do
+    case tcp_connect(host, port, timeout) do
       {:ok, socket} ->
         try do
           fun.(socket)
@@ -422,6 +433,27 @@ defmodule KilnCMS.Crypto.Check do
 
       {:error, reason} ->
         row(target, :unreachable, "couldn't connect (#{:inet.format_error(reason)})")
+    end
+  end
+
+  # An IP literal as given; a name over IPv4, then IPv6 when it has no IPv4
+  # address (an AAAA-only database host, as `ECTO_IPV6=true` deployments use).
+  defp tcp_connect(host, port, timeout) do
+    options = [:binary, active: false]
+    name = String.to_charlist(host)
+
+    case :inet.parse_address(name) do
+      {:ok, address} ->
+        :gen_tcp.connect(address, port, options, timeout)
+
+      {:error, _not_an_address} ->
+        case :gen_tcp.connect(name, port, [:inet | options], timeout) do
+          {:error, reason} when reason in [:nxdomain, :ehostunreach, :enetunreach] ->
+            :gen_tcp.connect(name, port, [:inet6 | options], timeout)
+
+          result ->
+            result
+        end
     end
   end
 
@@ -446,7 +478,8 @@ defmodule KilnCMS.Crypto.Check do
       {:error, :closed} ->
         refused(
           target,
-          "closed the handshake when offered only #{Capabilities.hybrid_tls_group()}"
+          "closed the connection during the handshake (likely refusing " <>
+            "#{Capabilities.hybrid_tls_group()})"
         )
 
       {:error, reason} ->
@@ -471,8 +504,9 @@ defmodule KilnCMS.Crypto.Check do
           fix: "Use a relay that offers STARTTLS, or its implicit-TLS port."
         )
 
-      {:ok, code, lines} ->
-        row(target, :unreachable, "unexpected reply #{code} #{List.last(lines)}")
+      # The code only: no text the server sent is repeated.
+      {:ok, code, _lines} ->
+        row(target, :unreachable, "unexpected SMTP reply #{code}")
 
       {:error, reason} ->
         row(target, :unreachable, "the SMTP conversation stopped (#{inspect(reason)})")
@@ -480,7 +514,9 @@ defmodule KilnCMS.Crypto.Check do
   end
 
   defp offers_starttls(extensions) do
-    if Enum.any?(extensions, &(String.upcase(&1) == "STARTTLS")), do: :ok, else: :no_starttls
+    if Enum.any?(extensions, &(&1 |> String.trim() |> String.upcase() == "STARTTLS")),
+      do: :ok,
+      else: :no_starttls
   end
 
   # A reply's lines: "250-..." continue it, "250 ..." (or a bare "250") ends it.
@@ -495,7 +531,7 @@ defmodule KilnCMS.Crypto.Check do
   end
 
   defp reply_line(line) do
-    {code, rest} = String.split_at(String.trim_trailing(line, "\r\n"), 3)
+    {code, rest} = String.split_at(String.trim_trailing(line), 3)
 
     case {Integer.parse(code), rest} do
       {{code, ""}, "-" <> text} when code in 100..599 -> {:more, text}
@@ -557,9 +593,13 @@ defmodule KilnCMS.Crypto.Check do
   defp check({_kind, check, _host, _port, _mode}), do: check
   defp check({:ssh, check, _target}), do: check
 
-  defp where({_kind, _check, host, port}), do: "#{host}:#{port}"
-  defp where({_kind, _check, host, port, _mode}), do: "#{host}:#{port}"
-  defp where({:ssh, _check, %SftpTarget{host: host, port: port}}), do: "#{host}:#{port}"
+  defp where({_kind, _check, host, port}), do: host_port(host, port)
+  defp where({_kind, _check, host, port, _mode}), do: host_port(host, port)
+  defp where({:ssh, _check, %SftpTarget{host: host, port: port}}), do: host_port(host, port)
+
+  defp host_port(host, port) do
+    if String.contains?(host, ":"), do: "[#{host}]:#{port}", else: "#{host}:#{port}"
+  end
 
   defp sni(host) do
     case :inet.parse_address(String.to_charlist(host)) do
@@ -568,16 +608,29 @@ defmodule KilnCMS.Crypto.Check do
     end
   end
 
+  # "[::1]:443" or "[::1]": an IPv6 literal, its port after the bracket.
+  defp split_host_port("[" <> bracketed = value, default) do
+    case String.split(bracketed, "]", parts: 2) do
+      [host, ""] -> {host, default}
+      [host, ":" <> port] -> {host, port(port) || default}
+      _malformed -> {value, default}
+    end
+  end
+
   defp split_host_port(value, default) do
     case String.split(value, ":") do
       [host, port] ->
-        case Integer.parse(port) do
-          {port, ""} when port in 1..65_535 -> {host, port}
-          _not_a_port -> {value, default}
-        end
+        if port = port(port), do: {host, port}, else: {value, default}
 
       _host_or_ipv6 ->
         {value, default}
+    end
+  end
+
+  defp port(text) do
+    case Integer.parse(text) do
+      {port, ""} when port in 1..65_535 -> port
+      _not_a_port -> nil
     end
   end
 

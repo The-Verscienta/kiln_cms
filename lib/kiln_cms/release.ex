@@ -449,16 +449,24 @@ defmodule KilnCMS.Release do
 
   Options: `:site` (`"host"` or `"host:port"`, when the configured URL isn't
   the one visitors reach) and `:timeout` (milliseconds per probe, 10 000 by
-  default). Returns `:ok` when every link tested passes, `{:error, message}`
-  otherwise.
+  default). Returns `:ok` when every link tested passes. Otherwise it prints
+  why and exits with `exit({:shutdown, 1})`, so `eval` exits 1 and a
+  go-live script (`bin/kiln_cms eval '...crypto_check()' && deploy`) stops
+  there.
   """
-  @spec crypto_check(keyword()) :: :ok | {:error, String.t()}
+  @spec crypto_check(keyword()) :: :ok | no_return()
   def crypto_check(opts \\ []) do
     load_app()
     {:ok, _} = Application.ensure_all_started(:ssh)
-    result = run_crypto_check(opts, &IO.puts/1)
-    with {:error, message} <- result, do: IO.puts(message)
-    result
+
+    case run_crypto_check(opts, &IO.puts/1) do
+      :ok ->
+        :ok
+
+      {:error, message} ->
+        IO.puts(message)
+        exit({:shutdown, 1})
+    end
   end
 
   @doc false

@@ -42,6 +42,13 @@ defmodule KilnCMS.Crypto.CheckTest do
       refute Check.passed?(rows)
     end
 
+    test "names an unknown OpenSSL rather than crashing the report" do
+      rows = Check.run(capabilities: %{@classical | openssl: nil}, targets: [])
+
+      assert [%Row{target: "OpenSSL version unknown"}] = rows
+      assert is_list(Check.format(rows))
+    end
+
     test "passes rows that need no probe straight through" do
       skipped = %Row{check: "SMTP relay", target: "-", status: :skipped, detail: "not SMTP"}
       assert [_node, ^skipped] = Check.run(capabilities: @classical, targets: [skipped])
@@ -76,8 +83,20 @@ defmodule KilnCMS.Crypto.CheckTest do
                    port: 587,
                    tls: :always
                  ],
-                 destinations: fn -> [] end
+                 destinations: fn -> {:ok, []} end
                )
+    end
+
+    test "takes an IPv6 site in brackets, with or without a port" do
+      for {site, port} <- [{"[2001:db8::1]:8443", 8443}, {"[2001:db8::1]", 443}] do
+        assert [{:tls, _, "2001:db8::1", ^port} | _] =
+                 Check.targets(
+                   site: site,
+                   repo_config: [socket_dir: "/tmp"],
+                   mailer_config: [adapter: Swoosh.Adapters.Local],
+                   destinations: fn -> {:ok, []} end
+                 )
+      end
     end
 
     test "marks links Kiln opens without TLS, and relays on implicit TLS" do
@@ -86,7 +105,7 @@ defmodule KilnCMS.Crypto.CheckTest do
                  site: "cms.example.com:8443",
                  repo_config: [hostname: "db", ssl: false],
                  mailer_config: [adapter: Swoosh.Adapters.SMTP, relay: "relay", tls: :never],
-                 destinations: fn -> [] end
+                 destinations: fn -> {:ok, []} end
                )
 
       assert [{:tls, _, "cms.example.com", 8443}, _pg, {:smtp, _, "relay", 465, :implicit}] =
@@ -99,7 +118,7 @@ defmodule KilnCMS.Crypto.CheckTest do
                    port: 465,
                    ssl: true
                  ],
-                 destinations: fn -> [] end
+                 destinations: fn -> {:ok, []} end
                )
     end
 
@@ -117,7 +136,7 @@ defmodule KilnCMS.Crypto.CheckTest do
                  site: nil,
                  repo_config: [socket_dir: "/var/run/postgresql"],
                  mailer_config: [adapter: KilnCMS.Mailer.DirectMX],
-                 destinations: fn -> [] end
+                 destinations: fn -> {:ok, []} end
                )
 
       assert [_site, _pg, %Row{status: :skipped, target: "Swoosh.Adapters.Local"}] =
@@ -125,7 +144,7 @@ defmodule KilnCMS.Crypto.CheckTest do
                  site: nil,
                  repo_config: [socket_dir: "/tmp"],
                  mailer_config: [adapter: Swoosh.Adapters.Local],
-                 destinations: fn -> [] end
+                 destinations: fn -> {:ok, []} end
                )
     end
 
@@ -144,7 +163,7 @@ defmodule KilnCMS.Crypto.CheckTest do
                  site: nil,
                  repo_config: [socket_dir: "/tmp"],
                  mailer_config: [adapter: Swoosh.Adapters.Local],
-                 destinations: fn -> [good, s3, broken] end
+                 destinations: fn -> {:ok, [good, s3, broken]} end
                )
 
       assert %Sftp.Target{host: "backup.example.com", port: 22} = target
@@ -157,7 +176,7 @@ defmodule KilnCMS.Crypto.CheckTest do
                  site: nil,
                  repo_config: [socket_dir: "/tmp"],
                  mailer_config: [adapter: Swoosh.Adapters.Local],
-                 destinations: fn -> raise "no database" end
+                 destinations: fn -> {:error, :no_database} end
                )
 
       assert row.fix =~ "bin/migrate"
@@ -236,6 +255,13 @@ defmodule KilnCMS.Crypto.CheckTest do
         assert fix =~ "DATABASE_SSL=true"
       end
 
+      test "calls an answer other than S or N unreachable, not a missing TLS" do
+        port = upgrade_server(fn socket -> postgres_answer(socket, "E") end, nil)
+
+        assert %Row{status: :unreachable, detail: "unexpected answer" <> _} =
+                 Check.probe({:postgres, "Postgres", "127.0.0.1", port, :tls}, 5_000)
+      end
+
       test "fails a link Kiln opens in the clear even when the server accepts the hybrid" do
         port = upgrade_server(fn socket -> postgres_yes(socket) end, [@hybrid_tls])
 
@@ -264,6 +290,13 @@ defmodule KilnCMS.Crypto.CheckTest do
                  Check.probe({:smtp, "SMTP relay", "127.0.0.1", port, :starttls}, 5_000)
 
         assert fix =~ "mail provider"
+      end
+
+      test "reads a relay that ends its lines with a bare LF" do
+        port = upgrade_server(&smtp_starttls(&1, true, "\n"), [@hybrid_tls])
+
+        assert %Row{status: :pass} =
+                 Check.probe({:smtp, "SMTP relay", "127.0.0.1", port, :starttls}, 5_000)
       end
 
       test "fails a relay that offers no STARTTLS" do
@@ -378,21 +411,23 @@ defmodule KilnCMS.Crypto.CheckTest do
     :ok = :gen_tcp.send(socket, "S")
   end
 
-  defp postgres_no(socket) do
+  defp postgres_no(socket), do: postgres_answer(socket, "N")
+
+  defp postgres_answer(socket, answer) do
     {:ok, _request} = :gen_tcp.recv(socket, 8, 5_000)
-    :ok = :gen_tcp.send(socket, "N")
+    :ok = :gen_tcp.send(socket, answer)
   end
 
-  defp smtp_starttls(socket, starttls?) do
+  defp smtp_starttls(socket, starttls?, eol \\ "\r\n") do
     :ok = :inet.setopts(socket, packet: :line)
-    :ok = :gen_tcp.send(socket, "220 relay ESMTP\r\n")
+    :ok = :gen_tcp.send(socket, "220 relay ESMTP" <> eol)
     {:ok, "EHLO " <> _} = :gen_tcp.recv(socket, 0, 5_000)
-    extensions = if starttls?, do: "250-STARTTLS\r\n", else: ""
-    :ok = :gen_tcp.send(socket, "250-relay\r\n" <> extensions <> "250 SIZE 1000\r\n")
+    extensions = if starttls?, do: "250-STARTTLS" <> eol, else: ""
+    :ok = :gen_tcp.send(socket, "250-relay" <> eol <> extensions <> "250 SIZE 1000" <> eol)
 
     if starttls? do
       {:ok, "STARTTLS\r\n"} = :gen_tcp.recv(socket, 0, 5_000)
-      :ok = :gen_tcp.send(socket, "220 go ahead\r\n")
+      :ok = :gen_tcp.send(socket, "220 go ahead" <> eol)
       :ok = :inet.setopts(socket, packet: :raw)
     end
   end
