@@ -13,6 +13,9 @@ defmodule KilnCMS.Challenge.RecaptchaTest do
 
   import KilnCMS.ChallengeFixtures
 
+  import ExUnit.CaptureLog
+
+  alias KilnCMS.Accounts.ThrottleStore.Local
   alias KilnCMS.Challenge
   alias KilnCMS.Challenge.Providers.Recaptcha
 
@@ -152,5 +155,82 @@ defmodule KilnCMS.Challenge.RecaptchaTest do
     assert widget.action_option == nil
     assert widget.onload_param == "onload"
     assert widget.render_options == %{}
+  end
+
+  describe "every answer invalid (#2508)" do
+    # Google answers a wrong secret with `invalid-input-response`, so the
+    # result is `:invalid`, not `:not_configured`, and only this warning says so.
+    @window :timer.minutes(5)
+    @counters [
+      :challenge_recaptcha_answers,
+      :challenge_recaptcha_not_invalid,
+      :challenge_recaptcha_all_invalid_logged
+    ]
+
+    setup do
+      # The counters are fixed, epoch-aligned windows: start well inside one,
+      # so the test's checks never straddle two.
+      # Hammer's window is `div(now_ms, scale)` on the system clock.
+      left = @window - rem(System.system_time(:millisecond), @window)
+      if left < :timer.seconds(10), do: Process.sleep(left + 50)
+
+      reset = fn -> for key <- @counters, do: Local.set(key, @window, 0) end
+      reset.()
+      on_exit(reset)
+      :ok
+    end
+
+    defp refuse_all,
+      do: answer(%{"success" => false, "error-codes" => ["invalid-input-response"]})
+
+    defp checks(config, n, action \\ :sign_in),
+      do: for(_ <- 1..n, do: verify(config, "a-token", action))
+
+    test "20 invalid answers in a window name a wrong secret, once", %{config: config} do
+      refuse_all()
+
+      assert capture_log(fn -> checks(config, 19) end) == ""
+
+      log = capture_log(fn -> assert [{:error, :invalid}] = checks(config, 1, :form) end)
+      assert log =~ "all 20 reCAPTCHA checks"
+      assert log =~ "CHALLENGE_SECRET_KEY"
+      assert log =~ "invalid-input-response"
+      refute log =~ "test-secret"
+
+      assert capture_log(fn -> checks(config, 30) end) == ""
+    end
+
+    test "one answer that is not invalid keeps the window quiet", %{config: config} do
+      answer(%{"success" => true, "hostname" => "localhost"})
+      assert [:ok] = checks(config, 1)
+
+      refuse_all()
+      assert capture_log(fn -> checks(config, 40) end) == ""
+    end
+
+    test "a token never sent to Google, or Google not answering, is not counted",
+         %{config: config} do
+      refuse_all()
+      checks(config, 19)
+
+      # Refused by the precheck: Google is never asked.
+      Challenge.verify(config, "", :sign_in, hostname?: &ours/1)
+      answer(%{}, 503)
+      checks(config, 5)
+
+      assert Local.get(:challenge_recaptcha_answers, @window) == 19
+
+      refuse_all()
+      assert capture_log(fn -> checks(config, 1) end) =~ "all 20 reCAPTCHA checks"
+    end
+
+    test "another provider's invalid answers are not counted" do
+      enable!(provider: "turnstile", providers: [])
+      config = Challenge.config()
+      refuse_all()
+
+      assert capture_log(fn -> checks(config, 25) end) == ""
+      assert Local.get(:challenge_recaptcha_answers, @window) == 0
+    end
   end
 end

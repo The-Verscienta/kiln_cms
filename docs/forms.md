@@ -497,12 +497,30 @@ box under `string`, and new entries show it under the field's label, with
 **Export CSV** on the same tab keeps the old keys too. After the current
 fields' columns, in form order, it adds one column per old key the exported
 entries carry, headed with the key and ` (renamed or removed)`, sorted by key,
-then `status`, `spam_score` and `submitted_at`. An entry with no value under a
-column leaves that cell empty. After the rename above, the export's header is:
+then `status`, `spam_score`, `submitted_at` and `challenge`. An entry with no
+value under a column leaves that cell empty. After the rename above, the
+export's header is:
 
 ```csv
-full_name,string (renamed or removed),status,spam_score,submitted_at
+full_name,string (renamed or removed),status,spam_score,submitted_at,challenge
 ```
+
+`challenge` is always the last column. It holds what
+[human verification](human-verification.md) decided for the entry, the same
+outcome as the **Verified** or **Held** badge on the **Entries** tab:
+
+| Value | Meaning |
+|---|---|
+| `passed` | The visitor passed the check. The entry is marked **Verified**. |
+| `missing` | The submission carried no token. Held in Spam. |
+| `wrong_host` | The check was solved on a host this site does not serve, usually a headless site missing from `CHALLENGE_HOSTNAMES`. Held in Spam. |
+| `unavailable` | The provider could not answer, or this server could not run the check. Held in Spam. |
+| *(empty)* | The form asked for no check. |
+
+It comes after `submitted_at` so that an import or script reading the
+earlier columns by position still finds them where they were before the
+column was added. Like `status`, its header and values are English machine
+names, whatever the admin's language.
 
 The two earlier entries have their value in the `string (renamed or
 removed)` column and an empty `full_name`; new entries are the other way
@@ -2275,7 +2293,8 @@ do see the outcome as the `:challenge` fact
 (`Kiln.Forms.SpamCheck.Context.fact/3`: `:passed`, `:missing`,
 `:wrong_host`, `:unavailable`, or `nil` when the form asked for none). The
 Entries tab marks each entry of a form that asks with a **Verified** or
-**Held** badge; the CSV export does not carry it.
+**Held** badge; the CSV export carries the outcome in its last column,
+`challenge` (see [Read entries after a rename](#read-entries-after-a-rename)).
 
 The builder's **Entries** tab filters by status, marks a submission
 spam/reviewed individually or in bulk, and exports a CSV
