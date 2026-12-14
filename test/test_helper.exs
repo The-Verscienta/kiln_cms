@@ -231,6 +231,13 @@ end
 
 Ecto.Adapters.SQL.Sandbox.mode(KilnCMS.Repo, :manual)
 
+# When a checkout is dropped from a sandbox connection's queue, write the
+# process HOLDING that connection to stderr: its pid, stacktrace, checkout
+# stack and `$callers` (#2535). The dropped read only names itself, and the
+# holder is what a flake like #2535's 503 needs. No cost until a checkout
+# times out. See `KilnCMS.Test.CheckoutHolderLog`.
+:ok = KilnCMS.Test.CheckoutHolderLog.attach(KilnCMS.Repo)
+
 # Load every migration-created type (citext, vector, Oban's job state, …) into
 # Postgrex's shared type cache now, from this one process, so no async test is
 # the first to touch one. On a fresh database a first touch mid-run races the
