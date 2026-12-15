@@ -145,10 +145,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
          # so the dragged, unsaved order the browser already shows is replaced
          # by the saved one. See `refuse_order/2`.
          |> assign(:canvas_rev, 0)
-         |> assign(
-           :challenge_available,
-           KilnCMS.Challenge.forms_available?(KilnCMS.Challenge.config())
-         )
+         # Entries held because their check was solved on a host this
+         # deployment doesn't serve (#2503), counted with the Entries tab.
+         |> assign(:held_wrong_host, 0)
+         |> assign_challenge()
          |> assign_embed_policy(form)
          |> assign_redirect_status(form)
          |> reload_fields()}
@@ -367,6 +367,9 @@ defmodule KilnCMSWeb.FormBuilderLive do
 
   def handle_event("save_form", %{"form" => params}, socket) when is_map(params) do
     opts = actor_opts(socket)
+    # The operator may have configured (or removed) a provider since this page
+    # mounted (#2503): the toggle renders from what is true now.
+    socket = assign_challenge(socket)
 
     with {:ok, attrs} <- form_params(params, socket.assigns.form),
          {:ok, fresh} <- CMS.get_form(socket.assigns.form.id, opts),
@@ -398,8 +401,39 @@ defmodule KilnCMSWeb.FormBuilderLive do
            :error,
            redirect_error ||
              ash_error_message(error,
-               forbidden: gettext("You don't have permission to change this form.")
+               forbidden: gettext("You don't have permission to change this form."),
+               labels: setting_labels()
              )
+         )}
+    end
+  end
+
+  # The Entries tab's offer once a form is full (#3843): a full form keeps
+  # showing its fields until a submission is refused, so stop it here.
+  def handle_event("deactivate_full_form", _params, socket) do
+    opts = actor_opts(socket)
+
+    with {:ok, fresh} <- CMS.get_form(socket.assigns.form.id, opts),
+         {:ok, form} <- CMS.update_form(fresh, %{active: false}, opts) do
+      {:noreply,
+       socket
+       |> assign(:form, form)
+       |> drop_saved_draft(%{"active" => "false"})
+       |> put_flash(
+         :info,
+         gettext(
+           "Form deactivated. It no longer shows its fields or takes entries. To say why, add a closed message on the General tab."
+         )
+       )}
+    else
+      {:error, error} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           ash_error_message(error,
+             forbidden: gettext("You don't have permission to change this form.")
+           )
          )}
     end
   end
@@ -589,15 +623,31 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp answers_publicly?(%{active: true}), do: true
   defp answers_publicly?(form), do: Map.get(form, :closed_message) not in [nil, ""]
 
-  # A console "Learn more" link to a `docs/forms.md` section (#3813).
+  # Whether a form on this deployment can ask for human verification (#2249),
+  # and whether its provider makes visitors interact (#2508), read from the
+  # configuration in effect now.
+  defp assign_challenge(socket) do
+    config = KilnCMS.Challenge.config()
+
+    socket
+    |> assign(:challenge_available, KilnCMS.Challenge.forms_available?(config))
+    |> assign(:challenge_interactive, interactive?(config))
+  end
+
+  defp interactive?(%{descriptor: %{interactive: interactive}}), do: interactive == true
+  defp interactive?(_config), do: false
+
+  # A console "Learn more" link to a section of a guide: `docs/forms.md`
+  # (#3813) unless `doc` names another (#2503).
   attr :id, :string, required: true
   attr :section, :string, required: true
+  attr :doc, :string, default: "forms.md"
 
   defp learn_more(assigns) do
     ~H"""
     <a
       id={@id}
-      href={docs_url("forms.md#" <> @section)}
+      href={docs_url(@doc <> "#" <> @section)}
       target="_blank"
       rel="noopener"
       class="link inline-flex items-center gap-1 font-medium text-primary-ink"
@@ -740,6 +790,11 @@ defmodule KilnCMSWeb.FormBuilderLive do
   end
 
   # A settings input's name, as its label says it.
+  # Each setting's label, by attribute, for a refused save's flash (#3859).
+  defp setting_labels,
+    do:
+      Map.new(@draft_tabs, fn {key, _tab} -> {String.to_existing_atom(key), draft_label(key)} end)
+
   defp draft_label("name"), do: gettext("Name")
   defp draft_label("slug"), do: gettext("Slug")
   defp draft_label("description"), do: gettext("Description")
@@ -881,6 +936,27 @@ defmodule KilnCMSWeb.FormBuilderLive do
       :error -> {:halt, {:error, schedule_error(key)}}
     end
   end
+
+  # The zone a drafted Time zone would read Opens and Closes in (#3843), when
+  # it differs from the stored one and there is a schedule to move; nil
+  # otherwise. The inputs keep the clock times they show, so saving moves the
+  # moments the form opens and closes. A zone still being typed (one this
+  # server doesn't know) says nothing: the save would refuse it.
+  defp schedule_zone_change(draft, form) do
+    with %{"time_zone" => typed} <- draft,
+         typed = blank_to_nil(typed),
+         true <- is_nil(typed) or KilnCMS.Events.known_time_zone?(typed),
+         zone = DateLimits.time_zone(%{time_zone: typed}),
+         true <- zone != DateLimits.time_zone(form),
+         true <- Enum.any?(~w(opens_at closes_at), &scheduled?(draft, form, &1)) do
+      zone
+    else
+      _no_change -> nil
+    end
+  end
+
+  defp scheduled?(draft, form, key),
+    do: blank_to_nil(shown(draft, key, stored_value(form, key))) != nil
 
   defp schedule_error("opens_at"),
     do: gettext("Enter the opening time as a date and a time, like 2026-12-01 09:00.")
@@ -1220,6 +1296,31 @@ defmodule KilnCMSWeb.FormBuilderLive do
     socket
     |> assign(:submissions, submissions)
     |> assign(:accepted_count, accepted_count(socket))
+    |> assign(:held_wrong_host, held_wrong_host(socket))
+  end
+
+  @held_count_cap 1000
+
+  defp held_count_cap, do: @held_count_cap
+
+  # Spam entries held because their check was solved on a host this
+  # deployment doesn't serve (#2503): the sign of a headless site missing from
+  # `CHALLENGE_HOSTNAMES`, whose every submission lands here and is deleted
+  # with the rest of Spam. A refused read counts none. Such a site sends every
+  # submission here, so the read stops past `@held_count_cap` ids and the
+  # notice says "more than" that many.
+  defp held_wrong_host(socket) do
+    opts =
+      Keyword.put(actor_opts(socket), :query,
+        filter: [challenge: :wrong_host],
+        select: [:id],
+        limit: @held_count_cap + 1
+      )
+
+    case CMS.export_form_submissions(socket.assigns.form.id, %{status: :spam}, opts) do
+      {:ok, held} -> length(held)
+      {:error, _error} -> 0
+    end
   end
 
   # Read as the admin, with `authorize_with: :error`: a refused read would
@@ -3091,6 +3192,11 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   {gettext(
                     "Human verification isn't available on this deployment. Ask the operator to configure it."
                   )}
+                  <.learn_more
+                    id="gf-challenge-docs"
+                    doc="human-verification.md"
+                    section="public-forms"
+                  />
                 </p>
                 <p
                   :if={@challenge_available}
@@ -3100,6 +3206,16 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   {gettext(
                     "Submissions without a completed check are kept in Spam for review instead of being sent on. Headless sites must send the check's token as _kiln_challenge, and their hostnames must be listed by the operator, or everything they send lands in Spam. Submissions from pages loaded before you switch this on also land in Spam."
                   )}
+                  <span :if={@challenge_interactive} id="gf-challenge-interactive">
+                    {gettext(
+                      "Visitors will tick a checkbox before sending. Without it, submissions are held in Spam for review."
+                    )}
+                  </span>
+                  <.learn_more
+                    id="gf-challenge-docs"
+                    doc="human-verification.md"
+                    section="public-forms"
+                  />
                 </p>
               </div>
               <%!-- Availability (#2264): a schedule, entry limits and what a
@@ -3143,6 +3259,21 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     class="field-input mt-1"
                   />
                 </div>
+                <% new_zone = schedule_zone_change(@form_draft, @form) %>
+                <p
+                  :if={new_zone}
+                  id="gf-schedule-zone-change"
+                  role="status"
+                  class="sm:col-span-2 -mt-1 flex items-start gap-1.5 rounded border border-warning/40 bg-warning/10 p-2 text-xs"
+                >
+                  <.icon name="hero-clock" class="mt-px size-3.5 shrink-0 text-warning-ink" />
+                  <span>
+                    {gettext(
+                      "When you save, Opens and Closes are read in %{zone}, the new time zone. They keep the times shown, so the form opens and closes at a different moment. Change them if it shouldn't.",
+                      zone: new_zone
+                    )}
+                  </span>
+                </p>
                 <p id="gf-schedule-help" class="sm:col-span-2 -mt-1 text-xs text-base-content/70">
                   {gettext(
                     "Times are in %{zone}, the form's time zone. Leave either blank for no limit on that side. Pages can take a few minutes to show the change; submissions are refused on time.",
@@ -3608,24 +3739,86 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 </span>
               </span>
             </p>
+            <%!-- A full form keeps drawing its fields until a submission is
+                  refused (#3843): offer to stop it. --%>
+            <div
+              :if={
+                @form.active && @form.max_entries && @accepted_count &&
+                  @accepted_count >= @form.max_entries
+              }
+              id="entries-full"
+              class="flex flex-wrap items-center gap-2 rounded border border-base-300 bg-base-200/60 p-3 text-sm"
+            >
+              <p class="min-w-0 flex-1">
+                {gettext(
+                  "Visitors still see the form's fields and only learn it is full when they send it. Deactivate it to stop that."
+                )}
+              </p>
+              <button
+                id="entries-deactivate"
+                type="button"
+                phx-click="deactivate_full_form"
+                phx-disable-with={gettext("Deactivating…")}
+                class="btn btn-default px-2 py-1 text-xs"
+              >
+                <.icon name="hero-pause-circle" class="size-3.5" />
+                {gettext("Deactivate this form")}
+              </button>
+            </div>
+            <div
+              :if={@held_wrong_host > 0}
+              id="entries-held-wrong-host"
+              role="status"
+              class="flex items-start gap-2 rounded border border-warning/40 bg-warning/10 p-3 text-sm"
+            >
+              <.icon name="hero-exclamation-triangle" class="mt-0.5 size-4 shrink-0 text-warning-ink" />
+              <p>
+                <%= if @held_wrong_host > held_count_cap() do %>
+                  {gettext(
+                    "More than 1,000 entries in Spam were held because their human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then."
+                  )}
+                <% else %>
+                  {ngettext(
+                    "%{count} entry in Spam was held because its human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then.",
+                    "%{count} entries in Spam were held because their human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then.",
+                    @held_wrong_host
+                  )}
+                <% end %>
+                <.learn_more
+                  id="entries-held-docs"
+                  doc="human-verification.md"
+                  section="review-held-submissions"
+                />
+              </p>
+            </div>
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <div role="group" aria-label={gettext("Filter by status")} class="flex gap-1">
-                <button
-                  :for={{value, label} <- status_filters()}
-                  type="button"
-                  phx-click="filter_status"
-                  phx-value-status={value}
-                  aria-pressed={to_string(@status_filter == parse_status(value))}
-                  class={[
-                    "rounded border px-2 py-1 text-xs",
-                    if(@status_filter == parse_status(value),
-                      do: "border-primary bg-primary text-primary-content",
-                      else: "border-base-content/20 hover:bg-base-200"
-                    )
-                  ]}
-                >
-                  {label}
-                </button>
+              <div class="flex flex-wrap items-center gap-3">
+                <div role="group" aria-label={gettext("Filter by status")} class="flex gap-1">
+                  <button
+                    :for={{value, label} <- status_filters()}
+                    type="button"
+                    phx-click="filter_status"
+                    phx-value-status={value}
+                    aria-pressed={to_string(@status_filter == parse_status(value))}
+                    class={[
+                      "rounded border px-2 py-1 text-xs",
+                      if(@status_filter == parse_status(value),
+                        do: "border-primary bg-primary text-primary-content",
+                        else: "border-base-content/20 hover:bg-base-200"
+                      )
+                    ]}
+                  >
+                    {label}
+                  </button>
+                </div>
+                <%!-- Held entries wait in Spam (#2249); how to review them (#2503). --%>
+                <span :if={@form.challenge == :always} class="text-xs">
+                  <.learn_more
+                    id="entries-spam-docs"
+                    doc="human-verification.md"
+                    section="review-held-submissions"
+                  />
+                </span>
               </div>
 
               <a

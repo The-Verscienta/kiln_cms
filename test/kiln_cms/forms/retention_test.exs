@@ -435,6 +435,31 @@ defmodule KilnCMS.Forms.RetentionTest do
       assert [%{metadata: %{"deleted" => 1}}] = events(other_org)
     end
 
+    # #3843: a form whose prune raises, rather than returning an error, is
+    # logged and skipped like one that errors, and every other form is still
+    # pruned. Its cutoff is out of the database's range, so the prune's own
+    # query raises.
+    test "a form whose prune raises is logged and skipped", %{org: org, admin: admin} do
+      broken = form!(org, admin, %{retention_days: 7})
+      form = form!(org, admin, %{retention_days: 7})
+      broken_entry = entry!(broken, org, inserted_at: days_ago(8))
+      gone = entry!(form, org, inserted_at: days_ago(8))
+
+      KilnCMS.Repo.query!("UPDATE forms SET retention_days = 2000000000 WHERE id = $1", [
+        Ecto.UUID.dump!(broken.id)
+      ])
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert %{failed: 1, deleted: deleted} = RetentionWorker.run()
+          assert deleted >= 1
+        end)
+
+      assert log =~ "form retention: form_id=#{broken.id} org_id=#{org.id} not pruned"
+      assert exists?(broken_entry)
+      refute exists?(gone)
+    end
+
     test "runs daily from the assembled crontab" do
       plugins = Keyword.fetch!(KilnCMS.Application.oban_config(), :plugins)
       assert {Oban.Plugins.Cron, cron} = List.keyfind(plugins, Oban.Plugins.Cron, 0)

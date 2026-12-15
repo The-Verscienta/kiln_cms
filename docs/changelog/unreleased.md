@@ -109,6 +109,27 @@ carries the reasoning.
 
 - **Your own `.age` copies in the backup directory now count with their stamp (part of #3824, #2224).** Before this release a `.age` file in the backup directory was a stray. If you keep your own age-encrypted copies there named like Kiln's backups, the in-app retention and `scripts/backup.sh prune` now treat each as part of its stamp's backup and delete it with that backup when it ages out. The plaintext backup beside it keeps its protection: a backup counts as complete when either copy is whole, in the app, in `scripts/backup.sh prune` and on a destination. `scripts/restore.sh media` refuses a set with `.age` twins beside it, and `scripts/backup.sh verify` fails when the newest stamp holds both. Move or rename such copies before upgrading. Off-site, retention spares a `.age` copy the backup's run didn't send. No migration. See [Encrypted backup files are recognised, ahead of encryption](#backup-age-files-recognised).
 
+<a id="form-limit-email-upgrade"></a>
+
+- **Three migrations for the stored per-address limit, one of them a backfill that runs in the migration (part of #3843).** `form_submission_limit_email` adds a nullable `limit_email` column to `form_submissions` (instant). `form_submission_limit_email_1` builds the partial index `form_submissions_limit_email_index` on `(form_id, limit_email) WHERE status <> 'spam'` `CONCURRENTLY`, so it does not block writes but reads the whole table once. `backfill_form_submission_limit_email` then fills the column for every stored entry, in batches of 1,000 by id, each batch its own commit, writing only the entries whose email field holds a non-blank text value. An entry created outside the form pipeline on a form without a per-address limit stores no address; it is counted on its data if a limit is added later.
+  - **Boot time.** Not measured; the estimate is about 1 to 3 minutes per million entries on ordinary hardware, plus the index build. The first new node's boot (`bin/migrate` before the server) waits for both. The backfill runs in the migration, not in a job, because this release counts on the column from its first request; a later backfill would reset every limited form's per-address counts until it ran.
+  - **Interrupted.** Safe to rerun: the backfill writes only rows still without an address, so a rerun reads what was done and writes the rest. The backfill holds Ecto's migration lock, so nodes booting together run it once: the others wait for it, then skip it. (The `CONCURRENTLY` index migration can't hold that lock; if two nodes race on it, the second one's `bin/migrate` fails and succeeds on restart, as with other concurrent index builds.) If the index build fails or is cancelled, drop the INVALID `form_submissions_limit_email_index` with `DROP INDEX CONCURRENTLY` and migrate again ([releasing.md](../releasing.md#migrations-expand-migrate-contract)).
+  - **Rolling back** is safe. The older release ignores the column, and the entries it stores (during the rolling deploy too) keep no address; this release still counts those on their data, as before.
+  - The backfill reads each form's fields as they are now: an entry in a field since changed from text to email gets an address it was not counted under before. See [The per-address limit counts a stored address](#form-limit-email-stored).
+
+<a id="filter-parameters-overlay-upgrade"></a>
+
+- **Overlays that set Phoenix's `:filter_parameters` (part of #2508, part of #3843).** Kiln's request-log filter list moved from `config :phoenix, :filter_parameters` to `config :kiln_cms, :filter_parameters`, and core now sets Phoenix's key to `nil` and fills it at boot. A project overlay that sets `config :phoenix, :filter_parameters` itself, as the human-verification guide used to advise, keeps exactly its own list: Kiln appends neither `email` (new in this release) nor a plugin provider's response field to it. Boot warns about what it misses, with the existing `filter_parameters` and `challenge_response_fields` warnings and a new one, `filter_parameters_kiln`, naming each of Kiln's entries the overlay's list lacks.
+  - **What to do.** Copy Kiln's list from `config/config.exs` into `config :kiln_cms, :filter_parameters` in the overlay, add your own entries, and remove the `config :phoenix, :filter_parameters` line. Or add the missing entries to your Phoenix list.
+  - Code that reads `Application.get_env(:phoenix, :filter_parameters)` gets `nil` before boot and a compiled filter after it, not the list. Read `:kiln_cms`'s key instead.
+  - No migration. See [Privacy](../human-verification.md#privacy) and [Kiln's filter list moved](#filter-parameters-plugin-fields).
+
+<a id="plugin-location-pruning-upgrade"></a>
+
+- **A plugin that adds `location/1` can stop pruning that ran before (#3118).** A plugin's backup destination used to be pruned whenever `BACKUP_RCLONE_REMOTE` was unset, since its location could not be told. Once its plugin implements `c:Kiln.BackupDestination.location/1` (kiln_plugin 1.8), retention compares it with its own kind's destinations, and skips it while any destination of another plugin's kind is stored (enabled or not, its plugin installed or not), or one of its own kind that can't say where it writes. The Destinations tab, the run log and `bin/backup prune --json` (`reason_code`) give `destination_overlap_possible_plugin`. On a site with two plugins' destinations, upgrading such a plugin therefore stops pruning on them until one kind's destinations are deleted.
+  - Plugins without `location/1` work exactly as before. The key a destination's backups are recorded under does not change, so nothing is re-sent.
+  - No migration; rolling back is safe. See [Plugin backup destinations can say where they write](#plugin-backup-destination-location).
+
 
 ## Breaking
 
@@ -428,6 +449,42 @@ carries the reasoning.
   - The confirmation email now ends "If you didn't create this account, you can ignore this email."
   - No migration, no env var. See [Confirmation emails sent again](../account-administration.md#confirmation-emails-sent-again).
 
+<a id="plugin-health-check-api"></a>
+
+- **A monitor can start a plugin health check itself, with `POST /api/security/plugin-health/check` (#3136).** `GET /api/security/plugin-health` never asks hex.pm or the notices feed, so after a deploy or restart each node answered `not_checked` until a platform administrator opened System or Security posture, or called `GET /api/security/posture`. The new call starts a forced check on the node that answers, in the background, and replies `202` at once with `{"version": 1, "state": …}`: `started`, `in_flight`, `floored`, `disabled` or `nothing_to_check`. The GET is unchanged and still never makes a request.
+  - **How to use it.** Call the POST, then poll the GET on the same node until `state` is no longer `not_checked`, or until 90 seconds pass. After `floored`, the GET already holds this minute's answer. Each node keeps its own cache and the response names no node, so behind a load balancer, repeat the POST. See [Start a plugin health check](../api.md#start-a-plugin-health-check).
+  - **The floor.** At most one forced check a minute per node, shared with **Check plugins now** on System. A call while a check is running joins it (`in_flight`).
+  - **Who may call it.** A platform administrator with a bearer JWT or a `read_write` API key. A `read` or `draft_write` key gets a `403`, since the call makes the server send requests. While the console shares an origin with several organizations' sites (`KILN_CONSOLE_HOST` unset), it is refused too (ADR 0093); `GET /api/security/posture` still fills a cold cache there. No credential is a `401`. It sits behind the host site's admin allowlist and the `api` rate-limit bucket, like the GET.
+  - **What it sends.** The same requests as **Check plugins now** ([data flows](../data-flows.md)): it tells hex.pm which plugins this server runs. Each call writes an `info` log line with the caller's user id and the answer. With `KILN_PLUGIN_HEALTH_CHECK` off it answers `disabled` and sends nothing.
+  - No migration. The API clients don't wrap plugin health, so they are unchanged.
+
+<a id="plugin-backup-destination-location"></a>
+
+- **Plugin backup destinations can say where they write (#3118).** A plugin's backup destination adapter may now implement the optional `c:Kiln.BackupDestination.location/1` (kiln_plugin 1.8.0). It answers `{:ok, {namespace, segments}}`, the store's name and the path inside it as a list of folders, or `:unknown`. When it does, KilnCMS:
+  - refuses a new destination of that kind that is, contains or sits inside another one of the same kind;
+  - refuses an edit that would move a destination, holding destinations saved before the plugin upgrade to where they write from their first edit (an edit to settings the adapter can't place, where it answers `:unknown`, still goes through);
+  - skips retention on such a destination while another of its kind overlaps it, or while a destination of another plugin's kind (enabled or not, its plugin installed or not), or one of its own kind that can't tell, is stored. The new reason is `destination_overlap_possible_plugin`, shown on the Destinations tab ("another plugin's destination, or one of this kind whose location can't be told, may write to the same place"), in the run log and in `bin/backup prune --json`'s `reason_code`. This can stop pruning that ran before: see [the upgrade note](#plugin-location-pruning-upgrade).
+  - Destinations of Kiln's own kinds are never compared with a plugin's, and retention on them or on `BACKUP_RCLONE_REMOTE` never calls plugin code. With `BACKUP_RCLONE_REMOTE` set, a plugin's destination is still not pruned (`env_overlap_unknown`), and the remote still isn't while any plugin's destination is stored (`destination_unknown`).
+  - `location/1` is called in-process with the settings only (`config.secrets` is empty) and must be pure. A raise, throw or exit, or an answer of any other shape, reads as `:unknown`, so a broken plugin can't break a save, a prune or the Destinations tab.
+  - The key a destination's backups are recorded under is still computed from its settings, so adding `location/1` re-sends nothing.
+  - **Plugin authors.** Require `{:kiln_plugin, "~> 1.8"}`. An adapter that already has a public `location/1` of its own should rename it: KilnCMS now calls it as this callback. Until kiln_plugin 1.8.0 is on Hex, `mix kiln.gen.plugin` on `main` writes a `"~> 1.8"` requirement that doesn't resolve. Kiln's own adapters' public `location/1` functions are renamed `place/1`. See [Where a backup destination writes](../plugin-extensibility.md#where-a-backup-destination-writes) and the SDK's [CHANGELOG](https://github.com/The-Verscienta/kiln_cms/blob/main/sdk/kiln_plugin/CHANGELOG.md).
+
+<a id="held-entries-wrong-host-notice"></a>
+
+- **The form builder points at held entries and the human-verification guide (part of #2503, part of #2508).** A headless site missing from `CHALLENGE_HOSTNAMES` has every submission it sends held in Spam with the reason `wrong_host`, and Spam, held entries included, is deleted after `spam_retention_days` (30 by default) with nothing said.
+  - **Held-entries notice.** When Spam holds entries whose check was completed on a host this deployment doesn't serve, the Entries tab says how many above the list, whatever filter is selected, asks for the hostname to be added to `CHALLENGE_HOSTNAMES`, and links to [Review held submissions](../human-verification.md#review-held-submissions). No email or security event is sent.
+  - **Help links.** The General tab's human-verification toggle links to [Public forms](../human-verification.md#public-forms), and on a form that asks for a check, a **Learn more** link beside the Entries tab's status filters opens Review held submissions.
+  - **Interactive providers.** With a provider whose check visitors interact with (reCAPTCHA), the General tab adds "Visitors will tick a checkbox before sending. Without it, submissions are held in Spam for review."
+  - **Re-read on save.** The builder reads again whether forms can ask for a check each time a settings tab is saved, so a page opened before the operator configured a provider no longer keeps the toggle unavailable.
+  - No migration, no API change.
+
+<a id="full-form-deactivate"></a>
+
+- **Deactivate a full form from its Entries tab, and see when a time zone change moves a schedule (part of #3843).**
+  - **Deactivate this form.** A form that has reached its Maximum entries keeps showing its fields, and visitors only learn it is full when they send it. While such a form is still active, its Entries tab says so and offers **Deactivate this form**. It turns the form off ("Form deactivated. It no longer shows its fields or takes entries. To say why, add a closed message on the General tab."). It needs the same permission as any other change to the form.
+  - **Time zone notice.** Changing a form's Time zone keeps the clock times typed in Opens and Closes, so the moments the form opens and closes move. While the drafted zone differs from the saved one and Opens or Closes has a value, the General tab now says so before you save, naming the new zone. A zone still being typed, one the server doesn't know, shows nothing.
+  - No migration. See [Open and close a form on a schedule](../forms.md#open-and-close-a-form-on-a-schedule) and [Limit how many entries a form takes](../forms.md#limit-how-many-entries-a-form-takes).
+
 
 ## Changed
 
@@ -591,6 +648,41 @@ carries the reasoning.
   - The restore preflight and `scripts/restore.sh` refuse an encrypted file (restore.sh after checking it against its sidecar) and print the `age -d` command to decrypt it first.
   - Upgrade behavior: [above](#backup-age-files-upgrade). See [Encrypted backup files: what this release already reads](../backups.md#encrypted-backup-files-what-this-release-already-reads).
 
+<a id="form-limit-email-stored"></a>
+
+- **The per-address limit counts a stored address (part of #3843).** Every form entry now records the address the **Maximum entries per email address** limit counts it under: its first filled email field in form order, trimmed and lowercased. It is stored whether or not the form has a limit, so a limit added later counts the entries already there.
+  - **Changing a form's fields no longer moves old entries to another address.** Before, a new submission was matched against older entries' values under the same field name. Now it is matched against each entry's own recorded address, so on a form with two email fields an old entry counts under its first filled one only.
+  - **Faster.** The count reads a partial index, so a submission no longer reads every entry of the form. Entries without a stored address (written by the previous release during a rolling deploy, or after a rollback) are still counted on their data.
+  - The address is internal: not in the API, the CSV export or the Entries tab, and it goes with the entry on deletion, retention or erasure.
+  - Upgrading runs a backfill: see [the upgrade note](#form-limit-email-upgrade) and [How Maximum entries per email address counts](../forms.md#how-maximum-entries-per-email-address-counts).
+
+<a id="filter-parameters-plugin-fields"></a>
+
+- **Kiln's filter list moved, and plugin providers' token fields are filtered (part of #2508).** Phoenix compiles `:filter_parameters` when it starts, before the plugins are loaded, so a plugin human-verification provider's `response_field` could only be warned about at boot, never filtered. Kiln's list is now `config :kiln_cms, :filter_parameters`, and `config :phoenix, :filter_parameters` is `nil` in core's config. At boot, with the plugins loaded, Kiln compiles its list, every provider's response field and any credential key it misses into Phoenix's key, so the request log filters a plugin provider's token from the first request.
+  - To extend the filter, set `config :kiln_cms, :filter_parameters` (copy the list and add to it). A `{:keep, _}` list is left as it is.
+  - An overlay that sets Phoenix's key itself keeps its own list, unextended, and gets boot warnings, including the new `filter_parameters_kiln`: see [the upgrade note](#filter-parameters-overlay-upgrade) and [Params, socket connects and LiveView mounts](../observability.md#params-socket-connects-and-liveview-mounts).
+
+<a id="filter-parameters-email"></a>
+
+- **Email addresses are kept out of request and LiveView logs (part of #3843).** `email` is now in the parameter filter, so a form's email field, sign-in's `user[email]` and the API's `email` show as `[FILTERED]`. Phoenix matches filter entries by substring, so every parameter whose name contains `email` is masked too: `notify_emails`, `email_verified`, `work_email` and the like. This is privacy hardening, not a fix for an advisory. A project overlay with its own `config :phoenix, :filter_parameters` doesn't get it until it moves or adds to that list ([upgrade note](#filter-parameters-overlay-upgrade)).
+
+<a id="console-flash-no-ash-prefix"></a>
+
+- **Console flashes show the refusal itself, in the admin's language (#3859).** A flash built from a refused value used to read like `Invalid value provided for <field>: must be later than the opening time` with a `Value: …` line, in English whatever the admin's language. It now shows the field's label as the page shows it, then the refusal's own message, translated through the `errors` domain with its placeholders filled and ending in one period: "Closes: must be later than the opening time." This changes the wording of every console flash that reports a refused value, on every page that uses `ash_error_message/2`: the form builder, settings pages such as robots.txt and security.txt, Team, Accounts, Setup and the workflow messages.
+  - Pages pass translated labels, so a flash for two refused fields still says which is which ("Display name: is invalid."). A page that passes none shows the attribute's name humanised ("Granted role expires at: …"), and a publish gate's refusal shows its sentence alone. Messages a validation already translated pass through as they are. Other errors, and a refusal without a message, read as before.
+  - A test or script that matches the old prefix or a lowercase first letter needs updating. No API change: JSON:API and GraphQL errors are unchanged.
+
+<a id="form-cache-bust-once"></a>
+
+- **One cache bust per field reorder or form duplicate (part of #2503).** Each write to a form field cleared the site's cached delivery pages, a prefix walk of the site's payloads on every node, so dragging 20 fields into a new order meant up to 20 walks per node, and so did duplicating a 20-field form. Both now clear the cache once, after the change commits, and not at all if it rolls back. A single field's edit still clears it once.
+
+<a id="image-fetch-build-args"></a>
+
+- **Tune the image build's download retries, and see them in CI (#2805).** The Dockerfile wraps the steps that fetch release assets (the precompiled NIFs, vix's libvips, the tailwind and esbuild binaries) in `rel/docker/retry_download.sh`. That script reads `KILN_FETCH_ATTEMPTS` (attempts in all, default 5) and `KILN_FETCH_BACKOFF` (first wait in seconds, doubling, default 15), and both are now builder-stage build args: `docker build --build-arg KILN_FETCH_ATTEMPTS=3 --build-arg KILN_FETCH_BACKOFF=10 .`.
+  - If you pass neither, nothing changes: the defaults are the script's, and a build reuses the same cached layers as before. `KILN_FETCH_ATTEMPTS=1` turns retries off. The runtime image carries neither variable. Changing either one rebuilds every layer from the dependency compile on.
+  - Each retry already printed a `::warning::` line, but BuildKit's line prefix kept GitHub from reading it. CI's image job and the release workflow now read the build's record back (`docker buildx history logs`, through `rel/docker/fetch_warnings.sh`) and show each retry as an "Image build retried a download" annotation, including when the build fails or times out. Neither workflow passes the build args.
+  - No upgrade action. See [Building the image](../deploy.md#building-the-image).
+
 
 ## Fixed
 
@@ -720,6 +812,10 @@ carries the reasoning.
 <a id="cron-off-spellings-any-case"></a>
 
 - **Cron off-spellings in any case (#2790).** Every `KILN_*_CRON` variable could already be switched off with `false`, `off`, `no` or `0`, but only in lower case. `KILN_LINK_CHECK_CRON=FALSE` or `=Off` warned on stderr ("not a valid cron expression") and only dropped the schedule as a side effect of being invalid. That was inconsistent with every boolean variable, which reads `TRUE`/`Off` in any case. Cron values now use the same off-spellings (`KilnCMS.Config.Env`), trimmed and matched in any case, with no warning. Cron expressions and `@`-macros are used exactly as written. `true`, `on`, `yes` and `1` are still not a schedule: they warn and leave the job unscheduled, as before. No upgrade action is needed: a deployment that wrote `FALSE` got the same result before (the job off), just with a warning. See [Cron variables](../environment-variables.md#cron-variables).
+
+<a id="form-retention-skips-raising-form"></a>
+
+- **One form's failing retention prune no longer stops the whole run (part of #3843).** The daily form retention job skipped a form whose prune returned an error, but a prune that raised (a database error, a cutoff out of range) ended the job, and every form and site after it went unpruned that run. Such a form is now handled like one that returned an error: it is logged ("form retention: form_id=… org_id=… not pruned: …"), counted as failed, and skipped, and the job returns an error so Oban retries it. Batches the prune committed before the raise stay deleted.
 
 
 ## Security

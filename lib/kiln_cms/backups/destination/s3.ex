@@ -174,8 +174,8 @@ defmodule KilnCMS.Backups.Destination.S3 do
   prefix_segments}`, the host lowercased and the port its scheme's default
   when none is given. Read from the settings as stored, valid or not.
   """
-  @spec location(Config.t()) :: {:s3, String.t(), non_neg_integer(), String.t(), [String.t()]}
-  def location(%Config{settings: settings}) do
+  @spec place(Config.t()) :: {:s3, String.t(), non_neg_integer(), String.t(), [String.t()]}
+  def place(%Config{settings: settings}) do
     {host, port} =
       case URI.new(String.trim(to_string(settings["endpoint"] || ""))) do
         {:ok, %URI{host: host, port: port}} when is_binary(host) ->

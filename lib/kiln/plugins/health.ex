@@ -13,7 +13,8 @@ defmodule Kiln.Plugins.Health do
     * `cached/1` **never touches the network** — it answers from the cache,
       or `nil` on a miss — so a page that must not wait (Security posture)
       reads it and calls `warm/1` on a miss;
-    * `warm/1` starts one background check, for a caller that must not wait.
+    * `warm/1` starts one background check, for a caller that must not wait
+      (`force: true` for a forced one, under the same floor as `check/1`).
 
   ## One round per node
 
@@ -48,7 +49,9 @@ defmodule Kiln.Plugins.Health do
   ## What is asked, and when
 
   Only when a platform admin opens System or Security posture with a cold
-  cache (or presses "Check plugins now"), and only when some plugin comes from
+  cache, presses "Check plugins now", or calls
+  `POST /api/security/plugin-health/check` (the last two forced, sharing one
+  once-a-minute floor per node), and only when some plugin comes from
   Hex, git or a path — a deployment whose plugins are all built from this
   project (or that has none) makes no request at all. Then:
 
@@ -62,7 +65,9 @@ defmodule Kiln.Plugins.Health do
   Both go through `KilnCMS.SafeFetch` with a bare `KilnCMS` user-agent.
 
   The monitoring endpoint `GET /api/security/plugin-health` (#2571) reads
-  `cached/1` only: it never asks, and never starts a check.
+  `cached/1` only: it never asks, and never starts a check. Automation that
+  needs a node's cache filled calls `POST /api/security/plugin-health/check`
+  (#3136), which starts a forced round with `warm/1` and does not wait for it.
 
   ## Configuration
 
@@ -182,20 +187,52 @@ defmodule Kiln.Plugins.Health do
   end
 
   @doc """
-  Fill the cache in the background: start the node's warmer for one
-  non-forced round, for a caller that must not wait. Answers `:started`,
-  `:in_flight`, `:cached`, `:disabled` or `:nothing_to_check`. Takes the
-  same `:installed` seam as `check/1`.
+  Fill the cache in the background: start the node's warmer for one round,
+  for a caller that must not wait. Takes the same `:installed` seam as
+  `check/1`.
+
+  Without options the round is not forced: it answers `:cached` when the
+  cache is fresh, and otherwise `:started`, `:in_flight`, `:disabled` or
+  `:nothing_to_check`.
+
+  With `force: true` (`POST /api/security/plugin-health/check`, #3136) the
+  round bypasses the cache, under the same once-a-minute floor as a forced
+  `check/1` (System's **Check plugins now**), per node:
+
+    * `:in_flight` — a round is already running; it is the one to wait for;
+    * `:floored` — a forced round ran less than a minute ago and its answer
+      is cached; nothing is started;
+    * `:started` — a forced round started, or, under the floor with nothing
+      fresh cached, a non-forced one (the floor limits asking again, not
+      filling a cold cache). A round another caller started at the same
+      moment may win the race to run, in which case this one waits on it
+      and asks nothing itself;
+    * `:disabled`, `:nothing_to_check` — as for `check/1`: nothing to ask.
   """
-  @spec warm(keyword()) :: :started | :in_flight | :cached | :disabled | :nothing_to_check
+  @spec warm(keyword()) ::
+          :started | :in_flight | :cached | :floored | :disabled | :nothing_to_check
   def warm(opts \\ []) do
     installed = Keyword.get_lazy(opts, :installed, &Installed.all/0)
 
     cond do
       not enabled?() -> :disabled
       not dependency_plugins?(installed) -> :nothing_to_check
+      opts[:force] == true -> forced_warm(installed)
       cached_entry(installed) -> :cached
       Process.whereis(@warmer) -> :in_flight
+      true -> warm_result(start_warmer(installed, false))
+    end
+  end
+
+  # The floor is checked here to answer `:floored` without starting anything,
+  # and again by the warmer itself (`forced_check/2`), which is what enforces
+  # it: two callers that both pass this check make one forced round between
+  # them, since only one warmer registers.
+  defp forced_warm(installed) do
+    cond do
+      Process.whereis(@warmer) -> :in_flight
+      not floored?() -> warm_result(start_warmer(installed, true))
+      cached_entry(installed) -> :floored
       true -> warm_result(start_warmer(installed, false))
     end
   end
@@ -377,14 +414,20 @@ defmodule Kiln.Plugins.Health do
   end
 
   defp forced_check(installed, now) do
-    mono = System.monotonic_time(:millisecond)
-    last = :persistent_term.get(@force_key, nil)
-
-    if last && mono - last < @min_force_interval_ms do
+    if floored?() do
       run_check(installed, now, false)
     else
-      :persistent_term.put(@force_key, mono)
+      :persistent_term.put(@force_key, System.monotonic_time(:millisecond))
       fetch_and_report(installed, now, true)
+    end
+  end
+
+  # Whether a forced round ran on this node less than a minute ago: the one
+  # floor every forced round shares, from System's button or the API.
+  defp floored? do
+    case :persistent_term.get(@force_key, nil) do
+      nil -> false
+      last -> System.monotonic_time(:millisecond) - last < @min_force_interval_ms
     end
   end
 

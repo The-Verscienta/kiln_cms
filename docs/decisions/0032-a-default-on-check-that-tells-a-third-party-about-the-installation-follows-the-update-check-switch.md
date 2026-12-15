@@ -102,6 +102,16 @@ does not change them:
 - **Crawler verification** sends a visitor's IP address to the node's DNS
   resolver, on visitor traffic, by default (`KILN_CRAWLER_VERIFICATION`). No
   record argues that choice yet; it is outside this one.
+- **`POST /api/security/plugin-health/check`** (#3136), added later so a
+  monitor can fill a node's cold cache, meets term 4 as written: a platform
+  administrator's credential (a bearer JWT or a `read_write` key) asks for
+  the check explicitly, each call is logged with that account's id, it
+  shares **Check plugins now**'s floor of one forced check a minute per
+  node, and Kiln itself never calls it: no job, no schedule, no request at
+  boot. It follows the same switches (terms 1 and 2): with checks
+  off it answers `disabled` and sends nothing. `GET
+  /api/security/plugin-health` still never asks
+  ([ADR 0102](0102-a-monitoring-read-never-makes-an-outbound-request-and-deployment-wide-data-sits-behind-the-host-sites-allowlist.md)).
 
 ## Not decided here
 

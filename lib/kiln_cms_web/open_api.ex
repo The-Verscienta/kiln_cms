@@ -1046,6 +1046,75 @@ defmodule KilnCMSWeb.OpenApi do
               )
           }
         }
+      },
+      "/api/security/plugin-health/check" => %OpenApiSpex.PathItem{
+        post: %OpenApiSpex.Operation{
+          tags: ["Monitoring"],
+          operationId: "checkPluginHealth",
+          summary: "Start a plugin health check on the answering node",
+          description:
+            "Starts a forced plugin health check on the node that answers, in the " <>
+              "background, and answers `202` at once (#3136). This is what asks hex.pm " <>
+              "and the security notices feed. Then poll `GET /api/security/plugin-health` " <>
+              "on the same node: after `started` or `in_flight`, until `state` is no longer " <>
+              "`not_checked` or 90 seconds have passed (a check's time limit is 75); after " <>
+              "`floored`, the GET already has this minute's answer. Each node keeps its own " <>
+              "cache, so behind a load balancer repeat the call until every node has " <>
+              "answered. Floored at one forced check a minute per node, shared with " <>
+              "System's **Check plugins now**. Needs a bearer JWT or a `read_write` API " <>
+              "key of a platform administrator (not a `read` or `draft_write` key), and " <>
+              "is refused while the console shares an origin with several organizations' " <>
+              "sites (set `KILN_CONSOLE_HOST`). Behind the host site's admin allowlist. " <>
+              "`state` is an open set: treat a value you do not know like `started`. " <>
+              "Every answer is `Cache-Control: private, no-store`.",
+          security: [%{"apiKeyAuth" => []}, %{"bearerAuth" => []}],
+          responses: %{
+            202 => %OpenApiSpex.Response{
+              description: "What the node did",
+              content: %{
+                "application/json" => %OpenApiSpex.MediaType{schema: plugin_health_check_schema()}
+              }
+            },
+            401 =>
+              error_response(
+                "No credential (`unauthenticated`), or one that does not verify (`invalid_token`)"
+              ),
+            403 =>
+              error_response(
+                "Not a platform administrator, a `read` or `draft_write` key, or the console " <>
+                  "shares an origin (`forbidden`); or an address outside the site's admin " <>
+                  "allowlist (`network_not_allowed`)"
+              ),
+            429 => error_response("`api` bucket spent — see `Retry-After`"),
+            503 =>
+              error_response(
+                "`temporarily_unavailable`: the site's admin allowlist could not be read " <>
+                  "(`Retry-After: 30`)"
+              )
+          }
+        }
+      }
+    }
+  end
+
+  defp plugin_health_check_schema do
+    %OpenApiSpex.Schema{
+      type: :object,
+      required: ["version", "state"],
+      properties: %{
+        "version" => %OpenApiSpex.Schema{
+          type: :integer,
+          description: "`1`. Changes only for a change that breaks this shape."
+        },
+        "state" => %OpenApiSpex.Schema{
+          type: :string,
+          description:
+            "`started`: a check began; poll the GET. `in_flight`: one was already " <>
+              "running; poll the GET. `floored`: a forced check ran on this node less " <>
+              "than a minute ago, and the GET has its answer; nothing was started. " <>
+              "`disabled`: plugin checks are off. `nothing_to_check`: no plugin comes " <>
+              "from Hex, git or a path. An open set."
+        }
       }
     }
   end

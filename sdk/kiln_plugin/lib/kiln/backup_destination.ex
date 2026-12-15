@@ -121,6 +121,56 @@ defmodule Kiln.BackupDestination do
 
   Kiln aborts a recorded upload (through `abort_upload/3`) only when it failed
   permanently, when the file changed, or when it lay unfinished for days.
+
+  ## Where it writes
+
+  An adapter that implements the optional `location/1` (since 1.8) tells
+  Kiln where a destination writes, as a store and a path inside it. Kiln
+  uses it in three places, and only between destinations of this adapter's
+  own `kind/0`:
+
+    * a new destination that is, contains or sits inside another one of the
+      same kind is refused;
+    * an edit that would move a destination somewhere else is refused
+      (adding a new destination is how one moves). A destination saved
+      before the adapter had `location/1` is held to where it writes from
+      its first edit on;
+    * retention does not prune a destination that another destination of
+      the kind overlaps. It doesn't prune it either while a destination of
+      another plugin's kind is stored (enabled or not, its plugin installed
+      or not), or one of this kind whose location can't be told, since
+      nothing shows the two write to different places.
+
+  **Implementing it can turn off pruning that runs today.** Without
+  `location/1`, a destination is pruned whenever `BACKUP_RCLONE_REMOTE` is
+  unset, whatever else is stored; with it, the checks above apply. Kiln's
+  own destinations never block a plugin's, nor it them, and
+  `BACKUP_RCLONE_REMOTE`, which can reach any store, blocks it either way.
+
+  An adapter without `location/1`, or one that answers `:unknown`, raises
+  or answers anything else, is treated as before: where it writes can't be
+  told, so none of the three applies to it. An edit is let through when
+  either the stored settings or the edited ones answer `:unknown`, so an
+  edit to such settings can move a destination: answer `:unknown` only
+  when the settings really don't say where it writes. An edit that makes a
+  destination tell where it writes for the first time is checked for
+  overlap as a new one is.
+
+  `location/1` answers `{:ok, {namespace, segments}}`:
+
+    * `namespace` — a string naming the store as a whole, everything but the
+      path: an endpoint and a bucket, a host, port and login. Two
+      destinations are in the same store only when their namespaces are
+      equal, byte for byte, so normalize it (lowercase a host, drop a
+      default port);
+    * `segments` — the path inside that store, as a list of strings, one
+      per folder (`["kiln", "prod"]`, not `"kiln/prod"`). Two destinations
+      overlap when one list starts with the other. Drop empty segments, and
+      fold case only where the store itself does.
+
+  It is called with the settings only (`config.secrets` is always empty),
+  often, and in Kiln's own process, so it must be pure: no network, no
+  disk, no process. Never put a secret in its answer.
   """
 
   defmodule Config do
@@ -319,7 +369,24 @@ defmodule Kiln.BackupDestination do
   """
   @callback abort_upload(Config.t(), upload(), opts :: keyword()) :: :ok | {:error, reason()}
 
-  @optional_callbacks supports: 0, abort_upload: 3
+  @typedoc """
+  Where a destination writes, as `c:location/1` answers it: a `namespace`
+  naming the store and the path inside it as `segments`. See "Where it
+  writes".
+  """
+  @type location :: {namespace :: String.t(), segments :: [String.t()]}
+
+  @doc """
+  Where `config`'s destination writes (since 1.8): `{:ok, {namespace,
+  segments}}`, or `:unknown` when its settings don't say. Optional. See
+  "Where it writes" for what Kiln compares and why.
+
+  `config` carries the settings only: `config.secrets` is always empty.
+  Pure and offline, and never a secret in the answer.
+  """
+  @callback location(Config.t()) :: {:ok, location()} | :unknown
+
+  @optional_callbacks supports: 0, abort_upload: 3, location: 1
 
   defmacro __using__(_opts) do
     quote do

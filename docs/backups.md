@@ -5985,9 +5985,10 @@ there would prune; a row whose retention is ticked but can't run shows
 destination, another S3 destination uses a bucket of the same name,
 another SFTP destination uses a folder inside or around it and the two
 haven't been proven different servers, another WebDAV destination uses a
-folder inside or around it, it can't be
-compared with `BACKUP_RCLONE_REMOTE`, or its adapter can't list and
-delete), the same check each pass makes. What it did
+folder inside or around it, another plugin's destination may write to
+the same place ([A plugin's destination](#retention-on-a-plugins-destination)),
+it can't be compared with `BACKUP_RCLONE_REMOTE`, or its adapter can't list
+and delete), the same check each pass makes. What it did
 is on the run's log:
 
 | Log line | Meaning |
@@ -6000,6 +6001,7 @@ is on the run's log:
 | "Retention on Bucket skipped: another S3 backup destination uses a bucket of the same name; the app can't tell whether it is the same store; nothing was deleted" | Another S3 destination names a bucket of the same name on another endpoint host or port, with a prefix inside or around this one ([Retention on an S3 bucket](#retention-on-an-s3-bucket)). Give the two separate prefixes, or untick retention on both. |
 | "Retention on NAS skipped: another SFTP backup destination uses a folder inside or around this one's; the app can't tell whether it is the same server until both trust host keys of the same type that differ, and each has passed a Test of its trusted key since the later of the two was trusted, and since either last refused a contact; nothing was deleted" | Another SFTP destination's path is inside or around this one's, on any host, port or login ([Retention on an SFTP server](#retention-on-an-sftp-server)). If they are different servers, press **Test** on both ([Let two SFTP destinations on different servers both prune](#let-two-sftp-destinations-on-different-servers-both-prune)); otherwise give the two folders side by side, or untick retention on both. |
 | "Retention on Cloud skipped: another WebDAV backup destination uses a folder inside or around this one's on another host, port or account; the app can't tell whether it is the same server; nothing was deleted" | Another WebDAV destination's folder is inside or around this one's, on any host, port or username ([Retention on a WebDAV server](#retention-on-a-webdav-server)). Give the two folders side by side, or untick retention on both. No Test lifts it. |
+| "Retention on Store skipped: another plugin's backup destination, or one of this kind whose location can't be told, may write to the same place; the app can't compare them; nothing was deleted" | A plugin's destination whose plugin tells where it writes, while a destination of another plugin's kind (enabled or not, its plugin installed or not) or one of its own kind that can't tell is stored ([A plugin's destination](#retention-on-a-plugins-destination)). Delete the other destination if it is no longer used, or untick retention on this one. |
 | "Retention on NAS skipped: can't confirm it doesn't overlap BACKUP_RCLONE_REMOTE; nothing was deleted" | A plugin's destination, whose location Kiln can't compare, or an S3, SFTP or WebDAV destination, which can't be compared with an rclone remote, while `BACKUP_RCLONE_REMOTE` is set ([Retention on an S3 bucket](#retention-on-an-s3-bucket), [Retention on an SFTP server](#retention-on-an-sftp-server), [Retention on a WebDAV server](#retention-on-a-webdav-server)). Untick retention on it and prune it yourself, or unset the env remote. |
 | "Retention on NAS skipped: couldn't list the destination (…); nothing was deleted" | The listing failed, or took longer than 10 minutes ("… timed out after 10 min"). Nothing is deleted on a guess. |
 | "Retention on NAS removed … , then stopped: couldn't delete … (…)" | A delete failed, or took longer than 60 seconds; the pass stopped there. The next backup tries again. A delete stopped at its time limit may still have removed that file at the store: the next pass no longer lists it, so nothing is lost. |
@@ -6053,7 +6055,8 @@ there: when you move to a new server, copy `.kiln-dir-id` with the rest of
   place.** Every row on the Destinations tab counts, enabled or not: one
   that overlaps the remote, an S3 destination (the remote could name the
   same bucket), an SFTP or WebDAV destination (the remote could reach the
-  same server), or a plugin's destination (whose location can't be told).
+  same server), or a plugin's destination (whose location can't be told, or
+  can't be compared with an rclone remote).
   Each pass is then skipped with "Retention on r2:kiln skipped: …;
   nothing was deleted", and the env row on the Destinations tab says
   "BACKUP_RCLONE_REMOTE_PRUNE is on, but nothing is pruned here: …".
@@ -6329,6 +6332,38 @@ own pending uploads, so it never aborts:
 - an upload whose row was lost when the database was restored from an
   older backup;
 - another installation's uploads in the same bucket.
+
+<a id="retention-on-a-plugins-destination"></a>
+
+#### Retention on a plugin's destination
+
+A plugin's destination prunes as any other does, with these limits:
+
+- **Not while `BACKUP_RCLONE_REMOTE` is set.** Kiln can't compare a
+  plugin's store with an rclone remote, which may reach it under any name.
+- **If the plugin can't tell where its destination writes**, that is the
+  only limit: Kiln can't compare it with anything, so nothing else blocks
+  it, and two such destinations of one store aren't refused when you add
+  them. Give each a place of its own.
+- **If the plugin tells where it writes** (`kiln_plugin` 1.8, KilnCMS 1.16;
+  its documentation says so), Kiln holds it to the same rules as its own
+  kinds, within the plugin's kind:
+  - a new destination that is, contains or sits inside another of the same
+    kind can't be saved;
+  - an edit can't move a destination: the Save says "where a destination
+    writes can't be changed; add a new destination instead". A destination
+    saved before the plugin was upgraded is held from its first edit. Only
+    an edit to settings from which the plugin can't tell where it writes
+    gets through;
+  - retention is skipped while another destination of the kind overlaps
+    it, and also while a destination of **another plugin's** kind is
+    stored, enabled or not, and whether or not its plugin is still
+    installed, since Kiln can't compare two plugins' stores. Kiln's own
+    destinations never block it, nor it them.
+
+  So upgrading such a plugin can stop pruning that ran before, on a site
+  with destinations of two plugins. Delete a destination you no longer use
+  to let it run again, or untick retention and prune the store yourself.
 
 <a id="a-plugin-opts-in"></a>
 

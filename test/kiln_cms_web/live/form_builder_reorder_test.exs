@@ -104,7 +104,7 @@ defmodule KilnCMSWeb.FormBuilderReorderTest do
 
     assert html =~
              "Couldn&#39;t save the new order, so nothing was moved. Fix the field “topic” and try again: " <>
-               "Invalid value provided for options: a select field must list at least one option."
+               "Options: a select field must list at least one option."
 
     # Through `Exception.message/1`: no raw `%{…}` template.
     refute html =~ "%{"
@@ -115,6 +115,19 @@ defmodule KilnCMSWeb.FormBuilderReorderTest do
     refute has_element?(lv, "#builder-canvas-0")
     assert has_element?(lv, "#builder-canvas-1")
     assert canvas_order(lv) == [a.id, topic.id, c.id]
+  end
+
+  test "in French, the refusal is French, without Ash's English prefix (#3859)",
+       %{conn: conn} do
+    conn = Phoenix.ConnTest.init_test_session(conn, %{"locale" => "fr"})
+    {_form, [a, topic, c], lv} = builder_with_legacy_field(conn)
+
+    html = render_hook(lv, "reorder", %{"order" => [c.id, a.id, topic.id]})
+
+    assert html =~ "Options: une liste déroulante doit lister au moins une option."
+    refute html =~ "Invalid value provided"
+    refute html =~ "options:"
+    refute html =~ "a select field must list"
   end
 
   test "a reorder that saves flashes nothing and keeps the canvas", %{conn: conn} do

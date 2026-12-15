@@ -86,7 +86,12 @@ defmodule KilnCMSWeb.WorkflowMessages do
         gettext("Someone else changed this item's status first — reload to see where it stands.")
 
       is_exception(error) ->
-        ash_error_message(error, fallback: gettext("That action isn't allowed right now."))
+        # A publish gate refuses on `:state` with a whole sentence: no
+        # "State:" in front of it (#3859).
+        ash_error_message(error,
+          fallback: gettext("That action isn't allowed right now."),
+          labels: %{state: false}
+        )
 
       true ->
         gettext("That action isn't allowed right now.")
