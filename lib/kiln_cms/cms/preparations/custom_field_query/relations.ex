@@ -308,7 +308,8 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery.Relations do
   defp edge_count(linked) do
     filter = expr(source_id == parent(id) and ^linked)
 
-    # authorize?: false — `linked` carries the gate on the target, and the source is the record being read, which its read policy gates (moduledoc).
+    # `linked` gates the target; the source is the record being read (moduledoc).
+    # authorize?: false — both ends of every counted edge are already gated
     expr(count(KilnCMS.CMS.ContentLink, query: [filter: ^filter], authorize?: false))
   end
 
