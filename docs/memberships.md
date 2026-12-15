@@ -475,6 +475,49 @@ then catches, and an event an old node records has no `redrive_count`, so if
 its job fails for good the sweeper gives up on it rather than replaying it.
 Rolling back is safe; the previous release reads neither column.
 
+### Retention of recorded events
+
+Every recorded event keeps the provider's payload, which carries the
+customer's email, name and amounts. A daily job deletes the settled ones
+once they are older than the retention period (#3303):
+
+- **What is deleted:** events whose status is `processed` or `ignored` and
+  that were received more than `KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS`
+  days ago (30 by default, at least 7).
+- **What is kept:** an event that is still `received`, `processing` or
+  `failed`, and one the sweeper gave up on, whatever its age. Each is the
+  record of an event that was never applied, so it stays until an operator
+  resolves it ([The webhook sweeper](#the-webhook-sweeper)). Once a resend
+  settles it, it is deleted with the rest when it is past the period.
+- **When:** at 03:50 by default, `KILN_BILLING_WEBHOOK_PURGE_CRON`; `false`
+  turns it off and events are then kept forever. It runs whether or not
+  billing is configured, since events recorded before the credentials were
+  cleared still hold customer data. The server logs
+  `billing: purged N webhook events past retention` when it deletes any.
+
+The period counts from when Kiln received the event. The floor of 7 days is
+there because the recorded event is also what makes a provider's
+redelivery a no-op: Stripe retries an event for up to 3 days, and a
+redelivery that found no row would be processed again. An event resent from
+the provider's dashboard after its row is gone is recorded and processed
+again like a new one, and goes through the same ordering checks
+([Late, repeated and foreign events](#late-repeated-and-foreign-events)), so
+an older event does not undo a later change on a membership with an ordering
+stamp.
+
+The purge runs as the billing system actor and fails closed: if that actor
+lost its grant on recorded events, the job fails with a `Forbidden` error
+rather than deleting nothing and reporting success. Its delete action
+(`:purge`) is closed to every person, platform admins included, and only
+removes settled events.
+
+> **Upgrading.** The first run after the upgrade deletes every settled event
+> older than 30 days, which on a long-running instance can be most of the
+> table. To keep them longer, set `KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS`
+> (or `KILN_BILLING_WEBHOOK_PURGE_CRON=false`) before you upgrade. The job
+> runs on a new Oban queue, `billing_maintenance`, which a node of the
+> previous release does not poll.
+
 ### Organizations
 
 The webhook's organization is resolved from the **event**, never from the request
@@ -641,9 +684,11 @@ What you can run into:
   the cause, then resend the event from the provider's dashboard, which
   re-enqueues a `received` or `failed` row, and a `processing` one once its
   claim is more than 10 minutes old.
-- **Old rows are all still there.** Nothing purges recorded events yet,
-  `processed` and `ignored` ones included, and each row keeps the event's
-  payload, which carries the customer's email and amounts.
+- **The row is gone.** A `processed` or `ignored` event is deleted once it is
+  older than the retention period, 30 days by default
+  ([Retention of recorded events](#retention-of-recorded-events)). The
+  provider's dashboard still has the event. Unsettled and given-up events
+  are never deleted by the purge.
 
 ### When the member was erased
 

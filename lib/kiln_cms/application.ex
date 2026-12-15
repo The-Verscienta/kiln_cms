@@ -630,6 +630,10 @@ defmodule KilnCMS.Application do
     {:index_now_sweep_cron, KilnCMS.IndexNow.SweepWorker, "KILN_INDEXNOW_SWEEP_CRON",
      "IndexNow URLs left by a failed or capped submission will wait for the next " <>
        "publish instead of being retried. See docs/seo.md."},
+    {:billing_webhook_purge_cron, KilnCMS.Billing.WebhookEventPurgeWorker,
+     "KILN_BILLING_WEBHOOK_PURGE_CRON",
+     "recorded payment-provider webhook events (customer emails and names) will NOT be " <>
+       "deleted at the end of their retention, so they are kept forever. See #3303."},
     # Only ever set when KILN_DEMO_RESET=confirm (config/runtime.exs).
     {:demo_reset_cron, KilnCMS.Demo.ResetWorker, "KILN_DEMO_RESET_CRON",
      "the demo will NOT reset on a schedule. See docs/demo-mode.md."}

@@ -166,3 +166,19 @@ end
 if cron = System.get_env("KILN_INDEXNOW_SWEEP_CRON") do
   config :kiln_cms, :index_now_sweep_cron, cron
 end
+
+# ## Billing: recorded webhook event retention (#3303)
+#
+# When settled payment-provider webhook events past their retention are deleted
+# (`KilnCMS.Billing.WebhookEventPurgeWorker`). Daily by default; `false` turns it
+# off, and events (which carry customer emails and names) are then kept forever.
+if cron = System.get_env("KILN_BILLING_WEBHOOK_PURGE_CRON") do
+  config :kiln_cms, :billing_webhook_purge_cron, cron
+end
+
+# How long a settled webhook event is kept, in days. 30 when unset. At least 7,
+# so the dedupe record outlives the provider's own retry window (3 days for
+# Stripe); a value outside 7..36500 warns and keeps the default.
+with {:ok, days} <- Env.integer_in("KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS", 7, 36_500) do
+  config :kiln_cms, :billing_webhook_event_retention_days, days
+end
