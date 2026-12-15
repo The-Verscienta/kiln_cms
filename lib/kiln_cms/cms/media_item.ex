@@ -115,7 +115,12 @@ defmodule KilnCMS.CMS.MediaItem do
     read_actions [:read, :search, :trashed]
     create_actions [:create]
     update_actions [:update, :restore]
-    destroy_actions [:destroy, :purge]
+    # No `:purge` here (#3295): the action drops only the row, and the
+    # caller removes the original, variant and transform blobs
+    # (`MediaLive.purge_item/3`). AshAdmin would purge the row and orphan
+    # every file, so media is purged only from the console's trash.
+    # `:destroy` is the soft delete and keeps the files for a restore.
+    destroy_actions [:destroy]
 
     form do
       field :caption, type: :long_text
