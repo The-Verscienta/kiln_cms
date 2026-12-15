@@ -619,11 +619,15 @@ defmodule KilnCMSWeb.TeamLive do
         "They were already an admin here, above the tier you picked; nothing was lowered. Use Edit to change it."
       )
 
-  defp kept_legacy_tier_message(_editor),
+  defp kept_legacy_tier_message(:editor),
     do:
       gettext(
         "They were already an editor here, above the tier you picked; nothing was lowered. Use Edit to change it."
       )
+
+  # Unreachable (the add reports a kept tier only above the pick); a plain
+  # confirmation rather than a claim about a tier the row doesn't hold.
+  defp kept_legacy_tier_message(_other), do: gettext("Member added to this site.")
 
   # A member added (or a registration approved) here: the confirmation, and
   # the two-step sign-in warning when their new tier needs a factor they lack

@@ -78,6 +78,7 @@ defmodule KilnCMS.Accounts.Invitations.AddOrInvite do
   alias KilnCMS.Accounts.Errors.InvitationRefused
   alias KilnCMS.Accounts.Invitation
   alias KilnCMS.Accounts.Invitations
+  alias KilnCMS.Accounts.RoleGrant
   alias KilnCMS.Accounts.User.Senders.SendMembershipNotice
   alias KilnCMS.AfterCommit
   alias KilnCMS.Repo
@@ -166,7 +167,10 @@ defmodule KilnCMS.Accounts.Invitations.AddOrInvite do
   #
   # A row here that the carry did not lead to (another admin's add committed
   # since the first read) is someone else's write: refused as a member, as
-  # the identity would refuse the create.
+  # the identity would refuse the create. So is a row the carry's upsert
+  # returned that does not outrank the pick: the upsert writes nothing on a
+  # conflict, so that row is another admin's add that won the race, not the
+  # legacy tier, and reporting it as kept would claim a tier it never held.
   defp carry_then_create(user, args, opts) do
     with {:ok, memberships} <- Accounts.list_memberships_for_user(user.id, opts),
          {:ok, carried?, memberships} <-
@@ -179,10 +183,16 @@ defmodule KilnCMS.Accounts.Invitations.AddOrInvite do
            ) do
       case {carried?, Enum.find(memberships, &(&1.organization_id == args.organization_id))} do
         {_carried_or_skipped, nil} -> create_membership(user, args, opts)
-        {:carried, %{} = kept} -> {:ok, {:kept_legacy_tier, kept}}
+        {:carried, %{} = row} -> kept(row, args)
         {:skipped, %{}} -> refuse(:already_member)
       end
     end
+  end
+
+  defp kept(row, args) do
+    if RoleGrant.elevation?(row.role, args.role),
+      do: {:ok, {:kept_legacy_tier, row}},
+      else: refuse(:already_member)
   end
 
   defp create_membership(user, args, opts) do
