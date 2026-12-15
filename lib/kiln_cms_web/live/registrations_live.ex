@@ -240,21 +240,35 @@ defmodule KilnCMSWeb.RegistrationsLive do
     |> put_flash(:info, gettext("Invitation sent to %{email}.", email: email))
   end
 
-  defp invited(socket, _email, {:ok, %{outcome: outcome}}) do
+  defp invited(socket, _email, {:ok, added}) do
     socket
     |> assign(:invite_form, invite_form())
     |> load_invitations()
     |> load_queue()
-    |> put_flash(:info, added_message(outcome))
+    |> put_flash(:info, added_message(added))
   end
 
   defp invited(socket, _email, {:error, error}),
     do: put_flash(socket, :error, invite_error_message(error))
 
-  defp added_message(:approved),
+  defp added_message(%{outcome: :approved}),
     do: gettext("Their registration on this site is approved, and they are now a member.")
 
-  defp added_message(:approved_over_rejection),
+  # An account with no membership kept its higher legacy tier rather than take
+  # the one picked (#3178); never a viewer.
+  defp added_message(%{outcome: :kept_legacy_tier, membership: %{role: :admin}}),
+    do:
+      gettext(
+        "They were already an admin here, above the tier you picked; nothing was lowered. Use Edit on Team to change it."
+      )
+
+  defp added_message(%{outcome: :kept_legacy_tier}),
+    do:
+      gettext(
+        "They were already an editor here, above the tier you picked; nothing was lowered. Use Edit on Team to change it."
+      )
+
+  defp added_message(%{outcome: :approved_over_rejection}),
     do:
       gettext(
         "Their registration on this site had been rejected; it's now approved, and they are a member."

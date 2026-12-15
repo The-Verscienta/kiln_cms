@@ -490,6 +490,70 @@ defmodule KilnCMS.Accounts.SiteSsoTest do
     end
   end
 
+  describe "a legacy account and the approval queue (#3179)" do
+    # Only a brand-new account is ever queued, as a `:viewer`: an existing
+    # account is admitted by the rules or refused, never given a pending row,
+    # so approving a registration has no legacy tier to lower.
+    setup do
+      default = Accounts.default_org()
+      default_domain = F.unique_domain("legacy-default")
+      F.domain!(default, default_domain, verified: true)
+
+      CMS.save_site_registration!(%{approval_for_site_sso: true},
+        actor: platform_admin!(),
+        tenant: default.id
+      )
+
+      %{default: default, default_domain: default_domain}
+    end
+
+    test "a legacy editor signing in through the default site's provider stays an editor, unqueued",
+         %{default: default, default_domain: default_domain} do
+      legacy = user!("legacy-editor@#{default_domain}", %{role: :editor})
+
+      assert {:ok, signed_in} = Admission.admit(default.id, claims(to_string(legacy.email)))
+      assert signed_in.id == legacy.id
+
+      assert Accounts.list_memberships_for_user!(legacy.id, authorize?: false) == []
+      assert queued_events(default, legacy) == []
+
+      assert KilnCMS.Accounts.Scoping.effective_tier(
+               Accounts.get_user!(legacy.id, authorize?: false),
+               default
+             ) ==
+               :editor
+    end
+
+    test "another site with approval on refuses the legacy editor, and queues nothing",
+         %{org: org, domain: domain} do
+      switches!(org, %{approval_for_site_sso: true})
+      legacy = user!("legacy-elsewhere@#{domain}", %{role: :editor})
+
+      assert {:error, :access_elsewhere} =
+               Admission.admit(org.id, claims(to_string(legacy.email)))
+
+      assert Accounts.list_memberships_for_user!(legacy.id, authorize?: false) == []
+      assert queued_events(org, legacy) == []
+    end
+
+    test "a queued account is new and a viewer, so approving it writes its standing tier",
+         %{default: default, default_domain: default_domain} do
+      admin = site_admin!(default)
+
+      assert {:ok, waiting} = Admission.admit(default.id, claims("fresh@#{default_domain}"))
+      assert waiting.role == :viewer
+
+      row = Accounts.get_org_membership!(waiting.id, default.id, authorize?: false)
+      assert %{status: :pending, role: :viewer, created_account: true} = row
+
+      assert {:ok, %{status: :active, role: approved}} =
+               Accounts.approve_registration(row, %{}, actor: admin)
+
+      standing = Accounts.get_user!(waiting.id, authorize?: false).role
+      refute KilnCMS.Accounts.RoleGrant.elevation?(standing, approved)
+    end
+  end
+
   describe "the system-only actions" do
     test "an actor cannot mint a site sign-in token, even a platform admin", %{domain: domain} do
       admin = user!("op-#{System.unique_integer([:positive])}@example.com", %{role: :admin})
