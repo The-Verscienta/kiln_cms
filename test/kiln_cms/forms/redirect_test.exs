@@ -369,7 +369,10 @@ defmodule KilnCMS.Forms.RedirectTest do
                    {:ok, "0; url=https://a.example/x"}
         end)
 
-      assert log == ""
+      # Only this module's line: capture_log also catches other async tests'
+      # warnings (a provenance "stored UNSIGNED" line failed CI shard 2).
+      refute log =~ "its redirect was not used"
+      refute log =~ "form-1"
     end
 
     test "logs a refusal with the form's ID and a reason, but not the address" do
