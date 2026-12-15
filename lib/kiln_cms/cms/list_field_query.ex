@@ -40,7 +40,8 @@ defmodule KilnCMS.CMS.ListFieldQuery do
   `integer`, `:float` as `float`, `:boolean` as `boolean`, `:date` as `date`,
   and `:string` or `:datetime` as `string` (a plugin's date-time spelling is its
   own, so it is matched as text). A plugin type with no such kind (`:json`, or
-  none) has no conditions and no sort. The console checks the value as that
+  none), or whose `graphql_kind/1` raises (logged once per module), has no
+  conditions and no sort. The console checks the value as that
   core type, so "ten" is refused for an `:int` plugin field; the API's
   `custom_filter` (`KilnCMS.CMS.Preparations.CustomFieldQuery`) does the
   comparing, as the kind's value.
@@ -61,6 +62,8 @@ defmodule KilnCMS.CMS.ListFieldQuery do
   The URL and saved-view spelling of these conditions (`cf`, `sort=field:…`)
   is `KilnCMSWeb.EditorLive.Filters`.
   """
+
+  require Logger
 
   alias KilnCMS.CMS.{FieldKind, FieldTypes, FieldValue}
 
@@ -124,11 +127,35 @@ defmodule KilnCMS.CMS.ListFieldQuery do
     cond do
       Map.has_key?(@ops, type) -> type
       type in FieldTypes.reserved() -> nil
-      true -> Map.get(@plugin_kinds, FieldKind.item_kind_for(definition))
+      true -> plugin_list_type(definition)
     end
   end
 
   def list_type(_definition), do: nil
+
+  # A plugin's `graphql_kind/1` is third-party code run on every list render,
+  # export and column save: one that raises means "no scalar kind" (the field
+  # is not offered) rather than a crashed list, and is logged once per module.
+  defp plugin_list_type(%{field_type: type} = definition) do
+    Map.get(@plugin_kinds, FieldKind.item_kind_for(definition))
+  rescue
+    exception ->
+      warn_once(FieldTypes.get(type), exception)
+      nil
+  end
+
+  defp warn_once(module, exception) do
+    key = {__MODULE__, :raising_graphql_kind, module}
+
+    unless :persistent_term.get(key, false) do
+      :persistent_term.put(key, true)
+
+      Logger.warning(
+        "#{inspect(module)}.graphql_kind/1 raised #{inspect(exception.__struct__)}; " <>
+          "the content list does not offer its fields as filters, sorts or columns"
+      )
+    end
+  end
 
   @doc """
   The ops a condition may use on a field: `field` is a definition (its
