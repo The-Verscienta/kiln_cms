@@ -305,11 +305,10 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery.Relations do
   # an unrelated aggregate applies its filter three times, so each edge
   # probes the target gate three times (about 3x on the R6 benchmark, Ash
   # 3.42.1). A comparison that means "none" avoids it (`operator/4`).
-  #
-  # authorize?: false — `linked` carries the gate on the target, and the
-  # source is the record being read, which its read policy gates (moduledoc).
   defp edge_count(linked) do
     filter = expr(source_id == parent(id) and ^linked)
+
+    # authorize?: false — `linked` carries the gate on the target, and the source is the record being read, which its read policy gates (moduledoc).
     expr(count(KilnCMS.CMS.ContentLink, query: [filter: ^filter], authorize?: false))
   end
 
