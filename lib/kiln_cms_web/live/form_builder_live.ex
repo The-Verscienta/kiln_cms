@@ -407,6 +407,36 @@ defmodule KilnCMSWeb.FormBuilderLive do
     end
   end
 
+  # The Entries tab's offer once a form is full (#3843): a full form keeps
+  # showing its fields until a submission is refused, so stop it here.
+  def handle_event("deactivate_full_form", _params, socket) do
+    opts = actor_opts(socket)
+
+    with {:ok, fresh} <- CMS.get_form(socket.assigns.form.id, opts),
+         {:ok, form} <- CMS.update_form(fresh, %{active: false}, opts) do
+      {:noreply,
+       socket
+       |> assign(:form, form)
+       |> drop_saved_draft(%{"active" => "false"})
+       |> put_flash(
+         :info,
+         gettext(
+           "Form deactivated. It no longer shows its fields or takes entries. To say why, add a closed message on the General tab."
+         )
+       )}
+    else
+      {:error, error} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           ash_error_message(error,
+             forbidden: gettext("You don't have permission to change this form.")
+           )
+         )}
+    end
+  end
+
   # The opt-in rewrite of a rename's entries (#2344). Acts on the rename the
   # panel last reported (`@pending_key_rename`), never on names from the
   # client; `CMS.rename_form_submission_key/4` re-checks it against the
@@ -900,6 +930,27 @@ defmodule KilnCMSWeb.FormBuilderLive do
       :error -> {:halt, {:error, schedule_error(key)}}
     end
   end
+
+  # The zone a drafted Time zone would read Opens and Closes in (#3843), when
+  # it differs from the stored one and there is a schedule to move; nil
+  # otherwise. The inputs keep the clock times they show, so saving moves the
+  # moments the form opens and closes. A zone still being typed (one this
+  # server doesn't know) says nothing: the save would refuse it.
+  defp schedule_zone_change(draft, form) do
+    with %{"time_zone" => typed} <- draft,
+         typed = blank_to_nil(typed),
+         true <- is_nil(typed) or KilnCMS.Events.known_time_zone?(typed),
+         zone = DateLimits.time_zone(%{time_zone: typed}),
+         true <- zone != DateLimits.time_zone(form),
+         true <- Enum.any?(~w(opens_at closes_at), &scheduled?(draft, form, &1)) do
+      zone
+    else
+      _no_change -> nil
+    end
+  end
+
+  defp scheduled?(draft, form, key),
+    do: blank_to_nil(shown(draft, key, stored_value(form, key))) != nil
 
   defp schedule_error("opens_at"),
     do: gettext("Enter the opening time as a date and a time, like 2026-12-01 09:00.")
@@ -3195,6 +3246,21 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     class="field-input mt-1"
                   />
                 </div>
+                <% new_zone = schedule_zone_change(@form_draft, @form) %>
+                <p
+                  :if={new_zone}
+                  id="gf-schedule-zone-change"
+                  role="status"
+                  class="sm:col-span-2 -mt-1 flex items-start gap-1.5 rounded border border-warning/40 bg-warning/10 p-2 text-xs"
+                >
+                  <.icon name="hero-clock" class="mt-px size-3.5 shrink-0 text-warning-ink" />
+                  <span>
+                    {gettext(
+                      "When you save, Opens and Closes are read in %{zone}, the new time zone. They keep the times shown, so the form opens and closes at a different moment. Change them if it shouldn't.",
+                      zone: new_zone
+                    )}
+                  </span>
+                </p>
                 <p id="gf-schedule-help" class="sm:col-span-2 -mt-1 text-xs text-base-content/70">
                   {gettext(
                     "Times are in %{zone}, the form's time zone. Leave either blank for no limit on that side. Pages can take a few minutes to show the change; submissions are refused on time.",
@@ -3660,6 +3726,32 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 </span>
               </span>
             </p>
+            <%!-- A full form keeps drawing its fields until a submission is
+                  refused (#3843): offer to stop it. --%>
+            <div
+              :if={
+                @form.active && @form.max_entries && @accepted_count &&
+                  @accepted_count >= @form.max_entries
+              }
+              id="entries-full"
+              class="flex flex-wrap items-center gap-2 rounded border border-base-300 bg-base-200/60 p-3 text-sm"
+            >
+              <p class="min-w-0 flex-1">
+                {gettext(
+                  "Visitors still see the form's fields and only learn it is full when they send it. Deactivate it to stop that."
+                )}
+              </p>
+              <button
+                id="entries-deactivate"
+                type="button"
+                phx-click="deactivate_full_form"
+                phx-disable-with={gettext("Deactivating…")}
+                class="btn btn-default px-2 py-1 text-xs"
+              >
+                <.icon name="hero-pause-circle" class="size-3.5" />
+                {gettext("Deactivate this form")}
+              </button>
+            </div>
             <div
               :if={@held_wrong_host > 0}
               id="entries-held-wrong-host"

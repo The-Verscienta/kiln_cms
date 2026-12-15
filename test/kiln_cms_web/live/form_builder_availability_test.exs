@@ -222,4 +222,81 @@ defmodule KilnCMSWeb.FormBuilderAvailabilityTest do
 
     refute has_element?(lv, "#entries-limit")
   end
+
+  describe "a full form (#3843)" do
+    test "the Entries tab offers to deactivate it", %{conn: conn} do
+      %{form: form, lv: lv, admin: admin} =
+        builder(conn, %{max_entries: 1}, [%{name: "email", label: "Email", field_type: :email}])
+
+      assert {:ok, _} = Forms.submit(Forms.get_active(form.slug), %{"email" => "a@example.com"})
+      tab(lv, "entries")
+
+      assert has_element?(lv, "#entries-full", "only learn it is full when they send it")
+
+      html = lv |> element("#entries-deactivate") |> render_click()
+
+      assert html =~ "Form deactivated."
+      refute stored(form, admin).active
+      refute has_element?(lv, "#entries-full")
+    end
+
+    test "is not offered while there is room, nor once inactive", %{conn: conn} do
+      %{form: form, lv: lv} =
+        builder(conn, %{max_entries: 2}, [%{name: "email", label: "Email", field_type: :email}])
+
+      assert {:ok, _} = Forms.submit(Forms.get_active(form.slug), %{"email" => "a@example.com"})
+      tab(lv, "entries")
+      refute has_element?(lv, "#entries-full")
+
+      %{form: form, lv: lv} = builder(conn, %{max_entries: 1, active: false})
+
+      CMS.create_form_submission!(%{form_id: form.id, data: %{"email" => "a@example.com"}},
+        actor: Forms.system(),
+        tenant: form.org_id
+      )
+
+      tab(lv, "entries")
+      assert has_element?(lv, "#entries-limit", "The form is full")
+      refute has_element?(lv, "#entries-full")
+    end
+  end
+
+  describe "changing the time zone of a scheduled form (#3843)" do
+    defp type_zone(lv, zone) do
+      lv
+      |> element("#form-general")
+      |> render_change(%{"_target" => ["form", "time_zone"], "form" => %{"time_zone" => zone}})
+    end
+
+    test "says Opens and Closes will be read in the new zone", %{conn: conn} do
+      %{lv: lv} =
+        builder(conn, %{time_zone: "Europe/Paris", opens_at: ~U[2026-12-01 08:00:00Z]})
+
+      tab(lv, "general")
+      refute has_element?(lv, "#gf-schedule-zone-change")
+
+      type_zone(lv, "America/New_York")
+
+      assert has_element?(
+               lv,
+               "#gf-schedule-zone-change",
+               "Opens and Closes are read in America/New_York"
+             )
+
+      # Back to the stored zone, or a name still being typed: nothing moves.
+      type_zone(lv, "Europe/Paris")
+      refute has_element?(lv, "#gf-schedule-zone-change")
+
+      type_zone(lv, "America/New_Yo")
+      refute has_element?(lv, "#gf-schedule-zone-change")
+    end
+
+    test "says nothing for a form with no schedule", %{conn: conn} do
+      %{lv: lv} = builder(conn, %{time_zone: "Europe/Paris"})
+      tab(lv, "general")
+
+      type_zone(lv, "America/New_York")
+      refute has_element?(lv, "#gf-schedule-zone-change")
+    end
+  end
 end
