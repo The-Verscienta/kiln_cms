@@ -9,6 +9,7 @@ defmodule KilnCMS.CMS.CustomFieldErrorLocaleTest do
   use KilnCMS.DataCase, async: true
 
   alias KilnCMS.CMS
+  alias KilnCMS.CMS.Changes.ApplyCustomFields
 
   setup do
     admin =
@@ -63,5 +64,19 @@ defmodule KilnCMS.CMS.CustomFieldErrorLocaleTest do
   test "the English wording is unchanged", ctx do
     assert message(ctx.admin, ctx.field, [3, "three"], "en") ==
              "Scores (#{ctx.field.name}) item 2 must be a whole number"
+  end
+
+  test "the working-copy mark comes off in the locale it was written in" do
+    for locale <- ["en", "fr", "es"] do
+      Gettext.with_locale(KilnCMSWeb.Gettext, locale, fn ->
+        marked = ApplyCustomFields.working_copy_message("Scores (s) is required")
+        assert ApplyCustomFields.strip_working_copy(marked) == "Scores (s) is required"
+      end)
+    end
+
+    Gettext.with_locale(KilnCMSWeb.Gettext, "fr", fn ->
+      assert ApplyCustomFields.working_copy_message("x") == "(copie de travail) x"
+      assert ApplyCustomFields.strip_working_copy("(working copy) x") == "x"
+    end)
   end
 end

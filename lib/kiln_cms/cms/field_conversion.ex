@@ -533,7 +533,9 @@ defmodule KilnCMS.CMS.FieldConversion do
           problem(record, :unparseable, [message])
 
         {_live, {:error, message}} ->
-          problem(record, :unparseable, ["(working copy) " <> message])
+          problem(record, :unparseable, [
+            ApplyCustomFields.working_copy_message(message)
+          ])
 
         {:empty, held} when held in [:empty, :none] ->
           :empty
