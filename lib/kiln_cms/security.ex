@@ -26,7 +26,9 @@ defmodule KilnCMS.Security do
   authorized as filters by default, so a lost grant would match nothing and
   report success: an erasure that erased nothing, a retention that kept
   everything. Both pass `authorize_query_with: :error` (and read their chunks
-  with `authorize_with: :error`), turning that into a raise.
+  with `authorize_with: :error`), turning that into a raise. `anonymize_actor/1`
+  also passes `authorize_with: :error`: its query is streamed, and a streamed
+  bulk read is authorized by `authorize_with`, not `authorize_query_with`.
   """
   use Ash.Domain
 
@@ -164,6 +166,7 @@ defmodule KilnCMS.Security do
           )
           |> Ash.bulk_update!(:anonymize_actor, %{user_id: user_id},
             actor: system(),
+            authorize_with: :error,
             authorize_query_with: :error,
             authorize_changeset_with: :error,
             tenant: org_id,
@@ -197,6 +200,7 @@ defmodule KilnCMS.Security do
     |> Ash.Query.for_read(:by_actor, %{user_id: user_id}, actor: system())
     |> Ash.bulk_update!(:anonymize_actor, %{user_id: user_id},
       actor: system(),
+      authorize_with: :error,
       authorize_query_with: :error,
       authorize_changeset_with: :error,
       strategy: :stream,

@@ -11,6 +11,11 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery.Relations do
   field)` identity index serves. They never scan the jsonb snapshot. `eq` and
   `in` keep their snapshot meaning (`CustomFieldQuery`).
 
+  `count` is an unrelated aggregate on `ContentLink` since Ash 3.42 (see
+  `edge_count/1`), about 3x the cost of the old related one because ash_sql's
+  lateral path applies its filter three times; a count that means "none"
+  (`eq 0`, `lte 0`, `lt 1`) is a `not exists` probe instead.
+
   ## Who may see a match
 
   An edge is only visible to a reader who may read both of its ends
@@ -272,19 +277,40 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery.Relations do
       linked = edge.(true)
 
       comparisons
-      |> Enum.map(fn {cmp, n} ->
-        # Ash would authorize the aggregate against `ContentLink`'s read
-        # policy, whose both-ends check is a runtime one it cannot fold into
-        # SQL, so it refuses the read.
-        # authorize?: false — `linked` already carries the both-ends gate (moduledoc).
-        count =
-          expr(count(content_links, query: [filter: expr(^linked)], authorize?: false))
+      |> Enum.map(fn
+        # "No readable edge" needs no count: an index probe, like `has_none`.
+        {cmp, n} when {cmp, n} in [{"eq", 0}, {"lte", 0}, {"lt", 1}] ->
+          expr(not exists(content_links, ^linked))
 
-        compare(cmp, count, n)
+        {cmp, n} ->
+          compare(cmp, edge_count(linked), n)
       end)
       |> Enum.reduce(&expr(^&2 and ^&1))
       |> then(&{:ok, &1})
     end
+  end
+
+  # The number of the record's outgoing edges that satisfy `linked`.
+  #
+  # An unrelated aggregate on `ContentLink`, tied to the record by
+  # `source_id`, the attribute the `content_links` relationship joins on. Not
+  # `count(content_links, ...)`: since Ash 3.41 the refs in a related
+  # aggregate's filter are treated as the caller's input, so the read
+  # authorizes the `content_links` path against `ContentLink`'s read policy
+  # whatever the aggregate's `authorize?` says. That policy's both-ends check
+  # is a runtime one, which no filter can express, and the read is refused.
+  # An unrelated aggregate is authorized by its own `authorize?` alone.
+  #
+  # It costs more than the related aggregate did: ash_sql's lateral path for
+  # an unrelated aggregate applies its filter three times, so each edge
+  # probes the target gate three times (about 3x on the R6 benchmark, Ash
+  # 3.42.1). A comparison that means "none" avoids it (`operator/4`).
+  #
+  # authorize?: false — `linked` carries the gate on the target, and the
+  # source is the record being read, which its read policy gates (moduledoc).
+  defp edge_count(linked) do
+    filter = expr(source_id == parent(id) and ^linked)
+    expr(count(KilnCMS.CMS.ContentLink, query: [filter: ^filter], authorize?: false))
   end
 
   defp edge_condition("has", ids, edge) do

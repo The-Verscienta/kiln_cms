@@ -82,9 +82,31 @@ defmodule KilnCMS.Accounts.SecondFactorHoldContractTest do
 
       hold!(jti)
 
-      assert :error =
+      # Since 5.0.0-rc.22 a refusal is `:invalid` (the session is known not to
+      # authenticate anyone, so the dep discards it) or `{:error, _}` (the check
+      # itself failed, so the dep keeps it). A held row is found missing under
+      # the "user" purpose, which must be the former: `{:error, _}` here would
+      # mean the hold is being read as an outage, and the session kept.
+      assert :invalid =
                AuthHelpers.authenticate_resource_from_session(User, session, @otp_app, []),
              "a held first-factor token authenticated through AshAuthentication's session path"
+    end
+
+    test "retrieve_from_session/3 assigns the user before the hold, and nil and drops the token after" do
+      {user, token, jti} = stored_token()
+
+      conn = AuthHelpers.retrieve_from_session(session_conn(token), @otp_app)
+      assert %User{id: id} = conn.assigns.current_user
+      assert id == user.id
+
+      hold!(jti)
+
+      conn = AuthHelpers.retrieve_from_session(session_conn(token), @otp_app)
+
+      assert conn.assigns.current_user == nil,
+             "a held first-factor token authenticated through AshAuthentication's session path"
+
+      assert Plug.Conn.get_session(conn, "user_token") == nil
     end
   end
 
@@ -162,6 +184,11 @@ defmodule KilnCMS.Accounts.SecondFactorHoldContractTest do
   defp bearer_conn(token) do
     Phoenix.ConnTest.build_conn()
     |> Plug.Conn.put_req_header("authorization", "Bearer " <> token)
+  end
+
+  defp session_conn(token) do
+    Phoenix.ConnTest.build_conn()
+    |> Plug.Test.init_test_session(%{"user_token" => token})
   end
 
   # `User`'s real DSL state with one `authentication.tokens` option rewritten —
