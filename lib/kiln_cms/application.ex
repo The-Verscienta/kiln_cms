@@ -35,8 +35,7 @@ defmodule KilnCMS.Application do
     warn_if_semantic_without_ml()
     warn_if_media_unwritable()
     warn_if_admin_allowlist_disabled()
-    filter_challenge_response_fields()
-    filter_credential_parameters()
+    install_filter_parameters()
     warn_if_trace_redaction_missing()
     warn_if_challenge_provider_unusable()
     warn_if_challenge_test_keys_ignored()
@@ -1092,63 +1091,107 @@ defmodule KilnCMS.Application do
     end
   end
 
-  # A human-verification provider's own markup can post its token under a field
-  # of its choosing (`response_field`, #2249). The built-ins' are in the list
-  # in config.exs; a plugin provider's is only known once the plugins are
-  # loaded. In a real boot Phoenix has already compiled the list by now, so
-  # this almost always only names the fields the filter misses (a warning the
-  # operator acts on in config); only a plain list, which tests set, is
-  # appended to. `{:keep, _}` is never touched. Sentry's scrubber reads the
-  # registry either way.
-  defp filter_challenge_response_fields do
-    current = Application.get_env(:phoenix, :filter_parameters, [])
+  # Phoenix's `:filter_parameters` for this boot (#2508). Kiln's own list is
+  # `config :kiln_cms, :filter_parameters`, not Phoenix's key: Phoenix
+  # compiles its key when it starts, before the plugins are loaded, so a
+  # plugin provider's field could never be added to it. Here, with the
+  # plugins loaded, the filter is compiled into Phoenix's key the way Phoenix
+  # would have (`Phoenix.Logger.filter_values/2` reads the key on every call,
+  # so it applies from the first request on). See `filter_parameters/3`.
+  defp install_filter_parameters do
+    {filter, warnings} =
+      filter_parameters(
+        Application.get_env(:phoenix, :filter_parameters),
+        Application.get_env(:kiln_cms, :filter_parameters, []),
+        KilnCMS.Challenge.Registry.response_fields()
+      )
 
-    case KilnCMS.Challenge.Registry.merge_filter_parameters(
-           current,
-           KilnCMS.Challenge.Registry.response_fields()
-         ) do
-      :unchanged ->
-        :ok
-
-      {:ok, filters} ->
-        Application.put_env(:phoenix, :filter_parameters, filters)
-
-      {:unfiltered, fields} ->
-        KilnCMS.Config.Report.warn(
-          "challenge_response_fields",
-          "A human-verification provider posts its token as #{Enum.join(fields, ", ")}, " <>
-            "which the request log does not filter: add it to config :phoenix, " <>
-            ":filter_parameters."
-        )
-    end
-
-    :ok
+    Enum.each(warnings, fn {source, message} -> KilnCMS.Config.Report.warn(source, message) end)
+    Application.put_env(:phoenix, :filter_parameters, filter)
   end
 
-  # The credential keys Kiln's sockets and routes take (`token`, `api_key`,
-  # `Authorization`, …) must stay in `:filter_parameters`, or a socket connect
-  # or LiveView mount logs them. Same shape as `filter_challenge_response_fields/0`:
-  # a plain list is appended to, a compiled or `{:keep, _}` one is reported.
-  defp filter_credential_parameters do
-    current = Application.get_env(:phoenix, :filter_parameters, [])
+  @doc false
+  # The compiled filter for Phoenix's `:filter_parameters`, and the
+  # `{source, message}` warnings to report. Pure, so it is tested without
+  # touching the application env every other test logs through.
+  #
+  # `phoenix` is what Phoenix's key holds at boot, `kiln` Kiln's own list,
+  # `fields` every human-verification provider's response field
+  # (`KilnCMS.Challenge.Registry.response_fields/0`). With `phoenix` unset,
+  # the default, the filter is `kiln` with every field and every credential
+  # key (`KilnCMS.Config.Redaction`) it misses appended. An operator who set
+  # Phoenix's key keeps it: Phoenix compiled it at its start, and it is only
+  # checked, a field, credential key or entry of Kiln's own list it misses
+  # reported. `{:keep, _}` is never touched
+  # either way.
+  @spec filter_parameters(term(), term(), [String.t()]) :: {term(), [{String.t(), String.t()}]}
+  def filter_parameters(phoenix, kiln, fields) do
+    current = if is_nil(phoenix), do: kiln, else: phoenix
+    # The list the operator edits: Kiln's on the default path, where a plain
+    # list is appended to and a warning means it is a `{:keep, _}`.
+    key = if is_nil(phoenix), do: "config :kiln_cms", else: "config :phoenix"
 
-    case KilnCMS.Config.Redaction.merge_filter_parameters(current) do
-      :unchanged ->
-        :ok
+    {current, challenge} =
+      case KilnCMS.Challenge.Registry.merge_filter_parameters(current, fields) do
+        :unchanged ->
+          {current, []}
 
-      {:ok, filters} ->
-        Application.put_env(:phoenix, :filter_parameters, filters)
+        {:ok, filters} ->
+          {filters, []}
 
-      {:unfiltered, keys} ->
-        KilnCMS.Config.Report.warn(
-          "filter_parameters",
-          "config :phoenix, :filter_parameters does not filter #{Enum.join(keys, ", ")}: " <>
-            "socket and request logs can carry these credentials. Add them to the list."
-        )
-    end
+        {:unfiltered, missing} ->
+          {current,
+           [
+             {"challenge_response_fields",
+              "A human-verification provider posts its token as #{Enum.join(missing, ", ")}, " <>
+                "which the request log does not filter: add it to #{key}, :filter_parameters."}
+           ]}
+      end
 
-    :ok
+    # The credential keys Kiln's sockets and routes take (`token`,
+    # `api_key`, `Authorization`, …) must stay filtered, or a socket connect
+    # or LiveView mount logs them.
+    {current, credentials} =
+      case KilnCMS.Config.Redaction.merge_filter_parameters(current) do
+        :unchanged ->
+          {current, []}
+
+        {:ok, filters} ->
+          {filters, []}
+
+        {:unfiltered, keys} ->
+          {current,
+           [
+             {"filter_parameters",
+              "#{key}, :filter_parameters does not filter #{Enum.join(keys, ", ")}: " <>
+                "socket and request logs can carry these credentials. Add them to the list."}
+           ]}
+      end
+
+    {Phoenix.Logger.compile_filter(current), challenge ++ credentials ++ kiln_keys(phoenix, kiln)}
   end
+
+  # An operator's own Phoenix list replaces Kiln's, so an entry Kiln added
+  # since they copied it (`email`, #3843) would go unfiltered unreported:
+  # the checks above know only credentials and provider fields.
+  defp kiln_keys(nil, _kiln), do: []
+
+  defp kiln_keys(phoenix, kiln) when is_list(kiln) do
+    case KilnCMS.Challenge.Registry.merge_filter_parameters(phoenix, kiln) do
+      {:unfiltered, missing} ->
+        [
+          {"filter_parameters_kiln",
+           "config :phoenix, :filter_parameters replaces Kiln's own list and does not filter " <>
+             "#{Enum.join(missing, ", ")}: request and LiveView logs can carry them. Move the " <>
+             "list to config :kiln_cms, :filter_parameters, or add them to it."}
+        ]
+
+      _filtered_or_plain ->
+        []
+    end
+  end
+
+  defp kiln_keys(_phoenix, _kiln), do: []
 
   # With tracing on, `KilnCMSWeb.RedactingSpanProcessor` must run first.
   defp warn_if_trace_redaction_missing do

@@ -1774,10 +1774,12 @@ for providers.
   `cf-turnstile-response`, `g-recaptcha-response` and the forms'
   `_kiln_challenge` are in `:filter_parameters` and the Sentry scrubber; the
   argument is `sensitive?` on both sign-in actions. A plugin provider's own
-  `response_field` is added to the Sentry scrubber from the registry, but not
-  to `:filter_parameters`, which Phoenix compiles before the plugins are
-  read: a boot warning (`challenge_response_fields`) asks the operator to add
-  it.
+  `response_field` is added to the Sentry scrubber from the registry, and to
+  the request log's filter at boot, once the plugins are loaded (#2508):
+  Kiln compiles its own list (`config :kiln_cms, :filter_parameters`) with
+  every provider's field into Phoenix's `:filter_parameters`. An operator who
+  sets Phoenix's key directly keeps it unextended; a boot warning
+  (`challenge_response_fields`) then asks them to add the field.
 - **Residual risks.**
   1. **Outage as a bypass, bounded.** An attacker who can make verification
      fail (a network position between Kiln and Cloudflare, or a provider

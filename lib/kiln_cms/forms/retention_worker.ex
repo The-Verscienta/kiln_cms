@@ -11,7 +11,8 @@ defmodule KilnCMS.Forms.RetentionWorker do
   list.
 
   One form or site that fails is logged and skipped, so it cannot hold up
-  every other site's deletions; the run then returns an error, and Oban
+  every other site's deletions. A form whose prune raises, rather than
+  returning an error, counts as failed too (#3843); the run then returns an error, and Oban
   retries it. A retry is harmless: a pruned entry no longer matches.
 
   ## When it runs
@@ -87,17 +88,23 @@ defmodule KilnCMS.Forms.RetentionWorker do
 
   defp prune_form(form, org_id, actor) do
     case CMS.prune_expired_form_submissions(form.id, actor: actor, tenant: org_id) do
-      {:ok, deleted} ->
-        %{deleted: deleted, failed: 0}
-
-      {:error, error} ->
-        Logger.warning(
-          "form retention: form_id=#{form.id} org_id=#{org_id} not pruned: " <>
-            Exception.message(error)
-        )
-
-        %{deleted: 0, failed: 1}
+      {:ok, deleted} -> %{deleted: deleted, failed: 0}
+      {:error, error} -> not_pruned(form, org_id, error)
     end
+  rescue
+    # The prune's own queries raise (a database error, a cutoff out of
+    # range): skip this form like one that returned an error. Batches it
+    # committed before the raise stay deleted, and a retry picks up the rest.
+    error -> not_pruned(form, org_id, error)
+  end
+
+  defp not_pruned(form, org_id, error) do
+    Logger.warning(
+      "form retention: form_id=#{form.id} org_id=#{org_id} not pruned: " <>
+        Exception.message(error)
+    )
+
+    %{deleted: 0, failed: 1}
   end
 
   defp add(a, b), do: %{deleted: a.deleted + b.deleted, failed: a.failed + b.failed}

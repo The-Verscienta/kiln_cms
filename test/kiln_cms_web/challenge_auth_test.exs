@@ -800,7 +800,7 @@ defmodule KilnCMSWeb.ChallengeAuthTest do
     test "never carry a challenge token, in either spelling" do
       params = %{
         "user" => %{
-          "email" => "a@example.com",
+          "name" => "Ada Lovelace",
           "challenge_token" => "secret-token-1",
           "password" => "pw"
         },
@@ -811,18 +811,18 @@ defmodule KilnCMSWeb.ChallengeAuthTest do
       logged = params |> Phoenix.Logger.filter_values() |> inspect()
 
       refute logged =~ "secret-token"
-      assert logged =~ "a@example.com"
+      assert logged =~ "Ada Lovelace"
 
       assert Phoenix.Logger.filter_values(params)["user"]["challenge_token"] == "[FILTERED]"
       assert Phoenix.Logger.filter_values(params)["cf-turnstile-response"] == "[FILTERED]"
     end
 
     test "never carry the field reCAPTCHA's own markup posts (#2249)" do
-      params = %{"g-recaptcha-response" => "secret-token-4", "email" => "a@example.com"}
+      params = %{"g-recaptcha-response" => "secret-token-4", "name" => "Ada Lovelace"}
 
       assert Phoenix.Logger.filter_values(params) == %{
                "g-recaptcha-response" => "[FILTERED]",
-               "email" => "a@example.com"
+               "name" => "Ada Lovelace"
              }
     end
 

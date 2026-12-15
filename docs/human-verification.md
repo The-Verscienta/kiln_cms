@@ -587,22 +587,29 @@ Tokens are never logged: `challenge_token`, `cf-turnstile-response`,
 request logs and scrubbed from error reports.
 
 An installed plugin's provider may post its token under a field of its own
-(`response_field`), whether or not it is the one in use. Kiln scrubs that
-field from error reports by itself, but
-it cannot add it to the request log's filter: Phoenix compiles
-`:filter_parameters` when it starts, before the plugins are read. Kiln
-instead warns at boot: "A human-verification provider posts its token as
-my-captcha-response, which the request log does not filter: add it to config
-:phoenix, :filter_parameters." Add it in your overlay's `config/project.exs`.
-A config list there replaces the core's rather than adding to it, so copy the
-whole list from `config/config.exs` and append the field:
+(`response_field`), whether or not it is the one in use. Kiln keeps that
+field out of request logs and error reports by itself (#2508): its own
+filter list is `config :kiln_cms, :filter_parameters`, and at boot, once the
+plugins are loaded, Kiln adds every provider's field to it and hands the
+result to Phoenix. To filter more fields of your own, set that key in your
+overlay's `config/project.exs`. A config list there replaces the core's
+rather than adding to it, so copy the whole list from `config/config.exs`
+and append to it:
 
 ```elixir
-config :phoenix, :filter_parameters, [
+config :kiln_cms, :filter_parameters, [
   # ...every entry from the core's config/config.exs...
-  "my-captcha-response"
+  "my-own-secret-field"
 ]
 ```
+
+An overlay that sets `config :phoenix, :filter_parameters` itself replaces
+Kiln's filter outright, and Kiln adds nothing to it. Kiln then warns at boot
+about a provider field it misses: "A human-verification provider posts its
+token as my-captcha-response, which the request log does not filter: add it
+to config :phoenix, :filter_parameters." It warns the same way about an entry
+of Kiln's own list that yours misses, such as `email`. Add them to that
+list, or move the list to `config :kiln_cms, :filter_parameters`.
 
 ## For API clients
 
@@ -901,7 +908,7 @@ is not fully configured, has the same effect on forms.
 | No widget ever appears, and the boot log says "CHALLENGE_PROVIDER is set to an unrecognized value" and ends "Expected a provider id: turnstile, recaptcha or a plugin's (a-z, 0-9, _)." | The value is not shaped like a provider id: a lowercase letter, then up to 31 lowercase letters, digits or `_`. Surrounding spaces and capitals are ignored, so `Turnstile` works. `mix kiln.plugins.doctor` fails on the same value before you deploy. |
 | No widget ever appears, and the boot log says "Human verification is configured (CHALLENGE_PROVIDER="hcaptcha") but names no installed provider (installed: turnstile, recaptcha); no challenge will be required until it is fixed." | No installed provider has that id: a typo, or a plugin that is not installed or not registered in `:plugins`. The line lists the ids that are installed. `mix kiln.plugins.doctor` says the same before you deploy. |
 | No widget ever appears, and the boot log says "... but names a provider that does not meet the provider contract: ..." | A plugin's provider failed Kiln's check, for example a script URL its own policy sources do not cover. The rest of the line names each problem. Fix or update the plugin; `mix kiln.plugins.doctor` lists the same problems. |
-| The boot log says "A human-verification provider posts its token as ..., which the request log does not filter: add it to config :phoenix, :filter_parameters." | An installed plugin's provider posts its token under its own field name. Error reports already scrub it; add it to the request log's filter as [Privacy](#privacy) shows. |
+| The boot log says "A human-verification provider posts its token as ..., which the request log does not filter: add it to config :phoenix, :filter_parameters." (or `config :kiln_cms`) | An installed plugin's provider posts its token under its own field name, and the list the message names doesn't filter it. Error reports already scrub it; add it to that list as [Privacy](#privacy) shows. |
 | The widget says "The human-verification check could not load." and, under it, "If you use a content blocker, allow challenges.cloudflare.com." (with reCAPTCHA, "allow www.recaptcha.net, www.gstatic.com.") | The provider's script did not load or never became ready: an ad or script blocker, or a network that blocks the provider. A blocker that swaps in an empty stand-in script gets the same line. Allowing the named hosts in the blocker, or on the network, fixes it. |
 | The widget says "The human-verification check could not load." with no line about a content blocker | The script loaded, but the widget itself reported an error or refused to draw: this host missing from the provider's key, or a blocker that stops only the provider's frame, not its script. With reCAPTCHA, also a site key Google does not accept; its own widget says so (see the next row). |
 | reCAPTCHA's widget shows "ERROR for site owner:" and a reason, such as "Invalid site key" | Google refused the site key on this host: a wrong `CHALLENGE_SITE_KEY`, a key that is not a v2 checkbox key, a host missing from the key's domains, or Google's published test site key, which no longer renders (see [Trying it on a development machine](#trying-it-on-a-development-machine)). |
