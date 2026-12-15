@@ -1132,6 +1132,9 @@ mount. A key that *contains* a listed string is written as `[FILTERED]`,
 case-sensitively. Besides passwords and the human-verification fields, the
 list holds the keys Kiln's sockets and links take a credential under:
 `token`, `secret`, `authorization`, `Authorization`, `api_key`, `unlock`.
+It also holds `email` (#3843), so a visitor's or user's address is not
+written either. Being a substring match, it masks every key with `email` in
+it, `notify_emails` and `email_verified` among them.
 
 ```text
 CONNECTED TO KilnCMSWeb.CollabSocket in 1ms

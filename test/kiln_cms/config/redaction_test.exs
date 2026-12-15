@@ -27,6 +27,22 @@ defmodule KilnCMS.Config.RedactionTest do
       assert filtered["vsn"] == "2.0.0"
     end
 
+    # #3843: a visitor's or user's address stays out of request and
+    # LiveView event logs. By substring, so `notify_emails` goes too.
+    test "the configured list masks an email address under any key naming one" do
+      params = %{
+        "email" => "ada@example.com",
+        "user" => %{"email" => "ada@example.com", "name" => "Ada"},
+        "work_email" => "ada@example.com",
+        "notify_emails" => "ada@example.com"
+      }
+
+      filtered = Phoenix.Logger.filter_values(params)
+
+      refute inspect(filtered) =~ "ada@example.com"
+      assert filtered["user"]["name"] == "Ada"
+    end
+
     test "the configured list already holds every required key" do
       assert Redaction.merge_filter_parameters(Application.get_env(:phoenix, :filter_parameters)) ==
                :unchanged
