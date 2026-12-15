@@ -32,7 +32,8 @@ defmodule KilnCMS.CMS.Changes.KeepSectionLayouts do
   `authorize?`) in the record's org; a refused read or write fails the field
   write with `KilnCMS.CMS.Errors.SectionLayoutNotKept`, so the change fails
   closed rather than leaving an orphaned row. That includes a layout read
-  that fails outright (a row this release cannot load): Ash rolls a
+  that fails outright (a database error; before #3293, also a layout
+  row a newer release wrote): Ash rolls a
   transaction back at once on such a read, so the layouts are kept inside a
   nested transaction, where that rollback ends and its error is tagged; the
   field write then rolls back with it (#3062). The fields admin names the

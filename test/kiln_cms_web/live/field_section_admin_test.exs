@@ -79,10 +79,11 @@ defmodule KilnCMSWeb.FieldSectionAdminTest do
     |> render_change()
   end
 
-  # A display a newer release wrote: this one cannot load the row.
-  defp unloadable!(layout) do
+  # A display a newer release wrote (#3293): it loads, as an `UnknownAtom`,
+  # and renders as the default accordion.
+  defp newer!(layout) do
     KilnCMS.Repo.query!("UPDATE field_sections SET display = $1 WHERE id = $2", [
-      "zz_display_from_a_newer_release_3062",
+      "zz_display_from_a_newer_release_3293",
       Ecto.UUID.dump!(layout.id)
     ])
   end
@@ -287,6 +288,7 @@ defmodule KilnCMSWeb.FieldSectionAdminTest do
          %{conn: conn} do
       admin = authed_user(:admin)
       latin = field!(admin, "fsa_latin", 0, "Fsa Identity")
+      other = field!(admin, "fsa_other", 1, nil)
 
       layout =
         CMS.create_field_section!(%{content_type: :page, name: "Fsa Identity", display: :tab},
@@ -295,8 +297,9 @@ defmodule KilnCMSWeb.FieldSectionAdminTest do
 
       {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/fields")
 
-      # A row this release cannot load (#3062): the delete can't remove it.
-      unloadable!(layout)
+      # A field of the type this release cannot load (#3062, #3293): the
+      # delete's prune can't read the type's fields, so the layout can't go.
+      KilnCMS.NewerReleaseRows.field_width!(other.id)
 
       html = render_click(lv, "delete", %{"id" => latin.id})
 
@@ -539,6 +542,188 @@ defmodule KilnCMSWeb.FieldSectionAdminTest do
 
       assert %{"Fsa Identity" => %{display: :tab}} = layouts()
       refute Map.has_key?(layouts(), "Names")
+    end
+  end
+
+  describe "a layout a newer release wrote (#3293)" do
+    test "shows as from a newer release, and choosing Accordion resets it",
+         %{conn: conn} do
+      admin = authed_user(:admin)
+      field!(admin, "fsa_latin", 0, "Fsa Identity")
+
+      layout =
+        CMS.create_field_section!(%{content_type: :page, name: "Fsa Identity", display: :tab},
+          actor: admin
+        )
+
+      newer!(layout)
+
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/fields")
+
+      # Shown first and no option selected: the browser shows the prompt.
+      assert has_element?(
+               lv,
+               ~s(#sections-type-page-0-display option[value=""]),
+               "From a newer release"
+             )
+
+      refute has_element?(lv, "#sections-type-page-0-display option[selected]")
+
+      # It renders as an accordion here, so "Starts" is offered.
+      refute has_element?(lv, "#sections-type-page-0-initially[disabled]")
+
+      lay_out(lv, 0, %{"display" => "accordion"})
+
+      refute render(lv) =~ "Couldn&#39;t save the section layout."
+      assert layouts() == %{}
+    end
+
+    test "changing only Starts keeps the display it renders as", %{conn: conn} do
+      admin = authed_user(:admin)
+      field!(admin, "fsa_latin", 0, "Fsa Identity")
+
+      layout =
+        CMS.create_field_section!(%{content_type: :page, name: "Fsa Identity", display: :tab},
+          actor: admin
+        )
+
+      newer!(layout)
+
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/fields")
+
+      # "Shown as" still on its prompt, so it posts "".
+      lay_out(lv, 0, %{"display" => "", "initially" => "collapsed"})
+
+      refute render(lv) =~ "Couldn&#39;t save the section layout."
+      assert %{"Fsa Identity" => %{display: :accordion, initially: :collapsed}} = layouts()
+    end
+
+    test "an unknown Starts alone does not put Shown as on the prompt", %{conn: conn} do
+      admin = authed_user(:admin)
+      field!(admin, "fsa_latin", 0, "Fsa Identity")
+
+      layout =
+        CMS.create_field_section!(%{content_type: :page, name: "Fsa Identity", display: :tab},
+          actor: admin
+        )
+
+      KilnCMS.Repo.query!(~s(UPDATE field_sections SET "initially" = $1 WHERE id = $2), [
+        "zz_initially_from_a_newer_release_3293",
+        Ecto.UUID.dump!(layout.id)
+      ])
+
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/fields")
+
+      assert has_element?(lv, ~s(#sections-type-page-0-display option[value="tab"][selected]))
+      refute has_element?(lv, ~s(#sections-type-page-0-display option[value=""]))
+    end
+
+    test "choosing a layout replaces it, keeping a disabled Starts at the default",
+         %{conn: conn} do
+      admin = authed_user(:admin)
+      field!(admin, "fsa_latin", 0, "Fsa Identity")
+
+      layout =
+        CMS.create_field_section!(%{content_type: :page, name: "Fsa Identity", display: :tab},
+          actor: admin
+        )
+
+      KilnCMS.Repo.query!("UPDATE field_sections SET \"initially\" = $1 WHERE id = $2", [
+        "zz_initially_from_a_newer_release_3293",
+        Ecto.UUID.dump!(layout.id)
+      ])
+
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/fields")
+
+      # A tab posts no "Starts": the unknown one stands as the default.
+      render_change(lv, "section_layout", %{
+        "scope" => "page",
+        "name" => "Fsa Identity",
+        "section" => %{"display" => "fieldset"}
+      })
+
+      refute render(lv) =~ "Couldn&#39;t save the section layout."
+      assert %{"Fsa Identity" => %{display: :fieldset, initially: :auto}} = layouts()
+    end
+
+    test "a save of another section keeps it when no field is in it", %{conn: conn} do
+      admin = authed_user(:admin)
+      field!(admin, "fsa_latin", 0, "Fsa Identity")
+      orphan = orphan_layout!(%{content_type: :page, name: "Fsa Newer", display: :tab})
+      newer!(orphan)
+
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/fields")
+
+      lay_out(lv, 0, %{"display" => "fieldset"})
+
+      assert %{"Fsa Identity" => %{display: :fieldset}, "Fsa Newer" => _kept} = layouts()
+    end
+
+    test "a field Save that moves its section's last field away is not blocked by it",
+         %{conn: conn} do
+      admin = authed_user(:admin)
+      latin = field!(admin, "fsa_latin", 0, "Fsa Identity")
+
+      layout =
+        CMS.create_field_section!(%{content_type: :page, name: "Fsa Identity", display: :tab},
+          actor: admin
+        )
+
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/fields")
+      newer!(layout)
+
+      render_click(lv, "edit", %{"id" => latin.id})
+
+      html =
+        lv
+        |> form("#edit-field-#{latin.id}", field_definition: %{section: "Names"})
+        |> render_submit()
+
+      # Before #3293 the row failed to load, and the Save was refused with
+      # "Couldn't save the section layout.". Now it saves, and the layout
+      # moves as what the editor shows (the default), so no row is left.
+      refute html =~ "Couldn&#39;t save the section layout."
+      assert CMS.get_field_definition!(latin.id, actor: admin).section == "Names"
+      assert layouts() == %{}
+    end
+
+    test "a field Save whose layout cannot be pruned says so, and saves nothing",
+         %{conn: conn} do
+      admin = authed_user(:admin)
+      latin = field!(admin, "fsa_latin", 0, "Fsa Identity")
+      other = field!(admin, "fsa_other", 1, nil)
+
+      CMS.create_field_section!(%{content_type: :page, name: "Fsa Identity", display: :tab},
+        actor: admin
+      )
+
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/fields")
+      render_click(lv, "edit", %{"id" => latin.id})
+
+      # A field of the type this release cannot load: the prune's read of the
+      # type's fields fails, so the layout can't be kept in step.
+      KilnCMS.NewerReleaseRows.field_width!(other.id)
+
+      html =
+        lv
+        |> form("#edit-field-#{latin.id}", field_definition: %{section: "Names"})
+        |> render_submit()
+
+      assert html =~ "Couldn&#39;t save the section layout."
+      assert CMS.get_field_definition!(latin.id, actor: admin).section == "Fsa Identity"
+      assert %{"Fsa Identity" => %{display: :tab}} = layouts()
+    end
+
+    test "the Sections panel links the guide's section layout messages", %{conn: conn} do
+      admin = authed_user(:admin)
+      field!(admin, "fsa_latin", 0, "Fsa Identity")
+
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/fields")
+
+      assert has_element?(
+               lv,
+               ~s(#sections-type-page-help a[href$="extending-content.md#if-a-section-layout-does-not-save"])
+             )
     end
   end
 

@@ -807,6 +807,30 @@ defmodule KilnCMS.CMS.FieldSyncTest do
       assert field_count(export!(admin)) == field_count(doc)
     end
 
+    test "a layout a newer release wrote is left out of the export, and kept by its import",
+         %{admin: admin} do
+      model!(admin)
+      %{id: id} = Enum.find(sections(admin), &(&1.name == "Identity"))
+
+      # #3293: it loads here, and renders as the default.
+      KilnCMS.Repo.query!("UPDATE field_sections SET display = $1 WHERE id = $2", [
+        "zz_display_from_a_newer_release_3293",
+        Ecto.UUID.dump!(id)
+      ])
+
+      doc = export!(admin)
+      refute Enum.any?(owner(doc, "compiled", "post")["sections"], &(&1["name"] == "Identity"))
+
+      assert {:ok, report} = apply!(doc, admin)
+      assert "post/section/Identity" in report.untouched
+      assert Enum.any?(sections(admin), &(&1.id == id))
+
+      # Nor does a prune delete it for being absent from the file.
+      assert {:ok, report} = apply!(doc, admin, prune?: true)
+      assert "post/section/Identity" in report.untouched
+      assert Enum.any?(sections(admin), &(&1.id == id))
+    end
+
     test "a file without a sections key declares none", %{admin: admin} do
       model!(admin)
       doc = update_in(export!(admin), ["owners", Access.all()], &Map.delete(&1, "sections"))
