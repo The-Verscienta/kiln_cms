@@ -13,6 +13,23 @@ defmodule KilnCMS.CMS.Changes.EnforceFormEntryLimits do
       applied to a submission held as spam, nor when the form has no email
       field or the submission left it blank.
 
+  ## The stored address (#3843)
+
+  Every submission through `KilnCMS.Forms.submit/3`, limited form or not,
+  stores that address, trimmed and lowercased, in the submission's internal
+  `limit_email` (nil when it filled no email field), and the per-address
+  count reads that column through the partial index
+  `form_submissions_limit_email_index` rather than each entry's `data`.
+  Stored for unlimited forms too, so a limit an admin adds later counts the
+  entries sent before it. Another creator, which passes no fields, stores it
+  only on a form with a per-address limit, the one case that reads them. An entry keeps the address it was
+  counted under: adding an email field above it, or renaming one, does not
+  move it. Entries stored before the column existed were backfilled from
+  the same rule (`20261215011047_backfill_form_submission_limit_email`).
+  An entry still without one (stored by the previous release during a
+  rolling deploy, or after a rollback) is counted the old way, on its
+  `data` under the field this submission is counted on.
+
   A count before the insert races: two submissions both see one place left
   and both take it. So the check runs in a `before_action`, after taking a
   transaction-scoped advisory lock keyed on the form: submissions to the same
@@ -48,8 +65,39 @@ defmodule KilnCMS.CMS.Changes.EnforceFormEntryLimits do
   end
 
   def change(changeset, _opts, _context) do
-    Ash.Changeset.before_action(changeset, &enforce/1)
+    Ash.Changeset.before_action(changeset, &store_and_enforce/1)
   end
+
+  # The address is stored from the fields `KilnCMS.Forms.submit/3` passes in
+  # the context, at no cost. Without them (another creator) the fields are
+  # read only for a form with a per-address limit, as before the column
+  # (#3843): a refused read then fails the create of a limited form alone.
+  # An entry stored without an address is counted on its `data`
+  # (`unstored_email_query/3`).
+  defp store_and_enforce(%{context: %{kiln_form_fields: fields}} = changeset)
+       when is_list(fields) do
+    email = submitted_email(changeset, fields)
+
+    changeset
+    |> store_email(email)
+    |> enforce(email)
+  end
+
+  defp store_and_enforce(changeset), do: enforce(changeset, :unread)
+
+  defp store_email(changeset, email),
+    do: Ash.Changeset.force_change_attribute(changeset, :limit_email, email && elem(email, 1))
+
+  # The address the count needs, read now if the form has a per-address
+  # limit and the fields were not in the context.
+  defp resolve_email(changeset, %{max_entries_per_email: limit}, :unread)
+       when is_integer(limit) do
+    email = submitted_email(changeset, form_fields(changeset))
+    {store_email(changeset, email), email}
+  end
+
+  defp resolve_email(changeset, _form, :unread), do: {changeset, nil}
+  defp resolve_email(changeset, _form, email), do: {changeset, email}
 
   defp enforce_leaving_spam(changeset) do
     leaving_spam? =
@@ -70,15 +118,16 @@ defmodule KilnCMS.CMS.Changes.EnforceFormEntryLimits do
     end
   end
 
-  defp enforce(changeset) do
+  defp enforce(changeset, email) do
     if limited?(changeset) do
       form = read_form(changeset)
 
       if no_limits?(form) do
         changeset
       else
+        {changeset, email} = resolve_email(changeset, form, email)
         lock(form.id)
-        check(changeset, form, changeset.tenant)
+        check(changeset, form, email)
       end
     else
       changeset
@@ -100,16 +149,22 @@ defmodule KilnCMS.CMS.Changes.EnforceFormEntryLimits do
   @doc """
   The changeset context `KilnCMS.Forms.submit/3` passes with a submission's
   create: the limits of the form it read, so a form with none skips the
-  re-read and the lock.
+  re-read and the lock, and its fields when they are loaded, so the stored
+  address needs no field read either.
   """
   @spec limits_context(map()) :: map()
   def limits_context(form) do
-    %{
+    limits = %{
       kiln_form_limits: %{
         max_entries: Map.get(form, :max_entries),
         max_entries_per_email: Map.get(form, :max_entries_per_email)
       }
     }
+
+    case Map.get(form, :fields) do
+      fields when is_list(fields) -> Map.put(limits, :kiln_form_fields, fields)
+      _not_loaded -> limits
+    end
   end
 
   defp no_limits?(form), do: is_nil(form.max_entries) and is_nil(form.max_entries_per_email)
@@ -126,7 +181,8 @@ defmodule KilnCMS.CMS.Changes.EnforceFormEntryLimits do
     )
   end
 
-  defp check(changeset, form, tenant) do
+  defp check(changeset, form, email) do
+    tenant = changeset.tenant
     spam? = Ash.Changeset.get_attribute(changeset, :status) == :spam
 
     cond do
@@ -136,7 +192,7 @@ defmodule KilnCMS.CMS.Changes.EnforceFormEntryLimits do
       spam? ->
         changeset
 
-      field = email_over_limit(changeset, form, tenant) ->
+      field = email_over_limit(email, form, tenant) ->
         Ash.Changeset.add_error(
           changeset,
           FormEntryLimit.exception(limit: :per_email, field: field)
@@ -177,40 +233,77 @@ defmodule KilnCMS.CMS.Changes.EnforceFormEntryLimits do
   end
 
   # The name of the email field whose address is over the limit, or nil.
-  defp email_over_limit(_changeset, %{max_entries_per_email: nil}, _tenant), do: nil
+  defp email_over_limit(_email, %{max_entries_per_email: nil}, _tenant), do: nil
+  defp email_over_limit(nil, _form, _tenant), do: nil
 
-  defp email_over_limit(changeset, form, tenant) do
-    data = Ash.Changeset.get_attribute(changeset, :data) || %{}
+  defp email_over_limit({name, address}, form, tenant) do
+    used =
+      count(per_email_query(form.id, address), tenant) +
+        count(unstored_email_query(form.id, name, address), tenant)
 
-    with {name, address} <- submitted_email(form, data, tenant) do
-      form_id = form.id
+    if used >= form.max_entries_per_email, do: name
+  end
 
-      used =
-        FormSubmission
-        |> Ash.Query.filter(
-          form_id == ^form_id and status != :spam and
-            fragment("lower(btrim(? ->> ?))", data, ^name) == ^address
-        )
-        |> count(tenant)
+  @doc false
+  # The per-address count's query: one form's non-spam entries stored under
+  # `address`. Spam is left out with a literal, not a bound `:spam`: the
+  # partial index `form_submissions_limit_email_index` holds only rows where
+  # `status <> 'spam'`, and Postgres uses it only when it can see the query
+  # asks for no others. Behind a parameter it can't, once it plans a cached
+  # statement generically.
+  @spec per_email_query(Ecto.UUID.t(), String.t()) :: Ash.Query.t()
+  def per_email_query(form_id, address) do
+    Ash.Query.filter(
+      FormSubmission,
+      form_id == ^form_id and fragment("? <> 'spam'", status) and limit_email == ^address
+    )
+  end
 
-      if used >= form.max_entries_per_email, do: name
-    end
+  @doc false
+  # The entries with no stored address, matched the way every entry was
+  # before the column (#3843): its `data` under `name`, the field this
+  # submission is counted on. The backfill fills the column once, but a node
+  # still on the previous release during a rolling deploy, or after a
+  # rollback, stores entries without it, and they must still count. A second
+  # count, not an `OR` in the first: each reads its own range of the same
+  # index (`limit_email IS NULL` is one), where an `OR` leaves Postgres a
+  # filter over every entry of the form.
+  @spec unstored_email_query(Ecto.UUID.t(), String.t(), String.t()) :: Ash.Query.t()
+  def unstored_email_query(form_id, name, address) do
+    Ash.Query.filter(
+      FormSubmission,
+      form_id == ^form_id and fragment("? <> 'spam'", status) and is_nil(limit_email) and
+        fragment(
+          "lower(regexp_replace(? ->> ?, '^[[:space:]]+|[[:space:]]+$', '', 'g'))",
+          data,
+          ^name
+        ) == ^address
+    )
   end
 
   # The first email field, in form order, this submission filled, and its
-  # value normalised the way the count compares it.
-  defp submitted_email(form, data, tenant) do
-    form.id
-    |> CMS.form_fields_for!(
-      actor: KilnCMS.Forms.system(),
-      authorize_with: :error,
-      tenant: tenant
-    )
+  # value normalised the way the count compares it: `{name, address}`, or nil.
+  defp submitted_email(changeset, fields) do
+    data = Ash.Changeset.get_attribute(changeset, :data) || %{}
+
+    fields
     |> KilnCMS.Forms.input_fields()
     |> Enum.find_value(fn
       %{field_type: :email, name: name} -> normalized_email(name, Map.get(data, name))
       _other -> nil
     end)
+  end
+
+  # A read as the form pipeline with `authorize_with: :error`: a refused read
+  # must not read as "no email field", and so let the address through.
+  defp form_fields(changeset) do
+    changeset
+    |> Ash.Changeset.get_attribute(:form_id)
+    |> CMS.form_fields_for!(
+      actor: KilnCMS.Forms.system(),
+      authorize_with: :error,
+      tenant: changeset.tenant
+    )
   end
 
   defp normalized_email(name, value) when is_binary(value) do

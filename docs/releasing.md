@@ -786,7 +786,11 @@ From 1.0 every schema change follows this policy (#1716):
    succeed. Keep the old table or column in place.
 2. **Migrate.** Backfill in an Oban job or a release task, not in the
    migration. From this release on, the code writes both shapes (or the new
-   one only) and reads the new one.
+   one only) and reads the new one. The exception is a column the new
+   release reads from its first request: its backfill may run inside the
+   migration, batched and safe to rerun, because a later job would leave
+   the new code reading an empty column until it ran
+   (`20261215011047_backfill_form_submission_limit_email`, #3843).
 3. **Contract.** Drop, rename or tighten only in a **later** release, once no
    release that could still be running reads the old shape. That is at least
    the release after the one that stopped reading it.

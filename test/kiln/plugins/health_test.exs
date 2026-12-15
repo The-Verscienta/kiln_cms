@@ -234,6 +234,20 @@ defmodule Kiln.Plugins.HealthTest do
 
   defp hex_requests, do: Enum.filter(requests(), &match?({"hex.pm", _}, &1))
 
+  # The round a caller started without waiting has finished.
+  # `warm/1` answers `:started` before the task registers the warmer's name,
+  # so "no warmer" alone can hold before the round has begun. Wait for the
+  # round's answer to be cached as well.
+  defp round_done(installed) do
+    eventually(
+      fn ->
+        match?(%Report{state: :fresh}, Health.cached(installed: installed)) and
+          Process.whereis(Health.warmer_name()) == nil
+      end,
+      timeout_ms: 15_000
+    )
+  end
+
   defp slow_plugin(package),
     do: hex_plugin(plugin: Module.concat(Slow, package), name: package, package: package)
 
@@ -817,6 +831,99 @@ defmodule Kiln.Plugins.HealthTest do
       after
         Process.unregister(Health.warmer_name())
       end
+    end
+  end
+
+  # #3136: `POST /api/security/plugin-health/check`'s trigger. It never
+  # waits, always forces, and shares the floor with System's button.
+  describe "warm(force: true)" do
+    test "is disabled when checks are off, and asks nothing" do
+      stub()
+      assert Health.warm(installed: [hex_plugin()], force: true) == :disabled
+      assert requests() == []
+    end
+
+    test "has nothing to check when no plugin comes from Hex, git or a path" do
+      enable()
+      stub()
+      assert Health.warm(installed: [overlay_plugin()], force: true) == :nothing_to_check
+      assert Process.whereis(Health.warmer_name()) == nil
+      assert requests() == []
+    end
+
+    test "starts a forced round even when the cache is fresh, without waiting for it" do
+      enable()
+      blocking_stub()
+      installed = [hex_plugin()]
+      Health.put_cache(%{hex: %{"jason" => {:error, :timeout}}, notices: {:ok, []}})
+
+      # Answers while the round is still blocked on hex.pm.
+      assert Health.warm(installed: installed, force: true) == :started
+      assert_receive {:blocked, fetcher}, 2_000
+      send(fetcher, :release)
+      round_done(installed)
+
+      assert {"hex.pm", "/api/packages/jason"} in requests()
+      assert %Report{state: :fresh} = Health.cached(installed: installed)
+    end
+
+    test "is floored for a minute after System's forced check" do
+      enable()
+      stub()
+      installed = [hex_plugin()]
+
+      Health.check(installed: installed, force: true)
+      assert [_ | _] = requests()
+
+      assert Health.warm(installed: installed, force: true) == :floored
+      assert Process.whereis(Health.warmer_name()) == nil
+      assert requests() == []
+    end
+
+    test "floors System's forced check for a minute after it" do
+      enable()
+      stub()
+      installed = [hex_plugin()]
+
+      assert Health.warm(installed: installed, force: true) == :started
+      round_done(installed)
+      assert [_ | _] = requests()
+
+      Health.check(installed: installed, force: true)
+      assert requests() == []
+      assert Health.warm(installed: installed, force: true) == :floored
+    end
+
+    test "under the floor with nothing fresh cached, fills the cache without forcing" do
+      enable()
+      stub()
+
+      # A forced round that covered no hex.pm plugin sets the floor; a hex.pm
+      # plugin's answer is then missing from the cache.
+      Health.check(installed: [path_plugin()], force: true)
+      _ = requests()
+      installed = [hex_plugin()]
+      assert Health.cached(installed: installed) == nil
+
+      assert Health.warm(installed: installed, force: true) == :started
+      round_done(installed)
+
+      assert {"hex.pm", "/api/packages/jason"} in requests()
+      assert %Report{} = Health.cached(installed: installed)
+    end
+
+    test "answers :in_flight while a warmer runs, and starts nothing" do
+      enable()
+      stub()
+      Process.register(self(), Health.warmer_name())
+
+      try do
+        assert Health.warm(installed: [hex_plugin()], force: true) == :in_flight
+      after
+        Process.unregister(Health.warmer_name())
+      end
+
+      assert requests() == []
     end
   end
 

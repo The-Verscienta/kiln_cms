@@ -353,17 +353,17 @@ defmodule KilnCMS.Backups.Destination.RcloneTest do
 
   describe "location/1 and Destination.overlap?/2" do
     test "foo:bar, foo:bar/ and foo:/bar are one location" do
-      assert Rclone.location("foo:bar") == {:rclone, "foo", ["bar"]}
-      assert Rclone.location("foo:bar/") == Rclone.location("foo:bar")
-      assert Rclone.location("foo:/bar") == Rclone.location("foo:bar")
-      assert Rclone.location("foo:bar//baz/./") == {:rclone, "foo", ["bar", "baz"]}
+      assert Rclone.place("foo:bar") == {:rclone, "foo", ["bar"]}
+      assert Rclone.place("foo:bar/") == Rclone.place("foo:bar")
+      assert Rclone.place("foo:/bar") == Rclone.place("foo:bar")
+      assert Rclone.place("foo:bar//baz/./") == {:rclone, "foo", ["bar", "baz"]}
 
-      assert Rclone.location(stored(%{"remote_name" => "foo", "path" => "/bar/"})) ==
-               Rclone.location("foo:bar")
+      assert Rclone.place(stored(%{"remote_name" => "foo", "path" => "/bar/"})) ==
+               Rclone.place("foo:bar")
     end
 
     test "equal or nested locations overlap; siblings and other remotes don't" do
-      overlap? = fn a, b -> Destination.overlap?(Rclone.location(a), Rclone.location(b)) end
+      overlap? = fn a, b -> Destination.overlap?(Rclone.place(a), Rclone.place(b)) end
 
       assert overlap?.("foo:bar", "foo:bar/")
       assert overlap?.("foo:bar", "foo:bar/baz")
@@ -376,17 +376,17 @@ defmodule KilnCMS.Backups.Destination.RcloneTest do
     end
 
     test "a connection string is compared by the name rclone gets for it" do
-      assert Rclone.location(@conn_remote) == {:rclone, "kiln_offsite", ["bucket"]}
-      refute Destination.overlap?(Rclone.location(@conn_remote), Rclone.location("s3:bucket"))
+      assert Rclone.place(@conn_remote) == {:rclone, "kiln_offsite", ["bucket"]}
+      refute Destination.overlap?(Rclone.place(@conn_remote), Rclone.place("s3:bucket"))
     end
 
     test "a local-path remote is a local location, comparable with a Local destination" do
-      assert Rclone.location("/var/backups/offsite") == {:local, ["var", "backups", "offsite"]}
+      assert Rclone.place("/var/backups/offsite") == {:local, ["var", "backups", "offsite"]}
 
       local = %Config{kind: "local", settings: %{"path" => "/var/backups/offsite/site"}}
 
       assert Destination.overlap?(
-               Rclone.location("/var/backups/offsite/"),
+               Rclone.place("/var/backups/offsite/"),
                Destination.location(local)
              )
 

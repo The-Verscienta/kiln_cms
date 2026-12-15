@@ -1046,10 +1046,10 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
            "backend by its name" do
       local = row("local", %{"path" => "/mnt/backups/kiln"})
 
-      assert Retention.prune_blocker(:env, [local], Rclone.location("/mnt/backups")) ==
+      assert Retention.prune_blocker(:env, [local], Rclone.place("/mnt/backups")) ==
                :destination_overlap
 
-      assert Retention.prune_blocker(:env, [local], Rclone.location(":local:/mnt/backups")) ==
+      assert Retention.prune_blocker(:env, [local], Rclone.place(":local:/mnt/backups")) ==
                nil
     end
 

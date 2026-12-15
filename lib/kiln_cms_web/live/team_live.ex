@@ -370,8 +370,19 @@ defmodule KilnCMSWeb.TeamLive do
          )
        )}
     else
-      {:error, error} -> {:noreply, put_flash(socket, :error, ash_error_message(error))}
-      _ -> {:noreply, socket}
+      {:error, error} ->
+        message =
+          ash_error_message(error,
+            labels: %{
+              granted_role: gettext("Grant tier"),
+              granted_role_expires_at: gettext("Expires")
+            }
+          )
+
+        {:noreply, put_flash(socket, :error, message)}
+
+      _ ->
+        {:noreply, socket}
     end
   end
 

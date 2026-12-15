@@ -128,6 +128,17 @@ defmodule KilnCMSWeb.PluginHealthJSON do
     }
   end
 
+  @doc """
+  The response body for `POST /api/security/plugin-health/check` (#3136):
+  the same `version` and the state `Kiln.Plugins.Health.warm/1` answered —
+  `started`, `in_flight`, `floored`, `disabled` or `nothing_to_check` today,
+  an open set like every value here. Nothing about the report: the monitor
+  reads that from `GET /api/security/plugin-health` once the check is done.
+  """
+  @spec check(%{state: atom()}) :: map()
+  def check(%{state: state}) when is_atom(state),
+    do: %{"version" => @version, "state" => Atom.to_string(state)}
+
   defp counts(plugins) do
     Enum.reduce(
       plugins,

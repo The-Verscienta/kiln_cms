@@ -1061,7 +1061,7 @@ defmodule KilnCMS.Backups.Destination.S3Test do
       assert Endpoint.url(path, "") == "https://kiln-backups.s3.amazonaws.com/legacy"
 
       # Its location is as stored: the overlap checks read it both ways.
-      assert S3.location(legacy) ==
+      assert S3.place(legacy) ==
                {:s3, "kiln-backups.s3.amazonaws.com", 443, "legacy", ["site", "a"]}
     end
   end
@@ -1157,6 +1157,6 @@ defmodule KilnCMS.Backups.Destination.S3Test do
 
   test "describe/1 and location/1 name no secret" do
     assert S3.describe(config()) == "s3://kiln-backups/site/a (s3.test)"
-    assert S3.location(config()) == {:s3, "s3.test", 443, "kiln-backups", ["site", "a"]}
+    assert S3.place(config()) == {:s3, "s3.test", 443, "kiln-backups", ["site", "a"]}
   end
 end

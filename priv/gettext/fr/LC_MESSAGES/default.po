@@ -270,6 +270,13 @@ msgid_plural "%{count} entries already received keep the old key “%{old}”."
 msgstr[0] "%{count} entrée déjà reçue conserve l'ancienne clé « %{old} »."
 msgstr[1] "%{count} entrées déjà reçues conservent l'ancienne clé « %{old} »."
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} entry in Spam was held because its human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then."
+msgid_plural "%{count} entries in Spam were held because their human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then."
+msgstr[0] "%{count} réponse dans Spam a été retenue car sa vérification humaine a été effectuée sur un site que ce déploiement ne sert pas. Si un site headless envoie ce formulaire, demandez à l'opérateur d'ajouter son nom d'hôte à CHALLENGE_HOSTNAMES. Les réponses retenues sont supprimées avec le reste de Spam : examinez-les avant leur suppression."
+msgstr[1] "%{count} réponses dans Spam ont été retenues car leur vérification humaine a été effectuée sur un site que ce déploiement ne sert pas. Si un site headless envoie ce formulaire, demandez à l'opérateur d'ajouter son nom d'hôte à CHALLENGE_HOSTNAMES. Les réponses retenues sont supprimées avec le reste de Spam : examinez-les avant leur suppression."
+
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} failed sign-ins in %{minutes} minutes on this site. Off by default."
@@ -4154,6 +4161,11 @@ msgstr "Tout votre contenu dans une seule liste"
 
 #: lib/kiln_cms_web/live/robots_txt_live.ex
 #, elixir-autogen, elixir-format
+msgid "Allow"
+msgstr "Allow"
+
+#: lib/kiln_cms_web/live/robots_txt_live.ex
+#, elixir-autogen, elixir-format
 msgid "Allow (one path per line)"
 msgstr "Allow (un chemin par ligne)"
 
@@ -7553,6 +7565,11 @@ msgstr "Contact enregistré."
 
 #: lib/kiln_cms_web/live/security_txt_live.ex
 #, elixir-autogen, elixir-format
+msgid "Contacts"
+msgstr "Contacts"
+
+#: lib/kiln_cms_web/live/security_txt_live.ex
+#, elixir-autogen, elixir-format
 msgid "Contacts (one per line, preferred first)"
 msgstr "Contacts (un par ligne, le préféré en premier)"
 
@@ -9120,6 +9137,16 @@ msgstr "Nombre de jours entre la date de début et la date de fin."
 msgid "Days until a date"
 msgstr "Jours avant une date"
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Deactivate this form"
+msgstr "Désactiver ce formulaire"
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Deactivating…"
+msgstr "Désactivation…"
+
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
 msgid "Dead-man's switch ping URL"
@@ -9897,6 +9924,11 @@ msgstr "Désactivé"
 
 #: lib/kiln_cms_web/live/robots_txt_live.ex
 #, elixir-autogen, elixir-format
+msgid "Disallow"
+msgstr "Disallow"
+
+#: lib/kiln_cms_web/live/robots_txt_live.ex
+#, elixir-autogen, elixir-format
 msgid "Disallow (one path per line)"
 msgstr "Disallow (un chemin par ligne)"
 
@@ -9973,6 +10005,7 @@ msgid "Dismiss"
 msgstr "Ignorer"
 
 #: lib/kiln_cms_web/live/federation_live.ex
+#: lib/kiln_cms_web/live/setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Display name"
 msgstr "Nom d'affichage"
@@ -11841,6 +11874,7 @@ msgstr "Expiré (signalé)"
 
 #: lib/kiln_cms_web/live/api_key_live.ex
 #: lib/kiln_cms_web/live/security_txt_live.ex
+#: lib/kiln_cms_web/live/team_live.ex
 #, elixir-autogen, elixir-format
 msgid "Expires"
 msgstr "Expiration"
@@ -12580,6 +12614,11 @@ msgstr "Toujours"
 #, elixir-autogen, elixir-format
 msgid "Form created — add its fields."
 msgstr "Formulaire créé — ajoutez ses champs."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Form deactivated. It no longer shows its fields or takes entries. To say why, add a closed message on the General tab."
+msgstr "Formulaire désactivé. Il n'affiche plus ses champs et n'accepte plus de réponses. Pour expliquer pourquoi, ajoutez un message de fermeture dans l'onglet Général."
 
 #: lib/kiln_cms_web/live/form_live.ex
 #, elixir-autogen, elixir-format
@@ -16226,6 +16265,11 @@ msgstr "Autres surfaces"
 #, elixir-autogen, elixir-format
 msgid "More than %{max} rows — narrow the list first"
 msgstr "Plus de %{max} lignes : réduisez d'abord la liste"
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "More than 1,000 entries in Spam were held because their human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then."
+msgstr "Plus de 1 000 réponses dans Spam ont été retenues car leur vérification humaine a été effectuée sur un site que ce déploiement ne sert pas. Si un site headless envoie ce formulaire, demandez à l'opérateur d'ajouter son nom d'hôte à CHALLENGE_HOSTNAMES. Les réponses retenues sont supprimées avec le reste de Spam : examinez-les avant leur suppression."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -31532,6 +31576,16 @@ msgstr "Visibilité"
 msgid "Visitor addresses may be your proxy's."
 msgstr "Les adresses des visiteurs peuvent être celles de votre proxy."
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Visitors still see the form's fields and only learn it is full when they send it. Deactivate it to stop that."
+msgstr "Les visiteurs voient toujours les champs du formulaire et n'apprennent qu'il est complet qu'à l'envoi. Désactivez-le pour l'éviter."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Visitors will tick a checkbox before sending. Without it, submissions are held in Spam for review."
+msgstr "Les visiteurs cocheront une case avant d'envoyer. Sans elle, les envois sont retenus dans Spam pour examen."
+
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Visual"
@@ -32005,6 +32059,11 @@ msgstr "Quand vous publiez ou corrigez quelque chose, chaque site, application e
 #, elixir-autogen, elixir-format
 msgid "When you reject someone"
 msgstr "Quand vous refusez quelqu’un"
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "When you save, Opens and Closes are read in %{zone}, the new time zone. They keep the times shown, so the form opens and closes at a different moment. Change them if it shouldn't."
+msgstr "À l'enregistrement, « Ouverture » et « Fermeture » sont lues dans %{zone}, le nouveau fuseau horaire. Elles gardent les heures affichées : le formulaire s'ouvre et se ferme donc à un autre moment. Modifiez-les si ce n'est pas voulu."
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
@@ -33653,6 +33712,11 @@ msgstr "une autre destination SFTP utilise un dossier à l'intérieur ou autour 
 #, elixir-autogen, elixir-format
 msgid "another WebDAV destination uses a folder inside or around this one's on another host, port or account; the app can't tell whether it is the same server. Give each a folder of its own."
 msgstr "une autre destination WebDAV utilise un dossier à l'intérieur ou autour de celui-ci sur un autre hôte, port ou compte ; l'application ne peut pas savoir s'il s'agit du même serveur. Donnez à chacune son propre dossier."
+
+#: lib/kiln_cms_web/live/backup_destinations_live.ex
+#, elixir-autogen, elixir-format
+msgid "another plugin's destination, or one of this kind whose location can't be told, may write to the same place"
+msgstr "la destination d'une autre extension, ou une destination de ce type dont l'emplacement est inconnu, peut écrire au même endroit"
 
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format

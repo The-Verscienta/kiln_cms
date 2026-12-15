@@ -117,6 +117,16 @@ Every summary line below that was shortened links to its own entry there.
   The plaintext backup beside such a copy keeps its protection (a backup is complete when either copy is whole); `scripts/restore.sh media` refuses a set with `.age` twins, and `scripts/backup.sh verify` fails when the newest stamp holds both. No migration.
   (part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) and [#2224](https://github.com/The-Verscienta/kiln_cms/issues/2224) · [long form](docs/changelog/unreleased.md#backup-age-files-upgrade))
 
+- **Forms: the upgrade adds `form_submissions.limit_email`, builds its index `CONCURRENTLY`, then backfills every stored entry in the migration, in batches of 1,000; the first new node's boot waits for it (estimated, not measured: 1–3 minutes per million entries, plus the index build).**
+  Writes are not blocked, and an interrupted run is safe to rerun. Rolling back is safe: entries the older release stores keep no address and are still counted.
+  (part of [#3843](https://github.com/The-Verscienta/kiln_cms/issues/3843) · [long form](docs/changelog/unreleased.md#form-limit-email-upgrade))
+- **Project overlays that set `config :phoenix, :filter_parameters` keep that list unextended: `email` and plugin providers' fields are not masked. Move it to `config :kiln_cms, :filter_parameters`.**
+  Until then, boot warns `filter_parameters_kiln` with the entries it misses. No migration.
+  (part of [#2508](https://github.com/The-Verscienta/kiln_cms/issues/2508) · part of [#3843](https://github.com/The-Verscienta/kiln_cms/issues/3843) · [long form](docs/changelog/unreleased.md#filter-parameters-overlay-upgrade))
+- **Backups: upgrading a plugin to one that implements `location/1` (kiln_plugin 1.8) stops pruning its destinations while a destination of another plugin's kind is stored, enabled or not.**
+  Plugins without `location/1` behave as before, and no backup is re-sent. No migration; rolling back is safe.
+  ([#3118](https://github.com/The-Verscienta/kiln_cms/issues/3118) · [long form](docs/changelog/unreleased.md#plugin-location-pruning-upgrade))
+
 ### Breaking
 
 - **Forms: the entries CSV export ends with a new `challenge` column, after `submitted_at`; a script that checks the exact header must add `,challenge`.**
@@ -226,6 +236,14 @@ Every summary line below that was shortened links to its own entry there.
   (part of [#2508](https://github.com/The-Verscienta/kiln_cms/issues/2508) · [long form](docs/changelog/unreleased.md#recaptcha-setup-warnings))
 - **A signed-in applicant waiting on an unconfirmed address can send themselves a new confirmation email from Your account (`/account`), at most 3 an hour per address.**
   ([#2607](https://github.com/The-Verscienta/kiln_cms/issues/2607) · [long form](docs/changelog/unreleased.md#resend-confirmation-email))
+- **Plugin health: `POST /api/security/plugin-health/check` lets a monitor fill a node's cold plugin health cache, at most one forced check a minute per node.**
+  ([#3136](https://github.com/The-Verscienta/kiln_cms/issues/3136) · [long form](docs/changelog/unreleased.md#plugin-health-check-api))
+- **Plugin backup destinations can say where they write (`location/1`, kiln_plugin 1.8): overlapping destinations of one plugin kind are refused, edits can't move them, and retention checks them against each other.**
+  ([#3118](https://github.com/The-Verscienta/kiln_cms/issues/3118) · [long form](docs/changelog/unreleased.md#plugin-backup-destination-location))
+- **Forms: the Entries tab warns when Spam holds entries whose human-verification check was completed on a host this deployment doesn't serve, naming `CHALLENGE_HOSTNAMES`; the builder links to the guide and says when visitors must tick a checkbox.**
+  (part of [#2503](https://github.com/The-Verscienta/kiln_cms/issues/2503) · part of [#2508](https://github.com/The-Verscienta/kiln_cms/issues/2508) · [long form](docs/changelog/unreleased.md#held-entries-wrong-host-notice))
+- **Forms: a full, active form's Entries tab offers "Deactivate this form", and changing a scheduled form's time zone says Opens and Closes will move.**
+  (part of [#3843](https://github.com/The-Verscienta/kiln_cms/issues/3843) · [long form](docs/changelog/unreleased.md#full-form-deactivate))
 
 ### Changed
 
@@ -293,6 +311,18 @@ Every summary line below that was shortened links to its own entry there.
   ([#2618](https://github.com/The-Verscienta/kiln_cms/issues/2618) · [long form](docs/changelog/unreleased.md#restore-conflict-current-state))
 - **Backups: every reader now recognises age-encrypted backup files (`kiln-db-<stamp>.dump.age`, `….tar.gz.age`): History, retention, the cron prune, Verify and the restore checks. Nothing encrypts yet.**
   (part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) and [#2224](https://github.com/The-Verscienta/kiln_cms/issues/2224) · [long form](docs/changelog/unreleased.md#backup-age-files-recognised))
+- **Forms: the per-address entry limit counts each entry under the address stored when it arrived, read from an index instead of every entry's data; changing a form's fields no longer moves old entries to another address.**
+  (part of [#3843](https://github.com/The-Verscienta/kiln_cms/issues/3843) · [long form](docs/changelog/unreleased.md#form-limit-email-stored))
+- **Kiln's request-log filter list is now `config :kiln_cms, :filter_parameters`, compiled into Phoenix's key at boot, so a plugin human-verification provider's own token field is filtered too.**
+  (part of [#2508](https://github.com/The-Verscienta/kiln_cms/issues/2508) · [long form](docs/changelog/unreleased.md#filter-parameters-plugin-fields))
+- **Request and LiveView logs mask every parameter whose name contains `email` (a substring match, so `notify_emails` and `user[email]` too).**
+  (part of [#3843](https://github.com/The-Verscienta/kiln_cms/issues/3843) · [long form](docs/changelog/unreleased.md#filter-parameters-email))
+- **Console flashes name a refused field by its label, in the admin's language, then its own message, without Ash's `Invalid value provided for <field>:` prefix or its `Value: …` line.**
+  ([#3859](https://github.com/The-Verscienta/kiln_cms/issues/3859) · [long form](docs/changelog/unreleased.md#console-flash-no-ash-prefix))
+- **Reordering a form's fields or duplicating a form clears the site's cached delivery pages once, not once per field.**
+  (part of [#2503](https://github.com/The-Verscienta/kiln_cms/issues/2503) · [long form](docs/changelog/unreleased.md#form-cache-bust-once))
+- **The image build takes `KILN_FETCH_ATTEMPTS` and `KILN_FETCH_BACKOFF` as build args to tune its download retries, and CI shows each retried download as an annotation.**
+  ([#2805](https://github.com/The-Verscienta/kiln_cms/issues/2805) · [long form](docs/changelog/unreleased.md#image-fetch-build-args))
 
 ### Fixed
 
@@ -350,6 +380,8 @@ Every summary line below that was shortened links to its own entry there.
   ([#2675](https://github.com/The-Verscienta/kiln_cms/issues/2675) · [long form](docs/changelog/unreleased.md#reference-dropdown-refresh))
 - **A `KILN_*_CRON` variable set to `FALSE`, `Off`, `No` or another off-spelling in any case now turns that schedule off instead of warning that it is not a valid cron expression.**
   ([#2790](https://github.com/The-Verscienta/kiln_cms/issues/2790) · [long form](docs/changelog/unreleased.md#cron-off-spellings-any-case))
+- **A form whose retention prune raises no longer stops the daily form retention run for every form and site after it; it is logged and counted as failed, and the run retries.**
+  (part of [#3843](https://github.com/The-Verscienta/kiln_cms/issues/3843) · [long form](docs/changelog/unreleased.md#form-retention-skips-raising-form))
 
 ### Security
 
@@ -357,6 +389,8 @@ Every summary line below that was shortened links to its own entry there.
   The vault, cookies and tokens all derive from it. Boot is never refused, and the warning never includes the value.
   ([#3827](https://github.com/The-Verscienta/kiln_cms/issues/3827) · [docs](docs/secrets-rotation.md#when-the-boot-log-says-the-value-is-weak))
 - **`mint` (the HTTP client under Req and Finch) moves to 1.12.0 for six advisories: a `partial_chain` handler that skipped the hostname check when the trust store holds an end-entity certificate (EEF-CVE-2026-144982, critical), HTTP/2 CONTINUATION fragments exhausting client memory (EEF-CVE-2026-140329, high), and four medium ones (EEF-CVE-2026-134902, -142018, -143856, -144881).** Lock-only upgrade; no migration, no API change. ([#3836](https://github.com/The-Verscienta/kiln_cms/pull/3836))
+- **`ash` 3.42.1, `ash_admin` 1.5.2, `ash_authentication` 5.0.0-rc.22, `ash_graphql` 1.13.2 and `phoenix_live_view` 1.2.17 for fifteen advisories, five high: ash GHSA-9hqh-w9xc-xhr6, -845f-ww94-j6c2, -rw7p-3f98-6cgj, -x2qv-hgrp-f2hh, -rgqh-jxx7-cpm4, -qmj4-g995-rwcp, -59wq-hgrm-hw43, -c3h7-r97r-rr2p, -28p3-7gcj-rvg4, -q2gj-7mqc-xjm9; ash_admin GHSA-w5m5-j8c3-86gh; ash_authentication GHSA-7pf8-qvv7-crw7; ash_graphql GHSA-j7wg-rpxf-4prp; phoenix_live_view GHSA-2q9v-377w-w77r, -f9gv-6744-g3xg.**
+  No migration. Two forced code changes: the security-log erasure sweeps keep failing closed (`authorize_with: :error`), and the `count` relationship operator still answers non-editors. ([#3868](https://github.com/The-Verscienta/kiln_cms/pull/3868))
 - **The release image offers post-quantum key exchange: its builder moves to Debian trixie (OpenSSL 3.5), so connections to Postgres, storage, webhooks, mail, SSO and SFTP offer hybrid ML-KEM-768 + X25519 first.**
   Built on bookworm's OpenSSL 3.0, OTP's crypto had no ML-KEM; the image build now fails if any of it goes missing. No setting changes, and the other side has to support it too.
   ([#3817](https://github.com/The-Verscienta/kiln_cms/issues/3817))

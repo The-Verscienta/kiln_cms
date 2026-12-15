@@ -535,7 +535,8 @@ provider is visible before anyone signs in:
 | Sentry source | When |
 |---|---|
 | `CHALLENGE_PROVIDER` | `CHALLENGE_PROVIDER` is not a provider id ("CHALLENGE_PROVIDER is set to an unrecognized value ..."), names an id no installed provider answers to ("... but names no installed provider (installed: turnstile, recaptcha) ..."), or names a plugin provider that fails the provider contract ("... does not meet the provider contract: ..."). Human verification is off in all three. |
-| `challenge_response_fields` | An installed plugin's provider posts its token under a field the request log does not filter ("A human-verification provider posts its token as ..., which the request log does not filter: add it to config :phoenix, :filter_parameters."). Add it; see [Privacy](human-verification.md#privacy). |
+| `challenge_response_fields` | An installed plugin's provider posts its token under a field the request log does not filter ("A human-verification provider posts its token as ..., which the request log does not filter: add it to config :phoenix, :filter_parameters."). It names the list that is in use: Phoenix's own when an overlay sets it, else `config :kiln_cms` (which only warns when that list is a `{:keep, ...}`). Add it there; see [Privacy](human-verification.md#privacy). |
+| `filter_parameters_kiln` | An overlay sets `config :phoenix, :filter_parameters` itself, and that list misses an entry of Kiln's own (`config :kiln_cms, :filter_parameters`), such as `email` ("config :phoenix, :filter_parameters replaces Kiln's own list and does not filter ...") (#2508). Move the list to `config :kiln_cms, :filter_parameters`, or add the entries; see [Privacy](human-verification.md#privacy). |
 
 CA certificates that can't be loaded at boot, or not within 2 seconds, are
 logged as a plain warning, not through `KilnCMS.Config.Report`: "Human
@@ -580,7 +581,11 @@ endpoint emits the same events, at most once per site and scope set every
 notice, a changed package on Hex), poll `GET /api/security/plugin-health`
 with a platform administrator's read-only key
 ([API guide](api.md#plugin-health-monitoring)); it runs no check and emits
-none of these events.
+none of these events. To fill a node's cold cache first, call
+`POST /api/security/plugin-health/check` with a platform administrator's
+bearer JWT or read-write key
+([Start a plugin health check](api.md#start-a-plugin-health-check)); each
+call writes one `info` line to the server log.
 
 ## Security log and alerts
 
@@ -1125,26 +1130,37 @@ logging one that is.
 
 ### Params, socket connects and LiveView mounts
 
-Phoenix writes params maps through `:filter_parameters`
-(`config/config.exs`): a request's `Parameters:` line at `:debug`, and at
+Phoenix writes params maps through `:filter_parameters`, which Kiln
+compiles at boot from its own list (`config :kiln_cms, :filter_parameters`
+in `config/config.exs`) plus every installed human-verification provider's
+field (#2508): a request's `Parameters:` line at `:debug`, and at
 `:info` every socket connect's params and every channel join and LiveView
 mount. A key that *contains* a listed string is written as `[FILTERED]`,
 case-sensitively. Besides passwords and the human-verification fields, the
 list holds the keys Kiln's sockets and links take a credential under:
 `token`, `secret`, `authorization`, `Authorization`, `api_key`, `unlock`.
+It also holds `email` (#3843), so a visitor's or user's address is not
+written either. Being a substring match, it masks every key with `email` in
+it, `notify_emails` and `email_verified` among them.
 
 ```text
 CONNECTED TO KilnCMSWeb.CollabSocket in 1ms
   Parameters: %{"token" => "[FILTERED]", "vsn" => "2.0.0"}
 ```
 
-An overlay that replaces the list must keep these. At boot,
-`KilnCMS.Config.Redaction` checks them and reports any it misses through
-`KilnCMS.Config.Report` (Sentry source `filter_parameters`):
+An overlay that replaces Kiln's list gets any of these it drops added back
+at boot. One that sets `config :phoenix, :filter_parameters` itself keeps
+its own list as it is, so at boot `KilnCMS.Config.Redaction` checks them
+and reports any it misses through `KilnCMS.Config.Report` (Sentry source
+`filter_parameters`):
 
 ```text
 config :phoenix, :filter_parameters does not filter token, api_key: socket and request logs can carry these credentials. Add them to the list.
 ```
+
+The message names the list that is in use: Phoenix's own, as above, when an
+overlay sets it, else `config :kiln_cms, :filter_parameters` (which only
+misses a key when it is a `{:keep, ...}` list; a plain one gets it added).
 
 If the router cannot be read to build the route patterns, redaction fails
 closed. Each failed attempt logs at `error`:

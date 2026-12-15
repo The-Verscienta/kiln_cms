@@ -104,7 +104,7 @@ The JSON:API is one of several headless surfaces. Pick the one that fits:
 | **Media upload** | `POST /api/media`, `POST /api/media/import-url`, `/api/media/uploads[/complete]` | Upload a file, import one from a public URL, or send a large one straight to object storage; metadata edits ride the JSON:API `PATCH`. `read_write` key on an editor account (a `draft_write` key is refused). | [§ Uploading media](#uploading-media) |
 | **Key rotation** | `POST /api/keys/rotate` | A drafts-only key with a self-rotation window swaps itself for a fresh one; the old key is revoked. | [headless-consumer-guide.md](headless-consumer-guide.md#keeping-the-key-alive-self-rotation) |
 | **Security posture** | `GET /api/security/posture` | The console's Security posture checks as JSON, for monitoring. A site administrator's JWT or API key (never a `draft_write` key), behind the site's admin allowlist; no check's details. | [§ Security posture (monitoring)](#security-posture-monitoring) |
-| **Plugin health** | `GET /api/security/plugin-health` | Every installed plugin's health (integrity against hex.pm, security notices, abandonment) as JSON, for monitoring, from the server's cache; never asks hex.pm. A platform administrator's JWT or API key (never a `draft_write` key; a site administrator is refused), behind the admin allowlist of the host's site. | [§ Plugin health (monitoring)](#plugin-health-monitoring) |
+| **Plugin health** | `GET /api/security/plugin-health`, `POST /api/security/plugin-health/check` | Every installed plugin's health (integrity against hex.pm, security notices, abandonment) as JSON, for monitoring, from the server's cache; the `GET` never asks hex.pm. The `POST` starts a check on the server that answers, at most one forced check a minute per server, so a monitor can fill a cold cache. A platform administrator's JWT or API key (never a `draft_write` key, and for the `POST` not a `read` key; a site administrator is refused), behind the admin allowlist of the host's site. | [§ Plugin health (monitoring)](#plugin-health-monitoring), [§ Start a plugin health check](#start-a-plugin-health-check) |
 | **MCP** | `/mcp` | Model Context Protocol server for LLM authoring clients; **API key required**. | [mcp.md](mcp.md) |
 | **Forms** | `GET /api/forms/:slug`, `POST /api/forms/:slug`, `<script src="…/embed.js">` | A form's schema and JSON submission, or an auto-resizing iframe on any site. | [§ Embeddable forms](#embeddable-forms) |
 | **Visual editing** | `<script src="…/bridge.js">` | In-context edit overlay for an external front end (annotated preview + deep-link + live push). | [visual-editing-bridge.md](visual-editing-bridge.md) |
@@ -220,9 +220,10 @@ Notes:
   account, members included, so a single-page app or a mobile app that signs
   people in from their own devices only works from listed networks while a
   list is on. Tokens already issued and API keys are not affected, except
-  on [`GET /api/security/posture`](#security-posture-monitoring) and
-  [`GET /api/security/plugin-health`](#plugin-health-monitoring), which
-  answer only to listed networks whatever the credential.
+  on [`GET /api/security/posture`](#security-posture-monitoring),
+  [`GET /api/security/plugin-health`](#plugin-health-monitoring) and
+  [`POST /api/security/plugin-health/check`](#start-a-plugin-health-check),
+  which answer only to listed networks whatever the credential.
 - The endpoint accepts an optional `challenge_token`, which is read only when
   the operator has turned on [human verification](#human-verification) for
   it. By default it is not, and the endpoint behaves exactly as above.
@@ -2822,7 +2823,9 @@ into this release as JSON (#2571): the same check as the **Plugins** table on
 one entry per plugin, so a monitor can alert on the plugin itself rather than
 on the posture's one **Installed plugins** line. It reads the answer the
 server already has and never asks hex.pm or the security notices feed
-anything.
+anything. To fill a server's cache, automation calls
+[`POST /api/security/plugin-health/check`](#start-a-plugin-health-check)
+(#3136), which starts a check and answers at once.
 
 The report describes the whole installation, so only a **platform
 administrator** may read it. A site administrator is refused, even on their
@@ -2836,29 +2839,54 @@ host's site allowlist is its only network gate:
 1. **Pick the account.** It must be a platform administrator: a standing one,
    or one holding a temporary admin grant that has not expired (a grant that
    expires takes the key's access with it).
-2. **Mint a key for it.** At **`/editor/api-keys`**, mint a **Read-only**
-   (`read`) key owned by that account
-   ([API keys](#api-keys-third-party-access)). A `read_write` key works too,
-   but this endpoint needs nothing more than `read`, and the posture's
-   **API keys** line reports a read-write key owned by an administrator as
-   **Fix now**. A `draft_write` key is always refused here, whoever owns it.
-   A bearer JWT from `POST /api/auth/sign_in` works too, but expires.
+2. **Mint a key for it.** At **`/editor/api-keys`**, mint a key owned by
+   that account ([API keys](#api-keys-third-party-access)). Which kind
+   depends on whether the monitor starts checks itself (step 4):
+   - To read only, a **Read-only** (`read`) key is enough, and the safest:
+     the posture's **API keys** line reports a read-write key owned by an
+     administrator as **Fix now**.
+   - To call `POST /api/security/plugin-health/check` as well, the key must
+     be **Read-write** (`read_write`), since that call makes the server send
+     requests. A `read` key gets a `403` `forbidden` there. If you would
+     rather not keep an administrator's read-write key, use a bearer JWT
+     from `POST /api/auth/sign_in` for the `POST` (it expires), or fill the
+     cache through `GET /api/security/posture`, which a `read` key may call
+     (step 4).
+
+   A `draft_write` key is always refused on both, whoever owns it.
 3. **Allow the monitor's network.** The endpoint is behind the
    [admin allowlist](admin-allowlist.md) of the site whose host you call,
    like the console. If that site has a list on, add the monitor's outgoing
    address or range to it, or every request is a `403` `network_not_allowed`.
-4. **Make sure the server has an answer.** This endpoint never starts a
-   check. A server fills its cache when a platform administrator opens
-   **Operations → System** or **Security posture**, or calls
-   [`GET /api/security/posture`](#security-posture-monitoring), on that
-   server. Until then it answers `state: "not_checked"`. Each server keeps its
-   own cache (24 hours, 15 minutes after a request failed, lost on restart).
-   Behind a load balancer, or after a deploy, have the same key call
-   `GET /api/security/posture` too: on a server with nothing cached, that
-   call starts the check in the background, and a plugin health call on that
-   server has the answer once the check ends, at most 75 seconds later (a
-   check's time limit). That posture call is
-   what asks hex.pm and the notices feed ([what is sent](data-flows.md)).
+4. **Make sure the server has an answer.** The `GET` never starts a check.
+   A server with nothing cached answers `state: "not_checked"`; each server
+   keeps its own cache (24 hours, 15 minutes after a request failed, lost on
+   restart), so after a deploy or a restart every server starts cold. To
+   fill it:
+   1. Call `POST /api/security/plugin-health/check`
+      ([below](#start-a-plugin-health-check)). It starts a check on the
+      server that answers and replies `202` at once with a `state`.
+   2. On `started` or `in_flight`, poll `GET /api/security/plugin-health` on
+      the same server until `state` is no longer `not_checked`, or until 90
+      seconds have passed (a check's time limit is 75 seconds). Don't wait
+      for `checked_at` to change: it is the older of the hex.pm and
+      notices-feed fetch times, and the notices feed has a once-a-minute
+      floor of its own, so it may not move. A server that already had an
+      answer keeps serving it until the new check ends.
+   3. On `floored`, a forced check already ran on that server in the last
+      minute, and the `GET` holds its answer now; nothing was started.
+   4. Behind a load balancer, repeat the `POST` (and the polling) until
+      every server has answered: each server fills only its own cache, and
+      the response does not say which server it came from.
+
+   The `POST` is what asks hex.pm and the notices feed
+   ([what is sent](data-flows.md)). A monitor holding only a `read` key can
+   call [`GET /api/security/posture`](#security-posture-monitoring) instead:
+   on a server with nothing cached, that call starts the same check in the
+   background (not a forced one), and the plugin health call on that server
+   has the answer once the check ends. That is also the way to fill a cold
+   cache while the `POST` is refused under a shared console origin
+   ([status codes](#plugin-health-check-status-codes)).
 5. **Call it on any site's host.** The answer is the same everywhere; the
    host only decides whose allowlist applies.
 
@@ -2968,9 +2996,12 @@ server's name. Open System → Plugins for those. (`patched` and a mismatch's
 - **Value sets are open.** Every string value above may gain a value in a
   later release, and `counts` may gain a key. Tolerate a value or key you
   don't know, and read an unknown status as unknown, never as OK.
-- **Never makes a request.** Calling it, however often, tells hex.pm and the
+- **The `GET` never makes a request.** Calling
+  `GET /api/security/plugin-health`, however often, tells hex.pm and the
   notices feed nothing and starts no check, not even in the background
-  ([what is sent, and when](data-flows.md)).
+  ([what is sent, and when](data-flows.md)). Only
+  [`POST /api/security/plugin-health/check`](#start-a-plugin-health-check)
+  starts one.
 - **Never cached by anyone else.** Every answer, refusals included, carries
   `cache-control: private, no-store`. There is no server-side response
   cache: each read re-evaluates the server's cached data against the current
@@ -2992,6 +3023,83 @@ A request meets these in order, and the first that applies answers:
 
 An unexpected failure answers `500` `internal_server_error`; the server log
 names the error's class and nothing from the report.
+
+### Start a plugin health check
+
+`POST /api/security/plugin-health/check` (#3136) starts a forced plugin
+health check on the server that answers, in the background, and replies
+`202 Accepted` at once with what that server did. It never waits for the
+check and never returns the report: read that from
+`GET /api/security/plugin-health` on the same server (step 4 of
+[Set up a plugin health monitor](#set-up-a-plugin-health-monitor)). It
+takes no body.
+
+A forced check asks hex.pm and the notices feed again even when the server
+has an answer cached. Each server runs at most one forced check a minute,
+and that floor is shared with the **Check plugins now** button on
+**Operations → System**: a press there and a `POST` within the same minute
+make one forced check between them. One check runs per server at a time; a
+`POST` during one joins it rather than starting another.
+
+```bash
+curl -s -X POST https://cms.example.com/api/security/plugin-health/check \
+  -H "authorization: Bearer $KILN_API_KEY"
+```
+
+```jsonc
+// 202 Accepted, cache-control: private, no-store
+{"version": 1, "state": "started"}
+```
+
+| `state` | What the server did | What to do next |
+|---------|---------------------|-----------------|
+| `started` | Started a check. Usually a forced one; when a forced check ran in the last minute but nothing is cached, it starts an ordinary one instead (the floor limits asking again, not filling an empty cache). | Poll the `GET` on this server until `state` is no longer `not_checked`, or 90 seconds have passed. |
+| `in_flight` | A check was already running on this server; that one is the answer to wait for. | The same as `started`. |
+| `floored` | A forced check ran on this server less than a minute ago and its answer is cached. Nothing was started. | Read the `GET` now. |
+| `disabled` | Plugin checks are off (`KILN_PLUGIN_HEALTH_CHECK`, [the variables](environment-variables.md#plugin-health-check-2244)). Nothing was asked. | Nothing: the `GET` answers `disabled` too. |
+| `nothing_to_check` | No plugin comes from Hex, git or a path, so there is nothing to ask. | Nothing: the `GET` answers `nothing_to_check`. |
+
+`version` follows the same rules as the report's. `state` is an open set:
+treat a value you don't know like `started`. Every answer, refusals
+included, carries `cache-control: private, no-store`.
+
+Each call is written to the server log at `info`, with the caller's user id
+and the `state` it answered: `Plugin health check requested by user <id>:
+started`.
+
+### Plugin health check status codes
+
+The `POST` sits behind the same pipeline as the `GET` and meets the same
+checks in the same order: `403` `network_not_allowed`, `503`
+`temporarily_unavailable`, `429` `too_many_requests` (the `api` bucket,
+[Rate limits](#rate-limits)), `401` `invalid_token`, then:
+
+| Status | `code` | When |
+|--------|--------|------|
+| `401` | `unauthenticated` | No credential at all, with `www-authenticate: Bearer`. |
+| `403` | `forbidden` | The credential is not a platform administrator's, or it is a `read` or `draft_write` key, whoever owns it. |
+| `403` | `forbidden` | A platform administrator, while the console shares an origin with several organizations' sites (`KILN_CONSOLE_HOST` unset on an installation with more than one organization, or whose count of organizations the server can't read; [ADR 0093](decisions/0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md)). Starting a check makes the server send requests, so it counts as a write there. The message names `KILN_CONSOLE_HOST`. Set it, or fill the cache with `GET /api/security/posture`, which still starts a check there. |
+| `202` | | The check's `state`, as above. `disabled` and `nothing_to_check` are not errors. |
+
+An unexpected failure answers `500` `internal_server_error`, with the
+message "The plugin health check could not be started."; the server log
+names the error's class.
+
+What can still go wrong after a `202`:
+
+- **Still `not_checked` after 90 seconds.** The check did not finish on
+  that server, or the `GET` reached a different server. Poll the host that
+  answered the `POST` (a sticky session or a node's own address, if your
+  load balancer offers one), and call the `POST` again; look in the server
+  log for the plugin health warnings.
+- **`partial` after the check.** hex.pm or the notices feed did not answer
+  in time; the plugins it concerns read `unknown`. That answer is cached
+  for 15 minutes; nothing retries on its own, so call the `POST` again
+  (at most once a minute) to ask sooner.
+- **`floored` on every call.** Something forces a check on that server
+  more often than once a minute: your monitor's own `POST`s, another
+  monitor, or a person pressing **Check plugins now**. The `GET` already
+  holds that minute's answer; call the `POST` less often.
 
 ## Caching and CDNs
 
@@ -3217,7 +3325,7 @@ Over the limit returns **429** with a `retry-after` header.
 
 | Bucket | Endpoints       | Limit (per IP)        |
 |--------|-----------------|-----------------------|
-| `api`  | `/api/json/*`, `GET /api/content/:type/:slug` (fired artifacts), `GET /api/locales`, `GET /api/search`, `GET /api/site`, `GET /api/security/posture`, `GET /api/security/plugin-health` | 120 requests / minute |
+| `api`  | `/api/json/*`, `GET /api/content/:type/:slug` (fired artifacts), `GET /api/locales`, `GET /api/search`, `GET /api/site`, `GET /api/security/posture`, `GET /api/security/plugin-health`, `POST /api/security/plugin-health/check` | 120 requests / minute |
 | `feed_join` | `GET /api/feed` connects (and `HEAD`) — charged **first**, then `api` too. Over it, the answer is a `200` with `event: busy`, not a `429` ([§ Change feed](#change-feed-sse)) | 60 connects / minute |
 | `gql`  | `/gql`          | 60 requests / minute  |
 | `auth` | sign-in / auth, and `POST /api/keys/rotate` | 40 requests / minute  |
@@ -3327,7 +3435,8 @@ version-history (`unauthenticated`, `invalid_id`, `invalid_cursor`,
 (`invalid_api_key`, `forbidden`, `not_rotatable`), security-posture
 (`network_not_allowed`, `temporarily_unavailable`, `invalid_token`,
 `unauthenticated`, `forbidden`; [§ Posture status codes](#posture-status-codes)), plugin-health
-(the same codes; [§ Plugin health status codes](#plugin-health-status-codes)) and preview-token (`invalid_preview`)
+(the same codes, for the `GET` and the `POST`; [§ Plugin health status codes](#plugin-health-status-codes),
+[§ Plugin health check status codes](#plugin-health-check-status-codes)) and preview-token (`invalid_preview`)
 endpoints — **and from the 429 when you exceed a rate-limit bucket**
 (`too_many_requests`, alongside `retry-after`), and from the `401`
 `invalid_token` a bearer token that does not verify gets on any `/api` route

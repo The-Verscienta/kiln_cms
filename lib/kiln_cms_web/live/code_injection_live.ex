@@ -136,7 +136,16 @@ defmodule KilnCMSWeb.CodeInjectionLive do
   defp error_message(error) do
     ash_error_message(error,
       forbidden: gettext("You don't have permission to change this site's code injection."),
-      fallback: gettext("Code injection could not be saved.")
+      fallback: gettext("Code injection could not be saved."),
+      # Which box a refusal is about (#3859).
+      labels: %{
+        head_html: gettext("Head HTML"),
+        footer_html: gettext("Footer HTML"),
+        custom_css: gettext("Custom CSS"),
+        script_src: gettext("Scripts"),
+        connect_src: gettext("Connections"),
+        img_src: gettext("Images")
+      }
     )
   end
 

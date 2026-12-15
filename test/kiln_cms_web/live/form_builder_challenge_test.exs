@@ -131,4 +131,146 @@ defmodule KilnCMSWeb.FormBuilderChallengeTest do
     assert html =~ "Held"
     assert html =~ "Held: sent without completing the check."
   end
+
+  describe "help and held entries (#2503)" do
+    defp held!(form, challenge, status \\ :spam) do
+      Ash.Seed.seed!(KilnCMS.CMS.FormSubmission, %{
+        form_id: form.id,
+        org_id: form.org_id,
+        data: %{"email" => "held-#{System.unique_integer([:positive])}@example.com"},
+        status: status,
+        challenge: challenge
+      })
+    end
+
+    defp entries(lv) do
+      lv |> element(~s(#form-builder-tabs button[phx-value-tab="entries"])) |> render_click()
+      lv
+    end
+
+    test "entries held for an unserved host bring a notice that names the fix",
+         %{conn: conn} do
+      enable!()
+      admin = admin()
+      form = KilnCMS.FormFixtures.form!(%{challenge: :always}, actor: admin)
+      held!(form, :wrong_host)
+      held!(form, :wrong_host)
+      # Neither counts: another reason, and one an admin already reviewed.
+      held!(form, :missing)
+      held!(form, :wrong_host, :reviewed)
+
+      lv = conn |> open(admin, form) |> entries()
+
+      notice = lv |> element("#entries-held-wrong-host") |> render()
+      assert notice =~ "2 entries in Spam were held"
+      assert notice =~ "CHALLENGE_HOSTNAMES"
+
+      assert has_element?(
+               lv,
+               ~s(#entries-held-docs[href$="docs/human-verification.md#review-held-submissions"])
+             )
+
+      # Beside the status filters too, for a form that asks.
+      assert has_element?(
+               lv,
+               ~s(#entries-spam-docs[href$="docs/human-verification.md#review-held-submissions"])
+             )
+    end
+
+    test "past 1,000 such entries the notice stops counting", %{conn: conn} do
+      enable!()
+      admin = admin()
+      form = KilnCMS.FormFixtures.form!(%{challenge: :always}, actor: admin)
+
+      Ash.Seed.seed!(
+        KilnCMS.CMS.FormSubmission,
+        for i <- 1..1001 do
+          %{
+            form_id: form.id,
+            org_id: form.org_id,
+            data: %{"email" => "cap-#{i}@example.com"},
+            status: :spam,
+            challenge: :wrong_host
+          }
+        end
+      )
+
+      lv = conn |> open(admin, form) |> entries()
+
+      notice = lv |> element("#entries-held-wrong-host") |> render()
+      assert notice =~ "More than 1,000 entries in Spam were held"
+      refute notice =~ "1001"
+      assert has_element?(lv, "#entries-held-docs")
+    end
+
+    test "no notice without such entries", %{conn: conn} do
+      enable!()
+      admin = admin()
+      form = KilnCMS.FormFixtures.form!(%{}, actor: admin)
+      held!(form, :missing)
+
+      lv = conn |> open(admin, form) |> entries()
+
+      refute has_element?(lv, "#entries-held-wrong-host")
+      # The form doesn't ask for a check: no held-entries help by the filters.
+      refute has_element?(lv, "#entries-spam-docs")
+    end
+
+    test "the General tab's toggle links to the guide, available or not", %{conn: conn} do
+      enable!()
+      admin = admin()
+      form = KilnCMS.FormFixtures.form!(%{}, actor: admin)
+      lv = open(conn, admin, form)
+
+      assert has_element?(
+               lv,
+               ~s(#gf-challenge-docs[href$="docs/human-verification.md#public-forms"])
+             )
+
+      enable!(forms: false)
+      lv = open(conn, admin, form)
+
+      assert has_element?(
+               lv,
+               ~s(#gf-challenge-docs[href$="docs/human-verification.md#public-forms"])
+             )
+    end
+
+    test "a save re-reads whether forms can ask", %{conn: conn} do
+      enable!(forms: false)
+      admin = admin()
+      form = KilnCMS.FormFixtures.form!(%{}, actor: admin)
+      lv = open(conn, admin, form)
+      assert has_element?(lv, "#gf-challenge[disabled]")
+
+      # The operator configures it while the page is open. (`enable!/1`
+      # merges over the config it finds, so `forms` must be set back.)
+      enable!(forms: true)
+
+      assert save_general(lv, form, %{name: "Renamed"}) =~ "Saved."
+      refute has_element?(lv, "#gf-challenge[disabled]")
+    end
+  end
+
+  describe "a provider visitors interact with (#2508)" do
+    test "the General tab says visitors tick a checkbox", %{conn: conn} do
+      enable!(provider: "recaptcha", providers: [])
+      admin = admin()
+      form = KilnCMS.FormFixtures.form!(%{}, actor: admin)
+      lv = open(conn, admin, form)
+
+      assert lv |> element("#gf-challenge-interactive") |> render() =~
+               "Visitors will tick a checkbox before sending. " <>
+                 "Without it, submissions are held in Spam for review."
+    end
+
+    test "a check that finishes on its own says nothing of a checkbox", %{conn: conn} do
+      enable!()
+      admin = admin()
+      form = KilnCMS.FormFixtures.form!(%{}, actor: admin)
+      lv = open(conn, admin, form)
+
+      refute has_element?(lv, "#gf-challenge-interactive")
+    end
+  end
 end

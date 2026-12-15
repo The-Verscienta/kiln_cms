@@ -223,11 +223,15 @@ defmodule KilnCMS.Backups.Retention do
        destination that is, contains or is inside `BACKUP_RCLONE_REMOTE`, or
        another stored destination; nor on one whose location can't be told
        (a plugin's kind) or can't be compared with an rclone remote (an S3
-       bucket, #2221, or an SFTP server, #2222) while `BACKUP_RCLONE_REMOTE`
-       is set, since nothing can show the two apart. The env remote is pruned
-       only while every stored destination, enabled or not, has a location
-       that can be told, is neither an S3 bucket nor an SFTP server, and does
-       not overlap it.
+       bucket, #2221, an SFTP server, #2222, or a plugin's store that its
+       adapter tells, #3118) while `BACKUP_RCLONE_REMOTE` is set, since
+       nothing can show the two apart. A plugin's destination whose adapter
+       tells where it writes is compared with the others of its own kind,
+       and is not pruned while a destination of another plugin's kind, or
+       one of its own that can't tell, may share its place. The env remote
+       is pruned only while every stored destination, enabled or not, has a
+       location that can be told, is neither an S3 bucket, an SFTP server
+       nor a plugin's, and does not overlap it.
     1. **Inventory.** The destination's `list/1`, through
        `KilnCMS.Backups.Destination.call/4`, grouped into units as `scan/1`
        groups the local disk (`destination_inventory/4`). Only whole backup
@@ -626,6 +630,11 @@ defmodule KilnCMS.Backups.Retention do
 
   def describe(:destination_webdav),
     do: "a WebDAV backup destination can't be compared with BACKUP_RCLONE_REMOTE"
+
+  def describe(:destination_overlap_possible_plugin),
+    do:
+      "another plugin's backup destination, or one of this kind whose location can't be " <>
+        "told, may write to the same place; the app can't compare them"
 
   def describe(:destination_overlap_possible_webdav),
     do:
@@ -1801,7 +1810,8 @@ defmodule KilnCMS.Backups.Retention do
 
   # Step 0 above. The overlap was refused when the row was created, but
   # `BACKUP_RCLONE_REMOTE` can have changed since, and a plugin's location
-  # was never known: retention must not reach files another destination was
+  # may not be known, or compared only within its kind (#3118): retention
+  # must not reach files another destination was
   # sent. Every row, disabled ones too: a disabled destination's files are
   # still there. Settings are enough for `Destination.location/1`.
   defp clear_to_prune(subject, config) do
@@ -1831,6 +1841,7 @@ defmodule KilnCMS.Backups.Retention do
           | :destination_overlap_possible
           | :destination_overlap_possible_sftp
           | :destination_overlap_possible_webdav
+          | :destination_overlap_possible_plugin
           | :destination_unknown
           | :destination_s3
           | :destination_sftp
@@ -1889,13 +1900,26 @@ defmodule KilnCMS.Backups.Retention do
       destination's folder is inside or around this one's, on any host, port
       or account: it may be the same folder (`Destination.possible_overlap?/2`,
       #2222). Nothing narrows it: no WebDAV server can show it is another.
+    * `:destination_overlap_possible_plugin` - for a plugin's destination
+      whose adapter tells where it writes
+      (`c:Kiln.BackupDestination.location/1`, #3118): another stored
+      destination of another plugin's kind (installed or not), or of its
+      own kind whose location can't be told now. Nothing can show the two
+      write to different places. Destinations of Kiln's own kinds never
+      block it, nor it them, as before #3118.
+
+  A plugin's destination whose location can't be told (no `location/1`,
+  or `:unknown`) is blocked only by `:unsupported` and
+  `:env_overlap_unknown`, as before #3118.
 
   For `:env`, the env destination, which may share a place with any of them
   unseen:
 
     * `:not_prunable` - `BACKUP_RCLONE_REMOTE` is unset (`env` is `nil`);
-    * `:destination_unknown` - a stored destination's location can't be
-      told (a plugin's);
+    * `:destination_unknown` - a stored destination is a plugin's: where it
+      writes can't be told, or, when its adapter tells (#3118), can't be
+      compared with an rclone remote, which may reach the store under any
+      name;
     * `:destination_s3` - a stored destination is an S3 bucket, which the
       remote may name under any name;
     * `:destination_sftp` - a stored destination is an SFTP server, which
@@ -1912,11 +1936,12 @@ defmodule KilnCMS.Backups.Retention do
   def prune_blocker(:env, _rows, nil), do: :not_prunable
 
   def prune_blocker(:env, rows, env) when is_list(rows) do
-    Enum.find_value(rows, fn row -> env_row_blocker(row_location(row), env) end)
+    Enum.find_value(rows, fn row -> env_row_blocker(row_location(row, :env), env) end)
   end
 
   def prune_blocker(%Config{} = config, rows, env) when is_list(rows) do
     location = Destination.location(config)
+    row_location = &row_location(&1, config.kind)
 
     cond do
       not Destination.supports?(config, [:list, :delete]) ->
@@ -1929,20 +1954,37 @@ defmodule KilnCMS.Backups.Retention do
         location,
         config.id,
         rows,
-        &Destination.overlap?(location, row_location(&1))
+        &Destination.overlap?(location, row_location.(&1))
       ) ->
         :destination_overlap
 
       overlaps_another?(location, config.id, rows, fn row ->
-        Destination.possible_overlap?(location, row_location(row)) and
+        Destination.possible_overlap?(location, row_location.(row)) and
             not distinct_servers?(config.id, row, rows)
       end) ->
         possible_overlap(location)
+
+      plugin_neighbour?(location, config.id, rows) ->
+        :destination_overlap_possible_plugin
 
       true ->
         nil
     end
   end
+
+  # A plugin's location means something only to its own adapter (#3118):
+  # another plugin's kind, installed or not, or a destination of its own
+  # kind that can't say where it writes now, may be the same place.
+  defp plugin_neighbour?({:plugin, kind, _namespace, _segments}, id, rows) do
+    core = Destination.core_kinds()
+
+    Enum.any?(rows, fn row ->
+      row.id != id and row.kind not in core and
+        (row.kind != kind or row_location(row, kind) == :unknown)
+    end)
+  end
+
+  defp plugin_neighbour?(_location, _id, _rows), do: false
 
   @typedoc """
   A destination's pruning state (`prune_states/2`): `key` is its result key
@@ -2030,8 +2072,17 @@ defmodule KilnCMS.Backups.Retention do
 
   defp possible_overlap(_location), do: :destination_overlap_possible
 
-  defp row_location(row),
-    do: Destination.location(%Config{kind: row.kind, settings: row.settings})
+  # Where a row writes, as a subject of kind `subject_kind` (`:env` for the
+  # env destination) can compare it. A plugin's location means something
+  # only to its own kind (#3118), so a plugin's `location/1` is called only
+  # for rows of the subject's own kind: retention on a core destination or
+  # on the env remote never runs plugin code, as before #3118, and a
+  # plugin's row is `:unknown` to them.
+  defp row_location(%{kind: kind} = row, subject_kind) do
+    if kind == subject_kind or kind in Destination.core_kinds(),
+      do: Destination.location(%Config{kind: kind, settings: row.settings}),
+      else: :unknown
+  end
 
   defp env_row_blocker(:unknown, _env), do: :destination_unknown
   defp env_row_blocker({:s3, _host, _port, _bucket, _prefix}, _env), do: :destination_s3
@@ -2054,6 +2105,10 @@ defmodule KilnCMS.Backups.Retention do
 
   # And a WebDAV folder, which the remote may reach as any `webdav` remote.
   defp env_blocker({:webdav, _host, _port, _user, _path}, _env), do: :env_overlap_unknown
+
+  # And a plugin's store, which an rclone remote may reach under any name
+  # (#3118): its location is compared only with its own kind's.
+  defp env_blocker({:plugin, _kind, _namespace, _path}, _env), do: :env_overlap_unknown
 
   defp env_blocker(location, env),
     do: if(Destination.overlap?(location, env), do: :env_overlap)
@@ -2087,7 +2142,8 @@ defmodule KilnCMS.Backups.Retention do
     prune_blocker(config, rows, env) == :destination_overlap_possible_sftp and
       rows
       |> Enum.filter(
-        &(&1.id != config.id and Destination.possible_overlap?(location, row_location(&1)))
+        &(&1.id != config.id and
+            Destination.possible_overlap?(location, row_location(&1, config.kind)))
       )
       |> Enum.all?(&(server_proof(config.id, &1, rows) in [:proven, :untested]))
   end

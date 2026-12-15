@@ -1848,6 +1848,32 @@ jobs:
           # job, which reads as an unexplained slow run on an unrelated PR.
           cache-from: type=gha
           cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}
+          # No KILN_FETCH_ATTEMPTS / KILN_FETCH_BACKOFF build args: the retry
+          # wrapper's defaults fit this job's 60 minutes (see the flake note
+          # above), and a value here would rebuild every layer below the
+          # Dockerfile's ARGs against main's cache.
+
+      # Make a retried download visible on the PR (#2805). The wrapper prints
+      # `::warning::` lines, but inside the build BuildKit prefixes each line
+      # (`#23 12.3 ::warning::...`), so GitHub never reads them as
+      # annotations. build-push-action gives no copy of its log to a later
+      # step, so this asks the builder for it: `docker buildx history logs`
+      # with no ref prints the latest build's record in plain progress, and
+      # setup-buildx's builder is this job's own, holding this leg's one
+      # build. A failed build has a record too, which is when the warnings
+      # matter most, hence `always()`: a job that hits its timeout ends as
+      # cancelled, and a build that ran out of time waiting out retries is the
+      # one these explain. A missing record (the build never started) only
+      # skips the annotations; it does not fail the job.
+      - name: Surface download retries
+        if: ${{ always() }}
+        run: |
+          log="$RUNNER_TEMP/image-build.log"
+          if ! docker buildx history logs >"$log" 2>&1; then
+            echo "No build record to read; skipping the retry annotations."
+            exit 0
+          fi
+          sh rel/docker/fetch_warnings.sh "$log"
 
   # #907: `:qpdf` tests — the ones that prove an uploaded PDF actually loses
   # its `/Info` dictionary and XMP packet (#807) — are excluded from the

@@ -793,7 +793,8 @@ defmodule KilnCMS.MixProject do
       {:ash_oban, "~> 0.10"},
       {:bcrypt_elixir, "~> 3.0"},
       {:picosat_elixir, "~> 0.2"},
-      {:ash_authentication, "~> 5.0.0-rc.21"},
+      # rc.22 is the floor: GHSA-7pf8-qvv7-crw7 (audit log batch drop).
+      {:ash_authentication, "~> 5.0.0-rc.22"},
       {:ash_authentication_phoenix, "~> 3.0.0-rc.11"},
       # 2.0.6 is the first that delivers subscription pushes on Phoenix >= 1.8.16
       # (absinthe_phoenix#113): older ones subscribe with fastlane metadata, which
@@ -803,7 +804,8 @@ defmodule KilnCMS.MixProject do
       {:ash_state_machine, "~> 0.3"},
       {:ash_archival, "~> 2.0"},
       {:ash_paper_trail, "~> 0.6"},
-      {:ash_graphql, "~> 1.0"},
+      # 1.13.2 is the floor: GHSA-j7wg-rpxf-4prp (load_fields skips the actor).
+      {:ash_graphql, "~> 1.13 and >= 1.13.2"},
       {:ash_json_api, "~> 1.0"},
       # MCP server for LLM authoring (write-scoped API keys) — see docs/mcp.md.
       {:ash_ai, "~> 1.5"},
@@ -815,7 +817,8 @@ defmodule KilnCMS.MixProject do
       # value (#2434). Already in the tree through `req_llm`; declared directly
       # so a bump there cannot drop it. See `KilnCMS.CMS.FieldSchema`.
       {:jsv, "~> 0.26"},
-      {:ash_admin, "~> 1.0"},
+      # 1.5.2 is the floor: GHSA-w5m5-j8c3-86gh (table parameter).
+      {:ash_admin, "~> 1.5 and >= 1.5.2"},
       {:sourceror, "~> 1.8", only: [:dev, :test]},
       # `mix kiln.gen.content` and `mix kiln.gen.plugin` are Igniter tasks, and
       # their tests use `Igniter.Test`. Without this dep both generators vanish.
@@ -836,8 +839,9 @@ defmodule KilnCMS.MixProject do
       {:ex_doc, "~> 0.34", only: :dev, runtime: false},
       {:ash_phoenix, "~> 2.0"},
       {:ash_postgres, "~> 2.0"},
-      # 3.40.1 is the floor: EEF-CVE-2026-118894 (load-through authorization).
-      {:ash, "~> 3.40 and >= 3.40.1"},
+      # 3.42.1 is the floor: GHSA-rgqh-jxx7-cpm4, GHSA-qmj4-g995-rwcp and the
+      # other 2026-12-15 authorization advisories (3.40.1 was EEF-CVE-2026-118894).
+      {:ash, "~> 3.42 and >= 3.42.1"},
       # The compile-time plugin contract (`Kiln.Plugin`, `Kiln.Block`,
       # `Kiln.FieldType`, …) lives in its own package so a plugin can depend on
       # it without depending on the core, and so ship as a Hex, git or path
@@ -900,9 +904,9 @@ defmodule KilnCMS.MixProject do
       {:hammer, "~> 7.0"},
       {:remote_ip, "~> 1.2"},
       {:phoenix_live_reload, "~> 1.2", only: :dev},
-      # 1.2.16 is the floor: EEF-CVE-2026-144442 (dynamic_tag/1 attribute
-      # injection); 1.2.14 was the floor for EEF-CVE-2026-126334 (#3190).
-      {:phoenix_live_view, "~> 1.2.16"},
+      # 1.2.17 is the floor: GHSA-2q9v-377w-w77r (token swap skips on_mount),
+      # GHSA-f9gv-6744-g3xg, GHSA-f5hf-p5g8-367m; 1.2.16 was EEF-CVE-2026-144442.
+      {:phoenix_live_view, "~> 1.2.17"},
       # Held below 0.1.14: that release needs `fine ~> 0.2.0`, and EXLA 1.0.0's
       # NIF does not compile against fine 0.2 (`try_decode` is not a member of
       # `fine::Decoder<xla::Shape>`) although its own requirement, `~> 0.1`,

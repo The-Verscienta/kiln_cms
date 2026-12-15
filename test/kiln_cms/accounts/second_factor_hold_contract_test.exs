@@ -82,7 +82,9 @@ defmodule KilnCMS.Accounts.SecondFactorHoldContractTest do
 
       hold!(jti)
 
-      assert :error =
+      # `:invalid` is the refusal since 5.0.0-rc.22; `{:error, _}` now means the
+      # lookup itself failed, which would not prove the hold.
+      assert :invalid =
                AuthHelpers.authenticate_resource_from_session(User, session, @otp_app, []),
              "a held first-factor token authenticated through AshAuthentication's session path"
     end
