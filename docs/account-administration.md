@@ -679,11 +679,12 @@ than the default one already carried the legacy tier first. An admin's own
 **Add or invite** follows the same rule (#3178): picking a lower tier for such
 an account keeps its legacy tier and says so (step 3 of
 [Invite someone](#invite-someone-to-a-site)); use **Edit** on Team afterwards
-to lower it on purpose. Approving a default-site registration that the site's
-own single sign-on queued for such an account may lower it too (**Approve** on
-**Registrations** lets it in as a viewer); that is not confirmed yet
-([#3179](https://github.com/The-Verscienta/kiln_cms/issues/3179)), so check
-its tier on Team after approving and raise it with **Edit** if it dropped. The
+to lower it on purpose. Approving a registration never lowers such an account
+either (#3179): only a brand-new account is ever queued for approval, as a
+viewer. An existing account that signs in through the default site's own
+single sign-on is let in at its standing tier with nothing queued, even with
+**New accounts from this site's single sign-on wait for approval too** on, and another site's single
+sign-on refuses it, because its legacy tier is access on the default site. The
 custom role dropped from a lower-tier invitation is
 [#3180](https://github.com/The-Verscienta/kiln_cms/issues/3180).
 

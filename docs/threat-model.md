@@ -2396,10 +2396,15 @@ creates an account and grants a site tier.
   through the same `Invitations.carry_and_relist/5`, inside a transaction of
   its own, and a pick below the standing legacy tier reports
   `:kept_legacy_tier` with the carried row instead of writing the pick (the
-  admin lowers it with an explicit Edit afterwards). Left open, tracked as
-  #3179 and #3180: `queue_registration` / `approve_registration` can demote a
-  legacy account queued through site single sign-on; and a custom role on a
-  swallowed invitation or a kept add is silently not applied. Because accepting can now raise, a pending
+  admin lowers it with an explicit Edit afterwards). Approving a registration
+  cannot demote one either (#3179, ruled out by test): `:queue_registration`
+  runs only for an account the same transaction creates (a password sign-up's
+  `Changes.QueueRegistration`, or `SiteSso.Admission` provisioning an unknown
+  address), always at `:viewer`; an existing legacy account is admitted by
+  the default site's provider at its standing tier with no pending row, and
+  refused `:access_elsewhere` by any other site's. Left open, tracked as
+  #3180: a custom role on a swallowed invitation or a kept add is silently not
+  applied. Because accepting can now raise, a pending
   invitation would otherwise outlive a demotion: `OrgMembership` `:update`
   (when it changes `role` or `role_id`) and `:destroy` delete the pending
   invitation for the member's address on the membership's own site

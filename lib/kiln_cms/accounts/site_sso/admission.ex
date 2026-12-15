@@ -59,6 +59,10 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
   told it is waiting once the account commits. The switch is independent of
   `approval_required` (password sign-ups), and it applies to new accounts
   only: an existing account is admitted by the rules above as it always was.
+  So a pending row is never written for an account that already holds a
+  tier, and approving one never lowers anyone (#3179): a membership-less
+  legacy editor signs in to the default site at its standing tier, with
+  nothing queued, and rule 3 refuses it on any other site.
 
   The setting is read before the transaction, and only when an account would
   be provisioned. An unreadable setting refuses the sign-in
