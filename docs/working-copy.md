@@ -229,7 +229,10 @@ on screen that is not saved yet (#2775):
 The banner reads *Someone else saved changes to this content. Saving is
 paused so you don't overwrite their work.* Copy anything you want to keep,
 then click **Reload latest**. It asks *Reload and discard your unsaved
-changes?* and loads their version.
+changes?* and loads their version. While a record card under a reference
+field has unsaved edits, **Reload latest** instead says *Save or discard the
+changes to the related records first.* and leaves the page as it is (#3254):
+save or discard each card, then click it again.
 
 A few writes leave the version your next save is checked against alone: a
 workflow transition, a change of parent and **Mark reviewed**. After one of
@@ -425,10 +428,16 @@ What can go wrong:
 - A version that cannot be restored (a category or media item since deleted)
   opens the dialog with the reason and no confirm button.
 - *Couldn't restore that version.* The history read failed.
-- *This content changed elsewhere. Reload to get the latest before saving.*
-  Someone saved, published, unpublished or archived the document after you
-  opened it, so the restore was refused and nothing was written (#2532). The
-  banner above the form pauses saving; your unsaved text stays in the form.
+- *Save or discard the changes to the related records first.* A record card
+  under one of the document's reference fields has unsaved edits. A restore
+  replaces the form, so it would take those edits with it; save or discard
+  each card, then choose *Restore* again. The *Restore* buttons stay enabled;
+  the message comes on the click.
+- *Someone changed this content after you opened it, so the version wasn't
+  restored. Reload latest, then restore again.* Someone saved, published,
+  unpublished or archived the document after you opened it, so the restore
+  was refused and nothing was written (#2532, #2618). The conflict banner
+  above the form pauses saving; your unsaved text stays in the form.
   Copy anything you need, choose **Reload latest**, then restore again from
   the reloaded history. If the document was moved to the trash meanwhile, the
   editor normally shows *This content was moved to the trash or deleted.* as

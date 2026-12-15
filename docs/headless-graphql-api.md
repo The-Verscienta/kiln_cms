@@ -1147,7 +1147,8 @@ served in development only. `__typename` always works.
 - **Deleting a redirect with an API key.** `destroyRedirect` is a hard
   delete, so it takes an admin's JWT, never a key.
 - **Taxonomy writes.** Categories and tags stay read-only over GraphQL —
-  authored through the admin editor (or `/mcp`'s `create_tag`/`create_category`).
+  authored through the admin editor (or `/mcp`'s `create_tag`/`create_category`
+  and `update_tag`/`update_category`).
 - **The media library as a list.** `MediaItem` has a GraphQL *type* (so it
   resolves as the nested `featuredImage` on content) but **no top-level query** —
   there is no public "list all media" endpoint. Its one mutation is the

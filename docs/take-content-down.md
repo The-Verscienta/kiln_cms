@@ -121,7 +121,10 @@ messages are listed under
 2. Pick the release, set **On go-live** to **Unpublish**, and choose
    **Add N item(s)**, where N is how many you ticked. From a page's own
    **Settings**, the **Release** panel does the same for that page: choose
-   **Unpublish on go-live**, then **Add to release**. If the release fills
+   **Unpublish on go-live**, then **Add to release**. An editor who may not
+   publish sees **Ask an admin to unpublish on go-live** instead, and the
+   queued item reads "Takedown requested. An admin unpublishes this when they
+   take the release live." If the release fills
    up, the message says how many pages were not added
    ([a release that may fill up](content-releases.md#add-a-selection-to-a-release-that-may-fill-up)).
 3. An admin ships the release from its page under **Releases**: set

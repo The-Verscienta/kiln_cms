@@ -340,6 +340,14 @@ host, and only when the browser's reported origin names that same host; any
 other registration is refused with "Couldn't verify that passkey — try
 again."
 
+If you have lost your authenticator app and every recovery code, and have no
+passkey left, you can't reach these pages past the second step. Ask a
+platform admin to reset your two-step sign-in from your account's page in
+**Accounts**
+([Reset two-step sign-in for someone else](account-administration.md#reset-two-step-sign-in-for-someone-else)).
+If you are a platform admin yourself, whoever runs the server resets it
+([on the server](account-administration.md#reset-a-platform-admins-two-step-sign-in-on-the-server)).
+
 ## We email you when a second factor is added
 
 Whenever a second factor is added to an account, its owner gets an email

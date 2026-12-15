@@ -587,6 +587,41 @@ bearer JWT or read-write key
 ([Start a plugin health check](api.md#start-a-plugin-health-check)); each
 call writes one `info` line to the server log.
 
+A plugin whose security checks can't be read within a second (#3846) is
+logged once per node at warning level, "Security posture: the checks of
+`<plugin>` could not be read (it took longer than 1000 ms); they are one
+"could not run" line in each report. Logged once per node.", and one whose
+whole manifest can't be read, "Plugins: the manifest of `<plugin>` could
+not be read (...); System and mix kiln.plugins.list show it as unread.
+Logged once per node." Neither emits an event.
+
+## Crypto and secret strength at boot
+
+Each boot logs what this node's cryptography offers against a quantum
+computer (#3818), read from `:crypto`, `:ssl` and `:ssh`, with no network
+call. On a node that offers the hybrid key exchange it is one `info` line,
+such as (the OpenSSL version is whatever this node's OTP was built
+against):
+
+```text
+Crypto: OpenSSL 4.1.1 1 Dec 2026; ML-KEM yes, ML-DSA yes; hybrid TLS group x25519mlkem768 offered; hybrid SSH key exchange mlkem768x25519-sha256 offered
+```
+
+A production node without ML-KEM, the hybrid TLS group or the hybrid SSH
+key exchange reports a warning through `KilnCMS.Config.Report` instead
+(a log warning and a Sentry message), with Sentry source `crypto`: "This
+release offers no post-quantum key exchange (…). Connections it opens to
+Postgres, storage, webhooks, mail and SFTP use classical key exchange only.
+…". Boot goes on either way. The fix is the image build; see
+[Post-quantum key exchange](security-posture.md#post-quantum-key-exchange).
+
+A production boot also reports a weak `SECRET_KEY_BASE` (#3827), with
+Sentry source `SECRET_KEY_BASE`. The message starts `SECRET_KEY_BASE`, says
+which problem it found (a value published in Kiln's own repository, under
+64 bytes, under about 256 bits of entropy, or repeating itself), and never
+includes the value. See
+[When the boot log says the value is weak](secrets-rotation.md#when-the-boot-log-says-the-value-is-weak).
+
 ## Security log and alerts
 
 Writing to the [security log](security-events.md) and claiming a

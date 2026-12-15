@@ -750,7 +750,14 @@ there they open `/membership` and choose the tier again: the tier picked before
 registering is kept in the session (`:join_tier`), but nothing reads it back
 yet, so checkout does not resume on its own. On a site that
 [holds sign-ups for approval](account-administration.md#approving-registrations),
-checkout is refused until an admin approves the account.
+checkout is refused until an admin approves the account: the member goes back
+to `/account` with "Your registration on this site hasn't been approved, so
+you can't join yet." If the site's registration settings can't be read at that
+moment, checkout fails closed and sends the member back to `/membership` with
+"We couldn't check your registration on this site just now. Please try
+again." Nothing is created and the payment provider is never called, so the
+member can simply try again
+([Paying is not a way in](account-administration.md#paying-is-not-a-way-in)).
 
 Both money-handling controls are ordinary form posts to
 `KilnCMSWeb.BillingController`, not LiveView events: each ends on a
@@ -879,7 +886,11 @@ audiences** writes exactly the ticked ones. For an active member that is also
 what it reads. A registration that is waiting for approval or was rejected
 reads nothing gated whatever is ticked (the table above), but the audiences you
 tick are kept on its registration and take effect when it is approved; the note
-under the heading says which case you are looking at. On 1.9.0 to 1.12.1 the
+under the heading says which case you are looking at. The Registrations queue
+shows them on the waiting row ("Approving also grants: member"), and they keep
+an unconfirmed applicant's account from being erased if the site
+[erases unconfirmed applicants it rejects](account-administration.md#erase-unconfirmed-applicants-you-reject)
+(#3396, #3397). On 1.9.0 to 1.12.1 the
 boxes showed such a registration with every box clear, so a save of the panel
 removed what an earlier save had stored (#2783). If you saved that panel for
 a waiting or rejected registration on one of those releases, open the account

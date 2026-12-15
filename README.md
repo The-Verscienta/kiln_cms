@@ -573,7 +573,21 @@ admin you name, for you to let the others back in one by one
 ([`docs/account-administration.md`](docs/account-administration.md#approve-accounts-held-after-a-restore)).
 
 Since 1.16, also: in-app backups sent to a Nextcloud, a NAS or any other WebDAV server
-over HTTPS ([`docs/backups.md`](docs/backups.md#back-up-to-a-webdav-server)).
+over HTTPS ([`docs/backups.md`](docs/backups.md#back-up-to-a-webdav-server)), and a
+setup page that takes a new deployment to its first verified off-site backup
+([`docs/backups.md`](docs/backups.md#set-up-backups)); forms that open and close on a
+schedule ([`docs/forms.md`](docs/forms.md#open-and-close-a-form-on-a-schedule)), cap
+their entries ([`docs/forms.md`](docs/forms.md#limit-how-many-entries-a-form-takes)) and
+split into steps ([`docs/forms.md`](docs/forms.md#split-a-form-into-steps)); IndexNow
+submissions on publish ([`docs/seo.md`](docs/seo.md#indexnow)), an SEO bulk editor
+([`docs/seo.md`](docs/seo.md#bulk-editing)) and per-site robots.txt rules with AI crawler
+opt-outs ([`docs/seo.md`](docs/seo.md#opt-out-of-ai-crawlers)); a check of whether the connections
+Kiln opens offer post-quantum key exchange
+([`docs/security-posture.md`](docs/security-posture.md#post-quantum-key-exchange)); MCP
+tools for tags and categories, menus, redirects, the media library and version history
+([`docs/mcp.md`](docs/mcp.md#tools)); and site admins inviting editors and viewers to
+their own site
+([`docs/account-administration.md`](docs/account-administration.md#invite-someone-as-a-site-admin)).
 
 > **Note:** clone this project to a path **without spaces**. One dependency,
 > `picosat_elixir`, cannot compile under a spaced path such as iCloud Drive's

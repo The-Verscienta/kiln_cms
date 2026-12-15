@@ -219,6 +219,13 @@ time as `undefined_column` on the first request to a content API. The core's
 own `overlay_drift` CI job exists to catch exactly this against the in-tree
 example. **Run its equivalent in your repo** — see below.
 
+1.16 is an instance: the versions mixin every content type's `*_versions`
+table gets now declares an index on `user_id`, built concurrently (#2526).
+`mix ash.codegen --check` reports drift on each of your `*_versions` tables
+until you run `mix ash.codegen <name>` in your overlay and ship the migration
+it writes; the in-tree example's is
+`projects/example/priv/repo/migrations/20261214221358_erasure_account_ref_indexes_overlay.exs`.
+
 **It may add a callback to a behaviour.** With `use Kiln.Plugin` you inherit a
 default for every callback, so an addition is invisible to you. A module that
 hand-rolls `@behaviour Kiln.Plugin` instead gets a missing-callback warning,

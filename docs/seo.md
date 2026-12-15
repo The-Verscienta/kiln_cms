@@ -56,9 +56,14 @@ body walk). Findings carry codes and numbers, never prose — messages live in
 ## Bulk editing
 
 The SEO panel works one document at a time. To fix many at once, open
-**Editor → SEO bulk editor** (`/editor/seo`): a table of one content type's
-documents with the SEO title, meta description, keywords and social image
-editable in place.
+**SEO bulk editor** in the console sidebar, with the other author screens
+(select **Show all tools** first if your sidebar shows the essentials only),
+or go to `/editor/seo`. It is a table of one content type's documents with the
+SEO title, meta description, keywords and social image editable in place.
+
+You need the editor or admin role; a viewer is turned away. An editor whose
+role covers no content type on the site sees "You can't edit any content type
+on this site."
 
 1. Pick the **Content type**. Only the types you may author are offered.
 2. Narrow it if you like: **Locale**, **Status**, and **Problem**, which lists
@@ -746,7 +751,8 @@ flash names the value, and the page keeps what you typed so you can fix it.
 `reset_site_robots/2`. The row is world-readable, as the file is; writes are
 admin-only. It is not on JSON:API, GraphQL or MCP. `KilnCMS.RobotsTxt.render/2`
 builds the file, and `KilnCMSWeb.SitemapController.robots_txt/1` returns a
-site's body as served.
+site's body as served, with `:ok` or `:unavailable` for whether its rules
+could be read.
 
 ## IndexNow
 
@@ -760,10 +766,30 @@ reading `/sitemap.xml`.
 Editor → Configure → Outbound → IndexNow (/editor/indexnow)
 ```
 
-An admin ticks **Submit this site's changed pages to IndexNow** and saves.
-That generates the site's key, and the site starts serving it at
-**`/indexnow.txt`**, which the engines fetch to check that a submission naming
-your host came from you. Nothing else needs setting up.
+### Turn on IndexNow
+
+You need the admin role on the site. An editor or viewer who opens the page is
+sent to the access-denied page.
+
+1. Open **IndexNow** under **Outbound** in the console sidebar, next to
+   **robots.txt**, or go to `/editor/indexnow`. If the deployment does not
+   submit (see [Which deployments submit](#which-deployments-submit)), a banner
+   says "This deployment does not submit to IndexNow." You can still set the
+   site up.
+2. Tick **Submit this site's changed pages to IndexNow** and select **Save**.
+   You see "IndexNow is on. Published pages will be submitted to search
+   engines."
+3. A **Key** section appears with the site's key and the address of its key
+   file, `https://<your host>/indexnow.txt`. Open that link: it answers with
+   the key as plain text. The engines fetch it to check that a submission
+   naming your host came from you. Nothing else needs setting up.
+4. Publish or update a public page. On a deployment that submits, about a
+   minute later **Last submission** shows when it was sent, **Accepted** or
+   **Failed**, and how many URLs went.
+
+To stop, untick the box and select **Save**: you see "IndexNow is off.",
+`/indexnow.txt` answers `404`, and anything still waiting is dropped unsent
+by the next flush.
 
 ### What is submitted
 
@@ -814,6 +840,18 @@ how many are still waiting, and the engine's answer when it refused.
 
 **Generate a new key** replaces the key and the file at once; the engines
 check the new one on the next submission.
+
+On the page itself:
+
+| What you see | What it means |
+|---|---|
+| You don't have permission to change this site's IndexNow setting. | You are not an admin of this site, or lost the role since the page opened. |
+| The IndexNow setting could not be saved. | Anything else went wrong saving; try again. |
+| This deployment does not submit to IndexNow. | The site's setting is kept, but this deployment sends nothing. See the next section. |
+
+`/indexnow.txt` answers `404` while the site has IndexNow off, and `503` with
+`retry-after: 60` when the setting cannot be read, so an engine retries rather
+than read the key as withdrawn.
 
 ### Which deployments submit
 

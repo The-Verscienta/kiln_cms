@@ -131,7 +131,13 @@ policies or web layer is an overlay.
    plugin that doesn't answer in time, or fails when asked, is listed as
    "couldn't be read" (its security checks alone, or the whole plugin when
    `name/0`, `domains/0`, `blocks/0` or another callback is what failed),
-   not as one that contributes nothing.
+   not as one that contributes nothing. In `mix kiln.plugins.list` that is
+   `contributes: couldn't be read (it took too long)` or
+   `security checks: couldn't be read (it failed)` under the plugin.
+   `mix kiln.plugins.doctor` reads under the same one-second deadline
+   (#3812): a plugin whose `name/0` blocks is named by its module, and one
+   whose security checks or a check's `title/0` block is reported as a
+   problem instead of hanging the task.
 5. **Keep checking it after it ships** — **Operations → System → Plugins**
    (platform admins) compares each plugin from Hex with hex.pm (has the
    package changed there since this build, is the release retired, has the
@@ -139,7 +145,12 @@ policies or web layer is an overlay.
    the security notices feed, and with the `kiln_plugin` this core bundles
    (does the plugin's requirement accept it). The Security posture page summarizes it
    as an Installed plugins line (#2244). **Check plugins now** re-asks
-   instead of waiting for the cache, at most once a minute. System, Security
+   instead of waiting for the cache, at most once a minute; a monitor can do
+   the same with `POST /api/security/plugin-health/check`, which shares that
+   once-a-minute floor per node
+   ([Start a plugin health check](api.md#start-a-plugin-health-check)). With
+   `KILN_PLUGIN_HEALTH_CHECK` off, a plugin that nothing flags reads
+   **Not checked** rather than OK. System, Security
    posture and **Check plugins now** share one check per server: a page
    opened while one runs waits for it (up to 90 seconds) instead of asking
    hex.pm again, and closing the page doesn't stop it. A check stops at 75
@@ -551,7 +562,7 @@ and to every destination a platform admin adds on the Backups page's
 **Destinations** tab ([Send backups to several destinations](backups.md#send-backups-to-several-destinations)).
 Kiln's own kinds are a directory on the server, a named rclone remote, an
 S3-compatible bucket
-([Back up to S3-compatible storage](backups.md#back-up-to-s3-compatible-storage))
+([Back up to S3-compatible storage](backups.md#back-up-to-s3-compatible-storage)),
 an SFTP server
 ([Back up to an SFTP server](backups.md#back-up-to-an-sftp-server)) and a
 WebDAV server

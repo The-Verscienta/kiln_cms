@@ -400,7 +400,11 @@ The role above stores:
 ```
 
 To change it later, click **Edit** on the role's row, change the pickers, and
-click **Save**.
+click **Save**. Saving a role closes every member's open console pages
+(their LiveView connections), so a narrowed role takes effect at once; they
+stay signed in and reload under the new scope. A `mix kiln.fields.import
+--grants` dry run, or an import that rolls back, closes nobody's pages; an
+applied import closes them after it commits.
 
 ### Override one member's scope
 

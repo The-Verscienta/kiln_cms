@@ -48,7 +48,7 @@ Behaviour:
   To ask them to stay away, see [Keeping AI crawlers out](#keeping-ai-crawlers-out).
 
 Implementation: `KilnCMSWeb.LlmsController`, route in `router.ex`, cache helpers
-in `KilnCMS.Cache` (`llms_key/0`, `bust_llms/0`).
+in `KilnCMS.Cache` (`llms_key/1`, `bust_llms/1`, per site).
 
 ## Keeping AI crawlers out
 

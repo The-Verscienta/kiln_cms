@@ -57,6 +57,8 @@ else.
 
 ## [Unreleased]
 
+What's new, with examples and migration steps: [docs/whats-new/v1.16.md](docs/whats-new/v1.16.md).
+
 Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
@@ -132,9 +134,43 @@ Every summary line below that was shortened links to its own entry there.
 - **Forms: the entries CSV export ends with a new `challenge` column, after `submitted_at`; a script that checks the exact header must add `,challenge`.**
   Scripts that read columns by position or by name keep working.
   (part of [#2503](https://github.com/The-Verscienta/kiln_cms/issues/2503) · [long form](docs/changelog/unreleased.md#form-csv-challenge-header))
-- **Forms API: a headless client that writes a dropdown, radio, checkbox-group or rating field gets a `422` on `default_value` when the default pre-selects nothing; send an exact option, a whole star count, or no default.**
+- **Forms: code that writes a dropdown, radio, checkbox-group or rating field (an overlay or seed calling `create_form_field`/`update_form_field`) gets an `Ash.Error.Invalid` on `default_value` when the default pre-selects nothing; pass an exact option, a whole star count, or no default.**
   No migration. Defaults saved before keep pre-selecting nothing, as before, until someone edits the default, the options, the type or the stars.
   ([#2718](https://github.com/The-Verscienta/kiln_cms/issues/2718) · [long form](docs/changelog/unreleased.md#form-field-default-value-422))
+
+
+### Known issues
+
+- **A document published, unpublished and published again doesn't reach its Mastodon followers.**
+  Affects sites that federate. Until it is fixed, publish the document again under a new slug, or share its link by hand.
+  ([#3712](https://github.com/The-Verscienta/kiln_cms/issues/3712) · [long form](docs/changelog/v1.15.1.md#a-document-published-unpublished-and-published-again-doesnt-reach-its-mastodon))
+- **An editor tab left idle can overwrite a co-editor's save.**
+  Affects documents open in two editors while one has a field focused or a rich-text edit pending. Reload an idle tab before editing in it.
+  ([#3284](https://github.com/The-Verscienta/kiln_cms/issues/3284))
+- **A save made just after a custom field is renamed can drop that field's value.**
+  Affects documents saved while the rename's value sync runs. Rename fields when no one is editing that type, then check a few documents.
+  ([#3372](https://github.com/The-Verscienta/kiln_cms/issues/3372))
+- **Editing a group sub-field can drop a default value set through the API.**
+  Affects media, reference and flexible sub-fields with an API-set default. Set the default again through the API after editing the group.
+  ([#3409](https://github.com/The-Verscienta/kiln_cms/issues/3409))
+- **A page whose parent or grandparent is in the trash can't take child pages and is missing from the parent picker.**
+  Restore or move the trashed ancestor first.
+  ([#3378](https://github.com/The-Verscienta/kiln_cms/issues/3378))
+- **Billing never deletes the provider webhook events it records, which can hold customers' names and email addresses.**
+  Affects sites that use billing. Delete old rows from `billing_webhook_events` by hand to meet your retention policy.
+  ([#3303](https://github.com/The-Verscienta/kiln_cms/issues/3303))
+- **A billing membership whose provider events were lost keeps its last state, so it can stay active after its period ends.**
+  Affects sites that use billing. Compare memberships against the provider's dashboard and correct them in the console.
+  ([#3304](https://github.com/The-Verscienta/kiln_cms/issues/3304))
+- **Purging a media item from the admin data browser (/admin) leaves its files in storage.**
+  Purge media from the Media library instead; files already left behind need removing from the bucket by hand.
+  ([#3295](https://github.com/The-Verscienta/kiln_cms/issues/3295))
+- **A section layout row written by a newer release can't be removed after rolling back, and blocks saving that field.**
+  Affects rollbacks only. Delete the row from `field_sections` by hand, or upgrade again.
+  ([#3293](https://github.com/The-Verscienta/kiln_cms/issues/3293))
+- **A legacy editor or admin approved through site sign-on, or added from the console, can end up with a lower role.**
+  Affects accounts from before per-site memberships. Check the member's role on the Team page after approving or adding them.
+  ([#3179](https://github.com/The-Verscienta/kiln_cms/issues/3179), [#3178](https://github.com/The-Verscienta/kiln_cms/issues/3178))
 
 ### Added
 

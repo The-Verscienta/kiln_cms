@@ -308,6 +308,20 @@ request-duration metrics, which they would swamp; watch
 `[:kiln_cms, :delivery, :feed, :sse, …]` instead. The limits and the proxy
 settings are in [api.md → Change feed (SSE)](api.md#change-feed-sse).
 
+A publish hands its event to the site's relay (`KilnCMS.Delivery.Feed.Relay`),
+which sends it to the node's subscribers **at most 1,000 at a time, with a
+1 ms pause between chunks** (#2083), so a site with many open streams doesn't
+make every one of them runnable at once and hold up the publisher. A topic
+with up to 1,000 subscribers gets the event in one go, as before. With 10,000,
+the last subscriber hears it about nine pauses (10–20 ms) later, and the other
+sites that share the relay's partition wait for that fan-out. To tune it:
+
+```elixir
+config :kiln_cms, KilnCMS.Delivery.Feed.Relay, chunk_size: 1_000, pause_ms: 1
+```
+
+The measurements are in [Benchmarks](benchmarks.md#with-a-paced-relay).
+
 ## Search and the pool
 
 A search is the heaviest anonymous read Kiln serves: `KilnCMS.Search.global/2` runs a

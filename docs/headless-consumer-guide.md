@@ -732,6 +732,29 @@ and then removed, once the stale-token count it watches is zero
 ([ADR 0017](decisions/0017-an-unverifiable-bearer-flips-on-a-minor-with-a-breaking-note-and-is-counted-first.md),
 [ADR 0012](decisions/0012-headless-services-get-a-draft-write-api-key-scope-not-oidc-pass-through.md)).
 
+### Help someone back in from your own sign-in screen
+
+A front end that signs members in with `POST /api/auth/sign_in` can also
+offer "Forgot your password?", "Email me a sign-in link" and "Paused after
+too many attempts?" without sending people to Kiln's own pages (#2511). Post
+the address and a `kind` to `POST /api/auth/recovery` on the site's own host:
+
+```bash
+curl -s -X POST https://docs.example.com/api/auth/recovery \
+  -H 'content-type: application/json' \
+  -d '{"email": "member@example.com", "kind": "sign_in_unlock"}'
+# 202 {"status": "accepted"}
+```
+
+`kind` is `password_reset`, `magic_link` or `sign_in_unlock`. The answer is
+`202` for every address, so show the same "if there is an account, we've
+emailed it" message whatever happens. The link in the email opens in a
+browser; there is no API route that redeems it or turns it into a token, so
+the person signs in to your app again afterwards. The request counts against
+the per-IP sign-in limit (40 a minute), and bad input is a `422`
+(`missing_parameters` or `invalid_kind`). Which kinds mail whom, and every
+error: [Start an account recovery from your app](api.md#start-an-account-recovery-from-your-app).
+
 ## Mirroring: sync instead of re-reading everything
 
 A static build or search index that polls JSON:API with
