@@ -450,17 +450,17 @@ defmodule KilnCMS.Backups.Destination.LocalTest do
   end
 
   test "location/1 is the expanded path's segments", %{root: root} do
-    assert Local.location(config(root <> "/site/")) ==
+    assert Local.place(config(root <> "/site/")) ==
              {:local, Path.split(root) |> tl() |> Kernel.++(["site"])}
 
     assert Destination.overlap?(
-             Local.location(config(root)),
-             Local.location(config(Path.join(root, "site")))
+             Local.place(config(root)),
+             Local.place(config(Path.join(root, "site")))
            )
 
     refute Destination.overlap?(
-             Local.location(config(Path.join(root, "a"))),
-             Local.location(config(Path.join(root, "b")))
+             Local.place(config(Path.join(root, "a"))),
+             Local.place(config(Path.join(root, "b")))
            )
   end
 end

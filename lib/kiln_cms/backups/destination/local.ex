@@ -281,8 +281,8 @@ defmodule KilnCMS.Backups.Destination.Local do
   Where `config` writes, as `KilnCMS.Backups.Destination.overlap?/2`
   compares it: `{:local, segments}` of its expanded path.
   """
-  @spec location(Config.t()) :: {:local, [String.t()]}
-  def location(%Config{settings: settings}) do
+  @spec place(Config.t()) :: {:local, [String.t()]}
+  def place(%Config{settings: settings}) do
     {:local, settings |> Map.get("path", "") |> to_string() |> Path.expand() |> segments()}
   end
 

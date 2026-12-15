@@ -309,7 +309,7 @@ defmodule KilnCMS.Backups.Destination do
   @spec env_location() :: Rclone.location() | nil
   def env_location do
     case Backups.rclone_remote() do
-      remote when is_binary(remote) and remote != "" -> Rclone.location(remote)
+      remote when is_binary(remote) and remote != "" -> Rclone.place(remote)
       _unset -> nil
     end
   end
@@ -394,6 +394,7 @@ defmodule KilnCMS.Backups.Destination do
           | {:s3, String.t(), non_neg_integer(), String.t(), [String.t()]}
           | {:sftp, String.t(), non_neg_integer(), String.t(), [String.t()]}
           | {:webdav, String.t(), non_neg_integer(), String.t(), [String.t()]}
+          | {:plugin, String.t(), String.t(), [String.t()]}
           | :unknown
 
   @doc """
@@ -422,17 +423,58 @@ defmodule KilnCMS.Backups.Destination do
   Where `config` writes, normalized for `overlap?/2`: `{:rclone, name,
   segments}`, `{:local, segments}`, `{:s3, host, port, bucket, segments}`,
   `{:sftp, host, port, username, segments}` or `{:webdav, host, port,
-  username, segments}` for Kiln's own adapters, `:unknown` for a plugin's,
-  whose settings mean nothing here. Retention's `KilnCMS.Backups.Retention.prune_blocker/3`
-  decides from these whether a destination may be pruned.
+  username, segments}` for Kiln's own adapters.
+
+  For a plugin's kind, `{:plugin, kind, namespace, segments}` when its
+  adapter implements the optional `c:Kiln.BackupDestination.location/1`
+  (kiln_plugin 1.8, #3118) and answers `{:ok, {namespace, segments}}`, a
+  string and a list of strings. It is called with the settings only (the
+  config's secrets are dropped first), in this process. Anything else is
+  `:unknown`: an adapter that isn't installed or has no `location/1`, an
+  answer of `:unknown` or of any other shape, and a raise, throw or exit,
+  so a broken plugin can't break a save, a prune or the Destinations tab.
+
+  Retention's `KilnCMS.Backups.Retention.prune_blocker/3` decides from
+  these whether a destination may be pruned.
   """
   @spec location(Config.t()) :: location()
-  def location(%Config{kind: "rclone"} = config), do: Rclone.location(config)
-  def location(%Config{kind: "local"} = config), do: Local.location(config)
-  def location(%Config{kind: "s3"} = config), do: S3.location(config)
-  def location(%Config{kind: "sftp"} = config), do: Sftp.location(config)
-  def location(%Config{kind: "webdav"} = config), do: Webdav.location(config)
-  def location(%Config{}), do: :unknown
+  def location(%Config{kind: kind} = config) do
+    if kind in core_kinds(), do: core_location(config), else: plugin_location(config)
+  end
+
+  defp core_location(%Config{kind: "rclone"} = config), do: Rclone.place(config)
+  defp core_location(%Config{kind: "local"} = config), do: Local.place(config)
+  defp core_location(%Config{kind: "s3"} = config), do: S3.place(config)
+  defp core_location(%Config{kind: "sftp"} = config), do: Sftp.place(config)
+  defp core_location(%Config{kind: "webdav"} = config), do: Webdav.place(config)
+  defp core_location(%Config{}), do: :unknown
+
+  defp plugin_location(%Config{kind: kind} = config) do
+    with {:ok, module} <- adapter(kind),
+         true <- Code.ensure_loaded?(module) and function_exported?(module, :location, 1),
+         {namespace, segments} <- plugin_location(module, %{config | secrets: %{}}) do
+      {:plugin, kind, namespace, segments}
+    else
+      _unknown -> :unknown
+    end
+  end
+
+  # Plugin code: a raise, a throw or an exit is `:unknown`, never a crash,
+  # and so is an answer of any other shape. The shape is checked in here,
+  # under the rescue, so an improper list can't raise past it either.
+  defp plugin_location(module, config) do
+    case module.location(config) do
+      {:ok, {namespace, segments}} when is_binary(namespace) and is_list(segments) ->
+        if Enum.all?(segments, &is_binary/1), do: {namespace, segments}, else: :unknown
+
+      _other ->
+        :unknown
+    end
+  rescue
+    _error -> :unknown
+  catch
+    _kind, _reason -> :unknown
+  end
 
   @doc """
   The settings that make up where a destination of `kind` writes: the ones
@@ -453,7 +495,8 @@ defmodule KilnCMS.Backups.Destination do
   compared by whole path segments. Two destinations that overlap would see
   each other's files, and retention on one could delete what the other was
   sent (critic change 2), so a new destination must overlap none. An
-  `:unknown` location overlaps nothing that can be told. An S3 location
+  `:unknown` location overlaps nothing that can be told, and a plugin's
+  overlaps only one of the same kind and namespace (#3118). An S3 location
   whose endpoint host is itself a bucket's name on a known store is read
   as each place it may write, and overlaps if any of them does (#3141).
   """
@@ -477,6 +520,12 @@ defmodule KilnCMS.Backups.Destination do
   # Two accounts see different folders under one path (a Nextcloud's
   # `remote.php/webdav/`), so another login is never the same place here.
   def overlap?({:webdav, host, port, user, a}, {:webdav, host, port, user, b}),
+    do: nested?(a, b)
+
+  # The same plugin kind and store, one path inside the other (#3118). A
+  # plugin's location means something only to its own adapter, so it is
+  # never compared with another kind's.
+  def overlap?({:plugin, kind, namespace, a}, {:plugin, kind, namespace, b}),
     do: nested?(a, b)
 
   def overlap?(_a, _b), do: false
@@ -579,13 +628,22 @@ defmodule KilnCMS.Backups.Destination do
   `"<key>|<location fingerprint>"` for a stored destination, so a record of
   a send never licenses a skip, or resumes an upload, somewhere else; `nil`
   for the env destination, which never skips and never resumes.
+
+  The fingerprint of a plugin's kind is of its settings, whether or not its
+  adapter implements `c:Kiln.BackupDestination.location/1` (#3118): a
+  plugin gaining, changing or losing `location/1` in an upgrade must not
+  change the key of a destination saved before, which would orphan the
+  sends and open uploads recorded against it. Its location can't change
+  without its settings changing, so the settings are at least as specific
+  (an edit of a setting that isn't part of the location changes the key
+  too, and costs a resend, as before #3118).
   """
   @spec target_key(entry(), Config.t()) :: String.t() | nil
   def target_key(%{"source" => "env"}, _config), do: nil
 
   def target_key(%{"key" => key}, %Config{} = config) do
     where =
-      case location(config) do
+      case core_location(config) do
         :unknown -> {:settings, config.kind, config.settings}
         location -> location
       end

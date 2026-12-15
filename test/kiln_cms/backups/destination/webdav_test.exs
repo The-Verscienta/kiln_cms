@@ -804,10 +804,10 @@ defmodule KilnCMS.Backups.Destination.WebdavTest do
   test "describe/1 and location/1 name no secret" do
     assert Webdav.describe(config()) == "https://alice@dav.test#{@base}"
 
-    assert Webdav.location(config()) ==
+    assert Webdav.place(config()) ==
              {:webdav, "dav.test", 443, "alice",
               ["remote.php", "dav", "files", "alice", "Backups", "kiln"]}
 
-    refute inspect(Webdav.location(config())) =~ @password
+    refute inspect(Webdav.place(config())) =~ @password
   end
 end

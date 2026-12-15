@@ -1233,6 +1233,12 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   defp blocker_text(:destination_webdav),
     do: gettext("a WebDAV destination can't be compared with it")
 
+  defp blocker_text(:destination_overlap_possible_plugin),
+    do:
+      gettext(
+        "another plugin's destination, or one of this kind whose location can't be told, may write to the same place"
+      )
+
   defp blocker_text(:destination_overlap_possible_webdav),
     do:
       gettext(

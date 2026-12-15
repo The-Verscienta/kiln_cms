@@ -631,9 +631,11 @@ What the core holds an adapter to:
   ([Adopt another backup directory](backups.md#adopt-another-backup-directory),
   [ADR 0064](decisions/0064-retention-on-a-backup-destination-deletes-only-what-this-installation-sent-there.md)).
   So `delete/2` is never handed a file another installation sharing the
-  store sent there. Kiln can't tell where a plugin's destination writes, so
-  it can't check that it doesn't overlap `BACKUP_RCLONE_REMOTE`: while that
-  is set, retention on a plugin's destination is skipped.
+  store sent there. Kiln can't compare a plugin's store with
+  `BACKUP_RCLONE_REMOTE`: while that is set, retention on a plugin's
+  destination is skipped. Unless the adapter implements `location/1`
+  ([below](#where-a-backup-destination-writes)), Kiln can't tell where its
+  destinations write at all, so two of them on one place aren't refused.
 - **`kind/0` is stored on every destination of the adapter**, so it never
   changes once released: lowercase letters, digits and `_`, at most 32
   characters. `local`, `rclone`, `s3`, `sftp` and `webdav` are Kiln's
@@ -659,6 +661,56 @@ What the core holds an adapter to:
   Kiln kills the call there anyway; an adapter that watches it can stop
   cleanly first. Ignore any option you don't know: later releases may add
   some.
+
+<a id="where-a-backup-destination-writes"></a>
+
+##### Where a backup destination writes
+
+An adapter can tell Kiln where a destination writes by implementing the
+optional `location/1` (`kiln_plugin` 1.8; require `{:kiln_plugin, "~> 1.8"}`;
+KilnCMS 1.16). It answers `{:ok, {namespace, segments}}`: a string naming
+the store (everything but the path, normalized so one store always reads
+the same) and the path inside it as a list of folders. Or `:unknown`, when
+the settings don't say.
+
+```elixir
+@impl Kiln.BackupDestination
+def location(%Config{settings: %{"endpoint" => endpoint, "bucket" => bucket} = settings}) do
+  %URI{host: host, port: port} = URI.parse(endpoint)
+  segments = String.split(settings["prefix"] || "", "/", trim: true)
+  {:ok, {"#{String.downcase(host || "")}:#{port}/#{bucket}", segments}}
+end
+
+def location(%Config{}), do: :unknown
+```
+
+With it, Kiln compares the destinations of your kind:
+
+- a new destination that is, contains or sits inside another one (same
+  namespace, one segment list starting with the other) is refused;
+- an edit that would move a destination is refused. A destination saved
+  before your adapter had `location/1` is held from its first edit, and an
+  edit that makes a destination tell where it writes for the first time is
+  checked for overlap as a new one;
+- retention is skipped on a destination another one of your kind
+  overlaps, and while a destination of **another plugin's** kind, or one of
+  yours that answers `:unknown`, is stored.
+
+The last point means **adding `location/1` can turn off pruning that runs
+today** on a site with two plugins' destinations: without it, your
+destinations are pruned whenever `BACKUP_RCLONE_REMOTE` is unset. Kiln's own
+destinations never block yours, nor yours theirs.
+
+`location/1` gets the settings only (`config.secrets` is empty) and runs in
+Kiln's own process, on saves, on the Destinations tab and before each
+prune, so keep it pure: no network, no disk, never a secret in the answer.
+A raise, a throw, an exit or an answer of another shape counts as
+`:unknown`, and an edit is let through when either side is `:unknown`, so
+answer `:unknown` only when the settings really don't say where the
+destination writes: an edit to such settings can move it. The
+key Kiln records sends under stays a fingerprint of the settings, so adding
+or changing `location/1` in an upgrade never makes Kiln send a backup
+again.
 
 <a id="resumable-uploads-in-a-backup-destination"></a>
 
