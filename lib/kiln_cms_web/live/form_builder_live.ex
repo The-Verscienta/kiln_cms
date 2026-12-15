@@ -145,10 +145,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
          # so the dragged, unsaved order the browser already shows is replaced
          # by the saved one. See `refuse_order/2`.
          |> assign(:canvas_rev, 0)
-         |> assign(
-           :challenge_available,
-           KilnCMS.Challenge.forms_available?(KilnCMS.Challenge.config())
-         )
+         # Entries held because their check was solved on a host this
+         # deployment doesn't serve (#2503), counted with the Entries tab.
+         |> assign(:held_wrong_host, 0)
+         |> assign_challenge()
          |> assign_embed_policy(form)
          |> assign_redirect_status(form)
          |> reload_fields()}
@@ -367,6 +367,9 @@ defmodule KilnCMSWeb.FormBuilderLive do
 
   def handle_event("save_form", %{"form" => params}, socket) when is_map(params) do
     opts = actor_opts(socket)
+    # The operator may have configured (or removed) a provider since this page
+    # mounted (#2503): the toggle renders from what is true now.
+    socket = assign_challenge(socket)
 
     with {:ok, attrs} <- form_params(params, socket.assigns.form),
          {:ok, fresh} <- CMS.get_form(socket.assigns.form.id, opts),
@@ -589,15 +592,24 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp answers_publicly?(%{active: true}), do: true
   defp answers_publicly?(form), do: Map.get(form, :closed_message) not in [nil, ""]
 
-  # A console "Learn more" link to a `docs/forms.md` section (#3813).
+  # Whether a form on this deployment can ask for human verification (#2249),
+  # read from the configuration in effect now.
+  defp assign_challenge(socket) do
+    config = KilnCMS.Challenge.config()
+    assign(socket, :challenge_available, KilnCMS.Challenge.forms_available?(config))
+  end
+
+  # A console "Learn more" link to a section of a guide: `docs/forms.md`
+  # (#3813) unless `doc` names another (#2503).
   attr :id, :string, required: true
   attr :section, :string, required: true
+  attr :doc, :string, default: "forms.md"
 
   defp learn_more(assigns) do
     ~H"""
     <a
       id={@id}
-      href={docs_url("forms.md#" <> @section)}
+      href={docs_url(@doc <> "#" <> @section)}
       target="_blank"
       rel="noopener"
       class="link inline-flex items-center gap-1 font-medium text-primary-ink"
@@ -1220,6 +1232,24 @@ defmodule KilnCMSWeb.FormBuilderLive do
     socket
     |> assign(:submissions, submissions)
     |> assign(:accepted_count, accepted_count(socket))
+    |> assign(:held_wrong_host, held_wrong_host(socket))
+  end
+
+  # Spam entries held because their check was solved on a host this
+  # deployment doesn't serve (#2503): the sign of a headless site missing from
+  # `CHALLENGE_HOSTNAMES`, whose every submission lands here and is deleted
+  # with the rest of Spam. A refused read counts none.
+  defp held_wrong_host(socket) do
+    opts =
+      Keyword.put(actor_opts(socket), :query,
+        filter: [challenge: :wrong_host],
+        select: [:id]
+      )
+
+    case CMS.export_form_submissions(socket.assigns.form.id, %{status: :spam}, opts) do
+      {:ok, held} -> length(held)
+      {:error, _error} -> 0
+    end
   end
 
   # Read as the admin, with `authorize_with: :error`: a refused read would
@@ -3091,6 +3121,11 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   {gettext(
                     "Human verification isn't available on this deployment. Ask the operator to configure it."
                   )}
+                  <.learn_more
+                    id="gf-challenge-docs"
+                    doc="human-verification.md"
+                    section="public-forms"
+                  />
                 </p>
                 <p
                   :if={@challenge_available}
@@ -3100,6 +3135,11 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   {gettext(
                     "Submissions without a completed check are kept in Spam for review instead of being sent on. Headless sites must send the check's token as _kiln_challenge, and their hostnames must be listed by the operator, or everything they send lands in Spam. Submissions from pages loaded before you switch this on also land in Spam."
                   )}
+                  <.learn_more
+                    id="gf-challenge-docs"
+                    doc="human-verification.md"
+                    section="public-forms"
+                  />
                 </p>
               </div>
               <%!-- Availability (#2264): a schedule, entry limits and what a
@@ -3608,24 +3648,54 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 </span>
               </span>
             </p>
+            <div
+              :if={@held_wrong_host > 0}
+              id="entries-held-wrong-host"
+              role="status"
+              class="flex items-start gap-2 rounded border border-warning/40 bg-warning/10 p-3 text-sm"
+            >
+              <.icon name="hero-exclamation-triangle" class="mt-0.5 size-4 shrink-0 text-warning-ink" />
+              <p>
+                {ngettext(
+                  "%{count} entry in Spam was held because its human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then.",
+                  "%{count} entries in Spam were held because their human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then.",
+                  @held_wrong_host
+                )}
+                <.learn_more
+                  id="entries-held-docs"
+                  doc="human-verification.md"
+                  section="review-held-submissions"
+                />
+              </p>
+            </div>
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <div role="group" aria-label={gettext("Filter by status")} class="flex gap-1">
-                <button
-                  :for={{value, label} <- status_filters()}
-                  type="button"
-                  phx-click="filter_status"
-                  phx-value-status={value}
-                  aria-pressed={to_string(@status_filter == parse_status(value))}
-                  class={[
-                    "rounded border px-2 py-1 text-xs",
-                    if(@status_filter == parse_status(value),
-                      do: "border-primary bg-primary text-primary-content",
-                      else: "border-base-content/20 hover:bg-base-200"
-                    )
-                  ]}
-                >
-                  {label}
-                </button>
+              <div class="flex flex-wrap items-center gap-3">
+                <div role="group" aria-label={gettext("Filter by status")} class="flex gap-1">
+                  <button
+                    :for={{value, label} <- status_filters()}
+                    type="button"
+                    phx-click="filter_status"
+                    phx-value-status={value}
+                    aria-pressed={to_string(@status_filter == parse_status(value))}
+                    class={[
+                      "rounded border px-2 py-1 text-xs",
+                      if(@status_filter == parse_status(value),
+                        do: "border-primary bg-primary text-primary-content",
+                        else: "border-base-content/20 hover:bg-base-200"
+                      )
+                    ]}
+                  >
+                    {label}
+                  </button>
+                </div>
+                <%!-- Held entries wait in Spam (#2249); how to review them (#2503). --%>
+                <span :if={@form.challenge == :always} class="text-xs">
+                  <.learn_more
+                    id="entries-spam-docs"
+                    doc="human-verification.md"
+                    section="review-held-submissions"
+                  />
+                </span>
               </div>
 
               <a

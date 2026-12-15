@@ -116,11 +116,23 @@ defmodule KilnCMS.Forms.Duplicate do
     # refused field leaves the function as a throw instead: the transaction
     # rolls back on it as on any exception, and it is caught just outside.
     AfterCommit.deferring(fn ->
-      Ash.transact([Form, FormField], fn -> copy!(form, fields, attrs, opts) end)
+      Ash.transact([Form, FormField], fn ->
+        form |> copy!(fields, attrs, opts) |> bust_once()
+      end)
     end)
   catch
     {__MODULE__, name, error} -> {:error, {:field, name, error}}
   end
+
+  # Every write of the copy carries `form_cache_bust: :caller`, so
+  # `BustFormCache` leaves them alone and the site's payloads are busted once,
+  # after the copy commits, rather than once per field (#2503).
+  defp bust_once(%{copy: %Form{org_id: org_id}} = result) do
+    AfterCommit.run(fn -> KilnCMS.Cache.bust_form_payloads(org_id) end)
+    result
+  end
+
+  defp bust_once(failed), do: failed
 
   # The result on success; `{:error, _}` (which rolls the copy back) or a
   # throw from `copy_fields!/3` otherwise.
@@ -314,8 +326,10 @@ defmodule KilnCMS.Forms.Duplicate do
   end
 
   # Only inside `AfterCommit.deferring/1`: `BustFormCache` goes through
-  # `AfterCommit.run/1`, so silencing Ash's nested-hook warning is sound.
-  defp with_after_commit_context(opts),
-    do:
-      Keyword.update(opts, :context, AfterCommit.context(), &Map.merge(&1, AfterCommit.context()))
+  # `AfterCommit.run/1`, so silencing Ash's nested-hook warning is sound. The
+  # copy busts the cache itself, once (`bust_once/1`).
+  defp with_after_commit_context(opts) do
+    context = Map.put(AfterCommit.context(), :form_cache_bust, :caller)
+    Keyword.update(opts, :context, context, &Map.merge(&1, context))
+  end
 end
