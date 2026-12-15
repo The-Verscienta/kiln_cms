@@ -211,8 +211,10 @@ defmodule KilnCMS.CMS.ListFieldQueryTest do
     end
 
     test "a plugin whose graphql_kind/1 raises offers nothing, and is logged once" do
-      key = {ListFieldQuery, :raising_graphql_kind, KilnCMS.FixturePlugin.FieldTypes.Exploding}
-      :persistent_term.erase(key)
+      :persistent_term.erase(
+        {ListFieldQuery, :raising_graphql_kind, KilnCMS.FixturePlugin.FieldTypes.Exploding}
+      )
+
       kaboom = %{name: "kaboom_#{uniq()}", field_type: :exploding}
 
       log =
