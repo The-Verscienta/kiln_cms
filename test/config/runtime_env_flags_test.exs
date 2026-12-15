@@ -221,6 +221,24 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
       assert off[:ssl] == false
       refute Keyword.has_key?(off, :ssl_opts)
     end
+
+    # #3821: the Postgres and SMTP relay TLS options come from
+    # `KilnCMS.Crypto.TLS`, like every other call site's
+    # (`KilnCMS.Crypto.TLSTest`).
+    test "the Postgres and SMTP relay TLS options go through KilnCMS.Crypto.TLS" do
+      alias KilnCMS.Test.CryptoTLSTrace, as: Trace
+
+      {config, calls} =
+        Trace.calls(fn ->
+          eval(%{"MAIL_MODE" => "smtp", "SMTP_HOST" => "smtp.example.com"})
+        end)
+
+      assert Trace.links(calls, :client_opts) == [:database, :mail]
+      assert get_in(config, [:kiln_cms, KilnCMS.Repo, :ssl]) == [verify: :verify_none]
+
+      {_config, calls} = Trace.calls(fn -> eval(%{"DATABASE_SSL" => "false"}) end)
+      assert Trace.links(calls, :client_opts) == []
+    end
   end
 
   describe "DATABASE_SSL_CACERTFILE" do

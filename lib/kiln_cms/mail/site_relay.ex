@@ -206,10 +206,13 @@ defmodule KilnCMS.Mail.SiteRelay do
   # STARTTLS upgrades through `tls_options`; implicit TLS connects through
   # `sockopts` (gen_smtp hands those to `ssl:connect/4`). Both carry the same
   # verification, so neither mode is the weaker one.
-  defp security(:starttls, host),
+  # Public for the test that every TLS call site goes through
+  # `KilnCMS.Crypto.TLS`.
+  @doc false
+  def security(:starttls, host),
     do: [ssl: false, tls: :always, tls_options: verify(host), sockopts: []]
 
-  defp security(:tls, host),
+  def security(:tls, host),
     do: [ssl: true, tls: :never, tls_options: verify(host), sockopts: verify(host)]
 
   # The connection goes to an address, so the certificate is checked against the
@@ -224,7 +227,9 @@ defmodule KilnCMS.Mail.SiteRelay do
       customize_hostname_check: [
         match_fun: :public_key.pkix_verify_hostname_match_fun(:https)
       ]
-    ] ++ sni(host)
+    ]
+    |> Kernel.++(sni(host))
+    |> then(&KilnCMS.Crypto.TLS.client_opts(:mail_site, &1))
   end
 
   defp sni(host) do

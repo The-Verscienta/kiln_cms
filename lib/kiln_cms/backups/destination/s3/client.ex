@@ -198,6 +198,7 @@ defmodule KilnCMS.Backups.Destination.S3.Client do
     [
       pinned: true,
       pinned_address: client.pinned,
+      tls_link: :backups,
       receive_timeout: timeout,
       req_options: Keyword.put(Keyword.get(config(), :req_options, []), :into, capped(limit))
     ]

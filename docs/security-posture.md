@@ -500,6 +500,12 @@ boot log: a production node without hybrid key exchange logs a warning that
 starts "This release offers no post-quantum key exchange". Every other node
 logs one `Crypto:` line saying what it offers.
 
+Postgres, mail, media storage, backups, webhooks and outbound fetches take
+their TLS and SSH options from one module, `KilnCMS.Crypto.TLS`. Its default
+profile adds nothing, so these defaults are what each connection offers: the
+hybrid first, and classical key exchange when the other side lacks it. Its
+module docs list each connection and the few that bypass it.
+
 The line says what this node *offers*. A connection only uses the hybrid
 when the other side supports it too: Postgres, your mail relay or your SFTP
 server need OpenSSL 3.5 or OpenSSH 9.9 or later. Inbound HTTPS is decided by

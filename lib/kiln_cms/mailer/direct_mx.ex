@@ -68,7 +68,10 @@ defmodule KilnCMS.Mailer.DirectMX do
 
   # Unrecognised config keys pass through to the SMTP adapter (matching
   # Swoosh convention); only this adapter's own seam keys are stripped.
-  defp smtp_config(domain, dkim, config) do
+  # Public for the test that every TLS call site goes through
+  # `KilnCMS.Crypto.TLS`.
+  @doc false
+  def smtp_config(domain, dkim, config) do
     computed =
       [
         relay: Keyword.get(config, :relay_override, domain),
@@ -84,11 +87,12 @@ defmodule KilnCMS.Mailer.DirectMX do
         # handshake dies with a fatal hello_middlebox_assert alert and the
         # delivery fails. Compat mode is optional per RFC 8446 §D.4; disabling
         # it interops with both behaviours.
-        tls_options: [
-          verify: :verify_none,
-          versions: [:"tlsv1.2", :"tlsv1.3"],
-          middlebox_comp_mode: false
-        ],
+        tls_options:
+          KilnCMS.Crypto.TLS.client_opts(:mail_direct,
+            verify: :verify_none,
+            versions: [:"tlsv1.2", :"tlsv1.3"],
+            middlebox_comp_mode: false
+          ),
         sockopts: [:inet]
       ]
       |> maybe_put(:dkim, dkim)

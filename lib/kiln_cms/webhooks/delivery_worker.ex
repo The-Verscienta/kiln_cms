@@ -339,6 +339,7 @@ defmodule KilnCMS.Webhooks.DeliveryWorker do
     endpoint.url
     |> SafeFetch.post(body,
       headers: headers,
+      tls_link: :webhooks,
       # Bound how long a slow or hanging endpoint can hold this Oban worker;
       # queue concurrency is limited. `req_options` is applied last, so the
       # test env can still override it.

@@ -63,4 +63,8 @@ config :kiln_cms,
        # secure defaults (`verify: :verify_peer` plus an HTTPS-style hostname
        # check). The old `ssl: true, ssl_opts: …` pair is deprecated and logs a
        # warning on every boot and every `bin/kiln_cms eval`.
-       ssl: if(database_ssl?, do: database_ssl_opts, else: false)
+       ssl:
+         if(database_ssl?,
+           do: KilnCMS.Crypto.TLS.client_opts(:database, database_ssl_opts),
+           else: false
+         )
