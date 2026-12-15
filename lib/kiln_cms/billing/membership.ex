@@ -200,6 +200,11 @@ defmodule KilnCMS.Billing.Membership do
       argument :event_subscription_id, :string
       argument :event_created_at, :utc_datetime_usec
 
+      # What caused a transition no provider event did, for the trail row's
+      # `metadata` (`"source"`): `:reconcile` for the reconcile sweep (#3304),
+      # whose `provider_event_id` is nil. Unset for a delivered event.
+      argument :source, :atom, constraints: [one_of: [:reconcile]]
+
       # The account's row before this one (`KilnCMS.Accounts.AccountLock`'s
       # lock order). The recompute in `RecordTransition` takes it anyway, but
       # only after this row's UPDATE: an erasure holding the account and

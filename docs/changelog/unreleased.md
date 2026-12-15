@@ -130,6 +130,27 @@ carries the reasoning.
   - Plugins without `location/1` work exactly as before. The key a destination's backups are recorded under does not change, so nothing is re-sent.
   - No migration; rolling back is safe. See [Plugin backup destinations can say where they write](#plugin-backup-destination-location).
 
+<a id="billing-maintenance-upgrade"></a>
+
+- **Billing's two new scheduled jobs, and what their first runs do (#3303, #3304).**
+  - **The first purge deletes the backlog.** The daily retention purge (`KILN_BILLING_WEBHOOK_PURGE_CRON`, `50 3 * * *`) deletes every `processed` or `ignored` provider webhook event received more than 30 days ago, which on an instance that has run billing for a while is most of `billing_webhook_events`. To keep them longer, set `KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS` (7 to 36500) before upgrading, or turn the purge off with `KILN_BILLING_WEBHOOK_PURGE_CRON=false`. Deleted events are not restored by rolling back.
+  - **A new Oban queue, `billing_maintenance` (concurrency 1).** The purge and the hourly reconcile run on it, apart from `billing_sweeper`, which a node of the previous release still polls and which a slow provider must not hold up. A deployment that sets its own Oban `queues:` list must add `billing_maintenance`, or neither job ever runs ([deploy.md](../deploy.md), [performance.md](../performance.md)).
+  - **The first reconcile runs work through the backlog.** Every `active` or `past_due` membership whose period ended more than a day ago is checked against the provider, 100 per site per hour, and any whose cancellation was lost is canceled then. It does nothing until billing is configured; `KILN_BILLING_RECONCILE_CRON=false` turns it off.
+  - No migration. See [Billing webhook events are deleted after retention](#billing-webhook-event-retention) and [Stale paid memberships are reconciled](#billing-membership-reconcile).
+
+<a id="field-sync-refused-upgrade"></a>
+
+- **A custom field change can now be refused, and holds row locks until it commits (#3372).** Renaming, deleting or reshaping a custom field rewrites the values stored under it in the field change's own transaction (see [the fix](#field-sync-in-transaction)). Two things follow:
+  - **A failed rewrite refuses the change.** Before, the field changed anyway and a failed rewrite was only logged. Now nothing changes, the fields page says "Couldn't save the field: the values stored under it couldn't be rewritten, so nothing was changed." (or the delete's equivalent), and the cause is logged at error. Code that calls `update_field_definition` or `destroy_field_definition` (the fields admin, a FieldSync import, join graduation) can get `KilnCMS.CMS.Errors.FieldValuesNotSynced` where it used to succeed.
+  - **Saves wait for it.** The rewrite locks every record that stores the field until the field change commits, so on a large type, saves to those records wait for the rename to finish.
+  - No migration, no setting; rolling back is safe.
+
+<a id="federation-objects-upgrade"></a>
+
+- **Federation: one new table, `federation_objects`, and what a rollback leaves behind (#3712).** The migration only creates the table; upgrading needs no action. It holds one row per document whose `Delete` went out after the upgrade, and the rows are never pruned (see [the fix](#federation-republish-object-id)).
+  - **Documents unpublished before the upgrade aren't covered.** Nothing recorded their `Delete`, so their next publish still uses the bare object id, and Mastodon still refuses it. Publish such a document as a new document if it must reach Mastodon (a new slug alone does not help: the object id comes from the record id).
+  - **Rolling back** is safe for the database: an older release ignores the table. But it has no `/ap/object/:id/:suffix` route, so the suffixed object URLs of re-published documents answer 404, and their later `Update`s and `Delete`s go out under the bare id, which Mastodon has tombstoned.
+
 
 ## Breaking
 
@@ -816,6 +837,61 @@ carries the reasoning.
 <a id="form-retention-skips-raising-form"></a>
 
 - **One form's failing retention prune no longer stops the whole run (part of #3843).** The daily form retention job skipped a form whose prune returned an error, but a prune that raised (a database error, a cutoff out of range) ended the job, and every form and site after it went unpruned that run. Such a form is now handled like one that returned an error: it is logged ("form retention: form_id=… org_id=… not pruned: …"), counted as failed, and skipped, and the job returns an error so Oban retries it. Batches the prune committed before the raise stay deleted.
+
+<a id="legacy-tier-add-kept"></a>
+
+- **Add or invite never lowers a legacy editor or admin (#3178, #3179).** An account from before per-site memberships, with no membership at all, still holds its legacy role on the default site. Adding its confirmed address from **Team** (or, as a platform admin, from **Registrations**) at a lower tier used to write exactly the tier picked, so picking *Viewer* made a legacy editor a viewer. An accepted invitation never did that.
+  - **Now the direct add follows the invitation's rule.** The legacy tier is written to a default-site membership of its own and kept. Team says "They were already an editor here, above the tier you picked; nothing was lowered. Use Edit to change it." (or "an admin"; Registrations says "Use Edit on Team"), and the notice mail names the kept tier. A pick at or above the legacy tier is an ordinary add.
+  - **A custom role picked with the lower tier is not applied**, because it went with that tier ([#3180](https://github.com/The-Verscienta/kiln_cms/issues/3180)). To lower the account on purpose, click **Edit** on its row on Team.
+  - **Code** calling `Accounts.add_or_invite_member/2` can get a new outcome, `:kept_legacy_tier`, with `membership:` the carried row. See [Invite someone to a site](../account-administration.md#invite-someone-to-a-site).
+  - **#3179 is ruled out, and now covered by tests.** Only a brand-new account is ever queued for approval, as a viewer, so approving a registration never lowers anyone. An existing legacy account that signs in through the default site's own single sign-on is let in at its standing tier with nothing queued, even when that sign-on's new accounts wait for approval, and another site's single sign-on refuses it.
+  - No migration, no setting.
+
+<a id="editor-idle-tab-overwrite"></a>
+
+- **An idle editor tab can no longer undo a co-editor's save (#3284).** Since #2775 an idle editor redraws itself when a co-editor saves. Two things in the browser could still put the old text back without a warning:
+  - **The field your cursor was in.** The browser does not redraw a focused input, and it stays focused when you switch to another window or tab. Now, if the co-editor changed the field you were last in (the title, the slug, an SEO field or a block's text), you get the *Someone else saved changes* banner instead of a redraw. A cursor resting in a field they did not change gets no banner. A cursor that moved on to a button still counts as being in the field, so a later change there raises the banner, and autosave waits until you click **Reload**; nothing is lost.
+  - **An edit still on its way to the server**: rich text in its short typing delay, a field change, or a Save clicked at that moment. Each now carries the editor generation it was typed under, and one from before the redraw is not applied. You see "This content was reloaded while your last edit was on its way, so that edit was not applied. Check the field or text block you were editing." once.
+  - With the collaborative-editing prototype on, rich-text editors are not redrawn, and a stale field change is not caught there.
+  - A page still running the old JavaScript sends no generation and behaves as before until it is reloaded. No migration. See [When a co-editor saves while you have the document open](../working-copy.md#when-a-co-editor-saves-while-you-have-the-document-open).
+
+<a id="billing-webhook-event-retention"></a>
+
+- **Billing webhook events are deleted after retention (#3303).** Each recorded provider webhook event keeps the provider's payload, with the customer's email, name and amounts, and nothing ever deleted one.
+  - A daily job (`KilnCMS.Billing.WebhookEventPurgeWorker`, `KILN_BILLING_WEBHOOK_PURGE_CRON`, `50 3 * * *` by default, `false` turns it off) now deletes `processed` and `ignored` events received more than `KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS` days ago: 30 by default, 7 to 36500. The floor of 7 keeps each event's record past Stripe's 3-day redelivery window, so a redelivery is still recognised and acknowledged.
+  - Events still `received`, `processing` or `failed`, and those the sweeper gave up on, are kept whatever their age, for an operator to look at.
+  - It runs whether or not billing is configured, since rows recorded before the credentials were cleared still hold customer data.
+  - The purge runs as the billing system actor through a new `:purge` action, which deletes settled rows only, in pages of 500. It fails closed: a lost grant fails the job rather than reporting that nothing was purged. A run that deletes anything logs `billing: purged N webhook events past retention`.
+  - See the [upgrade note](#billing-maintenance-upgrade) and [Retention of recorded events](../memberships.md#retention-of-recorded-events).
+
+<a id="billing-membership-reconcile"></a>
+
+- **Stale paid memberships are reconciled with the provider (#3304).** When a membership's provider events were lost (the endpoint was disabled, the sweeper gave up, or they were past the provider's retry window), the row kept its last state, for example `active` long after its period ended.
+  - **Which rows.** An hourly sweep (`KilnCMS.Billing.ReconcileWorker`, `KILN_BILLING_RECONCILE_CRON`, `25 * * * *` by default) takes each `active` or `past_due` membership with a provider subscription whose period ended more than a day ago, skipping rows a provider event or an earlier reconcile stamped within the last hour. At most 100 per site per run, oldest period end first; a run stops calling the provider after 20 minutes. It does nothing until billing is configured.
+  - **What it applies.** It retrieves the subscription and applies its status, period end and cancel-at-period-end through the same checks, entitlement recompute and trail row as a webhook event. When the provider reports exactly what the row holds, nothing is written. A response without a period end keeps the stored one.
+  - **How it is ordered.** The provider's state is applied as an ordered event stamped with the retrieval time: Kiln's own clock, to the second, read just before the call, which also becomes the row's `last_provider_event_at`. Events created before the retrieval and delivered late are then ignored, since the retrieved state already includes them. An event the webhook worker applies while the call is in flight is not overwritten: a cancellation that lands then stays a cancellation. Because the stamp is Kiln's clock and events carry the provider's, keep the server's clock synchronized.
+  - **When the provider can't help.** A subscription the provider does not know (404) is logged at warning and left alone; a provider error is retried next run.
+  - Trail rows it writes have no provider event id and carry `metadata` `{"source": "reconcile"}`. Each run logs one summary line and emits `[:kiln_cms, :billing, :reconcile]` with `checked`, `changed`, `unchanged`, `ignored` and `failed` counts.
+  - See the [upgrade note](#billing-maintenance-upgrade) and [Reconciling memberships with the provider](../memberships.md#reconciling-memberships-with-the-provider).
+
+<a id="field-sync-in-transaction"></a>
+
+- **A save during a field rename no longer drops the field's value (#3372).** Renaming, deleting or reshaping (flipping `multiple`) a custom field rewrites the values stored under it, on live records and their pending drafts. The field change used to commit first and the values were rewritten afterwards. An editor's save in between was checked against the new field list while the record still held the old key, so the value was dropped from that record.
+  - The rewrite now runs in the field change's own transaction. A save made meanwhile is checked against the old field list and keeps the value for the rewrite to move, or waits for the rewrite and is told the record changed elsewhere.
+  - A rewrite that fails now refuses the field change, with nothing changed (the [upgrade note](#field-sync-refused-upgrade) has what that means for admins and for code).
+  - One narrow case remains: a save built from the field list before the rename that stores the field's first value on a record that had none still commits it under the old key, and the next write drops it with a warning.
+  - No migration. See [Working copies](../working-copy.md) and [field-sync.md](../field-sync.md).
+
+<a id="federation-republish-object-id"></a>
+
+- **A document published, unpublished and published again now reaches its Mastodon followers (#3712).** When Mastodon gets a `Delete`, it records a tombstone for the object id (`<origin>/ap/object/<document id>`) and refuses any later `Create` of it, whatever the activity id. #3677 made activity ids unique per publish, but the object id stayed the same.
+  - The first `Create` after an unpublish now names `<origin>/ap/object/<document id>/<suffix>`. The suffix is that publish's `published_at` in unix microseconds, stored when the `Create` goes out, so backdating the record later does not move it. Each later re-publish gets a larger suffix.
+  - A document that was never unpublished keeps its bare object id, so posts that already federated keep getting their `Update`s.
+  - The current id is recorded in a new table, `federation_objects`: one row per withdrawn document per site, written only by the announce worker as the federation system actor, and never pruned.
+  - Recording the tombstone, choosing the id and queueing the fan-out happen in one transaction, one document at a time. A `Delete` that runs after the document was published again is dropped instead of withdrawing the re-publish.
+  - An edit whose re-publish `Create` hasn't gone out yet is sent as that `Create`.
+  - `GET /ap/object/:id/:suffix` serves the suffixed object, and the outbox lists each `Create` under the id it was delivered with. Only the current id resolves; any other answers 404.
+  - Documents whose `Delete` went out before this release have no record of it, so their next publish still uses the bare id ([upgrade note](#federation-objects-upgrade)). See [What federates](../federation.md#what-federates).
 
 
 ## Security

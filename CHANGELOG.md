@@ -129,6 +129,16 @@ Every summary line below that was shortened links to its own entry there.
   Plugins without `location/1` behave as before, and no backup is re-sent. No migration; rolling back is safe.
   ([#3118](https://github.com/The-Verscienta/kiln_cms/issues/3118) · [long form](docs/changelog/unreleased.md#plugin-location-pruning-upgrade))
 
+- **Billing: the first daily purge deletes every settled provider webhook event older than 30 days; set `KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS`, or `KILN_BILLING_WEBHOOK_PURGE_CRON=false`, before upgrading to keep them longer.**
+  Both jobs run on a new Oban queue, `billing_maintenance`, which a deployment with its own `queues:` list must add. The first reconcile runs may cancel memberships whose cancellation was lost. No migration.
+  ([#3303](https://github.com/The-Verscienta/kiln_cms/issues/3303) · [#3304](https://github.com/The-Verscienta/kiln_cms/issues/3304) · [long form](docs/changelog/unreleased.md#billing-maintenance-upgrade))
+- **Custom fields: a rename, delete or reshape is now refused, with nothing changed, when the values stored under it can't be rewritten; while it runs, saves to the records that store the field wait for it.**
+  No migration; rolling back is safe.
+  ([#3372](https://github.com/The-Verscienta/kiln_cms/issues/3372) · [long form](docs/changelog/unreleased.md#field-sync-refused-upgrade))
+- **Federation: the upgrade adds one table, `federation_objects`; rolling back past this release leaves re-published documents' suffixed object URLs answering 404.**
+  Documents unpublished before the upgrade aren't covered: publish such a document as a new document if it must reach Mastodon.
+  ([#3712](https://github.com/The-Verscienta/kiln_cms/issues/3712) · [long form](docs/changelog/unreleased.md#federation-objects-upgrade))
+
 ### Breaking
 
 - **Forms: the entries CSV export ends with a new `challenge` column, after `submitted_at`; a script that checks the exact header must add `,challenge`.**
@@ -141,36 +151,18 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Known issues
 
-- **A document published, unpublished and published again doesn't reach its Mastodon followers.**
-  Affects sites that federate. Until it is fixed, publish the document again under a new slug, or share its link by hand.
-  ([#3712](https://github.com/The-Verscienta/kiln_cms/issues/3712) · [long form](docs/changelog/v1.15.1.md#a-document-published-unpublished-and-published-again-doesnt-reach-its-mastodon))
-- **An editor tab left idle can overwrite a co-editor's save.**
-  Affects documents open in two editors while one has a field focused or a rich-text edit pending. Reload an idle tab before editing in it.
-  ([#3284](https://github.com/The-Verscienta/kiln_cms/issues/3284))
-- **A save made just after a custom field is renamed can drop that field's value.**
-  Affects documents saved while the rename's value sync runs. Rename fields when no one is editing that type, then check a few documents.
-  ([#3372](https://github.com/The-Verscienta/kiln_cms/issues/3372))
 - **Editing a group sub-field can drop a default value set through the API.**
   Affects media, reference and flexible sub-fields with an API-set default. Set the default again through the API after editing the group.
   ([#3409](https://github.com/The-Verscienta/kiln_cms/issues/3409))
 - **A page whose parent or grandparent is in the trash can't take child pages and is missing from the parent picker.**
   Restore or move the trashed ancestor first.
   ([#3378](https://github.com/The-Verscienta/kiln_cms/issues/3378))
-- **Billing never deletes the provider webhook events it records, which can hold customers' names and email addresses.**
-  Affects sites that use billing. Delete old rows from `billing_webhook_events` by hand to meet your retention policy.
-  ([#3303](https://github.com/The-Verscienta/kiln_cms/issues/3303))
-- **A billing membership whose provider events were lost keeps its last state, so it can stay active after its period ends.**
-  Affects sites that use billing. Compare memberships against the provider's dashboard and correct them in the console.
-  ([#3304](https://github.com/The-Verscienta/kiln_cms/issues/3304))
 - **Purging a media item from the admin data browser (/admin) leaves its files in storage.**
   Purge media from the Media library instead; files already left behind need removing from the bucket by hand.
   ([#3295](https://github.com/The-Verscienta/kiln_cms/issues/3295))
 - **A section layout row written by a newer release can't be removed after rolling back, and blocks saving that field.**
   Affects rollbacks only. Delete the row from `field_sections` by hand, or upgrade again.
   ([#3293](https://github.com/The-Verscienta/kiln_cms/issues/3293))
-- **A legacy editor or admin approved through site sign-on, or added from the console, can end up with a lower role.**
-  Affects accounts from before per-site memberships. Check the member's role on the Team page after approving or adding them.
-  ([#3179](https://github.com/The-Verscienta/kiln_cms/issues/3179), [#3178](https://github.com/The-Verscienta/kiln_cms/issues/3178))
 
 ### Added
 
@@ -422,6 +414,19 @@ Every summary line below that was shortened links to its own entry there.
 - **A form whose retention prune raises no longer stops the daily form retention run for every form and site after it; it is logged and counted as failed, and the run retries.**
   (part of [#3843](https://github.com/The-Verscienta/kiln_cms/issues/3843) · [long form](docs/changelog/unreleased.md#form-retention-skips-raising-form))
 
+- **Add or invite no longer lowers an account with no membership that holds a legacy editor or admin role: a lower pick keeps the legacy tier and says so. Approving a registration is confirmed never to lower one.**
+  ([#3178](https://github.com/The-Verscienta/kiln_cms/issues/3178) · [#3179](https://github.com/The-Verscienta/kiln_cms/issues/3179) · [long form](docs/changelog/unreleased.md#legacy-tier-add-kept))
+- **An idle editor tab can no longer overwrite a co-editor's save through the field you were last in or an edit still on its way to the server.**
+  ([#3284](https://github.com/The-Verscienta/kiln_cms/issues/3284) · [long form](docs/changelog/unreleased.md#editor-idle-tab-overwrite))
+- **Billing deletes settled provider webhook events, which hold customers' names and email addresses, 30 days after they were received (`KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS`, at least 7).**
+  ([#3303](https://github.com/The-Verscienta/kiln_cms/issues/3303) · [long form](docs/changelog/unreleased.md#billing-webhook-event-retention))
+- **An hourly reconcile repairs paid memberships whose provider events were lost, by asking the payment provider for the subscription's current state.**
+  ([#3304](https://github.com/The-Verscienta/kiln_cms/issues/3304) · [long form](docs/changelog/unreleased.md#billing-membership-reconcile))
+- **A content save made while a custom field rename, delete or reshape is rewriting stored values no longer drops the field's value.**
+  ([#3372](https://github.com/The-Verscienta/kiln_cms/issues/3372) · [long form](docs/changelog/unreleased.md#field-sync-in-transaction))
+- **A document published, unpublished and published again now reaches its Mastodon followers: the new `Create` names a new object id, `/ap/object/<id>/<suffix>`.**
+  ([#3712](https://github.com/The-Verscienta/kiln_cms/issues/3712) · [long form](docs/changelog/unreleased.md#federation-republish-object-id))
+
 ### Security
 
 - **`postgrex` moves to 0.23.1: 0.23.0 was retired on Hex for a security issue in SCRAM authentication.** Lock-only upgrade with a raised floor; no migration. ([#3871](https://github.com/The-Verscienta/kiln_cms/pull/3871))
@@ -468,7 +473,7 @@ A fixes release: it closes 26 of the 1.15.0 known issues and refreshes every dep
 ### Known issues
 
 - **A document published, unpublished and published again doesn't reach its
-  Mastodon followers.**
+  Mastodon followers.** **Fixed in the next release** for documents unpublished after the upgrade (#3712).
   ([#3712](https://github.com/The-Verscienta/kiln_cms/issues/3712) · [long form](docs/changelog/v1.15.1.md#a-document-published-unpublished-and-published-again-doesnt-reach-its-mastodon))
 
 ### Changed

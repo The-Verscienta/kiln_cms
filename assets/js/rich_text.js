@@ -1034,6 +1034,11 @@ function buildEditor(hook, extensions, content = null, {isRemote = () => false} 
   // Under collaboration a push is `rich_text_mirror` when all it carries is
   // other peers' text (rich_text_push.js). Either way it is the whole
   // document, so after it the server's copy is current.
+  //
+  // `version` is the editor generation this host was mounted under
+  // (`data-editor-version`). The server drops a push from an older one: it was
+  // typed before the form was rebuilt from the record (#3284) and would put
+  // the old body back over what was just loaded.
   const pushBody = () => {
     clearTimeout(hook._debounce)
     const event = pushEventName({collab: !!hook.collab, pendingLocal: hook._pendingLocal})
@@ -1043,6 +1048,7 @@ function buildEditor(hook, extensions, content = null, {isRemote = () => false} 
     hook.pushEvent(event, {
       id: hook.el.dataset.blockId || null,
       idx: hook.el.dataset.blockIndex,
+      version: hook.el.dataset.editorVersion,
       doc: hook.editor.getJSON(),
     })
   }

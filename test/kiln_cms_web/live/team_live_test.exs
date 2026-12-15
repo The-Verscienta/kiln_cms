@@ -76,6 +76,28 @@ defmodule KilnCMSWeb.TeamLiveTest do
       assert html =~ to_string(colleague.email)
     end
 
+    test "adding a legacy editor as a viewer keeps the editor tier and says so (#3178)", %{
+      conn: conn
+    } do
+      legacy = authed_user(:editor)
+      {:ok, view, _html} = live(conn, ~p"/editor/team")
+
+      html =
+        view
+        |> form("#add-member-form", %{
+          "member" => %{"email" => to_string(legacy.email), "role" => "viewer"}
+        })
+        |> render_submit()
+
+      assert html =~
+               "They were already an editor here, above the tier you picked; nothing was lowered."
+
+      membership =
+        Accounts.get_org_membership!(legacy.id, Accounts.default_org_id(), authorize?: false)
+
+      assert membership.role == :editor
+    end
+
     test "a site admin with no membership is listed and counted, without site-tier controls",
          %{conn: conn} do
       # What `/setup` creates: `User.role == :admin` and no OrgMembership row.

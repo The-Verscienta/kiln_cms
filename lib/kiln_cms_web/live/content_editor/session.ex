@@ -661,9 +661,12 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   defp focus_field(socket, field) do
     socket = if socket.assigns.self_field in [nil, field], do: socket, else: blur_field(socket)
     FieldLock.acquire(lock_topic(socket), field, lock_user(socket), self())
-    assign(socket, :self_field, field)
+    socket |> assign(:self_field, field) |> assign(:caret_field, field)
   end
 
+  # A blur lets go of the lock but leaves `caret_field`: switching windows or
+  # tabs blurs the input too, while it stays the document's active element,
+  # which LiveView does not patch (#3284).
   defp blur_field(%{assigns: %{self_field: nil}} = socket), do: socket
 
   defp blur_field(socket) do

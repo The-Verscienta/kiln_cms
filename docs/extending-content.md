@@ -440,7 +440,14 @@ UI" workflow, scoped to fields.
   public, and a deleted definition must stop publishing what was under it. It
   just happens where the admin asked for it.) A live record's pending
   [working copy](working-copy.md) is rewritten in the same statement, so its
-  draft value follows the rename too (#2744).
+  draft value follows the rename too (#2744). The values are rewritten in the
+  definition's own transaction (#3372): an editor's save made meanwhile is
+  checked against the old definitions and keeps the key for the rewrite to
+  move (the known limits are in `KilnCMS.CMS.Changes.SyncFieldValues`, "When,
+  and what a failure does"), and if the values can't be rewritten (a malformed stored
+  draft, a lock that fails), the rename or delete is refused and nothing
+  changes. The rewrite holds a lock on each record it rewrites until the
+  definition commits, so on a large type, saves to those records wait for it.
 - **References are edges too**: a `:reference` value is stored as a snapshot
   (`%{"id", "type", "slug", "title"}`) *and* as a `ContentLink` edge
   (`kind: :reference`, `field` the field's name; a list of references has one

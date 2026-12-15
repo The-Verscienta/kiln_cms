@@ -95,9 +95,24 @@ defmodule KilnCMS.Billing.WebhookEvent do
   Because it is tenant-less, reads gate on the **global** `User.role` rather than
   `Checks.OrgAdmin` — the same rule as `KilnCMS.Mail.Settings`.
 
-  Payloads carry customer emails and amounts. `:purgeable` selects settled rows
-  past a cutoff for a retention purge, but nothing calls it yet: rows are kept
-  until one exists.
+  ## Retention (#3303)
+
+  Payloads carry customer emails, names and amounts. A settled row (`:processed`
+  or `:ignored`) is deleted once it is older than `retention_days/0` (30 by
+  default, `KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS`, at least 7) by
+  `KilnCMS.Billing.WebhookEventPurgeWorker`, daily. `:purgeable` selects them and
+  `:purge` deletes them, both as the billing system actor and fail-closed
+  (`KilnCMS.Billing.purge_webhook_events/1`). An unsettled row (`:received`,
+  `:processing`, `:failed`) and a given-up one are kept, whatever their age,
+  until an operator resolves them: they are the record of an event that was
+  never applied.
+
+  The age is the row's `inserted_at`. The floor of 7 days keeps the dedupe
+  identity covering the provider's own retry window (3 days for Stripe): a
+  redelivery of an event that is still within it finds its row and is acked.
+  A resend from the provider's dashboard after the row is gone is recorded and
+  processed again; `KilnCMS.Billing.EventGuard` ignores it if a later event
+  has been applied since.
   """
   use Ash.Resource,
     domain: KilnCMS.Billing,
@@ -122,6 +137,9 @@ defmodule KilnCMS.Billing.WebhookEvent do
   @redrive_window_days 3
   # Re-enqueues per event before the sweeper gives up and asks for an operator.
   @max_redrives 3
+  # Days a settled event is kept (#3303). `KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS`
+  # overrides it, never below 7 (`config/runtime/schedules.exs`).
+  @default_retention_days 30
 
   postgres do
     table "billing_webhook_events"
@@ -300,11 +318,22 @@ defmodule KilnCMS.Billing.WebhookEvent do
       filter expr(provider_event_id == ^arg(:provider_event_id))
     end
 
-    # Retention: processed/ignored rows older than the cutoff. Failed rows are
-    # retained until an operator has looked at them.
+    # Retention (#3303): processed/ignored rows older than the cutoff. Failed
+    # and other unsettled rows, given up on or not, are retained until an
+    # operator has looked at them.
     read :purgeable do
       argument :before, :utc_datetime_usec, allow_nil?: false
       filter expr(status in [:processed, :ignored] and inserted_at < ^arg(:before))
+    end
+
+    # The retention purge's delete (#3303), run by `Billing.purge_webhook_events/1`
+    # over rows `:purgeable` selected. The filter repeats the settled-status test
+    # (ADR 0074's shape), so a direct call on an unsettled row deletes nothing.
+    # Settled is terminal (`:claim` takes no settled row), so no row can leave
+    # the set between the read and this delete.
+    destroy :purge do
+      require_atomic? true
+      change filter(expr(status in [:processed, :ignored]))
     end
   end
 
@@ -318,21 +347,24 @@ defmodule KilnCMS.Billing.WebhookEvent do
     # default org (the `KilnCMS.Mail.Settings` hazard).
     #
     # The webhook worker re-reads its event by id as the billing system actor
-    # (#1659), narrowed to the plain `:read`: listing (`:recent`), dedupe
-    # lookups (`:by_event_id`) and the retention read stay platform-admin.
+    # (#1659), and the retention purge selects settled rows past the cutoff
+    # (#3303): the system actor gets those two reads. Listing (`:recent`) and
+    # dedupe lookups (`:by_event_id`) stay platform-admin.
     policy action_type(:read) do
       authorize_if KilnCMS.Accounts.Checks.PlatformAdmin
-      forbid_unless action(:read)
+      forbid_unless action([:read, :purgeable])
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :billing}
     end
 
     # Closed to every person. The receiver records an event `authorize?: false`
     # (a webhook has no actor; the provider's HMAC is the grant). The worker's
-    # claim and settle steps are the system actor's, by name (#1659); it may
-    # not `:receive` an event or `:destroy` one. The sweeper's `:redrive` and
-    # `:give_up` (#3159) are its triggers' alone, through the bypass above.
+    # claim and settle steps are the system actor's, by name (#1659), and so
+    # is the retention purge's `:purge` (#3303), which deletes settled rows
+    # only. It may not `:receive` an event or plain-`:destroy` one. The
+    # sweeper's `:redrive` and `:give_up` (#3159) are its triggers' alone,
+    # through the bypass above.
     policy action_type([:create, :update, :destroy]) do
-      forbid_unless action([:claim, :mark_processed, :mark_ignored, :mark_failed])
+      forbid_unless action([:claim, :mark_processed, :mark_ignored, :mark_failed, :purge])
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :billing}
     end
   end
@@ -357,8 +389,8 @@ defmodule KilnCMS.Billing.WebhookEvent do
       public? true
     end
 
-    # The verified event, kept for diagnosis. Contains customer PII; no retention
-    # purge runs yet (`:purgeable` has no caller).
+    # The verified event, kept for diagnosis. Contains customer PII: a settled
+    # row is deleted after `retention_days/0` (#3303, see the moduledoc).
     attribute :payload, :map, allow_nil?: false, default: %{}, public?: false
 
     attribute :status, :atom do
@@ -473,6 +505,23 @@ defmodule KilnCMS.Billing.WebhookEvent do
 
   @doc "Every valid status."
   def statuses, do: @statuses
+
+  @doc """
+  Days a settled event is kept before the retention purge deletes it (#3303):
+  `KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS`, else #{@default_retention_days}.
+  """
+  @spec retention_days() :: pos_integer()
+  def retention_days,
+    do:
+      Application.get_env(
+        :kiln_cms,
+        :billing_webhook_event_retention_days,
+        @default_retention_days
+      )
+
+  @doc "The retention period when none is configured, in days."
+  @spec default_retention_days() :: pos_integer()
+  def default_retention_days, do: @default_retention_days
 
   @doc "Milliseconds after which a `:processing` claim may be taken over."
   @spec reclaim_after_ms() :: pos_integer()

@@ -36,6 +36,15 @@ defmodule KilnCMS.Accounts.Changes.QueueRegistration do
 
   Both settings are read before the transaction. The default org's is read
   only when it can matter, and an unreadable one refuses as above.
+
+  ## Only a new account is queued
+
+  The row is written for the account this same action creates, at `:viewer`
+  (`:register_with_password` refuses an address that already has an
+  account). `SiteSso.Admission` queues only an account it provisions, too.
+  So no account that already holds a tier, a membership-less legacy editor
+  included, ever waits here, and approving a registration never lowers
+  anyone (#3179).
   """
   use Ash.Resource.Change
 
