@@ -38,7 +38,7 @@ defmodule KilnCMS.Test.NoDescriptors do
                   [:plug_crypto, :decimal, :db_connection, :postgrex, :ecto, :ecto_sql] ++
                   [:asn1, :public_key, :ssl, :req, :finch, :mint, :nimble_pool] ++
                   [:nimble_options, :hpax, :mime, :jason]
-  @modules ~r/\AElixir\.(Kiln\.Challenge|KilnCMS\.(Challenge|Keys|Repo|SafeFetch|Webhooks\.SafeUrl|Test\.(NoD|PinnedFetch)|Accounts\.(Account)?Throttle|Security\.Recorder))/
+  @modules ~r/\AElixir\.(Kiln\.Challenge|KilnCMS\.(Challenge|Crypto\.TLS|Keys|Repo|SafeFetch|Webhooks\.SafeUrl|Test\.(NoD|PinnedFetch)|Accounts\.(Account)?Throttle|Security\.Recorder))/
 
   @doc "Starts the VM, for the rest of the test, or of the module from `setup_all`."
   @spec start!(keyword()) :: pid()
