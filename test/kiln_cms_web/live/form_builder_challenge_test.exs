@@ -225,4 +225,26 @@ defmodule KilnCMSWeb.FormBuilderChallengeTest do
       refute has_element?(lv, "#gf-challenge[disabled]")
     end
   end
+
+  describe "a provider visitors interact with (#2508)" do
+    test "the General tab says visitors tick a checkbox", %{conn: conn} do
+      enable!(provider: "recaptcha", providers: [])
+      admin = admin()
+      form = KilnCMS.FormFixtures.form!(%{}, actor: admin)
+      lv = open(conn, admin, form)
+
+      assert lv |> element("#gf-challenge-interactive") |> render() =~
+               "Visitors will tick a checkbox before sending. " <>
+                 "Without it, submissions are held in Spam for review."
+    end
+
+    test "a check that finishes on its own says nothing of a checkbox", %{conn: conn} do
+      enable!()
+      admin = admin()
+      form = KilnCMS.FormFixtures.form!(%{}, actor: admin)
+      lv = open(conn, admin, form)
+
+      refute has_element?(lv, "#gf-challenge-interactive")
+    end
+  end
 end

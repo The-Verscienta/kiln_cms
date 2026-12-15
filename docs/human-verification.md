@@ -687,7 +687,10 @@ You need the **admin** role: the Forms pages are admin-only.
 2. Click the **General** tab.
 3. Tick **Ask visitors to complete a human-verification check**. The line
    under it explains what happens to submissions without a check, and its
-   **Learn more** link opens this section.
+   **Learn more** link opens this section. When the provider makes visitors
+   interact (reCAPTCHA's checkbox, or a plugin's provider that says it is
+   interactive), the line adds "Visitors will tick a checkbox before sending.
+   Without it, submissions are held in Spam for review."
 
    If the box is greyed out and the line under it reads "Human verification
    isn't available on this deployment. Ask the operator to configure it.",

@@ -593,11 +593,18 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp answers_publicly?(form), do: Map.get(form, :closed_message) not in [nil, ""]
 
   # Whether a form on this deployment can ask for human verification (#2249),
-  # read from the configuration in effect now.
+  # and whether its provider makes visitors interact (#2508), read from the
+  # configuration in effect now.
   defp assign_challenge(socket) do
     config = KilnCMS.Challenge.config()
-    assign(socket, :challenge_available, KilnCMS.Challenge.forms_available?(config))
+
+    socket
+    |> assign(:challenge_available, KilnCMS.Challenge.forms_available?(config))
+    |> assign(:challenge_interactive, interactive?(config))
   end
+
+  defp interactive?(%{descriptor: %{interactive: interactive}}), do: interactive == true
+  defp interactive?(_config), do: false
 
   # A console "Learn more" link to a section of a guide: `docs/forms.md`
   # (#3813) unless `doc` names another (#2503).
@@ -3135,6 +3142,11 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   {gettext(
                     "Submissions without a completed check are kept in Spam for review instead of being sent on. Headless sites must send the check's token as _kiln_challenge, and their hostnames must be listed by the operator, or everything they send lands in Spam. Submissions from pages loaded before you switch this on also land in Spam."
                   )}
+                  <span :if={@challenge_interactive} id="gf-challenge-interactive">
+                    {gettext(
+                      "Visitors will tick a checkbox before sending. Without it, submissions are held in Spam for review."
+                    )}
+                  </span>
                   <.learn_more
                     id="gf-challenge-docs"
                     doc="human-verification.md"
