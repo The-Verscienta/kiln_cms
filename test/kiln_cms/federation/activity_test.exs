@@ -105,4 +105,41 @@ defmodule KilnCMS.Federation.ActivityTest do
 
     refute first == second
   end
+
+  describe "the object id (#3712)" do
+    test "is the bare id without a suffix, and suffixed with one" do
+      id = Ash.UUID.generate()
+
+      assert Activity.object_id("https://kiln.example", id) ==
+               "https://kiln.example/ap/object/#{id}"
+
+      assert Activity.object_id("https://kiln.example", id, nil) ==
+               "https://kiln.example/ap/object/#{id}"
+
+      assert Activity.object_id("https://kiln.example", id, 42) ==
+               "https://kiln.example/ap/object/#{id}/42"
+    end
+
+    test "Create, Update and Delete all name the document's current object" do
+      document =
+        document(%{object_suffix: 1_700_000_000_000_000, published_at: ~U[2026-12-08 10:00:00Z]})
+
+      expected = "https://kiln.example/ap/object/#{document.id}/1700000000000000"
+
+      assert Activity.create(document, @identity)["object"]["id"] == expected
+      assert Activity.update(document, @identity)["object"]["id"] == expected
+      assert Activity.delete(document, @identity)["object"]["id"] == expected
+    end
+
+    test "a document with no suffix keeps the bare id everywhere" do
+      document = document(%{published_at: ~U[2026-12-08 10:00:00Z]})
+      expected = "https://kiln.example/ap/object/#{document.id}"
+
+      for activity <- [Activity.create(document, @identity), Activity.update(document, @identity)] do
+        assert activity["object"]["id"] == expected
+      end
+
+      assert Activity.delete(document, @identity)["object"]["id"] == expected
+    end
+  end
 end

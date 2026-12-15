@@ -99,6 +99,15 @@ defmodule KilnCMS.Federation do
       define :create_federation_delivery, action: :create
       define :settle_federation_delivery, action: :settle
     end
+
+    # Which object id a withdrawn document federates under next (#3712).
+    # Durable, never pruned; written by `AnnounceWorker` as the system.
+    resource KilnCMS.Federation.FederatedObject do
+      define :list_federated_objects, action: :read
+      define :federated_objects_for_documents, action: :for_documents, args: [:document_ids]
+      define :record_object_tombstone, action: :tombstone, args: [:document_id]
+      define :mint_object_suffix, action: :mint, args: [:object_suffix]
+    end
   end
 
   @doc """
@@ -227,6 +236,29 @@ defmodule KilnCMS.Federation do
     case inputs do
       [] -> :ok
       inputs -> queue_deliveries(inputs, org_id, batch_size)
+    end
+  end
+
+  @doc """
+  The `KilnCMS.Federation.FederatedObject` row of each of `document_ids` in
+  `org_id`, keyed by document id (#3712). A document with no row has never
+  been withdrawn and federates under its bare object id.
+
+  One query however many ids, read as the system: the outbox asks for a whole
+  page at once. `{:error, reason}` rather than a raise: the object route and
+  the outbox are anonymous, and a failed read there is a 404, not a 500.
+  """
+  @spec federated_objects(Ash.UUID.t(), [Ash.UUID.t()]) ::
+          {:ok, %{Ash.UUID.t() => struct()}} | {:error, term()}
+  def federated_objects(_org_id, []), do: {:ok, %{}}
+
+  def federated_objects(org_id, document_ids) do
+    case federated_objects_for_documents(Enum.uniq(document_ids),
+           actor: system(),
+           tenant: org_id
+         ) do
+      {:ok, objects} -> {:ok, Map.new(objects, &{&1.document_id, &1})}
+      {:error, error} -> {:error, error}
     end
   end
 

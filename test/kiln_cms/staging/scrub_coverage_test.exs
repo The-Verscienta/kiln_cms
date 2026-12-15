@@ -54,6 +54,8 @@ defmodule KilnCMS.Staging.ScrubCoverageTest do
     "external_links" => "link-checker results for URLs in content",
     "federation_blocks" =>
       "moderation list of remote domains and actors; the clone's federation identity is purged, so it federates with no one",
+    "federation_objects" =>
+      "which object id each withdrawn document federates under; no personal data, and the clone's federation identity is purged",
     "federation_seen_signatures" => "short-lived replay cache of signature hashes",
     "feed_settings" => "site configuration",
     "field_definitions" => "content schema",

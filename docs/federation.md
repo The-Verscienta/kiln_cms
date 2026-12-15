@@ -95,6 +95,35 @@ drop every edit after the first, because all of them arrived under one id
 id stays the same across edits, which is how a remote server knows an `Update`
 replaces the article it already has.
 
+**A document published again after an unpublish gets a new object id
+([#3712](https://github.com/The-Verscienta/kiln_cms/issues/3712)).** Mastodon
+records a tombstone for an object id when it gets a `Delete`, and refuses any
+later `Create` of that id. So the `Create` that follows an unpublish names
+`/ap/object/<document id>/<suffix>` instead of the id the `Delete` withdrew.
+The suffix is that publish's `published_at` in unix microseconds, stored when
+the `Create` goes out and never recomputed, so backdating the record later does
+not change it. Each later withdrawal and publish mints a larger suffix.
+
+A document that was never unpublished keeps its bare `/ap/object/<document id>`
+for good, so posts that already federated keep receiving their `Update`s. Which
+id is current lives in `federation_objects`, one row per withdrawn document per
+site. Those rows are never pruned: Mastodon keeps a tombstone long after the
+30-day delivery ledger forgets the `Delete`.
+
+Three cases around a quick unpublish and re-publish:
+
+- A `Delete` that runs after the document was published again (a retried job,
+  or the two jobs running side by side) is dropped. The post followers have
+  stays up, and the re-publish keeps its id.
+- An edit to a re-published document whose `Create` hasn't gone out yet (it is
+  still queued, or federation was off at the time) is sent as that `Create`,
+  under the new id. When the queued `Create` runs, it repeats the same activity
+  id and receivers drop the copy.
+- Documents whose `Delete` went out before this was added (before the release
+  after 1.15.1) have no record of it. Their next publish still uses the bare
+  id, and Mastodon refuses it. Publish such a document as a new document if it
+  must reach Mastodon.
+
 ## Endpoints
 
 | URL | |
@@ -104,12 +133,28 @@ replaces the article it already has.
 | `GET /actor/outbox` | Recent published content as `Create` activities |
 | `GET /actor/followers` | A **count** — never the list |
 | `GET /ap/object/:id` | The AS2 object for one published document |
+| `GET /ap/object/:id/:suffix` | The same, for a document published again after an unpublish |
 | `POST /actor/inbox` | `Follow` and `Undo{Follow}` |
 
 Every activity this site delivers carries an object id under `/ap/object/`, and
 that id dereferences — Mastodon re-resolves objects on refresh, on thread
 expansion, and to confirm a `Delete`. Ids are built from the record id rather
 than the slug, so a rename does not re-announce an article as a new one.
+
+Only a document's **current** object id resolves, and only while the document
+is something the outbox would serve (published, `:public`, default locale, a
+syndicated type). Everything else is a 404:
+
+- the bare id of a document that has since been published under a suffix;
+- a suffix that is no longer current, or a suffix on a document that has none;
+- a suffix that is not written as a plain non-negative integer (`/0012` is not
+  `/12`).
+- any id of a document that was withdrawn and published again, until its new
+  `Create` has gone out. Until then it is also left out of the outbox.
+
+A withdrawn id that still resolved would hand content back under a URI the
+receivers have tombstoned. The outbox lists each `Create` under the id its
+delivery used.
 
 A single fixed `/actor` rather than Mastodon's `/users/:name`: a Kiln site is one
 publication, not a user directory, and a fixed path cannot be shadowed by a

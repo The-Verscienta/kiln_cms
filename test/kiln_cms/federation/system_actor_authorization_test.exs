@@ -236,6 +236,85 @@ defmodule KilnCMS.Federation.SystemActorAuthorizationTest do
     end
   end
 
+  # #3712: which object id a withdrawn document federates under next. The
+  # announce worker writes it; nobody else does, admins included.
+  describe "FederatedObject — tombstone and mint, as the system alone" do
+    defp tombstoned!(tenant \\ org_id()) do
+      Federation.record_object_tombstone!(Ash.UUID.generate(), actor: system(), tenant: tenant)
+    end
+
+    test "the worker records a withdrawal, mints a new id, and reads it back" do
+      object = tombstoned!()
+      assert %{object_suffix: nil, tombstoned_at: %DateTime{}} = object
+
+      assert {:ok, %{object_suffix: 42, tombstoned_at: nil}} =
+               Federation.mint_object_suffix(object, 42, actor: system(), tenant: org_id())
+
+      assert {:ok, %{} = objects} = Federation.federated_objects(org_id(), [object.document_id])
+      assert %{object_suffix: 42} = objects[object.document_id]
+
+      # A second withdrawal keeps the suffix it withdraws.
+      assert {:ok, %{object_suffix: 42, tombstoned_at: %DateTime{}}} =
+               Federation.record_object_tombstone(object.document_id,
+                 actor: system(),
+                 tenant: org_id()
+               )
+    end
+
+    test "a mint applies only to a row that is still withdrawn" do
+      object = tombstoned!()
+      minted = Federation.mint_object_suffix!(object, 42, actor: system(), tenant: org_id())
+
+      assert {:error, _stale} =
+               Federation.mint_object_suffix(minted, 43, actor: system(), tenant: org_id())
+
+      assert {:ok, objects} = Federation.federated_objects(org_id(), [object.document_id])
+      assert %{object_suffix: 42} = objects[object.document_id]
+    end
+
+    test "an editor reads; an editor, an admin and another subsystem cannot write" do
+      object = tombstoned!()
+      editor = user(:editor)
+
+      assert [%{id: id}] =
+               Federation.federated_objects_for_documents!([object.document_id],
+                 actor: editor,
+                 tenant: org_id()
+               )
+
+      assert id == object.id
+
+      for actor <- [editor, user(:admin), SystemActor.new(:operator), nil] do
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 Federation.record_object_tombstone(Ash.UUID.generate(),
+                   actor: actor,
+                   tenant: org_id()
+                 )
+
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 Federation.mint_object_suffix(object, 7, actor: actor, tenant: org_id())
+      end
+    end
+
+    test "no actor reads nothing" do
+      object = tombstoned!()
+
+      assert {:ok, []} =
+               Federation.federated_objects_for_documents([object.document_id],
+                 actor: nil,
+                 tenant: org_id()
+               )
+    end
+
+    test "the tenant filter still applies: another org's row is not in the read" do
+      other = KilnCMS.OrgFixtures.org("fsa-obj")
+      theirs = tombstoned!(other.id)
+
+      assert {:ok, objects} = Federation.federated_objects(org_id(), [theirs.document_id])
+      assert objects == %{}
+    end
+  end
+
   describe "Block — read, and only read" do
     test "the inbox sees an actor block and an instance block" do
       blocked = actor_uri()
