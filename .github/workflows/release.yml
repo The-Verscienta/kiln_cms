@@ -175,6 +175,22 @@ jobs:
           # Debian security fix since. The builder stays cached — it is the
           # expensive part and none of it ships but the release tarball.
           no-cache-filters: runner
+          # No KILN_FETCH_ATTEMPTS / KILN_FETCH_BACKOFF build args either: a
+          # release takes the retry wrapper's defaults (#2805).
+
+      # A retried download, as an annotation on the run (#2805). Same step as
+      # `ci.yml`'s image job, where the reasoning is: BuildKit's line prefix
+      # hides the wrapper's `::warning::`, so this reads the build's record
+      # back in plain progress and prints each warning again.
+      - name: Surface download retries
+        if: ${{ always() }}
+        run: |
+          log="$RUNNER_TEMP/image-build.log"
+          if ! docker buildx history logs >"$log" 2>&1; then
+            echo "No build record to read; skipping the retry annotations."
+            exit 0
+          fi
+          sh rel/docker/fetch_warnings.sh "$log"
 
       - name: Summarize
         # Both values reach the script through `env`, not through `${{ }}`

@@ -160,8 +160,9 @@ RUN set -eu; \
 # lock bump) is retried too, so it fails about 4 minutes later than before. A
 # retry only redoes what failed: `mix deps.compile` and the installers are
 # incremental.
-# Tune it with KILN_FETCH_ATTEMPTS (default 5) and KILN_FETCH_BACKOFF (first
-# wait in seconds, default 15). Removed with the httpc patch below.
+# Tune it with the KILN_FETCH_ATTEMPTS and KILN_FETCH_BACKOFF build args,
+# declared just before the first step it wraps (#2805). Removed with the httpc
+# patch below.
 COPY rel/docker/retry_download.sh /opt/retry_download.sh
 
 RUN mix local.hex --force && mix local.rebar --force
@@ -195,6 +196,17 @@ COPY sdk/kiln_plugin sdk/kiln_plugin
 RUN mix deps.get --only $MIX_ENV
 
 COPY config/config.exs config/${MIX_ENV}.exs config/
+
+# The retry wrapper's knobs, as build args (#2805):
+#   --build-arg KILN_FETCH_ATTEMPTS=3   attempts in all (default 5)
+#   --build-arg KILN_FETCH_BACKOFF=10   first wait in seconds, doubling (default 15)
+# No value here: an ARG that is not passed is not set in a RUN's environment,
+# so the script's own defaults apply and stay in one place. Declared in this
+# stage, after everything that does not run the wrapper, because every RUN
+# below an ARG sees it and rebuilds when its value changes; a stage's ARGs
+# never reach the runner stage, so the runtime image carries neither.
+ARG KILN_FETCH_ATTEMPTS
+ARG KILN_FETCH_BACKOFF
 # Cap the BEAM to 2 schedulers *for the build only* (inline, so it never reaches
 # the runtime image). Compiling the full dep set cold — the Ash ecosystem plus
 # the Nx/Axon/Bumblebee ML stack — is the peak-RAM moment of the build, and the

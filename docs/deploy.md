@@ -181,10 +181,26 @@ Three things about the build worth knowing before you size a build host:
   once. So an outage of up to about 4 minutes no longer fails the build, but
   each of those steps can wait that long before it reports a failure. A
   download that can never succeed (a 403 or a 404) is retried as well, so it
-  also fails about 4 minutes in. The script reads `KILN_FETCH_ATTEMPTS`
-  (default 5) and `KILN_FETCH_BACKOFF` (first wait in seconds, default 15)
-  from the environment of the `RUN` step; the Dockerfile has no build arg for
-  them.
+  also fails about 4 minutes in. Each retry prints a
+  `::warning::retry_download.sh:` line, and CI's image jobs show it as an
+  annotation on the run.
+- **You can tune the retries with two build args.** `KILN_FETCH_ATTEMPTS` is
+  the number of attempts in all (default 5). `KILN_FETCH_BACKOFF` is the first
+  wait in seconds, which doubles after each attempt (default 15). Pass either
+  one only to change it:
+
+  ```sh
+  # Fail fast, for example in a CI job with a tight timeout: 3 attempts,
+  # waiting 10 s and then 20 s.
+  docker build --build-arg KILN_FETCH_ATTEMPTS=3 --build-arg KILN_FETCH_BACKOFF=10 -t kiln_cms .
+  ```
+
+  `KILN_FETCH_ATTEMPTS=1` turns the retries off. Both must be whole numbers,
+  or the first step that runs the script fails at once with an error naming
+  them. They are build args of the builder stage only, so the image you run
+  carries neither. Changing either one rebuilds every layer from the dependency
+  compile on, so on a host with a warm build cache, leave them alone unless
+  you need them.
 
 The build is the same wherever it runs — a `docker build` on your laptop, a
 CI job, or a PaaS that builds from the Dockerfile (Coolify does exactly that
