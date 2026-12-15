@@ -168,18 +168,25 @@ defmodule KilnCMSWeb.BillingLive do
          |> assign_tier_form()
          |> put_flash(:info, gettext("Tier saved."))}
 
+      # An edit of a tier another admin deleted since it was opened fails
+      # with no field error to show (#3409): say so, and start over.
       {:error, form} ->
-        {:noreply, assign(socket, :tier_form, form)}
+        {:noreply, save_failed(socket, form)}
     end
   end
 
+  # Read now, not from the list loaded at mount (#3409): another admin may
+  # have deleted the tier, or changed it, since.
   def handle_event("edit_tier", %{"id" => id}, socket) when is_binary(id) do
-    case Enum.find(socket.assigns.tiers, &(&1.id == id)) do
-      nil ->
-        {:noreply, put_flash(socket, :error, gettext("That tier no longer exists."))}
-
-      tier ->
+    case fetch_tier(socket, id) do
+      {:ok, tier} ->
         {:noreply, socket |> assign(:editing_tier, tier) |> assign_tier_form(tier)}
+
+      :gone ->
+        {:noreply, tier_gone(socket, id)}
+
+      {:error, error} ->
+        {:noreply, put_flash(socket, :error, error_message(error))}
     end
   end
 
@@ -189,16 +196,19 @@ defmodule KilnCMSWeb.BillingLive do
 
   def handle_event("delete_tier", %{"id" => id}, socket) when is_binary(id) do
     socket =
-      case Enum.find(socket.assigns.tiers, &(&1.id == id)) do
-        nil ->
-          put_flash(socket, :error, gettext("That tier no longer exists."))
-
-        tier ->
+      case fetch_tier(socket, id) do
+        {:ok, tier} ->
           case Billing.destroy_tier(tier, actor: socket.assigns.actor, tenant: org_id(socket)) do
             :ok -> deleted_tier(socket, id)
             {:ok, _tier} -> deleted_tier(socket, id)
             {:error, error} -> put_flash(socket, :error, error_message(error))
           end
+
+        :gone ->
+          tier_gone(socket, id)
+
+        {:error, error} ->
+          put_flash(socket, :error, error_message(error))
       end
 
     {:noreply, socket}
@@ -208,13 +218,51 @@ defmodule KilnCMSWeb.BillingLive do
   # next save (#2786), so it goes back to adding a new tier. An edit of
   # another tier stays open.
   defp deleted_tier(socket, id) do
-    socket =
-      case socket.assigns.editing_tier do
-        %{id: ^id} -> socket |> assign(:editing_tier, nil) |> assign_tier_form()
-        _other -> socket
-      end
+    socket |> close_tier_edit(id) |> load_tiers() |> put_flash(:info, gettext("Tier deleted."))
+  end
 
-    socket |> load_tiers() |> put_flash(:info, gettext("Tier deleted."))
+  defp save_failed(socket, form) do
+    with %{id: id} <- socket.assigns.editing_tier,
+         :gone <- fetch_tier(socket, id) do
+      tier_gone(socket, id)
+    else
+      _new_or_still_there -> assign(socket, :tier_form, form)
+    end
+  end
+
+  # Another admin deleted the tier since this page loaded it (#3409).
+  defp tier_gone(socket, id) do
+    socket
+    |> close_tier_edit(id)
+    |> load_tiers()
+    |> put_flash(:error, gettext("That tier no longer exists."))
+  end
+
+  defp close_tier_edit(socket, id) do
+    case socket.assigns.editing_tier do
+      %{id: ^id} -> socket |> assign(:editing_tier, nil) |> assign_tier_form()
+      _other -> socket
+    end
+  end
+
+  # `{:ok, tier}`, `:gone` when no tier of this site has that id (deleted,
+  # or never one: a forged id), or the read's error.
+  defp fetch_tier(socket, id) do
+    with {:ok, id} <- Ecto.UUID.cast(id),
+         {:error, error} <-
+           Billing.get_tier(id, actor: socket.assigns.actor, tenant: org_id(socket)) do
+      if not_found?(error), do: :gone, else: {:error, error}
+    else
+      {:ok, tier} -> {:ok, tier}
+      :error -> :gone
+    end
+  end
+
+  defp not_found?(error) do
+    error
+    |> Ash.Error.to_error_class()
+    |> Map.get(:errors, [])
+    |> Enum.any?(&match?(%Ash.Error.Query.NotFound{}, &1))
   end
 
   # --- async ------------------------------------------------------------------

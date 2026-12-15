@@ -1472,8 +1472,16 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
     end
   end
 
-  defp link_params(params, _link_form, _assigns),
-    do: params |> normalize() |> without_unique() |> Map.drop(["link_of_id", "group_of_id"])
+  # An edit normalizes against the stored sub-field, as the top-level edit
+  # does (#3409): a type with no default input keeps the default the API set
+  # while the type stays the same (#2786), and the stored validation
+  # constraints the form has no input for survive (#2780).
+  defp link_params(params, link_form, _assigns) do
+    params
+    |> normalize(nil, link_form.form.source.data)
+    |> without_unique()
+    |> Map.drop(["link_of_id", "group_of_id"])
+  end
 
   defp reorder_links(socket, parent_id, order),
     do:
