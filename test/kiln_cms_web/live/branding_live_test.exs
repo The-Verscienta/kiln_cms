@@ -533,6 +533,22 @@ defmodule KilnCMSWeb.BrandingLiveTest do
       assert {:ok, []} = CMS.list_site_branding(tenant: org, authorize?: false)
     end
 
+    test "a constraint's message is shown with its numbers filled in", %{conn: conn, org: org} do
+      {:ok, lv, _html} =
+        conn |> org_conn(org) |> log_in(authed_user(:admin)) |> live(~p"/editor/branding")
+
+      max = KilnCMS.Limits.line()
+
+      lv
+      |> form("#branding-form", branding: %{site_name: String.duplicate("a", max + 1)})
+      |> render_submit()
+
+      message = lv |> element("#branding_site_name-error") |> render()
+      assert message =~ "#{max}"
+      refute message =~ "%{"
+      assert {:ok, []} = CMS.list_site_branding(tenant: org, authorize?: false)
+    end
+
     test "a refused handle is flagged as it is typed", %{conn: conn, org: org} do
       {:ok, lv, _html} =
         conn |> org_conn(org) |> log_in(authed_user(:admin)) |> live(~p"/editor/branding")

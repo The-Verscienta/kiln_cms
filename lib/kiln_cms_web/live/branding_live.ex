@@ -469,7 +469,9 @@ defmodule KilnCMSWeb.BrandingLive do
     end)
   end
 
-  defp error_vars(%{vars: vars}) when is_list(vars), do: Keyword.take(vars, [:value])
+  # Every var, as AshPhoenix passes them: a constraint's message carries its
+  # own placeholders ("length must be less than or equal to %{max}").
+  defp error_vars(%{vars: vars}) when is_list(vars) or is_map(vars), do: Enum.to_list(vars)
   defp error_vars(_error), do: []
 
   defp flash_unplaced(socket, _error, []), do: socket
