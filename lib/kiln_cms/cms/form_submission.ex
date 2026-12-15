@@ -62,6 +62,19 @@ defmodule KilnCMS.CMS.FormSubmission do
     references do
       reference :form, on_delete: :delete
     end
+
+    custom_indexes do
+      # The per-address entry limit's count (#3843,
+      # `KilnCMS.CMS.Changes.EnforceFormEntryLimits`): one form's non-spam
+      # entries from one address. Not led by `org_id`: a form belongs to one
+      # site, so `form_id` already narrows to it. CONCURRENTLY: a plain build
+      # blocks this table's writes, and so every form submission.
+      index [:form_id, :limit_email],
+        name: "form_submissions_limit_email_index",
+        where: "status <> 'spam'",
+        all_tenants?: true,
+        concurrently: true
+    end
   end
 
   oban do
@@ -351,6 +364,18 @@ defmodule KilnCMS.CMS.FormSubmission do
       constraints one_of: [:passed, :missing, :wrong_host, :unavailable]
       writable? false
       public? true
+    end
+
+    # The address the per-address entry limit counts this entry under
+    # (#3843): the first email field, in form order, the submission filled,
+    # trimmed and lowercased. nil when it filled none. Set on create by
+    # `Changes.EnforceFormEntryLimits`, and stored so the count reads an
+    # index instead of every entry's `data`; an entry keeps the address it
+    # was counted under when the form's fields change later. Internal: not
+    # in the API, the CSV export, or anything else that lists attributes.
+    attribute :limit_email, :string do
+      writable? false
+      public? false
     end
 
     timestamps()

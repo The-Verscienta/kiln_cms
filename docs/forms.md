@@ -1666,12 +1666,19 @@ a number of times (#2264). You need the **admin** role.
   limited.
 - **A submission scored as spam is never refused by this limit.** It is
   stored as spam, and doesn't count.
-- **Each submission counts the form's entries for that address.** Kiln
-  looks through the form's stored entries for the address while other
-  submissions to the same form wait, and no index covers that lookup. On a
-  form with tens of thousands of entries this slows each submission, and a
-  burst of them queues. Retention keeps the count small; an index for it is
-  a later change (#3813).
+- **An entry counts under the address it was sent with** (#3843). Kiln
+  notes that address on every entry when it is stored, whether or not the
+  form has a limit, so a limit you add later counts the entries already
+  there. Changing the form's fields afterwards doesn't move an entry to
+  another address: add an email field above the old one, and the old
+  entries still count under the address they gave. The note isn't on the
+  **Entries** tab, in the CSV export or in the API, and goes when the entry
+  is deleted. Entries stored while an older Kiln was still running, during
+  an upgrade or after a rollback, have no note: they are counted by the
+  field the new submission is counted on, as before.
+- **The count stays quick on a large form.** It reads an index of the
+  form's entries by address, so a submission doesn't look through the
+  form's other entries.
 
 **The per-address limit tells people whether an address has been used.**
 Anyone who types an address and sends the form learns from the error that
