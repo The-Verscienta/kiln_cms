@@ -139,6 +139,21 @@ defmodule KilnCMS.History.SystemActorAuthorizationTest do
   end
 
   describe "fail closed: a lost grant never reads as \"no events\"" do
+    # A refused read filters to no rows; erasure must raise, not report a
+    # sweep that scrubbed nothing.
+    @tag :capture_log
+    test "anonymize_actor/1 raises and leaves the event untouched" do
+      id = doc_id()
+      erased = Ash.UUID.generate()
+      record!(id, :snapshot, %{"blocks" => []}, actor_id: erased)
+
+      assert_raise RuntimeError, ~r/anonymize_actor incomplete/, fn ->
+        History.with_actor(nil, fn -> History.anonymize_actor(erased) end)
+      end
+
+      assert [%{actor_id: ^erased}] = stored(id)
+    end
+
     test "next_seq raises instead of handing out a sequence number already taken" do
       id = doc_id()
       record!(id, :snapshot, %{"blocks" => []})
