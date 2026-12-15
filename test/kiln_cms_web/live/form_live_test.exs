@@ -257,6 +257,36 @@ defmodule KilnCMSWeb.FormLiveTest do
                "Hi [field:website]"
     end
 
+    test "a default that pre-selects nothing is left off the copy, saying so (#2718)",
+         %{conn: conn} do
+      admin = authed_user(:admin)
+      slug = "fl-dv-#{System.unique_integer([:positive])}"
+      form = CMS.create_form!(%{name: "Contact", slug: slug}, actor: admin)
+
+      # From before the default was checked: the action refuses it now.
+      Ash.Seed.seed!(KilnCMS.CMS.FormField, %{
+        form_id: form.id,
+        name: "colour",
+        label: "Colour",
+        field_type: :select,
+        options: ["red", "blue"],
+        default_value: "Red",
+        position: 0
+      })
+
+      html = duplicate(conn, admin, form)
+
+      assert html =~ "Form duplicated (inactive until you activate it)."
+
+      assert html =~
+               "The field “colour” was copied without its default value “Red”, which pre-selects nothing."
+
+      refute html =~ "couldn"
+
+      assert [%{name: "colour", default_value: nil}] =
+               form |> copy_of() |> Map.fetch!(:id) |> CMS.form_fields_for!(authorize?: false)
+    end
+
     test "a field named locale is renamed locale_2 in the copy, saying why", %{conn: conn} do
       admin = authed_user(:admin)
       slug = "fl-loc-#{System.unique_integer([:positive])}"

@@ -237,6 +237,29 @@ defmodule KilnCMS.Backups.PresenceTest do
       assert state(run, dir, cron_keep_days: 3) == :expired
     end
 
+    # #3824: as Retention.complete?/1 judges it, each copy on its own.
+    test "a newer unit mixing plaintext and .age is complete when either copy is",
+         %{dir: dir} do
+      run =
+        run([artifact(:media, "kiln-media-#{@old}.tar.gz")],
+          origin: :imported,
+          stamp: @old,
+          started_at: DateTime.add(DateTime.utc_now(), -30 * 86_400, :second)
+        )
+
+      # Part 01 plain, part 02 encrypted, no sidecar: neither copy is whole.
+      touch(dir, "media", Artifact.part_name(@newer, 1))
+      touch(dir, "media", Artifact.part_name(@newer, 2, true))
+      assert state(run, dir, cron_keep_days: 3) == :missing
+
+      # An .age copy beside a whole plaintext archive: still whole.
+      touch(dir, "media", "kiln-media-#{@newer}.tar.gz")
+      File.rm!(Path.join([dir, "media", Artifact.part_name(@newer, 1)]))
+      File.rm!(Path.join([dir, "media", Artifact.part_name(@newer, 2, true)]))
+      touch(dir, "media", "kiln-media-#{@newer}.tar.gz.age")
+      assert state(run, dir, cron_keep_days: 3) == :expired
+    end
+
     test "a recovery point, or a last-good or hold marker in its own directory, pins it",
          %{dir: dir} do
       touch(dir, "media", "kiln-#{@old}.keep")

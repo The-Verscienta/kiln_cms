@@ -920,6 +920,273 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
                "#{file} should #{if should_survive?, do: "survive", else: "go"}"
       end
     end
+
+    # #3824: plaintext and .age copies under one stamp are judged one copy at a
+    # time, by both prunes alike. A unit either copy makes whole keeps its
+    # newest-complete slot, and both copies with it.
+    test "cron prune and the app's plan agree on units mixing plaintext and .age", ctx do
+      b = ctx.backups
+      put = fn rel, content -> parity_put!(b, rel, 400, content) end
+
+      expected = [
+        # Whole plaintext units, older than the mixed ones: they go.
+        {"db/kiln-db-20250101-000000.dump", false, "d"},
+        {"db/kiln-db-20250101-000000.sha256", false, "s"},
+        {"media/kiln-media-20250101-000000.tar.gz", false, "m"},
+        # Mixed, both copies whole, not the newest: they go like any unit.
+        {"db/kiln-db-20250201-000000.dump", false, "d"},
+        {"db/kiln-db-20250201-000000.dump.age", false, "a"},
+        {"db/kiln-db-20250201-000000.sha256", false, "s"},
+        {"media/kiln-media-20250201-000000.tar.gz", false, "m"},
+        {"media/kiln-media-20250201-000000.tar.gz.age", false, "a"},
+        # The newest complete units, each whole by one copy only (an empty
+        # plaintext dump; plaintext parts beside one .age part): kept, all.
+        {"db/kiln-db-20250301-000000.dump", true, ""},
+        {"db/kiln-db-20250301-000000.dump.age", true, "a"},
+        {"db/kiln-db-20250301-000000.sha256", true, "s"},
+        {"media/kiln-media-20250301-000000.part01.tar.gz", true, "p"},
+        {"media/kiln-media-20250301-000000.part02.tar.gz", true, "p"},
+        {"media/kiln-media-20250301-000000.part01.tar.gz.age", true, "a"},
+        {"media/kiln-media-20250301-000000.sha256", true, "s"},
+        # Newer, but neither copy whole: no newest slot, and they go.
+        {"db/kiln-db-20250401-000000.dump", false, ""},
+        {"db/kiln-db-20250401-000000.dump.age", false, ""},
+        {"media/kiln-media-20250401-000000.part01.tar.gz", false, "p"},
+        {"media/kiln-media-20250401-000000.part02.tar.gz.age", false, "a"}
+      ]
+
+      for {rel, _survives?, content} <- expected, do: put.(rel, content)
+
+      {:ok, inventory} = Retention.scan(b)
+      plan = Retention.plan(inventory, %{}, Policy.legacy(14), System.os_time(:second))
+      planned = for e <- plan.delete, name <- e.files, into: MapSet.new(), do: "#{e.sub}/#{name}"
+      app_survivors = MapSet.difference(listing(ctx), planned)
+
+      assert {_out, 0} = backup(ctx, "prune")
+      assert listing(ctx) == app_survivors
+
+      for {file, should_survive?, _content} <- expected do
+        assert MapSet.member?(app_survivors, file) == should_survive?,
+               "#{file} should #{if should_survive?, do: "survive", else: "go"}"
+      end
+    end
+  end
+
+  # #3824: an encrypted file is its plaintext name with `.age` appended. No
+  # producer writes one yet; every reader must already treat it as the same
+  # unit member, partial or refused copy as its plaintext name. `age` itself is
+  # never run: the "ciphertext" here is arbitrary bytes.
+  describe "encrypted (.age) files (#3824)" do
+    test "prune on a mixed directory deletes exactly what it does on a plaintext one", ctx do
+      yesterday = Artifact.stamp(DateTime.add(DateTime.utc_now(), -86_400, :second))
+
+      results =
+        for encrypted? <- [false, true] do
+          reset_backups!(ctx)
+          fixture = encryption_fixture!(ctx, encrypted?, yesterday)
+
+          assert {out, 0} = backup(ctx, "prune"), "encrypted? #{encrypted?}"
+
+          for path <- fixture.gone do
+            refute File.exists?(path), path
+            assert out =~ path
+          end
+
+          for path <- fixture.kept, do: assert(File.exists?(path), path)
+          assert listing(ctx) == MapSet.new(fixture.kept, &Path.relative_to(&1, ctx.backups))
+
+          Enum.map(fixture.gone, &(&1 |> Path.relative_to(ctx.backups) |> unage()))
+        end
+
+      [plain, mixed] = results
+      assert Enum.sort(mixed) == Enum.sort(plain)
+    end
+
+    test "a unit whose plaintext and .age copies are each no whole backup is incomplete", ctx do
+      shapes = [
+        {"media", ~w(kiln-media-S.tar.gz.age kiln-media-S.part01.tar.gz.age kiln-media-S.sha256)},
+        {"media",
+         ~w(kiln-media-S.part01.tar.gz.age kiln-media-S.part03.tar.gz.age kiln-media-S.sha256)},
+        {"media", ~w(kiln-media-S.part01.tar.gz.age kiln-media-S.part02.tar.gz.age)},
+        {"media", ~w(kiln-media-S.part01.tar.gz kiln-media-S.part02.tar.gz.age)}
+      ]
+
+      for {kind, names} <- shapes do
+        {older, shape} = shape_fixture!(ctx, kind, names)
+
+        assert {_out, 0} = backup(ctx, "prune"), inspect(names)
+
+        # Not complete, so not the newest complete unit: the older one keeps
+        # the slot, and the shape ages out like any incomplete unit.
+        assert Enum.all?(older, &File.exists?/1), inspect(names)
+        assert Enum.all?(shape, &(not File.exists?(&1))), inspect(names)
+      end
+    end
+
+    test "a unit is complete when its plaintext or its .age copy is, and keeps both", ctx do
+      shapes = [
+        {"db", ~w(kiln-db-S.dump kiln-db-S.dump.age kiln-db-S.sha256)},
+        {"media", ~w(kiln-media-S.tar.gz kiln-media-S.tar.gz.age)},
+        {"media", ~w(kiln-media-S.tar.gz kiln-media-S.part01.tar.gz.age kiln-media-S.sha256)},
+        {"media",
+         ~w(kiln-media-S.part01.tar.gz kiln-media-S.part02.tar.gz kiln-media-S.part01.tar.gz.age
+            kiln-media-S.sha256)}
+      ]
+
+      for {kind, names} <- shapes do
+        {older, shape} = shape_fixture!(ctx, kind, names)
+
+        assert {_out, 0} = backup(ctx, "prune"), inspect(names)
+
+        # The newest complete unit, both copies kept; the older one ages out.
+        assert Enum.all?(older, &(not File.exists?(&1))), inspect(names)
+        assert Enum.all?(shape, &File.exists?/1), inspect(names)
+      end
+    end
+
+    test "an all-.age unit is complete and takes the newest-complete slot", ctx do
+      shapes = [
+        {"db", ~w(kiln-db-S.dump.age kiln-db-S.sha256)},
+        {"db", ~w(kiln-db-S.dump.age)},
+        {"media", ~w(kiln-media-S.tar.gz.age)},
+        {"media",
+         ~w(kiln-media-S.part01.tar.gz.age kiln-media-S.part02.tar.gz.age kiln-media-S.sha256)}
+      ]
+
+      for {kind, names} <- shapes do
+        {older, shape} = shape_fixture!(ctx, kind, names)
+
+        assert {_out, 0} = backup(ctx, "prune"), inspect(names)
+        assert Enum.all?(older, &(not File.exists?(&1))), inspect(names)
+        assert Enum.all?(shape, &File.exists?/1), inspect(names)
+      end
+    end
+
+    test "an empty .dump.age is not complete", ctx do
+      {older, shape} = shape_fixture!(ctx, "db", ~w(kiln-db-S.dump.age kiln-db-S.sha256))
+      File.write!(hd(shape), "")
+      age!(shape, 400)
+
+      assert {_out, 0} = backup(ctx, "prune")
+      assert Enum.all?(older, &File.exists?/1)
+      assert Enum.all?(shape, &(not File.exists?(&1)))
+    end
+
+    test "verify checks an encrypted newest dump against its sidecar, never pg_restore", ctx do
+      # A pg_restore that fails: verify would fail if it ran.
+      stub!(ctx.bin, "pg_restore", "#!/bin/sh\necho pg_restore ran >&2\nexit 1\n")
+      app_set!(ctx, "20260805-031700")
+      age_dump!(ctx, "20260805-031700")
+
+      assert {out, 0} = backup(ctx, "verify")
+      assert out =~ "Newest dump: kiln-db-20260805-031700.dump.age"
+      assert out =~ "\n    dump: encrypted (age): listing needs the key; checksum only\n"
+      assert out =~ "sha256: ok (kiln-db-20260805-031700.sha256)"
+      assert out =~ "media: ok"
+      refute out =~ "pg_restore ran"
+    end
+
+    test "verify fails an encrypted dump whose sidecar doesn't match, or that has none", ctx do
+      app_set!(ctx, "20260805-031700")
+      dump = age_dump!(ctx, "20260805-031700")
+      flip_byte!(dump)
+
+      assert {out, status} = backup(ctx, "verify")
+      assert status != 0
+      assert out =~ "checksum mismatch"
+
+      File.rm!(Path.join(ctx.backups, "db/kiln-db-20260805-031700.sha256"))
+      assert {out, status} = backup(ctx, "verify")
+      assert status != 0
+      assert out =~ "encrypted dump has no sidecar (kiln-db-20260805-031700.sha256)"
+    end
+
+    test "verify refuses a stamp with both a .dump and a .dump.age", ctx do
+      app_set!(ctx, "20260805-031700")
+      dump!(ctx, "20260805-031700")
+      age_dump!(ctx, "20260805-031700")
+
+      assert {out, status} = backup(ctx, "verify")
+      assert status != 0
+      assert out =~ "dump 20260805-031700 is ambiguous"
+    end
+
+    test "verify checks an encrypted media set by its sidecar and contiguity, never tar", ctx do
+      stamp = "20260805-031700"
+      dump!(ctx, stamp)
+      parts = age_set!(ctx, stamp, 3)
+
+      assert {out, 0} = backup(ctx, "verify")
+      assert out =~ "Newest media backup: #{stamp}"
+      for part <- parts, do: assert(out =~ Path.basename(part))
+      assert out =~ "\n    media: encrypted (age): listing needs the key; checksum only\n"
+      assert out =~ "sha256: ok (kiln-media-#{stamp}.sha256)"
+
+      flip_byte!(List.last(parts))
+      assert {out, status} = backup(ctx, "verify")
+      assert status != 0
+      assert out =~ "checksum mismatch"
+
+      File.rm!(Enum.at(parts, 1))
+      assert {out, status} = backup(ctx, "verify")
+      assert status != 0
+      assert out =~ "missing part02"
+    end
+
+    test "verify refuses a media set mixing .age and plaintext archives", ctx do
+      stamp = "20260805-031700"
+      dump!(ctx, stamp)
+      [p1 | _] = app_set!(ctx, stamp)
+      File.rename!(p1, p1 <> ".age")
+
+      assert {out, status} = backup(ctx, "verify")
+      assert status != 0
+      assert out =~ "media set #{stamp} mixes encrypted (.age) and plaintext archives"
+    end
+
+    test "the dump estimate follows an encrypted dump too, by its stamp", ctx do
+      db = Path.join(ctx.backups, "db")
+      # The newest earlier stamp is the encrypted one; the plaintext glob runs
+      # first and must not keep the slot with its older stamp.
+      File.write!(Path.join(db, "kiln-db-20260201-030000.dump"), String.duplicate("d", 1024))
+      sparse!(Path.join(db, "kiln-db-20260301-030000.dump.age"), 100 * @mb)
+
+      stub_df!(ctx, 256 * 1024 + 10)
+      assert {out, status} = backup(ctx, "db")
+      assert status != 0
+      assert out =~ "Not enough free space for the database dump"
+
+      # An older encrypted one does not take the slot from a newer plaintext one.
+      File.rm!(Path.join(db, "kiln-db-20260301-030000.dump.age"))
+      sparse!(Path.join(db, "kiln-db-20260101-030000.dump.age"), 100 * @mb)
+      assert {out, 0} = backup(ctx, "db")
+      refute out =~ "free space"
+    end
+
+    # bash 3.2 is what macOS ships as /bin/bash; CI builds it (KILN_BASH32).
+    unless ShellTools.bash32(),
+      do: @tag(skip: "needs bash 3.2 (/bin/bash on macOS, or KILN_BASH32)")
+
+    test "verify and prune also work under bash 3.2", ctx do
+      bash = ShellTools.bash32()
+      stamp = "20260805-031700"
+      age_dump!(ctx, stamp)
+      age_set!(ctx, stamp, 2)
+
+      assert {out, 0} = backup(ctx, "verify", [], bash)
+      assert out =~ "dump: encrypted (age)"
+      assert out =~ "media: encrypted (age)"
+
+      older = set_files!(ctx, "20260101-000000")
+      mixed = ciphertext!(ctx, "media", "kiln-media-S.part01.tar.gz.age", "20260201-000000")
+      plain = ciphertext!(ctx, "media", "kiln-media-S.part02.tar.gz", "20260201-000000")
+      age!([mixed, plain | older], 400)
+
+      assert {_out, 0} = backup(ctx, "prune", [], bash)
+      refute File.exists?(mixed)
+      refute File.exists?(plain)
+      assert Enum.all?(older, &(not File.exists?(&1)))
+    end
   end
 
   # #3003: what a prune leaves for the app, which shows a skip on the Backups
@@ -1561,6 +1828,12 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
     put.("media/kiln-20250315-000000.good", 400, "")
     put.("db/kiln-20240101-000000.good", 400, "")
 
+    # S17 (#3824): old encrypted units go like plaintext ones, .age and all.
+    put.("db/kiln-db-20250110-000000.dump.age", 400, "d")
+    put.("db/kiln-db-20250110-000000.sha256", 400, "s")
+    for i <- 1..2, do: put.("media/kiln-media-20250110-000000.part0#{i}.tar.gz.age", 400, "p")
+    put.("media/kiln-media-20250110-000000.sha256", 400, "s")
+
     [
       {"db/kiln-db-20250101-000000.dump", false},
       {"media/kiln-media-20250101-000000.tar.gz", false},
@@ -1595,7 +1868,11 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
       {"db/kiln-db-29991231-000000.dump", false},
       {"media/kiln-media-20251399-000000.tar.gz", false},
       {"db/kiln-db-20251131-000000.dump", false},
-      {"media/kiln-media-20251231-240000.tar.gz", false}
+      {"media/kiln-media-20251231-240000.tar.gz", false},
+      {"db/kiln-db-20250110-000000.dump.age", false},
+      {"db/kiln-db-20250110-000000.sha256", false},
+      {"media/kiln-media-20250110-000000.part02.tar.gz.age", false},
+      {"media/kiln-media-20250110-000000.sha256", false}
     ]
   end
 
@@ -3662,5 +3939,119 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
     pos = div(byte_size(bytes), 2)
     <<head::binary-size(^pos), byte, tail::binary>> = bytes
     File.write!(path, <<head::binary, Bitwise.bxor(byte, 0xFF), tail::binary>>)
+  end
+
+  # --- #3824 encrypted-file fixtures -----------------------------------------
+
+  defp reset_backups!(ctx) do
+    File.rm_rf!(ctx.backups)
+    File.mkdir_p!(Path.join(ctx.backups, "db"))
+    File.mkdir_p!(Path.join(ctx.backups, "media"))
+  end
+
+  # A file named `name` (with `S` standing for `stamp`) in the `kind`
+  # directory, holding bytes no tool can read: what an encrypted file looks like
+  # to a script without the key.
+  defp ciphertext!(ctx, kind, name, stamp) do
+    path = Path.join([ctx.backups, kind, String.replace(name, "-S.", "-#{stamp}.")])
+    File.write!(path, "age-encryption.org/v1\n" <> :crypto.strong_rand_bytes(64))
+    path
+  end
+
+  # An encrypted dump and its sidecar, which lists the `.age` name and is
+  # over the ciphertext.
+  defp age_dump!(ctx, stamp) do
+    path = ciphertext!(ctx, "db", "kiln-db-S.dump.age", stamp)
+    {:ok, hex, _} = Checksum.file(path)
+
+    :ok =
+      Checksum.write_sidecar(Path.join(ctx.backups, "db/kiln-db-#{stamp}.sha256"), [
+        {Path.basename(path), hex}
+      ])
+
+    path
+  end
+
+  # An encrypted part set of `n` parts and its sidecar.
+  defp age_set!(ctx, stamp, n) do
+    parts =
+      for i <- 1..n, do: ciphertext!(ctx, "media", "kiln-media-S.part#{pad(i)}.tar.gz.age", stamp)
+
+    entries =
+      for part <- parts do
+        {:ok, hex, _} = Checksum.file(part)
+        {Path.basename(part), hex}
+      end
+
+    :ok =
+      Checksum.write_sidecar(Path.join(ctx.backups, "media/kiln-media-#{stamp}.sha256"), entries)
+
+    parts
+  end
+
+  # A complete plaintext unit of `kind` at an older stamp, and the files of
+  # `names` at a newer one, all 400 days old: `{older unit, shape}`.
+  defp shape_fixture!(ctx, kind, names) do
+    reset_backups!(ctx)
+    older = Enum.filter(set_files!(ctx, "20260101-000000"), &String.contains?(&1, "/#{kind}/"))
+    shape = for name <- names, do: ciphertext!(ctx, kind, name, "20260301-000000")
+    age!(older, 400)
+    age!(shape, 400)
+    {older, shape}
+  end
+
+  defp unage(rel), do: String.replace(rel, ".age", "")
+
+  # The directory the mixed-prune test runs on twice: once all plaintext, once
+  # with `.age` appended to every data file but stamp A's. `%{gone, kept}`.
+  defp encryption_fixture!(ctx, encrypted?, yesterday) do
+    x = if encrypted?, do: ".age", else: ""
+    [a, e, f, b, c, d] = ~w(20260101-000000 20260115-000000 20260120-000000
+      20260201-000000 20260301-000000 20260401-000000)
+
+    day = 24 * 60
+    put = fn rel, minutes -> abandoned!(ctx, rel, minutes) end
+
+    plain_a = set_files!(ctx, a)
+    age!(plain_a, 40)
+
+    gone =
+      plain_a ++
+        [
+          put.("db/kiln-db-#{b}.dump#{x}", 40 * day),
+          put.("db/kiln-db-#{b}.sha256", 40 * day),
+          put.("media/kiln-media-#{c}.part01.tar.gz#{x}", 40 * day),
+          put.("media/kiln-media-#{c}.part02.tar.gz#{x}", 40 * day),
+          put.("media/kiln-media-#{c}.part03.tar.gz#{x}", 40 * day),
+          put.("media/kiln-media-#{c}.sha256", 40 * day),
+          # An abandoned run's partials, untagged and tagged.
+          put.("db/kiln-db-#{e}.dump#{x}.partial", 2 * day),
+          put.("media/kiln-media-#{e}.part01.tar.gz#{x}.48211-2.partial", 2 * day),
+          refused_at!(ctx, "db/kiln-db-#{a}.dump#{x}", a, 40)
+        ]
+
+    kept =
+      [
+        # The newest complete unit of each kind.
+        put.("db/kiln-db-#{d}.dump#{x}", 40 * day),
+        put.("db/kiln-db-#{d}.sha256", 40 * day),
+        put.("media/kiln-media-#{d}.part01.tar.gz#{x}", 40 * day),
+        put.("media/kiln-media-#{d}.part02.tar.gz#{x}", 40 * day),
+        put.("media/kiln-media-#{d}.sha256", 40 * day),
+        # A unit a fresh partial keeps in flight.
+        put.("db/kiln-db-#{f}.dump#{x}", 40 * day),
+        put.("db/kiln-db-#{f}.sha256", 40 * day),
+        put.("db/kiln-db-#{f}.dump#{x}.partial", 10),
+        # Refused yesterday.
+        refused_at!(ctx, "media/kiln-media-#{c}.part02.tar.gz#{x}", yesterday, 40),
+        # No unit's: an encrypted sidecar, `.age` twice, padded part numbers.
+        put.("db/kiln-db-#{a}.sha256.age", 400 * day),
+        put.("db/kiln-db-#{a}.dump.age.age", 400 * day),
+        put.("media/kiln-media-#{a}.part1.tar.gz.age", 400 * day),
+        put.("media/kiln-media-#{a}.part001.tar.gz.age", 400 * day),
+        put.("media/kiln-media-#{a}.sha256.age.partial", 400 * day)
+      ]
+
+    %{gone: gone, kept: kept}
   end
 end

@@ -546,6 +546,106 @@ defmodule KilnCMS.Backups.RetentionTest do
     end
   end
 
+  describe "encrypted (.age) units (#3824)" do
+    defp age_file(name, role, part, days, opts \\ []),
+      do: file(name, role, part, days, opts)
+
+    defp age_db(stamp, days) do
+      unit(
+        stamp,
+        :db,
+        [
+          age_file("kiln-db-#{stamp}.dump.age", :data, nil, days),
+          age_file(Artifact.sidecar_name(:db, stamp), :sidecar, nil, days)
+        ],
+        []
+      )
+    end
+
+    defp age_media(stamp, days, parts) do
+      data =
+        for {name, i} <- Enum.with_index(Artifact.set_names(stamp, parts, true), 1),
+            do: age_file(name, :data, if(parts == 1, do: nil, else: i), days)
+
+      sidecar = age_file(Artifact.sidecar_name(:media, stamp), :sidecar, nil, days)
+      unit(stamp, :media, data ++ [sidecar], [])
+    end
+
+    test "an all-.age unit is complete as its plaintext twin is" do
+      assert Retention.complete?(age_db(@a, 0))
+      assert Retention.complete?(age_media(@a, 0, 1))
+      assert Retention.complete?(age_media(@a, 0, 3))
+    end
+
+    test "a unit mixing plaintext and .age data files is complete when either copy is" do
+      twin = age_file("kiln-db-#{@a}.dump.age", :data, nil, 0)
+      assert Retention.complete?(%{db(@a, 0) | files: [twin | db(@a, 0).files]})
+
+      # An empty plaintext dump beside a whole .age one: the .age copy is whole.
+      empty = %{db(@a, 0) | files: [twin | Enum.map(db(@a, 0).files, &%{&1 | size: 0})]}
+      assert Retention.complete?(empty)
+
+      single_twin = age_file("kiln-media-#{@a}.tar.gz.age", :data, nil, 0)
+      assert Retention.complete?(media(@a, 0, extra: [single_twin]))
+
+      part_twin = age_file(Artifact.part_name(@a, 1, true), :data, 1, 0)
+      assert Retention.complete?(media(@a, 0, parts: 2, extra: [part_twin]))
+    end
+
+    test "each copy is judged on its own: two halves of a part set are no whole one" do
+      # Part 01 plain and part 02 encrypted: neither copy is parts 01..2, and
+      # with no sidecar neither is a one-part set.
+      split = %{
+        media(@a, 0, parts: 2, missing: [2])
+        | files: [
+            age_file(Artifact.part_name(@a, 2, true), :data, 2, 0)
+            | media(@a, 0, parts: 2, missing: [2]).files
+          ]
+      }
+
+      no_sidecar = %{split | files: Enum.reject(split.files, &(&1.role == :sidecar))}
+      refute Retention.complete?(no_sidecar)
+
+      # Two empty dumps, one of each kind.
+      empty_twin = age_file("kiln-db-#{@a}.dump.age", :data, nil, 0)
+      empty_twin = %{empty_twin | size: 0}
+      empty = Enum.map(db(@a, 0).files, &%{&1 | size: 0})
+      refute Retention.complete?(%{db(@a, 0) | files: [empty_twin | empty]})
+    end
+
+    test "an .age copy beside the newest dump keeps it the newest complete unit" do
+      twin = age_file("kiln-db-#{@b}.dump.age", :data, nil, 30)
+      newest = %{db(@b, 30) | files: [twin | db(@b, 30).files]}
+      # No run row: only the newest-complete slot can keep either.
+      plan = plan([db(@a, 40), newest])
+
+      assert [%{stamp: @a}] = plan.delete
+      assert %{reason: :newest_complete, files: files} = Enum.find(plan.keep, &(&1.stamp == @b))
+      assert "kiln-db-#{@b}.dump" in files
+      assert "kiln-db-#{@b}.dump.age" in files
+    end
+
+    test "a mixed chain deletes exactly what the same chain in plaintext deletes" do
+      plain = [db(@a, 40), media(@a, 40, parts: 2), db(@b, 30), media(@b, 30), db(@c, 1)]
+      mixed = [age_db(@a, 40), age_media(@a, 40, 2), db(@b, 30), age_media(@b, 30, 1), db(@c, 1)]
+
+      runs = Map.new([@a, @b, @c], &{&1, ok_run([:db, :media])})
+
+      deleted = fn units ->
+        units |> plan(runs) |> Map.fetch!(:delete) |> Enum.map(&{&1.stamp, &1.kind, &1.reason})
+      end
+
+      assert deleted.(mixed) == deleted.(plain)
+      assert [_ | _] = deleted.(plain)
+
+      # And file by file: each deleted unit takes its .age files and sidecar.
+      files = mixed |> plan(runs) |> Map.fetch!(:delete) |> Enum.flat_map(& &1.files)
+      assert "kiln-db-#{@a}.dump.age" in files
+      assert Artifact.part_name(@a, 2, true) in files
+      assert Artifact.sidecar_name(:media, @a) in files
+    end
+  end
+
   describe "what a plan entry holds" do
     test "regular files only, data first, parts in order, the sidecar last" do
       runs = Map.new([@a, @b], &{&1, ok_run([:media])})

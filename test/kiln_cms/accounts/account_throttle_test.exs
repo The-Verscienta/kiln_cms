@@ -397,6 +397,33 @@ defmodule KilnCMS.Accounts.AccountThrottleTest do
       assert AccountThrottle.allow_mail?(:magic_link, address)
     end
 
+    # #2607: a new confirmation link from `/account` has its own, smaller share,
+    # pinned by `confirmation_resend_mail_budget` rather than `mail_budget`.
+    test "a confirmation resend has its own budget, which reset/1 clears" do
+      address = email()
+      on_exit(fn -> AccountThrottle.reset(address) end)
+
+      budget = AccountThrottle.defaults()[:confirmation_resend_mail_budget]
+      assert budget == 3
+      assert budget < AccountThrottle.defaults()[:mail_budget]
+
+      for _ <- 1..budget,
+          do: assert(AccountThrottle.allow_mail?(:confirmation_resend, address))
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          refute AccountThrottle.allow_mail?(:confirmation_resend, address)
+        end)
+
+      assert log =~ "Suppressed a confirmation_resend mail"
+      assert AccountThrottle.allow_mail?(:password_reset, address)
+
+      AccountThrottle.reset(address)
+      assert AccountThrottle.allow_mail?(:confirmation_resend, address)
+      assert AccountThrottle.forget_all() == :ok
+      assert AccountThrottle.allow_mail?(:confirmation_resend, address)
+    end
+
     test "a reset flood stops mailing the address it targets" do
       address = email()
       user!(address)

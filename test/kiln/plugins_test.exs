@@ -1488,6 +1488,26 @@ defmodule Kiln.PluginsTest do
       assert Doctor.challenge_provider_problems([FixturePlugin], nil) == []
     end
 
+    # #2508: a malformed value parses to no provider, so verification is off;
+    # the doctor used to read that as "nothing selected" and pass.
+    test "flags a CHALLENGE_PROVIDER that is not a provider id" do
+      alias Mix.Tasks.Kiln.Plugins.Doctor
+
+      assert Doctor.selected_challenge_provider("Bad Id!") == {:malformed, "Bad Id!"}
+      assert Doctor.selected_challenge_provider(" Turnstile ") == "turnstile"
+      assert Doctor.selected_challenge_provider("") == nil
+      assert Doctor.selected_challenge_provider(nil) == nil
+
+      assert [problem] =
+               Doctor.challenge_provider_problems(
+                 [KilnDepFixture.Plugin],
+                 Doctor.selected_challenge_provider("Bad Id!")
+               )
+
+      assert problem =~ ~s(CHALLENGE_PROVIDER is "Bad Id!", which is not a provider id)
+      assert problem =~ "Kiln ignores it, so it selects no provider"
+    end
+
     # #2252: the core drops a check that fails the contract, takes a `core.`
     # id or repeats another plugin's, with only a log line; the doctor says so
     # before deploy.

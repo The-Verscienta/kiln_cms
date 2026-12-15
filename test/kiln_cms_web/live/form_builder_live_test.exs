@@ -1643,6 +1643,208 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
                "email"
              ]
     end
+
+    test "a French admin is told why the delete was refused in French (#2561)",
+         %{conn: conn} do
+      {_form, [field], lv} =
+        conn
+        |> Phoenix.ConnTest.init_test_session(%{"locale" => "fr"})
+        |> autoresponder_builder(authed_user(:admin), ["email"], %{
+          autoresponder_enabled: true,
+          autoresponder_subject: "Merci, [field:email] !",
+          autoresponder_body: "b"
+        })
+
+      html =
+        lv
+        |> element(~s(button[phx-click="delete_field"][phx-value-id="#{field.id}"]))
+        |> render_click()
+
+      assert html =~
+               "La réponse automatique utilise [field:email] : retirez-le d’abord du modèle de l’onglet Confirmations."
+
+      refute html =~ "remove it from the Confirmations template"
+      assert has_element?(lv, "#canvas-field-name-#{field.id}")
+    end
+
+    test "the Confirmations tab says what renames and deletes do to its tokens (#2561)",
+         %{conn: conn} do
+      {_form, _fields, lv} =
+        autoresponder_builder(conn, authed_user(:admin), ["email"], %{
+          autoresponder_enabled: false
+        })
+
+      lv
+      |> element(~s(#form-builder-tabs button[phx-value-tab="confirmations"]))
+      |> render_click()
+
+      assert lv |> element("#cf-ar-token-hint") |> render() =~
+               "Renaming a field updates its token here; a field used here can&#39;t be deleted while confirmations are on."
+    end
+
+    test "a Spanish admin's refused Confirmations save is in Spanish (#2561)", %{conn: conn} do
+      {form, _fields, lv} =
+        conn
+        |> Phoenix.ConnTest.init_test_session(%{"locale" => "es"})
+        |> autoresponder_builder(authed_user(:admin), ["email"], %{autoresponder_enabled: false})
+
+      lv
+      |> element(~s(#form-builder-tabs button[phx-value-tab="confirmations"]))
+      |> render_click()
+
+      assert lv |> element("#cf-ar-token-hint") |> render() =~
+               "Renombrar un campo actualiza su token aquí"
+
+      html =
+        lv
+        |> form("section form[phx-submit=save_form]", %{
+          form: %{
+            autoresponder_enabled: "true",
+            autoresponder_subject: "Hola [field:nope]",
+            autoresponder_body: "b"
+          }
+        })
+        |> render_submit()
+
+      assert html =~
+               "token(s) desconocido(s) [field:nope] — admitidos: [form-name], [field:email]"
+
+      refute html =~ "unknown token"
+      refute CMS.get_form!(form.id, authorize?: false).autoresponder_enabled
+    end
+  end
+
+  describe "a default that pre-selects nothing (#2718)" do
+    # A field an older release saved with a default that matches none of its
+    # options (the actions refuse it now, so it is seeded).
+    defp unmatched_builder(conn, admin, attrs) do
+      form =
+        CMS.create_form!(%{name: "Contact", slug: "fb-dv-#{System.unique_integer([:positive])}"},
+          actor: admin
+        )
+
+      field =
+        Ash.Seed.seed!(
+          KilnCMS.CMS.FormField,
+          Map.merge(
+            %{
+              form_id: form.id,
+              name: "colour",
+              label: "Colour",
+              field_type: :select,
+              options: ["red", "blue"],
+              default_value: "Red",
+              position: 0
+            },
+            attrs
+          )
+        )
+
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/forms/#{form.id}")
+      {form, field, lv}
+    end
+
+    test "is flagged in the field's settings until fixed", %{conn: conn} do
+      {form, field, lv} = unmatched_builder(conn, authed_user(:admin), %{})
+
+      selector = open_settings(lv, field)
+
+      assert lv |> element("#fs-default-unmatched") |> render() =~
+               "Default matches no option: “Red” pre-selects nothing."
+
+      assert lv |> element("#fs-default") |> render() =~
+               ~s(aria-describedby="fs-default-unmatched fs-default-hint")
+
+      html =
+        change(
+          lv,
+          selector,
+          field,
+          %{"field_type" => "select", "options" => "red\nblue", "default_value" => "red"},
+          "default_value"
+        )
+
+      assert html =~ "Saved."
+      assert reload(form).default_value == "red"
+      refute has_element?(lv, "#fs-default-unmatched")
+    end
+
+    test "a rating says which star counts it takes", %{conn: conn} do
+      {_form, field, lv} =
+        unmatched_builder(conn, authed_user(:admin), %{
+          field_type: :rating,
+          options: [],
+          max_value: 4.0,
+          default_value: "7"
+        })
+
+      open_settings(lv, field)
+
+      assert lv |> element("#fs-default-unmatched") |> render() =~
+               "Default matches no rating: “7” pre-selects nothing. Use a whole number of stars from 1 to 4, or clear it."
+    end
+
+    test "a label edit still saves", %{conn: conn} do
+      {form, field, lv} = unmatched_builder(conn, authed_user(:admin), %{})
+
+      selector = open_settings(lv, field)
+
+      html =
+        change(
+          lv,
+          selector,
+          field,
+          %{
+            "field_type" => "select",
+            "options" => "red\nblue",
+            "default_value" => "Red",
+            "label" => "Color"
+          },
+          "label"
+        )
+
+      assert html =~ "Saved."
+      assert %{label: "Color", default_value: "Red"} = reload(form)
+    end
+
+    test "a new default that matches no option is refused inline, the stored one kept",
+         %{conn: conn} do
+      {form, [field], lv, _html} =
+        builder(conn, authed_user(:admin), %{}, [
+          %{name: "size", label: "Size", field_type: :radio, options: ["S", "M"]}
+        ])
+
+      selector = open_settings(lv, field)
+
+      change(
+        lv,
+        selector,
+        field,
+        %{"field_type" => "radio", "options" => "S\nM", "default_value" => "m"},
+        "default_value"
+      )
+
+      assert lv |> element("#fs-default_value-error") |> render() =~
+               "must match one of the options exactly"
+
+      assert reload(form).default_value == nil
+      refute has_element?(lv, "#fs-default-unmatched")
+    end
+
+    test "a copy of the field goes without the default, saying so", %{conn: conn} do
+      {form, field, lv} = unmatched_builder(conn, authed_user(:admin), %{})
+
+      html =
+        lv
+        |> element(~s(button[phx-click="duplicate_field"][phx-value-id="#{field.id}"]))
+        |> render_click()
+
+      assert html =~
+               "The copy was made without the default value “Red”, which pre-selects nothing."
+
+      assert [%{name: "colour", default_value: "Red"}, %{name: "colour_2", default_value: nil}] =
+               CMS.form_fields_for!(form.id, authorize?: false)
+    end
   end
 
   describe "a legacy field named like the honeypot (#2267)" do

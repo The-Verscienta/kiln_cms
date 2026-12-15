@@ -341,4 +341,54 @@ defmodule KilnCMS.Forms.DuplicateTest do
       assert copied.condition == nil
     end
   end
+
+  # #2718: a default an older release saved that pre-selects nothing would be
+  # refused by the copy's create, so the copy goes without it and says so.
+  test "a field's default that matches no option is dropped from the copy, and returned" do
+    admin = user(:admin)
+    form = form!(admin)
+    field!(form, admin, "email", 0)
+
+    legacy_field!(form, %{
+      name: "colour",
+      field_type: :select,
+      options: ["red", "blue"],
+      default_value: "Red",
+      position: 1
+    })
+
+    CMS.create_form_field!(
+      %{
+        form_id: form.id,
+        name: "size",
+        label: "Size",
+        field_type: :radio,
+        options: ["S", "M"],
+        default_value: "M",
+        position: 2
+      },
+      actor: admin
+    )
+
+    assert {:ok, %{copy: copy, renames: [], dropped_defaults: [{"colour", "Red"}]}} =
+             Duplicate.run(form, actor: admin)
+
+    by_name = copy.id |> CMS.form_fields_for!(authorize?: false) |> Map.new(&{&1.name, &1})
+    assert by_name["colour"].default_value == nil
+    assert by_name["colour"].options == ["red", "blue"]
+    assert by_name["size"].default_value == "M"
+
+    # The original keeps its default.
+    assert %{default_value: "Red"} =
+             form.id
+             |> CMS.form_fields_for!(authorize?: false)
+             |> Enum.find(&(&1.name == "colour"))
+  end
+
+  test "a form whose defaults all match drops none" do
+    admin = user(:admin)
+    form = form!(admin)
+    field!(form, admin, "email", 0)
+    assert {:ok, %{dropped_defaults: []}} = Duplicate.run(form, actor: admin)
+  end
 end

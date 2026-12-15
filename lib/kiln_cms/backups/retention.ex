@@ -1376,16 +1376,33 @@ defmodule KilnCMS.Backups.Retention do
     * `:media` - the single archive and no parts; or parts `01..N` with no gap,
       no single archive beside them, and the media sidecar.
 
+  Either may be encrypted (`.age`, #3824). Each variant is judged on its own:
+  a unit is complete when its plaintext data files are a whole backup by the
+  rules above, or its `.age` ones are (with the shared sidecar). So an
+  operator's encrypted copy beside a plaintext backup (`.dump` beside
+  `.dump.age`) never costs that backup its newest-complete slot, and a part
+  set split across both never counts twice: `01.tar.gz` and `02.tar.gz.age`
+  are two one-part variants, judged as such.
+
   `scripts/backup.sh` (`unit_complete`) applies the same definition.
   """
   @spec complete?(unit()) :: boolean()
-  def complete?(%{kind: :db, files: files}),
-    do: Enum.any?(files, &(&1.role == :data and solid?(&1)))
+  def complete?(%{kind: kind, files: files}) when kind in [:db, :media] do
+    {data, others} = Enum.split_with(files, &(&1.role == :data))
 
-  def complete?(%{kind: :media, files: files}) do
-    data = Enum.filter(files, &(&1.role == :data))
+    data
+    |> Enum.group_by(&encrypted_file?/1)
+    |> Enum.any?(fn {_encrypted?, variant} -> complete_variant?(kind, variant, others) end)
+  end
+
+  defp complete_variant?(:db, data, _others), do: Enum.any?(data, &solid?/1)
+
+  defp complete_variant?(:media, data, others) do
     {parts, single} = Enum.split_with(data, &is_integer(&1.part))
+    complete_media?(parts, single, others)
+  end
 
+  defp complete_media?(parts, single, files) do
     case {parts, single} do
       {[], [archive]} ->
         solid?(archive)
@@ -1402,6 +1419,9 @@ defmodule KilnCMS.Backups.Retention do
   end
 
   defp solid?(file), do: file.type == :regular and file.size > 0
+
+  # Which variant of its unit a data file belongs to (#3824).
+  defp encrypted_file?(file), do: file_encrypted?(file.name)
 
   # A succeeded run whose artifact of this kind is verified (the app's own) or
   # merely present (imported: its `verified` is copied from a covering
@@ -2304,7 +2324,14 @@ defmodule KilnCMS.Backups.Retention do
     owners = Keyword.get(opts, :owners) || []
 
     {owned, unowned} =
-      Enum.split_with(plan.delete, &owned?(runs[&1.stamp], &1.kind, key, owners))
+      plan.delete
+      |> Enum.map(&recorded_files(&1, runs[&1.stamp]))
+      |> Enum.split_with(fn {recorded, entry} ->
+        recorded != [] and owned?(runs[entry.stamp], entry.kind, key, owners)
+      end)
+
+    owned = Enum.map(owned, fn {recorded, entry} -> %{entry | files: recorded} end)
+    unowned = Enum.map(unowned, &elem(&1, 1))
 
     left = Enum.map(unowned, &%{&1 | reason: {:not_sent_here, &1.reason}})
 
@@ -2317,6 +2344,38 @@ defmodule KilnCMS.Backups.Retention do
   end
 
   @sent_here ["ok", "pruned"]
+
+  # `{files, entry}`: the unit's files Kiln may delete off-site, those
+  # plaintext or encrypted as the stamp's run recorded its artifact of this
+  # kind (#3824), and its sidecar. An `.age` file beside a plaintext set Kiln
+  # sent (an operator's own encrypted copy) is not Kiln's to delete, nor the
+  # reverse. A unit whose data files are all of the other kind gets `[]`, and
+  # is kept as not sent here; one with no data file at all (the sidecar an
+  # earlier pass didn't get to) is unchanged.
+  defp recorded_files(%{kind: kind, files: files} = entry, %{artifacts: [_ | _]} = run)
+       when kind in [:db, :media] do
+    case Enum.filter(run.artifacts, &(&1.kind == kind)) do
+      [artifact] ->
+        encrypted? = Artifact.encrypted?(artifact)
+        {sidecars, data} = Enum.split_with(files, &sidecar_name?/1)
+        matching = Enum.filter(data, &(file_encrypted?(&1) == encrypted?))
+
+        cond do
+          # Only the sidecar a pass that stopped part-way left: as before.
+          data == [] -> {files, entry}
+          matching == [] -> {[], entry}
+          true -> {Enum.filter(files, &(&1 in sidecars or &1 in matching)), entry}
+        end
+
+      _none_or_several ->
+        {files, entry}
+    end
+  end
+
+  defp recorded_files(entry, _run), do: {entry.files, entry}
+
+  defp sidecar_name?(name), do: match?({:ok, _}, Artifact.parse_sidecar_name(name))
+  defp file_encrypted?(name), do: match?({:ok, %{encrypted?: true}}, Artifact.parse_file(name))
 
   defp owned?(%{origin: :app, dir_id: dir_id} = run, kind, key, owners)
        when is_binary(dir_id) and owners != [],

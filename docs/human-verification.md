@@ -234,6 +234,13 @@ Turnstile above.
    below, then sign in again." and the checkbox appears. Tick it (and solve
    the puzzle if one opens), then sign in with the right password.
 
+   If a ticked checkbox is refused with "didn't pass" every time, the secret
+   is probably wrong. Google answers a wrong secret the same way as a bad
+   token, so Kiln can only infer it: when Google has refused every one of
+   at least 20 checks on a node in one 5-minute window, that node logs a
+   warning naming `CHALLENGE_SECRET_KEY` (see
+   [What can go wrong](#what-can-go-wrong)).
+
 The visitor's browser loads the widget's own content inside its frame (fonts
 from `fonts.gstatic.com`, for example) under the frame's policy, not your
 page's, so the page policy needs nothing more.
@@ -264,12 +271,18 @@ used only once you name it.
    that id and meets the provider contract. Otherwise it stops with
    "Plugin configuration problems:" and one line per problem, for example
    `CHALLENGE_PROVIDER names "my_captcha", which no installed provider
-   answers to`.
+   answers to`. A value that is not shaped like an id at all, such as
+   `Bad Id!`, is a problem too: `CHALLENGE_PROVIDER is "Bad Id!", which is
+   not a provider id`, because Kiln ignores it and selects no provider.
 4. Restart. On the System page (`/editor/system`, platform admins only),
    open the plugin's **What it adds** under **Plugins**. Its
    **Human-verification providers** list shows the provider with "In use
-   (CHALLENGE_PROVIDER=my_captcha)" beside it. A provider that is installed
-   but not named shows "Installed as my_captcha, not selected".
+   (CHALLENGE_PROVIDER=my_captcha)" beside it. A provider that is named but
+   is missing its site key or secret shows "Selected
+   (CHALLENGE_PROVIDER=my_captcha), but a site key or secret is missing":
+   nothing is required until both are set. A provider that is installed but
+   not named shows "Installed as my_captcha, not selected". While the kill
+   switch (`KILN_CHALLENGE_DISABLED`) is on, no provider shows as selected.
 5. If the boot log warns "A human-verification provider posts its token as
    ..., which the request log does not filter", add that field to
    `:filter_parameters` (see [Privacy](#privacy)).
@@ -885,7 +898,7 @@ is not fully configured, has the same effect on forms.
 | You see | Meaning |
 |---|---|
 | No widget ever appears, and the log says "Human verification is configured (CHALLENGE_PROVIDER=...) but has no site key (CHALLENGE_SITE_KEY); no challenge will be required until it is fixed." | A key is missing. The other version of this line names the secret (`CHALLENGE_SECRET_KEY or CHALLENGE_SECRET_KEY_FILE`). Logged at most once a minute per node. |
-| No widget ever appears, and the boot log says "CHALLENGE_PROVIDER is set to an unrecognized value" and ends "Expected a provider id: turnstile, recaptcha or a plugin's (a-z, 0-9, _)." | The value is not shaped like a provider id: a lowercase letter, then up to 31 lowercase letters, digits or `_`. Surrounding spaces and capitals are ignored, so `Turnstile` works. |
+| No widget ever appears, and the boot log says "CHALLENGE_PROVIDER is set to an unrecognized value" and ends "Expected a provider id: turnstile, recaptcha or a plugin's (a-z, 0-9, _)." | The value is not shaped like a provider id: a lowercase letter, then up to 31 lowercase letters, digits or `_`. Surrounding spaces and capitals are ignored, so `Turnstile` works. `mix kiln.plugins.doctor` fails on the same value before you deploy. |
 | No widget ever appears, and the boot log says "Human verification is configured (CHALLENGE_PROVIDER="hcaptcha") but names no installed provider (installed: turnstile, recaptcha); no challenge will be required until it is fixed." | No installed provider has that id: a typo, or a plugin that is not installed or not registered in `:plugins`. The line lists the ids that are installed. `mix kiln.plugins.doctor` says the same before you deploy. |
 | No widget ever appears, and the boot log says "... but names a provider that does not meet the provider contract: ..." | A plugin's provider failed Kiln's check, for example a script URL its own policy sources do not cover. The rest of the line names each problem. Fix or update the plugin; `mix kiln.plugins.doctor` lists the same problems. |
 | The boot log says "A human-verification provider posts its token as ..., which the request log does not filter: add it to config :phoenix, :filter_parameters." | An installed plugin's provider posts its token under its own field name. Error reports already scrub it; add it to the request log's filter as [Privacy](#privacy) shows. |
@@ -893,7 +906,7 @@ is not fully configured, has the same effect on forms.
 | The widget says "The human-verification check could not load." with no line about a content blocker | The script loaded, but the widget itself reported an error or refused to draw: this host missing from the provider's key, or a blocker that stops only the provider's frame, not its script. With reCAPTCHA, also a site key Google does not accept; its own widget says so (see the next row). |
 | reCAPTCHA's widget shows "ERROR for site owner:" and a reason, such as "Invalid site key" | Google refused the site key on this host: a wrong `CHALLENGE_SITE_KEY`, a key that is not a v2 checkbox key, a host missing from the key's domains, or Google's published test site key, which no longer renders (see [Trying it on a development machine](#trying-it-on-a-development-machine)). |
 | Every solved check is refused with "didn't pass" | Kiln refused the hostname the provider reported. Sign-in pages served on a host Kiln does not know as one of its own (behind a proxy that rewrites the host) need it in `CHALLENGE_HOSTNAMES`. A plugin's provider that reports no hostname at all has every token refused. |
-| With reCAPTCHA, every solved check is refused with "didn't pass", and no log line mentions the secret | First check `CHALLENGE_SECRET_KEY`. Google answers a wrong secret with the same code as a bad token (`invalid-input-response`), so Kiln refuses every token instead of logging "could not use its secret key"; nobody is let through. The other causes: a token from a v3 key (its answer carries a score, which Kiln refuses), or the hostname as in the row above. `kiln_cms.challenge.verify.stop.count` shows `result="invalid"` for the first two and `hostname_mismatch` for the third. |
+| With reCAPTCHA, every solved check is refused with "didn't pass", and the log says "Human verification (recaptcha): all 20 reCAPTCHA checks Google answered on this node in the current 5-minute window were refused as invalid" | First check `CHALLENGE_SECRET_KEY`. Google answers a wrong secret with the same code as a bad token (`invalid-input-response`), so Kiln refuses every token instead of logging "could not use its secret key"; nobody is let through. Each node logs that line when Google refused every one of at least 20 checks it answered in a 5-minute window (windows start on the clock: :00, :05, :10…), at most once per window; fewer checks, or a single pass, logs nothing. Junk tokens a script posts to a public form, while no real visitor passes, can raise it too. The other causes: a token from a v3 key (its answer carries a score, which Kiln refuses), or the hostname as in the row above. `kiln_cms.challenge.verify.stop.count` shows `result="invalid"` for the first two and `hostname_mismatch` for the third. |
 | The widget appears, but sign-ins go through whether or not it was solved, and the `fail_open` decision count climbs | Kiln cannot verify tokens, so it is treating the provider as down (see [When the provider is down](#when-the-provider-is-down)). Either the server cannot connect to the provider (an egress firewall, say), or the Turnstile secret is wrong or unreadable: a wrong secret is not caught at boot. Some problems on this server count the same way (see [What still counts as the provider being down](#what-still-counts-as-the-provider-being-down)). Check `kiln_cms.challenge.verify.stop.count` by `result`: `not_configured` is the secret, `timeout` or `transport` the connection, and `crashed` a check that crashed, for example because it couldn't load the CA certificates. |
 | During a provider outage, sign-ins without a solved widget are refused with "Complete the human-verification check below, then sign in again." for up to half a minute, then let through | The node had not yet seen the provider fail. It probes at most once every 30 seconds (`outage_probe_interval`), and not within 30 seconds of a real answer to a sign-in or registration; see [When nothing has seen the provider fail yet](#when-nothing-has-seen-the-provider-fail-yet). With a plugin's provider there is no probe, so the refusals last until a submitted token comes back unavailable. |
 | The widget never loads (a blocker, say), but sign-in goes through, and `kiln_cms.challenge.probe.stop.count` shows `timeout`, `transport`, `http_status`, `malformed_response` or `not_configured` | The probe found the provider unavailable from this server, so the attempt was let through as during any outage. If the provider is up for everyone else, look at the server's path to it: `timeout` or `transport` is usually the connection (an egress firewall, say), `not_configured` the secret. Any other `result` never lets an attempt through. |

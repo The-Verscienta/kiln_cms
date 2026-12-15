@@ -96,6 +96,17 @@ defmodule KilnCMS.CMS.ReleaseItem do
 
     custom_indexes do
       index [:org_id, :release_id, :status], name: "release_items_release_status_index"
+
+      # Each user column the registration-erasure check scans
+      # (`KilnCMS.Accounts.Registrations.Erasure`, #2526) gets an index it
+      # LEADS: the check's `EXISTS (… WHERE col = $user)` has no `org_id`, so
+      # `all_tenants?` keeps the tenant column out (Postgres 17 has no skip
+      # scan). It runs under the account's row lock. CONCURRENTLY: a plain
+      # build blocks this table's writes.
+      index [:added_by_id],
+        name: "release_items_added_by_id_account_ref_index",
+        all_tenants?: true,
+        concurrently: true
     end
   end
 

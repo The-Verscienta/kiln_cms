@@ -30,6 +30,9 @@ Releases are tagged `kiln_plugin-vX.Y.Z` in the
   plugin needs to do nothing for a scrolling code block to pass axe's
   `scrollable-region-focusable`. A `<pre>` that already has a `tabindex` is
   left as the plugin wrote it.
+- **`Kiln.Forms.SpamCheck.Context` documents the core's facts,
+  `:fill_time_ms` and `:challenge`, with their possible values (part of
+  kiln_cms#2503).** Documentation only: no callback or return shape changed.
 
 ## 1.7.0
 

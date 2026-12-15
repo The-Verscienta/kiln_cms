@@ -1086,6 +1086,10 @@ export class KilnClient {
    * read-only key throws `KilnHttpError` 403. Workflow state is untouched; the
    * restore is recorded as a new revision, returned as `revision`.
    *
+   * A write landing on the document meanwhile refuses the whole restore with
+   * `KilnConflictError` 409, whose `currentState` is the document's state now:
+   * read it again and retry.
+   *
    * A write, so like every other write it fails fast without a key: a client
    * with no `apiKey` throws `KilnConfigError` (`missing_api_key`) and sends
    * nothing.

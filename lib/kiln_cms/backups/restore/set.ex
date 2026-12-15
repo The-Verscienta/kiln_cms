@@ -27,6 +27,13 @@ defmodule KilnCMS.Backups.Restore.Set do
   When there is a run, the files never override it: a data file of the stamp
   that it doesn't list refuses that component (`:run_and_files_disagree`).
 
+  A component is `encrypted` when its artifact is (`Artifact.encrypted?/1`:
+  the row says so or a name carries `.age`, #3824), from a run or from the
+  files alone. Encrypted and plaintext data files of one stamp and kind are
+  two sets: from the files alone they are refused as `:ambiguous`; with a
+  run, the file it doesn't record refuses the component as
+  `:run_and_files_disagree`.
+
   Only names that `KilnCMS.Backups.Artifact.checked_files/2` accepts are ever
   joined to a path. Files are listed, `lstat`ed and, for a sidecar, read.
   Nothing is written.
@@ -195,7 +202,7 @@ defmodule KilnCMS.Backups.Restore.Set do
                files: files,
                evidence: if(Enum.all?(files, & &1.sha256), do: :run, else: :sidecar),
                recorded_verified: artifact.verified == true,
-               encrypted: artifact.encrypted? == true
+               encrypted: Artifact.encrypted?(artifact)
              }},
           else: {:refused, :run_and_files_disagree}
     end
@@ -221,6 +228,7 @@ defmodule KilnCMS.Backups.Restore.Set do
 
   defp classified(names, kind, dir, stamp) do
     with {:ok, data} <- classify(names, kind),
+         :ok <- one_encryption(data),
          {:ok, ordered} <- ordered(data),
          artifact = artifact(kind, stamp, ordered),
          {:ok, files} <- checked(artifact, stamp),
@@ -233,7 +241,7 @@ defmodule KilnCMS.Backups.Restore.Set do
          files: files,
          evidence: :sidecar,
          recorded_verified: nil,
-         encrypted: false
+         encrypted: Artifact.encrypted?(artifact)
        }}
     else
       {:error, code} -> {:refused, code}
@@ -258,6 +266,13 @@ defmodule KilnCMS.Backups.Restore.Set do
     if match?({:ok, _}, Artifact.parse_refused_name(name)), do: :set_aside, else: :unexpected_file
   end
 
+  # Encrypted (`.age`, #3824) and plaintext data files of one stamp and kind
+  # are two sets, not one: neither is chosen.
+  defp one_encryption(data) do
+    encrypted = Enum.map(data, fn {_part, name} -> Artifact.encrypted?(%{name: name}) end)
+    if length(Enum.uniq(encrypted)) > 1, do: {:error, :ambiguous}, else: :ok
+  end
+
   # A single file has no part number; parts must be exactly 1..n.
   defp ordered([]), do: {:error, :parts_incomplete}
   defp ordered([{nil, name}]), do: {:ok, [name]}
@@ -276,7 +291,7 @@ defmodule KilnCMS.Backups.Restore.Set do
     do: %Artifact{kind: kind, name: name, parts: [], destinations: %{}}
 
   defp artifact(kind, stamp, names) do
-    if names == ["kiln-#{kind}-#{stamp}.tar.gz"],
+    if names in [Artifact.set_names(stamp, 1), Artifact.set_names(stamp, 1, true)],
       do: %Artifact{kind: kind, name: hd(names), parts: [], destinations: %{}},
       else: %Artifact{
         kind: kind,

@@ -7343,6 +7343,107 @@ backups for someone who asked for encrypted ones. Fix or unset the variable
 and restart. The variables are in
 [environment-variables.md](environment-variables.md#in-app-backups-484).
 
+### Encrypted backup files: what this release already reads
+
+Nothing writes an encrypted backup yet. This release does teach every part
+of Kiln that reads backup files to recognise one, so the release that
+starts encrypting finds the rest ready, and so do your scripts. If you
+encrypt files by hand with `age`, this is how Kiln treats them.
+
+**Names.** An encrypted file is the plaintext name with `.age` added:
+
+| Plaintext | Encrypted |
+|---|---|
+| `db/kiln-db-<stamp>.dump` | `db/kiln-db-<stamp>.dump.age` |
+| `media/kiln-media-<stamp>.tar.gz` | `media/kiln-media-<stamp>.tar.gz.age` |
+| `media/kiln-media-<stamp>.part01.tar.gz` | `media/kiln-media-<stamp>.part01.tar.gz.age` |
+
+A file being written ends `.age.partial` (or `.age.<job>-<attempt>.partial`
+for an in-app step). The checksum sidecars keep their names
+(`kiln-db-<stamp>.sha256`); their lines list the `.age` files, and the
+checksums are of the encrypted bytes. No other placement of `.age` is a
+backup file name.
+
+**The manifest.** An entry for an encrypted file carries `"encrypted": true`
+and `"key_ids"`, the full `sha256:…` ids of the keys it was encrypted to
+(the short ids **Backups → Settings** shows are their first 16 hex digits).
+A plaintext entry carries neither. A `.age` path is read as encrypted even
+when its entry doesn't say so, and a plaintext path is never read as
+encrypted, whatever its entry says.
+
+**History.** An imported `.age` file is recorded as encrypted. Without a
+manifest entry its key ids aren't known, and none are shown.
+
+**Verify** (`bin/backup verify`, and the in-app check after a backup)
+checks an encrypted dump's checksum, size and sidecar as usual. It does not
+run `pg_restore --list` on it, since that needs the key: the check reads
+`skipped  pg_restore  … encrypted: listing needs the key`, and that is not a
+failure. Encrypted media parts are hashed like plaintext ones.
+`scripts/backup.sh verify` does the same: it prints
+`dump: encrypted (age): listing needs the key; checksum only`.
+
+**Retention and pruning.** An encrypted file belongs to its stamp's backup
+like the plaintext file would: the in-app retention and `scripts/backup.sh
+prune` age it, keep it and delete it on exactly the same rules, and clean
+up its abandoned `.partial` files the same way. A stamp can hold
+both a plaintext and an `.age` copy of a backup (a `.dump` beside a
+`.dump.age`, say, when you encrypt a copy yourself). Retention judges each
+copy on its own: the backup counts as complete when either copy is whole,
+so an extra copy never costs it the "newest complete backup" place that
+keeps it from being deleted, and both copies are kept or deleted together.
+A part set split across the two (part 01 plain, part 02 `.age`) is two
+partial copies, not one whole set. History still imports such a stamp as
+failed: "ambiguous db backup: both encrypted (.age) and plaintext files".
+On a destination,
+retention deletes only the files that match what the backup's run sent:
+an `.age` file beside a plaintext backup Kiln sent there (your own
+encrypted copy, say) is left alone.
+
+> **Upgrading.** Before this release, a `.age` file in the backup
+> directory was a stray to Kiln and to the cron prune. If you keep your own
+> `age`-encrypted copies there under these names, the prune now treats each
+> one as part of its stamp's backup, and deletes it with that backup when
+> it ages out. The plaintext backup beside it keeps its protection: a
+> backup counts as complete when either copy is whole, in the app, in
+> `scripts/backup.sh prune` and on a destination. `scripts/restore.sh
+> media` refuses a media set with `.age` twins beside it, and
+> `scripts/backup.sh verify` fails when the newest stamp holds both. Keep
+> such copies elsewhere, or under another name.
+
+**Restoring.** Nothing restores an encrypted file yet:
+
+- The restore preflight (`bin/backup preflight`, and the in-app checks)
+  blocks an encrypted component: "this component is encrypted (age), and
+  this release can't decrypt it".
+- `scripts/restore.sh` refuses a `.age` file before it reads or changes
+  anything. It first checks the file against its sidecar, if there is one.
+  Then it prints the command to decrypt it.
+
+To restore an encrypted backup today, decrypt it into another directory
+with your key, then restore the decrypted file:
+
+```sh
+mkdir -p /restore-work
+age -d -i /path/to/backup-key.txt \
+  -o /restore-work/kiln-db-20261214-031700.dump \
+  /var/lib/kiln/backups/db/kiln-db-20261214-031700.dump.age
+scripts/restore.sh db /restore-work/kiln-db-20261214-031700.dump
+```
+
+`age` checks that the file decrypts whole. There is no sidecar beside the
+decrypted copy, so `restore.sh` warns that it can't check its checksum
+(and refuses with `RESTORE_REQUIRE_CHECKSUM=1`). The sidecar covers the
+encrypted file, which `restore.sh` checked when it refused it. For media,
+decrypt every part of the set into the same directory first; a set of
+parts restored without its sidecar also needs
+`RESTORE_ALLOW_PARTS_WITHOUT_CHECKSUM=1`.
+
+`scripts/backup.sh verify` fails an encrypted dump or media set that has
+no sidecar: without the key, the sidecar is the only thing it can check.
+
+Backups written before encryption stay plaintext, and keep restoring as
+before. Nothing re-encrypts them.
+
 ### Read and download the log of a backup
 
 Each backup run keeps a log: one line per thing a step recorded, with its

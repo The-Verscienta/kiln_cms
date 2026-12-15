@@ -20,6 +20,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
   alias KilnCMS.CMS.Conditions
   alias KilnCMS.CMS.Errors.FormEntryLimit
   alias KilnCMS.CMS.FormField
+  alias KilnCMS.CMS.Validations.FormFieldConfig
   alias KilnCMS.Forms.Autoresponder
   alias KilnCMS.Forms.Availability
   alias KilnCMS.Forms.DateLimits
@@ -1108,10 +1109,29 @@ defmodule KilnCMSWeb.FormBuilderLive do
          |> assign(:fields, fields ++ [copy])
          |> apply_order(order)
          |> reload_fields()
-         |> select_field(copy.id)}
+         |> select_field(copy.id)
+         |> note_dropped_default(field)}
 
       {:error, error} ->
         {:noreply, put_flash(socket, :error, field_error_message(error))}
+    end
+  end
+
+  # A default an older release saved that the public form can't pre-select
+  # (#2718) is left off the copy (`KilnCMS.Forms.copyable_field_attrs/1`),
+  # whose create would refuse it; say so.
+  defp note_dropped_default(socket, field) do
+    if FormFieldConfig.default_value_matches?(field) do
+      socket
+    else
+      put_flash(
+        socket,
+        :info,
+        gettext(
+          "The copy was made without the default value “%{value}”, which pre-selects nothing.",
+          value: field.default_value
+        )
+      )
     end
   end
 
@@ -1698,6 +1718,28 @@ defmodule KilnCMSWeb.FormBuilderLive do
     do: gettext("A date and a 24-hour time, like 2026-12-01T14:30, to fill them in.")
 
   defp default_value_hint(_type), do: nil
+
+  # Why a stored default pre-selects nothing (#2718), for the settings panel
+  # of a field an older release saved it on; nil when it does.
+  defp unmatched_default_note(field) do
+    cond do
+      FormFieldConfig.default_value_matches?(field) ->
+        nil
+
+      field.field_type == :rating ->
+        gettext(
+          "Default matches no rating: “%{value}” pre-selects nothing. Use a whole number of stars from 1 to %{max}, or clear it.",
+          value: field.default_value,
+          max: FormFieldConfig.rating_stars(field.max_value)
+        )
+
+      true ->
+        gettext(
+          "Default matches no option: “%{value}” pre-selects nothing. Change it to one of the options, spelled exactly, or clear it.",
+          value: field.default_value
+        )
+    end
+  end
 
   # `hint_ids`: one id or a list of them (a `nil` in it is skipped).
   defp described_by(errors, key, hint_ids \\ nil) do
@@ -2825,15 +2867,24 @@ defmodule KilnCMSWeb.FormBuilderLive do
                       phx-debounce="300"
                       aria-invalid={invalid(@field_errors, "default_value")}
                       aria-describedby={
-                        described_by(
-                          @field_errors,
-                          "default_value",
+                        described_by(@field_errors, "default_value", [
+                          unmatched_default_note(selected) && "fs-default-unmatched",
                           default_value_hint(selected.field_type) && "fs-default-hint"
-                        )
+                        ])
                       }
                       class="field-input mt-1"
                     />
                     <.setting_errors key="default_value" errors={@field_errors} />
+                    <%!-- A stored default that pre-selects nothing (#2718): kept, but flagged. --%>
+                    <p
+                      :if={unmatched_default_note(selected)}
+                      id="fs-default-unmatched"
+                      role="note"
+                      class="mt-1 flex items-start gap-1 text-xs text-warning-ink"
+                    >
+                      <.icon name="hero-exclamation-triangle" class="mt-px size-4 shrink-0" />
+                      {unmatched_default_note(selected)}
+                    </p>
                     <p
                       :if={default_value_hint(selected.field_type)}
                       id="fs-default-hint"
@@ -3381,6 +3432,12 @@ defmodule KilnCMSWeb.FormBuilderLive do
               <p class="text-xs text-base-content/70">
                 {gettext("Available tokens: %{tokens}",
                   tokens: autoresponder_token_hint(@form, @fields)
+                )}
+              </p>
+              <%!-- What the Fields tab does to these tokens (#2561, #2343). --%>
+              <p id="cf-ar-token-hint" class="text-xs text-base-content/70">
+                {gettext(
+                  "Renaming a field updates its token here; a field used here can't be deleted while confirmations are on."
                 )}
               </p>
               <p :if={Logic.conditional?(@fields)} class="text-xs text-base-content/70">

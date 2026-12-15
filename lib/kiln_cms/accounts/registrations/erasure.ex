@@ -165,10 +165,14 @@ defmodule KilnCMS.Accounts.Registrations.Erasure do
     # module and the compiled registry supply, never input); only the two ids
     # are parameters.
     #
-    # Most `@blocking` columns have no index, so this scans those tables while
-    # the account's row is locked. It runs only on an admin's rejection that
-    # will erase (the site's setting, `erase: true`, a standing admin), never
-    # on an ordinary reject; indexing them is a follow-up of its own.
+    # It runs while the account's row is locked, so every column in
+    # `blocking/0` leads an index of its own (#2526): each `EXISTS` is an
+    # index probe, not a scan to the end of a table that has no rows for this
+    # account. Those indexes carry no `org_id` in front (`all_tenants?`), since
+    # this lookup names no site. `KilnCMS.Accounts.ErasureIndexesTest` fails a
+    # core blocking column added without one. Not yet covered: the `author_id`
+    # of a project overlay's own content types, which `KilnCMS.CMS.Content`
+    # does not index (core tables have hand-made `<table>_author_id_index`es).
     blocking = blocking()
 
     case Repo.query!(sql(blocking), [Ecto.UUID.dump!(user_id), Ecto.UUID.dump!(membership_id)]) do

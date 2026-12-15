@@ -712,14 +712,21 @@ defmodule KilnCMS.Application do
   # literal `false` the config comment names as the way to switch this off, which
   # arrives from the environment as the *string* `"false"`. A misconfigured
   # schedule must cost the schedule, never the boot.
+  #
+  # The off-spellings are the shared ones (`KilnCMS.Config.Env.false_values/0`),
+  # matched in any case like every boolean variable (#2790): `FALSE` and ` Off `
+  # are off, not an invalid expression. Only the comparison is lower-cased; an
+  # expression or `@`-macro is returned exactly as trimmed.
   defp parse_cron(""), do: :off
 
-  defp parse_cron(cron) when cron in ~w(false off no 0), do: :off
-
   defp parse_cron(cron) do
-    case Oban.Cron.Expression.parse(cron) do
-      {:ok, _expression} -> {:ok, cron}
-      {:error, _reason} -> {:invalid, cron}
+    if String.downcase(cron) in KilnCMS.Config.Env.false_values() do
+      :off
+    else
+      case Oban.Cron.Expression.parse(cron) do
+        {:ok, _expression} -> {:ok, cron}
+        {:error, _reason} -> {:invalid, cron}
+      end
     end
   end
 

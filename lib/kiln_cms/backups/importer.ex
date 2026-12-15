@@ -463,7 +463,9 @@ defmodule KilnCMS.Backups.Importer do
   defp set_complete?(_kind, [%{part: nil}]), do: true
 
   defp set_complete?(:media, files),
-    do: Enum.all?(files, &is_integer(&1.part)) and media_problem(files, true) == nil
+    do:
+      Enum.all?(files, &is_integer(&1.part)) and encryption_problem(files) == nil and
+        media_problem(files, true) == nil
 
   defp set_complete?(_kind, _files), do: false
 
@@ -618,7 +620,7 @@ defmodule KilnCMS.Backups.Importer do
     interrupted? = entry.state == :interrupted
 
     empty? = Enum.any?(files, &(&1.bytes == 0))
-    problem = media_problem(files, media_sidecar?(sidecars, stamp))
+    problem = encryption_problem(files) || media_problem(files, media_sidecar?(sidecars, stamp))
 
     {status, error} = outcome(interrupted?, manifest, problem, empty?)
 
@@ -683,6 +685,17 @@ defmodule KilnCMS.Backups.Importer do
     ]
   end
 
+  # Plaintext and encrypted (`.age`, #3824) data files of one kind under one
+  # stamp: two backups, not one, so neither is imported as the stamp's.
+  defp encryption_problem(files) do
+    files
+    |> Enum.group_by(& &1.kind, &match?({:ok, %{encrypted?: true}}, Artifact.parse_file(&1.name)))
+    |> Enum.find_value(fn {kind, flags} ->
+      if length(Enum.uniq(flags)) > 1,
+        do: "ambiguous #{kind} backup: both encrypted (.age) and plaintext files"
+    end)
+  end
+
   # What is wrong with the media files of a stamp, or `nil`: parts that don't
   # run 1..N, a legacy single archive sitting beside parts, or parts with no
   # sidecar. Every part set is written with a sidecar (one part keeps the legacy
@@ -691,8 +704,8 @@ defmodule KilnCMS.Backups.Importer do
   # was read (with the marker there it is "Interrupted"); a manifest
   # does not excuse it, since `restore.sh` refuses such a set too. A legacy
   # single archive without one is a pre-checksum backup and stays fine. Part
-  # numbers are unique per stamp (one file name each), so there is no duplicate
-  # to resolve.
+  # numbers are unique per stamp once `encryption_problem/1` has ruled out a
+  # part beside its `.age` twin, so there is no duplicate to resolve.
   defp media_problem(files, sidecar?) do
     media = Enum.filter(files, &(&1.kind == :media))
     parts = for %{part: part} <- media, is_integer(part), do: part
@@ -782,6 +795,13 @@ defmodule KilnCMS.Backups.Importer do
       verified: false,
       destinations: %{"local" => %{"status" => "ok"}}
     }
+
+    # A `.age` file is encrypted whatever a manifest says (#3824); with no
+    # manifest entry its key ids aren't known.
+    base =
+      if Artifact.encrypted?(base),
+        do: Map.merge(base, %{encrypted?: true, key_ids: []}),
+        else: base
 
     attrs =
       with %Manifest{} <- manifest,

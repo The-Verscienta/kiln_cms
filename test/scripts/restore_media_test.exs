@@ -309,6 +309,96 @@ defmodule KilnCMS.Scripts.RestoreMediaTest do
     end
   end
 
+  # #3824: this release can't decrypt. An encrypted set is checked against its
+  # sidecar, then refused with the command that decrypts each file; nothing is
+  # listed or extracted. `age` is never run: the "ciphertext" is the archive's
+  # bytes under the `.age` name.
+  describe "an encrypted set (#3824)" do
+    test "any part or the stamp prefix: checked, then refused per file", ctx do
+      parts = encrypt_set!(ctx, build_set!(ctx, @stamp, 700))
+      assert length(parts) >= 3
+
+      for arg <- [hd(parts), Enum.at(parts, 1), Path.join(ctx.backups, "kiln-media-#{@stamp}")] do
+        assert {out, 1} = restore(ctx, [arg])
+        assert out =~ "Verifying checksums from kiln-media-#{@stamp}.sha256"
+
+        for part <- Enum.map(parts, &resolved/1) do
+          assert out =~ "#{Path.basename(part)}: OK"
+
+          assert out =~
+                   "#{part} is encrypted (age); this release can't decrypt it. " <>
+                     "Decrypt it into another directory first: age -d -i <key file> " <>
+                     "-o <dir>/#{Path.basename(part, ".age")} #{part}\n"
+        end
+
+        assert out =~
+                 "Its sidecar kiln-media-#{@stamp}.sha256 lists the encrypted files, " <>
+                   "which were checked just now, so run restore.sh on the decrypted files " <>
+                   "(from <dir>, which has no sidecar; it warns that there is no checksum, " <>
+                   "and RESTORE_REQUIRE_CHECKSUM=1 refuses it); a part set restored that way " <>
+                   "also needs RESTORE_ALLOW_PARTS_WITHOUT_CHECKSUM=1 — nothing was extracted."
+
+        assert nothing_extracted?(ctx)
+      end
+    end
+
+    test "a single archive with no sidecar is refused, and says so", ctx do
+      [archive] = encrypt_set!(ctx, build_set!(ctx, @stamp, 10_000_000))
+      File.rm!(Path.join(ctx.backups, "kiln-media-#{@stamp}.sha256"))
+
+      for env <- [[], [{"RESTORE_REQUIRE_CHECKSUM", "1"}]] do
+        assert {out, 1} = restore(ctx, [archive], env)
+        assert out =~ "-o <dir>/kiln-media-#{@stamp}.tar.gz #{resolved(archive)}\n"
+        assert out =~ "It has no sidecar, so run restore.sh on the decrypted file"
+        refute out =~ "RESTORE_ALLOW_PARTS_WITHOUT_CHECKSUM"
+        refute out =~ "WARNING"
+        assert nothing_extracted?(ctx)
+      end
+    end
+
+    test "a sidecar mismatch is refused as a mismatch", ctx do
+      [p1, p2 | _] = encrypt_set!(ctx, build_set!(ctx, @stamp, 700))
+      flip_byte!(p2)
+
+      assert {out, status} = restore(ctx, [p1])
+      assert status != 0
+      assert out =~ "checksum verification FAILED"
+      refute out =~ "is encrypted (age)"
+      assert nothing_extracted?(ctx)
+    end
+
+    test "a set mixing .age and plaintext files is refused", ctx do
+      [p1, p2 | rest] = build_set!(ctx, @stamp, 700)
+      File.cp!(p1, p1 <> ".age")
+
+      # One part number under both names, a stamp prefix finding both kinds,
+      # and an explicit mix.
+      for args <- [
+            [p1],
+            [Path.join(ctx.backups, "kiln-media-#{@stamp}")],
+            [p1 <> ".age", p2 | rest]
+          ] do
+        assert {out, status} = restore(ctx, args)
+        assert status != 0, inspect(args)
+
+        assert out =~ "refusing to mix encrypted (.age) and plaintext archives in one set",
+               inspect(args)
+
+        assert nothing_extracted?(ctx)
+      end
+    end
+
+    test "an .age partial beside the set is refused as in flight", ctx do
+      parts = encrypt_set!(ctx, build_set!(ctx, @stamp, 700))
+      File.write!(List.last(parts) <> ".partial", "in flight")
+
+      assert {out, status} = restore(ctx, [hd(parts)])
+      assert status != 0
+      assert out =~ ".tar.gz.age.partial is beside the set"
+      assert nothing_extracted?(ctx)
+    end
+  end
+
   describe "extraction safety" do
     test "a part holding ../evil is refused before ANY part is extracted", ctx do
       names = [Artifact.part_name(@stamp, 1), Artifact.part_name(@stamp, 2)]
@@ -530,5 +620,26 @@ defmodule KilnCMS.Scripts.RestoreMediaTest do
     pos = div(byte_size(bytes), 2)
     <<head::binary-size(^pos), byte, tail::binary>> = bytes
     File.write!(path, <<head::binary, Bitwise.bxor(byte, 0xFF), tail::binary>>)
+  end
+
+  # `path` with its directory resolved as the script names it (`pwd -P`: the
+  # tmp dir is behind a symlink on macOS).
+  defp resolved(path) do
+    {dir, 0} = System.cmd("pwd", ["-P"], cd: Path.dirname(path))
+    Path.join(String.trim(dir), Path.basename(path))
+  end
+
+  # The set at `paths` renamed to its encrypted names (`.age` appended), its
+  # sidecar rewritten to list them. Returns the new paths, in order.
+  defp encrypt_set!(ctx, paths) do
+    renamed =
+      for path <- paths do
+        File.rename!(path, path <> ".age")
+        path <> ".age"
+      end
+
+    File.rm!(Path.join(ctx.backups, "kiln-media-#{@stamp}.sha256"))
+    write_sidecar!(ctx.backups, Enum.map(renamed, &Path.basename/1))
+    renamed
   end
 end

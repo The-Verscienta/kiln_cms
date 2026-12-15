@@ -115,7 +115,8 @@ defmodule KilnCMS.Backups.Restore.RulesTest do
             {:sidecar, :failed, :sidecar_malformed, :block, :sidecar_malformed},
             {:pg_restore, :failed, :pg_restore_list, :block, :archive_unreadable},
             {:pg_restore, :failed, :pg_restore_missing, :unknown, :archive_not_listed},
-            {:pg_restore, :failed, :pg_restore_stopped, :unknown, :archive_not_listed}
+            {:pg_restore, :failed, :pg_restore_stopped, :unknown, :archive_not_listed},
+            {:pg_restore, :skipped, :encrypted, :unknown, :archive_encrypted}
           ] do
         assert [%{section: :backup, component: :db, result: ^expected, code: ^expected_code} = c] =
                  verified(name, result, code)
@@ -406,8 +407,12 @@ defmodule KilnCMS.Backups.Restore.RulesTest do
 
   describe "encrypted/1 and media/1" do
     test "an encrypted component blocks the backup section" do
-      assert [%{section: :backup, component: :db, result: :block, code: :encrypted}] =
+      assert [%{section: :backup, component: :db, result: :block, code: :encrypted} = check] =
                Rules.encrypted(%{db: true, media: false})
+
+      # The decrypt hint (#3824): the exact age command, then restore.sh.
+      assert check.detail =~ "age -d -i <key file> -o <its name without .age> <file>"
+      assert check.detail =~ "scripts/restore.sh"
     end
 
     test "media storage is a fact: it never touches the backup or the runbook" do

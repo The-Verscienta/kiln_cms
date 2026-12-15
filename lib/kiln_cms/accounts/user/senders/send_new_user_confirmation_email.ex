@@ -53,6 +53,7 @@ defmodule KilnCMS.Accounts.User.Senders.SendNewUserConfirmationEmail do
         """
         <p>Click this link to confirm your email:</p>
         <p><a href="#{url}">#{url}</a></p>
+        <p>If you didn't create this account, you can ignore this email.</p>
         """
     end
   end

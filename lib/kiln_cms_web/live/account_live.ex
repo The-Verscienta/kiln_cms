@@ -53,6 +53,7 @@ defmodule KilnCMSWeb.AccountLive do
 
   require Logger
 
+  alias KilnCMS.Accounts.ConfirmationResend
   alias KilnCMS.Billing
   alias KilnCMS.Newsletter
 
@@ -180,9 +181,65 @@ defmodule KilnCMSWeb.AccountLive do
     |> assign(:memberships, Enum.reject(all, &(&1.status == :incomplete)))
   end
 
+  # --- a new confirmation email (#2607) -------------------------------------
+
+  # Only where the page offers it: an event from a page that never showed the
+  # control does nothing. The budget is charged in `ConfirmationResend`, not
+  # here, so replaying the event from a page that does show it is refused
+  # there once the address's budget is spent.
+  @impl true
+  def handle_event("resend_confirmation", _params, %{assigns: %{confirm_first?: false}} = socket),
+    do: {:noreply, socket}
+
+  def handle_event("resend_confirmation", _params, socket) do
+    case ConfirmationResend.request(socket.assigns.current_user, socket.assigns.current_org) do
+      {:ok, %{email: email, lifetime: lifetime}} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :info,
+           gettext("We've sent a new confirmation link to %{email}. It works for %{lifetime}.",
+             email: email,
+             lifetime: lifetime_text(lifetime)
+           )
+         )}
+
+      {:error, :already_confirmed} ->
+        {:noreply,
+         socket
+         |> assign(:confirm_first?, false)
+         |> put_flash(:info, gettext("Your email address is already confirmed."))}
+
+      # The registration was decided, or the account erased or held, since
+      # the page loaded: none of these passes with time, so the page offers
+      # nothing any more, as a reload would show.
+      {:error, reason} when reason in [:not_pending, :erased, :restore_held, :not_found] ->
+        {:noreply, assign(socket, :confirm_first?, false)}
+
+      {:error, :throttled} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           gettext("You've asked for several emails in the last hour. Try again later.")
+         )}
+
+      # The attempt was charged to the address's budget, so the reset is
+      # offered rather than "try again" alone.
+      {:error, :send_failed} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           gettext(
+             "We couldn't send a new confirmation email. Try again later, or reset your password to confirm your address."
+           )
+         )}
+    end
+  end
+
   # --- newsletter (issue #586) -----------------------------------------------
 
-  @impl true
   def handle_event("newsletter_subscribe", _params, socket) do
     {:noreply,
      set_consent(
@@ -280,6 +337,19 @@ defmodule KilnCMSWeb.AccountLive do
 
   defp confirm_first?(_user, _registrations), do: false
 
+  # The link's lifetime, from the strategy's own setting.
+  defp lifetime_text({count, :days}),
+    do: ngettext("%{count} day", "%{count} days", count, count: count)
+
+  defp lifetime_text({count, :hours}),
+    do: ngettext("%{count} hour", "%{count} hours", count, count: count)
+
+  defp lifetime_text({count, :minutes}),
+    do: ngettext("%{count} minute", "%{count} minutes", count, count: count)
+
+  defp lifetime_text({count, :seconds}),
+    do: ngettext("%{count} second", "%{count} seconds", count, count: count)
+
   defp status_variant(:active), do: "success"
   defp status_variant(:comped), do: "info"
   defp status_variant(:past_due), do: "warning"
@@ -348,20 +418,29 @@ defmodule KilnCMSWeb.AccountLive do
                   (`KilnCMS.Accounts.Changes.DecideRegistration`). A magic-link
                   sign-in confirms one, and so never shows this (#2594). A
                   password reset always does too: every unconfirmed account
-                  registered with a password. The confirmation link expires
-                  and can't be resent, so it comes second. --%>
+                  registered with a password, so it stays as the way out for
+                  whoever no longer knows it: a new confirmation link (#2607)
+                  still asks for the sign-up password. --%>
             <div :if={@confirm_first?} id="confirm-first" class="space-y-1 pt-1">
               <p class="font-medium">
                 {gettext(
                   "Confirm your email address first: an administrator can't approve your registration until you do."
                 )}
               </p>
-              <p>
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-2 pt-1">
+                <button
+                  id="resend-confirmation"
+                  type="button"
+                  phx-click="resend_confirmation"
+                  phx-disable-with={gettext("Sending…")}
+                  class="btn btn-default btn-sm"
+                >
+                  {gettext("Send a new confirmation email")}
+                </button>
                 <.link href={~p"/reset"} class="link font-medium">
                   {gettext("Reset your password to confirm it.")}
                 </.link>
-                {gettext("Or use the link in the confirmation email we sent, if it's still valid.")}
-              </p>
+              </div>
             </div>
           </div>
         </div>

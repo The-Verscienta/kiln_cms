@@ -631,15 +631,22 @@ export interface FormChallenge {
    * `action_option`; when that is `null` the widget takes no action.
    */
   action: string;
-  /** The browser global the script defines (absent from older servers). */
+  /**
+   * The browser global the script defines. Every released server that sends
+   * `challenge` sends it; optional so a hand-built value may leave it out.
+   */
   global?: string;
   /**
    * When not `null`, the script reports readiness by calling a global
    * function named by this query parameter (reCAPTCHA's `onload`): wait for
-   * it rather than the script's `load` event. Absent from older servers.
+   * it rather than the script's `load` event. Every released server that
+   * sends `challenge` sends it.
    */
   onload_param?: string | null;
-  /** Extra options to pass `render` (absent from older servers). */
+  /**
+   * Extra options to pass `render`. Every released server that sends
+   * `challenge` sends it.
+   */
   render_options?: Record<string, unknown>;
   /** The `render` option the action goes under, or `null` for none. */
   action_option?: string | null;

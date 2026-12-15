@@ -195,4 +195,54 @@ defmodule KilnCMS.CMS.FormFieldAutoresponderTest do
       assert reload(form, admin).autoresponder_subject == "Hi [field:email]"
     end
   end
+
+  # The refusals are translated in the validators, in the acting admin's
+  # locale (#2561); the token lists are interpolated, never translated, and
+  # the errors keep the `field` callers match on.
+  describe "in the admin's language (#2561)" do
+    test "a refused delete says why in French" do
+      admin = user(:admin)
+      {_form, [email]} = form!(admin, ["email"], enabled("Hi", "Thanks, [field:email]."))
+
+      Gettext.with_locale(KilnCMSWeb.Gettext, "fr", fn ->
+        assert {:error, error} = CMS.destroy_form_field(email, actor: admin)
+
+        assert error_message(error) =~
+                 "La réponse automatique utilise [field:email] : retirez-le d’abord du modèle de l’onglet Confirmations."
+      end)
+    end
+
+    test "a refused move says why in Spanish, on form_id" do
+      admin = user(:admin)
+      {_form, [email]} = form!(admin, ["email"], enabled("Hi [field:email]", "b"))
+      {other, []} = form!(admin, [], disabled(nil, nil))
+
+      Gettext.with_locale(KilnCMSWeb.Gettext, "es", fn ->
+        assert {:error, %Ash.Error.Invalid{errors: [%{field: :form_id}]} = error} =
+                 CMS.update_form_field(email, %{form_id: other.id}, actor: admin)
+
+        assert error_message(error) =~
+                 "la respuesta automática usa [field:email]: quítelo primero de la plantilla de Confirmaciones"
+      end)
+    end
+
+    test "the template refusals are translated, the tokens are not" do
+      admin = user(:admin)
+      {form, [_email]} = form!(admin, ["email"], disabled(nil, nil))
+
+      Gettext.with_locale(KilnCMSWeb.Gettext, "fr", fn ->
+        assert {:error, %Ash.Error.Invalid{errors: [%{field: :autoresponder_subject}]} = blank} =
+                 CMS.update_form(form, enabled("", "b"), actor: admin)
+
+        assert error_message(blank) =~
+                 "ne peut pas être vide tant que la réponse automatique est activée"
+
+        assert {:error, %Ash.Error.Invalid{errors: [%{field: :autoresponder_body}]} = unknown} =
+                 CMS.update_form(form, enabled("Hi", "[field:nope]"), actor: admin)
+
+        assert error_message(unknown) =~
+                 "jeton(s) inconnu(s) [field:nope] — pris en charge : [form-name], [field:email]"
+      end)
+    end
+  end
 end

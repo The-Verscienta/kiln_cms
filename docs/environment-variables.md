@@ -1237,6 +1237,18 @@ through all three sinks, and the warning names the shape wanted.
   than being dropped, as does a list missing a required name, so a typo can
   never leave the floor judging less than the operator wrote.
 
+### Cron variables
+
+Every `KILN_*_CRON` variable takes an Oban cron expression or `@`-macro, used
+exactly as written apart from surrounding whitespace. One of the off-spellings
+(`false`, `0`, `no`, `off`) or a blank value turns that schedule off; like a
+flag, the off-spellings are trimmed and matched in any case, so `FALSE`, `Off`
+and `" no "` all work (#2790). The on-spellings (`true`, `on`, `yes`, `1`) are
+not a schedule: like any value Oban cannot parse, they warn on stderr at boot
+and leave the job unscheduled — a misconfigured schedule costs the schedule,
+never the boot. `KILN_DEMO_RESET_CRON` is the one exception to blank meaning
+off: blank keeps its default.
+
 ## Compile-time application config (not environment variables)
 
 Every variable above is read from the process environment when its config

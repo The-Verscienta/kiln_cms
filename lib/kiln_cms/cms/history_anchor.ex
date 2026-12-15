@@ -51,6 +51,17 @@ defmodule KilnCMS.CMS.HistoryAnchor do
       # and `extend/2`'s existing rescue: a logged skip, which is what an
       # anchoring problem is supposed to cost.
       index [:org_id, :resource_type, :source_id, :sequence], unique: true
+
+      # Each user column the registration-erasure check scans
+      # (`KilnCMS.Accounts.Registrations.Erasure`, #2526) gets an index it
+      # LEADS: the check's `EXISTS (… WHERE col = $user)` has no `org_id`, so
+      # `all_tenants?` keeps the tenant column out (Postgres 17 has no skip
+      # scan). It runs under the account's row lock. CONCURRENTLY: a plain
+      # build blocks this table's writes.
+      index [:actor_id],
+        name: "history_anchors_actor_id_account_ref_index",
+        all_tenants?: true,
+        concurrently: true
     end
 
     references do

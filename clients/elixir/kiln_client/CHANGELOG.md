@@ -207,6 +207,12 @@ tagged `kiln_client-vX.Y.Z` in the
   form's per-address limit gets an error on its email field. Documentation
   only: bodies are passed through as before.
 
+- **`restore_revision/4` documents the `:conflict` error and
+  `KilnClient.Error.current_state/1` (kiln_cms#2618).** A restore that loses a
+  race returns `{:error, %KilnClient.Error{reason: :conflict}}`, and the server
+  now sends the document's current state on this route, so
+  `current_state/1` returns it. Documentation only: no code change.
+
 ### Fixed
 
 - **A GraphQL `"errors"` list skips entries that aren't maps

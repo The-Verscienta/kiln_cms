@@ -543,6 +543,15 @@ defmodule KilnCMS.Backups.Restore.PreflightTest do
       refute Enum.any?(report.checks, &(&1.id == :pg_restore))
     end
 
+    test "a .dump.age is refused as encrypted with no flag on its run (#3824)", ctx do
+      {name, hex, bytes} = file = write!(ctx.dir, "db", "kiln-db-#{stamp()}.dump.age", "age")
+      sidecar!(ctx.dir, :db, [file])
+      imported!([%{kind: :db, name: name, bytes: bytes, sha256: hex, verified: true}])
+      report = report!(ctx)
+      assert :encrypted in codes(report, :backup, :block)
+      refute Enum.any?(report.checks, &(&1.id == :pg_restore))
+    end
+
     test "a stamp nothing has, and an id with no run", ctx do
       assert preflight(ctx) == {:error, :not_found}
       assert preflight(ctx, target: {:id, Ash.UUID.generate()}) == {:error, :not_found}

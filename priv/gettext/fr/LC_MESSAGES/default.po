@@ -178,6 +178,7 @@ msgstr[1] "%{count} non exécutées"
 #: lib/kiln_cms_web/components/backup_components.ex
 #: lib/kiln_cms_web/components/core_components.ex
 #: lib/kiln_cms_web/form_retention_options.ex
+#: lib/kiln_cms_web/live/account_live.ex
 #: lib/kiln_cms_web/live/analytics_live.ex
 #: lib/kiln_cms_web/live/backup_live.ex
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
@@ -309,6 +310,7 @@ msgstr[1] "%{count} fichiers affichés"
 
 #: lib/kiln_cms_web/components/backup_components.ex
 #: lib/kiln_cms_web/components/core_components.ex
+#: lib/kiln_cms_web/live/account_live.ex
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #: lib/kiln_cms_web/live/content_editor/shared.ex
 #: lib/kiln_cms_web/live/session_policy_live.ex
@@ -416,6 +418,7 @@ msgstr[1] "%{count} min de lecture"
 
 #: lib/kiln_cms_web/components/backup_components.ex
 #: lib/kiln_cms_web/components/core_components.ex
+#: lib/kiln_cms_web/live/account_live.ex
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #: lib/kiln_cms_web/live/content_editor/shared.ex
 #: lib/kiln_cms_web/live/session_policy_live.ex
@@ -703,6 +706,13 @@ msgid "%{count} search"
 msgid_plural "%{count} searches"
 msgstr[0] "%{count} recherche"
 msgstr[1] "%{count} recherches"
+
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} second"
+msgid_plural "%{count} seconds"
+msgstr[0] "%{count} seconde"
+msgstr[1] "%{count} secondes"
 
 #: lib/kiln_cms_web/live/editor_live.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
@@ -9156,6 +9166,16 @@ msgstr "Titre SEO par défaut (facultatif)"
 #, elixir-autogen, elixir-format
 msgid "Default comes from"
 msgstr "La valeur par défaut provient de"
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Default matches no option: “%{value}” pre-selects nothing. Change it to one of the options, spelled exactly, or clear it."
+msgstr "La valeur par défaut ne correspond à aucune option : « %{value} » ne présélectionne rien. Remplacez-la par l’une des options, écrite exactement, ou effacez-la."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Default matches no rating: “%{value}” pre-selects nothing. Use a whole number of stars from 1 to %{max}, or clear it."
+msgstr "La valeur par défaut ne correspond à aucune note : « %{value} » ne présélectionne rien. Indiquez un nombre entier d’étoiles de 1 à %{max}, ou effacez-la."
 
 #: lib/kiln_cms_web/live/branding_live.ex
 #, elixir-autogen, elixir-format
@@ -19424,11 +19444,6 @@ msgstr "Ou saisissez un nom ci-dessous pour en ajouter une."
 msgid "Or until (UTC)"
 msgstr "Ou jusqu'au (UTC)"
 
-#: lib/kiln_cms_web/live/account_live.ex
-#, elixir-autogen, elixir-format
-msgid "Or use the link in the confirmation email we sent, if it's still valid."
-msgstr "Ou utilisez le lien de l’e-mail de confirmation que nous vous avons envoyé, s’il est encore valide."
-
 #: lib/kiln_cms_web/components/field_selection_components.ex
 #, elixir-autogen, elixir-format
 msgid "Order a blank search"
@@ -22012,6 +22027,11 @@ msgstr[1] "Clé « %{old} » renommée en « %{new} » dans %{count} entrées."
 msgid "Renamed the view to “%{name}”."
 msgstr "La vue s’appelle désormais « %{name} »."
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Renaming a field updates its token here; a field used here can't be deleted while confirmations are on."
+msgstr "Renommer un champ met à jour son jeton ici ; un champ utilisé ici ne peut pas être supprimé tant que les confirmations sont activées."
+
 #: lib/kiln_cms_web/live/redirect_live.ex
 #, elixir-autogen, elixir-format
 msgid "Renaming a published slug records one automatically."
@@ -24037,6 +24057,11 @@ msgstr "Sélectionnez-en deux pour voir ce qui a changé entre elles."
 
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
+msgid "Selected (CHALLENGE_PROVIDER=%{id}), but a site key or secret is missing"
+msgstr "Sélectionné (CHALLENGE_PROVIDER=%{id}), mais il manque une clé de site ou le secret"
+
+#: lib/kiln_cms_web/live/system_live.ex
+#, elixir-autogen, elixir-format
 msgid "Selected but not configured"
 msgstr "Sélectionné mais non configuré"
 
@@ -24074,6 +24099,11 @@ msgstr "Envoyer"
 #, elixir-autogen, elixir-format
 msgid "Send a new code"
 msgstr "Envoyer un nouveau code"
+
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "Send a new confirmation email"
+msgstr "Envoyer un nouvel e-mail de confirmation"
 
 #: lib/kiln_cms_web/live/newsletter_live.ex
 #, elixir-autogen, elixir-format
@@ -24165,6 +24195,7 @@ msgstr "Envoyer le courrier de ce site par ce relais"
 msgid "Send to"
 msgstr "Envoyer à"
 
+#: lib/kiln_cms_web/live/account_live.ex
 #: lib/kiln_cms_web/live/mail_settings_live.ex
 #: lib/kiln_cms_web/live/registrations_live.ex
 #: lib/kiln_cms_web/live/site_mail_live.ex
@@ -24672,11 +24703,6 @@ msgstr "Affiché comme signature d'auteur sur ce que vous publiez."
 #, elixir-autogen, elixir-format
 msgid "Shown as the author of content you publish, on your comments, and to people editing at the same time as you."
 msgstr "Affiché comme auteur du contenu que vous publiez, sur vos commentaires et aux personnes qui modifient en même temps que vous."
-
-#: lib/kiln_cms_web/live/branding_live.ex
-#, elixir-autogen, elixir-format
-msgid "Shown as the site's account on link previews in X (Twitter), e.g. @kilncms. Leave blank to omit it."
-msgstr "Affiché comme compte du site dans les aperçus de liens sur X (Twitter), par ex. @kilncms. Laissez vide pour l'omettre."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -25390,6 +25416,11 @@ msgstr "Quelqu'un"
 #, elixir-autogen, elixir-format
 msgid "Someone changed the live page after you saved your draft"
 msgstr "Quelqu’un a modifié la page en ligne après l’enregistrement de votre brouillon"
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Someone changed this content after you opened it, so the version wasn't restored. Reload latest, then restore again."
+msgstr "Quelqu'un a modifié ce contenu après que vous l'avez ouvert : la version n'a donc pas été restaurée. Rechargez la dernière version, puis restaurez à nouveau."
 
 #: lib/kiln_cms_web/components/content_editor/reference_inline.ex
 #, elixir-autogen, elixir-format
@@ -27240,6 +27271,11 @@ msgstr "L'icône de l'application a été enregistrée mais n'est pas encore ins
 msgid "The autoresponder now uses [field:%{new}] where it used [field:%{old}]."
 msgstr "La réponse automatique utilise désormais [field:%{new}] là où elle utilisait [field:%{old}]."
 
+#: lib/kiln_cms/cms/validations/autoresponder_field_in_use.ex
+#, elixir-autogen, elixir-format
+msgid "The autoresponder uses %{token}: remove it from the Confirmations template first."
+msgstr "La réponse automatique utilise %{token} : retirez-le d’abord du modèle de l’onglet Confirmations."
+
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The backup changed meanwhile. Try again."
@@ -27380,6 +27416,11 @@ msgstr "La console partage une origine avec le site de chaque organisation"
 #, elixir-autogen, elixir-format
 msgid "The control won — the document already reads that way; nothing to promote."
 msgstr "Le contrôle a gagné — le document se lit déjà ainsi ; rien à promouvoir."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "The copy was made without the default value “%{value}”, which pre-selects nothing."
+msgstr "La copie a été faite sans la valeur par défaut « %{value} », qui ne présélectionne rien."
 
 #: lib/kiln_cms_web/live/form_live.ex
 #, elixir-autogen, elixir-format
@@ -27586,6 +27627,11 @@ msgstr "Le champ est masqué dans l'éditeur tant que ceci est faux. Un champ ma
 #, elixir-autogen, elixir-format
 msgid "The field must be filled in while this is true."
 msgstr "Le champ doit être renseigné tant que ceci est vrai."
+
+#: lib/kiln_cms_web/live/form_live.ex
+#, elixir-autogen, elixir-format
+msgid "The field “%{field}” was copied without its default value “%{value}”, which pre-selects nothing."
+msgstr "Le champ « %{field} » a été copié sans sa valeur par défaut « %{value} », qui ne présélectionne rien."
 
 #: lib/kiln_cms_web/live/form_live.ex
 #, elixir-autogen, elixir-format
@@ -29784,6 +29830,11 @@ msgstr "La clé du fournisseur d'IA de ce site est illisible, rien n'a donc ét�
 msgid "This site's AI provider settings couldn't be read, so nothing was sent. Try again in a moment."
 msgstr "Les réglages du fournisseur d'IA de ce site n'ont pas pu être lus, rien n'a donc été envoyé. Réessayez dans un instant."
 
+#: lib/kiln_cms_web/live/branding_live.ex
+#, elixir-autogen, elixir-format
+msgid "This site's Code injection head HTML also adds a twitter:site tag, so pages would name two accounts. Remove that tag in"
+msgstr "Le HTML d'en-tête de l'injection de code de ce site ajoute aussi une balise twitter:site : les pages nommeraient deux comptes. Supprimez cette balise dans"
+
 #: lib/kiln_cms_web/live/code_injection_live.ex
 #, elixir-autogen, elixir-format
 msgid "This site's Content-Security-Policy blocks scripts, connections and images from hosts it doesn't know. List the origins your snippet needs — one per line, e.g. https://plausible.io — or the browser will silently refuse them. Inline <script> blocks are allowed automatically once you save."
@@ -31614,6 +31665,11 @@ msgstr "La page que vous cherchez est introuvable — elle a peut-être été d�
 msgid "We couldn't lift the pause just now. Your link still works: try again in a minute."
 msgstr "Nous n'avons pas pu lever la pause pour l'instant. Votre lien fonctionne toujours : réessayez dans une minute."
 
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "We couldn't send a new confirmation email. Try again later, or reset your password to confirm your address."
+msgstr "Nous n'avons pas pu envoyer un nouvel e-mail de confirmation. Réessayez plus tard, ou réinitialisez votre mot de passe pour confirmer votre adresse."
+
 #: lib/kiln_cms_web/live/two_factor_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "We couldn't send the code. Try again."
@@ -31639,6 +31695,11 @@ msgstr "Nous vous enverrons un e-mail chaque fois qu'une clé d'accès est ajout
 #, elixir-autogen, elixir-format
 msgid "We'll email you when an authenticator app is added or replaced."
 msgstr "Nous vous enverrons un e-mail lorsqu'une application d'authentification est ajoutée ou remplacée."
+
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "We've sent a new confirmation link to %{email}. It works for %{lifetime}."
+msgstr "Nous avons envoyé un nouveau lien de confirmation à %{email}. Il est valable %{lifetime}."
 
 #: lib/kiln_cms_web/live/two_factor_setup_live.ex
 #, elixir-autogen, elixir-format
@@ -32975,6 +33036,11 @@ msgstr "Votre abonnement à la newsletter est actif."
 msgid "You've added several passkeys in a short time. Try again in %{minutes} minutes."
 msgstr "Vous avez ajouté plusieurs clés d'accès en peu de temps. Réessayez dans %{minutes} minutes."
 
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "You've asked for several emails in the last hour. Try again later."
+msgstr "Vous avez demandé plusieurs e-mails au cours de la dernière heure. Réessayez plus tard."
+
 #: lib/kiln_cms_web/live/invite_live.ex
 #, elixir-autogen, elixir-format
 msgid "You've been invited to %{site} as %{tier}, at %{email}."
@@ -33125,6 +33191,11 @@ msgstr "Votre téléchargement commence. Le lien fonctionne pendant une minute."
 msgid "Your email address has now been confirmed"
 msgstr "Votre adresse e-mail a bien été confirmée"
 
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "Your email address is already confirmed."
+msgstr "Votre adresse e-mail est déjà confirmée."
+
 #: lib/kiln_cms_web/controllers/site_sso_controller.ex
 #, elixir-autogen, elixir-format
 msgid "Your email address isn't in a domain this site's single sign-on may vouch for. Sign in another way."
@@ -33144,6 +33215,11 @@ msgstr "Votre frontend demande le contenu publié via GraphQL ou JSON:API, quel 
 #, elixir-autogen, elixir-format
 msgid "Your funnels"
 msgstr "Vos entonnoirs"
+
+#: lib/kiln_cms_web/live/branding_live.ex
+#, elixir-autogen, elixir-format
+msgid "Your handle, like @kilncms, or your profile link from x.com."
+msgstr "Votre identifiant, comme @kilncms, ou le lien de votre profil sur x.com."
 
 #: lib/kiln_cms_web/live/inbox_live.ex
 #, elixir-autogen, elixir-format
@@ -33699,6 +33775,11 @@ msgstr "ne peut pas être après la limite de fin (%{latest})"
 #, elixir-autogen, elixir-format
 msgid "can't be before the earliest (%{earliest})"
 msgstr "ne peut pas être avant la limite de début (%{earliest})"
+
+#: lib/kiln_cms/cms/validations/form_autoresponder_tokens.ex
+#, elixir-autogen, elixir-format
+msgid "can't be blank while the autoresponder is on"
+msgstr "ne peut pas être vide tant que la réponse automatique est activée"
 
 #: lib/kiln_cms/cms/validations/form_field_config.ex
 #, elixir-autogen, elixir-format
@@ -35005,6 +35086,11 @@ msgstr "doit être un nombre entier dans un champ entier"
 msgid "must be greater than zero"
 msgstr "doit être supérieur à zéro"
 
+#: lib/kiln_cms/cms/validations/form_field_config.ex
+#, elixir-autogen, elixir-format
+msgid "must match one of the options exactly"
+msgstr "doit correspondre exactement à l’une des options"
+
 #: lib/kiln_cms/cms/field_schema.ex
 #, elixir-autogen, elixir-format
 msgid "must use draft 2020-12 (\"$schema\": \"%{draft}\")"
@@ -35888,6 +35974,11 @@ msgstr "ce répertoire de sauvegarde appartient à un serveur en marche, qui sup
 msgid "the XML could not be parsed"
 msgstr "le XML n'a pas pu être analysé"
 
+#: lib/kiln_cms/cms/validations/autoresponder_field_in_use.ex
+#, elixir-autogen, elixir-format
+msgid "the autoresponder uses %{token}: remove it from the Confirmations template first"
+msgstr "la réponse automatique utilise %{token} : retirez-le d’abord du modèle de l’onglet Confirmations"
+
 #: lib/kiln_cms/cms/reference_selection.ex
 #, elixir-autogen, elixir-format
 msgid "the condition on %{name} must be a plain value"
@@ -36107,6 +36198,11 @@ msgstr "inconnu"
 #, elixir-autogen, elixir-format
 msgid "unknown file"
 msgstr "fichier inconnu"
+
+#: lib/kiln_cms/cms/validations/form_autoresponder_tokens.ex
+#, elixir-autogen, elixir-format
+msgid "unknown token(s) %{unknown} — supported: %{supported}"
+msgstr "jeton(s) inconnu(s) %{unknown} — pris en charge : %{supported}"
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format

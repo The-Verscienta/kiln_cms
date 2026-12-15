@@ -4410,11 +4410,18 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
       # `:restore_version` carries the optimistic lock (#2532): a page changed
       # since this session loaded it is refused rather than restored onto a
-      # copy the row no longer matches. `flag_conflict/1` also tells a page
-      # moved to the trash meanwhile apart (#2332).
+      # copy the row no longer matches. `flag_conflict/2` also tells a page
+      # moved to the trash meanwhile apart (#2332), with its own message; a
+      # page still there gets a restore-specific one (#2618).
       {:error, error} ->
         if stale_conflict?(error),
-          do: flag_conflict(socket),
+          do:
+            flag_conflict(
+              socket,
+              gettext(
+                "Someone changed this content after you opened it, so the version wasn't restored. Reload latest, then restore again."
+              )
+            ),
           else: put_flash(socket, :error, restore_error_message(error))
 
       _ ->

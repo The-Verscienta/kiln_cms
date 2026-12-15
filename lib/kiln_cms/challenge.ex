@@ -237,6 +237,7 @@ defmodule KilnCMS.Challenge do
   require Logger
 
   alias KilnCMS.Challenge.OutageProbe
+  alias KilnCMS.Challenge.Providers.Recaptcha
   alias KilnCMS.Challenge.Providers.Turnstile
   alias KilnCMS.Challenge.Registry
   alias KilnCMS.Challenge.Siteverify
@@ -679,6 +680,9 @@ defmodule KilnCMS.Challenge do
     # last-answer time fresh and suppress the probe indefinitely.
     if action in [:sign_in, :register] and provider_answered?(token, result),
       do: OutageProbe.note_answer()
+
+    if config.provider == Recaptcha and provider_answered?(token, result),
+      do: note_recaptcha_answer(result)
 
     with {:error, {:unavailable, reason}} <- result do
       # A form check never opens the outage window: that window is what lets a
@@ -1289,6 +1293,33 @@ defmodule KilnCMS.Challenge do
   end
 
   @doc """
+  The provider id the operator named, and whether its site key and secret
+  are both set, for the System page (#2508): `{:selected, id, :ok}`,
+  `{:selected, id, :keys_missing}`, or `:none` when no provider is named or
+  the kill switch is on.
+
+  Read from the settings, not from `config/0`: that answers a provider whose
+  key is missing as off, the same as one nobody named. Whether a provider
+  answers to `id` is not checked here (`provider_problem/0` says so), and
+  the secret is not read, only whether one is configured.
+  """
+  @spec selection() :: {:selected, String.t(), :ok | :keys_missing} | :none
+  def selection do
+    opts = settings()
+    id = opts[:provider]
+
+    if opts[:disabled] == true or id in [nil, ""] do
+      :none
+    else
+      keys? =
+        match?({:ok, _key}, site_key(opts[:site_key])) and
+          secret_source(opts[:secret_key]) == :ok
+
+      {:selected, id, if(keys?, do: :ok, else: :keys_missing)}
+    end
+  end
+
+  @doc """
   Why the provider the operator named cannot be used — no installed provider
   answers to the id, or it fails `Kiln.Challenge.Provider.conformance/1` — as
   a sentence for the boot log, or `nil` when it can (or none is named, or the
@@ -1349,6 +1380,52 @@ defmodule KilnCMS.Challenge do
     end
 
     :ok
+  end
+
+  # reCAPTCHA answers a wrong secret key with `invalid-input-response`, the
+  # code for a bad token, so `log_secret_refused/1` never fires and every
+  # check is refused as `:invalid` (#2508). Counted per node in a fixed
+  # window: when every one of at least `@all_invalid_min` answers in it is
+  # `:invalid`, say what that most likely means, at most once per window.
+  # Only answers Google gave count: a token the precheck refused, or a check
+  # the provider or this node could not run, says nothing about the secret.
+  #
+  # The answers that were *not* invalid are counted, not the invalid ones:
+  # two counters that each pick their own window cannot drift apart into a
+  # window where they never compare equal, and concurrent checks cannot skip
+  # the call that crosses the minimum.
+  @all_invalid_window :timer.minutes(5)
+  @all_invalid_min 20
+
+  defp note_recaptcha_answer(result) do
+    local = KilnCMS.Accounts.ThrottleStore.Local
+    answers = local.inc(:challenge_recaptcha_answers, @all_invalid_window)
+
+    if result != {:error, :invalid},
+      do: local.inc(:challenge_recaptcha_not_invalid, @all_invalid_window)
+
+    if answers >= @all_invalid_min and
+         local.get(:challenge_recaptcha_not_invalid, @all_invalid_window) == 0 and
+         match?(
+           {:allow, _count},
+           local.hit(:challenge_recaptcha_all_invalid_logged, @all_invalid_window, 1)
+         ) do
+      Logger.warning(
+        "Human verification (recaptcha): all #{answers} reCAPTCHA checks Google answered on " <>
+          "this node in the current 5-minute window were refused as invalid, so nobody who " <>
+          "must pass the check can sign in, register or send a form. The most likely cause " <>
+          "is a wrong CHALLENGE_SECRET_KEY: Google answers a wrong secret with " <>
+          "invalid-input-response, the same code as a bad token. Check that the secret " <>
+          "belongs to the same reCAPTCHA v2 key as CHALLENGE_SITE_KEY. If it does, the " <>
+          "tokens came from a v3 key, or were junk sent by a script (to a public form, say) " <>
+          "while no real visitor passed."
+      )
+    end
+
+    :ok
+  rescue
+    # The node-local table is not running: nothing to count with.
+    ArgumentError -> :ok
   end
 
   # Says what this node was short of, and never that the provider failed. At

@@ -304,4 +304,67 @@ defmodule KilnCMS.Backups.ManifestTest do
       assert Path.wildcard(Path.join(dir, "*.partial")) == []
     end
   end
+
+  describe "encryption fields (#3824)" do
+    @key_a "sha256:" <> String.duplicate("a", 64)
+    @key_b "sha256:" <> String.duplicate("b", 64)
+
+    test "an encrypted entry round-trips encrypted and sorted key_ids", %{dir: dir} do
+      manifest = %Manifest{
+        ok: true,
+        trigger: "test",
+        artifacts: [
+          %{
+            kind: "db",
+            path: "db/kiln-db-20261214-031700.dump.age",
+            bytes: 10,
+            verified: true,
+            sha256: @hex,
+            encrypted: true,
+            key_ids: [@key_b, @key_a]
+          },
+          %{
+            kind: "media",
+            path: "media/kiln-media-20261214-031700.tar.gz",
+            bytes: 1,
+            verified: true
+          }
+        ]
+      }
+
+      assert :ok = Manifest.write(dir, manifest)
+      raw = dir |> Manifest.path() |> File.read!() |> Jason.decode!()
+      [db, media] = raw["artifacts"]
+      assert db["encrypted"] == true
+      assert db["key_ids"] == [@key_a, @key_b]
+      refute Map.has_key?(media, "encrypted")
+      refute Map.has_key?(media, "key_ids")
+
+      assert %Manifest{artifacts: [read_db, read_media]} = Manifest.read(dir)
+      assert read_db.encrypted == true
+      assert read_db.key_ids == [@key_a, @key_b]
+      refute Map.has_key?(read_media, :encrypted)
+      refute Map.has_key?(read_media, :key_ids)
+    end
+
+    test "anything but encrypted: true reads as absent; bad ids are dropped", %{dir: dir} do
+      File.write!(Manifest.path(dir), """
+      {"version": 1, "ok": true, "artifacts": [
+        {"kind": "db", "path": "db/kiln-db-20261214-031700.dump.age", "bytes": 1,
+         "encrypted": true, "key_ids": ["sha256:short", 7, "#{@key_a}", "#{@key_a}"]},
+        {"kind": "db", "path": "db/kiln-db-20261214-031701.dump", "bytes": 1,
+         "encrypted": "yes", "key_ids": ["#{@key_a}"]}
+      ]}
+      """)
+
+      assert %Manifest{artifacts: [one, two]} = Manifest.read(dir)
+      assert one.encrypted == true
+      assert one.key_ids == [@key_a]
+      refute Map.has_key?(two, :encrypted)
+      refute Map.has_key?(two, :key_ids)
+
+      # The .age name still marks the artifact encrypted when it's mapped.
+      assert {:ok, %{encrypted?: true, key_ids: [@key_a]}} = Artifact.from_manifest(one)
+    end
+  end
 end
