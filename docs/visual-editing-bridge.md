@@ -284,11 +284,14 @@ elements, where there's no text to encode), annotate elements yourself from the
   `locale=` from the stega payload (#1104), and so do the content editor's own
   links in (the toolbar's **Visual** button and each preview block's **Edit**,
   since #2758). Without `locale=` (an older bridge, a hand-typed URL) the
-  in-context editor opens the default-locale record only when it is the one
-  variant of that slug you can read; when the slug has variants in more than
-  one locale it sends you back to `/editor` with *This content exists in more
-  than one language. Open it from its editor and choose Visual there.* rather
-  than guess. Send `locale=` from your own deep links. The structured editor
+  in-context editor opens the slug's variant when it is the one variant of
+  that slug you can read, in whatever locale it is (#3370): a slug that exists
+  only in `fr` opens the `fr` record, and the edit bar shows its locale code. "One"
+  counts the variants *you* can read, so an editor who cannot read a slug's
+  other variants opens the one they can. When you can read variants in more
+  than one locale it sends you back to `/editor` with *This content exists in
+  more than one language. Open it from its editor and choose Visual there.*
+  rather than guess. Send `locale=` from your own deep links. The structured editor
   accepts the field-level twin:
   `/editor/content/:type/:id?focus=<field>` scrolls to, opens (if collapsed),
   pulses, and focuses that field's input — `<field>` is a custom field's `name`

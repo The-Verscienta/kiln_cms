@@ -216,8 +216,9 @@
         encodeURIComponent(p.type) +
         "/" +
         encodeURIComponent(p.slug);
-      // Locale is part of the document identity (#1104). Absent → console falls
-      // back to the default locale.
+      // Locale is part of the document identity (#1104). Absent → the
+      // in-context editor opens the slug's one readable variant, whatever its
+      // locale (#3370), and refuses to guess when there are several (#2758).
       var qs = [];
       if (p.locale) qs.push("locale=" + encodeURIComponent(p.locale));
       if (p.block) qs.push("focus=" + encodeURIComponent(p.block));
