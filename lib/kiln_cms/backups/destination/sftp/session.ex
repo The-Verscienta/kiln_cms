@@ -249,6 +249,7 @@ defmodule KilnCMS.Backups.Destination.Sftp.Session do
 
   # No SHA-1 key exchange (or only `kex`, when a scan names it); host keys of
   # the trusted type only. Every other algorithm class keeps OTP's defaults.
+  # The crypto profile (`KilnCMS.Crypto.TLS`) has the last word.
   defp options(credentials, mode, tag, kex) do
     private =
       [mode: mode, reply_to: self(), tag: tag] ++
@@ -267,6 +268,7 @@ defmodule KilnCMS.Backups.Destination.Sftp.Session do
     ]
     |> put_password(credentials)
     |> put_key_algorithms(credentials)
+    |> then(&KilnCMS.Crypto.TLS.ssh_opts(:backups, &1))
   end
 
   defp auth_methods(%{key: key, password: password}) do

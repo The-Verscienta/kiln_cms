@@ -108,7 +108,7 @@ case mail_mode do
       username: System.get_env("SMTP_USERNAME"),
       password: System.get_env("SMTP_PASSWORD"),
       tls: if(Env.flag("SMTP_TLS", true), do: :always, else: :never),
-      tls_options: smtp_tls_options,
+      tls_options: KilnCMS.Crypto.TLS.client_opts(:mail, smtp_tls_options),
       auth: :always
 
   "direct" ->

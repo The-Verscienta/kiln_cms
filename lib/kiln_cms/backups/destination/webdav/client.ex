@@ -151,7 +151,7 @@ defmodule KilnCMS.Backups.Destination.Webdav.Client do
   @spec req_options(t(), atom(), String.t(), [{String.t(), String.t()}], term(), term()) ::
           keyword()
   def req_options(%__MODULE__{} = client, method, url, headers, body, into \\ nil) do
-    pinned = SafeFetch.connect_target(url, client.pinned, client.connect_timeout)
+    pinned = SafeFetch.connect_target(url, client.pinned, client.connect_timeout, :backups)
 
     [
       method: Map.fetch!(@methods, method),

@@ -229,6 +229,9 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Changed
 
+- **The TLS and SSH options of Postgres, mail relays, direct delivery, media storage, backups, webhooks and outbound fetches now come from one module, `KilnCMS.Crypto.TLS`, ready for a strict post-quantum profile.**
+  The default profile adds nothing, so OTP's defaults still decide (hybrid key exchange first, classical fallback). No config change.
+  ([#3821](https://github.com/The-Verscienta/kiln_cms/issues/3821) · [docs](docs/security-posture.md#post-quantum-key-exchange))
 - **A passing SFTP Test records the host key it verified and is dated from its start, and any contact refused for a changed host key blocks pruning on nested SFTP pairs until both pass a Test again.**
   ([#3764](https://github.com/The-Verscienta/kiln_cms/pull/3764) · [long form](docs/changelog/unreleased.md#sftp-distinct-server-proof))
 - **Record cards: the cap of 10 open cards counts the whole page, across every field with "Let editors edit the related record here", not each field on its own.**

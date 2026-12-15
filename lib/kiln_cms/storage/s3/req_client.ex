@@ -65,12 +65,14 @@ defmodule KilnCMS.Storage.S3.ReqClient do
     config = Application.get_env(:kiln_cms, KilnCMS.Storage.S3, [])
     connect_timeout = Keyword.get(config, :connect_timeout_ms, @default_connect_timeout_ms)
 
+    link = tls_link(http_opts)
+
     [method: method, url: url, body: body, headers: headers, decode_body: false, retry: false]
     |> Keyword.merge(
-      connect_options: [timeout: connect_timeout],
+      connect_options: [timeout: connect_timeout] ++ KilnCMS.Crypto.TLS.req_transport(link, url),
       receive_timeout: Keyword.get(config, :receive_timeout_ms, @default_receive_timeout_ms)
     )
-    |> Keyword.merge(site_options(url, http_opts, connect_timeout))
+    |> Keyword.merge(site_options(url, http_opts, connect_timeout, link))
     |> Keyword.merge(Keyword.get(config, :req_options, []))
     |> Keyword.merge(caller_options(http_opts))
   end
@@ -87,12 +89,13 @@ defmodule KilnCMS.Storage.S3.ReqClient do
   # See "A site's own store" above. `pinned_address: nil` is the not-pinning
   # case (`allow_private_hosts`, or DNS resolution off in the test env): the URL
   # as given, still without redirects.
-  defp site_options(url, http_opts, connect_timeout) when is_list(http_opts) do
+  defp site_options(url, http_opts, connect_timeout, link) when is_list(http_opts) do
     if Keyword.get(http_opts, :site_storage) == true or Keyword.get(http_opts, :pinned) == true do
       url
       |> KilnCMS.SafeFetch.connect_target(
         Keyword.get(http_opts, :pinned_address),
-        connect_timeout
+        connect_timeout,
+        link
       )
       |> Keyword.put(:redirect, false)
     else
@@ -100,5 +103,18 @@ defmodule KilnCMS.Storage.S3.ReqClient do
     end
   end
 
-  defp site_options(_url, _http_opts, _connect_timeout), do: []
+  defp site_options(_url, _http_opts, _connect_timeout, _link), do: []
+
+  # The `KilnCMS.Crypto.TLS` link: what the caller names (a backup
+  # destination passes `:backups`), else a site's own store or the operator's.
+  # An unknown name raises there rather than falling back to `:storage`.
+  defp tls_link(http_opts) when is_list(http_opts) do
+    cond do
+      Keyword.has_key?(http_opts, :tls_link) -> Keyword.fetch!(http_opts, :tls_link)
+      Keyword.get(http_opts, :site_storage) == true -> :storage_site
+      true -> :storage
+    end
+  end
+
+  defp tls_link(_http_opts), do: :storage
 end

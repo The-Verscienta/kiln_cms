@@ -25,10 +25,9 @@ defmodule KilnCMS.Crypto.Capabilities do
   says so.
 
   The defaults are what every connection Kiln opens uses unless it passes its
-  own groups or key exchanges. None does today; Phase 1 of
-  `docs/plans/2026-12-11-post-quantum-cryptography.md` adds the one place that
-  may (`KilnCMS.Crypto.TLS`, #3821), and this report will then carry its
-  profile too.
+  own groups or key exchanges. Those options come from `KilnCMS.Crypto.TLS`
+  (#3821), whose default profile passes none; only the probes in
+  `KilnCMS.Crypto.Check` set their own.
   """
 
   @hybrid_tls_group :x25519mlkem768

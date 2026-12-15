@@ -80,6 +80,7 @@ defmodule KilnCMS.SafeFetch do
           | {:plug, term()}
           | {:req_options, keyword()}
           | {:pool, [pool_option()]}
+          | {:tls_link, KilnCMS.Crypto.TLS.link()}
 
   @typedoc """
   How a pinned HTTPS request waits for an outbound slot, and what it reports,
@@ -141,11 +142,13 @@ defmodule KilnCMS.SafeFetch do
   for callers that only want the status), `:plug` (a `Req.Test` stub to answer
   the request instead of the network), and `:req_options` (merged last, so a
   test env can point the request at a `Req.Test` stub). A core caller may also
-  pass `:pool` (`t:pool_option/0`).
+  pass `:pool` (`t:pool_option/0`) and `:tls_link`, the
+  `t:KilnCMS.Crypto.TLS.link/0` its connection serves (`:third_party` by
+  default; webhook deliveries pass `:webhooks`).
 
   Plugins call this through `Kiln.SafeFetch` (#2047), the covered facade in
-  `kiln_plugin`, which passes every option above except `:pool` and
-  `:req_options`: merged last, the second could replace the pinned `url:` and
+  `kiln_plugin`, which passes every option above except `:pool`, `:tls_link`
+  and `:req_options`: merged last, the second could replace the pinned `url:` and
   `connect_options:`.
   """
   @spec get(String.t(), [option()]) :: {:ok, response()} | {:error, String.t()}
@@ -601,12 +604,25 @@ defmodule KilnCMS.SafeFetch do
   # `nil` for `pinned_ip` is the not-pinning case (no address could be resolved,
   # or DNS resolution is off in the test env) and falls back to the URL as given.
   @doc false
-  @spec connect_target(String.t(), :inet.ip_address() | nil, pos_integer()) :: keyword()
-  def connect_target(url, pinned_ip, timeout \\ @default_connect_timeout)
+  #
+  # The TLS options come from `KilnCMS.Crypto.TLS` for `link`, which adds
+  # nothing in the default profile.
+  @spec connect_target(
+          String.t(),
+          :inet.ip_address() | nil,
+          pos_integer(),
+          KilnCMS.Crypto.TLS.link()
+        ) ::
+          keyword()
+  def connect_target(url, pinned_ip, timeout \\ @default_connect_timeout, link \\ :third_party)
 
-  def connect_target(url, nil, timeout), do: [url: url, connect_options: [timeout: timeout]]
+  def connect_target(url, nil, timeout, link),
+    do: [
+      url: url,
+      connect_options: [timeout: timeout] ++ KilnCMS.Crypto.TLS.req_transport(link, url)
+    ]
 
-  def connect_target(url, pinned_ip, timeout) do
+  def connect_target(url, pinned_ip, timeout, link) do
     uri = URI.parse(url)
 
     # NOT bracketed here for IPv6. `URI.to_string/1` brackets a host containing
@@ -621,14 +637,15 @@ defmodule KilnCMS.SafeFetch do
       if uri.scheme == "https" do
         [
           timeout: timeout,
-          transport_opts: [
-            verify: :verify_peer,
-            cacerts: :public_key.cacerts_get(),
-            server_name_indication: String.to_charlist(uri.host),
-            customize_hostname_check: [
-              match_fun: :public_key.pkix_verify_hostname_match_fun(:https)
-            ]
-          ]
+          transport_opts:
+            KilnCMS.Crypto.TLS.client_opts(link,
+              verify: :verify_peer,
+              cacerts: :public_key.cacerts_get(),
+              server_name_indication: String.to_charlist(uri.host),
+              customize_hostname_check: [
+                match_fun: :public_key.pkix_verify_hostname_match_fun(:https)
+              ]
+            )
         ]
       else
         [timeout: timeout]
@@ -642,7 +659,8 @@ defmodule KilnCMS.SafeFetch do
       connect_target(
         url,
         pinned_ip,
-        Keyword.get(opts, :connect_timeout, @default_connect_timeout)
+        Keyword.get(opts, :connect_timeout, @default_connect_timeout),
+        Keyword.get(opts, :tls_link, :third_party)
       )
 
     if Keyword.has_key?(opts, :pool), do: connect_by_address(target, pinned_ip), else: target
