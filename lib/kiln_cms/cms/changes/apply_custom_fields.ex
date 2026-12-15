@@ -459,11 +459,47 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
       {_cleaned, errors} ->
         Enum.reduce(errors, changeset, fn error, acc ->
-          Ash.Changeset.add_error(acc, %{
-            error
-            | message: dgettext("errors", "(working copy) %{message}", message: error.message)
-          })
+          Ash.Changeset.add_error(acc, %{error | message: working_copy_message(error.message)})
         end)
+    end
+  end
+
+  @doc """
+  `message` marked as a problem with a published record's held working copy:
+  `(working copy) Scores (scores) must be …`, translated (#3324). Every writer
+  of the mark goes through here, so `strip_working_copy/1` can take it off
+  again in whatever locale it was written.
+  """
+  @spec working_copy_message(String.t()) :: String.t()
+  def working_copy_message(message),
+    do: dgettext("errors", "(working copy) %{message}", message: message)
+
+  @doc """
+  `text` without the mark `working_copy_message/1` puts on it, for a surface
+  that already shows the working copy (the inline reference editor). Matches
+  the mark in the current locale, and the untranslated one.
+  """
+  @spec strip_working_copy(String.t()) :: String.t()
+  def strip_working_copy(text) do
+    sentinel = <<0>>
+
+    [before, after_] =
+      case String.split(working_copy_message(sentinel), sentinel, parts: 2) do
+        [before, after_] -> [before, after_]
+        [_none] -> ["(working copy) ", ""]
+      end
+
+    stripped = strip_mark(text, before, after_)
+    if stripped == text, do: strip_mark(text, "(working copy) ", ""), else: stripped
+  end
+
+  defp strip_mark(text, before, after_) do
+    if String.starts_with?(text, before) and String.ends_with?(text, after_) do
+      text
+      |> String.replace_prefix(before, "")
+      |> String.replace_suffix(after_, "")
+    else
+      text
     end
   end
 

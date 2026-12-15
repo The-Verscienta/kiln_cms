@@ -59,6 +59,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
 
   alias KilnCMS.Accounts.Scoping
   alias KilnCMS.CMS
+  alias KilnCMS.CMS.Changes.ApplyCustomFields
   alias KilnCMS.CMS.Conditions
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.FieldAccess
@@ -589,7 +590,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
   defp describe(error, _names, _hidden), do: {:base, text(error)}
 
   defp text(error),
-    do: error |> Exception.message() |> String.replace_prefix("(working copy) ", "")
+    do: error |> Exception.message() |> ApplyCustomFields.strip_working_copy()
 
   defp failed(socket) do
     socket

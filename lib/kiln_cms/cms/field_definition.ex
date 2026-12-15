@@ -729,11 +729,6 @@ defmodule KilnCMS.CMS.FieldDefinition do
     # (#2044): it is private whatever was submitted.
     change KilnCMS.CMS.Changes.PrivateUserField
 
-    # Whether a type is event-shaped (#480) is decided by whether it carries a
-    # `datetime_range` field, so the cached answer has to drop on a field write,
-    # not only on a type write.
-    change KilnCMS.CMS.Changes.BustTypeRegistry, on: [:create, :update, :destroy]
-
     # Stored `custom_fields` keys follow their definition: a destroy purges the
     # key, a rename moves the values to the new one. Left alone, both strand a
     # key no definition declares, and `ApplyCustomFields` folds those out of
@@ -741,6 +736,18 @@ defmodule KilnCMS.CMS.FieldDefinition do
     # edit came to destroy three paragraphs of prose. A rename never asked for
     # that at all; a destroy did, but here, not months later.
     change KilnCMS.CMS.Changes.SyncFieldValues, on: [:update, :destroy]
+
+    # Whether a type is event-shaped (#480) is decided by whether it carries a
+    # `datetime_range` field, so the cached answer has to drop on a field write,
+    # not only on a type write.
+    #
+    # Declared AFTER `SyncFieldValues` (#3416): both register
+    # `after_transaction` hooks, which run in declaration order, and the
+    # re-fire sweep this queues must follow the sync's purge, rename or
+    # reshape of the stored values. Queued first, a fire could read a row
+    # before the sync commits and re-deliver the value the change removed,
+    # with nothing to fire it again.
+    change KilnCMS.CMS.Changes.BustTypeRegistry, on: [:create, :update, :destroy]
 
     # Versions are hash-chained and keep the key a field had when they were
     # saved, so a rename is written down here (`former_names`, #3371) for a
