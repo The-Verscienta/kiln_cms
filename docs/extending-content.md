@@ -560,7 +560,9 @@ shown.
 
 Fields offered: string, text, integer, float, boolean, date, datetime, url,
 select, reference, user, media, email, telephone, color, slug and time, if
-they hold one value. Groups, flexible content, geolocation, JSON, ranges,
+they hold one value, and a plugin field type whose `graphql_kind/1` is
+`:int`, `:float`, `:boolean`, `:date`, `:string` or `:datetime` (since #3412).
+Groups, flexible content, geolocation, JSON, ranges,
 key/value pairs, links, addresses, date ranges, recurrence, computed fields
 and multi-valued fields are not offered. Private fields are
 offered, as editors already see them in the content editor, except one a read
@@ -973,14 +975,23 @@ What each field type offers (the **Condition** menu):
 | email, telephone, slug | Is, Contains, Empty or not |
 | color | Is, Empty or not |
 | time | Is, From, Until, Empty or not |
+| plugin type, by its `graphql_kind/1` | `:int` as integer, `:float` as float, `:boolean` as boolean, `:date` as date, `:string` and `:datetime` as string |
+
+A plugin field (#3412) is offered as the core type its `graphql_kind/1`
+(see "Plugins (D18)" below) maps to.
+A `:datetime` plugin field is matched as text, because its spelling is the
+plugin's own, so "Contains" `2026-03` finds a value in March 2026. The value
+you type is checked as that core type (an `:int` field refuses `ten`); the
+comparison itself is the API's `custom_filter`, so `9` is below `10`. A plugin
+type with no `graphql_kind/1`, or one that answers `:json`, is not offered.
 
 "Contains" is a case-insensitive substring match; `%` and `_` in the value
 mean themselves. "Empty or not" asks *Empty* or *Has a value*. A value is at most
 100 characters; longer is refused.
 
 Only single-valued string, text, integer, float, boolean, date, datetime, url,
-select, email, telephone, color, slug, time, reference and media fields can be
-sorted by; the **Field** group lists just those. A reference or media field
+select, email, telephone, color, slug, time, reference and media fields, and
+single-valued plugin fields offered as one of those, can be sorted by; the **Field** group lists just those. A reference or media field
 orders by its target's *current* title (a media item's current filename), as
 the API's `custom_sort` does, and a target you cannot read sorts with the
 empty ones. Its menu entry says "by current title" (or "by current filename")
@@ -3777,6 +3788,11 @@ does not promise that `cast/2` is deterministic. Instead, the kind
   `:json`, or that has no `graphql_kind/1`. A date-time stays text because a
   plugin's stored spelling is its own. If `cast/2` tidies a text value
   (lowercases it, say), a client must filter with the stored spelling.
+
+The console's content list follows the same kinds (#3412): a plugin field
+with one of these kinds is offered under **Columns**, as a field filter and as
+a field sort, as the core type it maps to (see "Filter and sort the content
+list by custom fields").
 
 No operand that was answered before is refused now. Before #2855 every
 operand was compared as text, and a jsonb string sorts below every number:

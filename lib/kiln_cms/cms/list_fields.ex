@@ -12,9 +12,11 @@ defmodule KilnCMS.CMS.ListFields do
 
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.Scoping
+  alias KilnCMS.CMS.{FieldTypes, ListFieldQuery}
 
   # What a column can show as one short value. `:group`, `:flexible`, `:geolocation`,
-  # `:json` and multi-valued fields are left out of the picker in v1.
+  # `:json` and multi-valued fields are left out of the picker in v1. A plugin
+  # type is offered when its GraphQL kind is a scalar (`pickable?/1`).
   @picker_types [
     :string,
     :text,
@@ -57,8 +59,8 @@ defmodule KilnCMS.CMS.ListFields do
 
   A private field is kept only when `include_private?` is true *and* the
   actor is an editor or admin of the site; everything else is dropped.
-  Fields whose type the picker does not offer (`picker_types/0`), and
-  multiple-valued ones, are dropped too.
+  Fields the picker does not offer (`pickable?/1`), multiple-valued ones
+  among them, are dropped too.
   """
   @spec readable_fields(map() | nil, term(), [struct()], boolean()) :: [struct()]
   def readable_fields(actor, tenant, definitions, include_private?)
@@ -72,12 +74,22 @@ defmodule KilnCMS.CMS.ListFields do
     end)
   end
 
-  @doc "True when the picker offers a field of this definition's type."
+  @doc """
+  True when the picker offers a field of this definition's type: one of
+  `picker_types/0`, or a plugin type whose `c:Kiln.FieldType.graphql_kind/1`
+  is a scalar the list can filter (`KilnCMS.CMS.ListFieldQuery.list_type/1`,
+  #3412). A multiple-valued field is never offered.
+  """
   @spec pickable?(struct()) :: boolean()
-  def pickable?(%{field_type: type} = definition),
-    do: type in @picker_types and Map.get(definition, :multiple) != true
+  def pickable?(%{field_type: type} = definition) do
+    Map.get(definition, :multiple) != true and
+      (type in @picker_types or plugin_scalar?(definition))
+  end
 
   def pickable?(_definition), do: false
+
+  defp plugin_scalar?(%{field_type: type} = definition),
+    do: type not in FieldTypes.reserved() and ListFieldQuery.list_type(definition) != nil
 
   @doc """
   The column names `user` remembered for `type` on the site `org_id`, or `[]`.

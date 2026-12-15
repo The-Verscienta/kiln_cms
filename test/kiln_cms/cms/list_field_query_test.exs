@@ -191,6 +191,82 @@ defmodule KilnCMS.CMS.ListFieldQueryTest do
     end
   end
 
+  describe "plugin field types (#3412)" do
+    # The fixture plugin's :score (:int), :weight (:float), :toggle
+    # (:boolean), :deadline (:date), :tag (:string) and :rating (no kind).
+    test "list_type/1 maps a plugin type's GraphQL kind onto a core type" do
+      assert ListFieldQuery.list_type(%{field_type: :score}) == :integer
+      assert ListFieldQuery.list_type(%{field_type: :weight}) == :float
+      assert ListFieldQuery.list_type(%{field_type: :toggle}) == :boolean
+      assert ListFieldQuery.list_type(%{field_type: :deadline}) == :date
+      assert ListFieldQuery.list_type(%{field_type: :tag}) == :string
+      assert ListFieldQuery.list_type(%{field_type: :rating}) == nil
+
+      # A type the list knows is itself; a built-in composite has none.
+      assert ListFieldQuery.list_type(%{field_type: :integer}) == :integer
+      assert ListFieldQuery.list_type(%{field_type: :email}) == :email
+      assert ListFieldQuery.list_type(%{field_type: :range}) == nil
+      assert ListFieldQuery.list_type(%{field_type: :geolocation}) == nil
+      assert ListFieldQuery.list_type(%{field_type: :no_such_type}) == nil
+    end
+
+    test "ops follow the mapped type: ranges for numbers and dates, equality for a boolean" do
+      assert ListFieldQuery.ops(%{field_type: :score}) == ListFieldQuery.ops(:integer)
+      assert ListFieldQuery.ops(%{field_type: :weight}) == ListFieldQuery.ops(:float)
+      assert ListFieldQuery.ops(%{field_type: :toggle}) == ~w(eq null)
+      assert ListFieldQuery.ops(%{field_type: :deadline}) == ~w(eq gte lte null)
+      assert ListFieldQuery.ops(%{field_type: :tag}) == ~w(eq contains null)
+      assert ListFieldQuery.ops(%{field_type: :rating}) == []
+    end
+
+    test "a value is checked as the mapped type" do
+      assert {:ok, "10"} = ListFieldQuery.cast(%{field_type: :score}, "gte", " 10 ")
+      assert :error = ListFieldQuery.cast(%{field_type: :score}, "eq", "ten")
+      assert :error = ListFieldQuery.cast(%{field_type: :score}, "contains", "1")
+      assert {:ok, "2.5"} = ListFieldQuery.cast(%{field_type: :weight}, "lt", "2.5")
+      assert {:ok, "true"} = ListFieldQuery.cast(%{field_type: :toggle}, "eq", "true")
+      assert :error = ListFieldQuery.cast(%{field_type: :toggle}, "eq", "yes")
+
+      assert {:ok, "2026-03-01"} =
+               ListFieldQuery.cast(%{field_type: :deadline}, "gte", "2026-03-01")
+
+      assert :error = ListFieldQuery.cast(%{field_type: :deadline}, "gte", "soon")
+      assert {:ok, "Rust"} = ListFieldQuery.cast(%{field_type: :tag}, "eq", "Rust")
+      assert :error = ListFieldQuery.cast(%{field_type: :rating}, "eq", "3")
+    end
+
+    test "a single-valued plugin scalar is sortable; a list or a kindless one is not" do
+      for type <- [:score, :weight, :toggle, :deadline, :tag],
+          do: assert(ListFieldQuery.sortable?(%{field_type: type}))
+
+      refute ListFieldQuery.sortable?(%{field_type: :tag, multiple: true})
+      refute ListFieldQuery.sortable?(%{field_type: :rating})
+    end
+
+    test "arguments/3 spells a plugin field's conditions as its mapped type" do
+      conditions = [
+        %{field: "score", op: "gte", value: "10"},
+        %{field: "due", op: "lte", value: "2026-03-01"},
+        %{field: "tag", op: "contains", value: "ru"}
+      ]
+
+      definitions = [
+        %{name: "score", field_type: :score},
+        %{name: "due", field_type: :deadline},
+        %{name: "tag", field_type: :tag}
+      ]
+
+      assert ListFieldQuery.arguments(conditions, {"score", :asc}, definitions) == %{
+               custom_filter: %{
+                 "score" => %{"gte" => "10"},
+                 "due" => %{"lte" => "2026-03-01"},
+                 "tag" => %{"ilike" => "%ru%"}
+               },
+               custom_sort: "score"
+             }
+    end
+  end
+
   describe "reference and media sorts (#2444)" do
     test "a single reference or media field is sortable by its target's key" do
       for type <- [:reference, :media] do

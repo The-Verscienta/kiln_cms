@@ -61,6 +61,14 @@ defmodule KilnCMS.CMS.ListFieldsTest do
         do: refute(ListFields.pickable?(def_("x", type)))
   end
 
+  test "a plugin type is pickable when its GraphQL kind is a scalar (#3412)" do
+    for type <- [:score, :weight, :toggle, :deadline, :tag],
+        do: assert(ListFields.pickable?(def_("x", type)))
+
+    refute ListFields.pickable?(def_("x", :tag, %{multiple: true}))
+    refute ListFields.pickable?(def_("x", :rating))
+  end
+
   test "types the picker does not offer, and multiple-valued fields, are dropped", %{defs: defs} do
     names = actor(:admin) |> ListFields.readable_fields(@org, defs, true) |> Enum.map(& &1.name)
     refute "shape" in names
