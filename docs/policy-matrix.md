@@ -384,6 +384,20 @@ change and is allowed. The two fields have a policy each, because
 in [ADR 0051](decisions/0051-taking-content-down-needs-the-same-approval-as-putting-it-up.md),
 and the steps for each route are in [Take content down](take-content-down.md).
 
+**Placing a document reads trashed ancestors without authorization** (#3378).
+The `trashed` row above stays admin-only, but a trashed document still counts
+toward the content tree's depth cap, so `KilnCMS.CMS.Validations.ContentPlacement`
+(on `move`, and on any write that changes `parent_id`) makes one exception to
+reading as the caller: an ancestor *above the direct parent* that the caller's
+read does not return is looked up through `trashed`, unauthorized, in the
+writer's own org, for its `id` and `parent_id` only; the walk then carries on
+from its parent as the caller. The subtree height counts trashed children the
+same way. A live ancestor the caller cannot read still raises `Forbidden`, and
+a trashed direct parent is still refused. The editor's parent picker
+(`KilnCMS.CMS.ContentTree.candidate_parents/3`) and the structure page read the
+type's trashed `id`/`parent_id` the same way, to offer exactly those placements;
+they show no trashed row's title.
+
 **Over MCP, `update` refuses a published record** (#3347). This is a
 validation on `update`, not a policy row: `KilnCMS.CMS.Validations.McpDraftOnly`
 refuses the write when the request came through `/mcp` (the

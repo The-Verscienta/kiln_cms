@@ -328,6 +328,20 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   attr :persisted?, :boolean, default: true
 
   def parent_field(assigns) do
+    {under_trash, options} = Enum.split_with(assigns.options, &Map.get(&1, :under_trash?, false))
+
+    assigns =
+      assigns
+      |> assign(:tree_options, options)
+      |> assign(:under_trash, under_trash)
+      # The direct parent is in the trash or unreadable (#3378): no option is
+      # it, and without this one the select would show "No parent" — the
+      # opposite of where the document sits.
+      |> assign(
+        :unavailable?,
+        not is_nil(assigns.current_id) and match?(%{id: nil}, List.last(assigns.path))
+      )
+
     ~H"""
     <div :if={@persisted?} id="parent-field" class="space-y-2">
       <label for="parent-select" class="field-label">{gettext("Parent")}</label>
@@ -341,13 +355,29 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
         <option value="" selected={is_nil(@current_id)}>
           {gettext("— No parent (top level) —")}
         </option>
-        <option :for={option <- @options} value={option.id} selected={@current_id == option.id}>
+        <option :if={@unavailable?} value={@current_id} disabled selected>
+          {gettext("Parent unavailable")}
+        </option>
+        <option
+          :for={option <- @tree_options}
+          value={option.id}
+          selected={@current_id == option.id}
+        >
           {String.duplicate("— ", option.depth - 1)}{option.title}
         </option>
+        <optgroup :if={@under_trash != []} label={gettext("Parent in the trash")}>
+          <option
+            :for={option <- @under_trash}
+            value={option.id}
+            selected={@current_id == option.id}
+          >
+            {String.duplicate("— ", option.depth - 1)}{option.title}
+          </option>
+        </optgroup>
       </select>
 
       <p :if={@path != []} class="text-xs text-base-content/60">
-        {gettext("In:")} {Enum.map_join(@path, " / ", & &1.title)}
+        {gettext("In:")} {Enum.map_join(@path, " / ", &crumb/1)}
       </p>
 
       <p class="text-xs text-base-content/60">
@@ -356,6 +386,12 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
     </div>
     """
   end
+
+  # A breadcrumb segment. `id: nil` is the neutral one `ContentTree.ancestors/3`
+  # puts where an ancestor is in the trash or not readable (#3378): it says
+  # there is more above without naming it.
+  defp crumb(%{id: nil}), do: gettext("Parent unavailable")
+  defp crumb(%{title: title}), do: title
 
   # The Category select, plus "New category" (#1805): a small inline name field
   # that creates the category and selects it. Plain inputs with their own

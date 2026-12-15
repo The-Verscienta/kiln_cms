@@ -44,6 +44,12 @@ defmodule KilnCMSWeb.StructureLive do
   one of its children lands at the top level too, never under
   the parent nobody can see (`KilnCMS.CMS.Validations.ContentPlacement` would
   refuse that).
+
+  A detached document can still take children (#3378): indenting under it is a
+  move under a live parent, and its trashed ancestors count toward the depth
+  cap. The indent button is judged on the real depth of the row above
+  (`KilnCMS.CMS.ContentTree.depths/3`), not the level it is drawn at, and is
+  off under a row whose parent this actor cannot read.
   """
   use KilnCMSWeb, :live_view
 
@@ -279,10 +285,20 @@ defmodule KilnCMSWeb.StructureLive do
     by_parent =
       Enum.group_by(records, &if(MapSet.member?(detached, &1.id), do: nil, else: &1.parent_id))
 
+    # The depth each row really sits at, trashed ancestors counted (#3378): a
+    # detached row is drawn at the top level, but indenting under it nests as
+    # deep as its real place, which is what `ContentPlacement` judges.
+    depths =
+      ContentTree.depths(socket.assigns.ct, records,
+        actor: socket.assigns.actor,
+        tenant: socket.assigns.current_org
+      )
+
     socket
     |> assign(:records, records)
     |> assign(:by_parent, by_parent)
     |> assign(:detached, detached)
+    |> assign(:depths, depths)
     |> assign(:orphans, orphans)
   end
 
@@ -338,6 +354,7 @@ defmodule KilnCMSWeb.StructureLive do
           ct={@ct}
           orphans={@orphans}
           detached={@detached}
+          depths={@depths}
         />
       </div>
     </Layouts.console>
@@ -356,6 +373,7 @@ defmodule KilnCMSWeb.StructureLive do
   attr :ct, :map, required: true
   attr :orphans, :any, required: true
   attr :detached, :any, required: true
+  attr :depths, :map, required: true
 
   defp level(assigns) do
     ~H"""
@@ -411,7 +429,7 @@ defmodule KilnCMSWeb.StructureLive do
               type="button"
               phx-click="indent"
               phx-value-id={node.id}
-              disabled={@depth >= @max_depth or node.id == first_id(@nodes)}
+              disabled={not indentable?(node, @nodes, @depths, @max_depth)}
               aria-label={gettext("Indent")}
               class="btn btn-sm btn-ghost"
             >
@@ -446,15 +464,25 @@ defmodule KilnCMSWeb.StructureLive do
           ct={@ct}
           orphans={@orphans}
           detached={@detached}
+          depths={@depths}
         />
       </li>
     </ul>
     """
   end
 
-  # The first sibling has nothing above it to become a child of.
-  defp first_id([%{id: id} | _rest]), do: id
-  defp first_id(_nodes), do: nil
+  # Indent makes `node` the child of the sibling drawn above it, so what counts
+  # is that sibling's REAL depth (`ContentTree.depths/3`), not the level it is
+  # drawn at: a detached row sits at the top level on screen but as deep as its
+  # trashed ancestors put it (#3378). The first sibling has nothing above it; a
+  # sibling whose depth is unknown (a parent this actor cannot read) is a place
+  # the write refuses. The subtree `node` carries is still the write's to judge.
+  defp indentable?(node, nodes, depths, max_depth) do
+    case nodes |> Enum.take_while(&(&1.id != node.id)) |> List.last() do
+      nil -> false
+      above -> is_integer(depths[above.id]) and depths[above.id] < max_depth
+    end
+  end
 
   defp type_value(%{source: :dynamic, name: name}), do: name
   defp type_value(%{type: type}), do: to_string(type)

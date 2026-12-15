@@ -30,6 +30,19 @@ defmodule KilnCMS.CMS.Validations.Lookup do
   grow past its cap, and a menu subtree read short would accept a move that
   nests too deep.
 
+  ### One exception: trashed ancestors in the content tree
+
+  `KilnCMS.CMS.Validations.ContentPlacement` reads as the caller, but a trashed
+  document is invisible to every read except the admin-only `:trashed`, and it
+  still counts toward the tree's depth cap (#3378). So when an ancestor *above
+  the direct parent* comes back `nil`, that walk reads the row through
+  `:trashed` without authorization, under the writer's own org and for its `id`
+  and `parent_id` only, and carries on as the caller from its parent; the
+  subtree height adds trashed children the same way. It never turns a refusal
+  into an answer: a live ancestor the caller cannot read still raises
+  `Forbidden`, and a trashed direct parent is still refused. See that module's
+  "Trashed rows".
+
   ## As the system — `system/0`
 
   Only where the check must see rows the caller cannot. The publish gates

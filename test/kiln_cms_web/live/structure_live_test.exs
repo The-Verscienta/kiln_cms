@@ -193,9 +193,8 @@ defmodule KilnCMSWeb.StructureLiveTest do
     # a row the tree no longer loads. Grouped under that id, they were never
     # rendered: invisible, and unreachable to reorder or outdent.
     #
-    # `fun` runs before the trash: nesting under a document whose parent is
-    # already trashed is refused by `ContentPlacement`, whose ancestor walk
-    # cannot read the trashed row.
+    # `fun` runs before the trash, so the fixture does not depend on what is
+    # being tested: placing under a document whose parent is trashed (#3378).
     defp under_trashed_parent(admin, title, fun \\ fn _child -> nil end) do
       parent = page(admin, "Trashed parent")
       child = CMS.move_page!(page(admin, title), %{parent_id: parent.id}, actor: admin)
@@ -312,6 +311,66 @@ defmodule KilnCMSWeb.StructureLiveTest do
 
       assert reload(leaf).parent_id == nil
       refute html =~ "is not a page in this site"
+    end
+  end
+
+  describe "indenting under a document whose parent is in the trash (#3378)" do
+    test "is accepted for an editor", %{conn: conn} do
+      admin = authed_user(:admin)
+      editor = authed_user(:editor)
+      {stranded, _none} = under_trashed_parent(admin, "Stranded")
+      below = page(admin, "Zed")
+
+      {:ok, lv, _html} = open(conn, editor)
+
+      html =
+        lv
+        |> element(~s(button[phx-click="indent"][phx-value-id="#{below.id}"]))
+        |> render_click()
+
+      assert reload(below).parent_id == stranded.id
+      refute html =~ "is not a page in this site"
+
+      assert has_element?(
+               lv,
+               ~s(#structure-level-#{stranded.id} > li[data-sort-id="#{below.id}"])
+             )
+    end
+
+    test "is off under a row whose real depth is at the cap", %{conn: conn} do
+      admin = authed_user(:admin)
+      max = ContentTree.max_depth()
+
+      # Chain > … > (trashed) > Deep: Deep is drawn at the top level but sits at
+      # depth `max`.
+      levels =
+        Enum.reduce(1..(max - 1), [], fn i, acc ->
+          record = page(admin, "Chain #{i}")
+
+          case List.last(acc) do
+            nil -> [record]
+            parent -> acc ++ [CMS.move_page!(record, %{parent_id: parent.id}, actor: admin)]
+          end
+        end)
+
+      trashed = List.last(levels)
+      deep = CMS.move_page!(page(admin, "Deep"), %{parent_id: trashed.id}, actor: admin)
+      CMS.destroy_page!(trashed, actor: admin)
+      below = page(admin, "Zed")
+
+      {:ok, lv, _html} = open(conn, admin)
+
+      assert has_element?(lv, ~s(#structure-level-root > li[data-sort-id="#{deep.id}"]))
+
+      assert has_element?(
+               lv,
+               ~s(button[phx-click="indent"][phx-value-id="#{below.id}"][disabled])
+             )
+
+      # Hand-sent anyway: the write refuses it with its reason.
+      html = render_hook(lv, "indent", %{"id" => below.id})
+      assert html =~ "deeper than #{max} levels"
+      assert reload(below).parent_id == nil
     end
   end
 

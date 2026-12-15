@@ -326,6 +326,54 @@ defmodule KilnCMS.CMS.ContentTreeAliasTest do
     end
   end
 
+  describe "under a trashed ancestor (#3378)" do
+    test "a moved document and its children keep the trashed segment, and agree" do
+      actor = admin()
+      type = tree_type(actor)
+      top = entry(actor, type, "Archive")
+      section = entry(actor, type, "Guides")
+      {:ok, _} = CMS.move_entry(section, %{parent_id: top.id}, actor: actor)
+      drain_oban()
+
+      moved = entry(actor, type, "Routing")
+      child = entry(actor, type, "Params")
+      {:ok, _} = CMS.move_entry(child, %{parent_id: moved.id}, actor: actor)
+      drain_oban()
+
+      CMS.destroy_entry!(top, actor: actor)
+
+      # The moved document's path is derived by `Slugs` on the write; its
+      # child's by `RegenerateSubtreeAliases` from `ContentTree.chain/3`. Both
+      # keep the trashed "archive" segment, so they agree.
+      {:ok, _} = CMS.move_entry(reload(moved), %{parent_id: section.id}, actor: actor)
+      drain_oban()
+
+      assert reload(moved).path_alias == "/archive/guides/routing"
+      assert reload(child).path_alias == "/archive/guides/routing/params"
+    end
+
+    test "another type's trashed row is not stepped through" do
+      actor = admin()
+      type = tree_type(actor)
+      other_type = tree_type(actor)
+      foreign = entry(actor, other_type, "Foreign")
+      host = entry(actor, type, "Host")
+
+      # A parent across types is corruption (entries share one table); the
+      # unauthorized trash read must not reach into another type's rows.
+      KilnCMS.Repo.query!("UPDATE entries SET parent_id = $1 WHERE id = $2", [
+        Ecto.UUID.dump!(foreign.id),
+        Ecto.UUID.dump!(host.id)
+      ])
+
+      CMS.destroy_entry!(foreign, actor: actor)
+      doc = entry(actor, type, "Doc")
+
+      assert {:error, error} = CMS.move_entry(doc, %{parent_id: host.id}, actor: actor)
+      assert Exception.message(error) =~ "in this site"
+    end
+  end
+
   describe "a type with no alias pattern" do
     test "is untouched by a move" do
       actor = admin()
