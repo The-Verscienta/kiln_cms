@@ -326,6 +326,7 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Fixed
 
+- **A relationship filter for no references (`count` 0, `lte 0`, `lt 1`) is fast again: since the Ash 3.42 upgrade it took about four times as long, and is now an index probe like `has_none`.** Other counts still cost more than before 3.42. ([#3870](https://github.com/The-Verscienta/kiln_cms/pull/3870))
 - **Erasing an account now fails, and can be retried, when billing cannot redact the user from the membership event trail. Before, a lost system-actor grant left their id on those events and the erasure still reported success.**
   ([#3869](https://github.com/The-Verscienta/kiln_cms/pull/3869))
 - **Search: a query word is split into a name only when one title or flagged name holds the parts side by side, so ordinary words on a pinyin catalog (`huang` → `hua ng`, `pain` → `pa in`) no longer run the compound leg.**
