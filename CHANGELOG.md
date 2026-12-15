@@ -387,6 +387,7 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Security
 
+- **`postgrex` moves to 0.23.1: 0.23.0 was retired on Hex for a security issue in SCRAM authentication.** Lock-only upgrade with a raised floor; no migration. ([#3871](https://github.com/The-Verscienta/kiln_cms/pull/3871))
 - **A production boot warns when `SECRET_KEY_BASE` looks weak: a value committed in `config/dev.exs` or `config/test.exs`, under 64 bytes, under about 256 bits for its characters, or repeating itself.**
   The vault, cookies and tokens all derive from it. Boot is never refused, and the warning never includes the value.
   ([#3827](https://github.com/The-Verscienta/kiln_cms/issues/3827) · [docs](docs/secrets-rotation.md#when-the-boot-log-says-the-value-is-weak))
