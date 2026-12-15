@@ -64,6 +64,10 @@ defmodule KilnCMSWeb.BillingLiveTest do
     settings
   end
 
+  # Deleted by another admin, behind the page's back.
+  defp gone!(tier),
+    do: Billing.destroy_tier!(tier, authorize?: false, tenant: KilnCMS.Accounts.default_org_id())
+
   defp tier!(attrs \\ %{}) do
     Billing.create_tier!(
       Map.merge(
@@ -327,6 +331,63 @@ defmodule KilnCMSWeb.BillingLiveTest do
       refute html =~ "Edit tier"
       assert html =~ "New tier"
       refute html =~ ~s(value="Doomed")
+    end
+
+    # #3409: edit and delete took the tier from the list loaded at mount, so
+    # a tier another admin deleted since could still be opened, and its save
+    # then failed with no message.
+    test "editing a tier another admin deleted says so and reloads", %{conn: conn} do
+      tier = tier!(%{name: "Vanished"})
+      {:ok, view, html} = live(log_in(conn, authed_user(:admin)), ~p"/editor/billing")
+      assert html =~ "Vanished"
+
+      gone!(tier)
+      html = render_click(view, "edit_tier", %{"id" => tier.id})
+
+      assert html =~ "That tier no longer exists."
+      refute html =~ "Edit tier"
+      refute html =~ "Vanished"
+    end
+
+    test "editing a tier opens it as stored now, not as the page loaded it", %{conn: conn} do
+      tier = tier!(%{name: "Before"})
+      {:ok, view, _html} = live(log_in(conn, authed_user(:admin)), ~p"/editor/billing")
+
+      Billing.update_tier!(tier, %{name: "After"},
+        authorize?: false,
+        tenant: KilnCMS.Accounts.default_org_id()
+      )
+
+      html = render_click(view, "edit_tier", %{"id" => tier.id})
+      assert html =~ ~s(value="After")
+    end
+
+    test "deleting a tier another admin deleted says so and reloads", %{conn: conn} do
+      tier = tier!(%{name: "Vanished"})
+      {:ok, view, _html} = live(log_in(conn, authed_user(:admin)), ~p"/editor/billing")
+
+      gone!(tier)
+      html = render_click(view, "delete_tier", %{"id" => tier.id})
+
+      assert html =~ "That tier no longer exists."
+      refute html =~ "Tier deleted."
+      refute html =~ "Vanished"
+    end
+
+    test "saving an edit of a tier another admin deleted says so and starts over",
+         %{conn: conn} do
+      tier = tier!(%{name: "Vanished"})
+      {:ok, view, _html} = live(log_in(conn, authed_user(:admin)), ~p"/editor/billing")
+      render_click(view, "edit_tier", %{"id" => tier.id})
+
+      gone!(tier)
+
+      html = view |> form("#tier-form", %{"tier" => %{"name" => "Renamed"}}) |> render_submit()
+
+      assert html =~ "That tier no longer exists."
+      assert html =~ "New tier"
+      refute html =~ "Edit tier"
+      refute html =~ "Renamed"
     end
 
     test "only this org's tiers are listed", %{conn: conn} do

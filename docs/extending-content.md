@@ -2031,18 +2031,43 @@ What to know before relying on it:
 
 Why a layout is its own row, keyed by the section name: [ADR 0046](decisions/0046-a-sections-layout-is-its-own-row-keyed-by-the-section-name-not-a-setting-on-each-field.md).
 
-If something does not save, the page shows one of these:
+### If a section layout does not save
+
+If something does not save, the page shows one of these. The **?** beside
+each **Sections of** panel links here.
 
 | Message | Meaning |
 |---|---|
 | `You can't change custom fields.` | You are no longer an admin of this site (the role was changed after the page loaded). Nothing was written. |
 | `Couldn't save the section layout.` | In the **Sections of** panel: the layout write failed, typically because another admin saved the same section's layout at the same moment. Reload the page and set it again. After a field **Save**: the section's layout could not be moved or deleted with the field's new section, so the field was **not** saved either and the form stays open. Reload the page and try again. |
-| `Couldn't delete that field: its section's layout could not be removed with it.` | The field was the last of its section, and that section's layout could not be deleted with it, so the field was **not** deleted either. The usual cause is a layout row this release cannot read, one a newer release wrote before the site was rolled back. Delete the field on the release that wrote the layout. |
+| `Couldn't delete that field: its section's layout could not be removed with it.` | The field was the last of its section, and that section's layout could not be deleted with it, so the field was **not** deleted either. The delete of the layout was refused or failed (a database error); the log has the cause. Reload the page and try again. A layout a newer release wrote no longer causes this: see [Layouts a newer release wrote](#layouts-a-newer-release-wrote). |
 | `Couldn't delete that field.` | The field was not deleted: the delete was refused, or another admin deleted the field since the page loaded. Reload the page and try again. |
 
 The page lists the sections as they were when it loaded. A layout you set for
 a section another admin has since emptied (by renaming or deleting its last
 field) is not kept; reload to see the current list.
+
+### Layouts a newer release wrote
+
+After a rollback, a section's layout may hold a `display` or `initially`
+that only the newer release knows. This release shows that section as an
+accordion that opens by itself, and the **Sections of** panel shows
+**From a newer release** in its **Shown as** list. What happens to the
+stored layout:
+
+- **Choose a layout in the panel** — your choice replaces it. Choose
+  **Accordion** to go back to the default, which stores no layout.
+- **Rename the section's last field, or move it to another section** — the
+  layout moves as what this release shows: the default, so nothing moves,
+  and the newer release's layout is deleted with the old section name.
+- **Delete the section's last field, or clear its section** — the layout is
+  deleted with it.
+- **Save the layout of another section, or let the boot sweep run** — the
+  layout is kept, even when no field is in its section any more. The sweep
+  counts and logs it (see below).
+
+To delete the layouts that no field is in, see step 4 of
+[Remove section layouts older releases left behind](#remove-section-layouts-older-releases-left-behind).
 
 ### Remove section layouts older releases left behind
 
@@ -2065,7 +2090,7 @@ running release:
 
    ```text
    Would delete "Clinical" of {:compiled, :post} in org 0c5f2a3e-7d1b-4c9e-9a6f-2b8d4e1f7a90 (display: tab, initially: auto)
-   Section layouts: 1 pruned, 0 skipped (unknown type), 0 failed
+   Section layouts: 1 pruned, 0 skipped (unknown type), 0 kept (unknown layout), 0 failed
    ```
 
    Add `org_id: "<uuid>"` to look at one site only.
@@ -2080,6 +2105,21 @@ running release:
 3. To keep a layout it deleted, file a field under that section again and
    set the layout in the **Sections of** panel, using the `display` and
    `initially` from the line.
+4. Lines that read `Kept … this release does not know that layout` are
+   layouts a newer release wrote, in sections no field is in any more. They
+   are kept by default, since rolling forward again would use them. To
+   delete them as well, run it with `delete_unloadable: true`, first as a
+   dry run:
+
+   ```bash
+   bin/kiln_cms rpc 'KilnCMS.Release.prune_section_layouts(delete_unloadable: true, dry_run: true)'
+   bin/kiln_cms rpc 'KilnCMS.Release.prune_section_layouts(delete_unloadable: true)'
+   ```
+
+   Each line shows the stored `display` and `initially` as the newer
+   release wrote them. Keep the output: after rolling forward, set those
+   layouts again in the **Sections of** panel. A layout whose section still
+   has a field is never deleted: choose its layout in the panel instead.
 
 What the counts mean, and what can go wrong:
 
@@ -2089,10 +2129,11 @@ What the counts mean, and what can go wrong:
   counts as carrying its section.
 - **failed** — a type whose fields or layouts could not be read or deleted;
   the log has a warning, `section layout sweep could not prune …`, with the
-  error. The other types are still swept. A layout row this release cannot
-  load (written by a newer release before a rollback) fails its type on
-  every run, since the sweep can't tell what it would delete. The boot job
-  ends in error on any failure, and Oban retries it, up to 3 attempts.
+  error. The other types are still swept. The boot job ends in error on any
+  failure, and Oban retries it, up to 3 attempts.
+- **kept (unknown layout)** — layouts a newer release wrote, in sections no
+  field is in (step 4). Not a failure: the boot job logs each at warning,
+  with `delete_unloadable: true` in the message, and succeeds.
 - **`This needs the running application …`** — you used `bin/kiln_cms eval`.
   Use `rpc`: each delete clears the serving node's caches of the type.
 
@@ -2861,7 +2902,7 @@ imports.
 | "is already an item type of this field" | The machine name is taken within this flexible field. |
 | "A flexible field can't be changed to another type, or the other way round. Add a new field and delete this one." | The hint beside the disabled **Field type** select when you edit a flexible field. |
 | "Couldn't delete that. Check the count and try again." | The delete was refused or failed, most likely because an item was saved after the count; the dialog shows the number again, so confirm again. |
-| "Couldn't delete that field: its section's layout could not be removed with it." | The flexible field was the last of its section, and that section's layout could not be deleted with it; nothing was deleted, and the dialog closes. See [Lay out custom fields as tabs, fieldsets or columns](#lay-out-custom-fields-as-tabs-fieldsets-or-columns). |
+| "Couldn't delete that field: its section's layout could not be removed with it." | The flexible field was the last of its section, and that section's layout could not be deleted with it; nothing was deleted, and the dialog closes. See [If a section layout does not save](#if-a-section-layout-does-not-save). |
 | "Couldn't save the new order of item types." | The reorder was not saved; try again. |
 
 ### Search a flexible field and read its history
@@ -3237,7 +3278,7 @@ first: deleting a field can't be undone, and a field export
 | You see | Meaning |
 |---|---|
 | *… reads this field in a condition: remove that condition first.* | Another field's condition (**Show when** or **Required when**) reads this field; the message names that field. Edit it, choose **Remove condition**, and delete again. If the field named is listed under **Fields of an unknown type**, it can't be edited: delete it first (or bring its type back), then delete this one. A field-definition destroy from code says the same: `is used in the conditions of …; remove those conditions first`. |
-| *Couldn't delete that field: its section's layout could not be removed with it.* | The field was the last of its section, and that section's layout could not be deleted with it; nothing was deleted. See [Lay out custom fields as tabs, fieldsets or columns](#lay-out-custom-fields-as-tabs-fieldsets-or-columns). |
+| *Couldn't delete that field: its section's layout could not be removed with it.* | The field was the last of its section, and that section's layout could not be deleted with it; nothing was deleted. See [If a section layout does not save](#if-a-section-layout-does-not-save). |
 | *Couldn't delete that field.* | The delete was refused for another reason, or the field is already gone. Reload the page. |
 | *That field can't be edited.* | The field was deleted, or its type became unknown, since the page loaded. The list reloads. |
 | `is not a field type this release knows, so the field can't be changed: delete it, or upgrade Kiln or reinstall the plugin that provides it` | An update of the field from code. Only a destroy is allowed. |

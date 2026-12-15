@@ -3317,6 +3317,61 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
       assert field.default == "#336699"
     end
 
+    # #3409: the sub-field edit normalized without its stored record, so an
+    # item-type sub-field whose type has no default input lost the default
+    # set through the API on any save.
+    test "editing an item-type sub-field whose type has no default input keeps its default",
+         %{conn: conn} do
+      admin = authed_user(:admin)
+      n = System.unique_integer([:positive])
+      default = Ecto.UUID.generate()
+
+      flexible =
+        CMS.create_field_definition!(
+          %{content_type: :page, name: "fdl_blocks_#{n}", label: "Blocks", field_type: :flexible},
+          actor: admin
+        )
+
+      hero =
+        CMS.create_field_definition!(
+          %{name: "hero", label: "Hero", field_type: :group, flex_of_id: flexible.id},
+          actor: admin
+        )
+
+      image =
+        CMS.create_field_definition!(
+          %{
+            name: "image",
+            label: "Image",
+            field_type: :media,
+            group_of_id: hero.id,
+            default: default
+          },
+          actor: admin
+        )
+
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/fields")
+
+      edit = fn params ->
+        lv |> element("#link-field-#{image.id} button[phx-click=link_edit]") |> render_click()
+
+        lv
+        |> form("#link-field-form-#{image.id}", link_field: params)
+        |> render_submit()
+
+        CMS.get_field_definition!(image.id, authorize?: false)
+      end
+
+      stored = edit.(%{label: "Picture", field_type: "media"})
+      assert stored.label == "Picture"
+      assert stored.default == default
+
+      # A type change drops it: the new type never had it.
+      stored = edit.(%{label: "Picture", field_type: "string"})
+      assert stored.field_type == :string
+      assert is_nil(stored.default)
+    end
+
     # The copy source list was the conditions' siblings, which leave out every
     # Person field: a Person field's "A copy of another field" offered nothing.
     test "a Person field's copy default offers the other Person fields", %{conn: conn} do

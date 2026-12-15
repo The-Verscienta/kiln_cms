@@ -164,13 +164,9 @@ defmodule KilnCMS.CMS.SectionLayoutSweepTest do
 
   test "an owner that cannot be read fails alone, and the others are still swept",
        %{admin: admin, site: site} do
-    # :page's layouts hold a row this release cannot load; :post's do not.
-    unloadable = orphan!(site, %{name: "Sweep Broken"})
-
-    KilnCMS.Repo.query!("UPDATE field_sections SET display = $1 WHERE id = $2", [
-      "zz_display_from_a_newer_release_3060",
-      Ecto.UUID.dump!(unloadable.id)
-    ])
+    # :page's fields hold a row this release cannot load; :post's do not.
+    orphan!(site, %{name: "Sweep Broken"})
+    NewerReleaseRows.field_width!(field!(admin, site, %{section: "Sweep Page"}).id)
 
     orphan!(site, %{name: "Sweep Page Gone"})
     orphan!(site, %{content_type: :post, name: "Sweep Post Gone"})
@@ -238,6 +234,107 @@ defmodule KilnCMS.CMS.SectionLayoutSweepTest do
     assert names(site) == ["Sweep Gone"]
   end
 
+  describe "a layout a newer release wrote (#3293)" do
+    test "is kept and counted when no field carries it, and the run succeeds",
+         %{site: site} do
+      id =
+        NewerReleaseRows.field_section!(%{
+          org_id: site.id,
+          content_type: "page",
+          name: "Sweep Newer",
+          display: "zz_display_3293"
+        })
+
+      orphan!(site, %{name: "Sweep Gone"})
+
+      {result, log} = swept(org_id: site.id)
+
+      assert %{pruned: 1, unloadable: 1, failed: 0, layouts: [%{name: "Sweep Gone"}]} = result
+      assert [%{name: "Sweep Newer", display: display, unloadable?: true}] = result.kept
+      assert to_string(display) == "zz_display_3293"
+      assert log =~ ~s(kept the layout of section "Sweep Newer")
+      assert log =~ "display: zz_display_3293"
+      assert log =~ "delete_unloadable: true"
+      assert names(site) == ["Sweep Newer"]
+      assert SectionLayoutSweep.summary(result) =~ "1 kept (unknown layout)"
+      assert stored?(id)
+    end
+
+    test "an unknown initially is kept the same way", %{site: site} do
+      NewerReleaseRows.field_section!(%{
+        org_id: site.id,
+        content_type: "page",
+        name: "Sweep Newer",
+        display: "accordion",
+        initially: "zz_initially_3293"
+      })
+
+      assert {%{pruned: 0, unloadable: 1}, _log} = swept(org_id: site.id)
+      assert names(site) == ["Sweep Newer"]
+    end
+
+    test "is deleted with delete_unloadable: true, and a dry run deletes nothing",
+         %{site: site} do
+      id =
+        NewerReleaseRows.field_section!(%{
+          org_id: site.id,
+          content_type: "page",
+          name: "Sweep Newer",
+          display: "zz_display_3293"
+        })
+
+      assert {%{pruned: 1, unloadable: 0, layouts: [%{name: "Sweep Newer", unloadable?: true}]},
+              _} =
+               swept(org_id: site.id, delete_unloadable: true, dry_run: true)
+
+      assert stored?(id)
+
+      assert {%{pruned: 1, unloadable: 0, failed: 0, kept: []}, _log} =
+               swept(org_id: site.id, delete_unloadable: true)
+
+      refute stored?(id)
+    end
+
+    test "is never deleted while a field carries it, even with delete_unloadable: true",
+         %{admin: admin, site: site} do
+      field!(admin, site, %{section: "Sweep Newer"})
+
+      id =
+        NewerReleaseRows.field_section!(%{
+          org_id: site.id,
+          content_type: "page",
+          name: "Sweep Newer",
+          display: "zz_display_3293"
+        })
+
+      assert {%{pruned: 0, unloadable: 0, failed: 0}, _log} =
+               swept(org_id: site.id, delete_unloadable: true)
+
+      assert stored?(id)
+    end
+
+    test "the job succeeds and warns, naming the option", %{site: site} do
+      NewerReleaseRows.field_section!(%{
+        org_id: site.id,
+        content_type: "page",
+        name: "Sweep Newer",
+        display: "zz_display_3293"
+      })
+
+      log = capture_log(fn -> assert :ok = perform_job(SectionLayoutSweep, %{}) end)
+
+      assert log =~ "prune_section_layouts(delete_unloadable: true)"
+      assert names(site) == ["Sweep Newer"]
+    end
+  end
+
+  defp stored?(id) do
+    %{num_rows: rows} =
+      KilnCMS.Repo.query!("SELECT 1 FROM field_sections WHERE id = $1", [Ecto.UUID.dump!(id)])
+
+    rows == 1
+  end
+
   describe "the job" do
     test "runs the sweep", %{site: site} do
       orphan!(site, %{name: "Sweep Gone"})
@@ -246,13 +343,9 @@ defmodule KilnCMS.CMS.SectionLayoutSweepTest do
       assert names(site) == []
     end
 
-    test "fails when an owner failed, so Oban retries it", %{site: site} do
-      broken = orphan!(site, %{name: "Sweep Broken"})
-
-      KilnCMS.Repo.query!("UPDATE field_sections SET display = $1 WHERE id = $2", [
-        "zz_display_from_a_newer_release_3060",
-        Ecto.UUID.dump!(broken.id)
-      ])
+    test "fails when an owner failed, so Oban retries it", %{admin: admin, site: site} do
+      orphan!(site, %{name: "Sweep Broken"})
+      NewerReleaseRows.field_width!(field!(admin, site, %{section: "Sweep Page"}).id)
 
       capture_log(fn ->
         assert {:error, message} = perform_job(SectionLayoutSweep, %{})
