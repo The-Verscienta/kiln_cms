@@ -43,9 +43,9 @@ and review submissions in the same builder.
   transiently). Admin-only to read, moderate, or delete; deleting a form
   removes its submissions. A form with submissions is closed at once and
   deleted after a backup; if that job is killed before it deletes (a
-  deploy, or its 150-minute limit), the form is opened again at the next
-  sweep after the limit, unless someone changed it since or another delete
-  of it is queued ([Backups before an editor operation](backups.md#backups-before-an-editor-operation)).
+  deploy, or its 150-minute limit), a form that was active is opened again
+  at the next sweep after the limit, unless someone changed it since or
+  another delete of it is queued ([Backups before an editor operation](backups.md#backups-before-an-editor-operation)).
   Entries can also be deleted on a schedule
   ([Delete old entries automatically](#delete-old-entries-automatically))
   or by email address ([Erase entries by email address](#erase-entries-by-email-address)).
@@ -619,7 +619,9 @@ What it does, and does not, touch:
   selecting another field). If the field has been renamed again since (by
   you in another tab, or by another admin), or another field has taken the
   old name, the move is refused with *The entries were not changed: the
-  field's machine name has changed again since.* and nothing is written.
+  field's machine name has changed again since. Rename it once more to see
+  what is left under the old key.* and nothing is written. Any other failure
+  says *The entries could not be changed. Nothing was written.*
 - **Audit.** Each move is recorded in the site's **Security log** as **Site
   setting changed** (`form_entries`), with who did it, the form, and how many
   entries changed.
@@ -687,7 +689,10 @@ is empty (`3.5` and `03` are refused). An empty default is always allowed.
 The check runs whenever you change the default, the options, the type or the
 number of stars. So removing or respelling the option a default names, or
 lowering **Stars** below it, is refused too: clear or change **Default
-value** first. Kiln never clears a default for you.
+value** first. Kiln never clears a default for you. The check is on the
+form field itself, so code that writes fields (an overlay or seed calling
+`KilnCMS.CMS.create_form_field/2` or `KilnCMS.CMS.update_form_field/3`)
+gets the same refusal, as an error on `default_value`.
 
 #### A default saved before this check
 
@@ -1158,10 +1163,10 @@ How Kiln turns page breaks into steps:
   title is still in the headless schema's `steps`.
 - **A field and a page break can't be turned into each other.** The builder
   offers no **Page break** type, and a page break's settings have no
-  **Type**. Changing the type from code or the API is refused, because the
-  field's stored answers and its autoresponder token would be lost with
-  nothing to say so. Add a page break, and delete the field if you no longer
-  need it.
+  **Type**. Changing the type from code (`KilnCMS.CMS.update_form_field/3`)
+  is refused, because the field's stored answers and its autoresponder
+  token would be lost with nothing to say so. Add a page break, and delete
+  the field if you no longer need it.
 
 ### What a visitor sees on a form with steps
 
@@ -1253,7 +1258,9 @@ type `page_break`. A form without page breaks works and renders as before.
 ### Page break errors you can see
 
 The builder only offers a page break's title and description, so most of
-these come from a change made from code or over the API:
+these come from a change made from code, such as an overlay or seed calling
+`KilnCMS.CMS.create_form_field/2` or `KilnCMS.CMS.update_form_field/3`
+(form fields have no JSON:API, GraphQL or MCP endpoint):
 
 | Message | Meaning |
 | --- | --- |
@@ -1571,10 +1578,12 @@ on Monday at 09:00 and closes on Friday at 17:00 (#2264). You need the
    **Time zone** on the same tab, or the deployment's default when that is
    empty. If you change **Time zone** in the same save, the times are read in
    the new zone: they keep the clock times shown, so the form opens and
-   closes at a different moment. While you type a new zone, a notice under
-   **Opens** and **Closes** says so, for example *When you save, Opens and
-   Closes are read in America/New_York, the new time zone.* Change the times
-   too if the moment should stay the same.
+   closes at a different moment. When **Time zone** holds a zone the server
+   knows that differs from the saved one, and **Opens** or **Closes** has a
+   value, a notice under them says so before you save, for example *When you
+   save, Opens and Closes are read in America/New_York, the new time zone.*
+   Clearing **Time zone** counts as a change to the deployment's default
+   zone. Change the times too if the moment should stay the same.
 4. Click **Save**. The message *Saved.* appears and the badge shows the new
    state.
 
@@ -1839,6 +1848,10 @@ How the deleting works:
   event in the site's security log, with how many went and which form; never
   what they held. A run records one event per form, however many batches it
   took. See [Security events](security-events.md).
+- **One form that can't be pruned doesn't stop the others.** The job logs
+  `form retention: form_id=… org_id=… not pruned: …`, carries on with the
+  next form and site, and then fails so Oban retries it. Batches already
+  deleted from that form stay deleted.
 - **If the site default can't be read**, forms that use it lose nothing that
   run. The job logs a warning and is retried. **Form settings** then says
   *This setting couldn't be read, so it can't be changed right now.*
@@ -2279,8 +2292,14 @@ couldn't carry a token). Instead:
   `:spam` and never acted on. With a widget the visitor has to click
   (reCAPTCHA's checkbox), the first click on submit without a token asks
   them to complete it ("Complete the check above, then send again.") and the
-  second sends. Needs the operator's provider; see
-  [Public forms](human-verification.md#public-forms).
+  second sends. With such a provider the **General** tab says so under the
+  box: "Visitors will tick a checkbox before sending. Without it,
+  submissions are held in Spam for review." Needs the operator's provider;
+  the box's **Learn more** link opens
+  [Public forms](human-verification.md#public-forms). When Spam holds
+  entries solved on a host the deployment doesn't serve, the **Entries** tab
+  says how many and names `CHALLENGE_HOSTNAMES`; see
+  [Review held submissions](human-verification.md#review-held-submissions).
 
 A browser submission that fails validation gets a `422` carrying the same form
 again (#1683), on-site inside the public layout and embedded inside the iframe

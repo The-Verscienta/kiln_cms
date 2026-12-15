@@ -21,9 +21,10 @@ its last answer for a site for 30 seconds, in memory, without any line's
   policy, and whether the site's security alerts reach anyone.
 - **Platform administrators** see **This site** for the site they are on,
   and also **This installation**: lines about the whole deployment. These
-  cover HTTPS, exposed endpoints, API keys, human verification, the Kiln
-  version, the installed plugins, and the platform administrators' own
-  two-step sign-in. Most of
+  cover HTTPS, post-quantum key exchange, exposed endpoints, API keys, human
+  verification, the Kiln version and its security notices, backups before
+  risky operations, the installed plugins, and the platform administrators'
+  own two-step sign-in. Most of
   these are set with environment variables, not in the console, so a site
   administrator could not fix them anyway.
 
@@ -115,6 +116,18 @@ summary of the same check. You need to be a platform administrator.
    that check instead of starting another. If that check was not itself
    started by **Check plugins now**, the notices it reads are the cached
    ones.
+
+A plugin row can also say **Couldn't be read** ("it took too long to
+answer." or "it failed when asked.", then "What it adds is not listed."), or
+**Security checks: couldn't be read** (#3846). Kiln reads each plugin's
+manifest and its `security_checks/0` under a deadline, and a plugin that
+blocks or raises there is shown this way instead of as one that contributes
+nothing. The server log names it once per server ("Plugins: the manifest of
+*plugin* could not be read ..."). `mix kiln.plugins.list` prints the same as
+`contributes: couldn't be read (it took too long)` or `security checks:
+couldn't be read (it failed)`, and `mix kiln.plugins.doctor` reports a
+`security_checks/0` that doesn't answer. Fix or update the plugin; the rest
+of the page is current.
 
 Each server runs one plugin check at a time (#2565). System, Security
 posture and a second administrator's page that need an answer together wait
@@ -516,16 +529,40 @@ developer's OTP can lack ML-KEM as well.
 ### Check the other side of each link
 
 To find out whether each link actually accepts the hybrid, run the check
-from an operator's shell on a production node. Run it before go-live and keep
-its output as evidence:
+from an operator's shell on a production node (#3820). Run it before go-live
+and keep its output as evidence. You need a shell on the server; nothing in
+the console runs it, because it opens connections to whatever the
+configuration names.
 
-```bash
-bin/kiln_cms eval 'KilnCMS.Release.crypto_check()'
-```
+1. Open a shell in the running container, for example
+   `docker compose -f docker-compose.prod.yml --env-file .env.prod exec app sh`.
+2. Run the check:
+
+   ```bash
+   bin/kiln_cms eval 'KilnCMS.Release.crypto_check()'
+   ```
+
+   It prints a header line with the time and the node, a table with one row
+   per link, a **To fix:** list when something failed, and a last line that
+   counts each result.
+3. Read the first row, **This node**, before the others. It must be
+   **PASS**. If it is **FAIL**, the release itself can't offer the hybrid
+   ([above](#post-quantum-key-exchange)), every other link reads **SKIPPED**,
+   and nothing else in the table means anything yet.
+4. Fix each **FAIL** and **UNREACHABLE** row with the sentence under
+   **To fix:**, then run the check again. Keep the output of the run that
+   ends "Every link tested accepts hybrid post-quantum key exchange".
 
 In a checkout, `mix kiln.crypto.check` does the same against that checkout's
-configuration. The check makes one connection per link and offers only the
-hybrid algorithm, so a server that can't use it has to refuse:
+configuration. Both take two options:
+
+| Option | `mix kiln.crypto.check` | On a release | Default |
+|---|---|---|---|
+| The public host to test, when the configured URL isn't the one visitors reach | `--site cms.example.com` (or `host:port`) | `crypto_check(site: "cms.example.com")` | The site URL's host, on 443, when the URL is `https` |
+| The bound on each probe | `--timeout 20` (seconds) | `crypto_check(timeout: 20_000)` (milliseconds) | 10 seconds |
+
+The check makes one connection per link and offers only the hybrid
+algorithm, so a server that can't use it has to refuse:
 
 | Link | What it connects to | Passes when |
 |---|---|---|
@@ -537,7 +574,43 @@ hybrid algorithm, so a server that can't use it has to refuse:
 Each line is **PASS**, **FAIL**, **UNREACHABLE** (the probe couldn't get far
 enough to tell) or **SKIPPED**. The table is followed by one fix per failure,
 and the command exits 1 if any link failed or couldn't be reached, so a
-go-live script can stop on it.
+go-live script can stop on it. **SKIPPED** doesn't fail the run.
+
+This is a run of `mix kiln.crypto.check` in a development checkout: its
+Postgres has TLS off, its mailer is the local preview, and its site URL is
+`http`:
+
+```console
+$ mix kiln.crypto.check
+Post-quantum key exchange check, 2026-12-15T20:40:05Z, node nonode@nohost
+
+             CHECK           TARGET                    DETAIL
+PASS         This node       OpenSSL 4.1.1 1 Dec 2026  offers x25519mlkem768 and mlkem768x25519-sha256
+SKIPPED      Site (inbound)  -                         the site's URL is not https; name the public host with --site to test it
+FAIL         Postgres        localhost:5432            the server does not offer TLS at all
+SKIPPED      SMTP relay      Swoosh.Adapters.Local     the mailer is not SMTP; not covered
+UNREACHABLE  SFTP backups    -                         couldn't read the backup destinations
+
+To fix:
+  Postgres (localhost:5432): Turn on ssl in postgresql.conf with OpenSSL 3.5 or later (and X25519MLKEM768 in ssl_groups on Postgres 18), then set DATABASE_SSL=true.
+  SFTP backups (-): Check that this node reaches Postgres and its migrations have run (bin/migrate), then run the check again.
+
+Not every link accepts hybrid post-quantum key exchange (1 pass, 1 fail, 1 unreachable, 2 skipped).
+```
+
+What a row's **DETAIL** says, and what to do:
+
+| Detail | Meaning |
+|---|---|
+| "accepts x25519mlkem768" or "accepts mlkem768x25519-sha256" | **PASS**: that server completed the handshake with only the hybrid offered. |
+| "refuses x25519mlkem768 (TLS alert …)", or "closed the connection during the handshake (likely refusing x25519mlkem768)" | **FAIL**: the server, or whatever terminates TLS in front of it, doesn't support the hybrid. For the site, turn on X25519MLKEM768 at the load balancer, CDN or reverse proxy; for Postgres, run it against OpenSSL 3.5 or later (on Postgres 18, add X25519MLKEM768 to `ssl_groups`); for the relay, ask the mail provider. |
+| "…; Kiln connects without TLS (DATABASE_SSL=false)" or "(SMTP_TLS=false)" | **FAIL** even if the server accepts the hybrid: Kiln itself sends that traffic in the clear. Remove the setting. |
+| "the server does not offer TLS at all" | **FAIL**: Postgres answered the TLS request with no. Turn on `ssl` in `postgresql.conf`. |
+| "the relay does not offer STARTTLS" | **FAIL**: use a relay, or a port, that offers STARTTLS. |
+| "refuses mlkem768x25519-sha256" | **FAIL**: the SFTP server's OpenSSH is older than 9.9. |
+| "couldn't connect (…)", "the probe timed out", "no answer to the TLS request" | **UNREACHABLE**: this node can't reach the host. Check the network path and firewall, or pass a longer timeout. |
+| "couldn't read the backup destinations" | **UNREACHABLE**: the node couldn't read its backup destinations from Postgres, or the migrations haven't run. |
+| "not probed: this node can't offer the hybrid" | **SKIPPED**, because **This node** failed. Fix the build, then run the check again. |
 
 - **No data is sent.** The TLS probes close the connection once the key
   exchange is done. They don't check certificates, because the key exchange
@@ -913,7 +986,10 @@ short:
 
    The answer's `status` is the page's summary badge (`pass`, `warn` or
    `fail`), `counts` has the number of lines of each kind, and `checks` has
-   one entry per line, with its `id`, `status`, `summary` and `facts`.
+   one entry per line, with its `id`, `status`, `summary` and `facts`. Send
+   no `Accept` header, `application/json` or `*/*`: any other type, such as
+   a monitor's default `text/html`, gets a `406` instead of the report
+   (#2645).
 
 What to alert on:
 

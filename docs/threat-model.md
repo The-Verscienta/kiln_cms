@@ -277,6 +277,23 @@ build if a resource is ever registered without that authorizer.
   could send any number of documents once connected.
 - **HTTPS / HSTS** — `force_ssl` with `x_forwarded_proto` rewriting in
   `config/prod.exs`.
+- **Post-quantum key exchange on outbound links (#3817, #3818, #3820,
+  #3821)** — the release image's builder is Debian trixie (OpenSSL 3.5), so
+  the TLS and SSH connections Kiln opens (Postgres, storage, webhooks, mail,
+  SSO, SFTP backups) offer hybrid ML-KEM-768 + X25519 first, and the image
+  build fails if that goes missing. Their options come from one module,
+  `KilnCMS.Crypto.TLS`, whose only profile today adds nothing, so a peer
+  without the hybrid still gets classical key exchange
+  ([ADR 0109](decisions/0109-key-exchange-goes-hybrid-post-quantum-first-on-otps-own-crypto-and-refusing-classical-is-opt-in.md)).
+  The posture line `core.post_quantum` reports what a node offers, and
+  `mix kiln.crypto.check` what each peer accepts
+  ([security-posture.md](security-posture.md#post-quantum-key-exchange)).
+  **Residual:** a fallback to classical key exchange is silent, so traffic
+  to a peer without the hybrid stays open to record-now, decrypt-later
+  until refusing classical becomes opt-in (#3822); inbound HTTPS is
+  whatever terminates TLS in front of Kiln; and every symmetric key Kiln
+  derives is only as strong as `SECRET_KEY_BASE`, which a production boot
+  now warns about when it looks weak (#3827).
 - **Session cookies** — signed *and* encrypted, `SameSite=Lax`, `http_only`, and
   `secure` in production. Wherever `secure` is on, the cookie is also
   **`__Host-`-prefixed** (`__Host-_kiln_cms_key`), which is what makes it
@@ -1782,7 +1799,10 @@ for providers.
   Kiln compiles its own list (`config :kiln_cms, :filter_parameters`) with
   every provider's field into Phoenix's `:filter_parameters`. An operator who
   sets Phoenix's key directly keeps it unextended; a boot warning
-  (`challenge_response_fields`) then asks them to add the field.
+  (`challenge_response_fields`) then asks them to add the field, and another
+  (`filter_parameters_kiln`) names each entry of Kiln's own list theirs
+  misses, such as `email` (#3843), and asks them to move the list to
+  `config :kiln_cms, :filter_parameters`.
 - **Residual risks.**
   1. **Outage as a bypass, bounded.** An attacker who can make verification
      fail (a network position between Kiln and Cloudflare, or a provider

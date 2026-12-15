@@ -653,7 +653,7 @@ until you add the three names. One written before the working-copy tools lacks
 `save_entry_working_copy`: without them a model can't edit a published record
 over `/mcp` at all, since `update_*` refuses one.
 
-An override written before the release that added them lacks `update_tag`,
+An override written before 1.16 lacks `update_tag`,
 `update_category`, `read_menus`, `read_redirects`, `read_media`,
 `search_media`, `read_page_versions`, `read_post_versions` and
 `read_entry_versions`. Add the nine names to serve them; until then `/mcp`

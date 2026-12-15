@@ -27,8 +27,8 @@ You write, review and publish content in the Kiln editor.
 7. [Editorial advisories](advisories.md): the editor's advice on what you
    are writing, such as a skipped heading level, an image with no alt text or
    a video with no captions.
-8. [SEO](seo.md): the search analysis and the help drafting titles and
-   descriptions.
+8. [SEO](seo.md): the search analysis, the help drafting titles and
+   descriptions, and the bulk editor for fixing them across many documents.
 
 ## Developer
 
@@ -63,7 +63,8 @@ You install, run and upgrade a Kiln site.
    hosted options.
 3. [Environment variables](environment-variables.md): every setting, and
    which ones you must set.
-4. [Backups and restore](backups.md): what to back up, how to schedule it in
+4. [Backups and restore](backups.md): what to back up, the setup page that
+   takes a new deployment to its first off-site backup, how to schedule it in
    the app or with cron, where to send it (a directory, an rclone remote,
    S3-compatible storage, an SFTP server or a WebDAV server), the database
    backup taken before a boot migrates, and how to bring a site back, with every staff account
@@ -73,7 +74,7 @@ You install, run and upgrade a Kiln site.
 5. [Observability](observability.md): telemetry and performance profiling
    for the editor, with an optional Prometheus exporter.
 6. [Account administration](account-administration.md): adding people,
-   inviting them by email, approving who registers, giving them roles,
+   inviting them by email (a site admin to their own site, too), approving who registers, giving them roles,
    checking passwords against known breaches, and signing everyone out.
    [Granular RBAC](granular-rbac.md) covers finer-grained permissions, and
    [Two-factor authentication](two-factor-auth.md) covers requiring two-step
@@ -82,7 +83,8 @@ You install, run and upgrade a Kiln site.
    deployment depends on, and what breaks while you do.
 8. [Threat model](threat-model.md): what the public APIs expose, and how each
    risk is handled. [Security posture](security-posture.md) then checks which
-   security settings a running site has on, and what to fix first, and
+   security settings a running site has on, and what to fix first, including
+   whether its connections offer post-quantum key exchange, and
    [Security alerts](security-alerts.md) tells admins, a webhook or a Slack
    channel when something needs a look.
 

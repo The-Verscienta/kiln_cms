@@ -2182,9 +2182,13 @@ What to know before relying on it:
   editor keeps the search box and says *Too many to list — search instead.* A
   target that already has as many links as the field allows (**Each … can be
   linked from…**, `max_sources`) is listed but disabled. The current pick is always listed, as *Unavailable* when you can't
-  read it. The list is read when the editor opens, so a record created
-  elsewhere since appears after a reload; one you create with **Add new** is
-  picked straight away.
+  read it. The list is read when the editor opens and again each time the
+  dropdown takes focus (at most once every five seconds), so a record created
+  or deleted in another tab shows up or drops out when you open the list, with
+  no reload. If a re-read finds more than 100, the dropdown turns into the
+  search box, as it would on load. A record you had already picked stays
+  picked even if it is no longer listed, and one you create with **Add new**
+  is picked straight away. Titles sort A–Z with case ignored.
 - **Changing the field's settings resets the input.** A new type, switching
   to **Several terms**, **Formatted text**, or allowing new terms changes the
   cards, and a stored input the field no longer offers goes back to the
@@ -2662,6 +2666,15 @@ What to know before relying on it:
   workflow buttons (**Publish**, **Publish changes**, …), the change-severity
   question's **Publish**, the lost-update panel's **Publish**, and **Move to
   trash**. A card's own Save never saves the parent.
+- **While the cards save, the page waits for them.** The parent's autosave
+  does not fire mid-run, and text you type meanwhile is part of the parent's
+  save when it comes. A second **Save** is taken as the newer click; any other
+  action says *Still saving the related records. Try again when they are
+  done.* The confirmation, or the error that stopped the run, ends with *Also
+  saved N related records.* when any were saved. A card that is no longer on the page (its row
+  left the field) no longer holds up the save; its edits went with it. If a card stopped the run, text
+  waiting for the parent's autosave is autosaved again without another
+  keystroke.
 - **Unsaved card edits are guarded like the parent's own.** A card with
   unsaved changes turns on the editor's leave-page warning (closing the tab,
   reloading, following a link), and it stays on until every such card is saved
@@ -2714,6 +2727,9 @@ What the editor can see go wrong:
   editor when the card opened.
 - *Close a record before opening another.* Ten cards are already open on the
   page.
+- *Still saving the related records. Try again when they are done.* You
+  clicked something other than **Save** while the cards were being saved
+  before the parent. Wait, then click again.
 - *Save or discard the changes to this record before closing it.* The card
   has unsaved edits.
 - *Save or discard the changes to the related records first.* You chose
@@ -3757,6 +3773,16 @@ block plugin may notice, with no code change needed:
   `javascript:` link no longer reaches storage. It used to be stored as sent
   ([json-api.md](json-api.md#block-tree-portable-text-check),
   [ADR 0083](decisions/0083-a-portable-text-body-is-checked-against-its-published-schema-at-block-tree-and-repaired-elsewhere.md)).
+
+**A plugin block's code samples are reachable from the keyboard since 1.16**
+(#2466). Kiln adds `tabindex="0"`, `role="group"` and a translated
+`aria-label` ("Code sample") to every `<pre>` in a plugin block's `:web` HTML,
+in delivery, previews, `columns` cells and the fired artifact, so Tab reaches
+a code sample and the arrow keys scroll it. It only adds what a tag lacks: a
+`<pre>` with its own `tabindex` is left as it is, and its own `role`,
+`aria-label` or `aria-labelledby` is kept. A plugin does nothing to opt in.
+Artifacts fired before the upgrade keep their old HTML until each document is
+re-published, or until `mix kiln.refire_all`.
 
 <a id="filters-on-a-plugin-field-type"></a>
 

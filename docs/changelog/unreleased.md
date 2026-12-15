@@ -139,7 +139,7 @@ carries the reasoning.
 
 <a id="form-field-default-value-422"></a>
 
-- **A default value that pre-selects nothing is refused with `422` (#2718).** A headless client that writes a dropdown, radio, checkbox-group or rating form field whose `default_value` matches no option exactly, or is not a whole star count from 1 to the field's stars, now gets a `422` on `default_value`, and so does a change to the options, type or stars that would leave the default so. Clear or change the default first. No migration: defaults saved by older releases keep working as before (they pre-select nothing) until someone edits the default, the options, the type or the stars. See [A default that pre-selects nothing is refused](#form-default-value-must-match).
+- **A default value that pre-selects nothing is refused (#2718).** Code that writes a dropdown, radio, checkbox-group or rating form field (`CMS.create_form_field/2`, `update_form_field/3`: overlays, seeds; form fields have no JSON:API, GraphQL or MCP endpoint) whose `default_value` matches no option exactly, or is not a whole star count from 1 to the field's stars, now gets an `Ash.Error.Invalid` on `default_value`, and so does a change to the options, type or stars that would leave the default so. Clear or change the default first. No migration: defaults saved by older releases keep working as before (they pre-select nothing) until someone edits the default, the options, the type or the stars. See [A default that pre-selects nothing is refused](#form-default-value-must-match).
 
 
 ## Added
@@ -802,7 +802,7 @@ carries the reasoning.
 
 - **A default that pre-selects nothing is refused (#2718).** The public form pre-selects a choice only when the default value matches an option exactly, and a rating only on a whole star count. Until now any other default was saved without a word and then did nothing. The field settings now refuse such a default ("must match one of the options exactly", "must be a whole number from 1 to N"). They also refuse removing or respelling the option a default names, lowering Stars below it, or retyping a field so its default no longer fits: clear or change the default first. Kiln never clears it for you.
   - A default an older release saved is kept and still lets the field's other settings and its order save. Field settings flags it ("Default matches no option: …"), and copying the field or duplicating its form makes the copy without it, with a message saying so.
-  - No migration. Existing bad defaults keep working as before (they pre-select nothing) until someone edits the default, the options, the type or the stars. A headless client that writes form fields gets a new `422` on `default_value` for such writes ([upgrade note](#form-field-default-value-422)). See [Pre-select an option with a default value](../forms.md#pre-select-an-option-with-a-default-value).
+  - No migration. Existing bad defaults keep working as before (they pre-select nothing) until someone edits the default, the options, the type or the stars. Code that writes form fields gets a new `Ash.Error.Invalid` on `default_value` for such writes ([upgrade note](#form-field-default-value-422)). See [Pre-select an option with a default value](../forms.md#pre-select-an-option-with-a-default-value).
 
 <a id="reference-dropdown-refresh"></a>
 

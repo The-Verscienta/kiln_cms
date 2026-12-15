@@ -742,7 +742,7 @@ With `--json`, every command prints exactly one JSON object and a newline on
 stdout. A usage error is JSON too when `--json` is anywhere in the arguments.
 Keys are only ever added, never renamed or removed. The keys of `prune` and
 `rescan` are **provisional**: they will gain keys when destinations get their
-own rescan and dry run, so read them by name and ignore keys you don't know.
+own rescan, so read them by name and ignore keys you don't know.
 
 Times are ISO 8601 strings, and atoms (statuses, kinds, codes) are strings.
 
@@ -1023,7 +1023,7 @@ backup directory, the command exits `1`:
 | `core_limit` | 1 | `preflight` | "couldn't turn off core files, so preflight read nothing": `bin/backup` couldn't set the core file limit to 0, so it didn't start the command. Without `--json` it prints `bin/backup: ` and the message on stderr. See [Remaining risks](#remaining-risks). |
 | `destinations_unreadable` | 1 | `prune` | The stored destinations couldn't be read. The local report is still printed. |
 | `destination_plan_failed` | 1 | `prune` | The dry run on one or more destinations failed; the message names them, and each one's `error` says why. Everything else is still reported. |
-| `import`, `read_runs`, `policy`, `ls`, `lstat`, `crashed` | 1 | `prune` | Retention couldn't plan: the import of cron's backups, the History read, the retention policy, or the directory listing failed. Counted as a skipped retention pass (see [above](#see-what-retention-would-delete)). |
+| `import`, `read_runs`, `policy`, `ls`, `lstat`, `crashed` | 1 | `prune` | Retention couldn't plan: the import of cron's backups, the History read, the retention policy, or the directory listing failed. Not counted as a skipped retention pass: the server log gets an info line and `kiln_cms_backups_retention_skipped_count` doesn't move, so alert on the exit code instead (see [above](#see-what-retention-would-delete)). |
 | `import_failed` | 1 | `rescan` | Some backups couldn't be imported; the server log says why. |
 | `rescan_failed` | 1 | `rescan` | The rescan couldn't run at all, for example the directory couldn't be listed. |
 

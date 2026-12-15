@@ -1055,9 +1055,9 @@ this server isn't on a schedule, there is no off-site destination, or the
 one there is hasn't passed its Test), the quiet line also links to it:
 **Finish setting up backups →** (see [Set up backups](#set-up-backups)).
 **Not now** on the off-site step isn't remembered, so a server that keeps
-its backups on this machine only keeps the link. If the check is slow (it
-reads the backup directory again, as the setup page does), the line shows
-without the link (#3847).
+its backups on this machine only keeps the link. If the check takes more
+than 5 seconds (it reads the backup directory again, as the setup page
+does) or fails, the line shows without the link (#3847).
 
 Like the strips, the facts and the quiet line are for platform admins only.
 They give counts and times, never a destination's name, its rclone remote or
@@ -5127,8 +5127,8 @@ resolve only to public addresses unless the operator lists it, here in
 BACKUP_SFTP_PRIVATE_HOSTS=nas.lan,10.0.0.5
 ```
 
-The list is SFTP's own: a host listed in `BACKUP_S3_PRIVATE_HOSTS` is not
-open to SFTP. Exact names or IP addresses only, and no listing opens a
+The list is SFTP's own: a host listed in `BACKUP_S3_PRIVATE_HOSTS` or
+`BACKUP_WEBDAV_PRIVATE_HOSTS` is not open to SFTP. Exact names or IP addresses only, and no listing opens a
 link-local or metadata address. The host is resolved when the destination
 is saved and again before every connection, which goes to the address
 checked.
@@ -7269,9 +7269,11 @@ The rows are `BACKUP_ENABLED`, `BACKUP_DIR`, `BACKUP_KEEP_DAYS`,
 `BACKUP_RCLONE_REMOTE_PRUNE`, `BACKUP_BEFORE_MIGRATE`,
 `BACKUP_BEFORE_MIGRATE_REUSE_MINUTES`, `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES`,
 `BACKUP_BEFORE_EMPTY_TRASH`, `BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES`,
-`BACKUP_BEFORE_DELETE_FORM`, `BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES` and
+`BACKUP_BEFORE_DELETE_FORM`, `BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES`,
 `BACKUP_BEFORE_ALLOW_FAILURE` (**Never** when no operation is let
-through). Each is described in
+through), `BACKUP_ENCRYPTION_KEY` and `BACKUP_ENCRYPTION_RECIPIENT` (**Set**
+or **Not set**, with key ids but never a key; see
+[Encrypting backups](#encrypting-backups-not-applied-yet)). Each is described in
 [environment-variables.md](environment-variables.md#in-app-backups-484),
 which **All backup variables** at the top of the tab opens.
 
@@ -7364,7 +7366,8 @@ To prepare it:
    applied to backups yet**. The page never shows a key.
 
 If the server refuses to start after this, the boot log names the variable
-and the problem, never its value:
+and the problem, never a key (a `_FILE` variable's path is shown when it is
+an absolute path):
 
 - a value that is not a post-quantum age key (a typo, a cut-off key, or a
   classical `AGE-SECRET-KEY-1…` / `age1…` key);
@@ -9837,7 +9840,7 @@ The app reads them in production only.
 | `KILN_BACKUP_MARKER_SYNC_CRON` | app | when the app moves the [last-good](#the-last-good-marker) and [hold](#the-hold-markers) markers for cron's backups (default `*/15 * * * *`; `false` turns it off). Read in every environment, and not turned off by `BACKUP_ENABLED=false` |
 | `BACKUP_STALE_AFTER_HOURS` | app | how old before the console warns (default 36); an in-app schedule replaces it for the components it covers ([threshold rules](#how-a-schedule-sets-the-alarm-threshold)) |
 | `KILN_BACKUP_SCHEDULER_CRON` | app | when the app checks its [in-app schedules](#schedule-backups-in-the-app) (default `* * * * *`; `false` turns every schedule off, and so does a value that isn't a cron expression or names no real date, such as `0 0 31 2 *`; the Schedule tab says which). Read in every environment, and not turned off by `BACKUP_ENABLED=false` |
-| `KILN_BACKUP_HOLD_SWEEP_CRON` | app | when the app moves along the [backups held before an editor operation](#when-a-hold-keeps-a-backup) (default `*/5 * * * *`; `false` turns it off). Nothing starts a hold in this release. Read in every environment, and not turned off by `BACKUP_ENABLED=false` |
+| `KILN_BACKUP_HOLD_SWEEP_CRON` | app | when the app moves along the [backups held before an editor operation](#when-a-hold-keeps-a-backup) (default `*/5 * * * *`; `false` turns it off, and with it the reopening of a form whose delete job was killed before it deleted). Read in every environment, and not turned off by `BACKUP_ENABLED=false` |
 | `BACKUP_MEDIA_PART_MB` | backup + app | target ceiling on one media part's input size, 16 to 10240 (default 400) |
 | `BACKUP_MEDIA_EXCLUDE` | backup + app | comma-separated globs the media archive leaves out (default none) |
 | `BACKUP_FREE_SPACE_CHECK` | backup + app | `false` (also `0`, `no`, `off`) skips the free-space check made before the dump and before the media parts (default on; anything else keeps it on, with a warning: at boot in the app, on stderr from `backup.sh`). For media that compresses well, or a `df` that misreports the disk ([Disk space](#media-backups-in-parts-2218)) |
@@ -9848,7 +9851,7 @@ The app reads them in production only.
 | `BACKUP_LOCAL_DESTINATION_ROOTS` | app | comma-separated absolute directories a **Directory on this server** destination may be under (default unset: that kind isn't offered). One relative or `..` entry drops the whole list with a boot warning ([details](#let-backups-be-written-to-a-directory-on-this-server)). Read in production and development |
 | `BACKUP_RCLONE_REMOTE_PRUNE` | app | `true` lets in-app backups prune `BACKUP_RCLONE_REMOTE`, deleting only what this backup directory's in-app backups sent there (default `false`; `scripts/backup.sh` never prunes the remote) ([details](#pruning-backup_rclone_remote)) |
 | `BACKUP_S3_PRIVATE_HOSTS` | app | comma-separated exact host names or IP addresses an **S3-compatible storage** destination may reach on a private or loopback address, or over `http://` (default unset) ([details](#reach-a-store-on-your-own-network)). Read in every environment |
-| `BACKUP_SFTP_PRIVATE_HOSTS` | app | the same for an **SFTP server** destination, its own list: a host in `BACKUP_S3_PRIVATE_HOSTS` is not open to SFTP (default unset) ([details](#reach-an-sftp-server-on-your-own-network)). Read in every environment |
+| `BACKUP_SFTP_PRIVATE_HOSTS` | app | the same for an **SFTP server** destination, its own list: a host in `BACKUP_S3_PRIVATE_HOSTS` or `BACKUP_WEBDAV_PRIVATE_HOSTS` is not open to SFTP (default unset) ([details](#reach-an-sftp-server-on-your-own-network)). Read in every environment |
 | `BACKUP_WEBDAV_PRIVATE_HOSTS` | app | the same for a **WebDAV server** destination, its own list, and it never allows `http://` (default unset) ([details](#reach-a-webdav-server-on-your-own-network)). Read in every environment |
 | `BACKUP_PING_URL` | backup | dead-man's-switch ping, requested by `scripts/backup.sh` after a successful run. Cron's alone: the app never requests it, and an in-app schedule pings a URL of its own ([ping URL](#ping-an-outside-check-after-each-scheduled-backup)) |
 | `BACKUP_DATABASE_URL` | app | connection string the in-app backup dumps, for a connection the app cannot derive from `DATABASE_URL` or the Repo config (a unix-socket repo). Unset, it uses `DATABASE_URL` when that names the connected database, else a URL rebuilt from the Repo. Any of them may be `ecto://`; `ssl=false` becomes `sslmode=disable` and Ecto's pool options are dropped ([connection URLs](#which-database-url-the-backup-tools-accept-2719)). The tools' TLS follows the app's unless this URL sets `sslmode` ([TLS](#how-the-backup-tools-choose-tls-2830)). The [pre-migrate backup](#which-database-the-pre-migrate-backup-dumps) dumps through it only after checking, with `psql`, that it reaches the database being migrated |
@@ -9856,6 +9859,12 @@ The app reads them in production only.
 | `BACKUP_BEFORE_MIGRATE_REUSE_MINUTES` | app | a verified dump that finished at most this many minutes ago is reused instead of a new pre-migrate dump, 0 to 1440 (default 10; 0 never reuses) ([details](#take-the-backup-yourself-right-before-a-deploy)) |
 | `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES` | app | how long the pre-migrate dump and its check may take, and how long a boot waits for another server's, 1 to 1440 (default 60) |
 | `BACKUP_BEFORE_ALLOW_FAILURE` | app | comma-separated operations whose failed backup does not stop them: `migrate`, `empty_trash`, `delete_form` or `all` (default unset: a failed backup blocks). One unknown name refuses the whole value ([details](#skipped-failed-or-let-through)) |
+| `BACKUP_BEFORE_EMPTY_TRASH` | app | `false` (also `0`, `no`, `off`) lets **Empty trash** delete at once, with no backup first (default true) ([details](#backups-before-an-editor-operation)) |
+| `BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES` | app | a verified in-app backup this recent is held for Empty trash instead of a new one, 0 to 1440 (default 10) |
+| `BACKUP_BEFORE_DELETE_FORM` | app | as `BACKUP_BEFORE_EMPTY_TRASH`, for deleting a form that has submissions (default true) |
+| `BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES` | app | as `BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES`, for deleting a form (default 10) |
+| `BACKUP_ENCRYPTION_KEY`, `BACKUP_ENCRYPTION_KEY_FILE` | app | an age post-quantum identity (`AGE-SECRET-KEY-PQ-1…`), or a file holding one: key mode. **Not applied to any backup yet**; a value it can't use stops the boot (default unset) ([details](#encrypting-backups-not-applied-yet)) |
+| `BACKUP_ENCRYPTION_RECIPIENT`, `BACKUP_ENCRYPTION_RECIPIENT_FILE` | app | one or more age post-quantum recipients (`age1pq1…`), or a file holding them: recipient mode, alone or beside a key. **Not applied to any backup yet**; same boot refusals (default unset) ([details](#encrypting-backups-not-applied-yet)) |
 | `RCLONE_CONFIG`, `RCLONE_CONFIG_<NAME>_*`, `RCLONE_RETRIES` | rclone | read by `rclone` itself, which inherits the environment of whichever path runs it: the named remote's configuration file or settings, and rclone's retry count (default 3). Kiln does not read them. `kiln_offsite` is reserved ([above](#off-site-credentials-stay-out-of-the-rclone-command-line-2690)) |
 | `RESTORE_DATABASE_URL` | restore | target DB for `db`/`drill`/`end-access`: `postgres://`, `postgresql://` or `ecto://`; the password reaches `pg_restore`/`psql` as `PGPASSWORD` only, and a `key=value` string with a password, or a URL with `sslpassword`, is refused. A `key=value` string must name its database with one plain `dbname=`. Every connection uses `--no-password`. Put `sslmode=` in it to require TLS |
 | `RESTORE_MEDIA_DIR` | restore | target uploads root for `media` |

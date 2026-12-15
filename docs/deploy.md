@@ -65,7 +65,7 @@ this is the deploy-time summary.
 | Variable | What it is | How to produce it |
 |----------|------------|-------------------|
 | `DATABASE_URL` | Postgres connection string, `ecto://USER:PASS@HOST/DATABASE`. **Raises if missing.** | From your database provider. TLS is on by default (`DATABASE_SSL`, `DATABASE_SSL_CACERTFILE` — see [database TLS](#database-tls)). |
-| `SECRET_KEY_BASE` | Signs and encrypts session cookies and other secrets. **Raises if missing.** | `mix phx.gen.secret` (any 64+ random bytes). **Back it up with the database** — DKIM keys and other encrypted-at-rest values are unreadable without the same one, so restoring a dump under a new key loses them ([backups.md](backups.md#what-must-be-backed-up)). |
+| `SECRET_KEY_BASE` | Signs and encrypts session cookies and other secrets. **Raises if missing.** | `mix phx.gen.secret` (any 64+ random bytes). A production boot warns, without printing it, when the value looks weak: copied from `config/dev.exs` or `config/test.exs`, under 64 bytes, too little entropy, or repeating itself ([what to do](secrets-rotation.md#when-the-boot-log-says-the-value-is-weak)). **Back it up with the database** — DKIM keys and other encrypted-at-rest values are unreadable without the same one, so restoring a dump under a new key loses them ([backups.md](backups.md#what-must-be-backed-up)). |
 | `TOKEN_SIGNING_SECRET` | Signs authentication tokens (AshAuthentication). **Raises if missing.** | `mix phx.gen.secret`. Rotating it signs every user out. |
 | `PHX_HOST` | The public hostname — used to generate absolute URLs (links, emails, feeds) *and* to validate the Origin of LiveView and channel sockets. Defaults to `example.com`, so with it unset links are wrong and **the editor's live sockets refuse to connect**. | A bare hostname (`cms.example.com`). A `https://` prefix or trailing `/` is stripped, but don't rely on it. Serving on more than one host? Add the extras to `CHECK_ORIGINS`. Public links (sitemap, feeds, canonical tags, newsletter emails) use `https://<PHX_HOST>` too; set `PUBLIC_BASE_URL` only if the public site is served from a different origin. |
 | `PHX_SERVER` | Tells the release to start the HTTP listener. Without it the release boots, runs migrations, and answers `bin/kiln_cms rpc` — and serves nothing. | The image's boot command runs `bin/server`, which sets `PHX_SERVER=true` for you. Set it yourself if you invoke `bin/kiln_cms start` directly. Off-spellings (`false`/`0`/`no`/`off`) keep it off; anything else, including blank, starts it. |
@@ -157,7 +157,7 @@ the Dockerfile uses it whenever `GIT_SHA` isn't set, so every Redeploy records
 its commit. The build date has no equivalent; leave it unset or set
 `BUILD_DATE` as a build variable yourself.
 
-Three things about the build worth knowing before you size a build host:
+Four things about the build worth knowing before you size a build host:
 
 - **Peak RAM is `mix deps.compile`**, not the app compile. The Ash ecosystem
   compiles in one BEAM, and the Dockerfile caps the build BEAM to two
@@ -165,10 +165,20 @@ Three things about the build worth knowing before you size a build host:
   (Nx/Axon/Bumblebee/EXLA) is only in a `--build-arg KILN_ML=1` build, which
   compiles it in its own `RUN` first. A 2 GB build host is marginal for the
   default build; 4 GB is comfortable.
-- **The runner is deliberately a newer Debian than the builder** (trixie vs
-  bookworm) because bookworm's `qpdf` predates the options PDF stripping
-  needs. Building on the older suite and running on the newer is the safe
-  direction; don't "fix" the mismatch.
+- **Builder and runner are both Debian trixie, and must stay on an OpenSSL of
+  3.5 or later** (#3817). OTP's crypto decides what it supports when it is
+  compiled: built on bookworm's OpenSSL 3.0 it has no ML-KEM, so every
+  connection the release opens (Postgres, storage, webhooks, mail, SSO,
+  SFTP) falls back to classical key exchange with no error. The runner stage
+  checks the shipped release and fails the build when ML-KEM, the TLS group
+  `x25519mlkem768` or the SSH key exchange `mlkem768x25519-sha256` is
+  missing; the step prints `post-quantum key exchange verified on <OpenSSL
+  version>` when it passes. If you move `DEBIAN_VERSION` or build from your
+  own base image, keep it on trixie or later. The runner was trixie before
+  the builder was, because bookworm's `qpdf` predates the options PDF
+  stripping needs. What the release then offers, and how to check the other
+  end of each link, is in
+  [Post-quantum key exchange](security-posture.md#post-quantum-key-exchange).
 - **The build downloads release assets, and waits out a short outage.** The
   precompiled NIFs of y_ex, lazy_html and vix (and tokenizers in a `KILN_ML=1`
   build), vix's libvips tarball and the tailwind binary come from GitHub's
@@ -289,8 +299,10 @@ What it means for a deploy:
 
 - **A failed backup stops the boot.** `bin/migrate` prints
   `Pre-migrate backup FAILED:` with the cause, exits 1, and **no migration
-  runs**; because of the `&&`, `bin/server` never starts. Fix the cause and
-  deploy again. To let one deploy through anyway, set
+  runs**; because of the `&&`, `bin/server` never starts. When Kiln has no
+  sentence for the cause ("The backup failed (*kind*)."), the line goes on
+  with `Detail:` and the error itself, up to 1,000 characters, with any
+  credential in it shown as `***` (#3842). Fix the cause and deploy again. To let one deploy through anyway, set
   `BACKUP_BEFORE_ALLOW_FAILURE=migrate` (the backup is still tried); to turn
   the backup off, `BACKUP_BEFORE_MIGRATE=false`. Only `BACKUP_ENABLED=false`
   and `BACKUP_BEFORE_MIGRATE=false` skip it, a boot with nothing pending takes

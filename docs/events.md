@@ -132,12 +132,16 @@ only agree if both read the rule the same way.
   `FREQ=MONTHLY;BYDAY=FR;BYMONTHDAY=13` is every Friday the 13th. And
   `BYMONTH` narrows daily and weekly rules too: `FREQ=DAILY;BYMONTH=6` is every
   day of June.
-- **A numbered `BYDAY`** (`2TU`, `-1FR`, from 1 to 5 either way) counts within
-  the month for a monthly rule, and for a yearly rule with `BYMONTH`. A yearly
-  rule without `BYMONTH` counts within the **year**: `FREQ=YEARLY;BYDAY=2TU`
-  is the second Tuesday of January, and `FREQ=YEARLY;BYDAY=-1FR` the last
-  Friday of December. Add `BYMONTH` to name a month:
-  `FREQ=YEARLY;BYMONTH=11;BYDAY=4TH` is the fourth Thursday of November.
+- **A numbered `BYDAY`** (`2TU`, `-1FR`) counts within the month for a
+  monthly rule, and for a yearly rule with `BYMONTH`; there it runs from 1 to 5
+  either way. A yearly rule without `BYMONTH` counts within the **year**, from
+  1 to 53 either way: `FREQ=YEARLY;BYDAY=2TU` is the second Tuesday of January,
+  `FREQ=YEARLY;BYDAY=-1FR` the last Friday of December, and
+  `FREQ=YEARLY;BYDAY=20MO` the twentieth Monday of the year. Add `BYMONTH` to
+  name a month: `FREQ=YEARLY;BYMONTH=11;BYDAY=4TH` is the fourth Thursday of
+  November. `0` is refused in every rule. A numbered weekday a year doesn't
+  have (a 53rd Monday in a year with 52) is no date that year, not some other
+  Monday.
 - **What the rule leaves out comes from the event's start date.** A weekly rule
   with no `BYDAY` repeats on the start's weekday; a monthly rule with neither
   `BYDAY` nor `BYMONTHDAY` on the start's day of the month; a bare yearly rule
@@ -159,6 +163,7 @@ Some rules and what they produce:
 | `FREQ=YEARLY;BYMONTHDAY=15` | the 15th of **every** month (add `BYMONTH=` for once a year) |
 | `FREQ=YEARLY;BYDAY=TU` | every Tuesday of the year |
 | `FREQ=YEARLY;BYDAY=2TU` | the second Tuesday of January |
+| `FREQ=YEARLY;BYDAY=20MO` | the twentieth Monday of the year |
 | `FREQ=YEARLY;BYMONTH=5;BYDAY=2TU` | the second Tuesday of May |
 | `FREQ=MONTHLY;BYDAY=FR;BYMONTHDAY=13` | Friday the 13th, whenever it falls |
 | `FREQ=WEEKLY;BYDAY=SA;BYMONTH=6,7,8` | Saturdays in June, July and August |
@@ -171,6 +176,14 @@ undefined in one place (§3.8.5.3) and the first instance in another (§3.3.10),
 so some clients, Google Calendar among them, show the start date as an extra
 occurrence. Start the event on its first real date to avoid the difference.
 
+The content editor tells you when this happens. Under the recurrence field it
+shows: "The start date isn't one of this rule's dates. The first date shown will
+be …; some calendar apps also show the start date." The date is the one the
+site lists first, in the event's own time zone, and it follows every edit to
+either field. The note never blocks a save, and it doesn't appear while either
+field has an error of its own. To clear it, change the start to the date it
+names, or change the rule.
+
 Where Kiln knowingly differs from RFC 5545:
 
 - **A local time that doesn't exist** (the spring-forward gap) moves forward
@@ -182,7 +195,7 @@ A rule the form refuses says why. The messages an editor can see include:
 | Message | Meaning |
 | --- | --- |
 | `FREQ HOURLY isn't supported — use DAILY, WEEKLY, MONTHLY or YEARLY` | Any `FREQ` but those four. |
-| `BYDAY 6TU: the number before the weekday must be 1..5 or -1..-5` | A numbered weekday out of range, or `0TU`. |
+| `BYDAY 6TU: the number before the weekday must be 1..5 or -1..-5 in a monthly rule` | A numbered weekday out of range, or `0TU`. The end of the message names the rule's scope: `in a yearly rule with BYMONTH` (also 1..5), or `in a yearly rule without BYMONTH` (1..53). |
 | `an ordinal BYDAY like 2TU only works with MONTHLY or YEARLY` | A numbered weekday in a daily or weekly rule. |
 | `BYDAY isn't supported with FREQ=DAILY — use FREQ=WEEKLY` | Daily rules can't pick weekdays. |
 | `BYMONTHDAY isn't supported with FREQ=WEEKLY — use FREQ=MONTHLY` | Weekly rules can't pick days of the month (daily rules get the same message with `FREQ=DAILY`). |
@@ -314,6 +327,14 @@ the previous release's ran an hour earlier. The ten-minute delay lets nodes of
 the previous release, which still compute dates the old way on every save,
 leave the cluster first. An edit saved on one of them after the pass keeps the
 old engine's date until a boot more than a day later, or a manual run.
+
+**Rolling back across a wider parser.** A rule that an older release can't
+parse is read there as no rule at all, so the event shows once, on its start
+date. Engine 4 (1.16.0) widened the yearly `BYDAY` ordinal from ±5 to ±53, so
+before rolling back past it, look for events whose rule is yearly with an
+ordinal above 5 or below -5 (`FREQ=YEARLY;BYDAY=20MO`) and either accept that
+they show once or change the rule first. Rules that parsed before expand
+exactly as they did, so the engine-4 pass itself moves no stored date.
 
 Because a redundant pass writes nothing, this doubles as a **repair** pass: a
 value knocked out of sync by a direct database edit is corrected on the next

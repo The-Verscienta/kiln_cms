@@ -273,7 +273,8 @@ used only once you name it.
    `CHALLENGE_PROVIDER names "my_captcha", which no installed provider
    answers to`. A value that is not shaped like an id at all, such as
    `Bad Id!`, is a problem too: `CHALLENGE_PROVIDER is "Bad Id!", which is
-   not a provider id`, because Kiln ignores it and selects no provider.
+   not a provider id: turnstile, recaptcha or a plugin's (a-z, 0-9, _). Kiln
+   ignores it, so it selects no provider`.
 4. Restart. On the System page (`/editor/system`, platform admins only),
    open the plugin's **What it adds** under **Plugins**. Its
    **Human-verification providers** list shows the provider with "In use
@@ -795,11 +796,18 @@ does not serve, the **Entries** tab says so above the list, whatever filter
 is selected: "2 entries in Spam were held because their human-verification
 check was completed on a site this deployment doesn't serve. If a headless
 site sends this form, ask the operator to add its hostname to
-CHALLENGE_HOSTNAMES." This is how a headless front end missing from
+CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so
+review them before then." Past 1,000 such entries it says "More than 1,000
+entries" instead of the count. This is how a headless front end missing from
 `CHALLENGE_HOSTNAMES` shows up: every submission it sends is held for that
 reason (see [Headless sites](#headless-sites)). The notice goes once those
 entries are reviewed or deleted. Kiln sends no email or security event for
 it.
+
+**Export CSV** on the same tab carries each entry's outcome in its last
+column, `challenge`: `passed`, `missing`, `wrong_host` or `unavailable`, the
+same as the badge, so you can sort a large Spam export by reason. See
+[Read entries after a rename](forms.md#read-entries-after-a-rename).
 
 ### Headless sites
 

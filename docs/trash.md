@@ -141,6 +141,17 @@ being hard-deleted while live. **Empty trash** reads the trash afresh as it
 goes, so a document restored or deleted by someone else while it runs is not
 counted as deleted or as skipped.
 
+**Empty trash backs up the database first** (#2228). After you confirm, the
+page says *Emptying the trash after a backup. This page updates when it's
+done; you can leave it.*, and a banner shows *Empty trash is waiting for a
+backup of the database…* until the backup is ready, then *The backup is
+ready. Emptying the trash now…*. The list then reloads with the counts. If
+the backup fails, nothing is deleted and the page says *The trash was not
+emptied:* with the reason. Only what was in the trash before the backup
+started is deleted. **Delete permanently** on one document and the nightly
+purge take no backup. The settings, limits and what an operator sees are in
+[Backups before an editor operation](backups.md#backups-before-an-editor-operation).
+
 The media library's trash (**Media**, then **Trash**, admins only) works the
 same way: **Delete permanently** removes a file that is still in the trash,
 along with its stored original, variants and cached transforms. For a gated

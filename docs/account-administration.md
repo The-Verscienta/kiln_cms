@@ -44,6 +44,12 @@ is set:
   membership, or one that is pending or rejected: with no membership left, an
   account holds its account-wide role on the default site (lowered to viewer
   by the removal, unless it is a platform admin).
+- **Not affected:** a standing admin of a site inviting, resending and
+  revoking on that site's **Registrations** page
+  ([Invite someone as a site admin](#invite-someone-as-a-site-admin)). That
+  is a site admin acting on their own site from its own host, not platform
+  power, so it works whether or not `KILN_CONSOLE_HOST` is set, also for a
+  platform admin who is a standing admin of that site.
 - **Hidden:** other accounts on the register, which shows your own account
   only, so another account's platform role can't be ended there. The team
   page lists this site's members and invitations, with each member's account
@@ -231,8 +237,9 @@ platform admin is refused here, for the reason in
    time in **Or until (UTC)**, and click **Grant**. The page says, for
    example, "Admin until 2026-11-21 17:00 UTC." The header's **Platform:**
    line then says until when and what follows; the **Temporary role** panel
-   doesn't repeat it. **End it now** ends it early. To extend it or grant a
-   different role, end it and grant a new one.
+   doesn't repeat it, and says instead "The temporary role under the
+   platform role above ends on its own. To extend it or change the role, end
+   it now and grant a new one." **End it now** ends it early.
 
 **An erased account can't be given a platform role** (#3010). On an erased
 account's page, **Save access** and **Grant** fail with "belongs to an
@@ -783,11 +790,11 @@ On the Team page:
 - **"That address has been sent too many invitations in the last hour. Try
   again later."** Each address has a mail budget (5 invitations per hour by
   default), so the form cannot be used to flood someone's inbox.
-
-- **An error saying you have sent too many invitations in the last hour.**
-  Each person can send 30 invitations an hour (sends and resends), whatever
-  the addresses, so a single account can't make the instance mail out
-  invitation after invitation. See the next list.
+- **"You've sent too many invitations in the last hour. Try again later."**
+  Each person can send 30 invitations an hour (sends and resends together),
+  whatever the addresses, platform admins included, so a single account can't
+  make the instance mail out invitation after invitation. The budget is
+  described with the Registrations messages below.
 - **An error ending "must be a valid email address".** The address has no `@`,
   more than one, a space in the domain, or is over 254 characters.
 - **An error saying the tier "can only be granted by a standing admin".** Your
@@ -975,8 +982,11 @@ The sign-up page looks and works as it always has, and does not say the
 account is waiting. While their registration waits:
 
 - **They can sign in.** **Your account** (`/account`) says "Waiting for
-  approval on (site). You can sign in, but you can only read what's public
-  here until an administrator approves your registration."
+  approval on (site). Until an administrator there approves your
+  registration, you can only read what's public on that site." It names the
+  site rather than saying "here", because `/account` may be read on another
+  site's host. A rejected registration reads "Your registration on (site)
+  wasn't approved.", with no reason.
 - **An applicant who hasn't confirmed their address is told to do that
   first.** An administrator can't approve them until they do
   ([Unconfirmed addresses cannot be approved](#unconfirmed-addresses-cannot-be-approved)),
@@ -992,7 +1002,12 @@ account is waiting. While their registration waits:
     ([Confirmation emails sent again](#confirmation-emails-sent-again)); past
     that the page says "You've asked for several emails in the last hour. Try
     again later." If the address was confirmed in the meantime, nothing is
-    sent and the page says "Your email address is already confirmed."
+    sent and the page says "Your email address is already confirmed." If the
+    mail could not be sent, the page says "We couldn't send a new
+    confirmation email. Try again later, or reset your password to confirm
+    your address."; that attempt still counts against the hourly budget. If
+    the registration was decided, or the account erased or held, since the
+    page loaded, the button goes away and nothing is sent.
   - **A password reset** is the way for someone who no longer knows the
     password they signed up with: every unconfirmed account signed up with a
     password, and finishing the reset confirms the address.
@@ -1030,7 +1045,8 @@ whichever host they ask from. A temporary admin role (on the site or the
 platform) shows the queue, applicants' addresses included, but no **Approve**
 or **Reject**: the page says "You can see who is waiting, but only a standing
 admin of this site, or a standing platform admin, can approve or reject
-them." A temporary admin also gets no registration notice. A standing
+them. A temporary admin role doesn't include deciding registrations." A
+temporary admin also gets no registration notice. A standing
 platform admin on a deployment whose console shares its address with the
 sites (`KILN_CONSOLE_HOST` unset) sees the "Platform changes are off" notice
 instead, and decides from the console host or through a site admin
@@ -1858,7 +1874,8 @@ never say ([Why the sign-in page never says an account is paused](#why-the-sign-
 | The page says | What it means |
 |---|---|
 | The button is greyed out, with "This account isn't a member of this site. Lift its sign-in pause from the console of a site it belongs to, where it is recorded in that site's security log." | The account has no membership on this site. Open the console of a site it belongs to and lift it there. |
-| The button is greyed out on an erased account | An erased account never signs in again, so there is no pause to lift. |
+| The button is greyed out, with "This account has been erased, so it has no sign-in pause to lift." | An erased account never signs in again, so there is no pause to lift. |
+| The button is greyed out, with "Only a standing platform admin can lift a sign-in pause." | Your platform admin role is temporary. Ask an admin whose standing role is admin. |
 | The console-origin notice, and the button is greyed out | The console shares an origin with your sites. Set `KILN_CONSOLE_HOST`. |
 | "…only a standing admin can lift a sign-in pause — a temporary admin cannot" | Your admin role is temporary. Ask an admin whose standing role is admin. A pause bounds password guessing on one account, so a temporary grant can't take it off. |
 | "…the sign-in counters couldn't be reached, so the pause is still on — try again" | Kiln could not reach the database table that counts sign-in attempts. The pause is still on, and nothing was recorded. Try again in a minute. |
@@ -2253,7 +2270,10 @@ the event goes to the log of the site whose address they used instead.
 - The operator set `BREACHED_PASSWORD_CHECK=false`. The page says so, and its
   menu, checkbox, **Save** and **Use the default** are disabled. The policy
   can't be changed until the check is back on, not even to **Off**. Set it
-  after the operator turns the check back on.
+  after the operator turns the check back on. A save or reset that reaches
+  the server anyway (from a page loaded before the switch) is refused with
+  "The breached-password check is switched off for this server, so nothing
+  was saved." or "…so the policy was not reset."
 - The site's policy is **Off**: nothing is sent, except for someone who also
   administers a site that checks
   ([Someone who administers several sites](#someone-who-administers-several-sites)).

@@ -99,6 +99,19 @@ Kiln's APIs, or an operator running a site, follow
 [Reading paths by role](reading-paths.md). It is the one list of those, and
 the kilncms.dev `/docs` index shows the same tracks.
 
+New in 1.16, each in the guide for its area:
+[the backups setup page](backups.md#set-up-backups),
+[backups sent to a WebDAV server](backups.md#back-up-to-a-webdav-server),
+[opening and closing a form on a schedule](forms.md#open-and-close-a-form-on-a-schedule),
+[limiting a form's entries](forms.md#limit-how-many-entries-a-form-takes),
+[splitting a form into steps](forms.md#split-a-form-into-steps),
+[IndexNow](seo.md#indexnow),
+[the SEO bulk editor](seo.md#bulk-editing),
+[robots.txt rules and AI crawler opt-outs](seo.md#opt-out-of-ai-crawlers),
+[checking for post-quantum key exchange](security-posture.md#post-quantum-key-exchange),
+[`/mcp` tools for taxonomy, menus, redirects, media and version history](mcp.md#tools),
+and [site admins inviting to their own site](account-administration.md#invite-someone-as-a-site-admin).
+
 New in 1.15, each in the guide for its area:
 [managing redirects over the API](json-api.md#managing-redirects),
 and [approving the accounts a restore holds](account-administration.md#approve-accounts-held-after-a-restore).
