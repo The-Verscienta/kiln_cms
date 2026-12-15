@@ -11,6 +11,21 @@ msgstr ""
 "Language: es\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "\"%{key}\" is not a defined custom field (%{defined})"
+msgstr "\"%{key}\" no es un campo personalizado definido (%{defined})"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "\"%{key}\" is not a detail of this connection (details: %{names})"
+msgstr "\"%{key}\" no es un detalle de esta conexión (detalles: %{names})"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "%{field} %{message}"
+msgstr "%{field} %{message}"
+
 #: lib/kiln_cms/cms/field_constraints.ex
 #, elixir-autogen, elixir-format
 msgid "%{field} doesn't match its JSON Schema: %{reasons}"
@@ -75,6 +90,36 @@ msgstr "%{field} debe ser uno de los colores de la paleta"
 msgid "%{field}: %{message}"
 msgstr "%{field}: %{message}"
 
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "%{items} aren't among the records this field accepts."
+msgstr "%{items} no están entre los registros que acepta este campo."
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "%{item} doesn't say which type of content it is (one of: %{types})"
+msgstr "%{item} no indica qué tipo de contenido es (uno de: %{types})"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "%{item} is of type %{type}, which this field can't link to — it links to %{types}"
+msgstr "%{item} es de tipo %{type}, al que este campo no puede enlazar — enlaza a %{types}"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "%{item} isn't one of the records this field accepts."
+msgstr "%{item} no es uno de los registros que acepta este campo."
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "%{item} no longer exists or can't be linked — remove it from the list"
+msgstr "%{item} ya no existe o no se puede enlazar — quítalo de la lista"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "%{item}: %{problems}"
+msgstr "%{item}: %{problems}"
+
 #: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
 #, elixir-autogen, elixir-format
 msgid "%{name} has the wrong type"
@@ -105,6 +150,16 @@ msgstr "%{name} es obligatorio"
 msgid "%{name} must be text"
 msgstr "%{name} debe ser texto"
 
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "%{type} is not an item type of this field (item types: %{names})"
+msgstr "%{type} no es un tipo de elemento de este campo (tipos de elemento: %{names})"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "(working copy) %{message}"
+msgstr "(copia de trabajo) %{message}"
+
 #: lib/kiln_cms/cms/validations/webhook_format_events.ex
 #, elixir-autogen, elixir-format
 msgid "Slack endpoints can only receive security events"
@@ -123,8 +178,33 @@ msgstr "todavía están asociados a esta entrada"
 msgid "at most %{max} destinations can be enabled"
 msgstr "se pueden activar como máximo %{max} destinos"
 
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "can have at most %{max} %{type} items (has %{count})"
+msgstr "puede tener como máximo %{max} elementos %{type} (tiene %{count})"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "can have at most %{max} items (has %{count})"
+msgstr "puede tener como máximo %{max} elementos (tiene %{count})"
+
 msgid "can't be blank"
 msgstr "no puede estar en blanco"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "can't be changed: its field type (%{type}) is not one this release knows. Upgrade Kiln or reinstall the plugin that provides it, or delete the field"
+msgstr "no se puede cambiar: su tipo de campo (%{type}) no lo conoce esta versión. Actualiza Kiln o reinstala el complemento que lo proporciona, o elimina el campo"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "can't be changed: its field type (%{type}) no longer takes a list of values. The stored list is kept. An admin can save the field as a single value (keeping each record's first item) or delete it"
+msgstr "no se puede cambiar: su tipo de campo (%{type}) ya no admite una lista de valores. Se conserva la lista guardada. Un administrador puede guardar el campo como un solo valor (conservando el primer elemento de cada registro) o eliminarlo"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "can't link to %{type} — this field links to %{types}"
+msgstr "no puede enlazar a %{type} — este campo enlaza a %{types}"
 
 #: lib/kiln_cms/cms/validations/unique_field_clean.ex
 #, elixir-autogen, elixir-format
@@ -133,8 +213,33 @@ msgid_plural "can't require unique values yet: %{count} values are shared by sev
 msgstr[0] "no se pueden exigir valores únicos todavía: %{count} valor está compartido por varios registros (%{samples}). Hazlos distintos primero"
 msgstr[1] "no se pueden exigir valores únicos todavía: %{count} valores están compartidos por varios registros (%{samples}). Hazlos distintos primero"
 
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "content"
+msgstr "contenido"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "could not be checked against which records it accepts — an admin should review the field's selection"
+msgstr "no se pudo comprobar con los registros que acepta — un administrador debe revisar la selección del campo"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "could not be checked — try saving again"
+msgstr "no se pudo comprobar — intenta guardar de nuevo"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "defined fields: %{names}"
+msgstr "campos definidos: %{names}"
+
 msgid "does not match confirmation"
 msgstr "no coincide con la confirmación"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "has a term longer than %{line} characters"
+msgstr "tiene un término de más de %{line} caracteres"
 
 msgid "has already been taken"
 msgstr "ya está en uso"
@@ -142,18 +247,78 @@ msgstr "ya está en uso"
 msgid "has an invalid entry"
 msgstr "tiene una entrada no válida"
 
+#: lib/kiln_cms/cms/field_value.ex
+#, elixir-autogen, elixir-format
+msgid "has an unregistered field type"
+msgstr "tiene un tipo de campo no registrado"
+
 msgid "has invalid format"
 msgstr "tiene un formato no válido"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "has terms that are not allowed options: %{terms}"
+msgstr "tiene términos que no son opciones permitidas: %{terms}"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "holds a JSON-encoded list — send the items as a list instead"
+msgstr "contiene una lista codificada en JSON — envía los elementos como una lista"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "holds a JSON-encoded list — send the terms as a list instead"
+msgstr "contiene una lista codificada en JSON — envía los términos como una lista"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "image %{position} (%{id}) is not an existing media item — remove it from the gallery"
+msgstr "la imagen %{position} (%{id}) no es un elemento multimedia existente — quítala de la galería"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "image %{position} is not an existing media item — remove it from the gallery"
+msgstr "la imagen %{position} no es un elemento multimedia existente — quítala de la galería"
 
 #: lib/kiln_cms_web/live/setup_live.ex
 #, elixir-autogen
 msgid "is invalid"
 msgstr "no es válido"
 
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "is not a field of the %{type} item type (fields: %{names})"
+msgstr "no es un campo del tipo de elemento %{type} (campos: %{names})"
+
 #: lib/kiln_cms/backups/schedule/validations/known_zone.ex
 #, elixir-autogen, elixir-format
 msgid "is not a known time zone"
 msgstr "no es una zona horaria conocida"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "is not a sub-field of this group (sub-fields: %{names})"
+msgstr "no es un subcampo de este grupo (subcampos: %{names})"
+
+#: lib/kiln_cms/cms/field_value.ex
+#, elixir-autogen, elixir-format
+msgid "is not one of the allowed options"
+msgstr "no es una de las opciones permitidas"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "is required"
+msgstr "es obligatorio"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "is required (item types: %{names})"
+msgstr "es obligatorio (tipos de elemento: %{names})"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "is required before publishing"
+msgstr "es obligatorio antes de publicar"
 
 #: lib/kiln_cms/backups/schedule/validations/sub_daily_keeps_days.ex
 #, elixir-autogen, elixir-format
@@ -165,6 +330,26 @@ msgstr "está reservado"
 
 msgid "is still associated with this entry"
 msgstr "todavía está asociado a esta entrada"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "item %{position}"
+msgstr "elemento %{position}"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "item %{position} %{label}"
+msgstr "elemento %{position} %{label}"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "links to a content type that no longer exists"
+msgstr "enlaza a un tipo de contenido que ya no existe"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "lists %{item} twice — each item can only be added once"
+msgstr "incluye %{item} dos veces — cada elemento solo se puede añadir una vez"
 
 #: lib/kiln_cms/cms/validations/bot_budget_ceiling.ex
 #, elixir-autogen, elixir-format
@@ -180,13 +365,83 @@ msgstr "los medios no se archivan en este despliegue"
 msgid "must be 1 to 63 lowercase letters, digits or hyphens, and cannot start or end with a hyphen"
 msgstr "debe tener de 1 a 63 letras minúsculas, dígitos o guiones, y no puede empezar ni terminar con un guion"
 
+#: lib/kiln_cms/cms/field_value.ex
+#, elixir-autogen, elixir-format
+msgid "must be a boolean"
+msgstr "debe ser un booleano"
+
+#: lib/kiln_cms/cms/field_value.ex
+#, elixir-autogen, elixir-format
+msgid "must be a date (YYYY-MM-DD)"
+msgstr "debe ser una fecha (AAAA-MM-DD)"
+
+#: lib/kiln_cms/cms/field_value.ex
+#, elixir-autogen, elixir-format
+msgid "must be a date and time"
+msgstr "debe ser una fecha y hora"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "must be a list of items"
+msgstr "debe ser una lista de elementos"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "must be a list of terms (got %{value})"
+msgstr "debe ser una lista de términos (se recibió %{value})"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "must be a list of values (got %{value})"
+msgstr "debe ser una lista de valores (se recibió %{value})"
+
 #: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
 #, elixir-autogen, elixir-format
 msgid "must be a map of fields"
 msgstr "debe ser un conjunto de campos"
 
+#: lib/kiln_cms/cms/field_value.ex
+#, elixir-autogen, elixir-format
+msgid "must be a number"
+msgstr "debe ser un número"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "must be a person on this site"
+msgstr "debe ser una persona de este sitio"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "must be a single value (got %{value})"
+msgstr "debe ser un solo valor (se recibió %{value})"
+
+#: lib/kiln_cms/cms/field_value.ex
+#, elixir-autogen, elixir-format
+msgid "must be a single value, not an object or a list"
+msgstr "debe ser un solo valor, no un objeto ni una lista"
+
+#: lib/kiln_cms/cms/field_value.ex
+#, elixir-autogen, elixir-format
+msgid "must be a whole number"
+msgstr "debe ser un número entero"
+
 msgid "must be accepted"
 msgstr "debe ser aceptado"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "must be an existing %{types} record"
+msgstr "debe ser un registro de %{types} existente"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "must be an existing media item"
+msgstr "debe ser un elemento multimedia existente"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "must be an object"
+msgstr "debe ser un objeto"
 
 #: lib/kiln_cms/backups/schedule/validations/keep_covers_interval.ex
 #, elixir-autogen, elixir-format
@@ -208,15 +463,45 @@ msgstr "debe ser menor que %{number}"
 msgid "must be less than or equal to %{number}"
 msgstr "debe ser menor o igual que %{number}"
 
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "must be one value: the field type returned %{value}"
+msgstr "debe ser un solo valor: el tipo de campo devolvió %{value}"
+
 #: lib/kiln_cms/backups/schedule/validations/ping_url.ex
 #, elixir-autogen, elixir-format
 msgid "must not include a user name or password"
 msgstr "no debe incluir un nombre de usuario ni una contraseña"
 
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "must only contain existing media items"
+msgstr "solo debe contener elementos multimedia existentes"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "must say which type of content it links to (one of: %{types})"
+msgstr "debe indicar a qué tipo de contenido enlaza (uno de: %{types})"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "needs at least %{min} %{type} items (has %{count})"
+msgstr "necesita al menos %{min} elementos %{type} (tiene %{count})"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "needs at least %{min} items (has %{count})"
+msgstr "necesita al menos %{min} elementos (tiene %{count})"
+
 #: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
 #, elixir-autogen, elixir-format
 msgid "no installed backup destination has this kind (was its plugin removed?)"
 msgstr "ningún destino de copias de seguridad instalado es de este tipo (¿se eliminó su complemento?)"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "or"
+msgstr "o"
 
 msgid "should be %{count} byte(s)"
 msgid_plural "should be %{count} byte(s)"
@@ -279,6 +564,11 @@ msgstr "no se pudieron leer los otros destinos de copias de seguridad; inténtel
 msgid "the stored credentials can't be decrypted (was SECRET_KEY_BASE changed?); enter them again"
 msgstr "las credenciales guardadas no se pueden descifrar (¿cambió SECRET_KEY_BASE?); vuelva a introducirlas"
 
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "this content type defines no custom fields"
+msgstr "este tipo de contenido no define campos personalizados"
+
 #: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
 #, elixir-autogen, elixir-format
 msgid "this is, contains or is inside another destination; choose a place of its own"
@@ -288,3 +578,13 @@ msgstr "esto es, contiene o está dentro de otro destino; elija un lugar propio"
 #, elixir-autogen, elixir-format
 msgid "where a destination writes can't be changed; add a new destination instead"
 msgstr "no se puede cambiar dónde escribe un destino; añada un destino nuevo en su lugar"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "— %{message}"
+msgstr "— %{message}"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "— item %{position} %{message}"
+msgstr "— elemento %{position} %{message}"

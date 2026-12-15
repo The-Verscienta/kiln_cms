@@ -3774,7 +3774,12 @@ block plugin may notice, with no code change needed:
   isn't `:rich_text`). Every other field comes through unchanged, so mark a
   `:string` field that holds a URL or an id `translatable: false`. A value
   that reads as a URL, path, UUID or identifier is never encoded either way
-  ([visual-editing-bridge.md](visual-editing-bridge.md)).
+  ([visual-editing-bridge.md](visual-editing-bridge.md)). Since #3384 the
+  keys named in `translatable: [...]` on an `{:array, :map}` field are
+  encoded too, per item, under the same value check: the payload carries the
+  list field as `field`, plus the item's position as `item` and the key as
+  `key`. Leave a key out of that list when it holds an identifier the check
+  can't recognise, such as a person's name used as a lookup or a readable SKU.
 - **A `field :x, :rich_text` is Portable Text, checked and scrubbed** (#2768).
   A `block_tree` write (JSON:API, GraphQL, MCP) with malformed Portable Text
   in that field is a `400` naming the path under the field's own name

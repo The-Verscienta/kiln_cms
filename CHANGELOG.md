@@ -129,6 +129,10 @@ Every summary line below that was shortened links to its own entry there.
   Plugins without `location/1` behave as before, and no backup is re-sent. No migration; rolling back is safe.
   ([#3118](https://github.com/The-Verscienta/kiln_cms/issues/3118) · [long form](docs/changelog/unreleased.md#plugin-location-pruning-upgrade))
 
+- **Upgrading from 1.10 or earlier (form mail) or from 1.11.x or earlier (automation): step through a release from 1.11.0 (form mail) or 1.12.0 (automation) up to 1.15.1 first, and let the `mail` and `default` queues drain there.**
+  This release cancels form notification and autoresponder jobs queued before 1.11, and automation jobs queued before 1.12, instead of running them; with a stop-the-world deploy you can instead drain both queues before starting it. Rolling back cannot resend them.
+  ([#3445](https://github.com/The-Verscienta/kiln_cms/issues/3445) · [long form](docs/changelog/unreleased.md#legacy-job-args-removed-upgrade))
+
 ### Breaking
 
 - **Forms: the entries CSV export ends with a new `challenge` column, after `submitted_at`; a script that checks the exact header must add `,challenge`.**
@@ -281,6 +285,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Forms: a full, active form's Entries tab offers "Deactivate this form", and changing a scheduled form's time zone says Opens and Closes will move.**
   (part of [#3843](https://github.com/The-Verscienta/kiln_cms/issues/3843) · [long form](docs/changelog/unreleased.md#full-form-deactivate))
 
+- **Console: the content list's field filters, field sort and Columns picker offer plugin custom fields whose type's `graphql_kind/1` is a scalar, matched as the core type that kind maps to.**
+  ([#3412](https://github.com/The-Verscienta/kiln_cms/issues/3412) · [long form](docs/changelog/unreleased.md#content-list-plugin-field-filters))
+
 ### Changed
 
 - **The TLS and SSH options of Postgres, mail relays, direct delivery, media storage, backups, webhooks and outbound fetches now come from one module, `KilnCMS.Crypto.TLS`, ready for a strict post-quantum profile.**
@@ -360,6 +367,9 @@ Every summary line below that was shortened links to its own entry there.
 - **The image build takes `KILN_FETCH_ATTEMPTS` and `KILN_FETCH_BACKOFF` as build args to tune its download retries, and CI shows each retried download as an annotation.**
   ([#2805](https://github.com/The-Verscienta/kiln_cms/issues/2805) · [long form](docs/changelog/unreleased.md#image-fetch-build-args))
 
+- **Form notification and autoresponder jobs queued by a release before 1.11, and automation jobs queued before 1.12, are now cancelled instead of run: their old job shape is no longer read. A cancelled form mail job is listed as a delivery failure on `/editor/mail`.**
+  ([#3445](https://github.com/The-Verscienta/kiln_cms/issues/3445) · [long form](docs/changelog/unreleased.md#legacy-job-args-removed))
+
 ### Fixed
 
 - **A relationship filter for no references (`count` 0, `lte 0`, `lt 1`) is fast again: since the Ash 3.42 upgrade it took about four times as long, and is now an index probe like `has_none`.** Other counts still cost more than before 3.42. ([#3870](https://github.com/The-Verscienta/kiln_cms/pull/3870))
@@ -421,6 +431,19 @@ Every summary line below that was shortened links to its own entry there.
   ([#2790](https://github.com/The-Verscienta/kiln_cms/issues/2790) · [long form](docs/changelog/unreleased.md#cron-off-spellings-any-case))
 - **A form whose retention prune raises no longer stops the daily form retention run for every form and site after it; it is logged and counted as failed, and the run retries.**
   (part of [#3843](https://github.com/The-Verscienta/kiln_cms/issues/3843) · [long form](docs/changelog/unreleased.md#form-retention-skips-raising-form))
+
+- **Custom fields: deleting or retyping any field re-fires its type, so a published page stops serving a deleted field's value.**
+  Before, only flagged fields (searchable, deliver_llm, plain, portable, bylines, private, fallback) re-fired on delete; an ordinary field's value stayed in already-fired artifacts until each document fired again. No migration.
+  ([#3416](https://github.com/The-Verscienta/kiln_cms/issues/3416) · [long form](docs/changelog/unreleased.md#field-delete-retype-refires))
+- **Custom fields: coercion errors are translated, so a French or Spanish list error says "élément 2"/"elemento 2" for a type error as it already did for a rule error.**
+  English wording unchanged.
+  ([#3324](https://github.com/The-Verscienta/kiln_cms/issues/3324) · [long form](docs/changelog/unreleased.md#custom-field-errors-translated))
+- **Visual editing: FAQ items, how-to steps, gallery captions and alt text, and accordion panels are click-to-edit in an annotated preview.**
+  ([#3384](https://github.com/The-Verscienta/kiln_cms/issues/3384) · [long form](docs/changelog/unreleased.md#visual-editing-item-lists))
+- **Visual editing: a link with no `locale=` to a slug that exists in one language only opens it in the in-context editor.**
+  ([#3370](https://github.com/The-Verscienta/kiln_cms/issues/3370) · [long form](docs/changelog/unreleased.md#in-context-editor-single-locale-slug))
+- **An open Calendar now redraws when a content release is scheduled, moved, started, published, failed, rolled back, archived, renamed or deleted, and when a page is trashed or restored.**
+  ([#3442](https://github.com/The-Verscienta/kiln_cms/issues/3442) · [long form](docs/changelog/unreleased.md#calendar-follows-releases-and-trash))
 
 ### Security
 
