@@ -1293,15 +1293,22 @@ defmodule KilnCMSWeb.FormBuilderLive do
     |> assign(:held_wrong_host, held_wrong_host(socket))
   end
 
+  @held_count_cap 1000
+
+  defp held_count_cap, do: @held_count_cap
+
   # Spam entries held because their check was solved on a host this
   # deployment doesn't serve (#2503): the sign of a headless site missing from
   # `CHALLENGE_HOSTNAMES`, whose every submission lands here and is deleted
-  # with the rest of Spam. A refused read counts none.
+  # with the rest of Spam. A refused read counts none. Such a site sends every
+  # submission here, so the read stops past `@held_count_cap` ids and the
+  # notice says "more than" that many.
   defp held_wrong_host(socket) do
     opts =
       Keyword.put(actor_opts(socket), :query,
         filter: [challenge: :wrong_host],
-        select: [:id]
+        select: [:id],
+        limit: @held_count_cap + 1
       )
 
     case CMS.export_form_submissions(socket.assigns.form.id, %{status: :spam}, opts) do
@@ -3760,11 +3767,17 @@ defmodule KilnCMSWeb.FormBuilderLive do
             >
               <.icon name="hero-exclamation-triangle" class="mt-0.5 size-4 shrink-0 text-warning-ink" />
               <p>
-                {ngettext(
-                  "%{count} entry in Spam was held because its human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then.",
-                  "%{count} entries in Spam were held because their human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then.",
-                  @held_wrong_host
-                )}
+                <%= if @held_wrong_host > held_count_cap() do %>
+                  {gettext(
+                    "More than 1,000 entries in Spam were held because their human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then."
+                  )}
+                <% else %>
+                  {ngettext(
+                    "%{count} entry in Spam was held because its human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then.",
+                    "%{count} entries in Spam were held because their human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then.",
+                    @held_wrong_host
+                  )}
+                <% end %>
                 <.learn_more
                   id="entries-held-docs"
                   doc="human-verification.md"

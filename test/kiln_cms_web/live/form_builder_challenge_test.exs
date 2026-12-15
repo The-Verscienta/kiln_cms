@@ -177,6 +177,32 @@ defmodule KilnCMSWeb.FormBuilderChallengeTest do
              )
     end
 
+    test "past 1,000 such entries the notice stops counting", %{conn: conn} do
+      enable!()
+      admin = admin()
+      form = KilnCMS.FormFixtures.form!(%{challenge: :always}, actor: admin)
+
+      Ash.Seed.seed!(
+        KilnCMS.CMS.FormSubmission,
+        for i <- 1..1001 do
+          %{
+            form_id: form.id,
+            org_id: form.org_id,
+            data: %{"email" => "cap-#{i}@example.com"},
+            status: :spam,
+            challenge: :wrong_host
+          }
+        end
+      )
+
+      lv = conn |> open(admin, form) |> entries()
+
+      notice = lv |> element("#entries-held-wrong-host") |> render()
+      assert notice =~ "More than 1,000 entries in Spam were held"
+      refute notice =~ "1001"
+      assert has_element?(lv, "#entries-held-docs")
+    end
+
     test "no notice without such entries", %{conn: conn} do
       enable!()
       admin = admin()
