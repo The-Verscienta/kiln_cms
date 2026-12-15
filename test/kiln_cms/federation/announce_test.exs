@@ -248,6 +248,258 @@ defmodule KilnCMS.Federation.AnnounceTest do
     end
   end
 
+  # #3712: Mastodon tombstones an object URI on `Delete` and refuses any later
+  # `Create` of it, whatever the activity id. A document withdrawn and published
+  # again must come back under an object id nobody has tombstoned — and one
+  # that was never withdrawn must keep the id its followers already have.
+  describe "the object id across a withdrawal" do
+    defp activities(org_id, type) do
+      org_id
+      |> deliveries()
+      |> Enum.filter(&(&1.activity["type"] == type))
+      |> Enum.sort_by(& &1.inserted_at, DateTime)
+      |> Enum.map(& &1.activity)
+    end
+
+    defp bare_id(post), do: "#{@origin}/ap/object/#{post.id}"
+
+    defp federated_object(org_id, document_id) do
+      {:ok, objects} = Federation.federated_objects(org_id, [document_id])
+      objects[document_id]
+    end
+
+    test "a document never withdrawn keeps its bare id through edits, and writes no row",
+         %{actor: actor, org_id: org_id} do
+      post = published_post(actor)
+      assert :ok = announce(post, "Create", org_id)
+
+      post = CMS.update_post!(post, %{title: "Edited"}, actor: actor)
+      assert :ok = announce(post, "Update", org_id)
+
+      assert [create] = activities(org_id, "Create")
+      assert [update] = activities(org_id, "Update")
+      assert create["object"]["id"] == bare_id(post)
+      assert update["object"]["id"] == bare_id(post)
+      assert federated_object(org_id, post.id) == nil
+    end
+
+    test "publish, unpublish, publish: the second Create names a new, untombstoned object",
+         %{actor: actor, org_id: org_id} do
+      first = published_post(actor)
+      assert :ok = announce(first, "Create", org_id)
+      first = CMS.unpublish_post!(first, actor: actor)
+      assert :ok = announce(first, "Delete", org_id)
+
+      second = CMS.publish_post!(first, actor: actor)
+      assert :ok = announce(second, "Create", org_id)
+
+      suffix = DateTime.to_unix(second.published_at, :microsecond)
+      assert [first_create, second_create] = activities(org_id, "Create")
+      assert [delete] = activities(org_id, "Delete")
+
+      # The Delete withdrew the bare id, the one the first Create delivered.
+      assert first_create["object"]["id"] == bare_id(first)
+      assert delete["object"]["id"] == bare_id(first)
+      # The re-publish names an id the receiver never tombstoned.
+      assert second_create["object"]["id"] == "#{bare_id(second)}/#{suffix}"
+
+      assert %{object_suffix: ^suffix, tombstoned_at: nil} = federated_object(org_id, second.id)
+    end
+
+    test "an edit after a re-publish updates the suffixed object, not the tombstoned one",
+         %{actor: actor, org_id: org_id} do
+      post = published_post(actor)
+      post = CMS.unpublish_post!(post, actor: actor)
+      assert :ok = announce(post, "Delete", org_id)
+      post = CMS.publish_post!(post, actor: actor)
+      assert :ok = announce(post, "Create", org_id)
+
+      post = CMS.update_post!(post, %{title: "Edited again"}, actor: actor)
+      assert :ok = announce(post, "Update", org_id)
+
+      assert [create] = activities(org_id, "Create")
+      assert [update] = activities(org_id, "Update")
+      assert update["object"]["id"] == create["object"]["id"]
+      refute update["object"]["id"] == bare_id(post)
+    end
+
+    test "a second unpublish withdraws the re-published object, and the next publish mints anew",
+         %{actor: actor, org_id: org_id} do
+      post = published_post(actor)
+      assert :ok = announce(post, "Create", org_id)
+      post = CMS.unpublish_post!(post, actor: actor)
+      assert :ok = announce(post, "Delete", org_id)
+      post = CMS.publish_post!(post, actor: actor)
+      assert :ok = announce(post, "Create", org_id)
+      post = CMS.unpublish_post!(post, actor: actor)
+      assert :ok = announce(post, "Delete", org_id)
+      post = CMS.publish_post!(post, actor: actor)
+      assert :ok = announce(post, "Create", org_id)
+
+      assert [c1, c2, c3] = Enum.map(activities(org_id, "Create"), & &1["object"]["id"])
+      assert [d1, d2] = Enum.map(activities(org_id, "Delete"), & &1["object"]["id"])
+
+      # Each Delete withdraws exactly the object the Create before it delivered.
+      assert d1 == c1
+      assert d2 == c2
+      # And every publish is a URI nobody has tombstoned.
+      assert length(Enum.uniq([c1, c2, c3])) == 3
+    end
+
+    test "a retried Create reuses the stored suffix, even after published_at moves",
+         %{actor: actor, org_id: org_id} do
+      post = published_post(actor)
+      post = CMS.unpublish_post!(post, actor: actor)
+      assert :ok = announce(post, "Delete", org_id)
+      post = CMS.publish_post!(post, actor: actor)
+      assert :ok = announce(post, "Create", org_id)
+
+      # `backdate_published_at` rewrites the column a fresh derivation would
+      # read; the object id already delivered must not follow it.
+      Ash.update!(post, %{published_at: ~U[2020-01-01 00:00:00.000000Z]},
+        action: :backdate_published_at,
+        authorize?: false
+      )
+
+      assert :ok = announce(post, "Create", org_id)
+
+      assert [%{"object" => %{"id" => id}}, %{"object" => %{"id" => id}}] =
+               activities(org_id, "Create")
+
+      assert id == "#{bare_id(post)}/#{DateTime.to_unix(post.published_at, :microsecond)}"
+    end
+
+    test "a retried Delete withdraws the same object id", %{actor: actor, org_id: org_id} do
+      post = published_post(actor)
+      post = CMS.unpublish_post!(post, actor: actor)
+      assert :ok = announce(post, "Delete", org_id)
+      post = CMS.publish_post!(post, actor: actor)
+      assert :ok = announce(post, "Create", org_id)
+      post = CMS.unpublish_post!(post, actor: actor)
+
+      assert :ok = announce(post, "Delete", org_id)
+      assert :ok = announce(post, "Delete", org_id)
+
+      assert [_bare, second, second] =
+               Enum.map(activities(org_id, "Delete"), & &1["object"]["id"])
+
+      refute second == bare_id(post)
+    end
+
+    test "a Delete of a hard-deleted record names its current object id", %{org_id: org_id} do
+      document_id = Ash.UUID.generate()
+      system = [actor: Federation.system(), tenant: org_id]
+
+      object = Federation.record_object_tombstone!(document_id, system)
+      Federation.mint_object_suffix!(object, 1_700_000_000_000_000, system)
+
+      # No such post: the worker's hard-delete fallback, with no published_at.
+      assert :ok = announce(%{id: document_id}, "Delete", org_id)
+
+      assert [delete] = activities(org_id, "Delete")
+      assert delete["object"]["id"] == "#{@origin}/ap/object/#{document_id}/1700000000000000"
+      assert %{tombstoned_at: %DateTime{}} = federated_object(org_id, document_id)
+    end
+
+    # A `Delete` that runs after the document was published again (a retry
+    # with backoff, or the two jobs overlapping) would withdraw the
+    # re-publish. Checked under the per-document lock, so it is skipped.
+    test "a Delete of a document published again since is stale and sends nothing",
+         %{actor: actor, org_id: org_id} do
+      post = published_post(actor)
+      assert :ok = announce(post, "Create", org_id)
+      post = CMS.unpublish_post!(post, actor: actor)
+      post = CMS.publish_post!(post, actor: actor)
+
+      assert :ok = announce(post, "Delete", org_id)
+      assert activities(org_id, "Delete") == []
+      assert federated_object(org_id, post.id) == nil
+
+      # Nothing was withdrawn, so the re-publish keeps the id followers have.
+      assert :ok = announce(post, "Create", org_id)
+      assert [_, second] = activities(org_id, "Create")
+      assert second["object"]["id"] == bare_id(post)
+    end
+
+    test "an Update of a withdrawn document mints its new id and goes out as its Create",
+         %{actor: actor, org_id: org_id} do
+      post = published_post(actor)
+      post = CMS.unpublish_post!(post, actor: actor)
+      assert :ok = announce(post, "Delete", org_id)
+      post = CMS.publish_post!(post, actor: actor)
+
+      # The re-publish's own Create has not run (gated out, or still queued).
+      assert :ok = announce(post, "Update", org_id)
+
+      assert activities(org_id, "Update") == []
+      assert [create] = activities(org_id, "Create")
+      suffix = DateTime.to_unix(post.published_at, :microsecond)
+      assert create["object"]["id"] == "#{bare_id(post)}/#{suffix}"
+
+      # The re-publish's job, when it runs, repeats that Create's id exactly.
+      assert :ok = announce(post, "Create", org_id)
+      assert [%{"id" => id}, %{"id" => id}] = activities(org_id, "Create")
+    end
+
+    test "a suffix is never negative, even for a publish dated before 1970",
+         %{actor: actor, org_id: org_id} do
+      post = published_post(actor)
+      post = CMS.unpublish_post!(post, actor: actor)
+      assert :ok = announce(post, "Delete", org_id)
+      post = CMS.publish_post!(post, actor: actor)
+
+      Ash.update!(post, %{published_at: ~U[1960-01-01 00:00:00.000000Z]},
+        action: :backdate_published_at,
+        authorize?: false
+      )
+
+      assert :ok = announce(post, "Create", org_id)
+      assert [create] = activities(org_id, "Create")
+      assert create["object"]["id"] == "#{bare_id(post)}/0"
+    end
+
+    # The delivery ledger is pruned after 30 days; a document unpublished a year
+    # ago is just as tombstoned on Mastodon today.
+    test "the record outlives the delivery ledger", %{actor: actor, org_id: org_id} do
+      post = published_post(actor)
+      assert :ok = announce(post, "Create", org_id)
+      post = CMS.unpublish_post!(post, actor: actor)
+      assert :ok = announce(post, "Delete", org_id)
+
+      KilnCMS.Repo.delete_all(Delivery)
+
+      post = CMS.publish_post!(post, actor: actor)
+      assert :ok = announce(post, "Create", org_id)
+
+      assert [create] = activities(org_id, "Create")
+      refute create["object"]["id"] == bare_id(post)
+    end
+
+    test "a Delete records the withdrawal even with no follower to send it to",
+         %{actor: actor, org_id: org_id} do
+      org_id
+      |> then(&Federation.list_followers!(authorize?: false, tenant: &1))
+      |> Enum.each(&Federation.destroy_follower!(&1, authorize?: false, tenant: org_id))
+
+      post = published_post(actor)
+      post = CMS.unpublish_post!(post, actor: actor)
+      assert :ok = announce(post, "Delete", org_id)
+
+      assert %{object_suffix: nil, tombstoned_at: %DateTime{}} = federated_object(org_id, post.id)
+    end
+
+    test "a Delete that fails a gate records nothing", %{actor: actor, org_id: org_id} do
+      post = published_post(actor)
+      post = CMS.unpublish_post!(post, actor: actor)
+
+      [settings] = Federation.list_site_federation!(authorize?: false, tenant: org_id)
+      Federation.disable_site_federation!(settings, authorize?: false, tenant: org_id)
+
+      assert :ok = announce(post, "Delete", org_id)
+      assert federated_object(org_id, post.id) == nil
+    end
+  end
+
   describe "what does not federate" do
     test "a draft", %{actor: actor, org_id: org_id} do
       post = CMS.create_post!(%{title: "Draft", slug: slug()}, actor: actor)

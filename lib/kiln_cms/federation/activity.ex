@@ -15,6 +15,13 @@ defmodule KilnCMS.Federation.Activity do
   *dereference*, so it is the delivery URL with the record id as a fragment-free
   path: `<origin>/ap/object/<uuid>`.
 
+  A document that has been withdrawn with a `Delete` and published again gets
+  a suffixed id instead, `<origin>/ap/object/<uuid>/<suffix>` (#3712): Mastodon
+  tombstones an object URI on `Delete` and refuses any later `Create` of it.
+  The document map carries the suffix as `:object_suffix`
+  (`KilnCMS.Federation.FederatedObject`); without one the id is the bare form,
+  which is what every document that was never withdrawn keeps.
+
   ## Content is Markdown-derived, not the raw block tree
 
   The `:llm` fired surface is already clean chunked Markdown of exactly the
@@ -35,16 +42,28 @@ defmodule KilnCMS.Federation.Activity do
           required(:url) => String.t(),
           optional(:summary) => String.t() | nil,
           optional(:published_at) => DateTime.t() | nil,
-          optional(:updated_at) => DateTime.t() | nil
+          optional(:updated_at) => DateTime.t() | nil,
+          optional(:object_suffix) => non_neg_integer() | nil
         }
 
   @doc "The AS2 public collection every federated object is addressed to."
   @spec public_collection() :: String.t()
   def public_collection, do: @public
 
-  @doc "The dereferenceable AS2 id for a Kiln document under a pinned origin."
-  @spec object_id(String.t(), String.t()) :: String.t()
-  def object_id(origin, document_id), do: "#{origin}/ap/object/#{document_id}"
+  @doc """
+  The dereferenceable AS2 id for a Kiln document under a pinned origin.
+
+  `suffix` is the document's current `object_suffix`
+  (`KilnCMS.Federation.FederatedObject`, #3712): `nil` for the bare
+  `<origin>/ap/object/<id>` every document starts with, an integer once a
+  withdrawn document has been published again.
+  """
+  @spec object_id(String.t(), String.t(), non_neg_integer() | nil) :: String.t()
+  def object_id(origin, document_id, suffix \\ nil)
+  def object_id(origin, document_id, nil), do: "#{origin}/ap/object/#{document_id}"
+
+  def object_id(origin, document_id, suffix) when is_integer(suffix),
+    do: "#{origin}/ap/object/#{document_id}/#{suffix}"
 
   @doc """
   The AS2 id of a document's `Create` or `Delete` — distinct from the object's.
@@ -80,7 +99,7 @@ defmodule KilnCMS.Federation.Activity do
   """
   @spec object(map(), map()) :: map()
   def object(document, identity) do
-    id = object_id(identity.origin, document.id)
+    id = object_id(identity.origin, document.id, document[:object_suffix])
 
     %{
       "id" => id,
@@ -128,12 +147,14 @@ defmodule KilnCMS.Federation.Activity do
   would hand every follower a copy of what was just withdrawn.
 
   `document` must carry the `published_at` of the publish being withdrawn
-  (`activity_id/4`), or the `Delete` gets a random id.
+  (`activity_id/4`), or the `Delete` gets a random id, and the
+  `:object_suffix` of the object being withdrawn (#3712), or the `Tombstone`
+  names the bare id.
   """
   @spec delete(map(), map()) :: map()
   def delete(document, identity) do
     tombstone = %{
-      "id" => object_id(identity.origin, document.id),
+      "id" => object_id(identity.origin, document.id, document[:object_suffix]),
       "type" => "Tombstone"
     }
 
