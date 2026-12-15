@@ -262,7 +262,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
         "They were already an admin here, above the tier you picked; nothing was lowered. Use Edit on Team to change it."
       )
 
-  defp added_message(%{outcome: :kept_legacy_tier}),
+  defp added_message(%{outcome: :kept_legacy_tier, membership: %{role: :editor}}),
     do:
       gettext(
         "They were already an editor here, above the tier you picked; nothing was lowered. Use Edit on Team to change it."
