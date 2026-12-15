@@ -144,9 +144,10 @@ defmodule KilnCMS.Automation.RuleWorker do
 
   # The payload is the event-time snapshot of the document, drafts included
   # (#2992). A reaction needs that snapshot (a `{{title}}` template, a
-  # `:broadcast`), so it cannot be read back by id; it is read in either shape
-  # `Automation.job_payload/1` accepts and dropped from the job's row once the
-  # job is finished, whichever way it finishes.
+  # `:broadcast`), so it cannot be read back by id; it is read sealed
+  # (`Automation.job_payload/1`; a pre-1.12 job's clear `"payload"` is cancelled,
+  # #3445) and dropped from the job's row once the job is finished, whichever
+  # way it finishes.
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"rule_id" => rule_id, "event" => event} = args} = job) do
     PrivateArgs.finishing(job, PrivateArgs.keys(__MODULE__), fn ->

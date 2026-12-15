@@ -9,6 +9,7 @@ defmodule KilnCMS.NewsletterTest do
   use KilnCMS.DataCase, async: false
 
   alias KilnCMS.CMS
+  alias KilnCMS.Jobs.PrivateArgs
   alias KilnCMS.Newsletter
 
   defp admin do
@@ -313,7 +314,8 @@ defmodule KilnCMS.NewsletterTest do
         args: %{
           "rule_id" => rule.id,
           "event" => "post.published",
-          "payload" => %{"id" => post.id, "title" => post.title, "slug" => post.slug},
+          "sealed" =>
+            PrivateArgs.seal(%{"id" => post.id, "title" => post.title, "slug" => post.slug}),
           "org_id" => rule.org_id
         }
       })

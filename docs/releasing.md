@@ -840,6 +840,32 @@ The cases that come up:
   in between can be missed by both, so **run the task again right before
   the contract release**. Records already converted or current are not
   rewritten.
+- **A queued job's args** are a contract too, and `mix kiln.migrations.check`
+  cannot see them: a job written by one release is run by whichever release
+  picks it up, possibly several releases later, since a queue is not drained
+  by an upgrade. Expand and contract apply as for a column. **Expand:** the new release
+  reads both shapes and writes the new one (release N). **Contract:** drop
+  the old shape's reader no earlier than N+1 (#3445 removed the form mail
+  and automation readers, which v1.11 and v1.12 stopped writing).
+  When you remove one:
+  - Give the old shape an explicit clause that ends the job visibly:
+    `{:cancel, reason}` naming the release that wrote it. Never let it fall
+    through to a catch-all that returns `:ok`, which would complete it with
+    nothing done. A cancelled `mail` job is listed as a delivery failure on
+    `/editor/mail`.
+  - Keep the removed keys in `KilnCMS.Jobs.PrivateArgs`'s registry if they
+    hold private data: rows that carry them outlive the reader, and the
+    scrub and the Sentry filter must still cover them. Drop them from the
+    row in the cancelling clause (`PrivateArgs.finishing/3`).
+  - Test that each worker cancels the old shape and does not complete it.
+  - Write an Upgrade note for upgrading from a release that wrote the old
+    shape. During a rolling deploy the old nodes keep queuing that shape, so
+    draining the queue first is not enough on its own: the note names a
+    release to step through (one that reads both shapes), or a
+    stop-the-world deploy that drains the queue (no job of that worker in
+    `available`, `scheduled`, `retryable` or `executing`) before the new
+    release starts. Update the "Rolling back past …" section for the change
+    below.
 
 ### The check
 
@@ -1390,7 +1416,42 @@ involved; the job args are the contract.
 - **During a rolling deploy**, an old node that picks up a new-shape job
   fails it, and Oban retries it on the mail backoff (five attempts over about
   81 minutes). Once a new node takes it, the mail goes out: delayed, not
-  lost. A job queued by an old node is still delivered by a new one.
+  lost. From v1.11.0 through v1.15.1, a job queued by an old node is still
+  delivered by a new one.
+- **From the release that includes #3445** (after v1.15.1), the workers no
+  longer read the old shape. A job that a release before v1.11.0 queued is
+  **cancelled unsent** when a node of that release picks it up: the mail is
+  never sent, and the job is listed as a delivery failure on `/editor/mail`
+  (platform admins; not on a site's `/editor/site-mail`) with the reason
+  "queued by a release before 1.11". Its `data` and `to` are dropped from
+  the row, so rolling back afterwards cannot resend it either. To avoid it,
+  upgrading from a release before v1.11.0:
+  - **Step through** any release from v1.11.0 to v1.15.1 first, and let the
+    `mail` queue drain on it. This is the way that works with a rolling
+    deploy.
+  - Or **stop every old node**, let nothing take new submissions, and drain
+    the `mail` queue before starting the new release. Draining while old
+    nodes still serve does not help: they keep queuing the old shape, and
+    the new nodes cancel it.
+
+  The queue is drained when this returns 0:
+
+  ```sql
+  SELECT count(*) FROM oban_jobs
+  WHERE worker IN ('KilnCMS.Forms.NotificationWorker', 'KilnCMS.Forms.AutoresponderWorker')
+    AND args ? 'data'
+    AND state IN ('available', 'scheduled', 'retryable', 'executing');
+  ```
+
+  To find what was not sent after the upgrade (the form's id stays in the
+  row; the submissions are on the form's Entries tab):
+
+  ```sql
+  SELECT id, worker, args->>'form_id' AS form_id, cancelled_at FROM oban_jobs
+  WHERE worker IN ('KilnCMS.Forms.NotificationWorker', 'KilnCMS.Forms.AutoresponderWorker')
+    AND state = 'cancelled'
+    AND errors::text LIKE '%queued by a release before 1.11%';
+  ```
 - **After rolling back**, every new-shape job still queued fails all five
   attempts and is discarded. The staff notifications and confirmations for
   those submissions are never sent; the submissions themselves are stored
@@ -1409,7 +1470,16 @@ can run side by side, and rolling back to v1.11 runs the sealed jobs
 still queued. A release before v1.11 reads only `"payload"`, so before
 rolling back that far, let the `default` queue drain of
 `KilnCMS.Automation.DispatchWorker` and `KilnCMS.Automation.RuleWorker`
-jobs. A v1.12 node still runs a clear-payload job a v1.11 node queued.
+jobs. From v1.12.0 through v1.15.1 a node still runs a clear-payload job a
+v1.11 node queued. From the release that includes #3445 it no longer
+does: such a job is cancelled without running its rule (reason "event
+payload not available"), and the payload is dropped from its row. No page
+lists these cancels; they are only in `oban_jobs`. Upgrading from v1.11.x or
+earlier, step through a release from v1.12.0 to v1.15.1 first, or stop every
+old node and let the `default` queue drain of those two workers (no such
+job whose args hold `payload` in `available`, `scheduled`, `retryable` or
+`executing`) before starting the new release. Draining while old nodes
+still serve does not help, for the reason above.
 
 To drop the private args that finished jobs still hold, for instance after
 restoring a backup taken before the upgrade, run

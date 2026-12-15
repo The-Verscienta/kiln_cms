@@ -14,9 +14,13 @@ defmodule KilnCMS.Forms.AutoresponderWorker do
   submission deleted or marked spam since, an autoresponder switched off, or
   an email field removed or renamed since sends nothing.
 
-  A job queued by a release before that carries the `data` and the `to`
-  address itself. It is still delivered to that address, and both are dropped
-  from its row once it finishes (`KilnCMS.Jobs.PrivateArgs`).
+  A job queued by a release before 1.11 carried the `data` and the `to`
+  address itself. This release no longer reads that shape (#3445): such a job
+  is cancelled, so it is listed as a delivery failure on /editor/mail rather
+  than completing unsent, and both are dropped from its row
+  (`KilnCMS.Jobs.PrivateArgs`). Upgrading from a release before 1.11 means
+  stepping through one from 1.11 to 1.15.1 first (`docs/releasing.md`,
+  "Rolling back past form mail jobs that carry ids").
 
   ## Suppressed addresses (#3051)
 
@@ -26,8 +30,7 @@ defmodule KilnCMS.Forms.AutoresponderWorker do
   job completes (it is not a delivery failure on /editor/mail) and logs at
   info level, naming the job, the form and the site, never the address. A
   list that cannot be read raises, so the job retries rather than sending past
-  it. Both job shapes are checked; a legacy job's `data` and `to` are dropped
-  on a skip as on a send.
+  it.
   """
   require Logger
 
@@ -39,6 +42,11 @@ defmodule KilnCMS.Forms.AutoresponderWorker do
   alias KilnCMS.Forms.Autoresponder
   alias KilnCMS.Jobs.PrivateArgs
   alias KilnCMS.Mail
+
+  # The cancel reason of a pre-1.11 job, shown on /editor/mail (first line,
+  # at most 240 characters with Oban's prefix; no address).
+  @legacy_shape "queued by a release before 1.11, whose job args this release no longer " <>
+                  "reads: confirmation not sent; the submission is on the form's Entries tab"
 
   @impl Oban.Worker
   def perform(
@@ -59,31 +67,28 @@ defmodule KilnCMS.Forms.AutoresponderWorker do
     end
   end
 
-  # Queued before #2992, with the submitted data and the address in the args.
-  # Remove on the same terms as `NotificationWorker`'s legacy clause.
-  def perform(%Oban.Job{args: %{"form_id" => form_id, "to" => to, "data" => data} = args} = job) do
+  # Queued by a release before 1.11 (#2992), with the submitted data and the
+  # address in the args. No longer read (#3445), on the same terms as
+  # `NotificationWorker`'s: cancelled, and the data and address dropped.
+  def perform(%Oban.Job{args: %{"data" => _data}} = job) do
     PrivateArgs.finishing(job, PrivateArgs.keys(__MODULE__), fn ->
-      tenant = tenant(args)
-
-      with {:ok, form, fields} <- responding_form(form_id, tenant),
-           :ok <- Mail.check_suppression(to, org_id: tenant) do
-        deliver(job, form, fields, to, data, tenant)
-      else
-        :skip -> :ok
-        {:skip, :suppressed} -> suppressed(job, form_id, tenant)
-        {:error, error} -> {:error, error}
-      end
+      {:cancel, @legacy_shape}
     end)
   end
 
   # A job holding neither shape: a legacy job whose `data` was already dropped
   # (`PrivateArgs.finishing/3` forgets before Oban acks it, so a node lost in
-  # between leaves it executing with no data, and Lifeline re-queues it). The
-  # mail went out; nothing is left to send.
-  def perform(%Oban.Job{id: id}) do
-    # `:ok`, not `{:cancel, _}`: a cancelled `mail` job is listed as a delivery
-    # failure on /editor/mail, and nothing failed here.
-    Logger.info("form autoresponder job #{id}: submission no longer in the job, nothing sent")
+  # between leaves it executing with no data, and Lifeline re-queues it). On
+  # this release that run was the cancel above, so its mail was not sent, but
+  # an earlier release's run may have sent it: nothing tells them apart.
+  # `:ok`, not `{:cancel, _}`, so a sent mail is not reported as failed; the
+  # warning is the trace left of an unsent one.
+  def perform(%Oban.Job{id: id, args: args}) do
+    Logger.warning(
+      "form autoresponder job #{id} (form #{args["form_id"]}): submission no longer " <>
+        "in the job, nothing sent; if a release before 1.11 queued it, its mail never went out"
+    )
+
     :ok
   end
 

@@ -11,6 +11,7 @@ defmodule KilnCMS.AutomationIntelligenceTest do
   alias KilnCMS.Automation.Rule
   alias KilnCMS.Automation.RuleWorker
   alias KilnCMS.CMS
+  alias KilnCMS.Jobs.PrivateArgs
   alias KilnCMS.Search.BlockIndexer
   alias KilnCMS.Search.VectorCache
 
@@ -129,7 +130,8 @@ defmodule KilnCMS.AutomationIntelligenceTest do
       args: %{
         "rule_id" => rule.id,
         "event" => event,
-        "payload" => %{"id" => post.id, "title" => post.title, "slug" => post.slug},
+        "sealed" =>
+          PrivateArgs.seal(%{"id" => post.id, "title" => post.title, "slug" => post.slug}),
         "org_id" => rule.org_id
       }
     })

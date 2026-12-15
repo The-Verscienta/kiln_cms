@@ -207,21 +207,20 @@ defmodule KilnCMS.Automation do
   defp unique_opts(_payload), do: []
 
   @doc """
-  The event payload an automation job carries (#2992), from either shape:
-  `"sealed"` (`KilnCMS.Jobs.PrivateArgs.seal/1`), as `handle_event/3` and the
-  rule fan-out write it since 1.12, or `"payload"` in the clear, as a job
-  queued by an earlier release carries it. Reading both is what lets those
-  jobs still run on a node of this release during a rolling deploy.
+  The event payload an automation job carries (#2992): `"sealed"`
+  (`KilnCMS.Jobs.PrivateArgs.seal/1`), as `handle_event/3` and the rule
+  fan-out write it since 1.12.
 
     * `{:error, :unreadable}` — the seal does not open under any
       `secret_key_base` this deployment knows;
-    * `{:error, :unavailable}` — the job carries neither, as a finished job
-      does once its private args were dropped.
+    * `{:error, :unavailable}` — the job carries no sealed payload: a finished
+      job once its private args were dropped, or a job queued by a release
+      before 1.12, whose `"payload"` in the clear this release no longer reads
+      (#3445). Upgrading from one means stepping through a release from 1.12
+      to 1.15.1 first (`docs/releasing.md`).
   """
   @spec job_payload(map()) :: {:ok, term()} | {:error, :unreadable | :unavailable}
   def job_payload(%{"sealed" => sealed}), do: KilnCMS.Jobs.PrivateArgs.open(sealed)
-
-  def job_payload(%{"payload" => payload}), do: {:ok, payload}
   def job_payload(_args), do: {:error, :unavailable}
 
   @doc "The cancel reason for a job whose payload `job_payload/1` could not read."
@@ -229,7 +228,9 @@ defmodule KilnCMS.Automation do
   def describe_payload_error(:unreadable), do: KilnCMS.Jobs.PrivateArgs.describe_unreadable()
 
   def describe_payload_error(:unavailable),
-    do: "event payload no longer available: the job carries none"
+    do:
+      "event payload not available: the job carries no sealed payload (a job queued by " <>
+        "a release before 1.12 carries it unsealed, which this release no longer reads)"
 
   # Derived from the canonical Rule.triggers/0 so a new lifecycle trigger only
   # has to be added there (not also here).

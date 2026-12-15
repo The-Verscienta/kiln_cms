@@ -3,8 +3,8 @@ defmodule KilnCMS.Automation.JobArgsTest do
   An automation job's payload — the event's serialized document, drafts
   included — is written sealed (`KilnCMS.Jobs.PrivateArgs.seal/1`), so the
   pending row holds no document text, and it leaves the job's row once the
-  job is finished (#2992). The readers still accept it in the clear, the
-  shape a job queued by a release before 1.12 carries.
+  job is finished (#2992). A job queued by a release before 1.12 carries it in
+  the clear, which the workers no longer read (#3445): they cancel it.
 
   Jobs are inserted and drained rather than `perform_job/3`'d: the worker's
   write to its own row is the behavior under test, and a job with no id has
@@ -156,28 +156,29 @@ defmodule KilnCMS.Automation.JobArgsTest do
     end
   end
 
-  describe "a clear payload (a job queued by a release before 1.12)" do
-    test "a dispatch job still matches, fans out, and forgets it" do
-      topic = "job-args-legacy-#{System.unique_integer([:positive])}"
-      Phoenix.PubSub.subscribe(KilnCMS.PubSub, "automation:#{topic}")
-      rule(%{trigger_event: :published, action: :broadcast, config: %{"topic" => topic}})
+  describe "a clear payload (a job queued by a release before 1.12, #3445)" do
+    # No longer read: cancelled, so it does not complete as if it had run, and
+    # the payload is dropped from the row like any finished job's.
+    test "a dispatch job is cancelled without fanning out, and forgets it" do
+      rule(%{trigger_event: :published, action: :broadcast, config: %{"topic" => "legacy"}})
 
-      %{"event" => "post.published", "org_id" => org_id(), "payload" => payload()}
-      |> DispatchWorker.new()
-      |> Oban.insert!()
+      job =
+        %{"event" => "post.published", "org_id" => org_id(), "payload" => payload()}
+        |> DispatchWorker.new()
+        |> Oban.insert!()
 
       drain()
 
-      assert_receive {:automation_event, "post.published", %{"title" => "Draft secret"}}, 2_000
-
-      for worker <- [DispatchWorker, RuleWorker] do
-        assert [row] = rows(worker)
-        assert row.state == "completed"
-        refute Map.has_key?(row.args, "payload")
-      end
+      row = Repo.get!(Oban.Job, job.id)
+      assert row.state == "cancelled"
+      refute Map.has_key?(row.args, "payload")
+      assert [%{"error" => error}] = row.errors
+      assert error =~ "before 1.12"
+      refute error =~ "Draft secret"
+      assert rows(RuleWorker) == []
     end
 
-    test "a rule job's email renders the snapshot" do
+    test "a rule job is cancelled without running its reaction, and forgets it" do
       r =
         rule(%{
           trigger_event: :published,
@@ -188,16 +189,21 @@ defmodule KilnCMS.Automation.JobArgsTest do
       job = rule_job!(r, %{"payload" => payload(%{"title" => "Clear news"})})
       drain()
 
-      assert_email_sent(fn email -> assert email.subject == "Live: Clear news" end)
-
+      assert_no_email_sent()
       row = Repo.get!(Oban.Job, job.id)
-      assert row.state == "completed"
+      assert row.state == "cancelled"
       refute Map.has_key?(row.args, "payload")
+      assert [%{"error" => error}] = row.errors
+      assert error =~ "before 1.12"
+    end
+
+    test "job_payload/1 no longer reads it" do
+      assert {:error, :unavailable} = Automation.job_payload(%{"payload" => payload()})
     end
   end
 
   describe "a sealed payload" do
-    test "a rule's email renders the snapshot as it does from a plain payload" do
+    test "a rule's email renders the sealed snapshot" do
       r =
         rule(%{
           trigger_event: :published,
@@ -270,7 +276,7 @@ defmodule KilnCMS.Automation.JobArgsTest do
       row = Repo.get!(Oban.Job, job.id)
       assert row.state == "cancelled"
       assert [%{"error" => error}] = row.errors
-      assert error =~ "no longer available"
+      assert error =~ "event payload not available"
     end
   end
 
