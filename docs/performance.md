@@ -217,7 +217,8 @@ the cron triggers (`config/config.exs`):
 ```elixir
 queues: [firing: 5, search: 5, mail: 3, newsletter: 3, billing: 3, media: 3, webhooks: 3,
          scheduling: 5, link_check: 3, federation: 3, push: 3, backups: 1, backup_steps: 1,
-         occurrence_backfill: 1, billing_sweeper: 1, backup_operations: 3, default: 10]
+         occurrence_backfill: 1, billing_sweeper: 1, billing_maintenance: 1, backup_operations: 3,
+         default: 10]
 ```
 
 | Queue        | Workers                                                |
@@ -237,6 +238,7 @@ queues: [firing: 5, search: 5, mail: 3, newsletter: 3, billing: 3, media: 3, web
 | `backups`    | `Backups.Worker`: only jobs enqueued before #2218, which it hands to `backup_steps`; still in 1.11, removed in a later release |
 | `occurrence_backfill` | `Events.BackfillWorker`: the boot-time recompute of events' next dates, one job per recurrence engine version per day, ten minutes after boot ([events.md](events.md#recomputing-stored-dates-at-boot)) |
 | `billing_sweeper` | The billing webhook sweeper's AshOban scheduler and worker jobs (`Billing.WebhookEvent`'s `redrive` and `give_up` triggers, every ten minutes): re-enqueue a provider event left with no job, or give up on it ([memberships.md](memberships.md#the-webhook-sweeper)) |
+| `billing_maintenance` | Billing's scheduled upkeep (#3303, #3304): the daily purge of settled provider webhook events past retention ([memberships.md](memberships.md#retention-of-recorded-events)) and the hourly membership reconcile, which calls the payment provider for each stale membership ([memberships.md](memberships.md#reconciling-memberships-with-the-provider)). Apart from `billing_sweeper` so a slow provider never holds up the webhook sweeper |
 | `backup_operations` | `Backups.Before.OperationWorker`: the editor operations that back up first, Empty trash and deleting a form that has submissions. Each job holds its slot while it waits for its backup, up to 2 hours (job timeout 150 minutes), so at most 3 run at once instance-wide and the request refuses a fourth ([backups.md](backups.md#backups-before-risky-operations-2228)) |
 | `scheduling` | Every-minute AshOban triggers (scheduled publish, scheduled unpublish/embargo) |
 | `default`    | Daily AshOban triggers (trash purge, untitled sweep), and the boot-time and cron jobs that have no queue of their own, among them `Jobs.PrivateArgsScrub` (drops private args from finished jobs, ten minutes after boot and daily), `Backups.OperationHoldSweepWorker` (moves along backup holds, every 5 minutes), `Backups.OperationHoldKeepWorker` (removes an ended hold's `.keep`) and `Accounts.ErasureBackfill` |
@@ -251,11 +253,11 @@ the other direction: a large newsletter blast must not starve transactional `mai
 inbound payment webhook must not queue behind one — a delayed entitlement event is a paying
 member locked out of what they just bought.
 
-The `backup_steps`, `occurrence_backfill` and `billing_sweeper` queues are isolated for the
+The `backup_steps`, `occurrence_backfill`, `billing_sweeper` and `billing_maintenance` queues are isolated for the
 version they run under rather than for load: during a rolling deploy, a node of the previous
 release still polls `default`, and would run a newer release's job with the older code, or
 fail a job whose worker module it does not have. A deployment that builds Oban's `queues:`
-list itself must carry all three, or their jobs are queued and never run.
+list itself must carry all four, or their jobs are queued and never run.
 
 **Pool sizing.** Total worker concurrency above is 53, plus 1 for the backup directory queue
 each node starts at runtime, all sharing the Ecto pool with web requests. Size `POOL_SIZE` (in `config/runtime.exs`) so jobs and web requests don't starve

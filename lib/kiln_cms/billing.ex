@@ -148,6 +148,8 @@ defmodule KilnCMS.Billing do
       define :webhook_event_by_event_id, action: :by_event_id, args: [:provider_event_id]
       define :recent_webhook_events, action: :recent
       define :purgeable_webhook_events, action: :purgeable, args: [:before]
+      # The retention purge's delete (#3303); see `purge_webhook_events/1`.
+      define :purge_webhook_event, action: :purge
       define :destroy_webhook_event, action: :destroy
     end
 
@@ -400,6 +402,78 @@ defmodule KilnCMS.Billing do
     end
 
     :ok
+  end
+
+  # Rows per page of the retention purge: one keyset read and one `DELETE`.
+  @purge_chunk 500
+
+  @doc """
+  Delete recorded provider webhook events past their retention (#3303).
+
+  Only settled ones: `:processed` and `:ignored` rows whose `inserted_at` is
+  older than `KilnCMS.Billing.WebhookEvent.retention_days/0`. Unsettled and
+  given-up rows are kept for an operator. Called daily by
+  `KilnCMS.Billing.WebhookEventPurgeWorker`.
+
+  Pages through the rows by id, `:chunk_size` (#{@purge_chunk}) at a time, and
+  deletes each page in one statement, so a first run over a large backlog
+  neither holds one long transaction nor loads every row.
+
+  **Fails closed.** Both the read and the delete run as `system/0` with
+  authorization as an error, not a filter: a lost grant raises rather than
+  selecting nothing and reporting `{:ok, 0}`, a purge that purged nothing.
+
+  Options: `:before` (a cutoff in place of the retention period) and
+  `:chunk_size`. Returns `{:ok, deleted_count}`.
+  """
+  @spec purge_webhook_events(keyword()) :: {:ok, non_neg_integer()}
+  def purge_webhook_events(opts \\ []) do
+    cutoff =
+      Keyword.get_lazy(opts, :before, fn ->
+        DateTime.add(
+          DateTime.utc_now(),
+          -KilnCMS.Billing.WebhookEvent.retention_days() * 86_400,
+          :second
+        )
+      end)
+
+    {:ok, purge_pages(cutoff, Keyword.get(opts, :chunk_size, @purge_chunk), nil, 0)}
+  end
+
+  defp purge_pages(cutoff, chunk, after_id, deleted) do
+    # `system/0` is admitted on `WebhookEvent` for `:purgeable` and `:purge`
+    # only. The cutoff is computed here, never caller input from a request.
+    page =
+      purgeable_webhook_events!(cutoff,
+        actor: system_actor(),
+        authorize_with: :error,
+        query: [
+          filter: if(after_id, do: [id: [greater_than: after_id]], else: []),
+          sort: [id: :asc],
+          limit: chunk,
+          select: [:id]
+        ]
+      )
+
+    case page do
+      [] ->
+        deleted
+
+      page ->
+        %Ash.BulkResult{status: :success} =
+          purge_webhook_event!(page,
+            actor: system_actor(),
+            bulk_options: [
+              authorize_query_with: :error,
+              authorize_changeset_with: :error,
+              strategy: [:atomic_batches, :stream],
+              batch_size: chunk,
+              return_errors?: true
+            ]
+          )
+
+        purge_pages(cutoff, chunk, List.last(page).id, deleted + length(page))
+    end
   end
 
   @doc "The configured `KilnCMS.Billing.Provider` implementation."

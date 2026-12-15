@@ -119,7 +119,7 @@ defmodule KilnCMS.Billing.SystemActorAuthorizationTest do
                Billing.get_webhook_event(row.id, actor: user(:editor), authorize_with: :error)
     end
 
-    test "the system actor may not list, look up by provider id, or sweep events" do
+    test "the system actor may not list or look up by provider id" do
       row = event_row()
       sys = Billing.system()
 
@@ -131,10 +131,14 @@ defmodule KilnCMS.Billing.SystemActorAuthorizationTest do
                  actor: sys,
                  authorize_with: :error
                )
+    end
 
-      assert {:error, %Ash.Error.Forbidden{}} =
+    # The retention purge's read (#3303) is the system actor's; its delete is
+    # covered in `KilnCMS.Billing.WebhookEventPurgeTest`.
+    test "the system actor selects purgeable events" do
+      assert {:ok, _rows} =
                Billing.purgeable_webhook_events(DateTime.utc_now(),
-                 actor: sys,
+                 actor: Billing.system(),
                  authorize_with: :error
                )
     end

@@ -208,7 +208,8 @@ defmodule KilnCMS.Billing.Changes.RecordTransition do
         # transitions run as the system actor (no `:id`), and their provenance is
         # the event id above.
         actor_id: actor_id(context.actor),
-        note: membership.note
+        note: membership.note,
+        metadata: metadata(changeset)
       },
       # The trail is append-only to every person; `MembershipEvent` admits the
       # billing system actor by name (#1402, #1659). A refused append fails
@@ -217,6 +218,16 @@ defmodule KilnCMS.Billing.Changes.RecordTransition do
       actor: Billing.system(),
       tenant: membership.org_id
     )
+  end
+
+  # A transition no provider event caused says what did (#3304): the reconcile
+  # sweep's carries `%{"source" => "reconcile"}`, since its `provider_event_id`
+  # is nil like an admin comp's. `:comp` and `:uncomp` have no such argument.
+  defp metadata(changeset) do
+    case Map.get(changeset.arguments, :source) do
+      nil -> %{}
+      source -> %{"source" => Atom.to_string(source)}
+    end
   end
 
   # `%KilnCMS.SystemActor{}` (#1402) has no `:id` — `context.actor.id` on it
