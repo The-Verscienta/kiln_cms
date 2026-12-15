@@ -178,6 +178,95 @@ defmodule KilnCMS.Challenge.RegistryTest do
     end
   end
 
+  # #2508: Phoenix compiles its own `:filter_parameters` before the plugins
+  # load, so Kiln keeps its list under `:kiln_cms` and compiles it into
+  # Phoenix's key at boot (`KilnCMS.Application.filter_parameters/3`), with
+  # every provider's field appended. Called with its inputs, not through the
+  # application env every other test logs through.
+  describe "the request log's filter, built at boot" do
+    setup do
+      enable!(providers: [Providers.WithField, KilnCMS.ChallengeFake])
+      Registry.reset()
+      on_exit(&Registry.reset/0)
+      :ok
+    end
+
+    defp boot(phoenix, kiln),
+      do: KilnCMS.Application.filter_parameters(phoenix, kiln, Registry.response_fields())
+
+    test "masks a plugin provider's field, with Kiln's list and its credential keys" do
+      assert {filter, []} = boot(nil, ["password"])
+      assert {:compiled, _keys, _values} = filter
+
+      params = %{
+        "with-field-response" => "plugin-token",
+        "password" => "pw",
+        "token" => "socket-token",
+        "name" => "Ada"
+      }
+
+      assert Phoenix.Logger.filter_values(params, filter) == %{
+               "with-field-response" => "[FILTERED]",
+               "password" => "[FILTERED]",
+               "token" => "[FILTERED]",
+               "name" => "Ada"
+             }
+    end
+
+    test "the default configuration masks it too" do
+      assert {filter, []} = boot(nil, Application.get_env(:kiln_cms, :filter_parameters))
+
+      assert Phoenix.Logger.filter_values(%{"with-field-response" => "plugin-token"}, filter) ==
+               %{"with-field-response" => "[FILTERED]"}
+    end
+
+    test "an operator's own Phoenix list is theirs: checked, never extended" do
+      # Every built-in provider's field, none of the plugin's.
+      operator =
+        Phoenix.Logger.compile_filter([
+          "password",
+          "token",
+          "cf-turnstile-response",
+          "g-recaptcha-response"
+        ])
+
+      assert {filter, [{"challenge_response_fields", message} | _credentials]} =
+               boot(operator, ["password"])
+
+      # An entry of Kiln's own list it misses is reported too.
+      assert {_filter, warnings} = boot(operator, ["password", "email"])
+
+      assert {"filter_parameters_kiln", kiln} =
+               List.keyfind(warnings, "filter_parameters_kiln", 0)
+
+      assert kiln =~ "does not filter email:"
+
+      assert message =~
+               "A human-verification provider posts its token as with-field-response, " <>
+                 "which the request log does not filter"
+
+      assert Phoenix.Logger.filter_values(%{"with-field-response" => "plugin-token"}, filter) ==
+               %{"with-field-response" => "plugin-token"}
+    end
+
+    test "a keep list stays a keep list" do
+      assert {{:keep, ["id"]}, []} = boot({:keep, ["id"]}, ["password"])
+    end
+
+    test "a warning names the list in use" do
+      assert {_filter, [{"challenge_response_fields", phoenix} | _]} =
+               boot(Phoenix.Logger.compile_filter(["password"]), ["password"])
+
+      assert phoenix =~ "add it to config :phoenix, :filter_parameters."
+
+      # Kiln's own list warns only as a keep list; a plain one is appended to.
+      assert {_filter, [{"challenge_response_fields", kiln} | _]} =
+               boot(nil, {:keep, ["with-field-response"]})
+
+      assert kiln =~ "add it to config :kiln_cms, :filter_parameters."
+    end
+  end
+
   describe "an operator's id nothing answers to" do
     test "turns verification off, and says which ids exist — once a minute" do
       enable!(provider: "nobody_installed_this")

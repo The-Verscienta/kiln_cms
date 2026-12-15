@@ -1001,7 +1001,15 @@ config :phoenix, :json_library, Jason
 # keys (config/runtime/console.exs); the secret defaults to CHALLENGE_SECRET_KEY.
 config :kiln_cms, KilnCMS.Challenge, secret_key: {:env, %{"var" => "CHALLENGE_SECRET_KEY"}}
 
-config :phoenix, :filter_parameters, [
+# The request log's parameter filter. Kept under `:kiln_cms`, not Phoenix's own
+# `:filter_parameters`: Phoenix compiles that when it starts, before the plugins
+# are loaded, so `KilnCMS.Application` compiles this list into it at boot
+# instead, with every installed human-verification provider's field appended
+# (#2508). An overlay extends Kiln's filter by setting this key (copy the list
+# and add to it). One that sets `config :phoenix, :filter_parameters` itself
+# replaces Kiln's filter outright: Kiln then appends nothing to it, and only
+# warns at boot about a field it misses.
+config :kiln_cms, :filter_parameters, [
   "password",
   "passphrase",
   "preview_token",
@@ -1013,7 +1021,7 @@ config :phoenix, :filter_parameters, [
   # Human-verification tokens (#2249): ours, and the fields the built-in
   # providers' own markup posts (reCAPTCHA's always, Turnstile's if it were
   # ever rendered with its default input). A plugin provider's field is added
-  # at boot when it can be (`KilnCMS.Application`).
+  # at boot (`KilnCMS.Application`).
   "challenge_token",
   "cf-turnstile-response",
   "g-recaptcha-response",
@@ -1038,6 +1046,13 @@ config :phoenix, :filter_parameters, [
   # it also masks `notify_emails`, `email_verified` and the like.
   "email"
 ]
+
+# Phoenix's own key, left empty for `KilnCMS.Application` to fill at boot. nil
+# (not Phoenix's default `["password", "token"]`) is how boot tells Kiln's
+# filter from one an overlay set here itself, and Phoenix compiles nothing
+# while it is nil. Nothing writes params before the boot fills it; anything
+# that did would raise rather than log them unfiltered.
+config :phoenix, :filter_parameters, nil
 
 # The embedded form's human-verification mount (#2249): an esbuild profile of
 # its own, with no splitting, since the embed iframe loads this one file and
