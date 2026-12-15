@@ -437,12 +437,18 @@ Why an invitation is not an account until it is accepted: [ADR 0050](decisions/0
      rejected: adding the address reverses that rejection
      ([Invitations and registrations](#invitations-and-registrations)).
 
-   **Add or invite** writes exactly the tier you picked. That includes an
-   account with no membership that still holds a legacy editor or admin role:
-   picking *Viewer* for it makes it a viewer on this site. Picking is a
-   decision, and the notice mail names the tier. An invitation the person
-   accepts themselves never lowers such an account
-   ([If the invitee is already a member](#if-the-invitee-is-already-a-member)).
+   - "They were already an editor here, above the tier you picked; nothing
+     was lowered. Use Edit to change it." (or "an admin"). The address has a
+     confirmed account with **no membership at all** that still holds a
+     legacy editor or admin role (it shows as *legacy* on the default site),
+     and you picked a lower tier on the default site. **Add or invite** never
+     lowers anyone, as an accepted invitation never does
+     ([If the invitee is already a member](#if-the-invitee-is-already-a-member)):
+     the legacy tier is written to a membership of its own and kept, and the
+     notice mail names that tier. A custom role you picked is not applied,
+     because it went with the lower tier. If you did mean to lower the
+     account, click **Edit** on its row in the member list and pick the tier
+     there. A tier at or above the legacy role is an ordinary add.
 
    If the site [requires two-step sign-in](two-factor-auth.md#requiring-two-step-sign-in-on-a-site)
    of the tier you picked and the person has no second factor, the message
@@ -670,14 +676,12 @@ or a higher** tier is an ordinary join at the invited tier, with no carry. A
 custom role on a lower-tier invitation is not applied in this case; edit the
 member's row on Team afterwards if you want it. Invitations to a site other
 than the default one already carried the legacy tier first. An admin's own
-**Add or invite** is different: the tier you pick in the dropdown is a
-deliberate choice and is written as picked, even below the account's legacy
-role (step 3 of [Invite someone](#invite-someone-to-a-site)). Whether it
-should be is still open as
-[#3178](https://github.com/The-Verscienta/kiln_cms/issues/3178). Approving a
-default-site registration that the site's own single sign-on queued for such an
-account may lower it too (**Approve** on **Registrations** lets it in as a
-viewer); that is not confirmed yet
+**Add or invite** follows the same rule (#3178): picking a lower tier for such
+an account keeps its legacy tier and says so (step 3 of
+[Invite someone](#invite-someone-to-a-site)); use **Edit** on Team afterwards
+to lower it on purpose. Approving a default-site registration that the site's
+own single sign-on queued for such an account may lower it too (**Approve** on
+**Registrations** lets it in as a viewer); that is not confirmed yet
 ([#3179](https://github.com/The-Verscienta/kiln_cms/issues/3179)), so check
 its tier on Team after approving and raise it with **Edit** if it dropped. The
 custom role dropped from a lower-tier invitation is
@@ -736,6 +740,9 @@ Accounts.add_or_invite_member(
 `outcome` is `:added` (with `membership:`), `:approved` or
 `:approved_over_rejection` (a confirmed account's waiting or rejected
 registration on the site approved with the chosen tier, with `membership:`),
+`:kept_legacy_tier` (an account with no membership whose legacy tier is
+above the one picked for the default site, kept rather than lowered, with
+`membership:`, the carried row at the legacy tier, #3178),
 `:invited` or `:reinvited` (an expired invitation sent again, with
 `invitation:`). A refusal is
 `{:error, %Ash.Error.Invalid{}}` carrying a

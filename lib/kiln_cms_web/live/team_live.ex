@@ -121,6 +121,9 @@ defmodule KilnCMSWeb.TeamLive do
            gettext("Their registration on this site is approved, and they are now a member.")
          )}
 
+      {:ok, %{outcome: :kept_legacy_tier, membership: membership}} ->
+        {:noreply, added(socket, membership, kept_legacy_tier_message(membership.role))}
+
       {:ok, %{outcome: :approved_over_rejection, membership: membership}} ->
         {:noreply,
          added(
@@ -606,6 +609,21 @@ defmodule KilnCMSWeb.TeamLive do
 
   defp erased?(%{anonymized_at: %DateTime{}}), do: true
   defp erased?(_user), do: false
+
+  # An account with no membership kept its higher legacy tier rather than take
+  # the one picked (#3178). Only a tier above the pick is kept, so never a
+  # viewer.
+  defp kept_legacy_tier_message(:admin),
+    do:
+      gettext(
+        "They were already an admin here, above the tier you picked; nothing was lowered. Use Edit to change it."
+      )
+
+  defp kept_legacy_tier_message(_editor),
+    do:
+      gettext(
+        "They were already an editor here, above the tier you picked; nothing was lowered. Use Edit to change it."
+      )
 
   # A member added (or a registration approved) here: the confirmation, and
   # the two-step sign-in warning when their new tier needs a factor they lack

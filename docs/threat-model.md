@@ -2392,11 +2392,14 @@ creates an account and grants a site tier.
   re-read under `AccountLock.share/1`, and the accept reports `:already_member`
   rather than joining at the lower tier. Only the standing role is protected, so
   a live temporary grant never makes an invitation a carry. An admin's explicit
-  Add (`AddOrInvite`) still writes the chosen tier, by design. Left open, each
-  tracked as #3178, #3179 and #3180: the console Add can still demote an unaffiliated legacy
-  account; `queue_registration` / `approve_registration` can demote a legacy
-  account queued through site single sign-on; and a custom role on a swallowed
-  invitation is silently not applied. Because accepting can now raise, a pending
+  Add (`AddOrInvite`) follows the same rule (#3178): it carries
+  through the same `Invitations.carry_and_relist/5`, inside a transaction of
+  its own, and a pick below the standing legacy tier reports
+  `:kept_legacy_tier` with the carried row instead of writing the pick (the
+  admin lowers it with an explicit Edit afterwards). Left open, tracked as
+  #3179 and #3180: `queue_registration` / `approve_registration` can demote a
+  legacy account queued through site single sign-on; and a custom role on a
+  swallowed invitation or a kept add is silently not applied. Because accepting can now raise, a pending
   invitation would otherwise outlive a demotion: `OrgMembership` `:update`
   (when it changes `role` or `role_id`) and `:destroy` delete the pending
   invitation for the member's address on the membership's own site

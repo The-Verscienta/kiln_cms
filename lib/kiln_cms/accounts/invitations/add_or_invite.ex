@@ -9,6 +9,7 @@ defmodule KilnCMS.Accounts.Invitations.AddOrInvite do
   | has a **confirmed** account with a registration here awaiting approval | the registration approved with the chosen tier, and a notice mail (`:approved`) |
   | has a **confirmed** account with a registration here that was rejected | the same, said as overriding the rejection (`:approved_over_rejection`) |
   | has a **confirmed** account | a membership now, and a notice mail (`:added`) |
+  | has a **confirmed** account with no membership, and a legacy tier above the one picked for the default site | that tier kept on a membership of its own, and a notice mail naming it (`:kept_legacy_tier`) |
   | has a live invitation here | refused, `:already_invited` |
   | has an expired invitation here | sent again with a new token (`:reinvited`) |
   | anything else, an unconfirmed account included | invited (`:invited`) |
@@ -25,11 +26,17 @@ defmodule KilnCMS.Accounts.Invitations.AddOrInvite do
   outcome names that case, so the Team page can say a rejection was reversed
   rather than let it pass as an ordinary add.
 
-  A direct add writes the tier the admin chose, even below the standing legacy
-  tier of an account with no membership (#2574): the dropdown is a deliberate
-  decision and the notice mail names it. An invitation the invitee accepts
-  never lowers (`Invitations.grant_membership/4`), because no one chose the
-  lower tier for that account.
+  A direct add never lowers anyone either (#3178), as an accepted invitation
+  never does (`Invitations.grant_membership/4`, #2574). An account with no
+  membership at all holds its standing `User.role` on the default site; when
+  that outranks the tier picked for the default site, the standing tier is
+  carried onto a membership of its own (`Invitations.carry_and_relist/5`) and
+  kept: the outcome is `:kept_legacy_tier`, its `membership` the carried row,
+  and the notice mail names that tier. The picked custom role is not applied
+  then (it belongs to the lower tier); the admin changes the row with Edit
+  afterwards if they meant to lower it. A pick at or above the standing tier
+  is an ordinary `:added`. An add to another site carries the legacy tier onto
+  the default site first, as it always has, and then writes the pick.
 
   ## A site admin only invites
 
@@ -59,7 +66,8 @@ defmodule KilnCMS.Accounts.Invitations.AddOrInvite do
 
   Not one transaction (`transaction? false` is the generic action default): the
   invitation's mail budget is charged in `before_transaction`, which cannot run
-  inside one, and the notice mail goes after the membership commits.
+  inside one, and the notice mail goes after the membership commits. A direct
+  add opens its own, around the legacy carry and the membership only.
   """
   use Ash.Resource.Actions.Implementation
 
@@ -71,6 +79,8 @@ defmodule KilnCMS.Accounts.Invitations.AddOrInvite do
   alias KilnCMS.Accounts.Invitation
   alias KilnCMS.Accounts.Invitations
   alias KilnCMS.Accounts.User.Senders.SendMembershipNotice
+  alias KilnCMS.AfterCommit
+  alias KilnCMS.Repo
   alias KilnCMS.Security.Recorder
 
   @impl true
@@ -124,10 +134,59 @@ defmodule KilnCMS.Accounts.Invitations.AddOrInvite do
 
   # --- a confirmed account: a membership now -------------------------------
 
+  # The carry and the membership in one transaction: the default-site carry
+  # reads the standing tier under `AccountLock.share/1`, which holds only
+  # until the commit. The notice and the retirement wait for it.
   defp add(user, args, opts) do
+    # Every effect the writes leave for after the commit goes through
+    # `AfterCommit.run/1`, held here until this transaction commits.
+    opts =
+      Keyword.update(opts, :context, AfterCommit.context(), &Map.merge(&1, AfterCommit.context()))
+
+    result =
+      AfterCommit.deferring(fn ->
+        Repo.transaction(fn -> committed(carry_then_create(user, args, opts)) end)
+      end)
+
+    with {:ok, {outcome, membership}} <- result do
+      retire_pending(args, opts)
+      notify(user, membership, opts)
+      {:ok, %{outcome: outcome, membership: membership}}
+    end
+  end
+
+  defp committed({:ok, added}), do: added
+  defp committed({:error, error}), do: Repo.rollback(error)
+
+  # An account with no membership whose standing legacy tier outranks the
+  # picked one has that tier carried onto a row of its own here first, and
+  # the add then finds it: the tier is kept, never lowered (#3178), as an
+  # invitation never lowers (#2574). The picked custom role goes with the
+  # picked tier. An equal or higher pick carries nothing and is written.
+  #
+  # A row here that the carry did not lead to (another admin's add committed
+  # since the first read) is someone else's write: refused as a member, as
+  # the identity would refuse the create.
+  defp carry_then_create(user, args, opts) do
     with {:ok, memberships} <- Accounts.list_memberships_for_user(user.id, opts),
-         :ok <- Invitations.carry_legacy_tier(user, memberships, args.organization_id, opts),
-         {:ok, membership} <-
+         {:ok, carried?, memberships} <-
+           Invitations.carry_and_relist(
+             user,
+             memberships,
+             args.organization_id,
+             args.role,
+             opts
+           ) do
+      case {carried?, Enum.find(memberships, &(&1.organization_id == args.organization_id))} do
+        {_carried_or_skipped, nil} -> create_membership(user, args, opts)
+        {:carried, %{} = kept} -> {:ok, {:kept_legacy_tier, kept}}
+        {:skipped, %{}} -> refuse(:already_member)
+      end
+    end
+  end
+
+  defp create_membership(user, args, opts) do
+    with {:ok, membership} <-
            Accounts.create_org_membership(
              %{
                user_id: user.id,
@@ -136,11 +195,8 @@ defmodule KilnCMS.Accounts.Invitations.AddOrInvite do
                role_id: args.role_id
              },
              opts
-           ) do
-      retire_pending(args, opts)
-      notify(user, membership, opts)
-      {:ok, %{outcome: :added, membership: membership}}
-    end
+           ),
+         do: {:ok, {:added, membership}}
   end
 
   # --- a confirmed account with a registration here: approved now ----------
