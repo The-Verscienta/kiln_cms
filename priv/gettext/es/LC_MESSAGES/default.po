@@ -8080,6 +8080,11 @@ msgstr "No se pudo eliminar ese campo."
 msgid "Couldn't delete that field: its section's layout could not be removed with it."
 msgstr "No se pudo eliminar ese campo: el diseño de su sección no se pudo eliminar con él."
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't delete that field: the values stored under it couldn't be removed, so nothing was changed."
+msgstr "No se pudo eliminar ese campo: no se pudieron quitar los valores guardados en él, así que no se cambió nada."
+
 #: lib/kiln_cms_web/live/form_live.ex
 #, elixir-autogen, elixir-format
 msgid "Couldn't delete that form."
@@ -8089,6 +8094,11 @@ msgstr "No se pudo eliminar ese formulario."
 #, elixir-autogen, elixir-format
 msgid "Couldn't delete that funnel."
 msgstr "No se pudo eliminar ese embudo."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't delete that item type: its items couldn't be removed, so nothing was changed."
+msgstr "No se pudo eliminar ese tipo de elemento: no se pudieron quitar sus elementos, así que no se cambió nada."
 
 #: lib/kiln_cms_web/live/media_live.ex
 #: lib/kiln_cms_web/live/menu_live.ex
@@ -8421,6 +8431,11 @@ msgstr "No se pudo guardar ese elemento."
 #, elixir-autogen, elixir-format
 msgid "Couldn't save that rule."
 msgstr "No se pudo guardar esa regla."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't save the field: the values stored under it couldn't be rewritten, so nothing was changed."
+msgstr "No se pudo guardar el campo: no se pudieron reescribir los valores guardados en él, así que no se cambió nada."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -28763,6 +28778,26 @@ msgstr "Estas vistas aparecen cuando se activa la búsqueda semántica en este s
 msgid "These webhook consumers were never told this content was withdrawn, and may still be serving it. Fix the receiver, then redeliver."
 msgstr "Estos consumidores de webhooks nunca supieron que este contenido se retiró y puede que aún lo sirvan. Corrige el receptor y vuelve a entregarlo."
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "They were already an admin here, above the tier you picked; nothing was lowered. Use Edit on Team to change it."
+msgstr "Ya era administrador aquí, por encima del nivel que elegiste; no se ha rebajado nada. Usa Editar en Equipo para cambiarlo."
+
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "They were already an admin here, above the tier you picked; nothing was lowered. Use Edit to change it."
+msgstr "Ya era administrador aquí, por encima del nivel que elegiste; no se ha rebajado nada. Usa Editar para cambiarlo."
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "They were already an editor here, above the tier you picked; nothing was lowered. Use Edit on Team to change it."
+msgstr "Ya era editor aquí, por encima del nivel que elegiste; no se ha rebajado nada. Usa Editar en Equipo para cambiarlo."
+
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "They were already an editor here, above the tier you picked; nothing was lowered. Use Edit to change it."
+msgstr "Ya era editor aquí, por encima del nivel que elegiste; no se ha rebajado nada. Usa Editar para cambiarlo."
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Third"
@@ -29061,6 +29096,11 @@ msgstr "Este contenido se movió a la papelera o se eliminó, así que tus cambi
 #, elixir-autogen, elixir-format
 msgid "This content was moved to the trash or deleted."
 msgstr "Este contenido se movió a la papelera o se eliminó."
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "This content was reloaded while your last edit was on its way, so that edit was not applied. Check the field or text block you were editing."
+msgstr "Este contenido se recargó mientras tu última edición estaba en camino, así que esa edición no se aplicó. Revisa el campo o el bloque de texto que estabas editando."
 
 #: lib/kiln_cms_web/live/content_editor/session.ex
 #: lib/kiln_cms_web/live/in_context_edit_live.ex

@@ -8080,6 +8080,11 @@ msgstr ""
 msgid "Couldn't delete that field: its section's layout could not be removed with it."
 msgstr ""
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't delete that field: the values stored under it couldn't be removed, so nothing was changed."
+msgstr ""
+
 #: lib/kiln_cms_web/live/form_live.ex
 #, elixir-autogen, elixir-format
 msgid "Couldn't delete that form."
@@ -8088,6 +8093,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/funnel_live.ex
 #, elixir-autogen, elixir-format
 msgid "Couldn't delete that funnel."
+msgstr ""
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't delete that item type: its items couldn't be removed, so nothing was changed."
 msgstr ""
 
 #: lib/kiln_cms_web/live/media_live.ex
@@ -8420,6 +8430,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/search_synonym_live.ex
 #, elixir-autogen, elixir-format
 msgid "Couldn't save that rule."
+msgstr ""
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't save the field: the values stored under it couldn't be rewritten, so nothing was changed."
 msgstr ""
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
@@ -28763,6 +28778,26 @@ msgstr ""
 msgid "These webhook consumers were never told this content was withdrawn, and may still be serving it. Fix the receiver, then redeliver."
 msgstr ""
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "They were already an admin here, above the tier you picked; nothing was lowered. Use Edit on Team to change it."
+msgstr ""
+
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "They were already an admin here, above the tier you picked; nothing was lowered. Use Edit to change it."
+msgstr ""
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "They were already an editor here, above the tier you picked; nothing was lowered. Use Edit on Team to change it."
+msgstr ""
+
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "They were already an editor here, above the tier you picked; nothing was lowered. Use Edit to change it."
+msgstr ""
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Third"
@@ -29060,6 +29095,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/presentation_live.ex
 #, elixir-autogen, elixir-format
 msgid "This content was moved to the trash or deleted."
+msgstr ""
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "This content was reloaded while your last edit was on its way, so that edit was not applied. Check the field or text block you were editing."
 msgstr ""
 
 #: lib/kiln_cms_web/live/content_editor/session.ex
