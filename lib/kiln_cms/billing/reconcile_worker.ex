@@ -24,7 +24,7 @@ defmodule KilnCMS.Billing.ReconcileWorker do
   ## Outcomes
 
     * written: the provider's state differs, and is applied and stamped with
-      the retrieval time (`:live`);
+      the retrieval time, ordered as an event;
     * unchanged: the provider reports what the row holds; nothing is written;
     * ignored: the provider does not know the subscription (404, logged at
       warning), its status is unknown, or the event guard refused it;
