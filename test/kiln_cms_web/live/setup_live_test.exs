@@ -146,9 +146,9 @@ defmodule KilnCMSWeb.SetupLiveTest do
       lv |> form("#setup-site-form", site: %{}) |> render_submit()
       html = lv |> element("button[phx-click=finish]") |> render_click()
 
-      # The attribute's own message, without Ash's "Invalid value provided
-      # for name:" (#3859).
-      assert html =~ "Is invalid."
+      # The field's label, without Ash's "Invalid value provided for name:"
+      # (#3859).
+      assert html =~ "Display name: is invalid."
       refute html =~ "byte sequence"
       refute Bootstrap.bootstrapped?()
     end

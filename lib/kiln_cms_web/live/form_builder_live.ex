@@ -401,7 +401,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
            :error,
            redirect_error ||
              ash_error_message(error,
-               forbidden: gettext("You don't have permission to change this form.")
+               forbidden: gettext("You don't have permission to change this form."),
+               labels: setting_labels()
              )
          )}
     end
@@ -789,6 +790,11 @@ defmodule KilnCMSWeb.FormBuilderLive do
   end
 
   # A settings input's name, as its label says it.
+  # Each setting's label, by attribute, for a refused save's flash (#3859).
+  defp setting_labels,
+    do:
+      Map.new(@draft_tabs, fn {key, _tab} -> {String.to_existing_atom(key), draft_label(key)} end)
+
   defp draft_label("name"), do: gettext("Name")
   defp draft_label("slug"), do: gettext("Slug")
   defp draft_label("description"), do: gettext("Description")

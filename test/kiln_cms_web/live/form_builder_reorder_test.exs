@@ -104,7 +104,7 @@ defmodule KilnCMSWeb.FormBuilderReorderTest do
 
     assert html =~
              "Couldn&#39;t save the new order, so nothing was moved. Fix the field “topic” and try again: " <>
-               "A select field must list at least one option."
+               "Options: a select field must list at least one option."
 
     # Through `Exception.message/1`: no raw `%{…}` template.
     refute html =~ "%{"
@@ -124,7 +124,7 @@ defmodule KilnCMSWeb.FormBuilderReorderTest do
 
     html = render_hook(lv, "reorder", %{"order" => [c.id, a.id, topic.id]})
 
-    assert html =~ "Une liste déroulante doit lister au moins une option."
+    assert html =~ "Options: une liste déroulante doit lister au moins une option."
     refute html =~ "Invalid value provided"
     refute html =~ "options:"
     refute html =~ "a select field must list"

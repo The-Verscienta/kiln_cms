@@ -137,6 +137,30 @@ defmodule KilnCMSWeb.RobotsTxtLiveTest do
     assert {:ok, []} = CMS.list_site_robots(tenant: org, authorize?: false)
   end
 
+  test "a path too long is refused, naming its box (#3859)", %{conn: conn, org: org} do
+    {:ok, lv, _html} = admin_live(conn, org)
+    lv |> element("#robots-add-rule") |> render_click()
+
+    html =
+      lv
+      |> form("#robots-txt-form",
+        robots: %{
+          "rules" => %{
+            "0" => %{
+              "user_agent" => "Googlebot",
+              "allow" => "",
+              "disallow" => "/" <> String.duplicate("a", 250)
+            }
+          }
+        }
+      )
+      |> render_submit()
+
+    assert html =~ "Disallow: length must be less than or equal to 200."
+    refute html =~ "Invalid value provided"
+    assert {:ok, []} = CMS.list_site_robots(tenant: org, authorize?: false)
+  end
+
   test "a forged rule row sent around the form is refused", %{conn: conn, org: org} do
     {:ok, lv, _html} = admin_live(conn, org)
 

@@ -182,10 +182,10 @@ defmodule KilnCMSWeb.CodeInjectionLiveTest do
       # The page surfaces the validation's own message rather than the generic
       # fallback, so the admin learns *why* a bare wildcard is refused.
       assert html =~ "is not an allowed CSP source"
-      # It names the offending value, so an admin with three origin boxes
+      # It names the box by its label, so an admin with three origin boxes
       # knows which one to fix, without Ash's English "Invalid value provided
       # for script_src:" in front (#3859)...
-      assert html =~ "&quot;*&quot; is not an allowed CSP source"
+      assert html =~ "Scripts: &quot;*&quot; is not an allowed CSP source"
       refute html =~ "Invalid value provided"
       # ...and the value is interpolated, not left as a literal
       # `%{value}`: a Splode message only substitutes its `vars` through

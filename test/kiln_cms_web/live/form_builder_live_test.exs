@@ -576,7 +576,7 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
       assert save.("Europe/London") =~ "Saved."
       assert CMS.get_form!(form.id, authorize?: false).time_zone == "Europe/London"
 
-      assert save.("London") =~ "Is not a known time zone"
+      assert save.("London") =~ "Time zone: is not a known time zone"
       assert CMS.get_form!(form.id, authorize?: false).time_zone == "Europe/London"
 
       save.("")
@@ -764,7 +764,7 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
       })
       |> render_submit()
 
-    assert html =~ "Unknown token"
+    assert html =~ "unknown token"
     updated = CMS.get_form!(form.id, authorize?: false)
     assert updated.autoresponder_enabled == false
   end
@@ -1707,7 +1707,7 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
         |> render_submit()
 
       assert html =~
-               "Token(s) desconocido(s) [field:nope] — admitidos: [form-name], [field:email]"
+               "token(s) desconocido(s) [field:nope] — admitidos: [form-name], [field:email]"
 
       refute html =~ "unknown token"
       # Without Ash's English prefix and raw attribute name (#3859).

@@ -400,7 +400,7 @@ defmodule KilnCMSWeb.AccountsLiveTest do
         })
         |> render_submit()
 
-      assert html =~ "Must be in the future"
+      assert html =~ "must be in the future"
       assert is_nil(reread(subject).granted_role)
     end
 

@@ -243,7 +243,14 @@ defmodule KilnCMSWeb.RobotsTxtLive do
   defp error_message(error) do
     ash_error_message(error,
       forbidden: gettext("You don't have permission to change this site's robots.txt."),
-      fallback: gettext("robots.txt could not be saved.")
+      fallback: gettext("robots.txt could not be saved."),
+      # Which box a refusal is about (#3859).
+      labels: %{
+        rules: gettext("Your rules"),
+        user_agent: gettext("User agent"),
+        allow: gettext("Allow"),
+        disallow: gettext("Disallow")
+      }
     )
   end
 

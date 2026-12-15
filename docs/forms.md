@@ -735,7 +735,7 @@ position of every field that moved, and if any one of them is refused,
 none of them is moved: the preview goes back to the saved order, and a
 message at the corner of the screen names the field, for example *Couldn't
 save the new order, so nothing was moved. Fix the field “topic” and try
-again: A select field must list at least one option.*
+again: Options: a select field must list at least one option.*
 
 That happens when a field was saved by an older release with a setting
 Kiln now refuses, here a dropdown with no options. Click the named field,
@@ -1929,8 +1929,8 @@ What the message can say besides:
   copy's field is `locale_2`, and its `[field:locale]` tokens read
   `[field:locale_2]`.
 - *Couldn't duplicate “Contact”, so nothing was created. Fix the field
-  “topic” in this form and try again: A select field must list at least one
-  option.* (with the form's and the
+  “topic” in this form and try again: Options: a select field must list at
+  least one option.* (with the form's and the
   field's names, and the field's error). A field of the original was saved by
   an older release with a setting Kiln now refuses, here a dropdown with no
   options. No copy exists. Open the original in the builder, click the named

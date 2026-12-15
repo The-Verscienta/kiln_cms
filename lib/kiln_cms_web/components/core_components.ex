@@ -1335,14 +1335,16 @@ defmodule KilnCMSWeb.CoreComponents do
   a literal `%{value}`). `FormBuilderLive` and `FormSettingsLive` use it too
   (#3275), so no console keeps a private formatter that can drift from it.
 
-  An `Ash.Error.Changes.InvalidAttribute` is rendered as its own message only
-  (#3859): Ash's message wraps it in English, `"Invalid value provided for
-  name: …"` with a `"Value: …"` line, which named the raw attribute and
-  stayed English in every locale. Its message goes through the `"errors"`
-  gettext domain, as a form field's error does (`translate_error/1`), with
-  every var filled in, and starts with a capital letter. A validation that
-  translated its own message (with `gettext` in the admin's locale) passes
-  through unchanged.
+  An `Ash.Error.Changes.InvalidAttribute` is rendered as `"<Label>: <its
+  message>."` (#3859): Ash's own message wraps it in English, `"Invalid value
+  provided for name: …"` with a `"Value: …"` line, which named the raw
+  attribute and stayed English in every locale. The label is the caller's
+  translated one from `:labels`, else the attribute's name humanised
+  (`Phoenix.Naming.humanize/1`), so a flash for two refused fields still says
+  which is which. The message goes through the `"errors"` gettext domain, as
+  a form field's error does (`translate_error/1`), with every var filled in.
+  A validation that translated its own message (with `gettext` in the admin's
+  locale) passes through unchanged.
 
   Options:
 
@@ -1350,6 +1352,11 @@ defmodule KilnCMSWeb.CoreComponents do
       knows what "this" is; the default is generic).
     * `:fallback` — the sentence when the error class carries no message at
       all. Defaults to a generic "could not be saved".
+    * `:labels` — a map of attribute to its translated label, as the page
+      shows it (`%{script_src: gettext("Script sources")}`), for an
+      `InvalidAttribute`'s subject. An attribute not in it is humanised;
+      one mapped to `false` gets no subject, for a message that is already a
+      whole sentence (a publish gate's, on `:state`).
   """
   @spec ash_error_message(term(), keyword()) :: String.t()
   def ash_error_message(error, opts \\ [])
@@ -1361,27 +1368,43 @@ defmodule KilnCMSWeb.CoreComponents do
   end
 
   def ash_error_message(error, opts) do
+    labels = Keyword.get(opts, :labels, %{})
+
     error
     |> Ash.Error.to_error_class()
     |> Map.get(:errors, [])
-    |> Enum.map_join(" ", &(&1 |> without_bread_crumbs() |> error_text() |> sentence()))
+    |> Enum.map_join(" ", fn error ->
+      error |> without_bread_crumbs() |> error_text(labels) |> sentence()
+    end)
     |> case do
       "" -> Keyword.get_lazy(opts, :fallback, fn -> gettext("The change could not be saved.") end)
       message -> message
     end
   end
 
-  # An attribute's refusal: its own message, without Ash's English
-  # "Invalid value provided for <field>:" around it (#3859).
-  defp error_text(%Ash.Error.Changes.InvalidAttribute{message: message} = error)
+  # An attribute's refusal: "<Label>: <its own message>.", without Ash's
+  # English "Invalid value provided for <field>:" or "Value: …" (#3859).
+  defp error_text(%Ash.Error.Changes.InvalidAttribute{message: message} = error, labels)
        when is_binary(message) and message != "" do
-    message
-    |> translated_with(error_vars(error))
-    |> capitalized()
-    |> with_period()
+    text = translated_with(message, error_vars(error))
+
+    case field_label(error.field, labels) do
+      nil -> text |> capitalized() |> with_period()
+      label -> with_period(label <> ": " <> text)
+    end
   end
 
-  defp error_text(error), do: Exception.message(error)
+  defp error_text(error, _labels), do: Exception.message(error)
+
+  defp field_label(nil, _labels), do: nil
+
+  defp field_label(field, labels) do
+    case Map.get(labels, field) do
+      label when is_binary(label) -> label
+      false -> nil
+      _none -> field |> to_string() |> Phoenix.Naming.humanize()
+    end
+  end
 
   # Through the `"errors"` domain, like a form field's error, each var filled
   # in as Splode fills it (`inspect/1`). A message naming a placeholder no var
