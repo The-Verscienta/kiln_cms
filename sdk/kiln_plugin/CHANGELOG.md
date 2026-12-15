@@ -15,6 +15,28 @@ Releases are tagged `kiln_plugin-vX.Y.Z` in the
 
 ## Unreleased
 
+### Added
+
+- **`c:Kiln.BackupDestination.location/1`, optional: where a plugin's backup
+  destination writes (kiln_cms#3118).** It answers `{:ok, {namespace,
+  segments}}`, a string naming the store and the path inside it as a list
+  of folders, or `:unknown`. With it, KilnCMS refuses a new destination of
+  the adapter's kind that is, contains or sits inside another one of that
+  kind, refuses an edit that would move a destination (a destination saved
+  before is held to where it writes from its first edit), and stops
+  retention on the destination while another destination of the kind
+  overlaps it, or a destination of another plugin's kind (or one of this
+  kind that can't tell) is stored. **That can turn off pruning that runs
+  today**: without `location/1` a plugin's destination is pruned whenever
+  `BACKUP_RCLONE_REMOTE` is unset. It is called with the settings only
+  (`config.secrets` is empty) and must be pure. An adapter without it, or
+  one that answers `:unknown` or raises, works as before. An adapter that
+  already has a public `location/1` of its own should rename it: it is now
+  taken for this callback (Elixir warns that `@impl` is missing), and
+  KilnCMS calls it, reading any answer of another shape as `:unknown`. A plugin
+  implementing it should require `{:kiln_plugin, "~> 1.8"}`; on an older
+  KilnCMS the callback is never called.
+
 ### Changed
 
 - **`c:Kiln.BackupDestination.kind/0`'s doc lists `webdav` among Kiln's own

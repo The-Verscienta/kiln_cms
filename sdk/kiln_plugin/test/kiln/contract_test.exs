@@ -80,6 +80,7 @@ defmodule Kiln.ContractTest do
                kind: 0,
                label: 0,
                list: 1,
+               location: 1,
                put: 3,
                supports: 0,
                test: 1,
@@ -88,8 +89,13 @@ defmodule Kiln.ContractTest do
 
       assert Enum.sort(Kiln.BackupDestination.behaviour_info(:optional_callbacks)) == [
                abort_upload: 3,
+               location: 1,
                supports: 0
              ]
+    end
+
+    test "use Kiln.BackupDestination defines no location/1, so where it writes stays unknown" do
+      refute function_exported?(Destination, :location, 1)
     end
 
     test "use Kiln.BackupDestination defines no abort_upload/3, so nothing resumes by default" do

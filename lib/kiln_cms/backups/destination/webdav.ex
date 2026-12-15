@@ -123,8 +123,8 @@ defmodule KilnCMS.Backups.Destination.Webdav do
   `KilnCMS.Backups.Destination.overlap?/2`: `{:webdav, host, port,
   username, segments}` (`Target.location/1`).
   """
-  @spec location(Config.t()) :: Target.location()
-  def location(%Config{settings: settings}), do: Target.location(settings)
+  @spec place(Config.t()) :: Target.location()
+  def place(%Config{settings: settings}), do: Target.location(settings)
 
   defp download(client, target, subdir, name, to) do
     what = "#{subdir}/#{name}"

@@ -35,6 +35,12 @@ defmodule KilnCMS.Backups.DestinationConfig do
   be, contain or sit inside the env remote or any other row
   (`Validations.AdapterSettings`).
 
+  A plugin's kind has no location settings: its destination is held in
+  place only when its adapter implements the optional
+  `c:Kiln.BackupDestination.location/1` (#3118), by comparing where the
+  stored settings and the edited ones write, and is compared for overlap
+  only with destinations of its own kind.
+
   ## Instance-wide, platform admins only
 
   No `multitenancy` block, and people are gated on the global role

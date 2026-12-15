@@ -22,7 +22,7 @@ defmodule KilnCMS.Backups.Destination.Rclone do
   A missing `rclone` is `{:error, :missing_rclone}` from every call that
   needs it, before anything is touched.
 
-  `location/1` normalizes where a destination writes, so two destinations
+  `place/1` normalizes where a destination writes, so two destinations
   that are the same place, or one inside the other, can be told apart from
   two that are not (`KilnCMS.Backups.Destination.overlap?/2`). It compares
   names, not what they point at: an rclone `alias` remote, or two names for
@@ -180,15 +180,15 @@ defmodule KilnCMS.Backups.Destination.Rclone do
   be compared with a Local destination. A connection string is compared by
   the name rclone gets for it (`kiln_offsite`), so it overlaps nothing stored.
   """
-  @spec location(Config.t() | String.t()) :: location()
-  def location(%Config{settings: %{"remote" => remote}}) when is_binary(remote),
-    do: location(remote)
+  @spec place(Config.t() | String.t()) :: location()
+  def place(%Config{settings: %{"remote" => remote}}) when is_binary(remote),
+    do: place(remote)
 
-  def location(%Config{settings: settings}) do
-    location("#{Map.get(settings, "remote_name", "")}:#{Map.get(settings, "path") || ""}")
+  def place(%Config{settings: settings}) do
+    place("#{Map.get(settings, "remote_name", "")}:#{Map.get(settings, "path") || ""}")
   end
 
-  def location(remote) when is_binary(remote) do
+  def place(remote) when is_binary(remote) do
     {bare, _env} = RcloneRemote.split_credentials(remote)
 
     case split_remote(bare) do
