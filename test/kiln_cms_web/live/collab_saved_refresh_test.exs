@@ -158,6 +158,24 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
     id
   end
 
+  # The editor generation the rich-text host was mounted under, as the hook
+  # reads it and sends it with every body push (#3284).
+  defp editor_version(lv) do
+    [version] =
+      Regex.run(~r/data-editor-version="([^"]+)"/, render(lv), capture: :all_but_first)
+
+    version
+  end
+
+  # The editor generation the form's inputs were rendered under: the hidden
+  # `_editor_version` every change posts (#3284).
+  defp form_version(lv) do
+    [version] =
+      Regex.run(~r/name="_editor_version" value="(\d+)"/, render(lv), capture: :all_but_first)
+
+    version
+  end
+
   defp versions(page, actor) do
     CMS.list_page_versions!(actor: actor)
     |> Enum.filter(&(&1.version_source_id == page.id))
@@ -412,6 +430,232 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
       view = page.id |> CMS.get_page!(actor: a) |> WorkingCopy.view()
       assert view.title == "From B"
       assert view.seo_title == "Typed by A"
+    end
+  end
+
+  # #3284: what a rebuild cannot reach in the browser. Both would write this
+  # idle session's old text over the peer's save, under the lock version the
+  # rebuild had just taken, with no conflict shown.
+  describe "an idle session's browser, collaboration off" do
+    setup do
+      collab_off()
+      :ok
+    end
+
+    # LiveView does not patch the focused input, so after a rebuild the title
+    # would still read "Alpha" in A's browser, and A's next keystroke would post
+    # it. The `field_focus` is what the input itself sends on focus.
+    test "a focused field the peer changed is held and flagged", %{conn: conn} do
+      page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: authed_user())
+      %{a: a, lv_a: lv_a, lv_b: lv_b} = two_sessions(conn, page)
+
+      lv_a |> element(~s(input[name="form[title]"])) |> render_focus()
+
+      edit(lv_b, "title", "From B")
+      send(lv_b.pid, :autosave)
+      await(lv_b, &(&1 =~ "Saved"))
+
+      await(lv_a, &(&1 =~ ~s(id="edit-conflict")))
+
+      # The keystroke the browser would send from the unpatched input.
+      edit(lv_a, "title", "Alphax")
+      send(lv_a.pid, :autosave)
+      # A call to the LiveView, so the :autosave ahead of it has been handled.
+      render(lv_a)
+
+      assert CMS.get_page!(page.id, actor: a).title == "From B"
+    end
+
+    # Switching to another window or tab blurs the input (the field lock goes)
+    # while it stays the document's active element, which LiveView still does
+    # not patch: the idle background tab the issue is about.
+    test "a field blurred by a window switch is still held", %{conn: conn} do
+      page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: authed_user())
+      %{a: a, lv_a: lv_a, lv_b: lv_b} = two_sessions(conn, page)
+
+      title = element(lv_a, ~s(input[name="form[title]"]))
+      render_focus(title)
+      render_blur(title)
+
+      edit(lv_b, "title", "From B")
+      send(lv_b.pid, :autosave)
+      await(lv_b, &(&1 =~ "Saved"))
+
+      await(lv_a, &(&1 =~ ~s(id="edit-conflict")))
+
+      edit(lv_a, "title", "Alphax")
+      send(lv_a.pid, :autosave)
+      render(lv_a)
+
+      assert CMS.get_page!(page.id, actor: a).title == "From B"
+    end
+
+    # A block's own textarea reports focus under its form name
+    # (`form[blocks][0][text]`); it is compared on the block at that position.
+    test "a focused block field the peer changed is held and flagged", %{conn: conn} do
+      page =
+        CMS.create_page!(
+          %{title: "Alpha", slug: slug(), blocks: [%{"_type" => "quote", "text" => "First"}]},
+          actor: authed_user()
+        )
+
+      %{a: a, lv_a: lv_a, lv_b: lv_b} = two_sessions(conn, page)
+
+      lv_a |> element(~s(textarea[name="form[blocks][0][text]"])) |> render_focus()
+
+      lv_b
+      |> form("#page-editor")
+      |> render_change(%{
+        "form" => %{"blocks" => %{"0" => %{"text" => "From B"}}},
+        "_target" => ["form", "blocks", "0", "text"]
+      })
+
+      send(lv_b.pid, :autosave)
+      await(lv_b, &(&1 =~ "Saved"))
+
+      await(lv_a, &(&1 =~ ~s(id="edit-conflict")))
+
+      lv_a
+      |> form("#page-editor")
+      |> render_change(%{
+        "form" => %{"blocks" => %{"0" => %{"text" => "Firstx"}}},
+        "_target" => ["form", "blocks", "0", "text"]
+      })
+
+      send(lv_a.pid, :autosave)
+      render(lv_a)
+
+      [%Ash.Union{value: block}] = CMS.get_page!(page.id, actor: a).blocks
+      assert block.text == "From B"
+    end
+
+    # A debounced change from the inputs rendered before the rebuild posts
+    # every input, the old title included.
+    test "a form change from before the rebuild is dropped", %{conn: conn} do
+      page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: authed_user())
+      %{a: a, lv_a: lv_a, lv_b: lv_b} = two_sessions(conn, page)
+      stale = form_version(lv_a)
+
+      edit(lv_b, "title", "From B")
+      send(lv_b.pid, :autosave)
+      await(lv_a, &(&1 =~ ~s(value="From B")))
+      refute form_version(lv_a) == stale
+
+      html =
+        lv_a
+        |> form("#page-editor")
+        |> render_change(%{
+          "_editor_version" => stale,
+          "form" => %{"title" => "Alpha", "seo_title" => "From A"},
+          "_target" => ["form", "seo_title"]
+        })
+
+      assert html =~ "while your last edit was on its way"
+      refute html =~ "Unsaved changes"
+
+      # A Save clicked in that moment posts the same old inputs.
+      html =
+        lv_a
+        |> form("#page-editor")
+        |> render_submit(%{"_editor_version" => stale, "form" => %{"title" => "Alpha"}})
+
+      assert html =~ "while your last edit was on its way"
+      assert CMS.get_page!(page.id, actor: a).title == "From B"
+
+      edit(lv_a, "seo_title", "From A")
+      send(lv_a.pid, :autosave)
+      await(lv_a, &(&1 =~ "Saved"))
+
+      saved = CMS.get_page!(page.id, actor: a)
+      assert saved.title == "From B"
+      assert saved.seo_title == "From A"
+    end
+
+    test "a focused field the peer left alone does not stop the rebuild", %{conn: conn} do
+      page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: authed_user())
+      %{lv_a: lv_a, lv_b: lv_b} = two_sessions(conn, page)
+
+      lv_a |> element(~s(input[name="form[seo_title]"])) |> render_focus()
+
+      edit(lv_b, "title", "From B")
+      send(lv_b.pid, :autosave)
+
+      html = await(lv_a, &(&1 =~ ~s(value="From B")))
+      refute html =~ ~s(id="edit-conflict")
+    end
+
+    # The push was typed into the editor generation the rebuild replaced: in
+    # flight when the peer's save arrived, or out of the 300 ms debounce before
+    # the remount reached the browser.
+    test "a rich-text push from before the rebuild is dropped", %{conn: conn} do
+      page = rich_text_page(authed_user())
+      [%Ash.Union{value: block}] = page.blocks
+      %{a: a, lv_a: lv_a, lv_b: lv_b} = two_sessions(conn, page)
+      stale = editor_version(lv_a)
+
+      render_hook(lv_b, "rich_text_body", %{
+        "id" => block.id,
+        "idx" => "0",
+        "version" => editor_version(lv_b),
+        "doc" => doc([para("written by B")])
+      })
+
+      send(lv_b.pid, :autosave)
+      await(lv_a, fn _html -> editor_version(lv_a) != stale end)
+
+      html =
+        render_hook(lv_a, "rich_text_body", %{
+          "id" => block.id,
+          "idx" => "0",
+          "version" => stale,
+          "doc" => doc([para("typed by A before the rebuild")])
+        })
+
+      assert html =~ "while your last edit was on its way"
+      refute html =~ "Unsaved changes"
+
+      # A stale mirror carries only other peers' text, still in the shared
+      # document: dropped without a word. A version of no known shape is not
+      # one this editor rendered.
+      for {event, version} <- [{"rich_text_mirror", stale}, {"rich_text_body", %{"v" => 1}}] do
+        html =
+          render_hook(lv_a, event, %{
+            "id" => block.id,
+            "idx" => "0",
+            "version" => version,
+            "doc" => doc([para("not applied")])
+          })
+
+        refute html =~ "Unsaved changes"
+      end
+
+      edit(lv_a, "seo_title", "From A")
+      send(lv_a.pid, :autosave)
+      await(lv_a, &(&1 =~ "Saved"))
+
+      assert body_text(page, a) == "written by B"
+      assert CMS.get_page!(page.id, actor: a).seo_title == "From A"
+    end
+
+    test "a rich-text push from the current editor lands", %{conn: conn} do
+      page = rich_text_page(authed_user())
+      [%Ash.Union{value: block}] = page.blocks
+      %{a: a, lv_a: lv_a} = two_sessions(conn, page)
+
+      html =
+        render_hook(lv_a, "rich_text_body", %{
+          "id" => block.id,
+          "idx" => "0",
+          "version" => editor_version(lv_a),
+          "doc" => doc([para("typed by A")])
+        })
+
+      refute html =~ "while your last edit was on its way"
+
+      send(lv_a.pid, :autosave)
+      await(lv_a, &(&1 =~ "Saved"))
+
+      assert body_text(page, a) == "typed by A"
     end
   end
 
