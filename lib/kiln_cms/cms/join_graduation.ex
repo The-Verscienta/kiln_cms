@@ -587,25 +587,25 @@ defmodule KilnCMS.CMS.JoinGraduation do
     end
   end
 
-  # The destroy's `after_transaction` hooks — the value purge (`SyncFieldValues`) above
-  # all — run inside this transaction on purpose: the purge must commit or
-  # roll back with the check. One that fails fails the destroy, and the
-  # retire rolls back with the reason (#2744).
+  # The value purge (`SyncFieldValues`) runs in the destroy's own transaction
+  # (#3372), and that is nested in this one, so the purge commits or rolls
+  # back with the check. One that fails fails the destroy, and the retire
+  # rolls back with the reason (#2744). The destroy's `after_transaction`
+  # hooks (`BustTypeRegistry`) run inside this transaction too.
+  #
+  # Ash rolls a failed action back with `Repo.rollback/1`, which ends at the
+  # innermost `Repo.transaction/2`: without one around the destroy, a purge
+  # refused in an `after_action` would end this whole transaction with the
+  # bare error, past the message below. The nested one stops it here; the
+  # outer transaction is doomed either way, and `retire_locked/2` rolls it
+  # back with the message.
   #
   # A field that was the last of its section takes the section's layout with
   # it (`Changes.KeepSectionLayouts`, #2881), in this same transaction and
   # under this same `authorize?: false`.
   defp retire_definition({org_id, definition}, :ok) do
-    # authorize?: false — the last step of an operator's graduation, at the
-    # host's shell with no actor, as `Promotion` archives a type. Granting a
-    # system actor `destroy` here would let every system caller delete a
-    # site's fields.
-    case CMS.destroy_field_definition(definition,
-           authorize?: false,
-           tenant: org_id,
-           context: %{warn_on_transaction_hooks?: false}
-         ) do
-      :ok ->
+    case KilnCMS.Repo.transaction(fn -> destroy_or_rollback(definition, org_id) end) do
+      {:ok, :ok} ->
         {:cont, :ok}
 
       {:error, error} ->
@@ -613,6 +613,21 @@ defmodule KilnCMS.CMS.JoinGraduation do
          {:error,
           "could not delete #{definition.name} in organization #{org_id}: " <>
             Exception.message(error)}}
+    end
+  end
+
+  # authorize?: false — the last step of an operator's graduation, at the
+  # host's shell with no actor, as `Promotion` archives a type. Granting a
+  # system actor `destroy` here would let every system caller delete a
+  # site's fields.
+  defp destroy_or_rollback(definition, org_id) do
+    case CMS.destroy_field_definition(definition,
+           authorize?: false,
+           tenant: org_id,
+           context: %{warn_on_transaction_hooks?: false}
+         ) do
+      :ok -> :ok
+      {:error, error} -> KilnCMS.Repo.rollback(error)
     end
   end
 

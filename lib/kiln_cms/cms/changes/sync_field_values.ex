@@ -110,11 +110,12 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
       go-live that read its records before the rename fails as stale and is
       retried. `updated_at`, versions, firing and notifications are left
       alone, as before.
-    * **Locks.** The statement locks the rows it rewrites, in id order. A
-      transaction advisory lock per table, org and governing field (the field
-      itself, or the top-level field a sub-field, link field or item lives
-      under) makes two syncs of the same field take turns; syncs of different
-      fields touch disjoint keys and edges and run side by side.
+    * **Locks.** The statement locks the rows it rewrites, in id order, and
+      holds them until the definition commits. A transaction advisory lock
+      per table, org and governing field (the field itself, or the top-level
+      field a sub-field, link field or item lives under) makes two syncs of
+      the same field take turns; syncs of different fields touch disjoint
+      keys and edges and run side by side.
 
   Versions are not rewritten (they are hash-chained, #671): a version saved
   before a rename still names the old key. A rename is written down in the
@@ -124,27 +125,59 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
 
   ## When, and what a failure does
 
-  The value sync runs `after_transaction` on success only — a write that rolls
-  back syncs nothing. On its own, the definition has committed by then: the
-  rewrite of both copies, its edges and the re-base run in one transaction,
-  and if that fails it is logged and the live values (and edges) are moved
-  alone, as they were before working copies were rewritten, leaving the
-  copies in their old shape. `ApplyCustomFields` still drops a stray key (with
-  a warning) as a backstop.
+  The value sync runs in the definition's own transaction (an `after_action`,
+  #3372), after the conditions that read a renamed field have followed it and
+  an item type's items have been purged. The definition and its values commit
+  together or not at all.
 
-  The rewrite is one statement over every row of the type, so a single
-  malformed held value (one no write produces, such as a held map that is not
-  an object) fails it for all of them, and that operation falls back to the
-  live values alone for the whole type. A known limit: it is logged, and the
-  copies it leaves behind still report their conflict when published.
+    * **No save lands in between.** Until the commit, every other connection
+      reads the old definitions and the old values. A content save checks its
+      payload against the definitions it reads when it is built
+      (`ApplyCustomFields`), so one built meanwhile still declares the old key
+      and keeps it, for the sync to move; one that loaded a row the sync has
+      locked waits for the commit and is refused as stale (`lock_version`,
+      above). Before #3372 the sync ran after the commit, and a save in
+      between checked a row still holding the old key against the new
+      definitions, which dropped it.
+    * **A failure refuses the write.** A statement that fails, a registry
+      read that fails, or a raise while re-basing a copy returns
+      `KilnCMS.CMS.Errors.FieldValuesNotSynced`, naming the operation and the
+      field, and is logged. The definition, every record's live and held
+      values, the edges and the lock versions stay as they were; the fields
+      admin says so. There is no fallback that moves the live values alone:
+      one malformed held value (one no write produces, such as a held map
+      that is not an object) refuses the operation for the whole type until
+      that record is repaired.
+    * **Inside a caller's transaction** (`KilnCMS.CMS.JoinGraduation.retire/2`,
+      a `KilnCMS.CMS.FieldSync` import) the refusal is the action's error,
+      and the caller rolls back whole.
+    * **Locks for the length of the request.** The rewrite locks every row
+      that carries the key and holds those locks, with the advisory lock,
+      until the definition commits, so saves to those records wait for a
+      large type's rename. No statement or lock timeout is set beyond the
+      repository's own.
 
-  Inside a transaction the caller opened (`KilnCMS.CMS.JoinGraduation.retire/2`,
-  a `KilnCMS.CMS.FieldSync` import, an item type's own destroy with
-  `purge_items?`), the rewrite joins that transaction and a failure is
-  returned as the action's error, so the caller rolls back whole.
+  A known limit remains: a write built from the definitions as they were
+  before the commit that reaches its row after the sync's statement passed
+  it.
+
+    * A save that stores a *first* value under the old key, on a row that held
+      none when the statement started, is neither locked nor rewritten: the
+      value commits under a key no definition declares, and the next write
+      drops it with a warning (pinned by
+      `test/kiln_cms/cms/field_sync_race_test.exs`).
+    * A writer that takes no optimistic lock (`:publish_scheduled`,
+      `:refresh_computed`, `:resnapshot_media`, `:convert_custom_field`, a
+      `:publish` without `expected_lock_version`) that loaded a row before the
+      sync waits on the row lock, then writes its map, under the old key, back
+      over the rewritten one. This was so before #3372 as well.
+
+  Closing either would take a lock every content save shares with the sync,
+  which this module deliberately does not add to the save path.
   """
   use Ash.Resource.Change
 
+  alias KilnCMS.CMS.Errors.FieldValuesNotSynced
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.FlexiblePath
   alias KilnCMS.CMS.WorkingCopy
@@ -156,7 +189,12 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
     changeset
     |> Ash.Changeset.after_action(&rewrite_conditions(&1, &2, context))
     |> Ash.Changeset.after_action(&purge_items(&1, &2))
-    |> Ash.Changeset.after_transaction(&sync(&1, &2))
+    # Registered last, so it runs after the two above as it did when it ran
+    # after the commit: the rules have followed the rename, and an item type's
+    # items are already gone. In the definition's own transaction (#3372), so
+    # no save can commit between the definition and its values; see "When,
+    # and what a failure does" in the moduledoc.
+    |> Ash.Changeset.after_action(&sync(&1, {:ok, &2}))
   end
 
   # A rename moves the field every conditional rule (#2277) of its siblings
@@ -196,7 +234,7 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   # lands after this statement but before the commit can still add an item of
   # the type (the window ADR 0065 accepts); `ApplyCustomFields` refuses it on
   # the next write that names the field. A failure here rolls the destroy
-  # back, rather than being logged as the post-commit statements are.
+  # back, as a failure of the value sync below does.
   defp purge_items(
          %{action_type: :destroy} = changeset,
          %{flex_of_id: flex_id, name: name} = definition
@@ -206,10 +244,15 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
       previous = %{definition | name: name}
 
       case FlexiblePath.item_path_detailed(previous, definition.org_id) do
-        {:ok, top, steps} -> purge_type_items(top, steps, definition)
+        {:ok, top, steps} ->
+          purge_type_items(top, steps, definition)
+
         # The flexible field went first and took every value with it.
-        {:error, :gone} -> {:ok, definition}
-        {:error, reason} -> {:error, "could not purge the items of #{name}: #{reason}"}
+        {:error, :gone} ->
+          {:ok, definition}
+
+        {:error, reason} ->
+          {:error, not_synced("removed the items of #{inspect(name)} from", reason)}
       end
     else
       {:ok, definition}
@@ -223,22 +266,26 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
 
   # Already inside the destroy's transaction (an `after_action`), so a
   # failure is returned and rolls the destroy back. The held items go with the
-  # live ones (`rewrite_held/4`); the edges go after the commit, with the rest
-  # of the sync (`{:item_links, steps}`).
+  # live ones (`rewrite_held/4`); the edges go with the rest of the sync, in
+  # the same transaction (`{:item_links, steps}`).
   defp purge_type_items(top, steps, definition) do
+    op = {:item, steps, :purge_type}
+
     with false <- KilnCMS.CMS.FieldDefinition.orphaned?(top),
          {:ok, table, filter, params} <- target(top) do
-      case rewrite_held({:item, steps, :purge_type}, top, {table, filter, params}, false) do
+      case rewrite_held(op, top, {table, filter, params}, false) do
         :ok -> {:ok, definition}
         {:error, :unresolved} -> {:ok, definition}
-        {:error, error} -> {:error, error}
+        {:error, error} -> {:error, not_synced(op, error)}
       end
     else
       # An orphaned owner governs no table; an unresolvable one is the same
-      # case `run/3` logs after the commit.
+      # case `run/3` logs.
       true -> {:ok, definition}
       :error -> {:ok, definition}
     end
+  rescue
+    error -> {:error, not_synced({:item, steps, :purge_type}, error)}
   end
 
   defp rewrite_dependent(dependent, {:ok, definition} = acc, from, opts) do
@@ -258,13 +305,16 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
 
   defp sync(changeset, {:ok, %{link_of_id: parent_id} = definition} = result)
        when not is_nil(parent_id) do
-    case parent(parent_id, definition.org_id) do
-      nil ->
+    case parent(parent_id, definition) do
+      :gone ->
         # The parent went first (its destroy cascades to this row) and took
         # every value with it.
         result
 
-      parent ->
+      {:error, _refused} = refused ->
+        refused
+
+      {:ok, parent} ->
         changeset
         |> link_operations(parent, definition)
         |> Enum.reduce(result, &run(&1, parent, &2))
@@ -273,14 +323,17 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
 
   defp sync(changeset, {:ok, %{group_of_id: parent_id} = definition} = result)
        when not is_nil(parent_id) do
-    case parent(parent_id, definition.org_id) do
-      nil ->
+    case parent(parent_id, definition) do
+      :gone ->
         result
 
-      %{flex_of_id: flex_id} = item_type when not is_nil(flex_id) ->
+      {:error, _refused} = refused ->
+        refused
+
+      {:ok, %{flex_of_id: flex_id} = item_type} when not is_nil(flex_id) ->
         sync_item(changeset, item_type, definition, result)
 
-      parent ->
+      {:ok, parent} ->
         changeset
         |> group_operations(parent, definition)
         |> Enum.reduce(result, &run(&1, parent, &2))
@@ -293,16 +346,23 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
        when not is_nil(flex_id) do
     previous = %{definition | name: changeset.data.name}
 
-    case FlexiblePath.item_path(previous, definition.org_id) do
+    case FlexiblePath.item_path_detailed(previous, definition.org_id) do
       {:ok, top, steps} ->
         changeset
         |> item_type_operations(steps, definition)
         |> Enum.reduce(result, &run(&1, top, &2))
 
-      :error ->
-        # The flexible field went first (its destroy cascades to this row) and
-        # took every value with it.
+      # The flexible field went first (its destroy cascades to this row) and
+      # took every value with it.
+      {:error, :gone} ->
         result
+
+      {:error, :too_deep} ->
+        too_deep(previous, result)
+
+      # The registry read failed: not "nothing to sync", so the write waits.
+      {:error, :unreadable} ->
+        {:error, not_synced("rewrote the items of #{inspect(previous.name)} in", :unreadable)}
     end
   end
 
@@ -311,8 +371,6 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
     |> operations(definition)
     |> Enum.reduce(result, &run(&1, definition, &2))
   end
-
-  defp sync(_changeset, other), do: other
 
   # A destroy purges; an update purges nothing. It moves the key if `name`
   # moved, and reshapes the values (under the key they now live at) if a media
@@ -390,14 +448,24 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
 
   # A sub-field of an item type: the path ends at that item type.
   defp sync_item(changeset, item_type, definition, result) do
-    case FlexiblePath.item_path(item_type, definition.org_id) do
+    case FlexiblePath.item_path_detailed(item_type, definition.org_id) do
       {:ok, top, steps} ->
         changeset
         |> item_field_operations(steps, definition)
         |> Enum.reduce(result, &run(&1, top, &2))
 
-      :error ->
+      {:error, :gone} ->
         result
+
+      {:error, :too_deep} ->
+        too_deep(item_type, result)
+
+      {:error, :unreadable = reason} ->
+        {:error,
+         not_synced(
+           "rewrote the #{inspect(changeset.data.name)} items of #{inspect(item_type.name)} in",
+           reason
+         )}
     end
   end
 
@@ -433,15 +501,46 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
 
   defp item_type_operations(_changeset, _steps, _definition), do: []
 
-  defp parent(id, org_id) do
+  # A chain deeper than `FieldDefinition.max_flexible_depth/0` is malformed:
+  # no statement can address its items. A rename or a plain destroy is logged
+  # and goes ahead, as before #3372, rather than leave a type nobody can
+  # change. A destroy with `purge_items?` still refuses (`purge_items/2`): it
+  # was asked to remove the items, and cannot.
+  defp too_deep(definition, result) do
+    Logger.warning(
+      "custom_fields: the item path of #{inspect(definition.name)} is deeper than " <>
+        "#{FieldDefinition.max_flexible_depth()} levels; its stored items were not rewritten"
+    )
+
+    result
+  end
+
+  # The parent a link or group sub-field's values live under: `:gone` when it
+  # is not there (its destroy cascaded to this row and took the values with
+  # it), a refusal when the read itself failed. This runs in the definition's
+  # transaction, so a read that failed is not taken for "nothing to sync".
+  defp parent(id, definition) do
     case KilnCMS.CMS.get_field_definition(id,
            actor: KilnCMS.CMS.Housekeeping.system(:cms_registry),
-           tenant: org_id
+           tenant: definition.org_id
          ) do
-      {:ok, parent} -> parent
-      _missing -> nil
+      {:ok, %{} = parent} ->
+        {:ok, parent}
+
+      {:ok, nil} ->
+        :gone
+
+      {:error, error} ->
+        if not_found?(error),
+          do: :gone,
+          else: {:error, not_synced("synced #{inspect(definition.name)} on", error)}
     end
   end
+
+  defp not_found?(%{errors: errors}) when is_list(errors),
+    do: errors != [] and Enum.all?(errors, &match?(%Ash.Error.Query.NotFound{}, &1))
+
+  defp not_found?(_error), do: false
 
   defp list_or_held?(definition), do: list?(definition) or FieldDefinition.held_list?(definition)
 
@@ -483,74 +582,33 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
 
   # See "Working copies" in the moduledoc for what is atomic with what.
   #
-  # Inside a transaction someone else opened (`JoinGraduation.retire/2`, a
-  # `FieldSync` import; `purge_items/2` calls `rewrite_held/4` itself) the
-  # rewrite joins it, and a failure is returned for the caller's own error
-  # path: a nested `Repo.rollback/1` would doom the outer transaction without
-  # saying why, and a failed statement has aborted it anyway.
-  #
-  # Otherwise the definition has already committed. The rewrite runs in its
-  # own transaction; if it fails, the live values still move as they did
-  # before working copies were rewritten, so a malformed copy cannot strand
-  # every record of the type under a key no definition declares.
+  # Always inside the definition's transaction (an `after_action`), which may
+  # itself be inside one a caller opened (`JoinGraduation.retire/2`, a
+  # `FieldSync` import). A failure is returned as the action's error, so the
+  # definition rolls back with its values: a nested `Repo.rollback/1` would
+  # doom the outer transaction without saying why, and a failed statement has
+  # aborted it anyway. A raise (a held value the re-base cannot read) is
+  # turned into the same error here, so the fields admin can name it rather
+  # than crash; the transaction rolls back either way.
   defp rewrite_values(op, definition, target) do
-    if KilnCMS.Repo.in_transaction?(),
-      do: rewrite_nested(op, definition, target),
-      else: rewrite_alone(op, definition, target)
-  end
-
-  defp rewrite_nested(op, definition, target) do
     case rewrite_held(op, definition, target, true) do
       :ok -> :ok
-      {:error, error} -> {:error, "could not sync (#{describe(op)} records): #{message(error)}"}
+      {:error, error} -> {:error, not_synced(op, error)}
     end
-  end
-
-  defp rewrite_alone(op, definition, target) do
-    case transaction_alone(op, definition, target) do
-      {:ok, :ok} ->
-        :ok
-
-      {:error, error} ->
-        Logger.error(
-          "custom_fields: could not rewrite pending working copies (#{describe(op)} records): " <>
-            "#{message(error)}; moving the live values only, so those copies still hold the old shape"
-        )
-
-        live_only(op, target)
-    end
-  end
-
-  # The definition has committed and this runs after it, so a raise here
-  # (a held value the re-base cannot read, a dropped connection) would only
-  # crash the caller's already-successful write and strand the live values.
-  # It is rescued at this one boundary and takes the logged live-only path.
-  # The nested path does not rescue: there the caller's transaction owns the
-  # failure.
-  defp transaction_alone(op, definition, target) do
-    KilnCMS.Repo.transaction(fn ->
-      with {:error, error} <- rewrite_held(op, definition, target, true),
-           do: KilnCMS.Repo.rollback(error)
-    end)
   rescue
-    error -> {:error, error}
+    error -> {:error, not_synced(op, error)}
   end
 
-  defp message(:unresolved), do: "the content type no longer resolves"
-  defp message(error) when is_exception(error), do: Exception.message(error)
-  defp message(error), do: inspect(error)
-
-  # What this module did before #2744: the live column and the edges, each
-  # statement on its own, a failure logged.
-  # `sobelow_skip`: the statements are `execute/4`'s and `link_statements/4`'s.
-  # sobelow_skip ["SQL.Query"]
-  defp live_only(op, {table, filter, params}) do
-    execute(op, table, filter, params)
-
-    op
-    |> link_statements(table, filter, params)
-    |> Enum.each(fn {sql, bound, what} -> query(sql, bound, what) end)
+  # The refusal, logged as well: the fields admin shows the admin a flash,
+  # and a lock timeout, a deadlock or a dropped connection must reach the
+  # operator too, which an `:invalid` error does not on its own.
+  defp not_synced(op, reason) when is_binary(op) do
+    error = FieldValuesNotSynced.exception(operation: op, reason: reason)
+    Logger.error("custom_fields: #{Exception.message(error)}")
+    error
   end
+
+  defp not_synced(op, reason), do: not_synced(describe(op), reason)
 
   @held "(working_fields -> 'custom_fields')"
 
@@ -606,6 +664,14 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   #
   # Returns the pre- and post-images of the rows that hold a copy; the rest
   # come back as bare ids, counted for the log.
+  #
+  # `sobelow_skip`: the only interpolations are the table name, the fragments
+  # `rewrite/2` builds and the `$n` placeholder tail. The table comes from the
+  # resource's own `postgres do table` — a compile-time DSL setting, never a
+  # request value — and the fragments and placeholders are SQL this module
+  # generates. Every actual *value* (the field names, the org, the type id) is
+  # a bound parameter, which is what Sobelow cannot see from a `Repo.query/2`
+  # handed a variable.
   defp rewrite_both({:item_links, _steps}, _table, _filter, _params), do: {:ok, []}
 
   # sobelow_skip ["SQL.Query"]
@@ -725,30 +791,6 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
     triples
     |> Enum.reduce({[], [], []}, fn {a, b, c}, {as, bs, cs} -> {[a | as], [b | bs], [c | cs]} end)
     |> then(fn {as, bs, cs} -> {Enum.reverse(as), Enum.reverse(bs), Enum.reverse(cs)} end)
-  end
-
-  # One statement over the rows that carry what `op` rewrites: the rewrite
-  # itself is `rewrite/2` over the `custom_fields` column.
-  #
-  # `sobelow_skip`: the only interpolations are the table name, the fragments
-  # `rewrite/2` builds and the `$n` placeholder tail. The table comes from the
-  # resource's own `postgres do table` — a compile-time DSL setting, never a
-  # request value — and the fragments and placeholders are SQL this module
-  # generates. Every actual *value* (the field names, the org, the type id) is
-  # a bound parameter, which is what Sobelow cannot see from a `Repo.query/2`
-  # handed a variable.
-  defp execute({:item_links, _steps}, _table, _filter, _params), do: :ok
-
-  # sobelow_skip ["SQL.Query"]
-  defp execute(op, table, filter, params) do
-    {new, carries, bound} = rewrite(op, "custom_fields")
-
-    """
-    UPDATE #{table}
-       SET custom_fields = #{new}
-     WHERE #{carries}#{filter.(length(bound))}
-    """
-    |> query(bound ++ params, describe(op))
   end
 
   defp describe({:purge, name}), do: "purged #{inspect(name)} from"
@@ -918,7 +960,7 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   # `LIKE`'s own wildcards (`_` is common in names) are escaped.
   #
   # Each statement is `{sql, params, what}`; the only interpolations are the
-  # table name and the `$n` tail, as in `execute/4`.
+  # table name and the `$n` tail, as in `rewrite_both/4`.
   defp link_statements({:purge, name}, table, filter, params) do
     [
       {
@@ -1048,20 +1090,6 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   defp under(path) do
     escaped = String.replace(path, ["\\", "%", "_"], &("\\" <> &1))
     escaped <> ".%"
-  end
-
-  # sobelow_skip ["SQL.Query"]
-  defp query(sql, params, what) do
-    case KilnCMS.Repo.query(sql, params) do
-      {:ok, %{num_rows: 0}} ->
-        :ok
-
-      {:ok, %{num_rows: rows}} ->
-        Logger.info("custom_fields: #{what} #{rows} record(s)")
-
-      {:error, error} ->
-        Logger.warning("custom_fields: could not sync (#{what}): #{Exception.message(error)}")
-    end
   end
 
   @doc """

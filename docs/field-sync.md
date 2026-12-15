@@ -62,7 +62,9 @@ A dry run is more than a diff: it runs the whole import inside a transaction
 and rolls it back, so a write the real run would refuse — a bad regex, a
 condition naming a field that is not there, a name clash — is reported now,
 with the field's path. `--apply` is one transaction as well: if any field is
-refused, **nothing** is written.
+refused, **nothing** is written. That includes the stored values a delete or
+a narrowing rewrites: if they can't be rewritten, the import fails with a
+`could not sync (…)` error naming the field, and nothing is written.
 
 Importing the same file again changes nothing (`14 unchanged`).
 

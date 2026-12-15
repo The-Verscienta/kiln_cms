@@ -74,7 +74,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
   What is fixed is the *window*: `KilnCMS.CMS.Changes.SyncFieldValues` keeps
   the stored keys in step with the registry, so destroying a `FieldDefinition`
-  scrubs its key in the same breath (and renaming one *moves* the values, since
+  scrubs its key in the same transaction (and renaming one *moves* the values, since
   a rename never asked for anything to be lost). The loss happens where an
   admin asked for it, instead of lying in wait for whoever next edits a title.
   A key that survives that — a row written by an older release — is dropped by
