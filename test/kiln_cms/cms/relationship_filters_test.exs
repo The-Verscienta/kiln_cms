@@ -208,6 +208,22 @@ defmodule KilnCMS.CMS.RelationshipFiltersTest do
       assert matching(%{ctx.name => %{"count" => 2}}, ctx.editor, [ctx.post]) == [ctx.post.id]
     end
 
+    test "a count of zero counts only readable targets", ctx do
+      # A record whose only edge points at a draft: none to an anonymous
+      # reader, one to an editor. Every spelling of "zero" (a `not exists`
+      # probe, not a count) answers the same.
+      post = post!(ctx.admin, %{custom_fields: %{ctx.name => [ctx.draft.id]}})
+
+      for zero <- [0, %{"eq" => 0}, %{"lte" => 0}, %{"lt" => 1}] do
+        filter = %{ctx.name => %{"count" => zero}}
+        assert matching(filter, nil, [post]) == [post.id], inspect(zero)
+        assert matching(filter, ctx.editor, [post]) == [], inspect(zero)
+      end
+
+      assert matching(%{ctx.name => %{"count" => 1}}, ctx.editor, [post]) == [post.id]
+      assert matching(%{ctx.name => %{"count" => %{"gte" => 1}}}, nil, [post]) == []
+    end
+
     test "publishing the target makes it matchable", ctx do
       CMS.publish_page!(ctx.draft, %{}, actor: ctx.admin)
 
