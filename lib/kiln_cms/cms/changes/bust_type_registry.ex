@@ -44,7 +44,8 @@ defmodule KilnCMS.CMS.Changes.BustTypeRegistry do
 
         result
 
-      # FieldDefinition — re-fire when the field name changed (affects
+      # FieldDefinition — re-fire whenever a field is deleted or retyped
+      # (#3416), when the field name changed (affects
       # [field:<name>] tokens), and when what search indexes of it changed
       # (#1585): the `searchable` or `names_record` flag flipped, or a flagged
       # field was renamed or deleted. A re-fire recomputes each published document's
@@ -58,14 +59,14 @@ defmodule KilnCMS.CMS.Changes.BustTypeRegistry do
         # (`SyncFieldValues`), so published documents re-fire to pick up the
         # new shape — their artifacts, media usage edges and cached responses.
         cond do
-          Ash.Changeset.changing_attribute?(changeset, :name) or
+          destroyed_or_retyped?(changeset) or
+            Ash.Changeset.changing_attribute?(changeset, :name) or
             Ash.Changeset.changing_attribute?(changeset, :multiple) or
             reindex_search?(changeset, record) or
             replain?(changeset, record) or
             reconvert?(changeset, record) or
             rebyline?(changeset, record) or
             llm_changed?(changeset, record) or
-            item_type_destroyed?(changeset, record) or
               Ash.Changeset.changing_attribute?(changeset, :private) ->
             sweep_field_type(record, context, [])
 
@@ -142,10 +143,16 @@ defmodule KilnCMS.CMS.Changes.BustTypeRegistry do
     end
   end
 
-  # Destroying an item type (#2282) removes its items from every document of
-  # the type: they re-fire without them.
-  defp item_type_destroyed?(changeset, record),
-    do: changeset.action_type == :destroy and KilnCMS.CMS.FieldDefinition.item_type?(record)
+  # Any field deleted or retyped (#3416), flagged or not, at any depth: a
+  # top-level field, a group or item-type sub-field, a link field, an item type
+  # (#2282). `SyncFieldValues` purges or reshapes the stored values in SQL, but
+  # an already-fired artifact kept serving the deleted key, or the value under
+  # its old type, until each document fired again for some other reason. The
+  # flag-specific destroy arms below predate this and are now covered by it.
+  defp destroyed_or_retyped?(changeset) do
+    changeset.action_type == :destroy or
+      Ash.Changeset.changing_attribute?(changeset, :field_type)
+  end
 
   # `names_record` too: a flagged field's value is in the `A` bucket of
   # `search_weighted`, which weights `search_vector` and is the alias and
