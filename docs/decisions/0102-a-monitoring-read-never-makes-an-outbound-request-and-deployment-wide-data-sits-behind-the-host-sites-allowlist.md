@@ -90,7 +90,9 @@ second, which falls to the same reason as the first.
   tells operators to call `GET /api/security/posture` with the same key,
   which does warm. A supported way for automation to fill a cold node's
   cache is #3136; whatever it becomes, it must be a request whose purpose is
-  to warm, not a side effect of a read.
+  to warm, not a side effect of a read. (#3136 added
+  `POST /api/security/plugin-health/check`, a forced check floored at once
+  a minute per node, refused to a `read` key; the guide now leads with it.)
 - A platform administrator's credential, used on the host of a site that has
   no allowlist, reads the plugin inventory from any network. The posture's
   deployment checks and **System → Plugins** have the same gap. The

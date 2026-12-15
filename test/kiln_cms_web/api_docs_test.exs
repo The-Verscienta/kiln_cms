@@ -126,22 +126,24 @@ defmodule KilnCMSWeb.ApiDocsTest do
       conn = conn |> put_req_header("accept", "application/json") |> get(@spec_path)
       paths = Jason.decode!(response(conn, 200))["paths"]
 
-      for {path, operation_id} <- [
-            {"/api/security/posture", "getSecurityPosture"},
-            {"/api/security/plugin-health", "getPluginHealth"}
+      for {path, verb, operation_id, ok} <- [
+            {"/api/security/posture", "get", "getSecurityPosture", "200"},
+            {"/api/security/plugin-health", "get", "getPluginHealth", "200"},
+            # #3136: starts a check and answers at once.
+            {"/api/security/plugin-health/check", "post", "checkPluginHealth", "202"}
           ] do
-        assert %{"get" => %{"operationId" => ^operation_id} = op} = paths[path],
-               "expected #{path} to be described"
+        assert %{^verb => %{"operationId" => ^operation_id} = op} = paths[path],
+               "expected #{verb} #{path} to be described"
 
         # No empty requirement: unlike the document's default, auth is not optional.
         assert op["security"] == [%{"apiKeyAuth" => []}, %{"bearerAuth" => []}]
         refute %{} in op["security"]
 
-        for status <- ~w(200 401 403 429 503),
+        for status <- [ok | ~w(401 403 429 503)],
             do: assert(Map.has_key?(op["responses"], status), "#{path}: no #{status} response")
 
         # Value sets are open: no field of the response pins an enum.
-        schema = get_in(op, ["responses", "200", "content", "application/json", "schema"])
+        schema = get_in(op, ["responses", ok, "content", "application/json", "schema"])
         refute Jason.encode!(schema) =~ ~s("enum"), "#{path} pins an enum"
       end
 

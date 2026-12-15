@@ -105,8 +105,11 @@ summary of the same check. You need to be a platform administrator.
 3. To ask again, select **Check plugins now**. The badges show nothing
    while it runs, then the new answer. The button is there only when the
    checks are on and some plugin comes from Hex, git or a path. Hex and the
-   notices feed are asked at most once a minute by this button: a second
-   press within the minute shows the answer already cached. A press while a
+   notices feed are asked at most once a minute by this button, a floor it
+   shares with the API's
+   [`POST /api/security/plugin-health/check`](api.md#start-a-plugin-health-check):
+   a second press (or call) within the minute shows the answer already
+   cached. A press while a
    check is already running on the server (one this page, this page in
    another administrator's browser, or Security posture started) waits for
    that check instead of starting another. If that check was not itself
@@ -134,7 +137,8 @@ code are in the API guide:
 1. Mint a **Read-only** API key under **Operations → API keys**
    (`/editor/api-keys`), owned by a **platform administrator**. A site
    administrator's key is refused, and so is a drafts-only (`draft_write`)
-   key.
+   key. A monitor that also starts checks (below) needs a **Read-write**
+   key or a bearer JWT for that call.
 2. If the site whose host you call has an [admin allowlist](admin-allowlist.md),
    add the monitor's network to it.
 3. Call it:
@@ -152,10 +156,18 @@ code are in the API guide:
 The endpoint reads only what the server already has. It never asks hex.pm
 or the notices feed, so on a server with nothing cached (after a deploy, or
 on a server no platform administrator has visited) it answers
-`"state": "not_checked"` with an empty `plugins` list. Opening System or this
+`"state": "not_checked"` with an empty `plugins` list. Each server has its
+own cache. To fill it from the script, call
+[`POST /api/security/plugin-health/check`](api.md#start-a-plugin-health-check)
+(#3136) first: it starts a check on the server that answers and replies at
+once, and the script then polls the `GET` on that server until `state` is
+no longer `not_checked`, for up to 90 seconds. Behind a load balancer, repeat
+the `POST` so every server fills its own. It is refused to a `read` key, and
+to every account while the console shares an origin with several
+organizations' sites (`KILN_CONSOLE_HOST` unset). Opening System or this
 page, or a platform administrator's call to
-[`GET /api/security/posture`](#monitor-the-posture-from-a-script), fills that
-server's cache. Each server has its own.
+[`GET /api/security/posture`](#monitor-the-posture-from-a-script), also
+fills that server's cache, a `read` key's call included.
 
 ### From the command line
 

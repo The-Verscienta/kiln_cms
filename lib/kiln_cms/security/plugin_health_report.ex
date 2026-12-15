@@ -1,21 +1,28 @@
 defmodule KilnCMS.Security.PluginHealthReport do
   @moduledoc """
-  The cached plugin health report (#2571) as an Ash action, so the monitoring
-  endpoint (`GET /api/security/plugin-health`) reads it through a policy like
-  everything else.
+  The plugin health check for monitoring as Ash actions, so its endpoints read
+  and trigger it through a policy like everything else.
 
-    * `:cached` answers `Kiln.Plugins.Health.cached/0`: a
-      `Kiln.Plugins.Health.Report`, or `nil` when this node holds no fresh
-      check. It **never** makes a request and never starts one, not even in the
-      background (`Kiln.Plugins.Health.warm/1` is not called): reading health
-      must not tell hex.pm or the notices feed anything. A disabled check and
-      a deployment with nothing to check answer a report, since neither needs
-      a request.
+    * `:cached` (#2571, `GET /api/security/plugin-health`) answers
+      `Kiln.Plugins.Health.cached/0`: a `Kiln.Plugins.Health.Report`, or `nil`
+      when this node holds no fresh check. It **never** makes a request and
+      never starts one, not even in the background (`Kiln.Plugins.Health.warm/1`
+      is not called): reading health must not tell hex.pm or the notices feed
+      anything. A disabled check and a deployment with nothing to check answer
+      a report, since neither needs a request.
+    * `:check` (#3136, `POST /api/security/plugin-health/check`) starts a
+      forced check on this node in the background and answers at once with
+      what happened (`Kiln.Plugins.Health.warm/1` with `force: true`):
+      `:started`, `:in_flight`, `:floored` (a forced check ran less than a
+      minute ago: the floor System's **Check plugins now** shares),
+      `:disabled` or `:nothing_to_check`. This is what asks hex.pm and the
+      notices feed, so it is a write in every sense the policy cares about.
+      Each call is logged, with the caller's id and the answer.
 
   No data layer: nothing is stored here (the cache is the health check's,
   per node).
 
-  ## Who may read it
+  ## Who may read it, and who may start a check
 
   A platform administrator (`KilnCMS.Accounts.Checks.PlatformAdmin`: an
   effective platform role of `:admin`, so a live temporary grant counts and
@@ -24,11 +31,21 @@ defmodule KilnCMS.Security.PluginHealthReport do
   (`KilnCMS.Accounts.Checks.DraftWriteKey`). A site's administrator is
   refused: which plugins are installed, and what is wrong with them, describe
   the whole deployment, as on System → Plugins. The report is the same on
-  every site, so the action takes no tenant.
+  every site, so neither action takes a tenant.
+
+  `:check` also refuses a read-only API key
+  (`KilnCMS.Accounts.Checks.ApiKeyWithoutWriteAccess`): it makes the server
+  send requests. And while the console shares an origin with several
+  organizations' sites (ADR 0093), `PlatformAdmin` does not match it: only
+  `:cached` is one of `KilnCMS.Accounts.ConsoleOrigin.operational_reads/0`.
   """
   use Ash.Resource,
     domain: KilnCMS.Security,
     authorizers: [Ash.Policy.Authorizer]
+
+  require Logger
+
+  @check_states [:started, :in_flight, :floored, :disabled, :nothing_to_check]
 
   actions do
     action :cached, :struct do
@@ -39,6 +56,23 @@ defmodule KilnCMS.Security.PluginHealthReport do
       allow_nil? true
 
       run fn _input, _context -> {:ok, Kiln.Plugins.Health.cached()} end
+    end
+
+    action :check, :atom do
+      description "Start a forced plugin health check on this node in the background, at " <>
+                    "most once a minute, and answer at once with what happened."
+
+      constraints one_of: @check_states
+
+      run fn _input, context ->
+        state = Kiln.Plugins.Health.warm(force: true)
+
+        Logger.info(
+          "Plugin health check requested by user #{__MODULE__.actor_id(context)}: #{state}"
+        )
+
+        {:ok, state}
+      end
     end
   end
 
@@ -51,5 +85,21 @@ defmodule KilnCMS.Security.PluginHealthReport do
       forbid_if KilnCMS.Accounts.Checks.DraftWriteKey
       authorize_if KilnCMS.Accounts.Checks.PlatformAdmin
     end
+
+    # Starting a check sends requests to hex.pm and the notices feed, so a
+    # read-only key, which may only read, is refused too. Not an operational
+    # read (`ConsoleOrigin`): under a shared console origin, `PlatformAdmin`
+    # does not match it.
+    policy action(:check) do
+      forbid_if KilnCMS.Accounts.Checks.DraftWriteKey
+      forbid_if KilnCMS.Accounts.Checks.ApiKeyWithoutWriteAccess
+      authorize_if KilnCMS.Accounts.Checks.PlatformAdmin
+    end
   end
+
+  @doc false
+  # The caller's id for the log line: the policy has already admitted a
+  # person, so this is never anyone else's.
+  def actor_id(%{actor: %{id: id}}), do: id
+  def actor_id(_context), do: "unknown"
 end

@@ -69,6 +69,7 @@ the router so preflights are answered before route matching).
 | MCP (LLM authoring) | `/mcp` | **API key required** | `:api` |
 | Security posture (monitoring) | `GET /api/security/posture` (#2521) | **JWT or API key of an administrator of the request's site required** (never a `:draft_write` key); behind the site's admin allowlist, checked first | `:api` |
 | Plugin health (monitoring) | `GET /api/security/plugin-health` (#2571) | **JWT or API key of a platform administrator required** (a site administrator is refused; never a `:draft_write` key); behind the host site's admin allowlist, checked first; answers from the node's cache and never makes an outbound request | `:api` |
+| Plugin health check (monitoring) | `POST /api/security/plugin-health/check` (#3136) | **JWT or `read_write` API key of a platform administrator required** (a site administrator, a `read` key and a `:draft_write` key are refused; a platform administrator too while the console shares an origin, ADR 0093); behind the host site's admin allowlist, checked first; starts a forced plugin health check on the node in the background (hex.pm and the notices feed), at most once a minute per node, a floor shared with **Check plugins now**; answers `202` at once and logs the caller's id | `:api` |
 | Public forms | `GET /api/forms/:slug`, `POST /forms/:slug`, `POST /api/forms/:slug` | none (no CSRF by design) | `:form` |
 | Form embed | `GET /forms/:slug/embed` | none | `:delivery` (framing CSP) |
 | Form page | `GET /forms/:slug` (#2138): not a route, the last fallback of `/:type/:slug` delivery; active forms of the serving org only | none | `:delivery` (site CSP) |
@@ -772,7 +773,8 @@ sign-in route to listed networks at `/editor/admin-allowlist`; see
   password exchange `POST /api/auth/sign_in`, and any credential, API keys
   included, used from outside to read the site's security posture
   (`GET /api/security/posture`, #2521) or the installation's plugin health
-  (`GET /api/security/plugin-health`, #2571). The password form checks the
+  (`GET /api/security/plugin-health`, #2571), or to start a plugin health
+  check (`POST /api/security/plugin-health/check`, #3136). The password form checks the
   password over its LiveView socket (`SignInLive`), so the socket join is gated
   as well as the HTTP request; otherwise an outsider could test passwords.
 - **Gated by route, not by path.** The HTTP gate is the router pipelines
@@ -829,8 +831,9 @@ sign-in route to listed networks at `/editor/admin-allowlist`; see
      may read. It cannot reach the console.
   5. **Issued JWTs and API keys keep working anywhere**, including a JWT
      obtained from a listed network before the attacker left it, on every
-     surface but `GET /api/security/posture` (#2521) and
-     `GET /api/security/plugin-health` (#2571), which are behind the
+     surface but `GET /api/security/posture` (#2521),
+     `GET /api/security/plugin-health` (#2571) and
+     `POST /api/security/plugin-health/check` (#3136), which are behind the
      allowlist whatever the credential. A per-key allowlist is a follow-up.
   6. **The kill switch is not in the security log.** `KILN_ADMIN_ALLOWLIST_DISABLED`
      has no site and no person; the boot log warns and the allowlist page
@@ -3015,7 +3018,8 @@ policy is under "Security posture" in [policy-matrix.md](policy-matrix.md).
     only: no `check/1`, no `warm/0`, not in the background. A cold node
     answers `200` with `state: "not_checked"`, so calling the endpoint tells
     hex.pm and the notices feed nothing, and a monitor polling it cannot be
-    used to drive outbound traffic.
+    used to drive outbound traffic. The `POST` below is the one route on
+    this surface that does.
   - **What leaves.** The serializer picks each field by name: the plugin's
     module (as `id`), name, source, package, versions, a status per
     dimension, notice ids, aliases, severity, source and `http(s)` link, and
@@ -3032,7 +3036,40 @@ policy is under "Security posture" in [policy-matrix.md](policy-matrix.md).
     administrator now carries the installation's plugin inventory. (2) The
     cache is per node: behind a load balancer one node can answer
     `not_checked` while another answers `fresh`, until a platform
-    administrator's page visit or posture call fills it on that node.
+    administrator's page visit, posture call or `POST …/check` fills it on
+    that node.
+- **Starting a plugin health check over HTTP (#3136).**
+  `POST /api/security/plugin-health/check` runs
+  `KilnCMS.Security.PluginHealthReport`'s `:check` action, which calls
+  `Kiln.Plugins.Health.warm(force: true)` and answers `202` with a `state`
+  without waiting. It is the supported way for a monitor to fill a cold
+  node's cache, and it does send requests, so it is held tighter than the
+  read:
+  - **Credential.** As `:cached`, plus `forbid_if ApiKeyWithoutWriteAccess`:
+    a `read` key is refused, so the key that only reads plugin health
+    cannot drive outbound traffic. A bearer JWT or a `read_write` key of a
+    platform administrator is needed. `:check` is not in
+    `ConsoleOrigin.operational_reads/0`, so while the console shares an
+    origin with several organizations' sites (ADR 0093) `PlatformAdmin`
+    does not match it and the call is a `403` naming `KILN_CONSOLE_HOST`:
+    script on an org's pages driving an admin's session cannot use it to
+    make the server call out.
+  - **Floor.** At most one forced round a minute per node, sharing
+    `Kiln.Plugins.Health`'s `@force_key` with System's **Check plugins
+    now**; a call under the floor answers `floored` and starts nothing (or,
+    with nothing cached, an ordinary round, which a posture read would start
+    anyway). One round per node at a time; a call during one joins it. A
+    caller with many nodes behind a load balancer can make each node ask
+    once a minute: N nodes, N rounds.
+  - **Trail.** One `Logger.info` line per call, with the caller's user id
+    and the answered state. No security-log event.
+  - **Residual risks.** (1) A platform administrator's leaked `read_write`
+    key or JWT, from an allowlisted network (or any network, on a site
+    with no list), can make every node ask hex.pm and the notices feed once
+    a minute, which tells them this installation's plugin list again each
+    time; the `api` bucket (120 a minute per address) does not bound that
+    further. (2) The call is in the server log only, which an operator
+    must ship somewhere to keep.
 
 ### Security alerts (#2245)
 
@@ -3404,7 +3441,9 @@ origin),
 hex.pm, and the security notices feed; on the same platform-admin triggers,
 one round per node at a time, which System, Security posture and **Check
 plugins now** join rather than repeat, and bounded at 75 s, a package not
-reached by then not asked;
+reached by then not asked; also when a platform administrator calls
+`POST /api/security/plugin-health/check` (#3136), forced, at most one forced
+round a minute per node, a floor shared with **Check plugins now**;
 never on a read of `GET /api/security/plugin-health`, through `SafeFetch`, the feed's `links.next` followed only on its own origin
 and at most five pages; package names are checked against Hex's naming rule
 before they are put in a URL),

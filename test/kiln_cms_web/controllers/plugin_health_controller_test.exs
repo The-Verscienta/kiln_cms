@@ -464,4 +464,181 @@ defmodule KilnCMSWeb.PluginHealthControllerTest do
       assert get_resp_header(conn, "cache-control") == ["private, no-store"]
     end
   end
+
+  # --- POST /check (#3136) ----------------------------------------------------------
+
+  @check_path "/api/security/plugin-health/check"
+
+  defp check(site, credential \\ nil) do
+    conn =
+      build_conn()
+      |> unique_ip()
+      |> org_conn(site)
+      |> put_req_header("accept", "application/json")
+
+    conn =
+      if credential,
+        do: put_req_header(conn, "authorization", "Bearer #{credential}"),
+        else: conn
+
+    post(conn, @check_path)
+  end
+
+  defp round_done do
+    eventually(fn -> is_nil(Process.whereis(Health.warmer_name())) end)
+  end
+
+  describe "POST /check is refused to" do
+    test "a request with no credential: 401, and no-store", %{site: site} do
+      conn = check(site)
+
+      assert conn.status == 401
+      assert code(conn) == "unauthenticated"
+      assert get_resp_header(conn, "www-authenticate") == ["Bearer"]
+      assert no_store?(conn)
+      assert_nothing_asked()
+    end
+
+    @tag :console_host_declared
+    test "anyone but a platform administrator, and asks nothing", %{site: site} do
+      for credential <- [
+            token(site_admin(site)),
+            token(user(:editor)),
+            mint(user(:editor), :read_write),
+            mint(site_admin(site), :read_write)
+          ] do
+        conn = check(site, credential)
+        assert conn.status == 403
+        assert code(conn) == "forbidden"
+        assert no_store?(conn)
+      end
+
+      assert_nothing_asked()
+    end
+
+    @tag :console_host_declared
+    test "a platform administrator's read key or draft_write key", %{site: site} do
+      admin = user(:admin)
+      {draft_key, _owner} = platform_admin_draft_write_key()
+
+      for credential <- [mint(admin, :read), draft_key] do
+        conn = check(site, credential)
+        assert conn.status == 403
+        assert code(conn) == "forbidden"
+      end
+
+      # The same administrator's read key still reads the GET.
+      assert req(site, mint(admin, :read)).status == 200
+      assert_nothing_asked()
+    end
+
+    # ADR 0093: two organizations and no console host declared.
+    test "a platform administrator while the console shares an origin, saying why", %{
+      site: site
+    } do
+      conn = check(site, token(user(:admin)))
+
+      assert conn.status == 403
+      assert code(conn) == "forbidden"
+      assert conn.resp_body =~ "KILN_CONSOLE_HOST"
+      assert_nothing_asked()
+    end
+
+    # Minting is a write the shared origin refuses: mint first, then share it.
+    @tag :console_host_declared
+    test "a platform administrator's read key is not told about the console origin", %{
+      site: site
+    } do
+      key = mint(user(:admin), :read)
+      KilnCMS.ConsoleOriginHelpers.forget_console_host()
+      conn = check(site, key)
+
+      assert conn.status == 403
+      assert code(conn) == "forbidden"
+      refute conn.resp_body =~ "KILN_CONSOLE_HOST"
+    end
+
+    test "a site administrator is not told about the console origin", %{site: site} do
+      conn = check(site, token(site_admin(site)))
+
+      assert conn.status == 403
+      refute conn.resp_body =~ "KILN_CONSOLE_HOST"
+    end
+  end
+
+  describe "POST /check, by a platform administrator" do
+    @describetag :console_host_declared
+
+    test "answers 202 started at once, and the GET then leaves not_checked", %{site: site} do
+      jwt = token(user(:admin))
+      assert body(req(site, jwt))["state"] == "not_checked"
+
+      conn = check(site, jwt)
+      assert conn.status == 202
+      assert no_store?(conn)
+      assert body(conn) == %{"version" => 1, "state" => "started"}
+
+      round_done()
+      assert_received {:request, "kilncms.dev", _path}
+      assert %{"state" => "fresh", "checked_at" => at} = body(req(site, jwt))
+      assert is_binary(at)
+    end
+
+    test "with a read_write key, then floored for a minute", %{site: site} do
+      key = mint(user(:admin), :read_write)
+
+      assert %{"state" => "started"} = body(check(site, key))
+      round_done()
+      assert_received {:request, _host, _path}
+
+      conn = check(site, key)
+      assert conn.status == 202
+      assert body(conn) == %{"version" => 1, "state" => "floored"}
+      round_done()
+      refute_received {:request, _host, _path}
+    end
+
+    test "shares the floor with System's Check plugins now", %{site: site} do
+      assert %Kiln.Plugins.Health.Report{} = Health.check(force: true)
+      assert_received {:request, _host, _path}
+
+      assert %{"state" => "floored"} = body(check(site, token(user(:admin))))
+      refute_received {:request, _host, _path}
+    end
+
+    test "answers in_flight while a check runs on the node", %{site: site} do
+      Process.register(self(), Health.warmer_name())
+
+      try do
+        conn = check(site, token(user(:admin)))
+        assert conn.status == 202
+        assert body(conn) == %{"version" => 1, "state" => "in_flight"}
+      after
+        Process.unregister(Health.warmer_name())
+      end
+
+      refute_received {:request, _host, _path}
+    end
+
+    test "answers disabled when checks are off, asking nothing", %{site: site} do
+      Application.put_env(
+        :kiln_cms,
+        Health,
+        Keyword.put(Application.get_env(:kiln_cms, Health, []), :enabled, false)
+      )
+
+      conn = check(site, token(user(:admin)))
+      assert conn.status == 202
+      assert body(conn) == %{"version" => 1, "state" => "disabled"}
+      assert_nothing_asked()
+    end
+
+    test "is on the same pipeline as the GET" do
+      get = Phoenix.Router.route_info(KilnCMSWeb.Router, "GET", @path, "localhost")
+      post = Phoenix.Router.route_info(KilnCMSWeb.Router, "POST", @check_path, "localhost")
+
+      assert post.pipe_through == get.pipe_through
+      assert post.plug_opts == :check
+    end
+  end
 end
