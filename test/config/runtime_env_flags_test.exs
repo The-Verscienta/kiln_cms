@@ -80,6 +80,8 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
             KILN_BOT_BUDGET_DECLARED_BOT_PERCENT KILN_BOT_BUDGET_EMPTY_UA_PERCENT
             KILN_CRAWLER_VERIFICATION KILN_CRAWLER_RANGES KILN_CRAWLER_RANGES_CRON
             KILN_PRIVATE_ARGS_SCRUB_CRON KILN_FORM_RETENTION_CRON
+            KILN_BILLING_WEBHOOK_PURGE_CRON KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS
+            KILN_BILLING_RECONCILE_CRON
             KILN_MEDIA_ROOT MEDIA_DIR S3_PUBLIC_BASE_URL
             PORT POOL_SIZE SMTP_PORT S3_ENDPOINT_HOST S3_ENDPOINT_SCHEME S3_ENDPOINT_PORT
             AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
@@ -584,6 +586,46 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
       assert stale_months(nil) == nil
       assert stale_months("0") == nil
       assert stale_months("soon") == nil
+    end
+  end
+
+  describe "KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS / KILN_BILLING_WEBHOOK_PURGE_CRON (#3303)" do
+    defp retention_io(value) do
+      {config, stderr} = eval_io(%{"KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS" => value}, :prod)
+      {get_in(config, [:kiln_cms, :billing_webhook_event_retention_days]), stderr}
+    end
+
+    test "days from 7 up are written" do
+      assert {7, ""} = retention_io("7")
+      assert {90, ""} = retention_io(" 90 ")
+    end
+
+    test "unset writes nothing, so the 30-day default stands" do
+      assert {nil, ""} = retention_io(nil)
+    end
+
+    # Below 7 the dedupe record would not outlive the provider's 3-day retry
+    # window, and a redelivered event would be processed twice.
+    test "below 7, or not a number, warns and writes nothing" do
+      for value <- ["6", "0", "-1", "thirty", "36501"] do
+        {written, stderr} = retention_io(value)
+        assert written == nil, "#{inspect(value)} was written"
+
+        assert stderr =~ "KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS",
+               "#{inspect(value)} was silent"
+      end
+    end
+
+    test "the purge schedule is overridable, and `false` turns it off" do
+      purge_cron = fn value ->
+        %{"KILN_BILLING_WEBHOOK_PURGE_CRON" => value}
+        |> eval()
+        |> get_in([:kiln_cms, :billing_webhook_purge_cron])
+      end
+
+      assert purge_cron.("15 2 * * *") == "15 2 * * *"
+      assert purge_cron.("false") == "false"
+      assert purge_cron.(nil) == nil
     end
   end
 

@@ -8080,6 +8080,11 @@ msgstr "Suppression de ce champ impossible."
 msgid "Couldn't delete that field: its section's layout could not be removed with it."
 msgstr "Impossible de supprimer ce champ : la mise en page de sa section n’a pas pu être supprimée avec lui."
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't delete that field: the values stored under it couldn't be removed, so nothing was changed."
+msgstr "Impossible de supprimer ce champ : les valeurs enregistrées sous ce champ n'ont pas pu être retirées, donc rien n'a été modifié."
+
 #: lib/kiln_cms_web/live/form_live.ex
 #, elixir-autogen, elixir-format
 msgid "Couldn't delete that form."
@@ -8089,6 +8094,11 @@ msgstr "Suppression de ce formulaire impossible."
 #, elixir-autogen, elixir-format
 msgid "Couldn't delete that funnel."
 msgstr "Impossible de supprimer cet entonnoir."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't delete that item type: its items couldn't be removed, so nothing was changed."
+msgstr "Impossible de supprimer ce type d'élément : ses éléments n'ont pas pu être retirés, donc rien n'a été modifié."
 
 #: lib/kiln_cms_web/live/media_live.ex
 #: lib/kiln_cms_web/live/menu_live.ex
@@ -8421,6 +8431,11 @@ msgstr "Impossible d'enregistrer cet élément."
 #, elixir-autogen, elixir-format
 msgid "Couldn't save that rule."
 msgstr "Impossible d'enregistrer cette règle."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't save the field: the values stored under it couldn't be rewritten, so nothing was changed."
+msgstr "Impossible d'enregistrer le champ : les valeurs enregistrées sous ce champ n'ont pas pu être réécrites, donc rien n'a été modifié."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -28763,6 +28778,26 @@ msgstr "Ces vues apparaissent une fois la recherche sémantique activée sur ce 
 msgid "These webhook consumers were never told this content was withdrawn, and may still be serving it. Fix the receiver, then redeliver."
 msgstr "Ces destinataires de webhooks n’ont jamais été informés du retrait de ce contenu et le servent peut-être encore. Corrigez le récepteur, puis relancez la distribution."
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "They were already an admin here, above the tier you picked; nothing was lowered. Use Edit on Team to change it."
+msgstr "Cette personne était déjà administrateur ici, au-dessus du niveau choisi ; rien n’a été abaissé. Utilisez Modifier dans Équipe pour le changer."
+
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "They were already an admin here, above the tier you picked; nothing was lowered. Use Edit to change it."
+msgstr "Cette personne était déjà administrateur ici, au-dessus du niveau choisi ; rien n’a été abaissé. Utilisez Modifier pour le changer."
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "They were already an editor here, above the tier you picked; nothing was lowered. Use Edit on Team to change it."
+msgstr "Cette personne était déjà éditeur ici, au-dessus du niveau choisi ; rien n’a été abaissé. Utilisez Modifier dans Équipe pour le changer."
+
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "They were already an editor here, above the tier you picked; nothing was lowered. Use Edit to change it."
+msgstr "Cette personne était déjà éditeur ici, au-dessus du niveau choisi ; rien n’a été abaissé. Utilisez Modifier pour le changer."
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Third"
@@ -29061,6 +29096,11 @@ msgstr "Ce contenu a été placé dans la corbeille ou supprimé : vos modificat
 #, elixir-autogen, elixir-format
 msgid "This content was moved to the trash or deleted."
 msgstr "Ce contenu a été placé dans la corbeille ou supprimé."
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "This content was reloaded while your last edit was on its way, so that edit was not applied. Check the field or text block you were editing."
+msgstr "Ce contenu a été rechargé pendant l'envoi de votre dernière modification, qui n'a donc pas été appliquée. Vérifiez le champ ou le bloc de texte que vous modifiiez."
 
 #: lib/kiln_cms_web/live/content_editor/session.ex
 #: lib/kiln_cms_web/live/in_context_edit_live.ex

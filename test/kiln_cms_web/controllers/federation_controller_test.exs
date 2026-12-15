@@ -257,6 +257,130 @@ defmodule KilnCMSWeb.FederationControllerTest do
     end
   end
 
+  # #3712: a document withdrawn and published again federates under a
+  # suffixed object id, which must dereference, and only it.
+  describe "the object id after a withdrawal" do
+    setup %{org_id: org_id} do
+      enable!(org_id)
+      :ok
+    end
+
+    defp announce!(post, verb, org_id) do
+      assert :ok =
+               KilnCMS.Federation.AnnounceWorker.perform(%Oban.Job{
+                 args: %{
+                   "org_id" => org_id,
+                   "type" => "post",
+                   "verb" => verb,
+                   "document_id" => post.id
+                 }
+               })
+    end
+
+    # Published, withdrawn with a federated Delete, published again.
+    defp republished!(org_id, title) do
+      actor = admin()
+
+      post =
+        KilnCMS.CMS.create_post!(
+          %{title: title, slug: "republished-#{System.unique_integer([:positive])}"},
+          actor: actor
+        )
+
+      post = KilnCMS.CMS.publish_post!(post, actor: actor)
+      announce!(post, "Create", org_id)
+      post = KilnCMS.CMS.unpublish_post!(post, actor: actor)
+      announce!(post, "Delete", org_id)
+      post = KilnCMS.CMS.publish_post!(post, actor: actor)
+      announce!(post, "Create", org_id)
+
+      {post, actor, DateTime.to_unix(post.published_at, :microsecond)}
+    end
+
+    test "the suffixed id resolves, and the bare one no longer does",
+         %{conn: conn, org_id: org_id} do
+      {post, _actor, suffix} = republished!(org_id, "Back again")
+
+      body =
+        conn |> get("/ap/object/#{post.id}/#{suffix}") |> response(200) |> Jason.decode!()
+
+      assert body["id"] == "#{@origin}/ap/object/#{post.id}/#{suffix}"
+      assert body["name"] == "Back again"
+
+      # The bare id was tombstoned by the receivers; serving it would hand back
+      # the content under a URI they withdrew.
+      assert build_conn() |> get("/ap/object/#{post.id}") |> response(404)
+    end
+
+    test "a stale, malformed or invented suffix does not resolve", %{conn: conn, org_id: org_id} do
+      {post, _actor, suffix} = republished!(org_id, "Stale")
+
+      for path <- [
+            "/ap/object/#{post.id}/#{suffix - 1}",
+            "/ap/object/#{post.id}/0#{suffix}",
+            "/ap/object/#{post.id}/-#{suffix}",
+            "/ap/object/#{post.id}/abc"
+          ] do
+        assert conn |> get(path) |> response(404), path
+      end
+    end
+
+    test "a document never withdrawn has no suffixed form", %{conn: conn} do
+      actor = admin()
+
+      post =
+        KilnCMS.CMS.create_post!(
+          %{title: "Plain", slug: "plain-#{System.unique_integer([:positive])}"},
+          actor: actor
+        )
+
+      published = KilnCMS.CMS.publish_post!(post, actor: actor)
+      suffix = DateTime.to_unix(published.published_at, :microsecond)
+
+      assert conn |> get("/ap/object/#{post.id}/#{suffix}") |> response(404)
+      assert build_conn() |> get("/ap/object/#{post.id}") |> response(200)
+    end
+
+    test "an unpublished document's suffixed id does not resolve", %{conn: conn, org_id: org_id} do
+      {post, actor, suffix} = republished!(org_id, "Gone again")
+      KilnCMS.CMS.unpublish_post!(post, actor: actor)
+
+      assert conn |> get("/ap/object/#{post.id}/#{suffix}") |> response(404)
+    end
+
+    # Re-published, but the Create that would mint its new id has not run:
+    # the bare id is withdrawn and nothing has replaced it yet.
+    test "a withdrawn id not yet replaced resolves nowhere and leaves the outbox",
+         %{conn: conn, org_id: org_id} do
+      actor = admin()
+
+      post =
+        KilnCMS.CMS.create_post!(
+          %{title: "Pending", slug: "pending-#{System.unique_integer([:positive])}"},
+          actor: actor
+        )
+
+      post = KilnCMS.CMS.publish_post!(post, actor: actor)
+      post = KilnCMS.CMS.unpublish_post!(post, actor: actor)
+      announce!(post, "Delete", org_id)
+      KilnCMS.CMS.publish_post!(post, actor: actor)
+
+      assert conn |> get("/ap/object/#{post.id}") |> response(404)
+
+      body = build_conn() |> get("/actor/outbox") |> response(200) |> Jason.decode!()
+      refute Enum.any?(body["orderedItems"], &(&1["object"]["name"] == "Pending"))
+    end
+
+    test "the outbox names the object id the delivery named", %{conn: conn, org_id: org_id} do
+      {post, _actor, suffix} = republished!(org_id, "Outboxed again")
+
+      body = conn |> get("/actor/outbox") |> response(200) |> Jason.decode!()
+      item = Enum.find(body["orderedItems"], &(&1["object"]["name"] == "Outboxed again"))
+
+      assert item["object"]["id"] == "#{@origin}/ap/object/#{post.id}/#{suffix}"
+    end
+  end
+
   describe "the inbox" do
     setup %{org_id: org_id} do
       %{settings: enable!(org_id)}

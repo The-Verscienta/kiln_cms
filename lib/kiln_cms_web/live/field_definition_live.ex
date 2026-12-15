@@ -79,6 +79,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   alias KilnCMS.CMS.Computed
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.DynamicDefaults
+  alias KilnCMS.CMS.Errors.FieldValuesNotSynced
   alias KilnCMS.CMS.Errors.SectionLayoutNotKept
   alias KilnCMS.CMS.FieldConstraints
   alias KilnCMS.CMS.FieldDefinition
@@ -319,7 +320,8 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
          socket
          |> assign(:edit, %{old | form: form, builder: builder, conds: conds})
          |> assign_edit_builder()
-         |> flash_layout_not_kept(form)}
+         |> flash_layout_not_kept(form)
+         |> flash_values_not_synced(form)}
     end
   end
 
@@ -497,7 +499,10 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
          |> put_flash(:info, gettext("Saved."))}
 
       {:error, form} ->
-        {:noreply, assign(socket, :link_form, %{lf | form: form, conds: conds})}
+        {:noreply,
+         socket
+         |> assign(:link_form, %{lf | form: form, conds: conds})
+         |> flash_values_not_synced(form)}
     end
   end
 
@@ -610,7 +615,10 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
          |> put_flash(:info, gettext("Saved."))}
 
       {:error, form} ->
-        {:noreply, assign(socket, :item_form, %{itf | form: form})}
+        {:noreply,
+         socket
+         |> assign(:item_form, %{itf | form: form})
+         |> flash_values_not_synced(form)}
     end
   end
 
@@ -811,6 +819,35 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
       else: socket
   end
 
+  # The write rolled back because the values stored under the field could not
+  # be rewritten with it (`Errors.FieldValuesNotSynced`, #3372): no field of
+  # the form is wrong, so say what failed and that nothing changed.
+  defp flash_values_not_synced(socket, form) do
+    not_synced? =
+      form
+      |> AshPhoenix.Form.raw_errors(for_path: :all)
+      |> Map.values()
+      |> List.flatten()
+      |> values_not_synced?()
+
+    if not_synced?,
+      do:
+        put_flash(
+          socket,
+          :error,
+          gettext(
+            "Couldn't save the field: the values stored under it couldn't be rewritten, so nothing was changed."
+          )
+        ),
+      else: socket
+  end
+
+  defp values_not_synced?(errors) when is_list(errors),
+    do: Enum.any?(errors, &match?(%FieldValuesNotSynced{}, &1))
+
+  defp values_not_synced?(error),
+    do: error |> Ash.Error.to_error_class() |> Map.get(:errors, []) |> values_not_synced?()
+
   # Whether a refused field write was refused because its section's layout
   # could not be kept in step: a list of errors, or an Ash error of any class.
   defp layout_not_kept?(errors) when is_list(errors),
@@ -822,10 +859,18 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   # A field delete refused (#3062): name the section layout when that was the
   # cause, as a save does.
   defp delete_failed_message(error) do
-    if layout_not_kept?(error),
-      do: layout_not_removed_message(),
-      else: gettext("Couldn't delete that field.")
+    cond do
+      layout_not_kept?(error) -> layout_not_removed_message()
+      values_not_synced?(error) -> values_not_removed_message()
+      true -> gettext("Couldn't delete that field.")
+    end
   end
+
+  defp values_not_removed_message,
+    do:
+      gettext(
+        "Couldn't delete that field: the values stored under it couldn't be removed, so nothing was changed."
+      )
 
   defp layout_not_removed_message,
     do: gettext("Couldn't delete that field: its section's layout could not be removed with it.")
@@ -1585,16 +1630,33 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
       # The section layout, not the count, refused it (#3062): say so, and
       # close the dialog, since asking again would fail the same way. Only a
       # flexible field has a section; an item type's delete never gets here.
+      # The stored values or items could not be removed (#3372): asking
+      # again would fail the same way, so close the dialog too.
       {:error, error} ->
-        if layout_not_kept?(error) do
-          socket
-          |> assign(:delete_confirm, nil)
-          |> put_flash(:error, layout_not_removed_message())
-        else
-          ask_again(socket, definition)
+        cond do
+          layout_not_kept?(error) ->
+            socket
+            |> assign(:delete_confirm, nil)
+            |> put_flash(:error, layout_not_removed_message())
+
+          values_not_synced?(error) ->
+            socket
+            |> assign(:delete_confirm, nil)
+            |> put_flash(:error, items_not_removed_message(kind))
+
+          true ->
+            ask_again(socket, definition)
         end
     end
   end
+
+  defp items_not_removed_message(:item_type),
+    do:
+      gettext(
+        "Couldn't delete that item type: its items couldn't be removed, so nothing was changed."
+      )
+
+  defp items_not_removed_message(_flexible), do: values_not_removed_message()
 
   # Most likely an item saved since the count: show the number again.
   defp ask_again(socket, definition) do

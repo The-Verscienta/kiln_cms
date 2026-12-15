@@ -77,7 +77,7 @@ the router so preflights are answered before route matching).
 | Headless draft mode | `GET /api/json/*`, `GET /api/content/:type/:slug` and `GET /api/visual-editing/:type/:slug` with `x-kiln-preview-token` / `?preview_token=` (#1887) | signed token, pinned to the serving site, admits its one record on the primary read only; never read on a write | `:api` + `:preview_api` |
 | Newsletter | `POST /newsletter/subscribe`, `/newsletter/confirm/:token`, `/newsletter/unsubscribe/:token` | honeypot / opaque token; the confirm and unsubscribe GETs only render a page, the POST changes the subscription (#1664) — confirm's POST is also CSRF-checked | `:form`; the confirmation mail also has a per-address, per-site cooldown (#2500) |
 | Billing webhook | `POST /billing/webhooks/stripe` | HMAC over raw body | `:billing_webhook` |
-| ActivityPub | `GET /.well-known/webfinger`, `/actor`, `/actor/outbox`, `/actor/followers`, `/ap/object/:id`; `POST /actor/inbox` | none (GET) / HTTP Signature over the raw body (inbox) | `:probe` (GET) / `:api` (inbox) |
+| ActivityPub | `GET /.well-known/webfinger`, `/actor`, `/actor/outbox`, `/actor/followers`, `/ap/object/:id`, `/ap/object/:id/:suffix`; `POST /actor/inbox` | none (GET) / HTTP Signature over the raw body (inbox) | `:probe` (GET) / `:api` (inbox) |
 | Calendars / feeds | `/calendar.ics`, `/:plural/calendar.ics`, `/:plural/:slug/calendar.ics`, `/:plural/index.json`, `/feed.xml`, `/feed.json`, `/:plural/feed.{xml,json}` (and the category/tag variants) | none (published only) | `:probe` |
 | Membership (paid audiences) | `/membership` | optional session | `:delivery` |
 | Auth flows | `/sign-in`, `/register`, `/reset`, `/auth/**`, `/auth/passkey/*`, `/auth/site-sso[/callback]` | varies | `:auth`, except `POST /auth/*/password/register`, which takes `:register` **instead** so the two registration doors agree (#724) |
@@ -2412,11 +2412,19 @@ creates an account and grants a site tier.
   re-read under `AccountLock.share/1`, and the accept reports `:already_member`
   rather than joining at the lower tier. Only the standing role is protected, so
   a live temporary grant never makes an invitation a carry. An admin's explicit
-  Add (`AddOrInvite`) still writes the chosen tier, by design. Left open, each
-  tracked as #3178, #3179 and #3180: the console Add can still demote an unaffiliated legacy
-  account; `queue_registration` / `approve_registration` can demote a legacy
-  account queued through site single sign-on; and a custom role on a swallowed
-  invitation is silently not applied. Because accepting can now raise, a pending
+  Add (`AddOrInvite`) follows the same rule (#3178): it carries
+  through the same `Invitations.carry_and_relist/5`, inside a transaction of
+  its own, and a pick below the standing legacy tier reports
+  `:kept_legacy_tier` with the carried row instead of writing the pick (the
+  admin lowers it with an explicit Edit afterwards). Approving a registration
+  cannot demote one either (#3179, ruled out by test): `:queue_registration`
+  runs only for an account the same transaction creates (a password sign-up's
+  `Changes.QueueRegistration`, or `SiteSso.Admission` provisioning an unknown
+  address), always at `:viewer`; an existing legacy account is admitted by
+  the default site's provider at its standing tier with no pending row, and
+  refused `:access_elsewhere` by any other site's. Left open, tracked as
+  #3180: a custom role on a swallowed invitation or a kept add is silently not
+  applied. Because accepting can now raise, a pending
   invitation would otherwise outlive a demotion: `OrgMembership` `:update`
   (when it changes `role` or `role_id`) and `:destroy` delete the pending
   invitation for the member's address on the membership's own site
@@ -4060,7 +4068,7 @@ because other files cite them by number.
    the hand-written `menu` and `contentAsOf` resolvers read it from there.
    `/ws/gql` resolves its own from the connect URI
    (`lib/kiln_cms_web/graphql_socket.ex:46`), and `:strict_tenancy`
-   (`config/config.exs:555`) makes a tenant-less read fail closed rather than
+   (`config/config.exs:573`) makes a tenant-less read fail closed rather than
    span orgs.
 
    `test/kiln_cms_web/graphql_cross_org_test.exs` pins it over HTTP. With two

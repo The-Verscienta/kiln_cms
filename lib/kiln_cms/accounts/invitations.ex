@@ -425,16 +425,17 @@ defmodule KilnCMS.Accounts.Invitations do
 
   defp invalid, do: {:error, InvitationRefused.exception(field: :token, reason: :invalid)}
 
-  # `{:ok, memberships}`: the list the invitation is judged against, re-read
-  # when a carry wrote the account's first row (the stale list would send the
-  # accept down the create path onto a row that now exists, #2574).
   defp maybe_carry(user, memberships, invitation, opts, grant_opts) do
     if Keyword.get(grant_opts, :carry_legacy?, true) do
-      case carry(user, memberships, invitation.organization_id, invitation.role, opts) do
-        {:ok, :carried} -> memberships(user)
-        {:ok, :skipped} -> {:ok, memberships}
-        {:error, error} -> {:error, error}
-      end
+      with {:ok, _carried_or_skipped, memberships} <-
+             carry_and_relist(
+               user,
+               memberships,
+               invitation.organization_id,
+               invitation.role,
+               opts
+             ),
+           do: {:ok, memberships}
     else
       {:ok, memberships}
     end
@@ -445,6 +446,40 @@ defmodule KilnCMS.Accounts.Invitations do
     # decide whether its legacy tier must be carried first; nothing is returned
     # to a caller.
     Accounts.list_memberships_for_user(user.id, authorize?: false)
+  end
+
+  @doc """
+  `carry_legacy_tier/5`, then the list the next write is judged against:
+  `{:ok, :carried, memberships}`, re-read with `opts`, when the carry wrote
+  (or, racing another writer, found) the account's first row, and
+  `{:ok, :skipped, memberships}` with the list as given otherwise.
+
+  The one shape both writers that must never lower a legacy tier share: an
+  accepted invitation (`grant_membership/4`) and an admin's direct add
+  (`KilnCMS.Accounts.Invitations.AddOrInvite`, #3178). Each then looks for a
+  row on `org_id` in the list: a stale list would send it down the create path
+  onto a row the carry has just written (#2574). On the default site the carry
+  takes `AccountLock.share/1`, so the caller must be inside a transaction.
+  """
+  @spec carry_and_relist(
+          map(),
+          [OrgMembership.t()],
+          Ash.UUID.t(),
+          :admin | :editor | :viewer,
+          keyword()
+        ) :: {:ok, :carried | :skipped, [OrgMembership.t()]} | {:error, term()}
+  def carry_and_relist(user, memberships, org_id, target_role, opts) do
+    case carry(user, memberships, org_id, target_role, opts) do
+      {:ok, :carried} ->
+        with {:ok, relisted} <- Accounts.list_memberships_for_user(user.id, opts),
+             do: {:ok, :carried, relisted}
+
+      {:ok, :skipped} ->
+        {:ok, :skipped, memberships}
+
+      {:error, error} ->
+        {:error, error}
+    end
   end
 
   @doc """
@@ -464,8 +499,10 @@ defmodule KilnCMS.Accounts.Invitations do
   `FOR KEY SHARE`: it guards against an erased or deleted account, not against
   a `:manage_access` demotion committing between the re-read and the write
   (that takes `FOR NO KEY UPDATE`, which does not conflict with it). That path
-  must run inside a transaction. Without a `target_role` (an admin's deliberate add) the default
-  site is left alone: the tier the admin chose is written.
+  must run inside a transaction. Without a `target_role` the default site is
+  left alone. Every writer passes one: an accepted invitation its tier, and an
+  admin's direct add the tier picked (#3178), so neither lowers the account.
+  `carry_and_relist/5` is this plus the list to judge the write against.
   """
   @spec carry_legacy_tier(
           map(),

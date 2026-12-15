@@ -73,6 +73,13 @@ config :kiln_cms, Oban,
     # node of the previous release polls `:default`, and fetching a job for a
     # worker module it does not have fails it.
     billing_sweeper: 1,
+    # Billing's scheduled upkeep (#3303, #3304): the webhook event retention
+    # purge and the hourly membership reconcile, which calls the payment
+    # provider per stale row. Its own queue so a slow provider does not hold
+    # up the sweeper above, and new rather than `:billing_sweeper` because a
+    # node of the previous release polls that one (it shipped in v1.14.1) and
+    # has no module for these workers.
+    billing_maintenance: 1,
     # Editor operations that back up first (#2228, Empty trash and deleting a
     # form with submissions, `KilnCMS.Backups.Before.OperationWorker`). Each
     # job waits in its one attempt for its backup, so it holds a slot for as
@@ -1169,6 +1176,18 @@ config :kiln_cms, :private_args_scrub_cron, "50 4 * * *"
 # entries past their form's retention, or the site default, daily. `false`
 # turns it off. Down here for the same line-anchor reason as the entry above.
 config :kiln_cms, :form_retention_cron, "40 3 * * *"
+
+# Billing webhook event retention (#3303, `KilnCMS.Billing.WebhookEventPurgeWorker`):
+# deletes settled provider webhook events past their retention
+# (`KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS`, 30 by default) daily, off-peak.
+# `false` turns it off. Down here for the same line-anchor reason as the entry
+# above.
+config :kiln_cms, :billing_webhook_purge_cron, "50 3 * * *"
+
+# Billing membership reconcile (#3304, `KilnCMS.Billing.ReconcileWorker`): asks
+# the payment provider for each paid membership whose period ended a day ago
+# with no update, and applies what it reports. Hourly. `false` turns it off.
+config :kiln_cms, :billing_reconcile_cron, "25 * * * *"
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

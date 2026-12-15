@@ -117,6 +117,27 @@ defmodule KilnCMSWeb.RegistrationsInviteTest do
     assert has_element?(lv, "#registrations-revoke-#{row.id}")
   end
 
+  @tag :console_host_declared
+  test "a platform admin adding a legacy editor as a viewer is told the tier was kept (#3178)",
+       ctx do
+    platform_admin = seed_user(%{role: :admin})
+    legacy = seed_user(%{role: :editor})
+    {lv, _html} = open(ctx.conn, Accounts.default_org(), platform_admin)
+
+    html =
+      lv
+      |> form("#registrations-invite-form",
+        invite: %{email: to_string(legacy.email), role: "viewer"}
+      )
+      |> render_submit()
+
+    assert html =~
+             "They were already an editor here, above the tier you picked; nothing was lowered. Use Edit on Team to change it."
+
+    assert Accounts.get_org_membership!(legacy.id, Accounts.default_org_id(), authorize?: false).role ==
+             :editor
+  end
+
   test "a crafted tier is sent as viewer, never admin", ctx do
     {lv, _html} = open(ctx.conn, ctx.site, ctx.admin)
 

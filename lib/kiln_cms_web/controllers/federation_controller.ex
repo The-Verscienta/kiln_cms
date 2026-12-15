@@ -68,20 +68,33 @@ defmodule KilnCMSWeb.FederationController do
 
   @doc "`GET /actor/outbox`"
   def outbox(conn, _params) do
-    case site(conn) do
-      {:ok, settings} ->
-        identity = Actor.identity(settings)
+    org_id = Tenant.current_org_id(conn)
 
-        activities =
-          conn
-          |> Tenant.current_org_id()
-          |> recent_documents(identity)
-          |> Enum.map(&Activity.create(&1, identity))
+    with {:ok, settings} <- site(conn),
+         identity = Actor.identity(settings),
+         {:ok, activities} <- outbox_activities(org_id, identity) do
+      send_activity(conn, Activity.outbox(activities, identity), @outbox_max_age)
+    else
+      _other -> not_found(conn)
+    end
+  end
 
-        send_activity(conn, Activity.outbox(activities, identity), @outbox_max_age)
+  # One read for the page (#3712): each `Create` names the object id its
+  # delivery named, suffixed for a document withdrawn and published again. A
+  # document whose id is withdrawn and not yet replaced has no `Create` to
+  # show: one naming the withdrawn id is one receivers refuse.
+  defp outbox_activities(org_id, identity) do
+    documents = recent_documents(org_id, identity)
 
-      :error ->
-        not_found(conn)
+    with {:ok, objects} <-
+           KilnCMS.Federation.federated_objects(org_id, Enum.map(documents, & &1.id)) do
+      {:ok,
+       for document <- documents,
+           {:ok, suffix} <- [current_suffix(objects[document.id])] do
+         document
+         |> Map.put(:object_suffix, suffix)
+         |> Activity.create(identity)
+       end}
     end
   end
 
@@ -108,7 +121,8 @@ defmodule KilnCMSWeb.FederationController do
   end
 
   @doc """
-  `GET /ap/object/:id` — the AS2 object for one document.
+  `GET /ap/object/:id` and `GET /ap/object/:id/:suffix` — the AS2 object for
+  one document.
 
   Every activity this site delivers carries an object `id` under this path, and
   an id that does not dereference is a broken post on the receiving side:
@@ -118,16 +132,34 @@ defmodule KilnCMSWeb.FederationController do
   Only published, `:public`, default-locale content of a syndicated type —
   the same set the outbox serves, because an object that federated must stay
   resolvable and one that never did must not become resolvable here.
+
+  And only under the document's **current** object id (#3712): the bare one
+  until it is withdrawn and published again, the suffixed one after
+  (`KilnCMS.Federation.FederatedObject`). A stale suffix, a suffix on a
+  document that has none, the bare id once a suffix is current, and any id
+  of a document withdrawn and not yet re-announced all 404 —
+  an id that resolved for a withdrawn object would hand back content under a
+  URI its receivers have tombstoned.
   """
-  def object(conn, %{"id" => id}) do
+  def object(conn, %{"id" => id} = params) do
+    org_id = Tenant.current_org_id(conn)
+
     with {:ok, settings} <- site(conn),
-         {:ok, document, descriptor} <- federated_document(conn, id) do
+         {:ok, suffix} <- requested_suffix(params),
+         {:ok, document, descriptor} <- federated_document(conn, id),
+         {:ok, objects} <- KilnCMS.Federation.federated_objects(org_id, [document.id]),
+         {:ok, ^suffix} <- current_suffix(objects[document.id]) do
       identity = Actor.identity(settings)
+
+      document =
+        document
+        |> document(descriptor, identity)
+        |> Map.put(:object_suffix, suffix)
 
       send_activity(
         conn,
         Map.put(
-          Activity.object(document(document, descriptor, identity), identity),
+          Activity.object(document, identity),
           "@context",
           "https://www.w3.org/ns/activitystreams"
         ),
@@ -188,6 +220,28 @@ defmodule KilnCMSWeb.FederationController do
   end
 
   # ── helpers ─────────────────────────────────────────────────────────────────
+
+  # The suffix in the URL, if any. Only the canonical form of a non-negative
+  # integer: `/0012` is not the id `/12` was minted as, so it does not resolve.
+  defp requested_suffix(%{"suffix" => raw}) do
+    with {suffix, ""} when suffix >= 0 <- Integer.parse(raw),
+         ^raw <- Integer.to_string(suffix) do
+      {:ok, suffix}
+    else
+      _other -> :error
+    end
+  end
+
+  defp requested_suffix(_params), do: {:ok, nil}
+
+  # The suffix of a document's current object id, from its `FederatedObject`
+  # row: `nil` (the bare id) with no row. `:withdrawn` when the current id has
+  # been tombstoned and the next `Create` has not minted a new one yet: no id
+  # of the document resolves then — the withdrawn one would hand content back
+  # under a URI receivers have tombstoned.
+  defp current_suffix(nil), do: {:ok, nil}
+  defp current_suffix(%{tombstoned_at: %DateTime{}}), do: :withdrawn
+  defp current_suffix(%{object_suffix: suffix}), do: {:ok, suffix}
 
   defp site(conn) do
     conn |> Tenant.current_org_id() |> Inbox.settings()

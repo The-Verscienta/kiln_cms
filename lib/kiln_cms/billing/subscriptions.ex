@@ -53,6 +53,21 @@ defmodule KilnCMS.Billing.Subscriptions do
   action repeats the check under the row lock
   (`KilnCMS.Billing.Changes.GuardProviderEvent`). Ignored events are acked.
 
+  ## Reconcile (#3304)
+
+  `reconcile/1` applies a subscription retrieved from the provider for a row
+  whose events were lost (`KilnCMS.Billing.ReconcileWorker`), through the same
+  check and write as an event whose `created` is the retrieval time: the local
+  clock, to the second, read just before the call. It is newer than any event
+  created before the retrieval, which the retrieved state already includes,
+  and it is ordered rather than exempt (unlike checkout's `:live`), so an event
+  applied while the call was in flight is not overwritten. The tension is the
+  clock: events carry the provider's `created`, so a local clock ahead of the
+  provider's makes an event created in the seconds after the retrieval look
+  older than the stamp, and the guard ignores it; a local clock behind makes
+  the reconcile look older than an event already applied, and it is ignored
+  until the next run. The docs ask for a synchronized clock.
+
   Deliberately unhandled: `invoice.paid` / `invoice.payment_succeeded` (a renewal
   already arrives as `subscription.updated` carrying the new period) and
   `customer.subscription.created` (checkout's completion plus the retrieve covers
@@ -203,6 +218,82 @@ defmodule KilnCMS.Billing.Subscriptions do
     end
   end
 
+  @doc """
+  Bring a membership in line with its subscription as the provider reports it
+  now (#3304). The reconcile sweep's step (`KilnCMS.Billing.ReconcileWorker`),
+  for a row whose provider events were lost.
+
+  Retrieves the stored subscription, maps its status, and applies it through
+  the same check and write as a delivered event, ordered like one whose
+  `created` is the moment before the retrieval (local clock, to the second),
+  never an old event's: an event applied while the call was in flight wins.
+  Nothing local is invented: a period that ended moves the row only as far as
+  the provider says it has.
+
+  Returns `{:ok, membership}` when state was written, `{:unchanged, membership}`
+  when the provider reports what the row already holds (nothing is written, so
+  the trail gets no row), `{:ignored, reason}` when there is nothing to apply
+  (the provider does not know the subscription, an unknown status, or the
+  guard's verdict), or `{:error, reason}` for a failure to retry next run.
+  """
+  @spec reconcile(struct()) ::
+          {:ok, struct()} | {:unchanged, struct()} | {:ignored, atom()} | {:error, term()}
+  def reconcile(%{provider_subscription_id: subscription_id} = membership)
+      when is_binary(subscription_id) do
+    # Taken BEFORE the provider call: the retrieved state is at least this
+    # new, and an event the provider creates during the round trip is not
+    # older than it. Ordered like an event, not exempt like checkout's `:live`
+    # state: a cancellation the webhook worker applies while the call is in
+    # flight stamps the row with its own `created`, and the guard under the
+    # row lock then ignores this older (or same-second) non-terminal state
+    # instead of reviving the canceled member.
+    retrieved_at = DateTime.truncate(DateTime.utc_now(), :second)
+
+    with {:ok, subscription} <- retrieve_for_reconcile(subscription_id),
+         {:ok, status} <- status_of(subscription) do
+      attrs = %{
+        status: status,
+        provider_subscription_id: subscription_id,
+        provider_customer_id: customer_id(subscription) || membership.provider_customer_id,
+        # A response without a period end never clears the stored one.
+        current_period_end: period_end(subscription) || membership.current_period_end,
+        cancel_at_period_end: !!subscription["cancel_at_period_end"]
+      }
+
+      if unchanged?(membership, attrs) do
+        {:unchanged, membership}
+      else
+        target = %{
+          kind: :event,
+          subscription_id: subscription_id,
+          created_at: retrieved_at,
+          target_status: status
+        }
+
+        write_state(membership, attrs, target, %{"type" => "reconcile", "id" => nil}, :reconcile)
+      end
+    end
+  end
+
+  def reconcile(_membership), do: {:ignored, :no_subscription}
+
+  defp retrieve_for_reconcile(subscription_id) do
+    case retrieve(subscription_id) do
+      {:error, {:http_status, 404, _body}} -> {:ignored, :subscription_not_found}
+      other -> other
+    end
+  end
+
+  defp unchanged?(membership, attrs) do
+    Enum.all?(attrs, fn
+      {:current_period_end, value} -> same_time?(membership.current_period_end, value)
+      {key, value} -> Map.get(membership, key) == value
+    end)
+  end
+
+  defp same_time?(%DateTime{} = a, %DateTime{} = b), do: DateTime.compare(a, b) == :eq
+  defp same_time?(a, b), do: a == b
+
   # `kind` is `:event` for a delivered event and `:live` for a state retrieved
   # from the provider just now (checkout completion): that is newer than any
   # event, so it is exempt from the stale check and stamped with the retrieval
@@ -215,6 +306,12 @@ defmodule KilnCMS.Billing.Subscriptions do
       target_status: attrs.status
     }
 
+    write_state(membership, attrs, target, event, nil)
+  end
+
+  # `source` tags the trail row of a transition no provider event caused
+  # (`:reconcile`); nil for a delivered event, whose id is the provenance.
+  defp write_state(membership, attrs, target, event, source) do
     with :ok <- check(membership, target, event) do
       attrs = Map.put(attrs, :provider_event_id, event["id"])
 
@@ -229,9 +326,10 @@ defmodule KilnCMS.Billing.Subscriptions do
       |> Billing.apply_provider_state(
         attrs
         |> put_stamp(stamp(target))
-        |> Map.put(:event_kind, kind)
+        |> Map.put(:event_kind, target.kind)
         |> Map.put(:event_subscription_id, target.subscription_id)
-        |> Map.put(:event_created_at, target.created_at),
+        |> Map.put(:event_created_at, target.created_at)
+        |> put_source(source),
         actor: Billing.system(),
         tenant: membership.org_id
       )
@@ -278,6 +376,9 @@ defmodule KilnCMS.Billing.Subscriptions do
         {:ignored, reason}
     end
   end
+
+  defp put_source(attrs, nil), do: attrs
+  defp put_source(attrs, source), do: Map.put(attrs, :source, source)
 
   # An event with no usable `created` leaves the stamp where it was.
   defp put_stamp(attrs, nil), do: attrs

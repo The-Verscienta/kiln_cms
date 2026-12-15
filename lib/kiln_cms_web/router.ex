@@ -1405,6 +1405,9 @@ defmodule KilnCMSWeb.Router do
     # An id that does not dereference is a broken post on the receiving side —
     # Mastodon re-resolves objects on refresh and to confirm a Delete.
     get "/ap/object/:id", FederationController, :object
+    # A document withdrawn and published again federates under a suffixed id
+    # (#3712): Mastodon refuses a `Create` of an object URI it tombstoned.
+    get "/ap/object/:id/:suffix", FederationController, :object
 
     # NB `GET /live` (DB-free liveness, #816) is answered by the endpoint plug
     # `KilnCMSWeb.Plugs.Liveness` BEFORE the router — deliberately, so it never

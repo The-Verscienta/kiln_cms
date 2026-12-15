@@ -115,18 +115,6 @@ defmodule KilnCMS.Accounts.AddOrInviteTest do
       assert memberships[site.id] == :viewer
     end
 
-    test "a legacy editor added to the default site at a lower tier gets the tier the admin chose (#2574)" do
-      admin = user(:admin)
-      legacy = user(:editor)
-
-      assert {:ok, %{outcome: :added, membership: membership}} =
-               add_or_invite(admin, default_org(), to_string(legacy.email), %{role: :viewer})
-
-      # A deliberate act, unlike an invitation the invitee accepts: the
-      # dropdown's choice is written, and the notice names it.
-      assert membership.role == :viewer
-    end
-
     @tag :console_host_declared
     test "a pending invitation for the address on this site goes with the direct add" do
       admin = user(:admin)
@@ -157,6 +145,123 @@ defmodule KilnCMS.Accounts.AddOrInviteTest do
 
       assert :role_granted in types
       refute :member_invited in types
+    end
+  end
+
+  describe "a direct add to the default site never lowers a legacy tier (#3178)" do
+    defp default_memberships(user) do
+      user.id
+      |> Accounts.list_memberships_for_user!(authorize?: false)
+      |> Enum.filter(&(&1.organization_id == default_org()))
+    end
+
+    test "a legacy editor picked as a viewer keeps the editor tier, and the notice names it" do
+      admin = user(:admin)
+      legacy = user(:editor)
+
+      assert {:ok, %{outcome: :kept_legacy_tier, membership: membership}} =
+               add_or_invite(admin, default_org(), to_string(legacy.email), %{role: :viewer})
+
+      assert membership.organization_id == default_org()
+      assert membership.role == :editor
+      assert [%{role: :editor, status: :active}] = default_memberships(legacy)
+
+      drain_oban()
+
+      assert_email_sent(fn mail ->
+        mail.to == [{"", to_string(legacy.email)}] and mail.html_body =~ "as an editor"
+      end)
+    end
+
+    test "a legacy admin picked as an editor keeps the admin tier" do
+      admin = user(:admin)
+      legacy = user(:admin)
+
+      assert {:ok, %{outcome: :kept_legacy_tier, membership: %{role: :admin}}} =
+               add_or_invite(admin, default_org(), to_string(legacy.email), %{role: :editor})
+
+      assert [%{role: :admin}] = default_memberships(legacy)
+    end
+
+    test "the picked custom role goes with the lower tier it was picked for" do
+      admin = user(:admin)
+      legacy = user(:editor)
+      role = Accounts.create_role!(%{name: "Desk #{uniq()}", org_id: default_org()}, actor: admin)
+
+      assert {:ok, %{outcome: :kept_legacy_tier, membership: membership}} =
+               add_or_invite(admin, default_org(), to_string(legacy.email), %{
+                 role: :viewer,
+                 role_id: role.id
+               })
+
+      assert membership.role == :editor
+      assert membership.role_id == nil
+    end
+
+    test "a pick at the legacy tier is an ordinary add, custom role and all" do
+      admin = user(:admin)
+      legacy = user(:editor)
+      role = Accounts.create_role!(%{name: "Desk #{uniq()}", org_id: default_org()}, actor: admin)
+
+      assert {:ok, %{outcome: :added, membership: membership}} =
+               add_or_invite(admin, default_org(), to_string(legacy.email), %{
+                 role: :editor,
+                 role_id: role.id
+               })
+
+      assert membership.role == :editor
+      assert membership.role_id == role.id
+    end
+
+    test "a pick above the legacy tier is an ordinary add at the pick" do
+      admin = user(:admin)
+      legacy = user(:editor)
+
+      assert {:ok, %{outcome: :added, membership: %{role: :admin}}} =
+               add_or_invite(admin, default_org(), to_string(legacy.email), %{role: :admin})
+
+      assert [%{role: :admin}] = default_memberships(legacy)
+    end
+
+    test "a viewer account is added at the pick, as before" do
+      admin = user(:admin)
+      plain = user(:viewer)
+
+      assert {:ok, %{outcome: :added, membership: %{role: :viewer}}} =
+               add_or_invite(admin, default_org(), to_string(plain.email), %{role: :viewer})
+    end
+
+    test "a pending invitation for the address goes with a kept tier too" do
+      admin = user(:admin)
+      email = address()
+
+      {:ok, %{outcome: :invited, invitation: invitation}} =
+        add_or_invite(admin, default_org(), email, %{role: :viewer})
+
+      # The address registers on its own, and holds a legacy editor tier.
+      user(:editor, %{email: email})
+
+      assert {:ok, %{outcome: :kept_legacy_tier}} =
+               add_or_invite(admin, default_org(), email, %{role: :viewer})
+
+      assert Invitations.peek(invitation.__metadata__.token) == nil
+    end
+
+    @tag :console_host_declared
+    test "an add elsewhere first carried the tier, so a later add here finds a member" do
+      admin = user(:admin)
+      legacy = user(:editor)
+      site = org("affiliated")
+
+      # Its first membership elsewhere carried the editor tier onto the
+      # default site; that row is a membership now, so an add there is refused.
+      {:ok, %{outcome: :added}} = add_or_invite(admin, site.id, to_string(legacy.email))
+
+      assert {:error, error} =
+               add_or_invite(admin, default_org(), to_string(legacy.email), %{role: :viewer})
+
+      assert InvitationRefused.in?(error, :already_member)
+      assert [%{role: :editor}] = default_memberships(legacy)
     end
   end
 
