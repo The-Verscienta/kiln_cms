@@ -170,6 +170,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   indexes the list.
   """
   use Ash.Resource.Change
+  use Gettext, backend: KilnCMSWeb.Gettext
 
   require Ash.Query
   require Logger
@@ -458,7 +459,10 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
       {_cleaned, errors} ->
         Enum.reduce(errors, changeset, fn error, acc ->
-          Ash.Changeset.add_error(acc, %{error | message: "(working copy) " <> error.message})
+          Ash.Changeset.add_error(acc, %{
+            error
+            | message: dgettext("errors", "(working copy) %{message}", message: error.message)
+          })
         end)
     end
   end
@@ -936,15 +940,23 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     if FieldDefinition.held_list?(def) do
       error(
         def,
-        "can't be changed: its field type (#{def.field_type}) no longer takes a list of " <>
-          "values. The stored list is kept. An admin can save the field as a single value " <>
-          "(keeping each record's first item) or delete it"
+        dgettext(
+          "errors",
+          "can't be changed: its field type (%{type}) no longer takes a list of values. " <>
+            "The stored list is kept. An admin can save the field as a single value " <>
+            "(keeping each record's first item) or delete it",
+          type: def.field_type
+        )
       )
     else
       error(
         def,
-        "can't be changed: its field type (#{def.field_type}) is not one this release " <>
-          "knows. Upgrade Kiln or reinstall the plugin that provides it, or delete the field"
+        dgettext(
+          "errors",
+          "can't be changed: its field type (%{type}) is not one this release knows. " <>
+            "Upgrade Kiln or reinstall the plugin that provides it, or delete the field",
+          type: def.field_type
+        )
       )
     end
   end
@@ -999,7 +1011,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     |> Enum.reject(&(&1.field_type == :computed or FieldDefinition.held_list?(&1)))
     |> Conditions.apply_to(values, required_when: true)
     |> Enum.filter(&(&1.required and blank_for?(&1, Map.get(values, &1.name))))
-    |> Enum.map(&error(&1, "is required before publishing"))
+    |> Enum.map(&error(&1, dgettext("errors", "is required before publishing")))
   end
 
   # Resolve one definition's value and fold it into the {cleaned, errors} acc.
@@ -1145,8 +1157,11 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     # it would leave the transaction aborted.
     _error in Ash.Error.Invalid ->
       {:error,
-       "could not be checked against which records it accepts — an admin should review " <>
-         "the field's selection"}
+       dgettext(
+         "errors",
+         "could not be checked against which records it accepts — an admin should review " <>
+           "the field's selection"
+       )}
   end
 
   defp missing_from_selection(type, items, selection, read_opts) do
@@ -1156,12 +1171,16 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   end
 
   defp not_accepted([only]),
-    do: "#{item_label(only, snapshot_title(only))} isn't one of the records this field accepts."
+    do:
+      dgettext("errors", "%{item} isn't one of the records this field accepts.",
+        item: item_label(only, snapshot_title(only)) || ""
+      )
 
   defp not_accepted(items),
     do:
-      Enum.map_join(items, ", ", &item_label(&1, snapshot_title(&1))) <>
-        " aren't among the records this field accepts."
+      dgettext("errors", "%{items} aren't among the records this field accepts.",
+        items: Enum.map_join(items, ", ", &item_label(&1, snapshot_title(&1)))
+      )
 
   # --- link fields (R3) ----------------------------------------------------------
 
@@ -1212,8 +1231,16 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     |> Enum.with_index(1)
     |> Enum.reduce_while({:ok, []}, fn {item, position}, {:ok, acc} ->
       case link_item(item, Enum.at(inputs, position - 1), links, stored, ctx) do
-        {:ok, item} -> {:cont, {:ok, [item | acc]}}
-        {:error, message} -> {:halt, {:error, "— item #{position} #{message}"}}
+        {:ok, item} ->
+          {:cont, {:ok, [item | acc]}}
+
+        {:error, message} ->
+          {:halt,
+           {:error,
+            dgettext("errors", "— item %{position} %{message}",
+              position: position,
+              message: message
+            )}}
       end
     end)
     |> case do
@@ -1225,7 +1252,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   defp attach_links(item, links, inputs, stored, ctx) do
     case link_item(item, List.first(inputs), links, stored, ctx) do
       {:ok, item} -> {:ok, item}
-      {:error, message} -> {:error, "— #{message}"}
+      {:error, message} -> {:error, dgettext("errors", "— %{message}", message: message)}
     end
   end
 
@@ -1241,16 +1268,25 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
           :skip -> {cleaned, problems}
           {:ok, value} -> {Map.put(cleaned, link.name, value), problems}
           {:error, {:full, text}} -> {cleaned, [text | problems]}
-          {:error, message} -> {cleaned, ["#{link.label} #{message}" | problems]}
+          {:error, message} -> {cleaned, [compose(link.label, message) | problems]}
         end
       end)
 
     problems = Enum.reverse(problems) ++ undefined_links(given, links, kept, mode)
 
     case problems do
-      [] when cleaned == %{} -> {:ok, Map.delete(item, "link")}
-      [] -> {:ok, Map.put(item, "link", cleaned)}
-      _ -> {:error, "#{item_label(item, item["title"])}: #{Enum.join(problems, "; ")}"}
+      [] when cleaned == %{} ->
+        {:ok, Map.delete(item, "link")}
+
+      [] ->
+        {:ok, Map.put(item, "link", cleaned)}
+
+      _ ->
+        {:error,
+         dgettext("errors", "%{item}: %{problems}",
+           item: item_label(item, item["title"]) || "",
+           problems: Enum.join(problems, "; ")
+         )}
     end
   end
 
@@ -1296,7 +1332,10 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
       key in names or blank?(value) or Map.get(kept, key) == value
     end)
     |> Enum.map(fn {key, _value} ->
-      "\"#{key}\" is not a detail of this connection (details: #{Enum.join(Enum.sort(names), ", ")})"
+      dgettext("errors", "\"%{key}\" is not a detail of this connection (details: %{names})",
+        key: key,
+        names: Enum.join(Enum.sort(names), ", ")
+      )
     end)
   end
 
@@ -1330,7 +1369,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
     cond do
       rows == [] and def.required ->
-        {:error, "is required"}
+        {:error, dgettext("errors", "is required")}
 
       rows == [] ->
         :skip
@@ -1406,7 +1445,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   end
 
   defp coerce_row(_row, def, path, _mode, _held, _env),
-    do: {:errors, [{path, def.label, "must be an object"}]}
+    do: {:errors, [{path, def.label, dgettext("errors", "must be an object")}]}
 
   # A sub-field of a group row or an item holds one value. A `:media` or
   # `:reference` one (#2282, "group parity") holds one snapshot, resolved
@@ -1444,7 +1483,9 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     |> Enum.sort()
     |> Enum.map(fn {key, _value} ->
       {"#{path}.#{key}", def.label,
-       "is not a sub-field of this group (sub-fields: #{Enum.join(Enum.sort(names), ", ")})"}
+       dgettext("errors", "is not a sub-field of this group (sub-fields: %{names})",
+         names: Enum.join(Enum.sort(names), ", ")
+       )}
     end)
   end
 
@@ -1461,13 +1502,13 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
         items = Enum.reject(Enum.with_index(items), fn {item, _index} -> blank_item?(item) end)
 
         cond do
-          items == [] and def.required -> {:error, "is required"}
+          items == [] and def.required -> {:error, dgettext("errors", "is required")}
           items == [] -> :skip
           true -> coerce_items(items, def, path, mode, held, env)
         end
 
       :error ->
-        {:error, "must be a list of items"}
+        {:error, dgettext("errors", "must be a list of items")}
     end
   end
 
@@ -1559,7 +1600,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   end
 
   defp coerce_item(_item, path, ctx, used),
-    do: {{:errors, [{path, ctx.def.label, "must be an object"}]}, used}
+    do: {{:errors, [{path, ctx.def.label, dgettext("errors", "must be an object")}]}, used}
 
   # A client's `_id` is kept when it is a UUID this write has not used yet;
   # otherwise (absent, malformed, a repeat) the item gets a new one.
@@ -1587,10 +1628,13 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     problem =
       case given["_type"] do
         type when type in [nil, ""] ->
-          "is required (item types: #{names})"
+          dgettext("errors", "is required (item types: %{names})", names: names)
 
         type ->
-          "#{inspect(to_string_safe(type))} is not an item type of this field (item types: #{names})"
+          dgettext("errors", "%{type} is not an item type of this field (item types: %{names})",
+            type: inspect(to_string_safe(type)),
+            names: names
+          )
       end
 
     {:errors, [{"#{path}._type", def.label, problem}]}
@@ -1655,7 +1699,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
         end
 
       :error ->
-        {:errors, [{path <> "._settings", type.label, "must be an object"}]}
+        {:errors, [{path <> "._settings", type.label, dgettext("errors", "must be an object")}]}
     end
   end
 
@@ -1713,7 +1757,10 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     |> Enum.sort()
     |> Enum.map(fn {key, _value} ->
       {"#{path}.#{key}", type.label,
-       "is not a field of the #{type.name} item type (fields: #{Enum.join(Enum.sort(names), ", ")})"}
+       dgettext("errors", "is not a field of the %{type} item type (fields: %{names})",
+         type: type.name,
+         names: Enum.join(Enum.sort(names), ", ")
+       )}
     end)
   end
 
@@ -1735,10 +1782,24 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
       cond do
         is_integer(max) and count > max ->
-          [{path, type.label, "can have at most #{max} #{type.name} items (has #{count})"}]
+          [
+            {path, type.label,
+             dgettext("errors", "can have at most %{max} %{type} items (has %{count})",
+               max: max,
+               type: type.name,
+               count: count
+             )}
+          ]
 
         is_integer(min) and count < min ->
-          [{path, type.label, "needs at least #{min} #{type.name} items (has #{count})"}]
+          [
+            {path, type.label,
+             dgettext("errors", "needs at least %{min} %{type} items (has %{count})",
+               min: min,
+               type: type.name,
+               count: count
+             )}
+          ]
 
         true ->
           []
@@ -1762,7 +1823,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     raw = if blank?.(raw), do: def.default, else: raw
 
     cond do
-      blank?.(raw) and def.required -> {:error, "is required"}
+      blank?.(raw) and def.required -> {:error, dgettext("errors", "is required")}
       blank?.(raw) -> :skip
       true -> coerce(raw, def, read_opts)
     end
@@ -1899,8 +1960,12 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   defp coerce(value, %{field_type: type} = def, _read_opts)
        when type in @scalar_list_types and is_list(value) do
     case value |> Enum.reject(&blank?/1) |> List.first() do
-      item when is_binary(item) or is_number(item) -> coerce(item, def)
-      other -> {:error, "must be a single value (got #{inspect(other)})"}
+      item when is_binary(item) or is_number(item) ->
+        coerce(item, def)
+
+      other ->
+        {:error,
+         dgettext("errors", "must be a single value (got %{value})", value: inspect(other))}
     end
   end
 
@@ -1917,7 +1982,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
          true <- site_person?(id, read_opts[:tenant]) do
       {:ok, id}
     else
-      _ -> {:error, "must be a person on this site"}
+      _ -> {:error, dgettext("errors", "must be a person on this site")}
     end
   end
 
@@ -1966,7 +2031,8 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
         |> check_terms(def)
 
       other ->
-        {:error, "must be a list of terms (got #{inspect(other)})"}
+        {:error,
+         dgettext("errors", "must be a list of terms (got %{value})", value: inspect(other))}
     end
   end
 
@@ -2001,10 +2067,12 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
     cond do
       others != [] ->
-        {:error, "must be a list of values (got #{inspect(hd(others))})"}
+        {:error,
+         dgettext("errors", "must be a list of values (got %{value})", value: inspect(hd(others)))}
 
       Enum.any?(raw, &json_list?(trim_item(&1))) ->
-        {:error, "holds a JSON-encoded list — send the items as a list instead"}
+        {:error,
+         dgettext("errors", "holds a JSON-encoded list — send the items as a list instead")}
 
       true ->
         coerce_each(raw, Map.put(def, :multiple, false), ScalarLists.distinct?(type))
@@ -2037,10 +2105,13 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
           {:halt,
            {:error,
-            "item #{position} must be one value: the field type returned #{inspect(other)}"}}
+            {:item, position,
+             dgettext("errors", "must be one value: the field type returned %{value}",
+               value: inspect(other)
+             )}}}
 
         {:error, message} ->
-          {:halt, {:error, "item #{position} #{message}"}}
+          {:halt, {:error, {:item, position, message}}}
       end
     end)
     |> case do
@@ -2095,14 +2166,19 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
     cond do
       Enum.any?(terms, &json_list?/1) ->
-        {:error, "holds a JSON-encoded list — send the terms as a list instead"}
+        {:error,
+         dgettext("errors", "holds a JSON-encoded list — send the terms as a list instead")}
 
       Enum.any?(terms, &(String.length(&1) > line)) ->
-        {:error, "has a term longer than #{line} characters"}
+        {:error, dgettext("errors", "has a term longer than %{line} characters", line: line)}
 
       not Map.get(def, :allow_custom, false) and Enum.any?(terms, &(&1 not in def.options)) ->
         stray = Enum.reject(terms, &(&1 in def.options))
-        {:error, "has terms that are not allowed options: #{Enum.join(stray, ", ")}"}
+
+        {:error,
+         dgettext("errors", "has terms that are not allowed options: %{terms}",
+           terms: Enum.join(stray, ", ")
+         )}
 
       true ->
         {:ok, terms}
@@ -2124,7 +2200,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
          {:ok, media} <- KilnCMS.CMS.get_media_item(id, read_opts) do
       {:ok, KilnCMS.Media.Snapshot.of(media)}
     else
-      _ -> {:error, "must be an existing media item"}
+      _ -> {:error, dgettext("errors", "must be an existing media item")}
     end
   end
 
@@ -2175,7 +2251,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
     case KilnCMS.CMS.list_media_items(Keyword.put(read_opts, :query, query)) do
       {:ok, items} -> {:ok, Map.new(items, &{&1.id, &1})}
-      {:error, _error} -> {:error, "must only contain existing media items"}
+      {:error, _error} -> {:error, dgettext("errors", "must only contain existing media items")}
     end
   end
 
@@ -2189,13 +2265,22 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   end
 
   defp missing_message(position, item) do
-    id =
-      case extract_id(item) do
-        {:ok, id} -> " (#{id})"
-        :error -> ""
-      end
+    case extract_id(item) do
+      {:ok, id} ->
+        dgettext(
+          "errors",
+          "image %{position} (%{id}) is not an existing media item — remove it from the gallery",
+          position: position,
+          id: id
+        )
 
-    "image #{position}#{id} is not an existing media item — remove it from the gallery"
+      :error ->
+        dgettext(
+          "errors",
+          "image %{position} is not an existing media item — remove it from the gallery",
+          position: position
+        )
+    end
   end
 
   @doc """
@@ -2235,8 +2320,12 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
          {:ok, record} <- KilnCMS.CMS.ContentTypes.get_record(ct, id, read_opts) do
       {:ok, reference_snapshot(record, target)}
     else
-      {:type, {:error, reason}} -> {:error, type_message(reason, allowed)}
-      _ -> {:error, "must be an existing #{types_label(allowed)} record"}
+      {:type, {:error, reason}} ->
+        {:error, type_message(reason, allowed)}
+
+      _ ->
+        {:error,
+         dgettext("errors", "must be an existing %{types} record", types: types_label(allowed))}
     end
   end
 
@@ -2259,13 +2348,22 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   defp given_type(_item), do: nil
 
   defp type_message(:untyped, allowed),
-    do: "must say which type of content it links to (one of: #{Enum.join(allowed, ", ")})"
+    do:
+      dgettext("errors", "must say which type of content it links to (one of: %{types})",
+        types: Enum.join(allowed, ", ")
+      )
 
   defp type_message({:not_allowed, type}, allowed),
-    do: "can't link to #{type} — this field links to #{Enum.join(allowed, ", ")}"
+    do:
+      dgettext("errors", "can't link to %{type} — this field links to %{types}",
+        type: type,
+        types: Enum.join(allowed, ", ")
+      )
 
-  defp types_label([]), do: "content"
-  defp types_label(allowed), do: Enum.join(allowed, " or ")
+  defp types_label([]), do: dgettext("errors", "content")
+
+  defp types_label(allowed),
+    do: Enum.join(allowed, " " <> dgettext("errors", "or") <> " ")
 
   # A list of references (`multiple: true`): an ordered list of the same
   # snapshots a single reference stores. Order is the writer's. Unlike a
@@ -2331,7 +2429,9 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
         record_title = by_id |> Map.get(id, %{}) |> Map.get(:title)
 
         {:error,
-         "lists #{item_label(id, record_title || title)} twice — each item can only be added once"}
+         dgettext("errors", "lists %{item} twice — each item can only be added once",
+           item: item_label(id, record_title || title) || ""
+         )}
     end
   end
 
@@ -2365,7 +2465,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   defp read_references(type, ids, read_opts) do
     case KilnCMS.CMS.ContentTypes.get(type) do
       nil ->
-        {:error, "links to a content type that no longer exists"}
+        {:error, dgettext("errors", "links to a content type that no longer exists")}
 
       _ct ->
         records =
@@ -2380,7 +2480,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
         {:ok, Map.new(records, &{&1.id, &1})}
     end
   rescue
-    _error -> {:error, "could not be checked — try saving again"}
+    _error -> {:error, dgettext("errors", "could not be checked — try saving again")}
   end
 
   defp snapshot_title(%{"title" => title}) when is_binary(title) and title != "", do: title
@@ -2396,21 +2496,37 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     end
   end
 
+  # A list of references' item, named by its position from 1 and, when it
+  # has one, its title or id: `item 2 “Mint”`.
+  defp list_item(position, nil), do: dgettext("errors", "item %{position}", position: position)
+
+  defp list_item(position, label),
+    do: dgettext("errors", "item %{position} %{label}", position: position, label: label)
+
   defp untyped(position, label, allowed),
     do:
-      "item #{position}#{label && " " <> label} doesn't say which type of content it is " <>
-        "(one of: #{Enum.join(allowed, ", ")})"
+      dgettext("errors", "%{item} doesn't say which type of content it is (one of: %{types})",
+        item: list_item(position, label),
+        types: Enum.join(allowed, ", ")
+      )
 
   defp not_allowed(position, label, type, allowed),
     do:
-      "item #{position}#{label && " " <> label} is of type #{type}, which this field can't link to " <>
-        "— it links to #{Enum.join(allowed, ", ")}"
-
-  defp unresolved(position, nil),
-    do: "item #{position} no longer exists or can't be linked — remove it from the list"
+      dgettext(
+        "errors",
+        "%{item} is of type %{type}, which this field can't link to — it links to %{types}",
+        item: list_item(position, label),
+        type: type,
+        types: Enum.join(allowed, ", ")
+      )
 
   defp unresolved(position, label),
-    do: "item #{position} #{label} no longer exists or can't be linked — remove it from the list"
+    do:
+      dgettext(
+        "errors",
+        "%{item} no longer exists or can't be linked — remove it from the list",
+        item: list_item(position, label)
+      )
 
   # `min_items` / `max_items` on a list field. Only a field that holds items
   # reaches here — an emptied optional field is `:skip`ped before coercion, and
@@ -2422,10 +2538,15 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
     cond do
       is_integer(min) and count < min ->
-        {:error, "needs at least #{min} items (has #{count})"}
+        {:error,
+         dgettext("errors", "needs at least %{min} items (has %{count})", min: min, count: count)}
 
       is_integer(max) and count > max ->
-        {:error, "can have at most #{max} items (has #{count})"}
+        {:error,
+         dgettext("errors", "can have at most %{max} items (has %{count})",
+           max: max,
+           count: count
+         )}
 
       true ->
         {:ok, items}
@@ -2454,13 +2575,20 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   defp undefined_error(key, defs) do
     defined =
       case Enum.map(defs, & &1.name) |> Enum.sort() do
-        [] -> "this content type defines no custom fields"
-        names -> "defined fields: " <> Enum.join(names, ", ")
+        [] ->
+          dgettext("errors", "this content type defines no custom fields")
+
+        names ->
+          dgettext("errors", "defined fields: %{names}", names: Enum.join(names, ", "))
       end
 
     InvalidAttribute.exception(
       field: :custom_fields,
-      message: "\"#{key}\" is not a defined custom field (#{defined})",
+      message:
+        dgettext("errors", "\"%{key}\" is not a defined custom field (%{defined})",
+          key: key,
+          defined: defined
+        ),
       value: key
     )
   end
@@ -2475,7 +2603,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   defp path_error(def, {path, label, message}) do
     InvalidAttribute.exception(
       field: :custom_fields,
-      message: "#{label} (#{path}) #{message}",
+      message: compose("#{label} (#{path})", message),
       value: def.name
     )
   end
@@ -2483,8 +2611,18 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   defp error(def, message) do
     InvalidAttribute.exception(
       field: :custom_fields,
-      message: "#{def.label} (#{def.name}) #{message}",
+      message: compose("#{def.label} (#{def.name})", message),
       value: def.name
     )
   end
+
+  # A message completing the field it is about (#3324): `Scores (scores) must
+  # be at most 10`. A list item's coercion error (`coerce_each/3`) names the
+  # item the way a value rule does (`FieldConstraints.item_label/2`), so one
+  # list reports both in the same words in every locale.
+  defp compose(field, {:item, position, message}),
+    do: compose(FieldConstraints.item_label(field, position), message)
+
+  defp compose(field, message),
+    do: dgettext("errors", "%{field} %{message}", field: field, message: message)
 end
