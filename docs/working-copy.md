@@ -224,6 +224,7 @@ on screen that is not saved yet (#2775):
 | An unsaved edit: on a draft, any edit still waiting for autosave or refused by validation; on a live document, the title or body in the same way; on an in-review or archived document, which does not autosave, any edit | The *Someone else saved changes to this content* banner at once. Your text stays in the form, and saving is paused. |
 | On a live document, unsaved settings, and they changed only the text | Their text, in place, with your settings still on screen and unsaved. **Save draft** then saves your settings over their text, not instead of it. |
 | On a live document, unsaved settings, and they changed a setting too | The banner at once, with your settings still on screen. |
+| Nothing unsaved, but the last field you clicked or tabbed into (the title, the slug, an SEO field, a block's text, …) is one they changed, even if you have since switched to another window or tab | The banner at once. The browser doesn't redraw the field you are typing in, so redrawing the rest around it would leave your old value there for the next keystroke to save over theirs. |
 | Something open that was worked out from the saved document: the Markdown view, the *Publish changes* or change-severity question, an AI proposal (asked for or on screen), the internal-links or content-intelligence panel, an inline record card with unsaved edits or still saving, or a version-restore preview | Nothing yet, so what you are reading is not closed under you. Your next save meets the banner instead. |
 
 The banner reads *Someone else saved changes to this content. Saving is
@@ -240,9 +241,15 @@ those nobody gets the banner, because nothing you save next can overwrite
 them. **Mark reviewed** and a change of parent don't tell other
 open editors at all yet.
 
-Two gaps remain. A field your cursor is in keeps showing what
-you typed when the form is redrawn around it, and a body keystroke still
-waiting in the rich-text editor's own short delay lands on the redrawn body.
+A cursor resting in a field they did not change gets no banner: the rest is
+redrawn as usual. An edit you made just before the redraw, still on its way to
+the server (a keystroke in a field, or text in a rich-text block), is not
+applied to the redrawn form, because it would bring your old values back with
+it. The same goes for a **Save** clicked in that moment. You see *This content
+was reloaded while your last edit was on its way, so that edit was not
+applied.* once; check the field or block you were editing (#3284). With the
+collaborative-editing prototype on, the redraw keeps the rich-text editors as
+they are and this check does not apply.
 
 With the collaborative-editing prototype on (`:collab_prototype`, off in
 production builds), the rich-text editors share one live document, so text
