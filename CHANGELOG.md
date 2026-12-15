@@ -114,7 +114,7 @@ Every summary line below that was shortened links to its own entry there.
   Writes are not blocked. Project overlays: `mix ash.codegen --check` reports drift on each `*_versions` table until you run `mix ash.codegen <name>`.
   ([#2526](https://github.com/The-Verscienta/kiln_cms/issues/2526) · [#3009](https://github.com/The-Verscienta/kiln_cms/issues/3009) · [long form](docs/changelog/unreleased.md#erasure-account-ref-indexes-upgrade))
 - **Backups: your own age-encrypted copies in the backup directory, named like Kiln's backups with `.age` added, now count with their stamp's backup and are pruned with it; move or rename them before upgrading.**
-  The plaintext backup beside such a copy no longer counts as complete, and `scripts/restore.sh media` refuses a set with `.age` twins. No migration.
+  The plaintext backup beside such a copy keeps its protection (a backup is complete when either copy is whole); `scripts/restore.sh media` refuses a set with `.age` twins, and `scripts/backup.sh verify` fails when the newest stamp holds both. No migration.
   (part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) and [#2224](https://github.com/The-Verscienta/kiln_cms/issues/2224) · [long form](docs/changelog/unreleased.md#backup-age-files-upgrade))
 
 ### Breaking

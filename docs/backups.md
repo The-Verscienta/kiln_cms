@@ -7385,12 +7385,16 @@ failure. Encrypted media parts are hashed like plaintext ones.
 **Retention and pruning.** An encrypted file belongs to its stamp's backup
 like the plaintext file would: the in-app retention and `scripts/backup.sh
 prune` age it, keep it and delete it on exactly the same rules, and clean
-up its abandoned `.partial` files the same way. A backup whose data files
-mix plaintext and `.age` names (a `.dump` beside a `.dump.age`, or a part
-beside its `.age` twin) is two backups under one stamp. It never counts as
-complete, so it can't take the "newest complete backup" place that keeps
-a backup from being deleted, and History imports it as failed: "ambiguous
-db backup: both encrypted (.age) and plaintext files". On a destination,
+up its abandoned `.partial` files the same way. A stamp can hold
+both a plaintext and an `.age` copy of a backup (a `.dump` beside a
+`.dump.age`, say, when you encrypt a copy yourself). Retention judges each
+copy on its own: the backup counts as complete when either copy is whole,
+so an extra copy never costs it the "newest complete backup" place that
+keeps it from being deleted, and both copies are kept or deleted together.
+A part set split across the two (part 01 plain, part 02 `.age`) is two
+partial copies, not one whole set. History still imports such a stamp as
+failed: "ambiguous db backup: both encrypted (.age) and plaintext files".
+On a destination,
 retention deletes only the files that match what the backup's run sent:
 an `.age` file beside a plaintext backup Kiln sent there (your own
 encrypted copy, say) is left alone.
@@ -7399,11 +7403,12 @@ encrypted copy, say) is left alone.
 > directory was a stray to Kiln and to the cron prune. If you keep your own
 > `age`-encrypted copies there under these names, the prune now treats each
 > one as part of its stamp's backup, and deletes it with that backup when
-> it ages out. It also makes two backups under one stamp: the plaintext
-> one beside it no longer counts as complete, so it loses the "newest
-> complete backup" protection, and `scripts/restore.sh media` refuses a
-> media set with `.age` twins beside it. Keep such copies elsewhere, or
-> under another name.
+> it ages out. The plaintext backup beside it keeps its protection: a
+> backup counts as complete when either copy is whole, in the app, in
+> `scripts/backup.sh prune` and on a destination. `scripts/restore.sh
+> media` refuses a media set with `.age` twins beside it, and
+> `scripts/backup.sh verify` fails when the newest stamp holds both. Keep
+> such copies elsewhere, or under another name.
 
 **Restoring.** Nothing restores an encrypted file yet:
 
