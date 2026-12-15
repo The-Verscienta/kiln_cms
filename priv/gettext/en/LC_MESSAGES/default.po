@@ -4161,6 +4161,11 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/robots_txt_live.ex
 #, elixir-autogen, elixir-format
+msgid "Allow"
+msgstr ""
+
+#: lib/kiln_cms_web/live/robots_txt_live.ex
+#, elixir-autogen, elixir-format
 msgid "Allow (one path per line)"
 msgstr ""
 
@@ -7560,6 +7565,11 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/security_txt_live.ex
 #, elixir-autogen, elixir-format
+msgid "Contacts"
+msgstr ""
+
+#: lib/kiln_cms_web/live/security_txt_live.ex
+#, elixir-autogen, elixir-format
 msgid "Contacts (one per line, preferred first)"
 msgstr ""
 
@@ -9914,6 +9924,11 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/robots_txt_live.ex
 #, elixir-autogen, elixir-format
+msgid "Disallow"
+msgstr ""
+
+#: lib/kiln_cms_web/live/robots_txt_live.ex
+#, elixir-autogen, elixir-format
 msgid "Disallow (one path per line)"
 msgstr ""
 
@@ -9990,6 +10005,7 @@ msgid "Dismiss"
 msgstr ""
 
 #: lib/kiln_cms_web/live/federation_live.ex
+#: lib/kiln_cms_web/live/setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Display name"
 msgstr ""
@@ -11858,6 +11874,7 @@ msgstr "Expired (flagged)"
 
 #: lib/kiln_cms_web/live/api_key_live.ex
 #: lib/kiln_cms_web/live/security_txt_live.ex
+#: lib/kiln_cms_web/live/team_live.ex
 #, elixir-autogen, elixir-format
 msgid "Expires"
 msgstr ""
@@ -16247,6 +16264,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "More than %{max} rows — narrow the list first"
+msgstr ""
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "More than 1,000 entries in Spam were held because their human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then."
 msgstr ""
 
 #: lib/kiln_cms_web/live/field_definition_live.ex

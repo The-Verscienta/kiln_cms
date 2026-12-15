@@ -4161,6 +4161,11 @@ msgstr "Tout votre contenu dans une seule liste"
 
 #: lib/kiln_cms_web/live/robots_txt_live.ex
 #, elixir-autogen, elixir-format
+msgid "Allow"
+msgstr "Allow"
+
+#: lib/kiln_cms_web/live/robots_txt_live.ex
+#, elixir-autogen, elixir-format
 msgid "Allow (one path per line)"
 msgstr "Allow (un chemin par ligne)"
 
@@ -7560,6 +7565,11 @@ msgstr "Contact enregistré."
 
 #: lib/kiln_cms_web/live/security_txt_live.ex
 #, elixir-autogen, elixir-format
+msgid "Contacts"
+msgstr "Contacts"
+
+#: lib/kiln_cms_web/live/security_txt_live.ex
+#, elixir-autogen, elixir-format
 msgid "Contacts (one per line, preferred first)"
 msgstr "Contacts (un par ligne, le préféré en premier)"
 
@@ -9914,6 +9924,11 @@ msgstr "Désactivé"
 
 #: lib/kiln_cms_web/live/robots_txt_live.ex
 #, elixir-autogen, elixir-format
+msgid "Disallow"
+msgstr "Disallow"
+
+#: lib/kiln_cms_web/live/robots_txt_live.ex
+#, elixir-autogen, elixir-format
 msgid "Disallow (one path per line)"
 msgstr "Disallow (un chemin par ligne)"
 
@@ -9990,6 +10005,7 @@ msgid "Dismiss"
 msgstr "Ignorer"
 
 #: lib/kiln_cms_web/live/federation_live.ex
+#: lib/kiln_cms_web/live/setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Display name"
 msgstr "Nom d'affichage"
@@ -11858,6 +11874,7 @@ msgstr "Expiré (signalé)"
 
 #: lib/kiln_cms_web/live/api_key_live.ex
 #: lib/kiln_cms_web/live/security_txt_live.ex
+#: lib/kiln_cms_web/live/team_live.ex
 #, elixir-autogen, elixir-format
 msgid "Expires"
 msgstr "Expiration"
@@ -16248,6 +16265,11 @@ msgstr "Autres surfaces"
 #, elixir-autogen, elixir-format
 msgid "More than %{max} rows — narrow the list first"
 msgstr "Plus de %{max} lignes : réduisez d'abord la liste"
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "More than 1,000 entries in Spam were held because their human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then."
+msgstr "Plus de 1 000 réponses dans Spam ont été retenues car leur vérification humaine a été effectuée sur un site que ce déploiement ne sert pas. Si un site headless envoie ce formulaire, demandez à l'opérateur d'ajouter son nom d'hôte à CHALLENGE_HOSTNAMES. Les réponses retenues sont supprimées avec le reste de Spam : examinez-les avant leur suppression."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format

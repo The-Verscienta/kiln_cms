@@ -314,7 +314,7 @@ Every summary line below that was shortened links to its own entry there.
   (part of [#2508](https://github.com/The-Verscienta/kiln_cms/issues/2508) · [long form](docs/changelog/unreleased.md#filter-parameters-plugin-fields))
 - **Request and LiveView logs mask every parameter whose name contains `email` (a substring match, so `notify_emails` and `user[email]` too).**
   (part of [#3843](https://github.com/The-Verscienta/kiln_cms/issues/3843) · [long form](docs/changelog/unreleased.md#filter-parameters-email))
-- **Console flashes show a refused value's own message, translated, starting with a capital letter, without Ash's `Invalid value provided for <field>:` prefix or its `Value: …` line.**
+- **Console flashes name a refused field by its label, in the admin's language, then its own message, without Ash's `Invalid value provided for <field>:` prefix or its `Value: …` line.**
   ([#3859](https://github.com/The-Verscienta/kiln_cms/issues/3859) · [long form](docs/changelog/unreleased.md#console-flash-no-ash-prefix))
 - **Reordering a form's fields or duplicating a form clears the site's cached delivery pages once, not once per field.**
   (part of [#2503](https://github.com/The-Verscienta/kiln_cms/issues/2503) · [long form](docs/changelog/unreleased.md#form-cache-bust-once))
