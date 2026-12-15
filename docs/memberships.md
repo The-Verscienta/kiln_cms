@@ -475,6 +475,75 @@ then catches, and an event an old node records has no `redrive_count`, so if
 its job fails for good the sweeper gives up on it rather than replaying it.
 Rolling back is safe; the previous release reads neither column.
 
+### Reconciling memberships with the provider
+
+Webhooks can be lost: the endpoint was disabled, the sweeper gave up on an
+event, or the event is past the provider's retry window. A membership then
+keeps its last state, for example `active` long after its period ended
+because the renewal or cancellation never arrived. An hourly sweep repairs
+that from the provider (#3304, `KilnCMS.Billing.ReconcileWorker`):
+
+- **Which memberships:** `active` or `past_due`, with a provider
+  subscription, whose current period ended more than a day ago. A row a
+  provider event (or an earlier reconcile) touched within the last hour is
+  left for the next run. At most 100 per site per run, oldest period end
+  first.
+- **What it does:** asks the provider for the subscription
+  (`retrieve_subscription`) and applies its status through the same path as a
+  `customer.subscription.updated` event: the same status mapping, the same
+  ordering checks, the same entitlement recompute and trail row. The trail
+  row has no provider event id; its `metadata` says
+  `{"source": "reconcile"}`. When the provider reports exactly what the row
+  holds, nothing is written.
+- **What it never does:** invent a state. A period that ended does not cancel
+  anything by itself; only what the provider reports does
+  ([Revocation timing](#revocation-timing)).
+- **When the provider does not answer:** a subscription the provider does
+  not know (`404`, for example after switching from test to live keys) is
+  logged at warning and left as it is. A timeout or provider error is logged
+  and the row is tried again next run. A run spends at most 20 minutes
+  calling the provider and leaves the rest for the next.
+- **When:** at minute 25 of every hour, `KILN_BILLING_RECONCILE_CRON`;
+  `false` turns it off. It does nothing until billing is configured. Runs
+  never overlap, and each logs one summary line and emits
+  `[:kiln_cms, :billing, :reconcile]` ([observability.md](observability.md#billing-webhooks)).
+
+It reads as the billing system actor and fails closed: if that actor lost
+its grant on memberships, the job fails, naming the sites it could not
+sweep, instead of reporting that it found nothing.
+
+**The stamp is the retrieval time.** The state is ordered like an event
+created at the moment Kiln asked the provider (its own clock, to the second,
+read just before the call), and the row's ordering stamp
+(`last_provider_event_at`) is set to it. Events created before that and
+delivered late are then ignored as out of order, which is right: the
+retrieved state already includes them. An event the webhook worker applies
+while the call is in flight is newer, so the reconcile's write is ignored and
+does not undo it (a cancellation stays a cancellation).
+
+The tension is with the clock: provider events carry the provider's
+`created`, and the stamp is Kiln's clock. If Kiln's clock runs ahead of the
+provider's by a few seconds, an event the provider creates in those seconds
+after the retrieval looks older than the stamp and is ignored. If that event
+was a cancellation, the member keeps access until the reconcile catches it, a
+day after the new period ends. If Kiln's clock runs behind, the reconcile
+looks older than an event applied just before it and is ignored until the
+next run. Keep the server's clock synchronized (NTP).
+
+Not covered:
+
+- A row whose period end was never stored, or that is `incomplete` with no
+  subscription id (a paid checkout whose `checkout.session.completed` was
+  given up on), is not stale by this definition and is not reconciled.
+  Resend the checkout event from the provider's dashboard.
+- Rows the provider keeps answering the same way for (not found, an unknown
+  status, a persistent error) are retried every run, oldest first; more than
+  100 of them on one site would keep the rest waiting.
+
+> **Upgrading.** The first run after the upgrade checks every membership that
+> is already stale, 100 per site per hour, and may cancel memberships whose
+> cancellation was lost. It runs on the new `billing_maintenance` Oban queue.
+
 ### Retention of recorded events
 
 Every recorded event keeps the provider's payload, which carries the

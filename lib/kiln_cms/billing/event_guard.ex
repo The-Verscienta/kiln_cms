@@ -52,7 +52,10 @@ defmodule KilnCMS.Billing.EventGuard do
       two *different* events in the same second, in the wrong order;
     * a state retrieved live (`:live`) is exempt. It is stamped with the
       checkout event's own `created` (the provider's clock, the same one later
-      events carry), never the local clock. A replayed checkout older than the
+      events carry), never the local clock. The reconcile sweep's retrieved
+      state (#3304) is not `:live`: it is ordered as an event whose `created`
+      is the retrieval time on the local clock
+      (`KilnCMS.Billing.Subscriptions.reconcile/1`). A replayed checkout older than the
       stamp leaves the stamp where it was
       (`KilnCMS.Billing.Changes.GuardProviderEvent`, #3159);
     * an event with no usable `created` is accepted (the caller logs it).

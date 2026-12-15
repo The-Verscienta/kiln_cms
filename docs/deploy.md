@@ -936,6 +936,11 @@ are easy to miss because nothing visible waits on them:
 - `billing_sweeper: 1`: the billing webhook sweeper, every ten minutes
   ([Memberships](memberships.md#the-webhook-sweeper)). Without it a payment event
   that was acknowledged and never processed stays that way, with no log line.
+- `billing_maintenance: 1`: billing's scheduled upkeep, the daily purge of
+  recorded provider webhook events and the hourly membership reconcile
+  ([Memberships](memberships.md#reconciling-memberships-with-the-provider)).
+  Without it recorded events, with customer emails and names, are kept forever
+  and a membership whose cancellation was lost keeps granting access.
 - `backup_operations: 3`: the editor operations that back up first, **Empty
   trash** and deleting a form that has submissions
   ([Backups before risky operations](backups.md#backups-before-risky-operations-2228)).

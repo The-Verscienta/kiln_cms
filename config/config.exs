@@ -1184,6 +1184,11 @@ config :kiln_cms, :form_retention_cron, "40 3 * * *"
 # above.
 config :kiln_cms, :billing_webhook_purge_cron, "50 3 * * *"
 
+# Billing membership reconcile (#3304, `KilnCMS.Billing.ReconcileWorker`): asks
+# the payment provider for each paid membership whose period ended a day ago
+# with no update, and applies what it reports. Hourly. `false` turns it off.
+config :kiln_cms, :billing_reconcile_cron, "25 * * * *"
+
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.
 import_config "#{config_env()}.exs"

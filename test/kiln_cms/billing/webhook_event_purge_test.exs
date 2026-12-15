@@ -57,7 +57,7 @@ defmodule KilnCMS.Billing.WebhookEventPurgeTest do
     })
   end
 
-  defp exists?(row), do: Ash.get(WebhookEvent, row.id, authorize?: false) |> elem(0) == :ok
+  defp exists?(row), do: match?({:ok, _}, Billing.get_webhook_event(row.id, authorize?: false))
 
   defp with_retention(days, fun) do
     previous = Application.fetch_env(:kiln_cms, :billing_webhook_event_retention_days)

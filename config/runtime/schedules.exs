@@ -176,6 +176,15 @@ if cron = System.get_env("KILN_BILLING_WEBHOOK_PURGE_CRON") do
   config :kiln_cms, :billing_webhook_purge_cron, cron
 end
 
+# ## Billing: membership reconcile (#3304)
+#
+# When paid memberships whose provider events were lost are checked against the
+# payment provider (`KilnCMS.Billing.ReconcileWorker`). Hourly by default; a
+# no-op until billing is configured. `false` turns it off.
+if cron = System.get_env("KILN_BILLING_RECONCILE_CRON") do
+  config :kiln_cms, :billing_reconcile_cron, cron
+end
+
 # How long a settled webhook event is kept, in days. 30 when unset. At least 7,
 # so the dedupe record outlives the provider's own retry window (3 days for
 # Stripe); a value outside 7..36500 warns and keeps the default.
