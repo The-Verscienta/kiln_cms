@@ -460,29 +460,50 @@ defmodule KilnCMS.CMS.Slugs do
   # as "no ancestors" and flattening the path.
   defp changeset_ancestor_slugs(changeset, pattern) do
     if KilnCMS.Slug.Pattern.uses?(pattern, "ancestors") do
-      climb(changeset.resource, changeset_attribute(changeset, :parent_id), changeset.tenant, [])
+      climb(changeset, changeset_attribute(changeset, :parent_id), [])
     else
       nil
     end
   end
 
-  defp climb(_resource, nil, _tenant, acc), do: acc
+  defp climb(_changeset, nil, acc), do: acc
 
-  defp climb(resource, id, tenant, acc)
+  defp climb(changeset, id, acc)
        when length(acc) <= @ancestor_limit do
-    case ancestor(resource, id, tenant) do
+    case ancestor(changeset, id) do
       nil -> acc
-      row -> climb(resource, row.parent_id, tenant, [row.slug | acc])
+      row -> climb(changeset, row.parent_id, [row.slug | acc])
     end
   end
 
-  defp climb(_resource, _id, _tenant, acc), do: acc
+  defp climb(_changeset, _id, acc), do: acc
 
-  defp ancestor(resource, id, tenant) do
-    resource
+  # A trashed ancestor keeps its segment (#3378), as it does in
+  # `ContentTree.chain/3`, which derives the same document's descendants' paths
+  # on a move: the two must agree, and trash is a soft delete that restores
+  # losslessly. The system actor holds no `:trashed` grant, so that row is read
+  # through `ContentTree.trashed_row/3` (unauthorized, org- and type-scoped,
+  # ids and slug only).
+  #
+  # Both reads name the same org, so a tenant-less changeset cannot read the
+  # live chain globally and the trashed one under the default org.
+  defp ancestor(changeset, id) do
+    org_id = KilnCMS.Accounts.org_id(changeset.to_tenant || changeset.tenant)
+
+    changeset.resource
     |> Ash.Query.filter(id == ^id)
     |> Ash.Query.select([:id, :parent_id, :slug])
-    |> Ash.read_one!(registry_opts(tenant))
+    |> Ash.read_one!(registry_opts(org_id))
+    |> case do
+      nil ->
+        KilnCMS.CMS.ContentTree.trashed_row(changeset.resource, id,
+          org_id: org_id,
+          type_definition_id: KilnCMS.CMS.ContentTree.type_definition_id(changeset)
+        )
+
+      row ->
+        row
+    end
   end
 
   # The custom-field values a `[field:<name>]` token resolves against.

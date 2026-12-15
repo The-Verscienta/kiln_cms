@@ -12,13 +12,19 @@ defmodule KilnCMS.CMS.ContentTreeTest do
   alias KilnCMS.CMS
   alias KilnCMS.CMS.ContentTree
 
-  defp user(role) do
-    Ash.Seed.seed!(KilnCMS.Accounts.User, %{
-      email: "tree-#{System.unique_integer([:positive])}@example.com",
-      hashed_password: Bcrypt.hash_pwd_salt("password123456"),
-      confirmed_at: DateTime.utc_now(),
-      role: role
-    })
+  defp user(role, attrs \\ %{}) do
+    Ash.Seed.seed!(
+      KilnCMS.Accounts.User,
+      Map.merge(
+        %{
+          email: "tree-#{System.unique_integer([:positive])}@example.com",
+          hashed_password: Bcrypt.hash_pwd_salt("password123456"),
+          confirmed_at: DateTime.utc_now(),
+          role: role
+        },
+        attrs
+      )
+    )
   end
 
   defp page(actor, attrs \\ %{}) do
@@ -239,6 +245,179 @@ defmodule KilnCMS.CMS.ContentTreeTest do
       reloaded = CMS.get_page!(child.id, actor: admin)
       assert reloaded.id == child.id
       assert is_nil(reloaded.parent_id)
+    end
+  end
+
+  describe "a document whose ancestor is in the trash (#3378)" do
+    # Trash is a soft delete: the trashed row keeps its place and its children
+    # keep their `parent_id`, so restoring it puts the subtree back. The tree's
+    # walks step through it — and count it — rather than stopping there.
+
+    # trashed > live, built before the trash (placement under a trashed row is
+    # what is being tested, so it cannot be how the fixture is built).
+    defp under_trash(admin) do
+      trashed = page(admin, %{title: "Trashed"})
+      live = page(admin, %{title: "Live", parent_id: trashed.id})
+      CMS.destroy_page!(trashed, actor: admin)
+      {trashed, live}
+    end
+
+    defp table, do: AshPostgres.DataLayer.Info.table(KilnCMS.CMS.Page)
+
+    # Corruption a placement check exists to refuse, written past it.
+    defp force_parent!(child, parent) do
+      KilnCMS.Repo.query!("UPDATE #{table()} SET parent_id = $1 WHERE id = $2", [
+        Ecto.UUID.dump!(parent.id),
+        Ecto.UUID.dump!(child.id)
+      ])
+    end
+
+    test "an editor can move a document under it" do
+      admin = user(:admin)
+      editor = user(:editor)
+      {_trashed, live} = under_trash(admin)
+      doc = page(editor)
+
+      assert {:ok, moved} = CMS.move_page(doc, %{parent_id: live.id}, actor: editor)
+      assert moved.parent_id == live.id
+    end
+
+    test "a trashed direct parent is still refused" do
+      admin = user(:admin)
+      editor = user(:editor)
+      {trashed, _live} = under_trash(admin)
+      doc = page(editor)
+
+      assert {:error, error} = CMS.move_page(doc, %{parent_id: trashed.id}, actor: editor)
+      assert error_on(error, :parent_id) =~ "in this site"
+      # Not even for an admin, who can read the trash.
+      assert {:error, _} = CMS.move_page(doc, %{parent_id: trashed.id}, actor: admin)
+    end
+
+    test "a trashed ancestor counts toward the depth cap" do
+      admin = user(:admin)
+      max = ContentTree.max_depth()
+      [top | _rest] = levels = chain(admin, max - 1)
+      deepest = List.last(levels)
+      CMS.destroy_page!(top, actor: admin)
+
+      # One more level fits exactly…
+      leaf = page(admin)
+      assert {:ok, _} = CMS.move_page(leaf, %{parent_id: deepest.id}, actor: admin)
+
+      # …and a two-level subtree does not: restoring `top` would put it at
+      # depth max + 1.
+      subtree_root = page(admin)
+      _child = page(admin, %{parent_id: subtree_root.id})
+
+      assert {:error, error} =
+               CMS.move_page(subtree_root, %{parent_id: deepest.id}, actor: admin)
+
+      assert error_on(error, :parent_id) =~ "deeper than #{max} levels"
+    end
+
+    test "a moved subtree's trashed descendants count toward its height" do
+      admin = user(:admin)
+      max = ContentTree.max_depth()
+      deepest = List.last(chain(admin, max - 1))
+
+      subtree_root = page(admin)
+      trashed_child = page(admin, %{parent_id: subtree_root.id})
+      CMS.destroy_page!(trashed_child, actor: admin)
+
+      assert {:error, error} =
+               CMS.move_page(subtree_root, %{parent_id: deepest.id}, actor: admin)
+
+      assert error_on(error, :parent_id) =~ "deeper than #{max} levels"
+    end
+
+    test "a live ancestor the editor cannot read above the trashed one is still Forbidden" do
+      admin = user(:admin)
+      # Edits pages, but reads them only as a consumer does: published only.
+      restricted = user(:editor, %{readable_types: ["post"]})
+
+      hidden = page(admin, %{title: "Hidden draft"})
+      trashed = page(admin, %{title: "Trashed", parent_id: hidden.id})
+      live = CMS.publish_page!(page(admin, %{parent_id: trashed.id}), actor: admin)
+      CMS.destroy_page!(trashed, actor: admin)
+      doc = CMS.publish_page!(page(admin), actor: admin)
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               CMS.move_page(doc, %{parent_id: live.id}, actor: restricted)
+
+      # The picker does not offer what the write refuses.
+      ids = :page |> ContentTree.candidate_parents(doc, actor: restricted) |> Enum.map(& &1.id)
+      refute live.id in ids
+    end
+
+    test "an unreadable live direct parent is Forbidden" do
+      admin = user(:admin)
+      restricted = user(:editor, %{readable_types: ["post"]})
+      hidden = page(admin, %{title: "Hidden draft"})
+      doc = CMS.publish_page!(page(admin), actor: admin)
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               CMS.move_page(doc, %{parent_id: hidden.id}, actor: restricted)
+    end
+
+    test "a cycle through a trashed row is refused, not walked forever" do
+      admin = user(:admin)
+      a = page(admin)
+      b = page(admin, %{parent_id: a.id})
+      force_parent!(a, b)
+      CMS.destroy_page!(b, actor: admin)
+      doc = page(admin)
+
+      assert {:error, error} = CMS.move_page(doc, %{parent_id: a.id}, actor: admin)
+      assert error_on(error, :parent_id) =~ "nested too deeply"
+
+      offered = ContentTree.candidate_parents(:page, doc, actor: admin)
+      refute a.id in Enum.map(offered, & &1.id)
+
+      depths = ContentTree.depths(:page, [%{id: a.id, parent_id: b.id}], actor: admin)
+      assert depths == %{a.id => nil}
+    end
+
+    test "the picker offers its subtree at its real depth, after the real roots" do
+      admin = user(:admin)
+      editor = user(:editor)
+      root = page(admin, %{title: "Root"})
+      {trashed, live} = under_trash(admin)
+      below = page(admin, %{title: "Below", parent_id: live.id})
+      doc = page(admin)
+
+      offered = ContentTree.candidate_parents(:page, doc, actor: editor)
+      ids = Enum.map(offered, & &1.id)
+
+      refute trashed.id in ids
+      assert Enum.find_index(ids, &(&1 == root.id)) < Enum.find_index(ids, &(&1 == live.id))
+
+      assert %{depth: 2, under_trash?: true} = Enum.find(offered, &(&1.id == live.id))
+      assert %{depth: 3, under_trash?: true} = Enum.find(offered, &(&1.id == below.id))
+      refute Map.has_key?(Enum.find(offered, &(&1.id == root.id)), :under_trash?)
+    end
+
+    test "the breadcrumb ends in a neutral segment, naming nothing above it" do
+      admin = user(:admin)
+      {_trashed, live} = under_trash(admin)
+      leaf = page(admin, %{parent_id: live.id})
+
+      assert ContentTree.ancestors(:page, leaf, actor: admin) == [
+               %{id: nil, title: nil},
+               %{id: live.id, title: live.title}
+             ]
+
+      assert ContentTree.ancestors(:page, live, actor: admin) == [%{id: nil, title: nil}]
+    end
+
+    test "chain/3 keeps the trashed slug, so paths survive the trash" do
+      admin = user(:admin)
+      {trashed, live} = under_trash(admin)
+
+      assert ContentTree.chain(KilnCMS.CMS.Page, live.id, live.org_id) == [
+               trashed.slug,
+               live.slug
+             ]
     end
   end
 

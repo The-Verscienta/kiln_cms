@@ -117,12 +117,17 @@ back underneath it. Meanwhile the structure page shows them on their own:
    changes only the order and keeps its link to the trashed parent.
 
 Indenting a badged document nests it under the row above it, as for any
-other. Nesting a document *under* a badged one, or under anything beneath it,
-is refused with *is not a page in this site.* (naming the content type): a move
-checks the whole chain of parents, and that chain runs into the trashed one.
-Outdent the badged document first, then nest under it. Before 1.13 these
-documents and everything beneath them were missing from the structure page
-altogether (#2760).
+other. You can also nest a document *under* a badged one, or under anything
+beneath it, with its **Indent** button or the content editor's **Parent**
+picker, where these documents are listed under **Parent in the trash**. Trashed
+parents still count toward the depth limit (five levels), as they would after
+a restore, so the indent button is off under a badged row that already sits at
+the limit. A document can't be placed directly under a trashed one. Above a
+badged document the editor's breadcrumb shows **Parent unavailable**, and a
+child's `[ancestors]` path keeps the trashed parent's segment, so its URL does
+not change while the parent is in the trash. Before 1.13 these documents and
+everything beneath them were missing from the structure page altogether
+(#2760), and nothing could be nested under them until #3378.
 
 ## Delete permanently
 

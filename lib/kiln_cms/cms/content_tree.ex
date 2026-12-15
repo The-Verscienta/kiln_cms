@@ -79,6 +79,8 @@ defmodule KilnCMS.CMS.ContentTree do
   # cap — three, because a menu is a navigation aid and not a sitemap).
   @max_depth 5
 
+  require Ash.Query
+
   @doc """
   Deepest level a document may sit at; a root document is depth 1.
 
@@ -102,12 +104,26 @@ defmodule KilnCMS.CMS.ContentTree do
   not making the editor discover it by being rejected, and the duplication is
   one-directional: this may only ever be *more* restrictive than the write.
 
-  One query. Depth, descendants and subtree height all come from the same
-  `(id, title, parent_id)` rows, walked in memory, because a tree small enough
+  Two queries — the live rows and the trashed ones (below). Depth, descendants
+  and subtree height all come from those `(id, title, parent_id)` rows, walked
+  in memory, because a tree small enough
   to put in a `<select>` is small enough to sort in the VM.
 
   `record` may be `nil` (nothing is being moved), in which case every document
   within the cap is a candidate.
+
+  ## Under the trash (#3378)
+
+  A document whose parent (or any ancestor) is in the trash can still be a
+  parent. Those subtrees are offered after the real roots' tree, in position
+  order, at the depth they really sit at — a trashed ancestor counts, as it does
+  in the write. To know that depth this reads the type's **trashed** rows too:
+  without authorization (`:trashed` is admin-only), scoped to the caller's org
+  (`:tenant`), and `id`/`parent_id` only. A trashed row is never itself a
+  candidate; nor is a subtree whose chain reaches a live parent the caller
+  cannot read, because the write's walk raises `Forbidden` there. Those options
+  carry `under_trash?: true`, so a picker can group them apart: listed after
+  the last root's tree, a deep one would otherwise read as that tree's child.
 
   ## Scale
 
@@ -120,27 +136,91 @@ defmodule KilnCMS.CMS.ContentTree do
   does not serve.
   """
   @spec candidate_parents(term(), struct() | nil, keyword()) ::
-          [%{id: Ecto.UUID.t(), title: String.t() | nil, depth: pos_integer()}]
+          [
+            %{
+              required(:id) => Ecto.UUID.t(),
+              required(:title) => String.t() | nil,
+              required(:depth) => pos_integer(),
+              optional(:under_trash?) => true
+            }
+          ]
   def candidate_parents(type, record, opts \\ []) do
     rows = tree_rows(type, opts)
+    trashed = trashed_rows(type, opts)
     moving_id = record && Map.get(record, :id)
 
-    by_parent = Enum.group_by(rows, & &1.parent_id)
-    blocked = if moving_id, do: subtree_ids(by_parent, moving_id), else: %{}
-    headroom = @max_depth - 1 - height(by_parent, moving_id)
+    live = Enum.group_by(rows, & &1.parent_id)
+    # Trashed rows count: the moved subtree's trashed descendants in its height,
+    # and a trashed row is part of the subtree a document cannot move into.
+    all = Enum.group_by(rows ++ trashed, & &1.parent_id)
+    blocked = if moving_id, do: subtree_ids(all, moving_id), else: %{}
+    headroom = @max_depth - 1 - height(all, moving_id)
 
-    by_parent
-    |> walk(nil, 1)
+    (walk(live, nil, 1) ++ under_trash(rows, trashed, live))
     |> Enum.reject(&(Map.has_key?(blocked, &1.id) or &1.depth > headroom))
+  end
+
+  # The subtrees whose parent is in the trash (#3378), after the real roots' tree,
+  # each at the depth it really sits at: its trashed ancestors count, because
+  # restoring them puts the shape back. A subtree whose chain reaches a row that
+  # is neither loaded nor trashed — a live ancestor this caller cannot read — has
+  # no depth and is not offered, because the write raises there.
+  defp under_trash(rows, trashed, live) do
+    trashed_ids = Map.new(trashed, &{&1.id, []})
+    depths = depths_of(rows, trashed)
+
+    rows
+    |> Enum.filter(&(Map.has_key?(trashed_ids, &1.parent_id) and is_integer(depths[&1.id])))
+    |> Enum.flat_map(fn row ->
+      depth = Map.fetch!(depths, row.id)
+      [%{id: row.id, title: row.title, depth: depth} | walk(live, row.id, depth + 1)]
+    end)
+    |> Enum.map(&Map.put(&1, :under_trash?, true))
+  end
+
+  @doc """
+  The depth each of `rows` really sits at (root at 1), counting ancestors in the
+  trash: `id => depth`, or `id => nil` when its chain reaches a row that is
+  neither in `rows` nor trashed (a parent the caller cannot read), or runs past
+  `max_depth/0` plus one (a cycle, or rows nested before the cap existed).
+
+  `rows` are the documents of `type` the caller loaded, each with `id` and
+  `parent_id`. The trashed rows are read here, as `candidate_parents/3` reads
+  them (see there). The structure page uses this to judge its indent buttons
+  the way `KilnCMS.CMS.Validations.ContentPlacement` will judge the move.
+  """
+  @spec depths(term(), [map()], keyword()) :: %{Ecto.UUID.t() => pos_integer() | nil}
+  def depths(type, rows, opts \\ []), do: depths_of(rows, trashed_rows(type, opts))
+
+  defp depths_of(rows, trashed) do
+    by_id = Map.new(rows ++ trashed, &{&1.id, &1.parent_id})
+    Map.new(rows, &{&1.id, depth_in(by_id, &1.parent_id, 1)})
+  end
+
+  defp depth_in(_by_id, _parent_id, depth) when depth > @max_depth + 1, do: nil
+  defp depth_in(_by_id, nil, depth), do: depth
+
+  defp depth_in(by_id, parent_id, depth) do
+    case Map.fetch(by_id, parent_id) do
+      {:ok, grandparent_id} -> depth_in(by_id, grandparent_id, depth + 1)
+      :error -> nil
+    end
   end
 
   @doc """
   `record`'s ancestors, root first — where it sits, for a breadcrumb.
 
+  An ancestor the caller's read does not return — in the trash, or not readable
+  to them — ends the chain with a neutral segment, `%{id: nil, title: nil}`, and
+  nothing above it (#3378): the breadcrumb says there is more above without
+  naming a row the caller cannot see.
+
   Bounded by `max_depth/0` plus one: a longer chain means a cycle committed by
   two concurrent moves, and this returns what it has rather than spinning.
   """
-  @spec ancestors(term(), struct(), keyword()) :: [%{id: Ecto.UUID.t(), title: String.t() | nil}]
+  @spec ancestors(term(), struct(), keyword()) :: [
+          %{id: Ecto.UUID.t() | nil, title: String.t() | nil}
+        ]
   def ancestors(type, record, opts \\ []) do
     by_id = type |> tree_rows(opts) |> Map.new(&{&1.id, &1})
 
@@ -151,7 +231,7 @@ defmodule KilnCMS.CMS.ContentTree do
 
   defp climb(by_id, id, acc) when length(acc) <= @max_depth do
     case Map.get(by_id, id) do
-      nil -> acc
+      nil -> [%{id: nil, title: nil} | acc]
       row -> climb(by_id, row.parent_id, [%{id: row.id, title: row.title} | acc])
     end
   end
@@ -206,6 +286,13 @@ defmodule KilnCMS.CMS.ContentTree do
   The slugs of `id` and its ancestors, root first — the `[ancestors]` chain of a
   document whose parent is `id`. `[]` for `nil` (a root). One recursive CTE,
   bounded like `subtree/3`.
+
+  **Trashed ancestors keep their slug in the chain** (#3378): the CTE does not
+  filter `archived_at`, on purpose. Trash is a soft delete that leaves the
+  children's `parent_id` set, so a child's `[ancestors]` path keeps the trashed
+  parent's segment: its URL does not change when the parent is trashed, and
+  restoring the parent is lossless. A purge is what changes the path — the FK
+  nilifies and the child becomes a root.
   """
   @spec chain(module(), Ecto.UUID.t() | nil, Ecto.UUID.t()) :: [String.t()]
   def chain(_resource, nil, _org_id), do: []
@@ -264,10 +351,87 @@ defmodule KilnCMS.CMS.ContentTree do
     end
   end
 
+  @doc """
+  The trashed row `id` of `resource` — `%{id, parent_id, slug}` — or `nil` when
+  no such row is in the trash (#3378).
+
+  For the walks that must step **through** a trashed ancestor, which still
+  counts toward the depth cap and still lends its slug to an `[ancestors]`
+  path: `KilnCMS.CMS.Validations.ContentPlacement` and `KilnCMS.CMS.Slugs`.
+  Read through `:trashed` **without authorization** (it is admin-only), so it is
+  scoped explicitly: `scope[:org_id]` (required) and, for a dynamic entry,
+  `scope[:type_definition_id]` — entries of every type share one table, and an
+  unauthorized read must not reach into another type's trash. Ids and slug only.
+  """
+  @spec trashed_row(module(), Ecto.UUID.t(), keyword()) ::
+          %{id: Ecto.UUID.t(), parent_id: Ecto.UUID.t() | nil, slug: String.t() | nil} | nil
+  def trashed_row(resource, id, scope) do
+    resource
+    |> trashed_query(scope)
+    |> Ash.Query.filter(id == ^id)
+    |> Ash.read_one!(trashed_opts(scope))
+    |> case do
+      nil -> nil
+      row -> %{id: row.id, parent_id: row.parent_id, slug: row.slug}
+    end
+  end
+
+  @doc """
+  The ids of `id`'s children that are in the trash, read and scoped as
+  `trashed_row/3` reads (#3378) — for the subtree height a move carries.
+  """
+  @spec trashed_child_ids(module(), Ecto.UUID.t(), keyword()) :: [Ecto.UUID.t()]
+  def trashed_child_ids(resource, id, scope) do
+    resource
+    |> trashed_query(scope)
+    |> Ash.Query.filter(parent_id == ^id)
+    |> Ash.read!(trashed_opts(scope))
+    |> Enum.map(& &1.id)
+  end
+
+  @doc """
+  The `type_definition_id` a changeset writes under, for `trashed_row/3`'s scope:
+  set on a dynamic entry, `nil` on a resource without one (a compiled type has a
+  table of its own).
+  """
+  @spec type_definition_id(Ash.Changeset.t()) :: Ecto.UUID.t() | nil
+  def type_definition_id(%Ash.Changeset{resource: resource} = changeset) do
+    if Ash.Resource.Info.attribute(resource, :type_definition_id),
+      do: Ash.Changeset.get_attribute(changeset, :type_definition_id)
+  end
+
+  defp trashed_query(resource, scope) do
+    query =
+      resource
+      |> Ash.Query.for_read(:trashed, %{}, trashed_opts(scope))
+      |> Ash.Query.select([:id, :parent_id, :slug])
+
+    case Keyword.get(scope, :type_definition_id) do
+      nil -> query
+      type_id -> Ash.Query.filter(query, type_definition_id == ^type_id)
+    end
+  end
+
+  # authorize?: false — `:trashed` is admin-only; one org (required), one type for an entry, ids and slug only (#3378)
+  defp trashed_opts(scope), do: [authorize?: false, tenant: Keyword.fetch!(scope, :org_id)]
+
   defp table(resource), do: AshPostgres.DataLayer.Info.table(resource)
 
   defp dump_uuid(id), do: Ecto.UUID.dump!(id)
   defp load_uuid(raw), do: Ecto.UUID.load!(raw)
+
+  # The type's trashed rows, `id` and `parent_id` only, for the depth arithmetic
+  # above (#3378). WITHOUT authorization — `:trashed` is admin-only, and an
+  # editor's picker must still count a trashed ancestor — so scoped explicitly to
+  # the caller's org, the same org `ContentTypes.list!/2` resolves the type in.
+  defp trashed_rows(type, opts) do
+    KilnCMS.CMS.ContentTypes.list_trashed!(type,
+      tenant: KilnCMS.Accounts.org_id(Keyword.get(opts, :tenant)),
+      # authorize?: false — `:trashed` is admin-only; the caller's org and type, `id`/`parent_id` only (#3378)
+      authorize?: false,
+      query: [select: [:id, :parent_id]]
+    )
+  end
 
   defp tree_rows(type, opts) do
     KilnCMS.CMS.ContentTypes.list!(
@@ -313,13 +477,17 @@ defmodule KilnCMS.CMS.ContentTree do
     end
   end
 
-  # Levels below `id`; 0 for a leaf or for nothing being moved.
-  defp height(_by_parent, nil), do: 0
+  # Levels below `id`; 0 for a leaf or for nothing being moved. Stops counting
+  # past `max_depth/0` levels — the answer is "too tall" either way — so a cycle
+  # committed by concurrent moves cannot spin it.
+  defp height(by_parent, id, level \\ 0)
+  defp height(_by_parent, nil, _level), do: 0
+  defp height(_by_parent, _id, level) when level > @max_depth, do: 0
 
-  defp height(by_parent, id) do
+  defp height(by_parent, id, level) do
     case Map.get(by_parent, id, []) do
       [] -> 0
-      children -> 1 + (children |> Enum.map(&height(by_parent, &1.id)) |> Enum.max())
+      children -> 1 + (children |> Enum.map(&height(by_parent, &1.id, level + 1)) |> Enum.max())
     end
   end
 end
