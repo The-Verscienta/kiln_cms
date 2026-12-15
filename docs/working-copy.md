@@ -203,7 +203,10 @@ the draft's value over it without a word. It no longer does (#1815):
   one stays reported. The record's `lock_version` moves, so an editor who had
   it open sees "This content changed elsewhere. Reload to get the latest
   before saving." once; **Reload latest** picks up the renamed field with the
-  draft's value. Versions keep the old key: restoring one saved before a
+  draft's value. The rewrite is part of the rename itself (#3372): if any
+  record's values can't be rewritten, the rename, delete or reshape is
+  refused and nothing changes, and while it runs, saves to the records it
+  rewrites wait for it. Versions keep the old key: restoring one saved before a
   rename drops that value (`KilnCMS.CMS.Changes.SyncFieldValues`, "Working
   copies"). A draft saved before a rename on 1.12.1 or earlier still holds
   the old key, and nothing records which renames happened, so it is not

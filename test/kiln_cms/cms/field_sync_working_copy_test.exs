@@ -14,6 +14,7 @@ defmodule KilnCMS.CMS.FieldSyncWorkingCopyTest do
 
   alias KilnCMS.CMS
   alias KilnCMS.CMS.ContentTypes
+  alias KilnCMS.CMS.Errors.FieldValuesNotSynced
   alias KilnCMS.CMS.Releases
   alias KilnCMS.CMS.WorkingCopy
 
@@ -814,9 +815,11 @@ defmodule KilnCMS.CMS.FieldSyncWorkingCopyTest do
     end
   end
 
-  # Review: a raise inside the rewrite (here the re-base meeting a base that
-  # is not a map) takes the same logged live-only path as a failed statement.
-  test "a raise inside the held rewrite still moves the live values", ctx do
+  # #3372: the value sync runs in the definition's own transaction, so a
+  # raise inside it (here the re-base meeting a base that is not a map)
+  # refuses the rename, and the definition and every record stay as they were.
+  # Before, the rename committed and the live values moved alone.
+  test "a raise inside the held rewrite refuses the rename, and nothing moves", ctx do
     post = live_post(ctx.admin, %{ctx.subtitle.name => "Live"})
     draft!(post, %{ctx.subtitle.name => "Held"}, ctx.admin)
 
@@ -824,19 +827,61 @@ defmodule KilnCMS.CMS.FieldSyncWorkingCopyTest do
       Ecto.UUID.dump!(post.id)
     ])
 
+    before = columns(post)
     to = "tagline_#{System.unique_integer([:positive])}"
 
-    log = ExUnit.CaptureLog.capture_log(fn -> rename!(ctx.subtitle, to, ctx.admin) end)
+    {result, log} =
+      ExUnit.CaptureLog.with_log(fn ->
+        CMS.update_field_definition(ctx.subtitle, %{name: to}, actor: ctx.admin)
+      end)
 
-    assert log =~ "could not rewrite pending working copies"
-    after_rename = raw("posts", post.id, "custom_fields")
-    assert after_rename[to] == "Live"
-    refute Map.has_key?(after_rename, ctx.subtitle.name)
-    # Rolled back: the copy keeps its old shape.
-    assert raw("posts", post.id, "working_fields")["custom_fields"] == %{
-             ctx.subtitle.name => "Held"
-           }
+    assert {:error, %Ash.Error.Invalid{errors: errors}} = result
+    assert [%FieldValuesNotSynced{} = refused] = errors
+    message = Exception.message(refused)
+    assert message =~ ~s(moved #{inspect(ctx.subtitle.name)} to #{inspect(to)} on records)
+    assert message =~ "nothing was changed"
+    assert log =~ "could not sync"
+
+    assert reload_def(ctx.subtitle).name == ctx.subtitle.name
+    assert columns(post) == before
   end
+
+  test "a reshape whose held rewrite fails is refused, and the field stays a list", ctx do
+    terms =
+      field!(ctx.admin, %{
+        name: "terms_#{System.unique_integer([:positive])}",
+        field_type: :select,
+        options: ["a", "b"],
+        multiple: true
+      })
+
+    post = live_post(ctx.admin, %{terms.name => ["a", "b"]})
+    draft!(post, %{terms.name => ["b"]}, ctx.admin)
+
+    KilnCMS.Repo.query!(~s(UPDATE posts SET working_base = '"x"'::jsonb WHERE id = $1), [
+      Ecto.UUID.dump!(post.id)
+    ])
+
+    before = columns(post)
+
+    {result, _log} =
+      ExUnit.CaptureLog.with_log(fn ->
+        CMS.update_field_definition(terms, %{multiple: false}, actor: ctx.admin)
+      end)
+
+    assert {:error, %Ash.Error.Invalid{errors: [%FieldValuesNotSynced{} = refused]}} = result
+    assert Exception.message(refused) =~ ~s(made #{inspect(terms.name)} a single item on)
+    assert reload_def(terms).multiple == true
+    assert columns(post) == before
+  end
+
+  # Read raw: a post whose base is not a map does not load through Ash.
+  defp columns(post),
+    do:
+      for(
+        c <- ~w(custom_fields working_fields working_base lock_version),
+        do: raw("posts", post.id, c)
+      )
 
   # Review: the keep-live branch of `WorkingCopy.rebase/5`. A copy whose held
   # map is what its base recorded never changed it, so the live value stands;
@@ -955,21 +1000,26 @@ defmodule KilnCMS.CMS.FieldSyncWorkingCopyTest do
     end
   end
 
-  # Critic 2: after the definition committed, a failed held rewrite must not
-  # strand the live values: they move as they did before #2744.
-  test "a held rewrite that fails after the commit still moves the live values", ctx do
+  # #3372: a failed held rewrite refuses the delete, in the destroy's own
+  # transaction. Before, the definition committed and the live values were
+  # purged alone; now no record loses the key, and the field is still there.
+  test "a held rewrite that fails refuses the delete, and every record keeps the key", ctx do
     broken = live_post(ctx.admin, %{ctx.subtitle.name => "Broken"})
     corrupt_held!("posts", broken.id, ctx.subtitle.name)
     other = live_post(ctx.admin, %{ctx.subtitle.name => "Other"})
+    name = ctx.subtitle.name
 
-    log =
-      ExUnit.CaptureLog.capture_log(fn ->
-        :ok = CMS.destroy_field_definition!(ctx.subtitle, actor: ctx.admin)
+    {result, log} =
+      ExUnit.CaptureLog.with_log(fn ->
+        CMS.destroy_field_definition(ctx.subtitle, actor: ctx.admin)
       end)
 
-    assert log =~ "could not rewrite pending working copies"
-    refute Map.has_key?(reload(broken).custom_fields, ctx.subtitle.name)
-    refute Map.has_key?(reload(other).custom_fields, ctx.subtitle.name)
+    assert {:error, %Ash.Error.Invalid{errors: [%FieldValuesNotSynced{} = refused]}} = result
+    assert Exception.message(refused) =~ ~s(purged #{inspect(name)} from records)
+    assert log =~ "could not sync"
+    assert CMS.get_field_definition!(ctx.subtitle.id, authorize?: false)
+    assert raw("posts", broken.id, "custom_fields")[name] == "Broken"
+    assert reload(other).custom_fields[name] == "Other"
   end
 
   # A held map that is a JSON string naming the key: `?` matches it, and the
