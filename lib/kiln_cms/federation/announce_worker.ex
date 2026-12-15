@@ -86,13 +86,16 @@ defmodule KilnCMS.Federation.AnnounceWorker do
   # A `Delete` is the one verb that must work for a record that is no longer
   # readable as published — that is the whole point of it.
   defp federatable_document(descriptor, document_id, org_id, "Delete") do
-    case load(descriptor, document_id, org_id) do
+    case load(descriptor, document_id, org_id, seo_loads(descriptor)) do
       {:ok, record} -> {:ok, record}
       _other -> {:ok, %{id: document_id, title: nil, slug: nil, locale: nil, published_at: nil}}
     end
   end
 
-  defp federatable_document(descriptor, document_id, org_id, _verb) do
+  defp federatable_document(descriptor, document_id, org_id, _verb),
+    do: federatable(descriptor, document_id, org_id, seo_loads(descriptor))
+
+  defp federatable(descriptor, document_id, org_id, loads) do
     # Published, `:public`, and not passphrase-locked — the same three-part rule
     # the Meilisearch index and related-content suggestions apply, and now the
     # same expression of it (#1006). It used to be spelled here with
@@ -101,7 +104,7 @@ defmodule KilnCMS.Federation.AnnounceWorker do
     # link, so the one direction that must never fail open is this one. A lock
     # says the same thing more plainly, and federating past it is the loudest
     # possible way to ignore it (#496).
-    with {:ok, record} <- load(descriptor, document_id, org_id),
+    with {:ok, record} <- load(descriptor, document_id, org_id, loads),
          true <- KilnCMS.CMS.Audiences.public_to_anonymous?(record),
          true <- record.locale == KilnCMS.I18n.default_locale() do
       {:ok, record}
@@ -115,7 +118,7 @@ defmodule KilnCMS.Federation.AnnounceWorker do
   # own page, and an Announce carrying the stored column instead landed in
   # strangers' timelines with no summary at all — irrevocably, since an Announce
   # is not re-sent when the pattern is noticed.
-  defp load(%{resource: resource}, document_id, org_id) when not is_nil(resource) do
+  defp load(%{resource: resource}, document_id, org_id, loads) when not is_nil(resource) do
     # authorize?: false — a content read (#1402): a `Delete` must find a record
     # that is no longer published (and sends only its id), and every other
     # verb must pass `public_to_anonymous?/1` above; a system grant on content
@@ -123,23 +126,25 @@ defmodule KilnCMS.Federation.AnnounceWorker do
     case Ash.get(resource, document_id,
            authorize?: false,
            tenant: org_id,
-           load: seo_loads(resource)
+           load: loads
          ) do
       {:ok, record} -> {:ok, record}
       _other -> :skip
     end
   end
 
-  defp load(_descriptor, _document_id, _org_id), do: :skip
+  defp load(_descriptor, _document_id, _org_id, _loads), do: :skip
 
   # Filtered against the resource rather than named flat: Ash *raises*
   # `NoSuchField` for an unknown load, which the `_other -> :skip` above cannot
   # catch — so a federating resource that did not come from the `Content` macro
   # would burn its Oban retries instead of skipping. An Announce is irrevocable;
   # its failure modes should stay boring.
-  defp seo_loads(resource) do
+  defp seo_loads(%{resource: resource}) when not is_nil(resource) do
     Enum.filter(KilnCMS.Seo.Patterns.loads(), &Ash.Resource.Info.calculation(resource, &1))
   end
+
+  defp seo_loads(_descriptor), do: []
 
   # ── fan-out ─────────────────────────────────────────────────────────────────
 
@@ -204,15 +209,22 @@ defmodule KilnCMS.Federation.AnnounceWorker do
   # `Delete` of one gated out (a non-public audience, say) still goes, so a
   # re-publish behind a paywall withdraws the public copy. Any other verb must
   # still pass its own gate.
+  #
+  # The re-check reads the record with **no** calculation loads: it runs
+  # inside the transaction that holds the lock and a pool connection, and the
+  # SEO calculations `perform/1`'s gate loads resolve branding and slug
+  # descriptors through Cachex, whose miss fallback checks out a second
+  # connection from another process. The gate needs only `state`, `audience`,
+  # the passphrase hash and `locale`, all plain attributes.
   defp still_current("Delete", descriptor, document_id, org_id) do
-    case federatable_document(descriptor, document_id, org_id, "Create") do
+    case federatable(descriptor, document_id, org_id, []) do
       {:ok, _record} -> :skip
       _gone -> :ok
     end
   end
 
-  defp still_current(verb, descriptor, document_id, org_id) do
-    case federatable_document(descriptor, document_id, org_id, verb) do
+  defp still_current(_verb, descriptor, document_id, org_id) do
+    case federatable(descriptor, document_id, org_id, []) do
       {:ok, _record} -> :ok
       _gone -> :skip
     end
