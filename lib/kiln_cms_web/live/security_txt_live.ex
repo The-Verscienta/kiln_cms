@@ -173,7 +173,16 @@ defmodule KilnCMSWeb.SecurityTxtLive do
   defp error_message(error) do
     ash_error_message(error,
       forbidden: gettext("You don't have permission to change this site's security.txt."),
-      fallback: gettext("security.txt could not be saved.")
+      fallback: gettext("security.txt could not be saved."),
+      # The fields' labels, for a refused field's flash (#3859).
+      labels: %{
+        contacts: gettext("Contacts"),
+        expires_on: gettext("Expires"),
+        policy_url: gettext("Disclosure policy URL"),
+        preferred_languages: gettext("Preferred languages"),
+        encryption_url: gettext("Encryption key"),
+        acknowledgments_url: gettext("Acknowledgments URL")
+      }
     )
   end
 

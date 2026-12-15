@@ -693,13 +693,19 @@ You need the **admin** role: the Forms pages are admin-only.
    opens on its **Fields** tab.
 2. Click the **General** tab.
 3. Tick **Ask visitors to complete a human-verification check**. The line
-   under it explains what happens to submissions without a check.
+   under it explains what happens to submissions without a check, and its
+   **Learn more** link opens this section. When the provider makes visitors
+   interact (reCAPTCHA's checkbox, or a plugin's provider that says it is
+   interactive), the line adds "Visitors will tick a checkbox before sending.
+   Without it, submissions are held in Spam for review."
 
    If the box is greyed out and the line under it reads "Human verification
    isn't available on this deployment. Ask the operator to configure it.",
    no form can ask on this deployment yet: the operator has not set a
    provider, a site key and a secret, has set `CHALLENGE_FORMS=false`, or has
-   the kill switch on.
+   the kill switch on. The builder checks again each time you click
+   **Save**, so once the operator has configured it, a save brings the box
+   back.
 4. Click **Save**. The builder says **Saved.**
 5. Open the form in a private browser window, at `/forms/<slug>` on the
    site's host or on a published page that has the form block. Above the
@@ -774,7 +780,8 @@ served for up to six minutes), sends without a token and lands in Spam.
 ### Review held submissions
 
 1. Open the form's **Entries** tab and click **Spam**. Held entries carry a
-   **Held** badge.
+   **Held** badge. On a form that asks for a check, the **Learn more** link
+   beside the filters opens this section.
 2. Read the entry. If it is genuine, click **Mark as reviewed** on it (or
    tick several and use **Mark as reviewed** in the bar above the list).
 
@@ -782,6 +789,17 @@ Marking an entry reviewed does not send its notification or webhook after
 the fact: that only ever happens when the submission arrives. Act on it by
 hand. Spam, held entries included, is deleted after `spam_retention_days`
 (30 days by default), so review it before then.
+
+When Spam holds entries whose check was solved on a host this deployment
+does not serve, the **Entries** tab says so above the list, whatever filter
+is selected: "2 entries in Spam were held because their human-verification
+check was completed on a site this deployment doesn't serve. If a headless
+site sends this form, ask the operator to add its hostname to
+CHALLENGE_HOSTNAMES." This is how a headless front end missing from
+`CHALLENGE_HOSTNAMES` shows up: every submission it sends is held for that
+reason (see [Headless sites](#headless-sites)). The notice goes once those
+entries are reviewed or deleted. Kiln sends no email or security event for
+it.
 
 ### Headless sites
 

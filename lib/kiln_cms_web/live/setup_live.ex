@@ -136,7 +136,14 @@ defmodule KilnCMSWeb.SetupLive do
          |> assign(:step, 1)
          |> assign(
            :admin_error,
-           ash_error_message(error, fallback: gettext("The account could not be created."))
+           ash_error_message(error,
+             fallback: gettext("The account could not be created."),
+             labels: %{
+               email: gettext("Email"),
+               name: gettext("Display name"),
+               password: gettext("Password")
+             }
+           )
          )}
     end
   end

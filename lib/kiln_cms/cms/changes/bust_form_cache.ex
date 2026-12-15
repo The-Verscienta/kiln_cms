@@ -24,11 +24,32 @@ defmodule KilnCMS.CMS.Changes.BustFormCache do
   `KilnCMS.Forms.Duplicate`, `KilnCMS.Forms.FieldOrder`) has no own
   transaction to wait for, so the bust is held until the outer one commits,
   and dropped if it rolls back.
+
+  ## One bust per batch
+
+  A batch of writes to one form (a field reorder, a form duplicate) busts once,
+  not once per row (#2503): each bust is a prefix walk of the site's payloads
+  on every node. Such a caller marks its writes with `form_cache_bust:
+  :caller` in the action context (a reorder's `form_field_reorder: true`
+  counts too), this change then skips them, and the caller queues its single
+  `KilnCMS.Cache.bust_form_payloads/1` through `KilnCMS.AfterCommit.run/1`
+  inside the same `deferring/1` block (`KilnCMS.Forms.FieldOrder`,
+  `KilnCMS.Forms.Duplicate`).
   """
   use Ash.Resource.Change
 
   @impl true
   def change(changeset, _opts, _context) do
+    if caller_busts?(changeset.context),
+      do: changeset,
+      else: bust_after_transaction(changeset)
+  end
+
+  # The caller busts once for its whole batch (see "One bust per batch").
+  defp caller_busts?(context),
+    do: context[:form_cache_bust] == :caller or context[:form_field_reorder] == true
+
+  defp bust_after_transaction(changeset) do
     Ash.Changeset.after_transaction(changeset, fn
       _changeset, {:error, _error} = result ->
         result

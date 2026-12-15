@@ -735,8 +735,7 @@ position of every field that moved, and if any one of them is refused,
 none of them is moved: the preview goes back to the saved order, and a
 message at the corner of the screen names the field, for example *Couldn't
 save the new order, so nothing was moved. Fix the field “topic” and try
-again: Invalid value provided for options: a select field must list at
-least one option.*
+again: Options: a select field must list at least one option.*
 
 That happens when a field was saved by an older release with a setting
 Kiln now refuses, here a dropdown with no options. Click the named field,
@@ -1571,7 +1570,11 @@ on Monday at 09:00 and closes on Friday at 17:00 (#2264). You need the
    *Times are in Europe/London, the form's time zone.* It is the form's
    **Time zone** on the same tab, or the deployment's default when that is
    empty. If you change **Time zone** in the same save, the times are read in
-   the new zone.
+   the new zone: they keep the clock times shown, so the form opens and
+   closes at a different moment. While you type a new zone, a notice under
+   **Opens** and **Closes** says so, for example *When you save, Opens and
+   Closes are read in America/New_York, the new time zone.* Change the times
+   too if the moment should stay the same.
 4. Click **Save**. The message *Saved.* appears and the badge shows the new
    state.
 
@@ -1617,7 +1620,8 @@ a number of times (#2264). You need the **admin** role.
 3. Click **Save**.
 4. Click **Entries**. With **Maximum entries** set, the tab says how many are
    stored, for example *48 of 50 entries stored.* Once the form is full it
-   adds *The form is full and refuses new entries.*
+   adds *The form is full and refuses new entries.* While a full form is
+   still active, the tab also offers **Deactivate this form** (see below).
 
 ### How Maximum entries counts
 
@@ -1642,8 +1646,10 @@ a number of times (#2264). You need the **admin** role.
   Kiln doesn't count entries to draw a page, so a visitor can fill in a full
   form and only learn it is full after sending it. They then see the closed
   message, and what they typed is not stored. To stop people filling it in,
-  close the form once it is full: set **Closes**, or untick **Active** and
-  write a closed message. The API's `accepting` stays `true` for a full form
+  close the form once it is full: click **Deactivate this form** on the
+  **Entries** tab (the message says *Form deactivated.*), or set **Closes**.
+  Then write a closed message on the **General** tab, so the form's page
+  says why instead of answering "not found". The API's `accepting` stays `true` for a full form
   for the same reason.
 - **Lowering the limit below the stored count** makes the form full at once.
   No entry is deleted.
@@ -1930,8 +1936,8 @@ What the message can say besides:
   copy's field is `locale_2`, and its `[field:locale]` tokens read
   `[field:locale_2]`.
 - *Couldn't duplicate “Contact”, so nothing was created. Fix the field
-  “topic” in this form and try again: Invalid value provided for options: a
-  select field must list at least one option.* (with the form's and the
+  “topic” in this form and try again: Options: a select field must list at
+  least one option.* (with the form's and the
   field's names, and the field's error). A field of the original was saved by
   an older release with a setting Kiln now refuses, here a dropdown with no
   options. No copy exists. Open the original in the builder, click the named

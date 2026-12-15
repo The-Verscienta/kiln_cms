@@ -24,6 +24,11 @@ defmodule KilnCMS.Forms.FieldOrder do
   an older release let fall out of order doesn't block every reorder. The
   moves then carry `form_field_reorder: true`, which spares each one the
   per-row order check: the order between two moves means nothing.
+
+  The same flag spares each move its own cache bust
+  (`KilnCMS.CMS.Changes.BustFormCache`): a reorder of any number of fields
+  busts the site's delivery payloads once, after the transaction commits
+  (#2503).
   """
 
   alias KilnCMS.AfterCommit
@@ -96,7 +101,10 @@ defmodule KilnCMS.Forms.FieldOrder do
     # rolls back on it as on any exception, and it is caught just outside.
     result =
       AfterCommit.deferring(fn ->
-        Ash.transact([FormField], fn -> move_all!(moves, opts) end)
+        Ash.transact([FormField], fn ->
+          move_all!(moves, opts)
+          bust_once(moves)
+        end)
       end)
 
     case result do
@@ -109,6 +117,11 @@ defmodule KilnCMS.Forms.FieldOrder do
 
   defp move_all!(moves, opts),
     do: Enum.each(moves, fn {field, index} -> move!(field, index, opts) end)
+
+  # Queued behind the `deferring/1` block: runs once the moves commit, and
+  # not at all if they roll back.
+  defp bust_once([{%FormField{org_id: org_id}, _index} | _rest]),
+    do: AfterCommit.run(fn -> KilnCMS.Cache.bust_form_payloads(org_id) end)
 
   defp move!(field, index, opts) do
     case CMS.update_form_field(field, %{position: index}, opts) do

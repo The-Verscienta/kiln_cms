@@ -550,7 +550,7 @@ defmodule KilnCMSWeb.TeamLiveTest do
           "until" => "nope"
         })
 
-      assert html =~ "is required"
+      assert html =~ "Grant tier: is required for a temporary role."
       assert is_nil(reread_membership(membership).granted_role)
     end
 
