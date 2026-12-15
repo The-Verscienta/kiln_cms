@@ -272,22 +272,29 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery.Relations do
       linked = edge.(true)
 
       comparisons
-      |> Enum.map(fn {cmp, n} ->
-        # Ash would authorize the aggregate against `ContentLink`'s read
-        # policy, whose both-ends check is a runtime one it cannot fold into
-        # SQL, so it refuses the read. Unrelated, not over `content_links`:
-        # since ash 3.42 a related aggregate's path is authorized even with
-        # `authorize?: false`.
-        # authorize?: false — `linked` already carries the both-ends gate (moduledoc).
-        count =
-          expr(
-            count(KilnCMS.CMS.ContentLink,
-              query: [filter: expr(source_id == parent(id) and ^linked)],
-              authorize?: false
-            )
-          )
+      |> Enum.map(fn
+        # "No readable edge" needs no count: an index probe, like `has_none`.
+        # The unrelated count below costs about 3x the related one it replaced
+        # (ash_sql's lateral path applies its filter three times).
+        {cmp, n} when {cmp, n} in [{"eq", 0}, {"lte", 0}, {"lt", 1}] ->
+          expr(not exists(content_links, ^linked))
 
-        compare(cmp, count, n)
+        {cmp, n} ->
+          # Ash would authorize the aggregate against `ContentLink`'s read
+          # policy, whose both-ends check is a runtime one it cannot fold into
+          # SQL, so it refuses the read. Unrelated, not over `content_links`:
+          # since ash 3.42 a related aggregate's path is authorized even with
+          # `authorize?: false`.
+          # authorize?: false — `linked` already carries the both-ends gate (moduledoc).
+          count =
+            expr(
+              count(KilnCMS.CMS.ContentLink,
+                query: [filter: expr(source_id == parent(id) and ^linked)],
+                authorize?: false
+              )
+            )
+
+          compare(cmp, count, n)
       end)
       |> Enum.reduce(&expr(^&2 and ^&1))
       |> then(&{:ok, &1})
