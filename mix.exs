@@ -859,7 +859,8 @@ defmodule KilnCMS.MixProject do
       {:phoenix, "~> 1.8.18"},
       {:phoenix_ecto, "~> 4.5"},
       {:ecto_sql, "~> 3.13"},
-      {:postgrex, ">= 0.0.0"},
+      # 0.23.1 is the floor: 0.23.0 is retired for a SCRAM authentication security issue.
+      {:postgrex, ">= 0.23.1"},
       {:phoenix_html, "~> 4.1"},
       {:corsica, "~> 2.1"},
       {:html_sanitize_ex, "~> 1.4"},
