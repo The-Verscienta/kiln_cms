@@ -83,5 +83,11 @@ defmodule KilnCMS.CMS.AdminTest do
       assert AshAdmin.Resource.resource_group(MediaItem) == :content
       assert AshAdmin.Resource.label_field(MediaItem) == :filename
     end
+
+    # `:purge` drops only the row; the files go in `MediaLive.purge_item/3`.
+    # Offered in AshAdmin, it orphaned every blob of the item (#3295).
+    test "MediaItem offers only the soft delete, not the blob-orphaning purge" do
+      assert AshAdmin.Resource.destroy_actions(MediaItem) == [:destroy]
+    end
   end
 end

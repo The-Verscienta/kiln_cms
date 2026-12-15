@@ -154,7 +154,10 @@ purge take no backup. The settings, limits and what an operator sees are in
 
 The media library's trash (**Media**, then **Trash**, admins only) works the
 same way: **Delete permanently** removes a file that is still in the trash,
-along with its stored original, variants and cached transforms. For a gated
+along with its stored original, variants and cached transforms. This is the
+only place a media file is deleted permanently: the developer admin
+(AshAdmin, `/admin` with `dev_routes` on) offers only the soft delete for
+media (#3295). For a gated
 file (one with an audience other than public), or an upload trashed while
 Kiln still held it for its metadata strip, the original is in private
 storage, and that goes too (#3067). If that last delete fails, the file is
