@@ -616,12 +616,12 @@ defmodule KilnCMS.CMS.JoinGraduation do
     end
   end
 
-  # authorize?: false — the last step of an operator's graduation, at the
-  # host's shell with no actor, as `Promotion` archives a type. Granting a
-  # system actor `destroy` here would let every system caller delete a
-  # site's fields.
   defp destroy_or_rollback(definition, org_id) do
     case CMS.destroy_field_definition(definition,
+           # authorize?: false — the last step of an operator's graduation, at
+           # the host's shell with no actor, as `Promotion` archives a type.
+           # Granting a system actor `destroy` here would let every system
+           # caller delete a site's fields.
            authorize?: false,
            tenant: org_id,
            context: %{warn_on_transaction_hooks?: false}
