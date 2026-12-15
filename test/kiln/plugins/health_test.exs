@@ -235,8 +235,17 @@ defmodule Kiln.Plugins.HealthTest do
   defp hex_requests, do: Enum.filter(requests(), &match?({"hex.pm", _}, &1))
 
   # The round a caller started without waiting has finished.
-  defp round_done do
-    eventually(fn -> Process.whereis(Health.warmer_name()) == nil end, timeout_ms: 15_000)
+  # `warm/1` answers `:started` before the task registers the warmer's name,
+  # so "no warmer" alone can hold before the round has begun. Wait for the
+  # round's answer to be cached as well.
+  defp round_done(installed) do
+    eventually(
+      fn ->
+        match?(%Report{state: :fresh}, Health.cached(installed: installed)) and
+          Process.whereis(Health.warmer_name()) == nil
+      end,
+      timeout_ms: 15_000
+    )
   end
 
   defp slow_plugin(package),
@@ -852,7 +861,7 @@ defmodule Kiln.Plugins.HealthTest do
       assert Health.warm(installed: installed, force: true) == :started
       assert_receive {:blocked, fetcher}, 2_000
       send(fetcher, :release)
-      round_done()
+      round_done(installed)
 
       assert {"hex.pm", "/api/packages/jason"} in requests()
       assert %Report{state: :fresh} = Health.cached(installed: installed)
@@ -877,7 +886,7 @@ defmodule Kiln.Plugins.HealthTest do
       installed = [hex_plugin()]
 
       assert Health.warm(installed: installed, force: true) == :started
-      round_done()
+      round_done(installed)
       assert [_ | _] = requests()
 
       Health.check(installed: installed, force: true)
@@ -897,7 +906,7 @@ defmodule Kiln.Plugins.HealthTest do
       assert Health.cached(installed: installed) == nil
 
       assert Health.warm(installed: installed, force: true) == :started
-      round_done()
+      round_done(installed)
 
       assert {"hex.pm", "/api/packages/jason"} in requests()
       assert %Report{} = Health.cached(installed: installed)

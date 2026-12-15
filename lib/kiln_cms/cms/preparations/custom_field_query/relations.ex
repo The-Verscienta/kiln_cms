@@ -275,10 +275,17 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery.Relations do
       |> Enum.map(fn {cmp, n} ->
         # Ash would authorize the aggregate against `ContentLink`'s read
         # policy, whose both-ends check is a runtime one it cannot fold into
-        # SQL, so it refuses the read.
+        # SQL, so it refuses the read. Unrelated, not over `content_links`:
+        # since ash 3.42 a related aggregate's path is authorized even with
+        # `authorize?: false`.
         # authorize?: false — `linked` already carries the both-ends gate (moduledoc).
         count =
-          expr(count(content_links, query: [filter: expr(^linked)], authorize?: false))
+          expr(
+            count(KilnCMS.CMS.ContentLink,
+              query: [filter: expr(source_id == parent(id) and ^linked)],
+              authorize?: false
+            )
+          )
 
         compare(cmp, count, n)
       end)

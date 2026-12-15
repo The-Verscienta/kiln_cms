@@ -164,6 +164,10 @@ defmodule KilnCMS.Security do
           )
           |> Ash.bulk_update!(:anonymize_actor, %{user_id: user_id},
             actor: system(),
+            # The stream reads its chunks under `authorize_with`, not
+            # `authorize_query_with` (ash 3.42): without it a lost grant
+            # filters every row out and the sweep "succeeds".
+            authorize_with: :error,
             authorize_query_with: :error,
             authorize_changeset_with: :error,
             tenant: org_id,
@@ -197,6 +201,8 @@ defmodule KilnCMS.Security do
     |> Ash.Query.for_read(:by_actor, %{user_id: user_id}, actor: system())
     |> Ash.bulk_update!(:anonymize_actor, %{user_id: user_id},
       actor: system(),
+      # See `anonymize_actor/1`: the stream's chunk reads need `authorize_with`.
+      authorize_with: :error,
       authorize_query_with: :error,
       authorize_changeset_with: :error,
       strategy: :stream,
