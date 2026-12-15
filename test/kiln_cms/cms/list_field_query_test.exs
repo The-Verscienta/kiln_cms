@@ -210,6 +210,23 @@ defmodule KilnCMS.CMS.ListFieldQueryTest do
       assert ListFieldQuery.list_type(%{field_type: :no_such_type}) == nil
     end
 
+    test "a plugin whose graphql_kind/1 raises offers nothing, and is logged once" do
+      key = {ListFieldQuery, :raising_graphql_kind, KilnCMS.FixturePlugin.FieldTypes.Exploding}
+      :persistent_term.erase(key)
+      kaboom = %{name: "kaboom_#{uniq()}", field_type: :exploding}
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert ListFieldQuery.list_type(kaboom) == nil
+          assert ListFieldQuery.ops(kaboom) == []
+          refute ListFieldQuery.sortable?(kaboom)
+          assert :error = ListFieldQuery.cast(kaboom, "eq", "x")
+        end)
+
+      assert log =~ "KilnCMS.FixturePlugin.FieldTypes.Exploding.graphql_kind/1 raised"
+      assert length(String.split(log, "graphql_kind/1 raised")) == 2
+    end
+
     test "ops follow the mapped type: ranges for numbers and dates, equality for a boolean" do
       assert ListFieldQuery.ops(%{field_type: :score}) == ListFieldQuery.ops(:integer)
       assert ListFieldQuery.ops(%{field_type: :weight}) == ListFieldQuery.ops(:float)

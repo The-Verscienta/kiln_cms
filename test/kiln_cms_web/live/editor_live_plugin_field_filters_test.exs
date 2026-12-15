@@ -9,7 +9,8 @@ defmodule KilnCMSWeb.EditorLivePluginFieldFiltersTest do
 
   Uses the fixture plugin's `:score` (`:int`), `:weight` (`:float`),
   `:toggle` (`:boolean`), `:deadline` (`:date`), `:tag` (`:string`, may be a
-  list) and `:rating` (no kind).
+  list), `:rating` (no kind) and `:exploding` (whose `graphql_kind/1` raises
+  for a field named `kaboom…`).
   """
   use KilnCMSWeb.ConnCase, async: true
   @moduletag :capture_log
@@ -110,7 +111,7 @@ defmodule KilnCMSWeb.EditorLivePluginFieldFiltersTest do
       |> Phoenix.ConnTest.init_test_session(%{})
       |> AshAuthentication.Plug.Helpers.store_in_session(admin)
 
-    %{conn: conn, prefix: "PFF#{uniq()}"}
+    %{conn: conn, admin: admin, prefix: "PFF#{uniq()}"}
   end
 
   describe "the form" do
@@ -144,6 +145,18 @@ defmodule KilnCMSWeb.EditorLivePluginFieldFiltersTest do
 
       pick(lv, "elpff_tag", "contains")
       assert has_element?(lv, "#field-filter-value[type=text]")
+    end
+
+    test "a plugin whose graphql_kind/1 raises does not crash the list; its field is not offered",
+         %{conn: conn, admin: admin, prefix: prefix} do
+      define!(admin, "kaboom_#{uniq()}", :exploding)
+      page = a_page(prefix, %{"elpff_score" => 1})
+
+      lv = open(conn, prefix)
+      assert ids(render(lv)) == [page.id]
+      assert has_element?(lv, "#field-filter-field option[value=elpff_score]")
+      refute has_element?(lv, "#field-filter-field option[value^=kaboom]")
+      refute has_element?(lv, "#field-sort option[value^='field:kaboom']")
     end
 
     test "a value that is not of the field's kind is refused", %{conn: conn, prefix: prefix} do

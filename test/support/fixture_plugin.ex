@@ -308,7 +308,9 @@ end
 
 defmodule KilnCMS.FixturePlugin.FieldTypes.Exploding do
   @moduledoc """
-  A plugin field type whose `c:Kiln.FieldType.tokens/1` raises (test fixture).
+  A plugin field type whose `c:Kiln.FieldType.tokens/1` raises (test fixture),
+  and whose `c:Kiln.FieldType.graphql_kind/1` raises for a field named
+  `kaboom…` (#3412).
 
   A third party's token list must never be able to fail the save it was merely
   decorating, so `type_token_definitions/1` rescues. This is the case that
@@ -321,6 +323,12 @@ defmodule KilnCMS.FixturePlugin.FieldTypes.Exploding do
 
   @impl Kiln.FieldType
   def tokens(_definition), do: raise("plugin token list blew up")
+
+  # Raises only for a field named `kaboom…` (#3412), so the console list's
+  # rescue has a case and every other path keeps the default `:json` kind.
+  @impl Kiln.FieldType
+  def graphql_kind(%{name: "kaboom" <> _rest}), do: raise("plugin graphql_kind blew up")
+  def graphql_kind(_definition), do: :json
 end
 
 defmodule KilnCMS.FixturePlugin.FieldTypes.Lookup do
