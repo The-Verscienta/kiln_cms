@@ -512,6 +512,83 @@ defmodule KilnCMSWeb.CalendarLiveTest do
       eventually(lv, title)
     end
 
+    # Release actions and trashing carry `BroadcastCalendar` too (#3442):
+    # before, the grid kept a moved release's go-live chip, and a trashed
+    # page's, until some unrelated content write happened to re-query it.
+    # Quiet orgs, so the only re-query in play is the one the write causes.
+    defp scheduled_release(admin, org, at) do
+      CMS.create_release!(%{name: "Launch #{System.unique_integer([:positive])}"},
+        actor: admin,
+        tenant: org
+      )
+      |> CMS.schedule_release!(%{scheduled_at: at}, actor: admin, tenant: org)
+    end
+
+    test "a release rescheduled elsewhere leaves an open calendar", %{conn: conn} do
+      admin = authed_admin()
+      org = quiet_org()
+      day = soon()
+      release = scheduled_release(admin, org, DateTime.new!(day, ~T[09:00:00]))
+
+      {:ok, lv, html} = conn |> org_conn(org) |> log_in(admin) |> live(calendar_at(day))
+      assert html =~ release.name
+
+      # Two months on: off this month's grid, padding days included.
+      CMS.schedule_release!(
+        release,
+        %{scheduled_at: DateTime.new!(Date.shift(day, month: 2), ~T[09:00:00])},
+        actor: admin,
+        tenant: org
+      )
+
+      eventually(lv, release.name, false)
+    end
+
+    test "a release deleted elsewhere leaves an open calendar", %{conn: conn} do
+      admin = authed_admin()
+      org = quiet_org()
+      day = soon()
+      release = scheduled_release(admin, org, DateTime.new!(day, ~T[09:00:00]))
+
+      {:ok, lv, html} = conn |> org_conn(org) |> log_in(admin) |> live(calendar_at(day))
+      assert html =~ release.name
+
+      # A hard delete: the hook's result is the row as it was read, and its
+      # `org_id` must still name the topic the open grid listens on.
+      Phoenix.PubSub.subscribe(
+        KilnCMS.PubSub,
+        KilnCMS.CMS.Changes.BroadcastCalendar.topic(org.id)
+      )
+
+      :ok = CMS.destroy_release!(release, actor: admin, tenant: org)
+
+      release_id = release.id
+      assert_receive {:calendar_changed, ^release_id}
+      eventually(lv, release.name, false)
+    end
+
+    test "a page trashed elsewhere leaves an open calendar, and comes back on restore",
+         %{conn: conn} do
+      admin = authed_admin()
+      org = quiet_org()
+      day = soon()
+      page = scheduled_page(admin, DateTime.new!(day, ~T[09:00:00]), %{}, org)
+
+      {:ok, lv, html} = conn |> org_conn(org) |> log_in(admin) |> live(calendar_at(day))
+      assert html =~ page.title
+
+      :ok = CMS.destroy_page!(page, actor: admin, tenant: org)
+      eventually(lv, page.title, false)
+
+      # The trashed row, not the held struct: restoring one whose
+      # `archived_at` already reads nil would write nothing.
+      [trashed] =
+        CMS.list_trashed_pages!(actor: admin, tenant: org, query: [filter: [id: page.id]])
+
+      CMS.restore_page!(trashed, actor: admin, tenant: org)
+      eventually(lv, page.title)
+    end
+
     # A burst of writes elsewhere (a bulk import, a release going out, a
     # scheduler sweep) queues one `:calendar_changed` per write, and every one
     # asks for the same re-query. The first arms a fixed window; the rest are
@@ -711,7 +788,14 @@ defmodule KilnCMSWeb.CalendarLiveTest do
 
       {:ok, lv, _html} = open_calendar_on(org_conn(conn, org), admin, day, %{title: release.name})
 
-      {:ok, _} = CMS.start_release(release, %{}, actor: admin, tenant: org)
+      # The claim broadcasts `:calendar_changed` (#3442), and the re-query it
+      # sets off would drop the chip before the hook is judged, so the hook
+      # would be refused by `find_event/3`, not by the compare-and-swap. Its
+      # after-commit effects are held back until the hook has run, then let go.
+      {{:ok, _}, held} =
+        KilnCMS.AfterCommit.capture(fn ->
+          CMS.start_release(release, %{}, actor: admin, tenant: org)
+        end)
 
       html =
         render_hook(lv, "reschedule", %{
@@ -727,6 +811,17 @@ defmodule KilnCMSWeb.CalendarLiveTest do
       claimed = CMS.get_release!(release.id, authorize?: false)
       assert claimed.state == :publishing
       assert claimed.scheduled_at == release.scheduled_at
+
+      # Let go, the claim's own broadcast reaches the grid.
+      Phoenix.PubSub.subscribe(
+        KilnCMS.PubSub,
+        KilnCMS.CMS.Changes.BroadcastCalendar.topic(org.id)
+      )
+
+      :ok = KilnCMS.AfterCommit.replay(held)
+      release_id = release.id
+      assert_receive {:calendar_changed, ^release_id}
+      eventually(lv, release.name, false)
 
       KilnCMS.DataCase.drain_oban()
     end
