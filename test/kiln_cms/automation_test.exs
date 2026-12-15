@@ -10,6 +10,7 @@ defmodule KilnCMS.AutomationTest do
   alias KilnCMS.Automation.Rule
   alias KilnCMS.Automation.RuleWorker
   alias KilnCMS.CMS
+  alias KilnCMS.Jobs.PrivateArgs
 
   defp rule(attrs) do
     Ash.Seed.seed!(
@@ -89,7 +90,7 @@ defmodule KilnCMS.AutomationTest do
   describe "RuleWorker reactions" do
     defp run(rule, event, payload) do
       RuleWorker.perform(%Oban.Job{
-        args: %{"rule_id" => rule.id, "event" => event, "payload" => payload}
+        args: %{"rule_id" => rule.id, "event" => event, "sealed" => PrivateArgs.seal(payload)}
       })
     end
 

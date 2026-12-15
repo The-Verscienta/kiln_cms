@@ -13,12 +13,13 @@ defmodule KilnCMS.Forms.MailWorkersTest do
 
   Since #2992 a job carries the submission's id and the worker reads the
   submission back, so the visitor's data never sits in `oban_jobs`. The
-  "legacy jobs" blocks run the shape queued before that (`data`, and the
-  autoresponder's `to`, in the args), which both workers still deliver.
+  "legacy jobs" block runs the shape queued before that (`data`, and the
+  autoresponder's `to`, in the args), which both workers no longer read
+  (#3445): they cancel it, visibly, rather than complete it unsent.
 
-  Since #3051 both workers ask the suppression lists at send time, in either
-  job shape: a suppressed address completes the job unsent, and a list that
-  cannot be read fails it, which retries.
+  Since #3051 both workers ask the suppression lists at send time: a
+  suppressed address completes the job unsent, and a list that cannot be read
+  fails it, which retries.
   """
   use KilnCMS.DataCase, async: true
   use Oban.Testing, repo: KilnCMS.Repo
@@ -217,11 +218,9 @@ defmodule KilnCMS.Forms.MailWorkersTest do
     test "a pre-#336 job carrying no org_id is still delivered" do
       form = form!(%{notify_email: "team@example.com"})
 
-      assert :ok =
-               perform_job(NotificationWorker, %{
-                 "form_id" => form.id,
-                 "data" => %{"message" => "hi"}
-               })
+      args = Map.delete(args!(form, %{"message" => "hi"}), "org_id")
+
+      assert :ok = perform_job(NotificationWorker, args)
 
       assert_email_sent(fn email -> assert email.to == [{"", "team@example.com"}] end)
     end
@@ -402,12 +401,12 @@ defmodule KilnCMS.Forms.MailWorkersTest do
           ]
         )
 
-      assert :ok =
-               perform_job(AutoresponderWorker, %{
-                 "form_id" => form.id,
-                 "to" => "ada@example.com",
-                 "data" => %{"name" => "Ada", "email" => "ada@example.com"}
-               })
+      args =
+        form
+        |> args!(%{"name" => "Ada", "email" => "ada@example.com"})
+        |> Map.delete("org_id")
+
+      assert :ok = perform_job(AutoresponderWorker, args)
 
       # The fields read is the one that would come back empty on a wrong
       # tenant: the mail would still send, with the token unresolved.
@@ -492,8 +491,11 @@ defmodule KilnCMS.Forms.MailWorkersTest do
     end
   end
 
-  describe "legacy jobs, queued before #2992 with the data in their args" do
-    test "the notification is still delivered, and the finished row keeps no data" do
+  describe "legacy jobs, queued before 1.11 with the data in their args (#3445)" do
+    # No longer read. Each is cancelled, not completed: a completed job would
+    # be a mail lost without a trace, a cancelled one is listed as a delivery
+    # failure on /editor/mail.
+    test "a notification job is cancelled unsent, listed as a failure, and forgets its data" do
       form = form!(%{notify_email: "team@example.com"})
 
       job =
@@ -503,16 +505,23 @@ defmodule KilnCMS.Forms.MailWorkersTest do
           "data" => %{"message" => "legacy-secret"}
         })
 
-      Oban.drain_queue(queue: :mail)
+      drain_mail()
 
-      assert_email_sent(fn email -> assert email.html_body =~ "legacy-secret" end)
-
+      assert_no_email_sent()
       row = job_row(job.id)
-      assert row.state == "completed"
+      assert row.state == "cancelled"
       assert row.args == %{"form_id" => form.id, "org_id" => form.org_id}
+      assert [error] = row.errors
+      assert error["error"] =~ "queued by a release before 1.11"
+      refute error["error"] =~ "legacy-secret"
+
+      assert Enum.any?(Mail.recent_delivery_failures(100), fn failure ->
+               failure.state == "cancelled" and
+                 failure.reason =~ "notification not sent"
+             end)
     end
 
-    test "the autoresponder is still delivered to the queued address, and forgets it and the data" do
+    test "an autoresponder job is cancelled unsent and forgets its data and address" do
       form = simple_autoresponder_form!()
 
       job =
@@ -523,59 +532,25 @@ defmodule KilnCMS.Forms.MailWorkersTest do
           "data" => %{"email" => "legacy@example.com"}
         })
 
-      Oban.drain_queue(queue: :mail)
+      drain_mail()
 
-      assert_email_sent(fn email -> assert email.to == [{"", "legacy@example.com"}] end)
-
+      assert_no_email_sent()
       row = job_row(job.id)
-      assert row.state == "completed"
+      assert row.state == "cancelled"
       assert row.args == %{"form_id" => form.id, "org_id" => form.org_id}
+      assert [error] = row.errors
+      assert error["error"] =~ "confirmation not sent"
+      refute String.downcase(error["error"]) =~ "legacy@example.com"
     end
 
-    test "a form deleted since forgets the data too (the job is done)" do
-      job =
-        insert!(NotificationWorker, %{
-          "form_id" => Ecto.UUID.generate(),
-          "data" => %{"message" => "legacy-secret"}
-        })
+    test "a job without a form_id or org_id is cancelled all the same" do
+      for worker <- [NotificationWorker, AutoresponderWorker] do
+        assert {:cancel, reason} =
+                 perform_job(worker, %{"to" => "a@example.com", "data" => %{"m" => "x"}})
 
-      Oban.drain_queue(queue: :mail)
+        assert reason =~ "before 1.11"
+      end
 
-      row = job_row(job.id)
-      assert row.state == "completed"
-      refute Map.has_key?(row.args, "data")
-    end
-
-    test "a failure with attempts left keeps the data; failing the last attempt forgets it" do
-      form = form!(%{notify_email: "team@example.com"})
-
-      job =
-        insert!(NotificationWorker, %{
-          "form_id" => form.id,
-          "org_id" => form.org_id,
-          "data" => %{"message" => "legacy-secret"}
-        })
-
-      # A lost grant fails the read with `Forbidden`: an error, so a retry.
-      Forms.with_actor(nil, fn ->
-        capture_log(fn -> Oban.drain_queue(queue: :mail) end)
-      end)
-
-      row = job_row(job.id)
-      assert row.state == "retryable"
-      assert row.args["data"] == %{"message" => "legacy-secret"}
-
-      Repo.update_all(from(j in Oban.Job, where: j.id == ^job.id),
-        set: [state: "available", attempt: row.max_attempts - 1, scheduled_at: DateTime.utc_now()]
-      )
-
-      Forms.with_actor(nil, fn ->
-        capture_log(fn -> Oban.drain_queue(queue: :mail) end)
-      end)
-
-      row = job_row(job.id)
-      assert row.state == "discarded"
-      refute Map.has_key?(row.args, "data")
       assert_no_email_sent()
     end
   end
@@ -767,80 +742,29 @@ defmodule KilnCMS.Forms.MailWorkersTest do
       assert_email_sent(fn email -> assert email.to == [{"", "ada@example.com"}] end)
       assert job_row(job.id).state == "completed"
     end
-
-    test "a legacy job to a suppressed address completes unsent and forgets its data and address" do
-      form = simple_autoresponder_form!()
-      notify = form!(%{notify_email: "team@example.com"})
-      suppress!("legacy@example.com")
-      suppress!("team@example.com")
-
-      responder =
-        insert!(AutoresponderWorker, %{
-          "form_id" => form.id,
-          "org_id" => form.org_id,
-          "to" => "legacy@example.com",
-          "data" => %{"email" => "legacy@example.com"}
-        })
-
-      notification =
-        insert!(NotificationWorker, %{
-          "form_id" => notify.id,
-          "org_id" => notify.org_id,
-          "data" => %{"message" => "legacy-secret"}
-        })
-
-      drain_mail()
-
-      assert_no_email_sent()
-      assert job_row(responder.id).state == "completed"
-      assert job_row(responder.id).args == %{"form_id" => form.id, "org_id" => form.org_id}
-      assert job_row(notification.id).state == "completed"
-
-      assert job_row(notification.id).args == %{
-               "form_id" => notify.id,
-               "org_id" => notify.org_id
-             }
-    end
-
-    test "a legacy job keeps its data on an unreadable list with attempts left, and forgets it on the last" do
-      form = simple_autoresponder_form!()
-
-      job =
-        insert!(AutoresponderWorker, %{
-          "form_id" => form.id,
-          "org_id" => form.org_id,
-          "to" => "legacy@example.com",
-          "data" => %{"email" => "legacy@example.com"}
-        })
-
-      Mail.with_actor(nil, fn -> drain_mail() end)
-
-      row = job_row(job.id)
-      assert row.state == "retryable"
-      assert row.args["to"] == "legacy@example.com"
-      refute String.downcase(inspect(row.errors)) =~ "legacy@example.com"
-
-      retry_now!(job.id, row.max_attempts - 1)
-      Mail.with_actor(nil, fn -> drain_mail() end)
-
-      row = job_row(job.id)
-      assert row.state == "discarded"
-      assert row.args == %{"form_id" => form.id, "org_id" => form.org_id}
-      assert_no_email_sent()
-    end
   end
 
   describe "a job holding neither shape (#2992)" do
     # A legacy job whose data `finishing/3` already dropped, re-queued by
-    # Lifeline: the mail went out, so it completes (a cancelled mail job reads
-    # as a delivery failure on /editor/mail) rather than crashing on every
-    # remaining attempt.
-    test "both workers complete it and send nothing" do
-      args = %{"form_id" => Ecto.UUID.generate(), "org_id" => Ecto.UUID.generate()}
+    # Lifeline: an earlier release may have sent its mail, so it completes (a
+    # cancelled mail job reads as a delivery failure on /editor/mail) rather
+    # than crashing on every remaining attempt, and leaves a warning naming
+    # the job and the form.
+    test "both workers complete it, send nothing, and warn" do
+      form_id = Ecto.UUID.generate()
+      args = %{"form_id" => form_id, "org_id" => Ecto.UUID.generate()}
 
-      assert :ok = perform_job(NotificationWorker, args)
-      assert :ok = perform_job(AutoresponderWorker, args)
+      log =
+        capture_log(fn ->
+          assert :ok = perform_job(NotificationWorker, args)
+          assert :ok = perform_job(AutoresponderWorker, args)
+        end)
+
       assert_no_email_sent()
+      assert log =~ "[warning]"
+      assert log =~ "form notification job"
+      assert log =~ "form autoresponder job"
+      assert log =~ "(form #{form_id})"
     end
   end
 end

@@ -11,14 +11,14 @@ defmodule KilnCMS.Jobs.PrivateArgs do
     * `KilnCMS.Forms.NotificationWorker` and `KilnCMS.Forms.AutoresponderWorker`
       carried the submitted form `data` (and the autoresponder its `to`
       address). They now carry the submission's id and read the submission
-      back when they run; `data` and `to` are only in jobs queued by an earlier
-      release.
+      back when they run; `data` and `to` are only in jobs queued by a release
+      before 1.11, which the workers no longer read (#3445) and cancel.
     * `KilnCMS.Automation.DispatchWorker` and `KilnCMS.Automation.RuleWorker`
       carry the event's `payload`, the serialized document (drafts included),
       as it was when the event fired. A rule's reaction needs that snapshot, so
       it cannot be read back by id. It is written sealed (`"sealed"`,
-      `seal/1`); readers still accept it in the clear (`"payload"`), the shape
-      a job queued by a release before 1.12 carries.
+      `seal/1`). The clear `"payload"` is only in jobs queued by a release
+      before 1.12, which the workers no longer read (#3445) and cancel.
     * `KilnCMS.Notifications.WorkflowMailWorker` and
       `KilnCMS.Notifications.TaskMailWorker` carried the recipient's address,
       the content's title, the actor's name and a comment excerpt or task note
@@ -26,6 +26,11 @@ defmodule KilnCMS.Jobs.PrivateArgs do
       keys are only in jobs queued by an earlier release. Registered for the
       Sentry filter too: a failure in their helpers holds the recipient's
       account in its stack frames.
+
+  The keys of a shape no release writes any more stay registered: rows that
+  hold them can outlive the readers (a job still queued at the upgrade, a
+  finished row the Pruner has not reached, a restored backup), and the scrub
+  and the Sentry filter must still cover them.
 
   Not registered, because their args are ids only: the backup report jobs
   (#2229). `KilnCMS.Backups.ReportWorker` carries the run's id and the
