@@ -128,7 +128,11 @@ defmodule KilnCMS.CMS.Changes.BustTypeRegistry do
           nil
       end
 
-    if type, do: KilnCMS.Firing.Sweep.sweep_type(record.org_id, type, opts)
+    # De-duplicated (#3416): every field delete re-fires its type now, so a
+    # field-sync import deleting several fields of one type would otherwise
+    # queue each document once per field.
+    if type,
+      do: KilnCMS.Firing.Sweep.sweep_type(record.org_id, type, Keyword.put(opts, :dedupe, true))
   end
 
   # The type a nested definition's values live in: walk up to the top-level

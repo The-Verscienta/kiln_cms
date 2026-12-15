@@ -12,6 +12,8 @@ defmodule KilnCMS.CMS.FieldSchemaRefireTest do
   """
   use KilnCMSWeb.ConnCase, async: true
 
+  use Oban.Testing, repo: KilnCMS.Repo
+
   alias KilnCMS.CMS
 
   defp uniq, do: System.unique_integer([:positive])
@@ -106,5 +108,32 @@ defmodule KilnCMS.CMS.FieldSchemaRefireTest do
     spec = served(type, entry)["spec"]
     refute inspect(spec) =~ "stale-red"
     assert spec["size"] == "L"
+  end
+
+  test "the re-fire is queued after the stored values are synced" do
+    # Both register `after_transaction` hooks, run in declaration order: a
+    # sweep queued before the sync's purge commits could fire a row that
+    # still holds the removed value, with nothing to fire it again.
+    modules =
+      KilnCMS.CMS.FieldDefinition
+      |> Ash.Resource.Info.changes()
+      |> Enum.map(fn %{change: {module, _opts}} -> module end)
+
+    sync = Enum.find_index(modules, &(&1 == KilnCMS.CMS.Changes.SyncFieldValues))
+    bust = Enum.find_index(modules, &(&1 == KilnCMS.CMS.Changes.BustTypeRegistry))
+    assert sync && bust && sync < bust
+  end
+
+  test "deleting several fields of a type queues each document once",
+       %{admin: admin, type: type} do
+    one = field!(admin, type, %{name: "one", label: "One"})
+    two = field!(admin, type, %{name: "two", label: "Two"})
+    entry = entry!(admin, type, %{"one" => "a", "two" => "b"})
+    KilnCMS.DataCase.drain_oban()
+
+    CMS.destroy_field_definition!(one, actor: admin)
+    CMS.destroy_field_definition!(two, actor: admin)
+
+    assert [_one] = all_enqueued(worker: KilnCMS.Firing.FireWorker, args: %{"id" => entry.id})
   end
 end
