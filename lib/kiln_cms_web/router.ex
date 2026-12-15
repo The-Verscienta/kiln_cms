@@ -1036,12 +1036,15 @@ defmodule KilnCMSWeb.Router do
   #     run at most once per site and scope set every 30 s per node
   #     (`KilnCMS.Security.Posture.snapshot/2`).
   #   * Plugin health (#2571), a platform administrator's: read from this
-  #     node's cache only, never asking hex.pm or the notices feed.
+  #     node's cache only, never asking hex.pm or the notices feed. The POST
+  #     (#3136) is what fills that cache: it starts a forced check on the
+  #     node that answers, floored at once a minute, and does not wait.
   scope "/api/security", KilnCMSWeb do
     pipe_through [:admin_allowlist_api, :no_store, :api]
 
     get "/posture", SecurityPostureController, :show
     get "/plugin-health", PluginHealthController, :show
+    post "/plugin-health/check", PluginHealthController, :check
   end
 
   # A drafts-only key exchanging itself for a fresh one (ADR 0012). On the

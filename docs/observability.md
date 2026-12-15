@@ -580,7 +580,11 @@ endpoint emits the same events, at most once per site and scope set every
 notice, a changed package on Hex), poll `GET /api/security/plugin-health`
 with a platform administrator's read-only key
 ([API guide](api.md#plugin-health-monitoring)); it runs no check and emits
-none of these events.
+none of these events. To fill a node's cold cache first, call
+`POST /api/security/plugin-health/check` with a platform administrator's
+bearer JWT or read-write key
+([Start a plugin health check](api.md#start-a-plugin-health-check)); each
+call writes one `info` line to the server log.
 
 ## Security log and alerts
 

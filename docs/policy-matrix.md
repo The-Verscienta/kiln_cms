@@ -1870,6 +1870,10 @@ page's alone.
 | Action | platform admin | site admin (any site, default included) | editor | viewer | anonymous | System actor |
 |--------|:--------------:|:---------------------------------------:|:------:|:------:|:---------:|:------------:|
 | `cached` (generic action) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `check` (generic action, #3136) | ✅¹ | ❌ | ❌ | ❌ | ❌ | ❌ |
+
+¹ With a bearer JWT or a `read_write` key, and not while the console shares
+an origin with several organizations' sites (below).
 
 `cached` answers `Kiln.Plugins.Health.cached/0`, the installed plugins'
 health from the node's cache, or `nil` when the node holds no fresh check.
@@ -1884,6 +1888,24 @@ Plugins**, and it is the same on every site, so the action takes no tenant.
 Not on JSON:API, GraphQL or MCP: exposed only at
 `GET /api/security/plugin-health`
 ([API guide](api.md#plugin-health-monitoring)).
+
+`check` calls `Kiln.Plugins.Health.warm(force: true)`: it starts a forced
+check on the node in the background, which asks hex.pm and the notices feed,
+at most once a minute per node (a floor shared with System's **Check plugins
+now**), and answers at once with `started`, `in_flight`, `floored`,
+`disabled` or `nothing_to_check`. Each call is logged with the actor's id.
+The policy is `forbid_if Accounts.Checks.DraftWriteKey`, then
+`forbid_if Accounts.Checks.ApiKeyWithoutWriteAccess` (a `read` key is
+refused, since the call makes the server send requests), then
+`authorize_if Accounts.Checks.PlatformAdmin`. `check` is not in
+`KilnCMS.Accounts.ConsoleOrigin.operational_reads/0` (only `cached` is), so
+it counts as a write under
+[ADR 0093](decisions/0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md):
+while `KILN_CONSOLE_HOST` is unset on an installation with more than one
+organization (or whose count can't be read), `PlatformAdmin` does not match
+it and every caller is refused. No tenant. Not on JSON:API, GraphQL or MCP:
+exposed only at `POST /api/security/plugin-health/check`
+([API guide](api.md#start-a-plugin-health-check)).
 
 ## Automation & newsletter
 

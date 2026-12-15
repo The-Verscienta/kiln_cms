@@ -14,7 +14,8 @@ defmodule KilnCMS.Security do
   posture page's action and monitoring's detail-free snapshot of it (#2521),
   which read settings and store nothing, and
   `KilnCMS.Security.PluginHealthReport` (#2571): the installed plugins'
-  cached health for monitoring, platform administrators only.
+  cached health for monitoring, and the trigger that fills a node's cache
+  (#3136), platform administrators only.
 
   `KilnCMS.Security.IpBlocklist` and `KilnCMS.Security.Cidr` live in the same
   namespace but are unrelated to this domain.
@@ -100,9 +101,12 @@ defmodule KilnCMS.Security do
     end
 
     # The installed plugins' cached health for `GET /api/security/plugin-health`
-    # (#2571): platform admins only, never makes a request.
+    # (#2571): platform admins only, never makes a request. `POST
+    # /api/security/plugin-health/check` (#3136) starts a forced check on the
+    # node, floored at once a minute, and does not wait for it.
     resource KilnCMS.Security.PluginHealthReport do
       define :cached_plugin_health, action: :cached
+      define :check_plugin_health, action: :check
     end
   end
 
