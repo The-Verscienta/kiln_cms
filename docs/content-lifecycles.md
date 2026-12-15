@@ -174,7 +174,9 @@ calendar with nothing in it.
 The page is live. Any write that moves something plotted here broadcasts on the
 org's calendar topic (`KilnCMS.CMS.Changes.BroadcastCalendar`) and every open
 calendar re-queries — whether the write came from another editor's session, the
-API, or a scheduler. `:autosave` deliberately does not broadcast: one per
+API, or a scheduler. That covers a content release being scheduled, moved,
+started, published, failed, rolled back, archived, renamed or deleted, and a
+page being trashed or restored. `:autosave` deliberately does not broadcast: one per
 debounce would wake every open grid in the org every few seconds while one
 person types.
 
