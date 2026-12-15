@@ -729,12 +729,12 @@ flash names the value, and the page keeps what you typed so you can fix it.
 
 | What you see | What it means |
 |---|---|
-| Invalid value provided for rules: "/a#b" must be one line starting with /, in plain ASCII (percent-encode anything else), with no space or #. | A path does not start with `/`, holds a space, a `#` or a character outside ASCII, or puts `$` anywhere but last. |
-| Invalid value provided for rules: "GPTBot/1.0" must be one robots.txt user-agent token (letters, digits, . _ -) or *. | The user agent has a version, a space or another character a token cannot hold. |
-| Invalid value provided for rules: the rule for Googlebot needs at least one Allow or Disallow path. | The rule names a crawler but has no paths. Add one, or remove the rule. |
-| Invalid value provided for rules: googlebot has more than one rule; put its paths in one. | Two rules name the same crawler, compared without case. |
+| "/a#b" must be one line starting with /, in plain ASCII (percent-encode anything else), with no space or #. | A path does not start with `/`, holds a space, a `#` or a character outside ASCII, or puts `$` anywhere but last. |
+| "GPTBot/1.0" must be one robots.txt user-agent token (letters, digits, . _ -) or *. | The user agent has a version, a space or another character a token cannot hold. |
+| The rule for Googlebot needs at least one Allow or Disallow path. | The rule names a crawler but has no paths. Add one, or remove the rule. |
+| Googlebot has more than one rule; put its paths in one. | Two rules name the same crawler, compared without case. |
 | attribute user_agent is required | A rule has paths but no user agent. |
-| Invalid value provided for disallow: length must be less than or equal to 200. | A path in **Disallow** is longer than 200 bytes (`allow` for the other box). A user agent over 64 bytes, or a box with more than 20 paths, gets a length message of the same kind. |
+| Length must be less than or equal to 200. | A path in **Disallow** or **Allow** is longer than 200 bytes. A user agent over 64 bytes, or a box with more than 20 paths, gets a length message of the same kind. |
 | You don't have permission to change this site's robots.txt. | You are not an admin of this site, or lost the role since the page opened. |
 | This site's robots.txt rules could not be read. Reload the page and try again. | The stored rules could not be read, so the page will not save over them. See [If the rules cannot be read](#if-the-rules-cannot-be-read). |
 | robots.txt could not be saved. | Anything else went wrong saving; try again. |

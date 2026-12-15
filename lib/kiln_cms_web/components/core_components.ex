@@ -1335,6 +1335,15 @@ defmodule KilnCMSWeb.CoreComponents do
   a literal `%{value}`). `FormBuilderLive` and `FormSettingsLive` use it too
   (#3275), so no console keeps a private formatter that can drift from it.
 
+  An `Ash.Error.Changes.InvalidAttribute` is rendered as its own message only
+  (#3859): Ash's message wraps it in English, `"Invalid value provided for
+  name: …"` with a `"Value: …"` line, which named the raw attribute and
+  stayed English in every locale. Its message goes through the `"errors"`
+  gettext domain, as a form field's error does (`translate_error/1`), with
+  every var filled in, and starts with a capital letter. A validation that
+  translated its own message (with `gettext` in the admin's locale) passes
+  through unchanged.
+
   Options:
 
     * `:forbidden` — the sentence for `%Ash.Error.Forbidden{}` (the caller
@@ -1355,11 +1364,54 @@ defmodule KilnCMSWeb.CoreComponents do
     error
     |> Ash.Error.to_error_class()
     |> Map.get(:errors, [])
-    |> Enum.map_join(" ", &(&1 |> without_bread_crumbs() |> Exception.message() |> sentence()))
+    |> Enum.map_join(" ", &(&1 |> without_bread_crumbs() |> error_text() |> sentence()))
     |> case do
       "" -> Keyword.get_lazy(opts, :fallback, fn -> gettext("The change could not be saved.") end)
       message -> message
     end
+  end
+
+  # An attribute's refusal: its own message, without Ash's English
+  # "Invalid value provided for <field>:" around it (#3859).
+  defp error_text(%Ash.Error.Changes.InvalidAttribute{message: message} = error)
+       when is_binary(message) and message != "" do
+    message
+    |> translated_with(error_vars(error))
+    |> capitalized()
+    |> with_period()
+  end
+
+  defp error_text(error), do: Exception.message(error)
+
+  # Through the `"errors"` domain, like a form field's error, each var filled
+  # in as Splode fills it (`inspect/1`). A message naming a placeholder no var
+  # binds is only filled, not translated: Gettext would log the missing
+  # binding.
+  defp translated_with(message, vars) do
+    bindings = for {key, value} <- vars, is_atom(key), into: %{}, do: {key, inspect(value)}
+    bound = bindings |> Map.keys() |> Enum.map(&Atom.to_string/1)
+    named = ~r/%\{(\w+)\}/ |> Regex.scan(message, capture: :all_but_first) |> List.flatten()
+
+    if Enum.all?(named, &(&1 in bound)),
+      do: Gettext.dgettext(KilnCMSWeb.Gettext, "errors", message, bindings),
+      else: fill(message, bindings)
+  end
+
+  defp fill(message, bindings),
+    do:
+      Enum.reduce(bindings, message, fn {key, value}, acc ->
+        String.replace(acc, "%{#{key}}", value)
+      end)
+
+  defp error_vars(%{vars: vars}) when is_list(vars) or is_map(vars), do: Enum.to_list(vars)
+  defp error_vars(_error), do: []
+
+  defp capitalized(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
+  defp capitalized(message), do: message
+
+  defp with_period(message) do
+    trimmed = String.trim_trailing(message)
+    if String.ends_with?(trimmed, [".", "!", "?", "…"]), do: trimmed, else: trimmed <> "."
   end
 
   # Splode prefixes a message with its bread crumbs ("Error returned from:

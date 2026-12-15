@@ -337,7 +337,7 @@ defmodule KilnCMSWeb.TeamLiveTest do
         |> form("#add-member-form", %{"member" => %{"email" => "two@@example.com"}})
         |> render_submit()
 
-      assert html =~ "must be a valid email address"
+      assert html =~ "Must be a valid email address"
       refute has_element?(view, "#team-invitations")
     end
 
@@ -550,7 +550,7 @@ defmodule KilnCMSWeb.TeamLiveTest do
           "until" => "nope"
         })
 
-      assert html =~ "is required"
+      assert html =~ "Is required for a temporary role."
       assert is_nil(reread_membership(membership).granted_role)
     end
 

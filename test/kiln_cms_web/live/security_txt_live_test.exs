@@ -75,7 +75,7 @@ defmodule KilnCMSWeb.SecurityTxtLiveTest do
       )
       |> render_submit()
 
-    assert html =~ "must be one line"
+    assert html =~ "Must be one line"
     assert {:ok, []} = CMS.list_site_security_txt(tenant: org, authorize?: false)
   end
 

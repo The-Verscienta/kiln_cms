@@ -127,7 +127,7 @@ defmodule KilnCMSWeb.FormBuilderAvailabilityTest do
       )
       |> render_submit()
 
-    assert html =~ "must be later than the opening time"
+    assert html =~ "Must be later than the opening time"
     assert has_element?(lv, ~s(#gf-closes-at[value="2026-12-01T09:00"]))
     assert stored(form, admin).opens_at == nil
   end

@@ -4,7 +4,8 @@ defmodule KilnCMSWeb.AshErrorMessageTest do
   console's flashes share (#1080): every error through `Exception.message/1`,
   joined with a space, without Splode's bread crumbs, and (#3275) without the
   doubled period Ash's `InvalidAttribute` adds to a message that already ends
-  in one.
+  in one. An `InvalidAttribute` shows its own message only, translated, with
+  no "Invalid value provided for <field>:" or "Value: …" around it (#3859).
   """
   use KilnCMS.DataCase, async: true
 
@@ -43,14 +44,49 @@ defmodule KilnCMSWeb.AshErrorMessageTest do
     refute message =~ "%{value}"
   end
 
-  test "a message without a period gets exactly the one Ash adds" do
-    assert ash_error_message(invalid("is too long")) ==
-             "Invalid value provided for name: is too long."
+  test "a message without a period gets one" do
+    assert ash_error_message(invalid("is too long")) == "Is too long."
   end
 
   test "a message ending in a period is not doubled" do
-    assert ash_error_message(invalid("is too long.")) ==
-             "Invalid value provided for name: is too long."
+    assert ash_error_message(invalid("is too long.")) == "Is too long."
+  end
+
+  test "an attribute's refusal names neither the attribute nor its value (#3859)" do
+    message = ash_error_message(invalid("is wrong", value: "secret-ish"))
+
+    assert message == "Is wrong."
+    refute message =~ "Invalid value provided"
+    refute message =~ "Value:"
+  end
+
+  test "every var of the message is filled in" do
+    error = invalid("must be between %{min} and %{max}", vars: [min: 2, max: 9])
+
+    assert ash_error_message(error) == "Must be between 2 and 9."
+  end
+
+  test "a placeholder no var binds is left as it is, the rest filled" do
+    error = invalid("%{value} is not allowed beside %{other}", vars: [value: "x"])
+
+    assert ash_error_message(error) == ~s("x" is not allowed beside %{other}.)
+  end
+
+  test "an attribute's message is translated into the admin's language" do
+    Gettext.with_locale(KilnCMSWeb.Gettext, "fr", fn ->
+      error = invalid("must be less than or equal to %{number}", vars: [number: 5])
+
+      assert ash_error_message(error) == "Doit être inférieur ou égal à 5."
+    end)
+  end
+
+  test "a message a validation already translated passes through" do
+    assert ash_error_message(invalid("une liste déroulante doit lister au moins une option")) ==
+             "Une liste déroulante doit lister au moins une option."
+  end
+
+  test "an attribute error without a message keeps Ash's sentence" do
+    assert ash_error_message(invalid(nil)) == "Invalid value provided for name."
   end
 
   test "an ellipsis is kept" do
@@ -62,9 +98,7 @@ defmodule KilnCMSWeb.AshErrorMessageTest do
   test "several errors are joined with a space, each its own sentence" do
     error = Ash.Error.to_error_class([invalid("is wrong."), invalid("is also wrong")])
 
-    assert ash_error_message(error) ==
-             "Invalid value provided for name: is wrong. " <>
-               "Invalid value provided for name: is also wrong."
+    assert ash_error_message(error) == "Is wrong. Is also wrong."
   end
 
   test "Splode bread crumbs are dropped" do
@@ -73,7 +107,7 @@ defmodule KilnCMSWeb.AshErrorMessageTest do
     message = ash_error_message(error)
 
     refute message =~ "Error returned from"
-    assert message == "Invalid value provided for name: is wrong."
+    assert message == "Is wrong."
   end
 
   test "a Forbidden uses the :forbidden sentence, or a generic one" do

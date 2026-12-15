@@ -158,7 +158,7 @@ defmodule KilnCMSWeb.SiteSsoLiveTest do
       assert html =~ "Not verified"
 
       html = lv |> element("#site-sso-domain-#{row.id} button", "Verify") |> render_click()
-      assert html =~ "no TXT record at"
+      assert html =~ "No TXT record at"
 
       assert {:ok, [%{verified_at: nil}]} =
                CMS.list_site_sso_domains(tenant: org, authorize?: false)

@@ -33,7 +33,7 @@ defmodule KilnCMSWeb.WorkflowMessagesTest do
 
       message = WorkflowMessages.error("publish", error, [])
 
-      assert message =~ "flagged claims: cures colds"
+      assert message =~ "Flagged claims: cures colds."
       refute message =~ "admin"
     end
 

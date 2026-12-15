@@ -362,7 +362,7 @@ defmodule KilnCMSWeb.FormLiveTest do
       assert html =~
                "Couldn&#39;t duplicate “Contact”, so nothing was created. " <>
                  "Fix the field “topic” in this form and try again: " <>
-                 "Invalid value provided for options: a select field must list at least one option."
+                 "A select field must list at least one option."
 
       refute html =~ "Bread Crumbs"
       refute html =~ "Form duplicated"
