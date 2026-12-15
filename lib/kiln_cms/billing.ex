@@ -354,6 +354,13 @@ defmodule KilnCMS.Billing do
   The events themselves survive as a pseudonymous entitlement trail — the same
   retention decision `KilnCMS.History.anonymize_actor/1` makes for document
   events (#219). Cross-org, so it sweeps each organization in turn.
+
+  **Fails closed**, as `KilnCMS.History.anonymize_actor/1` does. A bulk update
+  authorizes its query as a filter by default, so a lost grant would match no
+  rows and report success: an erasure that erased nothing. With
+  `authorize_query_with: :error` that is a raise instead. One org's failure
+  does not stop the others; any failure raises at the end, so the erasure is
+  seen as incomplete and retried (the sweep is idempotent).
   """
   @spec anonymize_actor(Ash.UUID.t()) :: :ok
   def anonymize_actor(user_id) do
@@ -364,17 +371,33 @@ defmodule KilnCMS.Billing do
     # no actor in hand. `user_id` is the row being erased, not input; the filter
     # carries the grant, `accept []`, and each org's sweep is scoped to its own
     # tenant.
-    Enum.each(KilnCMS.Accounts.list_org_ids(), fn org_id ->
-      KilnCMS.Billing.MembershipEvent
-      |> Ash.Query.for_read(:read, %{}, actor: system_actor(), tenant: org_id)
-      |> Ash.Query.filter(actor_id == ^user_id)
-      |> Ash.bulk_update(:anonymize_actor, %{},
-        # Same actor as the read above.
-        actor: system_actor(),
-        tenant: org_id,
-        return_errors?: false
-      )
-    end)
+    failed =
+      Enum.reject(KilnCMS.Accounts.list_org_ids(), fn org_id ->
+        try do
+          KilnCMS.Billing.MembershipEvent
+          |> Ash.Query.for_read(:read, %{}, actor: system_actor(), tenant: org_id)
+          |> Ash.Query.filter(actor_id == ^user_id)
+          |> Ash.bulk_update!(:anonymize_actor, %{},
+            # Same actor as the read above.
+            actor: system_actor(),
+            authorize_query_with: :error,
+            authorize_changeset_with: :error,
+            tenant: org_id,
+            return_records?: false,
+            return_errors?: true
+          )
+
+          true
+        rescue
+          error ->
+            Logger.error("billing anonymize_actor failed for org #{org_id}: #{inspect(error)}")
+            false
+        end
+      end)
+
+    if failed != [] do
+      raise "billing anonymize_actor incomplete for orgs #{inspect(failed)} — retry the erasure"
+    end
 
     :ok
   end

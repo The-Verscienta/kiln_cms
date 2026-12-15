@@ -68,6 +68,10 @@ defmodule KilnCMS.Billing.EntitlementSyncAuthorizationTest do
     })
   end
 
+  # Read around every policy, so the assertion never depends on the grant.
+  defp stored_event(row),
+    do: Ash.get!(KilnCMS.Billing.MembershipEvent, row.id, authorize?: false, tenant: org_id())
+
   defp segment do
     Ash.Seed.seed!(Newsletter.Segment, %{
       org_id: org_id(),
@@ -186,6 +190,28 @@ defmodule KilnCMS.Billing.EntitlementSyncAuthorizationTest do
                )
 
       assert is_nil(redacted.actor_id)
+    end
+
+    test "Billing.anonymize_actor/1 redacts every event the user acted in" do
+      user = user(:viewer)
+      row = membership_event(membership(user))
+
+      assert :ok = Billing.anonymize_actor(user.id)
+      assert is_nil(stored_event(row).actor_id)
+    end
+
+    # A refused read filters to no rows, so without `authorize_query_with:
+    # :error` this erased nothing and still answered `:ok`.
+    @tag :capture_log
+    test "Billing.anonymize_actor/1 fails closed when the grant is gone" do
+      user = user(:viewer)
+      row = membership_event(membership(user))
+
+      assert_raise RuntimeError, ~r/billing anonymize_actor incomplete/, fn ->
+        Billing.with_actor(nil, fn -> Billing.anonymize_actor(user.id) end)
+      end
+
+      assert stored_event(row).actor_id == user.id
     end
   end
 
