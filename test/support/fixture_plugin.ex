@@ -97,7 +97,9 @@ defmodule KilnCMS.FixturePlugin.ChecklistBlock do
 
   block :checklist do
     field :title, :string, description: "Shown above the list."
-    field :items, {:array, :map}, default: [], item_keys: [:task, :owner]
+    # `task` is prose a translator (and the visual-editing bridge, #3384) sees;
+    # `owner` names a person, so it isn't.
+    field :items, {:array, :map}, default: [], item_keys: [:task, :owner], translatable: [:task]
   end
 
   @impl Kiln.Block.Renderer

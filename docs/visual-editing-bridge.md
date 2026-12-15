@@ -198,6 +198,11 @@ elements, where there's no text to encode), annotate elements yourself from the
      data-kiln-field="url" data-kiln-block="<block _id>">
 ```
 
+Add `data-kiln-locale="<locale>"` on a multilingual site, so the editor opens
+the right variant of the slug. Prose inside an item list takes
+`data-kiln-item="<position>"` and `data-kiln-key="<item key>"` as well (see the
+[stega payload](#the-protocol-for-other-clients)).
+
 `bridge.js` reads `data-kiln-*` in preference to stega.
 
 ## The `window.KilnBridge` API
@@ -215,15 +220,32 @@ elements, where there's no text to encode), annotate elements yourself from the
 
 ## The protocol (for other clients)
 
-- **Stega payload** (per encoded string): `{type, id, slug, field, block?}` —
-  `block` is present for a block field, absent for a document scalar. Wire format
+- **Stega payload** (per encoded string): `{type, id, slug, locale?, field,
+  block?, item?, key?}` — `block` is present for a block field, absent for a
+  document scalar. `item` and `key` (#3384) are present only on prose inside
+  an item list: `field` is the list field (`items`, `steps`, `images`,
+  `panels`), `item` the item's zero-based position in that array as
+  delivered, and `key` the item key holding the value (`question`, `alt`, …).
+  For example, a FAQ answer carries
+  `{…, field: "items", block: "<block _id>", item: 2, key: "answer"}`. The
+  keys are additive: a client that reads only `field` and `block` still opens
+  the right block. The position is the one in the payload you decoded, so
+  re-fetch after an edit that adds, removes or reorders items (the bridge
+  does, on save). Explicit annotations take the same two keys as
+  `data-kiln-item` and `data-kiln-key`. As with every encoded value, run an
+  item string through `KilnBridge.clean()` before you use it as a key, an
+  anchor id or a length, or compare it with another value: two items with the
+  same visible text carry different payloads. Wire format
   is documented in `KilnCMS.VisualEditing.Stega`; `bridge.js` has a matching JS
   decoder (verified cross-language).
 - **Annotated read:** `GET /api/visual-editing/:type/:slug` → the `:json`
   artifact shape plus the working copy's custom fields
   (`{id, type, title, slug, blocks, custom_fields}`) with prose stega-encoded.
   Only the title, a block's plain-text translatable fields (heading text,
-  image alt, video title and caption, …) and Portable Text spans are encoded.
+  image alt, video title and caption, …), the declared prose keys of each item
+  in an item list (FAQ questions and answers, how-to step names and text,
+  gallery `alt` and `caption`, accordion panel titles and content, and a plugin
+  block's `translatable: [...]` keys) and Portable Text spans are encoded.
   URLs and identifiers are never encoded (`src`, `poster`, `captions_url`,
   `download_url`, `resolved_url`, `media_id`, `filename`, `form_slug`, `_id`),
   nor is any value that reads as a URL, a path, a UUID or an identifier-like
@@ -413,3 +435,7 @@ fields (SEO, custom fields) offer an "Open the full editor" link.
   follow-on.
 - **Rich-text editing granularity** is block-level, not per-span (spans lack
   stable keys); the whole block opens in the editor.
+- **Item lists** (FAQ items, how-to steps, gallery images, accordion panels)
+  are click-to-edit since #3384, and their payloads say which item and key
+  was clicked, but the click still opens the whole block: focusing the row
+  itself is a follow-on.

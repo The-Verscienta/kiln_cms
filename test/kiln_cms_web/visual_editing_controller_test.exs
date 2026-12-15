@@ -124,6 +124,61 @@ defmodule KilnCMSWeb.VisualEditingControllerTest do
     assert get_resp_header(conn, "cache-control") == ["no-store"]
   end
 
+  # #3384, end to end: a stored FAQ and gallery go through the `:json` render
+  # and the media enrichment before `annotate/1`, and still come out with each
+  # item's prose addressed down to the item and its URL untouched.
+  test "item-list prose rides the preview with an item address", %{conn: conn} do
+    admin = user(:admin)
+    faq_id = Ash.UUID.generate()
+    gallery_id = Ash.UUID.generate()
+
+    post =
+      CMS.create_post!(
+        %{
+          title: "Items",
+          slug: slug(),
+          blocks: [
+            %{
+              "_type" => "faq",
+              "id" => faq_id,
+              "items" => [
+                %{"question" => "How hot?", "answer" => "Very hot."},
+                %{"question" => "How long?", "answer" => "All night."}
+              ]
+            },
+            %{
+              "_type" => "gallery",
+              "id" => gallery_id,
+              "images" => [
+                %{"url" => "https://x.example/kiln.png", "alt" => "A kiln", "caption" => "Ours"}
+              ]
+            }
+          ]
+        },
+        actor: admin
+      )
+
+    conn = get_ve(conn, "post", post.slug, bearer: key(admin, :read))
+    assert %{"blocks" => [faq, gallery]} = json_response(conn, 200)
+
+    assert [_, %{"answer" => answer}] = faq["items"]
+    assert Stega.clean(answer) == "All night."
+
+    assert Stega.decode(answer) == %{
+             "type" => "post",
+             "id" => post.id,
+             "slug" => post.slug,
+             "locale" => post.locale,
+             "field" => "items",
+             "block" => faq_id,
+             "item" => 1,
+             "key" => "answer"
+           }
+
+    assert [%{"url" => "https://x.example/kiln.png", "caption" => caption}] = gallery["images"]
+    assert %{"field" => "images", "item" => 0, "key" => "caption"} = Stega.decode(caption)
+  end
+
   test "custom fields ride the annotated preview, stega-encoded field-level", %{conn: conn} do
     admin = user(:admin)
 
