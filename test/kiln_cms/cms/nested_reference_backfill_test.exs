@@ -42,13 +42,13 @@ defmodule KilnCMS.CMS.NestedReferenceBackfillTest do
     |> Ash.Seed.update!(%{field_type: :reference, target_type: "page"})
   end
 
-  # `visits` (a group list) with `doctor`, and `sections` (flexible) whose
+  # `nrb_visits` (a group list) with `doctor`, and `nrb_sections` (flexible) whose
   # `hero` items hold `cta`, both references; plus a top-level `hero_page`.
   defp definitions!(admin, org_id) do
     visits =
       def!(admin, org_id, %{
         content_type: :post,
-        name: "visits",
+        name: "nrb_visits",
         field_type: :group,
         multiple: true
       })
@@ -56,7 +56,7 @@ defmodule KilnCMS.CMS.NestedReferenceBackfillTest do
     reference_sub!(admin, org_id, :group_of_id, visits, "doctor")
 
     sections =
-      def!(admin, org_id, %{content_type: :post, name: "sections", field_type: :flexible})
+      def!(admin, org_id, %{content_type: :post, name: "nrb_sections", field_type: :flexible})
 
     hero =
       def!(admin, org_id, %{name: "hero", field_type: :group, flex_of_id: sections.id})
@@ -92,8 +92,8 @@ defmodule KilnCMS.CMS.NestedReferenceBackfillTest do
       |> CMS.create_post!(actor: admin, tenant: org_id)
       |> Ash.Seed.update!(%{
         custom_fields: %{
-          "visits" => [%{"doctor" => snapshot(a)}, %{"doctor" => snapshot(a)}],
-          "sections" => [
+          "nrb_visits" => [%{"doctor" => snapshot(a)}, %{"doctor" => snapshot(a)}],
+          "nrb_sections" => [
             %{"_id" => Ecto.UUID.generate(), "_type" => "hero", "cta" => snapshot(b)}
           ],
           "hero_page" => snapshot(c)
@@ -140,7 +140,10 @@ defmodule KilnCMS.CMS.NestedReferenceBackfillTest do
     post = post!(admin, org_id)
     saved = edges(post)
 
-    assert [{"sections.hero.cta", _, 0, %{}, "post", "page"}, {"visits.doctor", _, 0, %{}, _, _}] =
+    assert [
+             {"nrb_sections.hero.cta", _, 0, %{}, "post", "page"},
+             {"nrb_visits.doctor", _, 0, %{}, _, _}
+           ] =
              nested(saved)
 
     delete_nested_edges!(post)
@@ -278,11 +281,11 @@ defmodule KilnCMS.CMS.NestedReferenceBackfillTest do
     # The value no longer names the doctor; a save would drop that edge, but
     # this pass is insert-only.
     Ash.Seed.update!(post, %{
-      custom_fields: Map.delete(post.custom_fields, "visits")
+      custom_fields: Map.delete(post.custom_fields, "nrb_visits")
     })
 
     saved = edges(post)
-    assert Enum.any?(saved, &(elem(&1, 0) == "visits.doctor"))
+    assert Enum.any?(saved, &(elem(&1, 0) == "nrb_visits.doctor"))
 
     Backfill.insert_nested()
 
