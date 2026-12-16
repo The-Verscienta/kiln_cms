@@ -82,7 +82,7 @@ defmodule KilnCMSWeb.FlexibleMediaReferenceEditorTest do
     sections =
       def!(admin, %{
         content_type: :page,
-        name: "sections",
+        name: "fmr_sections",
         label: "Sections",
         field_type: :flexible
       })
@@ -119,7 +119,7 @@ defmodule KilnCMSWeb.FlexibleMediaReferenceEditorTest do
           title: "Flexible media",
           slug: "fmre-#{System.unique_integer([:positive])}",
           custom_fields: %{
-            "sections" => [
+            "fmr_sections" => [
               %{"_id" => @hero, "_type" => "hero", "headline" => "One"},
               %{"_id" => @hero2, "_type" => "hero", "headline" => "Two"},
               %{
@@ -146,7 +146,7 @@ defmodule KilnCMSWeb.FlexibleMediaReferenceEditorTest do
     }
   end
 
-  defp stored(ctx), do: CMS.get_page!(ctx.page.id, actor: ctx.admin).custom_fields["sections"]
+  defp stored(ctx), do: CMS.get_page!(ctx.page.id, actor: ctx.admin).custom_fields["fmr_sections"]
   defp item(ctx, id), do: Enum.find(stored(ctx), &(&1["_id"] == id))
   defp save(lv), do: lv |> form("#page-editor") |> render_submit()
 
@@ -155,7 +155,7 @@ defmodule KilnCMSWeb.FlexibleMediaReferenceEditorTest do
       lv
       |> render()
       |> LazyHTML.from_fragment()
-      |> LazyHTML.query("#cf-media-sections-#{id}-#{sub} input[type=hidden]")
+      |> LazyHTML.query("#cf-media-fmr_sections-#{id}-#{sub} input[type=hidden]")
       |> LazyHTML.attribute("value")
 
   defp ref_input(lv, id, sub),
@@ -163,7 +163,7 @@ defmodule KilnCMSWeb.FlexibleMediaReferenceEditorTest do
       lv
       |> render()
       |> LazyHTML.from_fragment()
-      |> LazyHTML.query("#custom-field-sections-#{id}-#{sub} > input[type=hidden]")
+      |> LazyHTML.query("#custom-field-fmr_sections-#{id}-#{sub} > input[type=hidden]")
       |> LazyHTML.attribute("value")
 
   defp open_media(lv, at, sub),
@@ -180,9 +180,14 @@ defmodule KilnCMSWeb.FlexibleMediaReferenceEditorTest do
 
   describe "a media sub-field" do
     test "renders one picker per item, each under an id of its own", ctx do
-      assert has_element?(ctx.lv, "#cf-media-sections-#{@hero}-image-choose")
-      assert has_element?(ctx.lv, "#cf-media-sections-#{@hero2}-image-choose")
-      assert has_element?(ctx.lv, "#cf-media-sections-#{@columns}-cells-#{@cell}-photo-choose")
+      assert has_element?(ctx.lv, "#cf-media-fmr_sections-#{@hero}-image-choose")
+      assert has_element?(ctx.lv, "#cf-media-fmr_sections-#{@hero2}-image-choose")
+
+      assert has_element?(
+               ctx.lv,
+               "#cf-media-fmr_sections-#{@columns}-cells-#{@cell}-photo-choose"
+             )
+
       assert render(ctx.lv) =~ "None selected"
     end
 
@@ -190,10 +195,12 @@ defmodule KilnCMSWeb.FlexibleMediaReferenceEditorTest do
       html = render(ctx.lv)
       label = fn id -> html |> LazyHTML.from_fragment() |> LazyHTML.query(id) end
 
-      one = label.("#cf-media-sections-#{@hero}-image-choose") |> LazyHTML.attribute("aria-label")
+      one =
+        label.("#cf-media-fmr_sections-#{@hero}-image-choose") |> LazyHTML.attribute("aria-label")
 
       two =
-        label.("#cf-media-sections-#{@hero2}-image-choose") |> LazyHTML.attribute("aria-label")
+        label.("#cf-media-fmr_sections-#{@hero2}-image-choose")
+        |> LazyHTML.attribute("aria-label")
 
       assert [one_name] = one
       assert [two_name] = two
@@ -203,7 +210,7 @@ defmodule KilnCMSWeb.FlexibleMediaReferenceEditorTest do
     end
 
     test "picks through the drawer, saves a snapshot, and shows it after a reload", ctx do
-      ctx.lv |> element("#cf-media-sections-#{@hero}-image-choose") |> render_click()
+      ctx.lv |> element("#cf-media-fmr_sections-#{@hero}-image-choose") |> render_click()
 
       ctx.lv
       |> element("button[phx-click=pick_image][phx-value-id='#{ctx.picture.id}']")
@@ -228,22 +235,22 @@ defmodule KilnCMSWeb.FlexibleMediaReferenceEditorTest do
 
       assert html =~ ctx.picture.url
       assert media_input(lv, @hero, "image") == [ctx.picture.id]
-      assert has_element?(lv, "#cf-media-sections-#{@hero}-image-remove")
+      assert has_element?(lv, "#cf-media-fmr_sections-#{@hero}-image-remove")
     end
 
     test "opening the drawer for a real sub-field shows it", ctx do
-      open_media(ctx.lv, "sections/#{@hero}", "image")
+      open_media(ctx.lv, "fmr_sections/#{@hero}", "image")
       assert has_element?(ctx.lv, "#image-picker-dialog")
     end
 
     test "replaces and clears", ctx do
-      open_media(ctx.lv, "sections/#{@hero}", "image")
-      pick_media(ctx.lv, "sections/#{@hero}", "image", ctx.picture.id)
-      open_media(ctx.lv, "sections/#{@hero}", "image")
-      pick_media(ctx.lv, "sections/#{@hero}", "image", ctx.other_picture.id)
+      open_media(ctx.lv, "fmr_sections/#{@hero}", "image")
+      pick_media(ctx.lv, "fmr_sections/#{@hero}", "image", ctx.picture.id)
+      open_media(ctx.lv, "fmr_sections/#{@hero}", "image")
+      pick_media(ctx.lv, "fmr_sections/#{@hero}", "image", ctx.other_picture.id)
       assert media_input(ctx.lv, @hero, "image") == [ctx.other_picture.id]
 
-      ctx.lv |> element("#cf-media-sections-#{@hero}-image-remove") |> render_click()
+      ctx.lv |> element("#cf-media-fmr_sections-#{@hero}-image-remove") |> render_click()
       assert media_input(ctx.lv, @hero, "image") == [""]
 
       save(ctx.lv)
@@ -251,7 +258,7 @@ defmodule KilnCMSWeb.FlexibleMediaReferenceEditorTest do
     end
 
     test "works in a nested list, addressed by the id chain", ctx do
-      at = "sections/#{@columns}/cells/#{@cell}"
+      at = "fmr_sections/#{@columns}/cells/#{@cell}"
       open_media(ctx.lv, at, "photo")
       pick_media(ctx.lv, at, "photo", ctx.picture.id)
       save(ctx.lv)
@@ -261,14 +268,14 @@ defmodule KilnCMSWeb.FlexibleMediaReferenceEditorTest do
     end
 
     test "a pick lands on the item the drawer was opened for, after a reorder", ctx do
-      open_media(ctx.lv, "sections/#{@hero}", "image")
+      open_media(ctx.lv, "fmr_sections/#{@hero}", "image")
 
       render_hook(ctx.lv, "flex_reorder", %{
-        "field" => "sections",
+        "field" => "fmr_sections",
         "order" => [@columns, @hero2, @hero]
       })
 
-      pick_media(ctx.lv, "sections/#{@hero}", "image", ctx.picture.id)
+      pick_media(ctx.lv, "fmr_sections/#{@hero}", "image", ctx.picture.id)
       save(ctx.lv)
 
       assert %{"image" => %{"id" => id}} = item(ctx, @hero)
@@ -280,15 +287,15 @@ defmodule KilnCMSWeb.FlexibleMediaReferenceEditorTest do
       gone = Ecto.UUID.generate()
 
       for {at, sub} <- [
-            {"sections/#{gone}", "image"},
-            {"sections/#{@hero}", "headline"},
-            {"sections/#{@hero}", "link"},
-            {"sections/#{@hero}", "nope"},
-            {"sections/#{@hero}/cells/#{@cell}", "photo"},
-            {"sections/#{@columns}", "photo"},
-            {"sections", "image"},
+            {"fmr_sections/#{gone}", "image"},
+            {"fmr_sections/#{@hero}", "headline"},
+            {"fmr_sections/#{@hero}", "link"},
+            {"fmr_sections/#{@hero}", "nope"},
+            {"fmr_sections/#{@hero}/cells/#{@cell}", "photo"},
+            {"fmr_sections/#{@columns}", "photo"},
+            {"fmr_sections", "image"},
             {"nope/#{@hero}", "image"},
-            {"sections/#{@hero}/", "image"},
+            {"fmr_sections/#{@hero}/", "image"},
             {"", ""}
           ] do
         open_media(ctx.lv, at, sub)
@@ -302,25 +309,25 @@ defmodule KilnCMSWeb.FlexibleMediaReferenceEditorTest do
     end
 
     test "a pick for a drawer that is not open, or another one, changes nothing", ctx do
-      pick_media(ctx.lv, "sections/#{@hero}", "image", ctx.picture.id)
-      open_media(ctx.lv, "sections/#{@hero2}", "image")
-      pick_media(ctx.lv, "sections/#{@hero}", "image", ctx.picture.id)
+      pick_media(ctx.lv, "fmr_sections/#{@hero}", "image", ctx.picture.id)
+      open_media(ctx.lv, "fmr_sections/#{@hero2}", "image")
+      pick_media(ctx.lv, "fmr_sections/#{@hero}", "image", ctx.picture.id)
 
       assert media_input(ctx.lv, @hero, "image") == [""]
       assert media_input(ctx.lv, @hero2, "image") == [""]
     end
 
     test "a media id the editor cannot resolve is refused at the item's path on save", ctx do
-      open_media(ctx.lv, "sections/#{@hero}", "image")
-      pick_media(ctx.lv, "sections/#{@hero}", "image", Ecto.UUID.generate())
+      open_media(ctx.lv, "fmr_sections/#{@hero}", "image")
+      pick_media(ctx.lv, "fmr_sections/#{@hero}", "image", Ecto.UUID.generate())
       html = save(ctx.lv)
 
-      assert html =~ "sections[0].image" or html =~ "Image"
+      assert html =~ "fmr_sections[0].image" or html =~ "Image"
       refute Map.has_key?(item(ctx, @hero), "image")
     end
 
     test "malformed payloads are ignored", ctx do
-      for params <- [%{}, %{"at" => 1, "field" => "image"}, %{"at" => "sections/#{@hero}"}] do
+      for params <- [%{}, %{"at" => 1, "field" => "image"}, %{"at" => "fmr_sections/#{@hero}"}] do
         render_hook(ctx.lv, "open_item_media_picker", params)
         render_hook(ctx.lv, "clear_item_media", params)
         render_hook(ctx.lv, "pick_image", Map.put(params, "index", "item_media"))
@@ -331,8 +338,10 @@ defmodule KilnCMSWeb.FlexibleMediaReferenceEditorTest do
   end
 
   describe "a reference sub-field" do
-    defp search_id(id, sub), do: "#custom-field-sections-#{id}-#{sub}-search"
-    defp option_id(id, sub, target), do: "#custom-field-sections-#{id}-#{sub}-opt-#{target.id}"
+    defp search_id(id, sub), do: "#custom-field-fmr_sections-#{id}-#{sub}-search"
+
+    defp option_id(id, sub, target),
+      do: "#custom-field-fmr_sections-#{id}-#{sub}-opt-#{target.id}"
 
     test "renders one picker per item, with distinct ids and search names", ctx do
       assert has_element?(ctx.lv, search_id(@hero, "link"))
@@ -344,7 +353,7 @@ defmodule KilnCMSWeb.FlexibleMediaReferenceEditorTest do
         |> LazyHTML.from_fragment()
         |> LazyHTML.query("input[data-ref-search]")
         |> LazyHTML.attribute("name")
-        |> Enum.filter(&String.contains?(&1, "sections"))
+        |> Enum.filter(&String.contains?(&1, "fmr_sections"))
 
       assert length(names) == 2
       assert names == Enum.uniq(names)
@@ -381,7 +390,7 @@ defmodule KilnCMSWeb.FlexibleMediaReferenceEditorTest do
       assert %{"link" => %{"id" => _}} = item(ctx, @hero)
 
       ctx.lv
-      |> element("#custom-field-sections-#{@hero}-link [data-ref-remove]")
+      |> element("#custom-field-fmr_sections-#{@hero}-link [data-ref-remove]")
       |> render_click()
 
       assert ref_input(ctx.lv, @hero, "link") == [""]
@@ -394,17 +403,21 @@ defmodule KilnCMSWeb.FlexibleMediaReferenceEditorTest do
       gone = Ecto.UUID.generate()
 
       for {at, sub} <- [
-            {"sections/#{gone}", "link"},
-            {"sections/#{@hero}", "image"},
-            {"sections/#{@hero}", "headline"},
-            {"sections/#{@hero}", "nope"},
-            {"sections", "link"},
-            {"sections/#{@columns}", "link"}
+            {"fmr_sections/#{gone}", "link"},
+            {"fmr_sections/#{@hero}", "image"},
+            {"fmr_sections/#{@hero}", "headline"},
+            {"fmr_sections/#{@hero}", "nope"},
+            {"fmr_sections", "link"},
+            {"fmr_sections/#{@columns}", "link"}
           ] do
         send(ctx.lv.pid, {picker, {:item, at, sub, :put, ctx.target.id}})
       end
 
-      send(ctx.lv.pid, {picker, {:item, "sections/#{@hero}", "link", :explode, ctx.target.id}})
+      send(
+        ctx.lv.pid,
+        {picker, {:item, "fmr_sections/#{@hero}", "link", :explode, ctx.target.id}}
+      )
+
       render(ctx.lv)
       save(ctx.lv)
 
@@ -425,16 +438,16 @@ defmodule KilnCMSWeb.FlexibleMediaReferenceEditorTest do
         |> signed_in(editor)
         |> live(~p"/editor/content/page/#{ctx.page.id}")
 
-      assert has_element?(lv, "fieldset[disabled] #cf-media-sections-#{@hero}-image")
+      assert has_element?(lv, "fieldset[disabled] #cf-media-fmr_sections-#{@hero}-image")
 
-      open_media(lv, "sections/#{@hero}", "image")
-      pick_media(lv, "sections/#{@hero}", "image", ctx.picture.id)
-      render_hook(lv, "clear_item_media", %{"at" => "sections/#{@hero}", "field" => "image"})
+      open_media(lv, "fmr_sections/#{@hero}", "image")
+      pick_media(lv, "fmr_sections/#{@hero}", "image", ctx.picture.id)
+      render_hook(lv, "clear_item_media", %{"at" => "fmr_sections/#{@hero}", "field" => "image"})
 
       send(
         lv.pid,
         {KilnCMSWeb.ContentEditor.ReferencePicker,
-         {:item, "sections/#{@hero}", "link", :put, ctx.target.id}}
+         {:item, "fmr_sections/#{@hero}", "link", :put, ctx.target.id}}
       )
 
       assert media_input(lv, @hero, "image") == [""]

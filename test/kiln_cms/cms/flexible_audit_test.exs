@@ -127,7 +127,7 @@ defmodule KilnCMS.CMS.FlexibleAuditTest do
 
       flexible =
         CMS.create_field_definition!(
-          %{content_type: :post, name: "sections", label: "Sections", field_type: :flexible},
+          %{content_type: :post, name: "fa_sections", label: "Sections", field_type: :flexible},
           actor: admin
         )
 
@@ -171,7 +171,7 @@ defmodule KilnCMS.CMS.FlexibleAuditTest do
       assert {:ok, doc} = FieldSync.export(actor: ctx.admin)
       names = names_in(doc)
 
-      assert "sections" in names
+      assert "fa_sections" in names
       assert "hero" in names
       assert "headline" in names
     end
@@ -196,7 +196,7 @@ defmodule KilnCMS.CMS.FlexibleAuditTest do
 
       stripped =
         update_in(doc, ["owners", Access.all(), "fields"], fn fields ->
-          Enum.reject(fields || [], &(&1["name"] == "sections"))
+          Enum.reject(fields || [], &(&1["name"] == "fa_sections"))
         end)
 
       assert {:ok, _report} =
