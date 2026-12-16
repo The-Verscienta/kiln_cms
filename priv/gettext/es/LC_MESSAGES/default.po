@@ -5200,6 +5200,11 @@ msgstr "Audiencia concedida"
 msgid "Audiences"
 msgstr "Audiencias"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Audiences changed"
+msgstr "Audiencias modificadas"
+
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
 msgid "Audiences on %{site}"

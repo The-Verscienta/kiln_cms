@@ -66,6 +66,9 @@ Every summary line below that was shortened links to its own entry there.
 - **`KILN_CRYPTO_PROFILE=pq_required` refuses classical key exchange on Postgres, the mail relays, backup destinations and webhooks (TLS 1.3 with `x25519mlkem768` only; SSH `mlkem768x25519-sha256`), and refuses to boot without the hybrid.**
   The default, `pq_preferred`, changes nothing. Webhooks and backups also refuse plain `http://`, and a refused handshake's error names the profile as the likely cause. Run `mix kiln.crypto.check` first.
   ([#3822](https://github.com/The-Verscienta/kiln_cms/issues/3822) · [docs](docs/security-posture.md#require-post-quantum-key-exchange))
+- **Audience changes are in the security log: granting or removing a member's audiences on a site records `audiences_changed`, with who did it, what was added and removed, and the set before and after.**
+  Recorded from the audiences panel, membership edits, new memberships and the billing recompute; a save that changes nothing records nothing. No alert, no migration.
+  ([#3395](https://github.com/The-Verscienta/kiln_cms/issues/3395) · [long form](docs/changelog/unreleased.md#audiences-changed-event))
 
 ### Changed
 
@@ -93,6 +96,10 @@ Every summary line below that was shortened links to its own entry there.
   ([#3373](https://github.com/The-Verscienta/kiln_cms/issues/3373) · [long form](docs/changelog/unreleased.md#working-copy-rebase-follows-the-copy))
 - **Renaming a custom field now keeps its per-field grants and saved views: role and membership grants, default-site user grants, and saved-view conditions and field sorts, and chosen content-list columns move to the new name in the same transaction.**
   ([#3374](https://github.com/The-Verscienta/kiln_cms/issues/3374) · [long form](docs/changelog/unreleased.md#rename-moves-grants-and-saved-views))
+- **A per-site settings read whose database connection goes away mid-checkout now falls back for that request instead of crashing the page, and no longer crashes every caller waiting on the same setting.**
+  ([#3314](https://github.com/The-Verscienta/kiln_cms/issues/3314) · [long form](docs/changelog/unreleased.md#settings-read-checkout-exit))
+- **A refused dropdown change on a reference field now snaps back in the browser: since 1.16.0 the editor refused it, but the dropdown kept showing the refused record. Nothing was saved wrongly.**
+  ([#3792](https://github.com/The-Verscienta/kiln_cms/issues/3792) · [long form](docs/changelog/unreleased.md#refused-dropdown-snaps-back))
 
 ### Security
 
