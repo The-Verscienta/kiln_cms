@@ -2530,12 +2530,13 @@ creates an account and grants a site tier.
   straight to the invitation (`Invitations.AddOrInvite`): no account or
   membership is read, nothing is added, no registration approved, and the
   answer is `:invited`, `:reinvited` or `:already_invited` (a row the same
-  page lists) whatever the address holds. A suppressed address, or one whose
-  per-address invitation budget is spent, is refused to them as
-  `:undeliverable`, not `:suppressed` or `:mail_budget`
-  (`Changes.SendInvitation`): the instance-wide list records other tenants'
-  bounces and complaints, and the budget is shared by every tenant's
-  invitations. Accepting their invitation as an existing account
+  page lists) whatever the address holds. A suppressed address, or one the
+  sites together have sent too many invitations (the cross-site total
+  below), is refused to them as `:undeliverable`, not `:suppressed` or
+  `:mail_budget` (`Changes.SendInvitation`): the instance-wide list records
+  other tenants' bounces and complaints, and the total counts other tenants'
+  invitations. A spent share of their own site is theirs to know and is
+  refused as `:mail_budget`. Accepting their invitation as an existing account
   is the one-click accept every invitee gets.
 - **An invitation raises, never lowers, and a later decision retires it
   (#2452).** Accepting over an active membership below the invited tier raises
@@ -2581,11 +2582,37 @@ creates an account and grants a site tier.
   retirement is logged as `invitation_revoked`, with the admin who made the
   membership change as the actor, so an invitation never vanishes untraced.
 - **Mail as a weapon.** The admin names any address. Invitation mail is budgeted
-  per address (`mail:invitation`, the shared mail budget, 5 per hour by
-  default) and, since site admins can invite (#2451), per sender
-  (`mail:invitation_sender`, 30 per hour per person, every inviter), and a
-  spent budget or a suppressed address is refused by name, so the admin is
-  not told "sent" for mail that will not arrive. The "you were
+  per sender (`mail:invitation_sender`, 30 per hour per person, every
+  inviter, since site admins can invite, #2451) and per address, split by who
+  sends (`AccountThrottle.allow_site_invitation?/2`), so no tenant's sends
+  spend another tenant's budget or the operator's:
+  - a platform admin spends the operator's share (`mail:invitation`, the
+    shared mail budget, 5 per hour by default), which no site's sends touch;
+  - anyone else spends their site's share (`mail:invitation:site`, keyed on
+    the site and the address, `invitation_site_mail_budget`, 5 per hour by
+    default) and then a total across all sites (`mail:invitation:tenants`,
+    keyed on the address, `invitation_tenant_ceiling`, 20 per hour by
+    default). The total is charged only once the share admits the send, so
+    refused attempts never fill it, and a send the total refuses is handed
+    back to the share.
+  - Both site budgets key on the mailbox (`KilnCMS.Mail.canonical_mailbox/1`:
+    case, a `+tag` and the domain's trailing dot folded), the same form the
+    newsletter confirmation budget uses.
+  - Each site's **first** invitation to an address in a window goes even
+    when the total is reached, and is counted. So one address receives at
+    most 5 + 20 invitations an hour, plus one for each site that sends after
+    the total is reached; the windows are fixed, so up to twice that across a
+    window boundary. Sites are created only by platform admins.
+  - Residual: several sites' admins together (or one person who administers
+    several sites) can keep the total reached, and every other site then
+    gets only its first invitation to that address per hour; the refusal
+    reads `:undeliverable` to them. The operator's share is not affected, and
+    the refusal is logged with the site and the bucket.
+
+  A spent budget or a suppressed address is refused, so the admin is not
+  told "sent" for mail that will not arrive. A send that passes the budgets
+  is charged even if the write then fails (a pending invitation, the
+  invitation cap). The "you were
   added" notice to a confirmed account has its own budget
   (`mail:membership_notice`) and is dropped silently when spent. The mail
   carries no free text from the inviter (that would be a phishing channel from

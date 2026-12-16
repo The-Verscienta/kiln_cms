@@ -787,11 +787,11 @@ defmodule KilnCMS.Mail do
   @doc """
   The mailbox an address delivers to, for keying a per-address mail budget:
   trimmed, lower-cased, with any `+tag` dropped from the local part and any
-  trailing dot from the domain. `Victim+1@Example.com.` -> `victim@example.com`.
+  trailing dot from the domain. `Ada+1@Example.com.` -> `ada@example.com`.
 
   Gmail ignores dots in the local part and answers to `googlemail.com` as
   well, so for those two domains the dots are dropped and the domain becomes
-  `gmail.com`: `V.ictim@googlemail.com` -> `victim@gmail.com`. Every other
+  `gmail.com`: `A.da@googlemail.com` -> `ada@gmail.com`. Every other
   domain keeps its dots, since elsewhere `a.b@` and `ab@` can be two people.
 
   A local part that is all tag (`+x@`), or all dots on a Gmail domain, is

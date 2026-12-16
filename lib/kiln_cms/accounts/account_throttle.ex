@@ -132,7 +132,7 @@ defmodule KilnCMS.Accounts.AccountThrottle do
   were sent.
 
   Both site buckets key on the mailbox (`KilnCMS.Mail.canonical_mailbox/1`),
-  so `victim+1@` and `victim@` spend one share and one ceiling.
+  so `ada+1@` and `ada@` spend one share and one ceiling.
 
   ## Scope: the cluster, not the node (#1619)
 

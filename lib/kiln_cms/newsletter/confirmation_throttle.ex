@@ -22,9 +22,9 @@ defmodule KilnCMS.Newsletter.ConfirmationThrottle do
   `KilnCMS.Mail.canonical_mailbox/1`): trimmed, lower-cased, with any `+tag`
   dropped from the local part and any trailing dot from the domain, and for
   Gmail (`gmail.com`, `googlemail.com`) the dots dropped from the local part
-  and the domain made `gmail.com`. So `victim+1@x.com` and `victim@x.com.`
-  spend `victim@x.com`'s budget, and `v.ictim@googlemail.com` spends
-  `victim@gmail.com`'s, though each is its own subscriber row. The cost: a
+  and the domain made `gmail.com`. So `ada+1@x.com` and `ada@x.com.`
+  spend `ada@x.com`'s budget, and `a.da@googlemail.com` spends
+  `ada@gmail.com`'s, though each is its own subscriber row. The cost: a
   variant's sign-up can withhold the plain address's own first mail, and the
   link the variant was mailed confirms the variant's row, not the plain one.
   On the rare mail system where `+` is an ordinary character, `a+b@` and `a@`

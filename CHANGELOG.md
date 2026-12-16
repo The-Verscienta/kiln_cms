@@ -61,6 +61,11 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Changed
+
+- **Account administration, policy matrix and threat model: how invitation mail is budgeted per site under a per-address ceiling across sites (shipped in 1.16.1), and the `invitation_site_mail_budget` and `invitation_tenant_ceiling` settings. Docs only.**
+  ([docs](docs/account-administration.md#invitation-mail-budgets))
+
 ## [1.16.1] - 2026-12-16
 
 Long form: [docs/changelog/v1.16.1.md](docs/changelog/v1.16.1.md) —
