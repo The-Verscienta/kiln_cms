@@ -2,8 +2,8 @@ defmodule KilnCMSWeb.ScannerGuardDeliveryTest do
   @moduledoc """
   The scanner guard on the real delivery path (#2253): HTML 404s feed it,
   redirect-managed misses do not, browser Fetch Metadata earns ordinary
-  misses an allowance but never exempts a bait hit, and a blocked address is
-  refused afterwards.
+  misses (and bait hits from another site's page) an allowance, other bait
+  hits count as bait, and a blocked address is refused afterwards.
 
   `async: false`: the guard's settings are application env and the rule cache is
   one named Cachex instance.
@@ -84,11 +84,11 @@ defmodule KilnCMSWeb.ScannerGuardDeliveryTest do
 
   for {label, headers} <- [
         {"Sec-Fetch-Mode: navigate", [{"sec-fetch-mode", "navigate"}]},
-        {"a full browser header set",
+        {"a full same-origin browser header set",
          [
            {"sec-fetch-mode", "navigate"},
            {"sec-fetch-dest", "document"},
-           {"sec-fetch-site", "cross-site"},
+           {"sec-fetch-site", "same-origin"},
            {"sec-fetch-user", "?1"},
            {"user-agent",
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 " <>
@@ -114,6 +114,25 @@ defmodule KilnCMSWeb.ScannerGuardDeliveryTest do
       assert rule_count() == 1
       assert conn |> get("/.env") |> response(403) == ""
     end
+  end
+
+  # A bait hit from another site's page is an ordinary browser miss: the
+  # allowance (3), then the miss counter (3), then the trip.
+  test "cross-site bait hits are counted as ordinary browser misses", %{conn: conn} do
+    Application.put_env(:kiln_cms, :scanner_blocking,
+      enabled: true,
+      threshold: 3,
+      bait_threshold: 5
+    )
+
+    conn = put_req_header(conn, "sec-fetch-site", "cross-site")
+
+    for _ <- 1..6, do: assert(conn |> get("/.env") |> response(404))
+    assert rule_count() == 0
+
+    assert conn |> get("/.env") |> response(404)
+    assert rule_count() == 1
+    assert conn |> get("/.env") |> response(403) == ""
   end
 
   test "a redirect-managed path is not a miss", %{conn: conn} do

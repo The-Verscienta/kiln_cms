@@ -425,20 +425,16 @@ defmodule KilnCMS.Security.ScannerGuardTest do
     for {label, headers, ua} <- [
           {"Sec-Fetch-Mode: navigate", [{"sec-fetch-mode", "navigate"}], "curl/8.4"},
           {"Sec-Fetch-Dest: document", [{"sec-fetch-dest", "document"}], "curl/8.4"},
-          {"Sec-Fetch-Site: cross-site", [{"sec-fetch-site", "cross-site"}], "curl/8.4"},
-          {"Sec-Fetch-Site: same-site", [{"sec-fetch-site", "same-site"}], "curl/8.4"},
           {"an unknown Sec-Fetch-Dest value", [{"sec-fetch-dest", "x"}], "curl/8.4"},
-          {"mixed-case values",
-           [{"sec-fetch-site", "Cross-Site"}, {"sec-fetch-mode", "NAVIGATE"}], "curl/8.4"},
-          {"a full browser header set",
+          {"a full same-origin browser header set",
            [
              {"sec-fetch-mode", "navigate"},
              {"sec-fetch-dest", "document"},
-             {"sec-fetch-site", "cross-site"},
+             {"sec-fetch-site", "same-origin"},
              {"sec-fetch-user", "?1"}
            ], @browser_ua}
         ] do
-      test "bait hits count with #{label}" do
+      test "bait hits count as bait with #{label}" do
         ip = PublicAddress.v4()
         opts = [ip: ip, headers: unquote(Macro.escape(headers)), ua: unquote(ua)]
 
@@ -450,6 +446,37 @@ defmodule KilnCMS.Security.ScannerGuardTest do
         assert rule.cidr == "#{:inet.ntoa(ip)}/32"
         assert [event] = events()
         assert event.metadata["reason"] == "bait_path"
+        assert event.metadata["fetch_metadata"] == true
+      end
+    end
+
+    # threshold 3: hits 1-3 fill the allowance, 4-6 charge the miss counter
+    # up to the threshold, the 7th crosses it. The bait counter is not charged.
+    for {label, headers, ua} <- [
+          {"Sec-Fetch-Site: cross-site", [{"sec-fetch-site", "cross-site"}], "curl/8.4"},
+          {"Sec-Fetch-Site: same-site", [{"sec-fetch-site", "same-site"}], "curl/8.4"},
+          {"mixed-case values",
+           [{"sec-fetch-site", "Cross-Site"}, {"sec-fetch-mode", "NAVIGATE"}], "curl/8.4"},
+          {"a full cross-site browser header set",
+           [
+             {"sec-fetch-mode", "navigate"},
+             {"sec-fetch-dest", "image"},
+             {"sec-fetch-site", "cross-site"}
+           ], @browser_ua}
+        ] do
+      test "bait hits with #{label} count as ordinary browser misses" do
+        ip = PublicAddress.v4()
+        opts = [ip: ip, headers: unquote(Macro.escape(headers)), ua: unquote(ua)]
+
+        miss(6, "/wp-login.php", opts)
+        assert rules() == []
+        assert bucket_rows("scanner_bait") == 0
+
+        miss(1, "/wp-login.php", opts)
+        assert [rule] = rules()
+        assert rule.cidr == "#{:inet.ntoa(ip)}/32"
+        assert [event] = events()
+        assert event.metadata["reason"] == "miss_threshold"
         assert event.metadata["fetch_metadata"] == true
       end
     end

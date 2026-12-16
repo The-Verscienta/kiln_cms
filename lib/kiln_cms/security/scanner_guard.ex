@@ -81,11 +81,12 @@ defmodule KilnCMS.Security.ScannerGuard do
       verification off (`KILN_CRAWLER_VERIFICATION=false`) the engine's name
       in the user agent is enough. Link-preview fetchers (facebookexternalhit,
       Twitterbot, LinkedInBot) and Slurp are not exempt. **Bait paths count
-      for everyone**: no crawler has a reason to ask for one, and no request
-      header changes that (see "Browser-signed misses" below).
+      for everyone**: no crawler has a reason to ask for one. A bait hit
+      from another site's page is read as an ordinary browser-signed miss
+      (see "Browser-signed misses" below).
 
   A request carrying browser Fetch Metadata is not on this list: its
-  ordinary misses get a bounded allowance, and its bait hits count.
+  ordinary misses get a bounded allowance, then count.
 
   ## Browser-signed misses
 
@@ -95,20 +96,19 @@ defmodule KilnCMS.Security.ScannerGuard do
   send them, with any value, so they never decide whether a miss counts.
   They only size an allowance.
 
-    * A bait hit counts whatever the headers say. A scanner sends the same
-      headers a browser does, and a person has no reason to ask for a bait
-      path. The accepted cost: a hostile page elsewhere can make its
-      visitors' browsers ask for bait paths here (an `<img>` tag is enough),
-      and so get those visitors' addresses blocked for `block_ms`. A recent
-      sign-in from the address still prevents the block (below).
+    * A bait hit counts. One whose `Sec-Fetch-Site` is `cross-site` or
+      `same-site` came from another site's page, so it is charged as an
+      ordinary browser-signed miss (next point) rather than to the bait
+      counter. Every other bait hit, with `Sec-Fetch-Mode` or
+      `Sec-Fetch-Dest` or none of them, charges the bait counter. A recent
+      sign-in from the address prevents the block (below).
     * An ordinary miss from a browser-signed request that names no search
       engine is charged to the same allowance as the claim tally below,
       with the same client key, `threshold` and `window_ms`. While the
       allowance holds, the miss is exempt; past it, the miss also charges the
       ordinary miss counter. A client sending only browser-signed misses
       trips on miss `2 × threshold + 1` of a window. The allowance absorbs a
-      page's stale links and broken same-origin images; it is not a defence
-      against a deliberate lure, which can always send more.
+      page's stale links and broken same-origin images.
     * A search-engine claim keeps its own rules: a verified claim stays
       exempt, a claim proven false counts from its first miss with no
       allowance, and a claim nothing can check is tallied. The allowance is
@@ -283,7 +283,7 @@ defmodule KilnCMS.Security.ScannerGuard do
          ip: ip,
          cidr: cidr,
          key: "#{org_id}|#{cidr}",
-         bait?: bait?(path),
+         bait?: bait?(path) and not from_another_site?(conn),
          claim: miss_policy(claim_policy(conn, ip), browser_signed?),
          fetch_metadata?: browser_signed?,
          request: Recorder.request_context(conn)
@@ -306,6 +306,15 @@ defmodule KilnCMS.Security.ScannerGuard do
     present? = fn name -> Plug.Conn.get_req_header(conn, name) != [] end
 
     present?.("sec-fetch-mode") or present?.("sec-fetch-dest") or cross_site?(conn)
+  end
+
+  # `Sec-Fetch-Site` names another site as the request's initiator. A bait hit
+  # from one is charged as an ordinary browser-signed miss, not as bait.
+  defp from_another_site?(conn) do
+    case Plug.Conn.get_req_header(conn, "sec-fetch-site") do
+      [] -> false
+      [site | _] -> String.downcase(site) in ["cross-site", "same-site"]
+    end
   end
 
   defp cross_site?(conn) do
