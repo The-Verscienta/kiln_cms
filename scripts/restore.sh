@@ -1849,17 +1849,20 @@ refuse_encrypted_dump() {
 # dies when one is set but unusable. $1 = what to add to an error.
 IDENTITY_SOURCE=""
 IDENTITY_FILE=""
+# $1 is set and not only whitespace (a blank key variable counts as unset,
+# as the app treats it).
+nonblank() { [ -n "${1//[[:space:]]/}" ]; }
 find_identity() {
   local file
-  if [ -n "${RESTORE_IDENTITY_FILE//[[:space:]]/}" ]; then
+  if nonblank "${RESTORE_IDENTITY_FILE:-}"; then
     IDENTITY_SOURCE=RESTORE_IDENTITY_FILE
     file="$RESTORE_IDENTITY_FILE"
-  elif [ -n "${BACKUP_ENCRYPTION_KEY_FILE//[[:space:]]/}" ] && [ -n "${BACKUP_ENCRYPTION_KEY//[[:space:]]/}" ]; then
+  elif nonblank "${BACKUP_ENCRYPTION_KEY_FILE:-}" && nonblank "${BACKUP_ENCRYPTION_KEY:-}"; then
     die "both BACKUP_ENCRYPTION_KEY and BACKUP_ENCRYPTION_KEY_FILE are set: unset one, or set RESTORE_IDENTITY_FILE — $1"
-  elif [ -n "${BACKUP_ENCRYPTION_KEY_FILE//[[:space:]]/}" ]; then
+  elif nonblank "${BACKUP_ENCRYPTION_KEY_FILE:-}"; then
     IDENTITY_SOURCE=BACKUP_ENCRYPTION_KEY_FILE
     file="$BACKUP_ENCRYPTION_KEY_FILE"
-  elif [ -n "${BACKUP_ENCRYPTION_KEY//[[:space:]]/}" ]; then
+  elif nonblank "${BACKUP_ENCRYPTION_KEY:-}"; then
     IDENTITY_SOURCE=BACKUP_ENCRYPTION_KEY
     return 0
   else

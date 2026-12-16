@@ -2075,16 +2075,19 @@ verify_encrypted() {
 # never this script's output. scripts/restore.sh has the same helpers.
 IDENTITY_SOURCE=""
 IDENTITY_FILE=""
+# $1 is set and not only whitespace (a blank key variable counts as unset,
+# as the app treats it).
+nonblank() { [ -n "${1//[[:space:]]/}" ]; }
 find_identity() {
-  if [ -n "${BACKUP_ENCRYPTION_KEY_FILE//[[:space:]]/}" ] && [ -n "${BACKUP_ENCRYPTION_KEY//[[:space:]]/}" ]; then
+  if nonblank "${BACKUP_ENCRYPTION_KEY_FILE:-}" && nonblank "${BACKUP_ENCRYPTION_KEY:-}"; then
     die "both BACKUP_ENCRYPTION_KEY and BACKUP_ENCRYPTION_KEY_FILE are set: unset one"
-  elif [ -n "${BACKUP_ENCRYPTION_KEY_FILE//[[:space:]]/}" ]; then
+  elif nonblank "${BACKUP_ENCRYPTION_KEY_FILE:-}"; then
     IDENTITY_SOURCE=BACKUP_ENCRYPTION_KEY_FILE
     IDENTITY_FILE="$BACKUP_ENCRYPTION_KEY_FILE"
     if [ ! -f "$IDENTITY_FILE" ] || [ ! -r "$IDENTITY_FILE" ]; then
       die "BACKUP_ENCRYPTION_KEY_FILE does not name a readable file"
     fi
-  elif [ -n "${BACKUP_ENCRYPTION_KEY//[[:space:]]/}" ]; then
+  elif nonblank "${BACKUP_ENCRYPTION_KEY:-}"; then
     IDENTITY_SOURCE=BACKUP_ENCRYPTION_KEY
   else
     return 1

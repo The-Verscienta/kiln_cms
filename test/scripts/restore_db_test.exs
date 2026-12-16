@@ -1500,14 +1500,17 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
 
       # age got the key only through a pipe, and wrote nothing but /dev/null.
       for line <- ctx.age_log |> File.read!() |> String.split("\n", trim: true) do
-        refute line =~ "AGE-SECRET-KEY"
-        args = line |> String.split("|") |> tl()
-
-        for {flag, value} <- Enum.zip(args, tl(args) ++ [nil]) do
-          if flag == "-i", do: assert(value =~ ~r{\A/dev/fd/\d+\z}, line)
-          if flag == "-o", do: assert(value == "/dev/null", line)
-        end
+        assert_age_call_safe!(line)
       end
+    end
+
+    defp assert_age_call_safe!(line) do
+      refute line =~ "AGE-SECRET-KEY"
+      args = line |> String.split("|") |> tl()
+      pairs = Enum.zip(args, tl(args) ++ [nil])
+
+      for {"-i", value} <- pairs, do: assert(value =~ ~r{\A/dev/fd/\d+\z}, line)
+      for {"-o", value} <- pairs, do: assert(value == "/dev/null", line)
     end
 
     defp refute_restored!(ctx) do
