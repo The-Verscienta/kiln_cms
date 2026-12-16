@@ -74,7 +74,7 @@ Every summary line below that was shortened links to its own entry there.
   ([#3923](https://github.com/The-Verscienta/kiln_cms/pull/3923), part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#restore-sh-decrypts-age-backups))
 - **`bin/backup verify` and `bin/backup preflight` decrypt encrypted (`.age`) backups in memory with `--identity-file ABS_PATH`, or the node's key in key mode, adding a `decrypt` check; no plaintext touches the disk, and `age` isn't needed. A key that can't decrypt fails verify and blocks the preflight.**
   Nothing writes encrypted backups yet. `bin/backup verify` now also refuses to run when it can't turn off core files, as `preflight` did.
-  (part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#bin-backup-decrypts-age-backups))
+  ([#3924](https://github.com/The-Verscienta/kiln_cms/pull/3924), part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#bin-backup-decrypts-age-backups))
 
 ### Changed
 
