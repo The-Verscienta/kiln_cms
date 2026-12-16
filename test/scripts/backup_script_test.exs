@@ -25,6 +25,7 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
 
   alias KilnCMS.Backups.{Artifact, Checksum, MediaArchive, Preflight, PruneStatus, Retention}
   alias KilnCMS.Backups.Retention.Policy
+  alias KilnCMS.Test.AgeStub
   alias KilnCMS.Test.ShellTools
 
   @moduletag :capture_log
@@ -974,8 +975,8 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
 
   # #3824: an encrypted file is its plaintext name with `.age` appended. No
   # producer writes one yet; every reader must already treat it as the same
-  # unit member, partial or refused copy as its plaintext name. `age` itself is
-  # never run: the "ciphertext" here is arbitrary bytes.
+  # unit member, partial or refused copy as its plaintext name. Unless a test
+  # says otherwise, `age` is never run: the "ciphertext" is arbitrary bytes.
   describe "encrypted (.age) files (#3824)" do
     test "prune on a mixed directory deletes exactly what it does on a plaintext one", ctx do
       yesterday = Artifact.stamp(DateTime.add(DateTime.utc_now(), -86_400, :second))
@@ -1080,7 +1081,10 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
 
       assert {out, 0} = backup(ctx, "verify")
       assert out =~ "Newest dump: kiln-db-20260805-031700.dump.age"
-      assert out =~ "\n    dump: encrypted (age): listing needs the key; checksum only\n"
+
+      assert out =~
+               "\n    dump: encrypted (age), and this host has no key (BACKUP_ENCRYPTION_KEY_FILE): checksum only\n"
+
       assert out =~ "sha256: ok (kiln-db-20260805-031700.sha256)"
       assert out =~ "media: ok"
       refute out =~ "pg_restore ran"
@@ -1119,7 +1123,10 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
       assert {out, 0} = backup(ctx, "verify")
       assert out =~ "Newest media backup: #{stamp}"
       for part <- parts, do: assert(out =~ Path.basename(part))
-      assert out =~ "\n    media: encrypted (age): listing needs the key; checksum only\n"
+
+      assert out =~
+               "\n    media: encrypted (age), and this host has no key (BACKUP_ENCRYPTION_KEY_FILE): checksum only\n"
+
       assert out =~ "sha256: ok (kiln-media-#{stamp}.sha256)"
 
       flip_byte!(List.last(parts))
@@ -1131,6 +1138,99 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
       assert {out, status} = backup(ctx, "verify")
       assert status != 0
       assert out =~ "missing part02"
+    end
+
+    # With the node's own key (key mode), verify decrypts: each file once into
+    # nothing, then streamed into pg_restore --list or tar -tzf. `age` is the
+    # stub in `KilnCMS.Test.AgeStub`; the last test runs the real one.
+    test "verify decrypts with the node's key: the file or the value", ctx do
+      AgeStub.install!(ctx.bin)
+      stamp = "20260805-031700"
+      sealed_dump!(ctx, stamp, "PGDMP " <> :crypto.strong_rand_bytes(200_000))
+      sealed_set!(ctx, stamp)
+      key = Path.join(ctx.tmp, "node.key")
+      File.write!(key, AgeStub.identity() <> "\n")
+
+      # A pg_restore that wants a custom-format archive on stdin and, like the
+      # real one, stops reading after the first bytes.
+      stub!(ctx.bin, "pg_restore", """
+      #!/bin/sh
+      [ "$#" = 1 ] && [ "$1" = --list ] || { echo "pg_restore: unexpected $*" >&2; exit 2; }
+      [ "$(head -c 5)" = PGDMP ] || { echo "pg_restore: not an archive" >&2; exit 1; }
+      """)
+
+      for {var, value} <- [
+            {"BACKUP_ENCRYPTION_KEY_FILE", key},
+            {"BACKUP_ENCRYPTION_KEY", AgeStub.identity()}
+          ] do
+        assert {out, 0} = backup(ctx, "verify", [{var, value}]), var
+        assert out =~ "\n    dump: ok (decrypted with the key from #{var})\n", var
+        assert out =~ "sha256: ok (kiln-db-#{stamp}.sha256)", var
+        assert out =~ "\n    media: ok (decrypted with the key from #{var})\n", var
+        assert out =~ "sha256: ok (kiln-media-#{stamp}.sha256)", var
+        refute out =~ "AGE-SECRET-KEY", var
+      end
+    end
+
+    test "verify with the node's key fails the wrong key, a damaged file, or both variables set",
+         ctx do
+      AgeStub.install!(ctx.bin)
+      stamp = "20260805-031700"
+      dump = sealed_dump!(ctx, stamp, "PGDMP plain")
+      sealed_set!(ctx, stamp)
+
+      wrong = [{"BACKUP_ENCRYPTION_KEY", AgeStub.other_identity()}]
+      assert {out, 1} = backup(ctx, "verify", wrong)
+
+      assert out =~
+               "could not decrypt kiln-db-#{stamp}.dump.age: it was encrypted to another key " <>
+                 "(this one's key id is #{AgeStub.key_id(AgeStub.other_identity())})"
+
+      both = [{"BACKUP_ENCRYPTION_KEY", AgeStub.identity()}, {"BACKUP_ENCRYPTION_KEY_FILE", dump}]
+      assert {out, 1} = backup(ctx, "verify", both)
+      assert out =~ "both BACKUP_ENCRYPTION_KEY and BACKUP_ENCRYPTION_KEY_FILE are set"
+
+      File.write!(dump, binary_part(File.read!(dump), 0, 30))
+      File.rm!(Path.join(ctx.backups, "db/kiln-db-#{stamp}.sha256"))
+      assert {out, 1} = backup(ctx, "verify", [{"BACKUP_ENCRYPTION_KEY", AgeStub.identity()}])
+
+      assert out =~
+               "could not decrypt kiln-db-#{stamp}.dump.age: the file is damaged or cut short"
+    end
+
+    test "verify with the node's key and an age older than 1.3 fails, saying why", ctx do
+      AgeStub.install!(ctx.bin, old: true)
+      stamp = "20260805-031700"
+      sealed_dump!(ctx, stamp, "PGDMP plain")
+      app_set!(ctx, stamp)
+
+      assert {out, 1} = backup(ctx, "verify", [{"BACKUP_ENCRYPTION_KEY", AgeStub.identity()}])
+      assert out =~ "cannot read post-quantum keys: verify needs age 1.3 or later"
+    end
+
+    unless AgeStub.real_age(),
+      do: @tag(skip: "needs age 1.3 or later (age-keygen -pq) on PATH")
+
+    test "verify with the real age", ctx do
+      stamp = "20260805-031700"
+      {key, 0} = System.cmd("sh", ["-c", "age-keygen -pq 2>/dev/null"])
+      key_file = Path.join(ctx.tmp, "node.key")
+      File.write!(key_file, key)
+      {recipient, 0} = System.cmd("age-keygen", ["-y", key_file])
+
+      stub!(ctx.bin, "pg_restore", """
+      #!/bin/sh
+      [ "$(head -c 5)" = PGDMP ] || exit 1
+      """)
+
+      plain = Path.join(ctx.tmp, "plain.dump")
+      File.write!(plain, "PGDMP " <> :crypto.strong_rand_bytes(300_000))
+      dump = Path.join(ctx.backups, "db/kiln-db-#{stamp}.dump.age")
+      {_, 0} = System.cmd("age", ["-r", String.trim(recipient), "-o", dump, plain])
+      app_set!(ctx, stamp)
+
+      assert {out, 0} = backup(ctx, "verify", [{"BACKUP_ENCRYPTION_KEY_FILE", key_file}])
+      assert out =~ "dump: ok (decrypted with the key from BACKUP_ENCRYPTION_KEY_FILE)"
     end
 
     test "verify refuses a media set mixing .age and plaintext archives", ctx do
@@ -3858,6 +3958,8 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
       {"PGSSLROOTCERT", nil},
       {"DATABASE_SSL", nil},
       {"DATABASE_SSL_CACERTFILE", nil},
+      {"BACKUP_ENCRYPTION_KEY", nil},
+      {"BACKUP_ENCRYPTION_KEY_FILE", nil},
       {"TMPDIR", ctx.scratch},
       {"COPYFILE_DISABLE", "1"},
       {"PATH", ctx.bin <> ":" <> System.get_env("PATH")}
@@ -3970,6 +4072,41 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
       ])
 
     path
+  end
+
+  # A dump sealed by the age stub, and its sidecar over the ciphertext.
+  defp sealed_dump!(ctx, stamp, plaintext) do
+    path = Path.join(ctx.backups, "db/kiln-db-#{stamp}.dump.age")
+    File.write!(path, AgeStub.seal(plaintext))
+    {:ok, hex, _} = Checksum.file(path)
+
+    :ok =
+      Checksum.write_sidecar(Path.join(ctx.backups, "db/kiln-db-#{stamp}.sha256"), [
+        {Path.basename(path), hex}
+      ])
+
+    path
+  end
+
+  # A real media set sealed by the age stub, its sidecar over the ciphertext.
+  defp sealed_set!(ctx, stamp) do
+    sealed =
+      for path <- app_set!(ctx, stamp) do
+        File.write!(path <> ".age", AgeStub.seal(File.read!(path)))
+        File.rm!(path)
+        path <> ".age"
+      end
+
+    entries =
+      for part <- sealed do
+        {:ok, hex, _} = Checksum.file(part)
+        {Path.basename(part), hex}
+      end
+
+    :ok =
+      Checksum.write_sidecar(Path.join(ctx.backups, "media/kiln-media-#{stamp}.sha256"), entries)
+
+    sealed
   end
 
   # An encrypted part set of `n` parts and its sidecar.

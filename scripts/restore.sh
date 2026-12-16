@@ -91,11 +91,17 @@
 #
 # Encrypted backups (#3824): a dump, archive or part whose name ends in `.age`
 # (`kiln-db-<stamp>.dump.age`, `kiln-media-<stamp>[.partNN].tar.gz.age`) is
-# refused by `db`, `drill` and `media` before anything is read or restored,
-# after its sidecar, when one is beside it, has been checked (a mismatch
-# refuses as above). This release cannot decrypt: the refusal prints the
-# `age -d` command for each file. A media set mixing `.age` and plaintext
-# files is refused.
+# decrypted with the private key in RESTORE_IDENTITY_FILE (a file), or else the
+# backup node's own BACKUP_ENCRYPTION_KEY_FILE or BACKUP_ENCRYPTION_KEY. It
+# needs age 1.3 or later on PATH, which is checked before the target is read.
+# Its sidecar, when one is beside it, is checked over the encrypted bytes; then
+# each file is decrypted once into nothing, which authenticates every byte of
+# it, before anything reads its contents. A wrong key or a damaged file stops
+# there. The restore then streams the decrypted bytes into pg_restore or tar:
+# no decrypted copy is ever written to disk, and the key never appears in a
+# command line or in this script's output. With no key set, an encrypted file
+# is refused before anything is read or restored, and the refusal says how to
+# give one. A media set mixing `.age` and plaintext files is refused.
 #
 # `db` is destructive on the target (--clean drops existing objects first) —
 # it refuses to run without confirmation. `drill` expects a throwaway target
@@ -1542,8 +1548,16 @@ preflight_connect() {
 }
 
 preflight_dump() {
-  local rc=0
-  pg_restore --list "$1" 2>&1 >/dev/null | sanitize_errors || rc=${PIPESTATUS[0]}
+  local rc=0 st
+  if [ "$ENCRYPTED_DUMP" = 1 ]; then
+    age_decrypt -- "$1" 2>/dev/null | drained pg_restore --list 2>&1 >/dev/null | sanitize_errors || {
+      st=("${PIPESTATUS[@]}")
+      rc="${st[1]}"
+      [ "${st[0]}" = 0 ] || rc=1
+    }
+  else
+    pg_restore --list "$1" 2>&1 >/dev/null | sanitize_errors || rc=${PIPESTATUS[0]}
+  fi
   [ "$rc" = 0 ] || die "pg_restore cannot read $(basename -- "$1") — nothing was restored or ended"
 }
 
@@ -1579,8 +1593,23 @@ do_restore() {
   # --clean --if-exists: idempotent over a previous restore. --no-owner /
   # --no-privileges mirrors how the dump was taken.
   LOAD_RC=0
-  pg_tool pg_restore --no-owner --no-privileges --clean --if-exists --no-password \
-    --dbname="$PG_CONN_URL" "$dump" 2>&1 >/dev/null | sanitize_errors || LOAD_RC=${PIPESTATUS[0]}
+  if [ "$ENCRYPTED_DUMP" = 1 ]; then
+    # The decrypted bytes go straight into pg_restore: none reach the disk.
+    local st
+    age_decrypt -- "$dump" 2>/dev/null |
+      pg_tool pg_restore --no-owner --no-privileges --clean --if-exists --no-password \
+        --dbname="$PG_CONN_URL" 2>&1 >/dev/null | sanitize_errors || {
+      st=("${PIPESTATUS[@]}")
+      LOAD_RC="${st[1]}"
+      if [ "${st[0]}" != 0 ]; then
+        warn "age stopped part way through decrypting $(basename -- "$dump") (exit ${st[0]}), so pg_restore got only part of it: did the file change since it was checked?"
+        [ "$LOAD_RC" != 0 ] || LOAD_RC=1
+      fi
+    }
+  else
+    pg_tool pg_restore --no-owner --no-privileges --clean --if-exists --no-password \
+      --dbname="$PG_CONN_URL" "$dump" 2>&1 >/dev/null | sanitize_errors || LOAD_RC=${PIPESTATUS[0]}
+  fi
   if [ "$LOAD_RC" = 0 ]; then say "    done."; fi
   end_and_check_access
 }
@@ -1633,12 +1662,13 @@ setup_target() {
 }
 
 cmd_db() {
-  if [ -f "${1:-}" ]; then refuse_encrypted_dump "$1"; fi
+  if [ -f "${1:-}" ]; then prepare_encrypted_dump "$1"; fi
   setup_target db
   local dump="${1:-}"
   [ -n "$dump" ] || die "usage: $0 db <dump-file>"
   [ -f "$dump" ] || die "no such file: $dump"
   verify_dump "$dump"
+  if [ "$ENCRYPTED_DUMP" = 1 ]; then authenticate_encrypted "$dump" "nothing was restored"; fi
   preflight_dump "$dump"
   confirm
   do_restore "$dump"
@@ -1766,8 +1796,8 @@ db_name_re='^kiln-db-([0-9]{8}-[0-9]{6})\.dump(\.age)?$'
 # In a variable: bash 3.2 reads a quoted right-hand side of `=~` literally.
 age_suffix_re='\.age$'
 
-# Refuse encrypted files $3... (#3824): this release has no key and never
-# decrypts. One line per file with the command that decrypts it, then one on
+# Refuse encrypted files $3... (#3824) when no key is set (find_identity):
+# one line per file with the command that decrypts it, then one on
 # what to run next. $1 = the sidecar that was checked just now (empty: none was
 # beside them), $2 = what to add to that line (may be empty). Exits 1.
 refuse_encrypted() {
@@ -1780,14 +1810,14 @@ refuse_encrypted() {
   fi
   for f in "$@"; do
     name="$(basename -- "$f")"
-    warn "${f} is encrypted (age); this release can't decrypt it. Decrypt it into another directory first: age -d -i <key file> -o <dir>/${name%.age} ${f}"
+    warn "${f} is encrypted (age), and no key is set to decrypt it. Set RESTORE_IDENTITY_FILE to the file holding its private key (AGE-SECRET-KEY-PQ-1…) and run this again, or decrypt it into another directory first: age -d -i <key file> -o <dir>/${name%.age} ${f}"
   done
   if [ -n "$sidecar" ]; then
     lead="Its sidecar ${sidecar} lists the encrypted ${what}, which ${was} checked just now"
   else
     lead="${it} has no sidecar"
   fi
-  warn "${lead}, so run restore.sh on the decrypted ${what} (from <dir>, which has no sidecar; it warns that there is no checksum, and RESTORE_REQUIRE_CHECKSUM=1 refuses it)${extra}."
+  warn "${lead}. If you decrypt by hand, run restore.sh on the decrypted ${what} (from <dir>, which has no sidecar; it warns that there is no checksum, and RESTORE_REQUIRE_CHECKSUM=1 refuses it)${extra}."
   exit 1
 }
 
@@ -1808,6 +1838,137 @@ refuse_encrypted_dump() {
     fi
   fi
   refuse_encrypted "$sidecar" " — nothing was restored" "$1"
+}
+
+# --- decrypting (#3824) ------------------------------------------------------
+# Where the private key comes from: RESTORE_IDENTITY_FILE, else the backup
+# node's own BACKUP_ENCRYPTION_KEY_FILE or BACKUP_ENCRYPTION_KEY (key mode).
+# Only age reads it: identity_text hands it over through a pipe (the printf
+# builtin for the value form), so it is never in a command line, never in this
+# script's output and never written to disk. Returns 1 when no key is set;
+# dies when one is set but unusable. $1 = what to add to an error.
+IDENTITY_SOURCE=""
+IDENTITY_FILE=""
+find_identity() {
+  local file
+  if [ -n "${RESTORE_IDENTITY_FILE//[[:space:]]/}" ]; then
+    IDENTITY_SOURCE=RESTORE_IDENTITY_FILE
+    file="$RESTORE_IDENTITY_FILE"
+  elif [ -n "${BACKUP_ENCRYPTION_KEY_FILE//[[:space:]]/}" ] && [ -n "${BACKUP_ENCRYPTION_KEY//[[:space:]]/}" ]; then
+    die "both BACKUP_ENCRYPTION_KEY and BACKUP_ENCRYPTION_KEY_FILE are set: unset one, or set RESTORE_IDENTITY_FILE — $1"
+  elif [ -n "${BACKUP_ENCRYPTION_KEY_FILE//[[:space:]]/}" ]; then
+    IDENTITY_SOURCE=BACKUP_ENCRYPTION_KEY_FILE
+    file="$BACKUP_ENCRYPTION_KEY_FILE"
+  elif [ -n "${BACKUP_ENCRYPTION_KEY//[[:space:]]/}" ]; then
+    IDENTITY_SOURCE=BACKUP_ENCRYPTION_KEY
+    return 0
+  else
+    return 1
+  fi
+  if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+    die "${IDENTITY_SOURCE} does not name a readable file — $1"
+  fi
+  IDENTITY_FILE="$file"
+}
+
+# The key, each line trimmed as the app trims it (a stray space or CR would
+# otherwise make age refuse a key the node boots with). Only ever piped.
+identity_text() {
+  if [ "$IDENTITY_SOURCE" = BACKUP_ENCRYPTION_KEY ]; then
+    printf '%s\n' "$BACKUP_ENCRYPTION_KEY"
+  else
+    cat -- "$IDENTITY_FILE"
+  fi | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
+}
+
+# The key ids of the key in use (sha256: + the SHA-256 of its public
+# recipient, as Kiln records them), comma-separated; for error messages.
+identity_key_ids() {
+  local r ids=""
+  while IFS= read -r r; do
+    [ -n "$r" ] || continue
+    ids="${ids:+${ids}, }sha256:$(printf '%s' "$r" | sha256_hex)"
+  done < <(identity_text | age-keygen -y 2>/dev/null || true)
+  printf '%s' "${ids:-unknown}"
+}
+
+sha256_hex() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum | cut -d' ' -f1
+  else
+    shasum -a 256 | cut -d' ' -f1
+  fi
+}
+
+# age 1.3 or later: a round trip through a throwaway post-quantum key, which an
+# older age (Debian 13's apt package is 1.2) cannot make. $1 = what to add to
+# an error.
+AGE_CHECKED=0
+require_age() {
+  local k r out=""
+  [ "$AGE_CHECKED" = 0 ] || return 0
+  if ! command -v age >/dev/null 2>&1 || ! command -v age-keygen >/dev/null 2>&1; then
+    die "age is not installed: decrypting a backup needs age 1.3 or later and age-keygen on PATH (docs/backups.md, \"Restoring an encrypted backup\") — $1"
+  fi
+  if k="$(age-keygen -pq 2>/dev/null)" && r="$(printf '%s\n' "$k" | age-keygen -y 2>/dev/null)"; then
+    out="$(printf ok | age -r "$r" 2>/dev/null | age -d -i <(printf '%s\n' "$k") 2>/dev/null)" || out=""
+  fi
+  [ "$out" = ok ] ||
+    die "this age ($(age --version 2>/dev/null || echo "version unknown")) cannot read post-quantum keys: decrypting a backup needs age 1.3 or later (docs/backups.md, \"Restoring an encrypted backup\") — $1"
+  AGE_CHECKED=1
+}
+
+# age -d with the key, for file $1 and any options before it. Once loading has
+# started a hangup no longer stops it, as pg_tool does for pg_restore: either
+# end of the pipe dying would cut the restore short.
+age_decrypt() {
+  (
+    if [ "$ACCESS_STATE" = pending ]; then trap '' HUP; fi
+    exec age -d -i <(identity_text) "$@"
+  )
+}
+
+# Runs "$@" on stdin, then reads the rest of stdin into nothing: a reader that
+# stops early (pg_restore --list reads only the table of contents) must not
+# leave age to die of SIGPIPE, or a good file would fail and, with age's status
+# ignored, a truncated one would pass.
+drained() {
+  local s=0
+  "$@" || s=$?
+  cat >/dev/null
+  return "$s"
+}
+
+# Decrypts $1 into nothing: every chunk is authenticated and the end is
+# checked, so a wrong key, a damaged file or a truncated one stops here, before
+# anything reads its contents. $2 = what to add to an error.
+authenticate_encrypted() {
+  local err name why
+  name="$(basename -- "$1")"
+  say "==> Decrypting ${name} to check it (key from ${IDENTITY_SOURCE})"
+  if ! err="$(age_decrypt -o /dev/null -- "$1" 2>&1)"; then
+    case "$err" in
+      *"no identity matched"*)
+        why="it was encrypted to another key (this one's key id is $(identity_key_ids)), or its header is damaged"
+        ;;
+      *'reading "/dev/fd'* | *"malformed secret key"* | *"unknown identity type"* | *"no identities"* | *"no secret keys"*)
+        why="the key in ${IDENTITY_SOURCE} could not be read: it must hold an age post-quantum identity (AGE-SECRET-KEY-PQ-1…)"
+        ;;
+      *) why="the file is damaged or cut short" ;;
+    esac
+    err="$(printf '%s\n' "$err" | sed -n 's/^age: error: //p' | head -n 1)"
+    die "could not decrypt ${name}: ${why} (age: ${err:-failed}) — $2"
+  fi
+}
+
+# db and drill given an encrypted dump ($1): refused, as before, when no key is
+# set; otherwise age is checked now, before the target is read.
+ENCRYPTED_DUMP=0
+prepare_encrypted_dump() {
+  [[ "$1" =~ $age_suffix_re ]] || return 0
+  find_identity "nothing was restored" || refuse_encrypted_dump "$1"
+  require_age "nothing was restored"
+  ENCRYPTED_DUMP=1
 }
 
 # Verify dump $1 against its sidecar kiln-db-<stamp>.sha256 in the same
@@ -1871,9 +2032,15 @@ cleanup_tmp() {
 # Names are escaped by both tools, so a record is one line. Extracting into a
 # staging directory to inspect the result instead would itself write through
 # the hostile link, so the listing is the only safe place to check.
+MEDIA_ENCRYPTED=0
 unsafe_members() {
-  tar -tzf "$1" >"$LIST_TMP" || return 2
-  tar -tvzf "$1" >"${LIST_TMP}.v" || return 2
+  if [ "$MEDIA_ENCRYPTED" = 1 ]; then
+    age_decrypt -- "$1" 2>/dev/null | drained tar -tzf - >"$LIST_TMP" || return 2
+    age_decrypt -- "$1" 2>/dev/null | drained tar -tvzf - >"${LIST_TMP}.v" || return 2
+  else
+    tar -tzf "$1" >"$LIST_TMP" || return 2
+    tar -tvzf "$1" >"${LIST_TMP}.v" || return 2
+  fi
   grep -E '^/|(^|/)\.\.(/|$)' "$LIST_TMP" || true
   unsafe_links "${LIST_TMP}.v"
 }
@@ -2076,6 +2243,12 @@ cmd_media() {
     done
   fi
 
+  # --- an encrypted set needs a key (or is refused below) ---
+  local have_key=0
+  if [ "$encrypted" = 1 ] && find_identity "nothing was extracted"; then
+    have_key=1
+  fi
+
   # --- checksums, before anything is extracted ---
   local sidecar="" sidecar_path checked=""
   if [ "$kind" != foreign ]; then
@@ -2101,7 +2274,7 @@ cmd_media() {
     sha_check "$MEDIA_DIR_SRC" "$sidecar" ||
       die "checksum verification FAILED — nothing was extracted"
     checked="$sidecar"
-  elif [ "$encrypted" = 0 ]; then
+  elif [ "$encrypted" = 0 ] || [ "$have_key" = 1 ]; then
     warn_no_checksum "${sidecar:-a kiln-media-<stamp>.sha256 sidecar}"
     if [ "${RESTORE_REQUIRE_CHECKSUM:-}" = "1" ]; then
       die "RESTORE_REQUIRE_CHECKSUM=1 and no checksum was found — nothing was extracted"
@@ -2114,8 +2287,8 @@ cmd_media() {
     fi
   fi
 
-  # --- an encrypted set: checked against its sidecar above, never read ---
-  if [ "$encrypted" = 1 ]; then
+  # --- an encrypted set with no key: checked against its sidecar above, never read ---
+  if [ "$encrypted" = 1 ] && [ "$have_key" = 0 ]; then
     local extra="" files=()
     if [ "$kind" = parts ]; then
       extra="; a part set restored that way also needs RESTORE_ALLOW_PARTS_WITHOUT_CHECKSUM=1"
@@ -2124,6 +2297,15 @@ cmd_media() {
       files+=("${MEDIA_DIR_SRC}/${name}")
     done <<<"$sorted"
     refuse_encrypted "$checked" "${extra} — nothing was extracted" "${files[@]}"
+  fi
+
+  # --- an encrypted set: every part authenticated before any is read ---
+  if [ "$encrypted" = 1 ]; then
+    require_age "nothing was extracted"
+    MEDIA_ENCRYPTED=1
+    while IFS= read -r name; do
+      authenticate_encrypted "${MEDIA_DIR_SRC}/${name}" "nothing was extracted"
+    done <<<"$sorted"
   fi
 
   # --- extraction safety: list every part first ---
@@ -2147,13 +2329,18 @@ cmd_media() {
   while IFS= read -r name; do
     i=$((i + 1))
     echo "==> [${i}/${total}] Extracting ${name} → ${RESTORE_MEDIA_DIR}"
-    tar -xzf "${MEDIA_DIR_SRC}/${name}" -C "$RESTORE_MEDIA_DIR"
+    if [ "$MEDIA_ENCRYPTED" = 1 ]; then
+      age_decrypt -- "${MEDIA_DIR_SRC}/${name}" 2>/dev/null | drained tar -xzf - -C "$RESTORE_MEDIA_DIR" ||
+        die "decrypting or extracting ${name} failed part way — ${RESTORE_MEDIA_DIR} may hold part of this set"
+    else
+      tar -xzf "${MEDIA_DIR_SRC}/${name}" -C "$RESTORE_MEDIA_DIR"
+    fi
   done <<<"$sorted"
   echo "    done."
 }
 
 cmd_drill() {
-  if [ -f "${1:-}" ]; then refuse_encrypted_dump "$1"; fi
+  if [ -f "${1:-}" ]; then prepare_encrypted_dump "$1"; fi
   setup_target drill
   local dump="${1:-}"
   [ -n "$dump" ] || die "usage: $0 drill <dump-file>"
@@ -2168,6 +2355,7 @@ cmd_drill() {
   esac
 
   verify_dump "$dump"
+  if [ "$ENCRYPTED_DUMP" = 1 ]; then authenticate_encrypted "$dump" "nothing was restored"; fi
   preflight_dump "$dump"
   if [ "$HOLD" = 0 ]; then accounts_kept_banner; fi
   do_restore "$dump"
