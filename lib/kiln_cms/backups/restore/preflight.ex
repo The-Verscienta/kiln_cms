@@ -22,14 +22,14 @@ defmodule KilnCMS.Backups.Restore.Preflight do
        (`KilnCMS.Backups.Restore.Set`, `KilnCMS.Backups.Verify`).
     4. A dump whose checks passed: its contents list and migration versions
        (`KilnCMS.Backups.Restore.Archive`).
-    6. An encrypted component (#3824, ADR 0112), only with a key
+    5. An encrypted component (#3824, ADR 0112), only with a key
        (`--identity-file`, else the configured key in key mode;
        `KilnCMS.Backups.Restore.Key`): each file is decrypted in full into
        nothing first, then a dump's plaintext is streamed into `pg_restore`'s
        standard input for the steps above
        (`KilnCMS.Backups.Restore.Decrypt`). Without a key it blocks, as
        before. A key on a node without ML-KEM-768 blocks too.
-    5. The migration files this release ships, the database facts
+    6. The migration files this release ships, the database facts
        (`KilnCMS.Backups.Restore.DatabaseFacts`), and the host
        (`KilnCMS.Backups.Restore.LocalFacts`).
 

@@ -7318,8 +7318,9 @@ environment (`config/runtime/prod/backups.exs`).
 > the encryption setting so you can prepare it. A later release encrypts the
 > database dump and the media parts in the app and in `scripts/backup.sh`
 > together. Until then, every backup is written as before, in plaintext,
-> even with a key set. What already reads encrypted files (`scripts/restore.sh`
-> and `scripts/backup.sh verify` decrypt them) is in
+> even with a key set. What already reads encrypted files (`scripts/restore.sh`,
+> `scripts/backup.sh verify`, `bin/backup verify` and `bin/backup preflight`
+> decrypt them) is in
 > [the next section](#encrypted-backup-files-what-this-release-already-reads).
 
 Kiln encrypts backups as standard [age](https://age-encryption.org) files,
@@ -7335,13 +7336,17 @@ There are two modes:
 
 - **Key mode** (`BACKUP_ENCRYPTION_KEY_FILE`): the server holds the key, so
   it can encrypt and also decrypt its own backups to verify and restore
-  them. `scripts/backup.sh verify` and `scripts/restore.sh` already decrypt
-  with this key when it is set in their environment; the app's own checks
-  don't yet. If the server is compromised, so are the backups it can read.
+  them. `bin/backup verify` and `bin/backup preflight` already decrypt with
+  this key, and so do `scripts/backup.sh verify` and `scripts/restore.sh`
+  when it is set in their environment. If the server is compromised, so are
+  the backups it can read.
 - **Recipient mode** (`BACKUP_ENCRYPTION_RECIPIENT`): the server holds only
   a public recipient. It can encrypt and never decrypt. A compromised
   server can't read its old backups. Restoring needs the key, from wherever
-  you keep it.
+  you keep it, and so does checking what is inside a backup: without it,
+  `bin/backup verify` checks only the encrypted files' checksums, and
+  `bin/backup preflight` blocks. Give them the key for one run with
+  `--identity-file` ([below](#check-an-encrypted-backup-before-you-restore-it)).
 
 The recommended setup combines them: a key on the server, plus a recipient
 whose key you keep offline. Every backup goes to both, and either key
@@ -7388,8 +7393,9 @@ and restart. The variables are in
 ### Encrypted backup files: what this release already reads
 
 Nothing writes an encrypted backup yet. This release does teach every part
-of Kiln that reads backup files to recognise one, and `scripts/restore.sh`
-and `scripts/backup.sh verify` to decrypt one, so every release that can
+of Kiln that reads backup files to recognise one, and `scripts/restore.sh`,
+`scripts/backup.sh verify`, `bin/backup verify` and `bin/backup preflight`
+to decrypt one, so every release that can
 write an encrypted backup can also read it back. If you encrypt files by
 hand with `age`, this is how Kiln treats them.
 
@@ -7419,10 +7425,12 @@ manifest entry its key ids aren't known, and none are shown.
 
 **Verify.** `bin/backup verify`
 ([Verify a backup](backup-cli.md#verify-a-backup)) checks an encrypted
-dump's checksum, size and sidecar as usual. It does not decrypt in this
-release, so it does not run `pg_restore --list` on it: the check reads
-`skipped  pg_restore  … encrypted: listing needs the key`, and that is not a
-failure. Encrypted media parts are hashed like plaintext ones.
+file's checksum, size and sidecar as usual, then decrypts it when it has a
+key: `--identity-file`, or the node's own key in key mode
+([Check an encrypted backup before you restore it](#check-an-encrypted-backup-before-you-restore-it)).
+Without one, it doesn't list an encrypted dump: its `pg_restore` check is
+skipped with the code `encrypted` and the hint "pass --identity-file <key
+file> to decrypt it", and that is not a failure.
 
 `scripts/backup.sh verify` decrypts when it has the key:
 
@@ -7476,9 +7484,10 @@ encrypted copy, say) is left alone.
 
 **Restoring.** There is no restore in the app. Of the restore tools:
 
-- The restore preflight (`bin/backup preflight`) still blocks an encrypted
-  component: "this component is encrypted (age), and this release can't
-  decrypt it".
+- The restore preflight (`bin/backup preflight`) checks an encrypted
+  component when it has a key, as `bin/backup verify` does, and blocks it
+  (`encrypted`) when it has none
+  ([Check an encrypted backup before you restore it](#check-an-encrypted-backup-before-you-restore-it)).
 - `scripts/restore.sh db`, `drill` and `media` decrypt a `.age` file with a
   key you give them, as the next section describes. With no key set, they
   refuse it before they read or change anything, as before: they check it
@@ -7487,6 +7496,105 @@ encrypted copy, say) is left alone.
 
 Backups written before encryption stay plaintext, and keep restoring as
 before. Nothing re-encrypts them.
+
+### Check an encrypted backup before you restore it
+
+`bin/backup verify` and `bin/backup preflight` decrypt an encrypted backup
+in the release's own VM, with Kiln's implementation of age, so they don't
+need `age` on the host. They need what a node with an encryption setting
+needs to boot: an OTP built against OpenSSL 3.5 or later, which has
+ML-KEM-768. The release image has it.
+
+The key is, in this order:
+
+1. **`--identity-file PATH`**, the absolute path of an age post-quantum key
+   file (`AGE-SECRET-KEY-PQ-1…`, as `age-keygen -pq` writes it). It must be
+   readable by the user `bin/backup` runs as. A relative path is a usage
+   error (exit `2`). A file that can't be read ends the command with
+   `identity_file_unreadable`, and one that doesn't hold exactly one such key
+   with `identity_file_invalid`; nothing is checked, and the file's content
+   is never printed.
+2. **Else, in key mode, the node's own key** (`BACKUP_ENCRYPTION_KEY_FILE` or
+   `BACKUP_ENCRYPTION_KEY`). `bin/backup` starts a VM of its own
+   ([Where each command runs](backup-cli.md#where-each-command-runs)), so the
+   variable has to be set in the environment you run it in, as it is for
+   the node.
+3. **Else none.** A recipient-mode node holds no key: `verify` checks only
+   the encrypted files' checksums and sidecar, and `preflight` blocks an
+   encrypted component (`encrypted`), its detail naming `--identity-file`
+   and the `age -d` command that decrypts each file by hand.
+
+Starting point: the backup's files are in this node's `BACKUP_DIR` (the
+dump in `db/`, the media set in `media/`, each beside its `.sha256`), and
+you are in the release directory.
+
+1. **In recipient mode, or with the offline key, put the key in a file**
+   that only the user running `bin/backup` can read, as in step 2 of
+   [Restoring an encrypted backup](#restoring-an-encrypted-backup). Never
+   paste the key on the command line. (`bin/backup` won't echo an argument
+   that looks like an age secret key in its usage errors, but your shell
+   history and the process list still see it.) In key mode, skip this step.
+2. **Verify it:**
+
+   ```bash
+   bin/backup verify 20261126-031700 --identity-file /root/kiln-backup-key.txt
+   ```
+
+   Leave out `--identity-file` in key mode. Each encrypted file gets a
+   `decrypt` check: the whole file is decrypted into nothing, which
+   authenticates every chunk. A dump that passed is then streamed into
+   `pg_restore --list`:
+
+   ```text
+     ok      sha256     kiln-db-20261126-031700.dump.age: matches the digest the backup recorded
+     ok      sidecar    kiln-db-20261126-031700.sha256: lists the recorded digests
+     ok      decrypt    kiln-db-20261126-031700.dump.age: decrypts with the key (3f1c0a9e5b7d2c44): every chunk authenticated
+     ok      pg_restore kiln-db-20261126-031700.dump.age: pg_restore --list reads the decrypted dump
+   ```
+
+   The id in brackets is the first 16 hex digits of the key's id, as
+   **Backups → Settings** shows it. Media parts get the `decrypt` check only.
+   With `--json`, each `decrypt` check carries `key_ids`, the full
+   `sha256:…` ids the backup recorded for the file. The command exits `0`
+   when the backup verified.
+3. **Before a restore, run the preflight with the same key:**
+
+   ```bash
+   bin/backup preflight 20261126-031700 --identity-file /root/kiln-backup-key.txt
+   ```
+
+   Its **Backup** section has a `decrypt` line for each encrypted file
+   ("decrypts with the key given: every chunk authenticated"), then the
+   dump's listing and migration versions, read from the decrypted stream as
+   for a plaintext dump. The rest is as in
+   [Check a backup before a restore](backup-cli.md#check-a-backup-before-a-restore).
+   Reading the versions from a pipe decrypts most of the dump again, so an
+   encrypted dump takes longer to check than a plaintext one.
+
+Nothing decrypted is written to disk: the plaintext exists only in the
+command's memory and on its way into `pg_restore`'s standard input, and
+`pg_restore` may not write a file. When `verify` decrypts, it gets the
+preflight's protections: Erlang's crash file is turned off before the key
+is read, and its work runs in a process that logs nothing. `bin/backup`
+turns off core files for every `verify` and `preflight`, and refuses to run
+when it can't (`core_limit`). `mix kiln.backup.verify` and
+`mix kiln.backup.preflight` don't turn off core files.
+
+A key was asked for, so a check that couldn't use it fails: `verify` is not
+verified and exits `1`, and the preflight blocks. What each failure means:
+
+| Code | Meaning |
+|---|---|
+| `wrong_key` | The file isn't encrypted to this key. `verify` names the keys it needs by their short ids (`--json`: `key_ids`); the preflight puts the full ids in the check's `values`. Compare them with **Backups → Settings** or the file's `key_ids` in `manifest.json`. |
+| `header_damaged` | The backup recorded this key, but the file's header doesn't open with it. |
+| `wrong_key_or_damaged` | The file doesn't open with this key, and the backup recorded no key ids to tell which. |
+| `damaged` (`verify`), `encrypted_damaged` (`preflight`) | The header opened, but the content is damaged or cut short. Fetch the file again, or use another copy. |
+| `decrypt_changed` (`verify`), `files_changed` (`preflight`) | The dump decrypted in full, then stopped decrypting while `pg_restore` read it: it changed in between. |
+| `no_ml_kem` | This node's crypto library has no ML-KEM-768, so nothing was decrypted. Run it where OTP is built against OpenSSL 3.5 or later. |
+| `key_unreadable` | Key mode, and the configured key couldn't be read now. Pass `--identity-file`. |
+
+The full list of codes and the JSON fields is in
+[An encrypted backup](backup-cli.md#an-encrypted-backup).
 
 ### Restoring an encrypted backup
 
@@ -9361,9 +9469,12 @@ backups are. Work from the copy you kept outside Kiln
    the command and give it the `.dump.age` file. After the checksum line it
    prints `==> Decrypting kiln-db-<stamp>.dump.age to check it (key from
    RESTORE_IDENTITY_FILE)`, and a wrong key or a damaged file stops there,
-   before the prompt. `bin/backup preflight` can't decrypt in this release
-   and blocks an encrypted component; `restore.sh` makes the same checks
-   itself. See
+   before the prompt. `bin/backup preflight` checks an encrypted component
+   only with a key: add `--identity-file <absolute path to your key file>`
+   (the release's user must be able to read it), or it blocks the component
+   as `encrypted`. See
+   [Check an encrypted backup before you restore it](#check-an-encrypted-backup-before-you-restore-it)
+   and
    [Restoring an encrypted backup](#restoring-an-encrypted-backup).
 
    **Carry on only when the script exits 0 and its last line is exactly
