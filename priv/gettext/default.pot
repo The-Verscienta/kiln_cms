@@ -2687,6 +2687,11 @@ msgstr ""
 msgid "A second factor was removed"
 msgstr ""
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "A section's layout goes with its fields: renaming, moving or deleting a section's last field moves or deletes the layout in the same save. If that fails, the field is not saved either."
+msgstr ""
+
 #: lib/kiln_cms/security/posture/checks/core_security_notices.ex
 #, elixir-autogen, elixir-format
 msgid "A security notice covers Kiln %{version}."
@@ -3100,6 +3105,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/calendar_live.ex
 #, elixir-autogen, elixir-format
 msgid "About lanes"
+msgstr ""
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "About section layouts"
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
@@ -12777,6 +12787,11 @@ msgstr ""
 msgid "From BACKUP_RCLONE_REMOTE — change it in the server's environment"
 msgstr ""
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "From a newer release"
+msgstr ""
+
 #: lib/kiln_cms_web/live/image_backend_live.ex
 #, elixir-autogen, elixir-format
 msgid "From a release, such as Kiln's Docker image (in /app):"
@@ -19775,6 +19790,12 @@ msgstr ""
 msgid "Parent"
 msgstr ""
 
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "Parent in the trash"
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #: lib/kiln_cms_web/live/structure_live.ex
 #, elixir-autogen, elixir-format
 msgid "Parent unavailable"
@@ -23823,6 +23844,11 @@ msgstr ""
 #: lib/kiln_cms_web/components/content_editor/block_canvas_components.ex
 #, elixir-autogen, elixir-format
 msgid "Section break — no editable fields."
+msgstr ""
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Section layouts"
 msgstr ""
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
