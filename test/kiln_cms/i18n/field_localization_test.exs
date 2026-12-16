@@ -25,7 +25,9 @@ defmodule KilnCMS.I18n.FieldLocalizationTest do
   require Ash.Query
 
   alias KilnCMS.CMS
+  alias KilnCMS.CMS.Page
   alias KilnCMS.CMS.Translations
+  alias KilnCMS.CMS.WorkingCopy
   alias KilnCMS.Firing.Engine
   alias KilnCMS.FixturePlugin.ProductCardBlock
   alias KilnCMS.I18n.FieldFallback
@@ -350,6 +352,118 @@ defmodule KilnCMS.I18n.FieldLocalizationTest do
       [%Ash.Union{value: out}] = published.blocks
       assert out.name == "Chaussure"
       assert out.image_url == "new.png"
+    end
+
+    # #3373: the copy holds the custom fields, and its base is what it holds
+    # (it never changed them; the live row moved since). The sync rewrites
+    # both, and the base follows the held side.
+    test "a held copy that matched its base is re-based on the held side" do
+      actor = admin()
+      price = field(actor, "price", :shared)
+      note = field(actor, "note", :localized)
+      {en, fr} = document(actor, %{custom_fields: %{price.name => "10", note.name => "Bonjour"}})
+
+      {:ok, fr} =
+        CMS.save_page_working_copy(
+          reload(fr),
+          %{
+            working_title: fr.title,
+            fields: %{"custom_fields" => %{price.name => "10", note.name => "Bonjour !"}}
+          },
+          actor: actor,
+          tenant: fr.org_id
+        )
+
+      held = fr.working_fields["custom_fields"]
+
+      Ash.Seed.update!(fr, %{
+        custom_fields: %{price.name => "10", note.name => "Salut"},
+        working_base:
+          Map.put(
+            fr.working_base,
+            "custom_fields",
+            WorkingCopy.fingerprint(Page, "custom_fields", held)
+          )
+      })
+
+      en = CMS.update_page!(reload(en), %{custom_fields: %{price.name => "20"}}, actor: actor)
+      assert :ok = run_worker(en)
+
+      fr = reload(fr)
+      assert fr.custom_fields == %{price.name => "20", note.name => "Salut"}
+      # Never dropped: the copy still holds the fields, with the shared value.
+      synced = fr.working_fields["custom_fields"]
+      assert synced == %{price.name => "20", note.name => "Bonjour !"}
+
+      assert fr.working_base["custom_fields"] ==
+               WorkingCopy.fingerprint(Page, "custom_fields", synced)
+
+      verdict = WorkingCopy.reconcile(fr)
+      assert verdict.conflicts == []
+      assert "custom_fields" in verdict.keep_live
+    end
+
+    test "a held copy based on the live value is re-based on the live side" do
+      actor = admin()
+      price = field(actor, "price", :shared)
+      note = field(actor, "note", :localized)
+      {en, fr} = document(actor, %{custom_fields: %{price.name => "10", note.name => "Bonjour"}})
+
+      {:ok, _fr} =
+        CMS.save_page_working_copy(
+          reload(fr),
+          %{
+            working_title: fr.title,
+            fields: %{"custom_fields" => %{price.name => "10", note.name => "Bonjour !"}}
+          },
+          actor: actor,
+          tenant: fr.org_id
+        )
+
+      en = CMS.update_page!(reload(en), %{custom_fields: %{price.name => "20"}}, actor: actor)
+      assert :ok = run_worker(en)
+
+      fr = reload(fr)
+      assert fr.working_base["custom_fields"] == WorkingCopy.live_fingerprint(fr, "custom_fields")
+
+      verdict = WorkingCopy.reconcile(fr)
+      assert verdict.conflicts == []
+      assert "custom_fields" in verdict.promote
+
+      published = CMS.publish_page_changes!(fr, %{}, actor: actor, tenant: fr.org_id)
+      assert published.custom_fields == %{price.name => "20", note.name => "Bonjour !"}
+    end
+
+    test "a key the copy does not hold moves its base with the live value" do
+      actor = admin()
+      {en, fr} = document(actor, %{seo_title: "EN"})
+
+      {:ok, fr} =
+        CMS.save_page_working_copy(
+          reload(fr),
+          %{working_title: "Brouillon"},
+          actor: actor,
+          tenant: fr.org_id
+        )
+
+      refute Map.has_key?(fr.working_fields || %{}, "seo_title")
+
+      # A base for the unheld key, recorded against the live value.
+      Ash.Seed.update!(fr, %{
+        working_base:
+          Map.put(fr.working_base, "seo_title", WorkingCopy.live_fingerprint(fr, "seo_title"))
+      })
+
+      en = CMS.update_page!(reload(en), %{seo_title: "EN v2"}, actor: actor)
+
+      assert {:ok, 1} =
+               SharedFields.sync(en, [], attributes: %{shared: [:seo_title], fallback: []})
+
+      fr = reload(fr)
+      assert fr.seo_title == "EN v2"
+      refute Map.has_key?(fr.working_fields || %{}, "seo_title")
+      assert fr.working_base["seo_title"] == WorkingCopy.live_fingerprint(fr, "seo_title")
+      assert WorkingCopy.reconcile(fr).conflicts == []
     end
 
     test "the source's unpublished working copy is held until Publish changes" do

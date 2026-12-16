@@ -16,6 +16,8 @@ defmodule KilnCMS.CMS.ReferenceTargetRulesTest do
   alias KilnCMS.CMS
   alias KilnCMS.CMS.ContentLink
   alias KilnCMS.CMS.Errors.TargetStillConnected
+  alias KilnCMS.CMS.Post
+  alias KilnCMS.CMS.WorkingCopy
   alias KilnCMS.Firing
   alias KilnCMS.SchemaExport
 
@@ -372,6 +374,57 @@ defmodule KilnCMS.CMS.ReferenceTargetRulesTest do
       assert {:ok, after_publish} = CMS.publish_post_changes(staged, %{}, actor: admin)
       assert after_publish.custom_fields[note] == "draft"
       refute Map.has_key?(after_publish.custom_fields, name)
+    end
+
+    # #3373: a copy whose held map is what its base records (the copy never
+    # changed the fields; the live row moved since) follows the clear on the
+    # held side, so it still leaves the live map standing and is no conflict.
+    test ":clear re-bases a held copy that matched its base on the held side",
+         %{admin: admin} do
+      name = field_name()
+      note = field_name()
+      field!(admin, name, %{on_target_delete: :clear})
+
+      CMS.create_field_definition!(
+        %{content_type: :post, name: note, label: "Note", field_type: :string},
+        actor: admin
+      )
+
+      gone = page!(admin, "Gone")
+      published = CMS.publish_post!(post!(admin, %{name => gone.id}), %{}, actor: admin)
+
+      {:ok, staged} =
+        CMS.save_post_working_copy(
+          published,
+          %{fields: %{"custom_fields" => %{name => gone.id, note => "draft"}}},
+          actor: admin,
+          tenant: published.org_id
+        )
+
+      held = staged.working_fields["custom_fields"]
+      held_base = WorkingCopy.fingerprint(Post, "custom_fields", held)
+
+      # The live row moved after the copy was based on what it holds.
+      Ash.Seed.update!(staged, %{
+        custom_fields: Map.put(staged.custom_fields, note, "live edit"),
+        working_base: Map.put(staged.working_base, "custom_fields", held_base)
+      })
+
+      assert :ok = trash_and_purge(:page, gone, admin)
+
+      staged = reload_post(published, admin)
+      cleared = staged.working_fields["custom_fields"]
+      assert cleared == %{note => "draft"}
+
+      assert staged.working_base["custom_fields"] ==
+               WorkingCopy.fingerprint(Post, "custom_fields", cleared)
+
+      verdict = WorkingCopy.reconcile(staged)
+      assert verdict.conflicts == []
+      assert "custom_fields" in verdict.keep_live
+
+      assert {:ok, after_publish} = CMS.publish_post_changes(staged, %{}, actor: admin)
+      assert after_publish.custom_fields == %{note => "live edit"}
     end
 
     # #3358: the write path stores lower case; a value written around it
