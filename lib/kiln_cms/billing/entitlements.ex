@@ -79,6 +79,10 @@ defmodule KilnCMS.Billing.Entitlements do
   alias KilnCMS.Billing.Membership
   alias KilnCMS.CMS.Audiences
 
+  # Marks every membership write below as the recompute's: the
+  # `audiences_changed` events they record say `via: "billing"` (#3395).
+  @audit_context %{kiln_billing: true}
+
   @doc """
   Recompute and persist `user_id`'s audiences from their memberships.
 
@@ -345,7 +349,10 @@ defmodule KilnCMS.Billing.Entitlements do
       # module (see the moduledoc), and it grants on the default org what the
       # account held there before it had a membership.
       with {:ok, membership} <-
-             LegacyAffiliation.ensure_default_membership(user, authorize?: false),
+             LegacyAffiliation.ensure_default_membership(user,
+               authorize?: false,
+               context: @audit_context
+             ),
            do: {:ok, [membership]}
     else
       {:ok, memberships}
@@ -362,7 +369,10 @@ defmodule KilnCMS.Billing.Entitlements do
       # grant would be a standing write over every account's role and audiences
       # on every org (#1402). Only the audiences column is written, and only the
       # billing-managed part of it changes.
-      case Accounts.update_org_membership(membership, %{audiences: desired}, authorize?: false) do
+      case Accounts.update_org_membership(membership, %{audiences: desired},
+             authorize?: false,
+             context: @audit_context
+           ) do
         {:ok, _membership} -> :ok
         {:error, reason} -> {:error, reason}
       end
@@ -435,6 +445,7 @@ defmodule KilnCMS.Billing.Entitlements do
              audiences: audiences
            },
            authorize?: false,
+           context: @audit_context,
            upsert?: true,
            upsert_identity: :unique_membership,
            upsert_fields: []

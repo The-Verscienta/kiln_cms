@@ -72,6 +72,8 @@ defmodule KilnCMS.Accounts.OrgMembership do
     create :create do
       primary? true
       change KilnCMS.Security.Changes.RecordRoleChange
+      # A membership created with audiences (#3395).
+      change KilnCMS.Security.Changes.RecordAudienceChange
     end
 
     # Explicit, so removing someone from an org drops the sockets that were
@@ -135,6 +137,10 @@ defmodule KilnCMS.Accounts.OrgMembership do
       # Audit log (#2241), in the transaction: a raised or lowered role (an edit
       # that leaves the role alone records nothing).
       change KilnCMS.Security.Changes.RecordRoleChange
+
+      # And changed audiences (#3395); an edit that leaves them alone records
+      # nothing.
+      change KilnCMS.Security.Changes.RecordAudienceChange
     end
 
     # The audiences console's save and billing's recompute (#3394): add and
@@ -165,6 +171,10 @@ defmodule KilnCMS.Accounts.OrgMembership do
       change KilnCMS.Accounts.Changes.LockAccount
       change get_and_lock_for_update()
       change KilnCMS.Accounts.Changes.ApplyAudienceChange
+
+      # Audit log (#3395), in the transaction: against the row re-read under
+      # the lock, so a change that turned out to be none records nothing.
+      change KilnCMS.Security.Changes.RecordAudienceChange
 
       # After the commit, so the reconnect is authorized against the new set.
       change {KilnCMS.Accounts.Changes.EvictSessions,
