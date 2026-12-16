@@ -69,6 +69,8 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Changed
 
+- **New guide, [Post-quantum key exchange](docs/post-quantum.md): which edges negotiate `X25519MLKEM768` and how to check from outside, the Postgres 18 `ssl_groups` setting it needs (its default leaves the hybrid out), and a checklist for sites that hold health data. Docs only.**
+  ([#3823](https://github.com/The-Verscienta/kiln_cms/issues/3823))
 - **Human verification guide: how a server relaying form submissions passes the visitor's IP (`TRUSTED_PROXIES` and `X-Forwarded-For`), and the one honeypot answer a bot can tell apart. Docs only.**
   (part of [#2503](https://github.com/The-Verscienta/kiln_cms/issues/2503) · [long form](docs/changelog/unreleased.md#relay-visitor-ip-and-honeypot-docs))
 
