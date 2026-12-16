@@ -239,6 +239,9 @@ defmodule KilnCMSWeb.SecurityLog do
 
   def type_label(:platform_alerts_changed), do: gettext("Platform security alerts changed")
 
+  def type_label(:sign_in_velocity_exceeded),
+    do: gettext("Failed sign-ins across many accounts")
+
   def type_label(:all_sessions_revoked_everywhere),
     do: gettext("Everyone signed out on every site")
 

@@ -14,8 +14,8 @@ defmodule KilnCMS.Security.Alerts do
   or to the platform admins when it has none (`site_recipients/1`); the site's `KilnCMS.CMS.SiteSecurityAlerts` row can
   turn each kind off and mute the bell and email. A **platform** alert is about
   the deployment and goes to every platform admin; it cannot be muted, and
-  only `api_key_rate_limited` can be turned off, by a platform admin
-  (`platform_optional_kinds/0`, stored in
+  only `api_key_rate_limited` and `sign_in_velocity` can be turned off, by a
+  platform admin (`platform_optional_kinds/0`, stored in
   `KilnCMS.Security.PlatformAlertSettings`, on by default).
 
   | kind | channel | raised by |
@@ -33,6 +33,7 @@ defmodule KilnCMS.Security.Alerts do
   | `api_key_rate_limited` | platform | a verified API key over a rate limit |
   | `blocked_ip` | site | a request from an address on the site's block list refused, unless a temporary rule the scanner guard added matched (#2810) |
   | `backup_host_key_changed` | platform | an SFTP backup server offered a host key other than the one trusted (#2222); raised from the instance log, not by `classify/2`, with one alert window per destination (#3201) |
+  | `sign_in_velocity` | platform | failed password sign-ins on many different addresses across the installation in one window (`KilnCMS.Accounts.SignInVelocity`); raised from the instance log by `KilnCMS.Security.SignInVelocityAlert`, at most hourly, not by `classify/2` |
 
   `api_key_rate_limited` is its own kind, not part of `api_key_abuse`: an
   alert window is claimed per kind, so a key over a rate limit must not use up
@@ -89,13 +90,16 @@ defmodule KilnCMS.Security.Alerts do
     :new_api_key,
     :api_key_abuse,
     :api_key_rate_limited,
-    :backup_host_key_changed
+    :backup_host_key_changed,
+    :sign_in_velocity
   ]
 
   # The platform kinds a platform admin can turn off (owner decision D-A on
   # #2245): a key over a rate limit can be routine for an installation whose
-  # clients batch. Every other platform kind is always on.
-  @platform_optional_kinds [:api_key_rate_limited]
+  # clients batch, and failed sign-ins across many accounts can be routine
+  # for an installation that serves many people. Every other platform kind
+  # is always on.
+  @platform_optional_kinds [:api_key_rate_limited, :sign_in_velocity]
 
   @notice_changes ~w(kind_disabled admin_notifications_off webhook_changed webhook_removed
                      webhook_secret_rotated webhook_auto_disabled admin_removed admin_demoted
@@ -138,6 +142,7 @@ defmodule KilnCMS.Security.Alerts do
           | :api_key_abuse
           | :api_key_rate_limited
           | :backup_host_key_changed
+          | :sign_in_velocity
 
   @typedoc """
   One thing an event raises: an alert of `kind` on a channel, or an

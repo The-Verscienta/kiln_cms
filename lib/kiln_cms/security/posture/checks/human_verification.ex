@@ -7,10 +7,20 @@ defmodule KilnCMS.Security.Posture.Checks.HumanVerification do
   both sign-in and registration `:off`, no provider, an unusable one (an
   unknown id, a missing key), or the kill switch (`KILN_CHALLENGE_DISABLED`)
   warns.
+
+  A usable provider that challenges browser sign-ins but leaves
+  `POST /api/auth/sign_in` exempt (`CHALLENGE_API_SIGN_IN` off, the default)
+  warns too: nothing on that door is asked for a challenge. Turning it on
+  challenges the API per account and address; the per-network check of the
+  deployment-wide failed sign-in signal (`KilnCMS.Accounts.SignInVelocity`)
+  is the browser sign-in's alone either way. With no provider the warning says
+  that such failures are detected and alerted on, but not challenged. The
+  facts carry the signal's thresholds.
   """
   use Kiln.Security.Check
   use Gettext, backend: KilnCMSWeb.Gettext
 
+  alias KilnCMS.Accounts.SignInVelocity
   alias KilnCMS.Challenge
   alias KilnCMS.Security.Posture
 
@@ -38,14 +48,7 @@ defmodule KilnCMS.Security.Posture.Checks.HumanVerification do
 
     cond do
       Challenge.enabled?(config) ->
-        pass(
-          gettext("Suspicious sign-ins and registrations are asked to prove they're human."),
-          Keyword.put(opts, :facts, %{
-            provider: config.descriptor.id,
-            sign_in: Atom.to_string(config.sign_in),
-            registration: Atom.to_string(config.registration)
-          })
-        )
+        enabled(config, opts)
 
       # Usable, but both modes are `:off`: nothing ever asks for a challenge.
       config.provider != nil ->
@@ -76,9 +79,56 @@ defmodule KilnCMS.Security.Posture.Checks.HumanVerification do
 
       true ->
         warn(
-          gettext("No human-verification provider is set up (CHALLENGE_PROVIDER)."),
-          Keyword.put(opts, :facts, %{provider: nil, kill_switch: false})
+          gettext(
+            "No human-verification provider is set up (CHALLENGE_PROVIDER). Failed sign-ins across many accounts are detected and alerted on, but not challenged."
+          ),
+          Keyword.put(
+            opts,
+            :facts,
+            Map.merge(%{provider: nil, kill_switch: false}, signal_facts())
+          )
         )
     end
+  end
+
+  # A usable provider that challenges browser sign-ins while the API door is
+  # exempt warns: nothing on that door is asked for a challenge.
+  defp enabled(%Challenge.Config{sign_in: sign_in, api_sign_in: false} = config, opts)
+       when sign_in != :off do
+    warn(
+      gettext(
+        "Suspicious sign-ins in the browser are asked to prove they're human, but sign-ins through the API aren't. CHALLENGE_API_SIGN_IN asks them too, per account and address; the check per network stays on the browser sign-in."
+      ),
+      Keyword.put(opts, :facts, provider_facts(config))
+    )
+  end
+
+  defp enabled(config, opts) do
+    pass(
+      gettext("Suspicious sign-ins and registrations are asked to prove they're human."),
+      Keyword.put(opts, :facts, provider_facts(config))
+    )
+  end
+
+  defp provider_facts(config) do
+    Map.merge(
+      %{
+        provider: config.descriptor.id,
+        sign_in: Atom.to_string(config.sign_in),
+        registration: Atom.to_string(config.registration),
+        api_sign_in: config.api_sign_in
+      },
+      signal_facts()
+    )
+  end
+
+  # The deployment-wide failed sign-in signal's thresholds.
+  defp signal_facts do
+    %{
+      failed_sign_in_network_threshold: SignInVelocity.threshold(:network_challenge),
+      failed_sign_in_instance_threshold: SignInVelocity.threshold(:instance_distinct),
+      failed_sign_in_instance_failures: SignInVelocity.threshold(:instance_failures),
+      failed_sign_in_window_minutes: div(SignInVelocity.threshold(:window), :timer.minutes(1))
+    }
   end
 end

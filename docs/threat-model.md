@@ -578,7 +578,11 @@ build if a resource is ever registered without that authorizer.
   account owner is mailed once per window when attempts start being refused.
   The operator can also ask for a human-verification check here with
   `CHALLENGE_API_SIGN_IN` (off by default, so the contract is unchanged); see
-  [Human verification](#human-verification-2249).
+  [Human verification](#human-verification-2249). Its failures feed the
+  failed sign-in count across accounts like the browser's, but this door
+  never reads the per-network count, with or without `CHALLENGE_API_SIGN_IN`;
+  the security posture check says **Review** while a provider is set and
+  this door is not challenged.
 - **Skipping the second factor** — *closed (#726).* This endpoint used to return
   a full JWT for a 2FA-enabled account on the password alone, where the browser
   flow diverts to `/sign-in/verify`. That made TOTP optional in practice rather
@@ -1708,9 +1712,14 @@ for providers.
 - **What it slows.** Password guessing that stays under the per-account budget
   by spreading across accounts, and scripted self-registration. Sign-in asks
   once the submitted address has had `account_threshold` (3) attempts in the
-  account window, or the client address `ip_threshold` (5) unrefunded attempts
-  in `ip_window` (15 minutes); a correct password refunds the address's unit,
-  so in effect only failures count there. Registration asks after
+  account window, or the client range (an IPv4 address, an IPv6 `/64`,
+  `Cidr.client_range/1`) `ip_threshold` (5) unrefunded attempts in
+  `ip_window` (15 minutes); a correct password refunds the unit its own
+  attempt reserved, in the current window, and nothing once the range has
+  failed `ip_threshold` times, so in effect only failures count there. An
+  attempt on the exempt API door reserves nothing and so refunds nothing.
+  On the browser sign-in only, a client network marked by
+  `KilnCMS.Accounts.SignInVelocity` (below) also asks. Registration asks after
   `registration_threshold` (2) attempts per address per hour, or always.
 - **Where it is enforced.** On the actions (`ThrottleSignIn` on
   `:sign_in_with_password`, `RequireRegistrationChallenge` on
@@ -1730,6 +1739,30 @@ for providers.
   address axis on the caller's own IP; a known and an unknown address are
   refused alike (see the table below). The refusal is never "incorrect
   password".
+- **Failed sign-ins across accounts.** `KilnCMS.Accounts.SignInVelocity`
+  counts credential failures (wrong password, unknown address) from
+  `ThrottleSignIn`'s `after_transaction` hook on both doors, whether or not a
+  provider is configured: per submitted address (`AccountThrottle.digest/1`,
+  so case variants are one), per network (IPv4 `/24`, IPv6 `/56`) and for
+  the installation, in fixed 15-minute windows on the database clock. Counts
+  are first-seen claims and additive tallies only: a later sign-in by the
+  same address (password, completed reset, second factor, passkey) claims a
+  "resolved" key that readers subtract, once per address per window, and
+  only for an address that failed in that window (per network, from that
+  network). Nothing is decremented. Keys are the submitted string and the
+  caller's network, never a resolved account, so a known and an unknown
+  address do the same writes (tested with `EnumerationAssertions`). Loopback,
+  private, the carrier-grade NAT shared space, unique-local, link-local and
+  `TRUSTED_PROXIES` sources are never a network, only installation totals.
+  Effects: a network with `network_challenge` (10) unresolved addresses makes
+  the browser sign-in ask for the check where the gate already applies
+  (`Gate.sign_in_reserving/3`, read only when neither allowance asked); the
+  API door never reads it. The installation past `instance_distinct` (50)
+  unresolved addresses or `instance_failures` (500) failures records
+  `sign_in_velocity_exceeded` once per window cluster-wide and claims the
+  platform alert `sign_in_velocity` at most once an hour
+  (`KilnCMS.Security.SignInVelocityAlert`, best-effort, after the sign-in's
+  transaction). It refuses nothing and spends no account budget.
 - **Races.** Free attempts are spent with one atomic increment-and-compare per
   axis, so a burst at the start of a window cannot all skip the check; at most
   the threshold's worth do.
@@ -1918,10 +1951,16 @@ for providers.
      metric), which also arms the outage memory, so missing tokens are
      admitted within the bounds above. A wrong reCAPTCHA secret fails closed
      instead (see reCAPTCHA v2 above).
-  3. **Shared addresses.** Everyone behind one NAT shares the address axis:
-     more than `ip_threshold` failures there challenge everyone for the window,
-     and during an outage `ip_closed_after` failures refuse password sign-in
-     for the whole address. Passkeys and magic links still work.
+  3. **Shared addresses and networks.** Everyone behind one NAT shares the
+     address axis (an IPv6 `/64` is one client): more than `ip_threshold`
+     failures there challenge everyone for the window, and during an outage
+     `ip_closed_after` failures refuse password sign-in for the whole
+     address. On the browser sign-in everyone in one `/24` or `/56` also
+     shares the network axis: `network_challenge` different addresses failing
+     there and not signing in challenge everyone there for the window, and
+     anyone in that network can cause it. A proxy whose public address Kiln
+     does not trust (`TRUSTED_PROXIES` unset) makes every visitor one
+     network. Passkeys and magic links still work.
   4. **The outage memory is node-local.** Each node decides for itself whether
      a missing token means "down"; on a cluster, a node that has not yet seen
      the outage refuses missing tokens until its own probe arms it: up to
@@ -1932,14 +1971,20 @@ for providers.
   5. **The API failure count is shared.** Failed `POST /api/auth/sign_in`
      attempts count toward the address's failure count even with
      `CHALLENGE_API_SIGN_IN` off, so API traffic from an address can bring the
-     browser's outage closed point nearer. They do not trigger the browser
-     check itself.
+     browser's outage closed point nearer. They do not spend the browser's
+     free attempts, but they count toward their network, so they can make
+     the browser sign-in on that network ask for the check.
   6. **Solvers.** A paid CAPTCHA-solving service passes the check; it raises
      the cost of a run, it does not stop one. The per-account budget remains
      the limit.
-  7. **Thin, wide stuffing.** A run spread across many accounts and addresses,
-     each under its threshold, is never asked. A deployment-wide failure-rate
-     trigger is a follow-up.
+  7. **Thin, wide guessing.** Failures spread across many accounts and
+     networks, each network under `network_challenge`, are never asked for
+     the check. Across the installation they are counted and, past
+     `instance_distinct` or `instance_failures`, alerted on, not challenged
+     or refused. The API door never reads the network count, and with no
+     provider nothing is challenged at all; the per-account budget remains
+     the limit there. The counts are per node while the database cannot
+     answer, and a rolling deploy counts only on nodes already upgraded.
   8. **Third-party script.** When the widget is shown, the provider's script
      runs in the sign-in page's origin, which is the console's own origin
      when someone signs in on the console host. The policy admits only the

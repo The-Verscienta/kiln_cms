@@ -601,6 +601,44 @@ A missing site key or secret is not a boot warning: it is logged ("... has no
 site key (CHALLENGE_SITE_KEY) ...") at most once a minute per node, when a
 page first asks.
 
+## Failed sign-ins across many accounts
+
+The failed sign-in count across accounts
+([human-verification.md](human-verification.md#failed-sign-ins-across-many-accounts))
+emits one event. It is not in `KilnCMSWeb.Telemetry.metrics/0`, so it does
+not reach Prometheus: attach a `:telemetry` handler to count it. No email
+address, client address, network or account is ever in it.
+
+| Event | Measurements | Metadata |
+|-------|--------------|----------|
+| `[:kiln_cms, :sign_in, :velocity]` | `count` (always `1`) | `event`, and more by `event` (below) |
+
+- `event: :failure` -- a password sign-in failed on its credentials and was
+  counted. Also `first_seen` (`true` when it is the window's first failure
+  for that email address) and `network` (`:counted`, or `:skipped` when
+  there is no client address or it is never a network: loopback, private,
+  shared, unique-local, link-local or in `TRUSTED_PROXIES`).
+- `event: :release` -- an email address with a failure in the window signed
+  in, resolving it for the installation. Once per address per window.
+- `event: :network_pressure` -- a browser sign-in needed the check because of
+  its network alone (the per-account and per-address counts had not asked
+  for it). Only where a usable provider applies.
+- `event: :threshold` -- the installation crossed a threshold and this node
+  recorded the window's `sign_in_velocity_exceeded` event. Also `reason`:
+  `:distinct` (unresolved addresses) or `:failures` (failures in all). At
+  most once per window across the cluster.
+
+A steady rate of `:network_pressure` means people on some network are asked
+for the check on `/sign-in`; compare it with
+`kiln_cms.challenge.decision.count` for `action="sign_in"`. A high share of
+`network: :skipped` among `:failure` events usually means Kiln sees a
+proxy's private address instead of the visitors' own: check
+`TRUSTED_PROXIES`.
+
+When the event or its alert cannot be written, the application log says
+"Security alerts: the failed sign-in signal was not recorded (...)", with
+the error's module in the brackets.
+
 ## Security posture checks
 
 Each check on the [Security posture](security-posture.md) page (#2252) emits

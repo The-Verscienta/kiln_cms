@@ -47,7 +47,8 @@ defmodule KilnCMSWeb.PasskeyController do
     conn = delete_session(conn, @challenge_key)
 
     with %Wax.Challenge{} = challenge <- WebAuthn.take_challenge(nonce),
-         {:ok, user} <- WebAuthn.authenticate(challenge, params) do
+         {:ok, user} <-
+           WebAuthn.authenticate(challenge, params, KilnCMS.Security.AuthEvents.context(conn)) do
       return_to = KilnCMSWeb.AuthController.sign_in_destination(conn, user)
       KilnCMS.Security.AuthEvents.signed_in(conn, user, "passkey")
 

@@ -804,8 +804,11 @@ defmodule KilnCMS.Challenge.LocalOverloadTest do
 
         assert AccountThrottle.sign_in_attempts(address) == 0
 
-        assert ThrottleStore.peek("challenge:signin_ip", ip, Challenge.threshold(:ip_window)) ==
-                 failures
+        assert ThrottleStore.peek(
+                 "challenge:signin_ip",
+                 Gate.address_key(ip),
+                 Challenge.threshold(:ip_window)
+               ) == failures
 
         refute Challenge.outage?()
       end

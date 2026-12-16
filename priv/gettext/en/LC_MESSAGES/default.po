@@ -12060,6 +12060,17 @@ msgid "Failed sign-ins"
 msgstr ""
 
 #: lib/kiln_cms/security/alert_text.ex
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Failed sign-ins across many accounts"
+msgstr ""
+
+#: lib/kiln_cms/security/alert_text.ex
+#, elixir-autogen, elixir-format
+msgid "Failed sign-ins on many accounts across the installation"
+msgstr ""
+
+#: lib/kiln_cms/security/alert_text.ex
 #, elixir-autogen, elixir-format
 msgid "Failed sign-ins reached the alert threshold"
 msgstr ""
@@ -17469,7 +17480,7 @@ msgstr ""
 
 #: lib/kiln_cms/security/posture/checks/human_verification.ex
 #, elixir-autogen, elixir-format
-msgid "No human-verification provider is set up (CHALLENGE_PROVIDER)."
+msgid "No human-verification provider is set up (CHALLENGE_PROVIDER). Failed sign-ins across many accounts are detected and alerted on, but not challenged."
 msgstr ""
 
 #: lib/kiln_cms_web/live/session_policy_live.ex
@@ -19972,6 +19983,11 @@ msgstr ""
 msgid "Password policy saved."
 msgstr ""
 
+#: lib/kiln_cms_web/live/security_alerts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Password sign-ins fail on many different accounts across the installation. One alert every %{minutes} minutes, to every platform admin."
+msgstr ""
+
 #: lib/kiln_cms_web/live/auth_password_input.ex
 #, elixir-autogen, elixir-format
 msgid "Passwords found in known public data breaches may be flagged or refused, so choose one you don't use anywhere else."
@@ -20346,7 +20362,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #, elixir-autogen, elixir-format
-msgid "Platform alerts (new platform admins, platform role changes, new API keys, reuse of a stolen API key and API keys over a rate limit) go to the platform's admins and aren't site settings. Only a platform admin can turn one off, and only API keys over a rate limit."
+msgid "Platform alerts (new platform admins, platform role changes, new API keys, reuse of a stolen API key, API keys over a rate limit and failed sign-ins across many accounts) go to the platform's admins and aren't site settings. Only a platform admin can turn one off, and only API keys over a rate limit or failed sign-ins across many accounts."
 msgstr ""
 
 #: lib/kiln_cms_web/components/console_origin_components.ex
@@ -26251,6 +26267,11 @@ msgstr ""
 #: lib/kiln_cms/security/posture/checks/human_verification.ex
 #, elixir-autogen, elixir-format
 msgid "Suspicious sign-ins and registrations are asked to prove they're human."
+msgstr ""
+
+#: lib/kiln_cms/security/posture/checks/human_verification.ex
+#, elixir-autogen, elixir-format
+msgid "Suspicious sign-ins in the browser are asked to prove they're human, but sign-ins through the API aren't. CHALLENGE_API_SIGN_IN asks them too, per account and address; the check per network stays on the browser sign-in."
 msgstr ""
 
 #: lib/kiln_cms_web/live/release_live.ex

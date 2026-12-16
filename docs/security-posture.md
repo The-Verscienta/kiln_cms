@@ -304,7 +304,7 @@ Each check has an id, used in logs, telemetry and by plugins. A check with no
 | Post-quantum key exchange (`core.post_quantum`) | This installation | What this node's crypto offers: ML-KEM, the TLS groups `:ssl` offers by default, the SSH key exchanges `:ssh` offers by default | | No ML-KEM, or the hybrid TLS group or SSH key exchange is not offered | | Environment (the build) |
 | Exposed endpoints (`core.exposed_endpoints`) | This installation | The metrics listener's settings, `API_DOCS_ENABLED`, `GRAPHQL_INTROSPECTION_ENABLED` | Metrics on every interface with no token | The API explorer or GraphQL introspection is on | | Environment |
 | API keys (`core.api_keys`) | This installation | Every unrevoked, unexpired API key on the installation and its owner | A read-write key owned by an administrator | A key over 180 days old, expiring more than a year from now, or with a scope this release doesn't know | N/A: no valid keys, and none with an unknown scope | **Operations → API keys** (`/editor/api-keys`) |
-| Human verification (`core.human_verification`) | This installation | The human-verification settings | | No usable provider, both checks off, or `KILN_CHALLENGE_DISABLED` | | Environment |
+| Human verification (`core.human_verification`) | This installation | The human-verification settings, and the thresholds of the failed sign-in count across accounts | | No usable provider, both checks off, `KILN_CHALLENGE_DISABLED`, or sign-in checked in the browser but not on `POST /api/auth/sign_in` (`CHALLENGE_API_SIGN_IN` off) | | Environment |
 | Kiln version (`core.release`) | This installation | The cached answer of the update check | | A newer release exists | Unknown: no answer yet, or the update check failed. N/A: `KILN_UPDATE_CHECK=false` | **Operations → System** (`/editor/system`) |
 | Security notices for Kiln (`core.security_notices`) | This installation | The cached security notices feed, against the running Kiln's version | A notice of any severity covers this version | | Unknown: no answer yet, the feed didn't answer or its URL is invalid, a notice names Kiln but can't be matched, or this build's version can't be read. N/A: `KILN_UPDATE_CHECK=false`, or the notices feed is off | **Operations → System** (`/editor/system`) |
 | Backups before risky operations (`core.pre_operation_backups`) | This installation | `BACKUP_ENABLED`, `BACKUP_BEFORE_MIGRATE`, `BACKUP_BEFORE_EMPTY_TRASH`, `BACKUP_BEFORE_DELETE_FORM` and `BACKUP_BEFORE_ALLOW_FAILURE` | | `BACKUP_BEFORE_ALLOW_FAILURE` names an operation whose backup is on | N/A: `BACKUP_ENABLED=false`, or all three `BACKUP_BEFORE_*` operation settings are false | Environment |
@@ -733,11 +733,34 @@ keys under **Operations → API keys**.
 
 Whether suspicious sign-ins and registrations can be asked to prove they're
 human ([guide](human-verification.md)). A usable provider with a check on for
-sign-in or registration is **OK**. Everything else is **Review**: no provider
-(`CHALLENGE_PROVIDER` unset), a provider named but not usable (an unknown id
-or a missing key), both checks switched off, or the kill switch
-`KILN_CHALLENGE_DISABLED`. This check never shows **Fix now**: human
-verification is optional.
+sign-in or registration is **OK**, unless sign-in is checked and
+`POST /api/auth/sign_in` is not. Everything else is **Review**:
+
+- no provider (`CHALLENGE_PROVIDER` unset): "No human-verification provider
+  is set up (CHALLENGE_PROVIDER). Failed sign-ins across many accounts are
+  detected and alerted on, but not challenged.";
+- a provider named but not usable (an unknown id or a missing key);
+- both checks switched off;
+- the kill switch `KILN_CHALLENGE_DISABLED`;
+- a usable provider with sign-in on and `CHALLENGE_API_SIGN_IN` off (the
+  default): "Suspicious sign-ins in the browser are asked to prove they're
+  human, but sign-ins through the API aren't. CHALLENGE_API_SIGN_IN asks
+  them too, per account and address; the check per network stays on the
+  browser sign-in." Turn
+  it on when every client that signs in through the API can draw the widget
+  ([For API clients](human-verification.md#for-api-clients)). Turned on, the
+  API sign-in gets the per-account and per-address checks; a network marked
+  by the [failed sign-in count across accounts](human-verification.md#failed-sign-ins-across-many-accounts)
+  is still asked for the check only on `/sign-in`.
+
+This check never shows **Fix now**: human verification is optional.
+
+Its facts, while a check is on: `provider`, `sign_in`, `registration` and
+`api_sign_in`; with no provider set: `provider` (`null`) and `kill_switch`
+(`false`). In both cases they also carry the thresholds of the failed
+sign-in count across accounts: `failed_sign_in_network_threshold`,
+`failed_sign_in_instance_threshold`, `failed_sign_in_instance_failures` and
+`failed_sign_in_window_minutes`.
 
 ### Kiln version
 

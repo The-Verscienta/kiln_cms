@@ -31,12 +31,15 @@ defmodule KilnCMS.Security.InstanceEvent do
   Append-only: a `record` create and reads, plus the `:security` system actor's
   `anonymize_actor` (erasure) and `prune` (retention,
   `KilnCMS.Security.instance_retention_days/0`). No person, a platform admin
-  included, can create, update or destroy an event. Only one instance event
-  raises a security alert: `backup_destination_host_key_mismatch`, an SFTP
-  server presenting a key other than the one trusted, which is no person's
-  act and may be an interception (#2222, ADR 0079). Its alert is the
-  platform kind `backup_host_key_changed`
-  (`KilnCMS.Backups.Destination.Sftp.HostKeyAlert`).
+  included, can create, update or destroy an event. Two instance events
+  raise a security alert, both no person's act:
+  `backup_destination_host_key_mismatch`, an SFTP server presenting a key
+  other than the one trusted, which may be an interception (#2222, ADR
+  0079), whose alert is the platform kind `backup_host_key_changed`
+  (`KilnCMS.Backups.Destination.Sftp.HostKeyAlert`); and
+  `sign_in_velocity_exceeded`, failed password sign-ins on many different
+  addresses across the installation in one window, whose alert is the
+  platform kind `sign_in_velocity` (`KilnCMS.Security.SignInVelocityAlert`).
 
   Not an API surface: absent from JSON:API, GraphQL and MCP.
   """
@@ -92,7 +95,13 @@ defmodule KilnCMS.Security.InstanceEvent do
     # A standing platform admin reset a person's two-step sign-in (#2536),
     # beside the same event in the site's log, or the operator did on the
     # server (#3844, no actor, `via: "release"`). The target is the account.
-    :second_factor_reset
+    :second_factor_reset,
+    # Failed password sign-ins on many different submitted addresses, not
+    # since resolved, or many failures in all, across the installation in
+    # one window (`KilnCMS.Accounts.SignInVelocity`). No actor and no
+    # address. At most once per window across the cluster; raises the
+    # platform alert `sign_in_velocity`.
+    :sign_in_velocity_exceeded
   ]
 
   @metadata_keys %{
@@ -130,11 +139,17 @@ defmodule KilnCMS.Security.InstanceEvent do
     restore_hold_approved: ~w(held_since),
     # How many of each factor the reset removed, as in the site's log, and
     # `via: "release"` when it was done on the server (#3844).
-    second_factor_reset: ~w(totp recovery_codes passkeys via)
+    second_factor_reset: ~w(totp recovery_codes passkeys via),
+    # `failures`: credential failures in the window so far; `distinct`:
+    # submitted addresses with an unresolved failure (absent when the
+    # failure count alone crossed); `window_minutes`; `challenge`:
+    # "enforced", "api_exempt" or "no_provider" (`SignInVelocityAlert`).
+    sign_in_velocity_exceeded: ~w(failures distinct window_minutes challenge)
   }
 
-  # Alerts: only `backup_destination_host_key_mismatch` raises one, claimed by
-  # `Sftp.HostKeyAlert` in the event's transaction, naming no event (the
+  # Alerts: `backup_destination_host_key_mismatch` and
+  # `sign_in_velocity_exceeded` raise one, claimed by `Sftp.HostKeyAlert` and
+  # `SignInVelocityAlert` in the event's transaction, naming no event (the
   # alert's delivery reads the site log, not this one).
 
   @doc "Every instance event type."

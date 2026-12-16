@@ -97,8 +97,17 @@ Every summary line below that was shortened links to its own entry there.
   Render it as text and build citation links from `sources[].url`. No server-side step.
   ([long form](docs/changelog/unreleased.md#ask-answer-plain-text-upgrade))
 
+### Upgrade notes
+
+- **Human verification: with a provider and `CHALLENGE_API_SIGN_IN` off, the posture check now says Review; every address's sign-in check count starts again on upgrade.**
+  During a rolling deploy old and new nodes count separately until it finishes. No migration; rolling back is safe.
+  ([long form](docs/changelog/unreleased.md#failed-sign-in-count-upgrade))
+
 ### Added
 
+- **Failed password sign-ins are counted across accounts, per network and for the installation: `/sign-in` asks a network with many unresolved addresses for the human-verification check, and the installation past its thresholds records `sign_in_velocity_exceeded` and raises the platform alert `sign_in_velocity`.**
+  A signal, not a refusal. The API sign-in never reads the network count. A platform admin can turn the alert off.
+  ([long form](docs/changelog/unreleased.md#failed-sign-ins-across-accounts))
 - **`KILN_CRYPTO_PROFILE=pq_required` refuses classical key exchange on Postgres, the mail relays, backup destinations and webhooks (TLS 1.3 with `x25519mlkem768` only; SSH `mlkem768x25519-sha256`), and refuses to boot without the hybrid.**
   The default, `pq_preferred`, changes nothing. Webhooks and backups also refuse plain `http://`, and a refused handshake's error names the profile as the likely cause. Run `mix kiln.crypto.check` first.
   ([#3822](https://github.com/The-Verscienta/kiln_cms/issues/3822) · [docs](docs/security-posture.md#require-post-quantum-key-exchange))
@@ -118,6 +127,10 @@ Every summary line below that was shortened links to its own entry there.
   ([long form](docs/changelog/unreleased.md#mcp-live-writes-capability))
 - **`GET /api/ask` answers are plain text with `[n]` citation markers: markup is removed, Markdown links collapse to their label, and link-like text stays only when one of the returned sources contains it. JSON keys and types are unchanged.**
   ([long form](docs/changelog/unreleased.md#ask-answer-plain-text) · [docs](docs/rag.md#the-answer-is-plain-text))
+- **The sign-in check counts per client range (an IPv4 address, an IPv6 `/64`), and a right password hands back only the free attempt its own attempt used, in the current window.**
+  ([long form](docs/changelog/unreleased.md#challenge-counts-per-client-range))
+- **The Human verification posture check says Review when browser sign-ins are checked and `POST /api/auth/sign_in` is not (`CHALLENGE_API_SIGN_IN` off).**
+  ([long form](docs/changelog/unreleased.md#posture-api-sign-in-unchallenged))
 - **New guide, [Post-quantum key exchange](docs/post-quantum.md): which edges negotiate `X25519MLKEM768` and how to check from outside, the Postgres 18 `ssl_groups` setting it needs (its default leaves the hybrid out), and a checklist for sites that hold health data. Docs only.**
   ([#3823](https://github.com/The-Verscienta/kiln_cms/issues/3823))
 - **Human verification guide: how a server relaying form submissions passes the visitor's IP (`TRUSTED_PROXIES` and `X-Forwarded-For`), and the one honeypot answer a bot can tell apart. Docs only.**

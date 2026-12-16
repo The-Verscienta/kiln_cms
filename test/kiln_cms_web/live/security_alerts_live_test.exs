@@ -277,7 +277,7 @@ defmodule KilnCMSWeb.SecurityAlertsLiveTest do
       assert has_element?(
                lv,
                "#security-alerts-platform-note",
-               "Only a platform admin can turn one off, and only API keys over a rate limit."
+               "Only a platform admin can turn one off, and only API keys over a rate limit or failed sign-ins across many accounts."
              )
 
       refute has_element?(lv, "#security-alerts-platform")
@@ -365,6 +365,42 @@ defmodule KilnCMSWeb.SecurityAlertsLiveTest do
       assert row.disabled_kinds == ["api_key_rate_limited"]
       # A platform notice (#2811), and no site notice: the platform setting
       # is not a site's.
+      assert [%{"channel" => "platform_notice"}] = SecurityAlerts.dispatches()
+    end
+
+    @tag :console_host_declared
+    test "a platform admin can turn off the alert for failed sign-ins across many accounts",
+         %{conn: conn, org: org} do
+      platform = authed_user(:admin)
+
+      {:ok, lv, _html} =
+        conn |> org_conn(org) |> log_in(platform) |> live(~p"/editor/security-alerts")
+
+      assert has_element?(
+               lv,
+               "#platform-alert-kind-sign_in_velocity input[type=checkbox][checked]"
+             )
+
+      assert has_element?(
+               lv,
+               "#platform-alert-kind-sign_in_velocity label",
+               KilnCMS.Security.AlertText.setting_label(:sign_in_velocity)
+             )
+
+      assert has_element?(
+               lv,
+               "#platform-alert-kind-sign_in_velocity",
+               "Password sign-ins fail on many different accounts across the installation."
+             )
+
+      lv
+      |> form("#platform-alerts-form",
+        platform_alerts: %{"api_key_rate_limited" => "true", "sign_in_velocity" => "false"}
+      )
+      |> render_submit()
+
+      assert {:ok, [row]} = KilnCMS.Security.list_platform_alert_settings(actor: platform)
+      assert row.disabled_kinds == ["sign_in_velocity"]
       assert [%{"channel" => "platform_notice"}] = SecurityAlerts.dispatches()
     end
 

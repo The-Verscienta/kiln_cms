@@ -109,6 +109,8 @@ defmodule KilnCMS.Security.AlertMail do
        do: "Open the security log"
 
   defp link_text(%{phase: "notice"}), do: "Open the security alerts settings"
+  # Raised from the instance log, and linked to it (`DeliverAlert`).
+  defp link_text(%{kind: "sign_in_velocity"}), do: "Open the instance security log"
   defp link_text(_data), do: "Open the security log"
 
   defp body(data, mutable?) do
