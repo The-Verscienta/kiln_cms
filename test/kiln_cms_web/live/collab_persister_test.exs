@@ -12,6 +12,8 @@ defmodule KilnCMSWeb.CollabPersisterTest do
 
   alias KilnCMS.Accounts.User
   alias KilnCMS.CMS
+  alias KilnCMSWeb.ContentEditor.Session
+  alias KilnCMSWeb.Presence
 
   @password "password123456"
 
@@ -160,6 +162,115 @@ defmodule KilnCMSWeb.CollabPersisterTest do
     send(lv_high.pid, :autosave)
     await(lv_high, &(&1 =~ "Saved"))
     assert CMS.get_page!(page.id, actor: high).title == "Typed alone"
+  end
+
+  # #3387: a solo tab is marked in presence and stands out of the election.
+  # It used to keep counting, so with the lowest id it stayed the persister:
+  # the room's peers stood down for a tab whose form holds none of the room's
+  # text, and nobody saved it. It stays in the roster.
+  test "a solo tab with the lowest id hands persistence to the room", %{conn: conn} do
+    {low, high} = two_editors()
+    page = CMS.create_page!(%{title: "Fallback", slug: slug()}, actor: low)
+
+    {:ok, lv_low, _} = conn |> log_in(low) |> live(~p"/editor/content/page/#{page.id}")
+    {:ok, lv_high, _} = build_conn() |> log_in(high) |> live(~p"/editor/content/page/#{page.id}")
+    await(lv_low, &(&1 =~ "2 editing"))
+    await(lv_high, &(&1 =~ "2 editing"))
+
+    lv_high |> form("#page-editor", form: %{title: "Typed in the room"}) |> render_change()
+    await(lv_high, &(&1 =~ "Synced live"))
+
+    render_hook(lv_low, "collab_unavailable", %{})
+
+    # The presence diff re-runs the election: high takes over its own text.
+    await(lv_high, &(not (&1 =~ "Synced live")))
+    send(lv_high.pid, :autosave)
+    await(lv_high, &(&1 =~ "Saved"))
+    assert CMS.get_page!(page.id, actor: high).title == "Typed in the room"
+
+    # Still in the roster, both ways.
+    assert render(lv_high) =~ "2 editing"
+    assert render(lv_low) =~ "2 editing"
+    assert [%{solo?: true}] = Enum.filter(Presence.editors("page", page.id), &(&1.id == low.id))
+  end
+
+  # #3387: a socket rejoin is a new LiveView that tracks the tab as an
+  # ordinary collab tab again. The browser re-sends `collab_unavailable` on
+  # reconnect (`onReconnected` in rich_text.js), and the new process must mark
+  # presence solo again: its `collab_solo?` starts false, so the idempotence
+  # guard does not swallow it.
+  test "a remounted solo tab is marked solo again by its second report", %{conn: conn} do
+    {low, high} = two_editors()
+    page = CMS.create_page!(%{title: "Rejoin", slug: slug()}, actor: low)
+    solo_low? = fn -> Enum.find(Presence.editors("page", page.id), &(&1.id == low.id)) end
+
+    {:ok, lv_low, _} = conn |> log_in(low) |> live(~p"/editor/content/page/#{page.id}")
+    {:ok, lv_high, _} = build_conn() |> log_in(high) |> live(~p"/editor/content/page/#{page.id}")
+    await(lv_high, &(&1 =~ "2 editing"))
+    render_hook(lv_low, "collab_unavailable", %{})
+
+    # The socket drops: the old process goes, the rejoin mounts a new one.
+    GenServer.stop(lv_low.pid)
+    await(lv_high, &(not (&1 =~ "2 editing")))
+
+    {:ok, lv_rejoined, _} =
+      build_conn() |> log_in(low) |> live(~p"/editor/content/page/#{page.id}")
+
+    await(lv_high, &(&1 =~ "2 editing"))
+    assert %{solo?: false} = solo_low?.()
+
+    render_hook(lv_rejoined, "collab_unavailable", %{})
+
+    KilnCMS.Test.Eventually.eventually(fn -> match?(%{solo?: true}, solo_low?.()) end,
+      message: fn -> "the rejoined tab was not marked solo again" end
+    )
+
+    lv_high |> form("#page-editor", form: %{title: "Saved by the room"}) |> render_change()
+    send(lv_high.pid, :autosave)
+    await(lv_high, &(&1 =~ "Saved"))
+    assert CMS.get_page!(page.id, actor: high).title == "Saved by the room"
+  end
+
+  # A user counts while ANY of their tabs is in the room: that tab holds the
+  # room's text and saves it. Only when every tab is solo do they stand down.
+  test "a user with one solo tab and one room tab still stands", %{conn: conn} do
+    {low, high} = two_editors()
+    page = CMS.create_page!(%{title: "Two tabs", slug: slug()}, actor: low)
+
+    {:ok, lv_solo, _} = conn |> log_in(low) |> live(~p"/editor/content/page/#{page.id}")
+    {:ok, _lv_room, _} = build_conn() |> log_in(low) |> live(~p"/editor/content/page/#{page.id}")
+    {:ok, lv_high, _} = build_conn() |> log_in(high) |> live(~p"/editor/content/page/#{page.id}")
+    await(lv_high, &(&1 =~ "2 editing"))
+
+    render_hook(lv_solo, "collab_unavailable", %{})
+
+    KilnCMS.Test.Eventually.eventually(
+      fn ->
+        Enum.any?(Presence.list(Presence.topic("page", page.id))[low.id].metas, & &1.solo)
+      end,
+      message: fn -> "the solo tab was never marked in presence" end
+    )
+
+    assert [%{solo?: false}] = Enum.filter(Presence.editors("page", page.id), &(&1.id == low.id))
+
+    lv_high |> form("#page-editor", form: %{title: "Typed by high"}) |> render_change()
+    send(lv_high.pid, :autosave)
+    await(lv_high, &(&1 =~ "Synced live"))
+    assert CMS.get_page!(page.id, actor: high).title == "Two tabs"
+  end
+
+  test "the election leaves solo users out, and an all-solo roster elects anyone" do
+    me = %{id: "b"}
+    solo_low = %{id: "a", solo?: true}
+    room_me = %{id: "b", solo?: false}
+    room_high = %{id: "c", solo?: false}
+
+    assert Session.persister?(me, [solo_low, room_me, room_high])
+    refute Session.persister?(%{id: "c"}, [solo_low, room_me, room_high])
+    # An entry from an older node has no `solo?`: it counts, as before.
+    refute Session.persister?(me, [%{id: "a"}, room_me])
+    assert Session.persister?(me, [solo_low])
+    assert Session.persister?(me, [])
   end
 
   test "a lone editor autosaves exactly as before", %{conn: conn} do

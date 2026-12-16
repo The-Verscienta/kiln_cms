@@ -5,6 +5,15 @@ The long-form entries behind the Unreleased section of
 merged. `CHANGELOG.md` carries the one-line summary of each; this file
 carries the reasoning.
 
+## Changed
+
+<a id="relay-visitor-ip-and-honeypot-docs"></a>
+
+- **The human verification guide covers relayed form submissions and the honeypot's one tell (part of #2503).** Docs only; nothing about how forms answer changed.
+  - **A server that relays submissions.** A front end whose server posts form submissions to Kiln for the browser made Kiln see the server's address for every visitor: all relayed submissions shared one per-address `:form` rate-limit bucket, and with `send_remote_ip` on the provider was sent the server's address. The new section *A server that relays submissions* in [human-verification.md](../human-verification.md) says how to pass the visitor's address on: the relay appends the address its visitor connected from to `X-Forwarded-For` (never a header the browser sent), and the operator lists the relay and every proxy in front of Kiln in `TRUSTED_PROXIES`. With `TRUSTED_PROXIES` unset, `X-Forwarded-For` is ignored; where `CLIENT_IP_HEADER` is honoured (Fly.io, Railway, DigitalOcean App Platform) the platform's header wins and names the relay.
+  - **The honeypot.** A submission that trips the honeypot answers `"verified"` with any token and `"held"` without one, as a real submission would, except that a real submission with a junk token gets the `422`. A bot that sends junk can therefore tell the two apart. The guide and `KilnCMSWeb.FormController`'s moduledoc now say so, where they used to say bots learn nothing; the [threat model](../threat-model.md) already kept it as a known residual.
+  - No new settings, no upgrade step.
+
 ## Fixed
 
 <a id="section-layouts-newer-release"></a>
@@ -47,3 +56,44 @@ carries the reasoning.
   - A document's `[ancestors]` slug path keeps the trashed parent's segment, as its children's paths already did, so URLs don't change while a parent is in the trash.
   - A page still can't be placed directly under a trashed one, and a live parent the editor can't read is still refused. To decide placements, the checks read trashed rows' `id` and `parent_id` without authorization, scoped to the site (and, for entries, the type); see [policy-matrix.md](../policy-matrix.md) and [Children of a trashed document](../trash.md#children-of-a-trashed-document).
   - No migration.
+
+<a id="trashed-media-refuses-edits"></a>
+
+- **A trashed media item refuses edits (#2891).** Before, a media library details panel opened before someone trashed the item still saved: it said *Saved details.*, the trashed item changed, and a changed alt text re-fired every page that uses it. The same race applied to JSON:API `PATCH /api/json/media-items/:id` and GraphQL `updateMediaItem`.
+  - `KilnCMS.CMS.MediaItem`'s `:update` and `:update_metadata` now take only a row that is out of the trash ([ADR 0052](../decisions/0052-a-trashed-content-row-refuses-every-update-by-default-through-a-row-filter.md), amended).
+  - **Media library.** Saving details, changing tags, setting the focal point or rotating an item someone trashed says *This item was moved to the trash or deleted.*, closes the panel and reloads the library without the item. Nothing is saved. To edit it, restore it from the media trash first.
+  - **APIs.** The race answers 404 not-found, the same answer a trashed id already got, and writes nothing. One exception remains: an API write carrying only tag arguments that races a trash still writes the tags, and so does the media library's bulk tagging. See [trash.md](../trash.md).
+  - **Code** calling `CMS.update_media_item` or `CMS.update_media_item_metadata` on a struct loaded before a trash now gets an `Ash.Error.Invalid` holding `Ash.Error.Changes.StaleRecord`.
+  - No migration.
+
+<a id="editor-coeditor-gaps"></a>
+
+- **Editor: co-editor gaps after #2775 and #2777 (#3285).**
+  - **Mark reviewed** and a new **Parent** now tell the other open editors of the document, as a Save does. An idle editor redraws its health pill, parent and version list at once, instead of waiting for its own next save. Neither write moves the version a save is checked against, so a co-editor with unsaved text gets no banner from them.
+  - When **Discard the changes** is refused, text still waiting for autosave gets its autosave back. It used to stay unsaved until the next keystroke.
+  - On a live document with unsaved Settings, a co-editor who only sets, changes or removes the access passphrase now counts as changing a setting. You get the *Someone else saved changes* banner, not a rebuild whose next Save would post the old lock state. The check compares the passphrase's fingerprint, never the hash.
+  - Intended and now documented: a **Publish** refused from the *Someone changed the live page* panel or the change-severity question has already saved pending text into the working copy. Nothing is published or lost ([working-copy.md](../working-copy.md)).
+  - No migration, no new strings.
+
+<a id="collab-solo-tab-election"></a>
+
+- **Collaboration: single-user fallback tabs leave the persister election (#3387).** Only with the collaborative-editing prototype on (`:collab_prototype`, off in production builds). Since #2772, a tab whose rich-text blocks can't join the collaborative room edits in single-user editors and saves its own form. Other tabs still counted it when they elected the one tab that saves the room's text. With the lowest user id it won, and the room's text went unsaved while everyone else showed "Synced live".
+  - Such a tab is now marked `solo` in presence (`KilnCMSWeb.Presence.mark_solo/4`). The election, and the "is collaboration active" check, skip users whose every open tab is solo. A user with any tab still in the room still stands. Solo tabs stay in the "N editing" roster. A presence entry from an older node during a rolling deploy has no flag and counts as before.
+  - Known and not fixed: the room's server-side checkpoint, written when the last room client leaves, doesn't wait for a solo tab. It can replace the rich-text bodies a solo tab saved just before (they stay in version history). The solo tab's next save then shows the conflict banner ([collaborative-editing-spike.md](../collaborative-editing-spike.md)).
+  - No migration.
+
+<a id="working-copy-rebase-follows-the-copy"></a>
+
+- **Publishing a working copy no longer reports a false conflict after a cleared reference or a shared-field sync rewrote it (#3373).** A working copy records, for each field it holds, a fingerprint of the value it was based on, so *Publish changes* can tell an edit made in the copy from one made to the live entry since. Two background rewrites change both the live value and the copy's: purging a record that an `on_target_delete: :clear` reference field points at, and copying a shared field from the source locale to its translations. Both moved the recorded base only when it matched the old live value.
+  - A copy that had never changed the field, while the live entry had moved on, records the value it holds as its base. After such a rewrite that base matched neither side, and publishing the copy stopped on a conflict nobody made.
+  - Both rewrites now move the base the way a field rename already did (`KilnCMS.CMS.WorkingCopy.rebase/5`). A base that matched the held value moves to the rewritten held value, so publishing keeps the live value. A base that matched the live value moves to the new live value. Any other base was already a conflict and stays one. Fields the copy does not hold behave as before.
+  - No migration, no upgrade step. Copies already stuck on such a conflict still show it; resolve it in the editor as before.
+
+<a id="rename-moves-grants-and-saved-views"></a>
+
+- **Renaming a custom field keeps its grants and saved views (#3374).** Per-field grants (`field_grants`, `field_read_grants`) and the content list's saved views name a custom field by its key. A rename moved the stored values (#2744, #3372) but not these, so the renamed field fell out of them: an editor whose write grant listed the field could no longer write it, a read grant that kept a private field visible stopped keeping it visible, and saved views filtering or sorting on the field turned stale.
+  - **What a rename now moves**, in the same transaction (`KilnCMS.CMS.Changes.RenameFieldReferences`): the grants of the site's roles and memberships; the user-level grants of accounts on the default site that hold no membership on another site; the `cf` conditions and field sort of the site's saved views of that type; and every account's chosen content-list columns for that site and type (`content_list_columns`), so a renamed column stays in the list. Only rows that actually name the field are locked and rewritten.
+  - Entries under the field move too, such as a group's sub-fields and a flexible field's item types. A sub-field or item-type rename moves its own entry. An entry that already names the new key is not duplicated.
+  - These rewrites run as system writes, so a site admin's rename reaches roles too, and no one's session is ended. If they fail, the rename is refused with the fields admin's existing *Couldn't save the field: …* message and nothing changes. Deleting a field still leaves grants as they are.
+  - **Not moved:** saved views that don't name a type, and the user-level grants of accounts that are members of another site. Those grants apply on every site, so moving them could change access elsewhere.
+  - No migration, no upgrade step. Grants or views already stranded by an earlier rename are not repaired: re-tick them on the team screen or re-save the view. See **Rename / retire** in [extending-content.md](../extending-content.md).

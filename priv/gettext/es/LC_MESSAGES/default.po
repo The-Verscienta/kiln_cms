@@ -29438,6 +29438,11 @@ msgstr "Es tu propia cuenta. Restablece tu inicio de sesión en dos pasos en Con
 msgid "This isn't an image, so nothing reads this out. It's shown because a value was set — clear it if it doesn't belong."
 msgstr "Esto no es una imagen, así que nadie lo lee en voz alta. Se muestra porque se estableció un valor: bórralo si no corresponde."
 
+#: lib/kiln_cms_web/live/media_live.ex
+#, elixir-autogen, elixir-format
+msgid "This item was moved to the trash or deleted."
+msgstr "Este elemento se movió a la papelera o se eliminó."
+
 #: lib/kiln_cms_web/components/content_editor/flexible_components.ex
 #, elixir-autogen, elixir-format
 msgid "This item's type no longer exists on this field, so it can't be edited. Saving removes it."

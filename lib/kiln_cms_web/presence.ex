@@ -28,6 +28,18 @@ defmodule KilnCMSWeb.Presence do
   the browser re-sends it on the next `focusin`. There is no state to
   reconcile, and a dropped connection can't leave a stale "Alice is here"
   behind after the presence entry goes.
+
+  ## Tabs that fell back to single-user editing
+
+  The same meta carries a `solo` flag (`mark_solo/4`, #3387): this tab's
+  rich-text blocks could not join the collab room (#2772) and edit the
+  session's own form instead. Such a tab still shows in the roster (somebody
+  *is* editing), but it holds none of the room's text, so it is no candidate
+  in the collab persister election (`KilnCMSWeb.ContentEditor.Session`). Like
+  `block_id` it is per tab and ephemeral: a rejoined LiveView re-tracks with
+  `solo: false`, and the fallen-back block's hook pushes `collab_unavailable`
+  again on reconnect, ahead of any body (`onReconnected` in
+  `assets/js/rich_text.js`), which marks the new entry solo.
   """
   use Phoenix.Presence,
     otp_app: :kiln_cms,
@@ -46,6 +58,7 @@ defmodule KilnCMSWeb.Presence do
     track(pid, topic, user.id, %{
       name: display_name(user),
       block_id: nil,
+      solo: false,
       online_at: System.system_time(:second)
     })
 
@@ -64,6 +77,18 @@ defmodule KilnCMSWeb.Presence do
   """
   def focus_block(pid, kind, id, user_id, block_id) do
     update(pid, topic(kind, id), user_id, &Map.put(&1, :block_id, block_id))
+  end
+
+  @doc """
+  Mark this tab of `user_id` as editing single-user (#3387): its rich-text
+  blocks could not join the collab room, so it holds none of the room's text.
+
+  `update/4` on the entry `track_editor/4` made, as `focus_block/5` does, so
+  peers get one `presence_diff` and re-run their persister election. Returns
+  `{:error, :nopresence}` for an untracked caller, which callers may ignore.
+  """
+  def mark_solo(pid, kind, id, user_id) do
+    update(pid, topic(kind, id), user_id, &Map.put(&1, :solo, true))
   end
 
   @doc "Presence topic for open pop-out preview windows of a content item."
@@ -125,19 +150,29 @@ defmodule KilnCMSWeb.Presence do
   end
 
   @doc """
-  The distinct editors currently on a content item, as `%{id, name, block_id}`
-  maps — `block_id` being the block they last focused, or `nil`.
+  The distinct editors currently on a content item, as
+  `%{id, name, block_id, solo?}` maps — `block_id` being the block they last
+  focused, or `nil`.
 
-  `block_id` is read with a default rather than off the struct: an entry
-  tracked by an older node mid-deploy has no such key, and a roster that
+  `solo?` is true only when **every** tab the user has open fell back to
+  single-user editing (`mark_solo/4`): one tab still in the room is enough
+  for the user to hold the room's text, so they stay a persister candidate.
+
+  `block_id` and `solo` are read with a default rather than off the struct: an
+  entry tracked by an older node mid-deploy has no such key, and a roster that
   crashed on it would take the whole editor down for a cosmetic field.
   """
   def editors(kind, id) do
     kind
     |> topic(id)
     |> list()
-    |> Enum.map(fn {user_id, %{metas: [meta | _]}} ->
-      %{id: user_id, name: meta.name, block_id: Map.get(meta, :block_id)}
+    |> Enum.map(fn {user_id, %{metas: [meta | _] = metas}} ->
+      %{
+        id: user_id,
+        name: meta.name,
+        block_id: Map.get(meta, :block_id),
+        solo?: Enum.all?(metas, &Map.get(&1, :solo, false))
+      }
     end)
   end
 

@@ -521,8 +521,15 @@ defmodule KilnCMSWeb.MediaLive do
              tenant: socket.assigns.current_org,
              load: [tags: [:name]]
            ) do
-        {:ok, item} -> {:noreply, socket |> put_selected(item) |> reload_media()}
-        _error -> {:noreply, put_flash(socket, :error, gettext("Couldn't update the tags."))}
+        {:ok, item} ->
+          {:noreply, socket |> put_selected(item) |> reload_media()}
+
+        {:error, error} ->
+          {:noreply,
+           if(stale?(error),
+             do: refuse_trashed(socket),
+             else: put_flash(socket, :error, gettext("Couldn't update the tags."))
+           )}
       end
     else
       _ -> {:noreply, socket}
@@ -539,8 +546,12 @@ defmodule KilnCMSWeb.MediaLive do
         {:noreply,
          socket |> put_selected(preserve_tags(item, socket.assigns.selected)) |> reload_media()}
 
-      _error ->
-        {:noreply, put_flash(socket, :error, gettext("Couldn't set the focal point."))}
+      {:error, error} ->
+        {:noreply,
+         if(stale?(error),
+           do: refuse_trashed(socket),
+           else: put_flash(socket, :error, gettext("Couldn't set the focal point."))
+         )}
     end
   end
 
@@ -560,8 +571,12 @@ defmodule KilnCMSWeb.MediaLive do
          |> reload_media()
          |> put_flash(:info, gettext("Image updated — variants are regenerating."))}
 
-      _error ->
-        {:noreply, put_flash(socket, :error, gettext("Couldn't edit that image."))}
+      {:error, error} ->
+        {:noreply,
+         if(stale?(error),
+           do: refuse_trashed(socket),
+           else: put_flash(socket, :error, gettext("Couldn't edit that image."))
+         )}
     end
   end
 
@@ -867,7 +882,8 @@ defmodule KilnCMSWeb.MediaLive do
 
   # `:restore` and `:purge` both take only a row still in the trash (#2531,
   # #2611), so a held item someone else restored or purged meanwhile comes
-  # back as a `StaleRecord` (mirrors `KilnCMSWeb.TrashLive`).
+  # back as a `StaleRecord` (mirrors `KilnCMSWeb.TrashLive`). The drawer's
+  # writes take only a row out of it (#2891), the same error the other way.
   defp stale?(%Ash.Error.Invalid{errors: errors}),
     do: Enum.any?(errors, &match?(%Ash.Error.Changes.StaleRecord{}, &1))
 
@@ -922,11 +938,23 @@ defmodule KilnCMSWeb.MediaLive do
           |> reload_media()
           |> put_flash(:info, gettext("Saved details."))
 
-        _ ->
-          put_flash(socket, :error, gettext("Couldn't save those details."))
+        {:error, error} ->
+          if stale?(error),
+            do: refuse_trashed(socket),
+            else: put_flash(socket, :error, gettext("Couldn't save those details."))
       end
 
     {:noreply, socket}
+  end
+
+  # The drawer's writes (`:update`) refuse an item someone trashed or purged
+  # since the drawer opened (#2891, ADR 0052): nothing was written, so say
+  # why, and close the drawer on an item the library no longer lists.
+  defp refuse_trashed(socket) do
+    socket
+    |> reload_media()
+    |> put_flash(:error, gettext("This item was moved to the trash or deleted."))
+    |> push_patch(to: media_path(socket.assigns.filters, nil))
   end
 
   defp image?(item), do: MediaKind.of(item.content_type) == :image

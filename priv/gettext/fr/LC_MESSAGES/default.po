@@ -29438,6 +29438,11 @@ msgstr "C'est votre propre compte. Réinitialisez votre connexion en deux étape
 msgid "This isn't an image, so nothing reads this out. It's shown because a value was set — clear it if it doesn't belong."
 msgstr "Ce n'est pas une image, donc rien ne lit ce texte à voix haute. Il s'affiche parce qu'une valeur a été définie : effacez-la si elle n'a pas lieu d'être."
 
+#: lib/kiln_cms_web/live/media_live.ex
+#, elixir-autogen, elixir-format
+msgid "This item was moved to the trash or deleted."
+msgstr "Cet élément a été placé dans la corbeille ou supprimé."
+
 #: lib/kiln_cms_web/components/content_editor/flexible_components.ex
 #, elixir-autogen, elixir-format
 msgid "This item's type no longer exists on this field, so it can't be edited. Saving removes it."

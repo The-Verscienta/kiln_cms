@@ -67,6 +67,11 @@ Every summary line below that was shortened links to its own entry there.
   The default, `pq_preferred`, changes nothing. Webhooks and backups also refuse plain `http://`, and a refused handshake's error names the profile as the likely cause. Run `mix kiln.crypto.check` first.
   ([#3822](https://github.com/The-Verscienta/kiln_cms/issues/3822) · [docs](docs/security-posture.md#require-post-quantum-key-exchange))
 
+### Changed
+
+- **Human verification guide: how a server relaying form submissions passes the visitor's IP (`TRUSTED_PROXIES` and `X-Forwarded-For`), and the one honeypot answer a bot can tell apart. Docs only.**
+  (part of [#2503](https://github.com/The-Verscienta/kiln_cms/issues/2503) · [long form](docs/changelog/unreleased.md#relay-visitor-ip-and-honeypot-docs))
+
 ### Fixed
 
 - **After a rollback, a section layout written by a newer release no longer breaks its type: it shows as an accordion, and `KilnCMS.Release.prune_section_layouts(delete_unloadable: true)` deletes the ones no field is in.**
@@ -78,6 +83,16 @@ Every summary line below that was shortened links to its own entry there.
   (part of [#3295](https://github.com/The-Verscienta/kiln_cms/issues/3295) · [long form](docs/changelog/unreleased.md#ashadmin-media-purge-removed))
 - **A page whose parent is in the trash can take child pages and is offered in the Parent picker, under "Parent in the trash"; trashed ancestors still count toward the five-level limit.**
   ([#3378](https://github.com/The-Verscienta/kiln_cms/issues/3378) · [long form](docs/changelog/unreleased.md#trashed-ancestor-takes-children))
+- **A media item someone trashed can no longer be edited from a details panel or an API request that loaded it earlier: the save is refused instead of written into the trashed item and re-firing the pages that use it.**
+  ([#2891](https://github.com/The-Verscienta/kiln_cms/issues/2891) · [long form](docs/changelog/unreleased.md#trashed-media-refuses-edits))
+- **Editor: Mark reviewed and a new Parent now refresh other open editors; a refused Discard keeps autosaving the pending text; a co-editor's passphrase change counts as a Settings change.**
+  ([#3285](https://github.com/The-Verscienta/kiln_cms/issues/3285) · [long form](docs/changelog/unreleased.md#editor-coeditor-gaps))
+- **Collaboration (`:collab_prototype` only): a tab that fell back to single-user editing no longer counts in the persister election, so the room's text is still saved.**
+  ([#3387](https://github.com/The-Verscienta/kiln_cms/issues/3387) · [long form](docs/changelog/unreleased.md#collab-solo-tab-election))
+- **Publishing a working copy no longer reports a false conflict after a cleared reference or a shared-field sync rewrote it: when the copy had never changed the rewritten field, its recorded base now follows the copy, as it already did for a field rename.**
+  ([#3373](https://github.com/The-Verscienta/kiln_cms/issues/3373) · [long form](docs/changelog/unreleased.md#working-copy-rebase-follows-the-copy))
+- **Renaming a custom field now keeps its per-field grants and saved views: role and membership grants, default-site user grants, and saved-view conditions and field sorts, and chosen content-list columns move to the new name in the same transaction.**
+  ([#3374](https://github.com/The-Verscienta/kiln_cms/issues/3374) · [long form](docs/changelog/unreleased.md#rename-moves-grants-and-saved-views))
 
 ## [1.16.0] - 2026-12-15
 

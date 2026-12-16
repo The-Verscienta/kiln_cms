@@ -8,9 +8,11 @@ defmodule KilnCMS.CMS.Changes.ClearReferenceTarget do
   (`cleared_reference: %{target_id:, fields:}`), not in an argument, so the
   action has no input an HTTP surface could fill — the
   `:sync_shared_fields` pattern. A pending working copy that holds the
-  custom fields loses the target too, and its recorded base moves with the
-  live value when it was based on it, so *Publish changes* neither brings
-  the purged record back nor reports a conflict nobody made.
+  custom fields loses the target too, and its recorded base follows the
+  rewrite (`KilnCMS.CMS.WorkingCopy.rebase/5`): a base that matched the held
+  map moves to the cleared held map, one that matched the live map to the
+  cleared live map. So *Publish changes* neither brings the purged record
+  back nor reports a conflict nobody made (#3373).
   """
   use Ash.Resource.Change
 
@@ -36,30 +38,26 @@ defmodule KilnCMS.CMS.Changes.ClearReferenceTarget do
   defp clear_working_copy(changeset, record, live, fields, target_id) do
     case Map.get(record, :working_fields) do
       %{"custom_fields" => held} = working ->
-        held = TargetDelete.drop_target(held, fields, target_id)
+        cleared = TargetDelete.drop_target(held, fields, target_id)
+
+        base =
+          WorkingCopy.rebase(
+            record.__struct__,
+            WorkingCopy.base_fingerprints(record),
+            "custom_fields",
+            {record.custom_fields, held},
+            {live, cleared}
+          )
 
         changeset
         |> Ash.Changeset.force_change_attribute(
           :working_fields,
-          Map.put(working, "custom_fields", held)
+          Map.put(working, "custom_fields", cleared)
         )
-        |> Ash.Changeset.force_change_attribute(:working_base, rebase(record, live))
+        |> Ash.Changeset.force_change_attribute(:working_base, base)
 
       _nothing_held ->
         changeset
     end
-  end
-
-  defp rebase(record, live) do
-    base = WorkingCopy.base_fingerprints(record)
-
-    if Map.get(base, "custom_fields") == WorkingCopy.live_fingerprint(record, "custom_fields"),
-      do:
-        Map.put(
-          base,
-          "custom_fields",
-          WorkingCopy.fingerprint(record.__struct__, "custom_fields", live)
-        ),
-      else: base
   end
 end

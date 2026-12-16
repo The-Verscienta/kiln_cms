@@ -739,6 +739,16 @@ defmodule KilnCMS.CMS.FieldDefinition do
     # any path, prunes the layout it left with nothing to lay out (#2652).
     change KilnCMS.CMS.Changes.KeepSectionLayouts, on: [:update, :destroy]
 
+    # The per-field grants of the site's roles and memberships (and the
+    # default site's user-column grants) and its saved views name a field by
+    # its key, so a rename moves them to the new one (#3374), in this write's
+    # transaction. A system write: who may edit roles is not who may rename a
+    # field. A destroy leaves them as they are.
+    #
+    # Before `SyncFieldValues`: it can refuse, and is far cheaper than the
+    # value rewrite that locks every record carrying the key (see below).
+    change KilnCMS.CMS.Changes.RenameFieldReferences, on: [:update]
+
     # Stored `custom_fields` keys follow their definition: a destroy purges the
     # key, a rename moves the values to the new one. Left alone, both strand a
     # key no definition declares, and `ApplyCustomFields` folds those out of

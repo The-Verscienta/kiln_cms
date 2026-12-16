@@ -265,6 +265,8 @@ defmodule KilnCMS.CMS.MediaItem do
     update :update do
       primary? true
       require_atomic? false
+      # A trashed item refuses the edit (#2891, ADR 0052): `StaleRecord`.
+      change filter(expr(is_nil(^ref(:archived_at))))
 
       # Tagging (#1316), reusing the shared polymorphic `Tagging` join — the
       # same argument trio content's `:update` carries (#521/#639): the
@@ -302,6 +304,8 @@ defmodule KilnCMS.CMS.MediaItem do
     # act until an API caller needs it.
     update :update_metadata do
       require_atomic? false
+      # A trashed item refuses the edit (#2891, ADR 0052): `StaleRecord`.
+      change filter(expr(is_nil(^ref(:archived_at))))
       accept [:alt, :caption, :decorative, :focal_x, :focal_y]
 
       argument :tag_ids, {:array, :uuid}

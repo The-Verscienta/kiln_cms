@@ -61,6 +61,9 @@ once — so a release found nothing left to publish.
   screen it says *Save draft first, then publish your changes.* rather than
   publishing without them. The **Publish** in the *Someone changed the live
   page* panel and in the change-severity question ask the same.
+  By then any text still waiting for autosave has already been saved into the
+  working copy (#3285). That is intended: the text is not lost or published,
+  only saved a few seconds sooner than the autosave would have saved it.
 - **Unsaved settings stop anything that would reload the form** (#2777).
   Those writes rebuild the editor from the saved record, so they used to drop
   the edits without a word. Now they refuse, change nothing, and leave your
@@ -73,6 +76,8 @@ once — so a release found nothing left to publish.
     before a workflow button.
 - **Discard the changes** discards unsaved settings too. It is the one
   button that means to throw edits away, so it does not ask for a Save.
+  If the discard is refused, text still waiting for autosave stays in the
+  form and is autosaved as usual (#3285).
 - The **signed-in preview** (`/editor/preview/…`) shows the working copy with a
   strip saying so. Signed out, the site shows what was published.
 - The **content list** marks a live record whose copy has run ahead with
@@ -216,7 +221,8 @@ the draft's value over it without a word. It no longer does (#1815):
 
 Two people can have the same document open in the editor. When one of them
 saves from the editor (an autosave, **Save draft**, a workflow button,
-**Publish changes**, **Discard the changes** or a version restore), every other
+**Publish changes**, **Discard the changes**, a version restore, **Mark
+reviewed** or a new **Parent**), every other
 open editor of that document hears about it at once. This applies to drafts
 as much as to live documents. What your editor does depends on what you have
 on screen that is not saved yet (#2775):
@@ -226,7 +232,7 @@ on screen that is not saved yet (#2775):
 | Nothing unsaved | Their save, in place: the title, body and settings are redrawn from it. Your next edit builds on it. |
 | An unsaved edit: on a draft, any edit still waiting for autosave or refused by validation; on a live document, the title or body in the same way; on an in-review or archived document, which does not autosave, any edit | The *Someone else saved changes to this content* banner at once. Your text stays in the form, and saving is paused. |
 | On a live document, unsaved settings, and they changed only the text | Their text, in place, with your settings still on screen and unsaved. **Save draft** then saves your settings over their text, not instead of it. |
-| On a live document, unsaved settings, and they changed a setting too | The banner at once, with your settings still on screen. |
+| On a live document, unsaved settings, and they changed a setting too (setting, changing or removing the access passphrase counts) | The banner at once, with your settings still on screen. |
 | Nothing unsaved, but the last field you clicked or tabbed into (the title, the slug, an SEO field, a block's text, …) is one they changed, even if you have since switched to another window or tab | The banner at once. The browser doesn't redraw the field you are typing in, so redrawing the rest around it would leave your old value there for the next keystroke to save over theirs. |
 | Something open that was worked out from the saved document: the Markdown view, the *Publish changes* or change-severity question, an AI proposal (asked for or on screen), the internal-links or content-intelligence panel, an inline record card with unsaved edits or still saving, or a version-restore preview | Nothing yet, so what you are reading is not closed under you. Your next save meets the banner instead. |
 
@@ -241,8 +247,8 @@ save or discard each card, then click it again.
 A few writes leave the version your next save is checked against alone: a
 workflow transition, a change of parent and **Mark reviewed**. After one of
 those nobody gets the banner, because nothing you save next can overwrite
-them. **Mark reviewed** and a change of parent don't tell other
-open editors at all yet.
+them. They still tell the other open editors (#3285), so an idle editor
+redraws its health pill, parent and versions from the new save.
 
 A cursor resting in a field they did not change gets no banner: the rest is
 redrawn as usual. An edit you made just before the redraw, still on its way to
@@ -387,7 +393,8 @@ published text back over it.
   both, and its next write still fails the lock. Whether a peer changed a
   setting is a compare of the `:update` action's accepted fields (minus
   `title` and `blocks`) on `WorkingCopy.view/1`, plus the held tags and
-  related content. A read failure there is logged at warning and leaves the
+  related content, plus the access passphrase's `password_fingerprint` (the
+  passphrase is an argument, not an accepted field). A read failure there is logged at warning and leaves the
   session as it was.
 - *Publish changes* flushes first too, so what goes live is what is on screen.
 - *Publish changes* is also where the **change severity** is asked

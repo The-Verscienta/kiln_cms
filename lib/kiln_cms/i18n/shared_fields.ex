@@ -45,9 +45,11 @@ defmodule KilnCMS.I18n.SharedFields do
   too — `working_blocks` (nested children included), and any held field in
   `working_fields` — so its next
   *Publish changes* does not put the old value back. The copy's recorded base
-  (`working_base`) is moved to the new live value for each key whose base was
-  the old live value, so the lost-update guard does not report the copy as a
-  conflict with a change nobody made by hand.
+  (`working_base`) follows the rewrite, key by key
+  (`KilnCMS.CMS.WorkingCopy.rebase/5`): a base that matched the held value
+  moves to the rewritten held value, one that matched the old live value to
+  the new one. So the lost-update guard does not report the copy as a
+  conflict with a change nobody made by hand (#3373).
 
   The write is the content resource's internal `:sync_shared_fields` action,
   under the `:localization` system actor. It writes a version, so the sync
@@ -415,7 +417,7 @@ defmodule KilnCMS.I18n.SharedFields do
     %{
       working_blocks: working_blocks,
       working_fields: working_fields,
-      working_base: rebase(sibling, changes)
+      working_base: rebase(sibling, changes, working_fields, working_blocks)
     }
   end
 
@@ -427,21 +429,68 @@ defmodule KilnCMS.I18n.SharedFields do
       else: held
   end
 
-  # Each recorded base that was the old live value moves to the new one.
-  defp rebase(sibling, changes) do
+  # Each key's recorded base follows the rewrite (`WorkingCopy.rebase/5`, the
+  # way `Changes.SyncFieldValues` moves it for a rename): a base that matched
+  # the held value moves to the rewritten held value, one that matched the
+  # live value to the new live value, and any other base is a conflict
+  # already and stays one (#3373). A key the copy does not hold carries the
+  # live value, so only the live branch can apply to it.
+  defp rebase(sibling, changes, working_fields, working_blocks) do
     resource = sibling.__struct__
+    held = WorkingCopy.held_fields(sibling)
 
     Enum.reduce(changes, WorkingCopy.base_fingerprints(sibling), fn {name, value}, base ->
-      rebase_key(base, sibling, base_key(resource, name), value)
+      case base_key(resource, name) do
+        nil ->
+          base
+
+        key ->
+          live_before = stored(resource, key, live_value(sibling, name))
+          live_after = stored(resource, key, value)
+
+          {held_before, held_after} =
+            held_pair(
+              sibling,
+              key,
+              held,
+              {working_fields, working_blocks},
+              {live_before, live_after}
+            )
+
+          WorkingCopy.rebase(
+            resource,
+            base,
+            key,
+            {live_before, held_before},
+            {live_after, held_after}
+          )
+      end
     end)
   end
 
-  defp rebase_key(base, _sibling, nil, _value), do: base
+  defp held_pair(sibling, "blocks", _held, {_fields, working_blocks}, _live),
+    do: {sibling.working_blocks || [], working_blocks || []}
 
-  defp rebase_key(base, sibling, key, value) do
-    if Map.get(base, key) == WorkingCopy.live_fingerprint(sibling, key),
-      do: Map.put(base, key, WorkingCopy.fingerprint(sibling.__struct__, key, value)),
-      else: base
+  defp held_pair(sibling, "title", _held, _working, _live),
+    do: {sibling.working_title, sibling.working_title}
+
+  defp held_pair(_sibling, key, held, {working_fields, _blocks}, live) do
+    case Map.fetch(held, key) do
+      {:ok, held_before} -> {held_before, Map.get(working_fields, key)}
+      :error -> live
+    end
+  end
+
+  defp live_value(sibling, :tags), do: tag_ids(sibling)
+  defp live_value(sibling, :related), do: related_ids(sibling)
+  defp live_value(sibling, name), do: Map.get(sibling, name)
+
+  # The value as `working_fields` stores it, which is what `rebase/5` takes.
+  defp stored(resource, key, value) do
+    case WorkingCopy.attribute_for(resource, key) do
+      nil -> value
+      attribute -> WorkingCopy.dump(resource, attribute, value)
+    end
   end
 
   defp base_key(resource, link) when link in [:tags, :related], do: link_key(resource, link)
