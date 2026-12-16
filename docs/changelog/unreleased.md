@@ -5,6 +5,16 @@ The long-form entries behind the Unreleased section of
 merged. `CHANGELOG.md` carries the one-line summary of each; this file
 carries the reasoning.
 
+## Upgrade notes
+
+<a id="scanner-guard-browser-misses-upgrade"></a>
+
+- **Sites that turned on smart 404 blocking (`KILN_SCANNER_BLOCKING`): browser visitors can now be blocked, and `/wp-includes` is no longer a default bait path.** Nothing changes for a site with the guard off (the default).
+  - **What to expect.** Requests carrying `Sec-Fetch-Mode`, `Sec-Fetch-Dest`, or a `Sec-Fetch-Site` other than `none`/`same-origin` used to be left out of the count. They now get an allowance of `KILN_SCANNER_BLOCKING_THRESHOLD` misses per window and count after it; an address sending only these is blocked on miss `2 × threshold + 1` (121 with the defaults). A page elsewhere that makes its visitors' browsers request many missing paths on your site can therefore get those visitors' addresses blocked, and so can heavy traffic from one shared public address (carrier NAT, an office gateway). Signed-in staff behind a blocked address are refused the console too, unless the address had a successful sign-in in the last 24 hours when the block tripped. See [How a visitor can end up blocked](../ip-blocking.md#how-a-visitor-can-end-up-blocked).
+  - **WordPress migrations.** `/wp-includes` left the built-in `bait_paths`: imported content often loads scripts and images from it, and the **404s** tab does not list those misses. If your overlay sets `bait_paths` and includes `/wp-includes`, remove it on a migrated site; a list you set replaces the built-in one and is kept as written.
+  - **Watch.** `ip_auto_blocked` events with `fetch_metadata: true` in the security log are blocks tripped by such requests. Remove a rule on `/editor/ip-blocks`, or raise `KILN_SCANNER_BLOCKING_THRESHOLD` (it sizes the allowance too).
+  - No migration, no new setting. Rolling the pin back restores the previous counting; rules created meanwhile stay until they expire or are removed.
+
 ## Added
 
 <a id="audiences-changed-event"></a>
@@ -22,6 +32,17 @@ carries the reasoning.
   - **A server that relays submissions.** A front end whose server posts form submissions to Kiln for the browser made Kiln see the server's address for every visitor: all relayed submissions shared one per-address `:form` rate-limit bucket, and with `send_remote_ip` on the provider was sent the server's address. The new section *A server that relays submissions* in [human-verification.md](../human-verification.md) says how to pass the visitor's address on: the relay appends the address its visitor connected from to `X-Forwarded-For` (never a header the browser sent), and the operator lists the relay and every proxy in front of Kiln in `TRUSTED_PROXIES`. With `TRUSTED_PROXIES` unset, `X-Forwarded-For` is ignored; where `CLIENT_IP_HEADER` is honoured (Fly.io, Railway, DigitalOcean App Platform) the platform's header wins and names the relay.
   - **The honeypot.** A submission that trips the honeypot answers `"verified"` with any token and `"held"` without one, as a real submission would, except that a real submission with a junk token gets the `422`. A bot that sends junk can therefore tell the two apart. The guide and `KilnCMSWeb.FormController`'s moduledoc now say so, where they used to say bots learn nothing; the [threat model](../threat-model.md) already kept it as a known residual.
   - No new settings, no upgrade step.
+
+<a id="scanner-guard-browser-misses"></a>
+
+- **The 404 guard counts requests that carry browser Fetch Metadata, after an allowance.** `KilnCMS.Security.ScannerGuard` used to leave out any request carrying `Sec-Fetch-Mode` or `Sec-Fetch-Dest`, or a `Sec-Fetch-Site` other than `none` or `same-origin`, so that visitors sent to missing paths by a page elsewhere would not be blocked. Those headers are a client claim, sent by any client that chooses to, so they no longer decide whether a miss counts.
+  - **Ordinary misses.** A miss from such a request whose `User-Agent` names no search engine is first charged to the client's allowance: `threshold` per `window_ms` (60 per 10 minutes by default), per IPv4 address or IPv6 `/64`. Past it, the miss also counts toward the miss threshold. A client sending only these is blocked on miss `2 × threshold + 1` (121 by default), with `reason` `miss_threshold`.
+  - **One allowance per client.** It is the same bucket (`scanner_404_claim`) as the tally for crawler claims nothing can check (#3450, #3503), so the two never stack.
+  - **Bait paths** count toward the bait threshold whatever Fetch Metadata the request carries, except a request whose `Sec-Fetch-Site` is `cross-site` or `same-site`, which is charged as an ordinary miss from a browser.
+  - **Search-engine claims** keep their own rules: a verified claim stays exempt from the miss threshold, a claim proven false gets no allowance, and with `KILN_CRAWLER_VERIFICATION=false` the engine's name is enough.
+  - **`ip_auto_blocked`** gains `"fetch_metadata": true` when the tripping request carried those headers; it is absent otherwise. A client claim, recorded as a hint.
+  - **`/wp-includes`** is no longer in the default `bait_paths` (see the upgrade note).
+  - A recent sign-in from the address (24 hours) still prevents the block. Why an allowance and not an exemption, and what residual that leaves: [ADR 0113](../decisions/0113-browser-fetch-metadata-sizes-a-404-allowance-and-never-exempts-a-request-from-the-scanner-guard.md), [ip-blocking.md](../ip-blocking.md#requests-that-carry-browser-headers), [threat-model.md](../threat-model.md#scanner-404-blocking-2253).
 
 ## Fixed
 

@@ -316,7 +316,7 @@ a type may carry only the keys below; anything else is dropped.
 | `api_key_revoked` | API key revoked | A key was revoked by an admin, or when an invitation took over its unconfirmed account (a repeat revoke records nothing) | `name` |
 | `sso_config_changed` | Single sign-on changed | The site's identity provider or a verified SSO domain was saved, verified or removed | `provider`, `change` |
 | `org_setting_changed` | Site setting changed | Any other site-level setting, or a blocked-address rule, was saved or removed. Also an admin's **Rename the key in these N entries too** in the form builder (#2344), with `setting` `form_entries` and the form as target, written only when an entry was renamed; never a field name | `setting` (the field-definition import adds `created`, `updated`, `deleted`, `prune`, `data_loss`; the form entries key rename adds `updated`, the number of entries renamed) |
-| `ip_auto_blocked` | Address blocked automatically | The [scanner guard](ip-blocking.md#block-scanners-automatically) temporarily blocked an address for racking up 404s or probing bait paths. The address is the event's IP; there is no acting person | `reason`, `count`, `window_minutes`, `block_minutes` |
+| `ip_auto_blocked` | Address blocked automatically | The [scanner guard](ip-blocking.md#block-scanners-automatically) temporarily blocked an address for racking up 404s or probing bait paths. The address is the event's IP; there is no acting person | `reason`, `count`, `window_minutes`, `block_minutes`, `fetch_metadata` (see below) |
 | `session_idle_expired` | Signed out after inactivity | A browser session (with its remember-me cookie) was signed out by the site's [idle timeout](account-administration.md#sign-people-out-when-idle). The person is the account signed out | `timeout_minutes`, `tier`, `surface` |
 | `socket_session_ended` | Signed-out socket closed | A `/ws/gql` subscription socket was closed by the periodic re-check because the bearer JWT it opened with is no longer a live sign-in — revoked, deleted or expired, with no idle timeout involved. The person is the account the ended sign-in belonged to; the target is the session (target type `session`, no target id). Sampled: see below | `surface` |
 | `all_sessions_revoked` | Everyone signed out | An admin used [Sign out everyone](account-administration.md#sign-everyone-out); the target is the site (target type `organization`) | `count`, `except_self` |
@@ -602,7 +602,14 @@ account) is `org_setting_changed` with `setting` `site_registration`.
 
 For `ip_auto_blocked`, `reason` is `miss_threshold` or `bait_path`, `count` is
 the threshold that was crossed, and `window_minutes` and `block_minutes` are the
-settings in force. The requested path is attacker-controlled and is never
+settings in force. `fetch_metadata` is `true` when the request that tripped the
+block carried browser Fetch Metadata (`Sec-Fetch-Mode` or `Sec-Fetch-Dest`, or
+a `Sec-Fetch-Site` other than `none` or `same-origin`), and absent otherwise.
+It is what the client sent, not proof of a browser: a run of such blocks for
+different addresses suggests a page elsewhere is sending visitors' browsers to
+missing paths (see
+[How a visitor can end up blocked](ip-blocking.md#how-a-visitor-can-end-up-blocked)).
+The requested path is attacker-controlled and is never
 recorded. The rule the guard stores is created by a system actor, and
 `org_setting_changed` is only written for a person's change, so an automatic
 block produces `ip_auto_blocked` alone.

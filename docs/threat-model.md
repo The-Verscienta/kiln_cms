@@ -882,16 +882,51 @@ probes bait paths. Off unless `KILN_SCANNER_BLOCKING` is on; see
   scans) and cutting its load. It is not a defence against a determined or
   distributed attacker: matching is per address, an attacker can rotate
   addresses (an IPv6 host is counted per `/64`), and blocks expire.
-- **Turning it against others.** The main hazard is a hostile page or email that
-  makes visitors' browsers request missing paths on our site so the visitors are
-  blocked. Browser-like requests (`Sec-Fetch-Mode`, `Sec-Fetch-Dest`, or a
-  `Sec-Fetch-Site` other than `none` / `same-origin`) are never counted, and a
-  signed-in visitor is never counted. Header absence is not proof of a scanner, so
-  the threshold stays the real control, and a recent sign-in from the address
-  (24 hours) prevents a block. Addresses that are private, loopback,
-  link-local, CGNAT or in `TRUSTED_PROXIES` are never counted, and a forwarded
-  request with no trusted proxy is never counted, so a shared proxy or office
-  NAT is not blocked as one scanner.
+- **Browser Fetch Metadata sizes an allowance; it exempts nothing.** A request
+  carrying `Sec-Fetch-Mode` or `Sec-Fetch-Dest`, or a `Sec-Fetch-Site` other
+  than `none` / `same-origin`, is *browser-signed*. The headers are a client
+  claim: any client can send them, with any value, and a browser sent by
+  another page sends the same ones a person's navigation does. So they never
+  decide whether a miss counts. An ordinary miss from a browser-signed request
+  whose user agent names no search engine is charged first to the client's
+  allowance (`threshold` per `window_ms`, bucket `scanner_404_claim`, shared
+  with the unverifiable crawler-claim tally below, so the two never stack),
+  then to the miss counter: a client sending only these trips on miss
+  `2 × threshold + 1` (121 by default). A bait hit charges the bait counter
+  whatever headers it carries, except one whose `Sec-Fetch-Site` is
+  `cross-site` or `same-site`, which is charged as an ordinary browser-signed
+  miss. A search-engine claim proven false gets no allowance. The
+  `ip_auto_blocked` event records `fetch_metadata: true` when the tripping
+  request was browser-signed, as a hint, never as proof.
+  [ADR 0113](decisions/0113-browser-fetch-metadata-sizes-a-404-allowance-and-never-exempts-a-request-from-the-scanner-guard.md)
+  records the choice.
+- **Turning it against others (accepted residual).** A page or email elsewhere
+  can make its visitors' browsers request missing paths on a site, and get
+  those visitors' addresses blocked for `KILN_SCANNER_BLOCKING_BLOCK_MINUTES`
+  (60 by default, up to 7 days). Before ADR 0113, browser-signed requests
+  were never counted, so this could not happen; it now takes
+  `2 × threshold + 1` missing-path requests from one address in one window
+  (121 by default). The
+  allowance only absorbs accidental volume (stale links, broken images); it
+  does not stop a page built for the purpose. What else follows:
+  - **Shared public egress.** A carrier-grade NAT or an office or campus
+    gateway on a public address is one client. Its users' browser-signed
+    misses add up, and a block refuses all of them.
+  - **The cap.** A page with enough distinct visitors can fill
+    `max_auto_rules` (300 per site); new automatic blocks are then skipped
+    until rules expire or are removed, scanners included.
+  - **Staff.** A signed-in visitor's own requests are never counted, but a
+    block refuses every request from the address, the console included, so
+    signed-in staff behind a blocked address are locked out while it lasts.
+    They are not exempted from automatic blocks. A successful sign-in from the
+    address in the last 24 hours prevents the block at the moment of the
+    trip, the block expires by itself, and an admin elsewhere or an operator
+    (`KilnCMS.Release.ip_blocks/1`) can remove it.
+
+  Addresses that are private, loopback, link-local, CGNAT or in
+  `TRUSTED_PROXIES` are never counted, and a forwarded request with no trusted
+  proxy is never counted, so a site's own proxy or a private office network is
+  not blocked as one scanner. The guard stays opt-in.
 - **Search-engine exemption, checked by DNS.** A `User-Agent` naming a search
   engine (`KilnCMS.BotClass.search_engine/1`) skips the miss threshold only,
   never the bait threshold, and only until crawler verification (#2254, below)
@@ -930,9 +965,9 @@ probes bait paths. Off unless `KILN_SCANNER_BLOCKING` is on; see
   node). When no list can answer (over IPv6, where it has no range, #3450; over
   IPv4 while it is missing, stale, off or holds no IPv4 range, #3503), the
   client's own misses are the evidence: the first `threshold` DuckDuckBot
-  misses a window from an IPv4 address or an IPv6 `/64` go to a claim tally
-  (`scanner_404_claim`) and are exempt, and each one after that also counts
-  toward the miss threshold. [ADR 0095](decisions/0095-a-search-engine-claim-nothing-can-prove-counts-toward-the-404-guard-only-on-evidence-a-real-crawler-cannot-produce.md) records the
+  misses a window from an IPv4 address or an IPv6 `/64` go to the client's
+  allowance (`scanner_404_claim`, shared with browser-signed misses) and are
+  exempt, and each one after that also counts toward the miss threshold. [ADR 0095](decisions/0095-a-search-engine-claim-nothing-can-prove-counts-toward-the-404-guard-only-on-evidence-a-real-crawler-cannot-produce.md) records the
   rule. With `KILN_CRAWLER_VERIFICATION=false` the nine search-engine
   names in the user agent are enough, as before. Link-preview fetchers
   (`facebookexternalhit`, `Twitterbot`, `LinkedInBot`) and `Slurp` are not
