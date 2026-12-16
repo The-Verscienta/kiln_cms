@@ -3989,8 +3989,16 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # reads the room. It changes only how this session saves its own form, so
   # there is nothing to authorize beyond the mount's own editor gate.
   #
-  # Idempotent: every collab-bound block that falls back sends it.
+  # Idempotent: every collab-bound block that falls back sends it. The first
+  # one marks this tab solo in presence too (#3387), so the other sessions
+  # leave it out of their persister election: its form holds none of the
+  # room's text.
+  def handle_event("collab_unavailable", _params, %{assigns: %{collab_solo?: true}} = socket),
+    do: {:noreply, socket}
+
   def handle_event("collab_unavailable", _params, socket) do
+    %{kind: kind, record: record, actor: actor} = socket.assigns
+    if record, do: Presence.mark_solo(self(), kind, record.id, actor.id)
     {:noreply, assign(socket, :collab_solo?, true)}
   end
 

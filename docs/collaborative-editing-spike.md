@@ -282,7 +282,16 @@ Findings against the §3 risks:
    persistence automatically when the persister leaves. Remaining edges: a
    non-persister's *explicit* Save while the persister holds pending edits
    still lands on the conflict banner (rare, and the banner flow is correct);
-   and option (b) — server-side checkpoint materialization — remains the
+   a tab whose rich-text blocks could not join the room and fell back to
+   single-user editors (#2772) is marked `solo` in presence and stands out
+   of the election (#3387): it still shows in the roster, but its form holds
+   none of the room's text. A user counts as a candidate while **any** of
+   their tabs is in the room. The room's checkpoint (item 8) does not wait
+   for a solo tab, which never joins the room, so the two can race: the
+   checkpoint replaces the bodies the solo tab saved before it with the
+   room's text (the solo save stays in the version history), and the solo
+   tab's next save meets the conflict banner. That race is known and not
+   fixed; and option (b) — server-side checkpoint materialization — remains the
    deeper long-term answer (needs a ProseMirror-schema render step, since an
    `XmlFragment` serializes to prosemirror-node XML, not HTML).
 5. **Awareness carets: built.** Remote collaborators render as a colored

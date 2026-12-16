@@ -440,16 +440,32 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   # `ContentEditorLive.refresh_saved_record/1`, which must not raise a conflict
   # on a session whose text another editor persists for it. Not for a tab whose
   # blocks fell back to single-user editors (#2772): its text never reached the
-  # room, so nobody else can persist it.
+  # room, so nobody else can persist it. Nor when every other editor present is
+  # such a tab (#3387): the room then has no other writer to persist this
+  # session's text, and a solo peer's save is a real conflict for it.
   @doc false
   def collab_active?(socket),
     do:
       socket.assigns.collab_token != nil and not socket.assigns.collab_solo? and
-        length(socket.assigns.editors) > 1
+        length(collab_peers(socket.assigns.editors)) > 1
 
   # The designated persisting editor: lowest user id among those present — the
   # same deterministic tie-break the advisory field locks use, so every
   # session elects the same one without coordination.
+  #
+  # Only users with a tab in the room stand (#3387). A user whose every tab
+  # fell back to single-user editing (`collab_unavailable`, #2772; the
+  # presence meta's `solo`) holds none of the room's text, so electing them
+  # would leave the room with nobody saving it. They stay in the roster.
+  #
+  # Known and not fixed (#3387): the room's server-side checkpoint
+  # (`Crdt.Checkpoint`, run when the last *room* client leaves) and a solo
+  # tab's own autosave are two writers of the same rich-text blocks, and a
+  # solo tab never attaches to the room, so the checkpoint does not wait for
+  # it. The checkpoint reads the record fresh, so it replaces the bodies a
+  # solo tab saved before it with the room's text (the solo save stays in the
+  # version history); the solo tab's next save then fails the optimistic lock
+  # and shows the conflict banner. See `docs/collaborative-editing-spike.md`.
   defp persister?(%{assigns: %{actor: actor, editors: editors}}), do: persister?(actor, editors)
 
   # The same election from the render's assigns: the rich-text host carries it
@@ -457,8 +473,16 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   # other peers make into its form (`rich_text_mirror`, #3462). Every other
   # tab has nothing to save them for.
   @doc false
-  def persister?(_actor, []), do: true
-  def persister?(actor, editors), do: actor.id == editors |> Enum.map(& &1.id) |> Enum.min()
+  def persister?(actor, editors) do
+    case collab_peers(editors) do
+      [] -> true
+      peers -> actor.id == peers |> Enum.map(& &1.id) |> Enum.min()
+    end
+  end
+
+  # The editors whose text is in the room: everyone but users whose every tab
+  # edits single-user (`Presence.editors/2`'s `solo?`).
+  defp collab_peers(editors), do: Enum.reject(editors, &Map.get(&1, :solo?, false))
 
   # A timer scheduled before the record went (#2332): there is no row to save to.
   defp perform_autosave(%{assigns: %{gone: true}} = socket),
