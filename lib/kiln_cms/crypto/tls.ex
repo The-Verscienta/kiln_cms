@@ -40,7 +40,7 @@ defmodule KilnCMS.Crypto.TLS do
 
   The profile is applied after every other source of options: a Req
   request's options are finished by `req_finalize/3` once config
-  `:req_options` are merged, and `KilnCMS.Repo.init/2` applies it to the
+  `:req_options` are merged, and `KilnCMS.Repo`'s `init/2` applies it to the
   `ssl:` a `DATABASE_URL` query (`?ssl=true`) would otherwise replace.
 
   ## What does not pass through here
@@ -190,7 +190,7 @@ defmodule KilnCMS.Crypto.TLS do
 
   @doc """
   An Ecto repo's config with the profile applied to its TLS, for
-  `KilnCMS.Repo.init/2`. A `DATABASE_URL` `ssl=` query parameter is folded
+  `KilnCMS.Repo`'s `init/2`. A `DATABASE_URL` `ssl=` query parameter is folded
   into `:ssl` and removed from `:url`, since Ecto would otherwise merge it
   over `:ssl` after `init/2`: `ssl=true` gets the profile's options, and
   `ssl=false` stays unencrypted (warned about at boot under `pq_required`).

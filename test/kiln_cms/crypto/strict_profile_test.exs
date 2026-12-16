@@ -9,10 +9,7 @@ defmodule KilnCMS.Crypto.StrictProfileTest do
   # app-wide private-hosts list.
   use ExUnit.Case, async: false
 
-  alias KilnCMS.Backups.Destination.Sftp
-  alias KilnCMS.Backups.Destination.Sftp.Session
   alias KilnCMS.Crypto.{Capabilities, Strict, TLS}
-  alias KilnCMS.Test.SftpServer
 
   @hybrid_tls :x25519mlkem768
   @hybrid_ssh :"mlkem768x25519-sha256"
@@ -364,95 +361,153 @@ defmodule KilnCMS.Crypto.StrictProfileTest do
     end
   end
 
-  describe "a TLS 1.3 server offering only the hybrid" do
-    test "the default and the strict client options both connect" do
-      for profile <- [:pq_preferred, :pq_required] do
-        port = tls_server([@hybrid_tls])
-        assert {:ok, socket} = connect(port, profile)
+  # The live handshakes need this node to offer the hybrids. CI's OTP may be
+  # built against an OpenSSL without ML-KEM; there, only the rest runs (and a
+  # strict node would refuse to boot anyway).
+  if Capabilities.post_quantum_key_exchange?(Capabilities.report()) do
+    alias KilnCMS.Backups.Destination.Sftp
+    alias KilnCMS.Backups.Destination.Sftp.Session
+    alias KilnCMS.Test.SftpServer
 
-        assert {:ok, [selected_group: @hybrid_tls]} =
-                 :ssl.connection_information(socket, [:selected_group])
+    describe "a TLS 1.3 server offering only the hybrid" do
+      test "the default and the strict client options both connect" do
+        for profile <- [:pq_preferred, :pq_required] do
+          port = tls_server([@hybrid_tls])
+          assert {:ok, socket} = connect(port, profile)
 
-        :ssl.close(socket)
+          assert {:ok, [selected_group: @hybrid_tls]} =
+                   :ssl.connection_information(socket, [:selected_group])
+
+          :ssl.close(socket)
+        end
       end
     end
-  end
 
-  describe "a TLS 1.3 server offering only classical X25519" do
-    test "the default connects; the strict profile is refused" do
-      port = tls_server([:x25519])
-      assert {:ok, socket} = connect(port, :pq_preferred)
-      :ssl.close(socket)
+    describe "a TLS 1.3 server offering only classical X25519" do
+      test "the default connects; the strict profile is refused" do
+        port = tls_server([:x25519])
+        assert {:ok, socket} = connect(port, :pq_preferred)
+        :ssl.close(socket)
 
-      port = tls_server([:x25519])
-      assert {:error, {:tls_alert, {alert, _description}}} = connect(port, :pq_required)
-      assert alert in [:handshake_failure, :insufficient_security, :illegal_parameter]
-    end
-  end
-
-  describe "a TLS 1.2 server" do
-    test "the default connects; the strict profile is refused" do
-      port = tls_server([], [:"tlsv1.2"])
-      assert {:ok, socket} = connect(port, :pq_preferred)
-      :ssl.close(socket)
-
-      port = tls_server([], [:"tlsv1.2"])
-
-      assert {:error, {:tls_alert, {:protocol_version, _description}}} =
-               connect(port, :pq_required)
-    end
-  end
-
-  describe "an SSH server" do
-    setup do
-      previous = Application.get_env(:kiln_cms, Sftp, [])
-      Application.put_env(:kiln_cms, Sftp, Keyword.put(previous, :private_hosts, ["127.0.0.1"]))
-      on_exit(fn -> Application.put_env(:kiln_cms, Sftp, previous) end)
-      :ok
+        port = tls_server([:x25519])
+        assert {:error, {:tls_alert, {alert, _description}}} = connect(port, :pq_required)
+        assert alert in [:handshake_failure, :insufficient_security, :illegal_parameter]
+      end
     end
 
-    test "offering the hybrid: both profiles get its host key" do
-      server = SftpServer.start!(kex: [@hybrid_ssh])
-      on_exit(fn -> SftpServer.stop(server) end)
+    describe "a TLS 1.2 server" do
+      test "the default connects; the strict profile is refused" do
+        port = tls_server([], [:"tlsv1.2"])
+        assert {:ok, socket} = connect(port, :pq_preferred)
+        :ssl.close(socket)
 
-      assert {:ok, _offered} = Session.scan(target(server), nil, timeout: 5_000)
-      strict!()
-      assert {:ok, _offered} = Session.scan(target(server), nil, timeout: 5_000)
+        port = tls_server([], [:"tlsv1.2"])
+
+        assert {:error, {:tls_alert, {:protocol_version, _description}}} =
+                 connect(port, :pq_required)
+      end
     end
 
-    test "offering only classical: the default connects; strict is refused, pointing at the check" do
-      server = SftpServer.start!(kex: [:"curve25519-sha256"])
-      on_exit(fn -> SftpServer.stop(server) end)
+    describe "an SSH server" do
+      setup do
+        previous = Application.get_env(:kiln_cms, Sftp, [])
+        Application.put_env(:kiln_cms, Sftp, Keyword.put(previous, :private_hosts, ["127.0.0.1"]))
+        on_exit(fn -> Application.put_env(:kiln_cms, Sftp, previous) end)
+        :ok
+      end
 
-      assert {:ok, _offered} = Session.scan(target(server), nil, timeout: 5_000)
+      test "offering the hybrid: both profiles get its host key" do
+        server = SftpServer.start!(kex: [@hybrid_ssh])
+        on_exit(fn -> SftpServer.stop(server) end)
 
-      strict!()
-      assert {:error, {:permanent, message}} = Session.scan(target(server), nil, timeout: 5_000)
-      assert message =~ "pq_required"
-      assert message =~ "mix kiln.crypto.check"
+        assert {:ok, _offered} = Session.scan(target(server), nil, timeout: 5_000)
+        strict!()
+        assert {:ok, _offered} = Session.scan(target(server), nil, timeout: 5_000)
+      end
+
+      test "offering only classical: the default connects; strict is refused, pointing at the check" do
+        server = SftpServer.start!(kex: [:"curve25519-sha256"])
+        on_exit(fn -> SftpServer.stop(server) end)
+
+        assert {:ok, _offered} = Session.scan(target(server), nil, timeout: 5_000)
+
+        strict!()
+        assert {:error, {:permanent, message}} = Session.scan(target(server), nil, timeout: 5_000)
+        assert message =~ "pq_required"
+        assert message =~ "mix kiln.crypto.check"
+      end
+
+      test "matching a fingerprint against a classical server under strict says why" do
+        server = SftpServer.start!(kex: [:"curve25519-sha256"])
+        on_exit(fn -> SftpServer.stop(server) end)
+
+        config = %Kiln.BackupDestination.Config{
+          kind: "sftp",
+          settings: %{
+            "host" => "127.0.0.1",
+            "port" => server.port,
+            "username" => "kiln",
+            "path" => "/backups"
+          }
+        }
+
+        fingerprint = "SHA256:" <> Base.encode64(:crypto.strong_rand_bytes(32), padding: false)
+
+        assert {:error, :no_match} = Sftp.match(config, fingerprint, timeout: 5_000)
+
+        strict!()
+        assert {:error, {:permanent, message}} = Sftp.match(config, fingerprint, timeout: 5_000)
+        assert message =~ "pq_required"
+      end
     end
 
-    test "matching a fingerprint against a classical server under strict says why" do
-      server = SftpServer.start!(kex: [:"curve25519-sha256"])
-      on_exit(fn -> SftpServer.stop(server) end)
+    defp connect(port, profile) do
+      options =
+        TLS.client_opts(:webhooks, [verify: :verify_none, active: false], profile)
 
-      config = %Kiln.BackupDestination.Config{
-        kind: "sftp",
-        settings: %{
+      :ssl.connect(~c"127.0.0.1", port, [:binary | options], 5_000)
+    end
+
+    defp target(server) do
+      {:ok, target} =
+        Sftp.Target.parse(%{
           "host" => "127.0.0.1",
           "port" => server.port,
           "username" => "kiln",
           "path" => "/backups"
-        }
-      }
+        })
 
-      fingerprint = "SHA256:" <> Base.encode64(:crypto.strong_rand_bytes(32), padding: false)
+      target
+    end
 
-      assert {:error, :no_match} = Sftp.match(config, fingerprint, timeout: 5_000)
+    # A TLS listener for one connection, offering `groups` over `versions`.
+    # P-256 signed with SHA-256: pkix_test_data's defaults may pick a curve, or
+    # sign with SHA-1, that TLS 1.3 refuses whatever the groups.
+    defp tls_server(groups, versions \\ [:"tlsv1.3"]) do
+      key = [key: {:namedCurve, :secp256r1}, digest: :sha256]
+      chain = %{root: key, intermediates: [], peer: key}
+      data = :public_key.pkix_test_data(%{server_chain: chain, client_chain: chain})
 
-      strict!()
-      assert {:error, {:permanent, message}} = Sftp.match(config, fingerprint, timeout: 5_000)
-      assert message =~ "pq_required"
+      # `supported_groups` is a TLS 1.3 option; a 1.2-only server is left its
+      # default curves.
+      groups = if :"tlsv1.3" in versions, do: [supported_groups: groups], else: []
+
+      options = [:binary, active: false, versions: versions] ++ groups ++ data[:server_config]
+
+      {:ok, listen} = :ssl.listen(0, options)
+      {:ok, {_ip, port}} = :ssl.sockname(listen)
+
+      start_supervised!(
+        {Task,
+         fn ->
+           {:ok, socket} = :ssl.transport_accept(listen)
+           _ = :ssl.handshake(socket, 5_000)
+           Process.sleep(:infinity)
+         end},
+        id: make_ref()
+      )
+
+      port
     end
   end
 
@@ -497,53 +552,4 @@ defmodule KilnCMS.Crypto.StrictProfileTest do
       | kems: Enum.uniq([:mlkem768 | caps.kems]),
         ssh_kex: Enum.uniq([@hybrid_ssh | caps.ssh_kex])
     }
-
-  defp connect(port, profile) do
-    options =
-      TLS.client_opts(:webhooks, [verify: :verify_none, active: false], profile)
-
-    :ssl.connect(~c"127.0.0.1", port, [:binary | options], 5_000)
-  end
-
-  defp target(server) do
-    {:ok, target} =
-      Sftp.Target.parse(%{
-        "host" => "127.0.0.1",
-        "port" => server.port,
-        "username" => "kiln",
-        "path" => "/backups"
-      })
-
-    target
-  end
-
-  # A TLS listener for one connection, offering `groups` over `versions`.
-  # P-256 signed with SHA-256: pkix_test_data's defaults may pick a curve, or
-  # sign with SHA-1, that TLS 1.3 refuses whatever the groups.
-  defp tls_server(groups, versions \\ [:"tlsv1.3"]) do
-    key = [key: {:namedCurve, :secp256r1}, digest: :sha256]
-    chain = %{root: key, intermediates: [], peer: key}
-    data = :public_key.pkix_test_data(%{server_chain: chain, client_chain: chain})
-
-    # `supported_groups` is a TLS 1.3 option; a 1.2-only server is left its
-    # default curves.
-    groups = if :"tlsv1.3" in versions, do: [supported_groups: groups], else: []
-
-    options = [:binary, active: false, versions: versions] ++ groups ++ data[:server_config]
-
-    {:ok, listen} = :ssl.listen(0, options)
-    {:ok, {_ip, port}} = :ssl.sockname(listen)
-
-    start_supervised!(
-      {Task,
-       fn ->
-         {:ok, socket} = :ssl.transport_accept(listen)
-         _ = :ssl.handshake(socket, 5_000)
-         Process.sleep(:infinity)
-       end},
-      id: make_ref()
-    )
-
-    port
-  end
 end
