@@ -2954,6 +2954,9 @@ defmodule KilnCMS.CMS.Content do
           validate KilnCMS.CMS.Validations.PathAliasValid
           validate KilnCMS.CMS.Validations.SeoUrls
           validate KilnCMS.CMS.Validations.ScheduleOrder
+          # MCP authoring is draft-only: a tool call may not give the new
+          # record a publish date (docs/mcp.md).
+          validate KilnCMS.CMS.Validations.McpDraftOnly
           # A new translation may not carry a shared value its source does not
           # (#1860) — the next shared-field copy would overwrite it. AFTER the
           # changes above (the derived slug, the cast body, the coerced custom
@@ -3054,9 +3057,11 @@ defmodule KilnCMS.CMS.Content do
           validate KilnCMS.CMS.Validations.SeoUrls
           validate KilnCMS.CMS.Validations.ScheduleOrder
 
-          # MCP authoring is draft-only: a tool call may not edit a live
-          # record through `:update`, which writes it in front of readers.
-          # `save_*_working_copy` holds the edit instead (docs/mcp.md).
+          # MCP authoring is draft-only: a tool call may not edit a live,
+          # scheduled or release-held record through `:update`, which would
+          # put the edit in front of readers unreviewed, nor set a publish
+          # date. `save_*_working_copy` holds a live edit instead
+          # (docs/mcp.md).
           validate KilnCMS.CMS.Validations.McpDraftOnly
 
           # The alt-text gate is on publish (#403), but `:update` re-fires
