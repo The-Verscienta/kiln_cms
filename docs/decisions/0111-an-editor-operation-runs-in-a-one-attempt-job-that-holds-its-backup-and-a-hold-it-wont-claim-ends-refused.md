@@ -12,7 +12,7 @@
   `KilnCMS.Backups.Before.Holds`, `KilnCMS.Backups.OperationHold`,
   `KilnCMSWeb.TrashLive`, `KilnCMSWeb.FormLive`.
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md),
-  under Added ([long form](../changelog/unreleased.md#backup-before-editor-operations)).
+  under Added ([long form](../changelog/v1.16.0.md#backup-before-editor-operations)).
 
 ## The problem
 
