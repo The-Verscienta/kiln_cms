@@ -1,7 +1,9 @@
 defmodule KilnCMSWeb.ScannerGuardDeliveryTest do
   @moduledoc """
   The scanner guard on the real delivery path (#2253): HTML 404s feed it,
-  redirect-managed misses do not, and a blocked address is refused afterwards.
+  redirect-managed misses do not, browser Fetch Metadata earns ordinary
+  misses an allowance but never exempts a bait hit, and a blocked address is
+  refused afterwards.
 
   `async: false`: the guard's settings are application env and the rule cache is
   one named Cachex instance.
@@ -55,13 +57,63 @@ defmodule KilnCMSWeb.ScannerGuardDeliveryTest do
     assert conn |> get("/no-such-page-5") |> response(403) == ""
   end
 
-  test "a browser navigation is never counted", %{conn: conn} do
+  # Fetch Metadata is a client claim: ordinary misses get an allowance of
+  # `threshold` per window, then count.
+  test "browser 404s are allowed up to the threshold, then counted", %{conn: conn} do
     conn = put_req_header(conn, "sec-fetch-mode", "navigate")
 
     for n <- 1..6, do: assert(conn |> get("/no-such-page-#{n}") |> response(404))
-
-    assert counter_rows() == 0
     assert rule_count() == 0
+
+    assert conn |> get("/no-such-page-7") |> response(404)
+    assert rule_count() == 1
+    assert conn |> get("/no-such-page-8") |> response(403) == ""
+  end
+
+  test "a visitor with a few browser 404s is never blocked", %{conn: conn} do
+    conn =
+      conn
+      |> put_req_header("sec-fetch-mode", "navigate")
+      |> put_req_header("sec-fetch-dest", "document")
+
+    for n <- 1..3, do: assert(conn |> get("/old-post-#{n}") |> response(404))
+
+    assert rule_count() == 0
+    assert conn |> get("/old-post-4") |> response(404)
+  end
+
+  for {label, headers} <- [
+        {"Sec-Fetch-Mode: navigate", [{"sec-fetch-mode", "navigate"}]},
+        {"a full browser header set",
+         [
+           {"sec-fetch-mode", "navigate"},
+           {"sec-fetch-dest", "document"},
+           {"sec-fetch-site", "cross-site"},
+           {"sec-fetch-user", "?1"},
+           {"user-agent",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 " <>
+              "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"}
+         ]}
+      ] do
+    test "bait hits with #{label} are counted", %{conn: conn} do
+      Application.put_env(:kiln_cms, :scanner_blocking,
+        enabled: true,
+        threshold: 3,
+        bait_threshold: 5
+      )
+
+      conn =
+        Enum.reduce(unquote(Macro.escape(headers)), conn, fn {k, v}, c ->
+          put_req_header(c, k, v)
+        end)
+
+      for _ <- 1..5, do: assert(conn |> get("/.env") |> response(404))
+      assert rule_count() == 0
+
+      assert conn |> get("/.env") |> response(404)
+      assert rule_count() == 1
+      assert conn |> get("/.env") |> response(403) == ""
+    end
   end
 
   test "a redirect-managed path is not a miss", %{conn: conn} do

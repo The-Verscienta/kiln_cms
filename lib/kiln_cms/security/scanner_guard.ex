@@ -33,12 +33,6 @@ defmodule KilnCMS.Security.ScannerGuard do
 
     * the guard is off; or the request is not `GET`/`HEAD`; or the site is unknown
     * a signed-in visitor
-    * a request that looks like a browser: it carries `Sec-Fetch-Mode` or
-      `-Dest`, or a `Sec-Fetch-Site` other than `none`/`same-origin`. Scanners
-      and scripts do not send them; a person following a stale link does. This
-      is the lure guard: a hostile page cannot make a visitor's browser rack up
-      misses against us. (Header absence is not proof of a scanner, and a
-      scanner can send them: the threshold is the real control.)
     * loopback, private (RFC 1918), unique-local, link-local and CGNAT
       (`100.64.0.0/10`) addresses, unspecified, multicast and reserved ones
       (anything `Cidr.public_unicast?/1` refuses), and any `TRUSTED_PROXIES`
@@ -87,7 +81,39 @@ defmodule KilnCMS.Security.ScannerGuard do
       verification off (`KILN_CRAWLER_VERIFICATION=false`) the engine's name
       in the user agent is enough. Link-preview fetchers (facebookexternalhit,
       Twitterbot, LinkedInBot) and Slurp are not exempt. **Bait paths count
-      for everyone**: no crawler has a reason to ask for one.
+      for everyone**: no crawler has a reason to ask for one, and no request
+      header changes that (see "Browser-signed misses" below).
+
+  A request carrying browser Fetch Metadata is not on this list: its
+  ordinary misses get a bounded allowance, and its bait hits count.
+
+  ## Browser-signed misses
+
+  A request is *browser-signed* when it carries `Sec-Fetch-Mode` or
+  `Sec-Fetch-Dest`, or a `Sec-Fetch-Site` other than `none`/`same-origin`.
+  These headers are a client claim: any script can
+  send them, with any value, so they never decide whether a miss counts.
+  They only size an allowance.
+
+    * A bait hit counts whatever the headers say. A scanner sends the same
+      headers a browser does, and a person has no reason to ask for a bait
+      path. The accepted cost: a hostile page elsewhere can make its
+      visitors' browsers ask for bait paths here (an `<img>` tag is enough),
+      and so get those visitors' addresses blocked for `block_ms`. A recent
+      sign-in from the address still prevents the block (below).
+    * An ordinary miss from a browser-signed request that names no search
+      engine is charged to the same allowance as the claim tally below,
+      with the same client key, `threshold` and `window_ms`. While the
+      allowance holds, the miss is exempt; past it, the miss also charges the
+      ordinary miss counter. A client sending only browser-signed misses
+      trips on miss `2 × threshold + 1` of a window. The allowance absorbs a
+      page's stale links and broken same-origin images; it is not a defence
+      against a deliberate lure, which can always send more.
+    * A search-engine claim keeps its own rules: a verified claim stays
+      exempt, a claim proven false counts from its first miss with no
+      allowance, and a claim nothing can check is tallied. The allowance is
+      one per client: alternating a crawler claim and browser headers does
+      not earn two.
 
   ## The claim tally (#3450)
 
@@ -95,8 +121,9 @@ defmodule KilnCMS.Security.ScannerGuard do
   for it and its published list cannot answer: the list was never fetched,
   is stale, is turned off (`KILN_CRAWLER_RANGES=false`), or holds no range
   for the address's family (no IPv6 range at all). So the guard's own
-  observations are the evidence. Each such miss is first charged to a claim
-  tally of its own (bucket `scanner_404_claim`, the same client key,
+  observations are the evidence. Each such miss is first charged to the
+  client's allowance (bucket `scanner_404_claim`, shared with browser-signed
+  misses, the same client key,
   `threshold` and `window_ms` as the miss counter), so an IPv6 client is
   tallied as its `/64` (#3450) and an IPv4 client per address, a mapped
   IPv4 address with it (#3503). A claim from a marked IPv6 `/64` skips the
@@ -136,8 +163,11 @@ defmodule KilnCMS.Security.ScannerGuard do
   false) the work runs inline.
 
   The `:ip_auto_blocked` event carries only `reason`, `count` (the threshold
-  that was crossed), `window_minutes` and `block_minutes`. The path is
-  attacker-controlled and is never recorded; the address is the event's `ip`.
+  that was crossed), `window_minutes` and `block_minutes`, plus
+  `fetch_metadata: true` when the request that tripped it was browser-signed
+  (a client claim, recorded to tell a likely lure from a plain scanner, never
+  proof of either). The path is attacker-controlled and is never recorded;
+  the address is the event's `ip`.
   """
 
   require Ash.Query
@@ -157,7 +187,10 @@ defmodule KilnCMS.Security.ScannerGuard do
   @miss_bucket "scanner_404"
   @bait_bucket "scanner_bait"
   @trip_bucket "scanner_trip"
-  @claim_bucket "scanner_404_claim"
+  # One allowance per client, charged by crawler claims nothing can check and
+  # by browser-signed misses alike, so the two never stack. The name predates
+  # the browser half.
+  @allowance_bucket "scanner_404_claim"
 
   @note "Automatic: scanner 404s"
 
@@ -180,7 +213,7 @@ defmodule KilnCMS.Security.ScannerGuard do
     # without bound.
     max_auto_rules: 300,
     bait_paths: ~w(
-      /wp-login.php /xmlrpc.php /wp-admin /wp-includes /.env /.git /.aws /.ssh
+      /wp-login.php /xmlrpc.php /wp-admin /.env /.git /.aws /.ssh
       /phpmyadmin /pma /cgi-bin /actuator /boaform /server-status /vendor/phpunit
       /admin.php /config.php /shell.php /eval-stdin.php
     )
@@ -241,8 +274,9 @@ defmodule KilnCMS.Security.ScannerGuard do
          true <- Cidr.public_unicast?(ip),
          false <- trusted_proxy?(ip),
          false <- ClientIp.untrusted_forwarding?(conn.req_headers),
-         false <- browser_like?(conn),
          {:ok, cidr} <- block_cidr(ip) do
+      browser_signed? = browser_signed?(conn)
+
       {:ok,
        %{
          org_id: org_id,
@@ -250,7 +284,8 @@ defmodule KilnCMS.Security.ScannerGuard do
          cidr: cidr,
          key: "#{org_id}|#{cidr}",
          bait?: bait?(path),
-         claim: claim_policy(conn, ip),
+         claim: miss_policy(claim_policy(conn, ip), browser_signed?),
+         fetch_metadata?: browser_signed?,
          request: Recorder.request_context(conn)
        }}
     else
@@ -264,7 +299,10 @@ defmodule KilnCMS.Security.ScannerGuard do
     |> Enum.any?(&Cidr.contains?(to_string(&1), ip))
   end
 
-  defp browser_like?(conn) do
+  # Browser Fetch Metadata. A client claim: any script can send these headers
+  # with any value. It sizes an allowance for ordinary misses and is recorded
+  # on the event; it never exempts a bait hit.
+  defp browser_signed?(conn) do
     present? = fn name -> Plug.Conn.get_req_header(conn, name) != [] end
 
     present?.("sec-fetch-mode") or present?.("sec-fetch-dest") or cross_site?(conn)
@@ -278,22 +316,30 @@ defmodule KilnCMS.Security.ScannerGuard do
   end
 
   # What a miss from this request is charged to: `:exempt` (nothing),
-  # `:counted` (the miss counter) or `:tallied` (the claim tally first, see
-  # the moduledoc). A request that names no search engine is `:counted`.
-  # `context/2` has already turned away untrusted forwarding and non-public
-  # addresses, so the check sees the client's own address. With verification
-  # off, the name in the user agent is enough, as before.
+  # `:counted` (the miss counter) or `:tallied` (the client's allowance first,
+  # see the moduledoc). A request that names no search engine gets the
+  # allowance only when it is browser-signed. A search-engine claim keeps its
+  # own verdict, so a claim proven false gets no allowance for its headers.
+  defp miss_policy(:no_claim, true = _browser_signed?), do: :tallied
+  defp miss_policy(:no_claim, false = _browser_signed?), do: :counted
+  defp miss_policy(policy, _browser_signed?), do: policy
+
+  # The search-engine claim's verdict, or `:no_claim` when the user agent
+  # names no search engine. `context/2` has already turned away untrusted
+  # forwarding and non-public addresses, so the check sees the client's own
+  # address. With verification off, the name in the user agent is enough, as
+  # before.
   defp claim_policy(conn, ip) do
     ua = conn |> Plug.Conn.get_req_header("user-agent") |> List.first("")
 
     if CrawlerVerification.enabled?() do
       case BotClass.search_engine(ua) do
-        nil -> :counted
+        nil -> :no_claim
         engine -> policy(CrawlerVerification.check(engine, ip), ip, engine)
       end
     else
       lowered = String.downcase(ua)
-      if Enum.any?(@search_bots, &String.contains?(lowered, &1)), do: :exempt, else: :counted
+      if Enum.any?(@search_bots, &String.contains?(lowered, &1)), do: :exempt, else: :no_claim
     end
   end
 
@@ -430,9 +476,9 @@ defmodule KilnCMS.Security.ScannerGuard do
   defp miss_verdict(:counted, key, window, threshold),
     do: verdict(ThrottleStore.hit(@miss_bucket, key, window, threshold))
 
-  # The tally first; past it, the miss counts like any other (#3450).
+  # The allowance first; past it, the miss counts like any other (#3450).
   defp miss_verdict(:tallied, key, window, threshold) do
-    case verdict(ThrottleStore.hit(@claim_bucket, key, window, threshold)) do
+    case verdict(ThrottleStore.hit(@allowance_bucket, key, window, threshold)) do
       :allow -> :allow
       :deny -> miss_verdict(:counted, key, window, threshold)
     end
@@ -482,15 +528,21 @@ defmodule KilnCMS.Security.ScannerGuard do
   defp announce(ctx, reason, limit, config) do
     :telemetry.execute([:kiln_cms, :scanner_guard, :blocked], %{count: 1}, %{reason: reason})
 
+    metadata = %{
+      "reason" => reason,
+      "count" => limit,
+      "window_minutes" => div(config[:window_ms], 60_000),
+      "block_minutes" => div(config[:block_ms], 60_000)
+    }
+
+    # A client claim, kept so a likely lure can be told from a plain scanner.
+    metadata =
+      if ctx.fetch_metadata?, do: Map.put(metadata, "fetch_metadata", true), else: metadata
+
     Recorder.record_after_commit(:ip_auto_blocked,
       tenant: ctx.org_id,
       request: ctx.request,
-      metadata: %{
-        "reason" => reason,
-        "count" => limit,
-        "window_minutes" => div(config[:window_ms], 60_000),
-        "block_minutes" => div(config[:block_ms], 60_000)
-      }
+      metadata: metadata
     )
   end
 
