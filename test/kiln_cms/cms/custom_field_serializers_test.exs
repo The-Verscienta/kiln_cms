@@ -30,6 +30,7 @@ defmodule KilnCMS.CMS.CustomFieldSerializersTest do
       lib/kiln_cms/cms/changes/bust_type_registry.ex
       lib/kiln_cms/cms/changes/clear_deliver_plain.ex
       lib/kiln_cms/cms/changes/clear_deliver_portable.ex
+      lib/kiln_cms/cms/changes/rename_field_references.ex
       lib/kiln_cms/cms/field_access.ex
       lib/kiln_cms/cms/field_conversion.ex
       lib/kiln_cms/cms/field_definition.ex
