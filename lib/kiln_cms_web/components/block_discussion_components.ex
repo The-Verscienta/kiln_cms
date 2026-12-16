@@ -157,7 +157,7 @@ defmodule KilnCMSWeb.BlockDiscussionComponents do
           mentions_unavailable?={@mentions_unavailable?}
         />
 
-        <p :if={!@can_comment?} class="text-xs text-base-content/60">
+        <p :if={!@can_comment?} class="text-xs text-base-content/70">
           {gettext("Your role doesn't include discussions on this content type.")}
         </p>
 
