@@ -96,6 +96,10 @@ defmodule KilnCMS.AsyncGlobalStateTest do
     {"KilnCMS.KeysTest", "System", "KILN_TEST_DKIM_*"} =>
       "each test names its variable `KILN_TEST_DKIM_<unique integer>`, so no other test " <>
         "can name it, and the env key provider reads it uncached",
+    {"KilnCMS.CMS.ListFieldQueryTest", nil,
+     "{ListFieldQuery, :raising_graphql_kind, KilnCMS.FixturePlugin.FieldTypes.Exploding}"} =>
+      "only decides whether ListFieldQuery logs its one warning about the fixture's raising " <>
+        "graphql_kind/1; no other test asserts on that log line (#3412)",
     {"KilnCMS.MailSettingsTest", "System", "KILN_TEST_DKIM_*"} =>
       "each test names its variable `KILN_TEST_DKIM_<unique integer>`, so no other test " <>
         "can name it, and the env key provider reads it uncached"

@@ -1006,6 +1006,33 @@ defmodule KilnCMSWeb.InContextEditLiveTest do
 
       assert html =~ "English only"
     end
+
+    # #3370: one variant is nothing to choose between, whatever its locale.
+    test "without a locale, a slug with only a non-default variant opens and edits it",
+         %{conn: conn} = ctx do
+      heading_id = Ash.UUID.generate()
+
+      page =
+        CMS.create_page!(
+          %{
+            title: "French only",
+            slug: slug(),
+            locale: "fr",
+            blocks: [%{"_type" => "heading", "text" => "FR heading", "id" => heading_id}]
+          },
+          actor: ctx.admin
+        )
+
+      {:ok, lv, html} = conn |> log_in(ctx.admin) |> live(~p"/editor/site/page/#{page.slug}")
+
+      assert html =~ "French only"
+      assert lv |> element("#in-context-locale") |> render() =~ "fr"
+
+      render_hook(lv, "update_block", %{"id" => heading_id, "value" => "FR edited"})
+      lv |> element("#in-context-edit-bar button", "Save") |> render_click()
+
+      assert block_value(page.id, heading_id, :text) == "FR edited"
+    end
   end
 
   defp link_href(lv, selector) do

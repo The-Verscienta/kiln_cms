@@ -35,6 +35,17 @@ defmodule KilnCMS.CMS.ListFieldQuery do
   A `datetime` condition is by whole days: `gte` starts at the day's start,
   `lte` runs up to the start of the next day.
 
+  A plugin field type (#3412) is listed by the core type its
+  `c:Kiln.FieldType.graphql_kind/1` maps to (`list_type/1`): `:int` as
+  `integer`, `:float` as `float`, `:boolean` as `boolean`, `:date` as `date`,
+  and `:string` or `:datetime` as `string` (a plugin's date-time spelling is its
+  own, so it is matched as text). A plugin type with no such kind (`:json`, or
+  none), or whose `graphql_kind/1` raises (logged once per module), has no
+  conditions and no sort. The console checks the value as that
+  core type, so "ten" is refused for an `:int` plugin field; the API's
+  `custom_filter` (`KilnCMS.CMS.Preparations.CustomFieldQuery`) does the
+  comparing, as the kind's value.
+
   `sortable?/1` says which fields the list can order by: a single-valued
   `string`, `text`, `integer`, `float`, `boolean`, `date`, `datetime`, `url`, `select`,
   `email`, `telephone`, `color`, `slug`, `time`, `reference` or `media`. The sort is passed as `custom_sort` (`name`, or `-name` for
@@ -52,7 +63,9 @@ defmodule KilnCMS.CMS.ListFieldQuery do
   is `KilnCMSWeb.EditorLive.Filters`.
   """
 
-  alias KilnCMS.CMS.FieldValue
+  require Logger
+
+  alias KilnCMS.CMS.{FieldKind, FieldTypes, FieldValue}
 
   @max_value_length 100
   @format_types [:email, :telephone, :color, :slug, :time]
@@ -91,14 +104,71 @@ defmodule KilnCMS.CMS.ListFieldQuery do
   @spec max_value_length() :: pos_integer()
   def max_value_length, do: @max_value_length
 
-  @doc "The ops a condition on a field of `field_type` may use."
-  @spec ops(atom()) :: [String.t()]
+  # A plugin type's GraphQL kind, as the core type the list treats it as.
+  @plugin_kinds %{
+    int: :integer,
+    float: :float,
+    boolean: :boolean,
+    date: :date,
+    string: :string,
+    datetime: :string
+  }
+
+  @doc """
+  The type the list treats the field `definition` describes as: a type the
+  list knows is itself; a plugin type is the core type its
+  `c:Kiln.FieldType.graphql_kind/1` maps to (`:int` → `:integer`, `:float`,
+  `:boolean`, `:date`, and `:string` or `:datetime` → `:string`); anything
+  else (a composite or JSON type, a plugin type with no scalar kind) is `nil`,
+  and has no conditions or sort.
+  """
+  @spec list_type(map()) :: atom() | nil
+  def list_type(%{field_type: type} = definition) when is_atom(type) do
+    cond do
+      Map.has_key?(@ops, type) -> type
+      type in FieldTypes.reserved() -> nil
+      true -> plugin_list_type(definition)
+    end
+  end
+
+  def list_type(_definition), do: nil
+
+  # A plugin's `graphql_kind/1` is third-party code run on every list render,
+  # export and column save: one that raises means "no scalar kind" (the field
+  # is not offered) rather than a crashed list, and is logged once per module.
+  defp plugin_list_type(%{field_type: type} = definition) do
+    Map.get(@plugin_kinds, FieldKind.item_kind_for(definition))
+  rescue
+    exception ->
+      warn_once(FieldTypes.get(type), exception)
+      nil
+  end
+
+  defp warn_once(module, exception) do
+    key = {__MODULE__, :raising_graphql_kind, module}
+
+    unless :persistent_term.get(key, false) do
+      :persistent_term.put(key, true)
+
+      Logger.warning(
+        "#{inspect(module)}.graphql_kind/1 raised #{inspect(exception.__struct__)}; " <>
+          "the content list does not offer its fields as filters, sorts or columns"
+      )
+    end
+  end
+
+  @doc """
+  The ops a condition may use on a field: `field` is a definition (its
+  `list_type/1`) or a type the list knows.
+  """
+  @spec ops(map() | atom() | nil) :: [String.t()]
+  def ops(%{} = definition), do: definition |> list_type() |> ops()
   def ops(field_type), do: Map.get(@ops, field_type, [])
 
   @doc "Whether the list can sort by the field `definition` describes."
   @spec sortable?(map()) :: boolean()
-  def sortable?(%{field_type: type} = definition),
-    do: type in @sortable and Map.get(definition, :multiple) != true
+  def sortable?(%{field_type: _type} = definition),
+    do: list_type(definition) in @sortable and Map.get(definition, :multiple) != true
 
   def sortable?(_definition), do: false
 
@@ -116,8 +186,9 @@ defmodule KilnCMS.CMS.ListFieldQuery do
   `:error` when it is not a value that field can hold.
   """
   @spec cast(map(), String.t(), term()) :: {:ok, String.t()} | :error
-  def cast(%{field_type: type} = definition, op, raw) when is_binary(raw) do
+  def cast(%{field_type: _type} = definition, op, raw) when is_binary(raw) do
     raw = String.trim(raw)
+    type = list_type(definition)
 
     cond do
       op not in ops(type) -> :error
@@ -197,7 +268,7 @@ defmodule KilnCMS.CMS.ListFieldQuery do
   """
   @spec arguments([condition()], sort(), [map()]) :: map()
   def arguments(conditions, sort, definitions) do
-    types = Map.new(definitions, &{&1.name, &1.field_type})
+    types = Map.new(definitions, &{&1.name, list_type(&1)})
 
     %{}
     |> put_filter(conditions, types)

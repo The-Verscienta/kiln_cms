@@ -149,9 +149,13 @@ defmodule KilnCMSWeb.InContextEditLive do
   # Locale is part of the identity (`[slug, locale]`), and shared block ids
   # across locale variants (#502) make loading the wrong variant a silent
   # cross-locale write: every edit and autosave lands on it. So an absent
-  # `?locale=` (an older bridge or a hand-typed URL, #1104) falls back to the
-  # default only when the slug names one variant. With several it is a guess,
-  # and the answer is `:ambiguous` rather than the default (#2758).
+  # `?locale=` (an older bridge or a hand-typed URL, #1104) opens a variant only
+  # when the slug names exactly one, whatever its locale (#3370): with one there
+  # is nothing to choose between. With several it is a guess, and the answer is
+  # `:ambiguous` rather than the default (#2758). "One" counts the variants the
+  # actor can read, so a restricted editor who reads only the `fr` variant of a
+  # slug that also has an unreadable `en` one opens `fr`; the edit bar shows
+  # the record's locale either way.
   defp fetch_by_slug(kind, slug, locale, actor, org) do
     # Scope to the current site's org (epic #336) so in-context editing on one
     # site's host only resolves that site's content.
@@ -164,9 +168,6 @@ defmodule KilnCMSWeb.InContextEditLive do
          ) do
       [_, _] when is_nil(locale) ->
         :ambiguous
-
-      [%{id: id, locale: found}] when is_nil(locale) ->
-        if found == KilnCMS.I18n.default_locale(), do: load_record(kind, id, actor, org)
 
       [%{id: id} | _] ->
         load_record(kind, id, actor, org)
@@ -839,6 +840,14 @@ defmodule KilnCMSWeb.InContextEditLive do
         </span>
         <span class="text-base-content/70">
           {gettext("State:")} <span class="font-medium">{@record.state}</span>
+        </span>
+        <%!-- The variant being edited (#3370): a locale-less link opens a
+             slug's one readable variant whatever its locale, so say which. --%>
+        <span
+          id="in-context-locale"
+          class="rounded border border-base-content/15 px-1.5 py-0.5 font-mono text-xs uppercase text-base-content/70"
+        >
+          {@record.locale}
         </span>
         <span
           id="in-context-save-state"

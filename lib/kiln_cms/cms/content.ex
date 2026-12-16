@@ -2897,6 +2897,7 @@ defmodule KilnCMS.CMS.Content do
           change {KilnCMS.CMS.Changes.NotifyWebhooks, event: "deleted", payload: :tombstone}
           # Open editors hear it now rather than on their next write (#2529).
           change {KilnCMS.CMS.Changes.BroadcastContentLifecycle, event: :trashed}
+          change KilnCMS.CMS.Changes.BroadcastCalendar
         end
 
         create :create do
@@ -3894,6 +3895,7 @@ defmodule KilnCMS.CMS.Content do
 
           # A gone editor turns into a reload offer (#2529).
           change {KilnCMS.CMS.Changes.BroadcastContentLifecycle, event: :restored}
+          change KilnCMS.CMS.Changes.BroadcastCalendar
         end
 
         # Permanent hard delete (bypasses archival). Used by "Empty trash" and the

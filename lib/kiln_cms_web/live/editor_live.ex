@@ -1311,7 +1311,7 @@ defmodule KilnCMSWeb.EditorLive do
       field: field,
       op: op,
       value: value,
-      ops: KilnCMS.CMS.ListFieldQuery.ops(field.field_type),
+      ops: KilnCMS.CMS.ListFieldQuery.ops(field),
       control: value_control(field, op)
     }
   end
@@ -1320,7 +1320,7 @@ defmodule KilnCMSWeb.EditorLive do
     do: Enum.find(options, first, &(&1.name == name))
 
   defp draft_op(field, op) do
-    ops = KilnCMS.CMS.ListFieldQuery.ops(field.field_type)
+    ops = KilnCMS.CMS.ListFieldQuery.ops(field)
     if op in ops, do: op, else: List.first(ops)
   end
 
@@ -2402,7 +2402,7 @@ defmodule KilnCMSWeb.EditorLive do
                         label={gettext("Condition")}
                         value={@ff.op}
                         options={
-                          for op <- @ff.ops, do: {op_option_label(@ff.field.field_type, op), op}
+                          for op <- @ff.ops, do: {op_option_label(list_type(@ff.field), op), op}
                         }
                       />
                     </div>
@@ -3321,19 +3321,26 @@ defmodule KilnCMSWeb.EditorLive do
   defp condition_label(definition, op, value) do
     gettext("%{field} %{op} %{value}",
       field: field_name(definition),
-      op: op_symbol(definition.field_type, op),
+      op: op_symbol(list_type(definition), op),
       value: value |> value_label(definition) |> String.slice(0, @chip_value_chars)
     )
   end
 
   defp field_name(definition), do: definition.label || definition.name
 
-  defp value_label(value, %{field_type: :select} = definition),
+  # The type the list treats a field as: a plugin type is the core type its
+  # GraphQL kind maps to (#3412), so the controls and wording below are keyed
+  # by core types only.
+  defp list_type(definition), do: KilnCMS.CMS.ListFieldQuery.list_type(definition)
+
+  defp value_label(value, definition), do: value_label(value, list_type(definition), definition)
+
+  defp value_label(value, :select, definition),
     do: KilnCMS.CMS.FieldDefinition.option_label(definition, value)
 
-  defp value_label("true", %{field_type: :boolean}), do: gettext("Yes")
-  defp value_label("false", %{field_type: :boolean}), do: gettext("No")
-  defp value_label(value, _definition), do: value
+  defp value_label("true", :boolean, _definition), do: gettext("Yes")
+  defp value_label("false", :boolean, _definition), do: gettext("No")
+  defp value_label(value, _type, _definition), do: value
 
   # The chip's short operator: symbols for ranges, words where a symbol reads
   # oddly (a day range is "from"/"until", a substring is "contains").
@@ -3382,15 +3389,17 @@ defmodule KilnCMSWeb.EditorLive do
     end
   end
 
-  # The value control for the draft condition, by field type: `{input type,
-  # extra attrs, select options or nil}`.
+  # The value control for the draft condition, by the field's list type:
+  # `{input type, extra attrs, select options or nil}`.
   defp value_control(_definition, "null"),
     do: {"select", [], [{gettext("Empty"), "true"}, {gettext("Has a value"), "false"}]}
 
-  defp value_control(%{field_type: :boolean}, _op),
+  defp value_control(definition, _op), do: value_control_for(list_type(definition), definition)
+
+  defp value_control_for(:boolean, _definition),
     do: {"select", [], [{gettext("Yes"), "true"}, {gettext("No"), "false"}]}
 
-  defp value_control(%{field_type: :select} = definition, _op) do
+  defp value_control_for(:select, definition) do
     options =
       for option <- List.wrap(definition.options),
           do: {KilnCMS.CMS.FieldDefinition.option_label(definition, option), option}
@@ -3398,16 +3407,16 @@ defmodule KilnCMSWeb.EditorLive do
     {"select", [], options}
   end
 
-  defp value_control(%{field_type: :integer}, _op), do: {"number", [step: "1"], nil}
-  defp value_control(%{field_type: :float}, _op), do: {"number", [step: "any"], nil}
+  defp value_control_for(:integer, _definition), do: {"number", [step: "1"], nil}
+  defp value_control_for(:float, _definition), do: {"number", [step: "any"], nil}
 
-  defp value_control(%{field_type: type}, _op) when type in [:date, :datetime],
+  defp value_control_for(type, _definition) when type in [:date, :datetime],
     do: {"date", [], nil}
 
-  defp value_control(%{field_type: type}, _op) when type in [:reference, :user, :media],
+  defp value_control_for(type, _definition) when type in [:reference, :user, :media],
     do: {"text", [placeholder: gettext("An id (UUID)"), autocomplete: "off"], nil}
 
-  defp value_control(_definition, _op), do: {"text", [autocomplete: "off"], nil}
+  defp value_control_for(_type, _definition), do: {"text", [autocomplete: "off"], nil}
 
   defp chip_label("q", q, _assigns), do: gettext("Title contains “%{text}”", text: q)
 

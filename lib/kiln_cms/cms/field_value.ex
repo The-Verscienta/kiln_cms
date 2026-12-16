@@ -14,9 +14,9 @@ defmodule KilnCMS.CMS.FieldValue do
   coerces in its own `c:Kiln.FieldType.cast/2`.
   """
 
-  alias KilnCMS.CMS.FieldDefinition
+  use Gettext, backend: KilnCMSWeb.Gettext
 
-  @not_single "must be a single value, not an object or a list"
+  alias KilnCMS.CMS.FieldDefinition
 
   # The core types `coerce/2` reads as one value. A plugin type's (and a
   # built-in `Kiln.FieldType`'s) `cast/2` decides for itself: a composite
@@ -38,7 +38,7 @@ defmodule KilnCMS.CMS.FieldValue do
   completes "<Label> (<name>) …".
   """
   @spec not_single() :: String.t()
-  def not_single, do: @not_single
+  def not_single, do: dgettext("errors", "must be a single value, not an object or a list")
 
   @doc """
   `term` as the text a field stores or compares (#2743): `{:ok, text}`, or
@@ -88,7 +88,7 @@ defmodule KilnCMS.CMS.FieldValue do
   def coerce(value, %{field_type: type})
       when type in @single_types and
              (is_list(value) or (is_map(value) and not is_struct(value))),
-      do: {:error, @not_single}
+      do: {:error, not_single()}
 
   # A rich `:text` field (the default `format`) is HTML the TipTap field
   # editor wrote, or an importer did: sanitized to the rich-text block's
@@ -113,21 +113,24 @@ defmodule KilnCMS.CMS.FieldValue do
   def coerce(value, %{field_type: :select, options: options} = def) do
     with {:ok, text} <- single_text(value) do
       str = FieldDefinition.option_value(def, String.trim(text))
-      if str in options, do: {:ok, str}, else: {:error, "is not one of the allowed options"}
+
+      if str in options,
+        do: {:ok, str},
+        else: {:error, dgettext("errors", "is not one of the allowed options")}
     end
   end
 
   def coerce(value, %{field_type: :integer}) do
     case value do
       v when is_integer(v) -> {:ok, v}
-      v -> parse(&Integer.parse/1, v, "must be a whole number")
+      v -> parse(&Integer.parse/1, v, dgettext("errors", "must be a whole number"))
     end
   end
 
   def coerce(value, %{field_type: :float}) do
     case value do
       v when is_number(v) -> {:ok, v / 1}
-      v -> parse(&Kiln.FieldType.parse_float/1, v, "must be a number")
+      v -> parse(&Kiln.FieldType.parse_float/1, v, dgettext("errors", "must be a number"))
     end
   end
 
@@ -136,7 +139,7 @@ defmodule KilnCMS.CMS.FieldValue do
       v when is_boolean(v) -> {:ok, v}
       v when v in ["true", "1", "on"] -> {:ok, true}
       v when v in ["false", "0", "off", ""] -> {:ok, false}
-      _ -> {:error, "must be a boolean"}
+      _ -> {:error, dgettext("errors", "must be a boolean")}
     end
   end
 
@@ -144,7 +147,7 @@ defmodule KilnCMS.CMS.FieldValue do
     with {:ok, text} <- single_text(value) do
       case Date.from_iso8601(text) do
         {:ok, date} -> {:ok, Date.to_iso8601(date)}
-        _ -> {:error, "must be a date (YYYY-MM-DD)"}
+        _ -> {:error, dgettext("errors", "must be a date (YYYY-MM-DD)")}
       end
     end
   end
@@ -155,7 +158,7 @@ defmodule KilnCMS.CMS.FieldValue do
     with {:ok, str} <- single_text(value),
          {:error, _} <- parse_datetime(str),
          {:error, _} <- parse_datetime(str <> ":00") do
-      {:error, "must be a date and time"}
+      {:error, dgettext("errors", "must be a date and time")}
     end
   end
 
@@ -165,7 +168,7 @@ defmodule KilnCMS.CMS.FieldValue do
   def coerce(value, %{field_type: type} = definition) do
     case KilnCMS.CMS.FieldTypes.get(type) do
       nil ->
-        {:error, "has an unregistered field type"}
+        {:error, dgettext("errors", "has an unregistered field type")}
 
       module ->
         case module.cast(value, definition) do
@@ -203,7 +206,7 @@ defmodule KilnCMS.CMS.FieldValue do
   defp single_text(value) do
     case text(value) do
       {:ok, text} -> {:ok, text}
-      :error -> {:error, @not_single}
+      :error -> {:error, not_single()}
     end
   end
 end

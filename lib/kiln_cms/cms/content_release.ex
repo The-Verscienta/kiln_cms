@@ -253,6 +253,11 @@ defmodule KilnCMS.CMS.ContentRelease do
       primary? true
       accept [:name, :description]
       require_atomic? false
+
+      # The calendar plots a release's go-live by name, so a rename moves
+      # its chip's title; every action below that changes `state`,
+      # `scheduled_at` or `published_at` moves the chip itself (#3442).
+      change KilnCMS.CMS.Changes.BroadcastCalendar
     end
 
     update :schedule do
@@ -269,6 +274,7 @@ defmodule KilnCMS.CMS.ContentRelease do
       change filter(expr(state in [:open, :scheduled]))
       change transition_state(:scheduled)
       change KilnCMS.CMS.Changes.StampReleaseTrigger
+      change KilnCMS.CMS.Changes.BroadcastCalendar
     end
 
     update :unschedule do
@@ -279,6 +285,7 @@ defmodule KilnCMS.CMS.ContentRelease do
       change filter(expr(state == :scheduled))
       change set_attribute(:scheduled_at, nil)
       change transition_state(:open)
+      change KilnCMS.CMS.Changes.BroadcastCalendar
     end
 
     update :start do
@@ -297,6 +304,7 @@ defmodule KilnCMS.CMS.ContentRelease do
       change transition_state(:publishing)
       change KilnCMS.CMS.Changes.StampReleaseTrigger
       change {KilnCMS.CMS.Changes.EnqueueReleaseWorker, mode: :publish}
+      change KilnCMS.CMS.Changes.BroadcastCalendar
     end
 
     update :start_scheduled do
@@ -322,6 +330,7 @@ defmodule KilnCMS.CMS.ContentRelease do
       # No actor here, so this keeps the scheduling admin's stamp.
       change KilnCMS.CMS.Changes.StampReleaseTrigger
       change {KilnCMS.CMS.Changes.EnqueueReleaseWorker, mode: :publish}
+      change KilnCMS.CMS.Changes.BroadcastCalendar
     end
 
     update :mark_published do
@@ -338,6 +347,7 @@ defmodule KilnCMS.CMS.ContentRelease do
       change set_attribute(:published_at, &DateTime.utc_now/0)
       change set_attribute(:failure_reason, nil)
       change set_attribute(:failed_item_id, nil)
+      change KilnCMS.CMS.Changes.BroadcastCalendar
     end
 
     update :mark_failed do
@@ -352,6 +362,7 @@ defmodule KilnCMS.CMS.ContentRelease do
       change set_attribute(:failure_reason, arg(:failure_reason))
       change set_attribute(:failed_item_id, arg(:failed_item_id))
       change transition_state(:failed)
+      change KilnCMS.CMS.Changes.BroadcastCalendar
     end
 
     update :reopen do
@@ -363,6 +374,7 @@ defmodule KilnCMS.CMS.ContentRelease do
       change transition_state(:open)
       change set_attribute(:failure_reason, nil)
       change set_attribute(:failed_item_id, nil)
+      change KilnCMS.CMS.Changes.BroadcastCalendar
     end
 
     update :start_rollback do
@@ -375,6 +387,7 @@ defmodule KilnCMS.CMS.ContentRelease do
       change transition_state(:rolling_back)
       change KilnCMS.CMS.Changes.StampReleaseTrigger
       change {KilnCMS.CMS.Changes.EnqueueReleaseWorker, mode: :rollback}
+      change KilnCMS.CMS.Changes.BroadcastCalendar
     end
 
     update :abandon do
@@ -407,6 +420,8 @@ defmodule KilnCMS.CMS.ContentRelease do
         |> AshStateMachine.transition_state(target)
         |> Ash.Changeset.force_change_attribute(:failure_reason, reason)
       end
+
+      change KilnCMS.CMS.Changes.BroadcastCalendar
     end
 
     update :mark_rolled_back do
@@ -419,6 +434,7 @@ defmodule KilnCMS.CMS.ContentRelease do
       change set_attribute(:rolled_back_at, &DateTime.utc_now/0)
       change set_attribute(:failure_reason, nil)
       change set_attribute(:failed_item_id, nil)
+      change KilnCMS.CMS.Changes.BroadcastCalendar
     end
 
     update :mark_rollback_failed do
@@ -433,6 +449,7 @@ defmodule KilnCMS.CMS.ContentRelease do
       change set_attribute(:failure_reason, arg(:failure_reason))
       change set_attribute(:failed_item_id, arg(:failed_item_id))
       change transition_state(:published)
+      change KilnCMS.CMS.Changes.BroadcastCalendar
     end
 
     update :archive do
@@ -445,6 +462,7 @@ defmodule KilnCMS.CMS.ContentRelease do
       change filter(expr(state in [:open, :scheduled, :failed, :published, :rolled_back]))
       change transition_state(:archived)
       change KilnCMS.CMS.Changes.CancelPendingReleaseItems
+      change KilnCMS.CMS.Changes.BroadcastCalendar
     end
 
     destroy :destroy do
@@ -457,6 +475,7 @@ defmodule KilnCMS.CMS.ContentRelease do
       # page loaded while the release was open must not delete it once a worker
       # has claimed or shipped it — its items are rollback's only record.
       change filter(expr(state not in [:publishing, :rolling_back] and is_nil(published_at)))
+      change KilnCMS.CMS.Changes.BroadcastCalendar
     end
 
     read :editable do

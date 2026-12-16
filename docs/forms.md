@@ -2419,16 +2419,20 @@ submission as it is stored. That also means:
   about the address it is about to mail: the form's `notify_email` for the
   notification, the submitter's address for the autoresponder. A listed
   address is skipped: the job completes without sending, so it is not among
-  the delivery failures on `/editor/mail` or `/editor/site-mail`. This holds
-  for jobs queued by an earlier release too.
+  the delivery failures on `/editor/mail` or `/editor/site-mail`.
 - If a suppression list cannot be read, the job fails and retries rather
   than sending past it. Its stored error does not name the address.
 
 A job usually runs within seconds of the submit, so these matter mostly when
 mail is retrying after a failed delivery (up to five attempts over about 81
 minutes). Jobs queued by v1.10 or earlier carry the submitted data
-themselves and are delivered from it; that data is dropped from the job's row
-once it finishes. See [Job args retention](data-flows.md#job-args-retention).
+themselves. This release no longer reads them (#3445): such a job is
+cancelled unsent and listed as a delivery failure on `/editor/mail` (platform
+admins), and its
+data is dropped from the row. Upgrading from v1.10 or earlier, step through
+a release from v1.11.0 to v1.15.1 first
+([Releasing](releasing.md#rolling-back-past-form-mail-jobs-that-carry-ids)).
+See [Job args retention](data-flows.md#job-args-retention).
 
 **When a form's notifications stop arriving**, check whether the
 `notify_email` address is suppressed. A relay that hard-bounced it once put

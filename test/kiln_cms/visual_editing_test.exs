@@ -296,6 +296,149 @@ defmodule KilnCMS.VisualEditingTest do
     end
   end
 
+  describe "annotate/1 encodes prose inside item lists (#3384)" do
+    @media_id "0b0e8c1e-3f4a-4c2b-9d8e-5a6b7c8d9e0f"
+
+    defp annotate_items(block) do
+      json = %{
+        "type" => "page",
+        "id" => "doc-3384",
+        "slug" => "s",
+        "locale" => "fr",
+        "title" => "T",
+        "blocks" => [Map.put(block, "_id", "blk")]
+      }
+
+      [out] = VisualEditing.annotate(json)["blocks"]
+      out
+    end
+
+    # `{block, list field, item keys that are prose, item keys left as is}` —
+    # each block as its `:json` render delivers it.
+    @item_fixtures [
+      {%{
+         "_type" => "faq",
+         "title" => "Questions",
+         "items" => [
+           %{"question" => "How hot does it get?", "answer" => "About 1300 degrees."},
+           %{"question" => "Is it safe?", "answer" => "With the door shut, yes."}
+         ]
+       }, "items", ~w(question answer), []},
+      {%{
+         "_type" => "how_to",
+         "name" => "Fire a kiln",
+         "steps" => [
+           %{"name" => "Load", "text" => "Stack the pots loosely."},
+           %{"name" => "Heat", "text" => "Ramp up slowly overnight."}
+         ]
+       }, "steps", ~w(name text), []},
+      {%{
+         "_type" => "gallery",
+         "title" => "Site photos",
+         "layout" => "grid",
+         "images" => [
+           %{
+             "media_id" => @media_id,
+             "url" => "https://x.example/one.png",
+             "alt" => "A kiln at dusk",
+             "caption" => "The old kiln"
+           },
+           %{
+             "media_id" => @media_id,
+             "url" => "/media/#{@media_id}/original",
+             "alt" => "Pots cooling",
+             "caption" => "After the firing"
+           }
+         ]
+       }, "images", ~w(alt caption), ~w(media_id url)},
+      {%{
+         "_type" => "accordion",
+         "title" => "Specifications",
+         "first_open" => false,
+         "panels" => [
+           %{"title" => "Dimensions", "content" => "Two metres across."},
+           %{"title" => "Power", "content" => "Runs on three phases."}
+         ]
+       }, "panels", ~w(title content), []},
+      # A plugin block declaring `translatable: [:task]` (test/support).
+      {%{
+         "_type" => "checklist",
+         "title" => "Before firing",
+         "items" => [
+           %{"task" => "Check the shelves", "owner" => "Ana Lima"},
+           %{"task" => "Clear the vents", "owner" => "Bo Chen"}
+         ]
+       }, "items", ~w(task), ~w(owner)}
+    ]
+
+    for {block, field, prose, untouched} <- @item_fixtures do
+      @block block
+      @field field
+      @prose prose
+      @untouched untouched
+
+      test "#{block["_type"]}: each #{field} item's #{Enum.join(prose, ", ")} carry an item address" do
+        out = annotate_items(@block)
+
+        for {{item, index}, out_item} <- Enum.zip(Enum.with_index(@block[@field]), out[@field]) do
+          for key <- @prose do
+            assert Stega.clean(out_item[key]) == item[key]
+
+            assert Stega.decode(out_item[key]) == %{
+                     "type" => "page",
+                     "id" => "doc-3384",
+                     "slug" => "s",
+                     "locale" => "fr",
+                     "field" => @field,
+                     "block" => "blk",
+                     "item" => index,
+                     "key" => key
+                   }
+          end
+
+          for key <- @untouched do
+            assert out_item[key] == item[key], "#{key} was encoded: #{inspect(out_item[key])}"
+          end
+        end
+      end
+    end
+
+    test "a block-level field keeps its address without item or key" do
+      out = annotate_items(hd(@item_fixtures) |> elem(0))
+
+      assert Stega.decode(out["title"]) |> Map.take(~w(field block item key)) ==
+               %{"field" => "title", "block" => "blk"}
+    end
+
+    test "item values that aren't prose, blanks and non-map items are left as is" do
+      out =
+        annotate_items(%{
+          "_type" => "faq",
+          "items" => [
+            %{"question" => "https://example.com/q", "answer" => ""},
+            "not a map",
+            %{"question" => "contact_form", "answer" => 42},
+            %{"question" => "Real question?"}
+          ]
+        })
+
+      assert [
+               %{"question" => "https://example.com/q", "answer" => ""},
+               "not a map",
+               %{"question" => "contact_form", "answer" => 42},
+               %{"question" => encoded}
+             ] = out["items"]
+
+      assert %{"item" => 3, "key" => "question"} = Stega.decode(encoded)
+    end
+
+    test "an item list on a block without declared item keys is left as is" do
+      items = [%{"question" => "Not declared here"}]
+      out = annotate_items(%{"_type" => "heading", "text" => "Hi", "items" => items})
+      assert out["items"] == items
+    end
+  end
+
   # #2770: only prose is encoded. URLs and identifiers on a block are what a
   # front end requests or looks up, so an invisible tail would 404 or miss.
   describe "annotate/1 leaves URLs and identifiers alone (#2770)" do

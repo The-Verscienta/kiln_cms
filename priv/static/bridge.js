@@ -121,9 +121,23 @@
         slug: el.getAttribute("data-kiln-slug"),
         field: field,
         block: el.getAttribute("data-kiln-block") || null,
+        // Locale is part of the document identity (#1104): without it the
+        // editor link carries no `locale=` (see `openEditor`).
+        locale: el.getAttribute("data-kiln-locale") || null,
+        // Prose inside an item list (#3384): the item's position in the
+        // field's array and the item key. Carried, not yet acted on: a click
+        // opens the block like any other block field.
+        item: itemIndex(el.getAttribute("data-kiln-item")),
+        key: el.getAttribute("data-kiln-key") || null,
       };
     }
     return decodeStega(el.textContent);
+  }
+
+  // `data-kiln-item` as the same integer the stega payload carries, or null.
+  function itemIndex(raw) {
+    if (raw === null || raw === "" || !/^\d+$/.test(raw)) return null;
+    return parseInt(raw, 10);
   }
 
   // Walk up from a node to the nearest element Kiln can address.
@@ -216,8 +230,9 @@
         encodeURIComponent(p.type) +
         "/" +
         encodeURIComponent(p.slug);
-      // Locale is part of the document identity (#1104). Absent → console falls
-      // back to the default locale.
+      // Locale is part of the document identity (#1104). Absent → the
+      // in-context editor opens the slug's one readable variant, whatever its
+      // locale (#3370), and refuses to guess when there are several (#2758).
       var qs = [];
       if (p.locale) qs.push("locale=" + encodeURIComponent(p.locale));
       if (p.block) qs.push("focus=" + encodeURIComponent(p.block));
