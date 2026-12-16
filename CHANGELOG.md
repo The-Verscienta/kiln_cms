@@ -61,6 +61,12 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Upgrade notes
+
+- **`GET /api/ask` returns `answer` as plain text: a front end that rendered it as Markdown or HTML now gets text with links, images, emphasis and code fences removed and list nesting flattened.**
+  Render it as text and build citation links from `sources[].url`. No server-side step.
+  ([long form](docs/changelog/unreleased.md#ask-answer-plain-text-upgrade))
+
 ### Added
 
 - **`KILN_CRYPTO_PROFILE=pq_required` refuses classical key exchange on Postgres, the mail relays, backup destinations and webhooks (TLS 1.3 with `x25519mlkem768` only; SSH `mlkem768x25519-sha256`), and refuses to boot without the hybrid.**
@@ -72,6 +78,8 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Changed
 
+- **`GET /api/ask` answers are plain text with `[n]` citation markers: markup is removed, Markdown links collapse to their label, and link-like text stays only when one of the returned sources contains it. JSON keys and types are unchanged.**
+  ([long form](docs/changelog/unreleased.md#ask-answer-plain-text) · [docs](docs/rag.md#the-answer-is-plain-text))
 - **New guide, [Post-quantum key exchange](docs/post-quantum.md): which edges negotiate `X25519MLKEM768` and how to check from outside, the Postgres 18 `ssl_groups` setting it needs (its default leaves the hybrid out), and a checklist for sites that hold health data. Docs only.**
   ([#3823](https://github.com/The-Verscienta/kiln_cms/issues/3823))
 - **Human verification guide: how a server relaying form submissions passes the visitor's IP (`TRUSTED_PROXIES` and `X-Forwarded-For`), and the one honeypot answer a bot can tell apart. Docs only.**

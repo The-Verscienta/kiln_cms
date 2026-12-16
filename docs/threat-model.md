@@ -1420,6 +1420,36 @@ see [bot-budgets.md](bot-budgets.md).
   claims the URL *and* the block has no title yet, so a resolved document does
   not re-fetch; and by Oban's per-document uniqueness window.
 
+### Ask your content (`GET /api/ask`)
+Public and anonymous; generation is off unless an operator or a site admin
+configures a generator. Cost and draft scoping are covered under *Other
+outbound calls* and in [rag.md](rag.md); this is about what the response
+carries.
+
+- **The answer is model output.** It is written by a model that has read
+  published content and an anonymous visitor's question, so its text is
+  whatever those two steer it to, and the prompt's rules (plain prose, no
+  links) are a request, not a control. `KilnCMS.Ask.Answer` is the one path
+  from any generator to the `answer` field and holds the result to plain text:
+  tags stripped and entities decoded until nothing changes, Markdown links and
+  images collapsed to their label, reference definitions broken, every `<`
+  that is not followed by a space given one, and link-like text (URLs, `www.`,
+  bare domains with a known top-level domain, e-mail addresses, `@host`, IPv4
+  with a path or port) cut out unless a retrieved source's title or excerpt
+  contains the same text. A final check runs those rules over the finished
+  string and drops the answer (`generation: "failed"`) when it still fails.
+  The [rules and their limits](rag.md#the-answer-is-plain-text) are in the
+  public docs. Covered by `test/kiln_cms/ask/answer_test.exs`.
+- **Residual: a link that a source contains.** A URL or domain written in
+  published content can appear in an answer, because it is grounded. Whoever
+  can publish can already put that link on the site; `javascript:`,
+  `vbscript:`, `data:` and `file:` are removed even then.
+- **Residual: the client renders it.** The answer is plain text, not escaped
+  HTML. A front end that feeds `answer` or the echoed `question` to a Markdown
+  or HTML renderer renders the visitor's own text, and characters the rules
+  leave alone, such as the fullwidth `＜`, are passed through as they are.
+  Rendering both as text is the documented contract.
+
 ### A site's own AI provider (`/editor/site-ai`, #1557)
 A site admin — a tenant, on a hosted deployment — can point the site's SEO
 suggestions, block assist and `/api/ask` answers at their own provider account.
