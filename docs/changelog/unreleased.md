@@ -116,3 +116,10 @@ carries the reasoning.
 <a id="refused-dropdown-snaps-back"></a>
 
 - **A refused dropdown change now snaps back in the browser (#3792).** On a reference field shown as a dropdown with record cards, choosing another record while the current one's card has unsaved edits is refused. Since 1.16.0 (#3253) the editor said so, but the dropdown kept showing the refused record while the field still held the old one: LiveView does not move a focused `<select>` back to the server's option. The dropdown now returns to the record it holds. Nothing was ever saved wrongly; Save always kept the old record.
+
+<a id="upsert-role-granted"></a>
+
+- **No false `role_granted` from a membership that already existed (#PRNUM).** The billing recompute and `KilnCMS.Accounts.LegacyAffiliation.ensure_default_membership` create a site membership as an upsert that changes nothing on conflict, so that two writers racing for one account don't abort each other's transaction. When the row was already there, the upsert hands it back unchanged. `KilnCMS.Security.Changes.RecordRoleChange` still treated it as a new membership and recorded `role_granted` naming that row's role. After a race or a repeat run, the security log showed a grant that never happened, and it could read `admin`.
+  - The change now records nothing for a create whose returned row is not the row the insert generated: same id check as `audiences_changed` (#3395). A membership the upsert does insert still records `role_granted` as before.
+  - The false entries could not grant access: the upsert wrote nothing. Entries already in the log stay there. A `role_granted` with `via: legacy_carry` or no actor, for an account whose membership predates the event, may be one of these.
+  - No migration, no setting.

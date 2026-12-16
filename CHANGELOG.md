@@ -102,6 +102,8 @@ Every summary line below that was shortened links to its own entry there.
   ([#3314](https://github.com/The-Verscienta/kiln_cms/issues/3314) · [long form](docs/changelog/unreleased.md#settings-read-checkout-exit))
 - **A refused dropdown change on a reference field now snaps back in the browser: since 1.16.0 the editor refused it, but the dropdown kept showing the refused record. Nothing was saved wrongly.**
   ([#3792](https://github.com/The-Verscienta/kiln_cms/issues/3792) · [long form](docs/changelog/unreleased.md#refused-dropdown-snaps-back))
+- **The security log no longer records a false `role_granted` when the billing recompute or the legacy carry meets a membership that already exists; the event named that row's role, which could be `admin`. Nothing was granted.**
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#upsert-role-granted))
 
 ### Security
 
