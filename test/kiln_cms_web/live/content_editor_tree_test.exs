@@ -80,6 +80,30 @@ defmodule KilnCMSWeb.ContentEditorTreeTest do
     assert render(lv) =~ "Moved."
   end
 
+  # #3285: a move used to tell nobody, so another open editor's parent picker
+  # and version list stayed as they were until its own next save.
+  test "a move tells the other open editors of the document", %{conn: conn} do
+    admin = authed_user(:admin)
+    parent = page(admin, "Section")
+    child = page(admin, "Leaf")
+    Phoenix.PubSub.subscribe(KilnCMS.PubSub, KilnCMSWeb.Presence.topic("page", child.id))
+
+    {:ok, lv, _html} = open(conn, admin, child)
+    {:ok, other, _html} = open(build_conn(), authed_user(:admin), child)
+
+    lv
+    |> element("#parent-field select")
+    |> render_change(%{"parent_id" => parent.id})
+
+    pid = lv.pid
+    assert_receive {:record_saved, ^pid}
+
+    KilnCMS.Test.Eventually.eventually(
+      fn -> has_element?(other, ~s(#parent-field option[value="#{parent.id}"][selected])) end,
+      message: fn -> "the other editor's parent picker did not follow the move" end
+    )
+  end
+
   test "choosing no parent returns the document to the top level", %{conn: conn} do
     admin = authed_user(:admin)
     parent = page(admin, "Section")

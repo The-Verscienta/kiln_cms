@@ -689,6 +689,27 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
       assert view.category_id == category.id
       assert view.seo_title == nil
     end
+
+    # #3285: the passphrase is no `:update` accept, so a peer who only locked
+    # the document used to count as a text-only write. The session rebuilt,
+    # and its next Save would have posted the stale lock state over theirs.
+    test "a peer's passphrase is a setting too", %{conn: conn} do
+      admin = authed_user(:admin)
+      page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: admin)
+      page = CMS.publish_page!(page, %{}, actor: admin)
+      %{a: a, lv_a: lv_a, lv_b: lv_b} = two_sessions(conn, page, :admin)
+
+      edit(lv_a, "seo_title", "Typed by A")
+
+      lv_b
+      |> form("#page-editor")
+      |> render_submit(%{"form" => %{"access_password" => "open sesame"}})
+
+      assert CMS.get_page!(page.id, actor: a).password_fingerprint
+
+      await(lv_a, &(&1 =~ ~s(id="edit-conflict")))
+      assert has_element?(lv_a, ~s(input[name="form[seo_title]"][value="Typed by A"]))
+    end
   end
 
   describe "a session with unsaved text, collaboration off" do
