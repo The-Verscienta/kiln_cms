@@ -185,6 +185,88 @@ defmodule KilnCMSWeb.ApiKeyLiveTest do
       assert is_nil(key.rotatable_until)
     end
 
+    test "Live writes is offered only for Read + write, and marks the key", %{conn: conn} do
+      admin = authed_user(:admin)
+      editor = authed_user(:editor)
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/api-keys")
+
+      refute has_element?(lv, "#new-api-key-live-writes")
+
+      lv |> form("#new-api-key-form", %{access: "read_write"}) |> render_change()
+      assert has_element?(lv, "#new-api-key-live-writes")
+
+      lv |> form("#new-api-key-form", %{access: "draft_write"}) |> render_change()
+      refute has_element?(lv, "#new-api-key-live-writes")
+
+      lv |> form("#new-api-key-form", %{access: "read_write"}) |> render_change()
+
+      lv
+      |> form("#new-api-key-form", %{
+        name: "assistant",
+        user_id: editor.id,
+        days: "30",
+        access: "read_write",
+        live_writes: "true"
+      })
+      |> render_submit()
+
+      [key] =
+        Enum.filter(KilnCMS.Accounts.list_all_api_keys!(actor: admin), &(&1.name == "assistant"))
+
+      assert key.live_writes
+      assert has_element?(lv, "#api-key-#{key.id}", "Live writes")
+
+      assert [%{metadata: %{"live_writes" => true, "scope" => "read_write"}}] =
+               [actor: admin, tenant: KilnCMS.Accounts.default_org_id()]
+               |> KilnCMS.Security.list_events!()
+               |> page()
+               |> Enum.filter(&(&1.type == :api_key_created and &1.target_id == key.id))
+
+      # The form starts over at the default scope.
+      refute has_element?(lv, "#new-api-key-live-writes")
+    end
+
+    test "after a read + write mint the form shows Read with no Live writes option",
+         %{conn: conn} do
+      admin = authed_user(:admin)
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/api-keys")
+
+      lv |> form("#new-api-key-form", %{access: "read_write"}) |> render_change()
+      assert has_element?(lv, ~s(#new-api-key-form option[value="read_write"][selected]))
+
+      lv
+      |> form("#new-api-key-form", %{
+        name: "writer",
+        user_id: admin.id,
+        days: "30",
+        access: "read_write"
+      })
+      |> render_submit()
+
+      assert has_element?(lv, ~s(#new-api-key-form option[value="read"][selected]))
+      refute has_element?(lv, ~s(#new-api-key-form option[value="read_write"][selected]))
+      refute has_element?(lv, "#new-api-key-live-writes")
+    end
+
+    test "a ticked Live writes on another scope grants nothing", %{conn: conn} do
+      admin = authed_user(:admin)
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/api-keys")
+
+      render_submit(lv, "mint", %{
+        "name" => "reader",
+        "user_id" => admin.id,
+        "days" => "30",
+        "access" => "read",
+        "live_writes" => "true"
+      })
+
+      [key] =
+        Enum.filter(KilnCMS.Accounts.list_all_api_keys!(actor: admin), &(&1.name == "reader"))
+
+      refute key.live_writes
+      refute has_element?(lv, "#api-key-#{key.id}", "Live writes")
+    end
+
     test "a key retired by rotation reads Rotated and its successor names it", %{conn: conn} do
       admin = authed_user(:admin)
       service = authed_user(:viewer)
@@ -338,7 +420,7 @@ defmodule KilnCMSWeb.ApiKeyLiveTest do
       assert [event] = Enum.filter(page(list.()), &(&1.type == :api_key_created))
       assert event.actor_id == admin.id
       assert event.org_id == org
-      assert event.metadata == %{"name" => "audited", "scope" => "read"}
+      assert event.metadata == %{"name" => "audited", "scope" => "read", "live_writes" => false}
 
       key = hd(KilnCMS.Accounts.list_api_keys!(admin.id, actor: admin))
       render_click(lv, "revoke", %{"id" => key.id})

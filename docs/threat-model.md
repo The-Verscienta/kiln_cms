@@ -530,11 +530,41 @@ build if a resource is ever registered without that authorizer.
 - **Links that skip review** — accepted, bounded (#3191). `create_content_link`
   and `update_content_link` write payload links, which are not part of their
   source's document: a link on a published record shows at once, with no
-  version and no review, so a write key can change what a published page links
-  to. The bound is the payload-link route's: the write is authorized as an
-  edit of the source, `kind: reference` is refused (it mirrors a reference
-  field), a link is read only when the key may read both ends, and there is no
-  delete tool.
+  version and no review, and one on a draft goes live with it. The bound is
+  the payload-link route's: the write is authorized as an edit of the source,
+  `kind: reference` is refused (it mirrors a reference field), a link is read
+  only when the key may read both ends, and there is no delete tool. On top
+  of that, both tools take a key minted with **Live writes** (below).
+- **Tools that change the public site at once** — bounded by a key
+  capability. `update_tag`, `update_category`, `create_content_link` and
+  `update_content_link` are offered only to a `:read_write` key minted with
+  `live_writes: true`, an admin's deliberate choice at mint that cannot be
+  added later (`KilnCMS.Accounts.Checks.McpKeyWithoutLiveWrites`, a `forbid_if`
+  above the `OrgAdmin` rule, so a key on an admin account is held to it).
+  Any other key is not offered them and gets `Tool not found`; each such call
+  emits `[:kiln_cms, :mcp, :live_write_refused]`. JSON:API and GraphQL are
+  not covered by the capability: there the role policies decide. Every
+  API-key write to a tag, category, tag group or payload link, on any
+  surface, records `api_key_live_write` in the security log in the write's
+  transaction, naming the key. `create_tag` and `create_category` stay open
+  to every write key on an editor or admin account: a new term changes no published
+  page. The posture check `core.api_keys` names every key with the
+  capability. Residual: a key minted with Live writes for a model can still
+  be steered by text the model reads; the server `instructions` and tool
+  descriptions tell the model to confirm these calls with its person, which
+  is advice, not a control.
+- **Publishing on a schedule from `/mcp`** — prevented
+  (`KilnCMS.CMS.Validations.McpDraftOnly`). No tool sets, moves or clears
+  `scheduled_at`, and `update_*` refuses a record that has one or is pending
+  in a content release that is scheduled or publishing, whatever the key's
+  role. A person schedules, and takes a record off the schedule before a
+  model edits it.
+- **Record text read as instructions** — mitigated, not prevented. `/mcp`
+  sends server `instructions` and appends a sentence to every read tool's
+  description saying that record text is data written by other people, and
+  marks tools with MCP annotations (`readOnlyHint`, `destructiveHint`) a
+  client can use to ask before a call (`KilnCMSWeb.Mcp.ToolDefinitions`).
+  The controls are the draft-only rules and the Live writes capability above.
 
 ### Headless sign-in (`POST /api/auth/sign_in`)
 - **Credential stuffing / brute force** — mitigated on two axes: the per-IP

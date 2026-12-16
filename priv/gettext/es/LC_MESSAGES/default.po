@@ -489,6 +489,13 @@ msgstr "%{count} de %{max} elementos"
 msgid "%{count} of %{max} rows"
 msgstr "%{count} de %{max} filas"
 
+#: lib/kiln_cms/security/posture/checks/api_keys.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} of them can make live writes over MCP (rename tags and categories, write links): check it still needs to."
+msgid_plural "%{count} of them can make live writes over MCP (rename tags and categories, write links): check they still need to."
+msgstr[0] "%{count} de ellas puede hacer escrituras en vivo por MCP (renombrar etiquetas y categorías, escribir enlaces): comprueba que aún lo necesita."
+msgstr[1] "%{count} de ellas pueden hacer escrituras en vivo por MCP (renombrar etiquetas y categorías, escribir enlaces): comprueba que aún lo necesitan."
+
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} of them right away."
@@ -15622,6 +15629,11 @@ msgstr "Comprobado con pg_restore tras escribirlo, así que es una copia real"
 msgid "Lists already filled in keep their items as they are, not converted to the new type. An item the new type cannot hold is reported when that content is next saved; copy them into a new list field with mix kiln.fields.convert."
 msgstr "Las listas ya rellenadas conservan sus elementos tal como están, sin convertirlos al nuevo tipo. Un elemento que el nuevo tipo no admite se indica la próxima vez que se guarde ese contenido; cópialos a un nuevo campo de lista con mix kiln.fields.convert."
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Live change made with an API key"
+msgstr "Cambio en vivo hecho con una clave de API"
+
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
 msgid "Live claims"
@@ -15651,6 +15663,16 @@ msgstr "La página publicada cambió desde el borrador — revísala antes del l
 #, elixir-autogen, elixir-format
 msgid "Live published"
 msgstr "Publicado en vivo"
+
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "Live writes"
+msgstr "Escrituras en vivo"
+
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "Live writes over MCP (rename tags and categories, link from published pages)"
+msgstr "Escrituras en vivo por MCP (renombrar etiquetas y categorías, enlazar desde páginas publicadas)"
 
 #: lib/kiln_cms_web/components/content_editor/chrome_components.ex
 #, elixir-autogen, elixir-format
@@ -16041,6 +16063,11 @@ msgstr "Valor máximo"
 #, elixir-autogen, elixir-format
 msgid "May"
 msgstr "mayo"
+
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "May rename tags and categories and write links over MCP, live at once."
+msgstr "Puede renombrar etiquetas y categorías y escribir enlaces por MCP, en vivo al instante."
 
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
@@ -28776,6 +28803,11 @@ msgstr "Estas direcciones rebotaron de forma permanente y se omiten en los próx
 #, elixir-autogen, elixir-format
 msgid "These can't be approved until they confirm their address, since anyone can sign up with an address they don't own. You can reject them now."
 msgstr "No se pueden aprobar hasta que confirmen su dirección, porque cualquiera puede registrarse con una dirección que no es suya. Puedes rechazarlos ahora."
+
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "These changes reach readers at once, with no draft and no review, and a model can be steered by text it reads in your content. Leave this off unless the key's client needs it. It can't be turned on later: mint a new key instead."
+msgstr "Estos cambios llegan a los lectores al instante, sin borrador ni revisión, y un modelo puede dejarse guiar por el texto que lee en tu contenido. Déjalo desactivado salvo que el cliente de la clave lo necesite. No se puede activar más tarde: crea una clave nueva."
 
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #, elixir-autogen, elixir-format

@@ -489,6 +489,13 @@ msgstr "%{count} sur %{max} éléments"
 msgid "%{count} of %{max} rows"
 msgstr "%{count} sur %{max} lignes"
 
+#: lib/kiln_cms/security/posture/checks/api_keys.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} of them can make live writes over MCP (rename tags and categories, write links): check it still needs to."
+msgid_plural "%{count} of them can make live writes over MCP (rename tags and categories, write links): check they still need to."
+msgstr[0] "%{count} d'entre elles peut faire des écritures en direct via MCP (renommer étiquettes et catégories, écrire des liens) : vérifiez qu'elle en a toujours besoin."
+msgstr[1] "%{count} d'entre elles peuvent faire des écritures en direct via MCP (renommer étiquettes et catégories, écrire des liens) : vérifiez qu'elles en ont toujours besoin."
+
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} of them right away."
@@ -15622,6 +15629,11 @@ msgstr "Vérifié avec pg_restore après écriture — c'est donc une vraie sauv
 msgid "Lists already filled in keep their items as they are, not converted to the new type. An item the new type cannot hold is reported when that content is next saved; copy them into a new list field with mix kiln.fields.convert."
 msgstr "Les listes déjà remplies gardent leurs éléments tels quels, sans conversion vers le nouveau type. Un élément que le nouveau type ne peut pas contenir est signalé au prochain enregistrement de ce contenu ; copiez-les dans un nouveau champ liste avec mix kiln.fields.convert."
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Live change made with an API key"
+msgstr "Modification en direct faite avec une clé d'API"
+
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
 msgid "Live claims"
@@ -15651,6 +15663,16 @@ msgstr "La page en ligne a changé depuis le brouillon — à vérifier avant le
 #, elixir-autogen, elixir-format
 msgid "Live published"
 msgstr "En ligne"
+
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "Live writes"
+msgstr "Écritures en direct"
+
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "Live writes over MCP (rename tags and categories, link from published pages)"
+msgstr "Écritures en direct via MCP (renommer étiquettes et catégories, créer des liens depuis des pages publiées)"
 
 #: lib/kiln_cms_web/components/content_editor/chrome_components.ex
 #, elixir-autogen, elixir-format
@@ -16041,6 +16063,11 @@ msgstr "Valeur maximale"
 #, elixir-autogen, elixir-format
 msgid "May"
 msgstr "mai"
+
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "May rename tags and categories and write links over MCP, live at once."
+msgstr "Peut renommer étiquettes et catégories et écrire des liens via MCP, en direct immédiatement."
 
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
@@ -28776,6 +28803,11 @@ msgstr "Ces adresses ont renvoyé un rejet définitif et sont ignorées lors des
 #, elixir-autogen, elixir-format
 msgid "These can't be approved until they confirm their address, since anyone can sign up with an address they don't own. You can reject them now."
 msgstr "Elles ne peuvent pas être approuvées avant d'avoir confirmé leur adresse, car n'importe qui peut s'inscrire avec une adresse qui ne lui appartient pas. Vous pouvez les refuser dès maintenant."
+
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "These changes reach readers at once, with no draft and no review, and a model can be steered by text it reads in your content. Leave this off unless the key's client needs it. It can't be turned on later: mint a new key instead."
+msgstr "Ces modifications atteignent les lecteurs immédiatement, sans brouillon ni relecture, et un modèle peut être orienté par le texte qu'il lit dans votre contenu. Laissez cette option désactivée sauf si le client de la clé en a besoin. Elle ne peut pas être activée plus tard : créez plutôt une nouvelle clé."
 
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #, elixir-autogen, elixir-format

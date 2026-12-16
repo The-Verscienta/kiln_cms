@@ -704,10 +704,18 @@ owner's account has not been erased:
   knows the scope accepts it again, so review it and revoke it if it isn't
   wanted. When the check is **Fix now** for an administrator's read-write
   key, these keys are named in **Details** as well.
+- A key with [Live writes](mcp.md#live-writes) doesn't change the result by
+  itself. When the check passes or is **Review**, the line ends with how many
+  such keys there are ("N of them can make live writes over MCP (rename tags
+  and categories, write links): check they still need to.") and **Details**
+  names them, so you can check each still needs the capability. An
+  administrator's read-write key with it is **Fix now** like any other
+  administrator's read-write key.
 
 Its facts: `valid_keys` counts the keys that sign in on this release, and
-`admin_read_write`, `older_than_180_days` and `expiring_after_365_days` count
-among those. `unrecognized_scope_keys` counts the unknown-scope keys, which
+`admin_read_write`, `admin_live_writes` (administrators' read-write keys with
+Live writes), `live_writes_keys` (every key with Live writes),
+`older_than_180_days` and `expiring_after_365_days` count among those. `unrecognized_scope_keys` counts the unknown-scope keys, which
 are in none of the others. An installation whose only live keys have an
 unknown scope is **Review**, not N/A.
 

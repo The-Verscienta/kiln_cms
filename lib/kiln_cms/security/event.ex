@@ -121,7 +121,13 @@ defmodule KilnCMS.Security.Event do
     # included; one that shortens the window also raises notices
     # (`KilnCMS.CMS.Changes.RecordSecurityLogRetentionChange`). The target is
     # the settings row.
-    :security_log_retention_changed
+    :security_log_retention_changed,
+    # A write made with an API key that changes the public site at once: a
+    # tag, category or tag group created or changed, or a payload link
+    # created, changed or removed. Recorded in the write's transaction, for
+    # every key and surface (`KilnCMS.CMS.Changes.RecordApiKeyLiveWrite`).
+    # The actor is the key's owner; the target is the record written.
+    :api_key_live_write
   ]
 
   # The only metadata keys each type may carry. None names a person: who is in
@@ -154,7 +160,8 @@ defmodule KilnCMS.Security.Event do
     invitation_revoked: ~w(role),
     elevation_granted: ~w(role minutes level via),
     # `via` is "rotate" for a key minted by rotating the previous one.
-    api_key_created: ~w(name scope via),
+    # `live_writes`: whether the key may make MCP writes that go live at once.
+    api_key_created: ~w(name scope via live_writes),
     api_key_revoked: ~w(name),
     sso_config_changed: ~w(provider change),
     # `created` / `updated` / `deleted` / `prune` / `data_loss` only for the
@@ -233,7 +240,16 @@ defmodule KilnCMS.Security.Event do
     # "unchanged", from the effective windows. `via`: "admin" (a person's
     # write) or "server" (no actor).
     security_log_retention_changed:
-      ~w(days previous_days effective_days previous_effective_days change via)
+      ~w(days previous_days effective_days previous_effective_days change via),
+    # `key_id` / `key_name`: the key the write came through. `surface`: "mcp"
+    # or "api". `action`: "created", "updated" or "deleted". A taxonomy write
+    # carries `from_name` / `from_slug` (an update) and `to_name` / `to_slug`;
+    # a link carries `source_state` (its source record's state) and
+    # `from_label` / `to_label`. Values are cut at the usual length: a long
+    # label, a description or link metadata is not kept here. At most eight
+    # of these are ever set on one event.
+    api_key_live_write:
+      ~w(key_id key_name surface action from_name to_name from_slug to_slug source_state from_label to_label)
   }
 
   @max_metadata_keys 8

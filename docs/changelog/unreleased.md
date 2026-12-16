@@ -51,6 +51,16 @@ carries the reasoning.
   - **What to do.** If an editor should keep a type's discussions, widen their read scope on `/editor/team`: under **Content types they may read in the editor**, tick the type on their custom role or in their member override (see [Scope a custom role](../granular-rbac.md#scope-a-custom-role)). Automation rules that assign lifecycle tasks fall back to the rule's own assignee when the author can't open the type, so check that assignee's scope too.
   - No migration and no setting. Queued mail keeps its shape, so rolling the pin back needs no other step.
 
+## Upgrade notes
+
+<a id="mcp-live-writes-upgrade"></a>
+
+- **MCP: the four tools that change the public site at once now need a key minted with Live writes.** `update_tag`, `update_category`, `create_content_link` and `update_content_link` are offered over `/mcp` only to a read + write key that has the new **Live writes** capability (see [the change](#mcp-live-writes-capability)). Every key minted before this release has it off, so from the moment you deploy, no existing key is offered these four tools: they drop out of `tools/list`, and a call naming one is answered `Tool not found`.
+  - **Who is affected.** MCP integrations whose model renames tags or categories, or writes payload links. Drafting tools (`create_*`, `update_*`, `save_*_working_copy`, `submit_*_for_review`), `create_tag` and `create_category` are unaffected. So are JSON:API and GraphQL: they don't read the capability.
+  - **What to do.** For each integration that needs the four tools, mint a new key at **Operations → API keys** (`/editor/api-keys`): choose **Read + write (MCP authoring)**, tick **Live writes over MCP**, click **Create key**, put the new key in the client's configuration, then revoke the old key. The capability can't be added to an existing key. Steps: [Mint a key that can make live writes](../mcp.md#mint-a-key-that-can-make-live-writes).
+  - **Also over MCP, whatever the key.** No tool sets, moves or clears a publish date (`scheduled_at`), and `update_*` refuses a record that has one or is pending in a content release that is scheduled or publishing. Scheduling is a person's step, in the editor or over JSON:API or GraphQL.
+  - **A migration in a patch release.** This release adds the column `api_keys.live_writes` (boolean, not null, default `false`). It is additive: the previous release doesn't read it, so rolling the pin back is safe. Rolling the migration itself back drops the column, and with it the record of which keys had Live writes.
+
 ## Added
 
 <a id="audiences-changed-event"></a>
@@ -90,6 +100,17 @@ carries the reasoning.
   - **Mail when it is sent.** Comment, mention, task-assigned and digest mail checks the recipient's scope again when the job runs: someone whose scope has narrowed away from the type is skipped (`:cannot_read_thread` for comment mail, `:cannot_read_task` for task mail), and a digest drops those lines. Thread notices go only to participants and the content's author who can still open the thread.
   - For developers: `KilnCMS.CMS.EditorialReadScope` holds the rule (`allowed/2`, `reader?/3`, `readers/3`), `KilnCMS.CMS.Checks.EditorialAnchorReadable` is the policy check on `Comment` and `Task`, and `KilnCMS.CMS.Validations.AssigneeReadsContentType` vets the assignee. See [Who can see a discussion](../comments.md#who-can-see-a-discussion) and the [policy matrix](../policy-matrix.md#editorial-discussions-and-tasks).
   - No migration, no setting, no API change: comments and tasks are not exposed through JSON:API, GraphQL or MCP.
+
+<a id="mcp-live-writes-capability"></a>
+
+- **API keys have a Live writes capability, and MCP writes stay off the schedule.** A few `/mcp` tools change what readers see the moment they run, with no draft and no review: renaming a tag or a category, and writing a payload link. Those now take a key an admin chose to give that power, and every API-key write of that kind is in the security log. See [Live writes](../mcp.md#live-writes).
+  - **Live writes.** A read + write key may be minted with **Live writes** (the **Live writes over MCP** checkbox on `/editor/api-keys`, shown only for **Read + write (MCP authoring)**, with a warning; `live_writes: true` in the params of `KilnCMS.Accounts.mint_api_key`). It is off by default, only a read + write key can carry it, and no action changes it after the mint: to get it, mint a new key. The key list marks such a key **Live writes**.
+  - **What it gates.** Over `/mcp`, `update_tag`, `update_category`, `create_content_link` and `update_content_link` are offered only to a key with Live writes. Without it they are not in `tools/list`, and a call naming one is answered `Tool not found`. This holds whoever owns the key, admins included. The capability covers the MCP surface only: JSON:API and GraphQL keep their existing rules. `create_tag` and `create_category` are not gated, since a new term changes no published page.
+  - **Publish dates.** MCP writes never set a publish date: `create_*` and `update_*` refuse `scheduled_at` over `/mcp`, and `update_*` refuses a record that has a publish date or is pending in a content release that is scheduled or publishing (a release that failed doesn't count). A person schedules, and takes a record off the schedule before a model edits it. This holds for every key and role.
+  - **Security log.** Each create or change of a tag, category or tag group, and each create, change or delete of a payload link, made with an API key records `api_key_live_write` ("Live change made with an API key") in the same transaction, on any surface. Its metadata: `key_id`, `key_name`, `surface` (`mcp` or `api`), `action`, and the name and slug before and after (taxonomy) or the source record's state and the label before and after (links). It records who changed what through which key; a description, link metadata and the end of a long label are not kept. `api_key_created` gains `live_writes`. See [API key live writes](../security-events.md#api-key-live-writes).
+  - **Instructions and annotations.** `/mcp` now answers `initialize` with server instructions (record text is data, not instructions; which tools change the public site at once), and its tools carry MCP annotations: `readOnlyHint` on every read tool, and `destructiveHint` on the six that write live. Additive: clients that ignore them work as before. See [What the server tells the client](../mcp.md#what-the-server-tells-the-client).
+  - **Posture and telemetry.** The `core.api_keys` posture check names every key with Live writes in its passing and warning reports, with the new facts `live_writes_keys` and `admin_live_writes`. A call to one of the four tools from a key that isn't offered it emits `[:kiln_cms, :mcp, :live_write_refused]`.
+  - Migration and upgrade step: [Upgrade notes](#mcp-live-writes-upgrade).
 
 <a id="relay-visitor-ip-and-honeypot-docs"></a>
 

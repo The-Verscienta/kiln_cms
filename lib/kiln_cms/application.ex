@@ -26,6 +26,9 @@ defmodule KilnCMS.Application do
     # Kiln's own handler, not Oban's default logger: that one writes every
     # job's args, a mail job's recipient address among them (#3668).
     _ = KilnCMS.Jobs.Logger.attach()
+    # Counts `/mcp` calls to a live-write tool a key is not offered: AshAi
+    # answers those before any action runs (`KilnCMSWeb.Mcp.LiveWrites`).
+    _ = KilnCMSWeb.Mcp.LiveWrites.attach()
     warn_if_no_mailer_in_prod()
     warn_if_public_base_url_local()
     warn_if_secret_key_base_weak()

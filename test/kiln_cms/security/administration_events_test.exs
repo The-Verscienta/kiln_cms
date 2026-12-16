@@ -479,7 +479,13 @@ defmodule KilnCMS.Security.AdministrationEventsTest do
       assert event.actor_id == admin.id
       assert event.target_type == "api_key"
       assert event.target_id == key.id
-      assert event.metadata == %{"name" => "ci robot", "scope" => "read_write"}
+
+      assert event.metadata == %{
+               "name" => "ci robot",
+               "scope" => "read_write",
+               "live_writes" => false
+             }
+
       assert_request(event)
 
       plaintext = Ash.Resource.get_metadata(key, :plaintext_api_key)

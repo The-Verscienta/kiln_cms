@@ -100,6 +100,46 @@ defmodule KilnCMSWeb.ContentLinkRoutesTest do
 
     assert {200, _} = req(:delete, "/api/json/content-links/#{id}", key)
     assert [] = CMS.list_backlinks!(ctx.post.id, actor: ctx.admin)
+
+    # The JSON:API takes no live-writes capability (that is an `/mcp` rule),
+    # but every write a key makes is on record, as the API's.
+    events =
+      KilnCMS.Security.list_events!(%{type: :api_key_live_write},
+        actor: ctx.admin,
+        tenant: Accounts.default_org_id(),
+        page: [limit: 200]
+      )
+      |> then(fn
+        %{results: results} -> results
+        list -> list
+      end)
+      |> Enum.filter(&(&1.target_id == id))
+      |> Enum.reverse()
+
+    assert [
+             %{"action" => "created", "surface" => "api", "to_label" => "Main"},
+             %{"action" => "updated", "from_label" => "Main", "to_label" => "Side"},
+             %{"action" => "deleted", "from_label" => "Side", "source_state" => "draft"}
+           ] = Enum.map(events, & &1.metadata)
+  end
+
+  test "an admin's own link write records nothing", ctx do
+    link =
+      CMS.create_payload_link!(%{source_id: ctx.page.id, target_id: ctx.post.id},
+        actor: ctx.admin
+      )
+
+    assert [] =
+             KilnCMS.Security.list_events!(%{type: :api_key_live_write},
+               actor: ctx.admin,
+               tenant: Accounts.default_org_id(),
+               page: [limit: 200]
+             )
+             |> then(fn
+               %{results: results} -> results
+               list -> list
+             end)
+             |> Enum.filter(&(&1.target_id == link.id))
   end
 
   test "a read-only key may not write a link", ctx do

@@ -406,7 +406,13 @@ same way and also reads its `slug`: `KilnCMS.CMS.Slugs` derives a document's
 validation on `update`, not a policy row: `KilnCMS.CMS.Validations.McpDraftOnly`
 refuses the write when the request came through `/mcp` (the
 `kiln_surface: :mcp` context `KilnCMSWeb.Plugs.McpSurface` sets) and the row
-read is `:published`, whoever the actor is, admins included. The MCP tools
+read is `:published`, whoever the actor is, admins included. The same
+validation, on `create` and `update`, refuses an `/mcp` write that sets,
+moves or clears `scheduled_at`, and refuses an `/mcp` `update` of a row that
+has a `scheduled_at` or is pending in a content release that is `:scheduled`
+or `:publishing` (`KilnCMS.CMS.Checks.LiveOrScheduled.live_scheduled_or_released?/2`;
+a `:failed` release does not count). Being a validation, the `OrgAdmin` rule
+does not skip it. The MCP tools
 `save_page_working_copy`, `save_post_working_copy` and
 `save_entry_working_copy` run `save_working_copy` instead, which holds the
 edit in the record's working copy until a person publishes it; it is an update,
@@ -472,8 +478,20 @@ this content type".
 | Action | admin | editor | viewer | anonymous |
 |--------|:-----:|:------:|:------:|:---------:|
 | read (`read`, `by_slug`) | ✅ | ✅ | ✅ | ✅ |
-| `create`, `update` | ✅ | ✅ | ❌ | ❌ |
+| `create` | ✅ | ✅ | ❌ | ❌ |
+| `update` | ✅† | ✅† | ❌ | ❌ |
 | `destroy` | ✅ | ❌ | ❌ | ❌ |
+
+† Over `/mcp`, only with a read + write API key minted with
+[Live writes](mcp.md#live-writes): `forbid_if
+KilnCMS.Accounts.Checks.McpKeyWithoutLiveWrites`, placed above the `OrgAdmin`
+rule, so it holds for a key on an admin account too. It also keeps
+`update_tag` and `update_category` out of `tools/list` for any other key.
+JSON:API, GraphQL, the console and signed-in sessions are not affected.
+
+A create or update made with any API key records `api_key_live_write` in the
+security log, in the write's transaction
+([security-events.md](security-events.md#api-key-live-writes)).
 
 Taxonomy is world-readable because published content references it on the public
 / headless frontends.
@@ -488,7 +506,17 @@ nilified, so they fall back to "Ungrouped" in the editor's picker.
 | `Tagging` read | ✅ | ✅ | ✅ | ✅ |
 | `ContentLink` read (`read`, `backlinks`, `references_from`) | ✅ | ✅ | both ends readable | both ends readable |
 | `RelatedLink` read | ✅ | ✅ | both ends readable | both ends readable |
-| `create`, `update`, `destroy` | ✅ | ✅ | ❌ | ❌ |
+| `ContentLink` `create_link`, `update_link` | ✅† | ✅† | ❌ | ❌ |
+| other `create`, `update`, `destroy` | ✅ | ✅ | ❌ | ❌ |
+
+† Over `/mcp`, only with a read + write API key minted with
+[Live writes](mcp.md#live-writes): `forbid_if
+KilnCMS.Accounts.Checks.McpKeyWithoutLiveWrites` on `create_link` and
+`update_link`, above the `OrgAdmin` rule, so a key on an admin account is
+held to it too, and `create_content_link` / `update_content_link` are not
+listed for any other key. Elsewhere the payload-link route's own rules
+decide. `create_link`, `update_link` and `destroy_link` made with any API key
+record `api_key_live_write` in the write's transaction.
 
 `Tagging` read is open so published content can load its tags; linking and
 unlinking is an editing action. `Tagging` has no domain code interface (it is
@@ -1208,6 +1236,11 @@ Scoping resolution itself reads roles as the **system** (`authorize?: false`).
 
 `for_user` and `revoke` also admit the invitations system actor, for an
 invitation taking over an unconfirmed account (#2453).
+
+`create` accepts `live_writes` (default `false`), and refuses it as `true` on
+any `access` but `:read_write` (`Validations.LiveWritesKey`: "only a read +
+write key can make live writes"). No update action accepts it, so it is fixed
+at mint like `access`.
 
 Minting returns the plaintext key exactly once; only the SHA-256 hash is stored.
 Sign-in looks the key up through the AshAuthentication interaction bypass.
@@ -2133,6 +2166,7 @@ API key carries an immutable **access scope** (`:read`, `:read_write` or
 | `KilnCMS.Accounts.Checks.ApiKeyWithoutWriteAccess` | an API-key actor whose key is *not* `:read_write` — i.e. a `:read` key, or any key whose record cannot be inspected (**fails closed to read-only**) |
 | `AshAuthentication.Checks.UsingApiKey` | *any* API-key actor, regardless of scope |
 | `KilnCMS.Accounts.Checks.DraftWriteKey` | an actor whose key is `:draft_write`, in three modes: `:any` (also the `forbid_if` on `Security.PostureReport` and `Security.PluginHealthReport`), `:outside_allowlist` (the `forbid_if` on `Content`), `:within_allowlist` (the grant inside `EditableContentType`'s policy) |
+| `KilnCMS.Accounts.Checks.McpKeyWithoutLiveWrites` | an `/mcp` call (`kiln_surface: :mcp`, or AshAi's tool-listing probe) by an API-key actor whose key is not a `:read_write` key minted with `live_writes: true`. A key record that cannot be inspected matches (fails closed). Never matches off `/mcp` |
 
 Applied as `forbid_if` clauses placed **before** the `OrgAdmin` bypass, so a key
 minted on an admin account cannot skip them:
@@ -2142,6 +2176,7 @@ minted on an admin account cannot skip them:
 | `Page`, `Post`, `Entry` | forbid `ApiKeyWithoutWriteAccess` | forbid `ApiKeyWithoutWriteAccess` | forbid **any** API key |
 | `MediaItem`, `Tag`, `TagGroup`, `Category` | forbid `ApiKeyWithoutWriteAccess` | forbid **any** API key | — |
 | `Tagging`, `ContentLink`, `RelatedLink` | forbid `ApiKeyWithoutWriteAccess` (all write types) | — | — |
+| `Tag`, `TagGroup`, `Category` `update`; `ContentLink` `create_link`, `update_link` | also forbid `McpKeyWithoutLiveWrites` | — | — |
 
 `ApiKeyWithoutWriteAccess` is untouched and still matches a `:draft_write` key,
 so **every resource above refuses it** — media, taxonomy, menus, links — except
@@ -2160,7 +2195,8 @@ so **every resource above refuses it** — media, taxonomy, menus, links — exc
 | Provenance fields | `created_via_key_id`, `created_via_key_name`, `on_behalf_of` on `Content` are public attributes behind **field policies**: visible to `ReadableContentType` (editor/admin tier) and to a `:draft_write` key for drafts it created (`DraftWriteOwnProvenance`); everyone else (anonymous, preview-link, viewer tier, another key) gets them omitted (JSON:API) or null (GraphQL). `field_policy :*` is `authorize_if always()`, so no other field changes |
 
 The net rule: a `:read` key may read whatever its owner may read and write
-nothing; a `:read_write` key may author as its owner; a `:draft_write` key may only create and edit its own drafts; **no** key may hard-delete
+nothing; a `:read_write` key may author as its owner, and over `/mcp` may
+update taxonomy or write payload links only when minted with `live_writes`; a `:draft_write` key may only create and edit its own drafts; **no** key may hard-delete
 anything, whoever owns it.
 
 ## Block field policies — `editable_by`

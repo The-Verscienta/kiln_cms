@@ -24,7 +24,7 @@ defmodule KilnCMS.Security.Posture.Checks.ApiKeysTest do
         owner.id,
         Map.get(attrs, :name, "key-#{System.unique_integer([:positive])}"),
         expires,
-        Map.take(attrs, [:access]),
+        Map.take(attrs, [:access, :live_writes]),
         actor: operator
       )
 
@@ -80,6 +80,46 @@ defmodule KilnCMS.Security.Posture.Checks.ApiKeysTest do
     mint!(owner, operator, %{access: :read_write})
 
     assert %{status: :pass} = run()
+  end
+
+  test "an editor's live-writes key passes, named and counted", %{operator: operator} do
+    owner = user(:editor)
+    mint!(owner, operator, %{access: :read_write, live_writes: true, name: "assistant"})
+    mint!(user(:editor), operator, %{access: :read_write})
+
+    result = run()
+    assert result.status == :pass
+    assert result.facts.live_writes_keys == 1
+    assert result.facts.admin_live_writes == 0
+    assert result.summary =~ "live writes over MCP"
+    assert result.details == ["assistant (#{owner.email})"]
+  end
+
+  test "a warning names the live-writes keys too", %{operator: operator} do
+    owner = user(:editor)
+    mint!(owner, operator, %{access: :read_write, live_writes: true, name: "assistant"})
+
+    mint!(user(:editor), operator, %{
+      name: "long",
+      expires_at: DateTime.add(DateTime.utc_now(), 400, :day)
+    })
+
+    result = run()
+    assert result.status == :warn
+    assert result.facts.live_writes_keys == 1
+    assert result.summary =~ "expire more than a year"
+    assert result.summary =~ "live writes over MCP"
+    assert "assistant (#{owner.email})" in result.details
+    assert length(result.details) == 2
+  end
+
+  test "an administrator's live-writes key fails, and is counted", %{operator: operator} do
+    mint!(operator, operator, %{access: :read_write, live_writes: true, name: "robot"})
+
+    result = run()
+    assert result.status == :fail
+    assert result.facts.admin_live_writes == 1
+    assert result.details == ["robot (#{operator.email})"]
   end
 
   test "a revoked key is not counted", %{operator: operator} do
