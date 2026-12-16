@@ -741,8 +741,10 @@ defmodule KilnCMSWeb.ReferenceInlineGuardsTest do
         |> render_change(%{"_kiln_ref_pick" => %{"rgd_pick" => ctx.b.id}})
 
       assert html =~ "Save or discard the changes to this record before removing it."
-      # The changed attribute is what makes LiveView patch the focused select.
+      # The changed count is what tells the `ReferencePicker` hook to put the
+      # focused select back on `data-current` (#3792); a patch alone doesn't.
       assert has_element?(lv, ~s(#{@pick_select}[data-refusals="1"]))
+      assert has_element?(lv, ~s(#{@pick_select}[data-current="#{ctx.a.id}"]))
       assert has_element?(lv, ~s(#{@pick_select} option[value="#{ctx.a.id}"][selected]))
       refute has_element?(lv, ~s(#{@pick_select} option[value="#{ctx.b.id}"][selected]))
     end

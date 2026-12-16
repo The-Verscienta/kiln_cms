@@ -56,6 +56,19 @@ defmodule KilnCMSWeb.SecurityLogLiveTest do
       assert position(html, "newer@example.com") < position(html, "older@example.com")
     end
 
+    test "labels an audience change (#3395)", %{conn: conn, org: org} do
+      record!(org, %{
+        type: :audiences_changed,
+        target_type: "user",
+        metadata: %{"added" => "member", "via" => "console"}
+      })
+
+      {:ok, lv, html} = admin_conn(conn, org) |> live(~p"/editor/security-log")
+
+      assert html =~ "Audiences changed"
+      assert has_element?(lv, ~s(option[value="audiences_changed"]), "Audiences changed")
+    end
+
     test "shows the empty state when nothing is recorded", %{conn: conn, org: org} do
       {:ok, lv, _html} = admin_conn(conn, org) |> live(~p"/editor/security-log")
       assert has_element?(lv, "#security-log-empty")

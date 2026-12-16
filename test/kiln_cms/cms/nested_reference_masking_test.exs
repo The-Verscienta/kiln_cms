@@ -78,12 +78,12 @@ defmodule KilnCMS.CMS.NestedReferenceMaskingTest do
     })
   end
 
-  # sections (1) > section.rows (2) > row. The hand-built tree puts a
+  # nrm_sections (1) > section.rows (2) > row. The hand-built tree puts a
   # reference and a media snapshot into a section and another pair into its
   # row.
   setup do
     admin = user(:admin)
-    sections = def!(admin, %{content_type: :post, name: "sections", field_type: :flexible})
+    sections = def!(admin, %{content_type: :post, name: "nrm_sections", field_type: :flexible})
     section = item_type!(admin, sections, "section")
     sub!(admin, section, "title")
     rows = sub!(admin, section, "rows", %{field_type: :flexible, position: 1})
@@ -121,7 +121,7 @@ defmodule KilnCMS.CMS.NestedReferenceMaskingTest do
       |> then(&CMS.create_post!(%{title: "Referrer", slug: slug()}, actor: &1))
       |> then(&CMS.publish_post!(&1, %{}, actor: admin))
 
-    stored = %{"sections" => items.(reference(draft), reference(draft), media)}
+    stored = %{"nrm_sections" => items.(reference(draft), reference(draft), media)}
     post = Ash.Seed.update!(post, %{custom_fields: stored})
 
     %{
@@ -140,7 +140,7 @@ defmodule KilnCMS.CMS.NestedReferenceMaskingTest do
   defp read(post, actor), do: CMS.get_post!(post.id, actor: actor)
 
   # The first section, and the first row of its `rows`.
-  defp section(fields), do: fields |> Map.fetch!("sections") |> hd()
+  defp section(fields), do: fields |> Map.fetch!("nrm_sections") |> hd()
   defp row(fields), do: fields |> section() |> Map.fetch!("rows") |> hd()
 
   defp api_get(path, token \\ nil) do
@@ -193,7 +193,7 @@ defmodule KilnCMS.CMS.NestedReferenceMaskingTest do
       stored =
         ctx.items.(reference(ctx.live), reference(ctx.live), ctx.media)
 
-      post = Ash.Seed.update!(ctx.post, %{custom_fields: %{"sections" => stored}})
+      post = Ash.Seed.update!(ctx.post, %{custom_fields: %{"nrm_sections" => stored}})
       fields = read(post, nil).custom_fields
 
       assert section(fields)["cta"]["title"] == "Renamed live"
@@ -212,8 +212,8 @@ defmodule KilnCMS.CMS.NestedReferenceMaskingTest do
         "title" => "An ordinary string sub-field"
       }
 
-      post = Ash.Seed.update!(ctx.post, %{custom_fields: %{"sections" => [lookalike]}})
-      assert read(post, nil).custom_fields["sections"] == [lookalike]
+      post = Ash.Seed.update!(ctx.post, %{custom_fields: %{"nrm_sections" => [lookalike]}})
+      assert read(post, nil).custom_fields["nrm_sections"] == [lookalike]
     end
 
     test "a media snapshot nested in an item is untouched", ctx do
@@ -317,7 +317,7 @@ defmodule KilnCMS.CMS.NestedReferenceMaskingTest do
 
     test "renaming a published target changes the title in the item", ctx do
       stored = ctx.items.(reference(ctx.live), reference(ctx.live), ctx.media)
-      post = Ash.Seed.update!(ctx.post, %{custom_fields: %{"sections" => stored}})
+      post = Ash.Seed.update!(ctx.post, %{custom_fields: %{"nrm_sections" => stored}})
       {:ok, _} = Engine.fire(read(post, ctx.admin))
 
       CMS.update_page!(ctx.live, %{title: "Brand new title"}, actor: ctx.admin)
@@ -330,7 +330,7 @@ defmodule KilnCMS.CMS.NestedReferenceMaskingTest do
 
     test "unpublishing a target takes it out of the artifact again", ctx do
       stored = ctx.items.(reference(ctx.live), reference(ctx.live), ctx.media)
-      post = Ash.Seed.update!(ctx.post, %{custom_fields: %{"sections" => stored}})
+      post = Ash.Seed.update!(ctx.post, %{custom_fields: %{"nrm_sections" => stored}})
       {:ok, _} = Engine.fire(read(post, ctx.admin))
       assert section(artifact(post, ctx.org)["custom_fields"])["cta"]["id"] == ctx.live.id
 
@@ -397,7 +397,7 @@ defmodule KilnCMS.CMS.NestedReferenceMaskingTest do
       assert References.document_refs(%{
                blocks: [],
                featured_image_id: nil,
-               custom_fields: %{"sections" => [lookalike]}
+               custom_fields: %{"nrm_sections" => [lookalike]}
              }) == []
     end
   end

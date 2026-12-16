@@ -222,7 +222,7 @@ defmodule KilnCMS.Accounts.SiteAudiences do
       with {:ok, _membership} <-
              LegacyAffiliation.ensure_default_membership(
                user,
-               [audiences: audiences] ++ write_opts
+               [audiences: audiences] ++ console_write(write_opts)
              ),
            do: {:ok, :created}
     else
@@ -238,6 +238,19 @@ defmodule KilnCMS.Accounts.SiteAudiences do
   defp create(user, org_id, audiences, false = _legacy?, write_opts) do
     with {:ok, _membership} <- create_viewer(user, org_id, audiences, write_opts),
          do: {:ok, :created}
+  end
+
+  # The default-site carry in `create/5` writes the audiences the admin chose,
+  # not the account's own `User.audiences`, so its `audiences_changed` event
+  # (#3395) is the console's grant, not a `legacy_carry`. The role it carries
+  # still is one.
+  defp console_write(write_opts) do
+    Keyword.update(
+      write_opts,
+      :context,
+      %{kiln_audience_via: "console"},
+      &Map.put(&1, :kiln_audience_via, "console")
+    )
   end
 
   defp create_viewer(user, org_id, audiences, write_opts) do

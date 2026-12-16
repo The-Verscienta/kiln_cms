@@ -465,9 +465,11 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
 
   # A refused dropdown change (#3253) leaves the server's pick as it was, so
   # nothing in the `<select>` would re-render and it would keep showing the
-  # refused option. `refusals` is rendered on the select: the changed
-  # attribute makes LiveView patch it even while focused (a select that
-  # differs is patched and blurred), back to the option it holds.
+  # refused option. A patch can't put it back either: LiveView morphs a
+  # focused select with its client value copied over the server's, which
+  # moves `selected` onto the refused option (#3792). So the select carries
+  # `refusals` and the pick it holds (`data-current`), and when `refusals`
+  # changes the `ReferencePicker` hook sets it back to that pick.
   defp refuse_dirty(socket) do
     socket
     |> assign(
@@ -2086,6 +2088,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
         phx-focus="ref_refresh"
         phx-target={@target}
         data-refusals={@refusals}
+        data-current={@current_id || ""}
         class="field-select"
       >
         <option value="">{gettext("— None —")}</option>

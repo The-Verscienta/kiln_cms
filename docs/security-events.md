@@ -307,6 +307,7 @@ a type may carry only the keys below; anything else is dropped.
 | `second_factor_reset` | Two-step sign-in reset by an admin | A standing platform admin [reset a person's two-step sign-in](account-administration.md#reset-two-step-sign-in-for-someone-else) from `/editor/accounts` (#2536): their authenticator app, recovery codes and every passkey removed and every session ended, in one step. In the log of the site whose console it was done on, which the person belongs to, and also in the [instance log](#the-instance-log). No `passkey_removed` or `second_factor_removed` is written beside it. Raises the site's `two_factor_disabled` alert. The person is the admin; the target is the account (target type `user`). Or done on the server with `KilnCMS.Release.reset_second_factor/2` (#3844, the only way for a platform admin's account): then there is no person, `via` is `release`, it is in the log of every site the account belongs to (a legacy account with no membership: the default site) and in the instance log, and its alert says it was reset on the server | `totp` (1 when the authenticator app was on, else 0), `recovery_codes` (how many unused codes were deleted), `passkeys` (how many passkeys were deleted), `via` (`release` when done on the server; absent from the console) |
 | `role_granted` | Role granted | A membership was created, or a role was raised | `role`, `previous_role`, `level`, `via` |
 | `role_revoked` | Role revoked | A role was lowered, a membership removed, a temporary elevation ended early, or a live temporary admin grant replaced by a lower one | `role`, `level`, `change` |
+| `audiences_changed` | Audiences changed | A member's audiences on the site changed, granting or removing gated access (#3395): an admin's save on the audiences panel, a membership edit, a new membership with audiences, or the billing recompute of a paid membership. Never written when the set came out as it was, nor by erasure. The person is the admin (none for the billing recompute); the target is the account (target type `user`). Raises no security alert | `added`, `removed`, `audiences`, `previous_audiences`, `via` (see below) |
 | `member_invited` | Member invited | An admin invited an address to the site, or resent an invitation | `role`, `resent` |
 | `invitation_revoked` | Invitation revoked | An admin revoked a pending invitation, or changed the tier or custom role of the person it names, or removed them, or added the address directly, which retires it | `role` |
 | `invitation_accepted` | Invitation accepted | Someone accepted an invitation to the site, whatever it changed: recorded beside the `role_granted` or `registration_approved` of the membership, and on its own when they already held the invited tier or a higher one. The person is the invitee | `outcome`, `role`, `via` |
@@ -411,6 +412,34 @@ tell a new site admin from a new platform admin (#2245):
   account from before multi-site memberships got its first membership and its
   standing role or grant was copied onto it. It held that role already.
   Absent otherwise.
+
+`audiences_changed` (#3395) records a member's audiences before and after.
+`added` and `removed` are what the write put in and took out, and `audiences`
+and `previous_audiences` the whole set after and before, each as sorted,
+comma-joined audience names (`member,public`); an empty set is left out. A
+list longer than the 200-character cap keeps as many whole names as fit and
+ends in how many were left out (`gold,member,…+3`).
+`via` says which write it was:
+
+- `console`: an admin's save on the audiences panel (`OrgMembership`
+  `:change_audiences`), including the first membership it gives an account
+  that had none.
+- `edit`: any other membership edit that changed the audiences
+  (`OrgMembership` `:update`).
+- `create`: a new membership created with audiences.
+- `billing`: the [paid-membership](memberships.md) recompute, after a
+  membership started, lapsed or was comped. No person.
+- `legacy_carry`: an account from before multi-site memberships got its first
+  membership, and its account-wide audiences were copied onto it. It held them
+  already. When an admin's save on the audiences panel gives such an account
+  its first membership, the audiences are the ones the admin chose, so the
+  event says `console`; the role event of the same write still says
+  `legacy_carry`.
+
+An approved registration records none: the row was queued with no audiences
+and approval keeps them, so nothing changed. The account-wide audiences
+column (`User` `:manage_access`) is a legacy record no access check reads, and
+its changes are not recorded.
 
 Replacing a member's live temporary **admin** grant with a lower temporary
 role records two events: the `elevation_granted` of the new grant, and a
@@ -729,6 +758,7 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 | `passkey_removed` | `Accounts.Passkey` `:destroy`, and `:forget_on_takeover` (#2453, #2594, from `Changes.ForgetPriorCredentials`, as `SystemActor.new(:account_takeover)`) | in txn; `name`; target is the owner; from a takeover, also `via` (`"invitation"`, `"password_reset"` or `"magic_link"`) and no person |
 | `second_factor_reset` | `KilnCMS.Security.Changes.Record` on `User` `:reset_second_factor` (`lib/kiln_cms/accounts/user.ex`; the factors removed by `KilnCMS.Accounts.Changes.ResetSecondFactor`, the passkeys through `Passkey` `:forget_on_second_factor_reset` as `SystemActor.new(:second_factor_reset)`), called from the account's page under **Accounts** | in txn, twice: the site's log (tenant from the action context, of which the account is a member) and `scope: :instance`. If either cannot be written, the reset is rolled back. The owner's email is sent after the commit, and a failure to send it does not undo the reset or the events. A refused reset (nothing to reset included) records nothing. On the server (#3844): `KilnCMS.Accounts.Changes.RecordServerResetOnSites` on `User` `:reset_second_factor_from_server` writes one in each site the account belongs to, and `Record` the instance one, all in txn with `via: release` and no actor, beside a platform notice (`second_factor_reset_from_server`) to every platform admin; any of them failing rolls the reset back |
 | `role_granted` / `role_revoked` | `lib/kiln_cms/security/changes/record_role_change.ex`, on `User` `:manage_access` and `OrgMembership` `:create`, `:update`, `:destroy`, `:raise_role_by_invitation` (`lib/kiln_cms/accounts/org_membership.ex`) | in txn; an edit that leaves the role alone (audiences, type scopes) writes nothing |
+| `audiences_changed` | `lib/kiln_cms/security/changes/record_audience_change.ex`, on `OrgMembership` `:create`, `:update` and `:change_audiences` (`lib/kiln_cms/accounts/org_membership.ex`); the billing recompute (`lib/kiln_cms/billing/entitlements.ex`) marks its writes with the Ash context `kiln_billing: true` | in txn; nothing when the set is unchanged, for a create with no audiences, or for an upsert that met the row already there; not on `:erase` |
 | `member_invited` | `Accounts.Invitation` `:invite` and `:resend` (`lib/kiln_cms/accounts/invitation.ex`), also reached through `:add_or_invite` | in txn; `role`, `resent`; tenant is the invitation's site |
 | `invitation_revoked` | `Accounts.Invitation` `:revoke`, and `:retire` (#2452, from `Changes.RetirePendingInvitation` on `OrgMembership` `:update` and `:destroy`, and from `Invitations.AddOrInvite` when a direct add supersedes the invitation, both as `SystemActor.new(:invitations)`) | in txn (for a direct add, just after the membership commits); `role` is the invitation's tier; for `:retire`, the person is the admin who made the membership change or the add, or none when system code made it |
 | `invitation_accepted` | `KilnCMS.Accounts.Invitations.honour/4` (#2575), from `Invitation` `:accept_existing` (`Invitations.AcceptExisting`) and `User` `:register_with_invitation` and `:accept_invitation_with_password` (`Changes.AcceptInvitation`), and from single sign-on for an address with no account (#2450): a site's own provider (`KilnCMS.Accounts.SiteSso.Admission`) and the operator's (`User` `:register_with_sso`, `Changes.RegisterWithSso`) | in txn, after the membership and the consume; `outcome` is `joined`, `raised` or `already_member`; `role` is the tier the invitee now holds; `via` is `link` (the mailed token) or `sso` (a single sign-on); target is the invitation; a refused or rolled-back accept records nothing |
@@ -805,7 +835,8 @@ recorded as long as it names a user actor and a tenant.
 | Sign-in with a token (`:sign_in_with_token`) | Not recorded | Not audited: no hook. |
 | Temporary elevation lapsing | Not recorded | `OrgMembership` `:expire_role_grant` and `User` `:expire_role_grant` clear a dead column. Expiry is a comparison, not an act; `elevation_granted` already carried the end time (`minutes`). |
 | Erasing a user | Not recorded as an event | `User` `:anonymize` forces the role through a different action and writes no event, and the recorder refuses any event whose acting user is the one being erased. The erasure scrubs the log instead (below). |
-| Changing a member's audiences or type scopes | Not recorded | Only a changed role is. `SiteAudiences.set/4` and an `OrgMembership` `:update` that leaves `role` alone write nothing. |
+| Changing a member's type scopes, or an account's account-wide audiences | Not recorded | Only a changed role or changed audiences on a membership (`audiences_changed`, #3395) are. An `OrgMembership` `:update` that leaves `role` and `audiences` alone writes nothing, and neither does `User` `:manage_access` setting `User.audiences`, which no access check reads. |
+| Audiences cleared by erasure | Not recorded | `OrgMembership` `:erase` clears them without an event, as it lowers the role; the erasure scrubs the log instead (below). |
 | An invitation pruned | Not recorded | The daily `:prune_expired` sweep removes rows long past expiry, which no one decided. An accepted invitation is recorded as `invitation_accepted` (#2575), and one retired by a membership change or a direct add as `invitation_revoked`. |
 | A session signed out by an earlier "sign out everyone" when it is next used | Not recorded | A session that recorded no site (signed in before #2246) is caught later, on its next use on the site. `all_sessions_revoked` already records the decision; the late catch is its consequence. |
 | Who signed a site's people out with **Sign out everyone on every site**, and from where | Not in the site's log | The site's `all_sessions_revoked_by_platform` says only that it happened and how many. `all_sessions_revoked_everywhere` in the instance log, which only platform admins read, names the admin and the address, and is the record. |

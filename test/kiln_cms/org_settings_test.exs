@@ -105,6 +105,57 @@ defmodule KilnCMS.OrgSettingsTest do
       assert log =~ "relation does not exist"
     end
 
+    # #3314: the connection's owner exited while this read queued for it, as a
+    # sandboxed test's owner does when its test ends mid-read. The exit is
+    # `DBConnection.Holder.checkout/3`'s own shape.
+    test "a read whose connection checkout EXITS degrades the same way, uncached" do
+      key = key()
+      calls = :counters.new(1, [])
+
+      opts = [
+        cache_key: key,
+        ttl: @ttl,
+        read: fn _org ->
+          :counters.add(calls, 1, 1)
+
+          exit(
+            {{:shutdown, DBConnection.ConnectionError.exception("owner #PID<0.1.0> exited")},
+             {DBConnection.Holder, :checkout, [self(), [cast_params: ["secret-param-3314"]]]}}
+          )
+        end,
+        build: fn _ -> :never end,
+        fallback: fn -> :fallback end,
+        label: "widget"
+      ]
+
+      org = org_id()
+
+      log =
+        capture_log(fn ->
+          assert OrgSettings.resolve(org, opts) == :fallback
+          assert OrgSettings.fetch(org, opts) == :error
+        end)
+
+      assert :counters.get(calls, 1) == 2
+      assert log =~ "widget lookup failed"
+      assert log =~ "owner #PID<0.1.0> exited"
+      # Only the inner reason: the checkout's opts carry the query parameters.
+      refute log =~ "secret-param-3314"
+      refute log =~ "cast_params"
+    end
+
+    test "an exit that is not a connection checkout is not swallowed" do
+      opts = [
+        cache_key: key(),
+        ttl: @ttl,
+        read: fn _org -> exit(:not_a_checkout) end,
+        build: fn _ -> :never end,
+        fallback: fn -> :fallback end
+      ]
+
+      assert catch_exit(OrgSettings.resolve(org_id(), opts)) == :not_a_checkout
+    end
+
     test "the fallback is the caller's, not the operator config: whatever function is passed" do
       # #1077's lesson — Feeds degrades to summaries-only, not to a config that
       # might turn full content on. The mechanism must not assume.

@@ -82,7 +82,10 @@ defmodule KilnCMSWeb.ConsoleOriginLiveTest do
 
   describe "with one organization" do
     test "no page shows the notice", %{conn: conn} do
-      for path <- ~w(/editor/accounts /editor/api-keys /editor/mail /editor/system) do
+      # /editor/mail last: its mount inserts the global mail-settings
+      # singleton, which every other async test that touches it then waits
+      # on until this test ends (#3146).
+      for path <- ~w(/editor/accounts /editor/api-keys /editor/system /editor/mail) do
         {:ok, view, _html} = live(conn, path)
         refute has_element?(view, "#console-origin-notice"), path
       end
@@ -96,10 +99,11 @@ defmodule KilnCMSWeb.ConsoleOriginLiveTest do
     end
 
     test "every platform-admin page shows the notice", %{conn: conn} do
+      # /editor/mail last, for the reason above (#3146).
       for path <-
-            ~w(/editor/accounts /editor/api-keys /editor/billing /editor/mail /editor/system
-               /editor/team /editor/backups/schedules /editor/backups/settings /editor/backups/setup
-               /editor/security-alerts) do
+            ~w(/editor/accounts /editor/api-keys /editor/billing /editor/system /editor/team
+               /editor/backups/schedules /editor/backups/settings /editor/backups/setup
+               /editor/security-alerts /editor/mail) do
         {:ok, view, _html} = live(conn, path)
         assert has_element?(view, "#console-origin-notice"), path
       end

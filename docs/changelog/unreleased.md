@@ -5,6 +5,15 @@ The long-form entries behind the Unreleased section of
 merged. `CHANGELOG.md` carries the one-line summary of each; this file
 carries the reasoning.
 
+## Added
+
+<a id="audiences-changed-event"></a>
+
+- **Audience changes are in the security log (#3395).** A member's audiences on a site gate what they can read, but changing them left no trace: the role events skip audience-only edits, so nobody could tell who granted or removed gated access, or when, and a lost set could only be recovered from a backup. Each change now records `audiences_changed` in that site's log ("Audiences changed" on **Security log**), in the same transaction as the change.
+  - **What it says.** The person is the admin who made the change (none for billing); the target is the account. `added` and `removed` are what changed, and `audiences` and `previous_audiences` are the whole set after and before; a list too long for one value keeps whole names and ends in how many were left out (`…+3`). `via` says which write it was: `console` (the audiences panel, including the first membership it gives an account that had none), `edit` (a membership edit), `create` (a new membership with audiences), `billing` (the paid-membership recompute) or `legacy_carry` (an account from before multi-site memberships got its first membership, with the audiences it already held).
+  - **What it doesn't record.** A save that leaves the set as it was, an approved registration (approval doesn't change audiences), erasure, and the account-wide `User.audiences` column, which no access check reads.
+  - Raises no security alert. No migration, no setting. See [security-events.md](../security-events.md).
+
 ## Changed
 
 <a id="relay-visitor-ip-and-honeypot-docs"></a>
@@ -97,3 +106,13 @@ carries the reasoning.
   - These rewrites run as system writes, so a site admin's rename reaches roles too, and no one's session is ended. If they fail, the rename is refused with the fields admin's existing *Couldn't save the field: …* message and nothing changes. Deleting a field still leaves grants as they are.
   - **Not moved:** saved views that don't name a type, and the user-level grants of accounts that are members of another site. Those grants apply on every site, so moving them could change access elsewhere.
   - No migration, no upgrade step. Grants or views already stranded by an earlier rename are not repaired: re-tick them on the team screen or re-save the view. See **Rename / retire** in [extending-content.md](../extending-content.md).
+
+<a id="settings-read-checkout-exit"></a>
+
+- **A settings read whose connection checkout exits degrades (#3314).** `KilnCMS.OrgSettings` resolves every per-org settings row (branding, code injection, feeds, session and security policies…) and degrades to the caller's fallback when the read fails, for one request and uncached. It rescued raises only. When the connection's owner or the pool went away while the read queued, the connection checkout *exits* instead. That exit crashed the request or LiveView mount, and when the read ran on the cache's courier every caller waiting on the same key was re-raised the exit and crashed too.
+  - That exit shape is now treated as the infrastructure failure it is: logged ("… lookup failed, serving the fallback"), not cached, answered with the fallback. Other exits are not read failures and still propagate.
+  - It is rare in production; the test suite's sandbox hits it when a test's owner exits mid-read. Test support also now resets the default org's cached custom-field definitions between tests. No migration, no upgrade step.
+
+<a id="refused-dropdown-snaps-back"></a>
+
+- **A refused dropdown change now snaps back in the browser (#3792).** On a reference field shown as a dropdown with record cards, choosing another record while the current one's card has unsaved edits is refused. Since 1.16.0 (#3253) the editor said so, but the dropdown kept showing the refused record while the field still held the old one: LiveView does not move a focused `<select>` back to the server's option. The dropdown now returns to the record it holds. Nothing was ever saved wrongly; Save always kept the old record.

@@ -17,7 +17,9 @@ defmodule KilnCMS.OrgSettings do
     * **A read that raises degrades, it does not 500.** The table may not
       exist yet mid-rolling-deploy, or the pool may time out under load; every
       page renders through these, so the failure is logged and answered with
-      the fallback.
+      the fallback. A connection checkout that *exits* (the pool or the
+      connection's owner went away while the read waited) is the same
+      failure and degrades the same way (#3314).
 
   What that fallback *is* stays the caller's decision, and the point of #1077
   was that it is not always the operator config: `Feeds` degrades to
@@ -210,6 +212,18 @@ defmodule KilnCMS.OrgSettings do
     end
   rescue
     error -> degrade(opts, Exception.message(error))
+  catch
+    # A connection checkout that EXITS rather than raises (#3314): the pool or
+    # the connection's owner went away while this read queued for it
+    # (`DBConnection.Holder.checkout/3` exits with `{reason, {Holder, :checkout,
+    # _}}`). It is the same infrastructure failure as a pool timeout, so it
+    # degrades the same way. Left alone, it would crash the request or mount,
+    # and on a courier read it would crash every caller waiting on the key.
+    # Any other exit is not a failed read and propagates as before. Only the
+    # inner reason is logged: the checkout's opts carry the query's
+    # `cast_params:`, which must not reach the log.
+    :exit, {reason, {DBConnection.Holder, :checkout, _args}} ->
+      degrade(opts, Exception.format_exit(reason))
   end
 
   defp degrade(opts, detail) do
