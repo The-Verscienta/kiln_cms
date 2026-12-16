@@ -204,13 +204,34 @@ defmodule KilnCMS.Security.Cidr do
   a host's IPv6 address changes within its network's `/64` as privacy
   extensions rotate it.
 
+  Also takes an address as text, the way the request context carries it, so
+  a counter keyed per client (the human-verification gate's address axis,
+  `KilnCMS.Challenge.Gate`) counts one client per IPv6 `/64`.
+  `nil` for text that is not an address.
+
       iex> KilnCMS.Security.Cidr.client_range({203, 0, 113, 7})
       "203.0.113.7/32"
 
       iex> KilnCMS.Security.Cidr.client_range({0x2001, 0xDB8, 1, 2, 3, 4, 5, 6})
       "2001:db8:1:2::/64"
+
+      iex> KilnCMS.Security.Cidr.client_range("2001:db8:1:2:aaaa::9")
+      "2001:db8:1:2::/64"
+
+      iex> KilnCMS.Security.Cidr.client_range("::ffff:203.0.113.7")
+      "203.0.113.7/32"
+
+      iex> KilnCMS.Security.Cidr.client_range("not an ip")
+      nil
   """
-  @spec client_range(ip()) :: String.t() | nil
+  @spec client_range(ip() | String.t()) :: String.t() | nil
+  def client_range(ip) when is_binary(ip) do
+    case parse_address(String.trim(ip)) do
+      {:ok, tuple} -> client_range(tuple)
+      _ -> nil
+    end
+  end
+
   def client_range(ip) when is_tuple(ip) do
     case address_forms(ip) do
       [{:inet, int} | _] -> format({:inet, int, 32})

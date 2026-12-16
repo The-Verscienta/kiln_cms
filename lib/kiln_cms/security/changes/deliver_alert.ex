@@ -315,15 +315,17 @@ defmodule KilnCMS.Security.Changes.DeliverAlert do
 
   # A notice is about the alert settings or a webhook, not an event in the
   # log — except an instance-wide sign-out's (#3487), which is in the
-  # instance log. A changed SFTP host key is in the instance log too (#2222).
+  # instance log. A changed SFTP host key is in the instance log too (#2222),
+  # and so is the deployment-wide failed sign-in signal.
   defp console_path("notice", %{notice: %{"change" => change}})
        when change in ["all_sessions_revoked_everywhere", "second_factor_reset_from_server"],
        do: "/editor/instance-security-log"
 
   defp console_path("notice", _dispatch), do: "/editor/security-alerts"
 
-  defp console_path(_phase, %{kind: "backup_host_key_changed"}),
-    do: "/editor/instance-security-log"
+  defp console_path(_phase, %{kind: kind})
+       when kind in ["backup_host_key_changed", "sign_in_velocity"],
+       do: "/editor/instance-security-log"
 
   defp console_path(_phase, _dispatch), do: "/editor/security-log"
 

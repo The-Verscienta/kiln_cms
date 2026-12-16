@@ -34,10 +34,25 @@ defmodule KilnCMS.Challenge.Gate do
       exist.
     * **client address** — `ip_threshold` attempts from the caller's address,
       read from the request context every door attaches
-      (`KilnCMS.Security.AuthEvents`). A sign-in whose password was right hands
-      its unit back (`record_sign_in_success/1`), so in effect it counts the
-      address's failures, and an office behind one address is not challenged
-      for its own successful sign-ins.
+      (`KilnCMS.Security.AuthEvents`), and counted per
+      `KilnCMS.Security.Cidr.client_range/1`: the address itself for IPv4 (an
+      IPv4-mapped address folded first) and its `/64` for IPv6, one client
+      per range. A sign-in whose password was right hands back a unit in
+      the current window (`record_sign_in_success/1`), so in effect it counts the range's
+      failures, and an office behind one address is not challenged for its
+      own successful sign-ins. A success hands back only the unit its own
+      attempt reserved (an attempt on the exempt API door reserves none),
+      and nothing once the range has failed `ip_threshold` times in the
+      window.
+    * **client network** — `KilnCMS.Accounts.SignInVelocity.network_pressure/1`:
+      the caller's network has failed sign-ins on `network_challenge` (10)
+      different addresses in its window that none of them has since resolved.
+      Read on the browser sign-in only, never on the API sign-in (whether or
+      not `api_sign_in` is on), and only where this gate applies at all (a
+      usable provider): the signal never refuses a sign-in on its own.
+
+  The address axis counts in a new key format (one key per range), so its
+  counts start at zero in the window this version is deployed in.
 
   ## Failing open, and where that stops
 
@@ -97,8 +112,10 @@ defmodule KilnCMS.Challenge.Gate do
   require Logger
 
   alias KilnCMS.Accounts.AccountThrottle
+  alias KilnCMS.Accounts.SignInVelocity
   alias KilnCMS.Accounts.ThrottleStore
   alias KilnCMS.Challenge
+  alias KilnCMS.Security.Cidr
   alias KilnCMS.Security.Recorder
 
   # Failed sign-ins per client address, for where an outage stops admitting.
@@ -107,6 +124,11 @@ defmodule KilnCMS.Challenge.Gate do
   # password is checked and handed back when it succeeds.
   @free_ip_bucket "challenge:free_signin_ip"
   @register_ip_bucket "challenge:register_ip"
+
+  # Set in the action's context when `sign_in_reserving/3` reserved a unit of
+  # `@free_ip_bucket`, so `record_sign_in_success/1` hands back only what was
+  # reserved.
+  @reserved_key :kiln_challenge_free_ip_reserved
 
   # The failure counter is never a gate, so its limit only has to be out of
   # reach: `hit/5` admits up to it and the count is all that is read.
@@ -190,27 +212,65 @@ defmodule KilnCMS.Challenge.Gate do
   """
   @spec sign_in(map(), String.t() | nil, term()) :: verdict()
   def sign_in(context, identifier, token) do
+    {verdict, _reservation} = sign_in_reserving(context, identifier, token)
+    verdict
+  end
+
+  @doc """
+  `sign_in/3`, also returning the context the action carries on to its
+  `record_sign_in_success/1`: whether this attempt reserved a unit of the
+  client address's free attempts, `true` or `false`, so a success hands
+  back only what was reserved.
+
+  On the browser sign-in, a client network under pressure
+  (`SignInVelocity.network_pressure/1`) makes the attempt need a challenge
+  too, read only when neither allowance already asked for one. The API
+  sign-in never reads it.
+  """
+  @spec sign_in_reserving(map(), String.t() | nil, term()) :: {verdict(), map()}
+  def sign_in_reserving(context, identifier, token) do
     config = Challenge.config()
 
     if applies?(config, context) do
       ip = client_ip(context)
+      range = client_range(ip)
 
       account =
         identifier &&
           AccountThrottle.spend_free_attempt(identifier, Challenge.threshold(:account))
 
-      address = ip && spend_free_ip(ip)
+      address = range && spend_free_ip(range)
+      reservation = %{@reserved_key => address != nil}
 
-      if account == :spent or address == :spent,
-        do: verify_sign_in(config, ip, token),
-        else: decided(:ok, :sign_in, :not_required)
+      verdict =
+        if account == :spent or address == :spent or network_pressure?(context),
+          do: verify_sign_in(config, ip, range, token),
+          else: decided(:ok, :sign_in, :not_required)
+
+      {verdict, reservation}
     else
-      :ok
+      {:ok, %{@reserved_key => false}}
     end
   end
 
-  defp verify_sign_in(config, ip, token) do
-    ip_failures = if ip, do: ThrottleStore.peek(@sign_in_ip_bucket, ip, ip_window()), else: 0
+  defp network_pressure?(context) do
+    if network_pressure_read?(context) do
+      SignInVelocity.emit(%{event: :network_pressure})
+      true
+    else
+      false
+    end
+  end
+
+  # The network axis is the browser sign-in's alone: a door that does not say
+  # it is the browser's (`Challenge.context(:browser)`) never reads it.
+  defp network_pressure_read?(context) do
+    browser?(context) and SignInVelocity.network_pressure(context) == :challenge
+  end
+
+  defp verify_sign_in(config, ip, range, token) do
+    ip_failures =
+      if range, do: ThrottleStore.peek(@sign_in_ip_bucket, range, ip_window()), else: 0
 
     # Past `ip_closed_after` an outage refuses the attempt anyway, so there is
     # nothing for a probe to decide.
@@ -225,8 +285,8 @@ defmodule KilnCMS.Challenge.Gate do
     |> decided(:sign_in)
   end
 
-  defp spend_free_ip(ip) do
-    case ThrottleStore.hit(@free_ip_bucket, ip, ip_window(), Challenge.threshold(:ip)) do
+  defp spend_free_ip(range) do
+    case ThrottleStore.hit(@free_ip_bucket, range, ip_window(), Challenge.threshold(:ip)) do
       {:allow, _count} -> :free
       {:deny, _retry_after} -> :spent
     end
@@ -261,16 +321,17 @@ defmodule KilnCMS.Challenge.Gate do
 
   @doc """
   Whether a sign-in from this context would be asked for a challenge on the
-  client-address axis alone — for the sign-in page to show the widget before
-  the first submit (`KilnCMSWeb.SignInLive`). Charges nothing.
+  client-address or client-network axis alone — for the sign-in page to show
+  the widget on its first render (`KilnCMSWeb.SignInLive`). Charges nothing.
   """
   @spec sign_in_preshow?(map()) :: boolean()
   def sign_in_preshow?(context) do
     config = Challenge.config()
 
     with true <- applies?(config, context),
-         ip when is_binary(ip) <- client_ip(context) do
-      ThrottleStore.peek(@free_ip_bucket, ip, ip_window()) >= Challenge.threshold(:ip)
+         range when is_binary(range) <- client_range(client_ip(context)) do
+      ThrottleStore.peek(@free_ip_bucket, range, ip_window()) >= Challenge.threshold(:ip) or
+        network_pressure_read?(context)
     else
       _no -> false
     end
@@ -287,8 +348,8 @@ defmodule KilnCMS.Challenge.Gate do
   @spec record_sign_in_failure(map()) :: :ok
   def record_sign_in_failure(context) do
     with %Challenge.Config{sign_in: :adaptive} <- Challenge.config(),
-         ip when is_binary(ip) <- client_ip(context) do
-      ThrottleStore.hit(@sign_in_ip_bucket, ip, ip_window(), @count_only)
+         range when is_binary(range) <- client_range(client_ip(context)) do
+      ThrottleStore.hit(@sign_in_ip_bucket, range, ip_window(), @count_only)
     end
 
     :ok
@@ -298,16 +359,33 @@ defmodule KilnCMS.Challenge.Gate do
   Hands back the client address's free attempt when the password turned out
   right, so the people behind one address are not challenged for their own
   successful sign-ins — only failures keep it spent.
+
+  Only when `context` says this attempt reserved one (`sign_in_reserving/3`),
+  and only while the address has failed fewer than `ip_threshold` times in
+  the window. The unit goes back to the current window.
   """
   @spec record_sign_in_success(map()) :: :ok
   def record_sign_in_success(context) do
-    with %Challenge.Config{sign_in: :adaptive} <- Challenge.config(),
-         ip when is_binary(ip) <- client_ip(context) do
-      ThrottleStore.refund(@free_ip_bucket, ip, ip_window())
+    with true <- reserved?(context),
+         %Challenge.Config{sign_in: :adaptive} <- Challenge.config(),
+         range when is_binary(range) <- client_range(client_ip(context)),
+         true <-
+           ThrottleStore.peek(@sign_in_ip_bucket, range, ip_window()) <
+             Challenge.threshold(:ip) do
+      ThrottleStore.refund(@free_ip_bucket, range, ip_window())
     end
 
     :ok
   end
+
+  defp reserved?(context) when is_map(context), do: Map.get(context, @reserved_key) == true
+  defp reserved?(_context), do: false
+
+  @doc false
+  # The key the address axis counts `ip` under, for tests that read its
+  # buckets directly.
+  @spec address_key(String.t()) :: String.t()
+  def address_key(ip) when is_binary(ip), do: client_range(ip)
 
   @doc """
   The verdict for a registration carrying `token`. Under `:adaptive` every
@@ -449,6 +527,8 @@ defmodule KilnCMS.Challenge.Gate do
 
   defp surface(context), do: context |> challenge_context() |> Map.get(:surface, :browser)
 
+  defp browser?(context), do: match?(%{surface: :browser}, challenge_context(context))
+
   defp challenge_context(context) when is_map(context) do
     case Map.get(context, Challenge.context_key()) do
       %{} = challenge -> challenge
@@ -468,6 +548,11 @@ defmodule KilnCMS.Challenge.Gate do
   end
 
   defp client_ip(_context), do: nil
+
+  # The client the address axis counts: the address, or its IPv6 `/64`. Text
+  # that does not parse as an address keeps its own key rather than none.
+  defp client_range(nil), do: nil
+  defp client_range(ip), do: Cidr.client_range(ip) || ip
 
   defp ip_window, do: Challenge.threshold(:ip_window)
 end

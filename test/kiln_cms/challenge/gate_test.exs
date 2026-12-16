@@ -39,8 +39,16 @@ defmodule KilnCMS.Challenge.GateTest do
         AccountThrottle.spend_free_attempt(address, Challenge.threshold(:account))
       end)
 
+  # The address axis counts an IPv4 address as itself and an IPv6 one as its
+  # `/64` (`Gate.address_key/1`).
   defp spend_ip(ip, n \\ Challenge.threshold(:ip)),
-    do: Enum.each(1..n//1, fn _ -> ThrottleStore.hit(@free_ip, ip, ip_window(), 1_000_000) end)
+    do:
+      Enum.each(1..n//1, fn _ ->
+        ThrottleStore.hit(@free_ip, Gate.address_key(ip), ip_window(), 1_000_000)
+      end)
+
+  defp free_spent(ip), do: ThrottleStore.peek(@free_ip, Gate.address_key(ip), ip_window())
+  defp failed(ip), do: ThrottleStore.peek(@failed_ip, Gate.address_key(ip), ip_window())
 
   defp ip_failures(ip, n),
     do: Enum.each(1..n//1, fn _ -> Gate.record_sign_in_failure(context(ip)) end)
@@ -126,12 +134,68 @@ defmodule KilnCMS.Challenge.GateTest do
     test "a successful sign-in hands the address's free attempt back" do
       ip = client_ip()
       spend_ip(ip)
-      assert Gate.sign_in(context(ip), email(), nil) == {:refuse, :required}
+
+      assert {{:refuse, :required}, reservation} =
+               Gate.sign_in_reserving(context(ip), email(), nil)
+
+      assert Map.values(reservation) == [true]
 
       # The refused attempt spent one too; two successes clear both.
-      Gate.record_sign_in_success(context(ip))
-      Gate.record_sign_in_success(context(ip))
+      Gate.record_sign_in_success(Map.merge(context(ip), reservation))
+      Gate.record_sign_in_success(Map.merge(context(ip), reservation))
       assert Gate.sign_in(context(ip), email(), nil) == :ok
+    end
+
+    test "a success hands back only what its own attempt reserved" do
+      ip = client_ip()
+      spend_ip(ip)
+      spent = free_spent(ip)
+
+      Gate.record_sign_in_success(context(ip))
+      assert free_spent(ip) == spent
+    end
+
+    test "the exempt API door reserves nothing, so its successes hand nothing back" do
+      ip = client_ip()
+      spend_ip(ip)
+      spent = free_spent(ip)
+
+      assert {:ok, reservation} = Gate.sign_in_reserving(context(ip, :api), email(), nil)
+      assert Map.values(reservation) == [false]
+      Gate.record_sign_in_success(context(ip, :api))
+
+      assert free_spent(ip) == spent
+      assert Gate.sign_in(context(ip), email(), nil) == {:refuse, :required}
+    end
+
+    test "past ip_threshold failures, a reserved success hands nothing back" do
+      ip = client_ip()
+      ip_failures(ip, Challenge.threshold(:ip))
+
+      {_verdict, reservation} = Gate.sign_in_reserving(context(ip), email(), nil)
+      assert Map.values(reservation) == [true]
+      spent = free_spent(ip)
+
+      Gate.record_sign_in_success(Map.merge(context(ip), reservation))
+      assert free_spent(ip) == spent
+    end
+
+    test "the address axis counts one client per range" do
+      for n <- 1..Challenge.threshold(:ip) do
+        ip = "2001:db8:77:1::#{Integer.to_string(n, 16)}"
+        assert Gate.sign_in(context(ip), email(), nil) == :ok
+      end
+
+      assert Gate.sign_in(context("2001:db8:77:1:ffff::1"), email(), nil) == {:refuse, :required}
+      # Another /64 is another client.
+      assert Gate.sign_in(context("2001:db8:77:2::1"), email(), nil) == :ok
+    end
+
+    test "an IPv4-mapped address is the IPv4 client it carries" do
+      ip = client_ip()
+      spend_ip(ip)
+
+      assert Gate.sign_in(context("::ffff:" <> ip), email(), nil) == {:refuse, :required}
     end
 
     test "a simultaneous burst cannot all skip the challenge" do
@@ -159,7 +223,7 @@ defmodule KilnCMS.Challenge.GateTest do
       for _ <- 1..10, do: Gate.sign_in(context(ip), address, nil)
 
       assert AccountThrottle.sign_in_attempts(address) == 0
-      assert ThrottleStore.peek(@failed_ip, ip, ip_window()) == 0
+      assert failed(ip) == 0
     end
 
     test "verifies at most once per decision" do
@@ -431,11 +495,11 @@ defmodule KilnCMS.Challenge.GateTest do
       enable!(sign_in: :off)
       ip = client_ip()
       Gate.record_sign_in_failure(context(ip))
-      assert ThrottleStore.peek(@failed_ip, ip, ip_window()) == 0
+      assert failed(ip) == 0
 
       enable!()
       Gate.record_sign_in_failure(context(ip))
-      assert ThrottleStore.peek(@failed_ip, ip, ip_window()) == 1
+      assert failed(ip) == 1
     end
 
     test "not at all without an address" do

@@ -94,6 +94,12 @@ config :kiln_cms, KilnCMS.Experiments, enabled: false
 # about alerts turn them on for themselves (async: false).
 config :kiln_cms, KilnCMS.Security.Alerts, enabled: false
 
+# The deployment-wide failed sign-in signal off for the suite, for the same
+# reason: its installation-wide counter rows are written by every failed
+# sign-in, and sandboxed tests would wait on each other's uncommitted rows.
+# Tests about it turn it on for themselves (async: false).
+config :kiln_cms, KilnCMS.Accounts.SignInVelocity, enabled: false
+
 # Outbound link checking (#474). Every request goes to a Req.Test stub; nothing
 # in the suite may reach the real web. The per-host throttle is widened to
 # effectively off, because pacing is tested directly (`Links.Throttle`) and
