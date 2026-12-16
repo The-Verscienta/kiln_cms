@@ -531,7 +531,7 @@ defmodule KilnCMS.CMS.Changes.RenameFieldReferences do
     error =
       FieldValuesNotSynced.exception(
         operation:
-          "moved the grants and saved views naming #{inspect(from)} to #{inspect(to)} on",
+          "moved the grants, saved views and list columns naming #{inspect(from)} to #{inspect(to)} on",
         reason: reason
       )
 
