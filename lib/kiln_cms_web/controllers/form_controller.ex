@@ -43,8 +43,12 @@ defmodule KilnCMSWeb.FormController do
       a response that draws the widget (`Plugs.ChallengeCsp.widen_for_forms/2`,
       `Embed.content_security_policy/2`).
 
-  A tripped honeypot is never verified, and answers in the same shape as a
-  real submission would — bots learn nothing from it either.
+  A tripped honeypot is never verified, and never calls the provider. A JSON
+  answer reads `"verified"` when any token was sent and `"held"` when none
+  was, which is what a real submission gets, except for a token the provider
+  would refuse: with the honeypot empty, a junk token is the 422 above. So a
+  bot that sends junk can tell a tripped honeypot apart, a residual
+  `docs/threat-model.md` names.
 
   ## Redirects (#2264)
 
@@ -750,7 +754,8 @@ defmodule KilnCMSWeb.FormController do
         opts = [locale: Params.string(params, "locale"), remote_ip: client_ip(conn)]
 
         case Forms.submit(form, params, opts) do
-          # A tripped honeypot reports success too — bots learn nothing.
+          # A tripped honeypot reports success too (see the moduledoc for
+          # the one answer it cannot mimic).
           {:ok, submission_or_discarded} -> {:ok, form, submission_or_discarded}
           {:error, {:closed, reason}} -> {:closed, form, reason}
           {:error, errors} -> {:error, form, errors}
