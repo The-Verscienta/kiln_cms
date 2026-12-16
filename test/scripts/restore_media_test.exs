@@ -17,6 +17,7 @@ defmodule KilnCMS.Scripts.RestoreMediaTest do
   use ExUnit.Case, async: false
 
   alias KilnCMS.Backups.{Artifact, Checksum, MediaArchive}
+  alias KilnCMS.Test.AgeStub
 
   # CI's `backup_scripts_portability` job runs this file under bash 3.2 and
   # under bsdtar (`--only shell_portability`).
@@ -309,11 +310,11 @@ defmodule KilnCMS.Scripts.RestoreMediaTest do
     end
   end
 
-  # #3824: this release can't decrypt. An encrypted set is checked against its
-  # sidecar, then refused with the command that decrypts each file; nothing is
-  # listed or extracted. `age` is never run: the "ciphertext" is the archive's
-  # bytes under the `.age` name.
-  describe "an encrypted set (#3824)" do
+  # #3824, with no key set: an encrypted set is checked against its sidecar,
+  # then refused with how to give a key and the command that decrypts each
+  # file; nothing is listed or extracted. `age` is never run: the "ciphertext"
+  # is the archive's bytes under the `.age` name.
+  describe "an encrypted set with no key (#3824)" do
     test "any part or the stamp prefix: checked, then refused per file", ctx do
       parts = encrypt_set!(ctx, build_set!(ctx, @stamp, 700))
       assert length(parts) >= 3
@@ -326,14 +327,16 @@ defmodule KilnCMS.Scripts.RestoreMediaTest do
           assert out =~ "#{Path.basename(part)}: OK"
 
           assert out =~
-                   "#{part} is encrypted (age); this release can't decrypt it. " <>
-                     "Decrypt it into another directory first: age -d -i <key file> " <>
+                   "#{part} is encrypted (age), and no key is set to decrypt it. " <>
+                     "Set RESTORE_IDENTITY_FILE to the file holding its private key " <>
+                     "(AGE-SECRET-KEY-PQ-1…) and run this again, or decrypt it into another " <>
+                     "directory first: age -d -i <key file> " <>
                      "-o <dir>/#{Path.basename(part, ".age")} #{part}\n"
         end
 
         assert out =~
                  "Its sidecar kiln-media-#{@stamp}.sha256 lists the encrypted files, " <>
-                   "which were checked just now, so run restore.sh on the decrypted files " <>
+                   "which were checked just now. If you decrypt by hand, run restore.sh on the decrypted files " <>
                    "(from <dir>, which has no sidecar; it warns that there is no checksum, " <>
                    "and RESTORE_REQUIRE_CHECKSUM=1 refuses it); a part set restored that way " <>
                    "also needs RESTORE_ALLOW_PARTS_WITHOUT_CHECKSUM=1 — nothing was extracted."
@@ -349,7 +352,10 @@ defmodule KilnCMS.Scripts.RestoreMediaTest do
       for env <- [[], [{"RESTORE_REQUIRE_CHECKSUM", "1"}]] do
         assert {out, 1} = restore(ctx, [archive], env)
         assert out =~ "-o <dir>/kiln-media-#{@stamp}.tar.gz #{resolved(archive)}\n"
-        assert out =~ "It has no sidecar, so run restore.sh on the decrypted file"
+
+        assert out =~
+                 "It has no sidecar. If you decrypt by hand, run restore.sh on the decrypted file"
+
         refute out =~ "RESTORE_ALLOW_PARTS_WITHOUT_CHECKSUM"
         refute out =~ "WARNING"
         assert nothing_extracted?(ctx)
@@ -522,6 +528,164 @@ defmodule KilnCMS.Scripts.RestoreMediaTest do
 
   # --- helpers ---------------------------------------------------------------
 
+  # #3824, with a key: every part is authenticated before any is read, then
+  # listed and extracted from a pipe; nothing decrypted is written beside the
+  # set or anywhere else outside RESTORE_MEDIA_DIR. `age` is the stub in
+  # `KilnCMS.Test.AgeStub`; the last test runs the real one where installed.
+  describe "an encrypted set with a key (#3824)" do
+    setup ctx do
+      bin = Path.join(ctx.tmp, "bin")
+      File.mkdir_p!(bin)
+      AgeStub.install!(bin)
+      key = Path.join(ctx.tmp, "restore.key")
+      File.write!(key, AgeStub.identity() <> "\n")
+      %{bin: bin, key: key}
+    end
+
+    test "any part or the stamp prefix: restored", ctx do
+      parts = seal_set!(ctx, build_set!(ctx, @stamp, 700))
+      assert length(parts) >= 3
+
+      for arg <- [hd(parts), Enum.at(parts, 1), Path.join(ctx.backups, "kiln-media-#{@stamp}")] do
+        File.rm_rf!(ctx.dest)
+        assert {out, 0} = restore(ctx, [arg], key_env(ctx))
+        assert out =~ "Verifying checksums from kiln-media-#{@stamp}.sha256"
+
+        for part <- parts do
+          assert out =~
+                   "==> Decrypting #{Path.basename(part)} to check it (key from RESTORE_IDENTITY_FILE)"
+        end
+
+        assert tree(ctx.dest) == tree(ctx.media)
+        assert only_ciphertext?(ctx)
+      end
+    end
+
+    test "a single archive larger than a pipe buffer, with the node's key value", ctx do
+      [archive] = seal_set!(ctx, build_set!(ctx, @stamp, 10_000_000))
+
+      env = [{"BACKUP_ENCRYPTION_KEY", AgeStub.identity()}, {"PATH", path(ctx)}]
+      assert {out, 0} = restore(ctx, [archive], env)
+      assert out =~ "(key from BACKUP_ENCRYPTION_KEY)"
+      assert tree(ctx.dest) == tree(ctx.media)
+      refute out =~ "AGE-SECRET-KEY"
+    end
+
+    test "the wrong key: nothing is extracted, and it says which key it used", ctx do
+      parts = seal_set!(ctx, build_set!(ctx, @stamp, 700))
+      File.write!(ctx.key, AgeStub.other_identity() <> "\n")
+
+      assert {out, 1} = restore(ctx, [hd(parts)], key_env(ctx))
+
+      assert out =~
+               "it was encrypted to another key (this one's key id is " <>
+                 "#{AgeStub.key_id(AgeStub.other_identity())})"
+
+      assert out =~ "— nothing was extracted"
+      assert nothing_extracted?(ctx)
+    end
+
+    test "a damaged LAST part stops the set before any part is extracted", ctx do
+      parts = seal_set!(ctx, build_set!(ctx, @stamp, 700))
+      last = List.last(parts)
+      File.write!(last, binary_part(File.read!(last), 0, 40))
+      File.rm!(Path.join(ctx.backups, "kiln-media-#{@stamp}.sha256"))
+
+      env = key_env(ctx) ++ [{"RESTORE_ALLOW_PARTS_WITHOUT_CHECKSUM", "1"}]
+      assert {out, 1} = restore(ctx, [hd(parts)], env)
+      assert out =~ "could not decrypt #{Path.basename(last)}: the file is damaged or cut short"
+      assert nothing_extracted?(ctx)
+    end
+
+    test "with no sidecar: warned as plaintext is, and a part set needs the override", ctx do
+      parts = seal_set!(ctx, build_set!(ctx, @stamp, 700))
+      File.rm!(Path.join(ctx.backups, "kiln-media-#{@stamp}.sha256"))
+
+      assert {out, 1} = restore(ctx, [hd(parts)], key_env(ctx))
+      assert out =~ "WARNING: no checksum found"
+      assert out =~ "has no sidecar, so it is probably incomplete"
+      assert nothing_extracted?(ctx)
+
+      env = key_env(ctx) ++ [{"RESTORE_ALLOW_PARTS_WITHOUT_CHECKSUM", "1"}]
+      assert {_out, 0} = restore(ctx, [hd(parts)], env)
+      assert tree(ctx.dest) == tree(ctx.media)
+    end
+
+    test "an unsafe member is refused before anything is extracted", ctx do
+      archive = Path.join(ctx.backups, "kiln-media-#{@stamp}.tar.gz")
+      tar!(archive, [{"ok.txt", "fine"}, {"../escape.txt", "out"}])
+      [sealed] = seal_set!(ctx, [archive])
+
+      assert {out, 1} = restore(ctx, [sealed], key_env(ctx))
+      assert out =~ "contains an absolute or '..' path"
+      assert nothing_extracted?(ctx)
+    end
+
+    test "age failing on the extraction pass says the set may be part extracted", ctx do
+      [archive] = seal_set!(ctx, build_set!(ctx, @stamp, 10_000_000))
+      counter = Path.join(ctx.tmp, "age.count")
+
+      # Pass 1 checks it, passes 2 and 3 list it, pass 4 extracts it.
+      env = key_env(ctx) ++ [{"STUB_AGE_COUNTER", counter}, {"STUB_AGE_FAIL_ON", "4"}]
+      assert {out, 1} = restore(ctx, [archive], env)
+      assert out =~ "decrypting or extracting kiln-media-#{@stamp}.tar.gz.age failed part way"
+    end
+
+    test "an age older than 1.3: refused before anything is read", ctx do
+      parts = seal_set!(ctx, build_set!(ctx, @stamp, 700))
+      AgeStub.install!(ctx.bin, old: true)
+
+      assert {out, 1} = restore(ctx, [hd(parts)], key_env(ctx))
+      assert out =~ "cannot read post-quantum keys"
+      assert nothing_extracted?(ctx)
+    end
+
+    unless AgeStub.real_age(),
+      do: @tag(skip: "needs age 1.3 or later (age-keygen -pq) on PATH")
+
+    test "with the real age", ctx do
+      {key, 0} = System.cmd("sh", ["-c", "age-keygen -pq 2>/dev/null"])
+      File.write!(ctx.key, key)
+      {recipient, 0} = System.cmd("age-keygen", ["-y", ctx.key])
+
+      parts =
+        for path <- build_set!(ctx, @stamp, 700) do
+          {_, 0} = System.cmd("age", ["-r", String.trim(recipient), "-o", path <> ".age", path])
+          File.rm!(path)
+          path <> ".age"
+        end
+
+      File.rm!(Path.join(ctx.backups, "kiln-media-#{@stamp}.sha256"))
+      write_sidecar!(ctx.backups, Enum.map(parts, &Path.basename/1))
+
+      assert {out, 0} = restore(ctx, [hd(parts)], [{"RESTORE_IDENTITY_FILE", ctx.key}])
+      assert tree(ctx.dest) == tree(ctx.media)
+      refute out =~ "AGE-SECRET-KEY"
+    end
+
+    defp key_env(ctx), do: [{"RESTORE_IDENTITY_FILE", ctx.key}, {"PATH", path(ctx)}]
+
+    defp path(ctx), do: ctx.bin <> ":" <> System.get_env("PATH")
+
+    defp only_ciphertext?(ctx),
+      do: ctx.backups |> File.ls!() |> Enum.all?(&(&1 =~ ~r/\.(age|sha256)\z/))
+
+    # The set at `paths` sealed by the stub (`.age` appended, the plaintext
+    # removed), its sidecar rewritten to list the sealed files.
+    defp seal_set!(ctx, paths) do
+      sealed =
+        for path <- paths do
+          File.write!(path <> ".age", AgeStub.seal(File.read!(path)))
+          File.rm!(path)
+          path <> ".age"
+        end
+
+      File.rm(Path.join(ctx.backups, "kiln-media-#{@stamp}.sha256"))
+      write_sidecar!(ctx.backups, Enum.map(sealed, &Path.basename/1))
+      sealed
+    end
+  end
+
   defp populate!(media) do
     files = for n <- 1..8, do: {"sub#{rem(n, 3)}/file#{n}.bin", :crypto.strong_rand_bytes(300)}
     files = [{"top level.txt", "spaces in the name"}, {"deep/er/est.bin", "deep"} | files]
@@ -551,8 +715,14 @@ defmodule KilnCMS.Scripts.RestoreMediaTest do
         [
           {"RESTORE_MEDIA_DIR", ctx.dest},
           {"RESTORE_REQUIRE_CHECKSUM", nil},
-          {"RESTORE_ALLOW_PARTS_WITHOUT_CHECKSUM", nil}
-        ] ++ env,
+          {"RESTORE_ALLOW_PARTS_WITHOUT_CHECKSUM", nil},
+          {"RESTORE_IDENTITY_FILE", nil},
+          {"BACKUP_ENCRYPTION_KEY", nil},
+          {"BACKUP_ENCRYPTION_KEY_FILE", nil}
+        ]
+        |> Enum.reduce(env, fn {k, _} = pair, acc ->
+          if List.keymember?(acc, k, 0), do: acc, else: [pair | acc]
+        end),
       stderr_to_stdout: true
     )
   end
