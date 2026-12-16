@@ -440,17 +440,18 @@ defmodule KilnCMS.Ask.Answer do
     else
       index = grounded |> Enum.with_index() |> Map.new()
 
-      protected =
-        Regex.replace(@link_span, text, fn span ->
-          {core, trailing} = split_span(span)
-
-          case Map.fetch(index, core) do
-            {:ok, i} -> "\u{E000}#{i}\u{E001}" <> trailing
-            :error -> span
-          end
-        end)
+      protected = Regex.replace(@link_span, text, &placeholder(&1, index))
 
       {protected, Map.new(index, fn {core, i} -> {Integer.to_string(i), core} end)}
+    end
+  end
+
+  defp placeholder(span, index) do
+    {core, trailing} = split_span(span)
+
+    case Map.fetch(index, core) do
+      {:ok, i} -> "\u{E000}#{i}\u{E001}" <> trailing
+      :error -> span
     end
   end
 

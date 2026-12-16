@@ -335,7 +335,7 @@ defmodule KilnCMS.CMS.EditorialAnchorScopeTest do
                )
     end
 
-    test "\"entry\" covers dynamic types, archived ones included; \"post\" does not" do
+    test ~s("entry" covers dynamic types, archived ones included; "post" does not) do
       admin = user(:admin)
       live = CMS.create_type_definition!(%{name: "recipe#{unique()}", label: "R"}, actor: admin)
       gone = CMS.create_type_definition!(%{name: "guide#{unique()}", label: "G"}, actor: admin)

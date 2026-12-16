@@ -165,11 +165,7 @@ defmodule KilnCMS.CMS.EditorialReadScope do
     group = group(stored_type_name, org_id)
 
     Enum.filter(users, fn user ->
-      affiliation =
-        case Map.get(memberships_by_user, user.id) do
-          %{} = membership -> {:member, membership}
-          nil -> if MapSet.member?(scoped_ids, user.id), do: :foreign_org, else: :unaffiliated
-        end
+      affiliation = affiliation(user.id, memberships_by_user, scoped_ids)
 
       case Scoping.editorial_read_for_affiliation(user, org_id, affiliation) do
         {:admin, _groups} -> true
@@ -177,6 +173,13 @@ defmodule KilnCMS.CMS.EditorialReadScope do
         _none -> false
       end
     end)
+  end
+
+  defp affiliation(user_id, memberships_by_user, scoped_ids) do
+    case Map.get(memberships_by_user, user_id) do
+      %{} = membership -> {:member, membership}
+      nil -> if MapSet.member?(scoped_ids, user_id), do: :foreign_org, else: :unaffiliated
+    end
   end
 
   defp group(stored_type_name, org),
