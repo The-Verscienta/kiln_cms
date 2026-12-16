@@ -165,6 +165,53 @@ defmodule KilnCMS.CMS.MediaArchivalTest do
              CMS.restore_media_item(held, actor: admin)
   end
 
+  # #2891: a drawer or API client holding the struct from before the trash
+  # wrote into the trashed row, re-firing the documents that use it.
+  describe "a held item someone trashed meanwhile (#2891)" do
+    setup do
+      admin = user(:admin)
+      item = media(%{alt: "Before"})
+      assert :ok = CMS.destroy_media_item!(item, actor: admin)
+      %{admin: admin, item: item}
+    end
+
+    test ":update is a stale record and writes nothing", %{admin: admin, item: held} do
+      assert {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Changes.StaleRecord{} | _]}} =
+               CMS.update_media_item(held, %{alt: "Into the trash"}, actor: admin)
+
+      assert [%{alt: "Before"}] = CMS.list_trashed_media_items!(actor: admin)
+    end
+
+    test ":update_metadata is a stale record and writes nothing", %{admin: admin, item: held} do
+      assert {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Changes.StaleRecord{} | _]}} =
+               CMS.update_media_item_metadata(held, %{alt: "Into the trash"}, actor: admin)
+
+      assert [%{alt: "Before"}] = CMS.list_trashed_media_items!(actor: admin)
+    end
+
+    # A tag-only write changes no column of its own: it must still be refused,
+    # not slip through as a no-op UPDATE that never consults the filter.
+    test "a tag-only :update is a stale record and tags nothing", %{admin: admin, item: held} do
+      name = "trash-#{System.unique_integer([:positive])}"
+      tag = CMS.create_tag!(%{name: name, slug: name}, actor: admin)
+
+      assert {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Changes.StaleRecord{} | _]}} =
+               CMS.update_media_item(held, %{add_tag_ids: [tag.id]}, actor: admin)
+
+      assert [%{tags: []}] = CMS.list_trashed_media_items!(actor: admin, load: [:tags])
+    end
+
+    test "restore still brings it back, and it is editable again", %{admin: admin, item: held} do
+      [trashed] = CMS.list_trashed_media_items!(actor: admin)
+      assert {:ok, restored} = CMS.restore_media_item(trashed, actor: admin)
+
+      assert {:ok, %{alt: "After"}} =
+               CMS.update_media_item(restored, %{alt: "After"}, actor: admin)
+
+      refute archived_at(held.id)
+    end
+  end
+
   test "delete, trash, and restore are admin-only" do
     editor = user(:editor)
     admin = user(:admin)
