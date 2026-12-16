@@ -11,9 +11,10 @@ defmodule KilnCMS.Notifications.SendTimeEntitlementTest do
       (`KilnCMS.Accounts.Scoping.has_tier?/3` ⇔ `users_with_tier/2`);
     * published / returned to draft: still the content's author;
     * a comment notice: still on the thread, or the author
-      (`KilnCMS.Notifications.comment_audience_ids/2`);
+      (`KilnCMS.Notifications.comment_audience_ids/2`), and still able to
+      open it (`KilnCMS.CMS.EditorialReadScope`);
     * a mention: still on the mention roster
-      (`KilnCMS.Notifications.mention_roster_member?/2` ⇔ `mention_roster/1`);
+      (`KilnCMS.Notifications.mention_roster_member?/3` ⇔ `mention_roster/2`);
     * a task assignment: the task still open and still theirs;
     * a digest: only the lines whose task is still open and theirs.
 
@@ -344,8 +345,11 @@ defmodule KilnCMS.Notifications.SendTimeEntitlementTest do
     end
 
     # `dispatch_comment/4` takes a mentioned participant out of the thread
-    # audience, so the mention is their only notice of the comment.
-    test "a participant also mentioned is still sent it off the roster; a non-participant is not" do
+    # audience, so the mention is their only notice of the comment. Being on
+    # the thread is no grant to read it: a participant who has left for
+    # another site has no tier here and cannot open the thread, so neither is
+    # sent it (`:cannot_read_thread`).
+    test "a participant who has left for another site is not sent it, nor a non-participant" do
       participant = user(:editor)
       bystander = user(:editor)
       page = page!(user(:editor))
@@ -365,9 +369,32 @@ defmodule KilnCMS.Notifications.SendTimeEntitlementTest do
       drain()
 
       sent = emails()
-      assert [mention] = to(sent, address(participant))
-      assert mention.subject =~ "mentioned you"
+      assert to(sent, address(participant)) == []
       assert to(sent, address(bystander)) == []
+    end
+
+    # The thread fallback still stands for someone who can open the thread but
+    # is off the roster: a platform admin holding a row on another site only
+    # (the roster keeps them to the orgs their rows name).
+    test "a participant off the roster who can still open the thread is still sent it" do
+      participant = user(:admin)
+      page = page!(user(:editor))
+      comment!(page, "first", participant)
+      drain()
+      emails()
+
+      comment!(page, "see #{handle(participant)}", user(:editor))
+
+      assert [%{args: %{"event" => "comment_mention"}}] =
+               jobs_for(WorkflowMailWorker, participant)
+
+      other = KilnCMS.OrgFixtures.org("entitled-mention-admin")
+      membership!(participant, other.id, :editor)
+      refute Notifications.mention_roster_member?(tenant(), participant, "page")
+      drain()
+
+      assert [mention] = to(emails(), address(participant))
+      assert mention.subject =~ "mentioned you"
     end
 
     # #3047: removal deletes the row, which used to leave the account with no
@@ -397,9 +424,9 @@ defmodule KilnCMS.Notifications.SendTimeEntitlementTest do
       assert row(job.id).state == "completed"
     end
 
-    # Pinned, not endorsed (#3048): a participant is still sent the mention as
-    # the thread notice it stands in for, after removal from the site too.
-    test "a participant removed from the site, their only one, is still sent it" do
+    # A mention stands in for the thread notice only for someone who can open
+    # the thread: a participant removed from their only site cannot.
+    test "a participant removed from the site, their only one, is not sent it" do
       site = KilnCMS.OrgFixtures.org("entitled-removed-participant")
       author = user(:viewer)
       membership!(author, site.id, :editor)
@@ -419,7 +446,7 @@ defmodule KilnCMS.Notifications.SendTimeEntitlementTest do
       remove!(membership)
       drain()
 
-      assert [_mention] = to(emails(), address(participant))
+      assert to(emails(), address(participant)) == []
     end
 
     # The single-site install: nobody holds a membership row, and the default
@@ -431,19 +458,19 @@ defmodule KilnCMS.Notifications.SendTimeEntitlementTest do
       drain()
 
       assert [_mention] = to(emails(), address(mentioned))
-      assert mentioned.id in Enum.map(Notifications.mention_roster(nil), & &1.id)
-      assert Notifications.mention_roster_member?(nil, mentioned)
+      assert mentioned.id in Enum.map(Notifications.mention_roster(nil, "page"), & &1.id)
+      assert Notifications.mention_roster_member?(nil, mentioned, "page")
     end
   end
 
   describe "a mention roster that cannot be read (#3052)" do
-    test "is :error from fetch_mention_roster/1 and [] from mention_roster/1, with a warning" do
+    test "is :error from fetch_mention_roster/2 and [] from mention_roster/2, with a warning" do
       seeded = user(:editor)
 
       log =
         capture_log(fn ->
-          assert Notifications.fetch_mention_roster("not-a-uuid") == :error
-          assert Notifications.mention_roster("not-a-uuid") == []
+          assert Notifications.fetch_mention_roster("not-a-uuid", "page") == :error
+          assert Notifications.mention_roster("not-a-uuid", "page") == []
         end)
 
       assert log =~ "mention roster could not be read"
@@ -453,7 +480,7 @@ defmodule KilnCMS.Notifications.SendTimeEntitlementTest do
       refute log =~ "not-a-uuid"
 
       # Not vacuous: the same reads on a real org answer.
-      assert {:ok, roster} = Notifications.fetch_mention_roster(nil)
+      assert {:ok, roster} = Notifications.fetch_mention_roster(nil, "page")
       assert seeded.id in Enum.map(roster, & &1.id)
     end
   end
@@ -666,7 +693,7 @@ defmodule KilnCMS.Notifications.SendTimeEntitlementTest do
     end
   end
 
-  describe "mention_roster_member?/2 answers as mention_roster/1 does" do
+  describe "mention_roster_member?/3 answers as mention_roster/2 does" do
     test "for every kind of account and org" do
       site = KilnCMS.OrgFixtures.org("entitled-roster")
       elsewhere = KilnCMS.OrgFixtures.org("entitled-roster-elsewhere")
@@ -680,9 +707,11 @@ defmodule KilnCMS.Notifications.SendTimeEntitlementTest do
       membership!(foreign, elsewhere.id, :editor)
       muted = user(:editor, %{notify_on_comment: false})
       erased = user(:editor, %{anonymized_at: DateTime.utc_now()})
-      # Removed from the only site they belonged to: removal deletes the row.
+      # Removed from the only site they belonged to: removal deletes the row
+      # and takes the account's global role down to viewer, so it is re-read.
       removed = user(:editor)
       removed |> membership!(elsewhere.id, :editor) |> remove!()
+      removed = Accounts.get_user!(removed.id, authorize?: false)
       # Platform admins with no membership row: `:admin` on every org.
       platform_admin = user(:admin)
       granted_admin = user(:editor, %{granted_role: :admin, granted_role_expires_at: later(3600)})
@@ -712,57 +741,60 @@ defmodule KilnCMS.Notifications.SendTimeEntitlementTest do
       ]
 
       for org <- [site.id, elsewhere.id, tenant()] do
-        roster = org |> Notifications.mention_roster() |> MapSet.new(& &1.id)
+        roster = org |> Notifications.mention_roster("page") |> MapSet.new(& &1.id)
 
         for person <- people do
-          assert Notifications.mention_roster_member?(org, person) ==
+          assert Notifications.mention_roster_member?(org, person, "page") ==
                    MapSet.member?(roster, person.id),
                  "mention_roster_member? disagrees with mention_roster on #{org}"
         end
       end
 
-      assert Notifications.mention_roster_member?(site.id, member)
+      assert Notifications.mention_roster_member?(site.id, member, "page")
       # A pending registration is not a member, and its row scopes the account.
-      refute Notifications.mention_roster_member?(site.id, pending)
-      refute Notifications.mention_roster_member?(tenant(), pending)
-      refute Notifications.mention_roster_member?(site.id, foreign)
-      refute Notifications.mention_roster_member?(site.id, muted)
-      refute Notifications.mention_roster_member?(site.id, erased)
+      refute Notifications.mention_roster_member?(site.id, pending, "page")
+      refute Notifications.mention_roster_member?(tenant(), pending, "page")
+      refute Notifications.mention_roster_member?(site.id, foreign, "page")
+      refute Notifications.mention_roster_member?(site.id, muted, "page")
+      refute Notifications.mention_roster_member?(site.id, erased, "page")
 
       # Scoping's legacy rule (#3047): an account with no membership row counts
-      # on the default site only, an account removed from its only site
-      # (removal deletes the row) included.
-      refute Notifications.mention_roster_member?(site.id, unscoped)
-      refute Notifications.mention_roster_member?(elsewhere.id, unscoped)
-      assert Notifications.mention_roster_member?(tenant(), unscoped)
-      refute Notifications.mention_roster_member?(site.id, removed)
-      refute Notifications.mention_roster_member?(elsewhere.id, removed)
-      assert Notifications.mention_roster_member?(tenant(), removed)
+      # on the default site only. An account removed from its only site
+      # (removal deletes the row) is left a viewer there, and a viewer cannot
+      # open the thread a mention is about.
+      refute Notifications.mention_roster_member?(site.id, unscoped, "page")
+      refute Notifications.mention_roster_member?(elsewhere.id, unscoped, "page")
+      assert Notifications.mention_roster_member?(tenant(), unscoped, "page")
+      refute Notifications.mention_roster_member?(site.id, removed, "page")
+      refute Notifications.mention_roster_member?(elsewhere.id, removed, "page")
+      refute Notifications.mention_roster_member?(tenant(), removed, "page")
       # A pre-org-id job's nil is the default site.
-      assert Notifications.mention_roster_member?(nil, unscoped)
+      assert Notifications.mention_roster_member?(nil, unscoped, "page")
 
       # A membership-less platform admin, standing or by a live grant, is on
       # every roster; a lapsed grant is the standing editor again.
       for org <- [site.id, elsewhere.id, tenant()] do
-        assert Notifications.mention_roster_member?(org, platform_admin)
-        assert Notifications.mention_roster_member?(org, granted_admin)
+        assert Notifications.mention_roster_member?(org, platform_admin, "page")
+        assert Notifications.mention_roster_member?(org, granted_admin, "page")
       end
 
-      refute Notifications.mention_roster_member?(site.id, lapsed_admin)
-      assert Notifications.mention_roster_member?(tenant(), lapsed_admin)
-      refute Notifications.mention_roster_member?(site.id, member_platform_admin)
-      assert Notifications.mention_roster_member?(elsewhere.id, member_platform_admin)
+      refute Notifications.mention_roster_member?(site.id, lapsed_admin, "page")
+      assert Notifications.mention_roster_member?(tenant(), lapsed_admin, "page")
+      refute Notifications.mention_roster_member?(site.id, member_platform_admin, "page")
+      assert Notifications.mention_roster_member?(elsewhere.id, member_platform_admin, "page")
 
       # Pinned: a platform admin holding only a pending/rejected row is on no
       # roster — the roster reads rows, Scoping reads the role.
       for org <- [site.id, elsewhere.id, tenant()],
           admin <- [pending_platform_admin, rejected_platform_admin] do
-        refute Notifications.mention_roster_member?(org, admin)
+        refute Notifications.mention_roster_member?(org, admin, "page")
       end
     end
 
-    # The roster is Scoping's tier, less muted comment mail: anyone with a tier
-    # on the org is mentionable there and no one else. The one place they part
+    # The roster is Scoping's editorial tier, less muted comment mail: anyone
+    # who can open a thread on the type (an admin or an editor, here with no
+    # read scope) is mentionable there and no one else — not a viewer, who
+    # cannot open the thread a mention would mail them. The one place they part
     # is a platform admin who holds a membership row of any status (active,
     # pending or rejected): Scoping makes them `:admin` everywhere, the roster
     # keeps them to the orgs where a row is active, which may be none.
@@ -799,10 +831,10 @@ defmodule KilnCMS.Notifications.SendTimeEntitlementTest do
 
       for org <- [site.id, elsewhere.id, tenant(), nil], person <- people do
         expected =
-          Scoping.effective_tier(person, org) != :none and person.notify_on_comment and
-            is_nil(person.anonymized_at)
+          Scoping.effective_tier(person, org) in [:admin, :editor] and
+            person.notify_on_comment and is_nil(person.anonymized_at)
 
-        assert Notifications.mention_roster_member?(org, person) == expected,
+        assert Notifications.mention_roster_member?(org, person, "page") == expected,
                "mention roster disagrees with Scoping for #{person.email} on #{inspect(org)}"
       end
     end
@@ -911,8 +943,9 @@ defmodule KilnCMS.Notifications.SendTimeEntitlementTest do
     end
 
     # Documented in `WorkflowMailWorker`: its args cannot find the thread
-    # reliably, so the release before's decision stands.
-    test "a comment notice on a thread is sent unchecked" do
+    # reliably, so beyond the editorial read scope (by the `kind` it names)
+    # the release before's decision stands.
+    test "a comment notice on a thread is sent unchecked beyond the read scope" do
       bystander = user(:editor)
 
       legacy!(

@@ -2475,9 +2475,12 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   attr :draft, :map, required: true
   attr :assignable_users, :list, required: true
   attr :auto_complete_default, :boolean, required: true
+  attr :can_assign?, :boolean, default: true
 
   # Editorial tasks (#501): the whole record's open tasks (usually zero or
-  # one — v1 doesn't cap it), plus an inline "+ Assign" form. Document-level,
+  # one — v1 doesn't cap it), plus an inline "+ Assign" form — left out when
+  # the actor may not assign a task on this type (`can_assign?`: their
+  # editorial read scope leaves it out, so the write would be refused). Document-level,
   # not block-level (unlike `comment_panel/1` below) — a task is "who owns
   # getting this whole piece of content done," not feedback on one block.
   #
@@ -2530,7 +2533,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
       </ul>
 
       <button
-        :if={!@open?}
+        :if={@can_assign? and !@open?}
         type="button"
         phx-click="task_assign_open"
         class="btn btn-sm btn-default"
@@ -2538,7 +2541,10 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
         {gettext("+ Assign")}
       </button>
 
-      <div :if={@open?} class="space-y-2 rounded border border-base-content/15 p-2">
+      <div
+        :if={@can_assign? and @open?}
+        class="space-y-2 rounded border border-base-content/15 p-2"
+      >
         <select name="task_assignee_id" phx-change="task_draft_change" class="field-select py-1">
           <option value="">{gettext("Assign to…")}</option>
           <option

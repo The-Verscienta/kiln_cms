@@ -33447,6 +33447,11 @@ msgstr "Su rol puede ver este campo, pero no cambiarlo."
 msgid "Your role cannot copy this content's blocks, so it cannot be translated."
 msgstr "Tu rol no puede copiar los bloques de este contenido, así que no se puede traducir."
 
+#: lib/kiln_cms_web/components/block_discussion_components.ex
+#, elixir-autogen, elixir-format
+msgid "Your role doesn't include discussions on this content type."
+msgstr "Tu rol no incluye conversaciones sobre este tipo de contenido."
+
 #: lib/kiln_cms_web/live/robots_txt_live.ex
 #, elixir-autogen, elixir-format
 msgid "Your rules"

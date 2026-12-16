@@ -42,6 +42,13 @@ defmodule KilnCMSWeb.BlockDiscussionComponents do
   `mentions_unavailable?` is true when the mention roster could not be read
   (#3052): the composer then says suggestions couldn't be loaded, so an empty
   dropdown isn't taken for a site with nobody on it.
+
+  `can_comment?` and `can_task?` say whether the actor may add a comment or
+  create a task on this document's type (its editorial read scope,
+  `KilnCMS.CMS.EditorialReadScope`). An editor scoped away from the type can
+  still open a published document of it, but not its discussion: the composer
+  is replaced by one line saying so, and the task form is left out, rather
+  than shown and then refused.
   """
   attr :block_id, :string, required: true
   attr :comments, :list, required: true
@@ -57,6 +64,8 @@ defmodule KilnCMSWeb.BlockDiscussionComponents do
   attr :auto_complete_default, :boolean, default: true
   attr :orphan?, :boolean, default: false
   attr :mentions_unavailable?, :boolean, default: false
+  attr :can_comment?, :boolean, default: true
+  attr :can_task?, :boolean, default: true
 
   def block_discussion(assigns) do
     thread = thread_for_block(assigns.comments, assigns.block_id)
@@ -141,13 +150,19 @@ defmodule KilnCMSWeb.BlockDiscussionComponents do
         </p>
 
         <.composer
+          :if={@can_comment?}
           block_id={@block_id}
           draft={@draft}
           suggestions={@suggestions}
           mentions_unavailable?={@mentions_unavailable?}
         />
 
+        <p :if={!@can_comment?} class="text-xs text-base-content/60">
+          {gettext("Your role doesn't include discussions on this content type.")}
+        </p>
+
         <.task_bridge
+          :if={@can_task?}
           block_id={@block_id}
           draft={@task_draft}
           assignable_users={@assignable_users}

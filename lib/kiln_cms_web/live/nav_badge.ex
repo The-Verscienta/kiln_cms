@@ -73,7 +73,9 @@ defmodule KilnCMSWeb.NavBadge do
   defp id_of(id) when is_binary(id), do: id
   defp id_of(_none), do: nil
 
-  # Read as the viewer, so the task policy decides what counts. A failed read
+  # Read as the viewer, so the task policy decides what counts — including the
+  # editorial read scope: a task assigned to an editor on a type their
+  # `readable_types` leaves out is not counted. A failed read
   # counts zero, which hides the badge: it is chrome, and a console page must
   # not 500 because a count did (the same call `Notifications.unread_count/2`
   # makes for the bell).

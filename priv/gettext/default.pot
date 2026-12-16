@@ -33447,6 +33447,11 @@ msgstr ""
 msgid "Your role cannot copy this content's blocks, so it cannot be translated."
 msgstr ""
 
+#: lib/kiln_cms_web/components/block_discussion_components.ex
+#, elixir-autogen, elixir-format
+msgid "Your role doesn't include discussions on this content type."
+msgstr ""
+
 #: lib/kiln_cms_web/live/robots_txt_live.ex
 #, elixir-autogen, elixir-format
 msgid "Your rules"

@@ -30,6 +30,11 @@ defmodule KilnCMS.Notifications.TaskDigestWorker do
   is refused (or that another run already wrote — the action only stamps an
   unstamped row) fires nothing and leaves the task for tomorrow's run.
 
+  A digest lists only the tasks on content types the assignee can open
+  (`KilnCMS.CMS.EditorialReadScope`): the reads here are the system's, so an
+  assignee whose read scope has narrowed since a task was handed to them is
+  not mailed its title. `TaskMailWorker` asks again when the mail is sent.
+
   One org's failure does not stop the others: every org is attempted, and the
   job fails afterwards if any did. Digest mails are unique per recipient and
   content for the day, so the retry re-sends none that already went out.
@@ -40,6 +45,7 @@ defmodule KilnCMS.Notifications.TaskDigestWorker do
 
   alias KilnCMS.Accounts
   alias KilnCMS.CMS
+  alias KilnCMS.CMS.EditorialReadScope
   alias KilnCMS.Notifications
   alias KilnCMS.Notifications.TaskMailWorker
   alias KilnCMS.Notifications.Tasks, as: TaskNotifications
@@ -87,14 +93,26 @@ defmodule KilnCMS.Notifications.TaskDigestWorker do
     # deployment to learn the addresses these tasks already name.
     |> Ash.load!(:assignee, authorize?: false)
     |> Enum.group_by(& &1.assignee_id)
-    |> Enum.each(fn {_assignee_id, tasks} -> enqueue_digest(tasks, org_id) end)
+    |> enqueue_digests(org_id)
+  end
+
+  # The assignees' memberships are read once for the run, rather than once
+  # per assignee and type.
+  defp enqueue_digests(by_assignee, _org_id) when map_size(by_assignee) == 0, do: :ok
+
+  defp enqueue_digests(by_assignee, org_id) do
+    roster = EditorialReadScope.memberships(Map.keys(by_assignee), org_id)
+    Enum.each(by_assignee, fn {_assignee_id, tasks} -> enqueue_digest(tasks, org_id, roster) end)
   end
 
   # An erased assignee gets no digest (#2774): its address is a tombstone.
-  defp enqueue_digest([%{assignee: %{anonymized_at: %DateTime{}}} | _], _org_id), do: :ok
+  defp enqueue_digest([%{assignee: %{anonymized_at: %DateTime{}}} | _], _org_id, _roster),
+    do: :ok
 
-  defp enqueue_digest([%{assignee: assignee} | _] = tasks, org_id) do
-    if assignee && assignee.email do
+  defp enqueue_digest([%{assignee: assignee} | _] = tasks, org_id, roster) do
+    tasks = if assignee, do: readable_tasks(tasks, assignee, org_id, roster), else: tasks
+
+    if assignee && assignee.email && tasks != [] do
       # The assignee by id (#3019): the worker reads the address when it runs.
       # The items are ids and dates, a snapshot of what was due today. Each
       # names its task, so the worker sends only the lines still open and
@@ -120,7 +138,21 @@ defmodule KilnCMS.Notifications.TaskDigestWorker do
     end
   end
 
-  defp enqueue_digest([], _org_id), do: :ok
+  defp enqueue_digest([], _org_id, _roster), do: :ok
+
+  # The assignee's tasks on types they can open, decided once per distinct
+  # type from the memberships read for the run.
+  defp readable_tasks(tasks, assignee, org_id, {memberships, scoped_ids}) do
+    readable =
+      tasks
+      |> Enum.map(& &1.content_type)
+      |> Enum.uniq()
+      |> Enum.filter(
+        &(EditorialReadScope.readers([assignee], org_id, &1, memberships, scoped_ids) != [])
+      )
+
+    Enum.filter(tasks, &(&1.content_type in readable))
+  end
 
   @doc false
   @spec fire_overdue_events(String.t()) :: :ok
