@@ -16728,7 +16728,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/automation_live/preview.ex
 #, elixir-autogen, elixir-format
-msgid "Neither the author nor the fallback assignee is an editor, so nobody could hold the task."
+msgid "Neither the author nor the fallback assignee can open this content type's tasks, so nobody could hold the task."
 msgstr ""
 
 #: lib/kiln_cms_web/live/social_live.ex
